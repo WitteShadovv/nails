@@ -248,18 +248,23 @@ pub fn run(plan: Option<Plan>, host: &Host, requested: Finish) -> HotReport {
 
 /// Where the emergency runs, from the session `plan` and the mount table
 /// (`entries`, `None` where it cannot be read). The hidden root is told by its
-/// root overlay, whose upper the plan names. Fail closed where that cannot be
-/// told: a mount table that cannot be read leaves the side unknown, with a
-/// plan or without, and the emergency then powers off at once; without a
-/// plan, a root that is an overlay is a hidden root whose plan is gone (no
-/// supported decoy has an overlay root: the entry refuses one). Only a plain
-/// root without a plan is no session at all. The hidden session's end is a
+/// root overlay, whose upper the plan names, or by the plan's record of the
+/// entry. Fail closed where that cannot be told: a mount table that cannot be
+/// read leaves the side unknown, with a plan or without, and the emergency
+/// then powers off at once; without a plan, a root that is an overlay is a
+/// hidden root whose plan is gone (no supported decoy has an overlay root:
+/// the entry refuses one). Only a plain root without a plan is no session at
+/// all. The hidden session's end is a
 /// power-off, which is safe on either side, where the decoy side's cleanup,
 /// or nothing, would let a hidden session run on.
 fn side_of(plan: Option<&Plan>, entries: Option<&[MountEntry]>) -> Side {
     match (plan, entries) {
         (_, None) => Side::Unknown,
-        (Some(plan), Some(entries)) if ret::in_hidden_root(entries, plan) => Side::Hidden,
+        (Some(plan), Some(entries))
+            if plan.entered_at.is_some() || ret::in_hidden_root(entries, plan) =>
+        {
+            Side::Hidden
+        }
         (Some(_), Some(_)) => Side::Decoy,
         (None, Some(entries)) if root_is_overlay(entries) => Side::Hidden,
         (None, Some(_)) => Side::None,
