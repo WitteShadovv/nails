@@ -541,6 +541,9 @@ class Oracle:
         #: Held by every step that reads or changes the window, from the test
         #: script's thread and from the watch thread (:func:`install`).
         self.lock = threading.RLock()
+        #: Whether QEMU stays paused at a power-off once the window is read
+        #: (:func:`install`).
+        self.keep_paused = False
 
     # The QMP side.
 
@@ -1020,13 +1023,24 @@ def _serialize(client: Any) -> None:
     client._nails_serialized = True
 
 
-def install(machine: Any, tools: dict[str, str], watch: bool = True) -> Oracle:
+def install(
+    machine: Any, tools: dict[str, str], watch: bool = True, keep_paused: bool = False
+) -> Oracle:
     """Watch ``machine`` with the oracle. Wraps its ``wait_for_shutdown`` and
     ``crash`` so a power-off or crash closes an open window first, and, with
     ``watch``, starts a thread that finishes a power-off QEMU paused for while
     a window is open, so a test that waits for the power-off in a loop of its
-    own (on ``machine.process``) sees QEMU exit."""
+    own (on ``machine.process``) sees QEMU exit. With ``keep_paused`` QEMU
+    stays paused at that power-off once the window is read, for a test that
+    holds the pause itself and boots the same disk again (the distribution
+    tests' ``power_off``: their QEMU runs with ``-snapshot``, so a QEMU that
+    exits takes the disk's writes with it). Such a test installs the oracle
+    without ``watch`` and reads the window itself with
+    :func:`finish_power_off` as soon as its own wait saw the pause, before it
+    touches the paused disk: a backup job of the disk puts a filter in front
+    of the drive, behind which the bitmaps are not listed."""
     oracle = Oracle(machine, tools)
+    oracle.keep_paused = keep_paused
     setattr(machine, _ATTRIBUTE, oracle)
     original_wait = machine.wait_for_shutdown
     original_crash = machine.crash
@@ -1102,7 +1116,9 @@ def paused_at_shutdown(machine: Any) -> bool:
 
 
 def finish_power_off(machine: Any) -> None:
-    """At a power-off QEMU paused for: read the window, then let QEMU exit."""
+    """At a power-off QEMU paused for: read the window, then let QEMU exit,
+    or leave it paused where the test holds the pause itself
+    (:func:`install`'s ``keep_paused``)."""
     oracle = oracle_of(machine)
     if oracle is None:
         return
@@ -1110,6 +1126,8 @@ def finish_power_off(machine: Any) -> None:
         if oracle.window is None:
             return
         oracle.close("a power-off")
+        if oracle.keep_paused:
+            return
         # The monitor's quit, as the driver's own crash() sends it: a QMP
         # quit can end QEMU before its reply, which the driver's QMP reader
         # would wait for without end.

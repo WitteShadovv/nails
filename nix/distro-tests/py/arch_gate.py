@@ -4,9 +4,11 @@
 the gate (``<image>-gate``) and calls :func:`run` with the driver's machine.
 NAILS is a test-only build that admits Arch (``lib/admitted.nix``). The
 scenario is the Fedora gate's (:mod:`fedora_gate`), run on Arch: the same
-switches in one QEMU process, the same reading of the kernel log, of the
-decoy's journal and of its login and boot records, and the same comparisons
-with a plain soft-reboot. What differs is what Arch is:
+switches in one QEMU process, each session ended by a power-off that QEMU
+pauses at and a cold boot of the same disk (``power_off``), the same reading
+of the kernel log and of the decoy's login and boot records, and the same
+comparisons with the plain soft-reboots and the plain power cycle. What
+differs is what Arch is:
 
 - no mandatory access control runs. The Arch kernel starts neither SELinux nor
   AppArmor, so there is no denial to count and no label to read. Where the
@@ -14,9 +16,9 @@ with a plain soft-reboot. What differs is what Arch is:
   security modules (``/sys/kernel/security/lsm``): no SELinux and no AppArmor
   in it, no selinuxfs, and the same list in every root. ``lsm-status`` must
   pass on the decoy and name each module of that list. Where the Fedora gate
-  holds a way back to the SELinux booleans the decoy had, this one holds it to
-  the kernel's security state a session could change and a soft-reboot would
-  keep: the module list, the lockdown mode and Yama's ptrace scope. In place
+  holds the decoy's boot after a session to the SELinux booleans the decoy
+  had, this one holds it to the kernel's security state a session could
+  change: the module list, the lockdown mode and Yama's ptrace scope. In place
   of the denials, the kernel log of every boot is judged whole
   (:meth:`ArchGate.judge_denials`): no record lost, every marker in it, no
   notice of a suppressed record from the gate's first marker on, and no gap
@@ -42,8 +44,9 @@ with a plain soft-reboot. What differs is what Arch is:
   update by hand after the third. The state reads out of date right after
   the first and the third install, the positive control
   (:meth:`ArchGate.left_pending`), and up to date after the reference boot
-  and the run by hand; no control's changes of a pending update excuse a way
-  back's (:func:`fedora_gate.same_state`);
+  and the run by hand; no control's changes of a pending update excuse a
+  session's (:func:`fedora_gate.same_state`), whose cold boot would run that
+  update as any start of PID 1 does;
 - zram: arch-boxes sets up no zram device and has no zram-generator. The
   cold boot decides (:func:`zram_applies`): where it set zram up, every zram
   check of the Fedora gate runs; where not, none does and the run records
@@ -53,7 +56,7 @@ with a plain soft-reboot. What differs is what Arch is:
   (``/proc/<pid>/exe``, :func:`processes_from_ram`), and no process runs a
   program of NAILS's from elsewhere (:func:`nails_elsewhere`); each session
   writes a file on ``/efi`` (:data:`EFI_PROBE`) that must not be on the
-  decoy after the way back;
+  decoy after the session's power-off;
 - the guest runs the driver's own Python (``python`` of the settings) from
   the Nix store the harness mounts, for the reading of the kernel log, the
   failed console logins and the rehearsal's state, so the gate does not
@@ -81,9 +84,9 @@ import selinux_gate as sg
 SHARES = (("tools", "/run/tools"),)
 # The hidden volume: LUKS on a disk of its own, attached at the start of the
 # run and backed by a file on the driver's host, so that it survives every
-# switch, the second session finds the first one's upper on it, and nothing
-# of it is on the decoy disk. The mapping keeps a neutral name. Opened again
-# after a way back where the way back closed it.
+# switch and power-off, the second session finds the first one's upper on it,
+# and nothing of it is on the decoy disk. The mapping keeps a neutral name.
+# Opened again at each boot, as the power-off that ends a session closes it.
 PASSPHRASE = "test-passphrase"
 MAPPING = "data"
 HIDDEN_ROOT = f"""
@@ -138,9 +141,9 @@ HARNESS_WARNINGS = {
     "decoy-nix-trace": "the harness mounts its own Nix store into the VM",
     "dma-protection": "the VM has no IOMMU",
 }
-# The kernel's security state a session could change and a soft-reboot keeps:
-# the security modules it runs, its lockdown mode, Yama's ptrace scope, and
-# whether a selinuxfs exists.
+# The kernel's security state a session could change, which the decoy's boot
+# after it must show as before the entry: the security modules it runs, its
+# lockdown mode, Yama's ptrace scope, and whether a selinuxfs exists.
 SECURITY_STATE = (
     "cat /sys/kernel/security/lsm; echo; "
     "echo lockdown: $(cat /sys/kernel/security/lockdown 2>&1); "
@@ -187,8 +190,9 @@ DELETED = " (deleted)"
 NAILS_PROGRAMS = ("nails", "control")
 # A file each session tries to write on the ESP (``/efi``), which the hidden
 # session masks and binds read-only: whatever the write does, the file must
-# not be on the decoy's ESP after the way back, whose files the way back's
-# comparison of the FAT filesystems also holds to their bytes.
+# not be on the decoy's ESP after the session's power-off, whose files the
+# comparison of the FAT filesystems after the session also holds to their
+# bytes.
 EFI_PROBE = "/efi/gate-efi"
 # What check gives on the stock arch-boxes image before the decoy is prepared:
 # each row, its verdict, the words its message and fix name, and the
@@ -403,12 +407,11 @@ class ArchGate(fg.Gate):
         self,
         vm: Any,
         session: Any,
-        utab: Any,
         records: Any,
         settings: dict[str, Any],
         out_dir: str,
     ) -> None:
-        super().__init__(vm, session, utab, records, settings, out_dir)
+        super().__init__(vm, session, records, settings, out_dir)
         # Decided at the cold boot (:func:`zram_applies`).
         self.zram = False
         # The kernel's security modules at the first read, which every root
@@ -454,8 +457,9 @@ class ArchGate(fg.Gate):
         )
 
     def booleans(self, label: str) -> str:
-        """The kernel's security state a session could change and a way back
-        would keep (:data:`SECURITY_STATE`)."""
+        """The kernel's security state a session could change, which the
+        decoy's boot after it must show as before the entry
+        (:data:`SECURITY_STATE`)."""
         return self.fact(f"security-state-{label}", SECURITY_STATE)
 
     # --- a session -------------------------------------------------------
@@ -779,7 +783,7 @@ class ArchGate(fg.Gate):
         start of PID 1 does where an update is pending, by the units that
         start does it with (:data:`UPDATE_UNITS`): the next entry then starts
         from the state the plain soft-reboots start from, and no control's
-        changes of that pending update excuse its way back's."""
+        changes of that pending update excuse its session's."""
         units = self.fact(f"update-units-{label}", UPDATE_UNITS).split()
         if units:
             self.sh(
@@ -801,8 +805,8 @@ class ArchGate(fg.Gate):
         to count: the kernel log of every boot is judged whole instead. No
         record lost, every marker in it, from the first marker on every
         audit record's serial number and no notice that the kernel
-        suppressed or lost a record, so that what the way back's checks read
-        of the kernel log is all of it."""
+        suppressed or lost a record, so that what the gate reads of the kernel
+        log is all of it."""
         for boot in self.boots:
             records = list(boot["records"].values())
             dropped = boot["dropped"] or sg.gaps(sorted(boot["records"]))
@@ -887,16 +891,11 @@ class ArchGate(fg.Gate):
         self.mark("boot-ready")
         self.decoy()
         self.control("control-1")
-        # The first entry starts from a cold boot, as an operator's does: the
-        # numbers its consoles' units get are those a way back must give them again.
+        # The first entry starts from a cold boot, as an operator's does; what
+        # that power cycle changes on the decoy disk is a control of what the
+        # cold boot after each session may change.
         self.where = "decoy at the cold boot"
-        self.power_cycle("cold")
-        self.mark("prep-cold")
-        self.cold_units = self.getty_numbers("cold")
-        self.cold_lines = fg.getty_logins(self.records_capture("cold").wtmp)
-        self.cold_sockets = fg.socket_identity(
-            self.fact("journal-sockets-cold", fg.JOURNAL_SOCKETS)
-        )
+        self.cold_control()
         self.fact("pids-cold", fg.PID_LISTING)
         self.cold_zram = self.fact("zram-cold", fg.ZRAM_STATE)
         generator = self.fact(
@@ -971,12 +970,10 @@ class ArchGate(fg.Gate):
 def run(
     vm: Any,
     session: Any,
-    utab: Any,
     records: Any,
     settings: dict[str, Any],
 ) -> None:
     """Run the gate of the Arch image ``settings`` names on ``vm``, with the
-    e2e package's ``session`` and ``utab`` helpers and the ``records``
-    readers."""
+    e2e package's ``session`` helpers and the ``records`` readers."""
     out_dir = os.environ.get("NAILS_GATE_OUT") or os.getcwd()
-    ArchGate(vm, session, utab, records, settings, out_dir).run()
+    ArchGate(vm, session, records, settings, out_dir).run()
