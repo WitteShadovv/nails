@@ -152,7 +152,7 @@ fn decoy_root_refuses_where_the_mount_table_cannot_be_read() {
     assert!(result.is_fail(), "{result:?}");
     assert!(
         result.message().starts_with(
-            "NAILS cannot tell whether the decoy root can be mounted again for the way back: it \
+            "NAILS cannot tell whether the decoy root is on a block device: it \
              cannot read the mount table ("
         ),
         "{result:?}"
@@ -163,6 +163,17 @@ fn decoy_root_refuses_where_the_mount_table_cannot_be_read() {
     );
     let disk = parse_mountinfo("1 0 8:2 / / rw - ext4 /dev/vda2 rw\n");
     assert!(check.judge(Ok(disk)).is_pass());
+}
+
+/// The check says what it checks, by its name and in words.
+#[test]
+fn decoy_root_names_what_it_checks() {
+    let check = DecoyRootCheck::new(PathBuf::from("/"));
+    assert_eq!(PreFlightCheck::<MockFilesystem>::name(&check), "decoy-root");
+    assert_eq!(
+        PreFlightCheck::<MockFilesystem>::description(&check),
+        "the decoy root is on a block device"
+    );
 }
 
 #[test]
