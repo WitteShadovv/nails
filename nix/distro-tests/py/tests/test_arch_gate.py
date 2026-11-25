@@ -26,7 +26,6 @@ def gate(**settings: Any) -> ag.ArchGate:
         None,
         None,
         None,
-        None,
         {"image": "arch-boxes", **settings},
         tempfile.mkdtemp(prefix="arch-gate-test-", dir=SCRATCH.name),
     )
@@ -115,7 +114,9 @@ class SecurityStateTest(unittest.TestCase):
         )
         self.assertEqual(calls, [ag.SECURITY_STATE, ag.SECURITY_STATE])
 
-    def test_the_way_back_names_the_state_it_compares(self) -> None:
+    def test_the_decoy_after_a_session_names_the_state_it_compares(
+        self,
+    ) -> None:
         self.assertNotIn("SELinux", ag.ArchGate.security_state_name)
         self.assertIn("SELinux", fg.Gate.security_state_name)
 
@@ -131,7 +132,7 @@ class GateSettingsTest(unittest.TestCase):
 
     def test_fedora_s_gate_keeps_its_own(self) -> None:
         out_dir = tempfile.mkdtemp(dir=SCRATCH.name)
-        g = fg.Gate(None, None, None, None, {"image": "fedora-44"}, out_dir)
+        g = fg.Gate(None, None, None, {"image": "fedora-44"}, out_dir)
         self.assertEqual(g.python, "python3")
         self.assertTrue(g.zram)
         self.assertEqual(g.hidden_root, fg.HIDDEN_ROOT)
@@ -465,10 +466,13 @@ class UpdateStateTest(unittest.TestCase):
         quiet(g.up_to_date, "drift", "second")
         self.assertFalse(g.checks[0]["passed"])
 
-    def first_steps(self, reference: str) -> tuple[ag.ArchGate, list[str]]:
-        """The run's steps up to the first plain soft-reboot, with
-        :data:`fedora_gate.NEEDS_UPDATE` printing ``reference`` after the
-        reference boot: the gate and the order its steps ran in."""
+    def first_steps(
+        self, reference: str, stop: str = "control-1"
+    ) -> tuple[ag.ArchGate, list[str]]:
+        """The run's steps up to ``stop``, the first plain soft-reboot or the
+        cold control after it, with :data:`fedora_gate.NEEDS_UPDATE` printing
+        ``reference`` after the reference boot: the gate and the order its
+        steps ran in."""
         g = gate()
         order: list[str] = []
 
@@ -501,13 +505,20 @@ class UpdateStateTest(unittest.TestCase):
 
         def control(label: str) -> None:
             order.append(label)
-            raise Stop
+            if label == stop:
+                raise Stop
+
+        def cold_control() -> None:
+            order.append("control-cold")
+            if stop == "control-cold":
+                raise Stop
 
         g.sh = sh  # type: ignore[method-assign]
         g.power_cycle = power_cycle  # type: ignore[method-assign]
         g.mark = lambda label: None  # type: ignore[method-assign]
         g.fact = fact  # type: ignore[method-assign]
         g.control = control  # type: ignore[method-assign]
+        g.cold_control = cold_control  # type: ignore[method-assign]
         with self.assertRaises(Stop):
             quiet(g.flows)
         return g, order
@@ -522,6 +533,12 @@ class UpdateStateTest(unittest.TestCase):
         self.assertLess(reference, order.index("decoy"))
         self.assertEqual(order[-1], "control-1")
         self.assertTrue(all(c["passed"] for c in g.checks), g.checks)
+
+    def test_the_cold_control_follows_the_first_plain_soft_reboot(self) -> None:
+        # As in the Fedora gate, the power cycle before the first entry is the
+        # control of what the cold boot after each session may change.
+        _, order = self.first_steps("/etc current\n/var current", "control-cold")
+        self.assertEqual(order[-2:], ["control-1", "control-cold"])
 
     def test_a_reference_boot_that_left_the_update_pending_fails(self) -> None:
         g, _ = self.first_steps("/etc pending\n/var current")

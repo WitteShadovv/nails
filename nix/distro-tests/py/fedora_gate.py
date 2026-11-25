@@ -11,8 +11,12 @@ the user its default context (``unconfined_t``), checked with ``id -Z``
 first. The harness's own shell runs as a service, in the domain the gate
 records (``unconfined_service_t``), not in an operator's.
 
-The scenario runs the assertions of the gate's smoke and way-back lists in one
-QEMU process:
+The scenario runs the assertions of the gate's smoke list in one QEMU process.
+A hidden session never goes back to the decoy: each ends with the machine
+powered off. QEMU pauses at that power-off instead of exiting, so the disk
+stays as the power-off left it, and its reset boots the same disk cold
+(``power_off``); the hidden volume is a disk of its own, backed by a file on
+the driver's host, which every boot finds again:
 
 1. a power cycle, the reference of the login and boot records;
 2. on the decoy: SELinux enforcing with the targeted policy; check refuses the
@@ -24,10 +28,10 @@ QEMU process:
    in; the locate database; lsm-status, before and after ``setenforce 0``;
    check clean on the prepared decoy; a failed login, which btmp records;
 3. a plain soft-reboot, the control whose denials, failed units and changes
-   on the decoy disk and in ``/run`` are no sign of NAILS;
+   on the decoy disk are no sign of NAILS;
 4. a second power cycle, so that the first entry starts from a cold boot as
-   an operator's does: the numbers its consoles' units (a getty, kmscon) get
-   are the ones a way back must give them again;
+   an operator's does, and the control of what a power cycle changes on the
+   decoy disk;
 5. a first session, ended with ``deactivate``: SELinux enforcing in it; the
    labels of the hidden ``/``, ``/home`` and ``/var``; a copied-up file keeps
    its type and a new one gets the policy's; NAILS's processes never in
@@ -36,62 +40,51 @@ QEMU process:
    and a failed login in the session, each recorded in the session's own
    files; no swap on a zram device and zram-generator masked, with a marker
    in a unit whose memory the gate asks the kernel to reclaim found on no
-   zram device; a kernel log marker and a file in ``/run``; a unit that logs
-   through each of journald's sockets as it stops, after journald; a disk
-   attached in the session read-only by the disk guard's udev rule; the
-   rehearsal planted; the kernel's process numbers pushed far past a cold
-   boot's; and after the way back: enforcing; the marker not in the decoy's
-   journal, which took no kernel record of the session and none from before
-   the switch's last step; no line or audit record the hidden root sent to
-   journald's sockets after its journald stopped; nothing the session made
-   left in ``/run``, at any depth; ``utab`` given back, a line of a bind mount
-   the decoy made among it; ``/run/initramfs`` unchanged; the attached disk
-   writable again; none of the session's files on the decoy; the SELinux
-   booleans as they were; no failed unit but one the first plain soft-reboot
-   left failed, a zram setup unit never; the zram devices, their swap and
-   zram-generator's units as at the cold boot, with the session's marker on
-   none of them; the login and boot records as a power cycle leaves them,
-   with no record of the hidden logins and the consoles' units numbered as at
-   the cold boot; the rehearsal's scan, which names the compressing btrfs
-   root as not checked;
+   zram device; a file in ``/run``; a disk attached in the session read-only
+   by the disk guard's udev rule; the rehearsal planted; then the power-off
+   and the decoy's cold boot: enforcing; nothing the session made in
+   ``/run``; the attached disk writable again; none of the session's files
+   on the decoy; the SELinux booleans as they were; no failed unit but one
+   the first plain soft-reboot left failed, a zram setup unit never; the
+   zram devices, their swap and zram-generator's units as at the cold boot,
+   with the session's marker on none of them; the login and boot records as
+   a power cycle leaves them, with no record of the hidden logins; the
+   rehearsal's scan, in the boot after the planting one, which names the
+   compressing btrfs root as not checked;
 6. a package the decoy removes after a hidden session changed its own copy of
    the package database: check warns of it with its fix;
 7. a second session, as a user through sudo with the fresh-home persona and
    the sleep guard on: its home labelled ``user_home_dir_t``; the same
    assertions in it, the rehearsal's aside; the entry's drift advisory; zram0
-   left set up with a swap area out of use and the marker on it, as a stop
-   whose reset failed leaves a device; ended with the emergency, and the same
-   way-back assertions;
-8. a last plain soft-reboot, the second control; the decoy disk and ``/run``
-   after each way back changed only where a control changed them, or, on the
-   disk, where a run of one of the decoy's own timers did that started after
-   the switch: its change dated within the run, its contents unchanged since
-   before the entry or changed in the run, and the same change made by the
-   unit when the gate starts it once more by hand, or the stamp of its
-   persistent timer; in ``/run``, the link PID 1 keeps for a run the decoy's
-   PID 1 started after the switch, of a unit not NAILS's whose file lies
-   outside ``/run``.
-   A timer the gate adds to the decoy before the first entry, which catches
-   up at the first way back, is the positive control of that reading. A
-   control counts only where it started in the update state of the way
-   back's entry (whether /etc and /var follow /usr, ``ConditionNeedsUpdate=``);
-   on the disk, read at every depth with the btrfs subvolumes nested in a
-   mount and no other filesystem, no name may be gone that no such control
-   took away, every partition of the decoy's disk that no filesystem is
-   mounted from must hold the bytes it held before the entry (at least one is
-   read so), every file of a mounted FAT filesystem its contents, and no
-   record file may shrink; in ``/run`` a journal stream file counts only
-   where the reading of the streams lists it and the decoy's journald holds
-   its stream open for a unit of the decoy's that runs. And a login on the
-   decoy, the positive control of the login records.
+   left set up with a swap area out of use and the marker on it; ended with
+   the emergency, and the same assertions after its power-off and cold boot;
+8. a last plain soft-reboot, the second control; the decoy disk after each
+   session changed only where a control changed it, or where a run of one of
+   the decoy's own timers in the cold boot after the session did: its change
+   dated within the run, its contents unchanged since before the entry or
+   changed in the run, and the same change made by the unit when the gate
+   starts it once more by hand, or the stamp of its persistent timer. A timer
+   the gate adds to the decoy before the first entry, which catches up at the
+   cold boot after the first session, is the positive control of that
+   reading. A control counts only where it started in the update state of
+   the session's entry (whether /etc and /var follow /usr,
+   ``ConditionNeedsUpdate=``, whose units a cold boot runs as any start of
+   PID 1 does). The disk is read at every depth, with the btrfs subvolumes
+   nested in a mount and no other filesystem: no name may be gone that no
+   such control took away, each automount point of the decoy's disks must
+   have a filesystem of the type it had before the entry mounted, every
+   partition of the decoy's disk that no filesystem is mounted from must hold
+   the bytes it held before the entry (at least one is read so), every file
+   of a mounted FAT filesystem its contents, and no record file may shrink.
+   And a login on the decoy, the positive control of the login records.
 
 In the variant with the policy's dontaudit rules on, the kernel also records
 every program run from below ``/run`` with its domain, and every program run
 from a file labelled as runtime data (audit rules, which a masked
 ``audit-rules.service`` keeps across the switches): each step NAILS's copies
-run must be among them, the reconcile and transition steps and the disk
-guard included, which no process listing catches, none in ``init_t`` and
-none from a copy the policy does not label as a program.
+run must be among them, the transition step and the disk guard included,
+which no process listing catches, none in ``init_t`` and none from a copy the
+policy does not label as a program.
 
 Every denial and SELinux error is counted from the boot before NAILS ran, in
 both roots, from the kernel log and, while auditd runs on the stock decoy,
@@ -124,6 +117,7 @@ from typing import Any
 
 import distro_checks
 import fedora_rpms
+import power_off
 import selinux_gate as sg
 
 NAILS = "/run/tools/nails"
@@ -166,44 +160,11 @@ LOGIN_TTY = "tty5"
 # each entry, as an operator logs in to run the activation: its records are the
 # decoy's, and the judgment must keep them apart from the hidden session's.
 OPERATOR_TTY = "tty4"
-# A file each session writes in /run, which its way back must take away.
+# A file each session writes in /run, which its power-off takes away.
 RUN_PROBE = "/run/gate-probe"
-# /run at every depth, each entry with its type: the device database udev
-# rebuilds at each start, the credentials and /run/nextroot, the switch's
-# own mount point, aside (:meth:`Gate.nextroot` judges the last).
-RUN_FIND = (
-    "find /run -xdev -mindepth 1 \\( -path /run/udev/data -o -path /run/udev/tags "
-    "-o -path /run/udev/links -o -path /run/udev/watch -o -path /run/credentials "
-    "-o -path /run/nextroot \\) -prune -o -printf '%y %p\\n'"
-)
-# The link PID 1 keeps in /run for each unit it runs, named after the unit,
-# whose target is that run's invocation ID.
-INVOCATION_LINK = "/run/systemd/units/invocation:"
-# Where a session's udev rules and runtime units go, which the way back must
-# leave as the decoy had them.
-RUN_UNIT_TREES = ("/run/udev/rules.d", "/run/systemd/system")
-# A soft-reboot keeps journald's sockets open, and the decoy's journald reads
-# at its start what waits in them. A unit of each hidden session that stops
-# after the hidden journald (ordered before it, without the default
-# dependencies) logs one line through each of them as it stops: through
-# /dev/log, its standard output and the native socket.
-LATE_UNIT = "gate-late"
-LATE_MARK = "GATELATE"
-LATE_STOP = (
-    '/bin/sh -c "logger -t gatelate {mark}-syslog; echo {mark}-stdout; '
-    "printf 'MESSAGE={mark}-native\\\\nSYSLOG_IDENTIFIER=gatelate\\\\n' "
-    '| logger --journald"'
-)
-# A line logged on the decoy after the way back, the positive control of the
-# reading of its journal in every transport.
-POST_MARK = "GATEPOSTU"
-# The units of the decoy's consoles, whose numbers reach wtmp: the way back
-# sets the kernel's counter back so that each gets a number in the range the
-# cold boot gave it. Fedora 44 runs a getty on tty1, Fedora 45 kmscon, and the
-# cold boot names the ones that run (the serial console is the harness's).
-GETTY_UNITS = ("getty@*", "serial-getty@*", "kmsconvt@*")
 # The zram devices, the swap on them and the units of zram-generator's first
-# device: what a cold boot sets up, and what a way back must set up again.
+# device: what a cold boot sets up, and what the cold boot after a session
+# must set up again.
 ZRAM_STATE = (
     'for d in /sys/block/zram*; do test -e "$d/initstate" || continue; '
     'echo "${d##*/} initstate=$(cat $d/initstate) disksize=$(cat $d/disksize) '
@@ -218,15 +179,6 @@ ZRAM_RUNS = "systemctl show -p Id,InvocationID 'systemd-zram-setup@*'; true"
 # The process numbers around the consoles' units: every process with its
 # parent, terminal and name, in the order of their numbers.
 PID_LISTING = "ps -e -o pid=,ppid=,tty=,comm= --sort=pid | head -n 900"
-# How many programs each session starts right before its way back, to push the
-# kernel's process numbers far past a cold boot's (as the smoke does): the
-# numbers after the way back show the set-back, and every process the hidden
-# root starts later, its shutdown's included, has a number above them.
-PUSH_FORKS = 8000
-# A bind mount the decoy makes before the first entry with a userspace option,
-# which libmount keeps in utab: the way back must give its line back.
-UTAB_BIND = "/srv/gate-utab"
-UTAB_OPTION = "x-gate.utab"
 # A disk attached in a session, as a USB disk would be.
 HOTPLUG_BYTES = 64 << 20
 # The hidden volume: a disk of its own, attached at the start of the run and
@@ -320,12 +272,11 @@ EXEC_RULES = (
 )
 # The steps the gate's run has NAILS's copies run, each named by the argument
 # that starts it: the watcher and the sleep guard of a session, the last step
-# of each switch, the reconcile step of each way back and the disk guard.
+# of each entry and the disk guard.
 NAILS_STEPS = (
     "watch",
     "sleep-guard",
     "transition",
-    "reconcile-records",
     "guard-device",
 )
 AUDIT_RULES_UNIT = "audit-rules.service"
@@ -379,7 +330,7 @@ HARNESS_WARNINGS = {
 # are filesystems of their own on Fedora's btrfs.
 CANARY_TREES = ("home", "etc", "var", "usr", "root", "opt", "srv")
 # The files each session writes besides the canaries, which the decoy must
-# not hold after the way back.
+# not hold after the session.
 SESSION_FILES = (
     "/etc/gate-new",
     "/root/gate-new",
@@ -396,8 +347,7 @@ HIDDEN_MASKED = (
     "grub-boot-success.timer",
     "grub-boot-success.service",
 )
-# The prefix of every unit NAILS runs: the session's watcher and the decoy's
-# reconcile step.
+# The prefix of every unit NAILS runs: the session's watcher among them.
 NAILS_UNITS = "overlay-runtime"
 # The units a switch is known to leave failed on these images, with why. Any
 # other failed unit fails the gate, unless the first plain soft-reboot left it
@@ -407,20 +357,13 @@ SOFT_REBOOT_FAILURES: dict[str, str] = {}
 # reset the device, and the next root then cannot set it up (zram: Cannot
 # change disksize for initialized device), so the first control may leave one
 # failed; the power cycle after it starts the device anew. The hidden root
-# runs none of them, and the way back resets a zram device left so: none may
-# fail after a way back, and in a session only the decoy's own run that failed
-# as the switch stopped it, which the session shows failed.
+# runs none of them, and the power-off at a session's end clears a zram
+# device left so: none may fail on the decoy after a session, and in a
+# session only the decoy's own run that failed as the switch stopped it,
+# which the session shows failed.
 ZRAM_SETUP = "systemd-zram-setup@"
 # Where the entry masks zram-generator in the hidden root.
 ZRAM_MASK = "/run/systemd/system-generators/zram-generator"
-# The pieces the way back leaves in /run for the decoy's first start, which
-# its reconcile step removes: its binary's folder, its unit and the link that
-# pulls the unit in.
-WAY_BACK_PIECES = (
-    "/run/overlay-runtime-boot",
-    "/run/systemd/system/overlay-runtime-boot.service",
-    "/run/systemd/system/multi-user.target.wants/overlay-runtime-boot.service",
-)
 # The decoy's login and boot record files: the records checks judge them, so
 # the comparison of the decoy disk leaves them out, with the files SQLite
 # makes beside each as it writes it (``<file>-journal``, ``-wal``, ``-shm``),
@@ -444,11 +387,10 @@ KMSG_TRIES = 5
 # that runs reports them: whether the timer is persistent, when it last
 # triggered, and when its unit last left and last entered its inactive state.
 # PID 1 carries these times across a soft-reboot, so the last run it reports
-# can be one of the root before the switch, or of an earlier start: the gate
-# reads only a run that started from the time a comparison counts from on,
-# and after a way back only one that started after its switch
-# (:func:`timer_explained`). Times are to the second, the guest's wall clock
-# last.
+# can be one of an earlier start: the gate reads only a run that started from
+# the time a comparison counts from on (:func:`timer_explained`). After a
+# session the decoy boots cold, and its PID 1 reports no run of the hidden
+# root's. Times are to the second, the guest's wall clock last.
 DECOY_TIMERS = r"""
 systemctl list-units --all --type=timer --plain --no-legend --no-pager |
 while read -r t _; do
@@ -484,9 +426,9 @@ RERUN_PARTS = ("# before", "# rerun", "# after")
 # triggered last before the time it is set to, so the next start of PID 1 that
 # starts it catches up at once, and its unit writes a file on the decoy disk.
 # The decoy's PID 1 does not start it before the first entry; the first hidden
-# session's does, into its upper, and the decoy's at the first way back, on
-# the decoy disk. That run moves the stamp past the set time, so no later
-# start triggers it again.
+# session's does, into its upper, and the decoy's at the cold boot after the
+# first session, on the decoy disk. That run moves the stamp past the set
+# time, so no later start triggers it again.
 GATE_TIMER = "gate-timer"
 GATE_TIMER_FILE = "/var/lib/gate-timer/written"
 GATE_TIMER_PLANT = f"""
@@ -508,10 +450,13 @@ systemctl is-active {GATE_TIMER}.timer || true
 # /etc and /var up to date with /usr (``ConditionNeedsUpdate=``: the linker
 # cache, the system users, the journal's catalog, ``.updated``), as systemd
 # itself judges it: a package manager that changed /usr leaves both pending.
-# A plain soft-reboot in such a state changes files a way back from a state
-# without it would not, so a control counts for a way back only when both
-# were in the same state (:func:`same_state`). Output systemd-analyze does not
-# give as a verdict is ``unknown``, which no state matches.
+# Every start of PID 1 runs them in such a state, a plain soft-reboot's, a
+# power cycle's and the cold boot's after a session alike, and changes files a
+# start from a state without it would not. The session leaves the decoy's
+# /usr, /etc and /var as they were, so the cold boot after it starts in the
+# state of its entry, and a control counts for a session only when both were
+# in the same state (:func:`same_state`). Output systemd-analyze does not give
+# as a verdict is ``unknown``, which no state matches.
 NEEDS_UPDATE = (
     "for d in /etc /var; do "
     'out=$(systemd-analyze condition "ConditionNeedsUpdate=$d" 2>&1); '
@@ -572,30 +517,9 @@ def automounts_mounted(text: str) -> dict[str, str]:
 
 # What :data:`PARTITIONS` prints in place of a digest.
 PARTITION_STATES = ("mounted", "swap", "held")
-# journald's stream files in /run and what the gate holds each to after a way
-# back: the socket inodes the decoy's journald holds open, and for each
-# stream file the unit it names (``-`` for none) with that unit's state.
-JOURNAL_STREAMS = r"""
-pid=$(systemctl show -P MainPID systemd-journald.service)
-echo "journald $pid"
-for f in /proc/$pid/fd/*; do readlink "$f"; done 2>/dev/null |
-  sed -n 's/^socket:\[\([0-9]*\)\]$/held \1/p' | sort -u
-for f in /run/systemd/journal/streams/*; do
-  test -f "$f" || continue
-  u=$(sed -n 's/^UNIT=//p' "$f" | head -n1)
-  s=-
-  test -z "$u" || s=$(systemctl show -P ActiveState "$u")
-  echo "file ${f##*/} ${u:--} ${s:--}"
-done
-"""
-# The states of a unit that runs: a stream of one is the decoy's.
-RUNNING_STATES = ("active", "activating", "reloading", "deactivating", "refreshing")
 # How often the gate reads the names on the decoy disk before it counts them
 # as not read.
 NAMES_TRIES = 3
-# Where journald keeps a file of each stream it reads, named
-# ``<device>:<inode>`` after the stream's socket.
-STREAMS_DIR = "/run/systemd/journal/streams"
 # Every file on the decoy's FAT filesystems that are mounted (an ESP), with
 # the SHA-256 of its contents, and every folder, by the mount: FAT keeps a
 # file's change time to the two seconds and no inode change time at all, so
@@ -610,8 +534,8 @@ done
 """
 # The size of each login and boot record file (:data:`RECORD_PATHS`) the
 # decoy has, which the comparison of the decoy disk leaves to the records
-# checks: whatever a way back does to them, none may shrink or go, as a login
-# record file only grows.
+# checks: whatever a session, its power-off and the cold boot after it do to
+# them, none may shrink or go, as a login record file only grows.
 RECORD_SIZES = (
     "for p in "
     + " ".join(RECORD_PATHS)
@@ -624,36 +548,6 @@ RECORD_SCRATCH = ("-journal", "-wal", "-shm")
 # compress, and its exit status when it names one and finds nothing.
 COMPRESSED_BLIND_SPOT = "compresses file contents"
 SCAN_WARNINGS_EXIT = 9
-# Each socket PID 1 listens on for journald, with its socket inode and the
-# label of the socket itself (the inode behind PID 1's descriptor), and the
-# state and start time of journald's socket units: a plain soft-reboot keeps
-# the boot's, and so must a way back. A connection accepted on the stream
-# socket shows its path too (journald's stored streams, which PID 1 holds and
-# which change with every start), and is left out: a stream socket counts
-# only while it listens (flag 00010000). The audit socket is the netlink
-# socket of the kernel's audit that takes its records (protocol 9, a group
-# set).
-JOURNAL_SOCKETS = r"""
-for f in /proc/1/fd/*; do
-  l=$(readlink "$f") || continue
-  case "$l" in socket:\[*\]) ;; *) continue ;; esac
-  i=${l#socket:[}; i=${i%]}
-  p=$(awk -v i="$i" '$7 == i && ($5 != "0001" || $4 == "00010000") { print $8 }' \
-       /proc/1/net/unix)
-  case "$p" in
-    /run/systemd/journal/*|/run/systemd/journal.*/*) ;;
-    *) p=$(awk -v i="$i" \
-         'NR > 1 && $2 == 9 && $4 != "00000000" && $NF == i { print "audit" }' \
-         /proc/1/net/netlink 2>/dev/null)
-       [ -n "$p" ] || continue ;;
-  esac
-  echo "socket $p inode=$i label=$(stat -L -c %C "$f" 2>/dev/null)"
-done | sort
-for u in systemd-journald systemd-journald-dev-log systemd-journald-audit; do
-  echo "unit $u.socket $(systemctl show -P ActiveState "$u.socket")" \
-    "since=$(systemctl show -P ActiveEnterTimestampMonotonic "$u.socket")"
-done
-"""
 TUNED_DROPIN = "[Service]\nExecStart=\nExecStart=/usr/sbin/tuned -P\n"
 # What PID 1 logs when the policy of the root it starts in is not loaded, and
 # when a policy is.
@@ -703,9 +597,8 @@ def changed_paths(listing: str, mount_points: Iterable[str] = ()) -> set[str]:
     ``mount_points``, which find may list with the times of the filesystem
     mounted there. A unit's private temporary
     folder is named by its unit alone, its boot ID and random part as ``*``:
-    each start of the unit makes a new one, after a way back as after a plain
-    soft-reboot, and a control taken before the cold power cycle that comes
-    before the first entry has another boot ID."""
+    each start of the unit makes a new one, after a session as after a plain
+    soft-reboot or power cycle, and each boot has another boot ID."""
     mounted = set(mount_points)
     found = set()
     for line in listing.splitlines():
@@ -727,14 +620,15 @@ def changed_paths(listing: str, mount_points: Iterable[str] = ()) -> set[str]:
 
 
 def decoy_disk_residue(
-    way_back: set[str], controls: Iterable[set[str]]
+    session: set[str], controls: Iterable[set[str]]
 ) -> list[str]:
-    """What a way back changed on the decoy disk that no plain soft-reboot
-    changed: the paths of ``way_back`` in none of ``controls``."""
+    """What a session, its power-off and the cold boot after it changed on
+    the decoy disk that no plain soft-reboot or power cycle changed: the
+    paths of ``session`` in none of ``controls``."""
     seen: set[str] = set()
     for control in controls:
         seen |= control
-    return sorted(way_back - seen)
+    return sorted(session - seen)
 
 
 _TIMER_FIELD = re.compile(r"(\w+)=(\S*)")
@@ -797,20 +691,16 @@ def file_times(text: str) -> dict[str, tuple[float, float]]:
     return found
 
 
-def timer_run_counts(
-    run: Mapping[str, Any], lower: float, switch: float | None = None
-) -> bool:
+def timer_run_counts(run: Mapping[str, Any], lower: float) -> bool:
     """Whether ``run`` (one of :func:`timer_runs`) may explain a change: it
-    started at or after ``lower`` and, given the time ``switch`` a way back's
-    switch ended, after that switch (:func:`after_switch`), it has ended, and
-    its timer triggered it, as the timer's last trigger came when the run
-    started. A run something else started, one still going, one from before
-    ``lower``, or one the hidden root's PID 1 started before the switch
-    explains nothing."""
+    started at or after ``lower``, it has ended, and its timer triggered it,
+    as the timer's last trigger came when the run started. A run something
+    else started, one still going, or one from before ``lower`` explains
+    nothing. After a session the decoy boots cold, so its PID 1 reports no
+    run of the hidden root's."""
     last = run.get("last")
     return (
         run["start"] >= lower
-        and (switch is None or after_switch(run["start"], switch))
         and run["end"] is not None
         and last is not None
         and abs(last - run["start"]) <= TIMER_SLACK
@@ -824,29 +714,23 @@ def timer_explained(
     """The paths of ``paths`` a run of the decoy's own timer explains, each
     with the unit or timer that explains it. ``timers`` is what the gate took
     of the decoy's timers right after the listing of the changes: ``lower``,
-    the time from which a run counts (the hidden session's last mark, for a
-    way back), ``since``, the time the listing counts changes from (right
-    before the entry, for a way back), for a way back ``switch``, the time
-    its switch's last step ended (:meth:`Gate.switch_of`), ``runs``
+    the time from which a run counts, ``since``, the time the listing counts
+    changes from (right before the entry, for a session), ``runs``
     (:func:`timer_runs`), ``times`` (:func:`file_times`) and ``reruns``, the
     paths each unit changed when the gate started it once more by hand and
     nothing else changed in the quiet times around that start
     (:func:`rerun_changes`).
 
-    A path counts as a run's when that run counts (:func:`timer_run_counts`,
-    bounded by ``switch``), the path's inode changed while it ran, its
+    A path counts as a run's when that run counts (:func:`timer_run_counts`),
+    the path's inode changed while it ran, its
     contents last changed before ``since`` or while the unit ran, and either
     the unit's run by hand changed the path too, or the path is the stamp of
     the run's persistent timer, dated at its trigger. A path with no times,
     one no counting run changed, one changed only outside the run of the
     unit, or one whose contents changed after ``since`` but outside the run,
     is not explained: a write of the session or of NAILS on the decoy disk
-    shows. A way back whose switch's time is unknown (``switch`` given as
-    None) has nothing explained."""
-    if "switch" in timers and timers["switch"] is None:
-        return {}
+    shows."""
     lower = float(timers.get("lower") or 0.0)
-    switch = timers.get("switch")
     since = timers.get("since")
     runs = timers.get("runs") or []
     times = timers.get("times") or {}
@@ -857,7 +741,7 @@ def timer_explained(
             continue
         changed, modified = times[path]
         for run in runs:
-            if not timer_run_counts(run, lower, switch):
+            if not timer_run_counts(run, lower):
                 continue
             start, end = run["start"], run["end"]
             if not start - TIMER_SLACK <= changed <= end + TIMER_SLACK:
@@ -909,11 +793,11 @@ def rerun_changes(out: str, mount_points: Iterable[str] = ()) -> list[str]:
 def decoy_reference(
     controls: Mapping[str, set[str]], explained: Mapping[str, Mapping[str, str]]
 ) -> list[set[str]]:
-    """What each plain soft-reboot changed, as the reference of the ways back:
-    a path a run of the decoy's own timer explains in a control
-    (``explained``, by the control's label) is left out of that control
-    unless another control changed it as well, so that a timer's chance run
-    in a control does not widen what a way back may change."""
+    """What each control changed, as the reference of the sessions: a path a
+    run of the decoy's own timer explains in a control (``explained``, by the
+    control's label) is left out of that control unless another control
+    changed it as well, so that a timer's chance run in a control does not
+    widen what a session may change."""
     reference = []
     for label, paths in controls.items():
         others: set[str] = set()
@@ -931,21 +815,20 @@ def disk_listing(since: str) -> str:
     """The guest command that lists every file and folder on the decoy's disk
     mounts whose contents or inode (its labels among the extended attributes)
     changed since the wall clock ``since`` (a number, or a shell expansion
-    of one), the hidden volume and the gate's bind left out."""
+    of one), the hidden volume left out."""
     return disk_find(f"\\( -newerct @{since} -o -newermt @{since} \\) -print")
 
 
 def disk_find(tests: str) -> str:
     """The guest command that runs ``find`` with ``tests`` on each of the
-    decoy's disk mounts, the hidden volume and the gate's bind left out, and
-    sorts what it prints. find does not stop at another device, as ``-xdev``
-    would at each btrfs subvolume nested in the mount without a mount of its
-    own (arch-boxes's ``/var/lib/portables``, ``/var/lib/machines`` and
+    decoy's disk mounts, the hidden volume left out, and sorts what it
+    prints. find does not stop at another device, as ``-xdev`` would at each
+    btrfs subvolume nested in the mount without a mount of its own
+    (arch-boxes's ``/var/lib/portables``, ``/var/lib/machines`` and
     ``/swap``): it leaves out each mount point below the mount whose device
     is not the mount's own, so it reads no other filesystem, and reads on
-    through a bind of the same filesystem (the gate's own bind of
-    :data:`UTAB_BIND`), as ``-xdev`` did. A mount whose device it cannot
-    read it neither prunes nor passes over: it prints a
+    through a bind of the same filesystem, as ``-xdev`` did. A mount whose
+    device it cannot read it neither prunes nor passes over: it prints a
     :data:`WALK_ERROR` line, which fails the reading (:func:`walk_errors`).
     Globbing is off (``set -f``), so a mount point named with glob characters
     is the one mount point, and its characters are escaped for ``-path``."""
@@ -953,7 +836,7 @@ def disk_find(tests: str) -> str:
         "set -f; mounts=$(findmnt -rn -o TARGET); "
         "findmnt -rn -o TARGET,FSTYPE | while read -r target fstype; do "
         f'case "$fstype" in {"|".join(DISK_FSTYPES)}) ;; *) continue ;; esac; '
-        f'case "$target" in {HIDDEN}|{HIDDEN}/*|{UTAB_BIND}) continue ;; esac; '
+        f'case "$target" in {HIDDEN}|{HIDDEN}/*) continue ;; esac; '
         f'dev=$(stat -c %d "$target") || {{ echo "{WALK_ERROR} $target"; continue; }}; '
         "set --; for m in $mounts; do "
         '[ "$m" = "$target" ] && continue; '
@@ -1017,15 +900,15 @@ def update_state(text: str) -> str:
     )
 
 
-def same_state(way_back: str | None, control: str | None) -> bool:
-    """Whether a control taken in the update state ``control`` counts for a way
-    back from the state ``way_back`` (each :func:`update_state`): only when
-    both are known and the same."""
+def same_state(session: str | None, control: str | None) -> bool:
+    """Whether a control taken in the update state ``control`` counts for a
+    session entered from the state ``session`` (each :func:`update_state`):
+    only when both are known and the same."""
     return (
-        way_back is not None
+        session is not None
         and control is not None
-        and "unknown" not in way_back
-        and way_back == control
+        and "unknown" not in session
+        and session == control
     )
 
 
@@ -1033,10 +916,11 @@ def gone_names(
     before: set[str], after: set[str], controls: Iterable[tuple[set[str], set[str]]]
 ) -> list[str]:
     """The names on the decoy disk (each :func:`changed_paths` of a listing of
-    every name) that were there before a way back's entry and are gone after
-    it, but those a plain soft-reboot also took away (``controls``, each the
-    names before and after it): a file deleted on the decoy shows only in its
-    folder's times, which a plain soft-reboot may change as well."""
+    every name) that were there before a session's entry and are gone after
+    its power-off and the cold boot, but those a control also took away
+    (``controls``, each the names before and after it): a file deleted on the
+    decoy shows only in its folder's times, which a plain soft-reboot or a
+    power cycle may change as well."""
     taken: set[str] = set()
     for was, now in controls:
         taken |= was - now
@@ -1057,7 +941,7 @@ def partition_hashes(text: str) -> dict[str, str]:
 def partition_problems(
     before: Mapping[str, str], after: Mapping[str, str]
 ) -> list[str]:
-    """What changed after a way back on the partitions that held a digest
+    """What changed after a session on the partitions that held a digest
     before its entry (:func:`partition_hashes`): one whose bytes differ, one
     mounted since, or one gone."""
     problems = []
@@ -1098,11 +982,11 @@ def fat_problems(
     before: Mapping[str, Mapping[str, str]], after: Mapping[str, Mapping[str, str]]
 ) -> list[str]:
     """What changed on the FAT filesystems mounted before an entry and after
-    its way back (:func:`fat_files`): one mounted on one side alone, a file
+    its session (:func:`fat_files`): one mounted on one side alone, a file
     whose contents differ, and a file or folder that came or went."""
     problems = [
         f"{mount} is mounted only "
-        + ("before the entry" if mount in before else "after the way back")
+        + ("before the entry" if mount in before else "after the session")
         for mount in sorted(set(before) ^ set(after))
     ]
     for mount in sorted(set(before) & set(after)):
@@ -1139,68 +1023,6 @@ def record_problems(before: Mapping[str, int], after: Mapping[str, int]) -> list
             problems.append(f"{path} is gone")
         elif after[path] < size:
             problems.append(f"{path} shrank from {size} to {after[path]} bytes")
-    return problems
-
-
-def stream_listed(text: str) -> set[str]:
-    """The stream files :data:`JOURNAL_STREAMS` listed, each as its ``f
-    <path>`` entry of /run."""
-    return {
-        f"f {STREAMS_DIR}/{words[1]}"
-        for words in (line.split() for line in text.splitlines())
-        if len(words) >= 2 and words[0] == "file"
-    }
-
-
-def stream_residue(
-    added: Iterable[str], streams: Mapping[str, Any] | None
-) -> list[str]:
-    """The stream files among ``added`` (entries of /run a way back added)
-    that are not the decoy's: every one where the gate read no streams
-    (``streams`` None), and otherwise each that the reading did not list or
-    found a problem with (``streams``: ``listed`` and ``problems``)."""
-    found = []
-    for entry in sorted(added):
-        if not entry.startswith(f"f {STREAMS_DIR}/"):
-            continue
-        if (
-            streams is None
-            or entry not in streams["listed"]
-            or entry in streams["problems"]
-        ):
-            found.append(entry)
-    return found
-
-
-def stream_problems(text: str, own_prefixes: Iterable[str] = ()) -> dict[str, str]:
-    """The stream files of :data:`JOURNAL_STREAMS` that are not the decoy's,
-    by their ``f <path>`` entry of /run, each with why: one whose socket the
-    decoy's journald does not hold open, one that names no unit, one of a
-    unit that does not run (:data:`RUNNING_STATES`), and one of a unit whose
-    name starts with one of ``own_prefixes`` (NAILS's)."""
-    held: set[str] = set()
-    files: dict[str, tuple[str, str]] = {}
-    for line in text.splitlines():
-        words = line.split()
-        if len(words) == 2 and words[0] == "held":
-            held.add(words[1])
-        elif len(words) == 4 and words[0] == "file":
-            files[words[1]] = (words[2], words[3])
-        elif words and words[0] == "file":
-            files[words[1] if len(words) > 1 else ""] = ("-", "-")
-    prefixes = tuple(own_prefixes)
-    problems = {}
-    for name, (unit, state) in files.items():
-        inode = name.rpartition(":")[2]
-        entry = f"f {STREAMS_DIR}/{name}"
-        if inode not in held:
-            problems[entry] = "the decoy's journald holds no such stream"
-        elif unit == "-":
-            problems[entry] = "it names no unit"
-        elif prefixes and unit.startswith(prefixes):
-            problems[entry] = f"it is NAILS's {unit}"
-        elif state not in RUNNING_STATES:
-            problems[entry] = f"its unit {unit} does not run ({state})"
     return problems
 
 
@@ -1263,125 +1085,6 @@ def wall_of(marker: Mapping[str, Any]) -> float | None:
         return None
 
 
-def carried_records(
-    entries: Iterable[Mapping[str, Any]],
-    late: str,
-    last_serial: int | None,
-    switch_us: int | None,
-    reached: int | None,
-) -> dict[str, list[str]]:
-    """What the decoy's journal after a way back holds of what the hidden root
-    sent to journald's sockets once its own journald had stopped, which the
-    soft-reboot keeps open for the decoy's journald to read (entries as
-    :func:`selinux_gate.journal_entries` reads them):
-
-    - ``late``: the lines of the gate's late writer, by its marker ``late``;
-    - ``audit``: the audit records numbered up to ``last_serial``, the hidden
-      root's last before the switch's last step ended;
-    - ``datagram``: the syslog and native lines the kernel took in before
-      ``switch_us``, the wall clock of that end in microseconds;
-    - ``stream``: the lines of a standard output stream of a process numbered
-      ``reached`` or higher, the numbers the hidden session gave out after the
-      gate pushed the counter there.
-
-    A bound that is None judges nothing. The late writer's own records (its
-    unit's stop, say) are left out of the other three."""
-    found: dict[str, list[str]] = {
-        "late": [],
-        "audit": [],
-        "datagram": [],
-        "stream": [],
-    }
-    for entry in entries:
-        message = str(entry.get("msg", ""))
-        transport = str(entry.get("transport", ""))
-        text = (
-            f"{transport} {entry.get('who', '')}[{entry.get('pid')}] "
-            f"sent {entry.get('sent')}: {message[:200]}"
-        )
-        if late in message:
-            found["late"].append(text)
-            continue
-        if f"{LATE_UNIT}-" in message:
-            continue
-        serial, sent, pid = entry.get("auditId"), entry.get("sent"), entry.get("pid")
-        if transport == "audit":
-            if (
-                last_serial is not None
-                and isinstance(serial, int)
-                and serial <= last_serial
-            ):
-                found["audit"].append(text)
-        elif transport in ("syslog", "journal"):
-            if switch_us is not None and isinstance(sent, int) and sent < switch_us:
-                found["datagram"].append(text)
-        elif transport == "stdout":
-            if reached is not None and isinstance(pid, int) and pid >= reached:
-                found["stream"].append(text)
-    return found
-
-
-_UNIT_STOP = re.compile(r"type=1131 .*\bunit=([^ ']+)")
-
-
-def stopped_after(
-    records: Iterable[Mapping[str, Any]], first: str, then: str
-) -> bool | None:
-    """Whether the kernel log has the stop of unit ``then`` after that of unit
-    ``first`` (PID 1's audit records of a unit's stop, by unit name without
-    its suffix), or None when it lacks either."""
-    seen: dict[str, int] = {}
-    for record in sorted(records, key=lambda r: int(r["seq"])):
-        match = _UNIT_STOP.search(str(record["msg"]))
-        if match:
-            seen.setdefault(match.group(1), int(record["seq"]))
-    if first not in seen or then not in seen:
-        return None
-    return seen[then] > seen[first]
-
-
-#: The decoy's service manager opening journald's socket, its /dev/log
-#: socket or its audit socket.
-_REOPENED = re.compile(
-    r"systemd\[1\]: Listening on systemd-journald(-dev-log|-audit)?\.socket\b"
-)
-
-
-def reopened_sockets(records: Iterable[Mapping[str, Any]], after: int) -> list[str]:
-    """The kernel log's lines, past record ``after``, of a service manager
-    opening one of journald's sockets: a plain soft-reboot carries them
-    listening, and the decoy's start logs none."""
-    return [
-        str(record["msg"])
-        for record in sorted(records, key=lambda r: int(r["seq"]))
-        if int(record["seq"]) > after and _REOPENED.search(str(record["msg"]))
-    ]
-
-
-def socket_identity(listing: str) -> list[str]:
-    """The lines of a :data:`JOURNAL_SOCKETS` listing, without blanks."""
-    return [line.strip() for line in listing.splitlines() if line.strip()]
-
-
-def same_sockets(boot: Sequence[str], now: Sequence[str]) -> bool:
-    """Whether ``now`` names the very sockets ``boot`` did, with the same
-    labels and units' start times: journald's native socket found and every
-    line equal."""
-    return (
-        any(line.startswith("socket /run/systemd/journal/socket ") for line in boot)
-        and list(boot) == list(now)
-    )
-
-
-def pid_range(pid: int) -> tuple[int, int]:
-    """The power-of-two range a process number falls in, as the forensic
-    oracle keys one: 512 to 1023 for 700."""
-    if pid < 1:
-        return (0, 0)
-    low = 1 << (pid.bit_length() - 1)
-    return (low, 2 * low - 1)
-
-
 def zram_shape(state: str) -> list[str]:
     """What :data:`ZRAM_STATE` read of the zram devices, their swap and
     zram-generator's units, without what use changes: each device's state,
@@ -1436,7 +1139,7 @@ def decoy_zram_failures(
 def zram_marker_counts(text: str) -> dict[str, int | None]:
     """The marker counts the zram probe printed, ``/dev/zramN=count`` each, by
     device and the phase before it (``held``, ``stopped``, or none after a
-    way back): ``None`` where the count is not a number."""
+    session): ``None`` where the count is not a number."""
     counts: dict[str, int | None] = {}
     phase = ""
     for line in text.splitlines():
@@ -1447,168 +1150,6 @@ def zram_marker_counts(text: str) -> dict[str, int | None]:
             device, _, count = line.partition("=")
             counts[phase + device] = int(count) if count.isdigit() else None
     return counts
-
-
-def getty_logins(records: Sequence[Mapping[str, Any]]) -> dict[str, int]:
-    """The process number each console's unit wrote into a wtmp at the last
-    start in it: the first record of each line after the last boot record
-    that a console's unit (``INIT_PROCESS``, systemd's for kmscon and for a
-    getty) or a getty (``LOGIN_PROCESS``) writes."""
-    boots = [i for i, r in enumerate(records) if r.get("type") == "BOOT_TIME"]
-    if not boots:
-        return {}
-    found: dict[str, int] = {}
-    for record in records[boots[-1] + 1 :]:
-        kind = record.get("type")
-        if kind in ("INIT_PROCESS", "LOGIN_PROCESS") and record.get("line"):
-            found.setdefault(str(record["line"]), int(record.get("pid") or 0))
-    return found
-
-
-def getty_problems(
-    cold: Mapping[str, int], back: Mapping[str, int], reached: int | None
-) -> list[str]:
-    """Why the consoles' numbers after a way back (``back``, by unit or by wtmp
-    line) do not read as a cold boot's (``cold``, the same keys): each must be
-    there, below ``reached``, the counter the session pushed, and in the
-    power-of-two range the cold boot gave it. Empty when they do."""
-    if not cold:
-        return ["the cold boot ran no console unit to measure by"]
-    problems: list[str] = []
-    if reached is None:
-        problems.append("the session's counter was not read")
-    for key, number in cold.items():
-        now = back.get(key)
-        if now is None:
-            problems.append(f"{key} had {number} at the cold boot, none after it")
-            continue
-        if reached is not None and now >= reached:
-            problems.append(f"{key} is {now}, not below the {reached} it reached")
-        if pid_range(now) != pid_range(number):
-            problems.append(
-                f"{key} is {now}, in {pid_range(now)}; the cold boot gave it "
-                f"{number}, in {pid_range(number)}"
-            )
-    return problems
-
-
-_RUN_ID = re.compile(r"[0-9a-f]{12,}")
-_RUN_NUMBER = re.compile(r"\d+")
-
-
-def run_entries(listing: str) -> set[str]:
-    """The entries of a :data:`RUN_FIND` listing, each as ``<type> <path>``."""
-    return {line.strip() for line in listing.splitlines() if " /run/" in line}
-
-
-def run_shape(entry: str) -> str:
-    """An entry of /run with its numbers and identifiers as ``#``: the shape
-    the decoy's own start gives a new journal stream, session or unit file at
-    every switch, whatever its number."""
-    return _RUN_NUMBER.sub("#", _RUN_ID.sub("#", entry))
-
-
-def run_residue(
-    before: set[str],
-    after: set[str],
-    controls: Iterable[tuple[set[str], set[str]]],
-    pieces: Iterable[str] = (),
-    own: Iterable[str] = (),
-) -> list[str]:
-    """What a way back left in /run: the entries after it that /run did not
-    hold right before the entry, but those of a shape that a plain
-    soft-reboot also added (``controls``, each its /run before and after),
-    the reconcile step's ``pieces`` that stayed, with what they hold and
-    the folders that hold them, which a check of their own judges, and the
-    invocation links of the decoy's own runs after the switch (``own``,
-    :func:`decoy_invocations`)."""
-    mine = set(own)
-    shapes: set[str] = set()
-    for was, now in controls:
-        shapes |= {run_shape(entry) for entry in now - was}
-    return sorted(
-        entry
-        for entry in after - before
-        if run_shape(entry) not in shapes
-        and not of_pieces(entry, pieces)
-        and entry not in mine
-    )
-
-
-def invocation_reading(entries: Iterable[str]) -> str:
-    """The guest command that reads, for each invocation link among
-    ``entries`` (``<type> <path>``), its target and the unit's invocation ID,
-    last start and unit file as the decoy's PID 1 reports them."""
-    units = sorted(
-        entry[len("l " + INVOCATION_LINK) :]
-        for entry in entries
-        if entry.startswith("l " + INVOCATION_LINK)
-    )
-    return "".join(
-        f"u={shlex.quote(unit)}; echo \"unit=$u "
-        f'link=$(readlink {shlex.quote(INVOCATION_LINK + unit)}) '
-        'id=$(systemctl show -P InvocationID "$u") '
-        'start=$(systemctl show -P InactiveExitTimestamp --timestamp=unix "$u") '
-        'file=$(systemctl show -P FragmentPath "$u")"; '
-        for unit in units
-    )
-
-
-def after_switch(start: float, switch: float | None) -> bool:
-    """Whether a run whose start PID 1 reports as ``start`` began after the
-    switch whose last step ended at ``switch`` (``switchUs`` of
-    :meth:`Gate.carried`, in seconds), and so is a run of the decoy's PID 1,
-    not of the hidden root's. PID 1 gives a start to the second, cut down, and
-    the switch's time comes from a marker's clock: a run counts only from
-    :data:`TIMER_SLACK` after the switch. On these images the decoy's PID 1
-    starts its first units about one to one and a half seconds after the
-    switch, and the runs a way back counts start 1.7 seconds or more after
-    it. A run that starts sooner counts as the session's, which fails closed.
-    Without the switch's time, no run counts."""
-    return switch is not None and start >= switch + TIMER_SLACK
-
-
-def decoy_invocations(text: str, switch: float | None) -> set[str]:
-    """The invocation links of :func:`invocation_reading`'s output that are
-    the decoy's own: each leads to the invocation ID the decoy's PID 1 gives
-    its unit now, that run started after the switch (:func:`after_switch`),
-    and the unit is none of NAILS's (:data:`NAILS_UNITS`) and has its unit
-    file outside /run. A link that leads elsewhere, to a run the hidden root's
-    PID 1 started before the switch, to a run of NAILS's own unit, or of a unit
-    whose file the session could have written in /run or that has none, is
-    not."""
-    own = set()
-    for line in text.splitlines():
-        fields = dict(_TIMER_FIELD.findall(line))
-        unit, link, ident = fields.get("unit"), fields.get("link"), fields.get("id")
-        start = _unix_time(fields.get("start", ""))
-        path = fields.get("file", "")
-        if (
-            unit
-            and not unit.startswith(NAILS_UNITS)
-            and ident
-            and re.fullmatch(r"[0-9a-f]{32}", ident)
-            and link == ident
-            and start is not None
-            and after_switch(start, switch)
-            and path.startswith("/")
-            and not path.startswith("/run/")
-        ):
-            own.add(f"l {INVOCATION_LINK}{unit}")
-    return own
-
-
-def of_pieces(entry: str, pieces: Iterable[str]) -> bool:
-    """Whether a /run entry (``<type> <path>``, or a path) is one of the
-    reconcile step's ``pieces``, lies below one, or is a folder that holds
-    one."""
-    path = entry.split(" ", 1)[-1].split(" -> ", 1)[0]
-    for piece in pieces:
-        if path == piece or path.startswith(piece + "/"):
-            return True
-        if piece.startswith(path + "/"):
-            return True
-    return False
 
 
 _ARG = re.compile(r"a(\d+)")
@@ -1679,16 +1220,17 @@ class Gate:
     The class attributes are what another family's gate sets otherwise
     (``arch_gate.ArchGate``): the shares the driver mounts, the script that
     mounts the hidden volume, the warnings of the harness that check gives on
-    the prepared decoy, and the name of the kernel's security state the way
-    back must leave as it was. Such a gate also overrides the methods that
-    read SELinux, and sets ``zram`` where its image sets up no zram."""
+    the prepared decoy, and the name of the kernel's security state the
+    decoy's boot after a session must show as it was before the entry. Such a
+    gate also overrides the methods that read SELinux, and sets ``zram`` where
+    its image sets up no zram."""
 
     shares: Sequence[tuple[str, str]] = SHARES
     hidden_root: str = HIDDEN_ROOT
     harness_warnings: Mapping[str, str] = HARNESS_WARNINGS
     security_state_name = "the decoy's SELinux booleans"
     # The files each session writes that must not be on the decoy after its
-    # way back.
+    # power-off.
     session_files: Sequence[str] = SESSION_FILES
     # What the warnings on the prepared decoy may come from, as the clean
     # check's name says it.
@@ -1698,14 +1240,12 @@ class Gate:
         self,
         vm: Any,
         session: Any,
-        utab: Any,
         records: Any,
         settings: dict[str, Any],
         out_dir: str,
     ) -> None:
         self.vm = vm
         self.session = session
-        self.utab = utab
         self.records = records
         self.settings = settings
         self.out_dir = out_dir
@@ -1732,36 +1272,22 @@ class Gate:
         # The mounts each switch's listing of changes could not read the
         # device of (:func:`walk_errors`), by its label.
         self.walk_failures: dict[str, list[str]] = {}
+        # What the decoy's own timers did in the boot of each comparison of
+        # the decoy disk (:meth:`decoy_timers`), by its label.
         self.timers: dict[str, dict[str, Any]] = {}
         # Every name on the decoy disk before and after each switch, by its
         # label (None where the gate could not read them).
         self.names: dict[str, tuple[set[str] | None, set[str] | None]] = {}
-        # The update state (:data:`NEEDS_UPDATE`) right before each switch:
-        # a control's before its soft-reboot, a way back's before its entry.
+        # The update state (:data:`NEEDS_UPDATE`) right before each switch: a
+        # control's before its soft-reboot or power cycle, a session's before
+        # its entry.
         self.update_states: dict[str, str] = {}
-        # The journal stream files after each way back that are not the
-        # decoy's (:func:`stream_problems`), None where they were not read.
-        self.streams: dict[int, dict[str, Any] | None] = {}
-        # /run before and after each switch, by its label, and the reconcile
-        # step's pieces that stayed after each way back.
-        self.runs: dict[str, tuple[set[str], set[str]]] = {}
-        self.pieces: dict[int, list[str]] = {}
-        # What the decoy's PID 1 reported of each invocation link that was new
-        # after a way back (:func:`invocation_reading`), by its label.
-        self.run_invocations: dict[str, str] = {}
-        # The failed units a plain soft-reboot left, which a way back may leave
-        # too, with why.
+        # The failed units a plain soft-reboot left, which the decoy's boot
+        # after a session may show too, with why.
         self.allowed_failed: dict[str, str] = dict(SOFT_REBOOT_FAILURES)
-        # The consoles' numbers at the cold boot the first entry starts from, by
-        # unit and by the wtmp line each wrote.
-        self.cold_units: dict[str, int] = {}
-        self.cold_lines: dict[str, int] = {}
-        # journald's sockets at the cold boot (:data:`JOURNAL_SOCKETS`).
-        self.cold_sockets: list[str] = []
-        # The zram devices, their swap and units at that cold boot.
+        # The zram devices, their swap and units at the cold boot the first
+        # entry starts from.
         self.cold_zram = ""
-        # The process number each session pushed the counter to.
-        self.reached: dict[int, int | None] = {}
         # Whether the kernel records the programs run from runtime data
         # (:data:`EXEC_RULES`), from which boot on, and the gate's own runs of
         # one, each by the label in its path.
@@ -1962,12 +1488,6 @@ class Gate:
         )
         return seq
 
-    def seq_of(self, label: str) -> int | None:
-        for marker in self.boots[self.boot]["markers"]:
-            if marker["label"] == label:
-                return marker["seq"]
-        return None
-
     def read_audit_log(self) -> None:
         """What auditd wrote of this boot while it ran: the kernel gives a
         running auditd every audit record instead of its log, so the denials
@@ -2095,13 +1615,33 @@ class Gate:
             cmdline,
         )
 
-    def wait_reconcile(self) -> None:
-        self.sh(
-            "reconcile-wait",
-            "timeout 90 bash -c 'while test -e /run/overlay-runtime-boot; "
-            "do sleep 1; done'; systemctl is-system-running --wait; true",
-            150,
-        )
+    def end(self, trigger: str, label: str) -> str:
+        """Follow a session's end to its power-off, with QEMU paused and the
+        disk kept, then the cold boot of the same disk (``power_off``); the
+        place after it, or ``lost``."""
+        console_from = len(self.vm.full_console_log)
+        try:
+            power_off.follow_power_off(self.vm, trigger, label)
+            power_off.boot_again(self.vm, label)
+        except Exception as error:  # noqa: BLE001 - recorded, the run stops
+            lines = self.vm.full_console_log[console_from:]
+            self.boots[self.boot]["console"].append(
+                {"label": label, "lines": lines[-400:]}
+            )
+            self.check(
+                f"{label}: the machine powers off and boots again", False, str(error)
+            )
+            self.lost = True
+            return "lost"
+        self.new_boot(label)
+        btime = self.vm.succeed("awk '$1 == \"btime\" {print $2}' /proc/stat").strip()
+        self.boots[self.boot]["btime"] = int(btime) if btime.isdigit() else 0
+        self.prepare()
+        fstype = self.vm.execute("findmnt -no FSTYPE /", timeout=60)[1].strip()
+        return "hidden" if fstype == "overlay" else "decoy"
+
+    def settle(self) -> None:
+        self.sh("settle", "systemctl is-system-running --wait; true", 150)
 
     # --- facts of a root -------------------------------------------------
 
@@ -2180,70 +1720,18 @@ class Gate:
         self.facts[f"records.{label}"] = capture.as_dict()
         return capture
 
-    def run_listing(self, label: str) -> set[str]:
-        """/run at every depth (:data:`RUN_FIND`), kept as a fact."""
-        listing = self.fact(f"run-{label}", f"{RUN_FIND} | sort", 300)
-        return run_entries(listing)
-
-    def unit_trees(self, label: str) -> str:
-        """The udev rules and runtime units in /run, each with its type."""
-        return self.fact(
-            f"unit-trees-{label}",
-            "for d in " + " ".join(RUN_UNIT_TREES) + "; do "
-            'test -e "$d" || { echo "absent $d"; continue; }; '
-            "find \"$d\" -xdev -mindepth 1 -printf '%y %p -> %l\\n'; done | sort",
-        )
-
     def booleans(self, label: str) -> str:
-        """The kernel's security state a session could change and a way back
-        would keep (:attr:`security_state_name`): here the SELinux booleans
-        the kernel's policy holds now."""
+        """The kernel's security state a session could change, which the
+        decoy's boot after it must show as before the entry
+        (:attr:`security_state_name`): here the SELinux booleans the kernel's
+        policy holds now."""
         return self.fact(f"booleans-{label}", "getsebool -a")
-
-    def getty_numbers(self, label: str, units: Iterable[str] = ()) -> dict[str, int]:
-        """The main process numbers of the units of the decoy's consoles
-        (:data:`GETTY_UNITS`): at the cold boot those that run once its start
-        has settled, and after a way back those same ``units``, each given a
-        minute to start."""
-        wanted = list(units)
-        if not wanted:
-            listed = self.fact(
-                f"getty-units-{label}",
-                "timeout 120 systemctl is-system-running --wait >/dev/null 2>&1; "
-                "systemctl list-units --type=service --state=active --plain "
-                "--no-legend " + " ".join(f"'{u}'" for u in GETTY_UNITS),
-            )
-            wanted = [
-                line.split()[0]
-                for line in listed.splitlines()
-                if line.split() and line.split()[0].endswith(".service")
-            ]
-        numbers: dict[str, int] = {}
-        for unit in wanted:
-            status, out = self.vm.execute(
-                f"timeout 60 bash -c 'until systemctl is-active -q {unit}; "
-                f"do sleep 1; done'; systemctl show -P MainPID {unit}",
-                timeout=120,
-            )
-            words = out.split()
-            if status == 0 and words and words[-1].isdigit() and int(words[-1]) > 0:
-                numbers[unit] = int(words[-1])
-        self.facts[f"getty-numbers-{label}"] = numbers
-        return numbers
-
-    def initramfs(self) -> str:
-        return self.fact(
-            "run-initramfs",
-            "test -e /run/initramfs || { echo absent; exit 0; }; "
-            "find /run/initramfs -xdev -printf '%y %m %s %p\\n' | sort; "
-            "find /run/initramfs -xdev -type f -exec sha256sum {} + | sort",
-        )
 
     def disk_changes(self, label: str, since: str) -> set[str]:
         """Every file and folder on the decoy's disk mounts whose contents or
         inode (its labels among the extended attributes) changed since the
-        wall clock ``since``: the hidden volume and the gate's bind left out,
-        and the record files the records checks judge."""
+        wall clock ``since``: the hidden volume left out, and the record
+        files the records checks judge."""
         listing = self.fact(f"disk-changes-{label}", disk_listing(since), 600)
         errors = walk_errors(listing)
         if errors:
@@ -2254,9 +1742,8 @@ class Gate:
 
     def other_mounts(self) -> list[str]:
         """The mount points find lists with the times of the filesystem mounted
-        there: those of other filesystems than the decoy's disk mounts, the
-        hidden volume's and the gate's bind. The roots of the decoy's own stay
-        listed."""
+        there: those of other filesystems than the decoy's disk mounts and the
+        hidden volume's. The roots of the decoy's own stay listed."""
         return [
             target
             for target, _, fstype in (
@@ -2264,20 +1751,19 @@ class Gate:
                 for line in self.vm.succeed("findmnt -rn -o TARGET,FSTYPE").splitlines()
             )
             if fstype not in DISK_FSTYPES
-            or target in (HIDDEN, UTAB_BIND)
+            or target == HIDDEN
             or target.startswith(HIDDEN + "/")
         ]
 
     def decoy_timers(self, label: str, lower: float, since: str) -> None:
-        """What the decoy's own timers did around the switch of ``label``,
-        taken right after the listing of its changes on the decoy disk since
+        """What the decoy's own timers did in the boot of ``label``, taken
+        right after the listing of its changes on the decoy disk since
         ``since``: the last run of each that PID 1 reports, once every run
         started since ``lower`` has ended (two minutes at most), the times of
         each path the listing has that no control taken so far has, and, for
-        each unit whose counting run (:func:`timer_run_counts`, not yet bounded
-        by the switch, whose time the gate reads later) held such a change, the
-        paths that unit changed when the gate started it once more by hand
-        (:func:`rerun_changes`; :func:`timer_explained` reads them)."""
+        each unit whose counting run (:func:`timer_run_counts`) held such a
+        change, the paths that unit changed when the gate started it once more
+        by hand (:func:`rerun_changes`; :func:`timer_explained` reads them)."""
         runs, now = timer_runs(self.fact(f"decoy-timers-{label}", DECOY_TIMERS))
         going = sorted(
             {
@@ -2357,6 +1843,7 @@ class Gate:
             "times": times,
             "reruns": reruns,
         }
+
     def disk_names(self, label: str) -> set[str] | None:
         """Every name on the decoy's disk mounts, as :meth:`disk_changes`
         reads them (:func:`changed_paths`), sent packed, as they are many;
@@ -2399,10 +1886,11 @@ class Gate:
         return None
 
     def before_disk(self, n: int) -> dict[str, Any]:
-        """What way back ``n`` is held to on the decoy disk, read right before
-        its entry (:meth:`way_back_disk` reads the same after it): its names,
-        the bytes of its partitions that no filesystem is mounted from, the
-        files of its FAT filesystems and the sizes of its record files."""
+        """What session ``n`` is held to on the decoy disk, read right before
+        its entry (:meth:`after_disk` reads the same after the session's
+        power-off and the cold boot): what its automount points mount, its
+        names, the bytes of its partitions that no filesystem is mounted from,
+        the files of its FAT filesystems and the sizes of its record files."""
         automounts = automounts_mounted(
             self.fact(f"automounts-before-{n}", AUTOMOUNTS, again=True)
         )
@@ -2419,8 +1907,8 @@ class Gate:
         }
 
     def session_files_left(self, n: int) -> None:
-        """None of the files session ``n`` wrote is on the decoy after its way
-        back: the canaries and :attr:`session_files`."""
+        """None of the files session ``n`` wrote is on the decoy after its
+        power-off: the canaries and :attr:`session_files`."""
         files = [f"/{t}/{distro_checks.canary_name(t)}-{n}" for t in CANARY_TREES]
         on_decoy = self.fact(
             f"session-files-{n}",
@@ -2430,29 +1918,30 @@ class Gate:
             "grep -nx '# gate' /etc/protocols; true",
         )
         self.check(
-            f"way back {n}: none of the session's files is on the decoy",
+            f"after session {n}: none of the session's files is on the decoy",
             not on_decoy,
             on_decoy,
         )
 
-    def way_back_disk(self, n: int, state: Mapping[str, Any]) -> None:
-        """What way back ``n`` left on the decoy disk, read right after it as
-        before its entry (``state``): its changes since the entry, its names,
-        the bytes of its partitions that no filesystem is mounted from, the
-        files of its FAT filesystems and the sizes of its record files. Its
-        automount points are looked up first (:data:`AUTOMOUNTS`)."""
+    def after_disk(self, n: int, state: Mapping[str, Any]) -> None:
+        """What session ``n``, its power-off and the cold boot after it left on
+        the decoy disk, read right after that boot as before its entry
+        (``state``): its changes since the entry, its names, the bytes of its
+        partitions that no filesystem is mounted from, the files of its FAT
+        filesystems and the sizes of its record files. Its automount points
+        are looked up first (:data:`AUTOMOUNTS`)."""
         automounts = automounts_mounted(
             self.fact(f"automounts-after-{n}", AUTOMOUNTS, again=True)
         )
         self.check(
-            f"way back {n}: each automount point of the decoy's disks has a "
+            f"after session {n}: each automount point of the decoy's disks has a "
             "filesystem of the type it had before the entry mounted when the "
             "gate compares",
             automounts == state["automounts"],
             {"before": state["automounts"], "after": automounts},
         )
-        self.disk_changes(f"way-back-{n}", state["since"])
-        self.names[f"way-back-{n}"] = (state["names"], self.disk_names(f"after-{n}"))
+        self.disk_changes(f"session-{n}", state["since"])
+        self.names[f"session-{n}"] = (state["names"], self.disk_names(f"after-{n}"))
         partitions = partition_hashes(
             self.fact(f"partitions-after-{n}", PARTITIONS, 600, again=True)
         )
@@ -2460,7 +1949,7 @@ class Gate:
         fat = fat_files(self.fact(f"fat-after-{n}", FAT_FILES, 600, again=True))
         problems = fat_problems(state["fat"], fat)
         self.check(
-            f"way back {n}: every file of the decoy's FAT filesystems holds the "
+            f"after session {n}: every file of the decoy's FAT filesystems holds the "
             "bytes it held before the entry, and none came or went",
             bool(set(state["fat"]) & set(fat)) and not problems,
             {"mounts": sorted(set(state["fat"]) & set(fat)), "problems": problems},
@@ -2470,7 +1959,7 @@ class Gate:
         )
         problems = record_problems(state["records-sizes"], sizes)
         self.check(
-            f"way back {n}: no login or boot record file shrank or went",
+            f"after session {n}: no login or boot record file shrank or went",
             bool(state["records-sizes"]) and not problems,
             {"before": state["records-sizes"], "after": sizes, "problems": problems},
         )
@@ -2478,7 +1967,7 @@ class Gate:
     def judge_partitions(
         self, n: int, before: Mapping[str, str], after: Mapping[str, str]
     ) -> None:
-        """The partitions of way back ``n`` (:func:`partition_problems`): at
+        """The partitions after session ``n`` (:func:`partition_problems`): at
         least one of them read byte for byte before the entry, as every image
         of the gate has a BIOS boot partition that nothing mounts, and none
         changed."""
@@ -2487,21 +1976,21 @@ class Gate:
             name for name, digest in before.items() if digest not in PARTITION_STATES
         ]
         self.check(
-            f"way back {n}: the partitions of the decoy's disk that no filesystem "
-            "is mounted from hold the bytes they held before the entry",
+            f"after session {n}: the partitions of the decoy's disk that no "
+            "filesystem is mounted from hold the bytes they held before the entry",
             bool(digests) and not problems,
             {"before": dict(before), "after": dict(after), "problems": problems},
         )
 
     def needs_update(self, label: str) -> str:
-        """The update state right before a switch (:data:`NEEDS_UPDATE`),
-        kept by the switch's label."""
+        """The update state right before a switch or a power cycle
+        (:data:`NEEDS_UPDATE`), kept as a fact under ``label``."""
         return update_state(
             self.fact(f"needs-update-{label}", NEEDS_UPDATE, again=True)
         )
 
     def usable_controls(self, label: str) -> list[str]:
-        """The controls that count for the way back ``label``: those taken in
+        """The controls that count for the session ``label``: those taken in
         the update state its entry had (:func:`same_state`)."""
         state = self.update_states.get(label)
         return [
@@ -2856,21 +2345,10 @@ class Gate:
     # --- a session -------------------------------------------------------
 
     def before_entry(self, n: int) -> dict[str, Any]:
-        """What the way back is compared with, taken on the decoy right before
-        the entry."""
+        """What the decoy after the session's power-off is compared with,
+        taken on the decoy right before the entry."""
         state: dict[str, Any] = {}
         if n == 1:
-            bind = self.fact(
-                "utab-bind",
-                f"mkdir -p {UTAB_BIND}; mountpoint -q {UTAB_BIND} || "
-                f"mount --bind -o {UTAB_OPTION} {UTAB_BIND} {UTAB_BIND}; "
-                f"grep -F TARGET={UTAB_BIND} /run/mount/utab",
-            )
-            self.check(
-                "the decoy's utab holds the line of its bind mount before the entry",
-                UTAB_OPTION in bind,
-                bind,
-            )
             plant = self.fact("gate-timer", GATE_TIMER_PLANT)
             self.check(
                 "the gate's timer waits for the next start of PID 1 before the "
@@ -2878,18 +2356,12 @@ class Gate:
                 plant.splitlines()[-1:] == ["inactive"],
                 plant,
             )
-        state["bound"] = self.vm.execute(f"mountpoint -q {UTAB_BIND}")[0] == 0
-        state["mountinfo"] = self.vm.succeed("cat /proc/self/mountinfo")
-        state["utab"] = self.vm.succeed("cat /run/mount/utab 2>/dev/null || true")
-        state["initramfs"] = self.initramfs()
         state["records"] = self.records_capture(f"before-{n}")
-        state["noexec"] = "noexec" in self.vm.succeed("findmnt -no OPTIONS /run")
         state["failed"] = self.failed_units(f"failed-before-{n}")
         self.fact(f"swap-before-{n}", "swapon --show --noheadings; true")
         self.fact(f"zram-before-{n}", ZRAM_STATE)
         state["zram_runs"] = self.fact(f"zram-runs-before-{n}", ZRAM_RUNS)
         state["booleans"] = self.booleans(f"before-{n}")
-        state["trees"] = self.unit_trees(f"before-{n}")
         return state
 
     def enter(self, n: int, user: str, config: str, state: dict[str, Any]) -> bool:
@@ -2901,14 +2373,13 @@ class Gate:
         self.facts[f"check-before-{n}"] = rows
         drift = rows.get("package-drift", {})
         self.facts[f"drift-{n}"] = drift
-        # What the way back is held to, taken as close to the entry as the
-        # harness can: the update state its controls must share, every name
-        # on the decoy disk, the bytes of its partitions no filesystem
-        # mounts, /run as the decoy has it, at every depth, and the time from
-        # which the decoy disk's changes count.
-        self.update_states[f"way-back-{n}"] = self.needs_update(f"before-{n}")
+        # What the decoy after the session's power-off and cold boot is held
+        # to, taken as close to the entry as the harness can: the update state
+        # its controls must share, every name on the decoy disk, the bytes of
+        # its partitions no filesystem mounts, and the time from which the
+        # decoy disk's changes count.
+        self.update_states[f"session-{n}"] = self.needs_update(f"before-{n}")
         state.update(self.before_disk(n))
-        state["run"] = self.run_listing(f"before-{n}")
         state["since"] = self.wall()
         self.mark(f"enter-{n}")
         place = self.follow(
@@ -2965,7 +2436,7 @@ class Gate:
             self.zram_in_session(n)
         self.hidden_logins(n, state)
         self.volume_label(n)
-        self.late_writer(n, state)
+        self.runtime_probes(n)
 
     def session_security(self, n: int, user: str) -> None:
         """What the policy gives the session's files: the labels of the hidden
@@ -3072,7 +2543,7 @@ class Gate:
     def zram_in_session(self, n: int) -> None:
         """No swap on a zram device and zram-generator masked, the marker of a
         unit whose memory is reclaimed on no zram device, and in the second
-        session zram0 left set up for the way back to reset."""
+        session zram0 left set up, which the power-off clears."""
         zram = self.fact(f"zram-hidden-{n}", ZRAM_STATE)
         mask = self.fact(f"zram-mask-{n}", f"readlink {ZRAM_MASK}; true")
         swaps = [line for line in zram.splitlines() if line.startswith("/dev/zram")]
@@ -3148,30 +2619,10 @@ class Gate:
             label,
         )
 
-    def late_writer(self, n: int, state: dict[str, Any]) -> None:
-        """A file in /run and a kernel log marker of the session, the late
-        writer that logs through each of journald's sockets after the hidden
-        journald stopped, and the gate's own run of a program from runtime
-        data."""
-        vm = self.vm
-        vm.succeed(f"echo {self.nonce}-{n} > {RUN_PROBE}-{n}")
-        self.vm.execute(f"echo GATEIN-{self.nonce}-{n} > /dev/kmsg", check_return=False)
-        self.read_kmsg()
-        self.facts[f"in-session-seq-{n}"] = sg.marker_seq(
-            self.boots[self.boot]["records"].values(), f"GATEIN-{self.nonce}-{n}"
-        )
-        # The late writer: a unit that stops after the hidden journald and
-        # logs a line through each of its sockets as it does (LATE_STOP).
-        stop = LATE_STOP.format(mark=f"{LATE_MARK}-{self.nonce}-{n}")
-        late = self.fact(
-            f"late-writer-{n}",
-            f"systemd-run --unit={LATE_UNIT}-{n} --remain-after-exit "
-            "-p DefaultDependencies=no -p Conflicts=shutdown.target "
-            "-p Before=shutdown.target -p Before=systemd-journald.service "
-            f"-p ExecStop={shlex.quote(stop)} /bin/true; "
-            f"systemctl is-active {LATE_UNIT}-{n}.service",
-        )
-        state["late"] = late.splitlines()[-1:] == ["active"]
+    def runtime_probes(self, n: int) -> None:
+        """A file in /run, which the session's power-off takes away, and the
+        gate's own run of a program from runtime data."""
+        self.vm.succeed(f"echo {self.nonce}-{n} > {RUN_PROBE}-{n}")
         self.exec_probe(f"hidden-{n}")
 
     def zram_marker(self, n: int) -> tuple[str, str]:
@@ -3215,8 +2666,8 @@ class Gate:
 
     def zram_leftover(self, n: int) -> None:
         """Leave zram0 as a stop whose reset failed leaves it, with the
-        session's own swap area and the marker on it, for the way back to
-        reset: set up with a swap area out of use. Where a swap uses the
+        session's own swap area and the marker on it, which the power-off
+        clears: set up with a swap area out of use. Where a swap uses the
         device, it is left alone."""
         mark, count = self.zram_marker(n)
         out = self.fact(
@@ -3260,9 +2711,9 @@ class Gate:
         )
 
     def scan(self) -> None:
-        """The rehearsal's scan on the decoy, in the planting boot, after its
-        first way back: nothing found, and the compressing root named as not
-        checked."""
+        """The rehearsal's scan on the decoy, in the cold boot after the
+        planting session's power-off: nothing found, and the compressing root
+        named as not checked."""
         self.sh("rehearse-hidden-root", self.hidden_root)
         _, token = self.sh(
             "rehearse-token",
@@ -3272,7 +2723,7 @@ class Gate:
         token = token.strip()
         status, report, out = self.rehearse("rehearse-status", "status")
         self.check(
-            "way back 1: the rehearsal's next step is its scan",
+            "after session 1: the rehearsal's next step is its scan",
             status == 0
             and str(report.get("data", {}).get("next_step", "")).startswith(
                 "Step 3 of 3"
@@ -3289,7 +2740,7 @@ class Gate:
         if not token:
             problems.append("the rehearsal's state holds no token")
         self.check(
-            "way back 1: the rehearsal's scan finds nothing and names the "
+            "after session 1: the rehearsal's scan finds nothing and names the "
             "compressing root as not checked",
             not problems,
             problems or scan,
@@ -3342,33 +2793,7 @@ class Gate:
         )
         return disk
 
-    def push(self, n: int) -> None:
-        """Push the kernel's process numbers far past a cold boot's, as the
-        last thing the session does before its way back."""
-        # The last number the kernel gave out once they ran: a shell's own
-        # number would be the subshell's, taken before them.
-        out = self.fact(
-            f"push-{n}",
-            f"for i in $(seq {PUSH_FORKS}); do /bin/sh -c :; done; "
-            "cat /proc/sys/kernel/ns_last_pid",
-            900,
-        )
-        words = out.split()
-        reached = int(words[-1]) if words and words[-1].isdigit() else None
-        self.reached[n] = reached
-        cold = max(self.cold_units.values(), default=0)
-        self.check(
-            f"session {n}: the process numbers run far past the cold boot's",
-            reached is not None and cold > 0 and reached > 4 * cold,
-            {"reached": reached, "cold": self.cold_units},
-        )
-
     def leave(self, n: int, how: str, user: str, config: str) -> bool:
-        self.push(n)
-        self.fact(
-            f"pid-plan-{n}",
-            f"tr -d '\\n ' < {RUNTIME}/plan.json | grep -o '\"pids\".\\{{0,600\\}}'",
-        )
         self.fact(f"pids-hidden-{n}", PID_LISTING)
         self.mark(f"leave-{n}")
         self.facts[f"leave-wall-{n}"] = self.session.wall_clock(self.vm)
@@ -3378,372 +2803,78 @@ class Gate:
             trigger = self.operator(
                 f"{RAM} --config {config} emergency --json > /dev/null"
             )
-        place = self.follow(trigger, f"{how}-{n}")
+        place = self.end(trigger, f"{how}-{n}")
         if place == "lost":
             return False
-        self.where = f"decoy after way back {n} ({how})"
-        self.mark(f"back-{n}")
+        self.where = f"decoy after session {n} ({how}) and its power-off"
+        self.mark(f"cold-{n}")
         return self.check(
-            f"way back {n} ({how}) reaches the decoy", place == "decoy", place
-        )
-
-    def wall_us_at(self, seq: int | None, label: str) -> int | None:
-        """The guest's wall clock in microseconds when the kernel logged
-        record ``seq`` of this boot: the marker ``label`` holds the wall clock
-        it was written at, and its record the kernel's time."""
-        boot = self.boots[self.boot]
-        marker = next((m for m in boot["markers"] if m["label"] == label), None)
-        if seq is None or marker is None or marker.get("seq") is None:
-            return None
-        wall = wall_of(marker)
-        mark = boot["records"].get(int(marker["seq"]))
-        at = boot["records"].get(int(seq))
-        if wall is None or mark is None or at is None:
-            return None
-        return int(wall * 1_000_000) - int(mark["us"]) + int(at["us"])
-
-    def carried(
-        self,
-        n: int,
-        state: dict[str, Any],
-        cursor: Mapping[str, Any],
-        records: Sequence[Mapping[str, Any]],
-    ) -> None:
-        """What the decoy's journald read at its start from journald's
-        sockets, which the soft-reboot keeps open: none of what the hidden
-        root sent them after its own journald stopped (:func:`carried_records`),
-        the late writer's lines first, and a line logged after the way back,
-        the positive control of the reading."""
-        _, text = self.sh(
-            f"journal-all-{n}",
-            "journalctl -D /run/log/journal -b 0 -o json --no-pager "
-            "--output-fields=_TRANSPORT,_PID,_COMM,SYSLOG_IDENTIFIER,MESSAGE,"
-            "_AUDIT_ID,_SYSTEMD_UNIT,_SOURCE_REALTIME_TIMESTAMP",
-            600,
-            again=True,
-        )
-        entries = sg.journal_entries(text)
-        leave, end = self.seq_of(f"leave-{n}"), cursor.get("stepEnd")
-        last_serial = (
-            sg.last_serial_between(records, leave, end)
-            if leave is not None and isinstance(end, int)
-            else None
-        )
-        switch_us = self.wall_us_at(end if isinstance(end, int) else None, f"leave-{n}")
-        journald = self.fact(
-            f"journald-pid-{n}", "systemctl show -P MainPID systemd-journald.service"
-        )
-        pid = int(journald) if journald.isdigit() else None
-        reached = self.reached.get(n)
-        # The numbers the session gave out from the push on tell its streams
-        # apart only where the decoy's journald, started after the way back,
-        # has one below them.
-        streams = reached if reached and pid and pid < reached else None
-        found = carried_records(
-            entries, f"{LATE_MARK}-{self.nonce}-{n}", last_serial, switch_us, streams
-        )
-        bounds = {
-            "entries": len(entries),
-            "transports": sorted({str(e["transport"]) for e in entries}),
-            "lastHiddenSerial": last_serial,
-            "switchUs": switch_us,
-            "reached": reached,
-            "journald": pid,
-        }
-        self.facts[f"carried-{n}"] = {
-            **bounds,
-            **{kind: lines[:40] for kind, lines in found.items()},
-            "counts": {kind: len(lines) for kind, lines in found.items()},
-        }
-        # The late writer counts only where it stopped after the hidden
-        # journald: before, its lines went to the hidden journal, which the
-        # way back deletes, and its absence would show nothing.
-        window = [
-            r
-            for r in records
-            if leave is not None
-            and isinstance(end, int)
-            and leave < int(r["seq"]) < end
-        ]
-        order = stopped_after(window, "systemd-journald", f"{LATE_UNIT}-{n}")
-        late = bool(state.get("late")) and order is True
-        self.facts[f"late-writer-stopped-after-journald-{n}"] = order
-        self.check(
-            f"way back {n}: the decoy's journal holds none of the late writer's "
-            "lines, logged in the session after its journald stopped",
-            late and bool(entries) and not found["late"],
-            found["late"]
-            or (
-                ""
-                if late
-                else "not judged: the late writer did not run, or not after "
-                f"the hidden journald stopped ({order})"
-            ),
-        )
-        judged = bool(entries) and None not in (last_serial, switch_us, streams)
-        natural = {kind: found[kind][:20] for kind in ("audit", "datagram", "stream")}
-        self.check(
-            f"way back {n}: the decoy's journal holds no audit record or line the "
-            "hidden root sent to journald's sockets",
-            judged and not any(natural.values()),
-            natural if judged else {"not judged": bounds},
-        )
-        post = f"{POST_MARK}-{self.nonce}-{n}"
-        seen = self.fact(
-            f"positive-line-{n}",
-            f"logger -t gatepost {post}; sleep 2; journalctl -D /run/log/journal "
-            f"-b 0 -o cat --no-pager | grep -cF {post}; true",
-        )
-        self.check(
-            f"way back {n}: a line logged after it reaches the decoy's journal",
-            seen.splitlines()[-1:] == ["1"],
-            seen,
-        )
-
-    def nextroot(self, n: int) -> None:
-        """/run/nextroot, where the decoy root was mounted for the switch, is
-        gone after the way back, as after a cold boot: the decoy's start
-        removes it."""
-        found = self.fact(
-            f"nextroot-{n}",
-            "test -e /run/nextroot -o -L /run/nextroot || { echo absent; exit 0; }; "
-            "mountpoint -q /run/nextroot && echo mounted; "
-            "find /run/nextroot -xdev -mindepth 1 -maxdepth 2 | head -n 20; "
-            "stat -c '%F %C' /run/nextroot",
-        )
-        lines = found.splitlines()
-        self.check(
-            f"way back {n}: /run/nextroot is gone",
-            lines == ["absent"],
-            found,
+            f"session {n} ({how}) powers off, and the decoy boots cold",
+            place == "decoy",
+            place,
         )
 
     def after(self, n: int, state: dict[str, Any], disk: str | None) -> None:
-        """The way-back assertions, on the decoy: taken before any login on it."""
+        """The assertions on the decoy after the session's power-off and the
+        cold boot of the same disk: taken before any login on it."""
         vm = self.vm
-        # /run first, once the reconcile step is done and before the harness
-        # adds to it; then the records, before any login on the decoy writes
-        # its own, and the decoy disk's changes before the harness writes
-        # anything.
-        self.wait_reconcile()
-        run_after = self.run_listing(f"after-{n}")
-        self.runs[f"way-back-{n}"] = (state["run"], run_after)
-        # Right away, while the units it names still run: the invocation
-        # links /run did not hold before the entry, against the decoy's
-        # PID 1. judge_run reads them against the switch's time.
-        new_links = invocation_reading(run_after - state["run"])
-        if new_links:
-            self.run_invocations[f"way-back-{n}"] = self.fact(
-                f"invocations-after-{n}", new_links
-            )
-        streams = self.fact(f"journal-streams-{n}", JOURNAL_STREAMS, again=True)
-        self.streams[n] = (
-            {
-                "listed": stream_listed(streams),
-                "problems": stream_problems(streams, (NAILS_UNITS,)),
-            }
-            if re.search(r"^held \d+$", streams, re.M)
-            else None
-        )
+        # The records first, before any login on the decoy writes its own,
+        # and the decoy disk's changes before the harness writes anything.
+        self.settle()
         after = self.records_capture(f"after-{n}")
-        self.way_back_disk(n, state)
-        self.decoy_timers(
-            f"way-back-{n}", float(self.facts[f"leave-wall-{n}"]), state["since"]
-        )
-        self.enforcing(f"after way back {n}")
+        self.after_disk(n, state)
+        self.decoy_timers(f"session-{n}", float(state["since"]), state["since"])
+        self.enforcing(f"after session {n}")
         try:
             self.session.assert_decoy_root(vm)
-            self.check(f"way back {n}: / is the plain decoy root", True)
+            self.check(f"after session {n}: / is the plain decoy root", True)
         except AssertionError as error:
-            self.check(f"way back {n}: / is the plain decoy root", False, str(error))
-        self.read_kmsg()
-        records = list(self.boots[self.boot]["records"].values())
-        journal = self.fact(
-            f"journal-k-json-{n}",
-            "journalctl -D /run/log/journal -k -b 0 -o json "
-            "--output-fields=_SOURCE_MONOTONIC_TIMESTAMP,MESSAGE --no-pager",
-            300,
-            again=True,
-        )
-        found = sg.cursor(
-            records,
-            journal,
-            self.seq_of(f"enter-{n}"),
-            self.seq_of(f"leave-{n}"),
-            self.seq_of(f"back-{n}"),
-        )
-        self.facts[f"cursor-{n}"] = found
-        self.check(
-            f"way back {n}: the decoy's journal took no kernel record of the session",
-            found["known"] and found["leakedFromSession"] == 0,
-            found,
-        )
-        # The cursor the transition step writes is read and rewritten by the
-        # decoy's journald before the gate can read it: what it did shows in
-        # what the journal took, from the first record on.
-        file = self.fact(
-            f"kernel-seqnum-{n}", "od -An -t u8 /run/systemd/journal/kernel-seqnum"
-        )
-        first, end = found.get("firstImported"), found.get("stepEnd")
-        self.check(
-            f"way back {n}: the first kernel record the decoy's journal took "
-            "follows the switch's last step",
-            found["known"]
-            and isinstance(first, int)
-            and isinstance(end, int)
-            and first >= end,
-            {
-                "first": first,
-                "stepEnd": end,
-                "beforeTheStep": found.get("beforeStep"),
-                "cursorFileNow": sg.seqnum_from_od(file),
-            },
-        )
-        marker = f"GATEIN-{self.nonce}-{n}"
-        shown = self.fact(
-            f"marker-in-journal-{n}",
-            f"journalctl -k -b 0 -o cat --no-pager | grep -cF {marker}; true",
-        )
-        self.check(
-            f"way back {n}: the session's kernel log marker "
-            "is not in the decoy's journal",
-            shown.strip() == "0",
-            shown,
-        )
-        post = f"GATEPOST-{self.nonce}-{n}"
-        vm.execute(f"echo {post} > /dev/kmsg", check_return=False)
-        seen = self.fact(
-            f"positive-{n}",
-            f"sleep 3; journalctl -k -b 0 -o cat --no-pager | grep -cF {post}; true",
-        )
-        self.check(
-            f"way back {n}: a marker written after it reaches the decoy's journal",
-            seen.strip() == "1",
-            seen,
-        )
-        self.carried(n, state, found, records)
-        sockets = socket_identity(self.fact(f"journal-sockets-{n}", JOURNAL_SOCKETS))
-        self.check(
-            f"way back {n}: journald's sockets are those of the cold boot, with "
-            "their labels and their units' start times",
-            same_sockets(self.cold_sockets, sockets),
-            {"coldBoot": self.cold_sockets, "now": sockets},
-        )
-        reopened = reopened_sockets(records, end) if isinstance(end, int) else None
-        self.check(
-            f"way back {n}: the decoy's start opened none of journald's sockets "
-            "anew, as after a plain soft-reboot",
-            reopened == [],
-            reopened if reopened is not None else {"not judged": {"stepEnd": end}},
-        )
+            self.check(
+                f"after session {n}: / is the plain decoy root", False, str(error)
+            )
         gone = self.fact(
             f"run-probe-{n}",
             f"for p in {RUN_PROBE}-{n} {RUNTIME}; do "
             'test -e "$p" -o -L "$p" && echo "$p"; done; true',
         )
         self.check(
-            f"way back {n}: the session's file in /run and NAILS's runtime "
+            f"after session {n}: the session's file in /run and NAILS's runtime "
             "folder are gone",
             not gone,
             gone,
         )
-        pieces = [
-            p for p in WAY_BACK_PIECES if vm.execute(f"test -e {p} -o -L {p}")[0] == 0
-        ]
-        self.pieces[n] = pieces
-        # Without the RAM copy's label, the decoy's policy keeps the reconcile
-        # unit from running the copy, and the unit's pieces stay.
-        self.check(
-            f"way back {n}: the reconcile step left none of its pieces",
-            not pieces,
-            pieces,
-        )
-        # The pieces that stayed are judged above; anything else counts.
-        # Without the RAM copy's label NAILS's steps run in init_t, and after
-        # the emergency the watcher's and the sleep guard's wants links stay;
-        # with it, no run left one.
-        trees = self.unit_trees(f"after-{n}")
-        added = sorted(
-            line
-            for line in set(trees.splitlines()) - set(state["trees"].splitlines())
-            if not of_pieces(line, pieces)
-        )
-        self.check(
-            f"way back {n}: no udev rule and no runtime unit of the session stays "
-            "in /run",
-            not added,
-            {"added": added, "now": trees},
-        )
-        self.nextroot(n)
-        noexec = "noexec" in vm.succeed("findmnt -no OPTIONS /run")
-        self.check(
-            f"way back {n}: /run is "
-            + ("noexec again, as" if state["noexec"] else "not noexec, as before")
-            + " the decoy had it",
-            noexec == state["noexec"],
-            {"before": state["noexec"], "after": noexec},
-        )
-        utab_now = vm.succeed("cat /run/mount/utab 2>/dev/null || true")
-        mountinfo = vm.succeed("cat /proc/self/mountinfo")
-        foreign, lost = self.session_utab(state, utab_now, mountinfo)
-        self.check(
-            f"way back {n}: utab holds the lines it held, under their new mount IDs",
-            not foreign and not lost,
-            {"foreign": foreign, "lost": lost, "utab": utab_now},
-        )
-        bound = vm.execute(f"mountpoint -q {UTAB_BIND}")[0] == 0
-        if state["bound"]:
-            self.check(
-                f"way back {n}: the decoy's bind mount is back with its utab line",
-                bound
-                and any(
-                    f"TARGET={UTAB_BIND}" in line and UTAB_OPTION in line
-                    for line in utab_now.splitlines()
-                ),
-                {"mounted": bound, "utab": utab_now},
-            )
-        else:
-            self.facts[f"utab-bind-{n}"] = "not judged: the bind was not there before"
-        self.check(
-            f"way back {n}: /run/initramfs is unchanged",
-            self.initramfs() == state["initramfs"],
-            "",
-        )
         if disk is not None:
             ro = self.fact(f"hotplug-after-{n}", f"blockdev --getro {disk}")
             self.check(
-                f"way back {n}: the attached disk reads getro 0", ro.strip() == "0", ro
+                f"after session {n}: the attached disk reads getro 0",
+                ro.strip() == "0",
+                ro,
             )
         self.session_files_left(n)
-        # A boolean set in the session would still be the kernel's after the
-        # way back, as a policy loaded there would.
+        # What the session set in the kernel ended with its power-off, and a
+        # setting it made persistent is in its upper, not on the decoy.
         now = self.booleans(f"after-{n}")
         was = state.get("booleans", "")
         self.check(
-            f"way back {n}: {self.security_state_name} are as they were before "
-            "the entry",
+            f"after session {n}: {self.security_state_name} are as they were "
+            "before the entry",
             bool(now) and now == was,
             sorted(set(now.splitlines()) ^ set(was.splitlines()))[:40],
         )
-        failed = self.judge_failed(f"way back {n}", f"failed-after-{n}")
+        failed = self.judge_failed(f"after session {n}", f"failed-after-{n}")
         self.facts[f"failed-after-{n}"] = failed
         self.records_judged(n, state, after)
         self.exec_probe(f"after-{n}")
 
-    def session_utab(
-        self, state: dict[str, Any], utab_now: str, mountinfo: str
-    ) -> tuple[list[str], list[str]]:
-        foreign, lost = self.utab.not_given_back(
-            state["utab"], state["mountinfo"], utab_now, mountinfo
-        )
-        return list(foreign), list(lost)
-
     def records_judged(self, n: int, state: dict[str, Any], after: Any) -> None:
-        """The login and boot records after the way back read as a plain
-        shutdown and boot at the same moments: one boot record added, dated at
-        the way back, and no record of the hidden session's login or failed
-        login. The operator's own logins on the decoy, before the entry, are
-        the decoy's: a row of theirs is dated before the switch."""
+        """The login and boot records after the session's power-off and the
+        cold boot read as a plain shutdown and boot: one boot record added,
+        dated at the cold boot, and no record of the hidden session's login or
+        failed login. The operator's own logins on the decoy, before the
+        entry, are the decoy's: a row of theirs is dated before the switch.
+        (The records readers keep the names they got for the way back a
+        session once took; they judge any start of the decoy against one
+        power cycle's.)"""
         records = self.records
         before = state["records"]
         window = (
@@ -3752,7 +2883,7 @@ class Gate:
         )
         problems = records.classic_way_back_problems(before.wtmp, after.wtmp, window)
         self.check(
-            f"way back {n}: wtmp gained the one boot a power cycle adds",
+            f"after session {n}: wtmp gained the one boot a power cycle adds",
             not problems,
             problems or records.utmp_added(before.wtmp, after.wtmp),
         )
@@ -3763,20 +2894,20 @@ class Gate:
             and row.get("type") in ("USER_PROCESS", "LOGIN_PROCESS", "DEAD_PROCESS")
         ]
         self.check(
-            f"way back {n}: wtmp holds no login of the hidden session",
+            f"after session {n}: wtmp holds no login of the hidden session",
             not hidden_login,
             hidden_login,
         )
         failed = records.utmp_added(before.btmp, after.btmp)
         self.check(
-            f"way back {n}: btmp holds no failed login of the hidden session",
+            f"after session {n}: btmp holds no failed login of the hidden session",
             bool(state.get("hidden-btmp")) and not failed,
             {"added": failed, "in the session": state.get("hidden-btmp")},
         )
         operator = str(self.facts.get(f"operator-{n}", ""))
         # The hidden session's own time: from the start of its userspace,
         # which the operator's logins for check and activate come before,
-        # to its way back.
+        # to its end.
         start = str(self.facts.get(f"hidden-start-{n}", ""))
         entered = float(start) if start.replace(".", "", 1).isdigit() else 0.0
         left = float(self.facts[f"leave-wall-{n}"])
@@ -3787,13 +2918,13 @@ class Gate:
             if isinstance(row.get("Time"), int) and entered <= row["Time"] <= left + 2
         ]
         self.check(
-            f"way back {n}: lastlog2 holds no row dated inside the session",
+            f"after session {n}: lastlog2 holds no row dated inside the session",
             not inside,
             {"added": added, "inside": inside},
         )
         self.facts[f"lastlog2-added-{n}"] = added
         self.check(
-            f"way back {n}: lastlog2 rows added are the operator's own, "
+            f"after session {n}: lastlog2 rows added are the operator's own, "
             "before the entry",
             entered > 0
             and all(
@@ -3816,35 +2947,14 @@ class Gate:
             and 0 < float(str(row.get("tv_sec", 0))) < entered
         ]
         self.check(
-            f"way back {n}: wtmp keeps the operator's console login, dated "
+            f"after session {n}: wtmp keeps the operator's console login, dated "
             "before the entry",
             bool(console),
             console or records.utmp_added(before.wtmp, after.wtmp),
         )
-        # The consoles' units of the way back's start: the numbers the
-        # set-back gave them, in wtmp and as their units run, in the range the
-        # cold boot gave each, and below the counter the session pushed.
-        reached = self.reached.get(n)
-        units = self.getty_numbers(f"after-{n}", self.cold_units)
-        lines = getty_logins(after.wtmp)
         self.fact(f"pids-after-{n}", PID_LISTING)
         if self.zram:
             self.zram_after(n)
-        problems = [
-            *getty_problems(self.cold_units, units, reached),
-            *getty_problems(self.cold_lines, lines, reached),
-        ]
-        self.check(
-            f"way back {n}: the consoles' units it started are numbered in the "
-            "range the cold boot gave them, in wtmp and as they run",
-            not problems,
-            {
-                "problems": problems,
-                "cold": {"units": self.cold_units, "wtmp": self.cold_lines},
-                "back": {"units": units, "wtmp": lines},
-                "reached": reached,
-            },
-        )
         if self.settings.get("lastlog2"):
             # lastlog2 keeps one row a user, the last login: the operator's
             # commands after the console login are logins of theirs too
@@ -3859,19 +2969,20 @@ class Gate:
                 and 0 < since <= row["Time"] < entered
             ]
             self.check(
-                f"way back {n}: lastlog2 keeps the operator's last login on the "
+                f"after session {n}: lastlog2 keeps the operator's last login on the "
                 "decoy, dated from the console login to the entry",
                 bool(last),
                 {"console": since, "entered": entered, "rows": after.lastlog2},
             )
 
     def zram_after(self, n: int) -> None:
-        """The zram devices, their swap and zram-generator's units after way
-        back ``n`` as at the cold boot, and the session's marker on none."""
+        """The zram devices, their swap and zram-generator's units after
+        session ``n``'s power-off as at the cold boot, and the session's
+        marker on none."""
         zram = self.fact(f"zram-after-{n}", ZRAM_STATE)
         cold = self.cold_zram
         self.check(
-            f"way back {n}: the zram devices, their swap and zram-generator's "
+            f"after session {n}: the zram devices, their swap and zram-generator's "
             "units are as at the cold boot",
             bool(cold) and zram_shape(zram) == zram_shape(cold),
             {"cold": zram_shape(cold), "after": zram_shape(zram)},
@@ -3880,7 +2991,7 @@ class Gate:
             self.fact(f"zram-marker-after-{n}", self.zram_marker(n)[1])
         )
         self.check(
-            f"way back {n}: the session's marker is on no zram device",
+            f"after session {n}: the session's marker is on no zram device",
             all(count == 0 for count in counts.values()),
             counts,
         )
@@ -3890,15 +3001,13 @@ class Gate:
     def control(self, label: str) -> None:
         self.update_states[label] = self.needs_update(f"before-{label}")
         names = self.disk_names(f"before-{label}")
-        run = self.run_listing(f"before-{label}")
         since = self.wall()
         self.mark(f"{label}-start")
         place = self.follow("systemctl soft-reboot", label)
         if place == "lost":
             return
         self.mark(f"{label}-end")
-        self.wait_reconcile()
-        self.runs[label] = (run, self.run_listing(f"after-{label}"))
+        self.settle()
         self.disk_changes(label, since)
         self.names[label] = (names, self.disk_names(f"after-{label}"))
         self.decoy_timers(label, float(since), since)
@@ -3909,7 +3018,7 @@ class Gate:
         self.check(f"after {label}: no NAILS unit failed", not found["nails"], failed)
         if label == "control-1":
             # What a plain soft-reboot leaves failed before any session may
-            # be failed after a way back too.
+            # be failed on the decoy after a session too.
             for unit in found["other"]:
                 if not unit.startswith(ZRAM_SETUP):
                     self.allowed_failed[unit] = (
@@ -3921,24 +3030,37 @@ class Gate:
         ]
         self.facts[f"failed-{label}"] = {"failed": failed, "swap": swap}
 
+    def cold_control(self) -> None:
+        """The second power cycle, so that the first entry starts from a cold
+        boot as an operator's does, and the control ``control-cold`` of what a
+        power cycle changes on the decoy disk, as the cold boot after each
+        session is one: its update state, names and changes, read as a plain
+        soft-reboot's are (:meth:`control`)."""
+        label = "control-cold"
+        self.update_states[label] = self.needs_update(f"before-{label}")
+        names = self.disk_names(f"before-{label}")
+        since = self.wall()
+        self.power_cycle("cold")
+        self.mark("prep-cold")
+        self.settle()
+        self.disk_changes(label, since)
+        self.names[label] = (names, self.disk_names(f"after-{label}"))
+        self.decoy_timers(label, float(since), since)
+
     def judge_disk(self) -> None:
-        """The decoy disk after each way back changed only where a plain
-        soft-reboot changed it or a run of the decoy's own timer after the
-        switch did (:func:`timer_explained`, bounded by the switch's time of
-        :meth:`switch_of`), its login records aside, which
-        the records checks judge: a label or a file the session or NAILS wrote
-        on the decoy would show as a path neither explains. A path that only a
+        """The decoy disk after each session, its power-off and the cold boot
+        changed only where a plain soft-reboot or a plain power cycle changed
+        it or a run of the decoy's own timer in that cold boot did
+        (:func:`timer_explained`), its login records aside, which the records
+        checks judge: a label or a file the session or NAILS wrote on the
+        decoy would show as a path none of these explains. A path that only a
         timer's run explains in one control is not part of the reference
         (:func:`decoy_reference`). Only the controls taken in the update state
-        of the way back's entry count (:meth:`usable_controls`), and a name
-        there before the entry and gone after it counts as a change unless
-        such a control took it away too (:func:`gone_names`)."""
+        of the session's entry count (:meth:`usable_controls`), and a name
+        there before the entry and gone after the cold boot counts as a change
+        unless such a control took it away too (:func:`gone_names`)."""
         self.where = "the decoy disk"
         timers = {label: dict(found) for label, found in self.timers.items()}
-        for label in self.disk:
-            if label.startswith("way-back-"):
-                n = int(label.rsplit("-", 1)[-1])
-                timers.setdefault(label, {})["switch"] = self.switch_of(n)
         explained = {
             label: timer_explained(paths, timers.get(label, {}))
             for label, paths in self.disk.items()
@@ -3955,7 +3077,7 @@ class Gate:
         }
         self.facts["update-states"] = dict(self.update_states)
         for label, paths in self.disk.items():
-            if not label.startswith("way-back-"):
+            if not label.startswith("session-"):
                 continue
             usable = [c for c in self.usable_controls(label) if c in controls_by_label]
             reference = decoy_reference(
@@ -3976,7 +3098,8 @@ class Gate:
             )
             self.check(
                 f"{label.replace('-', ' ')}: the decoy disk changed only where a "
-                "plain soft-reboot or a run of the decoy's own timer changes it",
+                "plain soft-reboot, a power cycle or a run of the decoy's own timer "
+                "changes it",
                 bool(usable)
                 and not residue
                 and gone == []
@@ -4006,8 +3129,9 @@ class Gate:
                 },
             )
         # The positive control: the gate's own timer of the decoy caught up at
-        # the first way back, and its write counts as its run's.
-        first = "way-back-1"
+        # the cold boot after the first session, and its write counts as its
+        # run's.
+        first = "session-1"
         if first in self.disk:
             runs = [
                 run
@@ -4015,8 +3139,8 @@ class Gate:
                 if run["timer"] == f"{GATE_TIMER}.timer"
             ]
             self.check(
-                "way back 1: the gate's timer of the decoy caught up at its start, "
-                "and the comparison counts its write as the timer's",
+                "session 1: the gate's timer of the decoy caught up at the cold "
+                "boot, and the comparison counts its write as the timer's",
                 bool(runs)
                 and GATE_TIMER_FILE in self.disk[first]
                 and explained.get(first, {}).get(GATE_TIMER_FILE)
@@ -4026,63 +3150,6 @@ class Gate:
                     "changed": GATE_TIMER_FILE in self.disk[first],
                     "explained": explained.get(first, {}),
                 },
-            )
-
-    def switch_of(self, n: int) -> float | None:
-        """The guest's wall clock, in seconds, when the last step of way back
-        ``n``'s switch ended (``switchUs`` of :meth:`carried`), or None."""
-        carried = self.facts.get(f"carried-{n}")
-        switch = carried.get("switchUs") if isinstance(carried, dict) else None
-        return switch / 1_000_000 if isinstance(switch, int) else None
-
-    def judge_run(self) -> None:
-        """/run after each way back holds, at every depth, only what it held
-        right before the entry, entries of a shape that a plain soft-reboot
-        from the same update state also adds (:meth:`usable_controls`: a
-        session or a unit file of the decoy's own start), a journal stream
-        file only where the decoy's journald holds its stream open for a unit
-        of the decoy's that runs (:func:`stream_problems`), and the invocation
-        links of runs the decoy's PID 1 started after the switch, of units not
-        NAILS's with their files outside /run (:func:`decoy_invocations`,
-        :func:`run_residue`)."""
-        self.where = "/run"
-        for label, (before, after) in self.runs.items():
-            if not label.startswith("way-back-"):
-                continue
-            n = int(label.rsplit("-", 1)[-1])
-            controls = [
-                self.runs[c] for c in self.usable_controls(label) if c in self.runs
-            ]
-            own = decoy_invocations(
-                self.run_invocations.get(label, ""), self.switch_of(n)
-            )
-            residue = run_residue(before, after, controls, self.pieces.get(n, []), own)
-            # A stream file is of a shape every start adds, so its shape
-            # excuses none: it must be one the decoy's journald holds open,
-            # of a unit of the decoy's that runs now (:func:`stream_problems`).
-            streams = self.streams.get(n)
-            residue = sorted(
-                set(residue) | set(stream_residue(after - before, streams))
-            )
-            self.facts[f"stream-problems-{label}"] = (
-                {"listed": sorted(streams["listed"]), "problems": streams["problems"]}
-                if streams is not None
-                else "not read"
-            )
-            self.facts[f"run-residue-{label}"] = residue
-            self.facts[f"run-own-{label}"] = {
-                "switch": self.switch_of(n),
-                "own": sorted(own),
-            }
-            # As the unit check after the way back: without the RAM copy's
-            # label the emergency leaves the session's wants links.
-            self.check(
-                f"{label.replace('-', ' ')}: nothing of the session stays in /run, "
-                "at any depth",
-                bool(controls) and not residue,
-                {"left": residue, "new": sorted(after - before)[:200]}
-                if controls
-                else "no control was taken in the update state of its entry",
             )
 
     def judge_execs(self) -> None:
@@ -4396,10 +3463,6 @@ class Gate:
             except Exception as error:  # noqa: BLE001
                 self.check("the decoy disk is judged", False, str(error))
             try:
-                self.judge_run()
-            except Exception as error:  # noqa: BLE001
-                self.check("/run is judged", False, str(error))
-            try:
                 self.judge_execs()
             except Exception as error:  # noqa: BLE001
                 self.check(
@@ -4432,16 +3495,11 @@ class Gate:
         self.mark("boot-ready")
         self.decoy()
         self.control("control-1")
-        # The first entry starts from a cold boot, as an operator's does: the
-        # numbers its consoles' units get are those a way back must give them again.
+        # The first entry starts from a cold boot, as an operator's does; what
+        # that power cycle changes on the decoy disk is a control of what the
+        # cold boot after each session may change.
         self.where = "decoy at the cold boot"
-        self.power_cycle("cold")
-        self.mark("prep-cold")
-        self.cold_units = self.getty_numbers("cold")
-        self.cold_lines = getty_logins(self.records_capture("cold").wtmp)
-        self.cold_sockets = socket_identity(
-            self.fact("journal-sockets-cold", JOURNAL_SOCKETS)
-        )
+        self.cold_control()
         self.fact("pids-cold", PID_LISTING)
         self.cold_zram = self.fact("zram-cold", ZRAM_STATE)
         self.where = "decoy before the first entry"
@@ -4511,11 +3569,10 @@ class Gate:
 def run(
     vm: Any,
     session: Any,
-    utab: Any,
     records: Any,
     settings: dict[str, Any],
 ) -> None:
     """Run the gate of the image ``settings`` names on ``vm``, with the e2e
-    package's ``session`` and ``utab`` helpers and the ``records`` readers."""
+    package's ``session`` helpers and the ``records`` readers."""
     out_dir = os.environ.get("NAILS_GATE_OUT") or os.getcwd()
-    Gate(vm, session, utab, records, settings, out_dir).run()
+    Gate(vm, session, records, settings, out_dir).run()

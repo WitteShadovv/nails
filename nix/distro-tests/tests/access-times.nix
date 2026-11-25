@@ -5,20 +5,29 @@
 # the moment of the read. A program NAILS starts on the decoy, a file it reads
 # without O_NOATIME, a unit file the service manager loads because NAILS asked
 # about it, or a kernel module the kernel loads for it leaves the moment of the
-# activation or of the way back on the decoy disk, where a plain switch leaves
-# none. This scenario finds every such read, on the stock cloud image, in the
-# way nix/distro-tests/py/access_times.py describes:
+# activation or of the session's end on the decoy disk, where a plain switch
+# or power cycle leaves none. This scenario finds every such read, on the
+# stock cloud image, in the way nix/distro-tests/py/access_times.py describes:
 #
 #   1. before each phase every entry of the decoy disk's filesystems is aged
 #      two days, so that each read in the phase shows once;
-#   2. two controls: a plain soft-reboot of the decoy into itself, with the
-#      hidden root mounted as for a session, before and after the sessions,
-#      show what the decoy's own stop and start read;
+#   2. four controls, with the hidden root mounted as for a session: a plain
+#      soft-reboot of the decoy into itself and a plain power cycle (the
+#      decoy's own power-off and a cold boot of the same disk), each before
+#      and after the sessions, show what the decoy's own stop and start read;
 #   3. `nails check` on the idle decoy: every read in its window is NAILS';
-#   4. two sessions: an activation, work in the session and the way back,
-#      once with `deactivate` and once with the emergency. A read before the
-#      way back started must be one a control's stop made, a read after it
-#      one a control's stop or start made.
+#   4. two sessions: an activation, work in the session and its end, once
+#      with `deactivate` and once with the emergency, each of which powers
+#      the machine off (a hidden session never goes back to the decoy), and
+#      the decoy's next cold boot. A read before the end was asked for must
+#      be one a control's stop made, a read after it one a control's stop or
+#      start made.
+#
+# A power-off would end QEMU, and nix-vm-test's -snapshot disk with it, so
+# QEMU pauses at each power-off instead and is reset into a cold boot of the
+# same disk (py/power_off.py). Each cold boot loses /run and the share's
+# mount: the walker reads the boot's access times first, and only then are
+# the share, the binary in /run and the configuration made again.
 #
 # A read of a file or a directory that no control explains fails the
 # scenario. A link NAILS' own lookups follow or read is listed and does not
@@ -67,16 +76,11 @@
 # A stop can fail to reset the decoy's zram device (the device is still busy,
 # and zram-generator's unit fails its stop): the device keeps its size and its
 # swap area, no swap uses it, and the next start cannot set the zram swap up
-# again, so it reads none of systemd-makefs, mkswap and swapon. The way back
-# resets such a device before the decoy starts (docs/configuration.md), so the
-# start after a way back always sets the zram swap up, as a cold boot does. A
-# control whose own stop left such a device shows a start no way back gives
-# the decoy: its reads still count, and the scenario resets the device as the
-# way back does and runs the control again, until a control's start sets the
-# zram swap up (at most four times). Unless something sets the device up again
-# in between, the next control's stop finds zram-generator's unit failed and
-# has no zram swap to turn off, and its start sets the device up as a cold
-# boot does.
+# again, so it reads none of systemd-makefs, mkswap and swapon. Where the
+# warm-up switch left such a device, the scenario resets it and starts the
+# zram swap again, so the first control's stop turns a zram swap off as a way
+# in's does. Every session ends in a power-off, and the cold boot after it
+# sets the zram swap up as the cold controls' boots do.
 #
 # Like the records scenarios it is a host driver: on a KVM host by hand, or in
 # the records suite of distro-e2e.yml.
@@ -138,12 +142,14 @@ distroVm.buildVmTest {
 
     sys.path.insert(0, "${../py}")
     import access_times as at  # noqa: E402
+    import power_off  # noqa: E402
 
     image_name = "${cfg.name}"
     # The share's mount does not survive a switch: the binary is kept in /run,
-    # which every switch carries, and copied to the hidden volume, where it
+    # which a soft-reboot carries, and copied to the hidden volume, where it
     # runs; the helper and the walker are kept on the decoy disk, in a
-    # directory the walker leaves out (see the header).
+    # directory the walker leaves out (see the header). A cold boot loses
+    # /run and the share's mount, which after_cold_boot() makes again.
     SHARE = "${share.target}"
     STORE = "/run/atime"
     TOOLS = "/var/lib/atime-harness"
@@ -154,6 +160,7 @@ distroVm.buildVmTest {
     # Filled in once the operator account exists (see the header).
     OPERATOR_ENV = ""
     NAILS_CMD = f"{NAILS} --config {CONFIG}"
+    SERIAL = power_off.SERIAL_CONSOLE
     RAM_NAILS_CMD = f"/run/overlay-runtime/control --config {CONFIG}"
     UNRESOLVED = "Target user could not be resolved"
     AGE_SECONDS = 2 * 86400
@@ -289,6 +296,27 @@ distroVm.buildVmTest {
         )
 
 
+    def power_cycle(trigger, label):
+        # The machine powers off (QEMU pauses, the disk kept) and boots cold
+        # from the same disk; settled, the walker can read what it read.
+        power_off.follow_power_off(vm, trigger, label)
+        power_off.boot_again(vm, label)
+        settle()
+
+
+    def after_cold_boot():
+        # What a cold boot lost, made again once its reads are read: the
+        # share's mount, the binary in /run and the configuration.
+        vm.succeed(
+            "mkdir -p ${share.target} && "
+            + "{ mountpoint -q ${share.target} || "
+            + "mount -t 9p -o defaults,trans=virtio,version=9p2000.L,cache=loose,msize=268435456 "
+            + "${share.tag} ${share.target}; }"
+        )
+        vm.succeed(f"mkdir -p {STORE} && cp {SHARE}/nails {STORE}/")
+        write_config()
+
+
     def phase_start(label):
         # Age the decoy disk, let what the aging woke settle, start base64 once
         # (the driver's own program, see the header) and take the reference
@@ -339,12 +367,16 @@ distroVm.buildVmTest {
         ).split()
 
 
-    def control_once(label):
-        # The decoy as a session leaves it: the hidden root mounted, so the
-        # control's stop handles that mount as the way in does.
+    def control(label, cold=False):
+        # The decoy with the hidden root mounted, as a session enters it, so
+        # the control's stop handles that mount as the way in does. `cold`
+        # takes a plain power cycle instead of a plain soft-reboot.
         vm.succeed("""${hiddenRoot.setupHiddenRoot}""")
         ref = phase_start(label)
-        switch(quiet("systemctl soft-reboot"), label)
+        if cold:
+            power_cycle(quiet("systemctl poweroff"), label)
+        else:
+            switch(quiet("systemctl soft-reboot"), label)
         on_decoy()
         shutdown, userspace = pid1_times()
         # The split of the control's reads needs the new userspace's start.
@@ -352,46 +384,13 @@ distroVm.buildVmTest {
             f"{label}: this userspace started at {userspace}, before the switch ({ref})"
         )
         reads = reads_of(label, ref)
-        idle = idle_zram()
-        report["phases"][label].update(
-            {"stop": shutdown, "userspace": userspace, "idle_zram": idle}
-        )
+        report["phases"][label].update({"stop": shutdown, "userspace": userspace})
+        if cold:
+            after_cold_boot()
         # A mapping the plain soft-reboot left open would keep the next hidden
         # root from taking its name.
         vm.execute(quiet("if [ -e /dev/mapper/data ]; then cryptsetup close data; fi"))
-        return at.control_of(reads, userspace), idle
-
-
-    def control(label, tries=4):
-        # What a plain soft-reboot reads at this point, once its start sets the
-        # zram swap up as the start after a way back does (see the header). A
-        # control whose own stop failed to reset a zram device still counts,
-        # and the control runs again after the device is reset.
-        controls = []
-        for attempt in range(tries):
-            name = label if attempt == 0 else f"{label}-again-{attempt}"
-            result, idle = control_once(name)
-            controls.append(result)
-            if not idle:
-                return controls
-            # Reset as the way back resets, by the shell's own echo; the kernel
-            # refuses it while anything still holds the device open.
-            for device in idle:
-                vm.wait_until_succeeds(f"echo 1 > /sys/block/{device}/reset", timeout=60)
-        raise AssertionError(
-            f"{label}: in {tries} plain soft-reboots the decoy's start never set its "
-            + "zram swap up, as the start after a way back does"
-        )
-
-
-    def wait_reconcile():
-        vm.execute(
-            quiet(
-                "i=0; while [ -e /run/overlay-runtime-boot ] && [ $i -lt 120 ]; "
-                "do sleep 1; i=$((i + 1)); done"
-            ),
-            timeout=200,
-        )
+        return at.control_of(reads, userspace)
 
 
     def flow(label, leave):
@@ -434,27 +433,23 @@ distroVm.buildVmTest {
             "echo session > /root/atime-session && echo session > /etc/atime-session "
             + f"&& {NAILS_CMD} status --json > /dev/null && sleep 15"
         )
-        way_back = now_ns()
-        marks.append((f"{label} {leave}", way_back))
+        end = now_ns()
+        marks.append((f"{label} {leave}", end))
         if leave == "deactivate":
             trigger = f"{OPERATOR_ENV} {NAILS_CMD} deactivate -y"
         else:
             trigger = f"{OPERATOR_ENV} {RAM_NAILS_CMD} emergency --json"
-        # Its output goes to /run, which every switch carries, and not to the
-        # hidden volume, whose mapping the way back closes.
-        switch(trigger, f"{label} {leave}", output=f"{STORE}/{label}-{leave}.log")
+        # Either powers the machine off; the decoy then boots cold from the
+        # same disk. The command's output reaches the console, where a failed
+        # end shows it.
+        power_cycle(f"{trigger} > {SERIAL} 2>&1", f"{label} {leave}")
         on_decoy()
-        wait_reconcile()
-        stop_back, decoy_start = pid1_times()
-        marks += [(f"{label} hidden stop", stop_back), (f"{label} decoy start", decoy_start)]
+        _, decoy_start = pid1_times()
+        marks.append((f"{label} decoy cold boot", decoy_start))
         reads = reads_of(label, ref)
-        # The way back resets every zram device that holds a swap area no swap
-        # uses before the decoy starts, so the decoy's start sets each up
-        # again: none is left idle unless the kernel refused a reset.
-        report["phases"][label].update(
-            {"marks": marks, "way_back": way_back, "idle_zram": idle_zram()}
-        )
-        return reads, way_back, marks
+        report["phases"][label].update({"marks": marks, "end": end})
+        after_cold_boot()
+        return reads, end, marks
 
 
     # --- the scenario ---------------------------------------------------------
@@ -505,22 +500,28 @@ distroVm.buildVmTest {
         print(f"the decoy disk's filesystems: {MOUNTS}")
 
     with subtest("control: a plain soft-reboot"):
-        controls = control("control-1")
+        controls = [control("control-1")]
 
-    with subtest("a session left by deactivate"):
+    with subtest("control: a plain power cycle"):
+        controls.append(control("control-2", cold=True))
+
+    with subtest("a session ended by deactivate, which powers off"):
         flows = [flow("session-1", "deactivate")]
 
-    with subtest("a session left by the emergency"):
+    with subtest("a session ended by the emergency, which powers off"):
         flows.append(flow("session-2", "emergency"))
 
     with subtest("control: a plain soft-reboot after the sessions"):
-        controls += control("control-2")
+        controls.append(control("control-3"))
 
-    with subtest("check, activation and the way back read nothing a plain switch does not"):
+    with subtest("control: a plain power cycle after the sessions"):
+        controls.append(control("control-4", cold=True))
+
+    with subtest("check, activation and the session's end read nothing a plain switch or power cycle does not"):
         merged = at.merge(controls)
         all_marks = []
-        for reads, way_back, marks in flows:
-            findings.extend(at.judge_flow(reads, way_back, merged))
+        for reads, end, marks in flows:
+            findings.extend(at.judge_flow(reads, end, merged))
             all_marks += marks
         others, links = at.split_links(findings)
         others, udevd = at.split_udevd(others)
@@ -552,7 +553,7 @@ distroVm.buildVmTest {
         print(json.dumps(report, sort_keys=True), flush=True)
         print("=== END OF ACCESS-TIME REPORT ===", flush=True)
         assert not others, (
-            f"{len(others)} reads of the decoy disk no plain soft-reboot makes:\n"
+            f"{len(others)} reads of the decoy disk no plain soft-reboot or power cycle makes:\n"
             + at.describe(others, all_marks)
         )
   '';
