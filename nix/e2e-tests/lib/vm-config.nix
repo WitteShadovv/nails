@@ -68,14 +68,15 @@
 
   # The block-write oracle's cut (nix/e2e-tests/py/nails_e2e/blockwrites.py):
   # at every start of the service manager the host armed it for, with
-  # /run/blkstat-arm (a soft-reboot into the hidden root, or back to the decoy:
-  # /run goes along, and a cold boot has none, so it never holds one),
+  # /run/blkstat-arm (a soft-reboot into the hidden root, or a plain one of the
+  # decoy, the oracle's control: /run goes along, and a cold boot has none, so
+  # it never holds one),
   # print a hold line on the serial console the driver reads, each second,
   # and wait, at most 15 s, for the line the host types on that console once
   # it has cut the dirty bitmaps it keeps of the decoy disk. Ordered
   # before the units that write to the disk early in a start, so what the
-  # decoy's own start writes after the way back lands after the cut. It writes
-  # nothing but the two lines.
+  # decoy's own start writes after a plain soft-reboot lands after the cut. It
+  # writes nothing but the two lines.
   systemd.services.blkstat-mark = {
     description = "Boot marker";
     unitConfig.DefaultDependencies = false;
@@ -83,7 +84,7 @@
     before = [
       "sysinit.target"
       # journald opens the decoy's persistent journal as it starts, a write
-      # that would otherwise land before the cut of the way back.
+      # that would otherwise land before the cut of a plain soft-reboot.
       "systemd-journald.service"
       "local-fs-pre.target"
       "systemd-fsck-root.service"
