@@ -833,6 +833,21 @@ class Threads(unittest.TestCase):
         self.assertEqual(machine.monitor, ["quit"])
         self.assertEqual(oracle.errors, [])
 
+    def test_the_watch_thread_leaves_a_power_off_the_test_holds_paused(self) -> None:
+        machine = FakeMachine()
+        oracle = blockwrites.install(
+            machine, {"qemu_img": "qemu-img"}, keep_paused=True
+        )
+        blockwrites.before_switch(machine, "activate")
+        machine.qmp_client.status = "shutdown"
+        deadline = time.monotonic() + 10
+        while blockwrites.watching(machine) and time.monotonic() < deadline:
+            time.sleep(0.05)
+        self.assertFalse(blockwrites.watching(machine))
+        self.assertEqual(machine.monitor, [])
+        self.assertIsNone(machine.process.poll())
+        self.assertEqual(oracle.errors, [])
+
     def test_every_qmp_command_is_sent_under_one_lock(self) -> None:
         machine, oracle = installed()
         inside: list[bool] = []
@@ -1063,6 +1078,20 @@ class Windows(unittest.TestCase):
         self.assertNotIn("quit", machine.qmp_client.commands())
         self.assertFalse(blockwrites.watching(machine))
         self.assertIn("closed at a power-off", " ".join(machine.logged))
+
+    def test_a_power_off_the_test_holds_is_read_and_qemu_stays_paused(self) -> None:
+        machine = FakeMachine()
+        oracle = blockwrites.install(
+            machine, {"qemu_img": "qemu-img"}, watch=False, keep_paused=True
+        )
+        blockwrites.before_switch(machine, "activate")
+        machine.qmp_client.status = "shutdown"
+        blockwrites.finish_power_off(machine)
+        self.assertFalse(blockwrites.watching(machine))
+        self.assertEqual(machine.monitor, [])
+        self.assertIsNone(machine.process.poll())
+        self.assertIn("closed at a power-off", " ".join(machine.logged))
+        self.assertEqual(oracle.errors, [])
 
     def test_a_crash_reads_the_window_first(self) -> None:
         machine, oracle = installed()
