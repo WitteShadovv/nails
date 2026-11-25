@@ -22,10 +22,12 @@ fn host(dir: &Path) -> Host {
     }
 }
 
-/// A mount table that cannot be read leaves the side untold: with a plan
-/// the hot path forces a power-off (or the reboot asked for) at once, on
-/// whichever side it runs, and never takes the decoy-side cleanup that an
-/// empty table would have chosen. Without a plan nothing changes.
+/// A mount table that cannot be read leaves the side untold: with a plan or
+/// without, the hot path forces a power-off (or the reboot asked for) at
+/// once, on whichever side it runs, and never takes the decoy-side cleanup
+/// that an empty table would have chosen, nor, without a plan, the nothing
+/// that a plain decoy gets: a hidden root whose plan is gone cannot be told
+/// from one either.
 #[test]
 fn a_mount_table_that_cannot_be_read_forces_a_power_off() {
     let dir = tempfile::tempdir().unwrap();
@@ -47,8 +49,9 @@ fn a_mount_table_that_cannot_be_read_forces_a_power_off() {
         assert!(report.remaining.is_empty());
     }
     let report = run(None, &host, Finish::Default);
-    assert_eq!(report.side, Side::None);
-    assert_eq!(report.dispatched, None);
+    assert_eq!(report.side, Side::Unknown);
+    assert_eq!(report.dispatched, Some(Finish::Poweroff));
+    assert_eq!(phases(&report), ["kill-shells", "force"]);
 }
 
 #[test]
@@ -148,7 +151,7 @@ fn the_hidden_side_without_a_flag_ends_the_session_in_a_power_off() {
     plan.write_atomic(&h.runtime_dir.join(crate::whole_root::plan::PLAN_NAME))
         .unwrap();
     let mut report = HotReport::new(Side::Hidden, Finish::Default);
-    hidden(&plan, &h, &mut report);
+    hidden(Some(&plan), &h, &mut report);
     assert_eq!(phases(&report), ["kill-shells", "enqueue", "kill"]);
     assert_eq!(report.dispatched, Some(Finish::Poweroff));
     assert_eq!(report.fallback, None);
@@ -172,9 +175,80 @@ fn the_hidden_side_asks_selinux_nothing() {
     let mut plan = sample();
     plan.program_label = Some(crate::whole_root::program_label::PROGRAM_LABEL.to_string());
     let mut report = HotReport::new(Side::Hidden, Finish::Default);
-    hidden(&plan, &h, &mut report);
+    hidden(Some(&plan), &h, &mut report);
     assert_eq!(report.dispatched, Some(Finish::Poweroff));
     assert!(selinux.labels_written().is_empty() && selinux.questions().is_empty());
+}
+
+/// Where the emergency runs: a hidden root is told by its root overlay with
+/// the plan's upper; without a plan, an overlay root is a hidden root whose
+/// plan is gone, and a mount table that cannot be read cannot be told from
+/// one. Only a plain root without a plan is no session.
+#[test]
+fn the_side_fails_closed_where_it_cannot_be_told() {
+    use crate::mountinfo::parse_mountinfo;
+    let plan = sample();
+    let hidden = parse_mountinfo(&format!(
+        "1 0 0:30 / / rw - overlay overlay rw,lowerdir=/run/x,upperdir={},workdir=/w\n",
+        plan.upper.display()
+    ));
+    let other_overlay = parse_mountinfo(
+        "1 0 0:30 / / rw - overlay overlay rw,lowerdir=/a,upperdir=/b,workdir=/c\n",
+    );
+    let plain = parse_mountinfo("1 0 8:2 / / rw - ext4 /dev/vda2 rw\n");
+    assert_eq!(side_of(Some(&plan), Some(&hidden)), Side::Hidden);
+    assert_eq!(side_of(Some(&plan), Some(&plain)), Side::Decoy);
+    assert_eq!(side_of(Some(&plan), None), Side::Unknown);
+    assert_eq!(side_of(None, Some(&hidden)), Side::Hidden);
+    assert_eq!(side_of(None, Some(&other_overlay)), Side::Hidden);
+    assert_eq!(side_of(None, None), Side::Unknown);
+    assert_eq!(side_of(None, Some(&plain)), Side::None);
+}
+
+/// A hidden root without its plan ends in a power-off too, with the system's
+/// `systemctl`.
+#[test]
+fn a_hidden_root_without_its_plan_powers_off() {
+    let dir = tempfile::tempdir().unwrap();
+    let h = host(dir.path());
+    let mut report = HotReport::new(Side::Hidden, Finish::Default);
+    hidden(None, &h, &mut report);
+    assert_eq!(phases(&report), ["kill-shells", "enqueue", "kill"]);
+    assert_eq!(report.dispatched, Some(Finish::Poweroff));
+}
+
+/// The hot path takes the hidden side from the mount table it reads: a root
+/// that is the plan's overlay, or any overlay root without a plan, ends the
+/// session in a power-off, or in the reboot asked for, and cleans up nothing
+/// of a decoy side.
+#[test]
+fn the_hot_path_on_a_hidden_root_s_mount_table_ends_the_session() {
+    let dir = tempfile::tempdir().unwrap();
+    let table = dir.path().join("mountinfo");
+    std::fs::write(
+        &table,
+        format!(
+            "1 0 0:30 / / rw - overlay overlay rw,lowerdir=/run/x,upperdir={},workdir=/w\n",
+            sample().upper.display()
+        ),
+    )
+    .unwrap();
+    let host = Host {
+        mountinfo: table,
+        ..host(dir.path())
+    };
+    for (plan, requested, finish) in [
+        (Some(sample()), Finish::Default, Finish::Poweroff),
+        (None, Finish::Default, Finish::Poweroff),
+        (Some(sample()), Finish::Reboot, Finish::Reboot),
+    ] {
+        let report = run(plan, &host, requested);
+        assert_eq!(report.side, Side::Hidden, "{requested:?}");
+        assert_eq!(report.dispatched, Some(finish), "{requested:?}");
+        assert_eq!(phases(&report), ["kill-shells", "enqueue", "kill"]);
+        assert_eq!(report.fallback, None);
+        assert!(report.deferred.is_empty() && report.remaining.is_empty());
+    }
 }
 
 /// A full reboot asked for stays a full reboot: the firmware boots the decoy
@@ -184,7 +258,7 @@ fn the_hidden_side_reboots_when_asked() {
     let dir = tempfile::tempdir().unwrap();
     let h = host(dir.path());
     let mut report = HotReport::new(Side::Hidden, Finish::Reboot);
-    hidden(&sample(), &h, &mut report);
+    hidden(Some(&sample()), &h, &mut report);
     assert_eq!(report.dispatched, Some(Finish::Reboot));
 }
 
@@ -358,7 +432,7 @@ fn a_requested_power_off_takes_the_same_path() {
     let dir = tempfile::tempdir().unwrap();
     let h = host(dir.path());
     let mut report = HotReport::new(Side::Hidden, Finish::Poweroff);
-    hidden(&sample(), &h, &mut report);
+    hidden(Some(&sample()), &h, &mut report);
     let names: Vec<_> = report.phases.iter().map(|(n, _)| *n).collect();
     assert_eq!(names, ["kill-shells", "enqueue", "kill"]);
     assert_eq!(report.dispatched, Some(Finish::Poweroff));
