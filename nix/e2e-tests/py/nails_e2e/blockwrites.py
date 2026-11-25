@@ -13,14 +13,16 @@ now and fail no test; what they cannot tell is listed in
 A window opens just before the trigger of a switch (:func:`before_switch`,
 after a guest ``sync``): it covers the activation, the decoy's own shutdown and
 the switch. A switch that does not land in the hidden root discards it. It ends
-on the way back to the decoy at the hold line of the decoy's early mark unit
+at the power-off that ends every session, which QEMU turns into a pause while
+a window is open (``set-action``) so the host can read the bitmaps before it
+lets QEMU exit, or before the test boots the same disk again
+(:func:`install`'s ``keep_paused``); or live, at a crash and at the end of the
+test script. A plain soft-reboot of the decoy, the switch phase's control,
+ends its window at the hold line of the decoy's early mark unit
 (``blkstat-mark``, see ``lib/vm-config.nix``), which waits while the host cuts
-the bitmaps, so nothing the decoy's own start writes after the cut counts; at a
-power-off, which QEMU turns into a pause while a window is open
-(``set-action``) so the host can read the bitmaps before it lets QEMU exit; or
-live, at a crash and at the end of the test script. The same hold line at the
-hidden root's own start splits the window into the phases ``switch`` and
-``session``.
+the bitmaps, so nothing the decoy's own start writes after the cut counts. The
+same hold line at the hidden root's own start splits a session's window into
+the phases ``switch`` and ``session``.
 
 The mark unit holds a start only while the host armed it (:data:`ARM`, a
 file in ``/run``, which a soft-reboot carries and a cold boot does not have):
@@ -53,9 +55,8 @@ from typing import Any
 GRANULARITY = 512
 
 #: The file in ``/run`` that arms the mark unit: it holds a start only where
-#: this file is there. A soft-reboot keeps ``/run``, the session's switch
-#: binds it into the hidden root, and the way back's scrub of ``/run`` keeps
-#: what the decoy had there before the entry; a cold boot starts without it.
+#: this file is there. A soft-reboot keeps ``/run``, and the session's switch
+#: binds it into the hidden root; a cold boot starts without it.
 ARM = "/run/blkstat-arm"
 #: What the mark unit prints on the serial console at each userspace start
 #: the host armed it for, then waits.
@@ -1169,8 +1170,7 @@ def before_switch(machine: Any, label: str, control: bool = False) -> bool:
         opened = oracle.window is not None
     if oracle.window is not None:
         try:
-            # Created once, never rewritten: the way back's scrub of /run
-            # keeps an entry the decoy had before the entry, by its inode.
+            # Created once, never rewritten.
             machine.succeed(f"[ -e {ARM} ] || : > {ARM}")
         except Exception as e:  # noqa: BLE001 - judged with the rest
             oracle.errors.append(f"{label}: the mark unit could not be armed: {e}")
@@ -1454,8 +1454,9 @@ def after_switch(
     since: int | None = None,
 ) -> None:
     """Once the new userspace is up: keep the window in the hidden root, drop
-    it when this switch opened it and did not land there, and close it on the
-    way back, at the cut."""
+    it when this switch opened it and did not land there, and close it at the
+    cut where a control, or a switch back to the decoy (which no session takes
+    any more), lands there."""
     oracle = oracle_of(machine)
     if oracle is None:
         return
