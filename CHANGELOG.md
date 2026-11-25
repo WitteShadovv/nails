@@ -86,10 +86,9 @@ of this changelog for that version becomes the release notes word for word, and
   26.04, Fedora 44 and 45.`
 - The NixOS VM tests and the distribution smoke, records, apt-shutdown and Nix tests count the
   writes to the decoy disk from the host, through QEMU dirty bitmaps the guest cannot reach, from
-  the trigger of the switch into the hidden root until the session ends at the way back (cut by
-  a marker unit at the decoy's start) or at a power-off (which QEMU holds until the bitmaps are
-  read), and report each one with its sector ranges and, on ext4, the file or metadata area it
-  holds. Every drive counts but those that hold the hidden volume alone (a drive that holds it
+  the trigger of the switch into the hidden root until the session's power-off (which QEMU holds
+  until the bitmaps are read), and report each one with its sector ranges and, on ext4, the file
+  or metadata area it holds. Every drive counts but those that hold the hidden volume alone (a drive that holds it
   beside decoy data counts too, with an oracle error), and an oracle error stands where the oracle
   cannot tell them. The marker holds a start only after the host armed it in `/run`, so no cold
   boot waits for it. Discards count on the NixOS root and extra disks, not on the distribution
@@ -99,8 +98,8 @@ of this changelog for that version becomes the release notes word for word, and
   test where it has none), and the session phase must write nothing at all. Both only report and
   fail no test; they compare files and kinds of metadata rather than blocks, and a write near a
   cut can count in the phase beside it (the limits are listed with the oracle). A session entered
-  without `follow_soft_reboot` or the fault tests' way out, the distribution access-time scenarios,
-  the Fedora gate and the distribution oracle images do not run it (see
+  without `follow_soft_reboot`, the distribution access-time scenarios, the Fedora gate and the
+  distribution oracle images do not run it (see
   [The block-write oracle](nix/e2e-tests/README.md#the-block-write-oracle)).
 - `decoy-persistence` judges tuned, tuned-ppd, firewalld and ABRT by how their units start them, the
   unit file and every drop-in read as the service manager loads them, those of the unit's aliases
