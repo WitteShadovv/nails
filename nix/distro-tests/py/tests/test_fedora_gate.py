@@ -19,7 +19,6 @@ def gate(**settings: Any) -> fg.Gate:
         None,
         None,
         None,
-        None,
         {"image": "fedora-44", **settings},
         tempfile.mkdtemp(prefix="gate-test-"),
     )
@@ -29,37 +28,6 @@ def quiet(call: Any, *args: Any) -> Any:
     """``call`` with what it prints kept off the test's output."""
     with contextlib.redirect_stdout(io.StringIO()):
         return call(*args)
-
-
-class SocketIdentityTest(unittest.TestCase):
-    BOOT = (
-        "socket /run/systemd/journal/dev-log inode=11 label=u:r:kernel_t:s0\n"
-        "socket /run/systemd/journal/socket inode=12 label=u:r:kernel_t:s0\n"
-        "socket audit inode=13 label=u:r:kernel_t:s0\n"
-        "\n"
-        "unit systemd-journald.socket active since=1000\n"
-    )
-
-    def test_the_boot_s_sockets_are_the_same(self) -> None:
-        boot = fg.socket_identity(self.BOOT)
-        self.assertEqual(len(boot), 4)
-        self.assertTrue(fg.same_sockets(boot, fg.socket_identity(self.BOOT)))
-
-    def test_a_socket_made_anew_differs(self) -> None:
-        boot = fg.socket_identity(self.BOOT)
-        for change in (
-            ("inode=12", "inode=99"),
-            ("kernel_t:s0\nsocket audit", "syslogd_t:s0\nsocket audit"),
-            ("since=1000", "since=2000"),
-            ("socket audit inode=13 label=u:r:kernel_t:s0\n", ""),
-        ):
-            now = fg.socket_identity(self.BOOT.replace(*change))
-            self.assertFalse(fg.same_sockets(boot, now), change)
-
-    def test_without_the_native_socket_nothing_is_judged_the_same(self) -> None:
-        self.assertFalse(fg.same_sockets([], []))
-        unit = ["unit systemd-journald.socket active since=1"]
-        self.assertFalse(fg.same_sockets(unit, unit))
 
 
 class PrepareTest(unittest.TestCase):
@@ -355,15 +323,16 @@ class DecoyDiskTest(unittest.TestCase):
         self,
     ) -> None:
         # The control before the cold power cycle ran under another boot ID
-        # than the way back after it (seen on Fedora 45: hostnamed's folder).
+        # than the session's cold boot after it (seen on Fedora 45:
+        # hostnamed's folder).
         control = fg.changed_paths(
             f"/var/tmp/systemd-private-{'b5' * 16}-systemd-hostnamed.service-Ab12Cd"
         )
-        way_back = fg.changed_paths(
+        session = fg.changed_paths(
             f"/var/tmp/systemd-private-{'21' * 16}-systemd-hostnamed.service-Zz98Yy\n"
             "/etc/x"
         )
-        self.assertEqual(fg.decoy_disk_residue(way_back, [control]), ["/etc/x"])
+        self.assertEqual(fg.decoy_disk_residue(session, [control]), ["/etc/x"])
 
     def test_another_filesystem_s_mount_point_is_left_out(self) -> None:
         listing = "/\n/nix/.ro-store\n/nix/store\n/etc/x\n/run"
@@ -372,41 +341,45 @@ class DecoyDiskTest(unittest.TestCase):
             {"/", "/etc/x"},
         )
 
-    def test_a_way_back_may_change_what_a_control_changes(self) -> None:
-        way_back = {"/var/lib/NetworkManager", "/etc/x", "/var/lib/chrony/drift"}
+    def test_a_session_may_change_what_a_control_changes(self) -> None:
+        session = {"/var/lib/NetworkManager", "/etc/x", "/var/lib/chrony/drift"}
         controls = [{"/var/lib/NetworkManager"}, {"/var/lib/chrony/drift"}]
-        self.assertEqual(fg.decoy_disk_residue(way_back, controls), ["/etc/x"])
-        self.assertEqual(fg.decoy_disk_residue(way_back, []), sorted(way_back))
+        self.assertEqual(fg.decoy_disk_residue(session, controls), ["/etc/x"])
+        self.assertEqual(fg.decoy_disk_residue(session, []), sorted(session))
 
-    def test_no_control_judges_no_way_back(self) -> None:
+    def test_no_control_judges_no_session(self) -> None:
         run = gate()
-        run.disk = {"way-back-1": {"/etc/x"}}
+        run.disk = {"session-1": {"/etc/x"}}
         quiet(run.judge_disk)
         judged = [c for c in run.checks if "decoy disk changed" in c["name"]]
         self.assertEqual([c["passed"] for c in judged], [False])
         self.assertIn("no control", judged[0]["detail"])
 
-    def test_judges_each_way_back_against_every_control(self) -> None:
+    def test_judges_each_session_against_every_control(self) -> None:
         run = gate()
         run.disk = {
             "control-1": {"/var/a"},
-            "way-back-1": {"/var/a", "/var/b"},
+            "control-cold": {"/var/c"},
+            "session-1": {"/var/a", "/var/b", "/var/c"},
             "control-2": {"/var/b"},
-            "way-back-2": {"/var/a", "/etc/label"},
+            "session-2": {"/var/a", "/etc/label"},
         }
         quiet(run.judge_disk)
         judged = [c for c in run.checks if "decoy disk changed" in c["name"]]
         self.assertEqual(
             [(c["name"].split(":")[0], c["passed"]) for c in judged],
-            [("way back 1", True), ("way back 2", False)],
+            [("session 1", True), ("session 2", False)],
         )
         self.assertIn("/etc/label", judged[1]["detail"])
 
 
-# What DECOY_TIMERS printed after a way back on Fedora 45: unbound-anchor's
-# daily timer had come due while the session ran and caught up at the decoy's
-# start, while fstrim's waited and the gate's own timer caught up too.
-TIMERS_AFTER_WAY_BACK = "".join(
+# What DECOY_TIMERS printed at a start of the decoy after a session on Fedora
+# 45 (a soft-reboot back into it, when the session still had one; the cold
+# boot after a session's power-off starts the decoy's timers the same way):
+# unbound-anchor's daily timer had come due while the session ran and caught
+# up at the decoy's start, while fstrim's waited and the gate's own timer
+# caught up too.
+TIMERS_AFTER_SESSION = "".join(
     line + "\n"
     for line in (
         "timer=fstrim.timer unit=fstrim.service persistent=yes last=@1794900000 "
@@ -420,19 +393,16 @@ TIMERS_AFTER_WAY_BACK = "".join(
 )
 ROOT_KEY = "/var/lib/unbound/root.key"
 UNBOUND_STAMP = "/var/lib/systemd/timers/stamp-unbound-anchor.timer"
-# The entry, the leave mark and the end of the switch's last step of that way
-# back, as the gate takes them.
+# The entry, as the gate takes it.
 TIMERS_SINCE = 1794959800.0
-TIMERS_SWITCH_US = 1794959960_500000
 
 
-def way_back_timers(**changes: Any) -> dict[str, Any]:
-    """What the gate takes of the decoy's timers after the way back above."""
-    runs, now = fg.timer_runs(TIMERS_AFTER_WAY_BACK)
+def session_timers(**changes: Any) -> dict[str, Any]:
+    """What the gate takes of the decoy's timers after the session above."""
+    runs, now = fg.timer_runs(TIMERS_AFTER_SESSION)
     timers: dict[str, Any] = {
         "lower": 1794959960.0,
         "since": TIMERS_SINCE,
-        "switch": TIMERS_SWITCH_US / 1_000_000,
         "now": now,
         "runs": runs,
         "times": {
@@ -453,7 +423,7 @@ def way_back_timers(**changes: Any) -> dict[str, Any]:
 
 class DecoyTimersTest(unittest.TestCase):
     def test_reads_the_runs_of_this_start_of_pid_1(self) -> None:
-        runs, now = fg.timer_runs(TIMERS_AFTER_WAY_BACK)
+        runs, now = fg.timer_runs(TIMERS_AFTER_SESSION)
         self.assertEqual(now, 1794959980.5)
         self.assertEqual(
             [(r["unit"], r["start"], r["end"], r["persistent"]) for r in runs],
@@ -475,7 +445,7 @@ class DecoyTimersTest(unittest.TestCase):
     def test_explains_what_the_unit_changes_again_and_its_stamp(self) -> None:
         paths = {ROOT_KEY, "/var/lib/unbound", UNBOUND_STAMP, "/etc/x"}
         self.assertEqual(
-            fg.timer_explained(paths, way_back_timers()),
+            fg.timer_explained(paths, session_timers()),
             {
                 ROOT_KEY: "unbound-anchor.service",
                 "/var/lib/unbound": "unbound-anchor.service",
@@ -486,103 +456,72 @@ class DecoyTimersTest(unittest.TestCase):
     def test_a_change_its_run_by_hand_does_not_make_is_not_explained(self) -> None:
         # /etc/x changed while the unit ran, but the unit did not change it
         # when the gate started it again: a write of something else.
-        self.assertEqual(fg.timer_explained({"/etc/x"}, way_back_timers()), {})
+        self.assertEqual(fg.timer_explained({"/etc/x"}, session_timers()), {})
 
     def test_a_change_outside_the_run_is_not_explained(self) -> None:
-        early = way_back_timers(times={ROOT_KEY: (1794959950.0, 1794959950.0)})
+        early = session_timers(times={ROOT_KEY: (1794959950.0, 1794959950.0)})
         self.assertEqual(fg.timer_explained({ROOT_KEY}, early), {})
 
-    def test_a_run_before_the_switch_explains_nothing(self) -> None:
-        late = way_back_timers(lower=1794959970.0)
-        self.assertEqual(fg.timer_explained({ROOT_KEY, UNBOUND_STAMP}, late), {})
-
-    def test_a_run_the_hidden_root_started_before_the_switch_explains_nothing(
+    def test_a_run_before_the_time_a_comparison_counts_from_explains_nothing(
         self,
     ) -> None:
-        # unbound-anchor's run started after the leave mark, but before the
-        # switch's last step ended, or within TIMER_SLACK of it: the hidden
-        # root's PID 1 may have started it.
-        paths = {ROOT_KEY, "/var/lib/unbound", UNBOUND_STAMP}
-        for switch in (1794959962.5, 1794959961.2):
-            self.assertEqual(
-                fg.timer_explained(paths, way_back_timers(switch=switch)), {}, switch
-            )
-        # A way back whose switch's time is unknown has nothing explained.
-        self.assertEqual(fg.timer_explained(paths, way_back_timers(switch=None)), {})
-        self.assertEqual(len(fg.timer_explained(paths, way_back_timers())), 3)
-
-    def test_a_judged_way_back_is_bounded_by_its_switch(self) -> None:
-        # The same changes as test_a_way_back_passes_with_the_decoy_s_timer_runs,
-        # with a switch that ended after the timers' runs started, or with no
-        # switch's time: both fail the comparison and the positive control.
-        for carried in ({"switchUs": 1794959962_500000}, {"switchUs": None}, None):
-            run = gate()
-            run.disk = {
-                "control-1": set(),
-                "way-back-1": {ROOT_KEY, UNBOUND_STAMP, fg.GATE_TIMER_FILE},
-            }
-            run.timers = {"way-back-1": way_back_timers()}
-            if carried is not None:
-                run.facts["carried-1"] = carried
-            quiet(run.judge_disk)
-            self.assertEqual(
-                [c["passed"] for c in run.checks], [False, False], carried
-            )
+        late = session_timers(lower=1794959970.0)
+        self.assertEqual(fg.timer_explained({ROOT_KEY, UNBOUND_STAMP}, late), {})
 
     def test_contents_changed_in_the_session_are_not_explained(self) -> None:
-        # The inode of the key changed while unbound-anchor ran after the way
-        # back, but its contents changed during the session, after the entry
-        # and before the run: that write stays unexplained.
-        session = way_back_timers(
+        # The inode of the key changed while unbound-anchor ran after the
+        # session, but its contents changed during the session, after the
+        # entry and before the run: that write stays unexplained.
+        session = session_timers(
             times={ROOT_KEY: (1794959963.2, TIMERS_SINCE + 30)}
         )
         self.assertEqual(fg.timer_explained({ROOT_KEY}, session), {})
         # Contents last changed before the entry, the inode by the run: the
         # run's.
-        older = way_back_timers(times={ROOT_KEY: (1794959963.2, TIMERS_SINCE - 30)})
+        older = session_timers(times={ROOT_KEY: (1794959963.2, TIMERS_SINCE - 30)})
         self.assertEqual(
             fg.timer_explained({ROOT_KEY}, older),
             {ROOT_KEY: "unbound-anchor.service"},
         )
         # Without the time the listing counts from, only contents changed in
         # the run count.
-        unbounded = way_back_timers(
+        unbounded = session_timers(
             since=None, times={ROOT_KEY: (1794959963.2, TIMERS_SINCE - 30)}
         )
         self.assertEqual(fg.timer_explained({ROOT_KEY}, unbounded), {})
 
     def test_a_path_with_no_times_or_no_run_is_not_explained(self) -> None:
-        self.assertEqual(fg.timer_explained({"/var/y"}, way_back_timers()), {})
+        self.assertEqual(fg.timer_explained({"/var/y"}, session_timers()), {})
         self.assertEqual(fg.timer_explained({ROOT_KEY}, {}), {})
-        self.assertEqual(fg.timer_explained({ROOT_KEY}, way_back_timers(runs=[])), {})
+        self.assertEqual(fg.timer_explained({ROOT_KEY}, session_timers(runs=[])), {})
 
     def test_a_stamp_not_dated_at_the_trigger_is_not_explained(self) -> None:
-        moved = way_back_timers(
+        moved = session_timers(
             times={UNBOUND_STAMP: (1794959962.4, 1794950000.0)}
         )
         self.assertEqual(fg.timer_explained({UNBOUND_STAMP}, moved), {})
 
     def test_a_run_its_timer_did_not_start_explains_nothing(self) -> None:
-        # unbound-anchor.service started once the way back had begun, but its
-        # timer last triggered a day before: something else started it.
+        # unbound-anchor.service started once the decoy had started again, but
+        # its timer last triggered a day before: something else started it.
         runs, _ = fg.timer_runs(
-            TIMERS_AFTER_WAY_BACK.replace(
+            TIMERS_AFTER_SESSION.replace(
                 "last=@1794959962 start=@1794959962 end=@1794959964",
                 "last=@1794873562 start=@1794959962 end=@1794959964",
             )
         )
         paths = {ROOT_KEY, "/var/lib/unbound", UNBOUND_STAMP}
-        self.assertEqual(fg.timer_explained(paths, way_back_timers(runs=runs)), {})
+        self.assertEqual(fg.timer_explained(paths, session_timers(runs=runs)), {})
 
     def test_a_run_still_going_explains_nothing(self) -> None:
         runs, _ = fg.timer_runs(
-            TIMERS_AFTER_WAY_BACK.replace(
+            TIMERS_AFTER_SESSION.replace(
                 "start=@1794959962 end=@1794959964 state=inactive",
                 "start=@1794959962 end=@1794900000 state=active",
             )
         )
         paths = {ROOT_KEY, "/var/lib/unbound", UNBOUND_STAMP}
-        self.assertEqual(fg.timer_explained(paths, way_back_timers(runs=runs)), {})
+        self.assertEqual(fg.timer_explained(paths, session_timers(runs=runs)), {})
 
     def test_a_path_changed_in_the_quiet_times_is_not_the_unit_s(self) -> None:
         out = (
@@ -596,7 +535,7 @@ class DecoyTimersTest(unittest.TestCase):
         self.assertEqual(fg.rerun_changes(f"rc=0\n# rerun\n{ROOT_KEY}\n"), [])
 
     def test_the_rerun_drops_another_writer_s_change(self) -> None:
-        # /var/lib/leaked changed while unbound-anchor ran after the way back,
+        # /var/lib/leaked changed while unbound-anchor ran after the session,
         # and again while the gate started the unit by hand, but also in the
         # quiet time before that start: another writer's, which stays
         # unexplained.
@@ -608,38 +547,38 @@ class DecoyTimersTest(unittest.TestCase):
             "# before\n/var/lib/leaked\nrc=0\n# rerun\n"
             f"/var/lib/leaked\n{ROOT_KEY}\n# after\n"
         )
-        timers = TIMERS_AFTER_WAY_BACK.replace(
+        timers = TIMERS_AFTER_SESSION.replace(
             "timer=gate-timer.timer unit=gate-timer.service persistent=yes "
             "last=@1794959962 start=@1794959962 end=@1794959962 state=inactive\n",
             "",
         )
         run = gate()
         run.vm = MountsVm(*(whole_out(o) for o in (timers, times, rerun)))
-        run.disk = {"control-1": set(), "way-back-1": {ROOT_KEY, "/var/lib/leaked"}}
-        quiet(run.decoy_timers, "way-back-1", 1794959960.0, str(TIMERS_SINCE))
+        run.disk = {"control-1": set(), "session-1": {ROOT_KEY, "/var/lib/leaked"}}
+        quiet(run.decoy_timers, "session-1", 1794959960.0, str(TIMERS_SINCE))
         self.assertEqual(
-            run.timers["way-back-1"]["reruns"],
+            run.timers["session-1"]["reruns"],
             {"unbound-anchor.service": [ROOT_KEY]},
         )
         command = next(c for c in run.vm.commands if "systemctl start" in c)
         self.assertIn(f"sleep {fg.TIMER_QUIET}; echo '# before'", command)
         self.assertIn(f'[ "$d" -ge {fg.TIMER_QUIET} ]', command)
         self.assertEqual(
-            fg.timer_explained(run.disk["way-back-1"], run.timers["way-back-1"]),
+            fg.timer_explained(run.disk["session-1"], run.timers["session-1"]),
             {ROOT_KEY: "unbound-anchor.service"},
         )
 
     def test_the_runs_are_read_again_once_a_run_still_going_ended(self) -> None:
-        going = TIMERS_AFTER_WAY_BACK.replace(
+        going = TIMERS_AFTER_SESSION.replace(
             "start=@1794959962 end=@1794959964 state=inactive",
             "start=@1794959962 end=@1794900000 state=activating",
         )
         run = gate()
-        run.vm = MountsVm(whole_out(going), "", whole_out(TIMERS_AFTER_WAY_BACK))
-        run.disk = {"way-back-1": set()}
-        quiet(run.decoy_timers, "way-back-1", 1794959960.0, str(TIMERS_SINCE))
+        run.vm = MountsVm(whole_out(going), "", whole_out(TIMERS_AFTER_SESSION))
+        run.disk = {"session-1": set()}
+        quiet(run.decoy_timers, "session-1", 1794959960.0, str(TIMERS_SINCE))
         self.assertIn("unbound-anchor.service", run.vm.commands[1])
-        ends = [r["end"] for r in run.timers["way-back-1"]["runs"]]
+        ends = [r["end"] for r in run.timers["session-1"]["runs"]]
         self.assertEqual(ends, [1794959964.0, 1794959962.0])
 
     def test_a_timer_s_chance_run_in_one_control_is_no_reference(self) -> None:
@@ -658,13 +597,13 @@ class DecoyTimersTest(unittest.TestCase):
             [{"/var/lib/chrony/drift"}, {"/var/lib/chrony/drift"}],
         )
 
-    def test_a_way_back_passes_with_the_decoy_s_timer_runs(self) -> None:
+    def test_a_session_passes_with_the_decoy_s_timer_runs(self) -> None:
         # Seen on Fedora 45: unbound-anchor's catch-up wrote its key and its
-        # stamp at the decoy's start after the way back, which no control did.
+        # stamp at the decoy's start after a session, which no control did.
         run = gate()
         run.disk = {
             "control-1": {"/var/lib/chrony/drift"},
-            "way-back-1": {
+            "session-1": {
                 "/var/lib/chrony/drift",
                 ROOT_KEY,
                 "/var/lib/unbound",
@@ -673,8 +612,7 @@ class DecoyTimersTest(unittest.TestCase):
             },
             "control-2": {"/var/lib/chrony/drift"},
         }
-        run.timers = {"way-back-1": way_back_timers()}
-        run.facts["carried-1"] = {"switchUs": TIMERS_SWITCH_US}
+        run.timers = {"session-1": session_timers()}
         quiet(run.judge_disk)
         self.assertEqual([c["passed"] for c in run.checks], [True, True], run.checks)
 
@@ -682,10 +620,9 @@ class DecoyTimersTest(unittest.TestCase):
         run = gate()
         run.disk = {
             "control-1": {"/var/lib/chrony/drift"},
-            "way-back-1": {ROOT_KEY, UNBOUND_STAMP, fg.GATE_TIMER_FILE, "/etc/x"},
+            "session-1": {ROOT_KEY, UNBOUND_STAMP, fg.GATE_TIMER_FILE, "/etc/x"},
         }
-        run.timers = {"way-back-1": way_back_timers()}
-        run.facts["carried-1"] = {"switchUs": TIMERS_SWITCH_US}
+        run.timers = {"session-1": session_timers()}
         quiet(run.judge_disk)
         self.assertEqual([c["passed"] for c in run.checks], [False, True])
         self.assertIn("'not in a control': ['/etc/x']", run.checks[0]["detail"])
@@ -694,7 +631,7 @@ class DecoyTimersTest(unittest.TestCase):
         run = gate()
         run.disk = {
             "control-1": set(),
-            "way-back-1": {fg.GATE_TIMER_FILE},
+            "session-1": {fg.GATE_TIMER_FILE},
         }
         quiet(run.judge_disk)
         self.assertEqual([c["passed"] for c in run.checks], [False, False])
@@ -739,367 +676,6 @@ class RehearseScanTest(unittest.TestCase):
         self.assertTrue(fg.rehearse_scan_problems(9, self.scan(), "/dev/vdb1"))
 
 
-class RunResidueTest(unittest.TestCase):
-    BEFORE = {
-        "d /run/systemd",
-        "f /run/systemd/journal/streams/10:100",
-        "f /run/nails-gate.toml",
-    }
-
-    def test_an_entry_the_session_left_at_any_depth_is_residue(self) -> None:
-        link = "l /run/systemd/system/multi-user.target.wants/overlay-runtime-boot"
-        after = {*self.BEFORE, link, "f /run/gate-probe-1"}
-        self.assertEqual(
-            fg.run_residue(self.BEFORE, after, []), ["f /run/gate-probe-1", link]
-        )
-
-    def test_a_shape_a_plain_soft_reboot_adds_is_no_residue(self) -> None:
-        # Each start of the decoy opens new journal streams, named by their
-        # device and inode.
-        control = (
-            {"f /run/systemd/journal/streams/10:200"},
-            {
-                "f /run/systemd/journal/streams/10:200",
-                "f /run/systemd/journal/streams/10:345",
-            },
-        )
-        after = {*self.BEFORE, "f /run/systemd/journal/streams/10:29536"}
-        self.assertEqual(fg.run_residue(self.BEFORE, after, [control]), [])
-        # A folder of the same name is another shape.
-        odd = {*self.BEFORE, "d /run/systemd/journal/streams/10:29536"}
-        self.assertEqual(
-            fg.run_residue(self.BEFORE, odd, [control]),
-            ["d /run/systemd/journal/streams/10:29536"],
-        )
-
-    def test_the_reconcile_pieces_that_stayed_are_left_to_their_check(
-        self,
-    ) -> None:
-        wants = "/run/systemd/system/multi-user.target.wants"
-        pieces = ["/run/overlay-runtime-boot", f"{wants}/overlay-runtime-boot.service"]
-        after = {
-            *self.BEFORE,
-            "d /run/overlay-runtime-boot",
-            "f /run/overlay-runtime-boot/control",
-            f"d {wants}",
-            f"l {wants}/overlay-runtime-boot.service",
-            "f /run/left",
-        }
-        self.assertEqual(
-            fg.run_residue(self.BEFORE, after, [], pieces), ["f /run/left"]
-        )
-        self.assertTrue(fg.of_pieces("l /run/overlay-runtime-boot -> x", pieces))
-        self.assertFalse(fg.of_pieces("d /run/overlay-runtime-bootx", pieces))
-
-    def test_the_decoy_s_own_invocation_link_since_the_way_back_is_no_residue(
-        self,
-    ) -> None:
-        # Seen on Fedora 44: hostnamed had exited idle before the second
-        # entry, and NetworkManager's start after the way back started it
-        # again, while in both plain soft-reboots it ran before and after.
-        link = "l /run/systemd/units/invocation:systemd-hostnamed.service"
-        ident = "1" * 32
-        control = ({link}, {link})
-        after = {*self.BEFORE, link}
-        self.assertEqual(fg.run_residue(self.BEFORE, after, [control]), [link])
-        own = fg.decoy_invocations(
-            f"unit=systemd-hostnamed.service link={ident} id={ident} "
-            "start=@1795029500 "
-            "file=/usr/lib/systemd/system/systemd-hostnamed.service\n",
-            1795029400.0,
-        )
-        self.assertEqual(own, {link})
-        self.assertEqual(fg.run_residue(self.BEFORE, after, [control], [], own), [])
-
-    def test_an_invocation_link_of_another_run_stays_residue(self) -> None:
-        ident = "1" * 32
-        other = "2" * 32
-        unit_file = "file=/usr/lib/systemd/system/a.service"
-        for line in (
-            # The link leads to another run than the one PID 1 runs now.
-            f"unit=a.service link={other} id={ident} start=@1795029500 {unit_file}",
-            # The run started before the switch.
-            f"unit=a.service link={ident} id={ident} start=@1795029300 {unit_file}",
-            # The unit no longer runs: no link, and no start.
-            f"unit=a.service link= id={ident} start= {unit_file}",
-            f"unit=a.service link= id= start=@1795029500 {unit_file}",
-        ):
-            self.assertEqual(fg.decoy_invocations(line, 1795029400.0), set(), line)
-
-    # The F44 gate of run 45566157861 at its second way back: the leave mark,
-    # and the end of the switch's last step a second and a half later.
-    LEAVE = 1795591475.0
-    SWITCH = 1795591476.572876
-
-    def test_a_run_the_hidden_root_started_before_the_switch_stays_residue(
-        self,
-    ) -> None:
-        # Started after the leave mark, by the hidden root's PID 1 as it shut
-        # down, with a link the decoy's PID 1 keeps; and within TIMER_SLACK
-        # of the switch, where a start to the second cannot tell.
-        ident = "3" * 32
-        for start in (int(self.LEAVE) + 1, int(self.SWITCH) + 1):
-            line = (
-                f"unit=hidden-only.service link={ident} id={ident} start=@{start} "
-                "file=/usr/lib/systemd/system/hidden-only.service"
-            )
-            self.assertEqual(fg.decoy_invocations(line, self.SWITCH), set(), line)
-        # Without the switch's time, nothing counts as the decoy's.
-        line = (
-            f"unit=a.service link={ident} id={ident} start=@{int(self.SWITCH) + 3} "
-            "file=/usr/lib/systemd/system/a.service"
-        )
-        self.assertEqual(fg.decoy_invocations(line, None), set())
-        self.assertEqual(
-            fg.decoy_invocations(line, self.SWITCH),
-            {"l /run/systemd/units/invocation:a.service"},
-        )
-
-    def test_a_link_of_nails_s_own_unit_stays_residue(self) -> None:
-        # The decoy's PID 1 runs the reconcile unit after the switch, but its
-        # link is a trace of NAILS.
-        ident = "4" * 32
-        line = (
-            f"unit=overlay-runtime-boot.service link={ident} id={ident} "
-            f"start=@{int(self.SWITCH) + 3} "
-            "file=/usr/lib/systemd/system/overlay-runtime-boot.service"
-        )
-        self.assertEqual(fg.decoy_invocations(line, self.SWITCH), set())
-
-    def test_a_link_of_a_unit_without_a_file_outside_run_stays_residue(
-        self,
-    ) -> None:
-        # A unit file in /run (one the session could have left, or a transient
-        # unit's) or no unit file at all.
-        ident = "5" * 32
-        start = f"start=@{int(self.SWITCH) + 3}"
-        for path in (
-            "/run/systemd/system/a.service",
-            "/run/systemd/transient/a.service",
-            "",
-            "run/x",
-        ):
-            line = f"unit=a.service link={ident} id={ident} {start} file={path}"
-            self.assertEqual(fg.decoy_invocations(line, self.SWITCH), set(), line)
-        line = f"unit=a.service link={ident} id={ident} {start}"
-        self.assertEqual(fg.decoy_invocations(line, self.SWITCH), set())
-
-    def test_judge_run_reads_the_links_against_the_switch(self) -> None:
-        # The decoy's hostnamed, started after the switch, is its own; a unit
-        # the hidden root's PID 1 started between the leave mark and the
-        # switch is not, nor is any link once the switch's time is unknown.
-        hostnamed = "l /run/systemd/units/invocation:systemd-hostnamed.service"
-        hidden = "l /run/systemd/units/invocation:hidden-only.service"
-        a, b = "6" * 32, "7" * 32
-        reading = (
-            f"unit=systemd-hostnamed.service link={a} id={a} "
-            f"start=@{int(self.SWITCH) + 2} "
-            "file=/usr/lib/systemd/system/systemd-hostnamed.service\n"
-            f"unit=hidden-only.service link={b} id={b} start=@{int(self.LEAVE) + 1} "
-            "file=/usr/lib/systemd/system/hidden-only.service\n"
-        )
-        for switch_us, left in (
-            (int(self.SWITCH * 1_000_000), [hidden]),
-            (None, [hidden, hostnamed]),
-        ):
-            run = gate()
-            run.runs = {
-                "control-1": (set(), set()),
-                "way-back-2": (set(self.BEFORE), {*self.BEFORE, hostnamed, hidden}),
-            }
-            run.run_invocations = {"way-back-2": reading}
-            run.facts["leave-wall-2"] = self.LEAVE
-            run.facts["carried-2"] = {"switchUs": switch_us}
-            quiet(run.judge_run)
-            self.assertEqual(run.facts["run-residue-way-back-2"], left, switch_us)
-            self.assertEqual(
-                [c["passed"] for c in run.checks], [False], run.checks
-            )
-        run = gate()
-        run.runs = {
-            "control-1": (set(), set()),
-            "way-back-2": (set(self.BEFORE), {*self.BEFORE, hostnamed}),
-        }
-        run.run_invocations = {"way-back-2": reading}
-        run.facts["carried-2"] = {"switchUs": int(self.SWITCH * 1_000_000)}
-        quiet(run.judge_run)
-        self.assertEqual([c["passed"] for c in run.checks], [True], run.checks)
-
-    def test_the_invocation_reading_names_only_invocation_links(self) -> None:
-        command = fg.invocation_reading(
-            {
-                "l /run/systemd/units/invocation:systemd-hostnamed.service",
-                "f /run/systemd/units/invocation:odd.service",
-                "l /run/gate-link",
-            }
-        )
-        self.assertEqual(command.count("u="), 1)
-        self.assertIn(
-            "readlink /run/systemd/units/invocation:systemd-hostnamed", command
-        )
-        self.assertIn('file=$(systemctl show -P FragmentPath "$u")', command)
-        self.assertEqual(fg.invocation_reading({"f /run/x"}), "")
-
-    def test_reads_the_listing(self) -> None:
-        listing = "d /run/a\nf /run/a/b c\n\nfind: oops\n"
-        self.assertEqual(fg.run_entries(listing), {"d /run/a", "f /run/a/b c"})
-        self.assertEqual(
-            fg.run_shape("f /run/log/journal/0123456789abcdef0123/system@5.journal"),
-            "f /run/log/journal/#/system@#.journal",
-        )
-
-    def test_judges_each_way_back_against_the_controls(self) -> None:
-        run = gate()
-        run.runs = {
-            "control-1": ({"d /run/a"}, {"d /run/a", "f /run/s/1"}),
-            "way-back-1": ({"d /run/a"}, {"d /run/a", "f /run/s/7", "f /run/left"}),
-            "way-back-2": ({"d /run/a"}, {"d /run/a", "d /run/overlay-runtime-boot/x"}),
-        }
-        run.pieces = {2: ["/run/overlay-runtime-boot"]}
-        quiet(run.judge_run)
-        name = "nothing of the session stays in /run, at any depth"
-        self.assertEqual(
-            [(c["name"], c["passed"]) for c in run.checks],
-            [(f"way back 1: {name}", False), (f"way back 2: {name}", True)],
-        )
-        self.assertEqual(run.facts["run-residue-way-back-1"], ["f /run/left"])
-        # Without a control nothing is judged, so nothing passes.
-        run = gate()
-        run.runs = {"way-back-1": ({"d /run/a"}, {"d /run/a"})}
-        quiet(run.judge_run)
-        self.assertFalse(run.checks[0]["passed"])
-
-
-def entry(
-    transport: str,
-    msg: str,
-    pid: int | None = 1,
-    serial: int | None = None,
-    sent: int | None = None,
-) -> dict[str, Any]:
-    return {
-        "transport": transport,
-        "pid": pid,
-        "who": "x",
-        "unit": "",
-        "auditId": serial,
-        "sent": sent,
-        "received": None,
-        "msg": msg,
-    }
-
-
-class CarriedTest(unittest.TestCase):
-    LATE = "GATELATE-n-1"
-    ENTRIES = (
-        entry("driver", "Journal started", pid=640),
-        # The hidden root's last records, waiting in the sockets.
-        entry("audit", "SERVICE_STOP unit=systemd-journald", serial=1272),
-        entry("audit", "SERVICE_STOP unit=gate-late-1", serial=1276),
-        entry("syslog", f"{LATE}-syslog", pid=12001, sent=733_126_747),
-        entry("journal", f"{LATE}-native", pid=12003, sent=733_128_735),
-        entry("stdout", f"{LATE}-stdout", pid=12001),
-        entry("stdout", "Error: Device or resource busy", pid=12007),
-        entry("syslog", "a hidden daemon's last line", pid=11990, sent=733_200_000),
-        # The decoy's own start, after the switch.
-        entry("audit", "AVC map policy.35", serial=1282),
-        entry("journal", "Finished lvm2-monitor.service", sent=734_764_503),
-        entry("stdout", "zram0: formatted", pid=650),
-    )
-
-    def test_sorts_what_the_hidden_root_sent_after_its_journald_stopped(self) -> None:
-        found = fg.carried_records(self.ENTRIES, self.LATE, 1281, 734_000_000, 12000)
-        self.assertEqual(len(found["late"]), 3)
-        self.assertEqual(
-            [line.split(":", 1)[1].strip() for line in found["audit"]],
-            ["SERVICE_STOP unit=systemd-journald"],
-        )
-        self.assertEqual(len(found["datagram"]), 1)
-        self.assertIn("a hidden daemon's last line", found["datagram"][0])
-        self.assertEqual(len(found["stream"]), 1)
-        self.assertIn("resource busy", found["stream"][0])
-
-    def test_a_bound_it_lacks_judges_nothing_of_its_kind(self) -> None:
-        found = fg.carried_records(self.ENTRIES, self.LATE, None, None, None)
-        self.assertEqual(len(found["late"]), 3)
-        self.assertEqual(
-            (found["audit"], found["datagram"], found["stream"]), ([], [], [])
-        )
-
-    def test_the_late_writer_stops_after_the_hidden_journald(self) -> None:
-        stop = "audit: type=1131 audit(1.0:{s}): pid=1 uid=0 msg='unit={u} comm=x'"
-        log = [
-            kmsg(1, stop.format(s=1, u="systemd-journald")),
-            kmsg(2, stop.format(s=2, u="gate-late-1")),
-            kmsg(3, "audit: type=1130 audit(1.0:3): msg='unit=gate-late-2 comm=x'"),
-        ]
-        self.assertIs(fg.stopped_after(log, "systemd-journald", "gate-late-1"), True)
-        self.assertIs(fg.stopped_after(log, "gate-late-1", "systemd-journald"), False)
-        # A start is no stop.
-        self.assertIsNone(fg.stopped_after(log, "systemd-journald", "gate-late-2"))
-
-    def test_journald_s_sockets_opened_after_the_step_are_found(self) -> None:
-        listening = "systemd[1]: Listening on {} - {}."
-        log = [
-            kmsg(10, listening.format("systemd-journald.socket", "Journal Sockets")),
-            kmsg(20, listening.format("systemd-journald-audit.socket", "Audit")),
-            kmsg(21, listening.format("systemd-journald-dev-log.socket", "Log")),
-            kmsg(22, listening.format("systemd-oomd.socket", "OOM Killer Socket")),
-        ]
-        self.assertEqual(len(fg.reopened_sockets(log, 15)), 2)
-        self.assertEqual(fg.reopened_sockets(log, 30), [])
-
-    def test_the_late_writer_logs_through_each_socket(self) -> None:
-        stop = fg.LATE_STOP.format(mark="M")
-        self.assertIn("logger -t gatelate M-syslog", stop)
-        self.assertIn("echo M-stdout", stop)
-        self.assertIn("MESSAGE=M-native", stop)
-        self.assertIn("logger --journald", stop)
-        # systemd reads the line with its own quoting: one argument for sh.
-        self.assertTrue(stop.startswith('/bin/sh -c "') and stop.endswith('"'))
-
-
-def utmp(kind: str, pid: int = 0, line: str = "") -> dict[str, Any]:
-    return {"type": kind, "pid": pid, "line": line}
-
-
-class GettyTest(unittest.TestCase):
-    def test_the_power_of_two_range(self) -> None:
-        self.assertEqual(fg.pid_range(700), (512, 1023))
-        self.assertEqual(fg.pid_range(1024), (1024, 2047))
-        self.assertEqual(fg.pid_range(3175), (2048, 4095))
-        self.assertEqual(fg.pid_range(0), (0, 0))
-
-    def test_reads_the_consoles_of_the_last_start(self) -> None:
-        wtmp = [
-            utmp("BOOT_TIME"),
-            utmp("INIT_PROCESS", 921, "tty1"),
-            utmp("LOGIN_PROCESS", 921, "tty1"),
-            utmp("BOOT_TIME"),
-            utmp("RUN_LVL"),
-            # kmscon on Fedora 45: the unit's record alone.
-            utmp("INIT_PROCESS", 644, "tty1"),
-            utmp("LOGIN_PROCESS", 671, "hvc0"),
-            utmp("USER_PROCESS", 990, "tty1"),
-            utmp("DEAD_PROCESS", 644, "tty1"),
-            utmp("INIT_PROCESS", 3000, "tty1"),
-        ]
-        self.assertEqual(fg.getty_logins(wtmp), {"tty1": 644, "hvc0": 671})
-        self.assertEqual(fg.getty_logins([utmp("LOGIN_PROCESS", 5, "tty1")]), {})
-
-    def test_a_getty_numbered_from_the_session_fails(self) -> None:
-        cold = {"ttyS0": 670}
-        self.assertEqual(fg.getty_problems(cold, {"ttyS0": 702}, 12000), [])
-        # No set-back: the number continues from the session's.
-        self.assertEqual(len(fg.getty_problems(cold, {"ttyS0": 12040}, 12000)), 2)
-        # Set back from a soft-reboot's numbers, not a cold boot's.
-        soft = fg.getty_problems(cold, {"ttyS0": 3175}, 12000)
-        self.assertIn("in (2048, 4095)", soft[0])
-        self.assertTrue(fg.getty_problems(cold, {}, 12000))
-        self.assertTrue(fg.getty_problems({}, {"ttyS0": 702}, 12000))
-        self.assertTrue(fg.getty_problems(cold, {"ttyS0": 702}, None))
-
-
 SYSCALL = (
     "audit: type=1300 audit(1794705307.950:{serial}): arch=c000003e syscall=59 "
     "success={success} exit=0 items=2 ppid=1 pid=4146 auid=4294967295 uid=0 "
@@ -1141,15 +717,13 @@ def run(
 
 
 COPY = "/run/overlay-runtime/control"
-BOOT_COPY = "/run/overlay-runtime-boot/control"
 
 
 def every_step(domain: str = "unconfined_service_t") -> list[str]:
     """A run of each step of NAILS from its copy in /run."""
     lines: list[str] = []
     for serial, step in enumerate(fg.NAILS_STEPS, 100):
-        copy = BOOT_COPY if step == "reconcile-records" else COPY
-        lines += run(serial, copy, domain, "--config", "/run/x.toml", step)
+        lines += run(serial, COPY, domain, "--config", "/run/x.toml", step)
     return lines
 
 
@@ -1162,17 +736,17 @@ class ExecTest(unittest.TestCase):
 
     def test_reads_what_the_rules_recorded(self) -> None:
         records = self.boot(
-            *run(800, BOOT_COPY, "init_t", "reconcile-records", key=fg.EXEC_KEY),
+            *run(800, COPY, "init_t", "transition", key=fg.EXEC_KEY),
             *run(801, "/usr/bin/true", "init_t", key="other"),
-            *run(802, BOOT_COPY, "init_t", "reconcile-records", ran=False),
+            *run(802, COPY, "init_t", "transition", ran=False),
             "audit: type=1400 audit(1.0:803): avc:  denied  { map }",
         )["records"].values()
         found = fg.exec_records(records)
         self.assertEqual(
             [(r["key"], r["program"], r["step"], r["ran"]) for r in found],
             [
-                (fg.EXEC_KEY, BOOT_COPY, "reconcile-records", True),
-                (fg.EXEC_RUN_KEY, BOOT_COPY, "reconcile-records", False),
+                (fg.EXEC_KEY, COPY, "transition", True),
+                (fg.EXEC_RUN_KEY, COPY, "transition", False),
             ],
         )
         self.assertEqual(found[0]["subj"], "system_u:system_r:init_t:s0")
@@ -1215,16 +789,10 @@ class ExecTest(unittest.TestCase):
         )
 
     def test_a_step_the_kernel_never_recorded_fails(self) -> None:
-        # The policy refused the reconcile step: it never ran, so its domain
-        # is unknown, and the copy it tried was labelled as runtime data.
-        steps = [
-            line
-            for line in every_step()
-            if "reconcile-records" not in line and BOOT_COPY not in line
-        ]
-        steps += run(
-            104, BOOT_COPY, "init_t", "reconcile-records", key=fg.EXEC_KEY, ran=False
-        )
+        # The policy refused the disk guard: it never ran, so its domain is
+        # unknown, and the copy it tried was labelled as runtime data.
+        steps = [line for line in every_step() if "guard-device" not in line]
+        steps += run(104, COPY, "init_t", "guard-device", key=fg.EXEC_KEY, ran=False)
         self.assertEqual(
             self.judged(*self.probe(), *steps, probes=(self.PROBE,)),
             [True, False, True, False],
