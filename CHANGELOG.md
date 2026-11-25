@@ -21,7 +21,8 @@ of this changelog for that version becomes the release notes word for word, and
   `deactivate --poweroff` still works and changes nothing. The JSON of `emergency` names the
   request without a flag `default` (it was `return_to_decoy`), and `deactivate` reports
   `poweroff_requested` only. A `nails.toml` that sets `window.emergency = "return"` still loads, and
-  that setting now powers off.
+  that setting now powers off; `config set window.emergency return` is refused, as `return` is no
+  longer a choice.
 - Entries below that describe what the way back does (the `/run` scrub, the kernel log cursor,
   journald's sockets, the process numbers, the network state put back, the login and boot records
   made to read as a power cycle, the zram reset, the decoy mounts made again) describe code that no
@@ -2884,6 +2885,12 @@ of this changelog for that version becomes the release notes word for word, and
   (its store database's `db.sqlite-shm`, `temproots`). In the unattended-upgrades scenario on
   Debian 13 and Ubuntu, which holds an apt run across the switch, the switch also writes apt's
   stamps in `/var/lib/apt/periodic`, which a plain soft-reboot of that decoy does not.
+- Some checks still judge what the decoy does when it "starts again after the way back", which no
+  session takes any more: the auditd and core-pattern findings of `decoy-persistence`, its
+  tuned and firewalld texts, its unattended-upgrades polling warning (python3-gi), and the readings
+  in `journald-storage`, the systemd configuration and the kernel command line that name it. They
+  can warn or refuse where the decoy's next boot after the power-off is an ordinary one. A later
+  release rewrites them.
 - The history check (`incremental-history-flush`) reads bash's startup files by rules that follow
   bash 5.3 as far as its tests went, so a form they read otherwise than bash does can still pass.
   It passes some setups with which bash 5.3.9 runs a `history -a` from `PROMPT_COMMAND`: with a
