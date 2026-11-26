@@ -389,10 +389,10 @@ fn artifact_fix_guidance(artifact: &artifacts::Artifact, path: &Path) -> String 
 }
 
 /// What to do about a NAILS file left in RAM. `nails recover` removes what an
-/// interrupted activation left; nothing removes the read-only rule a way back
-/// that did not finish left, the login- and boot-record pieces whose step never
-/// ran, or the fixed paths of an earlier release, but a power-off clears them
-/// all.
+/// interrupted activation left; nothing removes the read-only rule a session
+/// that did not end in a power-off left, the pieces the way back of an
+/// earlier release left (this one has no way back), or the fixed paths of an
+/// earlier release, but a power-off clears them all.
 fn runtime_fix_guidance(id: &str, path: &Path) -> String {
     let path = path.display();
     match id {
@@ -402,22 +402,22 @@ fn runtime_fix_guidance(id: &str, path: &Path) -> String {
             nails_base::next_step::sudo_line(nails_base::next_step::NextStep::Recover)
         ),
         "read-only-disks-rule" => format!(
-            "Left by a way back that did not finish, in RAM; power off, or remove it as \
-             root: rm {path}"
+            "Left by a session that did not end in a power-off, or by the way back of an \
+             earlier release, in RAM; power off, or remove it as root: rm {path}"
         ),
         "boot-records-copy"
         | "boot-records-unit"
         | "boot-records-unit-link"
         | "boot-writer-dropin" => format!(
-            "Left by a way back whose login- and boot-record step never ran on the \
-             decoy's start, in RAM, with /run possibly still executable; power off, or \
-             as root remove it (rm -rf {path}) and, where the decoy mounts /run noexec, \
-             run: mount -o remount,noexec /run"
+            "Left by the way back of an earlier release, whose login- and boot-record \
+             step never ran on the decoy's start, in RAM, with /run possibly still \
+             executable; power off, or as root remove it (rm -rf {path}) and, where the \
+             decoy mounts /run noexec, run: mount -o remount,noexec /run"
         ),
         "nextroot-removal" => format!(
-            "Left by a way back whose decoy start did not run systemd-tmpfiles, in RAM, \
-             with an empty /run/nextroot beside it; power off, or remove both as root: \
-             rm {path}; rmdir /run/nextroot"
+            "Left by the way back of an earlier release, whose decoy start did not run \
+             systemd-tmpfiles, in RAM, with an empty /run/nextroot beside it; power off, or \
+             remove both as root: rm {path}; rmdir /run/nextroot"
         ),
         "runtime-dir-legacy" | "pivot-staging-run-legacy" => format!(
             "Left by a session of an earlier release, in RAM; power off (then confirm {path} \
@@ -489,5 +489,40 @@ mod tests {
             ),
             "runtime-copy-dir gets its own guidance, not the fallback"
         );
+    }
+
+    /// Each other kind of leftover names its own cause, not the bare
+    /// fallback: the read-only rule a session that did not end in a power-off,
+    /// the pieces of an earlier release's way back that way back, and the
+    /// fixed paths of an earlier release that release.
+    #[test]
+    fn each_leftover_names_its_own_cause() {
+        let path = Path::new("/run/x");
+        let fallback = runtime_fix_guidance("anything-else", path);
+        assert_eq!(fallback, "In RAM; power off (then confirm /run/x is gone)");
+        for (id, cause) in [
+            (
+                "read-only-disks-rule",
+                "Left by a session that did not end in a power-off",
+            ),
+            ("boot-records-copy", "login- and boot-record step"),
+            ("boot-records-unit", "login- and boot-record step"),
+            ("boot-records-unit-link", "login- and boot-record step"),
+            ("boot-writer-dropin", "login- and boot-record step"),
+            ("nextroot-removal", "did not run systemd-tmpfiles"),
+            (
+                "runtime-dir-legacy",
+                "Left by a session of an earlier release",
+            ),
+            (
+                "pivot-staging-run-legacy",
+                "Left by a session of an earlier release",
+            ),
+        ] {
+            let guidance = runtime_fix_guidance(id, path);
+            assert!(guidance.contains(cause), "{id}: {guidance}");
+            assert!(guidance.contains("/run/x"), "{id}: {guidance}");
+            assert_ne!(guidance, fallback, "{id}");
+        }
     }
 }
