@@ -175,44 +175,6 @@ pub trait EntryHost: GuardHost {
 #[derive(Debug, Clone, Copy, Default)]
 pub struct RealEntryHost;
 
-/// The decoy's PID 1, through the system's `systemctl`.
-impl GuardHost for RealEntryHost {
-    fn unit_stop_commands(&self, unit: &str) -> Result<String> {
-        show(Some(unit), "ExecStop")
-    }
-
-    fn job_timeout_action(&self, unit: &str) -> Result<String> {
-        show(Some(unit), "JobTimeoutAction")
-    }
-
-    fn job_timeout(&self, unit: &str) -> Result<String> {
-        show(Some(unit), "JobTimeoutUSec")
-    }
-
-    fn service_watchdogs(&self) -> Result<String> {
-        show(None, "ServiceWatchdogs")
-    }
-
-    fn unit_dropins(&self, unit: &str) -> Result<String> {
-        show(Some(unit), "DropInPaths")
-    }
-
-    fn selinux_context(&self, unit: &str) -> Result<String> {
-        show(Some(unit), "SELinuxContext")
-    }
-
-    fn unit_property(&self, unit: &str, property: &str) -> Result<String> {
-        show(Some(unit), property)
-    }
-}
-
-/// `property` of `unit`, or of PID 1 itself, through the system's `systemctl`
-/// ([`super::guards::show_property`]).
-fn show(unit: Option<&str>, property: &str) -> Result<String> {
-    let systemctl = nails_teardown::whole_root::tools::find(None, "systemctl");
-    super::guards::show_property(systemctl.as_deref(), unit, property)
-}
-
 impl EntryHost for RealEntryHost {
     fn failed_units(&self) -> Vec<String> {
         nails_teardown::whole_root::tools::find(None, "systemctl")
