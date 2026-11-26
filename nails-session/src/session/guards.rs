@@ -4,20 +4,24 @@
 //! Whether two of the runtime guards ([`transition::runtime_guards`]) hold
 //! once the service manager has loaded them: the stop guard of
 //! `blk-availability.service` ([`stop_guards`]) and the switch's timeout guard
-//! ([`switch_timeout`]). PID 1 is asked before the entry and before the way
-//! back that `deactivate` takes; a plain emergency asks nothing. The other
-//! runtime guards, the stop guard of NixOS's static addresses
-//! (`network-addresses-.service`) and the one that stops the D-Bus units at
-//! `shutdown.target`, are asked about in neither direction.
+//! ([`switch_timeout`]), and whether PID 1 starts the switch's last step as
+//! NAILS installed it ([`check_switch_step`]). PID 1 is asked before the
+//! entry. The other runtime guards, the stop guard of NixOS's static
+//! addresses (`network-addresses-.service`) and the one that stops the D-Bus
+//! units at `shutdown.target`, are not asked about.
 //!
 //! systemd applies a unit's drop-ins in the order of their file names, so a
 //! drop-in that sorts after a guard can undo it, and one of the guard's own
 //! name in `/etc` takes its place. The entry asks the decoy's PID 1 once the
 //! reload has loaded the guards ([`check_stop_guards`],
-//! [`check_switch_timeout`]). The way back asks the hidden session's PID 1,
-//! whose own configuration, and whatever the session changed, can undo a guard
-//! as well, before it prepares anything ([`check_way_back`]). Each refuses
-//! unless both guards hold.
+//! [`check_switch_timeout`], [`check_switch_step`]), and refuses unless each
+//! holds.
+//!
+//! A hidden session never goes back to the decoy: it ends in a power-off,
+//! which needs none of these guards, and asks PID 1 about none of them.
+//! [`check_way_back`], which asked the hidden session's PID 1 the same before
+//! a way back, and the texts of a refused way back here, are kept for that
+//! way back, which this build never takes.
 
 use crate::error::{NailsError, Result};
 use nails_teardown::whole_root::plan::Direction;
