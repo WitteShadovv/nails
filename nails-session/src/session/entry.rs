@@ -317,19 +317,18 @@ pub fn decoy_root_of(entries: &[MountEntry], root: &Path) -> Result<DecoyRoot> {
     } else if mount.fstype == "btrfs"
         && mount_subvol(mount).is_some_and(|subvol| subvol == mount.root)
     {
-        // A btrfs mount whose root is exactly its `subvol=` is a subvolume: the
-        // way back mounts it again with that `subvol=`. A mount root that is a
+        // A btrfs mount whose root is exactly its `subvol=` is a subvolume,
+        // which the plan records with that `subvol=`. A mount root that is a
         // deeper path (a bind of a plain folder inside the subvolume) has no
-        // `subvol=` of its own and cannot be mounted again that way, so it is
-        // refused like any other bind below.
+        // `subvol=` of its own, so it is refused like any other bind below.
         // mount(2) splits its options at every comma, and the option text
         // NAILS builds for it (a String, as is the session plan's JSON) cannot
-        // hold a name that is not valid UTF-8 unchanged, so the way back could
-        // not name such a subvolume.
+        // hold a name that is not valid UTF-8 unchanged, so a `subvol=` option
+        // could not name such a subvolume.
         let Some(subvol) = mount.root.to_str().filter(|subvol| !subvol.contains(',')) else {
             return refuse(format!(
                 "the decoy root's btrfs subvolume {} has a comma or a byte that is not valid \
-                 UTF-8 in its path, which the way back cannot pass to mount(2) to mount it again",
+                 UTF-8 in its path, which a subvol= mount option cannot name",
                 mount.root.display()
             ));
         };

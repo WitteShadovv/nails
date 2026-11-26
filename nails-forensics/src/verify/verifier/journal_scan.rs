@@ -44,9 +44,9 @@ impl<F: Filesystem> Verifier<F> {
     /// environment, returning the findings and whether the journal was
     /// searched.
     ///
-    /// The root overlay, the scrub of the runtime journal on the way back and
-    /// the kmsg cursor keep the hidden session's records out of the decoy
-    /// journal; this is the forensic cross-check that they held. Each needle is
+    /// The root overlay and the power-off that ends every session keep the
+    /// hidden session's records out of the decoy journal; this is the forensic
+    /// cross-check that they held. Each needle is
     /// a token that reveals the hidden environment — the tool name, the hidden
     /// volume mount path, the config file name and the encrypted-backend
     /// command name. A needle's hits are split into sudo's records of commands
@@ -138,8 +138,8 @@ impl<F: Filesystem> Verifier<F> {
 /// The finding for one group of a needle's hits.
 ///
 /// Entries that may be on disk warn. Kept in RAM, the hidden session's journal
-/// and sudo's records of commands are notes: the way back or a power-off
-/// removes them, and every command run with sudo leaves such a record. On the
+/// and sudo's records of commands are notes: the power-off that ends the
+/// session removes them, and every command run with sudo leaves such a record. On the
 /// decoy any other entry warns, because it is either the decoy's own record or
 /// one a hidden session left, and only the operator can tell which.
 fn journal_finding(
