@@ -50,7 +50,7 @@ exclude_re = [
     # two distinct bits, so `^` in place of the `|` passes the same flags.
     'nails-session/src/session/kernel_modules/read\.rs:\d+:\d+: replace \| with \^ in same_mount$',
 
-    # The locate-database check's unescape() joins the digits of a `\x`,
+    # The `ExecStart=` splitter's unescape() joins the digits of a `\x`,
     # `\u` or `\U` escape four bits at a time and those of an octal escape
     # three at a time, each shifted clear of the next, so no two operands of
     # a `|` share a bit and `^` in its place gives the same value.
