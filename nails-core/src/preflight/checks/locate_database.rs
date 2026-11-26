@@ -8,7 +8,7 @@
 //! every file it finds into the locate database on the decoy disk
 //! (`/var/lib/plocate/plocate.db`, `/var/lib/mlocate/mlocate.db`,
 //! `/var/cache/locatedb` on NixOS). A run while the hidden volume is mounted
-//! on the decoy, before activation or after the way back, writes every name
+//! on the decoy, before activation or after the session, writes every name
 //! on the volume there. The stock timers run daily and catch a missed run up
 //! right after boot, when the volume is unlocked for a session, and Debian's
 //! and Ubuntu's plocate package starts its service again at every upgrade.
