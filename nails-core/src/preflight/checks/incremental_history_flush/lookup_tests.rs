@@ -105,3 +105,28 @@ fn a_startup_file_whose_type_cannot_be_looked_up_is_named_by_its_error() {
         Err("/home/alice/.bashrc (permission denied)".to_string())
     );
 }
+
+/// A shell read as one of the shells needs no lookup of the places that may
+/// hold its settings: a login fish, or a login zsh, whose settings NAILS
+/// cannot look up, warns as that shell, and not that it cannot tell.
+#[test]
+fn a_shell_read_as_one_of_the_shells_is_not_one_it_cannot_tell_about() {
+    for (shell, untold) in [
+        (
+            "/usr/bin/fish",
+            "NAILS cannot tell whether fish keeps its settings",
+        ),
+        (
+            "/bin/zsh",
+            "NAILS cannot tell whether zsh keeps its settings",
+        ),
+    ] {
+        let fs = MockFilesystem::new();
+        fs.mock_set_lookup_error("/home/alice/.config", ErrorKind::PermissionDenied);
+        fs.mock_set_lookup_error("/etc/zsh", ErrorKind::PermissionDenied);
+        let alice = TargetUser::for_test(1000, 100, "alice", "/home/alice", shell);
+        let result = run(&fs, &alice);
+        assert!(result.is_warn(), "{shell}: {result:?}");
+        assert!(!result.message().contains(untold), "{shell}: {result:?}");
+    }
+}
