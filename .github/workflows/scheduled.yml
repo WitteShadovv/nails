@@ -103,7 +103,7 @@ jobs:
         run: rustup toolchain install
 
       - name: Install policy tools
-        uses: taiki-e/install-action@ab6895351a88b908e96a4697860d4ffea5e57dbe
+        uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c
         with:
           tool: cargo-deny@0.20.2,just@1.58.0
           fallback: none
@@ -203,7 +203,7 @@ jobs:
 
       - name: Restore the cache
         id: restore
-        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
         with:
           # The one shared-key of ci.yml
           shared-key: ci
@@ -240,7 +240,7 @@ jobs:
           sudo apt-get install -y zsh fish
 
       - name: Install test tools
-        uses: taiki-e/install-action@ab6895351a88b908e96a4697860d4ffea5e57dbe
+        uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c
         with:
           tool: cargo-nextest@0.9.146,just@1.58.0
           fallback: none
@@ -385,7 +385,7 @@ jobs:
         run: rustup toolchain install
 
       - name: Install test tools
-        uses: taiki-e/install-action@ab6895351a88b908e96a4697860d4ffea5e57dbe
+        uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c
         with:
           tool: cargo-mutants@27.1.0,cargo-nextest@0.9.146,just@1.58.0
           fallback: none
@@ -463,7 +463,7 @@ jobs:
         run: rustup toolchain install
 
       - name: Install policy tools
-        uses: taiki-e/install-action@ab6895351a88b908e96a4697860d4ffea5e57dbe
+        uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c
         with:
           tool: cargo-deny@0.20.2
           fallback: none
@@ -490,7 +490,7 @@ jobs:
 
       - name: Open a pull request
         if: steps.token.outputs.present == 'true'
-        uses: peter-evans/create-pull-request@5f6978faf089d4d20b00c7766989d076bb2fc7f1 # v8.1.1
+        uses: peter-evans/create-pull-request@3ffccacd46053766916f087ce41d627c0b8cf2d1 # v8.1.3
         with:
           token: ${{ secrets.DEPENDENCY_UPDATE_TOKEN }}
           add-paths: Cargo.lock
