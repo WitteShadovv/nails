@@ -7,7 +7,8 @@
 //! or reordered:
 //!
 //! `Booted` → `Checked` → `Configured` → `Loaded` → `Found` → `Claimed` →
-//! `Mapped` → `Fenced` → `Verified` → `Baselined` → `Rooted`.
+//! `Mapped` → `Fenced` → `Verified` → `Baselined` → `Rooted`, and the
+//! switch takes only `Rooted`.
 //!
 //! The crypt keys live in [`Configured`], [`Loaded`], [`Found`] and
 //! [`Claimed`] only: [`map`] drops them, and every token after it holds no
@@ -44,7 +45,7 @@
 
 use crate::disk::{self, Hidden};
 use crate::exit::{Kernel, Why};
-use crate::{at, fence, modules, mounts};
+use crate::{at, fence, hook, modules, mounts, posture, switch};
 use nails_fence::cmdline;
 use nails_fence::conf::{self, Conf};
 use nails_fence::dm::Secret;
@@ -83,6 +84,8 @@ struct Session {
     hidden: Hidden,
     d0: DevNum,
     root: DevNum,
+    init: String,
+    hook: String,
 }
 
 /// The crypt layers are mapped, `nails-root` on top, and the keys dropped.
@@ -95,10 +98,10 @@ pub struct Fenced(Session);
 pub struct Verified(Session);
 
 /// The counters are kept.
-pub struct Baselined(
-    #[cfg_attr(not(test), expect(dead_code, reason = "the step that mounts the root reads it"))]
-    Session,
-);
+pub struct Baselined(Session);
+
+/// The hidden root is mounted and checked, and the posture written.
+pub struct Rooted(Session);
 
 /// Mount the special filesystems, then check the command line, before
 /// anything else is read.
@@ -139,8 +142,8 @@ pub fn claim(k: &impl Kernel, Found(conf, hidden): Found) -> Result<Claimed, Why
 /// Map the crypt layers, then drop the configuration with its keys.
 pub fn map(k: &impl Kernel, Claimed(conf, hidden, d0): Claimed) -> Result<Mapped, Why> {
     let root = fence::map(k, &conf.crypt, &hidden, d0)?;
-    drop(conf);
-    Ok(Mapped(Session { hidden, d0, root }))
+    let Conf { init, hook, .. } = conf;
+    Ok(Mapped(Session { hidden, d0, root, init, hook }))
 }
 
 /// Attach the device program.
@@ -159,6 +162,37 @@ pub fn verify(k: &impl Kernel, Fenced(session): Fenced) -> Result<Verified, Why>
 pub fn baseline(k: &impl Kernel, Verified(session): Verified) -> Result<Baselined, Why> {
     disk::baseline(k, session.hidden.disk, session.d0)?;
     Ok(Baselined(session))
+}
+
+/// Mount the hidden root, check its copies of nails-init (invariant 7) and that it
+/// leaves the posture alone, then write the posture.
+pub fn root(k: &impl Kernel, Baselined(session): Baselined) -> Result<Rooted, Why> {
+    switch::mount_root(k, session.root)?;
+    let sysroot = at(k, switch::SYSROOT);
+    hook::same_binary(k, &sysroot, &session.hook)?;
+    posture::refuse_masks(&sysroot)?;
+    posture::write(&at(k, "/run"))?;
+    Ok(Rooted(session))
+}
+
+/// Switch into the hidden root: it returns only why it failed.
+pub fn switch_root(k: &impl Kernel, Rooted(session): Rooted) -> Why {
+    switch::switch(k, &session.init)
+}
+
+/// Every step from the guard's token, the command line first: it returns
+/// only why it stopped.
+pub fn run(k: &impl Kernel, booted: Booted) -> Why {
+    let rooted = || {
+        let configured = configure(k, check(k, booted)?)?;
+        let found = find(k, load(k, configured)?)?;
+        let fenced = fence(k, map(k, claim(k, found)?)?)?;
+        root(k, baseline(k, verify(k, fenced)?)?)
+    };
+    match rooted() {
+        Ok(rooted) => switch_root(k, rooted),
+        Err(why) => why,
+    }
 }
 
 #[cfg(test)]

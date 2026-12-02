@@ -103,3 +103,44 @@ fn each_step_stops_with_its_own_reason() {
     std::fs::remove_dir_all(at(&fake, "/sys/devices/pci0/virtio1/block/vda")).unwrap();
     assert_eq!(through_baseline(&fake).err(), Some(Why::NoDisk));
 }
+
+#[test]
+fn the_whole_run_ends_in_the_switch_with_the_posture_written() {
+    let fake = Fake::booted();
+    fake.hidden_root();
+    assert_eq!(run(&fake, Booted::new()), Why::Switch, "the fake cannot execute");
+    let log = fake.log();
+    let tail: Vec<&str> = log[log.len() - 3..].iter().map(String::as_str).collect();
+    let switch = "switch_root sysroot /nix/var/nix/profiles/system/init";
+    assert_eq!(tail, ["move run sysroot/run", "say nails-init: switch_root", switch]);
+    assert!(log.contains(&"fds".to_string()));
+    assert!(log.contains(&"mount ext4 run/nails/b254:1 sysroot 0x0 nodiscard".to_string()));
+    assert!(at(&fake, "/run/systemd/system.control/reboot.target").is_file());
+    assert!(!at(&fake, "/init").exists() && !at(&fake, "/nails.conf").exists());
+}
+
+#[test]
+fn the_root_step_stops_on_another_binary_an_override_or_no_posture() {
+    let fake = Fake::booted();
+    fake.hidden_root();
+    fake.put("/.hidden/usr/local/sbin/nails-init", b"\x7fELF other");
+    assert_eq!(run(&fake, Booted::new()), Why::Binary);
+    let fake = Fake::booted();
+    fake.hidden_root();
+    fake.put("/.hidden/etc/systemd/system.control/halt.target", "");
+    assert_eq!(run(&fake, Booted::new()), Why::Posture);
+    let fake = Fake::booted();
+    fake.hidden_root();
+    fake.fail("mount ext4");
+    assert_eq!(run(&fake, Booted::new()), Why::Root);
+    let fake = Fake::booted();
+    assert_eq!(run(&fake, Booted::new()), Why::Binary, "no hidden root's binary to compare");
+}
+
+#[test]
+fn a_failure_before_the_root_returns_its_reason_and_never_switches() {
+    let fake = Fake::booted();
+    fake.put("/proc/cmdline", "quiet\n");
+    assert_eq!(run(&fake, Booted::new()), Why::Cmdline);
+    assert!(!fake.log().iter().any(|act| act.starts_with("switch_root")));
+}
