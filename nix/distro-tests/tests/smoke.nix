@@ -1386,7 +1386,7 @@ distroVm.buildVmTest {
         assert "nothing was changed" not in cancel_log, cancel_log
         vm.fail("mountpoint -q /run/nextroot")
         vm.fail("test -e /run/overlay-runtime")
-        vm.fail("test -e /run/systemd/system/systemd-soft-reboot.service.d")
+        vm.fail("test -e /run/systemd/system.control/systemd-soft-reboot.service")
         session.assert_decoy_root(vm)
         place = json.loads(vm.succeed(f"{nails_cmd} status --json"))["data"]["place"]
         assert place == "decoy", f"after the cancel: {place}"
@@ -1403,7 +1403,7 @@ distroVm.buildVmTest {
         assert rc != 0 and "block-probe blocks shutdown" in out, (rc, out)
         vm.fail("mountpoint -q /run/nextroot")
         vm.fail("test -e /run/overlay-runtime")
-        vm.fail("test -e /run/systemd/system/systemd-soft-reboot.service.d")
+        vm.fail("test -e /run/systemd/system.control/systemd-soft-reboot.service")
         session.assert_decoy_root(vm)
         place = json.loads(vm.succeed(f"{nails_cmd} status --json"))["data"]["place"]
         assert place == "decoy", f"after the refusal: {place}"

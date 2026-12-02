@@ -5,7 +5,7 @@
 //!
 //! An activation that dies after building `/run/nextroot` (a crash, a kill, a
 //! failed `systemctl`) leaves a populated next root, its runtime directory and
-//! the transition drop-in behind. A later plain `reboot` would then turn into a
+//! the transition's unit behind. A later plain `reboot` would then turn into a
 //! soft-reboot into that tree (systemd 255 and newer); the transition step
 //! refuses an unarmed tree anyway, but `recover` removes it outright: it
 //! detaches `/run/nextroot`, removes the runtime pieces, reloads the service

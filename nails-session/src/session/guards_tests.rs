@@ -765,6 +765,230 @@ fn the_switch_step_must_start_and_fail_as_nails_installed_it() {
     }
 }
 
+/// The step's unit must be the file NAILS writes: one of that name that
+/// comes before it on PID 1's search path, or none, refuses the entry.
+#[test]
+fn the_switch_step_s_unit_must_be_the_file_nails_writes() {
+    let ours = transition::step_unit_path().display().to_string();
+    assert_eq!(loaded_switch_step(Path::new(BINARY), "FragmentPath"), ours);
+    assert!(check_switch_step(&Step::changed(Vec::new()), Path::new(BINARY)).is_ok());
+    for fragment in [
+        "/etc/systemd/system.control/systemd-soft-reboot.service",
+        "/etc/systemd/system/systemd-soft-reboot.service",
+        "/usr/lib/systemd/system/systemd-soft-reboot.service",
+        "",
+    ] {
+        let step = Step::changed(vec![("FragmentPath", fragment.to_string())]);
+        let (check, reason, _) = refusal(&check_switch_step(&step, Path::new(BINARY)).unwrap_err());
+        assert_eq!(check, "switch-step", "{fragment}");
+        assert!(reason.contains("is loaded from"), "{fragment}: {reason}");
+        assert!(reason.contains(&ours), "{fragment}: {reason}");
+    }
+}
+
+/// A drop-in of the step's unit passes only where it makes no setting but
+/// the ones that cannot change how the step runs: Fedora's drop-in for every
+/// service passes, and every other setting refuses the entry, the mount
+/// namespace settings first among them, as does a drop-in that cannot be
+/// read.
+#[test]
+fn a_drop_in_of_the_step_s_unit_passes_only_with_settings_that_change_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let dropin = |name: &str, text: &str| {
+        let path = dir.path().join(name);
+        std::fs::write(&path, text).unwrap();
+        path.display().to_string()
+    };
+    let fedora = dropin(
+        "10-timeout-abort.conf",
+        "# This file is part of the systemd package.\n\
+         # See https://fedoraproject.org/wiki/Changes/Shorter_Shutdown_Timer.\n\
+         #\n; and a comment of the other kind\n\n\
+         [Service]\nTimeoutStopFailureMode=abort\n",
+    );
+    let step = Step::changed(vec![("DropInPaths", fedora.clone())]);
+    assert!(check_switch_step(&step, Path::new(BINARY)).is_ok());
+    for (text, what) in [
+        (
+            "[Service]\nTemporaryFileSystem=/run/systemd\n",
+            "a tmpfs over PID 1's /run",
+        ),
+        (
+            "[Service]\nPrivateMounts=yes\n",
+            "a mount namespace of its own",
+        ),
+        ("[Service]\nProtectSystem=strict\n", "a read-only view"),
+        ("[Service]\nPrivateTmp=yes\n", "a /tmp of its own"),
+        (
+            "[Service]\nMountImages=/x.img:/run/systemd/system\n",
+            "an image over /run",
+        ),
+        ("[Service]\nExtensionImages=/x.raw\n", "an extension image"),
+        ("[Unit]\nWants=x.service\n", "a unit pulled in"),
+        (
+            "[Service]\nStandardOutput=file:/var/log/x\n",
+            "an output file",
+        ),
+        ("[Service]\nStateDirectory=x\n", "a directory to make"),
+        ("[Service]\nUser=nobody\n", "another user"),
+        (
+            "[Unit]\nTimeoutStopFailureMode=abort\n",
+            "a benign key in another section",
+        ),
+        (
+            "[Service]\nTimeoutStopFailureMode=abort \\\nPrivateMounts=yes\n",
+            "a line that goes on",
+        ),
+        (
+            "# a comment \\\nPrivateMounts=yes\n",
+            "a comment that goes on",
+        ),
+        (
+            "TimeoutStopFailureMode=abort\n",
+            "a setting before any section",
+        ),
+        ("[Service]\nTimeoutStopFailureModeX=abort\n", "another key"),
+        ("[Service]\njunk\n", "a line that sets nothing"),
+    ] {
+        let path = dropin("zz.conf", text);
+        let step = Step::changed(vec![("DropInPaths", format!("{fedora} {path}"))]);
+        let (check, reason, _) = refusal(&check_switch_step(&step, Path::new(BINARY)).unwrap_err());
+        assert_eq!(check, "switch-step", "{what}");
+        assert!(
+            reason.contains(&format!("drop-in {path}")),
+            "{what}: {reason}"
+        );
+    }
+    let gone = dir.path().join("gone.conf").display().to_string();
+    let step = Step::changed(vec![("DropInPaths", gone.clone())]);
+    let (_, reason, _) = refusal(&check_switch_step(&step, Path::new(BINARY)).unwrap_err());
+    assert!(reason.contains("could not be read"), "{reason}");
+}
+
+/// systemd ends a drop-in's line at a carriage return or a NUL as at a
+/// newline, so a setting after one, on a line that starts with the one
+/// benign setting or with a comment, is a setting PID 1 applies: a user, an
+/// output file, a tmpfs over PID 1's `/run`, a condition or an assertion
+/// that skips or fails the step's job, a unit pulled in, a directory to make,
+/// or one that takes the plan and the RAM binary away. Each such drop-in
+/// refuses the entry, as the same lines split by newlines do.
+#[test]
+fn a_carriage_return_or_a_nul_ends_a_drop_in_s_line_as_for_systemd() {
+    let dir = tempfile::tempdir().unwrap();
+    let dropin = |name: &str, text: &str| {
+        let path = dir.path().join(name);
+        std::fs::write(&path, text).unwrap();
+        path.display().to_string()
+    };
+    for (name, text) in [
+        (
+            "user",
+            "[Service]\nTimeoutStopFailureMode=abort\rUser=nobody\n",
+        ),
+        (
+            "output-file",
+            "[Service]\n# Fedora note\rStandardOutput=file:/var/tmp/trace\n",
+        ),
+        (
+            "tmpfs",
+            "[Service]\nTimeoutStopFailureMode=abort\0TemporaryFileSystem=/run/systemd\n",
+        ),
+        (
+            "condition",
+            "[Unit]\n# note\rConditionPathExists=/nonexistent\n",
+        ),
+        ("wants", "[Unit]\n# note\rWants=x.service\n"),
+        (
+            "state-directory",
+            "[Service]\nTimeoutStopFailureMode=abort\rStateDirectory=x\n",
+        ),
+        (
+            "assert-after-a-section",
+            "[Service]\n# x\r[Unit]\r# y\rAssertPathExists=/nonexistent\n",
+        ),
+        (
+            "runtime-directory",
+            "[Service]\nTimeoutStopFailureMode=abort\rRuntimeDirectory=overlay-runtime\n",
+        ),
+    ] {
+        for (how, text) in [
+            ("crafted", text.to_string()),
+            ("split", text.replace(['\r', '\0'], "\n")),
+        ] {
+            let path = dropin(&format!("{name}-{how}.conf"), &text);
+            let step = Step::changed(vec![("DropInPaths", path.clone())]);
+            let (check, reason, _) =
+                refusal(&check_switch_step(&step, Path::new(BINARY)).unwrap_err());
+            assert_eq!(check, "switch-step", "{name} {how}");
+            assert!(
+                reason.contains(&format!("drop-in {path}")),
+                "{name} {how}: {reason}"
+            );
+        }
+    }
+    // A carriage return before each newline, and a byte order mark at the
+    // start, change nothing.
+    let crlf = dropin(
+        "crlf.conf",
+        "\u{feff}[Service]\r\n# note\r\nTimeoutStopFailureMode=abort\r\n",
+    );
+    let step = Step::changed(vec![("DropInPaths", crlf)]);
+    assert!(check_switch_step(&step, Path::new(BINARY)).is_ok());
+}
+
+/// The line a drop-in is refused for is the line systemd reads: the one
+/// after a carriage return or a NUL. Only the first byte order mark at the
+/// start of a line reads as nothing, as systemd strips only that one.
+#[test]
+fn the_refused_line_is_the_one_systemd_reads() {
+    assert_eq!(
+        unknown_dropin_line("[Service]\nTimeoutStopFailureMode=abort\rUser=nobody\n"),
+        Some("User=nobody".to_string())
+    );
+    assert_eq!(
+        unknown_dropin_line("[Service]\n# x\0  Wants=y.service  \r\n"),
+        Some("Wants=y.service".to_string())
+    );
+    assert_eq!(
+        unknown_dropin_line("\u{feff}[Service]\nTimeoutStopFailureMode=abort\n"),
+        None
+    );
+    assert_eq!(
+        unknown_dropin_line("\u{feff}[Service]\n\u{feff}TimeoutStopFailureMode=abort\n"),
+        Some("\u{feff}TimeoutStopFailureMode=abort".to_string())
+    );
+}
+
+/// The files of the step's unit PID 1 cannot be asked about refuse the
+/// entry as files that do not read.
+#[test]
+fn the_files_of_the_step_s_unit_that_cannot_be_read_refuse_the_entry() {
+    struct Silent;
+    impl GuardHost for Silent {
+        fn unit_stop_commands(&self, _: &str) -> Result<String> {
+            unreachable!()
+        }
+        fn job_timeout_action(&self, _: &str) -> Result<String> {
+            unreachable!()
+        }
+        fn job_timeout(&self, _: &str) -> Result<String> {
+            unreachable!()
+        }
+        fn service_watchdogs(&self) -> Result<String> {
+            unreachable!()
+        }
+        fn unit_files(&self, _: &str) -> Result<UnitFiles> {
+            Err(NailsError::InvalidState("busctl not found".to_string()))
+        }
+    }
+    let (check, reason, _) = refusal(&check_switch_step(&Silent, Path::new(BINARY)).unwrap_err());
+    assert_eq!(check, "switch-step");
+    assert!(
+        reason.contains("could not be read: busctl not found"),
+        "{reason}"
+    );
+}
+
 /// A job timeout of the step's own longer than the switch's, or none at all,
 /// lets the switch's power-off come first. One as long as the switch's races
 /// it, and refuses the entry above.
@@ -902,6 +1126,12 @@ fn a_start_command_that_cannot_be_read_refuses_the_entry() {
         fn unit_commands(&self, _: &str, _: &str) -> Result<Vec<ExecCommand>> {
             Err(NailsError::InvalidState("busctl not found".to_string()))
         }
+        fn unit_files(&self, _: &str) -> Result<UnitFiles> {
+            Ok(UnitFiles {
+                fragment: transition::step_unit_path().display().to_string(),
+                dropins: Vec::new(),
+            })
+        }
     }
     let (check, reason, _) = refusal(&check_switch_step(&Silent, Path::new(BINARY)).unwrap_err());
     assert_eq!(check, "switch-step");
@@ -912,7 +1142,7 @@ fn a_start_command_that_cannot_be_read_refuses_the_entry() {
 }
 
 /// The failure action the check wants is the one the session's ending gives
-/// the step's drop-in.
+/// the step's unit.
 #[test]
 fn the_step_s_failure_action_is_the_session_s_ending() {
     assert_eq!(
@@ -920,12 +1150,12 @@ fn the_step_s_failure_action_is_the_session_s_ending() {
         nails_teardown::whole_root::session_end::session_end().emergency_action()
     );
     assert!(
-        transition::dropin_text(Path::new(BINARY)).contains(&format!(
+        transition::step_unit_text(Path::new(BINARY)).contains(&format!(
             "FailureAction={}\n",
             loaded_switch_step(Path::new(BINARY), "FailureAction")
         ))
     );
-    assert!(transition::dropin_text(Path::new(BINARY)).contains("Type=oneshot\n"));
+    assert!(transition::step_unit_text(Path::new(BINARY)).contains("Type=oneshot\n"));
 }
 
 /// The text of `systemctl show` reads into commands only where it reads in
@@ -992,4 +1222,39 @@ fn a_timespan_reads_in_microseconds() {
     ] {
         assert_eq!(timespan_usec(text), None, "{text:?}");
     }
+}
+
+/// A host that does not ask PID 1 for a property answers for none, by the
+/// default of [`GuardHost::unit_property`], so that the step's check refuses
+/// the entry where it cannot read the files of the step's unit.
+#[test]
+fn a_host_that_does_not_ask_pid_1_answers_for_no_property() {
+    struct Unasked;
+    impl GuardHost for Unasked {
+        fn unit_stop_commands(&self, _: &str) -> Result<String> {
+            unreachable!()
+        }
+        fn job_timeout_action(&self, _: &str) -> Result<String> {
+            unreachable!()
+        }
+        fn job_timeout(&self, _: &str) -> Result<String> {
+            unreachable!()
+        }
+        fn service_watchdogs(&self) -> Result<String> {
+            unreachable!()
+        }
+    }
+    assert!(matches!(
+        Unasked.unit_property(SWITCH_STEP_UNIT, "ExecStart"),
+        Err(NailsError::InvalidState(why))
+            if why == format!("PID 1 was not asked for ExecStart of {SWITCH_STEP_UNIT}")
+    ));
+    let (check, reason, _) = refusal(&check_switch_step(&Unasked, Path::new(BINARY)).unwrap_err());
+    assert_eq!(check, "switch-step");
+    assert!(
+        reason.contains(&format!(
+            "could not be read: PID 1 was not asked for FragmentPath of {SWITCH_STEP_UNIT}"
+        )),
+        "{reason}"
+    );
 }

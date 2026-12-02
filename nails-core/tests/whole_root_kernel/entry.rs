@@ -18,7 +18,7 @@ use nails_teardown::whole_root::plan::{
     CarriedMount, DecoyRoot, Direction, MountSource, Plan, PolicyMountKind, SNAPSHOT_NAME,
     UTAB_MOUNTS_NAME, unix_now,
 };
-use nails_teardown::whole_root::transition::{self, DROPIN_DIR, DROPIN_NAME, Env, Outcome};
+use nails_teardown::whole_root::transition::{self, Env, Outcome, STEP_UNIT_DIR, STEP_UNIT_NAME};
 use nails_teardown::whole_root::{carry, fresh_pids, nextroot, runtime_units};
 use std::cell::Cell;
 use std::path::{Path, PathBuf};
@@ -826,7 +826,14 @@ fn the_entry_builds_the_next_root_by_the_fstab_policy_and_arms_the_plan() {
         // plan.
         assert!(paths.runtime().join(SNAPSHOT_NAME).exists());
         assert!(paths.binary_copy().is_file());
-        assert!(world.run.path().join(DROPIN_DIR).join(DROPIN_NAME).exists());
+        assert!(
+            world
+                .run
+                .path()
+                .join(STEP_UNIT_DIR)
+                .join(STEP_UNIT_NAME)
+                .exists()
+        );
         assert_timeout_guard(&world, true);
         // One reload loads the drop-in before anything is mounted, and one at
         // the end, with the next root in place, has PID 1 take in what the
@@ -865,6 +872,7 @@ fn the_entry_builds_the_next_root_by_the_fstab_policy_and_arms_the_plan() {
             detach: nails_teardown::whole_root::nextroot::detach_tree,
             selinux: &nails_teardown::whole_root::selinux::KERNEL,
             start: nails_teardown::whole_root::program_label::Started::by_hand(),
+            namespaces: nails_teardown::whole_root::transition::Namespaces::as_pid1_starts_it(),
         };
         assert_eq!(transition::run(&env), Outcome::Entered);
         assert!(
@@ -1312,7 +1320,20 @@ fn the_hidden_root_masks_are_written_at_the_switch_only() {
         );
         let control = paths.run.join(runtime_units::RUNTIME_CONTROL_DIR);
         let generators = paths.run.join(runtime_units::GENERATOR_DIR);
-        assert!(!control.exists(), "a unit is masked before the switch");
+        // The control directory holds the transition's unit from the entry
+        // on, and no mask before the switch.
+        let in_control: Vec<_> = std::fs::read_dir(&control)
+            .map(|entries| {
+                entries
+                    .map(|entry| entry.unwrap().file_name())
+                    .filter(|name| name != transition::STEP_UNIT_NAME)
+                    .collect()
+            })
+            .unwrap_or_default();
+        assert!(
+            in_control.is_empty(),
+            "masked before the switch: {in_control:?}"
+        );
         assert!(
             !generators.exists(),
             "a generator is masked before the switch"
@@ -1332,6 +1353,7 @@ fn the_hidden_root_masks_are_written_at_the_switch_only() {
             detach: nails_teardown::whole_root::nextroot::detach_tree,
             selinux: &nails_teardown::whole_root::selinux::KERNEL,
             start: nails_teardown::whole_root::program_label::Started::by_hand(),
+            namespaces: nails_teardown::whole_root::transition::Namespaces::as_pid1_starts_it(),
         };
         assert_eq!(transition::run(&env), Outcome::Entered);
         for unit in &plan.boot_masks {
@@ -1499,7 +1521,14 @@ fn a_failed_entry_leaves_no_next_root_and_no_runtime_pieces() {
             "the next root is detached"
         );
         assert!(!paths.runtime().exists());
-        assert!(!world.run.path().join(DROPIN_DIR).join(DROPIN_NAME).exists());
+        assert!(
+            !world
+                .run
+                .path()
+                .join(STEP_UNIT_DIR)
+                .join(STEP_UNIT_NAME)
+                .exists()
+        );
         assert_timeout_guard(&world, false);
         // One reload installs the drop-in, one removes it again.
         assert_eq!(host.reloads.get(), 2);
@@ -1573,7 +1602,7 @@ fn an_entry_whose_switch_would_not_power_off_at_its_timeout_is_refused() {
                 "{said}: nothing was mounted at the next root"
             );
             assert!(!paths.runtime().exists(), "{said}");
-            assert!(!world.run.path().join(DROPIN_DIR).exists(), "{said}");
+            assert!(!world.run.path().join(STEP_UNIT_DIR).exists(), "{said}");
             assert_timeout_guard(&world, false);
             // One reload loads the guards, one forgets them again.
             assert_eq!(host.reloads.get(), 2, "{said}");
@@ -1621,7 +1650,7 @@ fn an_entry_whose_switch_step_another_drop_in_changes_is_refused() {
             "nothing was mounted at the next root"
         );
         assert!(!paths.runtime().exists());
-        assert!(!world.run.path().join(DROPIN_DIR).exists());
+        assert!(!world.run.path().join(STEP_UNIT_DIR).exists());
     });
 }
 
@@ -1650,7 +1679,7 @@ fn a_cancel_stops_the_entry_at_its_next_step_and_undoes_it() {
             "nothing was mounted at the next root"
         );
         assert!(!paths.runtime().exists());
-        assert!(!world.run.path().join(DROPIN_DIR).exists());
+        assert!(!world.run.path().join(STEP_UNIT_DIR).exists());
         assert_timeout_guard(&world, false);
         assert_eq!(host.reloads.get(), 2);
     });

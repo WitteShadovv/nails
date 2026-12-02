@@ -481,7 +481,7 @@ fn guard_device(node: &std::path::Path) {
 /// Run the transition step in `env` and return the exit code the process
 /// ends with. Fail closed: an outcome that ends the session exits non-zero,
 /// which fails the service, so PID 1 powers off through its `FailureAction=`
-/// instead of switching (`transition::dropin_text`).
+/// instead of switching (`transition::step_unit_text`).
 fn transition_exit(env: &nails_teardown::whole_root::transition::Env) -> u8 {
     nails_teardown::whole_root::transition::run(env).exit_code()
 }

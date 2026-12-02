@@ -1,14 +1,16 @@
 // SPDX-FileCopyrightText: 2025-2026 WitteShadovv
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! A service's commands as PID 1 has them loaded, read over D-Bus.
+//! A unit's commands and files as PID 1 has them loaded, read over D-Bus.
 //!
 //! `systemctl show` prints each command as one line of text (`{ path=... ;
 //! argv[]=... ; ... }`) that sets neither the program nor an argument apart:
 //! an argument may itself hold ` ; `, `{` or `}`, and so read as another
 //! field or another command. PID 1's D-Bus property (`ExecStart` of
 //! `org.freedesktop.systemd1.Service`, `a(sasbttttuii)`) keeps each apart, and
-//! `busctl --json=short` prints it as JSON, which reads in one way only.
+//! `busctl --json=short` prints it as JSON, which reads in one way only. So
+//! does the list of a unit's drop-ins (`DropInPaths`, `as`), whose paths
+//! `systemctl show` sets apart only by spaces ([`unit_files`]).
 
 use crate::whole_root::logind;
 use serde_json::Value;
@@ -44,10 +46,10 @@ pub fn object_path(unit: &str) -> String {
     path
 }
 
-/// The commands of `unit`'s `property` (`ExecStart`, say), asked of PID 1
-/// over D-Bus with `busctl`. `None` when it does not answer, or answers in a
-/// form [`parse_commands`] does not read.
-pub fn commands(busctl: &Path, unit: &str, property: &str) -> Option<Vec<ExecCommand>> {
+/// The data of `unit`'s `property` on `interface`, asked of PID 1 over D-Bus
+/// with `busctl`, where PID 1 answers it as of type `kind`. `None` when it
+/// does not answer, or answers with another type.
+fn get(busctl: &Path, unit: &str, interface: &str, property: &str, kind: &str) -> Option<Value> {
     let path = object_path(unit);
     let reply = logind::busctl_json(
         busctl,
@@ -55,14 +57,55 @@ pub fn commands(busctl: &Path, unit: &str, property: &str) -> Option<Vec<ExecCom
             "get-property",
             "org.freedesktop.systemd1",
             &path,
-            "org.freedesktop.systemd1.Service",
+            interface,
             property,
         ],
     )?;
-    if reply.get("type")?.as_str()? != "a(sasbttttuii)" {
+    if reply.get("type")?.as_str()? != kind {
         return None;
     }
-    parse_commands(reply.get("data")?)
+    reply.get("data").cloned()
+}
+
+/// The commands of `unit`'s `property` (`ExecStart`, say), asked of PID 1
+/// over D-Bus with `busctl`. `None` when it does not answer, or answers in a
+/// form [`parse_commands`] does not read.
+pub fn commands(busctl: &Path, unit: &str, property: &str) -> Option<Vec<ExecCommand>> {
+    parse_commands(&get(
+        busctl,
+        unit,
+        "org.freedesktop.systemd1.Service",
+        property,
+        "a(sasbttttuii)",
+    )?)
+}
+
+/// The files PID 1 loaded `unit` from: the unit file (`FragmentPath`, empty
+/// where there is none) and its drop-ins, in the order PID 1 applies them
+/// (`DropInPaths`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UnitFiles {
+    /// The unit file.
+    pub fragment: String,
+    /// The drop-ins.
+    pub dropins: Vec<String>,
+}
+
+/// The files PID 1 loaded `unit` from ([`UnitFiles`]), asked over D-Bus with
+/// `busctl`. `None` when it does not answer for either, or answers in
+/// another form.
+pub fn unit_files(busctl: &Path, unit: &str) -> Option<UnitFiles> {
+    const UNIT: &str = "org.freedesktop.systemd1.Unit";
+    let fragment = get(busctl, unit, UNIT, "FragmentPath", "s")?;
+    let dropins = get(busctl, unit, UNIT, "DropInPaths", "as")?;
+    Some(UnitFiles {
+        fragment: fragment.as_str()?.to_string(),
+        dropins: dropins
+            .as_array()?
+            .iter()
+            .map(|path| path.as_str().map(str::to_string))
+            .collect::<Option<_>>()?,
+    })
 }
 
 /// The commands in the data of an `a(sasbttttuii)` reply: an array of

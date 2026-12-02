@@ -27,7 +27,7 @@ use crate::error::{NailsError, Result};
 use nails_teardown::whole_root::plan::Direction;
 use nails_teardown::whole_root::selinux::Selinux;
 use nails_teardown::whole_root::transition;
-pub use nails_teardown::whole_root::unit_bus::ExecCommand;
+pub use nails_teardown::whole_root::unit_bus::{ExecCommand, UnitFiles};
 use std::path::Path;
 
 /// A service's commands, or why they could not be read.
@@ -74,6 +74,30 @@ pub trait GuardHost {
     /// an argument could have made up.
     fn unit_commands(&self, unit: &str, property: &str) -> Result<Vec<ExecCommand>> {
         commands(&self.unit_property(unit, property)?)
+    }
+    /// The files PID 1 loaded `unit` from: its unit file and its drop-ins.
+    /// The entry's host asks PID 1 over D-Bus
+    /// ([`nails_teardown::whole_root::unit_bus::unit_files`]), whose list
+    /// keeps each path whole. By default they are read from the text of
+    /// [`GuardHost::unit_property`] (`FragmentPath`, and `DropInPaths` set
+    /// apart by blanks, so a path with a blank in it reads as two paths that
+    /// are not there).
+    fn unit_files(&self, unit: &str) -> Result<UnitFiles> {
+        Ok(UnitFiles {
+            fragment: self.unit_property(unit, "FragmentPath")?.trim().to_string(),
+            dropins: self
+                .unit_property(unit, "DropInPaths")?
+                .split_whitespace()
+                .map(str::to_string)
+                .collect(),
+        })
+    }
+    /// The text of the drop-in at `path`, read without touching its access
+    /// time ([`check_switch_step`] reads each drop-in of the switch step's
+    /// unit): tests replace it.
+    fn dropin_text(&self, path: &Path) -> Result<String> {
+        use crate::filesystem::{Filesystem, RealFilesystem};
+        RealFilesystem.read_file_content(path)
     }
     /// The SELinux context PID 1 starts `unit`'s processes in, with every
     /// drop-in loaded (`SELinuxContext`): empty where the policy picks it.
@@ -164,6 +188,17 @@ impl GuardHost for super::entry::RealEntryHost {
 
     fn unit_commands(&self, unit: &str, property: &str) -> Commands {
         bus_commands(unit, property)
+    }
+
+    fn unit_files(&self, unit: &str) -> Result<UnitFiles> {
+        use nails_teardown::whole_root::{logind, tools, unit_bus};
+        let busctl = tools::find(None, logind::BUSCTL)
+            .ok_or_else(|| NailsError::InvalidState("busctl not found".to_string()))?;
+        unit_bus::unit_files(&busctl, unit).ok_or_else(|| {
+            NailsError::InvalidState(format!(
+                "PID 1 did not answer for the files of {unit} over D-Bus"
+            ))
+        })
     }
 }
 
@@ -507,11 +542,11 @@ pub fn check_switch_timeout(host: &(impl GuardHost + ?Sized)) -> Result<()> {
 pub const SWITCH_STEP_UNIT: &str = "systemd-soft-reboot.service";
 
 /// What `systemctl show --property=<property> --value` prints of
-/// [`SWITCH_STEP_UNIT`] once PID 1 has loaded the step's drop-in as NAILS
-/// writes it for `binary` ([`transition::dropin_text`]) over the unit systemd
-/// ships: its one start command, the actions, type and timeouts
-/// [`check_switch_step`] wants, and nothing for the other properties it asks
-/// about. A test's PID 1 answers with these.
+/// [`SWITCH_STEP_UNIT`] once PID 1 has loaded the unit NAILS writes for
+/// `binary` ([`transition::step_unit_text`]): its file
+/// ([`transition::step_unit_path`]) with no drop-in, its one start command,
+/// the actions, type and timeouts [`check_switch_step`] wants, and nothing for
+/// the other properties it asks about. A test's PID 1 answers with these.
 pub fn loaded_switch_step(binary: &Path, property: &str) -> String {
     let binary = binary.display();
     match property {
@@ -521,6 +556,7 @@ pub fn loaded_switch_step(binary: &Path, property: &str) -> String {
             transition::TRANSITION_ARG
         ),
         "JobTimeoutUSec" | "JobRunningTimeoutUSec" => "infinity".to_string(),
+        "FragmentPath" => transition::step_unit_path().display().to_string(),
         _ => SWITCH_STEP_VALUES
             .iter()
             .find(|(name, _, _)| *name == property)
@@ -614,6 +650,61 @@ fn shown(commands: &[ExecCommand]) -> String {
         .join("; ")
 }
 
+/// The settings a drop-in of [`SWITCH_STEP_UNIT`] may make, by section: none
+/// of them changes how the step starts, runs, fails or what it sees.
+/// Fedora's systemd package ships a drop-in for every service
+/// (`/usr/lib/systemd/system/service.d/10-timeout-abort.conf`) that sets
+/// `TimeoutStopFailureMode=abort`, which acts only on a service's stop, and
+/// the step's has none.
+const BENIGN_DROPIN_SETTINGS: [(&str, &str); 1] = [("Service", "TimeoutStopFailureMode")];
+
+/// Why the drop-in `text` could change how the switch's last step runs, or
+/// `None` where it makes no setting but those [`BENIGN_DROPIN_SETTINGS`]
+/// lists: each line blank, a comment, a section's name, or one of those
+/// settings. The lines are split as systemd splits them
+/// ([`read_lines`](nails_base::systemd_lines::read_lines)): a carriage
+/// return or a NUL ends a line as a newline does, so a setting after one is
+/// a line of its own. The first line that starts with a byte order mark
+/// reads without it, as systemd reads it. A line that goes on to the next one
+/// (it ends in a backslash), a comment's among them, reads as no line of
+/// these.
+fn unknown_dropin_line(text: &str) -> Option<String> {
+    let mut section = "";
+    let mut bom_seen = false;
+    for raw in nails_base::systemd_lines::read_lines(text) {
+        let line = match raw.strip_prefix('\u{feff}') {
+            Some(rest) if !bom_seen => {
+                bom_seen = true;
+                rest
+            }
+            _ => raw,
+        }
+        .trim();
+        if line.ends_with('\\') {
+            return Some(line.to_string());
+        }
+        if line.is_empty() || line.starts_with(['#', ';']) {
+            continue;
+        }
+        if let Some(name) = line
+            .strip_prefix('[')
+            .and_then(|rest| rest.strip_suffix(']'))
+        {
+            section = name;
+            continue;
+        }
+        let benign = line.split_once('=').is_some_and(|(key, _)| {
+            BENIGN_DROPIN_SETTINGS
+                .iter()
+                .any(|(within, setting)| *within == section && key.trim_end() == *setting)
+        });
+        if !benign {
+            return Some(line.to_string());
+        }
+    }
+    None
+}
+
 /// The properties of [`SWITCH_STEP_UNIT`] that must be empty with every
 /// drop-in loaded, each with what the switch would do otherwise.
 const SWITCH_STEP_EMPTY: [(&str, &str); 10] = [
@@ -705,8 +796,15 @@ const SWITCH_STEP_TIMEOUTS: [(&str, &str); 2] = [
 ];
 
 /// Refuse the entry unless PID 1, with every drop-in loaded, starts the
-/// switch's last step as NAILS installed it ([`transition::dropin_text`]):
+/// switch's last step as NAILS installed it ([`transition::step_unit_text`]):
 ///
+/// - from the unit file NAILS writes ([`transition::step_unit_path`]), not
+///   from one of that name that comes before it on PID 1's search path, with
+///   no drop-in that makes a setting but those [`BENIGN_DROPIN_SETTINGS`]
+///   lists, wherever it lies: that allows one unit as NAILS wrote it, whatever
+///   setting a drop-in could add (the mount namespace settings, a user, a
+///   dependency, an output file, a directory to make). The entry's host reads
+///   both over D-Bus ([`GuardHost::unit_files`]);
 /// - one start command, which runs the RAM copy `binary` (the program, which
 ///   an `@` prefix can set apart from the arguments) with the step's
 ///   argument, and does not ignore its failure. The entry's host reads it over
@@ -722,10 +820,11 @@ const SWITCH_STEP_TIMEOUTS: [(&str, &str); 2] = [
 ///   shorter one the step's job would end before the switch's power-off, and
 ///   at the same one the two would race.
 ///
-/// A drop-in of the decoy's that sorts after NAILS's (`override.conf` from
-/// `systemctl edit`) can change any of them, and the step would then no
-/// longer run, or no longer fail closed. A PID 1 that cannot be asked
-/// refuses it too.
+/// A drop-in of the decoy's (`override.conf` from `systemctl edit`) could
+/// change any of them, and the step would then no longer run, or no longer
+/// fail closed; the checks after the first stay as a second line. The step
+/// itself ends the session where it runs outside PID 1's mount namespace
+/// ([`transition::Namespaces`]). A PID 1 that cannot be asked refuses it too.
 pub fn check_switch_step(host: &(impl GuardHost + ?Sized), binary: &Path) -> Result<()> {
     let refuse = |reason: String| {
         Err(NailsError::PreFlightCheckFailed(vec![(
@@ -737,6 +836,39 @@ pub fn check_switch_step(host: &(impl GuardHost + ?Sized), binary: &Path) -> Res
             )),
         )]))
     };
+    let files = match host.unit_files(SWITCH_STEP_UNIT) {
+        Ok(files) => files,
+        Err(NailsError::InvalidState(why)) => {
+            return refuse(format!(
+                "the files {SWITCH_STEP_UNIT} is loaded from could not be read: {why}"
+            ));
+        }
+        Err(other) => return Err(other),
+    };
+    let unit_file = transition::step_unit_path().display().to_string();
+    if files.fragment != unit_file {
+        return refuse(format!(
+            "{SWITCH_STEP_UNIT} is loaded from {}, not from the unit NAILS writes \
+             ({unit_file}): a unit file of that name comes before it on PID 1's search path",
+            if files.fragment.is_empty() {
+                "no unit file"
+            } else {
+                &files.fragment
+            }
+        ));
+    }
+    for dropin in &files.dropins {
+        let unknown = match host.dropin_text(Path::new(dropin)) {
+            Ok(text) => unknown_dropin_line(&text),
+            Err(error) => Some(format!("(it could not be read: {error})")),
+        };
+        if let Some(line) = unknown {
+            return refuse(format!(
+                "{SWITCH_STEP_UNIT} has the drop-in {dropin}, which changes how the switch's \
+                 last step runs or what it sees, or could ({line})"
+            ));
+        }
+    }
     let path = binary.display().to_string();
     let ours = |c: &ExecCommand| {
         c.path == path && c.argv == [path.as_str(), transition::TRANSITION_ARG] && !c.ignores
