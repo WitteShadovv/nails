@@ -114,7 +114,12 @@ impl Fake {
         let errno = failing.iter().find(|(prefix, _)| line.starts_with(prefix)).map(|f| f.1);
         drop(failing);
         self.act(line);
-        errno.map_or(Ok(()), |errno| Err(io::Error::from_raw_os_error(errno)))
+        // Errno 0 stands for an error with no OS code: a file that does not
+        // open, as the kernel's side reports it.
+        errno.map_or(Ok(()), |errno| match errno {
+            0 => Err(io::Error::from(io::ErrorKind::NotFound)),
+            errno => Err(io::Error::from_raw_os_error(errno)),
+        })
     }
 
     /// Write `text` at `path` of the RAM disk, making its directories.
