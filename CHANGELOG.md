@@ -1442,9 +1442,21 @@ of this changelog for that version becomes the release notes word for word, and
   subvolume root written so in a `subvol=` or `X-mount.subdir=` option or a bind's device. It ends a
   comment where Nix's lexer ends it, a block comment at its first `*/` whatever quotes it holds,
   also one right after a word (`true/* a 5" disk */`), and a `#` comment at a carriage return too,
-  a carriage return in code is a blank, and `''` in a name or a URI (`let a'' = 1; in a''`, also
-  `2 +a''`) starts no string, as in Nix. A `luks.devices` block after such a place names its
-  mapping as it does elsewhere. Before, these lines passed.
+  and a carriage return in code is a blank. `''` in a name or a URI starts no string, as in Nix:
+  `let a'' = 1; in a''`, also right after an operator (`2 +a''`), right after a block comment
+  (`/* x */a''`) or after `0.e5`, which Nix reads as `0`, a `.` and the name `e5''`. Right after a
+  path it does start one, also after the rest of a path that follows an interpolation in it
+  (`./a${x}b''`), a path that starts with one (`/${x}b''`) and slashes in a row next to one
+  (`./a${x}//b''`). A `luks.devices` block after such a place names its mapping as it does
+  elsewhere. The `label` of a `fileSystems` or `swapDevices` entry, `encrypted.label` and the
+  `name` of a `luks.devices` entry count written as an indented string too
+  (`label = ''secrets'';`). Before, these lines passed.
+- On NixOS, `suspicious-nails-reference` reads each file of `/etc/nixos` in time linear in its
+  size. For a folder or subvolume root, a line of many `X-mount.subdir=` or `subvol=` values took
+  time that grew with the square of its length, 51 seconds for 64,000 of them. Sets nested
+  thousands deep, with comment lines between the lines inside them, took time that grew with the
+  cube of the file's size and memory with its square: a file of 74 KB that Nix reads kept the check
+  busy for ten minutes, and a deeper one ran it out of memory with no refusal.
 
 - The residue report of every activation, and `nails verify`, count the loop device under the
   hidden volume's own crypt mapping as the hidden volume's. With the hidden volume in a LUKS or
