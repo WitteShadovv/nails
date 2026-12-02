@@ -193,6 +193,17 @@ impl Fake {
         fake
     }
 
+    /// Stage a hidden root whose nails-init, and the hook linked to it, are
+    /// the RAM disk's `/init`: an ext4 mount shows it.
+    pub(crate) fn hidden_root(&self) {
+        let binary = b"\x7fELF nails-init";
+        self.put("/init", binary);
+        self.put(&format!("/.hidden{}", crate::hook::NAILS_INIT), binary);
+        let hook = crate::at(self, "/.hidden/etc/systemd/system-shutdown/nails-poweroff");
+        std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
+        std::os::unix::fs::symlink(crate::hook::NAILS_INIT, hook).unwrap();
+    }
+
     /// The RAM disk once the specials are mounted.
     pub(crate) fn world() -> Self {
         let fake = Self::booted();
@@ -269,8 +280,14 @@ impl Kernel for Fake {
         flags: MountFlags,
         data: &str,
     ) -> io::Result<()> {
-        let flags = flags.bits();
-        self.try_act(format!("mount {fstype} {source} {} {flags:#x} {data}", self.rel(target)))
+        let (flags, source) = (flags.bits(), self.rel(Path::new(source)));
+        self.try_act(format!("mount {fstype} {source} {} {flags:#x} {data}", self.rel(target)))?;
+        // A filesystem on a disk shows the hidden root staged for it.
+        let staged = crate::at(self, "/.hidden");
+        if fstype == "ext4" && staged.exists() {
+            std::fs::rename(staged, target)?;
+        }
+        Ok(())
     }
 
     fn move_mount(&self, from: &Path, to: &Path) -> io::Result<()> {
@@ -365,6 +382,10 @@ impl Kernel for Fake {
     fn device_fds(&self) -> io::Result<Vec<(bool, DevNum)>> {
         self.try_act("fds".to_string())?;
         Ok(self.fds.lock().unwrap().clone())
+    }
+
+    fn switch_root(&self, new_root: &Path, init: &str) {
+        self.act(format!("switch_root {} {init}", self.rel(new_root)));
     }
 
     fn sleep(&self, time: Duration) {
