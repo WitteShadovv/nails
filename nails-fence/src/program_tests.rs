@@ -127,10 +127,7 @@ proptest! {
 }
 
 /// The session's own root in the sweeps.
-const OWN: DevNum = DevNum {
-    major: 252,
-    minor: 3,
-};
+const OWN: DevNum = DevNum { major: 252, minor: 3 };
 
 /// The denials of the hidden session's table, written out apart from the
 /// code: every block device but loop (7), the majors named zram and the
@@ -142,23 +139,11 @@ fn table_denies(majors: &Majors, block: bool, major: u32, minor: u32) -> bool {
             || majors.block_named("zram").contains(&major)
             || (major, minor) == (OWN.major, OWN.minor));
     }
-    let names = [
-        "sg",
-        "bsg",
-        "nvme",
-        "nvme-generic",
-        "tpm",
-        "mtd",
-        "vfio",
-        "vfio-dev",
-        "uio",
-        "rpmb",
-    ];
+    let names =
+        ["sg", "bsg", "nvme", "nvme-generic", "tpm", "mtd", "vfio", "vfio-dev", "uio", "rpmb"];
     major == 21
         || major == 90
-        || names
-            .iter()
-            .any(|name| majors.char_named(name).contains(&major))
+        || names.iter().any(|name| majors.char_named(name).contains(&major))
         || [(1, 1), (1, 4), (10, 144), (10, 224), (10, 236)].contains(&(major, minor))
 }
 
@@ -194,15 +179,7 @@ fn the_hidden_session_denies_the_named_devices_of_a_real_kernel() {
     let prog = program(&hidden_session(&majors, &[OWN])).unwrap();
     let denied = |dev_type, major, minor| run(&prog, dev_type, READ, major, minor) == 0;
     // The decoy's disks, its partitions on blkext, d0 and the lower layers.
-    for (major, minor) in [
-        (8, 0),
-        (8, 1),
-        (259, 0),
-        (252, 0),
-        (252, 2),
-        (179, 0),
-        (9, 0),
-    ] {
+    for (major, minor) in [(8, 0), (8, 1), (259, 0), (252, 0), (252, 2), (179, 0), (9, 0)] {
         assert!(denied(DEV_BLOCK, major, minor), "block {major}:{minor}");
     }
     for (major, minor) in [(7, 0), (7, 9), (OWN.major, OWN.minor)] {
@@ -230,16 +207,8 @@ fn the_hidden_session_denies_the_named_devices_of_a_real_kernel() {
         assert!(denied(DEV_CHAR, major, minor), "char {major}:{minor}");
     }
     // /dev/null, /dev/zero, a tty, the console, input, DRM, uinput and tun.
-    for (major, minor) in [
-        (1, 3),
-        (1, 5),
-        (4, 1),
-        (5, 1),
-        (13, 64),
-        (226, 0),
-        (10, 223),
-        (10, 200),
-    ] {
+    for (major, minor) in [(1, 3), (1, 5), (4, 1), (5, 1), (13, 64), (226, 0), (10, 223), (10, 200)]
+    {
         assert!(!denied(DEV_CHAR, major, minor), "char {major}:{minor}");
     }
 }

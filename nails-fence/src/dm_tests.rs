@@ -10,10 +10,7 @@ use std::cell::RefCell;
 /// (254:1, `aes-xts-plain64` with a test key over it, `sector_size:4096`)
 /// and `fence-two` (254:2, two linear targets).
 pub(crate) fn captured(name: &str) -> Box<DmBuf> {
-    let path = format!(
-        "{}/tests/fixtures/dm/{name}.hex",
-        env!("CARGO_MANIFEST_DIR")
-    );
+    let path = format!("{}/tests/fixtures/dm/{name}.hex", env!("CARGO_MANIFEST_DIR"));
     let hex = std::fs::read_to_string(path).unwrap();
     let bytes: Vec<u8> = (0..hex.trim().len())
         .step_by(2)
@@ -40,10 +37,7 @@ pub(crate) struct Fake {
 
 impl Fake {
     pub(crate) fn new(reply: Option<Box<DmBuf>>) -> Self {
-        Self {
-            requests: RefCell::new(Vec::new()),
-            reply,
-        }
+        Self { requests: RefCell::new(Vec::new()), reply }
     }
 }
 
@@ -60,12 +54,7 @@ impl Control for Fake {
 }
 
 fn target(start: u64, len: u64, kind: &str, params: &str) -> DmTarget {
-    DmTarget {
-        start,
-        len,
-        kind: kind.to_string(),
-        params: Secret::new(params.as_bytes().to_vec()),
-    }
+    DmTarget { start, len, kind: kind.to_string(), params: Secret::new(params.as_bytes().to_vec()) }
 }
 
 fn dev(major: u32, minor: u32) -> DevNum {
@@ -86,17 +75,9 @@ fn captured_tables_read_with_their_keys() {
     let linear = parse_table(&captured("table-linear")).unwrap();
     assert_eq!(linear[0].params.expose(), b"7:0 2048");
     let two = parse_table(&captured("table-two")).unwrap();
-    let spans: Vec<(u64, u64, &[u8])> = two
-        .iter()
-        .map(|t| (t.start, t.len, t.params.expose()))
-        .collect();
-    assert_eq!(
-        spans,
-        vec![
-            (0, 1024, &b"7:0 16384"[..]),
-            (1024, 1024, &b"7:0 32768"[..])
-        ]
-    );
+    let spans: Vec<(u64, u64, &[u8])> =
+        two.iter().map(|t| (t.start, t.len, t.params.expose())).collect();
+    assert_eq!(spans, vec![(0, 1024, &b"7:0 16384"[..]), (1024, 1024, &b"7:0 32768"[..])]);
 }
 
 #[test]
@@ -109,14 +90,8 @@ fn captured_replies_that_did_not_fit_are_refused() {
         assert!(parse_list(&buf).is_err(), "{name}");
         let mut unflagged = captured(name);
         unflagged.header.flags &= !BUFFER_FULL_FLAG;
-        assert!(
-            parse_table(&unflagged).is_err(),
-            "{name}: shorter than its header"
-        );
-        assert!(
-            parse_list(&unflagged).is_err(),
-            "{name}: shorter than its header"
-        );
+        assert!(parse_table(&unflagged).is_err(), "{name}: shorter than its header");
+        assert!(parse_list(&unflagged).is_err(), "{name}: shorter than its header");
     }
 }
 
@@ -143,10 +118,7 @@ fn replies_shorter_than_they_say_or_that_do_not_lead_on_are_refused() {
     assert!(parse_table(&cut).is_err(), "a second target cut short");
     let mut lying = captured("table-linear");
     lying.header.target_count = 2;
-    assert!(
-        parse_table(&lying).is_err(),
-        "more targets than the data holds"
-    );
+    assert!(parse_table(&lying).is_err(), "more targets than the data holds");
     lying.header.target_count = 1;
     lying.header.data_size = u32::MAX;
     assert!(parse_table(&lying).is_err(), "a size beyond the buffer");
@@ -243,10 +215,8 @@ fn create_resume_and_remove_name_their_device() {
     resume(&fake, "d0").unwrap();
     remove(&fake, "d0").unwrap();
     let requests = fake.requests.borrow();
-    let sent: Vec<(u8, &[u8], u32)> = requests
-        .iter()
-        .map(|(nr, header, _)| (*nr, &header.name[..3], header.flags))
-        .collect();
+    let sent: Vec<(u8, &[u8], u32)> =
+        requests.iter().map(|(nr, header, _)| (*nr, &header.name[..3], header.flags)).collect();
     assert_eq!(
         sent,
         vec![

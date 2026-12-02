@@ -15,8 +15,11 @@
 //!   unless the commit that raises it says why.
 //!
 //! A code line is a line that is neither blank nor a `//` comment, as
-//! `scripts/check-line-count.sh` counts them. A test file (`tests.rs`,
-//! `tests_*.rs`, `*_tests.rs`) is not production code.
+//! `scripts/check-line-count.sh` counts them. Production code is what a
+//! release would build: not a test file (`tests.rs`, `tests_*.rs`,
+//! `*_tests.rs`), not a Kani proof file (`*_proofs.rs`), and not the lines
+//! that declare a test or proof module (`#[cfg(test)]` or `#[cfg(kani)]`,
+//! its attributes and its `mod name;`).
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -108,12 +111,16 @@ fn all_files(core: &Core) -> Vec<PathBuf> {
         .collect()
 }
 
+/// Whether the file holds tests or Kani proofs only.
 fn is_test_file(path: &Path) -> bool {
     let name = path
         .file_name()
         .and_then(|n| n.to_str())
         .expect("a file name");
-    name == "tests.rs" || name.starts_with("tests_") || name.ends_with("_tests.rs")
+    name == "tests.rs"
+        || name.starts_with("tests_")
+        || name.ends_with("_tests.rs")
+        || name.ends_with("_proofs.rs")
 }
 
 /// The production files of the crate: its sources but the test files.
@@ -136,6 +143,29 @@ fn code_lines(path: &Path) -> Vec<(usize, String)> {
         })
         .map(|(at, line)| (at + 1, line.to_string()))
         .collect()
+}
+
+/// The code lines of a production file that a release builds: without the
+/// declarations of its test and proof modules.
+fn shipped_lines(path: &Path) -> Vec<(usize, String)> {
+    let mut shipped = Vec::new();
+    let mut declaring = false;
+    for (at, line) in code_lines(path) {
+        let code = line.trim_start();
+        if code.starts_with("#[cfg(test)]") || code.starts_with("#[cfg(kani)]") {
+            declaring = true;
+            continue;
+        }
+        if declaring && code.starts_with("#[") {
+            continue;
+        }
+        let module = code.starts_with("mod ") && code.ends_with(';');
+        if std::mem::take(&mut declaring) && module {
+            continue;
+        }
+        shipped.push((at, line));
+    }
+    shipped
 }
 
 fn relative(path: &Path) -> String {
@@ -247,7 +277,7 @@ fn each_core_crate_fits_its_budget() {
     for core in CORES {
         let lines: usize = production_files(core)
             .iter()
-            .map(|path| code_lines(path).len())
+            .map(|path| shipped_lines(path).len())
             .sum();
         assert!(
             lines <= core.budget,
@@ -278,7 +308,19 @@ fn test_files_are_told_apart_from_production_files() {
         ("src/dm_tests.rs", true),
         ("src/dm.rs", false),
         ("src/contests.rs", false),
+        ("src/range_proofs.rs", true),
     ] {
         assert_eq!(is_test_file(Path::new(name)), test, "{name}");
     }
+}
+
+#[test]
+fn a_test_or_proof_module_declaration_is_not_shipped() {
+    let dir = tempfile::tempdir().expect("a temporary directory");
+    let file = dir.path().join("lib.rs");
+    let text = "fn a() {}\n#[cfg(test)]\n#[path = \"a_tests.rs\"]\nmod tests;\n\
+                #[cfg(kani)]\nmod proofs;\n#[cfg(test)]\nfn helper() {}\nmod real;\n";
+    std::fs::write(&file, text).expect("write");
+    let shipped: Vec<String> = shipped_lines(&file).into_iter().map(|(_, l)| l).collect();
+    assert_eq!(shipped, ["fn a() {}", "fn helper() {}", "mod real;"]);
 }

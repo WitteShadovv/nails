@@ -45,13 +45,8 @@ pub fn is_output(word: &str) -> bool {
 /// The hidden command line for a decoy booted with `decoy`: the constant,
 /// then the decoy's output words in their order, and no other word.
 pub fn compose(decoy: &str) -> String {
-    let output = decoy
-        .split_ascii_whitespace()
-        .filter(|word| is_output(word));
-    std::iter::once(HIDDEN)
-        .chain(output)
-        .collect::<Vec<_>>()
-        .join(" ")
+    let output = decoy.split_ascii_whitespace().filter(|word| is_output(word));
+    std::iter::once(HIDDEN).chain(output).collect::<Vec<_>>().join(" ")
 }
 
 /// Refuse a command line (as `/proc/cmdline` holds it) that is not the

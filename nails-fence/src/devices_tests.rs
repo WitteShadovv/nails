@@ -4,21 +4,12 @@
 use super::*;
 
 /// The families whose kernels the fixtures were captured from.
-pub(crate) const FAMILIES: &[&str] = &[
-    "debian-13",
-    "ubuntu-26.04",
-    "fedora-45",
-    "arch",
-    "nixos-6.12",
-    "nixos-7.2",
-];
+pub(crate) const FAMILIES: &[&str] =
+    &["debian-13", "ubuntu-26.04", "fedora-45", "arch", "nixos-6.12", "nixos-7.2"];
 
 /// A fixture of `tests/fixtures/<family>/`.
 pub(crate) fn fixture(family: &str, name: &str) -> String {
-    let path = format!(
-        "{}/tests/fixtures/{family}/{name}",
-        env!("CARGO_MANIFEST_DIR")
-    );
+    let path = format!("{}/tests/fixtures/{family}/{name}", env!("CARGO_MANIFEST_DIR"));
     std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{path}: {e}"))
 }
 
@@ -33,11 +24,7 @@ fn every_captured_file_parses_with_the_majors_every_kernel_has() {
             assert_eq!(majors.char_named("blkext"), Vec::<u32>::new(), "{family}");
             // Every line of the file is one entry.
             let lines = fixture(family, name).lines().count();
-            assert_eq!(
-                majors.char.len() + majors.block.len() + 3,
-                lines,
-                "{family}"
-            );
+            assert_eq!(majors.char.len() + majors.block.len() + 3, lines, "{family}");
         }
     }
 }
@@ -70,10 +57,7 @@ fn the_providers_register_their_names() {
 
 #[test]
 fn empty_sections_parse() {
-    assert_eq!(
-        parse("Character devices:\n\nBlock devices:\n").unwrap(),
-        Majors::default()
-    );
+    assert_eq!(parse("Character devices:\n\nBlock devices:\n").unwrap(), Majors::default());
     let only_block = parse("Character devices:\n\nBlock devices:\n  7 loop\n").unwrap();
     assert_eq!(only_block.block, vec![(7, "loop".to_string())]);
     assert!(only_block.char.is_empty());

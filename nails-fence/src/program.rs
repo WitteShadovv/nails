@@ -63,11 +63,6 @@ pub const DEV_CHAR: u32 = 2;
 /// programs.
 pub const PROGRAM_NAME: [u8; 16] = *b"sd_devices\0\0\0\0\0\0";
 
-/// `BPF_PROG_TYPE_CGROUP_DEVICE`, `BPF_CGROUP_DEVICE`, `BPF_F_ALLOW_MULTI`.
-const PROG_TYPE: u32 = 15;
-const ATTACH_TYPE: u32 = 6;
-const ALLOW_MULTI: u32 = 1 << 1;
-
 /// The character devices denied by name, every minor of every major so
 /// named: SCSI generic, block SCSI generic and NVMe passthrough (a read-only
 /// descriptor suffices), TPM, MTD (SPI flash) and eMMC RPMB stores, which
@@ -139,31 +134,18 @@ pub fn hidden_session(majors: &Majors, own: &[DevNum]) -> Policy {
     }
     block.extend(own.iter().map(|d| Rule(d.major, Some(d.minor), allow)));
     let mut char = vec![Rule(SG, None, deny), Rule(MTD, None, deny)];
-    for major in DENIED_NAMES
-        .split(' ')
-        .flat_map(|name| majors.char_named(name))
-    {
+    for major in DENIED_NAMES.split(' ').flat_map(|name| majors.char_named(name)) {
         char.push(Rule(major, None, deny));
     }
     for (major, minor) in DENIED_PAIRS {
         char.push(Rule(major, Some(minor), deny));
     }
-    Policy {
-        block,
-        block_default: deny,
-        char,
-        char_default: allow,
-    }
+    Policy { block, block_default: deny, char, char_default: allow }
 }
 
 /// The instruction `code dst, src, off, imm`.
 pub const fn insn(code: u8, dst: u8, src: u8, off: i16, imm: i32) -> Insn {
-    Insn {
-        code,
-        regs: (src << 4) | (dst & 0x0f),
-        off,
-        imm,
-    }
+    Insn { code, regs: (src << 4) | (dst & 0x0f), off, imm }
 }
 
 /// A jump target.
@@ -216,13 +198,7 @@ pub fn assemble(ops: &[Op]) -> io::Result<Vec<Insn>> {
                 let far = |_| invalid("a jump further than an i16 reaches");
                 let off =
                     i64::try_from(*target).map_err(far)? - i64::try_from(out.len()).map_err(far)?;
-                out.push(insn(
-                    code,
-                    reg,
-                    0,
-                    i16::try_from(off - 1).map_err(far)?,
-                    imm,
-                ));
+                out.push(insn(code, reg, 0, i16::try_from(off - 1).map_err(far)?, imm));
             }
         }
     }
@@ -280,10 +256,7 @@ pub fn program(policy: &Policy) -> io::Result<Vec<Insn>> {
         [Op::Here(label), set, Op::Insn(insn(EXIT, 0, 0, 0, 0))]
     };
     // The verifier refuses an instruction no path reaches.
-    if ops
-        .iter()
-        .any(|op| matches!(op, Op::Jump(.., Label::Allow)))
-    {
+    if ops.iter().any(|op| matches!(op, Op::Jump(.., Label::Allow))) {
         ops.extend(exit(Label::Allow, 1));
     }
     ops.extend(exit(Label::Deny, 0));
@@ -292,23 +265,16 @@ pub fn program(policy: &Policy) -> io::Result<Vec<Insn>> {
 
 /// Load `insns` as a device program.
 pub fn load(insns: &[Insn]) -> io::Result<OwnedFd> {
-    sys::bpf_prog_load(PROG_TYPE, insns, PROGRAM_NAME)
+    sys::bpf_load_device(insns, PROGRAM_NAME)
 }
 
 /// Attach the loaded program `prog` to the root of the cgroup2 hierarchy
-/// mounted at `cgroup_root`, with `BPF_F_ALLOW_MULTI`: the program's id.
-pub fn attach(prog: &OwnedFd, cgroup_root: &Path) -> io::Result<u32> {
+/// mounted at `cgroup_root`, with `BPF_F_ALLOW_MULTI`.
+pub fn attach(prog: &OwnedFd, cgroup_root: &Path) -> io::Result<()> {
     use rustix::fs::OFlags;
     let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC;
     let cgroup = rustix::fs::open(cgroup_root, flags, rustix::fs::Mode::empty())?;
-    sys::bpf_prog_attach(cgroup.as_fd(), prog.as_fd(), ATTACH_TYPE, ALLOW_MULTI)?;
-    let info = sys::bpf_prog_info(prog.as_fd())?;
-    if info.prog_type != PROG_TYPE {
-        return Err(io::Error::other(
-            "the attached descriptor is no device program",
-        ));
-    }
-    Ok(info.id)
+    sys::bpf_attach_device(cgroup.as_fd(), prog.as_fd())
 }
 
 #[cfg(test)]

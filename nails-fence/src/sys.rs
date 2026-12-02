@@ -171,68 +171,41 @@ struct ProgAttach {
     attach_flags: u32,
 }
 
-/// `BPF_OBJ_GET_INFO_BY_FD`'s attributes.
-#[repr(C, align(8))]
-struct InfoByFd {
-    bpf_fd: u32,
-    info_len: u32,
-    info: u64,
-}
-
-/// The leading part of `struct bpf_prog_info`.
-#[repr(C, align(8))]
-#[derive(Debug, Default)]
-pub struct ProgInfo {
-    /// The program type.
-    pub prog_type: u32,
-    /// The program's id.
-    pub id: u32,
-    /// The hash of its instructions.
-    pub tag: [u8; 8],
-}
-
 impl BpfAttr for ProgLoad {
     const CMD: libc::c_int = 5;
 }
 impl BpfAttr for ProgAttach {
     const CMD: libc::c_int = 8;
 }
-impl BpfAttr for InfoByFd {
-    const CMD: libc::c_int = 15;
-}
 
 /// `bpf(A::CMD, attr, sizeof(A))`: its non-negative result.
 #[allow(unsafe_code)]
 fn bpf<A: BpfAttr>(attr: &mut A) -> io::Result<libc::c_long> {
+    let attr = std::ptr::from_mut(attr).cast::<libc::c_void>();
     // SAFETY: `A` is a `#[repr(C)]` prefix of `union bpf_attr` for `A::CMD`,
     // valid for the size passed. The kernel reads and writes only within it
     // and through its pointer fields, which point at memory the caller
     // borrows for the whole call (`BpfAttr`).
-    let ret = unsafe {
-        libc::syscall(
-            libc::SYS_bpf,
-            A::CMD,
-            std::ptr::from_mut(attr).cast::<libc::c_void>(),
-            size_of::<A>(),
-        )
-    };
+    let ret = unsafe { libc::syscall(libc::SYS_bpf, A::CMD, attr, size_of::<A>()) };
     if ret < 0 {
         return Err(io::Error::last_os_error());
     }
     Ok(ret)
 }
 
-fn fd_u32(fd: BorrowedFd<'_>) -> io::Result<u32> {
-    u32::try_from(fd.as_raw_fd()).map_err(io::Error::other)
-}
+/// `BPF_PROG_TYPE_CGROUP_DEVICE`, `BPF_CGROUP_DEVICE` and
+/// `BPF_F_ALLOW_MULTI`.
+const DEVICE_PROGRAM: u32 = 15;
+const CGROUP_DEVICE: u32 = 6;
+const ALLOW_MULTI: u32 = 1 << 1;
 
-/// `BPF_PROG_LOAD`: load `insns` as a program of `prog_type`, licensed GPL,
+/// `BPF_PROG_LOAD`: load `insns` as a device program licensed GPL and
 /// named `name`.
 #[allow(unsafe_code)]
-pub fn bpf_prog_load(prog_type: u32, insns: &[Insn], name: [u8; 16]) -> io::Result<OwnedFd> {
+pub fn bpf_load_device(insns: &[Insn], name: [u8; 16]) -> io::Result<OwnedFd> {
     let license: &CStr = c"GPL";
     let ret = bpf(&mut ProgLoad {
-        prog_type,
+        prog_type: DEVICE_PROGRAM,
         insn_cnt: u32::try_from(insns.len()).map_err(io::Error::other)?,
         insns: insns.as_ptr() as u64,
         license: license.as_ptr() as u64,
@@ -245,31 +218,17 @@ pub fn bpf_prog_load(prog_type: u32, insns: &[Insn], name: [u8; 16]) -> io::Resu
     Ok(unsafe { OwnedFd::from_raw_fd(fd) })
 }
 
-/// `BPF_PROG_ATTACH`: attach `prog` to `target` as `attach_type`.
-pub fn bpf_prog_attach(
-    target: BorrowedFd<'_>,
-    prog: BorrowedFd<'_>,
-    attach_type: u32,
-    flags: u32,
-) -> io::Result<()> {
-    bpf(&mut ProgAttach {
-        target_fd: fd_u32(target)?,
-        attach_bpf_fd: fd_u32(prog)?,
-        attach_type,
-        attach_flags: flags,
-    })
-    .map(drop)
-}
-
-/// `BPF_OBJ_GET_INFO_BY_FD`: the leading part of `prog`'s info.
-pub fn bpf_prog_info(prog: BorrowedFd<'_>) -> io::Result<ProgInfo> {
-    let mut info = ProgInfo::default();
-    bpf(&mut InfoByFd {
-        bpf_fd: fd_u32(prog)?,
-        info_len: u32::try_from(size_of::<ProgInfo>()).map_err(io::Error::other)?,
-        info: std::ptr::from_mut(&mut info) as u64,
-    })?;
-    Ok(info)
+/// `BPF_PROG_ATTACH`: attach the device program `prog` to the cgroup
+/// `cgroup` with `BPF_F_ALLOW_MULTI`.
+pub fn bpf_attach_device(cgroup: BorrowedFd<'_>, prog: BorrowedFd<'_>) -> io::Result<()> {
+    let fd = |fd: BorrowedFd<'_>| u32::try_from(fd.as_raw_fd()).map_err(io::Error::other);
+    let attr = &mut ProgAttach {
+        target_fd: fd(cgroup)?,
+        attach_bpf_fd: fd(prog)?,
+        attach_type: CGROUP_DEVICE,
+        attach_flags: ALLOW_MULTI,
+    };
+    bpf(attr).map(drop)
 }
 
 #[cfg(test)]
