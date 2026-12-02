@@ -1,0 +1,21 @@
+kernel/arch/x86/events/amd/power.ko.zst:
+kernel/arch/x86/events/amd/amd-uncore.ko.zst:
+kernel/arch/x86/events/intel/intel-uncore.ko.zst:
+kernel/arch/x86/events/intel/intel-cstate.ko.zst:
+kernel/arch/x86/events/rapl.ko.zst:
+kernel/arch/x86/kernel/cpu/mce/mce-inject.ko.zst:
+kernel/arch/x86/crypto/twofish-x86_64.ko.zst: kernel/crypto/twofish_common.ko.zst
+kernel/arch/x86/crypto/twofish-x86_64-3way.ko.zst: kernel/arch/x86/crypto/twofish-x86_64.ko.zst kernel/crypto/twofish_common.ko.zst
+kernel/arch/x86/crypto/twofish-avx-x86_64.ko.zst: kernel/arch/x86/crypto/twofish-x86_64-3way.ko.zst kernel/arch/x86/crypto/twofish-x86_64.ko.zst kernel/crypto/twofish_common.ko.zst
+kernel/arch/x86/crypto/serpent-sse2-x86_64.ko.zst: kernel/crypto/serpent_generic.ko.zst
+kernel/drivers/iommu/iommufd/iommufd.ko.zst:
+kernel/drivers/misc/rpmb-core.ko.zst:
+kernel/drivers/scsi/sg.ko.zst:
+kernel/drivers/nvme/common/nvme-auth.ko.zst:
+kernel/drivers/nvme/common/nvme-keyring.ko.zst:
+kernel/drivers/nvme/host/nvme-core.ko.zst: kernel/drivers/nvme/common/nvme-keyring.ko.zst kernel/drivers/nvme/common/nvme-auth.ko.zst
+kernel/drivers/mmc/core/mmc_core.ko.zst:
+kernel/drivers/mmc/core/mmc_block.ko.zst: kernel/drivers/misc/rpmb-core.ko.zst kernel/drivers/mmc/core/mmc_core.ko.zst
+kernel/drivers/mtd/mtd.ko.zst:
+kernel/drivers/uio/uio.ko.zst:
+kernel/drivers/vfio/vfio.ko.zst: kernel/drivers/iommu/iommufd/iommufd.ko.zst

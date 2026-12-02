@@ -21,6 +21,9 @@ One directory per stock image, each booted in a VM with no change:
   `bsg`, `nvme_core`, `tpm`, `mtd`, `vfio`, `uio` and `mmc_block`, the
   modules that register the character devices the device program denies by
   name. Fedora 45 Cloud ships no `mtd`, `uio` or `mmc_block` module.
+- `modules.builtin` and `modules.dep`: excerpts of the kernel's files, its
+  first ten lines and every line of those modules and of the modules they
+  depend on.
 
 ## Device-mapper replies (`dm/`)
 

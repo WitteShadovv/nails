@@ -1,0 +1,12 @@
+kernel/arch/x86/events/amd/amd-uncore.ko
+kernel/arch/x86/platform/intel/iosf_mbi.ko
+kernel/mm/zbud.ko
+kernel/mm/zsmalloc.ko
+kernel/fs/binfmt_script.ko
+kernel/fs/exportfs/exportfs.ko
+kernel/fs/nls/nls_base.ko
+kernel/fs/unicode/utf8data.ko
+kernel/fs/fuse/fuse.ko
+kernel/fs/fuse/virtiofs.ko
+kernel/block/bsg.ko
+kernel/drivers/char/tpm/tpm.ko
