@@ -104,13 +104,13 @@ impl Pattern {
             }),
             Pattern::Component(name) => component(line, name, context),
             Pattern::SubvolId(id) => option_values(line, "subvolid")
-                .find(|value| read_id(&line[value.clone()]).is_none_or(|read| Some(read) == *id))
-                .map(|value| value.start - "subvolid=".len()..value.end),
-            Pattern::Unread(key) => option_values(line, key)
-                .find(|value| {
-                    value.is_empty() || line[value.clone()].windows(2).any(|w| w == b"${")
+                .find(|(value, _)| {
+                    read_id(&line[value.clone()]).is_none_or(|read| Some(read) == *id)
                 })
-                .map(|value| value.start - key.len() - 1..value.end),
+                .map(|(value, _)| value.start - "subvolid=".len()..value.end),
+            Pattern::Unread(key) => option_values(line, key)
+                .find(|(value, interpolated)| value.is_empty() || *interpolated)
+                .map(|(value, _)| value.start - key.len() - 1..value.end),
         }
     }
 }
@@ -131,28 +131,52 @@ fn component(line: &[u8], name: &str, context: &Context) -> Option<Range<usize>>
 }
 
 /// The values of the option `<key>=` in `line`, each up to the end of the
-/// word or string it is in, or a blank, a newline or a backslash: a key that
-/// ends another word does not count (`subvol=` is no `xsubvol=`).
-fn option_values<'a>(line: &'a [u8], key: &str) -> impl Iterator<Item = Range<usize>> + 'a {
+/// word or string it is in, or a blank, a newline or a backslash, and
+/// whether it holds an interpolation (`${`): a key that ends another word
+/// does not count (`subvol=` is no `xsubvol=`). A value that starts inside
+/// the one before it (`subvol=subvol=…`) ends where that one does, so each
+/// run up to such an end is read once and a long line in linear time.
+fn option_values<'a>(line: &'a [u8], key: &str) -> impl Iterator<Item = (Range<usize>, bool)> + 'a {
     let lead = format!("{key}=");
     let mut from = 0;
+    // The end of the value read last, and where the last `${` in it starts.
+    let mut last: Option<(usize, Option<usize>)> = None;
     std::iter::from_fn(move || {
         let found = find_where(&line[from..], &lead, |before, _| {
             !before.is_some_and(is_identifier_byte)
         })?;
         let start = from + found.end;
-        let end = start
-            + line[start..]
-                .iter()
-                .take_while(|&&b| {
-                    !matches!(
-                        b,
-                        b'"' | b'\'' | b',' | b' ' | b'\t' | b'\n' | b'\r' | b';' | b']' | b'\\'
-                    )
-                })
-                .count();
+        let (end, interpolation) = match last {
+            Some((end, interpolation)) if start < end => (end, interpolation),
+            _ => {
+                let end = start
+                    + line[start..]
+                        .iter()
+                        .take_while(|&&b| {
+                            !matches!(
+                                b,
+                                b'"' | b'\''
+                                    | b','
+                                    | b' '
+                                    | b'\t'
+                                    | b'\n'
+                                    | b'\r'
+                                    | b';'
+                                    | b']'
+                                    | b'\\'
+                            )
+                        })
+                        .count();
+                let interpolation = line[start..end]
+                    .windows(2)
+                    .rposition(|w| w == b"${")
+                    .map(|at| start + at);
+                (end, interpolation)
+            }
+        };
+        last = Some((end, interpolation));
         from = start;
-        Some(start..end)
+        Some((start..end, interpolation.is_some_and(|at| at >= start)))
     })
 }
 
