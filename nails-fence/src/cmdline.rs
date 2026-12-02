@@ -11,9 +11,11 @@
 //! survive a power-off), zeroes freed memory, forbids a second kexec and
 //! hibernation, keeps a built-in md from scanning the disks, keeps systemd
 //! from opening a crypttab, reading an fstab or mounting a GPT partition of
-//! its own, halts on a panic instead of rebooting into the decoy, and keeps
-//! the NVIDIA drivers and the drivers that write firmware settings from
-//! loading.
+//! its own, and from writing saved backlight and radio states back into
+//! the firmware, lets no pstore backend register, halts on a panic instead
+//! of rebooting into the decoy, and keeps from loading the NVIDIA drivers,
+//! the firmware-attributes class (so no driver that writes firmware settings
+//! through it can load) and Google's SMI firmware variables.
 
 use crate::invalid;
 use std::io;
@@ -21,8 +23,9 @@ use std::io;
 /// The words every hidden kernel boots with, in this order.
 pub const HIDDEN: &str = "efi=noruntime erst_disable init_on_free=1 \
     sysctl.kernel.kexec_load_disabled=1 nohibernate raid=noautodetect luks=no fstab=no \
-    systemd.gpt_auto=0 panic=0 module_blacklist=nvidia,nvidia_drm,nvidia_modeset,nvidia_uvm,\
-    nouveau,think_lmi,dell_wmi_sysman,hp_bioscfg,asus_armoury";
+    systemd.gpt_auto=0 systemd.restore_state=0 pstore.backend=none panic=0 \
+    module_blacklist=nvidia,nvidia_drm,nvidia_modeset,nvidia_uvm,nouveau,\
+    firmware_attributes_class,gsmi";
 
 /// Whether `word` only selects output: `quiet`, `loglevel=<0-7>` or
 /// `console=tty<letters><digits>[,<letters and digits>]`.

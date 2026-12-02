@@ -210,10 +210,11 @@ pub fn self_test(k: &impl Kernel, hidden: &Hidden, d0: DevNum, root: DevNum) -> 
     std::fs::create_dir(&efivars).map_err(|_| Why::Probe(6))?;
     let flags = MountFlags::RDONLY | MountFlags::NOSUID | MountFlags::NODEV | MountFlags::NOEXEC;
     row(6, k.mount("efivarfs", &efivars, "efivarfs", flags, "").is_err())?;
-    // 7. No pstore backend.
+    // 7. No pstore backend: the command line's `pstore.backend=none` makes
+    // the parameter read `none`, and a kernel without pstore has none.
     let backend = std::fs::read_to_string(at(k, "/sys/module/pstore/parameters/backend"));
     let none = match backend {
-        Ok(name) => name.trim() == "(null)",
+        Ok(name) => name.trim() == "none",
         Err(error) => error.kind() == io::ErrorKind::NotFound,
     };
     row(7, none)?;
