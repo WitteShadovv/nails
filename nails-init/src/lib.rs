@@ -41,6 +41,7 @@ pub mod modules;
 pub mod mounts;
 pub mod posture;
 pub mod steps;
+pub mod switch;
 
 use exit::Kernel;
 use nails_fence::devices::{self, Majors};

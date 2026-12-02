@@ -155,6 +155,9 @@ pub trait Kernel {
     fn kexec(&self) -> io::Result<()>;
     /// The devices this process holds open: block or character, and number.
     fn device_fds(&self) -> io::Result<Vec<(bool, DevNum)>>;
+    /// Make `new_root` the root and execute `init` there, in place of this
+    /// process. It returns only when it failed.
+    fn switch_root(&self, new_root: &Path, init: &str);
 }
 
 /// Stop for `why`: say its number, sync and power off.
