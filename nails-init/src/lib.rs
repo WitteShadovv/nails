@@ -34,6 +34,7 @@
 
 pub mod disk;
 pub mod exit;
+pub mod fence;
 pub mod guard;
 pub mod modules;
 pub mod mounts;
