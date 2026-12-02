@@ -2920,27 +2920,22 @@ of this changelog for that version becomes the release notes word for word, and
 ### Known issues
 
 - A hidden session still writes to the decoy disk, as the block-write oracle of the VM tests
-  measures it on NixOS and Arch (none of these is fixed yet; the Debian 13, Ubuntu, Fedora 44 and
-  Fedora 45 scenarios measured no write after the switch, and none of the distribution scenarios
-  powers off from a session): (1) on NixOS, a power-off from inside the session writes the decoy root's ext4
-  superblock and a journal block, as the final shutdown unmounts the decoy root that stays mounted
-  read-write below the overlay, which dates the session's end: the way back powering off after
-  `deactivate` and after a plain `emergency`, the sleep guard's `teardown`, the switch-timeout
-  guard, the window's emergency power-off and the backend watcher without a plan, and in most
-  runs a plain `emergency` with a disk over the hidden root (8 of the last 10) and
-  `emergency --poweroff` (5 of 10); (2) the first sector of the ESP, in `session-decoy-mount-table` (NixOS)
-  and in Arch's smoke and records scenarios, most likely vfat's clean mark in its boot sector as
-  the last read-write mount of the ESP ends (the cause is not confirmed); (3) on Arch's btrfs root,
-  blocks the oracle cannot attribute, in the smoke scenario. A disk
-  the session mounts and writes itself takes those writes too. What looked like the decoy's writes
-  reaching the disk after the switch was the decoy's own journald at the way back, which started
-  before the oracle's cut; the cut now comes before it. Besides, the switch itself writes what the
-  decoy's own stop jobs write at a plain soft-reboot (`random-seed`, `wtmp`), stamped with the
-  activation's time; dhcpcd's lease and `/etc/resolv.conf` where it binds a lease then; and an
-  activation with a hidden NixOS configuration (`--nixos-flake`) writes the decoy's `/nix/var/nix`
-  (its store database's `db.sqlite-shm`, `temproots`). In the unattended-upgrades scenario on
-  Debian 13 and Ubuntu, which holds an apt run across the switch, the switch also writes apt's
-  stamps in `/var/lib/apt/periodic`, which a plain soft-reboot of that decoy does not.
+  measures it (none of these is fixed yet): (1) the power-off that ends every session writes the
+  superblock and a journal block of an ext4 filesystem the decoy keeps mounted read-write below the
+  session, as the final shutdown unmounts it, which dates the session's end, and the first sector of
+  the ESP, most likely vfat's clean mark in its boot sector as the last read-write mount of the ESP
+  ends (the cause is not confirmed). In one run of the tests that was the root's ext4 on NixOS in 70
+  of the 81 sessions that ended in a power-off (the 11 that wrote nothing all ended in an
+  emergency), the root's and `/boot`'s ext4 and the ESP's first sector on Ubuntu 24.04 and 26.04,
+  and the ESP's first sector alone on Debian 13 and Fedora 44. (2) On Arch's btrfs root, blocks the
+  oracle cannot attribute, in the smoke scenario, measured while sessions still went back to the
+  decoy. A disk the session mounts and writes itself takes those writes too. Besides, the switch
+  itself writes what the decoy's own stop jobs write at a plain soft-reboot (`random-seed`, `wtmp`),
+  stamped with the activation's time; dhcpcd's lease and `/etc/resolv.conf` where it binds a lease
+  then; and an activation with a hidden NixOS configuration (`--nixos-flake`) writes the decoy's
+  `/nix/var/nix` (its store database's `db.sqlite-shm`, `temproots`). In the unattended-upgrades
+  scenario on Debian 13 and Ubuntu, which holds an apt run across the switch, the switch also writes
+  apt's stamps in `/var/lib/apt/periodic`, which a plain soft-reboot of that decoy does not.
 - Some checks still judge what the decoy does at its next boot as they judged its start after the
   way back, which no session takes any more: the auditd findings of `decoy-persistence` (an
   enabled auditd that does not run, or one a timer or socket can start), its core-pattern and
