@@ -142,9 +142,13 @@ class StartTest(unittest.TestCase):
 
     def test_guest_nodes(self) -> None:
         lane = cells.load(LAYOUT)
+        # A decoy NVMe drive under a form that keeps the NVMe driver from
+        # loading has no node at all.
         self.assertEqual(
-            cells.guest_nodes(lane.cells["kexec-fence-f3"]),
-            {"hidden": "/dev/vda", "decoy": "/dev/nvme0n1"},
+            cells.guest_nodes(lane.cells["kexec-fence-f3"]), {"hidden": "/dev/vda"}
+        )
+        self.assertEqual(
+            cells.guest_nodes(lane.cells["kexec-fence-f2"]), {"hidden": "/dev/nvme0n1"}
         )
         self.assertEqual(
             cells.guest_nodes(lane.cells["kexec-fence-f5"]), {"hidden": "/dev/mmcblk0"}

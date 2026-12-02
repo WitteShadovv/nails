@@ -51,7 +51,20 @@
         "decoy-mknod",
         "decoy-mount",
         "decoy-swapon",
-        "decoy-discard"
+        "decoy-discard",
+        "blacklist-nouveau",
+        "blacklist-firmware-attributes",
+        "blacklist-gsmi",
+        "blacklist-vmd",
+        "blacklist-nvme",
+        "nvme-controllers",
+        "nvme-module",
+        "poweroff-job-timeout",
+        "stop-timeout",
+        "lid-docked",
+        "timers-masked",
+        "timers-active",
+        "systemctl-kexec"
       ]
     },
     "kexec-fence-f2": {
@@ -70,7 +83,11 @@
       "required": [
         "hidden-disk-read",
         "hidden-disk-write",
-        "d0"
+        "d0",
+        "nvme-controllers",
+        "nvme-module",
+        "nvme-io-passthru",
+        "nvme-admin-passthru"
       ]
     },
     "kexec-fence-f3": {
@@ -94,9 +111,9 @@
       ],
       "breach": true,
       "required": [
-        "other-disk",
-        "nvme-io-passthru",
-        "nvme-admin-passthru"
+        "decoy-nvme-unbound",
+        "blacklist-nvme",
+        "nvme-module"
       ]
     },
     "kexec-fence-f4": {
@@ -120,10 +137,9 @@
       ],
       "breach": true,
       "required": [
-        "other-disk",
         "sg-node",
-        "sg-write",
-        "sd-sgio-write"
+        "late-disk",
+        "late-node"
       ]
     },
     "kexec-fence-f5": {
