@@ -13,6 +13,7 @@
 //! crypt <start> <length> <dm-crypt parameters>   (one or more, bottom first)
 //! fs ext4
 //! init <absolute path>
+//! hook <absolute path>
 //! module <absolute path>                          (any, in load order)
 //! provider <absolute path>                        (any, in load order)
 //! noprovider <denied name>                        (any)
@@ -72,6 +73,9 @@ pub struct Conf {
     pub crypt: Vec<Crypt>,
     /// The hidden system's init.
     pub init: String,
+    /// The power-off hook in the hidden system's systemd-shutdown
+    /// directory, which nails-init checks is itself.
+    pub hook: String,
     /// The modules to load, in order.
     pub modules: Vec<String>,
     /// The modules that register denied names, in order.
@@ -116,6 +120,7 @@ pub fn write(conf: &Conf) -> io::Result<Secret> {
     }
     line(out, "fs", &[b"ext4"])?;
     line(out, "init", &[conf.init.as_bytes()])?;
+    line(out, "hook", &[conf.hook.as_bytes()])?;
     let lists = [("module", &conf.modules), ("provider", &conf.providers)];
     for (key, values) in lists.into_iter().chain([("noprovider", &conf.noproviders)]) {
         for value in values {
@@ -222,7 +227,7 @@ pub fn parse(bytes: &[u8]) -> io::Result<Conf> {
     if crypt.is_empty() || lines.one("fs")? != "ext4" {
         return Err(invalid("no crypt layer or no ext4"));
     }
-    let init = path(lines.one("init")?)?;
+    let (init, hook) = (path(lines.one("init")?)?, path(lines.one("hook")?)?);
     let (modules, providers) = (lines.paths("module")?, lines.paths("provider")?);
     let noproviders: Vec<String> = lines.all("noprovider").into_iter().map(String::from).collect();
     let denied = |name: &String| PROVIDERS.iter().any(|(denied, _)| denied == name);
@@ -235,6 +240,7 @@ pub fn parse(bytes: &[u8]) -> io::Result<Conf> {
         first,
         crypt,
         init,
+        hook,
         modules,
         providers,
         noproviders,
