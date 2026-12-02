@@ -23,7 +23,7 @@
 //! | 1 | Only `nails-root` writes a physical disk, and `d0` lies inside the hidden partition | the device program, the device-mapper control node denied, `d0`'s claim and the read-only belts, nails-fence's range check |
 //! | 2 | Every error after nails-init starts as the PID 1 of a RAM disk powers off; started any other way it exits 2 and touches nothing | the guard, the one way out (`exit::power_off`), the panic hook, the lints, no fail-open shape. An abort or a kernel panic halts under `panic=0` and never reboots |
 //! | 3 | No kexec in the session | `kexec_load_disabled=1` on the command line and in the posture, the self-test's probe |
-//! | 4 | No EFI runtime and no pstore backend | `efi=noruntime` and `erst_disable` on the command line, the self-test |
+//! | 4 | No EFI runtime and no pstore backend | `efi=noruntime`, `erst_disable` and `pstore.backend=none` on the command line, the self-test |
 //! | 5 | The command line is the constant plus output-only words | the check right after the specials mount |
 //! | 6 | No device-mapper, md or loop device exists that nails-init did not make | the check before `d0`, the control node denied after the attach |
 //! | 7 | The tripwire and the power-off hook run the booted nails-init | the byte compare before the switch |

@@ -1,5 +1,5 @@
 {
-  "cmdline": "efi=noruntime erst_disable init_on_free=1 sysctl.kernel.kexec_load_disabled=1 nohibernate raid=noautodetect luks=no fstab=no systemd.gpt_auto=0 panic=0 module_blacklist=nvidia,nvidia_drm,nvidia_modeset,nvidia_uvm,nouveau,think_lmi,dell_wmi_sysman,hp_bioscfg,asus_armoury",
+  "cmdline": "efi=noruntime erst_disable init_on_free=1 sysctl.kernel.kexec_load_disabled=1 nohibernate raid=noautodetect luks=no fstab=no systemd.gpt_auto=0 systemd.restore_state=0 pstore.backend=none panic=0 module_blacklist=nvidia,nvidia_drm,nvidia_modeset,nvidia_uvm,nouveau,firmware_attributes_class,gsmi",
   "output": "console=ttyS0",
   "init": "/nix/var/nix/profiles/system/init",
   "hook": "/etc/systemd/system-shutdown/nails-power-off",

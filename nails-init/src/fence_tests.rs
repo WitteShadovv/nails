@@ -258,11 +258,21 @@ fn an_efi_variable_store_that_mounts_fails_the_self_test() {
 }
 
 #[test]
-fn a_pstore_without_a_backend_passes_and_an_unreadable_one_fails() {
+fn a_pstore_set_to_none_or_absent_passes_and_any_backend_fails() {
     let fake = Fake::world();
     let (hidden, d0, root) = fenced(&fake);
-    fake.put("/sys/module/pstore/parameters/backend", "(null)\n");
+    fake.put("/sys/module/pstore/parameters/backend", "none\n");
     self_test(&fake, &hidden, d0, root).unwrap();
+    let fake = Fake::world();
+    let (hidden, d0, root) = fenced(&fake);
+    assert!(!at(&fake, "/sys/module/pstore").exists());
+    self_test(&fake, &hidden, d0, root).unwrap();
+    for backend in ["(null)\n", "ramoops\n", "efi_pstore\n", "\n"] {
+        let fake = Fake::world();
+        let (hidden, d0, root) = fenced(&fake);
+        fake.put("/sys/module/pstore/parameters/backend", backend);
+        assert_eq!(self_test(&fake, &hidden, d0, root), Err(Why::Probe(7)), "{backend:?}");
+    }
     let fake = Fake::world();
     let (hidden, d0, root) = fenced(&fake);
     std::fs::create_dir_all(at(&fake, "/sys/module/pstore/parameters/backend")).unwrap();
