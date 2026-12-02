@@ -27,6 +27,11 @@ fn a_range_one_sector_off_either_edge_is_refused() {
 }
 
 #[test]
+fn a_partition_that_ends_where_its_disk_ends_is_inside_it() {
+    assert_eq!(inside(PART, Some(PART), 4196352, true).unwrap().span(), PART);
+}
+
+#[test]
 fn a_partition_past_its_disk_or_an_overflowing_span_is_refused() {
     assert_eq!(inside(PART, Some(PART), 4196351, true), Err(Bad::PartitionOutsideDisk));
     let huge = span(u64::MAX, 1);
