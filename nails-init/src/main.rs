@@ -1,14 +1,33 @@
 // SPDX-FileCopyrightText: 2025-2026 WitteShadovv
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! `nails-init`, the PID 1 of the kexec entry's RAM disk. The guard is its
-//! first statement. In the power-off hook's mode it powers off for every
-//! verb but `poweroff`. Until the steps land, the PID 1 mode refuses as an
-//! ordinary start does: the binary prints one line and exits with status 2.
+//! `nails-init`, the PID 1 of the kexec entry's RAM disk.
+//!
+//! The guard is its first statement. As the PID 1 of a RAM disk it installs
+//! the panic hook and runs the steps, the command line first, and every
+//! step that fails powers off. As systemd-shutdown's hook it powers off for
+//! every verb but `poweroff`. Started any other way it prints one line and
+//! exits with status 2.
 //!
 //! This file is the kernel's side of the seam: [`Real`] makes each act the
 //! library decides. Nothing else in the crate makes a system call that
 //! changes anything.
+//!
+//! ## Invariants
+//!
+//! What nails-init keeps, and what keeps it. The harness's attack table
+//! holds an attack on each.
+//!
+//! | Invariant | What holds | Kept by |
+//! |---|---|---|
+//! | 1 | Only `nails-root` writes a physical disk, and `d0` lies inside the hidden partition | the device program, the device-mapper control node denied, `d0`'s claim and the read-only belts, nails-fence's range check |
+//! | 2 | Every error after nails-init starts as the PID 1 of a RAM disk powers off; started any other way it exits 2 and touches nothing | the guard, the one way out (`exit::power_off`), the panic hook, the lints, no fail-open shape. An abort or a kernel panic halts under `panic=0` and never reboots |
+//! | 3 | No kexec in the session | `kexec_load_disabled=1` on the command line and in the posture, the self-test's probe |
+//! | 4 | No EFI runtime and no pstore backend | `efi=noruntime` and `erst_disable` on the command line, the self-test |
+//! | 5 | The command line is the constant plus output-only words | the check right after the specials mount |
+//! | 6 | No device-mapper, md or loop device exists that nails-init did not make | the check before `d0`, the control node denied after the attach |
+//! | 7 | The tripwire and the power-off hook run the booted nails-init | the byte compare before the switch |
+//! | 8 | Every end through systemd or a gesture of the session is a power-off | the posture's targets and drop-ins, `RuntimeWatchdogSec=off`, the power-off hook. A reboot by root (`systemctl reboot -ff`, `reboot(2)`, SysRq+B, a reset button) is not prevented |
 
 #![forbid(unsafe_code)]
 #![cfg_attr(
@@ -28,9 +47,9 @@ use nails_fence::dm::Control;
 use nails_fence::program::{self, Policy};
 use nails_fence::sys::{DmBuf, open_probe};
 use nails_fence::sysfs::DevNum;
-use nails_init::exit::Kernel;
+use nails_init::exit::{self, Kernel};
 use nails_init::guard::{self, Facts, Mode};
-use nails_init::hook;
+use nails_init::{hook, steps};
 use rustix::fs::{FileType, Mode as Perm, OFlags};
 use rustix::mount::MountFlags;
 use rustix::system::RebootCommand;
@@ -39,11 +58,16 @@ use std::fs::File;
 use std::io::{self, Write};
 use std::os::fd::AsFd;
 use std::os::unix::fs::FileExt;
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::time::Duration;
 
 /// The kernel itself.
 struct Real;
+
+/// The one kernel, for the panic hook.
+static REAL: Real = Real;
 
 impl Kernel for Real {
     fn root(&self) -> &Path {
@@ -139,6 +163,17 @@ impl Kernel for Real {
         }
         Ok(devices)
     }
+
+    fn switch_root(&self, new_root: &Path, init: &str) {
+        let moved = std::env::set_current_dir(new_root)
+            .and_then(|()| Ok(rustix::mount::mount_move(".", "/")?))
+            .and_then(|()| Ok(rustix::process::chroot(".")?))
+            .and_then(|()| std::env::set_current_dir("/"));
+        if moved.is_ok() {
+            // exec returns only its error; the caller stops on any return.
+            drop(Command::new(init).exec());
+        }
+    }
 }
 
 /// What the guard reads: the process's ID, whether PID 1 is
@@ -159,12 +194,17 @@ fn facts() -> Facts {
 fn main() -> ! {
     let args: Vec<OsString> = std::env::args_os().collect();
     match guard::mode(&facts(), &args) {
+        Mode::Init(booted) => {
+            exit::install_panic_hook(&REAL);
+            let why = steps::run(&REAL, booted);
+            exit::power_off(&REAL, why)
+        }
         Mode::Hook(verb) => {
-            hook::run(&Real, verb);
+            hook::run(&REAL, verb);
             std::process::exit(0)
         }
-        Mode::Init(_) | Mode::Refuse => {
-            Real.say(guard::REFUSAL);
+        Mode::Refuse => {
+            REAL.say(guard::REFUSAL);
             std::process::exit(2)
         }
     }
