@@ -254,8 +254,9 @@ in
   # reports as its docs say), and the E2E metadata sources the shard
   # planner's tests scan (default.nix, the tests tree and the checked-in
   # weights) and the helper library and batched scenarios the E2E
-  # synchronisation lint scans, and the distribution tier, whose Nix files say
-  # what the path filter of distro-e2e.yml must cover. git is a tool because
+  # synchronisation lint scans, the distribution tier, whose Nix files say
+  # what the path filter of distro-e2e.yml must cover, and the kexec lane's
+  # cells, which ci/kexec.py plans from. git is a tool because
   # changes.py shells out to it and its tests (those of distro-e2e.yml's choice
   # of suites too) build throwaway repositories, e2fsprogs and btrfs-progs
   # because the oracle's free-space planting is tested on ext4 and btrfs images
@@ -283,6 +284,7 @@ in
       ./e2e-tests/tests
       ./e2e-tests/scenarios
       ./e2e-tests/shard-durations.json
+      ./kexec-tests/cells.json
       ../nails-platform/src/platform/family.rs
     ];
     tools = [
