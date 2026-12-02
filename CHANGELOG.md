@@ -2930,8 +2930,8 @@ of this changelog for that version becomes the release notes word for word, and
 - The last step before the switch into the hidden session fails closed. systemd ran it with
   `ExecStart=-`, and the caller ignored its result and exited 0, so a step that failed partway, or
   died, still let PID 1 switch. The step now powers off on every failure but a few named cases,
-  and its unit carries `FailureAction=poweroff-force`, so a step that exits non-zero, dies or cannot
-  start fails the service and PID 1 powers off instead of switching. It powers off when the session
+  and its unit carries `FailureAction=poweroff-force`, so a step that exits non-zero, dies or whose
+  program cannot be run fails the service and PID 1 powers off instead of switching. It powers off when the session
   plan exists but cannot be read, when the mount table cannot be read, when an entry is armed but
   nothing is mounted at `/run/nextroot`, when the arming expired, when the plan is armed for a way
   back, when it does not run in its SELinux domain, and when any part of the entry fails: the init
@@ -2956,6 +2956,35 @@ of this changelog for that version becomes the release notes word for word, and
   show` does not, and an argument that holds `} {` there reads as a second command. A drop-in of
   the decoy's that sorts after NAILS's (an `override.conf` from `systemctl edit`) and changes one
   of them refuses the entry (`switch-step`).
+- The last step before the switch now runs from `systemd-soft-reboot.service` written whole as a
+  runtime unit in `/run/systemd/system.control`, which PID 1 reads before `/etc/systemd/system`,
+  in place of a drop-in over systemd's unit. Activation refuses unless PID 1 has loaded the unit
+  from that file, read over D-Bus, with no drop-in that makes a setting other than
+  `TimeoutStopFailureMode=`, which Fedora sets for every service. It reads each drop-in's lines as
+  systemd does, where a carriage return or a NUL ends a line as a newline does, so a setting after
+  one is a line of its own. A drop-in could run the step in a
+  mount namespace of its own (`TemporaryFileSystem=`, `PrivateMounts=`, `ProtectSystem=` and
+  more), where its work and its detach of `/run/nextroot` were lost to PID 1 while it exited 0,
+  and other settings no list of refusals named could change it as well. The step itself now powers
+  off where its mount namespace is not PID 1's, or where it is PID 1 of a PID namespace of its own.
+- Activation refuses a job timeout of the last step's unit as long as the switch's (the two
+  raced), a job timeout of `shutdown.target`, `umount.target` or `final.target` no longer than the
+  switch's, a loaded unit, an inactive one too, with an action that switches past the last step
+  or ends the switch in a forced reboot, kexec or halt instead of a power-off
+  (`soft-reboot-force`, `reboot-force`, `reboot-immediate`, `kexec-force`, `halt-force`,
+  `halt-immediate`; systemd skips the plain actions while a shutdown runs), other than the units
+  that carry one as their packages ship them (the step's unit, systemd's reboot, kexec and halt
+  units, its measured boot steps `systemd-pcr*` and `systemd-validatefs@`), and a job timeout of `soft-reboot.target` longer than systemd's own 30 minutes (`switch-units`,
+  `switch-timeout`). Activation asks PID 1 about the switch's guards and units again after its
+  last reload, which loads what a decoy process wrote while the hidden root was built.
+- A hidden session whose PID 1 crashes now powers off (systemd 255 reboots), and a kernel panic in
+  it reboots at once through the firmware. Before, a crash left the machine up with the session's
+  memory live. A hang that is no panic, and an oops the kernel goes on after, still do. A crash
+  action on the kernel command line (`systemd.crash_action=`, `systemd.crash_reboot=`), which
+  systemd reads after its configuration files, and a drop-in of the same name in
+  `/etc/systemd/system.conf.d` win over the setting.
+- A `transition` that the command line parser reaches, which PID 1 did not start as root, exits
+  non-zero.
 - In a hidden session every soft-reboot now powers off, whatever sits at `/run/nextroot`. PID 1
   switches into any OS tree there, a link to the decoy root or a plain directory included, which
   the step's look at the mount table did not see. A hidden root whose plan is gone is told by its
@@ -2977,7 +3006,7 @@ of this changelog for that version becomes the release notes word for word, and
   gone powers off too: it tells that root by its root overlay, which no supported decoy has. It
   used to find no plan and do nothing.
 - Limits: `systemctl --force soft-reboot` typed in the hidden session with a tree at
-  `/run/nextroot` skips the step, and a root user in the session can remove the step's drop-in and
+  `/run/nextroot` skips the step, and a root user in the session can remove the step's unit and
   guards from `/run`. RAM keeps data for a while after the power-off, so leave the machine off for
   a few minutes before you hand it over.
 - `check` and activation refuse a hidden volume whose filesystem is also mounted at another place in

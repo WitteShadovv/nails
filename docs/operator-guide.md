@@ -421,8 +421,9 @@ Keep all of it `root`-owned on the hidden volume.
    appears at the same path in the hidden session) and checks the init the way
    PID 1 will, so a broken tree is refused before the switch instead of freezing
    the machine.
-7. It installs the transition step (a runtime drop-in for
-   `systemd-soft-reboot.service`) and prints its result. While a program
+7. It installs the transition step (`systemd-soft-reboot.service`, written
+   whole as a runtime unit in `/run/systemd/system.control`, which PID 1 reads
+   before `/etc/systemd/system`) and prints its result. While a program
    holds a shutdown block inhibitor (a package or firmware update in the
    middle of its work), or logind does not answer whether one does, it stops
    here: activation fails with the reason, takes down the next root and
@@ -489,9 +490,31 @@ Keep all of it `root`-owned on the hidden volume.
    with systemd 257 and older the `SystemdOptions` EFI variable
    (`bootctl systemd-efi-options`), as every reload of PID 1 does, so they are
    off then only where one of those turns them off with
-   `systemd.service_watchdogs=`: remove it there and boot again. These
-   drop-ins live in `/run`: a rollback removes them, and the power-off at the
-   session's end clears them with the rest of RAM. Ctrl+C (or a
+   `systemd.service_watchdogs=`: remove it there and boot again. The
+   activation also refuses where `soft-reboot.target`'s job timeout is longer
+   than systemd's own 30 minutes. It refuses where PID 1 loads the
+   transition's unit from another file of that name (one in
+   `/etc/systemd/system.control`), or with a drop-in that makes a setting
+   other than `TimeoutStopFailureMode=` (Fedora ships one with that setting
+   for every service). It reads a drop-in's lines as systemd does: a carriage
+   return or a NUL ends a line as a newline does. It refuses where
+   `shutdown.target`, `umount.target` or `final.target` has a job timeout no
+   longer than the switch's, whose end would fail the switch before its
+   power-off. And it refuses where a loaded unit, an inactive one too, has an
+   action that would switch at once past the transition step
+   (`soft-reboot-force`) or end the switch in a forced reboot, kexec or halt
+   instead of a power-off (`reboot-force`, `reboot-immediate`,
+   `kexec-force`, `halt-force`, `halt-immediate`), each of which leaves the
+   hidden volume's key in RAM. systemd skips the plain actions while a
+   shutdown runs. The units that carry one as their packages ship them
+   pass: the transition's unit, systemd's reboot, kexec and halt units, its
+   measured boot steps (`systemd-pcr*`, which reboot when they fail) and
+   `systemd-validatefs@`. The activation
+   asks PID 1 all of this again after its last reload, which loads what a
+   decoy process wrote while the hidden root was built. The transition step itself
+   powers off where it runs outside PID 1's mount namespace. The unit and
+   these drop-ins live in `/run`: a rollback removes them, and the power-off at
+   the session's end clears them with the rest of RAM. Ctrl+C (or a
    SIGTERM) up to this point cancels the activation: it stops at the next step,
    takes down the next root and removes what it set up in `/run` (the runtime
    files, and the drop-ins and masks there), and the command exits with status
@@ -670,8 +693,10 @@ that kernel would take them in. So every ending powers the machine off:
   the step detaches, but only when nothing stays mounted there. Everything else
   powers off: a plan or a mount table it cannot read, an arming that expired,
   a required part of its work that fails, a detach that leaves something
-  mounted. A step that exits with an error, dies or cannot start powers off
-  too: the drop-in sets `FailureAction=poweroff-force`.
+  mounted. A step that exits with an error, dies or whose program cannot be
+  run powers off too: its unit sets `FailureAction=poweroff-force`. A step
+  that never starts at all, because a setting of the decoy's fails a target
+  the switch requires, does not (see the limits in the threat model).
 
 So a failed entry leaves the machine off, not at the decoy's login screen.
 Nothing on the screen says why. Before it powers off, the step keeps the reason
@@ -765,7 +790,7 @@ decoy and removes what an interrupted activation left.
   reboot (which does not clear RAM).
 - **`recover`** — on the decoy, after an activation that died part-way (a crash,
   a killed process, a failed `systemctl`). It detaches `/run/nextroot`, removes
-  `/run/overlay-runtime` and the transition drop-in, reloads the service manager
+  `/run/overlay-runtime` and the transition's unit, reloads the service manager
   and resets the state. It also closes the hidden volume's device-mapper
   devices when nothing uses them, so the key leaves RAM; if the hidden volume
   is still mounted (for example because the configuration lives on it), it
@@ -2853,11 +2878,11 @@ set +o history
 # 1. Detach the next root and everything below it.
 umount -R /run/nextroot
 
-# 2. Remove the session plan and RAM copy, the transition drop-in and the
+# 2. Remove the session plan and RAM copy, the transition's unit and the
 #    runtime guards (blk-availability's stop, NixOS's static addresses, the
 #    D-Bus units and the switch's timeout).
 rm -rf /run/overlay-runtime
-rm -rf /run/systemd/system/systemd-soft-reboot.service.d
+rm -f /run/systemd/system.control/systemd-soft-reboot.service
 rm -f /run/systemd/system/blk-availability.service.d/zz-overlay-runtime.conf
 rm -f /run/systemd/system/network-addresses-.service.d/zz-overlay-runtime.conf
 rm -f /run/systemd/system/dbus.service.d/zz-overlay-runtime.conf
@@ -2976,7 +3001,8 @@ systemd then takes no action at a job timeout, and when a drop-in sets
 makes, service watchdogs are off only where `systemd.service_watchdogs=` on
 the kernel command line, or with systemd 257 and older in the `SystemdOptions`
 EFI variable, turns them off, as every reload of PID 1 sets them to what those
-say. A drop-in with another value moves the 30 minutes.
+say. A drop-in with a shorter value moves the 30 minutes. Activation refuses a
+longer one.
 Once the machine is off, the decoy comes up as after a power loss (see
 below).
 
