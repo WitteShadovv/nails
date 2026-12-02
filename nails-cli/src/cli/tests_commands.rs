@@ -136,6 +136,21 @@ fn test_transition_is_a_bare_hidden_subcommand() {
     assert!(matches!(cli.command, Commands::Transition));
 }
 
+/// The transition reached through clap is not the step PID 1 starts as root
+/// (a test-hooks build has no root gate before it): it does nothing and
+/// exits non-zero, so a unit that starts it as another user fails, and
+/// powers off, instead of switching.
+#[test]
+fn test_transition_reached_through_clap_fails() {
+    let status = super::execute_command(
+        parse(&["transition"]),
+        &OutputSettings::default(),
+        &nails_core::RuntimeEnv::from_process_env(),
+    );
+    assert_eq!(status, ExitStatus::NeedsRoot);
+    assert_ne!(status.code(), 0);
+}
+
 #[test]
 fn test_only_the_commands_that_change_the_system_count_as_mutating() {
     // An interrupt must roll a mutating command back through its guards
