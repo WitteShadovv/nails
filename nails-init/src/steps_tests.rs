@@ -72,6 +72,41 @@ fn the_command_line_comes_first_after_the_mounts() {
     assert_eq!(check(&fake, Booted::new()).err(), Some(Why::Mount));
 }
 
+/// A booted fake whose configuration loads `modules` and whose command line
+/// ends in the storage form `storage`.
+fn storage_world(modules: &[&str], storage: &str) -> Fake {
+    let fake = Fake::booted();
+    let mut conf = crate::tests_fake::conf();
+    conf.modules = modules.iter().map(|module| module.to_string()).collect();
+    fake.put("/nails.conf", nails_fence::conf::write(&conf).unwrap().expose());
+    let line = format!("{}{storage} console=ttyS0\n", nails_fence::cmdline::HIDDEN);
+    fake.put("/proc/cmdline", line);
+    fake
+}
+
+#[test]
+fn the_storage_form_must_fit_the_configuration_s_modules() {
+    let none = ["/lib/modules/virtio_blk.ko", "/lib/modules/dm-mod.ko"];
+    let core = ["/lib/modules/nvme-core.ko", "/lib/modules/nvme-auth.ko", "/lib/modules/dm-mod.ko"];
+    let nvme = ["/lib/modules/nvme-core.ko", "/lib/modules/nvme.ko", "/lib/modules/dm-mod.ko"];
+    let xz = ["/lib/modules/nvme-core.ko.xz", "/lib/modules/nvme.ko.xz"];
+    let vmd = ["/lib/modules/vmd.ko", "/lib/modules/nvme.ko"];
+    for (modules, fits) in [
+        (&none[..], ",nvme,vmd"),
+        (&core[..], ",nvme,vmd"),
+        (&nvme[..], ",vmd"),
+        (&xz[..], ",vmd"),
+        (&vmd[..], ""),
+    ] {
+        for storage in nails_fence::cmdline::STORAGE {
+            let fake = storage_world(modules, storage);
+            let configured = configure(&fake, check(&fake, Booted::new()).unwrap());
+            let want = if storage == fits { None } else { Some(Why::Storage) };
+            assert_eq!(configured.err(), want, "{modules:?} under {storage:?}");
+        }
+    }
+}
+
 #[test]
 fn a_missing_or_malformed_configuration_stops() {
     let fake = Fake::booted();

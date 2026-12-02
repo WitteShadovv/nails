@@ -28,6 +28,7 @@
 //! | 6 | No device-mapper, md or loop device exists that nails-init did not make | the check before `d0`, the control node denied after the attach |
 //! | 7 | The tripwire and the power-off hook run the booted nails-init | the byte compare before the switch |
 //! | 8 | Every end through systemd or a gesture of the session is a power-off | the posture's targets and drop-ins, `RuntimeWatchdogSec=off`, the power-off hook, whose sync waits at most a second. A reboot by root (`systemctl reboot -ff`, `reboot(2)`, SysRq+B, a reset button) is not prevented |
+//! | 9 | The hidden kernel binds no NVMe controller but the hidden disk's | the command line's storage form, which keeps the NVMe and VMD drivers from loading unless the hidden disk needs them; the check that the form fits the configuration's modules; the count of bound NVMe controllers once the disk is found. A rescan or a driver override by root is not prevented |
 
 #![cfg_attr(
     not(test),

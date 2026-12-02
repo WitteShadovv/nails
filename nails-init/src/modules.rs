@@ -24,6 +24,28 @@ use crate::exit::{Kernel, Why};
 use crate::{at, majors};
 use nails_fence::conf::Conf;
 use nails_fence::providers::PROVIDERS;
+use std::path::Path;
+
+/// Whether a `module` line of `conf` loads the module `name`: a file
+/// `<name>.ko`, compressed or not (`nvme-core.ko` is not `nvme`).
+pub fn loads(conf: &Conf, name: &str) -> bool {
+    let stem = |path: &String| {
+        let file = Path::new(path).file_name().and_then(|file| file.to_str());
+        file.and_then(|file| file.split_once(".ko")).map(|(stem, _)| stem.to_string())
+    };
+    conf.modules.iter().any(|path| stem(path).as_deref() == Some(name))
+}
+
+/// The storage form (`nails_fence::cmdline::STORAGE`) the configuration's
+/// modules need: the NVMe driver kept from loading unless the configuration
+/// loads it, and the VMD driver likewise (invariant 9).
+pub fn storage(conf: &Conf) -> &'static str {
+    match (loads(conf, "nvme"), loads(conf, "vmd")) {
+        (true, true) => "",
+        (true, false) => ",vmd",
+        (false, _) => ",nvme,vmd",
+    }
+}
 
 /// Load each `module` line, then each `provider` line, in order. A module
 /// already loaded, with no device to drive, or missing a symbol of one with

@@ -16,6 +16,12 @@
 //! of rebooting into the decoy, and keeps from loading the NVIDIA drivers,
 //! the firmware-attributes class (so no driver that writes firmware settings
 //! through it can load) and Google's SMI firmware variables.
+//!
+//! The `module_blacklist=` word ends in the storage form ([`STORAGE`]): the
+//! NVMe driver and the VMD driver stay unloaded unless the hidden disk needs
+//! them, so the hidden kernel binds no NVMe controller but the hidden
+//! disk's (invariant 9). It stays one word, since a second
+//! `module_blacklist=` would replace the first.
 
 use crate::invalid;
 use std::io;
@@ -26,6 +32,11 @@ pub const HIDDEN: &str = "efi=noruntime erst_disable init_on_free=1 \
     systemd.gpt_auto=0 systemd.restore_state=0 pstore.backend=none panic=0 \
     module_blacklist=nvidia,nvidia_drm,nvidia_modeset,nvidia_uvm,nouveau,\
     firmware_attributes_class,gsmi";
+
+/// The ends the constant's last word may have: both drivers kept from
+/// loading (the hidden disk is no NVMe drive), the VMD driver only (an NVMe
+/// drive not behind VMD), or neither (an NVMe drive behind VMD).
+pub const STORAGE: [&str; 3] = [",nvme,vmd", ",vmd", ""];
 
 /// Whether `word` only selects output: `quiet`, `loglevel=<0-7>` or
 /// `console=tty<letters><digits>[,<letters and digits>]`.
@@ -45,25 +56,32 @@ pub fn is_output(word: &str) -> bool {
     plain(digits) && digits.chars().all(|c| c.is_ascii_digit()) && options.is_none_or(plain)
 }
 
-/// The hidden command line for a decoy booted with `decoy`: the constant,
-/// then the decoy's output words in their order, and no other word.
-pub fn compose(decoy: &str) -> String {
+/// The hidden command line for a decoy booted with `decoy` and a hidden
+/// disk that needs the storage form `storage`, one of [`STORAGE`]: the
+/// constant, then the decoy's output words in their order, and no other word.
+pub fn compose(decoy: &str, storage: &str) -> String {
     let output = decoy.split_ascii_whitespace().filter(|word| is_output(word));
-    std::iter::once(HIDDEN).chain(output).collect::<Vec<_>>().join(" ")
+    let constant = format!("{HIDDEN}{storage}");
+    std::iter::once(constant.as_str()).chain(output).collect::<Vec<_>>().join(" ")
 }
 
 /// Refuse a command line (as `/proc/cmdline` holds it) that is not the
-/// constant's words in order followed by output words only.
-pub fn check(actual: &str) -> io::Result<()> {
+/// constant's words in order, its last in one of the storage forms,
+/// followed by output words only. The storage form it has.
+pub fn check(actual: &str) -> io::Result<&'static str> {
     let mut words = actual.split_ascii_whitespace();
-    for want in HIDDEN.split(' ') {
+    let (head, last) = HIDDEN.rsplit_once(' ').ok_or_else(|| invalid(HIDDEN))?;
+    for want in head.split(' ') {
         if words.next() != Some(want) {
             return Err(invalid(format!("a command line without {want}")));
         }
     }
+    let end = words.next().and_then(|word| word.strip_prefix(last));
+    let storage = STORAGE.into_iter().find(|storage| end == Some(*storage));
+    let storage = storage.ok_or_else(|| invalid(format!("a command line without {last}")))?;
     match words.find(|word| !is_output(word)) {
         Some(word) => Err(invalid(format!("the command-line word {word}"))),
-        None => Ok(()),
+        None => Ok(storage),
     }
 }
 

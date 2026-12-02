@@ -198,7 +198,7 @@ impl Fake {
     pub(crate) fn booted() -> Self {
         let fake = Self::new();
         fake.put("/nails.conf", nails_fence::conf::write(&conf()).unwrap().expose());
-        let line = format!("{} console=ttyS0\n", nails_fence::cmdline::HIDDEN);
+        let line = format!("{},nvme,vmd console=ttyS0\n", nails_fence::cmdline::HIDDEN);
         fake.put("/proc/cmdline", line);
         fake.disks();
         fake.put("/proc/devices", capture("nixos-6.12/proc-devices-providers"));
