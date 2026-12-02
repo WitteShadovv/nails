@@ -1,0 +1,20 @@
+# Build metadata for the kexec harness's host-side package. The NixOS test
+# driver installs it through `extraPythonPackages` (nix/kexec-tests/default.nix),
+# beside nails_e2e, whose oracle core it imports; it is never published.
+# Repository-wide ruff and mypy configuration lives in the top-level
+# pyproject.toml, which the `kexec-helpers` flake check points at this tree.
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "nails-kexec"
+version = "0"
+description = "Host-side helpers of the NAILS kexec test harness."
+requires-python = ">=3.14"
+
+[tool.setuptools.packages.find]
+include = ["nails_kexec*"]
+
+[tool.setuptools.package-data]
+nails_kexec = ["py.typed"]

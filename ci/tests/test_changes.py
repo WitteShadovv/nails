@@ -205,6 +205,7 @@ class SelectTest(unittest.TestCase):
             "nix/e2e-tests/fixtures/configs/unknown-key.toml",
             "nix/e2e-tests/fixtures/indicators.json",
             "nix/distro-tests/probe/fedora-44-enforcing.json",
+            "nix/kexec-tests/py/nails_kexec/attacks.py",
         ):
             with self.subTest(path=path):
                 self.assertEqual(changes.select([path]), only("testdata", "nix"))
@@ -223,6 +224,8 @@ class SelectTest(unittest.TestCase):
             "nix/e2e-tests/fixtures/indicators.json.orig",
             "nix/distro-tests/probe/README.md",
             "nix/distro-tests/probe/fedora-44.raw.json.orig",
+            "nix/kexec-tests/py/nails_kexec/verdict.py",
+            "nix/kexec-tests/py/tests/test_attacks.py",
             "fuzz/copy-lint.toml",
             "nails.1.orig",
         ):
