@@ -51,6 +51,11 @@ const GRAPH: &[(&str, &[&str])] = &[
     // The CI forensic oracle links the residue catalog's read-only data from
     // nails-forensics, so a citation resolves against the project's own rows.
     ("nails-oracle", &["nails-forensics"]),
+    // The kexec preview: the fence's kernel interfaces, and the PID 1 of the
+    // RAM disk the entry boots, which uses them. Neither reaches another NAILS
+    // crate, and no release links either.
+    ("nails-fence", &[]),
+    ("nails-init", &["nails-fence"]),
 ];
 
 fn workspace_root() -> PathBuf {
