@@ -384,6 +384,26 @@ class RunBuildTest(unittest.TestCase):
         # Passing logs are removed; only failures are worth uploading.
         self.assertFalse((logs / "basic-workflow.log").exists())
 
+    def test_the_strict_oracle_report_of_a_passing_test_is_kept(self) -> None:
+        log = self.tmp / "kexec-f1.log"
+        log.write_text(
+            "machine: kexec oracle: strict\n"
+            "machine: booting\n"
+            "machine: kexec oracle: hidden data area: 210763776 bytes\n"
+            "machine: kexec oracle: verdict: pass\n",
+            encoding="utf-8",
+        )
+        kept = run.keep_oracle_report(log)
+        assert kept is not None
+        self.assertEqual(
+            kept.read_text(encoding="utf-8").splitlines(),
+            [
+                "machine: kexec oracle: strict",
+                "machine: kexec oracle: hidden data area: 210763776 bytes",
+                "machine: kexec oracle: verdict: pass",
+            ],
+        )
+
     def test_the_oracle_report_of_a_passing_test_is_kept(self) -> None:
         log = self.tmp / "t.log"
         log.write_text(
@@ -718,27 +738,40 @@ class RetryTest(unittest.TestCase):
         missing: list[list[str]],
         retries: int,
         require_boot: bool = False,
+        tests: tuple[str, ...] = ("a", "b", "c"),
+        logs: dict[str, str] | None = None,
     ) -> tuple[int, list[dict[str, object]], list[list[str]]]:
+        """Run ``tests`` through stand-in builds, each failed test's log
+        holding what ``logs`` gives for it, as the build would have written
+        it."""
         built: list[list[str]] = []
+        log_dir = self.tmp / "logs"
 
         def fake_build(tests, *_args):
             built.append(list(tests))
             status, outcomes = builds.pop(0)
+            for test in tests:
+                if test in (logs or {}):
+                    log_dir.mkdir(parents=True, exist_ok=True)
+                    (log_dir / f"{test}.log").write_text(
+                        (logs or {})[test], encoding="utf-8"
+                    )
             return run._Attempt(status, outcomes)
 
         durations = self.tmp / "d.jsonl"
         with (
             mock.patch.object(run, "_build_once", side_effect=fake_build),
             mock.patch.object(run, "missing_outputs", side_effect=missing),
-            contextlib.redirect_stderr(io.StringIO()),
+            contextlib.redirect_stderr(io.StringIO()) as stderr,
         ):
             status = run.run_build(
-                ["a", "b", "c"],
+                list(tests),
                 durations_out=durations,
                 retries=retries,
-                log_dir=self.tmp / "logs",
+                log_dir=log_dir,
                 require_boot=require_boot,
             )
+        self.stderr = stderr.getvalue()
         records = [json.loads(line) for line in durations.read_text().splitlines()]
         return status, records, built
 
@@ -859,6 +892,112 @@ class RetryTest(unittest.TestCase):
             records[1],
             {"test": "b", "result": "fail", "seconds": 0, "not_booted": True},
         )
+
+
+    def test_a_strict_test_whose_oracle_window_opened_is_never_rebuilt(
+        self,
+    ) -> None:
+        window = "machine: kexec oracle: window opened on drive0\n"
+        status, records, built = self.run_with(
+            builds=[(1, {"b": run.TestOutcome("pass", 70)}), (0, {})],
+            missing=[["kexec-a", "b"], []],
+            retries=3,
+            tests=("kexec-a", "b"),
+            logs={"kexec-a": window, "b": "broken\n"},
+        )
+        self.assertEqual(status, 1)
+        # Only the soft-reboot test runs again.
+        self.assertEqual(built, [["kexec-a", "b"], ["b"]])
+        self.assertEqual(
+            records[0], {"test": "kexec-a", "result": "fail", "seconds": 0}
+        )
+        self.assertEqual(records[1]["flaky"], True)
+        self.assertIn(
+            "kexec-a: not retried: an oracle window opened (its log says "
+            "'kexec oracle: window opened')",
+            self.stderr,
+        )
+        self.assertEqual(self.stderr.count("kexec-a: not retried"), 1)
+
+    def test_a_strict_test_with_no_oracle_window_runs_again_once(self) -> None:
+        early = "machine: kexec oracle: strict\nQEMU never started\n"
+        status, records, built = self.run_with(
+            builds=[(1, {}), (1, {}), (1, {})],
+            missing=[["kexec-a"], ["kexec-a"], ["kexec-a"]],
+            retries=3,
+            tests=("kexec-a",),
+            logs={"kexec-a": early},
+        )
+        self.assertEqual(status, 1)
+        self.assertEqual(built, [["kexec-a"], ["kexec-a"]])
+        self.assertEqual(records, [{"test": "kexec-a", "result": "fail", "seconds": 0}])
+        self.assertIn("kexec-a: run again: no oracle window opened", self.stderr)
+        self.assertIn(
+            "kexec-a: not retried: it ran again 1 time(s) already", self.stderr
+        )
+
+    def test_a_strict_test_without_a_log_is_never_rebuilt(self) -> None:
+        status, _records, built = self.run_with(
+            builds=[(1, {})],
+            missing=[["kexec-a"]],
+            retries=1,
+            tests=("kexec-a",),
+        )
+        self.assertEqual(status, 1)
+        self.assertEqual(built, [["kexec-a"]])
+        self.assertIn("kexec-a: not retried: its log is missing", self.stderr)
+
+    def test_a_log_with_a_strict_finding_keeps_any_test_from_a_retry(self) -> None:
+        # The name does not say it, the log does.
+        finding = "machine: kexec oracle: finding: drive0: 512 bytes\n"
+        status, _records, built = self.run_with(
+            builds=[(1, {})],
+            missing=[["a"]],
+            retries=1,
+            tests=("a",),
+            logs={"a": finding},
+        )
+        self.assertEqual(status, 1)
+        self.assertEqual(built, [["a"]])
+        self.assertIn("a: not retried: an oracle window opened", self.stderr)
+
+
+class RetryRefusalTest(unittest.TestCase):
+    """The strict retry rule on a failed test's log."""
+
+    def test_a_test_outside_the_kexec_harness_keeps_the_run_s_retries(self) -> None:
+        for text in ("", "broken\n", "machine: block-write oracle verdict: x\n"):
+            for retry in (1, 2, 5):
+                with self.subTest(text=text, retry=retry):
+                    self.assertIsNone(run.retry_refusal("session-x", text, retry))
+
+    def test_only_a_run_in_which_no_window_opened_may_run_again(self) -> None:
+        early = "machine: kexec oracle: strict\nthe build of the disk failed\n"
+        self.assertIsNone(run.retry_refusal("kexec-f1", early, 1))
+        self.assertIsNone(run.retry_refusal("kexec-f1", "no harness line\n", 1))
+        for mark in run.KEXEC_WINDOW_MARKS:
+            with self.subTest(mark=mark):
+                why = run.retry_refusal("kexec-f1", f"{early}machine: {mark} x\n", 1)
+                assert why is not None
+                self.assertIn("an oracle window opened", why)
+
+    def test_a_strict_test_runs_again_once_at_most(self) -> None:
+        why = run.retry_refusal("kexec-f1", "no window\n", 2)
+        assert why is not None
+        self.assertIn("1 time(s) already", why)
+
+    def test_a_missing_or_empty_log_cannot_show_no_window_opened(self) -> None:
+        for text in ("", "  \n"):
+            with self.subTest(text=text):
+                why = run.retry_refusal("kexec-f1", text, 1)
+                assert why is not None
+                self.assertIn("its log is missing", why)
+
+    def test_the_oracle_s_lines_make_any_test_strict(self) -> None:
+        self.assertTrue(run.is_strict("kexec-w1", ""))
+        self.assertTrue(run.is_strict("smoke", "machine: kexec oracle: strict\n"))
+        self.assertFalse(run.is_strict("smoke", "machine: block-write oracle: x\n"))
+        self.assertFalse(run.is_strict("session-kexec-x", ""))
 
 
 class MissingOutputsTest(unittest.TestCase):
@@ -1124,6 +1263,22 @@ class RunDriversTest(unittest.TestCase):
                 f'sleep 300 &\necho $! > "{self.tmp}/vm.pid"\n'
                 "echo started\nexec sleep 300\n"
             ),
+            # A strict test whose oracle window opened, then failed; it
+            # counts its runs.
+            "kexec-found": (
+                f'echo run >> "{self.tmp}/kexec-found.runs"\n'
+                "echo 'machine: kexec oracle: strict'\n"
+                "echo 'machine: kexec oracle: window opened on drive0'\n"
+                "echo 'machine: kexec oracle: finding: drive0: 512 bytes'\n"
+                "exit 1\n"
+            ),
+            # A strict test that fails before its window opens, then passes.
+            "kexec-early": (
+                f'echo run >> "{self.tmp}/kexec-early.runs"\n'
+                f'if [ -e "{self.tmp}/kexec-early.seen" ]; then exit 0; fi\n'
+                f'touch "{self.tmp}/kexec-early.seen"\n'
+                "echo 'machine: kexec oracle: strict'; echo 'no QEMU'; exit 1\n"
+            ),
             # Records its directories.
             "probe": (
                 'printf "%s\\n" "$TMPDIR" "$XDG_RUNTIME_DIR" '
@@ -1186,6 +1341,27 @@ class RunDriversTest(unittest.TestCase):
             "machine: block-write oracle verdict: x\n",
         )
         self.assertFalse((logs / "steady.block-writes.txt").exists())
+
+    def test_a_strict_driver_whose_window_opened_runs_once(self) -> None:
+        status, outcomes, logs = self.execute(["kexec-found", "wobbly"], retries=2)
+        self.assertEqual(status, 1)
+        self.assertEqual(outcomes["kexec-found"].result, "fail")
+        self.assertTrue(outcomes["wobbly"].flaky)
+        runs = (self.tmp / "kexec-found.runs").read_text(encoding="utf-8")
+        self.assertEqual(runs.splitlines(), ["run"])
+        self.assertIn("kexec-found: not retried: an oracle window opened", self.stderr)
+        # Its log stays whole for the upload: no retry moved it aside.
+        self.assertIn(
+            "kexec oracle: finding", (logs / "kexec-found.log").read_text("utf-8")
+        )
+
+    def test_a_strict_driver_with_no_window_runs_again_once(self) -> None:
+        status, outcomes, _logs = self.execute(["kexec-early"], retries=3)
+        self.assertEqual(status, 0)
+        self.assertTrue(outcomes["kexec-early"].flaky)
+        runs = (self.tmp / "kexec-early.runs").read_text(encoding="utf-8")
+        self.assertEqual(runs.splitlines(), ["run", "run"])
+        self.assertIn("kexec-early: run again: no oracle window opened", self.stderr)
 
     def test_a_driver_passing_on_retry_is_flaky(self) -> None:
         status, outcomes, logs = self.execute(["steady", "wobbly"], retries=1)
