@@ -34,14 +34,22 @@
 
 pub mod exit;
 pub mod guard;
+pub mod modules;
 pub mod mounts;
 
 use exit::Kernel;
+use nails_fence::devices::{self, Majors};
+use std::io;
 use std::path::PathBuf;
 
 /// `path`, absolute in the RAM disk, below the kernel's root.
 pub(crate) fn at(k: &impl Kernel, path: &str) -> PathBuf {
     k.root().join(path.trim_start_matches('/'))
+}
+
+/// The majors the kernel has registered now, by `/proc/devices`.
+pub(crate) fn majors(k: &impl Kernel) -> io::Result<Majors> {
+    devices::parse(&std::fs::read_to_string(at(k, "/proc/devices"))?)
 }
 
 #[cfg(test)]
