@@ -1,0 +1,9 @@
+let x = "s"; in {
+  p = /${x}b''; q = ./a${x}//b''; r = ./a//${x}b''; s = ''; /* " */
+  boot.initrd.luks.devices = { data = { device = "/dev/sdc1"; }; };
+  fileSystems."/x" = { label = '' secrets''; encrypted.label = ''d''\ata''; };
+  a = { b = { c = [ {
+  # d = { e = "${ [
+  f = 1; # g = {
+  } ]; }; };
+}
