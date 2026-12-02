@@ -163,7 +163,7 @@ fn main() -> ! {
             hook::run(&Real, verb);
             std::process::exit(0)
         }
-        Mode::Init | Mode::Refuse => {
+        Mode::Init(_) | Mode::Refuse => {
             Real.say(guard::REFUSAL);
             std::process::exit(2)
         }

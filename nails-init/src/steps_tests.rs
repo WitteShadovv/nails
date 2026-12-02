@@ -1,0 +1,105 @@
+// SPDX-FileCopyrightText: 2025-2026 WitteShadovv
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+use super::*;
+use crate::tests_fake::{Fake, dev, key};
+
+/// The steps from the guard's token to the baseline.
+fn through_baseline(k: &Fake) -> Result<Baselined, Why> {
+    let configured = configure(k, check(k, Booted::new())?)?;
+    let found = find(k, load(k, configured)?)?;
+    let fenced = fence(k, map(k, claim(k, found)?)?)?;
+    baseline(k, verify(k, fenced)?)
+}
+
+/// The first act of each kind, in the order the steps make them.
+fn kinds(log: &[String]) -> Vec<String> {
+    let mut kinds: Vec<String> = Vec::new();
+    for act in log {
+        let kind = act.split(' ').next().unwrap().to_string();
+        if !kinds.contains(&kind) {
+            kinds.push(kind);
+        }
+    }
+    kinds
+}
+
+#[test]
+fn the_steps_run_in_their_order() {
+    let fake = Fake::booted();
+    let baselined = through_baseline(&fake).unwrap();
+    assert_eq!(baselined.0.hidden.disk, dev(253, 0));
+    assert_eq!((baselined.0.d0, baselined.0.root), (dev(254, 0), dev(254, 1)));
+    let kinds = kinds(&fake.log());
+    let want = ["mount", "module", "mknod", "read", "dm", "ro", "attach", "open", "kexec", "fds"];
+    assert_eq!(kinds, want);
+    let log = fake.log();
+    let place = |act: &str| log.iter().position(|line| line == act).unwrap();
+    assert!(place("dm resume d0") < place("ro 253:0"));
+    assert!(place("ro 253:0") < place("dm create nails-root"));
+    assert!(place("ro 254:0") < place("attach sys/fs/cgroup"));
+    assert!(place("attach sys/fs/cgroup") < place("open b254:1"));
+    let table = format!("dm load nails-root secure 0 2064384 crypt aes-xts-plain64 {}", key());
+    assert!(log.iter().any(|line| line.starts_with(&table)));
+    assert!(at(&fake, crate::disk::BASELINE).exists());
+}
+
+#[test]
+fn the_configuration_is_gone_once_read() {
+    let fake = Fake::booted();
+    let configured = configure(&fake, check(&fake, Booted::new()).unwrap()).unwrap();
+    assert!(!at(&fake, "/nails.conf").exists());
+    assert_eq!(configured.0.init, "/nix/var/nix/profiles/system/init");
+}
+
+#[test]
+fn the_command_line_comes_first_after_the_mounts() {
+    for line in [
+        format!("{} dm-mod.create=x\n", nails_fence::cmdline::HIDDEN),
+        "quiet\n".to_string(),
+        String::new(),
+    ] {
+        let fake = Fake::booted();
+        fake.put("/proc/cmdline", line);
+        assert_eq!(check(&fake, Booted::new()).err(), Some(Why::Cmdline));
+        assert!(fake.log().iter().all(|act| act.starts_with("mount ")));
+    }
+    let fake = Fake::booted();
+    std::fs::remove_file(at(&fake, "/proc/cmdline")).unwrap();
+    assert_eq!(check(&fake, Booted::new()).err(), Some(Why::Cmdline));
+    let fake = Fake::booted();
+    fake.fail("mount proc");
+    assert_eq!(check(&fake, Booted::new()).err(), Some(Why::Mount));
+}
+
+#[test]
+fn a_missing_or_malformed_configuration_stops() {
+    let fake = Fake::booted();
+    std::fs::remove_file(at(&fake, "/nails.conf")).unwrap();
+    let checked = check(&fake, Booted::new()).unwrap();
+    assert_eq!(configure(&fake, checked).err(), Some(Why::Conf));
+    let fake = Fake::booted();
+    fake.put("/nails.conf", "nails.conf 1\nend 13\n");
+    let checked = check(&fake, Booted::new()).unwrap();
+    assert_eq!(configure(&fake, checked).err(), Some(Why::Conf));
+    assert!(!at(&fake, "/nails.conf").exists(), "a malformed file is gone too");
+}
+
+#[test]
+fn each_step_stops_with_its_own_reason() {
+    for (failing, why) in [
+        ("module lib/modules/dm-mod.ko", Why::Module(2)),
+        ("read 253:0", Why::NoDisk),
+        ("dm create d0", Why::Claim),
+        ("dm load nails-root", Why::Map),
+        ("attach", Why::Program),
+        ("open b254:1", Why::Probe(3)),
+    ] {
+        let fake = Fake::booted();
+        fake.fail(failing);
+        assert_eq!(through_baseline(&fake).err(), Some(why), "{failing}");
+    }
+    let fake = Fake::booted();
+    std::fs::remove_dir_all(at(&fake, "/sys/devices/pci0/virtio1/block/vda")).unwrap();
+    assert_eq!(through_baseline(&fake).err(), Some(Why::NoDisk));
+}
