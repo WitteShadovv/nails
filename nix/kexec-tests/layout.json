@@ -1,0 +1,32 @@
+{
+  "sector": 512,
+  "disks": {
+    "shared": {
+      "sectors": 16777216,
+      "table": "gpt",
+      "partitions": [
+        { "number": 1, "start": 2048, "sectors": 1048576, "content": "decoy-ext4" },
+        { "number": 2, "start": 1050624, "sectors": 8388608, "content": "hidden" },
+        { "number": 3, "start": 9439232, "sectors": 131072, "content": "decoy-swap" }
+      ]
+    },
+    "whole": {
+      "sectors": 8388608,
+      "table": "none",
+      "content": "hidden"
+    },
+    "decoy": {
+      "sectors": 2097152,
+      "table": "gpt",
+      "partitions": [
+        { "number": 1, "start": 2048, "sectors": 1572864, "content": "decoy-ext4" },
+        { "number": 2, "start": 1574912, "sectors": 131072, "content": "decoy-swap" }
+      ]
+    }
+  },
+  "stacks": {
+    "luks2": { "offset": 32768, "sector_size": 4096 },
+    "luks1": { "offset": 4096, "sector_size": 512 },
+    "plain": { "offset": 0, "sector_size": 512 }
+  }
+}
