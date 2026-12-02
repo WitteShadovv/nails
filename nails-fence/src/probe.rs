@@ -6,20 +6,16 @@
 //! probe ever writes to a device.
 
 use crate::invalid;
+use crate::sys::open_probe;
 use crate::sysfs::DevNum;
-use rustix::fs::{FileType, Mode, OFlags};
+use rustix::fs::{FileType, Mode};
 use std::io;
 use std::path::{Path, PathBuf};
-
-fn open(node: &Path) -> rustix::io::Result<rustix::fd::OwnedFd> {
-    let flags = OFlags::RDONLY | OFlags::NONBLOCK | OFlags::CLOEXEC | OFlags::NOCTTY;
-    rustix::fs::open(node, flags, Mode::empty())
-}
 
 /// Opening `node` must fail with exactly `EPERM`, the device program's
 /// answer.
 pub fn must_deny(node: &Path) -> io::Result<()> {
-    match open(node) {
+    match open_probe(node) {
         Err(rustix::io::Errno::PERM) => Ok(()),
         Err(errno) => Err(invalid(format!("{}: {errno}", node.display()))),
         Ok(_) => Err(invalid(format!("{} opened", node.display()))),
@@ -28,7 +24,7 @@ pub fn must_deny(node: &Path) -> io::Result<()> {
 
 /// Opening `node` must succeed; the descriptor is closed at once.
 pub fn must_open(node: &Path) -> io::Result<()> {
-    Ok(open(node).map(drop)?)
+    Ok(open_probe(node).map(drop)?)
 }
 
 /// Make a block (`block`) or character device node `name` of `dev` in

@@ -19,11 +19,9 @@
 
 use crate::devices::Majors;
 use crate::invalid;
-use crate::sys;
+pub use crate::sys::{attach_device_program as attach, load_device_program as load};
 use crate::sysfs::DevNum;
-use rustix::fd::{AsFd, OwnedFd};
 use std::io;
-use std::path::Path;
 
 /// One BPF instruction, as `struct bpf_insn` lays it out.
 #[repr(C)]
@@ -261,20 +259,6 @@ pub fn program(policy: &Policy) -> io::Result<Vec<Insn>> {
     }
     ops.extend(exit(Label::Deny, 0));
     assemble(&ops)
-}
-
-/// Load `insns` as a device program.
-pub fn load(insns: &[Insn]) -> io::Result<OwnedFd> {
-    sys::bpf_load_device(insns, PROGRAM_NAME)
-}
-
-/// Attach the loaded program `prog` to the root of the cgroup2 hierarchy
-/// mounted at `cgroup_root`, with `BPF_F_ALLOW_MULTI`.
-pub fn attach(prog: &OwnedFd, cgroup_root: &Path) -> io::Result<()> {
-    use rustix::fs::OFlags;
-    let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC;
-    let cgroup = rustix::fs::open(cgroup_root, flags, rustix::fs::Mode::empty())?;
-    sys::bpf_attach_device(cgroup.as_fd(), prog.as_fd())
 }
 
 #[cfg(test)]

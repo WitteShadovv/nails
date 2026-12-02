@@ -8,9 +8,9 @@
 //! its copies of a key, and the request buffer is zeroed when it is dropped.
 
 use crate::invalid;
-use crate::sys::{self, DM_HEADER, DmBuf};
+use crate::sys::{DM_HEADER, DmBuf};
+pub use crate::sys::{Secret, open_control as open};
 use crate::sysfs::DevNum;
-use rustix::fd::{AsFd, OwnedFd};
 use std::io;
 
 /// `DM_LIST_DEVICES_CMD`.
@@ -38,28 +38,6 @@ pub const SECURE_DATA_FLAG: u32 = 1 << 15;
 /// `sizeof(struct dm_target_spec)`, before its parameter string.
 const SPEC: usize = 40;
 
-/// Bytes that must not outlive their use, such as a table line with a key:
-/// zeroed when dropped, and never printed, cloned or compared.
-pub struct Secret(pub(crate) Vec<u8>);
-
-impl Secret {
-    /// Keep `bytes`, which must not grow afterwards.
-    pub fn new(bytes: Vec<u8>) -> Self {
-        Self(bytes)
-    }
-
-    /// The bytes.
-    pub fn expose(&self) -> &[u8] {
-        &self.0
-    }
-}
-
-impl Drop for Secret {
-    fn drop(&mut self) {
-        sys::zero(&mut self.0);
-    }
-}
-
 /// One target of a table.
 pub struct DmTarget {
     /// The first sector it maps.
@@ -77,19 +55,6 @@ pub struct DmTarget {
 pub trait Control {
     /// Run command `nr` with the request in `buf`, which the reply replaces.
     fn ioctl(&self, nr: u8, buf: &mut DmBuf) -> io::Result<()>;
-}
-
-/// Open the kernel's control node, `/dev/mapper/control`.
-pub fn open() -> io::Result<OwnedFd> {
-    let flags = rustix::fs::OFlags::RDWR | rustix::fs::OFlags::CLOEXEC;
-    Ok(rustix::fs::open("/dev/mapper/control", flags, rustix::fs::Mode::empty())?)
-}
-
-/// The kernel's control node, open.
-impl Control for OwnedFd {
-    fn ioctl(&self, nr: u8, buf: &mut DmBuf) -> io::Result<()> {
-        sys::dm_ioctl(self.as_fd(), nr, buf)
-    }
 }
 
 /// A request naming the device `name`.
@@ -145,7 +110,7 @@ fn reply_data(buf: &DmBuf) -> io::Result<&[u8]> {
     let start = usize::try_from(buf.header.data_start).map_err(invalid)?;
     let data = |at: usize| at.checked_sub(DM_HEADER);
     match (data(start), data(end)) {
-        (Some(start), Some(end)) if start <= end => buf.data.get(start..end),
+        (Some(start), Some(end)) => buf.data.get(start..end),
         _ => None,
     }
     .ok_or_else(|| invalid("a reply shorter than it says"))
