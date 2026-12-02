@@ -18,9 +18,11 @@ fn the_constant_holds_every_word_once_and_nothing_that_selects_output() {
             "luks=no",
             "fstab=no",
             "systemd.gpt_auto=0",
+            "systemd.restore_state=0",
+            "pstore.backend=none",
             "panic=0",
             "module_blacklist=nvidia,nvidia_drm,nvidia_modeset,nvidia_uvm,nouveau,\
-             think_lmi,dell_wmi_sysman,hp_bioscfg,asus_armoury",
+             firmware_attributes_class,gsmi",
         ]
     );
     assert!(words.iter().all(|word| !is_output(word)));
@@ -113,7 +115,10 @@ fn the_check_refuses_an_extra_missing_or_moved_word() {
         format!("dm-mod.create=d0 {HIDDEN}"),
         format!("{HIDDEN} {HIDDEN}"),
         HIDDEN.replace("panic=0", "panic=1"),
-        HIDDEN.replace(",asus_armoury", ""),
+        HIDDEN.replace(",gsmi", ""),
+        HIDDEN.replace(" pstore.backend=none", ""),
+        HIDDEN.replace("pstore.backend=none", "pstore.backend=efi_pstore"),
+        HIDDEN.replace(" systemd.restore_state=0", ""),
         HIDDEN.replace("panic=0", "panic=0\u{b}rd.break"),
     ] {
         assert!(check(&bad).is_err(), "{bad:?}");
