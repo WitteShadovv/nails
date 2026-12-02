@@ -609,37 +609,41 @@ mutants-in-diff-plan diff:
 
 # --- Model checking ---
 
-# Kani's proofs of nails-base (docs/testing-strategy.md#model-checking), each
-# for every input within the bounds it states. Kani is not in the dev shell, and
-# its setup needs rustup: install the version that the weekly `kani` task of
-# scheduled.yml pins, as testing-strategy.md shows. The recipe fails when
-# nails-base/src holds no proof, when a proof fails, when Kani verified fewer
-# proofs than nails-base/src holds, as when a cfg or a filter left one out, and
-# when it satisfied fewer cover properties (`kani::cover!`) than nails-base/src
-# holds: Kani counts a proof as verified though a cover in it is never
-# satisfied. ci/tests/test_kani_recipe.py runs it on Kani reports it makes up.
-# The log goes to target/kani/kani.log.
+# Kani's proofs (docs/testing-strategy.md#model-checking), each for every
+# input within the bounds it states, crate by crate: nails-base and
+# nails-fence. Kani is not in the dev shell, and its setup needs rustup:
+# install the version that the weekly `kani` task of scheduled.yml pins, as
+# testing-strategy.md shows. The recipe fails when a crate's sources hold no
+# proof, when a proof fails, when Kani verified fewer proofs than the crate's
+# sources hold, as when a cfg or a filter left one out, and when it satisfied
+# fewer cover properties (`kani::cover!`) than the sources hold: Kani counts a
+# proof as verified though a cover in it is never satisfied.
+# ci/tests/test_kani_recipe.py runs it on Kani reports it makes up. Each
+# crate's log goes to target/kani/<crate>.log.
 kani:
     #!/usr/bin/env bash
     set -euo pipefail
-    # grep ends with 1 when it finds none, which is no error here.
-    expected=$({ grep -rhE '^[[:space:]]*#\[kani::proof\]' nails-base/src || [ $? -eq 1 ]; } | wc -l)
-    covers=$({ grep -rhE '^[[:space:]]*kani::cover!' nails-base/src || [ $? -eq 1 ]; } | wc -l)
-    if [ "$expected" -eq 0 ]; then
-        echo "nails-base/src holds no #[kani::proof] for Kani to verify" >&2
-        exit 1
-    fi
     mkdir -p target/kani
-    cargo kani -p nails-base --output-format terse 2>&1 | tee target/kani/kani.log
-    verified=$(sed -n 's/^Complete - \([0-9]*\) successfully verified harnesses, 0 failures, .*/\1/p' target/kani/kani.log)
-    if [ "$verified" != "$expected" ]; then
-        echo "Kani verified ${verified:-none} of the $expected proofs in nails-base/src" >&2
-        exit 1
-    fi
-    # Each proof with a cover reports " ** <satisfied> of <total> cover
-    # properties satisfied", the total with those unreachable among it.
-    read -r satisfied reported < <(sed -n 's/^ \*\* \([0-9]*\) of \([0-9]*\) cover properties satisfied.*/\1 \2/p' target/kani/kani.log | awk '{ s += $1; n += $2 } END { print s + 0, n + 0 }')
-    if [ "$satisfied" != "$covers" ] || [ "$reported" != "$covers" ]; then
-        echo "Kani satisfied $satisfied of the $reported cover properties it reported, of the $covers in nails-base/src" >&2
-        exit 1
-    fi
+    for crate in nails-base nails-fence; do
+        # grep ends with 1 when it finds none, which is no error here.
+        expected=$({ grep -rhE '^[[:space:]]*#\[kani::proof\]' "$crate/src" || [ $? -eq 1 ]; } | wc -l)
+        covers=$({ grep -rhE '^[[:space:]]*kani::cover!' "$crate/src" || [ $? -eq 1 ]; } | wc -l)
+        if [ "$expected" -eq 0 ]; then
+            echo "$crate/src holds no #[kani::proof] for Kani to verify" >&2
+            exit 1
+        fi
+        log="target/kani/$crate.log"
+        cargo kani -p "$crate" --output-format terse 2>&1 | tee "$log"
+        verified=$(sed -n 's/^Complete - \([0-9]*\) successfully verified harnesses, 0 failures, .*/\1/p' "$log")
+        if [ "$verified" != "$expected" ]; then
+            echo "Kani verified ${verified:-none} of the $expected proofs in $crate/src" >&2
+            exit 1
+        fi
+        # Each proof with a cover reports " ** <satisfied> of <total> cover
+        # properties satisfied", the total with those unreachable among it.
+        read -r satisfied reported < <(sed -n 's/^ \*\* \([0-9]*\) of \([0-9]*\) cover properties satisfied.*/\1 \2/p' "$log" | awk '{ s += $1; n += $2 } END { print s + 0, n + 0 }')
+        if [ "$satisfied" != "$covers" ] || [ "$reported" != "$covers" ]; then
+            echo "Kani satisfied $satisfied of the $reported cover properties it reported, of the $covers in $crate/src" >&2
+            exit 1
+        fi
+    done

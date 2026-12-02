@@ -290,18 +290,18 @@ leaves them out for its time budget, not because their mutants are equivalent.
 ## Model checking
 
 [Kani](https://model-checking.github.io/kani/) proves a few pure invariants of
-nails-base for every input within the bounds a proof states, where a test
-checks the inputs it names. The proofs sit next to the code they check, in
-`proofs.rs` files that only `cargo kani` compiles (`#[cfg(kani)]`), so the
-build, the tests and the coverage figure leave them out. They run weekly and
-when dispatched, never on a pull request: the `kani` task of `scheduled.yml`
-runs `just kani` with the Kani release the workflow pins
-([ci.md](ci.md#important-gate-behavior)). `just kani` fails when
-`nails-base/src` holds no proof, when a proof fails, when Kani verified fewer
-proofs than `nails-base/src` holds, and when fewer cover properties
-(`kani::cover!`) were satisfied than `nails-base/src` holds: Kani counts a
-proof as verified though a cover in it is never satisfied, and the branch that
-cover marks then goes unchecked.
+nails-base and nails-fence for every input within the bounds a proof states,
+where a test checks the inputs it names. The proofs sit next to the code they
+check, in `proofs.rs` or `*_proofs.rs` files that only `cargo kani` compiles
+(`#[cfg(kani)]`), so the build, the tests and the coverage figure leave them
+out. They run weekly and when dispatched, never on a pull request: the `kani`
+task of `scheduled.yml` runs `just kani` with the Kani release the workflow
+pins ([ci.md](ci.md#important-gate-behavior)). `just kani` runs each crate's
+proofs and fails when its `src` holds no proof, when a proof fails, when Kani
+verified fewer proofs than its `src` holds, and when fewer cover properties
+(`kani::cover!`) were satisfied than its `src` holds: Kani counts a proof as
+verified though a cover in it is never satisfied, and the branch that cover
+marks then goes unchecked.
 
 - **The activation step order**, in `nails-base/src/reporter/progress/proofs.rs`.
   The run order lists every phase once. It puts the runtime first, the overlay
@@ -316,6 +316,12 @@ cover marks then goes unchecked.
   reads the table as it stands. Nothing is stubbed. The proofs check the table
   and the numbering only: that the entry reports each phase once, and in this
   order, when it starts it is not proven.
+- **The range check of the kexec preview**, in
+  `nails-fence/src/range_proofs.rs`. For any range, partition, disk size and
+  partition flag, a range the check accepts is the one given, holds at least
+  one sector, and lies inside its partition, which lies inside the disk; with
+  no partition, it lies inside a disk that has no partition. Two covers show
+  that both kinds of range can be accepted.
 
 Kani is not in the development shell, and its setup needs rustup, which
 installs the nightly toolchain the Kani release was built against. On NixOS
