@@ -31,3 +31,6 @@ path = "src/main.rs"
 nails-fence = { path = "../nails-fence" }
 rustix = { workspace = true, features = ["fs", "system", "mount", "process"] }
 libc = "0.2"
+
+[dev-dependencies]
+tempfile = { workspace = true }
