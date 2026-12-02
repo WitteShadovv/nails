@@ -39,13 +39,15 @@ class TableTest(unittest.TestCase):
         line = cells.cmdline(lane, f1)
         self.assertTrue(line.startswith("efi=noruntime erst_disable init_on_free=1 "))
         self.assertIn(" raid=noautodetect ", line)
+        self.assertIn(" systemd.restore_state=0 pstore.backend=none ", line)
         self.assertTrue(
             line.endswith(
                 " panic=0 module_blacklist=nvidia,nvidia_drm,"
-                "nvidia_modeset,nvidia_uvm,nouveau,think_lmi,"
-                "dell_wmi_sysman,hp_bioscfg,asus_armoury console=ttyS0"
+                "nvidia_modeset,nvidia_uvm,nouveau,firmware_attributes_class,"
+                "gsmi console=ttyS0"
             )
         )
+        self.assertEqual(cells.pstore(lane), "none")
         w5 = lane.cells["kexec-fence-w5"]
         self.assertTrue(
             cells.cmdline(lane, w5).endswith(" nails.extra=1 console=ttyS0")

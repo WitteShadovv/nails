@@ -33,7 +33,7 @@
 //! | `BLKROSET`, `BLKROGET`, `BLKGETSIZE64`, `BLKRRPART` | [`sys`] | stable ABI. `BLKROSET` only warns at the bio layer since about 5.18, so it is a belt, never the fence |
 //! | `bpf(2)`: `BPF_PROG_LOAD` of a `BPF_PROG_TYPE_CGROUP_DEVICE` program, `BPF_PROG_ATTACH` with `BPF_F_ALLOW_MULTI` | [`program`] | stable ABI (`include/uapi/linux/bpf.h`) |
 //! | `kexec_file_load(2)`, whose permission check (`kexec_load_disabled`, `CAP_SYS_BOOT`) comes before it reads a descriptor | [`sys`] | stable ABI; the order of the checks is `kernel/kexec_file.c`'s and is tested by the root kernel facts |
-//! | the kernel command-line words of [`cmdline::HIDDEN`] and `/proc/cmdline` | [`cmdline`] | documented in `Documentation/admin-guide/kernel-parameters.txt`; `luks=`, `fstab=` and `systemd.gpt_auto=` in systemd's generators' manuals |
+//! | the kernel command-line words of [`cmdline::HIDDEN`] and `/proc/cmdline` | [`cmdline`] | documented in `Documentation/admin-guide/kernel-parameters.txt`; `luks=`, `fstab=`, `systemd.gpt_auto=` and `systemd.restore_state=` in systemd's manuals |
 //! | `/proc/devices`: the two sections, `<major> <name>` per line | [`devices`] | stable for decades; tested on captures of the five families' kernels |
 //! | `modules.builtin` and `modules.dep` of the hidden kernel's module tree | [`providers`] | depmod's formats, documented in depmod(8) and modules.dep(5), unchanged for decades; tested on excerpts of the five families' kernels |
 //! | `open(2)` of a device node failing with `EPERM` where the device program denies it, `mknod(2)` in a tmpfs | [`probe`] | stable ABI: the device cgroup's answer since cgroup v1 |
