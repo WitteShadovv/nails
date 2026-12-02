@@ -196,7 +196,7 @@ in
         assert rc != 0, "a broken hidden configuration must refuse the entry"
         session.assert_decoy_root(machine)
         machine.fail("test -e /run/overlay-runtime")
-        machine.fail("test -e /run/systemd/system/systemd-soft-reboot.service.d")
+        machine.fail("test -e /run/systemd/system.control/systemd-soft-reboot.service")
         machine.succeed("mv /mnt/data/nixos/flake.nix.good /mnt/data/nixos/flake.nix")
 
     with subtest("no bootloader state or system profile changed"):

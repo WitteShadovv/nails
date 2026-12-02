@@ -4,7 +4,7 @@
 //! The `recover` operation: remove what an interrupted entry left behind.
 //!
 //! An activation that dies after building `/run/nextroot` leaves a populated
-//! next root, its runtime directory and the transition drop-in behind. Recovery
+//! next root, its runtime directory and the transition's unit behind. Recovery
 //! detaches the next root, removes the runtime pieces, reloads the service
 //! manager, resets the state and closes the hidden backend's device-mapper
 //! devices where nothing uses them. It never reboots and refuses in the hidden

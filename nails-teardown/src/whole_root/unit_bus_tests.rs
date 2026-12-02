@@ -135,3 +135,71 @@ fn an_answer_of_another_type_reads_as_none() {
     let untyped = fake_busctl(dir.path(), r#"{"data":[]}"#);
     assert_eq!(commands(&untyped, "x.service", "ExecStart"), None);
 }
+
+/// A fake `busctl` in `dir` that answers `FragmentPath` with `fragment` and
+/// `DropInPaths` with `dropins`, each a JSON reply.
+fn files_busctl(dir: &Path, fragment: &str, dropins: &str) -> std::path::PathBuf {
+    let tool = dir.join("busctl");
+    crate::test_support::write_executable(
+        &tool,
+        format!(
+            "#!/bin/sh\n[ \"$6\" = org.freedesktop.systemd1.Unit ] || exit 1\n\
+             case \"$7\" in\n  FragmentPath) printf '%s\\n' '{fragment}' ;;\n  \
+             DropInPaths) printf '%s\\n' '{dropins}' ;;\n  *) exit 1 ;;\nesac\n"
+        ),
+        0o755,
+    );
+    tool
+}
+
+/// The unit file and the drop-ins PID 1 loaded a unit from, each drop-in's
+/// path whole, a blank in it included; an answer of another type, or none,
+/// reads as no answer.
+#[test]
+fn the_unit_s_files_are_read_over_d_bus_each_path_whole() {
+    let dir = tempfile::tempdir().unwrap();
+    let busctl = files_busctl(
+        dir.path(),
+        r#"{"type":"s","data":"/run/systemd/system.control/x.service"}"#,
+        r#"{"type":"as","data":["/etc/systemd/system/x.service.d/a b.conf","/run/y.conf"]}"#,
+    );
+    assert_eq!(
+        unit_files(&busctl, "x.service"),
+        Some(UnitFiles {
+            fragment: "/run/systemd/system.control/x.service".to_string(),
+            dropins: vec![
+                "/etc/systemd/system/x.service.d/a b.conf".to_string(),
+                "/run/y.conf".to_string(),
+            ],
+        })
+    );
+    let none = files_busctl(
+        dir.path(),
+        r#"{"type":"s","data":""}"#,
+        r#"{"type":"as","data":[]}"#,
+    );
+    assert_eq!(
+        unit_files(&none, "x.service"),
+        Some(UnitFiles {
+            fragment: String::new(),
+            dropins: Vec::new(),
+        })
+    );
+    for (fragment, dropins) in [
+        (
+            r#"{"type":"as","data":["/x"]}"#,
+            r#"{"type":"as","data":[]}"#,
+        ),
+        (r#"{"type":"s","data":"/x"}"#, r#"{"type":"s","data":"/y"}"#),
+        (r#"{"type":"s","data":"/x"}"#, r#"{"type":"as","data":[1]}"#),
+        (r#"{"type":"s","data":1}"#, r#"{"type":"as","data":[]}"#),
+        (r#"{"type":"s","data":"/x"}"#, ""),
+    ] {
+        let busctl = files_busctl(dir.path(), fragment, dropins);
+        assert_eq!(
+            unit_files(&busctl, "x.service"),
+            None,
+            "{fragment} {dropins}"
+        );
+    }
+}

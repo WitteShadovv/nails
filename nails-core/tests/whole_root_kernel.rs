@@ -148,6 +148,7 @@ mod kernel_tests {
                 detach: nails_teardown::whole_root::nextroot::detach_tree,
                 selinux: &nails_teardown::whole_root::selinux::KERNEL,
                 start: nails_teardown::whole_root::program_label::Started::by_hand(),
+                namespaces: nails_teardown::whole_root::transition::Namespaces::as_pid1_starts_it(),
             }
         }
     }
@@ -354,6 +355,41 @@ mod kernel_tests {
                 "decoy"
             );
             assert!(!runtime.exists());
+        });
+    }
+
+    /// The step's own check of PID 1's mount namespace, on the running kernel:
+    /// in a user and mount namespace of its own, as a unit setting such as
+    /// `PrivateMounts=` gives the step, its namespace is not PID 1's, or PID
+    /// 1's cannot be read from there, and the step ends the session either
+    /// way.
+    #[test]
+    fn a_step_outside_pid_1_s_mount_namespace_is_told_on_the_running_kernel() {
+        let _ = Rerun::new(test_path!(
+            a_step_outside_pid_1_s_mount_namespace_is_told_on_the_running_kernel
+        ))
+        .in_user_mount_ns()
+        .run(|| {
+            let why = transition::Namespaces::system().outside_pid1();
+            assert!(why.is_some(), "taken for PID 1's namespace");
+        });
+    }
+
+    /// As PID 1 of a PID namespace of its own, `/proc/1` is the step itself,
+    /// which the check does not take for PID 1's.
+    #[test]
+    fn a_step_that_is_pid_1_of_its_own_pid_namespace_is_told_on_the_running_kernel() {
+        let _ = Rerun::new(test_path!(
+            a_step_that_is_pid_1_of_its_own_pid_namespace_is_told_on_the_running_kernel
+        ))
+        .in_pid_ns()
+        .run(|| {
+            let namespaces = transition::Namespaces::system();
+            assert_eq!(namespaces.pid, 1);
+            let why = namespaces
+                .outside_pid1()
+                .expect("taken for PID 1's namespace");
+            assert!(why.contains("PID 1 of a PID namespace"), "{why}");
         });
     }
 

@@ -273,7 +273,7 @@ fn active() -> SystemState {
     }
 }
 
-/// Install the transition drop-in and the runtime guards below the machine's
+/// Install the transition's unit and the runtime guards below the machine's
 /// `/run`, as the entry does before its reload.
 fn install_dropins(machine: &Machine) {
     nails_teardown::whole_root::transition::install_dropin(
@@ -283,13 +283,13 @@ fn install_dropins(machine: &Machine) {
     .unwrap();
 }
 
-/// The transition drop-in and every runtime guard, the switch's timeout guard
+/// The transition's unit and every runtime guard, the switch's timeout guard
 /// among them, are gone with their directories.
 fn assert_no_dropins(machine: &Machine) {
     use nails_teardown::whole_root::transition;
 
     assert!(
-        !machine.paths.run.join(transition::DROPIN_DIR).exists(),
+        !machine.paths.run.join(transition::STEP_UNIT_DIR).exists(),
         "the drop-in is left"
     );
     let units: Vec<_> = transition::runtime_guards().map(|(unit, _)| unit).collect();
@@ -1540,7 +1540,7 @@ fn a_cancel_during_the_entry_rolls_it_back_and_records_nothing() {
         assert!(!machine.paths.runtime().exists());
         assert!(
             !run.path()
-                .join(nails_teardown::whole_root::transition::DROPIN_DIR)
+                .join(nails_teardown::whole_root::transition::STEP_UNIT_DIR)
                 .exists()
         );
         assert_eq!(host.reloads.get(), 2, "one loads the drop-in, one drops it");

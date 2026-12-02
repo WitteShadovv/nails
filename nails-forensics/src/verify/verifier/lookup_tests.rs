@@ -125,9 +125,8 @@ fn session_leftovers_verify_cannot_look_up_warn_and_never_read_as_critical() {
              in RAM: {MOCK}"
         ),
         format!(
-            "Could not tell whether the soft-reboot transition drop-in \
-             /run/systemd/system/systemd-soft-reboot.service.d/50-overlay-runtime.conf is left: \
-             {MOCK}"
+            "Could not tell whether the soft-reboot transition unit \
+             /run/systemd/system.control/systemd-soft-reboot.service is left: {MOCK}"
         ),
         format!(
             "Could not tell whether a unit or a mask of the session is left in \

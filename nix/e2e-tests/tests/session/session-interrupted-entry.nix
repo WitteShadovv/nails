@@ -6,7 +6,7 @@
 # stale-active tests. The hidden "NixOS configuration" here is a flake whose
 # toplevel is a build that sleeps, so the activation can be stopped at a known
 # point: /run/nextroot is populated, the plan written but not armed, and the
-# transition drop-in installed.
+# transition's unit installed.
 #
 #   1. SIGKILL during the build. `status` reports the interrupted entry and
 #      `check` refuses. A plain `systemctl reboot` becomes a soft-reboot
@@ -14,7 +14,7 @@
 #      step refuses the unarmed tree and detaches it, so the machine stays on
 #      the plain decoy root.
 #   2. SIGKILL again, then `nails recover` removes the next root, the plan and
-#      the drop-in, and `check` passes its session-state check again.
+#      the transition's unit, and `check` passes its session-state check again.
 #   3. Ctrl+C (SIGINT to the process group) during the build rolls the entry
 #      back by itself, and its notice says the build's work stays on the
 #      hidden volume while nothing was written to the decoy disk.
@@ -100,7 +100,7 @@ in
         retry(building, timeout_seconds=180)
         machine.succeed("test -s /run/overlay-runtime/plan.json")
         machine.succeed(
-            "test -s /run/systemd/system/systemd-soft-reboot.service.d/50-overlay-runtime.conf"
+            "test -s /run/systemd/system.control/systemd-soft-reboot.service"
         )
         assert timeout_action() == "poweroff-force", f"{label}: {timeout_action()}"
 
@@ -123,7 +123,7 @@ in
             "nextroot": machine.execute("mountpoint -q /run/nextroot")[0] == 0,
             "plan": machine.execute("test -e /run/overlay-runtime")[0] == 0,
             "dropin": machine.execute(
-                "test -e /run/systemd/system/systemd-soft-reboot.service.d"
+                "test -e /run/systemd/system.control/systemd-soft-reboot.service"
             )[0]
             == 0,
             "guard": machine.execute(
@@ -257,12 +257,14 @@ in
         machine.fail("test -e /run/overlay-runtime")
         kill_activation()
         # The emergency reloads PID 1, which would otherwise keep the removed
-        # transition drop-in loaded until its next reload.
+        # transition's unit loaded until its next reload.
         for unit in ("systemd-soft-reboot.service", "soft-reboot.target"):
             need = machine.succeed(f"systemctl show -P NeedDaemonReload {unit}").strip()
             dropins = machine.succeed(f"systemctl show -P DropInPaths {unit}").strip()
+            fragment = machine.succeed(f"systemctl show -P FragmentPath {unit}").strip()
             assert need == "no", f"{unit}: {need}"
             assert "/run/systemd/system/" not in dropins, f"{unit}: {dropins}"
+            assert not fragment.startswith("/run/systemd/system.control/"), f"{unit}: {fragment}"
         machine.fail("test -e /run/systemd/system/soft-reboot.target.d")
         assert timeout_action() == "soft-reboot-force", timeout_action()
         session.assert_decoy_root(machine)
