@@ -384,6 +384,10 @@
       distroTests = lib.filterAttrs (name: _: !(lib.hasPrefix "_" name)) rawDistroTests;
       distroMetadata = rawDistroTests._metadata;
       distroImages = rawDistroTests._images;
+
+      # The kexec harness: its own directory and Python package, beside the
+      # soft-reboot suites and sharing none of their test files.
+      kexecTests = import ./nix/kexec-tests { inherit pkgs nixpkgs; };
       e2eTestMetadata = {
         # Research spikes and soak tests build as `e2e.<name>` but are not
         # runner targets: they stay out of the nightly and `--affected`.
@@ -416,13 +420,19 @@
         e2e-metadata = e2eTestMetadata;
         e2e-distro = distroTests;
         e2e-distro-metadata = distroMetadata;
+        kexec = kexecTests;
         # The program that builds the archinstall test image, which the
         # test-images workflow runs and publishes (needs KVM and the network).
         arch-install-image-builder = import ./nix/distro-tests/arch-install { inherit pkgs; };
       };
 
       checks.${system} = import ./nix/checks.nix {
-        inherit pkgs nails distroImages;
+        inherit
+          pkgs
+          nails
+          distroImages
+          kexecTests
+          ;
         e2eMetadata = e2eTestMetadata;
       };
 

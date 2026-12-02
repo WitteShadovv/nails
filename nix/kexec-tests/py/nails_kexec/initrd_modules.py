@@ -98,10 +98,14 @@ def _add(paths: list[str], more: list[str]) -> None:
 
 def plan(index: Index, roots: list[str]) -> Plan:
     """The ``modules.dep`` paths of ``roots`` and of every denied name's
-    provider, in load order, and the names with no provider."""
+    provider, in load order, and the names with no provider. A root may name
+    alternatives, ``a|b``: the first the kernel has is taken."""
     found = Plan()
     for root in roots:
-        load = index.load(root)
+        # "a|b": the first of the names this kernel has, as a module or
+        # built in (a module that changed its name between kernels).
+        loads = [index.load(name) for name in root.split("|")]
+        load = next((each for each in loads if each is not None), None)
         if load is None:
             raise ValueError(f"the kernel has no module {root}")
         _add(found.modules, load)

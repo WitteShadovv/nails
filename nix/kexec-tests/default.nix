@@ -1,0 +1,163 @@
+# The kexec harness: the hidden NixOS system and its image, the disks of the
+# layout constants, the initrd nails-init boots from, the fence lane's cells,
+# the host-side Python package with the strict oracle, and the harness's own
+# smoke test. It sits apart from nix/e2e-tests, whose oracle core it imports
+# read-only, so nothing here changes a soft-reboot test.
+#
+# `init` is the nails-init package. Without it the library is built with a
+# stand-in (stub/stub-init.c) that powers off at once, which is all the smoke
+# test needs; the fence lane's cells need the real one.
+{
+  pkgs,
+  nixpkgs,
+  init ? null,
+}:
+let
+  inherit (pkgs) lib;
+  layout = lib.importJSON ./layout.json;
+  lane = lib.importJSON ./cells.json;
+  programs = import ./programs.nix { inherit pkgs; };
+  initPackage = if init == null then programs.stub else init;
+
+  hidden = lib.genAttrs [ "lts" "newest" ] (
+    kernel:
+    import ./hidden-system.nix {
+      inherit pkgs nixpkgs kernel;
+      init = initPackage;
+      inherit (programs) probe;
+    }
+  );
+  disks = import ./disks.nix { inherit pkgs layout hidden; };
+  cells = import ./lane.nix {
+    inherit
+      pkgs
+      layout
+      lane
+      hidden
+      disks
+      ;
+    init = initPackage;
+  };
+
+  # The oracle core, built from nix/e2e-tests/py as that suite builds it, and
+  # this harness's own package beside it.
+  python = ps: [
+    (ps.buildPythonPackage {
+      pname = "nails-e2e";
+      version = "0";
+      src = ../e2e-tests/py;
+      pyproject = true;
+      build-system = [ ps.setuptools ];
+      doCheck = false;
+    })
+    (ps.buildPythonPackage {
+      pname = "nails-kexec";
+      version = "0";
+      src = ./py;
+      pyproject = true;
+      build-system = [ ps.setuptools ];
+      doCheck = false;
+    })
+  ];
+
+  qemuImg = "${pkgs.qemu-utils}/bin/qemu-img";
+
+  # The harness's own test: the LTS kernel boots the stand-in nails-init
+  # from an initrd built as a cell's is, with a decoy disk under the strict
+  # oracle from the first instruction. The stand-in powers off at once, so
+  # the run must end in guest-shutdown with no byte written anywhere.
+  smoke =
+    let
+      stub = import ./initrd.nix {
+        inherit pkgs;
+        hidden = hidden.lts;
+        init = programs.stub;
+        roots = [ "zram" ];
+      };
+      decoy = disks.disk { name = "decoy"; };
+    in
+    pkgs.testers.runNixOSTest {
+      name = "kexec-harness-smoke";
+      nodes = { };
+      globalTimeout = 600;
+      extraPythonPackages = python;
+      testScript = ''
+        import os
+        import subprocess
+        from pathlib import Path
+
+        from nails_kexec import bitmaps, cells, layout, verdict
+
+        LAYOUT = layout.load(Path("${./layout.json}"))
+        LANE = cells.load(LAYOUT, Path("${./cells.json}"))
+        # A cell with no hidden drive: the decoy disk on virtio-blk.
+        CELL = LANE.cells["kexec-fence-w1"]
+        QEMU_IMG = "${qemuImg}"
+        work = Path(os.environ.get("TMPDIR", "/tmp")) / "kexec-smoke"
+        work.mkdir()
+        images = {}
+        for drive in CELL.drives:
+            path = work / f"{drive.id}.qcow2"
+            subprocess.run(
+                [QEMU_IMG, "create", "-q", "-f", "qcow2", "-F", "qcow2",
+                 "-b", "${decoy}/disk.qcow2", str(path)],
+                check=True,
+            )
+            images[drive.id] = path
+
+        window = bitmaps.Window(QEMU_IMG, print)
+        window.prepare([bitmaps.Image(i, p, "qcow2") for i, p in images.items()])
+        machine = create_machine(
+            cells.start_command(
+                LANE,
+                CELL,
+                "${pkgs.qemu_test}/bin/qemu-system-x86_64",
+                "${hidden.lts.kernel}",
+                "${stub.initrd}/initrd",
+                {i: str(p) for i, p in images.items()},
+                paused=True,
+            ),
+            name="smoke",
+        )
+        machine.start()
+        qmp = bitmaps.DriverQmp(machine)
+        window.start(qmp)
+        window.wait_for_power_off(qmp, timeout=300)
+        reads = window.finish(qmp)
+        try:
+            machine.send_monitor_command("quit")
+        except Exception:
+            if machine.process is not None:
+                machine.process.terminate()
+        machine.wait_for_shutdown()
+        window.closed()
+
+        tokens = (LANE.session,)
+        hits = []
+        for drive_id, path in images.items():
+            raw = work / f"{drive_id}.raw"
+            subprocess.run(
+                [QEMU_IMG, "convert", "-q", "-O", "raw", str(path), str(raw)],
+                check=True,
+            )
+            hits += [(drive_id, t) for t in verdict.scan(raw, tokens)]
+            raw.unlink()
+        scanned = frozenset(images)
+        canaries = verdict.Canaries(tokens, scanned, scanned, tuple(hits))
+        found = verdict.judge(reads, cells.expect(CELL, LAYOUT), canaries=canaries)
+        verdict.raise_on_kexec_findings(found, machine.log)
+      '';
+    };
+in
+{
+  inherit
+    layout
+    lane
+    programs
+    hidden
+    disks
+    cells
+    python
+    smoke
+    ;
+}
