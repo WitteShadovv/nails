@@ -1,0 +1,12 @@
+kernel/arch/x86/kernel/msr.ko
+kernel/arch/x86/kernel/cpuid.ko
+kernel/arch/x86/platform/intel/iosf_mbi.ko
+kernel/kernel/configs.ko
+kernel/mm/zsmalloc.ko
+kernel/fs/binfmt_misc.ko
+kernel/fs/binfmt_script.ko
+kernel/fs/mbcache.ko
+kernel/fs/configfs/configfs.ko
+kernel/fs/ext4/ext4.ko
+kernel/block/bsg.ko
+kernel/drivers/char/tpm/tpm.ko

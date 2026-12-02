@@ -1,0 +1,13 @@
+kernel/arch/x86/events/amd/amd-uncore.ko
+kernel/arch/x86/kernel/msr.ko
+kernel/arch/x86/kernel/cpuid.ko
+kernel/arch/x86/crypto/aesni-intel.ko
+kernel/arch/x86/platform/intel/iosf_mbi.ko
+kernel/kernel/trace/rv/wwnr.ko
+kernel/kernel/trace/rv/sched.ko
+kernel/kernel/trace/rv/sco.ko
+kernel/kernel/trace/rv/snroc.ko
+kernel/kernel/trace/rv/rtapp.ko
+kernel/block/bsg.ko
+kernel/drivers/char/tpm/tpm.ko
+kernel/drivers/scsi/sg.ko
