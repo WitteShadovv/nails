@@ -1,9 +1,13 @@
 // SPDX-FileCopyrightText: 2025-2026 WitteShadovv
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! `nails-init`, the PID 1 of the kexec entry's RAM disk. Until its steps
-//! land it does nothing: it exits with status 2, as it will whenever it is
-//! not started as PID 1 of a RAM disk.
+//! `nails-init`, the PID 1 of the kexec entry's RAM disk. The guard is its
+//! first statement. Until the steps and the power-off hook land, every mode
+//! refuses: the binary prints one line and exits with status 2.
+//!
+//! This file is the kernel's side of the seam: [`Real`] makes each act the
+//! library decides. Nothing else in the crate makes a system call that
+//! changes anything.
 
 #![forbid(unsafe_code)]
 #![cfg_attr(
@@ -19,6 +23,62 @@
     )
 )]
 
-fn main() -> std::process::ExitCode {
-    std::process::ExitCode::from(2)
+use nails_init::exit::Kernel;
+use nails_init::guard::{self, Facts, Mode};
+use rustix::system::RebootCommand;
+use std::ffi::OsString;
+use std::io::{self, Write};
+use std::path::Path;
+
+/// The kernel itself.
+struct Real;
+
+impl Kernel for Real {
+    fn root(&self) -> &Path {
+        Path::new("/")
+    }
+
+    fn say(&self, line: &str) {
+        match writeln!(io::stderr().lock(), "{line}") {
+            // Nothing else could carry the line.
+            Ok(()) | Err(_) => {}
+        }
+    }
+
+    fn halt(&self) -> ! {
+        rustix::fs::sync();
+        match rustix::system::reboot(RebootCommand::PowerOff) {
+            // reboot(2) returns only when it failed: wait for the power
+            // button, never for the decoy.
+            Ok(()) | Err(_) => {}
+        }
+        loop {
+            std::thread::park();
+        }
+    }
+}
+
+/// What the guard reads: the process's ID, whether PID 1 is
+/// systemd-shutdown, the type of `/` and whether anything is at `/sysroot`.
+/// A fact that cannot be read is absent, and the guard refuses without it.
+fn facts() -> Facts {
+    let raw = |pid: rustix::process::Pid| pid.as_raw_nonzero().get();
+    let no_sysroot = std::fs::symlink_metadata("/sysroot");
+    let comm = std::fs::read_to_string("/proc/1/comm");
+    Facts {
+        pid: raw(rustix::process::getpid()),
+        shutdown: matches!(comm, Ok(comm) if guard::is_shutdown(&comm)),
+        root: rustix::fs::statfs("/").ok().map(|fs| fs.f_type),
+        no_sysroot: matches!(no_sysroot, Err(e) if e.kind() == io::ErrorKind::NotFound),
+    }
+}
+
+fn main() -> ! {
+    let args: Vec<OsString> = std::env::args_os().collect();
+    match guard::mode(&facts(), &args) {
+        Mode::Init | Mode::Hook(_) | Mode::Refuse => {
+            Real.say(guard::REFUSAL);
+            std::process::exit(2)
+        }
+    }
 }

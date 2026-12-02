@@ -7,9 +7,14 @@
 //! preview: no release contains it, and nothing here is a claim about what a
 //! session keeps off the decoy's disks.
 //!
+//! The library holds every decision and no system call: each act on the
+//! kernel goes through the [`exit::Kernel`] seam, which the binary
+//! implements with the kernel itself and the tests with a fake that records
+//! the acts. `main.rs` lists the invariants the crate keeps.
+//!
 //! `nails-core/tests/core_crate_rules.rs` holds the rules of this crate as
 //! tests: it depends on `nails-fence`, `rustix` and `libc` only, defines no
-//! cargo feature, has no `unsafe` code (every system call it needs goes
+//! cargo feature, has no `unsafe` code (every system call that needs one goes
 //! through `nails-fence`), holds no fail-open shape and no distribution name,
 //! and stays within its code-line budget.
 
@@ -26,3 +31,9 @@
         clippy::todo
     )
 )]
+
+pub mod exit;
+pub mod guard;
+
+#[cfg(test)]
+mod tests_fake;
