@@ -481,6 +481,18 @@ jobs:
           "$dir/nails" --version
           cd result && sha256sum --check --strict checksums.txt
 
+      # The kexec preview's PID 1, built as the release binary is. Started as
+      # an ordinary process its guard refuses with one line and status 2,
+      # before it reads or changes anything.
+      - name: Build the kexec preview's PID 1
+        run: nix build -L .#nails-init -o result-init --option accept-flake-config false
+
+      - name: Smoke-test nails-init's guard
+        run: |
+          status=0
+          result-init/bin/nails-init < /dev/null > /dev/null 2>&1 || status=$?
+          test "$status" = 2
+
       - name: Build the gui/ package
         run: nix build -L .#nails-gui -o result-gui --option accept-flake-config false
 
