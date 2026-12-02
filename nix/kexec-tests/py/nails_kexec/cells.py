@@ -350,10 +350,16 @@ def start_command(
     return shlex.join(argv)
 
 
+def nvme_bound(cell: Cell) -> bool:
+    """Whether the cell's storage form lets the NVMe driver load."""
+    return ",nvme" not in storage(cell)
+
+
 def guest_nodes(cell: Cell) -> dict[str, str]:
     """The whole-disk node the hidden kernel gives each drive, by id: virtio
-    disks in their order on the command line, the first NVMe controller's
-    namespace, SCSI disks and the first SD card."""
+    disks in their order on the command line, each NVMe controller's
+    namespace (none when the storage form keeps the NVMe driver from
+    loading), SCSI disks and the first SD card."""
     found: dict[str, str] = {}
     letters = iter("abcdefgh")
     scsi = iter("abcdefgh")
@@ -362,7 +368,8 @@ def guest_nodes(cell: Cell) -> dict[str, str]:
         if drive.bus == "virtio-blk":
             found[drive.id] = f"/dev/vd{next(letters)}"
         elif drive.bus == "nvme":
-            found[drive.id] = f"/dev/nvme{nvme}n1"
+            if nvme_bound(cell):
+                found[drive.id] = f"/dev/nvme{nvme}n1"
             nvme += 1
         elif drive.bus == "virtio-scsi":
             found[drive.id] = f"/dev/sd{next(scsi)}"

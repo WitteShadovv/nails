@@ -77,7 +77,8 @@ static int usage(void)
 	      "  | mount SOURCE TARGET FSTYPE ro|rw | swapon PATH | kexec\n"
 	      "  | write PATH TEXT | rereadpt PATH | setrw PATH | discard PATH\n"
 	      "  | sg-write PATH | nvme-io PATH | nvme-admin PATH\n"
-	      "  | sector PATH OFFSET | sweep DIR MAX-MAJOR | detach CGROUP\n", stderr);
+	      "  | sector PATH OFFSET | sweep DIR MAX-MAJOR | detach CGROUP\n"
+	      "  | finit PATH\n", stderr);
 	return 2;
 }
 
@@ -287,6 +288,20 @@ static int cmd_sector(const char *path, const char *at)
 	close(fd);
 	free(buffer);
 	return result("sector", "pwrite", e);
+}
+
+/* Load the module file at `path` with no parameters: a module the command
+ * line blacklists answers EPERM. */
+static int cmd_finit(const char *path)
+{
+	int fd = open(path, O_RDONLY | O_CLOEXEC), e = 0;
+
+	if (fd < 0)
+		return result("finit", "open", errno);
+	if (syscall(SYS_finit_module, fd, "", 0) != 0)
+		e = errno;
+	close(fd);
+	return result("finit", "finit_module", e);
 }
 
 /* Detach every device program from the cgroup at `path`: the breach
@@ -531,5 +546,7 @@ int main(int argc, char **argv)
 		return cmd_sweep(argv[2], argv[3]);
 	if (strcmp(op, "detach") == 0 && argc == 3)
 		return cmd_detach(argv[2]);
+	if (strcmp(op, "finit") == 0 && argc == 3)
+		return cmd_finit(argv[2]);
 	return usage();
 }
