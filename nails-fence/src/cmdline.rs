@@ -1,0 +1,74 @@
+// SPDX-FileCopyrightText: 2025-2026 WitteShadovv
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! The hidden kernel's command line: one constant, followed by nothing but
+//! words that only select output. The entry composes it from the decoy's
+//! own command line, and `nails-init` checks `/proc/cmdline` against it
+//! word by word before anything else, so a word such as `dm-mod.create=`,
+//! which would map a device before `/init` runs, never boots a session.
+//!
+//! The constant turns off EFI runtime services and the ERST store (both
+//! survive a power-off), zeroes freed memory, forbids a second kexec and
+//! hibernation, keeps a built-in md from scanning the disks, keeps systemd
+//! from opening a crypttab, reading an fstab or mounting a GPT partition of
+//! its own, halts on a panic instead of rebooting into the decoy, and keeps
+//! the NVIDIA drivers and the drivers that write firmware settings from
+//! loading.
+
+use crate::invalid;
+use std::io;
+
+/// The words every hidden kernel boots with, in this order.
+pub const HIDDEN: &str = "efi=noruntime erst_disable init_on_free=1 \
+    sysctl.kernel.kexec_load_disabled=1 nohibernate raid=noautodetect luks=no fstab=no \
+    systemd.gpt_auto=0 panic=0 module_blacklist=nvidia,nvidia_drm,nvidia_modeset,nvidia_uvm,\
+    nouveau,think_lmi,dell_wmi_sysman,hp_bioscfg,asus_armoury";
+
+/// Whether `word` only selects output: `quiet`, `loglevel=<0-7>` or
+/// `console=tty<letters><digits>[,<letters and digits>]`.
+pub fn is_output(word: &str) -> bool {
+    if let Some(level) = word.strip_prefix("loglevel=") {
+        return matches!(level.as_bytes(), [b'0'..=b'7']);
+    }
+    let Some(console) = word.strip_prefix("console=tty") else {
+        return word == "quiet";
+    };
+    let (device, options) = match console.split_once(',') {
+        Some((device, options)) => (device, Some(options)),
+        None => (console, None),
+    };
+    let digits = device.trim_start_matches(|c: char| c.is_ascii_alphabetic());
+    let plain = |text: &str| !text.is_empty() && text.chars().all(|c| c.is_ascii_alphanumeric());
+    plain(digits) && digits.chars().all(|c| c.is_ascii_digit()) && options.is_none_or(plain)
+}
+
+/// The hidden command line for a decoy booted with `decoy`: the constant,
+/// then the decoy's output words in their order, and no other word.
+pub fn compose(decoy: &str) -> String {
+    let output = decoy
+        .split_ascii_whitespace()
+        .filter(|word| is_output(word));
+    std::iter::once(HIDDEN)
+        .chain(output)
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// Refuse a command line (as `/proc/cmdline` holds it) that is not the
+/// constant's words in order followed by output words only.
+pub fn check(actual: &str) -> io::Result<()> {
+    let mut words = actual.split_ascii_whitespace();
+    for want in HIDDEN.split(' ') {
+        if words.next() != Some(want) {
+            return Err(invalid(format!("a command line without {want}")));
+        }
+    }
+    match words.find(|word| !is_output(word)) {
+        Some(word) => Err(invalid(format!("the command-line word {word}"))),
+        None => Ok(()),
+    }
+}
+
+#[cfg(test)]
+#[path = "cmdline_tests.rs"]
+mod tests;
