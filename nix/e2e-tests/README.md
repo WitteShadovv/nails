@@ -421,8 +421,9 @@ the private `/tmp` of the units that stop); what dhcpcd writes whenever it binds
 a lease (`eth0.lease`, `/etc/resolv.conf`), which is no stop job and falls in a
 window or a control by chance; and, for an activation with a hidden NixOS
 configuration (`--nixos-flake`), the activation's own writes to the decoy's
-`/nix/var/nix` (its store database's `db.sqlite-shm`, `temproots`). In the
-session phase: the decoy root's ext4 superblock and a journal block at a
+`/nix/var/nix` (its store database's `db.sqlite-shm`, `temproots`); and, in the
+unattended-upgrades scenario on Debian 13 and Ubuntu, which holds an apt run
+across the switch, apt's stamps in `/var/lib/apt/periodic`. In the session phase: the decoy root's ext4 superblock and a journal block at a
 power-off from the session in `session-wayback-poweroff` (after `deactivate`
 and after a plain `emergency`), `session-sleep-guard`, `session-switch-timeout`,
 `session-window-emergency` and `faults-backend-watch-planless`, and in

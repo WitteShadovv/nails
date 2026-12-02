@@ -91,7 +91,6 @@ of this changelog for that version becomes the release notes word for word, and
   without `follow_soft_reboot` or the fault tests' way out, the distribution access-time scenarios,
   the Fedora gate and the distribution oracle images do not run it (see
   [The block-write oracle](nix/e2e-tests/README.md#the-block-write-oracle)).
-
 - `decoy-persistence` judges tuned, tuned-ppd, firewalld and ABRT by how their units start them, the
   unit file and every drop-in read as the service manager loads them, those of the unit's aliases
   included, `ExecStart=` split as systemd splits it with the variables the unit sets itself
@@ -3307,9 +3306,9 @@ of this changelog for that version becomes the release notes word for word, and
 ### Known issues
 
 - A hidden session still writes to the decoy disk, as the block-write oracle of the VM tests
-  measures it on NixOS and Arch (none of these is fixed yet; the Debian 13 and Ubuntu scenarios
-  measured no write after the switch, and none of the distribution scenarios powers off from a
-  session): (1) on NixOS, a power-off from inside the session writes the decoy root's ext4
+  measures it on NixOS and Arch (none of these is fixed yet; the Debian 13, Ubuntu, Fedora 44 and
+  Fedora 45 scenarios measured no write after the switch, and none of the distribution scenarios
+  powers off from a session): (1) on NixOS, a power-off from inside the session writes the decoy root's ext4
   superblock and a journal block, as the final shutdown unmounts the decoy root that stays mounted
   read-write below the overlay, which dates the session's end: the way back powering off after
   `deactivate` and after a plain `emergency`, the sleep guard's `teardown`, the switch-timeout
@@ -3325,7 +3324,9 @@ of this changelog for that version becomes the release notes word for word, and
   decoy's own stop jobs write at a plain soft-reboot (`random-seed`, `wtmp`), stamped with the
   activation's time; dhcpcd's lease and `/etc/resolv.conf` where it binds a lease then; and an
   activation with a hidden NixOS configuration (`--nixos-flake`) writes the decoy's `/nix/var/nix`
-  (its store database's `db.sqlite-shm`, `temproots`).
+  (its store database's `db.sqlite-shm`, `temproots`). In the unattended-upgrades scenario on
+  Debian 13 and Ubuntu, which holds an apt run across the switch, the switch also writes apt's
+  stamps in `/var/lib/apt/periodic`, which a plain soft-reboot of that decoy does not.
 - The history check (`incremental-history-flush`) does not see a security module (SELinux,
   AppArmor) that keeps zsh from opening a startup file you own and may read by its mode, nor a
   program named like the command you type that zsh finds first in `PATH` (a `sudo` script in

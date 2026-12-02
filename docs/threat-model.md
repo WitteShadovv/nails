@@ -773,9 +773,9 @@ leaves none of this to chance.
 
 The VM tests count the writes to the decoy disk from the host (the block-write
 oracle, see `nix/e2e-tests/README.md`). These writes remain after the switch
-into the hidden root, on NixOS and Arch; the Debian 13 and Ubuntu 24.04 and
-26.04 scenarios measured none, and no distribution scenario powers off from a
-session:
+into the hidden root, on NixOS and Arch; the Debian 13, Ubuntu 24.04 and 26.04,
+and Fedora 44 and 45 scenarios measured none, and no distribution scenario
+powers off from a session:
 
 1. On NixOS, a power-off from inside the session writes the decoy root's ext4
    superblock and one journal block: the way back powering off after
@@ -783,8 +783,8 @@ session:
    sleep guard's `teardown`, the switch-timeout guard, the window's emergency
    power-off, and the backend watcher without a plan; in most runs a plain
    `emergency` with a disk over the hidden root (8 of the last 10), and in
-   about half of them `emergency --poweroff` (5 of 10). The decoy root stays mounted read-write below the overlay,
-   and the final shutdown unmounts it, so the superblock's write time dates the
+   about half of them `emergency --poweroff` (5 of 10). The decoy root stays
+   mounted read-write below the overlay, and the final shutdown unmounts it, so the superblock's write time dates the
    session's end.
 2. The first sector of the ESP, in `session-decoy-mount-table` (NixOS, its ESP
    behind an automount) and in Arch's smoke and records scenarios: most likely
