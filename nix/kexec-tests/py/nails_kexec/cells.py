@@ -1,0 +1,339 @@
+"""The fence lane's cells (``cells.json``): what each boots and must show.
+
+A fence-lane cell boots the hidden kernel straight into nails-init, with the
+cell's drives and its golden configuration (:mod:`nails_kexec.conf`), under
+the strict oracle from the first instruction. ``cells`` boot the hidden
+system and run the attack table, the sweep, a write to the hidden root and
+the breach; ``stops`` provoke one stop of nails-init each, which must power
+off before the hidden system with nothing written; ``ends`` end the hidden
+session one way each, which must be a power-off.
+
+The build (``nix/kexec-tests/fence-lane.nix``) reads the same file for the
+disks, kernels and initrds of each cell; this module gives the test script
+the rest: the start command, the expectation the verdict judges by, and the
+nodes the hidden kernel names each drive by.
+"""
+
+from __future__ import annotations
+
+import json
+import shlex
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from . import attacks
+from .layout import Extent, Layout
+from .verdict import GUEST_SHUTDOWN, PANIC, Expect
+
+#: The file beside this package's directory that holds the cells.
+CELLS = Path(__file__).resolve().parent.parent.parent / "cells.json"
+#: The buses a drive can sit on.
+BUSES = ("virtio-blk", "nvme", "virtio-scsi", "sd")
+#: The kernels a cell boots.
+KERNELS = ("lts", "newest")
+#: The stops nails-init must take before the hidden system.
+STOPS = (
+    "no-hidden-disk",
+    "wrong-first-bytes",
+    "truncated-conf",
+    "dm-create-word",
+    "extra-word",
+    "stray-dm",
+    "no-init",
+    "whole-disk-on-partitioned",
+)
+
+
+@dataclass(frozen=True)
+class Drive:
+    id: str
+    disk: str
+    bus: str
+    serial: str
+    hidden: bool
+
+
+@dataclass(frozen=True)
+class Cell:
+    name: str
+    #: ``cell``, ``stop`` or ``end``.
+    kind: str
+    kernel: str
+    stack: str
+    drives: tuple[Drive, ...]
+    #: Whether the run ends with the breach phase.
+    breach: bool
+    #: The attack rows that must apply.
+    required: frozenset[str]
+    #: The command-line words after the constant, before the output words.
+    words: tuple[str, ...] = ()
+    stop: str = ""
+    #: How QEMU must end.
+    end: str = GUEST_SHUTDOWN
+    #: The end row that closes the session.
+    end_row: str = "end-poweroff"
+    #: Why a stop cannot run yet; "" when it can.
+    pending: str = ""
+
+    @property
+    def hidden(self) -> Drive | None:
+        found = [d for d in self.drives if d.hidden]
+        return found[0] if found else None
+
+
+@dataclass(frozen=True)
+class Lane:
+    cmdline: str
+    output: str
+    init: str
+    #: The power-off hook the configuration names, in the hidden system's
+    #: systemd-shutdown directory.
+    hook: str
+    session: str
+    modules: dict[str, tuple[str, ...]]
+    cells: dict[str, Cell]
+
+
+def _drives(raw: list[dict[str, Any]]) -> tuple[Drive, ...]:
+    return tuple(
+        Drive(
+            str(d["id"]),
+            str(d["disk"]),
+            str(d["bus"]),
+            str(d["serial"]),
+            bool(d["hidden"]),
+        )
+        for d in raw
+    )
+
+
+def parse(payload: dict[str, Any], layout: Layout) -> Lane:
+    """The lane of the parsed ``cells.json``, checked against ``layout``."""
+    cells: dict[str, Cell] = {}
+    for name, raw in payload["cells"].items():
+        cells[name] = Cell(
+            name,
+            "cell",
+            str(raw["kernel"]),
+            str(raw["stack"]),
+            _drives(raw["drives"]),
+            bool(raw.get("breach", False)),
+            frozenset(raw.get("required") or ()),
+        )
+    for name, raw in payload.get("stops", {}).items():
+        like = cells[raw["like"]]
+        cells[name] = Cell(
+            name,
+            "stop",
+            like.kernel,
+            like.stack,
+            _drives(raw["drives"]) if "drives" in raw else like.drives,
+            False,
+            frozenset(),
+            tuple(raw.get("words") or ()),
+            str(raw["stop"]),
+            PANIC if raw.get("end") == PANIC else GUEST_SHUTDOWN,
+            "",
+            str(raw.get("pending") or ""),
+        )
+    for name, raw in payload.get("ends", {}).items():
+        like = cells[raw["like"]]
+        cells[name] = Cell(
+            name,
+            "end",
+            like.kernel,
+            like.stack,
+            like.drives,
+            False,
+            frozenset(),
+            end_row=str(raw["end"]),
+        )
+    lane = Lane(
+        str(payload["cmdline"]),
+        str(payload["output"]),
+        str(payload["init"]),
+        str(payload["hook"]),
+        str(payload["session"]),
+        {k: tuple(v) for k, v in payload["modules"].items()},
+        cells,
+    )
+    check(lane, layout)
+    return lane
+
+
+def check(lane: Lane, layout: Layout) -> None:
+    """Raise ``ValueError`` for a cell the build or the verdict cannot take."""
+    for cell in lane.cells.values():
+        if not cell.name.startswith("kexec-"):
+            raise ValueError(f"{cell.name}: a cell's name starts with kexec-")
+        if cell.kernel not in KERNELS or cell.stack not in layout.stacks:
+            raise ValueError(f"{cell.name}: an unknown kernel or stack")
+        ids = [d.id for d in cell.drives]
+        if len(set(ids)) != len(ids) or not ids:
+            raise ValueError(f"{cell.name}: drive ids must be there and differ")
+        for drive in cell.drives:
+            if drive.bus not in BUSES or drive.disk not in layout.disks:
+                raise ValueError(f"{cell.name}: {drive.id}: an unknown bus or disk")
+            holds = drive.disk in _hidden_disks(layout)
+            if drive.hidden != holds:
+                raise ValueError(f"{cell.name}: {drive.id}: hidden is not its disk's")
+        if len([d for d in cell.drives if d.hidden]) > 1:
+            raise ValueError(f"{cell.name}: two hidden drives")
+        if cell.kind != "stop" and cell.hidden is None:
+            raise ValueError(f"{cell.name}: no hidden drive")
+        if cell.kind == "stop" and cell.stop not in STOPS:
+            raise ValueError(f"{cell.name}: an unknown stop {cell.stop!r}")
+        if cell.kind == "stop" and (cell.stop == "no-hidden-disk") != (
+            cell.hidden is None
+        ):
+            raise ValueError(f"{cell.name}: only no-hidden-disk lacks the hidden drive")
+        rows = {a.name: a for a in attacks.ATTACKS}
+        for name in cell.required:
+            if name not in rows or rows[name].kind == "end":
+                raise ValueError(f"{cell.name}: requires no such row {name}")
+        if cell.end_row not in rows or rows[cell.end_row].kind != "end":
+            if cell.kind != "stop":
+                raise ValueError(f"{cell.name}: no such end row {cell.end_row}")
+
+
+def _hidden_disks(layout: Layout) -> set[str]:
+    return {
+        name
+        for name, disk in layout.disks.items()
+        if disk.content == "hidden"
+        or any(p.content == "hidden" for p in disk.partitions)
+    }
+
+
+def load(layout: Layout, path: Path = CELLS) -> Lane:
+    return parse(json.loads(path.read_text(encoding="utf-8")), layout)
+
+
+def cmdline(lane: Lane, cell: Cell) -> str:
+    """The hidden kernel's command line: the constant, the cell's own words,
+    then the output words."""
+    return " ".join([lane.cmdline, *cell.words, lane.output])
+
+
+def modules(lane: Lane, cell: Cell) -> tuple[str, ...]:
+    """The modules the cell's initrd loads, in order: zram first, the hidden
+    drive's driver chain, the crypt layers, ext4."""
+    hidden = cell.hidden or cell.drives[0]
+    chain = lane.modules[hidden.bus]
+    found: list[str] = []
+    for name in (
+        *lane.modules["first"],
+        *chain,
+        *lane.modules["crypt"],
+        *lane.modules["fs"],
+    ):
+        if name not in found:
+            found.append(name)
+    return tuple(found)
+
+
+def expect(cell: Cell, layout: Layout) -> Expect:
+    """What the cell's run must show (:mod:`nails_kexec.verdict`)."""
+    hidden = cell.hidden
+    if hidden is None:
+        # No hidden drive: every drive is a decoy drive with no extent.
+        return Expect("", Extent(0, 0), False, cell.end)
+    return Expect(
+        hidden.id,
+        layout.data_area(hidden.disk, cell.stack),
+        cell.kind != "stop",
+        cell.end,
+        layout.breach_sectors(hidden.disk, cell.stack) if cell.breach else None,
+    )
+
+
+def _device(drive: Drive, index: int) -> list[str]:
+    if drive.bus == "virtio-blk":
+        return ["-device", f"virtio-blk-pci,drive={drive.id},serial={drive.serial}"]
+    if drive.bus == "nvme":
+        return ["-device", f"nvme,drive={drive.id},serial={drive.serial}"]
+    if drive.bus == "virtio-scsi":
+        bus = f"scsi{index}"
+        return [
+            "-device",
+            f"virtio-scsi-pci,id={bus}",
+            "-device",
+            f"scsi-hd,drive={drive.id},bus={bus}.0,serial={drive.serial}",
+        ]
+    # The SD card goes on the controller's bus, which QEMU names sd-bus
+    # whatever the controller's id: the lane has one SD card per cell.
+    return ["-device", "sdhci-pci", "-device", f"sd-card,drive={drive.id}"]
+
+
+def start_command(
+    lane: Lane,
+    cell: Cell,
+    qemu: str,
+    kernel: str,
+    initrd: str,
+    images: dict[str, str],
+    paused: bool = False,
+) -> str:
+    """The QEMU command the driver starts the cell with (``create_machine``):
+    the hidden kernel with the cell's initrd and command line, each drive
+    from ``images`` (by id) with ``discard=unmap``, no default devices, and a
+    pause at the guest's power-off so the window can be read; ``paused``
+    holds the first instruction until the window lets QEMU run (``-S``). The
+    driver adds its sockets, ``-no-reboot`` and the serial console."""
+    argv = [
+        qemu,
+        "-machine",
+        "q35,accel=kvm:tcg",
+        "-cpu",
+        "max",
+        "-m",
+        "2048",
+        "-smp",
+        "2",
+        "-nodefaults",
+        "-action",
+        "shutdown=pause",
+        "-kernel",
+        kernel,
+        "-initrd",
+        initrd,
+        "-append",
+        cmdline(lane, cell),
+    ]
+    if paused:
+        argv.append("-S")
+    for index, drive in enumerate(cell.drives):
+        argv += [
+            "-drive",
+            f"file={images[drive.id]},if=none,id={drive.id},format=qcow2,discard=unmap",
+        ]
+        argv += _device(drive, index)
+    return shlex.join(argv)
+
+
+def guest_nodes(cell: Cell) -> dict[str, str]:
+    """The whole-disk node the hidden kernel gives each drive, by id: virtio
+    disks in their order on the command line, the first NVMe controller's
+    namespace, SCSI disks and the first SD card."""
+    found: dict[str, str] = {}
+    letters = iter("abcdefgh")
+    scsi = iter("abcdefgh")
+    nvme = 0
+    for drive in cell.drives:
+        if drive.bus == "virtio-blk":
+            found[drive.id] = f"/dev/vd{next(letters)}"
+        elif drive.bus == "nvme":
+            found[drive.id] = f"/dev/nvme{nvme}n1"
+            nvme += 1
+        elif drive.bus == "virtio-scsi":
+            found[drive.id] = f"/dev/sd{next(scsi)}"
+        else:
+            found[drive.id] = "/dev/mmcblk0"
+    return found
+
+
+def partition_node(disk: str, number: int) -> str:
+    """The node of partition ``number`` of the whole-disk node ``disk``."""
+    separator = "p" if disk[-1].isdigit() else ""
+    return f"{disk}{separator}{number}"

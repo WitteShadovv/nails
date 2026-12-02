@@ -63,6 +63,17 @@ class PlanTest(unittest.TestCase):
         )
         self.assertEqual(found.noproviders, ["mtd", "rpmb"])
 
+    def test_a_root_takes_the_first_of_its_names_the_kernel_has(self) -> None:
+        index = initrd_modules.Index.parse(BUILTIN, DEP)
+        found = initrd_modules.plan(index, ["aes_generic|dm_crypt|virtio_blk"])
+        self.assertEqual(
+            found.modules,
+            ["kernel/drivers/md/dm-mod.ko.xz", "kernel/drivers/md/dm-crypt.ko.xz"],
+        )
+        self.assertEqual(initrd_modules.plan(index, ["nvme|loop"]).modules, [])
+        with self.assertRaisesRegex(ValueError, "no module nvme|aes"):
+            initrd_modules.plan(index, ["nvme|aes"])
+
     def test_a_module_the_disk_needs_and_the_kernel_lacks_is_an_error(self) -> None:
         index = initrd_modules.Index.parse(BUILTIN, DEP)
         with self.assertRaisesRegex(ValueError, "no module nvme"):
