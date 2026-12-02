@@ -11,10 +11,12 @@
 //! a fake that records each act, so a test sees every power action and every
 //! block and device-mapper request instead of making it.
 
+use nails_fence::sysfs::DevNum;
 use rustix::mount::MountFlags;
 use std::fmt;
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 /// Why nails-init stops. The console line names only its number, so it
 /// tells an onlooker nothing about the hidden volume.
@@ -126,6 +128,16 @@ pub trait Kernel {
     fn move_mount(&self, from: &Path, to: &Path) -> io::Result<()>;
     /// `finit_module(2)` of the module file at `path`, with no parameters.
     fn load_module(&self, path: &Path) -> io::Result<()>;
+    /// Make the node `name` of the block (or character) device `dev` in
+    /// `dir`: its path.
+    fn node(&self, dir: &Path, name: &str, block: bool, dev: DevNum) -> io::Result<PathBuf>;
+    /// Fill `buf` from the block device `node` at byte `offset`.
+    fn read_at(&self, node: &Path, offset: u64, buf: &mut [u8]) -> io::Result<()>;
+    /// `BLKRRPART` on the whole disk `node`: sysfs then shows every
+    /// partition its table holds.
+    fn rescan(&self, node: &Path) -> io::Result<()>;
+    /// Wait for `time`.
+    fn sleep(&self, time: Duration);
 }
 
 /// Stop for `why`: say its number, sync and power off.
