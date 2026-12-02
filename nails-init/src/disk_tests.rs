@@ -1,0 +1,170 @@
+// SPDX-FileCopyrightText: 2025-2026 WitteShadovv
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+use super::*;
+use crate::mounts::NAILS;
+use crate::tests_fake::{Fake, conf, dev, first};
+
+/// A fake with the tests' disks and nails-init's directory.
+fn fake() -> Fake {
+    let fake = Fake::new();
+    std::fs::create_dir_all(at(&fake, NAILS)).unwrap();
+    fake.disks();
+    fake
+}
+
+fn sleeps(fake: &Fake) -> usize {
+    fake.log().iter().filter(|line| line.starts_with("sleep ")).count()
+}
+
+#[test]
+fn the_hidden_disk_is_found_by_its_partition_and_first_bytes() {
+    let fake = fake();
+    let hidden = find(&fake, &conf()).unwrap();
+    assert_eq!(hidden.disk, dev(253, 0));
+    assert_eq!(hidden.range.span(), Span { start: 1050624, len: 2097152 });
+    let read = format!("read 253:0 {}", 1050624 * 512);
+    assert_eq!(fake.log(), ["mknod b253:0 run/nails/b253:0", &read]);
+}
+
+#[test]
+fn whole_disks_are_those_with_hardware_and_no_parent() {
+    let fake = fake();
+    let disks = whole_disks(&sysfs(&fake)).unwrap();
+    assert_eq!(disks, [dev(11, 0), dev(253, 0), dev(253, 16)]);
+}
+
+#[test]
+fn no_disk_with_the_bytes_is_no_disk_after_thirty_seconds() {
+    let fake = fake();
+    let mut other = conf();
+    other.first[4095] ^= 1;
+    assert_eq!(find(&fake, &other), Err(Why::NoDisk));
+    assert_eq!(sleeps(&fake), 299);
+    assert!(fake.log().iter().all(|line| !line.starts_with("sleep ") || line == "sleep 100ms"));
+}
+
+#[test]
+fn a_disk_that_comes_later_is_found() {
+    let fake = Fake::new();
+    std::fs::create_dir_all(at(&fake, NAILS)).unwrap();
+    fake.on_sleep(|fake, count| {
+        if count == 3 {
+            fake.disks();
+        }
+    });
+    assert_eq!(find(&fake, &conf()).unwrap().disk, dev(253, 0));
+    assert_eq!(sleeps(&fake), 3);
+}
+
+/// A second disk like `vda`, at 253:32.
+fn clone(fake: &Fake) {
+    fake.block("pci0/virtio3/block/vdc", dev(253, 32), 4194304, true, None);
+    fake.block("pci0/virtio3/block/vdc/vdc2", dev(253, 34), 3143680, false, Some((2, 1050624)));
+    fake.hold(dev(253, 32), 1050624 * 512, first());
+}
+
+#[test]
+fn two_disks_with_the_range_stop_at_once() {
+    let fake = fake();
+    clone(&fake);
+    assert_eq!(find(&fake, &conf()), Err(Why::TwoDisks));
+    assert_eq!(sleeps(&fake), 0);
+}
+
+#[test]
+fn a_disk_that_cannot_be_read_decides_nothing() {
+    let fake = fake();
+    clone(&fake);
+    fake.fail("read 253:32");
+    assert_eq!(find(&fake, &conf()), Err(Why::NoDisk));
+}
+
+#[test]
+fn another_partition_or_capacity_is_no_match() {
+    for edit in [
+        |c: &mut nails_fence::conf::Conf| c.disk.partition = 1,
+        |c: &mut nails_fence::conf::Conf| c.disk.partition = 3,
+        |c: &mut nails_fence::conf::Conf| c.disk.capacity += 1,
+    ] {
+        let fake = fake();
+        let mut other = conf();
+        edit(&mut other);
+        assert_eq!(find(&fake, &other), Err(Why::NoDisk));
+        assert!(fake.log().iter().all(|line| !line.starts_with("read ")), "{:?}", fake.log());
+    }
+}
+
+#[test]
+fn a_range_one_sector_outside_its_partition_is_no_match() {
+    // vda2 is sectors 1050624 to 4194303.
+    for (start, len, inside) in [
+        (1050623, 2097152, false),
+        (1050624, 3143681, false),
+        (1050624, 3143680, true),
+        (4194303, 1, true),
+        (4194303, 2, false),
+    ] {
+        let fake = fake();
+        fake.hold(dev(253, 0), start * 512, first());
+        let mut other = conf();
+        other.disk.start = start;
+        other.disk.len = len;
+        let found = find(&fake, &other);
+        assert_eq!(found.is_ok(), inside, "{start} {len}: {found:?}");
+    }
+}
+
+#[test]
+fn a_whole_disk_range_needs_a_disk_without_partitions() {
+    let partitioned = fake();
+    let mut whole = conf();
+    whole.disk =
+        nails_fence::conf::Disk { capacity: 4194304, partition: 0, start: 1050624, len: 1024 };
+    assert_eq!(find(&partitioned, &whole), Err(Why::NoDisk));
+
+    let bare = fake();
+    bare.hold(dev(253, 16), 2048 * 512, first());
+    whole.disk =
+        nails_fence::conf::Disk { capacity: 2097152, partition: 0, start: 2048, len: 4096 };
+    let hidden = find(&bare, &whole).unwrap();
+    assert_eq!(hidden.disk, dev(253, 16));
+    let log = bare.log();
+    assert_eq!(log[..2], ["mknod b253:16 run/nails/b253:16", "rescan 253:16"]);
+}
+
+#[test]
+fn a_whole_disk_whose_table_appears_at_the_rescan_is_no_match() {
+    let fake = fake();
+    fake.hold(dev(253, 16), 2048 * 512, first());
+    let mut whole = conf();
+    whole.disk =
+        nails_fence::conf::Disk { capacity: 2097152, partition: 0, start: 2048, len: 4096 };
+    // The partition the rescan shows: sysfs holds it from the start here.
+    fake.block("pci0/virtio2/block/vdb/vdb1", dev(253, 17), 2048, false, Some((1, 2048)));
+    assert_eq!(find(&fake, &whole), Err(Why::NoDisk));
+    let fake2 = fake_with_failing_rescan();
+    assert_eq!(find(&fake2.0, &fake2.1), Err(Why::NoDisk));
+}
+
+/// A whole-disk range on `vdb` whose rescan fails: it decides nothing.
+fn fake_with_failing_rescan() -> (Fake, nails_fence::conf::Conf) {
+    let fake = fake();
+    fake.hold(dev(253, 16), 2048 * 512, first());
+    fake.fail_with("rescan 253:16", libc::EBUSY);
+    let mut whole = conf();
+    whole.disk =
+        nails_fence::conf::Disk { capacity: 2097152, partition: 0, start: 2048, len: 4096 };
+    (fake, whole)
+}
+
+#[test]
+fn the_baseline_holds_the_disk_s_and_d0_s_counters() {
+    let fake = fake();
+    fake.block("virtual/block/dm-0", dev(254, 0), 2097152, false, None);
+    baseline(&fake, dev(253, 0), dev(254, 0)).unwrap();
+    let stat = "1        0        8        0        0        0        0        0        0        0        0";
+    let text = std::fs::read_to_string(at(&fake, BASELINE)).unwrap();
+    assert_eq!(text, format!("253:0 {stat}\n254:0 {stat}\n"));
+    assert_eq!(baseline(&fake, dev(253, 0), dev(254, 9)), Err(Why::Baseline));
+}
