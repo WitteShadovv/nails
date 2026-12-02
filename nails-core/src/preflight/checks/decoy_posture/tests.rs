@@ -1683,3 +1683,48 @@ fn a_non_numeric_proc_entry_is_not_read_as_a_process() {
     );
     assert!(!result.message().contains("rsyslog"), "{result:?}");
 }
+
+/// The decoy's unit files are read through no link onto the hidden volume:
+/// an enabled auditd whose unit file lies there is one NAILS cannot tell
+/// about, which counts, and its file is not read.
+#[test]
+fn a_unit_file_on_the_hidden_volume_is_not_read() {
+    let tmp = amnesic_tree();
+    let root = tmp.path();
+    write(root, "mnt/data/auditd.service", AUDITD_UNIT);
+    link(
+        root,
+        "usr/lib/systemd/system/auditd.service",
+        "../../../../mnt/data/auditd.service",
+    );
+    link(
+        root,
+        "etc/systemd/system/multi-user.target.wants/auditd.service",
+        "/usr/lib/systemd/system/auditd.service",
+    );
+    let result = DecoyPersistenceCheck::new(false, false)
+        .with_root(root)
+        .with_hidden_root(root.join("mnt/data"))
+        .run(&RealFilesystem)
+        .unwrap();
+    assert!(result.is_fail(), "{result:?}");
+    // NAILS cannot tell what the unit says, so it counts: read, the unit
+    // would say the service manager starts it.
+    assert!(
+        result.message().contains(
+            "auditd is enabled, though it does not run now, and NAILS cannot tell whether the \
+             service manager starts it again"
+        ),
+        "{result:?}"
+    );
+    assert!(
+        result.message().contains("leads onto the hidden volume"),
+        "{result:?}"
+    );
+    assert!(
+        !result
+            .message()
+            .contains("auditd is enabled, though it does not run now: the service manager"),
+        "{result:?}"
+    );
+}
