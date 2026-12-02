@@ -7,8 +7,9 @@
 # package databases, the rows of its Nix store database the forensic oracle
 # reads, systemd units and configuration, display-manager and NixOS
 # configuration, apt's configuration, udev's records, raw disks, the
-# requests a window sends the engine's root helper, and the time zone files and
-# timestamps NAILS reads.
+# requests a window sends the engine's root helper, the time zone files and
+# timestamps NAILS reads, and the configuration the kexec entry hands to its
+# RAM disk.
 # docs/testing-strategy.md says how to run a target; .clusterfuzzlite/ builds
 # them for CI.
 #
@@ -34,6 +35,8 @@ rustix = { version = "1", features = ["fs"] }
 nails-api = { path = "../nails-api" }
 nails-base = { path = "../nails-base", features = ["test-support"] }
 nails-core = { path = "../nails-core" }
+# The kexec entry's configuration format, which the nails_conf target reads.
+nails-fence = { path = "../nails-fence" }
 nails-forensics = { path = "../nails-forensics" }
 nails-oracle = { path = "../nails-oracle" }
 nails-platform = { path = "../nails-platform" }
@@ -234,6 +237,13 @@ bench = false
 [[bin]]
 name = "time_text"
 path = "fuzz_targets/time_text.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "nails_conf"
+path = "fuzz_targets/nails_conf.rs"
 test = false
 doc = false
 bench = false

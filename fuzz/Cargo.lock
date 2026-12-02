@@ -595,6 +595,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "nails-fence"
+version = "0.3.0-rc.3"
+dependencies = [
+ "libc",
+ "rustix",
+]
+
+[[package]]
 name = "nails-forensics"
 version = "0.3.0-rc.3"
 dependencies = [
@@ -617,6 +625,7 @@ dependencies = [
  "nails-api",
  "nails-base",
  "nails-core",
+ "nails-fence",
  "nails-forensics",
  "nails-oracle",
  "nails-platform",
