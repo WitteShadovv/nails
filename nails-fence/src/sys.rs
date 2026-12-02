@@ -13,7 +13,7 @@ use crate::dm::Control;
 use crate::program::{Insn, PROGRAM_NAME};
 use rustix::fd::{AsFd, AsRawFd, BorrowedFd, FromRawFd, OwnedFd};
 use rustix::fs::{Mode, OFlags};
-use rustix::ioctl::{Getter, Setter, ioctl, opcode};
+use rustix::ioctl::{Getter, NoArg, Setter, ioctl, opcode};
 use std::ffi::CStr;
 use std::io;
 use std::mem::{offset_of, size_of};
@@ -174,6 +174,15 @@ pub fn blk_ro(dev: BorrowedFd<'_>) -> io::Result<bool> {
     // the Getter passes.
     let ro = unsafe { ioctl(dev, Getter::<{ opcode::none(BLK, 94) }, libc::c_int>::new()) }?;
     Ok(ro != 0)
+}
+
+/// `BLKRRPART`: read the partition table of the whole disk open as `dev`
+/// again, so that sysfs shows every partition the disk holds once it
+/// returns. It reads the disk and writes nothing to it.
+#[allow(unsafe_code)]
+pub fn blk_rescan(dev: BorrowedFd<'_>) -> io::Result<()> {
+    // SAFETY: BLKRRPART (`_IO(0x12, 95)`) passes no argument.
+    unsafe { ioctl(dev, NoArg::<{ opcode::none(BLK, 95) }>::new()) }.map_err(io::Error::from)
 }
 
 /// `BLKGETSIZE64`: the size in bytes of the block device open as `dev`.

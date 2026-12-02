@@ -32,6 +32,7 @@
     )
 )]
 
+pub mod disk;
 pub mod exit;
 pub mod guard;
 pub mod modules;
@@ -39,6 +40,7 @@ pub mod mounts;
 
 use exit::Kernel;
 use nails_fence::devices::{self, Majors};
+use nails_fence::sysfs::{DevNum, Sysfs};
 use std::io;
 use std::path::PathBuf;
 
@@ -50,6 +52,23 @@ pub(crate) fn at(k: &impl Kernel, path: &str) -> PathBuf {
 /// The majors the kernel has registered now, by `/proc/devices`.
 pub(crate) fn majors(k: &impl Kernel) -> io::Result<Majors> {
     devices::parse(&std::fs::read_to_string(at(k, "/proc/devices"))?)
+}
+
+/// The kernel's sysfs.
+pub(crate) fn sysfs(k: &impl Kernel) -> Sysfs {
+    Sysfs { root: at(k, "/sys") }
+}
+
+/// nails-init's node of the block (or character) device `dev`, in
+/// `/run/nails`, made the first time it is asked for.
+pub(crate) fn node(k: &impl Kernel, block: bool, dev: DevNum) -> io::Result<PathBuf> {
+    let dir = at(k, mounts::NAILS);
+    let name = format!("{}{dev}", if block { 'b' } else { 'c' });
+    let path = dir.join(&name);
+    if path.try_exists()? {
+        return Ok(path);
+    }
+    k.node(&dir, &name, block, dev)
 }
 
 #[cfg(test)]
