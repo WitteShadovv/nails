@@ -207,6 +207,10 @@ fn the_self_test_passes_a_sound_fence_and_never_writes() {
     }
     assert!(log.contains(&"open b254:1".to_string()), "{log:?}");
     assert!(log.contains(&"mknod c244:0 run/nails/n244".to_string()), "{log:?}");
+    // The variable store is probed read-only: MS_RDONLY (0x1), MS_NOSUID
+    // (0x2), MS_NODEV (0x4) and MS_NOEXEC (0x8).
+    let efivars = "mount efivarfs efivarfs run/nails/efivars 0xf ".to_string();
+    assert!(log.contains(&efivars), "{log:?}");
 }
 
 #[test]

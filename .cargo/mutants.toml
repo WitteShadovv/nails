@@ -111,7 +111,29 @@ exclude_re = [
     'nails-fence/src/dm\.rs:\d+:\d+: replace \| with \^ in table$',
     'nails-fence/src/conf\.rs:\d+:\d+: replace \| with \^ in unhex$',
 
+    # nails-init joins mount and open flags of distinct bits, where `^` gives
+    # what `|` gives: the specials' MS_NOSUID, MS_NODEV and MS_NOEXEC, the
+    # self-test's read-only efivarfs mount, and the opens of the hidden root
+    # and the files in it (O_PATH, O_DIRECTORY, O_NOFOLLOW, O_RDONLY, which
+    # is 0, and O_CLOEXEC).
+    'nails-init/src/mounts\.rs:\d+:\d+: replace \| with \^ in specials$',
+    'nails-init/src/fence\.rs:\d+:\d+: replace \| with \^ in self_test$',
+    'nails-init/src/hook\.rs:\d+:\d+: replace \| with \^ in same_binary$',
+    'nails-init/src/posture\.rs:\d+:\d+: replace \| with \^ in refuse_masks$',
+
     # --- Near-equivalent ---
+
+    # The byte compare of the hidden root's copies of nails-init opens the
+    # hidden root with O_PATH | O_DIRECTORY | O_CLOEXEC and each file in it
+    # with O_RDONLY | O_CLOEXEC, and refuse_masks opens the hidden root with
+    # O_PATH | O_NOFOLLOW | O_CLOEXEC and O_DIRECTORY. `&` in place of a `|`
+    # there drops O_CLOEXEC, O_PATH or O_DIRECTORY: the descriptor is dropped
+    # before nails-init executes anything, a directory opens read-only as it
+    # opens with O_PATH, and a hidden root that is no directory fails all the
+    # same at the openat2 that follows, where a file cannot stand as the
+    # directory. No test can tell them apart.
+    'nails-init/src/hook\.rs:\d+:\d+: replace \| with & in same_binary$',
+    'nails-init/src/posture\.rs:116:\d+: replace \| with & in refuse_masks$',
 
     # walk(), which on_the_way and a remembering view run, reads a link with
     # read_link right after mount_root said the place is one. That read
