@@ -148,8 +148,9 @@ jobs:
       # dispatch or a call (which sets MODE_INPUT) asked for its tests.
       # CACHE_INPUT is empty for the events that have no inputs, which use
       # the cache. The Rust paths are what flake.nix builds the binary from
-      # (sourceFiles): the crates it links, nails-oracle's manifest alone,
-      # .cargo/, the workspace manifest and lock and the toolchain pin;
+      # (sourceFiles): the crates it links, the manifests alone of
+      # nails-fence, nails-init and nails-oracle, .cargo/, the workspace
+      # manifest and lock and the toolchain pin;
       # ci/tests checks every crate of the workspace against them.
       - name: Select mode, runner, tests, cache and base revision
         id: select
@@ -189,7 +190,7 @@ jobs:
           fi
 
           if [ -z "$MODE_INPUT" ] && { [ "$EVENT_NAME" = pull_request ] || [ "$EVENT_NAME" = push ]; }; then
-            relevant='^(nails-api/|nails-base/|nails-core/|nails-cli/|nails-forensics/|nails-oracle/Cargo\.toml$|nails-platform/|nails-session/|nails-teardown/|\.cargo/|nix/|ci/e2e/|\.github/actions/setup-nix/|\.github/workflows/e2e\.yml$|scripts/run-e2e-tests\.sh$|flake\.(nix|lock)$|Cargo\.(toml|lock)$|rust-toolchain\.toml$)'
+            relevant='^(nails-api/|nails-base/|nails-core/|nails-cli/|nails-fence/Cargo\.toml$|nails-forensics/|nails-init/Cargo\.toml$|nails-oracle/Cargo\.toml$|nails-platform/|nails-session/|nails-teardown/|\.cargo/|nix/|ci/e2e/|\.github/actions/setup-nix/|\.github/workflows/e2e\.yml$|scripts/run-e2e-tests\.sh$|flake\.(nix|lock)$|Cargo\.(toml|lock)$|rust-toolchain\.toml$)'
             # An unknown base (new branch, force push) counts as a change.
             if [ -n "$base" ] && ! git diff --name-only "$base" HEAD | grep -qE "$relevant"; then
               echo "No change under the E2E paths since $base; nothing to test."
