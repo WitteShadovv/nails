@@ -34,6 +34,15 @@
 
 pub mod exit;
 pub mod guard;
+pub mod mounts;
+
+use exit::Kernel;
+use std::path::PathBuf;
+
+/// `path`, absolute in the RAM disk, below the kernel's root.
+pub(crate) fn at(k: &impl Kernel, path: &str) -> PathBuf {
+    k.root().join(path.trim_start_matches('/'))
+}
 
 #[cfg(test)]
 mod tests_fake;
