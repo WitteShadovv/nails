@@ -444,6 +444,55 @@ fn a_label_after_a_name_right_after_a_block_comment_counts() {
     );
 }
 
+/// The label of a filesystem or swap entry and `encrypted.label` count
+/// written as an indented string too, as Nix reads one: past the spaces it
+/// strips in front of the text and with its escapes read. Nix 2.35 reads
+/// each of these as the label `secrets` or the mapping `data`.
+#[test]
+fn a_label_written_as_an_indented_string_counts() {
+    let sysfs = with_udev(luks_on_a_partition());
+    for (content, text, kind) in [
+        (
+            "{ fileSystems.\"/x\" = { label = ''secrets''; fsType = \"ext4\"; }; }",
+            "secrets",
+            ReferenceKind::Storage,
+        ),
+        (
+            "{ fileSystems.\"/x\".label = ''  secrets''; }",
+            "secrets",
+            ReferenceKind::Storage,
+        ),
+        (
+            "{ swapDevices = [ { label = ''secr''\\ets''; } ]; }",
+            "secr''\\ets",
+            ReferenceKind::Storage,
+        ),
+        (
+            "{ fileSystems.\"/x\".encrypted.label = ''data''; }",
+            "data",
+            ReferenceKind::MapperName,
+        ),
+        (
+            "{ boot.initrd.luks.devices.vault.name = ''data''; }",
+            "data",
+            ReferenceKind::MapperName,
+        ),
+    ] {
+        let found = scan(&sysfs, None, content);
+        assert_eq!(shown(&found.references), [(1, text, kind)], "{content}");
+    }
+    // Another text passes: a blank after the label, a tab in front of it,
+    // which Nix keeps, and a quote, which `'''` leaves in front of it.
+    for content in [
+        "{ fileSystems.\"/x\".label = ''secrets ''; }",
+        "{ fileSystems.\"/x\".label = ''\tsecrets''; }",
+        "{ fileSystems.\"/x\".encrypted.label = '''data''; }",
+    ] {
+        let found = scan(&sysfs, None, content);
+        assert!(found.is_clean(), "{content}: {found:?}");
+    }
+}
+
 /// A name of the hidden volume written with an escape counts as it does written out, as Nix reads it: its mount point, its
 /// device, a link and a label of its storage, and its mapping's name in a
 /// `luks.devices` entry, in an `inherit` there, as `encrypted.label`, as a
