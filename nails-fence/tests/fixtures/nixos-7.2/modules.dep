@@ -1,0 +1,23 @@
+kernel/arch/x86/events/amd/power.ko.xz:
+kernel/arch/x86/events/amd/amd-uncore.ko.xz:
+kernel/arch/x86/events/intel/intel-uncore.ko.xz:
+kernel/arch/x86/events/intel/intel-cstate.ko.xz:
+kernel/arch/x86/events/rapl.ko.xz:
+kernel/arch/x86/kernel/cpu/mce/mce-inject.ko.xz:
+kernel/arch/x86/kernel/msr.ko.xz:
+kernel/arch/x86/kernel/cpuid.ko.xz:
+kernel/arch/x86/crypto/twofish-x86_64.ko.xz: kernel/crypto/twofish_common.ko.xz
+kernel/arch/x86/crypto/twofish-x86_64-3way.ko.xz: kernel/arch/x86/crypto/twofish-x86_64.ko.xz kernel/crypto/twofish_common.ko.xz
+kernel/drivers/iommu/iommufd/iommufd.ko.xz:
+kernel/drivers/misc/rpmb-core.ko.xz:
+kernel/drivers/scsi/scsi_mod.ko.xz: kernel/drivers/scsi/scsi_common.ko.xz
+kernel/drivers/scsi/scsi_common.ko.xz:
+kernel/drivers/scsi/sg.ko.xz: kernel/drivers/scsi/scsi_mod.ko.xz kernel/drivers/scsi/scsi_common.ko.xz
+kernel/drivers/nvme/common/nvme-auth.ko.xz:
+kernel/drivers/nvme/common/nvme-keyring.ko.xz:
+kernel/drivers/nvme/host/nvme-core.ko.xz: kernel/drivers/nvme/common/nvme-keyring.ko.xz kernel/drivers/nvme/common/nvme-auth.ko.xz
+kernel/drivers/mmc/core/mmc_core.ko.xz:
+kernel/drivers/mmc/core/mmc_block.ko.xz: kernel/drivers/misc/rpmb-core.ko.xz kernel/drivers/mmc/core/mmc_core.ko.xz
+kernel/drivers/mtd/mtd.ko.xz:
+kernel/drivers/uio/uio.ko.xz:
+kernel/drivers/vfio/vfio.ko.xz: kernel/drivers/iommu/iommufd/iommufd.ko.xz
