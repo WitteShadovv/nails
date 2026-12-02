@@ -25,8 +25,9 @@
 
 use nails_init::exit::Kernel;
 use nails_init::guard::{self, Facts, Mode};
+use rustix::mount::MountFlags;
 use rustix::system::RebootCommand;
-use std::ffi::OsString;
+use std::ffi::{CString, OsString};
 use std::io::{self, Write};
 use std::path::Path;
 
@@ -55,6 +56,22 @@ impl Kernel for Real {
         loop {
             std::thread::park();
         }
+    }
+
+    fn mount(
+        &self,
+        source: &str,
+        target: &Path,
+        fstype: &str,
+        flags: MountFlags,
+        data: &str,
+    ) -> io::Result<()> {
+        let data = CString::new(data)?;
+        Ok(rustix::mount::mount(source, target, fstype, flags, data.as_c_str())?)
+    }
+
+    fn move_mount(&self, from: &Path, to: &Path) -> io::Result<()> {
+        Ok(rustix::mount::mount_move(from, to)?)
     }
 }
 

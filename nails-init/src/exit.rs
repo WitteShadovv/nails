@@ -11,7 +11,9 @@
 //! a fake that records each act, so a test sees every power action and every
 //! block and device-mapper request instead of making it.
 
+use rustix::mount::MountFlags;
 use std::fmt;
+use std::io;
 use std::path::Path;
 
 /// Why nails-init stops. The console line names only its number, so it
@@ -111,6 +113,17 @@ pub trait Kernel {
     fn say(&self, line: &str);
     /// `sync()`, then `reboot(RB_POWER_OFF)`, then wait for ever.
     fn halt(&self) -> !;
+    /// `mount(2)` of `source`, a filesystem of type `fstype`, on `target`.
+    fn mount(
+        &self,
+        source: &str,
+        target: &Path,
+        fstype: &str,
+        flags: MountFlags,
+        data: &str,
+    ) -> io::Result<()>;
+    /// Move the mount at `from`, with every mount below it, to `to`.
+    fn move_mount(&self, from: &Path, to: &Path) -> io::Result<()>;
 }
 
 /// Stop for `why`: say its number, sync and power off.
