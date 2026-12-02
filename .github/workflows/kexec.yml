@@ -1,0 +1,205 @@
+name: Kexec lane
+
+# The fence lane of the kexec harness (nix/kexec-tests). Each cell of
+# cells.json boots the hidden kernel straight into nails-init with the cell's
+# drives, under the harness's strict oracle from the first instruction, and
+# fails on any byte written outside the hidden data area, on any attack the
+# fence lets through and on any end that is not a power-off (ci/kexec.py,
+# nix/kexec-tests/README.md). It tests an unreleased preview; no release
+# contains nails-init.
+#
+#   push of a branch     four cells in turn, when the push changes what the
+#   but main             cells are built from: successive runs walk the lane
+#   pull request         every cell, with the 'kexec' label (the final head's
+#   to main or next      run); without it nothing, since its pushes ran their
+#                        cells in turn
+#   dispatch             every cell, four in turn, or the cells named;
+#                        next-nightly.yml dispatches every cell on next
+#
+# A failed cell runs again at most once, and only when its log shows that no
+# oracle window opened: a run with a finding or an oracle error is never
+# retried (ci/e2e/run.py). kexec-result is the status of a run.
+
+on:
+  push:
+    branches-ignore: [main]
+    # What the cells are built from: the two crates, the harness, the oracle
+    # core it imports, the runner, the flake and the lock, the toolchain pin
+    # and this workflow with the action it sets Nix up with.
+    paths:
+      - "nails-fence/**"
+      - "nails-init/**"
+      - "nix/kexec-tests/**"
+      - "nix/e2e-tests/py/**"
+      - "ci/kexec.py"
+      - "ci/e2e/run.py"
+      - "flake.nix"
+      - "flake.lock"
+      - "Cargo.lock"
+      - "rust-toolchain.toml"
+      - ".github/workflows/kexec.yml"
+      - ".github/actions/setup-nix/**"
+  pull_request:
+    branches: [main, next]
+    # 'labeled' lets the kexec label take effect without a new push.
+    types: [opened, synchronize, reopened, labeled]
+  workflow_dispatch:
+    inputs:
+      cells:
+        description: >-
+          all, rotating (four cells in turn) or the names of cells, separated
+          by spaces
+        type: string
+        default: all
+
+permissions:
+  contents: read
+
+concurrency:
+  # A new push supersedes the cells of the push before it, and a pull
+  # request's runs share a group. A run for a label other than 'kexec' tests
+  # nothing and gets a group of its own, so it cannot cancel one that tests.
+  # A dispatch, the nightly one included, waits instead.
+  group: kexec-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}${{ github.event_name == 'pull_request' && github.event.action == 'labeled' && github.event.label.name != 'kexec' && format('-{0}', github.run_id) || '' }}
+  cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' }}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  plan:
+    name: Plan
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    outputs:
+      run: ${{ steps.select.outputs.run }}
+      matrix: ${{ steps.select.outputs.matrix }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      - name: Select the cells
+        id: select
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          EVENT_ACTION: ${{ github.event.action }}
+          EVENT_LABEL: ${{ github.event.label.name }}
+          LABELLED: ${{ contains(github.event.pull_request.labels.*.name, 'kexec') }}
+          CELLS_INPUT: ${{ inputs.cells }}
+          RUN_NUMBER: ${{ github.run_number }}
+        run: |
+          set -euo pipefail
+          cells=
+          case "$EVENT_NAME" in
+            workflow_dispatch) cells=${CELLS_INPUT:-all} ;;
+            push) cells=rotating ;;
+            pull_request)
+              if [ "$LABELLED" = true ] && { [ "$EVENT_ACTION" != labeled ] || [ "$EVENT_LABEL" = kexec ]; }; then
+                cells=all
+              fi
+              ;;
+          esac
+          if [ -z "$cells" ]; then
+            echo "run=false" >> "$GITHUB_OUTPUT"
+            echo "No 'kexec' label: the pushes of this pull request ran their cells in turn."
+            exit 0
+          fi
+          read -ra spec <<< "$cells"
+          matrix=$(python3 -m ci.kexec plan "${spec[@]}" --key "$RUN_NUMBER" --format github-matrix)
+          {
+            echo "run=true"
+            echo "matrix=$matrix"
+          } >> "$GITHUB_OUTPUT"
+          {
+            echo "## Kexec lane ($cells)"
+            echo
+            jq -r '.include[] | "- `\(.cell)`"' <<< "$matrix"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  cell:
+    name: ${{ matrix.cell }}
+    needs: plan
+    if: needs.plan.outputs.run == 'true'
+    runs-on: ubuntu-26.04
+    # A cell takes a few minutes once its disks are built; building the
+    # hidden systems' images and volumes in a build VM takes longer.
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      # install-nix-action (inside setup-nix) opens /dev/kvm to the runner
+      # user; the cells and the build VMs that make their volumes need it.
+      - name: Set up Nix
+        uses: ./.github/actions/setup-nix
+        with:
+          # Trusted events push what they built, so later runs substitute the
+          # hidden systems, their volumes and the drivers.
+          cachix-auth-token: ${{ secrets.CACHIX_AUTH_TOKEN }} # zizmor: ignore[secrets-outside-env]
+
+      # --job-timeout is this job's timeout-minutes: the run ends five
+      # minutes before it, so a cell that hangs fails by name with its log.
+      - name: Run the cell
+        env:
+          CELL: ${{ matrix.cell }}
+        run: |
+          set -euo pipefail
+          df -h / "$RUNNER_TEMP" || true
+          python3 -m ci.kexec run "$CELL" \
+            --retries 1 \
+            --job-timeout 90 \
+            --log-dir "$RUNNER_TEMP/kexec-logs" \
+            --summary "$GITHUB_STEP_SUMMARY" \
+            --heading "Kexec cell $CELL" \
+            --github
+
+      # The log of a failed cell, of the failed attempt of a cell that passed
+      # on its retry, and the strict oracle's lines of every cell
+      # (<cell>.block-writes.txt).
+      - name: Upload logs
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: kexec-logs-${{ matrix.cell }}
+          path: ${{ runner.temp }}/kexec-logs/
+          if-no-files-found: ignore
+          retention-days: 14
+
+  kexec-result:
+    name: kexec-result
+    needs: [plan, cell]
+    if: always()
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+
+    steps:
+      - name: Check the outcome
+        env:
+          PLAN_RESULT: ${{ needs.plan.result }}
+          RUN: ${{ needs.plan.outputs.run }}
+          CELL_RESULT: ${{ needs.cell.result }}
+        run: |
+          echo "plan: $PLAN_RESULT, run: ${RUN:-unknown}, cells: $CELL_RESULT"
+          if [ "$PLAN_RESULT" != success ]; then
+            echo "::error::Planning the kexec lane failed."
+            exit 1
+          fi
+          if [ "$RUN" != true ]; then
+            echo "No cell had to run."
+            exit 0
+          fi
+          if [ "$CELL_RESULT" != success ]; then
+            echo "::error::One or more kexec cells failed or did not finish."
+            exit 1
+          fi
+          echo "Every kexec cell passed."

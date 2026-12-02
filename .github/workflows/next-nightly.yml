@@ -2,12 +2,12 @@ name: Next nightly
 
 # The nightly runs of next, the integration branch. GitHub runs a schedule
 # only on the default branch, so this workflow on main starts them: it
-# dispatches e2e.yml in execute mode and distro-e2e.yml on next, which then
-# run with next's own workflow files and code, as main's nightly runs do with
-# main's. Their results go where main's go: with report-status set, e2e.yml
-# reports a red run in the 'CI red: E2E (next)' issue, and distro-e2e.yml
-# stays informational. Without a branch next there is nothing to start, and
-# the run passes.
+# dispatches e2e.yml in execute mode, distro-e2e.yml, and kexec.yml with
+# every cell on next, which then run with next's own workflow files and
+# code, as main's nightly runs do with main's. Their results go where main's
+# go: with report-status set, e2e.yml reports a red run in the 'CI red: E2E
+# (next)' issue, and distro-e2e.yml and kexec.yml stay informational.
+# Without a branch next there is nothing to start, and the run passes.
 #
 # This workflow itself reports only a failure to start the runs, in the
 # 'CI red: Next nightly' issue.
@@ -37,7 +37,7 @@ jobs:
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     permissions:
-      actions: write # dispatch e2e.yml and distro-e2e.yml on next
+      actions: write # dispatch e2e.yml, distro-e2e.yml and kexec.yml on next
 
     steps:
       # git ls-remote exits with 2 when the remote has no such branch. The
@@ -71,10 +71,11 @@ jobs:
           set -euo pipefail
           gh workflow run e2e.yml --ref next -f mode=execute -f report-status=true
           gh workflow run distro-e2e.yml --ref next
+          gh workflow run kexec.yml --ref next -f cells=all
           {
             echo "## Nightly runs of next"
             echo
-            echo "Started \`e2e.yml\` in execute mode and \`distro-e2e.yml\` on \`next\`; their runs are listed under each workflow for the branch \`next\`."
+            echo "Started \`e2e.yml\` in execute mode, \`distro-e2e.yml\` and \`kexec.yml\` with every cell on \`next\`; their runs are listed under each workflow for the branch \`next\`."
           } >> "$GITHUB_STEP_SUMMARY"
 
   # A run nobody watches: a failure to start the runs opens or comments on the
