@@ -1,0 +1,12 @@
+kernel/arch/x86/platform/intel/iosf_mbi.ko
+kernel/kernel/configs.ko
+kernel/mm/zsmalloc.ko
+kernel/fs/binfmt_misc.ko
+kernel/fs/binfmt_script.ko
+kernel/fs/exportfs/exportfs.ko
+kernel/fs/nls/nls_base.ko
+kernel/fs/unicode/utf8data.ko
+kernel/fs/pstore/pstore.ko
+kernel/crypto/crypto.ko
+kernel/block/bsg.ko
+kernel/drivers/char/tpm/tpm.ko

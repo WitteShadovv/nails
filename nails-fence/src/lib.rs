@@ -33,6 +33,7 @@
 //! | `BLKROSET`, `BLKROGET`, `BLKGETSIZE64` | [`sys`] | stable ABI. `BLKROSET` only warns at the bio layer since about 5.18, so it is a belt, never the fence |
 //! | `bpf(2)`: `BPF_PROG_LOAD` of a `BPF_PROG_TYPE_CGROUP_DEVICE` program, `BPF_PROG_ATTACH` with `BPF_F_ALLOW_MULTI`, `BPF_OBJ_GET_INFO_BY_FD` | [`program`] | stable ABI (`include/uapi/linux/bpf.h`) |
 //! | `/proc/devices`: the two sections, `<major> <name>` per line | [`devices`] | stable for decades, read by `mknod` scripts and udev's predecessors; tested on captures of the five families' kernels |
+//! | `modules.builtin` and `modules.dep` of the hidden kernel's module tree | [`providers`] | depmod's formats, documented in depmod(8) and modules.dep(5), unchanged for decades; tested on excerpts of the five families' kernels |
 //! | `/sys/dev/block/<major>:<minor>` and `/sys/class/block`: `dev`, `ro`, `size`, `start`, `partition`, `device` | [`sysfs`] | stable ABI (`Documentation/ABI/stable/sysfs-block`) |
 
 #![cfg_attr(
@@ -51,6 +52,7 @@
 pub mod devices;
 pub mod dm;
 pub mod program;
+pub mod providers;
 pub mod sys;
 pub mod sysfs;
 
