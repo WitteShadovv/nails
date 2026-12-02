@@ -1,0 +1,186 @@
+"""The golden ``/nails.conf`` of a fence-lane cell, written on the host.
+
+The cell boots the hidden kernel straight into nails-init with this file as
+the initrd's last archive, so the harness writes what the entry will write
+for the same inputs: one key and its values per line, in a fixed order,
+numbers in decimal with no leading zero, hex in lower case, and last the
+``end`` line with the byte length of every line above it. It is a model of
+its own, kept apart from nails-fence's writer: the entry's output must equal
+these files for the same inputs, which checks the two against each other.
+
+Run as a script at build time (``python3 -I conf.py SPEC OUT``) it writes the
+file of a JSON spec; it imports nothing but the standard library.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import sys
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+#: The bytes of the range's start that nails-init compares.
+MATCH = 4096
+#: The denied character names a configuration can say this kernel has no
+#: provider of.
+DENIED_NAMES = (
+    "sg",
+    "bsg",
+    "nvme",
+    "nvme-generic",
+    "tpm",
+    "mtd",
+    "vfio",
+    "uio",
+    "rpmb",
+)
+
+
+@dataclass(frozen=True)
+class Crypt:
+    #: The layer's first sector and length, as its table line says them.
+    start: int
+    sectors: int
+    #: The dm-crypt parameters, key included, with no device.
+    params: str
+
+
+@dataclass(frozen=True)
+class Conf:
+    session: bytes
+    #: The whole disk's size, the partition (0 for a disk with none), and the
+    #: range's first sector and length on the whole disk.
+    capacity: int
+    partition: int
+    start: int
+    sectors: int
+    #: The range's first :data:`MATCH` bytes.
+    first: bytes
+    #: The crypt layers, bottom first.
+    crypt: tuple[Crypt, ...]
+    init: str
+    modules: tuple[str, ...] = ()
+    providers: tuple[str, ...] = ()
+    noproviders: tuple[str, ...] = ()
+
+
+def _path(text: str) -> str:
+    if not text.startswith("/") or " " in text or "\n" in text:
+        raise ValueError(f"not an absolute path without spaces: {text!r}")
+    return text
+
+
+def write(conf: Conf) -> bytes:
+    """The configuration's bytes. Refuses what nails-init would refuse."""
+    if len(conf.session) != 16:
+        raise ValueError("the session is 16 bytes")
+    if len(conf.first) != MATCH:
+        raise ValueError(f"the range's first bytes are {MATCH}")
+    if not conf.crypt:
+        raise ValueError("no crypt layer")
+    for layer in conf.crypt:
+        words = layer.params.split(" ")
+        if any(
+            not w or w == "allow_discards" or w.startswith("integrity:") for w in words
+        ):
+            raise ValueError("a crypt layer with a refused feature")
+        if "\n" in layer.params:
+            raise ValueError("a crypt layer over two lines")
+    for name in conf.noproviders:
+        if name not in DENIED_NAMES:
+            raise ValueError(f"no denied name {name!r}")
+    lines = [
+        "nails.conf 1",
+        f"session {conf.session.hex()}",
+        f"disk {conf.capacity} {conf.partition} {conf.start} {conf.sectors}",
+        f"match {conf.first.hex()}",
+    ]
+    lines += [f"crypt {c.start} {c.sectors} {c.params}" for c in conf.crypt]
+    lines += ["fs ext4", f"init {_path(conf.init)}"]
+    lines += [f"module {_path(m)}" for m in conf.modules]
+    lines += [f"provider {_path(p)}" for p in conf.providers]
+    lines += [f"noprovider {n}" for n in conf.noproviders]
+    body = "".join(f"{line}\n" for line in lines).encode()
+    return body + f"end {len(body)}\n".encode()
+
+
+def crypt_from_table(line: str) -> Crypt:
+    """The crypt layer of a ``dmsetup table --showkeys`` line of a crypt
+    target: its start, its length and its parameters with the device left
+    out (the fifth parameter: cipher, key, IV offset, device, offset)."""
+    words = line.split()
+    if len(words) < 8 or words[2] != "crypt":
+        raise ValueError("not a crypt table line")
+    start, sectors = int(words[0]), int(words[1])
+    params = words[3:6] + words[7:]
+    return Crypt(start, sectors, " ".join(params))
+
+
+def _hex_bytes(text: str, length: int) -> bytes:
+    if not re.fullmatch(r"[0-9a-f]*", text):
+        raise ValueError("not lower-case hex")
+    data = bytes.fromhex(text)
+    if len(data) != length:
+        raise ValueError(f"{len(data)} bytes, not {length}")
+    return data
+
+
+def _strings(value: Any) -> tuple[str, ...]:
+    return tuple(str(item) for item in list(value or []))
+
+
+def from_spec(spec: dict[str, Any]) -> Conf:
+    """The configuration a JSON spec names: ``session`` in hex, ``disk`` as
+    [capacity, partition, start, sectors], the range's first bytes as
+    ``first`` (hex) or ``first_file`` (a file of that hex), the crypt layers
+    as ``crypt`` (dmsetup table lines) or ``crypt_file`` (a file of them),
+    ``init``, and ``modules``, ``providers`` and ``noproviders`` or an
+    ``order_file`` that holds the three (initrd_modules.py). With
+    ``flip_first`` the first byte of the range's bytes is inverted, for a
+    cell whose configuration must not match its disk."""
+    disk = [int(v) for v in spec["disk"]]
+    if len(disk) != 4:
+        raise ValueError("disk is [capacity, partition, start, sectors]")
+    if "first_file" in spec:
+        first_hex = Path(spec["first_file"]).read_text(encoding="utf-8").strip()
+    else:
+        first_hex = str(spec["first"])
+    first = _hex_bytes(first_hex, MATCH)
+    if spec.get("flip_first"):
+        first = bytes([first[0] ^ 0xFF]) + first[1:]
+    if "crypt_file" in spec:
+        tables = Path(spec["crypt_file"]).read_text(encoding="utf-8").splitlines()
+    else:
+        tables = list(spec["crypt"])
+    if "order_file" in spec:
+        order = json.loads(Path(spec["order_file"]).read_text(encoding="utf-8"))
+        lists = ("modules", "providers", "noproviders")
+        spec = {**spec, **{key: order[key] for key in lists}}
+    return Conf(
+        session=_hex_bytes(str(spec["session"]), 16),
+        capacity=disk[0],
+        partition=disk[1],
+        start=disk[2],
+        sectors=disk[3],
+        first=first,
+        crypt=tuple(crypt_from_table(str(t)) for t in tables if str(t).strip()),
+        init=str(spec["init"]),
+        modules=_strings(spec.get("modules")),
+        providers=_strings(spec.get("providers")),
+        noproviders=_strings(spec.get("noproviders")),
+    )
+
+
+def main(argv: list[str]) -> int:
+    if len(argv) != 3:
+        print("usage: conf.py SPEC.json OUT", file=sys.stderr)
+        return 2
+    spec = json.loads(Path(argv[1]).read_text(encoding="utf-8"))
+    Path(argv[2]).write_bytes(write(from_spec(spec)))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

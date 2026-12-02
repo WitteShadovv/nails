@@ -311,6 +311,33 @@ in
     '';
   };
 
+  # The kexec harness's host-side package (nix/kexec-tests/py): the strict
+  # verdict, the window over a run's drives, the attack table, the sweep's
+  # judge and the build-time scripts, unit-tested, linted and typed with no
+  # VM. It imports the block-write oracle's core from nix/e2e-tests/py, so
+  # that package is an input too, read and never changed.
+  kexec-helpers = lint "kexec-helpers" {
+    files = fs.unions [
+      ./kexec-tests/py
+      ./kexec-tests/layout.json
+      ./e2e-tests/py
+      ../pyproject.toml
+    ];
+    tools = [
+      python
+      pkgs.ruff
+      pkgs.mypy
+    ];
+    script = ''
+      export HOME="$PWD"
+      PYTHONPATH=nix/e2e-tests/py python3 -m unittest discover \
+        -s nix/kexec-tests/py/tests -t nix/kexec-tests/py
+      ruff check nix/kexec-tests/py
+      MYPYPATH=nix/e2e-tests/py:nix/kexec-tests/py mypy \
+        nix/kexec-tests/py/nails_kexec nix/kexec-tests/py/tests
+    '';
+  };
+
   # The distribution scenarios' host-side helpers (nix/distro-tests/py), lint
   # and unit-tested without a VM, the same fast lane as e2e-helpers. The smoke
   # and refusal scenarios load distro_checks on the driver; this proves the pure
