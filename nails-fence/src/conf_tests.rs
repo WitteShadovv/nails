@@ -19,6 +19,7 @@ pub(crate) fn fixture() -> Conf {
         first: (0..MATCH).map(|i| (i % 251) as u8).collect(),
         crypt: vec![Crypt { start: 0, len: 2064384, params: Secret::new(params.into_bytes()) }],
         init: "/nix/var/nix/profiles/system/init".to_string(),
+        hook: "/etc/systemd/system-shutdown/nails-poweroff".to_string(),
         modules: strings(&[
             "/lib/modules/virtio_blk.ko",
             "/lib/modules/dm-mod.ko",
@@ -41,7 +42,7 @@ type View = (
     Disk,
     Vec<u8>,
     Vec<(u64, u64, Vec<u8>)>,
-    String,
+    (String, String),
     Vec<String>,
     Vec<String>,
     Vec<String>,
@@ -54,7 +55,7 @@ fn view(conf: &Conf) -> View {
         conf.disk,
         conf.first.clone(),
         crypt.map(|c| (c.start, c.len, c.params.expose().to_vec())).collect(),
-        conf.init.clone(),
+        (conf.init.clone(), conf.hook.clone()),
         conf.modules.clone(),
         conf.providers.clone(),
         conf.noproviders.clone(),
@@ -97,13 +98,13 @@ fn a_changed_version_end_or_length_is_refused() {
     for bad in [
         with(|t| t.replacen("nails.conf 1", "nails.conf 2", 1)),
         with(|t| ended(&t.replacen("nails.conf 1", "nails.conf 01", 1))),
-        with(|t| t.replace("end 8744\n", "end 8743\n")),
-        with(|t| t.replace("end 8744\n", "end 08744\n")),
-        with(|t| t.replace("end 8744\n", "end 8744")),
-        with(|t| t.replace("end 8744\n", "end 8744\n\n")),
-        with(|t| t.replace("end 8744\n", "end 8744\r\n")),
+        with(|t| t.replace("end 8793\n", "end 8792\n")),
+        with(|t| t.replace("end 8793\n", "end 08793\n")),
+        with(|t| t.replace("end 8793\n", "end 8793")),
+        with(|t| t.replace("end 8793\n", "end 8793\n\n")),
+        with(|t| t.replace("end 8793\n", "end 8793\r\n")),
         with(|t| format!("{t}module /x\n")),
-        with(|t| t.replace("end 8744\n", "")),
+        with(|t| t.replace("end 8793\n", "")),
         with(|t| ended(&t.replacen("fs ext4\n", "end 1\nfs ext4\n", 1))),
         with(|t| ended(&t.replacen("fs ext4\n", "", 1))),
         with(|t| ended(&t.replacen("fs ext4", "fs btrfs", 1))),
@@ -127,6 +128,12 @@ fn an_unknown_repeated_or_misplaced_key_is_refused() {
             ))
         }),
         with(|t| ended(&t.replacen("init /nix", "init nix", 1))),
+        with(|t| ended(&t.replacen("hook /etc", "hook etc", 1))),
+        with(|t| ended(&t.replacen("hook /etc/systemd/system-shutdown/nails-poweroff\n", "", 1))),
+        with(|t| {
+            let hook = "hook /etc/systemd/system-shutdown/nails-poweroff\n";
+            ended(&t.replacen(hook, "", 1).replacen("fs ext4\n", &format!("fs ext4\n{hook}"), 1))
+        }),
         with(|t| ended(&t.replacen("module /lib/modules/ext4.ko", "module /lib/ext 4.ko", 1))),
         with(|t| ended(&t.replacen("noprovider mtd", "noprovider vfio-dev", 1))),
         with(|t| ended(&t.replacen("disk 4194304 2 ", "disk 4194304 02 ", 1))),
@@ -185,13 +192,14 @@ fn a_configuration_over_its_size_is_not_written() {
 
 /// A configuration from its fields.
 fn from_view(view: View) -> Conf {
-    let (session, disk, first, crypt, init, modules, providers, noproviders) = view;
+    let (session, disk, first, crypt, (init, hook), modules, providers, noproviders) = view;
     let crypt = crypt.into_iter().map(|(start, len, params)| Crypt {
         start,
         len,
         params: Secret::new(params),
     });
-    Conf { session, disk, first, crypt: crypt.collect(), init, modules, providers, noproviders }
+    let crypt = crypt.collect();
+    Conf { session, disk, first, crypt, init, hook, modules, providers, noproviders }
 }
 
 /// The fields of a configuration `write` writes and `parse` reads.
@@ -209,7 +217,7 @@ fn conf() -> impl Strategy<Value = View> {
     });
     let first = proptest::collection::vec(any::<u8>(), MATCH);
     let head = (any::<[u8; 16]>(), disk, first, crypt);
-    (head, path, paths(), paths(), names).prop_map(
+    (head, (path, path), paths(), paths(), names).prop_map(
         |((session, disk, first, crypt), init, modules, providers, names)| {
             let noproviders = names.into_iter().map(str::to_string).collect();
             (session, disk, first, crypt, init, modules, providers, noproviders)
