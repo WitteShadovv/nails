@@ -4,9 +4,10 @@
 # smoke test. It sits apart from nix/e2e-tests, whose oracle core it imports
 # read-only, so nothing here changes a soft-reboot test.
 #
-# `init` is the nails-init package. Without it the library is built with a
-# stand-in (stub/stub-init.c) that powers off at once, which is all the smoke
-# test needs; the fence lane's cells need the real one.
+# `init` is the nails-init package the cells boot (the flake passes the
+# packaged one). Without it the library is built with a stand-in
+# (stub/stub-init.c) that powers off at once; the smoke test always boots the
+# stand-in, since it tests the harness and not nails-init.
 {
   pkgs,
   nixpkgs,
