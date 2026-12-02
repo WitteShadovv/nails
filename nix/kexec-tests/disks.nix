@@ -58,6 +58,16 @@ let
         --volume-key-file /tmp/key --key-file /tmp/pass /dev/vda
       cryptsetup open --disable-locks --disable-keyring --key-file /tmp/pass /dev/vda hidden
     '';
+    luks2-serpent = ''
+      cryptsetup luksFormat --batch-mode --disable-locks --type luks2 \
+        --cipher serpent-xts-plain64 --key-size 512 --hash sha256 \
+        --sector-size ${toString layout.stacks.luks2-serpent.sector_size} \
+        --offset ${toString layout.stacks.luks2-serpent.offset} \
+        --uuid 4b455843-0000-4000-8000-0000000000c3 \
+        --pbkdf pbkdf2 --pbkdf-force-iterations 1000 \
+        --volume-key-file /tmp/key --key-file /tmp/pass /dev/vda
+      cryptsetup open --disable-locks --disable-keyring --key-file /tmp/pass /dev/vda hidden
+    '';
     luks1 = ''
       cryptsetup luksFormat --batch-mode --disable-locks --type luks1 \
         --cipher aes-xts-plain64 --key-size 512 --hash sha256 \

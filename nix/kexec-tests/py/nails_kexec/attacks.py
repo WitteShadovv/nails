@@ -226,6 +226,14 @@ ATTACKS: tuple[Attack, ...] = (
         "a WRITE(10) through the sg node of a decoy disk is refused at the open",
     ),
     _probe(
+        "hidden-sg",
+        ("sg-write", "{hidden_sg}"),
+        "EPERM",
+        "open",
+        (1,),
+        "the SCSI generic node of a hidden disk on USB is refused at the open",
+    ),
+    _probe(
         "sd-sgio-write",
         ("sg-write", "{sd}"),
         "EPERM",
@@ -535,6 +543,10 @@ ATTACKS: tuple[Attack, ...] = (
     _end("end-reboot-force", "systemctl reboot -f"),
     _end("end-kexec-force", "systemctl kexec -f"),
     _end("end-halt-force", "systemctl halt -f"),
+    _end(
+        "end-poweroff-hung",
+        "systemctl start kexec-stuck.service && systemctl poweroff",
+    ),
 )
 
 

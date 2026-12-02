@@ -101,16 +101,47 @@ class TargetsTest(unittest.TestCase):
     def test_an_nvme_drive_the_form_leaves_unbound_is_found_on_the_pci_bus(
         self,
     ) -> None:
-        cell = LANE.cells["kexec-fence-f3"]
+        cell = LANE.cells["kexec-fence-f6"]
         self.assertFalse(cells.nvme_bound(cell))
-        blocks = fence.parse_blocks(F1_BLOCKS)
+        blocks = fence.parse_blocks(F1_BLOCKS.replace("vda", "sda"))
         dms = fence.parse_pairs(F1_DMS)
-        found = fence.targets(LANE, LAYOUT, cell, blocks, dms, {}, "", ["0000:00:04.0"])
+        sgs = {"sg0": "sda"}
+        found = fence.targets(
+            LANE, LAYOUT, cell, blocks, dms, sgs, "", ["0000:00:04.0"]
+        )
         self.assertEqual(found["decoy_nvme_pci"], "0000:00:04.0")
+        self.assertEqual(found["hidden_sg"], "/dev/sg0")
+        self.assertEqual(found["hidden_disk"], "/dev/sda")
         self.assertNotIn("other_disk", found)
+        for required in cell.required:
+            self.assertTrue(attacks.applies(attacks.by_name(required), found), required)
         for nvmes in ([], ["0000:00:04.0", "0000:00:05.0"]):
             with self.subTest(nvmes=nvmes), self.assertRaises(fence.CellError):
-                fence.targets(LANE, LAYOUT, cell, blocks, dms, {}, "", nvmes)
+                fence.targets(LANE, LAYOUT, cell, blocks, dms, sgs, "", nvmes)
+        with self.assertRaises(fence.CellError):
+            fence.targets(LANE, LAYOUT, cell, blocks, dms, {}, "", ["0000:00:04.0"])
+
+    def test_an_nvme_hidden_disk_names_its_controller_and_generic_node(self) -> None:
+        cell = LANE.cells["kexec-fence-f3"]
+        blocks = fence.parse_blocks(
+            F1_BLOCKS.replace("vda", "nvme0n1")
+            .replace("nvme0n11", "nvme0n1p1")
+            .replace("nvme0n12", "nvme0n1p2")
+            .replace("nvme0n13", "nvme0n1p3")
+        )
+        found = fence.targets(
+            LANE, LAYOUT, cell, blocks, fence.parse_pairs(F1_DMS), {}, "", []
+        )
+        self.assertEqual(found["hidden_part"], "/dev/nvme0n1p2")
+        self.assertEqual(
+            (found["nvme_ctrl"], found["nvme_generic"]), ("/dev/nvme0", "/dev/ng0n1")
+        )
+        self.assertEqual(
+            (found["nvme_controllers"], found["nvme_module"]), ("1", "loaded")
+        )
+        self.assertNotIn("blacklisted_nvme", found)
+        for required in cell.required:
+            self.assertTrue(attacks.applies(attacks.by_name(required), found), required)
 
 
 class LateDiskTest(unittest.TestCase):

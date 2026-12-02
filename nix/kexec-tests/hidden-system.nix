@@ -43,6 +43,55 @@ let
           pkgs.util-linux
         ];
       }
+      # Jobs a hidden root may inherit, each of which would leave a marker:
+      # a cron job, a system timer and a timer of a lingering user's
+      # manager. The session's posture must keep every one from running.
+      # And a unit whose stop never ends, which only the cell that tests a
+      # hung power-off starts.
+      (
+        { pkgs, ... }:
+        {
+          services.cron = {
+            enable = true;
+            systemCronJobs = [ "* * * * * root touch /root/kexec-marker-cron" ];
+          };
+          users.users.kexec = {
+            isNormalUser = true;
+            linger = true;
+          };
+          systemd = {
+            timers.kexec-marker = {
+              wantedBy = [ "timers.target" ];
+              timerConfig = {
+                OnBootSec = "5s";
+                OnUnitActiveSec = "5s";
+              };
+            };
+            services.kexec-marker = {
+              serviceConfig.Type = "oneshot";
+              script = "touch /root/kexec-marker-system";
+            };
+            user.timers.kexec-marker-user = {
+              wantedBy = [ "timers.target" ];
+              timerConfig = {
+                OnBootSec = "5s";
+                OnUnitActiveSec = "5s";
+              };
+            };
+            user.services.kexec-marker-user = {
+              serviceConfig.Type = "oneshot";
+              script = "touch $HOME/kexec-marker-user";
+            };
+            services.kexec-stuck.serviceConfig = {
+              Type = "oneshot";
+              RemainAfterExit = true;
+              ExecStart = "${pkgs.coreutils}/bin/true";
+              ExecStop = "${pkgs.coreutils}/bin/sleep infinity";
+              TimeoutStopSec = "infinity";
+            };
+          };
+        }
+      )
     ];
   };
   inherit (system.config.system.build) toplevel;
