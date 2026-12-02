@@ -7,7 +7,8 @@
 #
 # nails-init lies at /usr/local/sbin/nails-init on the hidden root, a plain
 # file that nails-init compares byte for byte with its own /init before it
-# switches root; the hook is a link to it.
+# switches root; the hook is a link to it. The user managers' timers.target
+# is masked here, where /run cannot reach it.
 { lib, ... }:
 {
   boot = {
@@ -33,4 +34,9 @@
   swapDevices = lib.mkForce [ ];
 
   systemd.shutdown.nails-power-off = "/usr/local/sbin/nails-init";
+
+  # No user manager runs a timer in the session. nails-init masks
+  # timers.target in /run/systemd/user, but NixOS installs the user unit in
+  # /etc/systemd/user, which outranks /run: the system masks it itself.
+  systemd.user.units."timers.target".enable = false;
 }
