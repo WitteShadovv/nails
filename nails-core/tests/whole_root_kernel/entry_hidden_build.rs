@@ -73,6 +73,9 @@ impl GuardHost for BuildHost {
     ) -> Result<Vec<nails_core::session::guards::ExecCommand>> {
         self.host.unit_commands(unit, property)
     }
+    fn switch_units(&self) -> Result<String> {
+        self.host.switch_units()
+    }
 }
 
 impl EntryHost for BuildHost {

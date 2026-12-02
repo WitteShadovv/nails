@@ -92,6 +92,18 @@ pub trait GuardHost {
                 .collect(),
         })
     }
+    /// What PID 1 prints of the units of the switch with every drop-in
+    /// loaded: `systemctl show --all` of the properties
+    /// [`super::switch_units::UNIT_PROPERTIES`] names, of the targets the
+    /// switch requires, loaded by their names, then of every unit it has
+    /// loaded, an inactive one too ([`super::switch_units::switch_units_args`],
+    /// [`super::switch_units::check_switch_units`]). A host that does not ask
+    /// PID 1 fails, by default, so that such a switch is refused.
+    fn switch_units(&self) -> Result<String> {
+        Err(NailsError::InvalidState(
+            "PID 1 was not asked for the units of the switch".to_string(),
+        ))
+    }
     /// The text of the drop-in at `path`, read without touching its access
     /// time ([`check_switch_step`] reads each drop-in of the switch step's
     /// unit): tests replace it.
@@ -188,6 +200,19 @@ impl GuardHost for super::entry::RealEntryHost {
 
     fn unit_commands(&self, unit: &str, property: &str) -> Commands {
         bus_commands(unit, property)
+    }
+
+    fn switch_units(&self) -> Result<String> {
+        let systemctl = nails_teardown::whole_root::tools::find(None, "systemctl")
+            .ok_or_else(|| NailsError::InvalidState("systemctl not found".to_string()))?;
+        let args = super::switch_units::switch_units_args();
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        nails_teardown::whole_root::tools::run_output(
+            &systemctl,
+            &args,
+            std::time::Duration::from_secs(30),
+        )
+        .ok_or_else(|| NailsError::InvalidState("systemctl show failed".to_string()))
     }
 
     fn unit_files(&self, unit: &str) -> Result<UnitFiles> {
@@ -354,8 +379,9 @@ fn skipped_step(direction: Direction) -> &'static str {
 /// timeout ("Watchdog disabled! Not acting on: job timed out"), or when the
 /// unit has no timeout (`JobTimeoutSec=infinity`, or `0`): the switch would
 /// then stay hung, the hidden volume's key in RAM, until someone powers off.
-/// An answer it cannot read refuses as well, a timeout that reads as no span
-/// of time ([`is_timespan`]) among them.
+/// Nor does it, soon enough, with a timeout longer than systemd's own
+/// ([`SWITCH_TIMEOUT_MAX_USEC`]). An answer it cannot read refuses as well, a
+/// timeout that reads as no span of time ([`timespan_usec`]) among them.
 ///
 /// Every reload of PID 1 sets service watchdogs to what the kernel command
 /// line says (`systemd.service_watchdogs=`, on by default), and with systemd
@@ -451,26 +477,48 @@ pub fn switch_timeout(
             },
             in_session: None,
         })),
-        timeout if is_timespan(timeout) => Ok(None),
-        other => Err(NailsError::InvalidState(format!(
-            "systemctl show printed JobTimeoutUSec={other} for {unit}, which reads as no span \
-             of time"
-        ))),
+        timeout => match timespan_usec(timeout) {
+            Some(usec) if usec <= SWITCH_TIMEOUT_MAX_USEC => Ok(None),
+            Some(_) => Ok(Some(Unheld {
+                check: SWITCH_TIMEOUT,
+                reason: format!(
+                    "{unit} has a job timeout of {timeout} with every drop-in loaded, longer \
+                     than systemd's own 30min: a switch that hung would wait that long before \
+                     {guard} powers the machine off, the hidden volume's key in RAM all the \
+                     while"
+                ),
+                remedy: match named(host, direction, "JobTimeoutSec") {
+                    Some(dropin) => {
+                        format!("Remove the JobTimeoutSec= that sets it longer from {dropin}")
+                    }
+                    None => format!(
+                        "Remove the JobTimeoutSec= that sets it longer (`systemctl cat {unit}` \
+                         shows the drop-in or unit file that has it)"
+                    ),
+                },
+                in_session: None,
+            })),
+            None => Err(NailsError::InvalidState(format!(
+                "systemctl show printed JobTimeoutUSec={timeout} for {unit}, which reads as no \
+                 span of time"
+            ))),
+        },
     }
 }
 
-/// Whether `text` reads as a span of time as `systemctl show` prints one
-/// (systemd's `format_timespan()`): `0`, or numbers each followed by its unit
-/// and set apart by a space, as in `30min`, `1min 30s` or `1.500000s`.
-/// `infinity`, the one other answer, is no span.
-fn is_timespan(text: &str) -> bool {
-    timespan_usec(text).is_some()
-}
+/// The longest job timeout of [`transition::SWITCH_TIMEOUT_UNIT`] a switch may
+/// have, in microseconds: systemd's own, `JobTimeoutSec=30min` from 254 to
+/// 262. A longer one keeps a switch that hangs, and the hidden volume's key,
+/// in RAM until it ends; a shorter one powers off sooner.
+pub const SWITCH_TIMEOUT_MAX_USEC: u128 = 30 * 60 * 1_000_000;
 
-/// The span of time `text` reads as ([`is_timespan`]), in microseconds, as
-/// systemd counts its units (a year of 365.25 days, a month of a twelfth of
-/// that). `None` when it reads as none, or does not fit.
-fn timespan_usec(text: &str) -> Option<u128> {
+/// The span of time `text` reads as, as `systemctl show` prints one
+/// (systemd's `format_timespan()`: `0`, or numbers each followed by its unit
+/// and set apart by a space, as in `30min`, `1min 30s` or `1.500000s`), in
+/// microseconds, as systemd counts its units (a year of 365.25 days, a month
+/// of a twelfth of that). `None` when it reads as none, or does not fit:
+/// `infinity`, the one other answer, is no span.
+pub(crate) fn timespan_usec(text: &str) -> Option<u128> {
     const UNITS: [(&str, u128); 9] = [
         ("y", 31_557_600_000_000),
         ("month", 2_629_800_000_000),
