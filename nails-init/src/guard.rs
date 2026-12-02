@@ -10,6 +10,7 @@
 //! prints one line and exits 2. The guard only reads, so a refusal has
 //! changed nothing.
 
+use crate::steps::Booted;
 use std::ffi::OsString;
 
 /// What the guard reads.
@@ -56,7 +57,7 @@ pub enum Verb {
 #[derive(Debug, PartialEq, Eq)]
 pub enum Mode {
     /// Run the steps, as the PID 1 of a RAM disk.
-    Init,
+    Init(Booted),
     /// The power-off hook, run by systemd-shutdown with its verb.
     Hook(Verb),
     /// Print [`REFUSAL`] and exit 2.
@@ -71,7 +72,7 @@ pub const REFUSAL: &str = "nails-init: not the PID 1 of a RAM disk; nothing done
 pub fn mode(facts: &Facts, args: &[OsString]) -> Mode {
     if facts.pid == 1 {
         let ram = matches!(facts.root, Some(RAMFS | TMPFS));
-        return if ram && facts.no_sysroot { Mode::Init } else { Mode::Refuse };
+        return if ram && facts.no_sysroot { Mode::Init(Booted::new()) } else { Mode::Refuse };
     }
     let word = match args {
         [_, word] if facts.shutdown => word.to_str(),
