@@ -3,8 +3,13 @@
 
 //! The one way out (invariant 2). Every error of nails-init as the PID 1 of the RAM
 //! disk, and every panic, ends in [`power_off`]: one neutral console line,
-//! `sync()`, `reboot(RB_POWER_OFF)`, and a wait for ever if the power-off
-//! failed. Nothing returns to the decoy.
+//! then [`halt`]: `sync()` for at most [`SYNC_WAIT`], `reboot(RB_POWER_OFF)`,
+//! and a wait for ever if the power-off failed. Nothing returns to the decoy.
+//!
+//! The sync runs on a thread of its own that nobody joins. A sync stuck on a
+//! dead mount would otherwise hold the power-off for ever; in the power-off
+//! hook, systemd-shutdown would kill the hook after its timeout and go on
+//! with its verb, a reboot that hands the session's RAM to the decoy's boot.
 //!
 //! [`Kernel`] is the seam through which nails-init acts on the kernel. The
 //! binary implements it with the kernel itself; the tests implement it with
@@ -18,7 +23,15 @@ use rustix::mount::MountFlags;
 use std::fmt;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::mpsc;
 use std::time::Duration;
+
+/// How long a power-off waits for `sync()` before it powers off anyway.
+pub const SYNC_WAIT: Duration = Duration::from_secs(1);
+
+/// `sync()` as a job for a thread of its own: on a dead mount it may never
+/// return.
+pub type SyncJob = Box<dyn FnOnce() + Send>;
 
 /// Why nails-init stops. The console line names only its number, so it
 /// tells an onlooker nothing about the hidden volume.
@@ -115,7 +128,9 @@ pub trait Kernel {
     /// Write `line` to the console. A console that fails takes the line
     /// with it: nothing else could carry it.
     fn say(&self, line: &str);
-    /// `sync()`, then `reboot(RB_POWER_OFF)`, then wait for ever.
+    /// The kernel's `sync()`, as a job [`halt`] runs on a thread of its own.
+    fn sync(&self) -> SyncJob;
+    /// `reboot(RB_POWER_OFF)`, with no sync, then wait for ever.
     fn halt(&self) -> !;
     /// `mount(2)` of `source`, a filesystem of type `fstype`, on `target`.
     fn mount(
@@ -160,10 +175,32 @@ pub trait Kernel {
     fn switch_root(&self, new_root: &Path, init: &str);
 }
 
+/// Sync for at most [`SYNC_WAIT`], then power off. The sync's thread is
+/// left to itself when it takes longer; when no thread can start, the
+/// power-off does not wait for a sync at all.
+pub fn halt(k: &impl Kernel) -> ! {
+    let (done, synced) = mpsc::channel();
+    let job = k.sync();
+    let started = std::thread::Builder::new().spawn(move || {
+        job();
+        match done.send(()) {
+            // The power-off may have stopped waiting already.
+            Ok(()) | Err(_) => {}
+        }
+    });
+    if started.is_ok() {
+        match synced.recv_timeout(SYNC_WAIT) {
+            // Synced, or the wait is over: power off either way.
+            Ok(()) | Err(_) => {}
+        }
+    }
+    k.halt()
+}
+
 /// Stop for `why`: say its number, sync and power off.
 pub fn power_off(k: &impl Kernel, why: Why) -> ! {
     k.say(&format!("nails-init: stop {why}"));
-    k.halt()
+    halt(k)
 }
 
 /// Make a panic power off too, through `k`.
