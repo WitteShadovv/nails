@@ -20,18 +20,15 @@ pub struct Majors {
 impl Majors {
     /// The character majors named `name`.
     pub fn char_named(&self, name: &str) -> Vec<u32> {
-        named(&self.char, name)
+        let named = self.char.iter().filter(|(_, n)| n == name);
+        named.map(|(major, _)| *major).collect()
     }
 
     /// The block majors named `name`.
     pub fn block_named(&self, name: &str) -> Vec<u32> {
-        named(&self.block, name)
+        let named = self.block.iter().filter(|(_, n)| n == name);
+        named.map(|(major, _)| *major).collect()
     }
-}
-
-fn named(section: &[(u32, String)], name: &str) -> Vec<u32> {
-    let found = section.iter().filter(|(_, n)| n == name);
-    found.map(|(major, _)| *major).collect()
 }
 
 /// The lines of one section.
@@ -72,4 +69,4 @@ pub fn read() -> io::Result<Majors> {
 
 #[cfg(test)]
 #[path = "devices_tests.rs"]
-mod tests;
+pub(crate) mod tests;
