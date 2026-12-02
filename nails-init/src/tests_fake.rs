@@ -4,7 +4,7 @@
 //! The tests' side of the seam: a kernel that records each act in a log and
 //! makes none, over a temporary directory that stands for the RAM disk.
 
-use crate::exit::Kernel;
+use crate::exit::{Kernel, SyncJob};
 use nails_fence::conf::{Conf, Crypt, Disk, MATCH};
 use nails_fence::dm::{self, Secret};
 use nails_fence::program::{DEV_BLOCK, DEV_CHAR, Policy, Verdict};
@@ -50,6 +50,8 @@ pub(crate) struct Fake {
     /// Whether a halt prints the log and ends the process (in a panic hook,
     /// where nothing can unwind) instead of unwinding.
     exit_on_halt: bool,
+    /// Whether a sync never returns, as on a dead mount.
+    stuck_sync: bool,
 }
 
 impl Fake {
@@ -72,12 +74,19 @@ impl Fake {
             kexec,
             fds,
             exit_on_halt: false,
+            stuck_sync: false,
         }
     }
 
-    /// A fake whose halt prints the log to stdout and exits with status 0.
-    pub(crate) fn exiting() -> Self {
-        Self { exit_on_halt: true, ..Self::new() }
+    /// A fake whose sync never returns.
+    pub(crate) fn stuck() -> Self {
+        Self { stuck_sync: true, ..Self::new() }
+    }
+
+    /// A fake whose halt prints the log to stdout and exits with status 0,
+    /// and whose sync never returns when `stuck`.
+    pub(crate) fn exiting(stuck: bool) -> Self {
+        Self { exit_on_halt: true, stuck_sync: stuck, ..Self::new() }
     }
 
     /// Every act so far.
@@ -257,6 +266,19 @@ impl Kernel for Fake {
 
     fn say(&self, line: &str) {
         self.act(format!("say {line}"));
+    }
+
+    fn sync(&self) -> SyncJob {
+        self.act("sync".to_string());
+        if self.stuck_sync {
+            Box::new(|| {
+                loop {
+                    std::thread::park();
+                }
+            })
+        } else {
+            Box::new(|| {})
+        }
     }
 
     fn halt(&self) -> ! {

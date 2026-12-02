@@ -7,7 +7,10 @@
 //! hidden root's hook is nails-init itself, so for every verb but
 //! `poweroff` it syncs and powers off at once: a forced reboot, a halt and
 //! a kexec that fails all end as a power-off does, and never hand the
-//! session's RAM to the decoy's boot.
+//! session's RAM to the decoy's boot. The sync is the one way out's, which
+//! waits at most [`crate::exit::SYNC_WAIT`]: a sync stuck on a dead mount
+//! would hold the hook until systemd-shutdown killed it and went on with
+//! its verb.
 //!
 //! Before the switch nails-init compares the hidden root's `nails-init`,
 //! which the tripwire runs, and the hook the configuration names with
@@ -15,7 +18,7 @@
 //! code that started it.
 
 use crate::at;
-use crate::exit::{Kernel, Why};
+use crate::exit::{self, Kernel, Why};
 use crate::guard::Verb;
 use rustix::fs::{Mode, OFlags, ResolveFlags};
 use std::fs::File;
@@ -29,7 +32,7 @@ pub const NAILS_INIT: &str = "/usr/local/sbin/nails-init";
 /// already.
 pub fn run(k: &impl Kernel, verb: Verb) {
     if verb != Verb::PowerOff {
-        k.halt()
+        exit::halt(k)
     }
 }
 
