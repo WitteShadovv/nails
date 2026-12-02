@@ -147,8 +147,11 @@ pub fn execute_command(
             },
         ),
         // The transition step runs in `early::dispatch` as root; reaching clap
-        // means it was not run by systemd, so it does nothing.
-        Commands::Transition => ExitStatus::Ok,
+        // means it was not run as root (a test-hooks build has no root gate
+        // before it), so it is not the step PID 1 starts. It does nothing,
+        // and fails: a unit that starts it as another user then powers off
+        // through its `FailureAction=` instead of switching.
+        Commands::Transition => ExitStatus::NeedsRoot,
         // Likewise the read-only guard, which udev runs as root.
         Commands::GuardDevice { .. } => ExitStatus::Ok,
         // Likewise the boot-record reconcile step, which its one-shot unit runs
