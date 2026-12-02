@@ -668,6 +668,7 @@ fn the_process_ends_with_the_transition_step_s_exit_code() {
         selinux: &nails_teardown::whole_root::selinux::KERNEL,
         start: nails_teardown::whole_root::program_label::Started::by_hand(),
         namespaces: nails_teardown::whole_root::transition::Namespaces::as_pid1_starts_it(),
+        kernel_panic: run.join("kernel-panic"),
     };
     assert_eq!(
         super::transition_exit(&env),
