@@ -1,0 +1,174 @@
+// SPDX-FileCopyrightText: 2025-2026 WitteShadovv
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+use super::*;
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+
+/// `poweroff.target`, golden.
+const TARGET: &str = "\
+[Unit]
+Description=Power-Off
+Documentation=man:systemd.special(7)
+DefaultDependencies=no
+Requires=systemd-poweroff.service
+After=systemd-poweroff.service
+AllowIsolate=yes
+JobTimeoutSec=30min
+JobTimeoutAction=poweroff-force
+";
+
+/// Every file of the posture, golden: its path below `/run` and its bytes,
+/// or `-> target` for a link.
+fn golden() -> BTreeMap<String, String> {
+    let mut files = BTreeMap::new();
+    let control = "systemd/system.control";
+    for target in ["reboot", "kexec", "halt", "soft-reboot", "ctrl-alt-del"] {
+        files.insert(format!("{control}/{target}.target"), TARGET.to_string());
+    }
+    for unit in [
+        "fwupd.service",
+        "fwupd-refresh.service",
+        "fwupd-refresh.timer",
+        "fwupd-offline-update.service",
+        "smartd.service",
+        "smartmontools.service",
+        "kdump.service",
+        "kdump-tools.service",
+        "blk-availability.service",
+        "multipathd.service",
+        "multipathd.socket",
+    ] {
+        files.insert(format!("{control}/{unit}"), "-> /dev/null".to_string());
+    }
+    let drop_ins = [
+        (
+            "systemd/logind.conf.d",
+            "[Login]\nHandleLidSwitch=poweroff\nHandleLidSwitchExternalPower=poweroff\n\
+             HandleLidSwitchDocked=poweroff\nHandleSuspendKey=poweroff\n\
+             HandleHibernateKey=poweroff\nHandleRebootKey=poweroff\n",
+        ),
+        (
+            "systemd/sleep.conf.d",
+            "[Sleep]\nAllowSuspend=no\nAllowHibernation=no\nAllowSuspendThenHibernate=no\n\
+             AllowHybridSleep=no\n",
+        ),
+        (
+            "systemd/system.conf.d",
+            "[Manager]\nRuntimeWatchdogSec=off\nRebootWatchdogSec=off\n\
+             CtrlAltDelBurstAction=poweroff-force\n",
+        ),
+        ("sysctl.d", "kernel.sysrq = 176\nkernel.kexec_load_disabled = 1\n"),
+    ];
+    for (dir, text) in drop_ins {
+        files.insert(format!("{dir}/zz-nails.conf"), text.to_string());
+    }
+    files
+}
+
+/// Every file and link below `dir`, as [`golden`] lists them.
+fn tree(dir: &Path) -> BTreeMap<String, String> {
+    let mut files = BTreeMap::new();
+    let mut queue = vec![dir.to_path_buf()];
+    while let Some(at) = queue.pop() {
+        for entry in std::fs::read_dir(&at).unwrap() {
+            let path = entry.unwrap().path();
+            let name = path.strip_prefix(dir).unwrap().display().to_string();
+            let meta = std::fs::symlink_metadata(&path).unwrap();
+            if meta.is_symlink() {
+                let target = std::fs::read_link(&path).unwrap();
+                files.insert(name, format!("-> {}", target.display()));
+            } else if meta.is_dir() {
+                queue.push(path);
+            } else {
+                files.insert(name, std::fs::read_to_string(&path).unwrap());
+            }
+        }
+    }
+    files
+}
+
+#[test]
+fn the_posture_is_exactly_the_golden_files() {
+    let run = tempfile::tempdir().unwrap();
+    write(run.path()).unwrap();
+    assert_eq!(tree(run.path()), golden());
+}
+
+#[test]
+fn no_file_of_the_posture_ignores_a_failed_command() {
+    let run = tempfile::tempdir().unwrap();
+    write(run.path()).unwrap();
+    for (name, text) in tree(run.path()) {
+        assert!(!text.contains("ExecStart=-"), "{name}");
+    }
+}
+
+#[test]
+fn a_posture_written_twice_or_into_a_file_fails() {
+    let run = tempfile::tempdir().unwrap();
+    write(run.path()).unwrap();
+    assert_eq!(write(run.path()), Err(Why::Posture));
+    let file = run.path().join("file");
+    std::fs::write(&file, "").unwrap();
+    assert_eq!(write(&file), Err(Why::Posture));
+}
+
+/// A hidden root whose `/etc/systemd/system.control` holds `entries`.
+fn sysroot(entries: &[&str]) -> (tempfile::TempDir, PathBuf) {
+    let dir = tempfile::tempdir().unwrap();
+    let control = dir.path().join("etc/systemd/system.control");
+    std::fs::create_dir_all(&control).unwrap();
+    for entry in entries {
+        std::fs::write(control.join(entry), "").unwrap();
+    }
+    let root = dir.path().to_path_buf();
+    (dir, root)
+}
+
+#[test]
+fn a_hidden_root_that_overrides_a_unit_of_the_posture_stops() {
+    let (_dir, root) = sysroot(&["other.service", "reboot.target.wants"]);
+    refuse_masks(&root).unwrap();
+    for entry in ["reboot.target", "kexec.target.d", "smartd.service", "multipathd.socket.d"] {
+        let (_dir, root) = sysroot(&[entry]);
+        assert_eq!(refuse_masks(&root), Err(Why::Posture), "{entry}");
+    }
+    let (_dir, root) = sysroot(&[]);
+    std::os::unix::fs::symlink("/nowhere", root.join("etc/systemd/system.control/halt.target"))
+        .unwrap();
+    assert_eq!(refuse_masks(&root), Err(Why::Posture));
+}
+
+#[test]
+fn a_hidden_root_without_the_directory_passes_and_an_odd_one_stops() {
+    let dir = tempfile::tempdir().unwrap();
+    refuse_masks(dir.path()).unwrap();
+    std::fs::create_dir_all(dir.path().join("etc")).unwrap();
+    std::fs::write(dir.path().join("etc/systemd"), "").unwrap();
+    assert_eq!(refuse_masks(dir.path()), Err(Why::Posture));
+    assert_eq!(refuse_masks(&dir.path().join("missing")), Err(Why::Posture));
+}
+
+#[test]
+fn a_hidden_root_that_is_a_link_stops() {
+    let (_dir, root) = sysroot(&[]);
+    refuse_masks(&root).unwrap();
+    let links = tempfile::tempdir().unwrap();
+    let link = links.path().join("sysroot");
+    std::os::unix::fs::symlink(&root, &link).unwrap();
+    assert_eq!(refuse_masks(&link), Err(Why::Posture));
+}
+
+#[test]
+fn a_link_out_of_the_hidden_root_is_followed_inside_it() {
+    // An absolute link to /etc resolves to the hidden root's /etc, not the
+    // RAM disk's, so the unit it would reach outside is not seen.
+    let outside = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(outside.path().join("etc/systemd/system.control")).unwrap();
+    std::fs::write(outside.path().join("etc/systemd/system.control/reboot.target"), "").unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let link = outside.path().join("etc");
+    std::os::unix::fs::symlink(&link, dir.path().join("etc")).unwrap();
+    refuse_masks(dir.path()).unwrap();
+}
