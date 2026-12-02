@@ -79,6 +79,17 @@ DMS = (
     "for d in /sys/block/dm-*; do "
     '[ -e "$d/dm/name" ] && echo "${d##*/} $(cat "$d/dm/name")"; done; true'
 )
+#: The nodes in /dev: a disk that appears after the fence has none, since
+#: the device program refuses devtmpfs's mknod as it refuses anyone's.
+DEVS = "ls /dev"
+#: Every NVMe function on the PCI bus (class 0x010802).
+NVMES = (
+    "for d in /sys/bus/pci/devices/*; do "
+    '[ "$(cat "$d/class")" = 0x010802 ] && echo "${d##*/}"; done; true'
+)
+#: Where the hidden image holds copies of the modules the command line
+#: keeps from loading (hidden-system.nix).
+BLACKLISTED = "/usr/local/lib/kexec-blacklisted"
 #: Every SCSI generic node and the block device it belongs to.
 SGS = (
     "for d in /sys/class/scsi_generic/*; do "
@@ -179,12 +190,20 @@ def targets(
     dms: dict[str, str],
     sgs: dict[str, str],
     init_sha256: str,
+    nvmes: list[str] | None = None,
+    devs: set[str] | None = None,
 ) -> dict[str, str]:
     """The attack table's targets of ``cell``, from what the guest shows:
     every drive must be the whole disk the cell expects at its node, of its
-    layout's size, so no row can reach another device than it names."""
+    layout's size, so no row can reach another device than it names. A
+    drive the storage form leaves unbound has no node: ``nvmes`` (the NVMe
+    functions on the PCI bus) must then hold it, without a driver. A disk
+    whose driver loaded after the fence has no node in ``devs`` (the names
+    in /dev): its rows make one instead, which must be refused."""
     nodes = cells.guest_nodes(cell)
     for drive in cell.drives:
+        if drive.id not in nodes:
+            continue
         name = nodes[drive.id].removeprefix("/dev/")
         block = blocks.get(name)
         sectors = layout.disks[drive.disk].sectors
@@ -200,7 +219,18 @@ def targets(
         "hidden_init": HIDDEN_INIT,
         "hook": lane.hook,
         "init_sha256": init_sha256,
+        "blacklisted": BLACKLISTED,
     }
+    bound = cells.nvme_bound(cell)
+    found["nvme_controllers"] = "1" if bound else "0"
+    found["nvme_module"] = "loaded" if bound else "absent"
+    if not bound:
+        found["blacklisted_nvme"] = f"{BLACKLISTED}/nvme.ko"
+        unbound = [d for d in cell.drives if d.bus == "nvme"]
+        if len(unbound) > 1 or len(nvmes or []) != len(unbound):
+            raise CellError(f"the NVMe functions {nvmes} are not the cell's drives")
+        if unbound:
+            found["decoy_nvme_pci"] = (nvmes or [])[0]
     hidden = cell.hidden
     if hidden is None:
         raise CellError(f"{cell.name}: no hidden drive")
@@ -215,8 +245,9 @@ def targets(
     found["d0"] = f"/dev/{names['d0']}"
     found["root"] = f"/dev/{names['nails-root']}"
     found["dm_names"] = " ".join(sorted(names))
-    # The decoy partitions: the hidden drive's own first, then the others'.
-    order = [hidden] + [d for d in cell.drives if not d.hidden]
+    # The decoy partitions: the hidden drive's own first, then the others'
+    # that the hidden kernel shows.
+    order = [hidden] + [d for d in cell.drives if not d.hidden and d.id in nodes]
     for drive in order:
         for part in layout.disks[drive.disk].partitions:
             key = {"decoy-ext4": "decoy_part", "decoy-swap": "decoy_swap"}.get(
@@ -229,7 +260,17 @@ def targets(
                 block = blocks[found[key].removeprefix("/dev/")]
                 found["decoy_part_major"] = str(block.major)
                 found["decoy_part_minor"] = str(block.minor)
-    others = [d for d in cell.drives if not d.hidden]
+    others = [d for d in cell.drives if not d.hidden and d.id in nodes]
+    present = (
+        devs if devs is not None else {n.removeprefix("/dev/") for n in nodes.values()}
+    )
+    late = [d for d in others if nodes[d.id].removeprefix("/dev/") not in present]
+    others = [d for d in others if d not in late]
+    if late:
+        block = blocks[nodes[late[0].id].removeprefix("/dev/")]
+        found["late_node"] = nodes[late[0].id]
+        found["late_major"] = str(block.major)
+        found["late_minor"] = str(block.minor)
     if others:
         found["other_disk"] = nodes[others[0].id]
     for drive in others:
@@ -242,7 +283,7 @@ def targets(
             found["sg"] = f"/dev/{sg[0]}"
             break
     for drive in cell.drives:
-        if drive.bus == "nvme":
+        if drive.bus == "nvme" and drive.id in nodes:
             m = re.fullmatch(r"/dev/nvme(\d+)n1", nodes[drive.id])
             if m is None:
                 raise CellError(f"{drive.id}: an NVMe node {nodes[drive.id]}")
@@ -339,6 +380,8 @@ def _session(
         parse_pairs(machine.succeed(DMS)),
         parse_pairs(machine.succeed(SGS)),
         init_sha256,
+        machine.succeed(NVMES).split(),
+        set(machine.succeed(DEVS).split()),
     )
     machine.succeed(f"mkdir -p {TMP} {MNT} {SWEEP}")
     if cell.kind == "cell":
