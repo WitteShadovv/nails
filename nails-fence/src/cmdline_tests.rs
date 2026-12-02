@@ -1,0 +1,121 @@
+// SPDX-FileCopyrightText: 2025-2026 WitteShadovv
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+use super::*;
+
+#[test]
+fn the_constant_holds_every_word_once_and_nothing_that_selects_output() {
+    let words: Vec<&str> = HIDDEN.split(' ').collect();
+    assert_eq!(
+        words,
+        [
+            "efi=noruntime",
+            "erst_disable",
+            "init_on_free=1",
+            "sysctl.kernel.kexec_load_disabled=1",
+            "nohibernate",
+            "raid=noautodetect",
+            "luks=no",
+            "fstab=no",
+            "systemd.gpt_auto=0",
+            "panic=0",
+            "module_blacklist=nvidia,nvidia_drm,nvidia_modeset,nvidia_uvm,nouveau,\
+             think_lmi,dell_wmi_sysman,hp_bioscfg,asus_armoury",
+        ]
+    );
+    assert!(words.iter().all(|word| !is_output(word)));
+}
+
+#[test]
+fn only_the_output_words_are_output_words() {
+    for word in [
+        "quiet",
+        "loglevel=0",
+        "loglevel=7",
+        "console=tty0",
+        "console=tty1",
+        "console=ttyS0",
+        "console=ttyS0,115200",
+        "console=ttyS0,115200n8",
+        "console=ttyAMA0,115200",
+        "console=ttyUSB12",
+    ] {
+        assert!(is_output(word), "{word}");
+    }
+    for word in [
+        "",
+        "Quiet",
+        "quiet=1",
+        "loglevel=8",
+        "loglevel=",
+        "loglevel=07",
+        "console=",
+        "console=tty",
+        "console=ttyS",
+        "console=hvc0",
+        "console=ttyS0,",
+        "console=ttyS0,115200 n8",
+        "console=ttyS0,115200,n8",
+        "console=ttyS0x",
+        "console=\"ttyS0\"",
+        "console=tty0;",
+        "dm-mod.create=d0,,,rw,0 8 linear 8:0 0",
+        "pstore_blk.blkdev=/dev/sda",
+        "init=/bin/sh",
+        "rd.break",
+        "single",
+    ] {
+        assert!(!is_output(word), "{word:?}");
+    }
+}
+
+#[test]
+fn compose_keeps_only_the_decoy_s_output_words_in_their_order() {
+    let decoy = "BOOT_IMAGE=/vmlinuz root=UUID=x ro console=tty0 quiet splash \
+                 console=ttyS0,115200n8 loglevel=3 rd.luks.uuid=y";
+    assert_eq!(
+        compose(decoy),
+        format!("{HIDDEN} console=tty0 quiet console=ttyS0,115200n8 loglevel=3")
+    );
+    assert_eq!(compose(""), HIDDEN);
+    assert!(check(&compose(decoy)).is_ok());
+}
+
+#[test]
+fn the_check_accepts_the_constant_and_output_words_with_any_spacing() {
+    for good in [
+        HIDDEN.to_string(),
+        format!("{HIDDEN}\n"),
+        format!("{HIDDEN} \n"),
+        format!("{HIDDEN}  quiet\tconsole=ttyS0\n"),
+        format!("{HIDDEN} console=ttyS0 console=tty0 loglevel=4 quiet"),
+    ] {
+        assert!(check(&good).is_ok(), "{good:?}");
+    }
+}
+
+#[test]
+fn the_check_refuses_an_extra_missing_or_moved_word() {
+    let words: Vec<&str> = HIDDEN.split(' ').collect();
+    let mut swapped = words.clone();
+    swapped.swap(0, 1);
+    let mut missing = words.clone();
+    missing.remove(5);
+    for bad in [
+        String::new(),
+        swapped.join(" "),
+        missing.join(" "),
+        words[..words.len() - 1].join(" "),
+        format!("{HIDDEN} dm-mod.create=d0,,,rw,0"),
+        format!("{HIDDEN} quiet dm-mod.create=\"d0,,,rw,0 8 linear 8:0 0\""),
+        format!("{HIDDEN} pstore_blk.blkdev=/dev/sda"),
+        format!("{HIDDEN} quiet init=/bin/sh"),
+        format!("dm-mod.create=d0 {HIDDEN}"),
+        format!("{HIDDEN} {HIDDEN}"),
+        HIDDEN.replace("panic=0", "panic=1"),
+        HIDDEN.replace(",asus_armoury", ""),
+        HIDDEN.replace("panic=0", "panic=0\u{b}rd.break"),
+    ] {
+        assert!(check(&bad).is_err(), "{bad:?}");
+    }
+}
