@@ -62,6 +62,7 @@ JOB_FILTERS = {
     "deps": ("rust", "deps"),
     "gui-vet": ("rust", "side", "nix"),
     "privileged-mounts": ("rust",),
+    "fence-kernel": ("rust",),
     "nix-build": ("rust", "nix", "side"),
     "lint-misc": ("nix", "workflows"),
     "docs-check": ("docs",),
