@@ -33,7 +33,9 @@
 //! it must never run and, best effort, the units the hidden root does not
 //! need, installs the hidden session's runtime units (and, opted in, the udev
 //! rule that keeps unused disks read-only, [`crate::whole_root::disk_guard`]),
-//! drops the `utab` lines of the mounts the switch leaves behind
+//! sets what ends the hidden session where it crashes
+//! ([`crate::whole_root::crash`]), drops the `utab` lines of the mounts the
+//! switch leaves behind
 //! ([`crate::whole_root::utab`]) and records the entry. A hidden session never
 //! goes back to the decoy's kernel: it ends in a power-off
 //! ([`crate::whole_root::session_end`]), and a plan armed for the way back,
@@ -432,6 +434,9 @@ pub struct Env {
     /// Where the step tells whether it runs in PID 1's mount namespace
     /// ([`Namespaces::system`]; a test's stand-in).
     pub namespaces: Namespaces,
+    /// Where the entry sets what the kernel does at a panic
+    /// ([`crate::whole_root::crash::PANIC_PATH`]; a test's file).
+    pub kernel_panic: PathBuf,
 }
 
 /// Where the step compares its own mount namespace with PID 1's, and its
@@ -536,6 +541,7 @@ impl Env {
             selinux: &selinux::KERNEL,
             start,
             namespaces: Namespaces::system(),
+            kernel_panic: PathBuf::from(crate::whole_root::crash::PANIC_PATH),
         }
     }
 
@@ -807,8 +813,9 @@ fn enter(env: &Env, plan: &mut Plan, mounts: &[MountEntry]) -> Outcome {
     // read-write, a decoy disk: never enter without them, nor without the
     // generator masks, which keep it from mounting the partitions the GPT
     // auto-generator would find, or swapping onto them. Without its session
-    // units it would run without the watcher and the sleep guard, and
-    // without the opted-in read-only rule the unused disks stay writable.
+    // units it would run without the watcher and the sleep guard, without
+    // the opted-in read-only rule the unused disks stay writable, and
+    // without its crash settings a crash would leave its memory live.
     let prepared = runtime_units::mask_units(&env.run, &plan.masks)
         .map_err(|e| format!("could not mask decoy units: {e}"))
         .and_then(|_| {
@@ -830,6 +837,11 @@ fn enter(env: &Env, plan: &mut Plan, mounts: &[MountEntry]) -> Outcome {
             disk_guard::install_rule(&env.run, &env.runtime_dir.join(BINARY_NAME))
                 .map(|_| ())
                 .map_err(|e| format!("could not install the read-only rule for unused disks: {e}"))
+        })
+        .and_then(|_| {
+            crate::whole_root::crash::install(&env.run, &env.kernel_panic).map_err(|e| {
+                format!("could not set the hidden session's crash and panic to end it: {e}")
+            })
         });
     if let Err(why) = prepared {
         return end(env, Some(plan), &why);
