@@ -79,6 +79,10 @@ pub enum Why {
     Switch,
     /// nails-init panicked.
     Panic,
+    /// The command line's storage form does not fit the configuration's
+    /// modules, or the NVMe driver, loaded, bound another controller than
+    /// one (invariant 9).
+    Storage,
 }
 
 impl Why {
@@ -104,6 +108,7 @@ impl Why {
             Why::Posture => 17,
             Why::Switch => 18,
             Why::Panic => 19,
+            Why::Storage => 20,
         }
     }
 }

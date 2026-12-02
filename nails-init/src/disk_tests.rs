@@ -28,6 +28,29 @@ fn the_hidden_disk_is_found_by_its_partition_and_first_bytes() {
 }
 
 #[test]
+fn with_the_nvme_driver_loaded_the_hidden_disk_s_controller_is_the_only_one() {
+    let mut nvme = conf();
+    nvme.modules.push("/lib/modules/nvme.ko".into());
+    // Without the NVMe driver, no controller count is read.
+    find(&fake(), &conf()).unwrap();
+    for (controllers, found) in [(0, false), (1, true), (2, false), (3, false)] {
+        let world = fake();
+        std::fs::create_dir_all(at(&world, "/sys/class/nvme")).unwrap();
+        for number in 0..controllers {
+            let link = at(&world, &format!("/sys/class/nvme/nvme{number}"));
+            std::os::unix::fs::symlink("/sys/devices/pci0/nvme", link).unwrap();
+        }
+        let got = find(&world, &nvme);
+        assert_eq!(got.is_ok(), found, "{controllers} controllers");
+        if !found {
+            assert_eq!(got, Err(Why::Storage), "{controllers} controllers");
+        }
+    }
+    // No class directory at all: no controller, a stop.
+    assert_eq!(find(&fake(), &nvme), Err(Why::Storage));
+}
+
+#[test]
 fn whole_disks_are_those_with_hardware_and_no_parent() {
     let fake = fake();
     let disks = whole_disks(&sysfs(&fake)).unwrap();

@@ -6,7 +6,7 @@ use crate::tests_fake::{Fake, halts};
 use std::time::Instant;
 
 /// One of each reason, in the order of their numbers.
-const ALL: [Why; 19] = [
+const ALL: [Why; 20] = [
     Why::Mount,
     Why::Cmdline,
     Why::Conf,
@@ -26,6 +26,7 @@ const ALL: [Why; 19] = [
     Why::Posture,
     Why::Switch,
     Why::Panic,
+    Why::Storage,
 ];
 
 /// Where `why` stands in [`ALL`]. The match lists every reason, so a new
@@ -51,6 +52,7 @@ fn place(why: Why) -> usize {
         Why::Posture => 16,
         Why::Switch => 17,
         Why::Panic => 18,
+        Why::Storage => 19,
     }
 }
 
@@ -101,6 +103,7 @@ fn module_lines_and_self_test_rows_carry_their_own_number() {
     assert_eq!(Why::Probe(3).to_string(), "13.3");
     assert_eq!(Why::Mount.to_string(), "1");
     assert_eq!(Why::Panic.to_string(), "19");
+    assert_eq!(Why::Storage.to_string(), "20");
 }
 
 /// The variable that makes [`panic_child`] panic, in the child process

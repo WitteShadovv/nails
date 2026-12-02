@@ -10,7 +10,7 @@
 //! 30 s, and waits for no other disk. No such disk, or two, stops.
 
 use crate::exit::{Kernel, Why};
-use crate::{at, node, sysfs};
+use crate::{at, modules, node, sysfs};
 use nails_fence::conf::{Conf, MATCH};
 use nails_fence::range::{self, HiddenRange, Span};
 use nails_fence::sysfs::{DevNum, Sysfs};
@@ -59,7 +59,9 @@ pub fn whole_disks(sys: &Sysfs) -> io::Result<Vec<DevNum>> {
 }
 
 /// Find the hidden disk. A look that fails decides nothing, so a disk the
-/// kernel is still adding is looked at again at the next poll.
+/// kernel is still adding is looked at again at the next poll. When the
+/// configuration loads the NVMe driver, the hidden disk's controller must be
+/// the one NVMe controller bound.
 pub fn find(k: &impl Kernel, conf: &Conf) -> Result<Hidden, Why> {
     for poll in 0..POLLS {
         if poll > 0 {
@@ -68,12 +70,27 @@ pub fn find(k: &impl Kernel, conf: &Conf) -> Result<Hidden, Why> {
         if let Ok(found) = look(k, conf) {
             match found.as_slice() {
                 [] => {}
-                [hidden] => return Ok(*hidden),
+                [hidden] => return one_controller(k, conf).map(|()| *hidden),
                 _ => return Err(Why::TwoDisks),
             }
         }
     }
     Err(Why::NoDisk)
+}
+
+/// Invariant 9: with the NVMe driver loaded, exactly one NVMe controller is
+/// bound, the hidden disk's, by `/sys/class/nvme`. This only detects: the
+/// controllers are bound already. The entry refuses a machine with another
+/// NVMe controller before the decoy shuts down.
+fn one_controller(k: &impl Kernel, conf: &Conf) -> Result<(), Why> {
+    if !modules::loads(conf, "nvme") {
+        return Ok(());
+    }
+    let bound = std::fs::read_dir(at(k, "/sys/class/nvme")).map_err(|_| Why::Storage)?;
+    match bound.count() {
+        1 => Ok(()),
+        _ => Err(Why::Storage),
+    }
 }
 
 /// Every disk that holds the hidden range now.
