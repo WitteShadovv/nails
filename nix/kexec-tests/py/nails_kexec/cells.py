@@ -230,10 +230,21 @@ def load(layout: Layout, path: Path = CELLS) -> Lane:
     return parse(json.loads(path.read_text(encoding="utf-8")), layout)
 
 
+def storage(cell: Cell) -> str:
+    """The storage form that ends the constant's blacklist word, by the bus
+    of the drive whose driver chain the initrd carries (nails-fence's
+    ``cmdline::STORAGE``): an NVMe hidden drive, behind no VMD in QEMU, keeps
+    only the VMD driver from loading; any other keeps the NVMe driver and the
+    VMD driver from loading, so the hidden kernel binds no NVMe controller.
+    It is computed, never written per cell."""
+    drive = cell.hidden or cell.drives[0]
+    return ",vmd" if drive.bus == "nvme" else ",nvme,vmd"
+
+
 def cmdline(lane: Lane, cell: Cell) -> str:
-    """The hidden kernel's command line: the constant, the cell's own words,
-    then the output words."""
-    return " ".join([lane.cmdline, *cell.words, lane.output])
+    """The hidden kernel's command line: the constant in the cell's storage
+    form, the cell's own words, then the output words."""
+    return " ".join([lane.cmdline + storage(cell), *cell.words, lane.output])
 
 
 def pstore(lane: Lane) -> str:

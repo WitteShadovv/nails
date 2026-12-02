@@ -44,13 +44,19 @@ class TableTest(unittest.TestCase):
             line.endswith(
                 " panic=0 module_blacklist=nvidia,nvidia_drm,"
                 "nvidia_modeset,nvidia_uvm,nouveau,firmware_attributes_class,"
-                "gsmi console=ttyS0"
+                "gsmi,nvme,vmd console=ttyS0"
             )
         )
+        # An NVMe hidden drive keeps only the VMD driver from loading.
+        f2 = lane.cells["kexec-fence-f2"]
+        self.assertEqual(cells.storage(f2), ",vmd")
+        self.assertIn(",gsmi,vmd console=ttyS0", cells.cmdline(lane, f2))
+        # A stop with no hidden drive takes the form of the drive it boots.
+        self.assertEqual(cells.storage(lane.cells["kexec-fence-w1"]), ",nvme,vmd")
         self.assertEqual(cells.pstore(lane), "none")
         w5 = lane.cells["kexec-fence-w5"]
         self.assertTrue(
-            cells.cmdline(lane, w5).endswith(" nails.extra=1 console=ttyS0")
+            cells.cmdline(lane, w5).endswith(",nvme,vmd nails.extra=1 console=ttyS0")
         )
 
     def test_bad_cells_are_refused(self) -> None:
