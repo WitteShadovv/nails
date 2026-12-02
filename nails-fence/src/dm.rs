@@ -82,11 +82,7 @@ pub trait Control {
 /// Open the kernel's control node, `/dev/mapper/control`.
 pub fn open() -> io::Result<OwnedFd> {
     let flags = rustix::fs::OFlags::RDWR | rustix::fs::OFlags::CLOEXEC;
-    Ok(rustix::fs::open(
-        "/dev/mapper/control",
-        flags,
-        rustix::fs::Mode::empty(),
-    )?)
+    Ok(rustix::fs::open("/dev/mapper/control", flags, rustix::fs::Mode::empty())?)
 }
 
 /// The kernel's control node, open.
@@ -110,11 +106,8 @@ fn named(name: &str, flags: u32) -> io::Result<Box<DmBuf>> {
 
 /// Copy `bytes` into `dst` at `at`.
 fn put(dst: &mut [u8], at: usize, bytes: &[u8]) -> io::Result<()> {
-    let to = at
-        .checked_add(bytes.len())
-        .and_then(|end| dst.get_mut(at..end));
-    to.ok_or_else(|| invalid("a table larger than a request"))?
-        .copy_from_slice(bytes);
+    let to = at.checked_add(bytes.len()).and_then(|end| dst.get_mut(at..end));
+    to.ok_or_else(|| invalid("a table larger than a request"))?.copy_from_slice(bytes);
     Ok(())
 }
 
@@ -180,11 +173,7 @@ pub fn load(ctl: &impl Control, name: &str, targets: &[DmTarget], ro: bool) -> i
         take(&buf.data, at, next).map_err(|_| invalid("a table larger than a request"))?;
         put(&mut buf.data, at, &target.start.to_ne_bytes())?;
         put(&mut buf.data, at + 8, &target.len.to_ne_bytes())?;
-        put(
-            &mut buf.data,
-            at + 20,
-            &u32::try_from(next).map_err(invalid)?.to_ne_bytes(),
-        )?;
+        put(&mut buf.data, at + 20, &u32::try_from(next).map_err(invalid)?.to_ne_bytes())?;
         put(&mut buf.data, at + 24, kind)?;
         put(&mut buf.data, at + SPEC, params)?;
         at += next;

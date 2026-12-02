@@ -52,10 +52,7 @@ fn module_name(path: &str) -> io::Result<String> {
 /// `modules.dep`. A line that is not a module, or a module listed twice, is
 /// an error.
 pub fn resolve(builtin: &str, dep: &str) -> io::Result<Vec<Provider>> {
-    let builtin: Vec<String> = builtin
-        .lines()
-        .map(module_name)
-        .collect::<io::Result<_>>()?;
+    let builtin: Vec<String> = builtin.lines().map(module_name).collect::<io::Result<_>>()?;
     let mut modules = Vec::new();
     for line in dep.lines() {
         let (path, deps) = line.split_once(':').ok_or_else(|| invalid(line))?;
@@ -69,10 +66,7 @@ pub fn resolve(builtin: &str, dep: &str) -> io::Result<Vec<Provider>> {
             (None, _) => Ok(Provider::None(name)),
             (Some((_, path, deps)), None) => {
                 let load = deps.iter().rev().chain([path]);
-                Ok(Provider::Module(
-                    name,
-                    load.map(|p| p.to_string()).collect(),
-                ))
+                Ok(Provider::Module(name, load.map(|p| p.to_string()).collect()))
             }
             (Some(_), Some(_)) => Err(invalid(format!("{module} listed twice"))),
         }
