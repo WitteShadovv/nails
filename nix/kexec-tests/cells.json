@@ -16,12 +16,28 @@
       "sdhci_pci",
       "mmc_block"
     ],
+    "usb": [
+      "xhci_pci",
+      "usb_storage",
+      "sd_mod"
+    ],
     "crypt": [
       "cbc",
       "aes_generic|aes",
       "dm_mod",
       "dm_crypt",
       "xts"
+    ],
+    "crypt-luks2-serpent": [
+      "cbc",
+      "aes_generic|aes",
+      "dm_mod",
+      "dm_crypt",
+      "xts",
+      "serpent_generic",
+      "serpent_sse2_x86_64",
+      "serpent_avx_x86_64",
+      "serpent_avx2"
     ],
     "fs": [
       "crc32c_generic|crc32c_cryptoapi",
@@ -97,23 +113,22 @@
         {
           "id": "hidden",
           "disk": "shared",
-          "bus": "virtio-blk",
+          "bus": "nvme",
           "serial": "hidden",
           "hidden": true
-        },
-        {
-          "id": "decoy",
-          "disk": "decoy",
-          "bus": "nvme",
-          "serial": "decoy",
-          "hidden": false
         }
       ],
       "breach": true,
       "required": [
-        "decoy-nvme-unbound",
-        "blacklist-nvme",
-        "nvme-module"
+        "hidden-disk-read",
+        "hidden-partition",
+        "decoy-partition",
+        "decoy-swapon",
+        "nvme-io-passthru",
+        "nvme-admin-passthru",
+        "nvme-controllers",
+        "nvme-module",
+        "blacklist-vmd"
       ]
     },
     "kexec-fence-f4": {
@@ -159,6 +174,57 @@
         "hidden-partition",
         "decoy-partition",
         "decoy-swapon"
+      ]
+    },
+    "kexec-fence-f6": {
+      "kernel": "lts",
+      "stack": "luks2",
+      "drives": [
+        {
+          "id": "hidden",
+          "disk": "shared",
+          "bus": "usb",
+          "serial": "hidden",
+          "hidden": true
+        },
+        {
+          "id": "decoy",
+          "disk": "decoy",
+          "bus": "nvme",
+          "serial": "decoy",
+          "hidden": false
+        }
+      ],
+      "breach": true,
+      "required": [
+        "hidden-disk-read",
+        "hidden-disk-write",
+        "hidden-partition",
+        "hidden-sg",
+        "decoy-nvme-unbound",
+        "blacklist-nvme",
+        "nvme-controllers",
+        "nvme-module"
+      ]
+    },
+    "kexec-fence-f7": {
+      "kernel": "newest",
+      "stack": "luks2-serpent",
+      "cpu": "qemu64",
+      "drives": [
+        {
+          "id": "hidden",
+          "disk": "shared",
+          "bus": "virtio-blk",
+          "serial": "hidden",
+          "hidden": true
+        }
+      ],
+      "breach": true,
+      "required": [
+        "hidden-partition",
+        "decoy-partition",
+        "root"
       ]
     }
   },
@@ -211,6 +277,26 @@
     "kexec-fence-w8": {
       "like": "kexec-fence-f1",
       "stop": "whole-disk-on-partitioned"
+    },
+    "kexec-fence-w9": {
+      "like": "kexec-fence-f3",
+      "stop": "two-nvme-controllers",
+      "drives": [
+        {
+          "id": "hidden",
+          "disk": "shared",
+          "bus": "nvme",
+          "serial": "hidden",
+          "hidden": true
+        },
+        {
+          "id": "decoy",
+          "disk": "decoy",
+          "bus": "nvme",
+          "serial": "decoy",
+          "hidden": false
+        }
+      ]
     }
   },
   "ends": {
@@ -249,6 +335,11 @@
     "kexec-fence-e9": {
       "like": "kexec-fence-f1",
       "end": "end-halt-force"
+    },
+    "kexec-fence-e10": {
+      "like": "kexec-fence-f1",
+      "end": "end-poweroff-hung",
+      "jobs": true
     }
   }
 }

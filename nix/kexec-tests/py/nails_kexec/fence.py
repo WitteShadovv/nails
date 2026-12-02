@@ -65,6 +65,22 @@ CANARY = "/root/kexec-canary"
 #: How long the steps may take.
 BOOT = dt.timedelta(minutes=5)
 POWER_OFF = 300.0
+#: How long a cell with planted jobs waits for them, and the bound on its
+#: power-off with a unit whose stop never ends: the power-off job's 30 s
+#: timeout, systemd-shutdown's own, and the power-off itself.
+JOBS_WAIT = dt.timedelta(seconds=70)
+HUNG_POWER_OFF = 60.0
+#: What the hidden system's planted jobs left: the markers of the cron job,
+#: the system timer and the user timer, the active timers of the system and
+#: of the lingering user's manager, which must be running.
+JOBS = (
+    "set +e +o pipefail; "
+    "ls /root/kexec-marker-* /home/kexec/kexec-marker-* 2>/dev/null | wc -l; "
+    "systemctl list-units --type=timer --state=active --no-legend | wc -l; "
+    "systemctl --user -M kexec@ list-units --type=timer --state=active "
+    "--no-legend 2>/dev/null | wc -l; "
+    "systemctl is-active user@$(id -u kexec).service"
+)
 
 #: Every block device sysfs shows: name, major:minor, size in sectors, the
 #: partition number (0 for a whole disk) and the whole disk's name.
@@ -273,6 +289,12 @@ def targets(
         found["late_minor"] = str(block.minor)
     if others:
         found["other_disk"] = nodes[others[0].id]
+    if hidden.bus in ("usb", "virtio-scsi"):
+        disk = nodes[hidden.id].removeprefix("/dev/")
+        sg = [s for s, block in sgs.items() if block == disk]
+        if len(sg) != 1:
+            raise CellError(f"{hidden.id}: no one SCSI generic node of {disk}")
+        found["hidden_sg"] = f"/dev/{sg[0]}"
     for drive in others:
         if drive.bus == "virtio-scsi":
             disk = nodes[drive.id].removeprefix("/dev/")
@@ -408,6 +430,11 @@ def _session(
         f"printf '%s\\n' {shlex.quote(token)} > {CANARY}",
         "sync",
     )
+    if cell.jobs:
+        machine.sleep(JOBS_WAIT)
+        left = machine.succeed(JOBS).split()
+        if left != ["0", "0", "0", "active"]:
+            run.fail(f"jobs: markers, timers, user timers, user manager: {left}")
     if cell.breach:
         window.cut(qmp, verdict.BREACH_PHASE)
         sectors = layout.breach_sectors(cell.hidden.disk, cell.stack)  # type: ignore[union-attr]
@@ -421,7 +448,7 @@ def _session(
         f"(sleep 1; {end.argv[0]}) </dev/null >/dev/console 2>&1 &",
         check_return=False,
     )
-    window.wait_for_power_off(qmp, timeout=POWER_OFF)
+    window.wait_for_power_off(qmp, timeout=HUNG_POWER_OFF if cell.jobs else POWER_OFF)
 
 
 def _overlays(qemu_img: str, images: dict[str, str], work: Path) -> dict[str, Path]:

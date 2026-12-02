@@ -18,9 +18,9 @@ class TableTest(unittest.TestCase):
     def test_the_checked_in_cells_hold(self) -> None:
         lane = cells.load(LAYOUT)
         kinds = sorted(c.kind for c in lane.cells.values())
-        self.assertEqual(kinds.count("cell"), 5)
-        self.assertEqual(kinds.count("stop"), 8)
-        self.assertEqual(kinds.count("end"), 9)
+        self.assertEqual(kinds.count("cell"), 7)
+        self.assertEqual(kinds.count("stop"), 9)
+        self.assertEqual(kinds.count("end"), 10)
 
     def test_every_end_row_has_its_cell(self) -> None:
         lane = cells.load(LAYOUT)
@@ -84,6 +84,62 @@ class TableTest(unittest.TestCase):
         bad(lambda raw: raw["ends"]["kexec-fence-e1"].update(end="hidden-disk-read"))
 
 
+class NewCellsTest(unittest.TestCase):
+    def test_the_default_layout_a_usb_hidden_disk_beside_an_unbound_nvme_decoy(
+        self,
+    ) -> None:
+        lane = cells.load(LAYOUT)
+        f6 = lane.cells["kexec-fence-f6"]
+        self.assertEqual([d.bus for d in f6.drives], ["usb", "nvme"])
+        self.assertFalse(cells.nvme_bound(f6))
+        self.assertIn(",gsmi,nvme,vmd ", cells.cmdline(lane, f6))
+        argv = shlex.split(
+            cells.start_command(lane, f6, "q", "k", "i", {"hidden": "h", "decoy": "d"})
+        )
+        self.assertIn("qemu-xhci,id=xhci0", argv)
+        self.assertIn("usb-storage,drive=hidden,bus=xhci0.0,serial=hidden", argv)
+        self.assertEqual(
+            cells.modules(lane, f6)[1:4], ("xhci_pci", "usb_storage", "sd_mod")
+        )
+
+    def test_the_serpent_cell_boots_without_aes_ni_or_avx_and_lists_every_provider(
+        self,
+    ) -> None:
+        lane = cells.load(LAYOUT)
+        f7 = lane.cells["kexec-fence-f7"]
+        argv = shlex.split(
+            cells.start_command(lane, f7, "q", "k", "i", {"hidden": "h"})
+        )
+        self.assertEqual(argv[argv.index("-cpu") + 1], "qemu64")
+        modules = cells.modules(lane, f7)
+        for provider in (
+            "serpent_generic",
+            "serpent_sse2_x86_64",
+            "serpent_avx_x86_64",
+            "serpent_avx2",
+        ):
+            self.assertIn(provider, modules)
+        f1 = lane.cells["kexec-fence-f1"]
+        self.assertNotIn("serpent_generic", cells.modules(lane, f1))
+        self.assertEqual(f1.cpu, "max")
+
+    def test_w9_stops_on_two_controllers_and_e10_waits_for_its_jobs(self) -> None:
+        lane = cells.load(LAYOUT)
+        w9 = lane.cells["kexec-fence-w9"]
+        self.assertTrue(cells.nvme_bound(w9))
+        self.assertEqual(cells.STOP_LINES[w9.stop], "20")
+        e10 = lane.cells["kexec-fence-e10"]
+        self.assertTrue(e10.jobs)
+        self.assertEqual(e10.end_row, "end-poweroff-hung")
+        self.assertFalse(lane.cells["kexec-fence-e1"].jobs)
+
+    def test_an_unknown_processor_is_refused(self) -> None:
+        raw = copy.deepcopy(RAW)
+        raw["cells"]["kexec-fence-f7"]["cpu"] = "pentium"
+        with self.assertRaises(ValueError):
+            cells.parse(raw, LAYOUT)
+
+
 class ExpectTest(unittest.TestCase):
     def test_a_cell_is_judged_by_its_hidden_drive_s_data_area_and_breach(self) -> None:
         lane = cells.load(LAYOUT)
@@ -143,9 +199,16 @@ class StartTest(unittest.TestCase):
     def test_guest_nodes(self) -> None:
         lane = cells.load(LAYOUT)
         # A decoy NVMe drive under a form that keeps the NVMe driver from
-        # loading has no node at all.
+        # loading has no node at all, and a USB disk is a SCSI disk.
         self.assertEqual(
-            cells.guest_nodes(lane.cells["kexec-fence-f3"]), {"hidden": "/dev/vda"}
+            cells.guest_nodes(lane.cells["kexec-fence-f6"]), {"hidden": "/dev/sda"}
+        )
+        self.assertEqual(
+            cells.guest_nodes(lane.cells["kexec-fence-f3"]), {"hidden": "/dev/nvme0n1"}
+        )
+        self.assertEqual(
+            cells.guest_nodes(lane.cells["kexec-fence-w9"]),
+            {"hidden": "/dev/nvme0n1", "decoy": "/dev/nvme1n1"},
         )
         self.assertEqual(
             cells.guest_nodes(lane.cells["kexec-fence-f2"]), {"hidden": "/dev/nvme0n1"}
