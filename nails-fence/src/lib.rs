@@ -56,6 +56,7 @@ pub mod devices;
 pub mod dm;
 pub mod program;
 pub mod providers;
+pub mod range;
 pub mod sys;
 pub mod sysfs;
 
