@@ -23,7 +23,7 @@ CI_WORKFLOW = REPO_ROOT / ".github" / "workflows" / "ci.yml"
 # The crates of the root workspace that the nails binary never links: flake.nix
 # builds it from their manifests alone, so their sources cannot change a VM
 # test, and a change to them must not boot one.
-NOT_IN_THE_BINARY = frozenset({"nails-oracle"})
+NOT_IN_THE_BINARY = frozenset({"nails-fence", "nails-init", "nails-oracle"})
 
 NOTHING = {
     "rust": False,

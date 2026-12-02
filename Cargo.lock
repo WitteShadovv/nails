@@ -1237,6 +1237,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "nails-fence"
+version = "0.3.0-rc.3"
+dependencies = [
+ "libc",
+ "proptest",
+ "rustix",
+ "tempfile",
+]
+
+[[package]]
 name = "nails-forensics"
 version = "0.3.0-rc.3"
 dependencies = [
@@ -1252,6 +1262,15 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
+]
+
+[[package]]
+name = "nails-init"
+version = "0.3.0-rc.3"
+dependencies = [
+ "libc",
+ "nails-fence",
+ "rustix",
 ]
 
 [[package]]

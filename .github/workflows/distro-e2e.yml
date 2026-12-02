@@ -213,7 +213,7 @@ jobs:
 
           unchanged=false
           if [ "$filtered" = true ]; then
-            relevant='^(nails-api/|nails-base/|nails-core/|nails-cli/|nails-forensics/|nails-oracle/Cargo\.toml$|nails-platform/|nails-session/|nails-teardown/|\.cargo/|Cargo\.(toml|lock)$|rust-toolchain\.toml$|flake\.(nix|lock)$|nix/distro-tests/|nix/e2e-tests/py/|nix/e2e-tests/lib/(records\.py|disk-forensics\.nix|disk_forensics\.py)$|nix/e2e-tests/fixtures/indicators\.json$|ci/e2e/|\.github/actions/setup-nix/|\.github/workflows/distro-e2e\.yml$)'
+            relevant='^(nails-api/|nails-base/|nails-core/|nails-cli/|nails-fence/Cargo\.toml$|nails-forensics/|nails-init/Cargo\.toml$|nails-oracle/Cargo\.toml$|nails-platform/|nails-session/|nails-teardown/|\.cargo/|Cargo\.(toml|lock)$|rust-toolchain\.toml$|flake\.(nix|lock)$|nix/distro-tests/|nix/e2e-tests/py/|nix/e2e-tests/lib/(records\.py|disk-forensics\.nix|disk_forensics\.py)$|nix/e2e-tests/fixtures/indicators\.json$|ci/e2e/|\.github/actions/setup-nix/|\.github/workflows/distro-e2e\.yml$)'
             base=HEAD^1
             if ! git rev-parse -q --verify "$base^{commit}" > /dev/null; then
               echo "Unknown base $base: every selected suite runs."

@@ -1,0 +1,33 @@
+[package]
+name = "nails-fence"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+description = "The kernel interfaces of the kexec entry's fence: device-mapper, block and bpf calls, the device program, the command line and the configuration format"
+homepage.workspace = true
+repository.workspace = true
+readme = "../README.md"
+# Never publish to a registry; see nails-cli/Cargo.toml.
+publish = false
+
+[lints]
+workspace = true
+
+# Explicit target paths: flake.nix builds the release binary from this
+# manifest alone (sourceFiles), and cargo resolves the workspace from it
+# without the sources.
+[lib]
+name = "nails_fence"
+path = "src/lib.rs"
+
+# rustix and libc only (nails-core/tests/core_crate_rules.rs): the crate runs
+# as part of PID 1 in a RAM disk, and every line it links is reviewed there.
+[dependencies]
+rustix = { workspace = true, features = ["fs", "system", "mount", "process"] }
+libc = "0.2"
+
+[dev-dependencies]
+proptest = { workspace = true }
+tempfile = { workspace = true }

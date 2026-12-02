@@ -1,0 +1,33 @@
+[package]
+name = "nails-init"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+description = "The PID 1 of the kexec entry's RAM disk: it fences the decoy's disks, maps the hidden volume and switches into the hidden system"
+homepage.workspace = true
+repository.workspace = true
+readme = "../README.md"
+# Never publish to a registry; see nails-cli/Cargo.toml.
+publish = false
+
+[lints]
+workspace = true
+
+# Explicit target paths: flake.nix builds the release binary from this
+# manifest alone (sourceFiles), and cargo resolves the workspace from it
+# without the sources.
+[lib]
+name = "nails_init"
+path = "src/lib.rs"
+
+[[bin]]
+name = "nails-init"
+path = "src/main.rs"
+
+# nails-fence, rustix and libc only (nails-core/tests/core_crate_rules.rs).
+[dependencies]
+nails-fence = { path = "../nails-fence" }
+rustix = { workspace = true, features = ["fs", "system", "mount", "process"] }
+libc = "0.2"
