@@ -93,6 +93,9 @@ impl GuardHost for FakeHost {
             _ => nails_core::session::guards::loaded_switch_step(&binary, property),
         })
     }
+    fn switch_units(&self) -> nails_core::Result<String> {
+        Ok(nails_core::session::switch_units::stock_listing())
+    }
 }
 
 impl EntryHost for FakeHost {

@@ -47,6 +47,10 @@ struct FakeEntryHost {
     selinux: Option<nails_teardown::test_support::FakeSelinux>,
     /// The `SELinuxContext=` PID 1 starts every unit with: none by default.
     unit_context: &'static str,
+    /// A unit PID 1 lists once the entry's last reload loaded it, as one a
+    /// decoy process wrote while the hidden root was built: its block of
+    /// `systemctl show`.
+    late_unit: Option<&'static str>,
 }
 
 impl EntryHost for FakeEntryHost {
@@ -99,6 +103,13 @@ impl GuardHost for FakeEntryHost {
         Ok(crate::session::guards::loaded_switch_step(
             &binary, property,
         ))
+    }
+    fn switch_units(&self) -> Result<String> {
+        let stock = crate::session::switch_units::stock_listing();
+        Ok(match self.late_unit {
+            Some(unit) if self.reloads.get() >= 2 => format!("{stock}\n{unit}"),
+            _ => stock,
+        })
     }
     fn selinux_context(&self, _: &str) -> Result<String> {
         Ok(self.unit_context.to_string())
@@ -1287,6 +1298,65 @@ fn fhs_decoy() -> ScratchTmpfs {
         0o755,
     );
     decoy
+}
+
+/// A unit that a decoy process writes while the entry builds the hidden root
+/// is loaded by the entry's last reload, and PID 1 is asked about it then: one
+/// whose action would end the switch in a reboot refuses the entry, and the
+/// rollback leaves nothing.
+#[test]
+fn a_unit_the_entry_s_last_reload_loads_is_asked_about() {
+    let _ = Rerun::new(crate::test_path!(
+        a_unit_the_entry_s_last_reload_loads_is_asked_about
+    ))
+    .in_user_mount_ns()
+    .run(|| {
+        let decoy = fhs_decoy();
+        let hidden = ScratchTmpfs::new("");
+        let run = ScratchTmpfs::new("");
+        let machine = Machine {
+            paths: Paths {
+                root: decoy.path().to_path_buf(),
+                run: run.path().to_path_buf(),
+            },
+            mounts: Some(Ok(parse_mountinfo(DECOY_TABLE))),
+        };
+        let mut m = manager(hidden.path());
+        m.set_host_profile(FakePlatform::fhs().host_profile());
+        let options = EnterOptions {
+            binary: PathBuf::from("/proc/self/exe"),
+            ..EnterOptions::default()
+        };
+        let host = FakeEntryHost {
+            late_unit: Some("Id=late.service\nSuccessAction=reboot-force\n"),
+            ..FakeEntryHost::default()
+        };
+
+        let error = m
+            .enter_session_no_preflight_on(&machine, &options, &host)
+            .unwrap_err();
+
+        let NailsError::PreFlightCheckFailed(failures) = &error else {
+            panic!("expected a refusal, got {error}");
+        };
+        assert_eq!(failures[0].0, "switch-units", "{error}");
+        assert!(
+            failures[0]
+                .1
+                .starts_with("late.service has SuccessAction=reboot-force "),
+            "{error}"
+        );
+        // Nothing of the entry is left, and nothing was recorded.
+        let mounts = read_mountinfo().unwrap();
+        assert!(
+            mounts
+                .iter()
+                .all(|e| !e.mount_point.starts_with(machine.paths.nextroot())),
+            "the next root is detached"
+        );
+        assert!(!machine.paths.runtime().exists());
+        assert!(!hidden.path().join("state.json").exists());
+    });
 }
 
 #[test]

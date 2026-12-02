@@ -239,11 +239,10 @@ fn a_switch_without_a_job_timeout_refuses_the_entry() {
     for timeout in [
         "1min\n",
         "30min",
-        "2h 30min",
+        "29min 59.999999s",
         "1us",
         "1min 30s",
         "1.500000s",
-        "1y 2month 3w 4d 5h 6min 7s 8ms 9us",
     ] {
         let pid1 = Pid1 {
             timeout,
@@ -251,6 +250,40 @@ fn a_switch_without_a_job_timeout_refuses_the_entry() {
         };
         assert!(check_switch_timeout(&pid1).is_ok(), "{timeout}");
         assert!(check_way_back(&pid1).is_ok(), "{timeout}");
+    }
+}
+
+/// A job timeout longer than systemd's own 30 minutes keeps a switch that
+/// hangs, and the hidden volume's key, in RAM that much longer: the entry
+/// refuses it, the drop-in that sets it named where PID 1 names one.
+#[test]
+fn a_switch_timeout_longer_than_systemd_s_own_refuses_the_entry() {
+    for timeout in [
+        "30min 0.000001s",
+        "31min",
+        "2h 30min",
+        "1y 2month 3w 4d 5h 6min 7s 8ms 9us",
+    ] {
+        let pid1 = Pid1 {
+            timeout,
+            ..Pid1::default()
+        };
+        let (check, reason, fix) = refusal(&check_switch_timeout(&pid1).unwrap_err());
+        assert_eq!(check, "switch-timeout", "{timeout}");
+        assert!(
+            reason.contains(&format!(
+                "job timeout of {timeout} with every drop-in loaded"
+            )),
+            "{reason}"
+        );
+        assert!(
+            reason.contains("longer than systemd's own 30min"),
+            "{reason}"
+        );
+        assert!(
+            fix.contains("Remove the JobTimeoutSec= that sets it longer"),
+            "{fix}"
+        );
     }
 }
 
@@ -301,13 +334,13 @@ fn a_timeout_that_reads_as_no_span_of_time_refuses_both_ways() {
 #[test]
 fn a_span_of_time_reads_as_systemd_prints_one() {
     for text in ["0", "1us", "90s", "1.5s", "1min 30s", "2month 1w", "3y"] {
-        assert!(is_timespan(text), "{text}");
+        assert!(timespan_usec(text).is_some(), "{text}");
     }
     for text in [
         "", "infinity", "s", "1", "1 s", "1s ", " 1s", "1,5s", "1.5", "1.s", "1sec", "1S", "1m",
         "1min30s",
     ] {
-        assert!(!is_timespan(text), "{text:?}");
+        assert!(timespan_usec(text).is_none(), "{text:?}");
     }
 }
 

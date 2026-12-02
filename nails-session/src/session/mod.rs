@@ -34,6 +34,7 @@ pub mod policy;
 pub mod probe;
 pub mod program_label;
 pub mod store;
+pub mod switch_units;
 pub mod systemd;
 pub mod units;
 pub mod way_back;

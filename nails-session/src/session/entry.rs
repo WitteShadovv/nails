@@ -742,6 +742,7 @@ fn build(
 
     crate::cancel::checkpoint()?;
     settle(host)?;
+    check_loaded(paths, inputs, host)?;
     give_modes_back(quiet)?;
     activation_step(ActivationPhase::Arm, building);
     super::program_label::ready_for_entry(
@@ -925,19 +926,35 @@ fn install_transition(
     host: &dyn EntryHost,
     dropin: &mut bool,
 ) -> Result<()> {
-    let binary = if paths.is_system() {
-        paths.binary_copy()
-    } else {
-        // Tests: the drop-in names the copy where the real system would run it.
-        Path::new(nails_teardown::whole_root::plan::RUNTIME_DIR)
-            .join(nails_teardown::whole_root::plan::BINARY_NAME)
-    };
+    let binary = transition_binary(paths);
     transition::install_dropin(&paths.run, &binary).map_err(|e| io(&paths.run, e))?;
     *dropin = true;
     host.daemon_reload()?;
+    check_loaded(paths, inputs, host)
+}
+
+/// The program the transition's unit runs: the RAM copy of the binary. Tests
+/// name the copy where the real system would run it.
+fn transition_binary(paths: &Paths) -> PathBuf {
+    if paths.is_system() {
+        paths.binary_copy()
+    } else {
+        Path::new(nails_teardown::whole_root::plan::RUNTIME_DIR)
+            .join(nails_teardown::whole_root::plan::BINARY_NAME)
+    }
+}
+
+/// Ask PID 1, with every unit and drop-in it has loaded, whether the guards
+/// hold and whether it starts the transition's unit as NAILS installed it,
+/// and refuse the entry where not. The entry asks once its reload has loaded
+/// the unit ([`install_transition`]), and again after its last reload
+/// ([`settle`]), which loads too what a decoy process wrote in between, while
+/// the hidden root was built.
+fn check_loaded(paths: &Paths, inputs: &EntryInputs<'_>, host: &dyn EntryHost) -> Result<()> {
     check_stop_guards(host)?;
     check_switch_timeout(host)?;
-    check_switch_step(host, &binary)?;
+    check_switch_step(host, &transition_binary(paths))?;
+    super::switch_units::check_switch_units(host)?;
     super::program_label::check_switch_unit(inputs.program_label, host)
 }
 
