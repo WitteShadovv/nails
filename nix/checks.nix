@@ -55,9 +55,10 @@ let
   distroImagesJson = pkgs.writeText "distro-images.json" (builtins.toJSON distroImages);
 
   # The derivation path of every piece of the kexec harness: the hidden
-  # systems and their images, and each cell's configuration, initrd and
-  # disks. Writing them forces the evaluation of every piece and of the smoke
-  # test, so a broken expression fails here with nothing built. The paths
+  # systems and their images, each cell's configuration, initrd and disks,
+  # and the driver of each fence-lane test. Writing them forces the
+  # evaluation of every piece, of each cell's test and of the smoke test, so
+  # a broken expression fails here with nothing built. The paths
   # carry no context: no derivation is a dependency of the check.
   kexecHarness =
     let
@@ -74,6 +75,7 @@ let
         conf = drv cell.conf;
         images = lib.mapAttrs (_: builtins.unsafeDiscardStringContext) cell.images;
       }) cells;
+      fence = lib.mapAttrs (_: test: drv test.driver) kexecTests.fence;
       smoke = drv kexecTests.smoke.driver;
     };
 in
