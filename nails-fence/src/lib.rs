@@ -51,6 +51,7 @@
 )]
 
 pub mod cmdline;
+pub mod conf;
 pub mod devices;
 pub mod dm;
 pub mod program;

@@ -40,7 +40,7 @@ const SPEC: usize = 40;
 
 /// Bytes that must not outlive their use, such as a table line with a key:
 /// zeroed when dropped, and never printed, cloned or compared.
-pub struct Secret(Vec<u8>);
+pub struct Secret(pub(crate) Vec<u8>);
 
 impl Secret {
     /// Keep `bytes`, which must not grow afterwards.
