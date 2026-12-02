@@ -2,18 +2,31 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 use super::*;
+use crate::exit::SYNC_WAIT;
 use crate::tests_fake::{Fake, halts};
 use std::os::unix::fs::symlink;
+use std::time::{Duration, Instant};
 
 #[test]
 fn every_verb_but_poweroff_powers_off() {
     for verb in [Verb::Reboot, Verb::Halt, Verb::Kexec] {
         let fake = Fake::new();
-        assert_eq!(halts(&fake, || run(&fake, verb)), ["halt"], "{verb:?}");
+        assert_eq!(halts(&fake, || run(&fake, verb)), ["sync", "halt"], "{verb:?}");
     }
     let fake = Fake::new();
     run(&fake, Verb::PowerOff);
     assert!(fake.log().is_empty());
+}
+
+#[test]
+fn a_sync_that_never_returns_does_not_hold_the_hook() {
+    for verb in [Verb::Reboot, Verb::Halt, Verb::Kexec] {
+        let fake = Fake::stuck();
+        let started = Instant::now();
+        assert_eq!(halts(&fake, || run(&fake, verb)), ["sync", "halt"], "{verb:?}");
+        let took = started.elapsed();
+        assert!(took >= SYNC_WAIT && took < SYNC_WAIT + Duration::from_secs(2), "{took:?}");
+    }
 }
 
 const HOOK: &str = "/etc/systemd/system-shutdown/nails-poweroff";

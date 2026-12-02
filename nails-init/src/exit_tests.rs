@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::tests_fake::{Fake, halts};
+use std::time::Instant;
 
 /// One of each reason, in the order of their numbers.
 const ALL: [Why; 19] = [
@@ -67,12 +68,31 @@ fn every_reason_says_its_own_line_and_powers_off() {
     for why in ALL {
         let fake = Fake::new();
         let log = halts(&fake, || power_off(&fake, why));
-        assert_eq!(log, [format!("say nails-init: stop {why}"), "halt".to_string()]);
+        assert_eq!(log, [format!("say nails-init: stop {why}"), "sync".into(), "halt".into()]);
         lines.push(log[0].clone());
     }
     lines.sort();
     lines.dedup();
     assert_eq!(lines.len(), ALL.len(), "two reasons share a line");
+}
+
+#[test]
+fn a_sync_that_never_returns_holds_the_power_off_for_the_wait_only() {
+    let fake = Fake::stuck();
+    let started = Instant::now();
+    let log = halts(&fake, || power_off(&fake, Why::NoDisk));
+    let took = started.elapsed();
+    assert_eq!(log, ["say nails-init: stop 6", "sync", "halt"]);
+    assert!(took >= SYNC_WAIT, "{took:?}");
+    assert!(took < SYNC_WAIT + Duration::from_secs(2), "{took:?}");
+}
+
+#[test]
+fn a_sync_that_returns_is_not_waited_for_longer() {
+    let fake = Fake::new();
+    let started = Instant::now();
+    halts(&fake, || halt(&fake));
+    assert!(started.elapsed() < SYNC_WAIT, "{:?}", started.elapsed());
 }
 
 #[test]
@@ -95,19 +115,24 @@ fn panic_child() {
     if std::env::var_os(CHILD).is_none() {
         return;
     }
-    let fake: &'static Fake = Box::leak(Box::new(Fake::exiting()));
+    let stuck = std::env::var_os(CHILD).is_some_and(|value| value == "stuck");
+    let fake: &'static Fake = Box::leak(Box::new(Fake::exiting(stuck)));
     install_panic_hook(fake);
     panic!("a bug");
 }
 
 #[test]
-fn a_panic_powers_off_through_the_seam() {
-    let out = std::process::Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", "exit::tests::panic_child", "--nocapture", "--test-threads=1"])
-        .env(CHILD, "1")
-        .output()
-        .unwrap();
-    let stdout = String::from_utf8_lossy(&out.stdout);
-    assert!(out.status.success(), "{out:?}");
-    assert!(stdout.contains("say nails-init: stop 19\nhalt\n"), "{stdout}");
+fn a_panic_powers_off_through_the_seam_even_when_its_sync_never_returns() {
+    for value in ["1", "stuck"] {
+        let started = Instant::now();
+        let out = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "exit::tests::panic_child", "--nocapture", "--test-threads=1"])
+            .env(CHILD, value)
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        assert!(out.status.success(), "{out:?}");
+        assert!(stdout.contains("say nails-init: stop 19\nsync\nhalt\n"), "{stdout}");
+        assert!(started.elapsed() < SYNC_WAIT + Duration::from_secs(20), "{value}");
+    }
 }
