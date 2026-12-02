@@ -29,7 +29,6 @@
 //! | 7 | The tripwire and the power-off hook run the booted nails-init | the byte compare before the switch |
 //! | 8 | Every end through systemd or a gesture of the session is a power-off | the posture's targets and drop-ins, `RuntimeWatchdogSec=off`, the power-off hook. A reboot by root (`systemctl reboot -ff`, `reboot(2)`, SysRq+B, a reset button) is not prevented |
 
-#![forbid(unsafe_code)]
 #![cfg_attr(
     not(test),
     deny(
