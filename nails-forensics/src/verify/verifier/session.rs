@@ -14,7 +14,8 @@ use nails_teardown::whole_root::nextroot::NEXTROOT;
 use nails_teardown::whole_root::plan::{PLAN_NAME, Plan, RUNTIME_DIR};
 use nails_teardown::whole_root::skips::{SKIP_DROPIN_NAME, SKIP_TEXT};
 use nails_teardown::whole_root::transition::{
-    DROPIN_DIR, DROPIN_NAME, QUIET_MOUNTS_TEXT, STOP_GUARD_NAME, runtime_guards, stop_guard_dir,
+    QUIET_MOUNTS_TEXT, STEP_UNIT_DIR, STEP_UNIT_NAME, STOP_GUARD_NAME, runtime_guards,
+    stop_guard_dir,
 };
 
 /// Where runtime unit files live.
@@ -135,7 +136,7 @@ impl<F: Filesystem> Verifier<F> {
 
     /// Flag what a session leaves in `/run` when verify runs on the decoy: a
     /// populated `/run/nextroot`, the runtime directory and the plan in it, the
-    /// transition drop-in on `systemd-soft-reboot.service`, the runtime guards
+    /// transition's unit, `systemd-soft-reboot.service`, the runtime guards
     /// (the one that quiets the carried filesystems' mount units among them),
     /// and the session's own units or masks among the runtime unit files and
     /// generators. Inside
@@ -213,15 +214,12 @@ impl<F: Filesystem> Verifier<F> {
                 Err(error) => findings.push(untold_left(runtime_left, runtime, &error)),
             }
         }
-        let dropin = Path::new("/run").join(DROPIN_DIR).join(DROPIN_NAME);
-        let dropin_left = format!(
-            "the soft-reboot transition drop-in {} is left",
-            dropin.display()
-        );
-        match self.filesystem.path_exists(&dropin) {
-            Ok(true) => findings.push(critical(dropin_left)),
+        let unit = Path::new("/run").join(STEP_UNIT_DIR).join(STEP_UNIT_NAME);
+        let unit_left = format!("the soft-reboot transition unit {} is left", unit.display());
+        match self.filesystem.path_exists(&unit) {
+            Ok(true) => findings.push(critical(unit_left)),
             Ok(false) => {}
-            Err(error) => findings.push(untold_left(dropin_left, &dropin, &error)),
+            Err(error) => findings.push(untold_left(unit_left, &unit, &error)),
         }
         for (unit, _) in runtime_guards() {
             let guard = Path::new("/run")

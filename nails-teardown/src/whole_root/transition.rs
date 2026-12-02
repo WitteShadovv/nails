@@ -3,12 +3,26 @@
 
 //! The last userspace step before PID 1 switches root.
 //!
-//! Activation installs a runtime drop-in that makes this step the `ExecStart=`
-//! of `systemd-soft-reboot.service`. That service is ordered after
-//! `shutdown.target`, `umount.target` and `final.target`, so every unit of the
-//! userspace being left has stopped (journald included) when it runs, and
-//! nothing runs after it but PID 1. PID 1 switches root when the service
-//! succeeds (`SuccessAction=soft-reboot-force`).
+//! Activation writes `systemd-soft-reboot.service` whole, as a runtime unit
+//! that makes this step its `ExecStart=` ([`step_unit_text`]), in the one
+//! runtime directory PID 1 reads before every directory but
+//! `/etc/systemd/system.control` ([`STEP_UNIT_DIR`]), and the entry refuses
+//! unless PID 1 has loaded exactly that file ([`step_unit_path`]) with no
+//! drop-in that changes how it runs. That service is ordered after
+//! `shutdown.target`, `umount.target` and `final.target`, as systemd's own
+//! unit is, so every unit of the userspace being left has stopped (journald
+//! included) when it runs, and nothing runs after it but PID 1. PID 1
+//! switches root when the service succeeds (`SuccessAction=soft-reboot-force`).
+//!
+//! **PID 1's mount namespace.** The step's work is what PID 1 sees: the masks
+//! and units it writes in `/run`, and `/run/nextroot`, which it detaches
+//! where it must. A step that runs in a mount namespace of its own (a unit
+//! setting such as `TemporaryFileSystem=`, `PrivateMounts=` or
+//! `ProtectSystem=` makes one) would do that work where PID 1 does not see
+//! it, and would not see a plan PID 1's `/run` holds. So before anything else
+//! the step ends the session ([`end`]) unless its mount namespace is PID 1's
+//! and it is not itself PID 1 of a PID namespace of its own ([`Namespaces`]),
+//! where `/proc/1` would be itself.
 //!
 //! **One switch only.** The step lets PID 1 switch in one direction alone:
 //! **into** the hidden root, on a plan armed for the entry
@@ -28,8 +42,8 @@
 //! **Fail closed.** Every outcome but the few named below ends the session
 //! the way every hidden session ends ([`end`]): the step asks PID 1 to power
 //! off at once, then the kernel, and returns only where neither took it. The
-//! caller then exits non-zero, and the drop-in's `FailureAction=` makes PID 1
-//! power off ([`dropin_text`]); a step that dies or cannot start ends the same
+//! caller then exits non-zero, and the unit's `FailureAction=` makes PID 1
+//! power off ([`step_unit_text`]); a step that dies or cannot start ends the same
 //! way. Before a power-off on the decoy side, the reason goes to the hidden
 //! volume ([`switch_refusal`]) so `status` can say it next time. The outcomes
 //! that let the switch go on, each with its reason:
@@ -76,8 +90,9 @@
 //! whose stop never ends, or PID 1 asleep with work queued, as in systemd
 //! issue #44107) would then go on by force without
 //! `systemd-soft-reboot.service`, and so without this step: the hidden session
-//! would start without its masks. A runtime guard installed with the drop-in
-//! ([`SWITCH_TIMEOUT_TEXT`]) powers the machine off at that timeout instead.
+//! would start without its masks. A runtime guard installed with the step's
+//! unit ([`SWITCH_TIMEOUT_TEXT`]) powers the machine off at that timeout
+//! instead.
 //! It stays for the whole session, so a soft-reboot in the hidden session that
 //! hangs powers off too.
 //!
@@ -103,14 +118,31 @@ use crate::whole_root::{kernel_helpers, runtime_units, skips, switch_refusal, ut
 use std::io;
 use std::path::{Path, PathBuf};
 
-/// The drop-in directory for `systemd-soft-reboot.service`, below `/run`.
-pub const DROPIN_DIR: &str = "systemd/system/systemd-soft-reboot.service.d";
-/// The drop-in's file name (neutral).
-pub const DROPIN_NAME: &str = "50-overlay-runtime.conf";
-/// The argument the drop-in passes to the RAM copy of the binary.
+/// The directory, below `/run`, NAILS writes the step's unit in: the
+/// runtime directory of the units the service manager's API writes. PID 1
+/// takes the first file of a unit's name it finds along its search path, and
+/// reads this directory before `/etc/systemd/system` (where NixOS keeps every
+/// unit, and where a file of the administrator's replaces systemd's own) and
+/// every directory after it; only `/etc/systemd/system.control` comes first,
+/// and a file there would be the unit the entry's check finds instead.
+pub const STEP_UNIT_DIR: &str = "systemd/system.control";
+/// The step's unit's file name: systemd's own unit, written whole.
+pub const STEP_UNIT_NAME: &str = "systemd-soft-reboot.service";
+/// The argument the unit passes to the RAM copy of the binary.
 pub const TRANSITION_ARG: &str = "transition";
 
-/// The drop-in text that runs `binary transition` as the service's start.
+/// Where PID 1 finds the step's unit when it loads the one NAILS wrote
+/// (`FragmentPath`).
+pub fn step_unit_path() -> PathBuf {
+    Path::new("/run").join(STEP_UNIT_DIR).join(STEP_UNIT_NAME)
+}
+
+/// The text of `systemd-soft-reboot.service` that runs `binary transition`
+/// as the service's start: systemd's own unit (its description and
+/// documentation, which PID 1 shows and logs as at a plain soft-reboot, its
+/// order after `shutdown.target`, `umount.target` and `final.target`, and
+/// the switch as its success action), with the step's start and failure
+/// action added.
 ///
 /// The step fails closed: it exits non-zero where it could not end the
 /// session itself ([`Outcome::exit_code`]), and so does a step that dies, or
@@ -120,9 +152,13 @@ pub const TRANSITION_ARG: &str = "transition";
 /// which systemd runs while `shutdown.target` is active).
 ///
 /// [`SessionEnd::emergency_action`]: crate::whole_root::session_end::SessionEnd::emergency_action
-pub fn dropin_text(binary: &Path) -> String {
+pub fn step_unit_text(binary: &Path) -> String {
     format!(
-        "[Unit]\nFailureAction={}\n\
+        "[Unit]\nDescription=Reboot System Userspace\n\
+         Documentation=man:systemd-soft-reboot.service(8)\nDefaultDependencies=no\n\
+         Requires=shutdown.target umount.target final.target\n\
+         After=shutdown.target umount.target final.target\n\
+         SuccessAction=soft-reboot-force\nFailureAction={}\n\
          [Service]\nType=oneshot\nStandardInput=null\nStandardOutput=null\nStandardError=null\n\
          ExecStart={} {TRANSITION_ARG}\n",
         session_end().emergency_action(),
@@ -250,9 +286,10 @@ pub fn runtime_guards() -> impl Iterator<Item = (&'static str, &'static str)> {
         .chain(std::iter::once((SWITCH_TIMEOUT_UNIT, SWITCH_TIMEOUT_TEXT)))
 }
 
-/// Install the drop-in, and the runtime guards ([`runtime_guards`]), under
-/// `run`, readable by all ([`plan::SERVICE_CONFIG_MODE`]). The caller reloads
-/// the service manager.
+/// Install the step's unit ([`step_unit_text`]) and the runtime guards'
+/// drop-ins ([`runtime_guards`]) under `run`, readable by all
+/// ([`plan::SERVICE_CONFIG_MODE`]). Returns the unit's path. The caller
+/// reloads the service manager.
 pub fn install_dropin(run: &Path, binary: &Path) -> io::Result<PathBuf> {
     for (unit, text) in runtime_guards() {
         let dir = run.join(stop_guard_dir(unit));
@@ -263,12 +300,12 @@ pub fn install_dropin(run: &Path, binary: &Path) -> io::Result<PathBuf> {
             plan::SERVICE_CONFIG_MODE,
         )?;
     }
-    let dir = run.join(DROPIN_DIR);
+    let dir = run.join(STEP_UNIT_DIR);
     std::fs::create_dir_all(&dir)?;
-    let path = dir.join(DROPIN_NAME);
+    let path = dir.join(STEP_UNIT_NAME);
     plan::write_atomic_with_mode(
         &path,
-        dropin_text(binary).as_bytes(),
+        step_unit_text(binary).as_bytes(),
         plan::SERVICE_CONFIG_MODE,
     )?;
     Ok(path)
@@ -335,16 +372,19 @@ fn quiet_mount_dirs(run: &Path) -> Vec<PathBuf> {
         .collect()
 }
 
-/// Remove the drop-in, the runtime guards (the timeout guard among them) and
-/// the quieted mount units' drop-in under `run`, with each of their
+/// Remove the step's unit, the runtime guards (the timeout guard among them)
+/// and the quieted mount units' drop-in under `run`, with each of their
 /// directories that is left empty, unless `kept` (the `/run` snapshot taken
-/// before the entry) lists it: a drop-in directory the decoy had already
-/// keeps whatever else it holds, and only the files NAILS wrote go. Returns
-/// whether a file went, which PID 1 keeps loaded until its next reload.
+/// before the entry) lists it: a directory the decoy had already keeps
+/// whatever else it holds, and only the files NAILS wrote go. Returns whether
+/// a file went, which PID 1 keeps loaded until its next reload.
 pub fn remove_dropin(run: &Path, kept: &Snapshot) -> bool {
     let files = runtime_guards()
         .map(|(unit, _)| (stop_guard_dir(unit), STOP_GUARD_NAME))
-        .chain(std::iter::once((PathBuf::from(DROPIN_DIR), DROPIN_NAME)))
+        .chain(std::iter::once((
+            PathBuf::from(STEP_UNIT_DIR),
+            STEP_UNIT_NAME,
+        )))
         .chain(
             quiet_mount_dirs(run)
                 .into_iter()
@@ -386,9 +426,75 @@ pub struct Env {
     /// binary its label again: the running kernel's SELinux, or a test's
     /// stand-in.
     pub selinux: &'static dyn Selinux,
-    /// How this step was started: by PID 1 from the drop-in, as itself again,
+    /// How this step was started: by PID 1 from its unit, as itself again,
     /// or by hand ([`Started::by_hand`]), which checks no domain.
     pub start: Started,
+    /// Where the step tells whether it runs in PID 1's mount namespace
+    /// ([`Namespaces::system`]; a test's stand-in).
+    pub namespaces: Namespaces,
+}
+
+/// Where the step compares its own mount namespace with PID 1's, and its
+/// own process number ([`Namespaces::outside_pid1`]).
+#[derive(Debug, Clone)]
+pub struct Namespaces {
+    /// The step's own mount namespace (`/proc/self/ns/mnt`).
+    pub own: PathBuf,
+    /// PID 1's (`/proc/1/ns/mnt`).
+    pub pid1: PathBuf,
+    /// The step's process number in its PID namespace.
+    pub pid: u32,
+}
+
+impl Namespaces {
+    /// The running process's.
+    pub fn system() -> Self {
+        Self {
+            own: PathBuf::from("/proc/self/ns/mnt"),
+            pid1: PathBuf::from("/proc/1/ns/mnt"),
+            pid: std::process::id(),
+        }
+    }
+
+    /// A stand-in for a step PID 1 started in its own mount namespace, for
+    /// tests: the running process's mount namespace on both sides, and a
+    /// process number other than 1.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn as_pid1_starts_it() -> Self {
+        Self {
+            own: PathBuf::from("/proc/self/ns/mnt"),
+            pid1: PathBuf::from("/proc/self/ns/mnt"),
+            pid: 2,
+        }
+    }
+
+    /// Why the step does not run where PID 1 would see its work, or `None`
+    /// where it does: its mount namespace is PID 1's (the same namespace
+    /// file, as the kernel names it by device and inode), and it is not
+    /// itself PID 1 of a PID namespace of its own, where `/proc/1` names
+    /// itself. A namespace that cannot be read counts as another.
+    pub fn outside_pid1(&self) -> Option<String> {
+        use std::os::unix::fs::MetadataExt;
+        if self.pid == 1 {
+            return Some(
+                "the last step before the switch runs as PID 1 of a PID namespace of its own"
+                    .to_string(),
+            );
+        }
+        let id = |path: &Path| std::fs::metadata(path).map(|meta| (meta.dev(), meta.ino()));
+        match (id(&self.own), id(&self.pid1)) {
+            (Ok(own), Ok(pid1)) if own == pid1 => None,
+            (Ok(_), Ok(_)) => Some(
+                "the last step before the switch runs in a mount namespace of its own, where \
+                 PID 1 would not see its work"
+                    .to_string(),
+            ),
+            (Err(e), _) | (_, Err(e)) => Some(format!(
+                "the last step before the switch could not tell its mount namespace from PID \
+                 1's: {e}"
+            )),
+        }
+    }
 }
 
 /// How the step powers off ([`PowerOff::system`]).
@@ -429,6 +535,7 @@ impl Env {
             detach: nextroot::detach_tree,
             selinux: &selinux::KERNEL,
             start,
+            namespaces: Namespaces::system(),
         }
     }
 
@@ -457,7 +564,7 @@ pub enum Outcome {
 impl Outcome {
     /// The exit code of the step: 0 lets the switch (or a plain soft-reboot)
     /// go on; non-zero fails the service, which then powers off through its
-    /// `FailureAction=` ([`dropin_text`]) instead of switching.
+    /// `FailureAction=` ([`step_unit_text`]) instead of switching.
     pub fn exit_code(&self) -> u8 {
         match self {
             Outcome::NothingToDo | Outcome::Entered | Outcome::Disarmed(_) => 0,
@@ -493,6 +600,11 @@ fn in_hidden_session(plan: Option<&Plan>, mounts: &[MountEntry]) -> bool {
 
 /// Run the transition step. See the module docs.
 pub fn run(env: &Env) -> Outcome {
+    // Before the plan: in a mount namespace of its own the step could see no
+    // plan where PID 1's /run holds one.
+    if let Some(why) = env.namespaces.outside_pid1() {
+        return end(env, None, &why);
+    }
     let plan = match Plan::load(&env.runtime_dir.join(PLAN_NAME)) {
         Ok(plan) => Some(plan),
         Err(PlanError::Missing) => None,
@@ -565,7 +677,7 @@ fn outside_domain(env: &Env, plan: &Plan, outside: &Outside) -> Outcome {
 /// undo what the entry did of the switch that this process can undo (the
 /// repoint of `current-system` on the decoy side) and detach `/run/nextroot`,
 /// so that nothing can switch into it, and return: the caller exits
-/// non-zero, and the drop-in's `FailureAction=` powers off.
+/// non-zero, and the unit's `FailureAction=` powers off.
 fn end(env: &Env, plan: Option<&Plan>, why: &str) -> Outcome {
     if let Some(plan) = plan {
         keep_refusal(env, plan, env.mounts.as_deref(), why);

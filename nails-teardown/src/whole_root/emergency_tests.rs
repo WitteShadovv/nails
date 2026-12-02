@@ -267,7 +267,7 @@ fn the_hidden_side_reboots_when_asked() {
 
 /// A scratch decoy `/run` as an activation interrupted after its entry
 /// transition, or a switch that failed, leaves it: the session's masks of
-/// every kind, the transition drop-in and the hidden kernel paths, with a
+/// every kind, the transition's unit and the hidden kernel paths, with a
 /// `systemctl` that records its calls. The decoy side acts on it for real.
 struct Interrupted {
     dir: tempfile::TempDir,
@@ -350,8 +350,8 @@ impl Interrupted {
             !self
                 .host
                 .run
-                .join(transition::DROPIN_DIR)
-                .join(transition::DROPIN_NAME)
+                .join(transition::STEP_UNIT_DIR)
+                .join(transition::STEP_UNIT_NAME)
                 .exists()
         );
         let units: Vec<_> = transition::runtime_guards().map(|(unit, _)| unit).collect();

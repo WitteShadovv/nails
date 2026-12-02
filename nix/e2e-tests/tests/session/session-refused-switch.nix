@@ -21,7 +21,11 @@
 #      `switch_refused` with the refusal's own reason;
 #   3. `recover` resets the record the activation left at active, and the
 #      reason stays;
-#   4. the next activation clears it and enters the hidden root.
+#   4. a drop-in of the decoy's that would run the step in a mount namespace
+#      of its own (`TemporaryFileSystem=/run/systemd`, where the step would
+#      see no plan and let the switch go on without its masks) refuses the
+#      activation before anything is staged, read from PID 1 over D-Bus;
+#   5. the next activation clears the reason and enters the hidden root.
 _:
 let
   hiddenVolume = import ./../../lib/hidden-volume.nix;
@@ -79,7 +83,7 @@ in
 
     with subtest("the next cold boot is the plain decoy, without the reason"):
         session.boot_decoy(machine)
-        machine.fail("test -e /run/systemd/system/systemd-soft-reboot.service.d")
+        machine.fail("test -e /run/systemd/system.control/systemd-soft-reboot.service")
         machine.fail("test -e /run/systemd/system/soft-reboot.target.d")
         action = machine.succeed(
             "systemctl show -P JobTimeoutAction soft-reboot.target"
@@ -116,6 +120,22 @@ in
         out = machine.succeed(f"nails --config {CONFIG} status")
         assert REASON in out, out
         assert "none is running" not in out, out
+
+    with subtest("a drop-in that would run the step in a namespace of its own refuses"):
+        dropin = "/run/systemd/system/systemd-soft-reboot.service.d/zz-namespace.conf"
+        machine.succeed(
+            f"mkdir -p $(dirname {dropin}) && "
+            f"printf '[Service]\\nTemporaryFileSystem=/run/systemd\\n' > {dropin}"
+        )
+        status, out = machine.execute(
+            f"nails --config {CONFIG} activate -y --overlay-only 2>&1"
+        )
+        machine.log(out)
+        assert status != 0, out
+        assert "zz-namespace.conf" in out, out
+        machine.fail("mountpoint -q /run/nextroot")
+        machine.fail("test -e /run/systemd/system.control/systemd-soft-reboot.service")
+        machine.succeed(f"rm -r $(dirname {dropin}) && systemctl daemon-reload")
 
     with subtest("the next activation clears the reason and enters"):
         machine.fail("systemctl is-active break-next-root.service")

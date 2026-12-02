@@ -63,7 +63,7 @@ fn the_run_order_keeps_the_entry_s_reasons() {
         ActivateSystem, Arm, BuildSystem, KeepClosure, MaskUnits, MountPolicy, Overlay, Runtime,
         WayBack,
     };
-    // The runtime directory, the plan and the transition drop-in come before
+    // The runtime directory, the plan and the transition's unit come before
     // anything is mounted at the next root: an activation stopped later leaves
     // an unarmed next root, which any soft-reboot disarms.
     assert_eq!(place(Runtime), 0, "the runtime comes first");
