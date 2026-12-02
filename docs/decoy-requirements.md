@@ -1082,9 +1082,9 @@ logind.
   [Fail closed](#fail-closed-activation-is-refused)). In the gate's runs the
   kernel, which the gate has record every program run from below `/run` with
   its domain, shows the programs NAILS runs from its copies there in
-  `unconfined_service_t` (the watcher, the sleep guard where one is set, the
-  last step of each switch and the reconcile step after the way back), and the
-  disk guard, which udev runs, in `udev_t`. None of them
+  `unconfined_service_t` (the watcher, the sleep guard where one is set, and
+  the last step of the switch into each session), and the disk guard, which
+  udev runs, in `udev_t`. None of them
   runs from a copy labelled as runtime data. Neither root logs a denial or an
   SELinux error of a NAILS process or path, those the policy's dontaudit rules
   keep out of the log included, which a run of the gate with those rules off
@@ -2108,9 +2108,10 @@ uptime points to use the decoy does not account for.
   the same way. A NixOS decoy runs it when `services.chrony` is enabled.
 - **Persistent timer stamps.** Timers with `Persistent=true` record their last
   run under `/var/lib/systemd/timers`. Runs during the session land in the
-  upper. A timer that came due during the session catches up right after the
-  way back, when the decoy's PID 1 starts again, so its stamp and what its unit
-  writes on the decoy disk carry the time of the way back.
+  upper. A timer that came due during the session catches up at the decoy's
+  next boot after the session's power-off, as after any time the machine was
+  off, so its stamp and what its unit writes on the decoy disk carry the time
+  of that boot.
 - **SMART power-on hours.** The drive counts the hours it is powered, in
   firmware. No software can change or hide this; a decoy that is used normally
   keeps its logged uptime plausible.
@@ -2822,7 +2823,7 @@ check. A row with "none" in the VM-test column says why no VM test asserts it.
 | [EFI NVRAM, RTC and firmware pstore](threat-model.md#invariant) (`firmware-state`) | EFI variables, the real-time clock, firmware-backed pstore | all | none: not filesystem state, so nothing on the decoy root shows it | none: EFI variables and firmware storage are not part of a disk image | NAILS never writes NVRAM; avoid firmware tools inside the session. | `uefi-esp-nvram-invariant` |
 | [Memory remanence](operator-guide.md#cold-boot-and-running-memory-attacks) (`ram-remanence`) | DRAM contents until power-off | all | `memory-wipe` | `memory-swap` | Every session ends in a power-off. Leave the machine off for a few minutes before you hand it over, and boot the decoy with init_on_free=1. A warm reboot (`nails emergency --reboot`) does not clear RAM. | none: memory forensics is out of scope; no VM test images RAM |
 | [timesyncd clock stamp](#session-time-records) (`timesync-clock`) | `/var/lib/systemd/timesync/clock` | all | path probe (info; a path it cannot look up warns) | path probe (info) | Session touches land in the upper; on a persistent decoy, use the decoy normally after a session so its own activity follows the stamp. | `examiner-audit` |
-| [Persistent timer stamps](#session-time-records) (`timer-stamps`) | `/var/lib/systemd/timers` | all | path probe (info; a path it cannot look up warns) | path probe (info) | Session stamps land in the upper; expect the timers that came due during the session to catch up right after the way back. | `examiner-audit` |
+| [Persistent timer stamps](#session-time-records) (`timer-stamps`) | `/var/lib/systemd/timers` | all | path probe (info; a path it cannot look up warns) | path probe (info) | Session stamps land in the upper; expect the timers that came due during the session to catch up at the decoy's next boot. | `examiner-audit` |
 | [SMART power-on hours](#session-time-records) (`smart-power-on-hours`) | the drive's own power-on-hours and power-cycle counters | all | none: not filesystem state, so nothing on the decoy root shows it | none: a disk image does not carry SMART counters | None in software; use the decoy normally so its logged uptime is plausible. | none: virtual disks have no SMART log |
 | [SSD flash-translation-layer remnants](operator-guide.md#ssd-wear-levelling) (`ssd-ftl-remnants`) | remapped and over-provisioned flash blocks | all | none: not filesystem state, so nothing on the decoy root shows it | none: no host-side read reaches remapped flash cells, so `nails rehearse` cannot see them either | Full-disk encryption on the decoy, so remnants are ciphertext; no TRIM on a volume that holds a hidden volume. | none: virtual disks have no flash translation layer |
 | [chrony clock drift and RTC records](#session-time-records) (`chrony-drift`) | `/var/lib/chrony` | all | path probe (info; a path it cannot look up warns) | path probe (info) | Session writes land in the upper; on a persistent decoy, use the decoy normally after a session so its own clock activity follows the stamp. | none: no test asserts it on its own; the Fedora admission gate holds what a session and the power-off that ends it change on the decoy disk, /var/lib/chrony among it, against what a plain soft-reboot and a power cycle change |

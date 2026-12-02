@@ -650,7 +650,7 @@ has the whole catalog.
 | [EFI NVRAM, RTC and firmware pstore](#invariant) | These are not filesystem writes, so the overlay cannot redirect them; other software in the session can write them. | NAILS never writes NVRAM; avoid firmware tools inside the session. | none: EFI variables and firmware storage are not part of a disk image |
 | [Memory remanence](operator-guide.md#cold-boot-and-running-memory-attacks) | RAM holds hidden-session data until the machine is powered off; a warm reboot does not clear it. | Every session ends in a power-off. Leave the machine off for a few minutes before you hand it over, and boot the decoy with init_on_free=1. A warm reboot (`nails emergency --reboot`) does not clear RAM. | `memory-swap` |
 | [timesyncd clock stamp](decoy-requirements.md#session-time-records) | systemd-timesyncd touches this file at every sync and at shutdown, so its mtime records when the machine last ran, which can fall after the decoy's last logged activity. | Session touches land in the upper; on a persistent decoy, use the decoy normally after a session so its own activity follows the stamp. | path probe (info) |
-| [Persistent timer stamps](decoy-requirements.md#session-time-records) | Persistent=true timers stamp their last run; a stamp from the session dates the session, and a timer that came due during the session catches up right after the way back, so its stamp and what its unit writes on the decoy disk date the way back. | Session stamps land in the upper; expect the timers that came due during the session to catch up right after the way back. | path probe (info) |
+| [Persistent timer stamps](decoy-requirements.md#session-time-records) | Persistent=true timers stamp their last run; a stamp from the session dates the session. A timer that came due during the session catches up at the decoy's next boot, as after any time the machine was off, so its stamp and what its unit writes on the decoy disk date that boot. | Session stamps land in the upper; expect the timers that came due during the session to catch up at the decoy's next boot. | path probe (info) |
 | [SMART power-on hours](decoy-requirements.md#session-time-records) | The drive counts every hour it runs; hours the decoy's logs do not account for point to unlogged use. | None in software; use the decoy normally so its logged uptime is plausible. | none: a disk image does not carry SMART counters |
 | [SSD flash-translation-layer remnants](operator-guide.md#ssd-wear-levelling) | Old copies of rewritten blocks survive in cells the host can no longer address; a chip-off read can recover them. | Full-disk encryption on the decoy, so remnants are ciphertext; no TRIM on a volume that holds a hidden volume. | none: no host-side read reaches remapped flash cells, so `nails rehearse` cannot see them either |
 | [chrony clock drift and RTC records](decoy-requirements.md#session-time-records) | chrony, the time-sync daemon Fedora installs by default and Ubuntu installs on new systems since 25.10 (26.04 among them; Debian uses systemd-timesyncd, and NixOS runs chrony when services.chrony is enabled), keeps its measured drift and real-time-clock offset under /var/lib/chrony and rewrites them periodically and at shutdown, so on a decoy that runs it the files date when the machine last ran. | Session writes land in the upper; on a persistent decoy, use the decoy normally after a session so its own clock activity follows the stamp. | path probe (info) |
@@ -792,14 +792,16 @@ decoy disk:
   with another algorithm fails the run, since the carve reads zstd frames
   only;
 - the admission gate's comparison, read live through the decoy's kernel and
-  not from a disk image: after each way back, every file and folder on the
-  decoy's disk mounts whose contents or inode changed since right before the
-  entry must be one a plain soft-reboot also changes or one a run of the
-  decoy's own timer after the switch changes, the login and boot record
-  files aside, which the records checks judge;
+  not from a disk image: in the cold boot after each session's power-off,
+  every file and folder on the decoy's disk mounts whose contents or inode
+  changed since right before the entry must be one a plain soft-reboot or a
+  power cycle also changes, or one a run of the decoy's own timer in that
+  cold boot changes, the login and boot record files aside, which the
+  records checks judge;
 - the nightly oracle, which images the whole disk powered off before, after
-  two plain reboots and after one session of the release binary and its way
-  back, and runs bulk_extractor and the restore carve over those images; it
+  two plain reboots and after one session of the release binary, as the
+  session's power-off left it, and runs bulk_extractor and the restore carve
+  over those images; it
   does not see what a compressed extent keeps outside the live tree
   ([ci/oracle/README.md](../ci/oracle/README.md)).
 
