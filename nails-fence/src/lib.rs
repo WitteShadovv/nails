@@ -39,6 +39,7 @@
 //! | `open(2)` of a device node failing with `EPERM` where the device program denies it, `mknod(2)` in a tmpfs | [`probe`] | stable ABI: the device cgroup's answer since cgroup v1 |
 //! | `/sys/dev/block/<major>:<minor>` and `/sys/class/block`: `dev`, `ro`, `size`, `start`, `partition`, `device` | [`sysfs`] | stable ABI (`Documentation/ABI/stable/sysfs-block`) |
 
+#![cfg_attr(test, allow(unsafe_code))]
 #![cfg_attr(
     not(test),
     deny(
