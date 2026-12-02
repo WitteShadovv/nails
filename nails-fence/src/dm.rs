@@ -199,11 +199,15 @@ pub fn list(ctl: &impl Control) -> io::Result<Vec<(DevNum, String)>> {
 }
 
 /// The devices of a `DM_LIST_DEVICES` reply: each record's `next` counts
-/// from itself, and the last one's is 0. A first record of device 0 means
-/// no device.
+/// from itself, and the last one's is 0. A reply with no data, which is the
+/// kernel's answer when no device exists, or a first record of device 0
+/// means no device.
 pub fn parse_list(buf: &DmBuf) -> io::Result<Vec<(DevNum, String)>> {
     let data = reply_data(buf)?;
     let mut devices = Vec::new();
+    if data.is_empty() {
+        return Ok(devices);
+    }
     let mut at = 0usize;
     loop {
         let dev = u64::from_ne_bytes(word(data, at)?);

@@ -109,6 +109,10 @@ fn a_captured_device_list_reads_each_device_once() {
     let mut none = DmBuf::new();
     none.header.data_size = (DM_HEADER + 16) as u32;
     assert_eq!(parse_list(&none).unwrap(), Vec::new());
+    // With no device at all the kernel's data_size covers the header alone
+    // (list_devices in drivers/md/dm-ioctl.c), as a runner's 7.0 shows.
+    none.header.data_size = DM_HEADER as u32;
+    assert_eq!(parse_list(&none).unwrap(), Vec::new());
 }
 
 #[test]
