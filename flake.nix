@@ -422,8 +422,12 @@
       distroImages = rawDistroTests._images;
 
       # The kexec harness: its own directory and Python package, beside the
-      # soft-reboot suites and sharing none of their test files.
-      kexecTests = import ./nix/kexec-tests { inherit pkgs nixpkgs; };
+      # soft-reboot suites and sharing none of their test files. Its cells
+      # boot the packaged nails-init, the static build above.
+      kexecTests = import ./nix/kexec-tests {
+        inherit pkgs nixpkgs;
+        init = nails-init;
+      };
       e2eTestMetadata = {
         # Research spikes and soak tests build as `e2e.<name>` but are not
         # runner targets: they stay out of the nightly and `--affected`.
