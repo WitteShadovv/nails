@@ -6,7 +6,9 @@
 
 use crate::exit::Kernel;
 use nails_fence::conf::{Conf, Crypt, Disk, MATCH};
-use nails_fence::dm::Secret;
+use nails_fence::dm::{self, Secret};
+use nails_fence::program::{DEV_BLOCK, DEV_CHAR, Policy, Verdict};
+use nails_fence::sys::{DM_HEADER, DmBuf};
 use nails_fence::sysfs::DevNum;
 use rustix::mount::MountFlags;
 use std::collections::BTreeMap;
@@ -36,6 +38,15 @@ pub(crate) struct Fake {
     content: Mutex<BTreeMap<(DevNum, u64), Vec<u8>>>,
     /// The waits so far, and what happens after each.
     sleeps: Mutex<(usize, Option<Then>)>,
+    /// The device-mapper devices made, by name, in order.
+    mapped: Mutex<Vec<(String, DevNum)>>,
+    /// The policy of the program attached, and the devices the fake's
+    /// program lets through all the same: a broken fence.
+    policy: Mutex<(Option<Policy>, Vec<DevNum>)>,
+    /// What a kexec probe fails with.
+    pub(crate) kexec: Mutex<i32>,
+    /// The devices the process holds open.
+    pub(crate) fds: Mutex<Vec<(bool, DevNum)>>,
     /// Whether a halt prints the log and ends the process (in a panic hook,
     /// where nothing can unwind) instead of unwinding.
     exit_on_halt: bool,
@@ -47,7 +58,21 @@ impl Fake {
         let (log, failing) = (Mutex::new(Vec::new()), Mutex::new(Vec::new()));
         let (nodes, content) = (Mutex::default(), Mutex::default());
         let sleeps = Mutex::new((0, None));
-        Self { dir, log, failing, nodes, content, sleeps, exit_on_halt: false }
+        let (mapped, policy, kexec) = (Mutex::default(), Mutex::default(), Mutex::new(libc::EPERM));
+        let fds = Mutex::new(vec![(false, dev(5, 1)); 3]);
+        Self {
+            dir,
+            log,
+            failing,
+            nodes,
+            content,
+            sleeps,
+            mapped,
+            policy,
+            kexec,
+            fds,
+            exit_on_halt: false,
+        }
     }
 
     /// A fake whose halt prints the log to stdout and exits with status 0.
@@ -152,6 +177,52 @@ impl Fake {
         self.hold(dev(253, 0), 1050624 * 512, first());
     }
 
+    /// A RAM disk as nails-init finds it once its modules loaded: its
+    /// directory, the tests' disks, `/proc/devices` with every provider,
+    /// kexec disabled, no EFI variable store and no pstore.
+    pub(crate) fn world() -> Self {
+        let fake = Self::new();
+        std::fs::create_dir_all(crate::at(&fake, crate::mounts::NAILS)).unwrap();
+        fake.disks();
+        fake.put("/proc/devices", capture("nixos-6.12/proc-devices-providers"));
+        fake.put("/proc/sys/kernel/kexec_load_disabled", "1\n");
+        fake.fail_with("mount efivarfs", libc::ENODEV);
+        fake
+    }
+
+    /// Let the fake's program pass `dev` whatever its policy says.
+    pub(crate) fn leak(&self, dev: DevNum) {
+        self.policy.lock().unwrap().1.push(dev);
+    }
+
+    /// Whether the attached program, if any, denies `dev`.
+    fn denies(&self, block: bool, dev: DevNum) -> bool {
+        let policy = self.policy.lock().unwrap();
+        let kind = if block { DEV_BLOCK } else { DEV_CHAR };
+        let deny = |p: &Policy| p.verdict(kind, dev.major, dev.minor) == Verdict::Deny;
+        policy.0.as_ref().is_some_and(deny) && !policy.1.contains(&dev)
+    }
+
+    /// The targets of a table load: start, length, type and parameters.
+    fn targets(buf: &DmBuf) -> Vec<String> {
+        let mut targets = Vec::new();
+        let mut at = buf.header.data_start as usize - DM_HEADER;
+        for _ in 0..buf.header.target_count {
+            let word = |from: usize| {
+                u64::from_ne_bytes(buf.data[at + from..at + from + 8].try_into().unwrap())
+            };
+            let next = u32::from_ne_bytes(buf.data[at + 20..at + 24].try_into().unwrap()) as usize;
+            let text = |from: usize| {
+                let rest = &buf.data[at + from..];
+                String::from_utf8(rest[..rest.iter().position(|b| *b == 0).unwrap()].to_vec())
+                    .unwrap()
+            };
+            targets.push(format!("{} {} {} {}", word(0), word(8), text(24), text(40)));
+            at += next;
+        }
+        targets
+    }
+
     /// `path` from the RAM disk's root, as the log shows it.
     pub(crate) fn rel(&self, path: &Path) -> String {
         path.strip_prefix(self.root()).unwrap_or(path).display().to_string()
@@ -203,6 +274,9 @@ impl Kernel for Fake {
     fn node(&self, dir: &Path, name: &str, block: bool, dev: DevNum) -> io::Result<PathBuf> {
         let kind = if block { 'b' } else { 'c' };
         self.try_act(format!("mknod {kind}{dev} {}", self.rel(&dir.join(name))))?;
+        if self.denies(block, dev) {
+            return Err(io::Error::from_raw_os_error(libc::EPERM));
+        }
         let path = dir.join(name);
         std::fs::File::create_new(&path)?;
         self.nodes.lock().unwrap().insert(path.clone(), (block, dev));
@@ -223,6 +297,64 @@ impl Kernel for Fake {
     fn rescan(&self, node: &Path) -> io::Result<()> {
         let (_, dev) = self.device(node);
         self.try_act(format!("rescan {dev}"))
+    }
+
+    fn dm(&self, nr: u8, buf: &mut DmBuf) -> io::Result<()> {
+        let name = &buf.header.name;
+        let name =
+            String::from_utf8(name[..name.iter().position(|b| *b == 0).unwrap()].to_vec()).unwrap();
+        let secure = if buf.header.flags & dm::SECURE_DATA_FLAG != 0 { " secure" } else { "" };
+        match nr {
+            dm::DEV_CREATE => {
+                self.try_act(format!("dm create {name}"))?;
+                let mut mapped = self.mapped.lock().unwrap();
+                let dev = dev(254, mapped.len() as u32);
+                mapped.push((name, dev));
+                let path = format!("virtual/block/dm-{}", dev.minor);
+                self.block(&path, dev, 0, false, None);
+                buf.header.dev = dev.encode()?;
+                Ok(())
+            }
+            dm::TABLE_LOAD => {
+                let targets = Self::targets(buf).join(", ");
+                self.try_act(format!("dm load {name}{secure} {targets}"))
+            }
+            dm::DEV_SUSPEND => self.try_act(format!("dm resume {name}")),
+            other => self.try_act(format!("dm {other} {name}")),
+        }
+    }
+
+    fn set_ro(&self, node: &Path) -> io::Result<()> {
+        let (_, dev) = self.device(node);
+        self.try_act(format!("ro {dev}"))?;
+        let ro = crate::at(self, "/sys/dev/block").join(dev.to_string()).join("ro");
+        std::fs::write(ro, "1\n")
+    }
+
+    fn open(&self, node: &Path) -> io::Result<()> {
+        let (block, dev) = self.device(node);
+        self.try_act(format!("open {}{dev}", if block { 'b' } else { 'c' }))?;
+        if self.denies(block, dev) {
+            Err(io::Error::from_raw_os_error(libc::EPERM))
+        } else {
+            Ok(())
+        }
+    }
+
+    fn attach(&self, policy: &Policy, cgroup: &Path) -> io::Result<()> {
+        self.try_act(format!("attach {}", self.rel(cgroup)))?;
+        self.policy.lock().unwrap().0 = Some(policy.clone());
+        Ok(())
+    }
+
+    fn kexec(&self) -> io::Result<()> {
+        self.act("kexec".to_string());
+        Err(io::Error::from_raw_os_error(*self.kexec.lock().unwrap()))
+    }
+
+    fn device_fds(&self) -> io::Result<Vec<(bool, DevNum)>> {
+        self.try_act("fds".to_string())?;
+        Ok(self.fds.lock().unwrap().clone())
     }
 
     fn sleep(&self, time: Duration) {

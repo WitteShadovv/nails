@@ -249,6 +249,30 @@ fn bpf<A: BpfAttr>(attr: &mut A) -> io::Result<libc::c_long> {
     Ok(ret)
 }
 
+/// `kexec_file_load(2)`: load the kernel open as `kernel` with the initrd
+/// open as `initrd` and the command line `cmdline`, for a later kexec.
+/// `None` passes -1, which only a probe wants: the kernel checks whether
+/// the caller may load before it reads a descriptor, so a probe fails with
+/// EPERM where kexec is disabled and with EBADF where it is not.
+#[allow(unsafe_code)]
+pub fn kexec_file_load(
+    kernel: Option<BorrowedFd<'_>>,
+    initrd: Option<BorrowedFd<'_>>,
+    cmdline: &CStr,
+    flags: libc::c_ulong,
+) -> io::Result<()> {
+    let fd = |fd: Option<BorrowedFd<'_>>| fd.map_or(-1, |fd| fd.as_raw_fd());
+    let cmdline = cmdline.to_bytes_with_nul();
+    let (kernel, initrd, len, at) = (fd(kernel), fd(initrd), cmdline.len(), cmdline.as_ptr());
+    // SAFETY: the kernel reads `len` bytes at `at`, which the caller borrows
+    // for the whole call, and no other memory of this process.
+    let ret = unsafe { libc::syscall(libc::SYS_kexec_file_load, kernel, initrd, len, at, flags) };
+    if ret < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
+}
+
 /// `BPF_PROG_TYPE_CGROUP_DEVICE`, `BPF_CGROUP_DEVICE` and
 /// `BPF_F_ALLOW_MULTI`.
 const DEVICE_PROGRAM: u32 = 15;

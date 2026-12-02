@@ -23,11 +23,13 @@
     )
 )]
 
-use nails_fence::sys::open_probe;
+use nails_fence::dm::Control;
+use nails_fence::program::{self, Policy};
+use nails_fence::sys::{DmBuf, open_probe};
 use nails_fence::sysfs::DevNum;
 use nails_init::exit::Kernel;
 use nails_init::guard::{self, Facts, Mode};
-use rustix::fs::{Mode as Perm, OFlags};
+use rustix::fs::{FileType, Mode as Perm, OFlags};
 use rustix::mount::MountFlags;
 use rustix::system::RebootCommand;
 use std::ffi::{CString, OsString};
@@ -100,6 +102,40 @@ impl Kernel for Real {
 
     fn sleep(&self, time: Duration) {
         std::thread::sleep(time);
+    }
+
+    fn dm(&self, nr: u8, buf: &mut DmBuf) -> io::Result<()> {
+        nails_fence::dm::open()?.ioctl(nr, buf)
+    }
+
+    fn set_ro(&self, node: &Path) -> io::Result<()> {
+        nails_fence::sys::blk_set_ro(open_probe(node)?.as_fd(), true)
+    }
+
+    fn open(&self, node: &Path) -> io::Result<()> {
+        Ok(open_probe(node).map(drop)?)
+    }
+
+    fn attach(&self, policy: &Policy, cgroup: &Path) -> io::Result<()> {
+        program::attach(&program::load(&program::program(policy)?)?, cgroup)
+    }
+
+    fn kexec(&self) -> io::Result<()> {
+        nails_fence::sys::kexec_file_load(None, None, c"", 0)
+    }
+
+    fn device_fds(&self) -> io::Result<Vec<(bool, DevNum)>> {
+        let mut devices = Vec::new();
+        for entry in std::fs::read_dir("/proc/self/fd")? {
+            let stat = rustix::fs::stat(entry?.path())?;
+            let block = match FileType::from_raw_mode(stat.st_mode) {
+                FileType::BlockDevice => true,
+                FileType::CharacterDevice => false,
+                _ => continue,
+            };
+            devices.push((block, DevNum::from_raw(stat.st_rdev)));
+        }
+        Ok(devices)
     }
 }
 

@@ -11,6 +11,8 @@
 //! a fake that records each act, so a test sees every power action and every
 //! block and device-mapper request instead of making it.
 
+use nails_fence::program::Policy;
+use nails_fence::sys::DmBuf;
 use nails_fence::sysfs::DevNum;
 use rustix::mount::MountFlags;
 use std::fmt;
@@ -138,6 +140,21 @@ pub trait Kernel {
     fn rescan(&self, node: &Path) -> io::Result<()>;
     /// Wait for `time`.
     fn sleep(&self, time: Duration);
+    /// Send device-mapper command `nr` with the request in `buf`, which the
+    /// reply replaces.
+    fn dm(&self, nr: u8, buf: &mut DmBuf) -> io::Result<()>;
+    /// `BLKROSET` 1 on the block device `node`.
+    fn set_ro(&self, node: &Path) -> io::Result<()>;
+    /// Open `node` read-only, without blocking, and close it again.
+    fn open(&self, node: &Path) -> io::Result<()>;
+    /// Load the device program of `policy` and attach it to the root of the
+    /// cgroup2 hierarchy at `cgroup`.
+    fn attach(&self, policy: &Policy, cgroup: &Path) -> io::Result<()>;
+    /// `kexec_file_load(-1, -1, "", 0)`, a probe of whether a kexec may
+    /// load.
+    fn kexec(&self) -> io::Result<()>;
+    /// The devices this process holds open: block or character, and number.
+    fn device_fds(&self) -> io::Result<Vec<(bool, DevNum)>>;
 }
 
 /// Stop for `why`: say its number, sync and power off.
