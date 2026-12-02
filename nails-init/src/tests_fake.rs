@@ -177,16 +177,26 @@ impl Fake {
         self.hold(dev(253, 0), 1050624 * 512, first());
     }
 
-    /// A RAM disk as nails-init finds it once its modules loaded: its
-    /// directory, the tests' disks, `/proc/devices` with every provider,
-    /// kexec disabled, no EFI variable store and no pstore.
-    pub(crate) fn world() -> Self {
+    /// A RAM disk as the kernel starts nails-init in it, with what its
+    /// specials will show: the tests' configuration, the hidden command
+    /// line, the tests' disks, `/proc/devices` with every provider, kexec
+    /// disabled, no EFI variable store and no pstore.
+    pub(crate) fn booted() -> Self {
         let fake = Self::new();
-        std::fs::create_dir_all(crate::at(&fake, crate::mounts::NAILS)).unwrap();
+        fake.put("/nails.conf", nails_fence::conf::write(&conf()).unwrap().expose());
+        let line = format!("{} console=ttyS0\n", nails_fence::cmdline::HIDDEN);
+        fake.put("/proc/cmdline", line);
         fake.disks();
         fake.put("/proc/devices", capture("nixos-6.12/proc-devices-providers"));
         fake.put("/proc/sys/kernel/kexec_load_disabled", "1\n");
         fake.fail_with("mount efivarfs", libc::ENODEV);
+        fake
+    }
+
+    /// The RAM disk once the specials are mounted.
+    pub(crate) fn world() -> Self {
+        let fake = Self::booted();
+        std::fs::create_dir_all(crate::at(&fake, crate::mounts::NAILS)).unwrap();
         fake
     }
 

@@ -17,8 +17,8 @@ fn args(words: &[&str]) -> Vec<OsString> {
 #[test]
 fn only_the_pid_1_of_a_ram_disk_with_no_sysroot_runs_the_steps() {
     let cases = [
-        (PID1, Mode::Init),
-        (Facts { root: Some(TMPFS), ..PID1 }, Mode::Init),
+        (PID1, Mode::Init(Booted::new())),
+        (Facts { root: Some(TMPFS), ..PID1 }, Mode::Init(Booted::new())),
         (Facts { root: Some(0xef53), ..PID1 }, Mode::Refuse),
         (Facts { root: Some(0x9123_683e), ..PID1 }, Mode::Refuse),
         (Facts { root: None, ..PID1 }, Mode::Refuse),
@@ -33,8 +33,8 @@ fn only_the_pid_1_of_a_ram_disk_with_no_sysroot_runs_the_steps() {
 
 #[test]
 fn pid_1_ignores_the_words_the_kernel_passes_it() {
-    assert_eq!(mode(&PID1, &args(&["/init", "reboot"])), Mode::Init);
-    assert_eq!(mode(&PID1, &[]), Mode::Init);
+    assert_eq!(mode(&PID1, &args(&["/init", "reboot"])), Mode::Init(Booted::new()));
+    assert_eq!(mode(&PID1, &[]), Mode::Init(Booted::new()));
     assert_eq!(
         mode(&Facts { no_sysroot: false, ..PID1 }, &args(&["/init", "poweroff"])),
         Mode::Refuse
