@@ -876,6 +876,7 @@ fn the_entry_builds_the_next_root_by_the_fstab_policy_and_arms_the_plan() {
             selinux: &nails_teardown::whole_root::selinux::KERNEL,
             start: nails_teardown::whole_root::program_label::Started::by_hand(),
             namespaces: nails_teardown::whole_root::transition::Namespaces::as_pid1_starts_it(),
+            kernel_panic: paths.run.join("kernel-panic"),
         };
         assert_eq!(transition::run(&env), Outcome::Entered);
         assert!(
@@ -1357,6 +1358,7 @@ fn the_hidden_root_masks_are_written_at_the_switch_only() {
             selinux: &nails_teardown::whole_root::selinux::KERNEL,
             start: nails_teardown::whole_root::program_label::Started::by_hand(),
             namespaces: nails_teardown::whole_root::transition::Namespaces::as_pid1_starts_it(),
+            kernel_panic: paths.run.join("kernel-panic"),
         };
         assert_eq!(transition::run(&env), Outcome::Entered);
         for unit in &plan.boot_masks {
