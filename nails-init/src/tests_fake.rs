@@ -5,6 +5,8 @@
 //! makes none, over a temporary directory that stands for the RAM disk.
 
 use crate::exit::Kernel;
+use rustix::mount::MountFlags;
+use std::io;
 use std::panic::AssertUnwindSafe;
 use std::path::Path;
 use std::sync::Mutex;
@@ -17,6 +19,9 @@ pub(crate) struct Fake {
     /// The RAM disk.
     pub(crate) dir: tempfile::TempDir,
     log: Mutex<Vec<String>>,
+    /// The acts that fail with EIO: those whose log line starts with one of
+    /// these.
+    failing: Mutex<Vec<String>>,
     /// Whether a halt prints the log and ends the process (in a panic hook,
     /// where nothing can unwind) instead of unwinding.
     exit_on_halt: bool,
@@ -25,7 +30,8 @@ pub(crate) struct Fake {
 impl Fake {
     pub(crate) fn new() -> Self {
         let dir = tempfile::tempdir().unwrap();
-        Self { dir, log: Mutex::new(Vec::new()), exit_on_halt: false }
+        let (log, failing) = (Mutex::new(Vec::new()), Mutex::new(Vec::new()));
+        Self { dir, log, failing, exit_on_halt: false }
     }
 
     /// A fake whose halt prints the log to stdout and exits with status 0.
@@ -40,6 +46,23 @@ impl Fake {
 
     pub(crate) fn act(&self, line: String) {
         self.log.lock().unwrap().push(line);
+    }
+
+    /// Make every act whose log line starts with `prefix` fail.
+    pub(crate) fn fail(&self, prefix: &str) {
+        self.failing.lock().unwrap().push(prefix.to_string());
+    }
+
+    /// Record `line`; fail as [`Fake::fail`] asked.
+    pub(crate) fn try_act(&self, line: String) -> io::Result<()> {
+        let fails = self.failing.lock().unwrap().iter().any(|prefix| line.starts_with(prefix));
+        self.act(line);
+        if fails { Err(io::Error::from_raw_os_error(libc::EIO)) } else { Ok(()) }
+    }
+
+    /// `path` from the RAM disk's root, as the log shows it.
+    pub(crate) fn rel(&self, path: &Path) -> String {
+        path.strip_prefix(self.root()).unwrap_or(path).display().to_string()
     }
 }
 
@@ -63,6 +86,22 @@ impl Kernel for Fake {
             std::process::exit(0);
         }
         std::panic::resume_unwind(Box::new(Halted))
+    }
+
+    fn mount(
+        &self,
+        source: &str,
+        target: &Path,
+        fstype: &str,
+        flags: MountFlags,
+        data: &str,
+    ) -> io::Result<()> {
+        let flags = flags.bits();
+        self.try_act(format!("mount {fstype} {source} {} {flags:#x} {data}", self.rel(target)))
+    }
+
+    fn move_mount(&self, from: &Path, to: &Path) -> io::Result<()> {
+        self.try_act(format!("move {} {}", self.rel(from), self.rel(to)))
     }
 }
 
