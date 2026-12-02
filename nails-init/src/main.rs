@@ -25,6 +25,7 @@
 
 use nails_init::exit::Kernel;
 use nails_init::guard::{self, Facts, Mode};
+use rustix::fs::{Mode as Perm, OFlags};
 use rustix::mount::MountFlags;
 use rustix::system::RebootCommand;
 use std::ffi::{CString, OsString};
@@ -72,6 +73,11 @@ impl Kernel for Real {
 
     fn move_mount(&self, from: &Path, to: &Path) -> io::Result<()> {
         Ok(rustix::mount::mount_move(from, to)?)
+    }
+
+    fn load_module(&self, path: &Path) -> io::Result<()> {
+        let file = rustix::fs::open(path, OFlags::RDONLY | OFlags::CLOEXEC, Perm::empty())?;
+        Ok(rustix::system::finit_module(&file, c"", 0)?)
     }
 }
 

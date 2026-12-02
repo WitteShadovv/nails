@@ -124,6 +124,8 @@ pub trait Kernel {
     ) -> io::Result<()>;
     /// Move the mount at `from`, with every mount below it, to `to`.
     fn move_mount(&self, from: &Path, to: &Path) -> io::Result<()>;
+    /// `finit_module(2)` of the module file at `path`, with no parameters.
+    fn load_module(&self, path: &Path) -> io::Result<()>;
 }
 
 /// Stop for `why`: say its number, sync and power off.
