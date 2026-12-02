@@ -880,7 +880,8 @@ logind.
     path `/dev/<vg>/<lv>`; their uuids (the partition's, the LUKS header's
     and the filesystem's own, as in `UUID=<uuid>` or a `luks-<uuid>` name);
     and their labels written as a tag (`LABEL=`, `PARTLABEL=`) or as the
-    `label` of a `fileSystems` or `swapDevices` entry;
+    `label` of a `fileSystems` or `swapDevices` entry, in a `"…"` or an
+    indented `''…''` string;
   - its mapping name where a line opens the volume: a
     `boot.initrd.luks.devices` or `boot.initrd.clevis.devices` entry
     (`luks.devices.data`, `luks.devices."data"`, `data = { … }` inside
@@ -890,7 +891,8 @@ logind.
     line by line whose lines are indented at least as deep as its first; the
     `name` of such an entry or of one in the old list form
     (`luks.devices = [ { name = "data"; … } ]`);
-    `fileSystems.<path>.encrypted.label`; `systemd-cryptsetup@data.service`;
+    `fileSystems.<path>.encrypted.label` (this and a `name` in a `"…"` or an
+    indented `''…''` string); `systemd-cryptsetup@data.service`;
     a crypttab line, at the start of a line or of a string or after a
     newline a string writes as an escape (`\n`), that starts with the name
     (`data UUID=… none luks`, `data /var/lib/vault.img none luks`);
@@ -948,13 +950,15 @@ logind.
   carriage return is code, where Nix reads a carriage return as a blank.
   `''` in a name or a URI (`a''`, also right after an operator as in
   `2 +a''`, or after a number Nix reads as an integer and a `.`, as in
-  `0.e5''`, and `http://example.org/a''`) starts no string, as in Nix,
-  while right after a path with no interpolation in it (`./a''`) it does.
-  So a
-  `luks.devices` block after such a place names its mapping as it does
-  anywhere else. What a reading by quotes alone finds there counts as
-  well, as before: one that takes such a quote for the start of a string
-  and reads the escapes of that string.
+  `0.e5''`, or right after a block comment as in `/* x */a''`, and
+  `http://example.org/a''`) starts no string, as in Nix, while right after
+  a path it does, also after the rest of one that follows an interpolation
+  in it (`./a''`, `./a${x}b''`), one that starts with an interpolation
+  (`/${x}b''`) and one with slashes in a row next to an interpolation
+  (`./a${x}//b''`, `./a//${x}b''`). So a `luks.devices` block after such a
+  place names its mapping as it does anywhere else. What a reading by
+  quotes alone finds there counts as well, as before: one that takes such a
+  quote for the start of a string and reads the escapes of that string.
 
   A kernel name counts as the kernel gives it while the check runs. The
   numbers of `dm-<n>` and `loop<n>` are handed out as the devices appear, so
@@ -975,7 +979,23 @@ logind.
   The check reads text; it does not evaluate Nix. It does not follow a
   mapping defined through a `let` binding, `lib.listToAttrs` or an
   interpolated name (`luks.devices.${"data"}`), nor a name Nix builds from
-  parts (`"/mnt/da" + "ta"`, `lib.concatStrings`), nor a path written with a
+  parts (`"/mnt/da" + "ta"`, a label `"sec" + "rets"`, `lib.concatStrings`)
+  or with an interpolation (a label `"${"secrets"}"`). It reads a label,
+  `encrypted.label` or a mapping's `name` only as a string right after its
+  `=` on the same line: not behind a function such as
+  `lib.mkForce "data"`, in parentheses (`("secrets")`), on the line after
+  the `=`, inherited (`inherit label;`) or merged in from another set
+  (`base // { fsType = "ext4"; }`). It reads a `luks.devices` entry only
+  where its attribute path and its `=` stand on one line with no comment
+  inside or after the path, not where a part of the path or the `=` begins
+  the next line (`luks.devices` above `.data.device = …;`, `data` above
+  `= { … };`), nor `luks.devices./* x */data` or `data # x` above its `=`;
+  and only where the set that holds it is the value itself: not after
+  `assert …;` (`luks.devices = assert true; { data = … }`) or as a set
+  selected from another (`{ a = { data = … }; }.a`). It reads `let`, `in`,
+  `with` and `inherit` in any case, as a comment may write them, so a name
+  such as `LET` or `WITH`, which Nix reads as a plain name, throws its
+  reading of the block around it off. Nor does it follow a path written with a
   `..` component after one of its names or relative to the file
   (`/mnt/x/../data`, `../../mnt/data`); a `.` part or a doubled slash it
   reads as the kernel does, and so a `..` part right after the leading slash
@@ -987,7 +1007,8 @@ logind.
   yourself; an entry defined in one of these ways still counts by its device
   when that is written in one of the forms above. Run
   `nixos-generate-config` only while the hidden volume is closed: it writes
-  an entry for every mounted filesystem.
+  an entry for every mounted filesystem. The check reads each file in time
+  linear in its size, however deeply its sets and lists nest.
 
   The check reads `.nix` files only. Keep the other files in `/etc/nixos`
   (notes, scripts, a README) free of these names too, and, where
