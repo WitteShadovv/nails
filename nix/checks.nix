@@ -7,6 +7,7 @@
   nails,
   e2eMetadata,
   distroImages,
+  kexecTests,
 }:
 let
   inherit (pkgs) lib;
@@ -52,11 +53,36 @@ let
   # with no VM built. The Debian and Ubuntu derivations are evaluated but not
   # rebuilt, which is what keeps them byte-identical across this change.
   distroImagesJson = pkgs.writeText "distro-images.json" (builtins.toJSON distroImages);
+
+  # The derivation path of every piece of the kexec harness: the hidden
+  # systems and their images, and each cell's configuration, initrd and
+  # disks. Writing them forces the evaluation of every piece and of the smoke
+  # test, so a broken expression fails here with nothing built. The paths
+  # carry no context: no derivation is a dependency of the check.
+  kexecHarness =
+    let
+      drv = d: builtins.unsafeDiscardStringContext d.drvPath;
+      inherit (kexecTests) hidden cells;
+    in
+    {
+      hidden = lib.mapAttrs (_: h: {
+        toplevel = drv h.toplevel;
+        image = drv h.image;
+      }) hidden;
+      cells = lib.mapAttrs (_: cell: {
+        initrd = drv cell.initrd;
+        conf = drv cell.conf;
+        images = lib.mapAttrs (_: builtins.unsafeDiscardStringContext) cell.images;
+      }) cells;
+      smoke = drv kexecTests.smoke.driver;
+    };
 in
 {
   distro-images = pkgs.runCommandLocal "distro-images" { } ''
     cp ${distroImagesJson} "$out"
   '';
+
+  kexec-harness = pkgs.writeText "kexec-harness.json" (builtins.toJSON kexecHarness);
 
   nixfmt = lint "nixfmt" {
     files = nixFiles;
@@ -333,14 +359,16 @@ in
 
   # The kexec harness's host-side package (nix/kexec-tests/py): the strict
   # verdict, the window over a run's drives, the attack table, the sweep's
-  # judge and the build-time scripts, unit-tested, linted and typed with no
-  # VM. It imports the block-write oracle's core from nix/e2e-tests/py, so
-  # that package is an input too, read and never changed, and its
-  # configuration writer is checked against nails-fence's golden file.
+  # judge, the cells and the build-time scripts, unit-tested, linted and
+  # typed with no VM. It imports the block-write oracle's core from
+  # nix/e2e-tests/py, so that package is an input too, read and never
+  # changed, and its configuration writer is checked against nails-fence's
+  # golden file.
   kexec-helpers = lint "kexec-helpers" {
     files = fs.unions [
       ./kexec-tests/py
       ./kexec-tests/layout.json
+      ./kexec-tests/cells.json
       ./e2e-tests/py
       ../nails-fence/tests/fixtures/nails.conf
       ../pyproject.toml
