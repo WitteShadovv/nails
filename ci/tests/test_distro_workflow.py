@@ -26,7 +26,7 @@ DISTRO_TESTS = REPO_ROOT / "nix" / "distro-tests"
 # The crates of the root workspace that the nails binary never links: flake.nix
 # builds it from their manifests alone, so their sources cannot change a
 # scenario.
-NOT_IN_THE_BINARY = frozenset({"nails-oracle"})
+NOT_IN_THE_BINARY = frozenset({"nails-fence", "nails-init", "nails-oracle"})
 
 # A relative path literal in a Nix file: ./x or ../x, in code or in an
 # interpolation such as "${../e2e-tests/py}".

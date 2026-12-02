@@ -1,0 +1,284 @@
+// SPDX-FileCopyrightText: 2025-2026 WitteShadovv
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! The rules of the kexec preview's core crates, `nails-fence` and
+//! `nails-init`, as tests: one mechanism for every rule, so a change to a rule
+//! is a change to this file.
+//!
+//! - Each crate depends on its allowlist only, and defines no cargo feature
+//!   and no build script: the binary that is tested is the one that runs.
+//! - `unsafe` appears only in the files pinned below, as often as pinned.
+//! - Production code holds none of the shapes that turn an error into a
+//!   default and go on (`unwrap_or(`, `.ok()?`, `let _ =` and the rest).
+//! - Production code names no distribution: it branches on facts.
+//! - Each crate stays within its code-line budget. A budget only goes down,
+//!   unless the commit that raises it says why.
+//!
+//! A code line is a line that is neither blank nor a `//` comment, as
+//! `scripts/check-line-count.sh` counts them. A test file (`tests.rs`,
+//! `tests_*.rs`, `*_tests.rs`) is not production code.
+
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
+
+/// A core crate.
+struct Core {
+    /// Its directory in the workspace.
+    name: &'static str,
+    /// The crates its `[dependencies]` may name, exactly.
+    dependencies: &'static [&'static str],
+    /// The most code lines its production files may hold.
+    budget: usize,
+}
+
+const CORES: &[Core] = &[
+    Core {
+        name: "nails-fence",
+        dependencies: &["libc", "rustix"],
+        budget: 1_000,
+    },
+    Core {
+        name: "nails-init",
+        dependencies: &["libc", "nails-fence", "rustix"],
+        budget: 1_500,
+    },
+];
+
+/// The files of the core crates that hold `unsafe`, and how many of each
+/// one's code lines hold the word. No other file holds it.
+const UNSAFE: &[(&str, usize)] = &[];
+
+/// Shapes that turn an error into a default and go on.
+const FAIL_OPEN: &[&str] = &[
+    "unwrap_or(",
+    "unwrap_or_default(",
+    ".ok()?",
+    ".ok();",
+    "let _ =",
+    "is_ok_and",
+    "ExecStart=-",
+];
+
+/// Distribution names, matched as whole words in any case.
+const DISTRIBUTIONS: &[&str] = &["os-release", "debian", "ubuntu", "fedora", "arch", "nixos"];
+
+fn workspace_root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .expect("nails-core sits in the workspace directory")
+        .to_path_buf()
+}
+
+fn manifest(core: &Core) -> toml::Table {
+    let path = workspace_root().join(core.name).join("Cargo.toml");
+    let text =
+        std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
+    text.parse()
+        .unwrap_or_else(|e| panic!("parse {}: {e}", path.display()))
+}
+
+/// Every `.rs` file below `dir`, sorted.
+fn rust_files(dir: &Path) -> Vec<PathBuf> {
+    let mut found = Vec::new();
+    let mut queue = vec![dir.to_path_buf()];
+    while let Some(dir) = queue.pop() {
+        let entries =
+            std::fs::read_dir(&dir).unwrap_or_else(|e| panic!("read {}: {e}", dir.display()));
+        for entry in entries {
+            let path = entry.expect("a directory entry").path();
+            if path.is_dir() {
+                queue.push(path);
+            } else if path.extension().is_some_and(|ext| ext == "rs") {
+                found.push(path);
+            }
+        }
+    }
+    found.sort();
+    found
+}
+
+/// Every `.rs` file of the crate: its sources, tests and benchmarks.
+fn all_files(core: &Core) -> Vec<PathBuf> {
+    let root = workspace_root().join(core.name);
+    ["src", "tests", "benches"]
+        .iter()
+        .map(|dir| root.join(dir))
+        .filter(|dir| dir.is_dir())
+        .flat_map(|dir| rust_files(&dir))
+        .collect()
+}
+
+fn is_test_file(path: &Path) -> bool {
+    let name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .expect("a file name");
+    name == "tests.rs" || name.starts_with("tests_") || name.ends_with("_tests.rs")
+}
+
+/// The production files of the crate: its sources but the test files.
+fn production_files(core: &Core) -> Vec<PathBuf> {
+    rust_files(&workspace_root().join(core.name).join("src"))
+        .into_iter()
+        .filter(|path| !is_test_file(path))
+        .collect()
+}
+
+/// The code lines of a file: neither blank nor a `//` comment.
+fn code_lines(path: &Path) -> Vec<(usize, String)> {
+    let text =
+        std::fs::read_to_string(path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
+    text.lines()
+        .enumerate()
+        .filter(|(_, line)| {
+            let line = line.trim_start();
+            !line.is_empty() && !line.starts_with("//")
+        })
+        .map(|(at, line)| (at + 1, line.to_string()))
+        .collect()
+}
+
+fn relative(path: &Path) -> String {
+    path.strip_prefix(workspace_root())
+        .expect("a path in the workspace")
+        .to_string_lossy()
+        .into_owned()
+}
+
+/// Whether `word` appears in `line` with no letter, digit or underscore
+/// right before or after it (for `unsafe`), or no letter or digit (for a
+/// distribution name, so `debian_release` matches too).
+fn has_word(line: &str, word: &str, underscore_joins: bool) -> bool {
+    let joins = |c: char| c.is_ascii_alphanumeric() || (underscore_joins && c == '_');
+    line.match_indices(word).any(|(at, _)| {
+        let before = line[..at].chars().next_back();
+        let after = line[at + word.len()..].chars().next();
+        !before.is_some_and(joins) && !after.is_some_and(joins)
+    })
+}
+
+#[test]
+fn each_core_crate_depends_on_its_allowlist_only() {
+    for core in CORES {
+        let manifest = manifest(core);
+        let dependencies: BTreeSet<&str> = manifest
+            .get("dependencies")
+            .and_then(toml::Value::as_table)
+            .map(|deps| deps.keys().map(String::as_str).collect())
+            .unwrap_or_default();
+        let allowed: BTreeSet<&str> = core.dependencies.iter().copied().collect();
+        assert_eq!(dependencies, allowed, "{}", core.name);
+        for table in ["build-dependencies", "features", "target"] {
+            assert!(
+                !manifest.contains_key(table),
+                "{} has a [{table}] table",
+                core.name
+            );
+        }
+        let package = manifest["package"].as_table().expect("[package]");
+        assert!(
+            !package.contains_key("build"),
+            "{} has a build script",
+            core.name
+        );
+    }
+}
+
+#[test]
+fn unsafe_code_sits_only_in_the_pinned_files() {
+    let mut seen = BTreeSet::new();
+    for core in CORES {
+        for path in all_files(core) {
+            let name = relative(&path);
+            let count = code_lines(&path)
+                .iter()
+                .filter(|(_, line)| has_word(line, "unsafe", true))
+                .count();
+            let pinned = UNSAFE
+                .iter()
+                .find(|(file, _)| *file == name)
+                .map_or(0, |(_, count)| *count);
+            assert_eq!(count, pinned, "lines with `unsafe` in {name}");
+            seen.insert(name);
+        }
+    }
+    for (file, _) in UNSAFE {
+        assert!(seen.contains(*file), "{file} is pinned but missing");
+    }
+}
+
+#[test]
+fn production_code_holds_no_fail_open_shape() {
+    for core in CORES {
+        for path in production_files(core) {
+            for (at, line) in code_lines(&path) {
+                for shape in FAIL_OPEN {
+                    assert!(
+                        !line.contains(shape),
+                        "{}:{at} holds `{shape}`: {line}",
+                        relative(&path)
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn production_code_names_no_distribution() {
+    for core in CORES {
+        for path in production_files(core) {
+            for (at, line) in code_lines(&path) {
+                let lower = line.to_ascii_lowercase();
+                for name in DISTRIBUTIONS {
+                    assert!(
+                        !has_word(&lower, name, false),
+                        "{}:{at} names `{name}`: {line}",
+                        relative(&path)
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn each_core_crate_fits_its_budget() {
+    for core in CORES {
+        let lines: usize = production_files(core)
+            .iter()
+            .map(|path| code_lines(path).len())
+            .sum();
+        assert!(
+            lines <= core.budget,
+            "{} holds {lines} code lines, over its budget of {}",
+            core.name,
+            core.budget
+        );
+    }
+}
+
+#[test]
+fn the_word_matchers_see_whole_words_only() {
+    assert!(has_word("unsafe {", "unsafe", true));
+    assert!(has_word("pub unsafe fn f()", "unsafe", true));
+    assert!(!has_word("#[allow(unsafe_code)]", "unsafe", true));
+    assert!(!has_word("deny(unsafe_op)", "unsafe", true));
+    assert!(has_word("is_debian_like()", "debian", false));
+    assert!(has_word("\"/etc/os-release\"", "os-release", false));
+    assert!(!has_word("search", "arch", false));
+    assert!(!has_word("architecture", "arch", false));
+}
+
+#[test]
+fn test_files_are_told_apart_from_production_files() {
+    for (name, test) in [
+        ("src/tests.rs", true),
+        ("src/tests_dm.rs", true),
+        ("src/dm_tests.rs", true),
+        ("src/dm.rs", false),
+        ("src/contests.rs", false),
+    ] {
+        assert_eq!(is_test_file(Path::new(name)), test, "{name}");
+    }
+}
