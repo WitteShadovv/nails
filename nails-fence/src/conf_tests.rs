@@ -163,6 +163,20 @@ fn a_crypt_list_that_is_empty_or_asks_for_a_refused_feature_is_refused() {
 }
 
 #[test]
+fn a_line_that_ends_at_the_limit_is_written_and_one_byte_more_is_not() {
+    // "key ab c\n" is nine bytes.
+    let mut out = Vec::with_capacity(LIMIT);
+    out.resize(LIMIT - 9, b'x');
+    line(&mut out, "key", &[b"ab", b"c"]).unwrap();
+    assert_eq!(out.len(), LIMIT);
+    assert_eq!(&out[LIMIT - 9..], b"key ab c\n");
+    let mut out = Vec::with_capacity(LIMIT);
+    out.resize(LIMIT - 8, b'x');
+    assert!(line(&mut out, "key", &[b"ab", b"c"]).is_err());
+    assert_eq!(out.len(), LIMIT - 8, "nothing of a refused line is written");
+}
+
+#[test]
 fn a_configuration_over_its_size_is_not_written() {
     let mut conf = fixture();
     conf.modules = vec![format!("/{}", "m".repeat(4096)); 300];

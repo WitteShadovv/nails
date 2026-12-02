@@ -4,14 +4,20 @@
 //! The crate's only `unsafe` code: the device-mapper, block and bpf system
 //! calls, each in one function with one scoped `#[allow(unsafe_code)]` and
 //! the argument that makes it sound, and the layout of `struct dm_ioctl`.
-//! Everything above this file is safe Rust.
+//! It also holds the crate's other calls into the kernel that tests cannot
+//! make (the opens of the control node, a cgroup and a probed node) and the
+//! zeroing of secrets, so that every other module is pure: the tests reach
+//! all of it, and the root kernel tests and the VMs reach this file.
 
-use crate::program::Insn;
-use rustix::fd::{AsRawFd, BorrowedFd, FromRawFd, OwnedFd};
+use crate::dm::Control;
+use crate::program::{Insn, PROGRAM_NAME};
+use rustix::fd::{AsFd, AsRawFd, BorrowedFd, FromRawFd, OwnedFd};
+use rustix::fs::{Mode, OFlags};
 use rustix::ioctl::{Getter, Setter, ioctl, opcode};
 use std::ffi::CStr;
 use std::io;
 use std::mem::{offset_of, size_of};
+use std::path::Path;
 
 /// `struct dm_ioctl` of `include/uapi/linux/dm-ioctl.h`: the header of every
 /// device-mapper request and reply. Integers and byte arrays only, with no
@@ -87,6 +93,47 @@ pub fn zero(bytes: &mut [u8]) {
         unsafe { std::ptr::write_volatile(byte, 0) };
     }
     std::sync::atomic::compiler_fence(std::sync::atomic::Ordering::SeqCst);
+}
+
+/// Bytes that must not outlive their use, such as a table line with a key:
+/// zeroed when dropped, and never printed, cloned or compared.
+pub struct Secret(pub(crate) Vec<u8>);
+
+impl Secret {
+    /// Keep `bytes`, which must not grow afterwards.
+    pub fn new(bytes: Vec<u8>) -> Self {
+        Self(bytes)
+    }
+
+    /// The bytes.
+    pub fn expose(&self) -> &[u8] {
+        &self.0
+    }
+}
+
+impl Drop for Secret {
+    fn drop(&mut self) {
+        zero(&mut self.0);
+    }
+}
+
+/// Open the kernel's device-mapper control node, `/dev/mapper/control`.
+pub fn open_control() -> io::Result<OwnedFd> {
+    Ok(rustix::fs::open("/dev/mapper/control", OFlags::RDWR | OFlags::CLOEXEC, Mode::empty())?)
+}
+
+/// The kernel's control node, open.
+impl Control for OwnedFd {
+    fn ioctl(&self, nr: u8, buf: &mut DmBuf) -> io::Result<()> {
+        dm_ioctl(self.as_fd(), nr, buf)
+    }
+}
+
+/// Open a probed device node read-only, without blocking, without making it
+/// the controlling terminal and closed on exec.
+pub fn open_probe(node: &Path) -> rustix::io::Result<OwnedFd> {
+    let flags = OFlags::RDONLY | OFlags::NONBLOCK | OFlags::CLOEXEC | OFlags::NOCTTY;
+    rustix::fs::open(node, flags, Mode::empty())
 }
 
 /// Run the device-mapper command `nr` (a `DM_*_CMD`) on the control node
@@ -199,17 +246,17 @@ const DEVICE_PROGRAM: u32 = 15;
 const CGROUP_DEVICE: u32 = 6;
 const ALLOW_MULTI: u32 = 1 << 1;
 
-/// `BPF_PROG_LOAD`: load `insns` as a device program licensed GPL and
-/// named `name`.
+/// `BPF_PROG_LOAD`: load `insns` as a device program, licensed GPL and
+/// named [`PROGRAM_NAME`].
 #[allow(unsafe_code)]
-pub fn bpf_load_device(insns: &[Insn], name: [u8; 16]) -> io::Result<OwnedFd> {
+pub fn load_device_program(insns: &[Insn]) -> io::Result<OwnedFd> {
     let license: &CStr = c"GPL";
     let ret = bpf(&mut ProgLoad {
         prog_type: DEVICE_PROGRAM,
         insn_cnt: u32::try_from(insns.len()).map_err(io::Error::other)?,
         insns: insns.as_ptr() as u64,
         license: license.as_ptr() as u64,
-        prog_name: name,
+        prog_name: PROGRAM_NAME,
         ..ProgLoad::default()
     })?;
     let fd = i32::try_from(ret).map_err(io::Error::other)?;
@@ -218,13 +265,16 @@ pub fn bpf_load_device(insns: &[Insn], name: [u8; 16]) -> io::Result<OwnedFd> {
     Ok(unsafe { OwnedFd::from_raw_fd(fd) })
 }
 
-/// `BPF_PROG_ATTACH`: attach the device program `prog` to the cgroup
-/// `cgroup` with `BPF_F_ALLOW_MULTI`.
-pub fn bpf_attach_device(cgroup: BorrowedFd<'_>, prog: BorrowedFd<'_>) -> io::Result<()> {
+/// `BPF_PROG_ATTACH`: attach the loaded device program `prog` to the root
+/// of the cgroup2 hierarchy mounted at `cgroup_root`, with
+/// `BPF_F_ALLOW_MULTI`.
+pub fn attach_device_program(prog: &OwnedFd, cgroup_root: &Path) -> io::Result<()> {
+    let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC;
+    let cgroup = rustix::fs::open(cgroup_root, flags, Mode::empty())?;
     let fd = |fd: BorrowedFd<'_>| u32::try_from(fd.as_raw_fd()).map_err(io::Error::other);
     let attr = &mut ProgAttach {
-        target_fd: fd(cgroup)?,
-        attach_bpf_fd: fd(prog)?,
+        target_fd: fd(cgroup.as_fd())?,
+        attach_bpf_fd: fd(prog.as_fd())?,
         attach_type: CGROUP_DEVICE,
         attach_flags: ALLOW_MULTI,
     };

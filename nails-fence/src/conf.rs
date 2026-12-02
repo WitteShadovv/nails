@@ -80,10 +80,11 @@ pub struct Conf {
     pub noproviders: Vec<String>,
 }
 
-/// Append `key values...` and a newline, within the capacity.
+/// Append `key values...` and a newline, within [`LIMIT`], which the
+/// buffer holds without moving.
 fn line(out: &mut Vec<u8>, key: &str, values: &[&[u8]]) -> io::Result<()> {
     let len = key.len() + values.iter().map(|value| value.len() + 1).sum::<usize>() + 1;
-    if out.len() + len > out.capacity() {
+    if out.len() + len > LIMIT {
         return Err(invalid("a configuration over its size"));
     }
     out.extend_from_slice(key.as_bytes());
@@ -140,7 +141,7 @@ fn unhex(text: &str, len: usize) -> io::Result<Vec<u8>> {
     let digit = |c: &u8| (*c as char).to_digit(16).filter(|_| !c.is_ascii_uppercase());
     let byte = |pair: &[u8]| Some(digit(pair.first()?)? << 4 | digit(pair.get(1)?)?);
     let bytes: Option<Vec<u32>> = text.as_bytes().chunks(2).map(byte).collect();
-    let bytes = bytes.filter(|b| b.len() == len && text.len() == 2 * len);
+    let bytes = bytes.filter(|b| b.len() == len);
     let bytes = bytes.ok_or_else(|| invalid("hex"))?;
     bytes.into_iter().map(|b| u8::try_from(b).map_err(invalid)).collect()
 }

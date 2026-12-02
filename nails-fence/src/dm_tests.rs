@@ -250,3 +250,28 @@ fn a_device_number_dm_cannot_encode_is_refused_before_any_request() {
     assert!(table(&fake, dev(5000, 0)).is_err());
     assert!(fake.requests.borrow().is_empty());
 }
+
+#[test]
+fn the_commands_and_flags_are_the_kernel_s() {
+    let commands = (LIST_DEVICES, DEV_CREATE, DEV_REMOVE, DEV_SUSPEND, TABLE_LOAD, TABLE_STATUS);
+    assert_eq!(commands, (2, 3, 4, 6, 9, 12));
+    let flags = (READONLY_FLAG, STATUS_TABLE_FLAG, BUFFER_FULL_FLAG, SECURE_DATA_FLAG);
+    assert_eq!(flags, (0x1, 0x10, 0x100, 0x8000));
+}
+
+#[test]
+fn a_parameter_line_of_a_multiple_of_eight_bytes_keeps_room_for_its_nul() {
+    let fake = Fake::new(None);
+    load(
+        &fake,
+        "d0",
+        &[target(0, 8, "linear", "7:0 2048"), target(8, 8, "linear", "7:0 0")],
+        false,
+    )
+    .unwrap();
+    let requests = fake.requests.borrow();
+    let data = &requests[0].2;
+    assert_eq!(&data[20..24], &56u32.to_ne_bytes());
+    assert_eq!(&data[40..56], b"7:0 2048\0\0\0\0\0\0\0\0");
+    assert_eq!(&data[56..64], &8u64.to_ne_bytes(), "the second spec starts at 56");
+}

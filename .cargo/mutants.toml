@@ -18,6 +18,10 @@
 # The files that the weekly sweep leaves out for its time budget are another
 # list, `mutants_skipped` in the justfile.
 
+# Kani's proofs compile only under `cfg(kani)`: no test build holds them, so
+# no test can kill a mutant of theirs, and `just kani` checks them.
+exclude_globs = ["**/proofs.rs", "**/*_proofs.rs"]
+
 exclude_re = [
     # --- Equivalent ---
 
@@ -93,6 +97,19 @@ exclude_re = [
     # on_top opens the place with `PATH | NOFOLLOW | CLOEXEC`, three distinct
     # bits, so `^` in place of either `|` passes the same flags.
     'nails-base/src/filesystem/real/file_ops/mod\.rs:\d+:\d+: replace \| with \^ in on_top$',
+
+    # The kexec preview's fence joins bit fields that never overlap, where
+    # `^` gives what `|` gives: the parts of a device number in the kernel's
+    # 32-bit encoding (the minor's low byte, the major, the minor's rest),
+    # the two registers of an instruction (the source in the high nibble, the
+    # destination masked to the low one), device-mapper flags of different
+    # bits, and the two nibbles of a hex byte.
+    'nails-fence/src/sysfs\.rs:\d+:\d+: replace \| with \^ in DevNum::encode$',
+    'nails-fence/src/sysfs\.rs:\d+:\d+: replace \| with \^ in DevNum::decode$',
+    'nails-fence/src/program\.rs:\d+:\d+: replace \| with \^ in insn$',
+    'nails-fence/src/dm\.rs:\d+:\d+: replace \| with \^ in load$',
+    'nails-fence/src/dm\.rs:\d+:\d+: replace \| with \^ in table$',
+    'nails-fence/src/conf\.rs:\d+:\d+: replace \| with \^ in unhex$',
 
     # --- Near-equivalent ---
 
