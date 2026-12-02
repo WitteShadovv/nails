@@ -14,7 +14,7 @@ DefaultDependencies=no
 Requires=systemd-poweroff.service
 After=systemd-poweroff.service
 AllowIsolate=yes
-JobTimeoutSec=30min
+JobTimeoutSec=30s
 JobTimeoutAction=poweroff-force
 ";
 
@@ -38,15 +38,28 @@ fn golden() -> BTreeMap<String, String> {
         "blk-availability.service",
         "multipathd.service",
         "multipathd.socket",
+        "cron.service",
+        "crond.service",
+        "cronie.service",
+        "anacron.service",
+        "anacron.timer",
+        "atd.service",
+        "fprintd.service",
+        "bolt.service",
+        "timers.target",
     ] {
         files.insert(format!("{control}/{unit}"), "-> /dev/null".to_string());
     }
+    files.insert(
+        format!("{control}/poweroff.target.d/zz-nails.conf"),
+        "[Unit]\nJobTimeoutSec=30s\nJobTimeoutAction=poweroff-force\n".to_string(),
+    );
+    files.insert("systemd/user/timers.target".to_string(), "-> /dev/null".to_string());
     let drop_ins = [
         (
             "systemd/logind.conf.d",
             "[Login]\nHandleLidSwitch=poweroff\nHandleLidSwitchExternalPower=poweroff\n\
-             HandleLidSwitchDocked=poweroff\nHandleSuspendKey=poweroff\n\
-             HandleHibernateKey=poweroff\nHandleRebootKey=poweroff\n",
+             HandleSuspendKey=poweroff\nHandleHibernateKey=poweroff\nHandleRebootKey=poweroff\n",
         ),
         (
             "systemd/sleep.conf.d",
@@ -56,7 +69,7 @@ fn golden() -> BTreeMap<String, String> {
         (
             "systemd/system.conf.d",
             "[Manager]\nRuntimeWatchdogSec=off\nRebootWatchdogSec=off\n\
-             CtrlAltDelBurstAction=poweroff-force\n",
+             CtrlAltDelBurstAction=poweroff-force\nDefaultTimeoutStopSec=10s\n",
         ),
         ("sysctl.d", "kernel.sysrq = 176\nkernel.kexec_load_disabled = 1\n"),
     ];
@@ -96,6 +109,14 @@ fn the_posture_is_exactly_the_golden_files() {
 }
 
 #[test]
+fn a_docked_lid_keeps_logind_s_default() {
+    let run = tempfile::tempdir().unwrap();
+    write(run.path()).unwrap();
+    let logind = std::fs::read_to_string(run.path().join("systemd/logind.conf.d/zz-nails.conf"));
+    assert!(!logind.unwrap().contains("Docked"));
+}
+
+#[test]
 fn no_file_of_the_posture_ignores_a_failed_command() {
     let run = tempfile::tempdir().unwrap();
     write(run.path()).unwrap();
@@ -130,7 +151,20 @@ fn sysroot(entries: &[&str]) -> (tempfile::TempDir, PathBuf) {
 fn a_hidden_root_that_overrides_a_unit_of_the_posture_stops() {
     let (_dir, root) = sysroot(&["other.service", "reboot.target.wants"]);
     refuse_masks(&root).unwrap();
-    for entry in ["reboot.target", "kexec.target.d", "smartd.service", "multipathd.socket.d"] {
+    for entry in [
+        "reboot.target",
+        "kexec.target.d",
+        "smartd.service",
+        "multipathd.socket.d",
+        "cron.service",
+        "anacron.timer.d",
+        "fprintd.service",
+        "bolt.service",
+        "timers.target",
+        "timers.target.d",
+        "poweroff.target",
+        "poweroff.target.d",
+    ] {
         let (_dir, root) = sysroot(&[entry]);
         assert_eq!(refuse_masks(&root), Err(Why::Posture), "{entry}");
     }
