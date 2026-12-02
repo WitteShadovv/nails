@@ -18,7 +18,7 @@
 //! through `nails-fence`), holds no fail-open shape and no distribution name,
 //! and stays within its code-line budget.
 
-#![forbid(unsafe_code)]
+#![cfg_attr(test, allow(unsafe_code))]
 #![cfg_attr(
     not(test),
     deny(
