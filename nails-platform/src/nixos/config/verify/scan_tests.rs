@@ -252,3 +252,46 @@ fn a_string_or_a_comment_after_a_path_is_read_as_one() {
         assert_eq!(names(text), [], "{text:?}");
     }
 }
+
+/// The scanner reads a file in time linear in its size however deeply its
+/// sets and lists nest, in either reading, comments among them. Each frame
+/// once kept the whole path of the sets around it, and each comment after
+/// code a copy of every frame open around it, so a file of sets nested
+/// thousands deep, with comment lines between the lines of code inside
+/// them, took time that grew with the cube of its size and memory with its
+/// square. Sizes four times as large take at most about eight times as long.
+#[test]
+fn the_scanner_reads_deep_nesting_in_linear_time() {
+    use super::super::tests::assert_linear;
+    let forms: &[(&str, &str, &[&str], &str)] = &[
+        ("nested sets", "", &["a = {\n", "};\n"], ""),
+        ("nested lists", "x = ", &["[\n", "]\n"], ";"),
+        (
+            "comments in nested sets",
+            "",
+            &["a = {\n", "# b = 1;\nc = 1;\n", "};\n"],
+            "",
+        ),
+        ("trailing comments", "", &["a = { # b = {\n", "};\n"], ""),
+        (
+            "comment blocks",
+            "",
+            &["a.b.c = {\n", "# d = { e = \"${ [\n"],
+            "",
+        ),
+        (
+            "block comments",
+            "",
+            &["a = {\n", "/* b = 1; */ c = 1;\n"],
+            "",
+        ),
+    ];
+    for reading in [Reading::Nix, Reading::Quotes] {
+        assert_linear(forms, 4000, |text| {
+            let mut scanner = Scanner::reading(reading);
+            for line in text.split('\n') {
+                scanner.line(line.as_bytes());
+            }
+        });
+    }
+}

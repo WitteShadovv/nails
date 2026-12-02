@@ -1007,10 +1007,10 @@ fn a_mapping_after_a_path_tail_inside_an_interpolation_or_a_set_is_refused() {
 /// slashes and `.` parts in a path, dots, words with dots, `+`, a ruler of
 /// dashes in a comment, numbers such as `0.e5`, an ellipsis, dashes, quotes
 /// and indented quotes in code, the escape of `''` in an indented string,
-/// braces, comment lines and block comments. Sets nested inside each other
-/// are not linear and not tested here: each keeps the path of the sets
-/// around it, and a comment a copy of every frame open around it, so a file
-/// thousands deep takes time that grows faster than its size.
+/// braces, comment lines and block comments. The last ones nest: each set
+/// once kept the whole path of the sets around it, so a definition took
+/// time that grew with the length of that path, and a `]` or a `}` looked
+/// through every frame below it for the one it closes.
 pub(super) const LINEAR_FORMS: &[(&str, &str, &[&str], &str)] = &[
     ("slashes", "{ x = \"", &["/"], "\"; }"),
     ("slash dots", "{ x = \"", &["/."], "\"; }"),
@@ -1029,6 +1029,14 @@ pub(super) const LINEAR_FORMS: &[(&str, &str, &[&str], &str)] = &[
     ("braces", "", &["{"], ""),
     ("comment lines", "{\n", &["# a = 1; b = [ ];\n"], "}\n"),
     ("block comments", "{ ", &["/* \" */ "], "}"),
+    (
+        "definitions in a long path",
+        "{ ",
+        &["a.", "b = { c = 1; "],
+        "",
+    ),
+    ("brackets after sets", "", &["{ ", "] "], ""),
+    ("braces after lists", "x = ", &["[ ", "} "], ""),
 ];
 
 /// Asserts that `scan` reads each of `forms` ([`LINEAR_FORMS`]) in time
