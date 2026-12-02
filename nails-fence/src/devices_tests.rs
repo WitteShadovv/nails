@@ -84,3 +84,8 @@ fn a_missing_section_or_a_bad_line_is_refused() {
         assert!(parse(&bad).is_err(), "{bad:?}");
     }
 }
+
+#[test]
+fn the_running_kernel_s_devices_read_with_mem_at_one() {
+    assert_eq!(read().unwrap().char_named("mem"), vec![1]);
+}
