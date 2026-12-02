@@ -23,14 +23,20 @@
     )
 )]
 
+use nails_fence::sys::open_probe;
+use nails_fence::sysfs::DevNum;
 use nails_init::exit::Kernel;
 use nails_init::guard::{self, Facts, Mode};
 use rustix::fs::{Mode as Perm, OFlags};
 use rustix::mount::MountFlags;
 use rustix::system::RebootCommand;
 use std::ffi::{CString, OsString};
+use std::fs::File;
 use std::io::{self, Write};
-use std::path::Path;
+use std::os::fd::AsFd;
+use std::os::unix::fs::FileExt;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 /// The kernel itself.
 struct Real;
@@ -78,6 +84,22 @@ impl Kernel for Real {
     fn load_module(&self, path: &Path) -> io::Result<()> {
         let file = rustix::fs::open(path, OFlags::RDONLY | OFlags::CLOEXEC, Perm::empty())?;
         Ok(rustix::system::finit_module(&file, c"", 0)?)
+    }
+
+    fn node(&self, dir: &Path, name: &str, block: bool, dev: DevNum) -> io::Result<PathBuf> {
+        nails_fence::probe::node(dir, name, block, dev)
+    }
+
+    fn read_at(&self, node: &Path, offset: u64, buf: &mut [u8]) -> io::Result<()> {
+        File::from(open_probe(node)?).read_exact_at(buf, offset)
+    }
+
+    fn rescan(&self, node: &Path) -> io::Result<()> {
+        nails_fence::sys::blk_rescan(open_probe(node)?.as_fd())
+    }
+
+    fn sleep(&self, time: Duration) {
+        std::thread::sleep(time);
     }
 }
 
