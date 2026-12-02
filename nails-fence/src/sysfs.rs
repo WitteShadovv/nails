@@ -126,15 +126,6 @@ impl Sysfs {
         self.dir(dev)?.join("device").try_exists()
     }
 
-    /// Whether the kernel reports the device read-only.
-    pub fn is_read_only(&self, dev: DevNum) -> io::Result<bool> {
-        match self.number(dev, "ro")? {
-            0 => Ok(false),
-            1 => Ok(true),
-            other => Err(invalid(other)),
-        }
-    }
-
     /// Every block device: its number and kernel name, by number.
     pub fn devices(&self) -> io::Result<Vec<(DevNum, String)>> {
         let mut found = Vec::new();

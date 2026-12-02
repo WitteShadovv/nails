@@ -79,22 +79,20 @@ pub trait Control {
     fn ioctl(&self, nr: u8, buf: &mut DmBuf) -> io::Result<()>;
 }
 
-/// The kernel's control node, open.
-#[derive(Debug)]
-pub struct Node(OwnedFd);
-
-impl Node {
-    /// Open `/dev/mapper/control`.
-    pub fn open() -> io::Result<Self> {
-        let flags = rustix::fs::OFlags::RDWR | rustix::fs::OFlags::CLOEXEC;
-        let fd = rustix::fs::open("/dev/mapper/control", flags, rustix::fs::Mode::empty())?;
-        Ok(Self(fd))
-    }
+/// Open the kernel's control node, `/dev/mapper/control`.
+pub fn open() -> io::Result<OwnedFd> {
+    let flags = rustix::fs::OFlags::RDWR | rustix::fs::OFlags::CLOEXEC;
+    Ok(rustix::fs::open(
+        "/dev/mapper/control",
+        flags,
+        rustix::fs::Mode::empty(),
+    )?)
 }
 
-impl Control for Node {
+/// The kernel's control node, open.
+impl Control for OwnedFd {
     fn ioctl(&self, nr: u8, buf: &mut DmBuf) -> io::Result<()> {
-        sys::dm_ioctl(self.0.as_fd(), nr, buf)
+        sys::dm_ioctl(self.as_fd(), nr, buf)
     }
 }
 
@@ -124,7 +122,7 @@ fn put(dst: &mut [u8], at: usize, bytes: &[u8]) -> io::Result<()> {
 fn take(bytes: &[u8], at: usize, len: usize) -> io::Result<&[u8]> {
     at.checked_add(len)
         .and_then(|end| bytes.get(at..end))
-        .ok_or_else(|| invalid("a reply shorter than it says"))
+        .ok_or_else(|| invalid("outside the buffer"))
 }
 
 fn word<const N: usize>(bytes: &[u8], at: usize) -> io::Result<[u8; N]> {
@@ -169,13 +167,8 @@ pub fn create(ctl: &impl Control, name: &str) -> io::Result<DevNum> {
 
 /// Load `targets` as the inactive table of `name`. Each spec's `next`
 /// counts from itself.
-pub fn load(
-    ctl: &impl Control,
-    name: &str,
-    targets: &[DmTarget],
-    read_only: bool,
-) -> io::Result<()> {
-    let ro = if read_only { READONLY_FLAG } else { 0 };
+pub fn load(ctl: &impl Control, name: &str, targets: &[DmTarget], ro: bool) -> io::Result<()> {
+    let ro = if ro { READONLY_FLAG } else { 0 };
     let mut buf = named(name, SECURE_DATA_FLAG | ro)?;
     let mut at = 0usize;
     for target in targets {
