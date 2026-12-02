@@ -116,6 +116,7 @@ impl World {
             detach: detached,
             selinux: &crate::whole_root::selinux::KERNEL,
             start: crate::whole_root::program_label::Started::by_hand(),
+            namespaces: Namespaces::as_pid1_starts_it(),
         }
     }
     fn write_plan(&self, plan: &Plan) {
@@ -881,7 +882,7 @@ fn a_populated_nextroot_that_is_not_armed_is_never_entered() {
 
     assert!(matches!(outcome, Outcome::Disarmed(_)), "{outcome:?}");
     assert!(!world.runtime().exists());
-    assert!(!world.run().join(DROPIN_DIR).exists());
+    assert!(!world.run().join(STEP_UNIT_DIR).exists());
     assert!(
         !world
             .run()
@@ -1028,20 +1029,91 @@ fn a_disarmed_next_root_gives_the_decoy_back_its_kernel_paths_and_units() {
     );
 }
 
+/// The step's unit is systemd's own, with the step's start and its failure
+/// action added: what PID 1 shows and logs of it reads as at a plain
+/// soft-reboot, and the step runs from the RAM copy with its output
+/// discarded and fails closed.
 #[test]
-fn the_dropin_runs_the_ram_copy_with_its_output_discarded_and_fails_closed() {
-    let text = dropin_text(Path::new("/run/overlay-runtime/control"));
-    assert!(text.contains("\nExecStart=/run/overlay-runtime/control transition\n"));
-    assert!(
-        !text.contains("ExecStart=-"),
-        "a failure must not be ignored"
+fn the_step_s_unit_is_systemd_s_own_running_the_ram_copy_and_failing_closed() {
+    let text = step_unit_text(Path::new("/run/overlay-runtime/control"));
+    assert_eq!(
+        text,
+        "[Unit]\nDescription=Reboot System Userspace\n\
+         Documentation=man:systemd-soft-reboot.service(8)\nDefaultDependencies=no\n\
+         Requires=shutdown.target umount.target final.target\n\
+         After=shutdown.target umount.target final.target\n\
+         SuccessAction=soft-reboot-force\nFailureAction=poweroff-force\n\
+         [Service]\nType=oneshot\nStandardInput=null\nStandardOutput=null\n\
+         StandardError=null\nExecStart=/run/overlay-runtime/control transition\n"
     );
-    assert!(text.starts_with("[Unit]\nFailureAction=poweroff-force\n[Service]\n"));
-    assert!(text.contains("StandardOutput=null"));
-    assert!(text.contains("StandardError=null"));
-    assert!(text.contains("Type=oneshot"));
     assert!(!text.to_lowercase().contains("nails"));
-    assert!(!DROPIN_NAME.contains("nails"));
+    assert_eq!(STEP_UNIT_NAME, "systemd-soft-reboot.service");
+    assert_eq!(
+        step_unit_path(),
+        Path::new("/run/systemd/system.control/systemd-soft-reboot.service")
+    );
+    let dir = tempfile::tempdir().unwrap();
+    let path = install_dropin(dir.path(), Path::new("/run/overlay-runtime/control")).unwrap();
+    assert_eq!(path, dir.path().join(STEP_UNIT_DIR).join(STEP_UNIT_NAME));
+    assert_eq!(fs::read_to_string(&path).unwrap(), text);
+}
+
+/// The step tells PID 1's mount namespace by the namespace file's device and
+/// inode: the same file passes, another fails, one it cannot read fails, and
+/// so does a step that is PID 1 of a PID namespace of its own.
+#[test]
+fn the_step_runs_only_in_pid_1_s_mount_namespace() {
+    let dir = tempfile::tempdir().unwrap();
+    let (a, b) = (dir.path().join("a"), dir.path().join("b"));
+    fs::write(&a, "").unwrap();
+    fs::write(&b, "").unwrap();
+    let ns = |own: &Path, pid1: &Path, pid: u32| Namespaces {
+        own: own.to_path_buf(),
+        pid1: pid1.to_path_buf(),
+        pid,
+    };
+    assert_eq!(ns(&a, &a, 2).outside_pid1(), None);
+    assert_eq!(Namespaces::as_pid1_starts_it().outside_pid1(), None);
+    let other = ns(&a, &b, 2).outside_pid1().unwrap();
+    assert!(other.contains("a mount namespace of its own"), "{other}");
+    let missing = ns(&a, &dir.path().join("gone"), 2).outside_pid1().unwrap();
+    assert!(missing.contains("could not tell"), "{missing}");
+    let missing = ns(&dir.path().join("gone"), &a, 2).outside_pid1().unwrap();
+    assert!(missing.contains("could not tell"), "{missing}");
+    let pid1 = ns(&a, &a, 1).outside_pid1().unwrap();
+    assert!(pid1.contains("PID 1 of a PID namespace"), "{pid1}");
+    let system = Namespaces::system();
+    assert_eq!(system.own, Path::new("/proc/self/ns/mnt"));
+    assert_eq!(system.pid1, Path::new("/proc/1/ns/mnt"));
+    assert_eq!(system.pid, std::process::id());
+}
+
+/// A step outside PID 1's mount namespace ends the session before it reads
+/// the plan: in a namespace of its own a `/run` laid over PID 1's
+/// (`TemporaryFileSystem=`) shows no plan, and a plain soft-reboot would go
+/// on into the next root without the masks. It does nothing of the entry.
+#[test]
+fn a_step_outside_pid_1_s_mount_namespace_ends_the_session_before_the_plan() {
+    let world = World::new();
+    let plan = ready_entry(&world);
+    let mut env = world.env(true, 1_010);
+    let other = world.dir.path().join("other-ns");
+    fs::write(&other, "").unwrap();
+    env.namespaces = Namespaces {
+        own: other,
+        pid1: PathBuf::from("/proc/self/ns/mnt"),
+        pid: 2,
+    };
+    let why = ends(&world, &env);
+    assert!(why.contains("a mount namespace of its own"), "{why}");
+    assert_eq!(world.plan(), plan, "the entry did nothing");
+    assert!(!world.run().join("systemd/system").exists());
+    // Without a plan in its view, as under TemporaryFileSystem=/run, too.
+    let world = World::new();
+    let mut env = world.env(true, 1_010);
+    env.namespaces.pid = 1;
+    let why = ends(&world, &env);
+    assert!(why.contains("PID 1 of a PID namespace"), "{why}");
 }
 
 #[test]
@@ -1115,7 +1187,7 @@ fn the_stop_guards_clear_blkdeactivate_for_the_switches_and_go_with_the_dropin()
         !run.join(stop_guard_dir("blk-availability.service"))
             .exists()
     );
-    assert!(!run.join(DROPIN_DIR).exists());
+    assert!(!run.join(STEP_UNIT_DIR).exists());
 }
 
 /// The timeout guard: a switch that hangs until `soft-reboot.target`'s job
@@ -1203,7 +1275,7 @@ fn a_rollback_removes_the_guards_and_only_the_directories_it_made() {
         "[Unit]\n"
     );
     assert!(!run.join(stop_guard_dir("dbus.socket")).exists());
-    assert!(!run.join(DROPIN_DIR).exists());
+    assert!(!run.join(STEP_UNIT_DIR).exists());
 }
 
 /// The carried filesystems' mount units get one drop-in for their prefix,

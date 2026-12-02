@@ -206,7 +206,7 @@ pub fn finish(success: bool) {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(kani, derive(kani::Arbitrary))]
 pub enum ActivationPhase {
-    /// Stage the runtime directory, the plan and the transition drop-in.
+    /// Stage the runtime directory, the plan and the transition's unit.
     Runtime,
     /// Mount the root overlay at `/run/nextroot`.
     Overlay,

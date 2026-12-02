@@ -13,7 +13,7 @@
 //!    the copy takes the label of the system's programs, from which the
 //!    loaded policy must start it in the unconfined service domain, or the
 //!    entry is refused before anything is written ([`super::program_label`]);
-//! 3. the transition drop-in and the runtime guards installed and the service
+//! 3. the transition's unit and the runtime guards installed and the service
 //!    manager reloaded, before anything is mounted at `/run/nextroot`: an
 //!    activation killed later leaves an unarmed next root that any soft-reboot
 //!    disarms. From here on a switch that hangs until its job timeout powers
@@ -914,7 +914,7 @@ impl HomeWay {
     }
 }
 
-/// Install the transition drop-in, reload the service manager and ask it
+/// Install the transition's unit, reload the service manager and ask it
 /// whether the guards hold, and refuse the entry when a guard does not hold
 /// once loaded, or PID 1 starts the transition's unit outside the domain the
 /// copy's label gives it ([`super::program_label::check_switch_unit`]). The

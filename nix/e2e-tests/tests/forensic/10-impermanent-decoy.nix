@@ -54,7 +54,7 @@ in
         machine.fail("grep -q ' /run/nextroot' /proc/self/mountinfo")
         machine.fail("test -e /run/overlay-runtime")
         machine.fail("grep -q 'upperdir=/mnt/data' /proc/self/mountinfo")
-        machine.fail("test -e /run/systemd/system/systemd-soft-reboot.service.d")
+        machine.fail("test -e /run/systemd/system.control/systemd-soft-reboot.service")
         count = machine.succeed("systemctl show -p SoftRebootsCount --value").strip()
         assert count == "0", f"SoftRebootsCount={count}"
         upper = machine.succeed(
