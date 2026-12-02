@@ -29,7 +29,10 @@ from .verdict import GUEST_SHUTDOWN, PANIC, Expect
 #: The file beside this package's directory that holds the cells.
 CELLS = Path(__file__).resolve().parent.parent.parent / "cells.json"
 #: The buses a drive can sit on.
-BUSES = ("virtio-blk", "nvme", "virtio-scsi", "sd")
+BUSES = ("virtio-blk", "nvme", "virtio-scsi", "sd", "usb")
+#: The processor models a cell boots on: QEMU's newest, or one with no
+#: AES-NI and no AVX.
+CPUS = ("max", "qemu64")
 #: The kernels a cell boots.
 KERNELS = ("lts", "newest")
 #: The stops nails-init must take before the hidden system.
@@ -42,6 +45,7 @@ STOPS = (
     "stray-dm",
     "no-init",
     "whole-disk-on-partitioned",
+    "two-nvme-controllers",
 )
 #: The number on nails-init's console line of each stop that powers off
 #: (``nails-init: stop <n>``): the stop must be the one its cell provokes,
@@ -55,6 +59,7 @@ STOP_LINES = {
     "extra-word": "2",
     "stray-dm": "8",
     "whole-disk-on-partitioned": "6",
+    "two-nvme-controllers": "20",
 }
 
 
@@ -88,6 +93,11 @@ class Cell:
     end_row: str = "end-poweroff"
     #: Why a stop cannot run yet; "" when it can.
     pending: str = ""
+    #: QEMU's processor model.
+    cpu: str = "max"
+    #: Whether the session waits for the hidden system's planted jobs and
+    #: timers, which must not run, before it ends.
+    jobs: bool = False
 
     @property
     def hidden(self) -> Drive | None:
@@ -133,6 +143,7 @@ def parse(payload: dict[str, Any], layout: Layout) -> Lane:
             _drives(raw["drives"]),
             bool(raw.get("breach", False)),
             frozenset(raw.get("required") or ()),
+            cpu=str(raw.get("cpu", "max")),
         )
     for name, raw in payload.get("stops", {}).items():
         like = cells[raw["like"]]
@@ -149,6 +160,7 @@ def parse(payload: dict[str, Any], layout: Layout) -> Lane:
             PANIC if raw.get("end") == PANIC else GUEST_SHUTDOWN,
             "",
             str(raw.get("pending") or ""),
+            like.cpu,
         )
     for name, raw in payload.get("ends", {}).items():
         like = cells[raw["like"]]
@@ -161,6 +173,8 @@ def parse(payload: dict[str, Any], layout: Layout) -> Lane:
             False,
             frozenset(),
             end_row=str(raw["end"]),
+            cpu=like.cpu,
+            jobs=bool(raw.get("jobs", False)),
         )
     lane = Lane(
         str(payload["cmdline"]),
@@ -182,6 +196,8 @@ def check(lane: Lane, layout: Layout) -> None:
             raise ValueError(f"{cell.name}: a cell's name starts with kexec-")
         if cell.kernel not in KERNELS or cell.stack not in layout.stacks:
             raise ValueError(f"{cell.name}: an unknown kernel or stack")
+        if cell.cpu not in CPUS:
+            raise ValueError(f"{cell.name}: an unknown processor {cell.cpu!r}")
         ids = [d.id for d in cell.drives]
         if len(set(ids)) != len(ids) or not ids:
             raise ValueError(f"{cell.name}: drive ids must be there and differ")
@@ -256,14 +272,16 @@ def pstore(lane: Lane) -> str:
 
 def modules(lane: Lane, cell: Cell) -> tuple[str, ...]:
     """The modules the cell's initrd loads, in order: zram first, the hidden
-    drive's driver chain, the crypt layers, ext4."""
+    drive's driver chain, the crypt layers (a stack may name a list of its
+    own, ``crypt-<stack>``), ext4."""
     hidden = cell.hidden or cell.drives[0]
     chain = lane.modules[hidden.bus]
+    crypt = lane.modules.get(f"crypt-{cell.stack}", lane.modules["crypt"])
     found: list[str] = []
     for name in (
         *lane.modules["first"],
         *chain,
-        *lane.modules["crypt"],
+        *crypt,
         *lane.modules["fs"],
     ):
         if name not in found:
@@ -299,6 +317,14 @@ def _device(drive: Drive, index: int) -> list[str]:
             "-device",
             f"scsi-hd,drive={drive.id},bus={bus}.0,serial={drive.serial}",
         ]
+    if drive.bus == "usb":
+        bus = f"xhci{index}"
+        return [
+            "-device",
+            f"qemu-xhci,id={bus}",
+            "-device",
+            f"usb-storage,drive={drive.id},bus={bus}.0,serial={drive.serial}",
+        ]
     # The SD card goes on the controller's bus, which QEMU names sd-bus
     # whatever the controller's id: the lane has one SD card per cell.
     return ["-device", "sdhci-pci", "-device", f"sd-card,drive={drive.id}"]
@@ -324,7 +350,7 @@ def start_command(
         "-machine",
         "q35,accel=kvm:tcg",
         "-cpu",
-        "max",
+        cell.cpu,
         "-m",
         "2048",
         "-smp",
@@ -359,7 +385,7 @@ def guest_nodes(cell: Cell) -> dict[str, str]:
     """The whole-disk node the hidden kernel gives each drive, by id: virtio
     disks in their order on the command line, each NVMe controller's
     namespace (none when the storage form keeps the NVMe driver from
-    loading), SCSI disks and the first SD card."""
+    loading), SCSI and USB disks in turn, and the first SD card."""
     found: dict[str, str] = {}
     letters = iter("abcdefgh")
     scsi = iter("abcdefgh")
@@ -371,7 +397,7 @@ def guest_nodes(cell: Cell) -> dict[str, str]:
             if nvme_bound(cell):
                 found[drive.id] = f"/dev/nvme{nvme}n1"
             nvme += 1
-        elif drive.bus == "virtio-scsi":
+        elif drive.bus in ("virtio-scsi", "usb"):
             found[drive.id] = f"/dev/sd{next(scsi)}"
         else:
             found[drive.id] = "/dev/mmcblk0"
