@@ -69,6 +69,7 @@
 pub mod boot_records;
 pub mod boot_writer;
 pub mod carry;
+pub mod crash;
 pub mod decoy_mounts;
 pub mod disk_guard;
 pub mod emergency;

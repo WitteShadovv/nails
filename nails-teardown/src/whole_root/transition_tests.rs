@@ -117,6 +117,7 @@ impl World {
             selinux: &crate::whole_root::selinux::KERNEL,
             start: crate::whole_root::program_label::Started::by_hand(),
             namespaces: Namespaces::as_pid1_starts_it(),
+            kernel_panic: self.dir.path().join("kernel-panic"),
         }
     }
     fn write_plan(&self, plan: &Plan) {
@@ -334,6 +335,35 @@ fn entering_repoints_current_system_masks_decoy_units_and_records_the_entry() {
     assert!(!world.runtime().join(plan::RECORDS_NAME).exists());
     assert_eq!(systemctl_calls(&world), "");
     assert_eq!(after.pids, Default::default());
+}
+
+/// The entry sets what ends the hidden session where it crashes: PID 1's
+/// crash action, and `kernel.panic` in the running kernel. Where it cannot,
+/// it ends the session.
+#[test]
+fn the_entry_sets_a_crash_of_the_hidden_session_to_end_it() {
+    use crate::whole_root::crash;
+    let world = World::new();
+    ready_entry(&world);
+    let env = world.env(true, 1_010);
+    fs::write(&env.kernel_panic, "0\n").unwrap();
+    assert_eq!(goes_on(&world, &env), Outcome::Entered);
+    assert_eq!(fs::read_to_string(&env.kernel_panic).unwrap(), "-1\n");
+    assert_eq!(
+        fs::read_to_string(world.run().join(crash::CRASH_DIR).join(STOP_GUARD_NAME)).unwrap(),
+        crash::CRASH_TEXT
+    );
+
+    let world = World::new();
+    let plan = ready_entry(&world);
+    let mut env = world.env(true, 1_010);
+    env.kernel_panic = world.dir.path().join("no/such/panic");
+    let why = ends(&world, &env);
+    assert!(
+        why.starts_with("could not set the hidden session's crash and panic to end it"),
+        "{why}"
+    );
+    assert_eq!(world.plan(), plan, "the entry is not recorded");
 }
 
 #[test]
