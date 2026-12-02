@@ -90,6 +90,9 @@ pub mod catalog;
 pub mod crypttab;
 pub mod fstab;
 
+// The lines of a configuration file as systemd reads them.
+pub mod systemd_lines;
+
 // The stack of block devices under a filesystem, read from sysfs.
 pub mod blockdev;
 

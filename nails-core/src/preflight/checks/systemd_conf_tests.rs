@@ -118,16 +118,6 @@ fn a_carriage_return_or_a_nul_ends_a_line() {
     );
 }
 
-/// A run of line ends ends a single line only while no kind repeats in it
-/// and no NUL has come first: `\r\n` ends one line, while `\n\n`, and a NUL
-/// followed by another end, end two, the second of them empty.
-#[test]
-fn a_line_end_that_repeats_or_follows_a_nul_ends_another_line() {
-    assert_eq!(read_lines("a\r\nb"), ["a", "b"]);
-    assert_eq!(read_lines("a\n\nb"), ["a", "", "b"]);
-    assert_eq!(read_lines("a\0\nb"), ["a", "", "b"]);
-}
-
 #[test]
 fn only_the_named_section_counts() {
     let (out, ok) = parse(
