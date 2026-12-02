@@ -9,6 +9,7 @@
 "crypt "
 "fs ext4\x0a"
 "init /"
+"hook /"
 "module /"
 "provider /"
 "noprovider "

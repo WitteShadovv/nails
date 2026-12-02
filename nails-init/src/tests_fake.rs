@@ -400,6 +400,7 @@ pub(crate) fn conf() -> Conf {
         first: first(),
         crypt: vec![Crypt { start: 0, len: 2064384, params: Secret::new(params.into_bytes()) }],
         init: "/nix/var/nix/profiles/system/init".to_string(),
+        hook: "/etc/systemd/system-shutdown/nails-poweroff".to_string(),
         modules: strings(&["/lib/modules/virtio_blk.ko", "/lib/modules/dm-mod.ko"]),
         providers: strings(&["/lib/modules/nvme-core.ko"]),
         noproviders: Vec::new(),
