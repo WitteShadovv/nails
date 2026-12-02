@@ -153,6 +153,11 @@ fn values_that_name_a_mapping_or_a_label() {
             (2, "data".to_string(), Named::Label)
         ]
     );
+    // An indented string's text, past the spaces Nix strips in front of it.
+    assert_eq!(
+        names("{ fileSystems.\"/srv\" = { label = '' data''; encrypted.label = ''vault''; }; }"),
+        [(1, "data".to_string(), Named::Label), mapping(1, "vault")]
+    );
 }
 
 /// Names nothing: a `let` binding, an option that merely ends in `label` or

@@ -736,13 +736,39 @@ fn value_names(full: &[String], in_list: bool) -> Option<Named> {
     }
 }
 
-/// The text of a `"…"` string that starts at `at` and ends on its line,
-/// escapes as the file spells them.
+/// The text of a `"…"` or `''…''` string that starts at `at` and ends on
+/// its line, escapes as the file spells them. Nix strips the spaces in
+/// front of the text of an indented string on one line as its indentation,
+/// so `'' data''` is `data`.
 fn quoted(line: &[u8], at: usize) -> Option<Range<usize>> {
+    if line[at..].starts_with(b"''") {
+        let end = indented_end(line, at + 2)?;
+        let start = at + 2 + line[at + 2..end].iter().take_while(|&&b| b == b' ').count();
+        return Some(start..end);
+    }
     if line.get(at) != Some(&b'"') {
         return None;
     }
     Some(at + 1..string_end(line, at + 1)?)
+}
+
+/// The closing `''` of the indented string whose text starts at `from`,
+/// past its escapes (`'''`, `''$` and `''\` with the byte after it).
+fn indented_end(line: &[u8], from: usize) -> Option<usize> {
+    let mut at = from;
+    while at < line.len() {
+        let rest = &line[at..];
+        if rest.starts_with(b"'''") || rest.starts_with(b"''$") {
+            at += 3;
+        } else if rest.starts_with(b"''\\") {
+            at += 4;
+        } else if rest.starts_with(b"''") {
+            return Some(at);
+        } else {
+            at += 1;
+        }
+    }
+    None
 }
 
 /// The closing quote of the `"…"` string whose text starts at `from`, past
