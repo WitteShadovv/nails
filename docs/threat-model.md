@@ -730,29 +730,26 @@ into the session writes what any shutdown writes.
 
 The VM tests count the writes to the decoy disk from the host (the block-write
 oracle, see `nix/e2e-tests/README.md`). These writes remain after the switch
-into the hidden root, on NixOS and Arch; the Debian 13, Ubuntu 24.04 and 26.04,
-and Fedora 44 and 45 scenarios measured none, and no distribution scenario
-powers off from a session:
+into the hidden root:
 
-1. On NixOS, a power-off from inside the session writes the decoy root's ext4
-   superblock and one journal block: the way back powering off after
-   `deactivate` and after a plain `emergency` that cannot delete a link, the
-   sleep guard's `teardown`, the switch-timeout guard, the window's emergency
-   power-off, and the backend watcher without a plan; in most runs a plain
-   `emergency` with a disk over the hidden root (8 of the last 10), and in
-   about half of them `emergency --poweroff` (5 of 10). The decoy root stays
-   mounted read-write below the overlay, and the final shutdown unmounts it, so the superblock's write time dates the
-   session's end.
-2. The first sector of the ESP, in `session-decoy-mount-table` (NixOS, its ESP
-   behind an automount) and in Arch's smoke and records scenarios: most likely
-   vfat's clean mark in its boot sector, written when the last read-write mount
-   of the ESP ends. Not confirmed.
+1. The power-off that ends every session writes the superblock and one journal
+   block of an ext4 filesystem the decoy keeps mounted read-write below the
+   session: the final shutdown unmounts it, so the superblock's write time
+   dates the session's end. In one run of the tests that was the root's on
+   NixOS in 70 of the 81 sessions that ended in a power-off (the 11 that wrote
+   nothing all ended in an emergency), and the root's and `/boot`'s on Ubuntu
+   24.04 and 26.04. Debian 13's and Fedora 44's roots took no such write.
+2. The same power-off writes the first sector of the ESP: on Debian 13,
+   Ubuntu 24.04 and 26.04 and Fedora 44, and in `session-decoy-mount-table`
+   (NixOS, its ESP behind an automount). Most likely this is vfat's clean mark
+   in its boot sector, written when the last read-write mount of the ESP ends.
+   Not confirmed. Arch's smoke and records scenarios showed the same sector
+   while sessions still went back to the decoy.
 3. On Arch's btrfs root, in the smoke scenario, blocks the oracle does not
-   attribute (it names the writers on ext4 only).
+   attribute (it names the writers on ext4 only), measured while sessions still
+   went back to the decoy.
 
 A disk the session mounts and writes itself takes the session's writes too.
-What once looked like the decoy's own writes reaching the disk after the switch
-was the decoy's journald at the way back starting before the oracle's cut.
 
 The switch itself writes what the decoy's own stop jobs write at any
 soft-reboot (`random-seed`, `wtmp`, logs), stamped with the activation's time,
