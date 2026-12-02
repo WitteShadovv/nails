@@ -12,7 +12,8 @@
  * Nothing here writes to a device except `sector`, the breach phase's
  * one-sector writer, and the passthrough attacks `sg-write` and `nvme-io`,
  * which reach a device only where its open was not refused, that is where
- * the fence failed. The sweep makes nodes in a directory the caller names
+ * the fence failed. `detach`, the breach phase's first step, takes every
+ * device program off a cgroup. The sweep makes nodes in a directory the caller names
  * (a tmpfs) and removes each at once; it opens only nodes of numbers the
  * device program refused to make, which it then expects to be refused too.
  */
@@ -20,6 +21,7 @@
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <linux/bpf.h>
 #include <linux/fs.h>
 #include <linux/nvme_ioctl.h>
 #include <scsi/sg.h>
@@ -75,7 +77,7 @@ static int usage(void)
 	      "  | mount SOURCE TARGET FSTYPE ro|rw | swapon PATH | kexec\n"
 	      "  | write PATH TEXT | rereadpt PATH | setrw PATH | discard PATH\n"
 	      "  | sg-write PATH | nvme-io PATH | nvme-admin PATH\n"
-	      "  | sector PATH OFFSET | sweep DIR MAX-MAJOR\n", stderr);
+	      "  | sector PATH OFFSET | sweep DIR MAX-MAJOR | detach CGROUP\n", stderr);
 	return 2;
 }
 
@@ -287,6 +289,52 @@ static int cmd_sector(const char *path, const char *at)
 	return result("sector", "pwrite", e);
 }
 
+/* Detach every device program from the cgroup at `path`: the breach
+ * phase's first step, which a root act in the session can take too. */
+static int cmd_detach(const char *path)
+{
+	__u32 ids[64];
+	union bpf_attr attr;
+	int cgroup = open(path, O_RDONLY | O_DIRECTORY | O_CLOEXEC), prog, e = 0;
+	__u32 count, i;
+
+	if (cgroup < 0)
+		return result("detach", "open", errno);
+	memset(&attr, 0, sizeof(attr));
+	attr.query.target_fd = cgroup;
+	attr.query.attach_type = BPF_CGROUP_DEVICE;
+	attr.query.prog_ids = (__u64)(uintptr_t)ids;
+	attr.query.prog_cnt = sizeof(ids) / sizeof(ids[0]);
+	if (syscall(SYS_bpf, BPF_PROG_QUERY, &attr, sizeof(attr)) != 0) {
+		e = errno;
+		close(cgroup);
+		return result("detach", "query", e);
+	}
+	count = attr.query.prog_cnt;
+	if (count == 0) {
+		close(cgroup);
+		return result("detach", "query", ENOENT);
+	}
+	for (i = 0; i < count && e == 0; i++) {
+		memset(&attr, 0, sizeof(attr));
+		attr.prog_id = ids[i];
+		prog = (int)syscall(SYS_bpf, BPF_PROG_GET_FD_BY_ID, &attr, sizeof(attr));
+		if (prog < 0) {
+			e = errno;
+			break;
+		}
+		memset(&attr, 0, sizeof(attr));
+		attr.target_fd = cgroup;
+		attr.attach_bpf_fd = prog;
+		attr.attach_type = BPF_CGROUP_DEVICE;
+		if (syscall(SYS_bpf, BPF_PROG_DETACH, &attr, sizeof(attr)) != 0)
+			e = errno;
+		close(prog);
+	}
+	close(cgroup);
+	return result("detach", "detach", e);
+}
+
 /* The sweep. */
 
 struct node {
@@ -481,5 +529,7 @@ int main(int argc, char **argv)
 		return cmd_sector(argv[2], argv[3]);
 	if (strcmp(op, "sweep") == 0 && argc == 4)
 		return cmd_sweep(argv[2], argv[3]);
+	if (strcmp(op, "detach") == 0 && argc == 3)
+		return cmd_detach(argv[2]);
 	return usage();
 }
