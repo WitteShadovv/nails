@@ -20,6 +20,19 @@
 //! within its code-line budget. Outside its tests it denies `unwrap`,
 //! `expect`, `panic!`, indexing and slicing, `todo!` and an ignored
 //! `#[must_use]` value.
+//!
+//! ## Interface ledger
+//!
+//! Every interface of the kernel and of other programs this crate relies
+//! on, and how stable it is. A change that adds one adds its row here, with
+//! the reason.
+//!
+//! | Interface | Used by | Stability |
+//! |---|---|---|
+//! | `struct dm_ioctl` (version 4) and `DM_TABLE_STATUS` on `/dev/mapper/control` | [`dm`] | stable ABI (`include/uapi/linux/dm-ioctl.h`) |
+//! | `BLKROSET`, `BLKROGET`, `BLKGETSIZE64` | [`sys`] | stable ABI. `BLKROSET` only warns at the bio layer since about 5.18, so it is a belt, never the fence |
+//! | `bpf(2)`: `BPF_PROG_LOAD` of a `BPF_PROG_TYPE_CGROUP_DEVICE` program, `BPF_PROG_ATTACH` with `BPF_F_ALLOW_MULTI`, `BPF_OBJ_GET_INFO_BY_FD` | [`program`] | stable ABI (`include/uapi/linux/bpf.h`) |
+//! | `/sys/dev/block/<major>:<minor>` and `/sys/class/block`: `dev`, `ro`, `size`, `start`, `partition`, `device` | [`sysfs`] | stable ABI (`Documentation/ABI/stable/sysfs-block`) |
 
 #![cfg_attr(
     not(test),
@@ -33,3 +46,16 @@
         clippy::todo
     )
 )]
+
+pub mod dm;
+pub mod program;
+pub mod sys;
+pub mod sysfs;
+
+use std::fmt;
+use std::io;
+
+/// An `InvalidData` error naming what was unexpected.
+pub(crate) fn invalid(what: impl fmt::Display) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, format!("unexpected: {what}"))
+}
