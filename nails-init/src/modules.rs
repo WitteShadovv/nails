@@ -8,6 +8,17 @@
 //! program is built would bring a major the program does not deny. Every
 //! provider therefore loads first, and nails-init stops unless each denied
 //! name the kernel has a provider of is registered then.
+//!
+//! A module already loaded (EEXIST) is fine, and so is one that finds no
+//! device to drive (ENODEV): a cipher's x86 module answers ENODEV on a
+//! processor without the instructions it needs, where the generic module
+//! beside it does the work. A module that needs such a module's symbols
+//! then cannot link, and the kernel answers ENOENT for it (serpent_avx2
+//! after serpent_avx_x86_64 on a processor without AVX): that is fine too.
+//! A module file that does not open stops. A load's answer proves nothing
+//! either way; every need is proven by its effect: the denied names in
+//! `/proc/devices` (stop 5), the hidden disk found (stop 6), the crypt
+//! layers mapped (stop 11) and the hidden root mounted (stop 15).
 
 use crate::exit::{Kernel, Why};
 use crate::{at, majors};
@@ -15,13 +26,21 @@ use nails_fence::conf::Conf;
 use nails_fence::providers::PROVIDERS;
 
 /// Load each `module` line, then each `provider` line, in order. A module
-/// already loaded is fine; any other error stops at its line. Then every
-/// denied name but the configuration's `noprovider` ones must be in
-/// `/proc/devices`.
+/// already loaded, with no device to drive, or missing a symbol of one with
+/// none, is fine; any other error, and a file that does not open, stops at
+/// its line. Then every denied name but the configuration's
+/// `noprovider` ones must be in `/proc/devices`.
 pub fn load(k: &impl Kernel, conf: &Conf) -> Result<(), Why> {
     for (line, path) in conf.modules.iter().chain(&conf.providers).enumerate() {
         match k.load_module(&at(k, path)) {
-            Err(e) if e.raw_os_error() != Some(libc::EEXIST) => return Err(Why::Module(line + 1)),
+            Err(e)
+                if !matches!(
+                    e.raw_os_error(),
+                    Some(libc::EEXIST | libc::ENODEV | libc::ENOENT)
+                ) =>
+            {
+                return Err(Why::Module(line + 1));
+            }
             Ok(()) | Err(_) => {}
         }
     }
