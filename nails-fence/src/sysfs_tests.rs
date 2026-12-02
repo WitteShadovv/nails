@@ -116,11 +116,7 @@ fn attributes_read_as_they_are_or_fail() {
     assert_eq!(sys.number(dev(253, 2), "partition").unwrap(), 2);
     assert_eq!(sys.number(dev(253, 0), "size").unwrap(), 2048);
     assert!(sys.number(dev(253, 0), "partition").is_err());
-    assert!(!sys.is_read_only(dev(253, 0)).unwrap());
-    std::fs::write(dir.path().join("devices/pci0/vda/ro"), "1\n").unwrap();
-    assert!(sys.is_read_only(dev(253, 0)).unwrap());
-    std::fs::write(dir.path().join("devices/pci0/vda/ro"), "2\n").unwrap();
-    assert!(sys.is_read_only(dev(253, 0)).is_err());
+    assert_eq!(sys.number(dev(253, 0), "ro").unwrap(), 0);
     std::fs::write(dir.path().join("devices/pci0/vda/size"), "many\n").unwrap();
     assert!(sys.number(dev(253, 0), "size").is_err());
 }

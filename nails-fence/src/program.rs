@@ -11,10 +11,16 @@
 //!
 //! The program is a handful of instructions, assembled here as systemd
 //! assembles its own: no helper call, no map, no BTF, so every kernel with
-//! `CONFIG_CGROUP_BPF` loads it.
+//! `CONFIG_CGROUP_BPF` loads it. It compiles a [`Policy`], whose
+//! [`Policy::verdict`] is the reference the tests hold the program to. The
+//! hidden session's policy ([`hidden_session`]) denies every block device but
+//! loop, zram and the session's own root, and allows every character device
+//! but the passthrough, firmware-store and memory devices.
 
+use crate::devices::Majors;
 use crate::invalid;
 use crate::sys;
+use crate::sysfs::DevNum;
 use rustix::fd::{AsFd, OwnedFd};
 use std::io;
 use std::path::Path;
@@ -53,15 +59,102 @@ pub const DEV_BLOCK: u32 = 1;
 /// `BPF_DEVCG_DEV_CHAR`.
 pub const DEV_CHAR: u32 = 2;
 
-/// The program's name: the one systemd gives its device programs.
-pub const PROGRAM_NAME: &[u8] = b"sd_devices";
+/// The program's name, NUL-padded: the one systemd gives its device
+/// programs.
+pub const PROGRAM_NAME: [u8; 16] = *b"sd_devices\0\0\0\0\0\0";
 
-/// `BPF_PROG_TYPE_CGROUP_DEVICE`.
-const PROG_TYPE_CGROUP_DEVICE: u32 = 15;
-/// `BPF_CGROUP_DEVICE`.
-const ATTACH_CGROUP_DEVICE: u32 = 6;
-/// `BPF_F_ALLOW_MULTI`.
-const F_ALLOW_MULTI: u32 = 1 << 1;
+/// `BPF_PROG_TYPE_CGROUP_DEVICE`, `BPF_CGROUP_DEVICE`, `BPF_F_ALLOW_MULTI`.
+const PROG_TYPE: u32 = 15;
+const ATTACH_TYPE: u32 = 6;
+const ALLOW_MULTI: u32 = 1 << 1;
+
+/// The character devices denied by name, every minor of every major so
+/// named: SCSI generic, block SCSI generic and NVMe passthrough (a read-only
+/// descriptor suffices), TPM, MTD (SPI flash) and eMMC RPMB stores, which
+/// outlive a power-off, and VFIO and UIO, which hand a device to userspace.
+/// `vfio-dev` registers in the same module init as `vfio`, where the kernel
+/// has it at all.
+pub const DENIED_NAMES: &str = "sg bsg nvme nvme-generic tpm mtd vfio vfio-dev uio rpmb";
+
+/// The character devices denied by number: `/dev/mem`, `/dev/port`,
+/// `/dev/nvram`, `/dev/tpm0` and `/dev/mapper/control`.
+pub const DENIED_PAIRS: [(u32, u32); 5] = [(1, 1), (1, 4), (10, 144), (10, 224), (10, 236)];
+
+/// The static majors of loop (block), SCSI generic and MTD (character).
+const LOOP: u32 = 7;
+const SG: u32 = 21;
+const MTD: u32 = 90;
+
+/// What the program answers for an access.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Verdict {
+    /// Return 1.
+    Allow,
+    /// Return 0: the open, `mknod` or in-kernel open fails with `EPERM`.
+    Deny,
+}
+
+/// One rule: the major, the minor or `None` for every minor, and the
+/// answer when it matches.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Rule(pub u32, pub Option<u32>, pub Verdict);
+
+/// Per device type, rules in order, the first that matches deciding, and
+/// the answer when none matches. Any other device type is denied.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Policy {
+    /// The block-device rules.
+    pub block: Vec<Rule>,
+    /// The answer for a block device no rule matches.
+    pub block_default: Verdict,
+    /// The character-device rules.
+    pub char: Vec<Rule>,
+    /// The answer for a character device no rule matches.
+    pub char_default: Verdict,
+}
+
+impl Policy {
+    /// The reference answer for an access to `major:minor` of `dev_type`
+    /// ([`DEV_BLOCK`] or [`DEV_CHAR`]; any other type is denied).
+    pub fn verdict(&self, dev_type: u32, major: u32, minor: u32) -> Verdict {
+        let (rules, default) = match dev_type {
+            DEV_BLOCK => (&self.block, self.block_default),
+            DEV_CHAR => (&self.char, self.char_default),
+            _ => return Verdict::Deny,
+        };
+        let mut matching = rules.iter().filter(|rule| rule.0 == major);
+        let rule = matching.find(|rule| rule.1.is_none_or(|m| m == minor));
+        rule.map_or(default, |rule| rule.2)
+    }
+}
+
+/// The hidden session's policy, for the majors registered now (after
+/// every provider of a denied name was loaded) and the session's own block
+/// devices `own` (its root).
+pub fn hidden_session(majors: &Majors, own: &[DevNum]) -> Policy {
+    let (allow, deny) = (Verdict::Allow, Verdict::Deny);
+    let mut block = vec![Rule(LOOP, None, allow)];
+    for major in majors.block_named("zram") {
+        block.push(Rule(major, None, allow));
+    }
+    block.extend(own.iter().map(|d| Rule(d.major, Some(d.minor), allow)));
+    let mut char = vec![Rule(SG, None, deny), Rule(MTD, None, deny)];
+    for major in DENIED_NAMES
+        .split(' ')
+        .flat_map(|name| majors.char_named(name))
+    {
+        char.push(Rule(major, None, deny));
+    }
+    for (major, minor) in DENIED_PAIRS {
+        char.push(Rule(major, Some(minor), deny));
+    }
+    Policy {
+        block,
+        block_default: deny,
+        char,
+        char_default: allow,
+    }
+}
 
 /// The instruction `code dst, src, off, imm`.
 pub const fn insn(code: u8, dst: u8, src: u8, off: i16, imm: i32) -> Insn {
@@ -89,18 +182,9 @@ pub enum Label {
 pub enum Op {
     /// An instruction as it stands.
     Insn(Insn),
-    /// `code reg, imm` jumping to `to`.
-    Jump {
-        /// `JEQ_K`, `JNE_K` or `JA`.
-        code: u8,
-        /// The register compared.
-        reg: u8,
-        /// The immediate compared with.
-        imm: i32,
-        /// Where the jump lands when taken.
-        to: Label,
-    },
-    /// Places `Label` at the next instruction.
+    /// `JEQ_K`, `JNE_K` or `JA` of a register and an immediate, to a label.
+    Jump(u8, u8, i32, Label),
+    /// Places the label at the next instruction.
     Here(Label),
 }
 
@@ -118,7 +202,7 @@ pub fn assemble(ops: &[Op]) -> io::Result<Vec<Insn>> {
     for op in ops {
         match op {
             Op::Here(label) => places.push((*label, at)),
-            Op::Insn(_) | Op::Jump { .. } => at += 1,
+            Op::Insn(_) | Op::Jump(..) => at += 1,
         }
     }
     let mut out = Vec::with_capacity(at);
@@ -126,65 +210,105 @@ pub fn assemble(ops: &[Op]) -> io::Result<Vec<Insn>> {
         match *op {
             Op::Here(_) => {}
             Op::Insn(one) => out.push(one),
-            Op::Jump { code, reg, imm, to } => {
-                let target = places
-                    .iter()
-                    .find(|(label, _)| *label == to)
-                    .map(|(_, at)| *at)
-                    .ok_or_else(|| invalid(format!("a jump to {to:?}, never placed")))?;
+            Op::Jump(code, reg, imm, to) => {
+                let place = places.iter().find(|(label, _)| *label == to);
+                let (_, target) = place.ok_or_else(|| invalid(format!("{to:?} never placed")))?;
                 let far = |_| invalid("a jump further than an i16 reaches");
                 let off =
-                    i64::try_from(target).map_err(far)? - i64::try_from(out.len()).map_err(far)?;
-                let off = i16::try_from(off - 1).map_err(far)?;
-                out.push(insn(code, reg, 0, off, imm));
+                    i64::try_from(*target).map_err(far)? - i64::try_from(out.len()).map_err(far)?;
+                out.push(insn(
+                    code,
+                    reg,
+                    0,
+                    i16::try_from(off - 1).map_err(far)?,
+                    imm,
+                ));
             }
         }
     }
     Ok(out)
 }
 
-/// Load `insns` as a device program.
-pub fn load(insns: &[Insn]) -> io::Result<OwnedFd> {
-    let mut name = [0u8; 16];
-    for (to, from) in name.iter_mut().zip(PROGRAM_NAME) {
-        *to = *from;
+/// The jumps of the rules of one type, r3 holding the major and r4 the
+/// minor, then the jump to the default.
+fn rules(ops: &mut Vec<Op>, rules: &[Rule], default: Verdict) -> io::Result<()> {
+    let label = |verdict| match verdict {
+        Verdict::Allow => Label::Allow,
+        Verdict::Deny => Label::Deny,
+    };
+    for &Rule(major, minor, verdict) in rules {
+        if let Some(minor) = minor {
+            ops.push(Op::Insn(insn(JNE_K, 3, 0, 1, imm(major)?)));
+            ops.push(Op::Jump(JEQ_K, 4, imm(minor)?, label(verdict)));
+        } else {
+            ops.push(Op::Jump(JEQ_K, 3, imm(major)?, label(verdict)));
+        }
     }
-    sys::bpf_prog_load(PROG_TYPE_CGROUP_DEVICE, insns, name)
+    ops.push(Op::Jump(JA, 0, 0, label(default)));
+    Ok(())
 }
 
-/// A program attached to a cgroup.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Attached {
-    /// The program's id.
-    pub id: u32,
-    /// The program's tag, the hash of its instructions the kernel reports.
-    pub tag: [u8; 8],
+/// The program for `policy`.
+///
+/// ```text
+/// r2 = ctx->access_type & 0xffff     ; the device type
+/// r3 = ctx->major; r4 = ctx->minor
+/// if r2 != BLOCK goto char
+///   (each block rule)  if r3 == major goto verdict
+///                   or if r3 != major goto +1; if r4 == minor goto verdict
+///   goto block_default
+/// char: if r2 != CHAR goto deny
+///   (each character rule, as above)
+///   goto char_default
+/// allow: r0 = 1; exit                ; only when a jump leads here
+/// deny:  r0 = 0; exit
+/// ```
+pub fn program(policy: &Policy) -> io::Result<Vec<Insn>> {
+    let mut ops = vec![
+        Op::Insn(insn(LDX_W, 2, 1, 0, 0)),
+        Op::Insn(insn(AND_K, 2, 0, 0, 0xffff)),
+        Op::Insn(insn(LDX_W, 3, 1, 4, 0)),
+        Op::Insn(insn(LDX_W, 4, 1, 8, 0)),
+        Op::Jump(JNE_K, 2, imm(DEV_BLOCK)?, Label::Char),
+    ];
+    rules(&mut ops, &policy.block, policy.block_default)?;
+    ops.push(Op::Here(Label::Char));
+    ops.push(Op::Jump(JNE_K, 2, imm(DEV_CHAR)?, Label::Deny));
+    rules(&mut ops, &policy.char, policy.char_default)?;
+    let exit = |label, r0| {
+        let set = Op::Insn(insn(MOV64_K, 0, 0, 0, r0));
+        [Op::Here(label), set, Op::Insn(insn(EXIT, 0, 0, 0, 0))]
+    };
+    // The verifier refuses an instruction no path reaches.
+    if ops
+        .iter()
+        .any(|op| matches!(op, Op::Jump(.., Label::Allow)))
+    {
+        ops.extend(exit(Label::Allow, 1));
+    }
+    ops.extend(exit(Label::Deny, 0));
+    assemble(&ops)
+}
+
+/// Load `insns` as a device program.
+pub fn load(insns: &[Insn]) -> io::Result<OwnedFd> {
+    sys::bpf_prog_load(PROG_TYPE, insns, PROGRAM_NAME)
 }
 
 /// Attach the loaded program `prog` to the root of the cgroup2 hierarchy
-/// mounted at `cgroup_root`, with `BPF_F_ALLOW_MULTI`.
-pub fn attach(prog: &OwnedFd, cgroup_root: &Path) -> io::Result<Attached> {
-    let cgroup = rustix::fs::open(
-        cgroup_root,
-        rustix::fs::OFlags::RDONLY | rustix::fs::OFlags::DIRECTORY | rustix::fs::OFlags::CLOEXEC,
-        rustix::fs::Mode::empty(),
-    )?;
-    sys::bpf_prog_attach(
-        cgroup.as_fd(),
-        prog.as_fd(),
-        ATTACH_CGROUP_DEVICE,
-        F_ALLOW_MULTI,
-    )?;
+/// mounted at `cgroup_root`, with `BPF_F_ALLOW_MULTI`: the program's id.
+pub fn attach(prog: &OwnedFd, cgroup_root: &Path) -> io::Result<u32> {
+    use rustix::fs::OFlags;
+    let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC;
+    let cgroup = rustix::fs::open(cgroup_root, flags, rustix::fs::Mode::empty())?;
+    sys::bpf_prog_attach(cgroup.as_fd(), prog.as_fd(), ATTACH_TYPE, ALLOW_MULTI)?;
     let info = sys::bpf_prog_info(prog.as_fd())?;
-    if info.prog_type != PROG_TYPE_CGROUP_DEVICE {
+    if info.prog_type != PROG_TYPE {
         return Err(io::Error::other(
             "the attached descriptor is no device program",
         ));
     }
-    Ok(Attached {
-        id: info.id,
-        tag: info.tag,
-    })
+    Ok(info.id)
 }
 
 #[cfg(test)]

@@ -148,6 +148,7 @@ trait BpfAttr {
 
 /// `BPF_PROG_LOAD`'s attributes.
 #[repr(C, align(8))]
+#[derive(Default)]
 struct ProgLoad {
     prog_type: u32,
     insn_cnt: u32,
@@ -189,15 +190,6 @@ pub struct ProgInfo {
     /// The hash of its instructions.
     pub tag: [u8; 8],
 }
-
-const _: () = assert!(offset_of!(ProgLoad, insns) == 8);
-const _: () = assert!(offset_of!(ProgLoad, license) == 16);
-const _: () = assert!(offset_of!(ProgLoad, log_buf) == 32);
-const _: () = assert!(offset_of!(ProgLoad, prog_name) == 48);
-const _: () = assert!(offset_of!(ProgAttach, attach_flags) == 12);
-const _: () = assert!(offset_of!(InfoByFd, info) == 8);
-const _: () = assert!(offset_of!(ProgInfo, tag) == 8);
-const _: () = assert!(size_of::<Insn>() == 8);
 
 impl BpfAttr for ProgLoad {
     const CMD: libc::c_int = 5;
@@ -244,12 +236,8 @@ pub fn bpf_prog_load(prog_type: u32, insns: &[Insn], name: [u8; 16]) -> io::Resu
         insn_cnt: u32::try_from(insns.len()).map_err(io::Error::other)?,
         insns: insns.as_ptr() as u64,
         license: license.as_ptr() as u64,
-        log_level: 0,
-        log_size: 0,
-        log_buf: 0,
-        kern_version: 0,
-        prog_flags: 0,
         prog_name: name,
+        ..ProgLoad::default()
     })?;
     let fd = i32::try_from(ret).map_err(io::Error::other)?;
     // SAFETY: BPF_PROG_LOAD just returned this new descriptor to this

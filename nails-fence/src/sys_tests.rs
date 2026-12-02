@@ -23,7 +23,15 @@ fn zeroing_clears_every_byte() {
 }
 
 #[test]
-fn bpf_attributes_have_the_kernel_s_sizes() {
+fn bpf_attributes_have_the_kernel_s_layout() {
+    assert_eq!(offset_of!(ProgLoad, insns), 8);
+    assert_eq!(offset_of!(ProgLoad, license), 16);
+    assert_eq!(offset_of!(ProgLoad, log_buf), 32);
+    assert_eq!(offset_of!(ProgLoad, prog_name), 48);
+    assert_eq!(offset_of!(ProgAttach, attach_flags), 12);
+    assert_eq!(offset_of!(InfoByFd, info), 8);
+    assert_eq!(offset_of!(ProgInfo, tag), 8);
+    assert_eq!(size_of::<crate::program::Insn>(), 8);
     assert_eq!(size_of::<ProgLoad>(), 64);
     assert_eq!(size_of::<ProgAttach>(), 16);
     assert_eq!(size_of::<InfoByFd>(), 16);
