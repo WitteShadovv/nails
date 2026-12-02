@@ -27,7 +27,7 @@
 //! | 5 | The command line is the constant plus output-only words | the check right after the specials mount |
 //! | 6 | No device-mapper, md or loop device exists that nails-init did not make | the check before `d0`, the control node denied after the attach |
 //! | 7 | The tripwire and the power-off hook run the booted nails-init | the byte compare before the switch |
-//! | 8 | Every end through systemd or a gesture of the session is a power-off | the posture's targets and drop-ins, `RuntimeWatchdogSec=off`, the power-off hook. A reboot by root (`systemctl reboot -ff`, `reboot(2)`, SysRq+B, a reset button) is not prevented |
+//! | 8 | Every end through systemd or a gesture of the session is a power-off | the posture's targets and drop-ins, `RuntimeWatchdogSec=off`, the power-off hook, whose sync waits at most a second. A reboot by root (`systemctl reboot -ff`, `reboot(2)`, SysRq+B, a reset button) is not prevented |
 
 #![cfg_attr(
     not(test),
@@ -46,7 +46,7 @@ use nails_fence::dm::Control;
 use nails_fence::program::{self, Policy};
 use nails_fence::sys::{DmBuf, open_probe};
 use nails_fence::sysfs::DevNum;
-use nails_init::exit::{self, Kernel};
+use nails_init::exit::{self, Kernel, SyncJob};
 use nails_init::guard::{self, Facts, Mode};
 use nails_init::{hook, steps};
 use rustix::fs::{FileType, Mode as Perm, OFlags};
@@ -80,8 +80,11 @@ impl Kernel for Real {
         }
     }
 
+    fn sync(&self) -> SyncJob {
+        Box::new(rustix::fs::sync)
+    }
+
     fn halt(&self) -> ! {
-        rustix::fs::sync();
         match rustix::system::reboot(RebootCommand::PowerOff) {
             // reboot(2) returns only when it failed: wait for the power
             // button, never for the decoy.
