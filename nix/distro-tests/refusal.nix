@@ -359,7 +359,7 @@ let
             )
             session.assert_decoy_root(vm)
             vm.fail("test -e /run/overlay-runtime")
-            vm.fail("test -e /run/systemd/system/systemd-soft-reboot.service.d")
+            vm.fail("test -e /run/systemd/system.control/systemd-soft-reboot.service")
             jobs = vm.succeed("systemctl list-jobs --no-legend --no-pager")
             assert "soft-reboot" not in jobs, jobs
             assert boot_after == boot_before, (boot_before, boot_after)

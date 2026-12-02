@@ -35,7 +35,7 @@
 //!   would go on without it, or it would run in a domain the policy confines;
 //! - gives its copy the label right after it writes it, and refuses where the
 //!   copy does not read it back ([`label_copy`]);
-//! - refuses where the decoy's PID 1, once the reload has loaded the drop-in,
+//! - refuses where the decoy's PID 1, once the reload has loaded the step's unit,
 //!   starts `systemd-soft-reboot.service`, whose start runs the step, in an
 //!   `SELinuxContext=` of its own, in which the policy's change of domain does
 //!   not apply ([`check_switch_unit`]);
@@ -78,7 +78,7 @@ pub use nails_teardown::whole_root::program_label::PROGRAM_LABEL;
 pub const CHECK: &str = "program-label";
 
 /// The unit whose start command runs the transition step from the copy
-/// ([`nails_teardown::whole_root::transition::DROPIN_DIR`]).
+/// ([`nails_teardown::whole_root::transition::STEP_UNIT_DIR`]).
 pub const SWITCH_UNIT: &str = "systemd-soft-reboot.service";
 
 /// The name the kernel lists SELinux by among its security modules
@@ -250,7 +250,7 @@ fn switch_unit_unheld(host: &(impl GuardHost + ?Sized)) -> Result<Option<String>
 }
 
 /// Refuse the entry where the decoy's PID 1, which `host` asks once the
-/// reload has loaded the drop-in, starts [`SWITCH_UNIT`] in an
+/// reload has loaded the step's unit, starts [`SWITCH_UNIT`] in an
 /// `SELinuxContext=` of its own ([`switch_unit_unheld`]). An answer PID 1
 /// does not give refuses too. Nothing to ask where the copy takes no label.
 pub fn check_switch_unit(why: Option<Why>, host: &(impl GuardHost + ?Sized)) -> Result<()> {

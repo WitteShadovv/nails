@@ -1806,7 +1806,7 @@ fn session_leftovers_are_critical_on_the_decoy() {
     let (fs, verifier) = overlay_verifier(&nextroot_line());
     fs.mock_set_path_exists("/run/overlay-runtime/plan.json", true);
     fs.mock_set_path_exists(
-        "/run/systemd/system/systemd-soft-reboot.service.d/50-overlay-runtime.conf",
+        "/run/systemd/system.control/systemd-soft-reboot.service",
         true,
     );
     fs.mock_set_path_exists("/run/systemd/system", true);

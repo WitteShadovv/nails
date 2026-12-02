@@ -9,7 +9,7 @@
 use super::*;
 use crate::session::program_label::{CHECK, PROGRAM_LABEL};
 use nails_teardown::test_support::FakeSelinux;
-use nails_teardown::whole_root::transition::{DROPIN_DIR, DROPIN_NAME};
+use nails_teardown::whole_root::transition::{STEP_UNIT_DIR, STEP_UNIT_NAME};
 
 /// A Debian host as the facts read it: AppArmor among the kernel's security
 /// modules, and no SELinux.
@@ -98,7 +98,7 @@ fn the_copy_takes_the_label_only_where_selinux_may_run_and_no_unit_changes() {
                 }
             }
             let dropin =
-                std::fs::read(machine.paths.run.join(DROPIN_DIR).join(DROPIN_NAME)).unwrap();
+                std::fs::read(machine.paths.run.join(STEP_UNIT_DIR).join(STEP_UNIT_NAME)).unwrap();
             assert!(!plan.session_units.is_empty());
             written.push((dropin, plan.session_units));
             entry::rollback(&machine.paths);
@@ -168,7 +168,7 @@ fn an_entry_whose_policy_keeps_the_steps_confined_is_refused_before_anything_is_
             assert_eq!(failures[0].0, CHECK, "{error}");
             assert!(failures[0].1.contains(what), "{error}");
             assert!(!machine.paths.runtime().exists(), "nothing written");
-            assert!(!machine.paths.run.join(DROPIN_DIR).exists());
+            assert!(!machine.paths.run.join(STEP_UNIT_DIR).exists());
             assert_eq!(host.reloads.get(), 0, "no drop-in to load");
             assert!(
                 host.selinux
@@ -260,7 +260,10 @@ fn a_labelled_entry_is_refused_and_undone_after_the_reload_and_at_the_arm() {
             );
             assert!(!next_root_mounted(&machine), "the next root is detached");
             assert!(!machine.paths.runtime().exists(), "no runtime directory");
-            assert!(!machine.paths.run.join(DROPIN_DIR).exists(), "no drop-in");
+            assert!(
+                !machine.paths.run.join(STEP_UNIT_DIR).exists(),
+                "no drop-in"
+            );
             assert!(
                 !hidden.path().join("state.json").exists(),
                 "nothing recorded"
