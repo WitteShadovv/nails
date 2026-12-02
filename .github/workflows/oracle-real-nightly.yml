@@ -19,13 +19,13 @@ name: Oracle real-image nightly
 # (nix/distro-tests/oracle-images.nix) images a stock Fedora 44 or Fedora 45
 # Cloud disk, or a stock arch-boxes disk, before, after a plain reboot
 # (control), after a second plain reboot (control2) and after a full hidden
-# session and the way back (after). run-scan.sh scans before, control and after,
-# and, as a check of the scan itself, before, control and control2, which no
-# session ran on. Before control2 is imaged, the driver also plants the restore
-# channel's own positive controls in the live tree (a file it writes, and on
-# Arch a line it adds to pacman's log), so both scans must find them; it lists
-# them in controls-live.json beside the raws, for run-scan.sh's
-# ORACLE_EXTRA_CONTROLS. The driver runs the release binary on the Fedora
+# session, as its power-off left the disk (after). run-scan.sh scans before,
+# control and after, and, as a check of the scan itself, before, control and
+# control2, which no session ran on. Before control2 is imaged, the driver
+# also plants the restore channel's own positive controls in the live tree (a
+# file it writes, and on Arch a line it adds to pacman's log), so both scans
+# must find them; it lists them in controls-live.json beside the raws, for
+# run-scan.sh's ORACLE_EXTRA_CONTROLS. The driver runs the release binary on the Fedora
 # images, and on the Arch one, as Arch is not admitted yet, a test-only build
 # that admits Arch and is never released.
 # On btrfs the timeline cannot run, so each of these scans, like scan-btrfs,
@@ -325,11 +325,11 @@ jobs:
 
   # The real btrfs decoys: a Fedora 44 and a Fedora 45 Cloud disk and an
   # arch-boxes disk, each imaged whole before, after a plain reboot, after a
-  # second one and after a hidden session and the way back. The distro driver
-  # runs directly, as the oracle-images driver above does, so every night
-  # images a fresh session. A nix-vm-test driver keeps its QEMU state in
-  # TMPDIR, which names a directory on the root disk. A dispatch for one image
-  # runs that image's leg alone.
+  # second one and after a hidden session, as its power-off left it. The
+  # distro driver runs directly, as the oracle-images driver above does, so
+  # every night images a fresh session. A nix-vm-test driver keeps its QEMU
+  # state in TMPDIR, which names a directory on the root disk. A dispatch for
+  # one image runs that image's leg alone.
   produce-btrfs:
     name: Produce real btrfs decoy images (${{ matrix.image }})
     if: ${{ inputs.images != 'ext4' }}
