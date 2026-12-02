@@ -39,6 +39,11 @@ let
       ;
     init = initPackage;
   };
+  # The fence lane's tests, one per built cell.
+  fence = import ./fence-lane.nix {
+    inherit pkgs cells python;
+    init = initPackage;
+  };
 
   # The oracle core, built from nix/e2e-tests/py as that suite builds it, and
   # this harness's own package beside it.
@@ -159,6 +164,7 @@ in
     disks
     cells
     python
+    fence
     smoke
     ;
 }

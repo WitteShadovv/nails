@@ -43,6 +43,19 @@ STOPS = (
     "no-init",
     "whole-disk-on-partitioned",
 )
+#: The number on nails-init's console line of each stop that powers off
+#: (``nails-init: stop <n>``): the stop must be the one its cell provokes,
+#: not another that would leave the bitmaps just as clean. A truncated first
+#: archive (``no-init``) never reaches nails-init and halts in the kernel.
+STOP_LINES = {
+    "no-hidden-disk": "6",
+    "wrong-first-bytes": "6",
+    "truncated-conf": "3",
+    "dm-create-word": "2",
+    "extra-word": "2",
+    "stray-dm": "8",
+    "whole-disk-on-partitioned": "6",
+}
 
 
 @dataclass(frozen=True)
@@ -184,6 +197,13 @@ def check(lane: Lane, layout: Layout) -> None:
             raise ValueError(f"{cell.name}: no hidden drive")
         if cell.kind == "stop" and cell.stop not in STOPS:
             raise ValueError(f"{cell.name}: an unknown stop {cell.stop!r}")
+        if cell.kind == "stop" and cell.end != PANIC and cell.stop not in STOP_LINES:
+            raise ValueError(f"{cell.name}: no stop line for {cell.stop!r}")
+        if cell.breach and cell.hidden is not None:
+            before, after = layout.breach_sectors(cell.hidden.disk, cell.stack)
+            size = layout.disks[cell.hidden.disk].sectors * layout.sector
+            if before < 0 or after + layout.sector > size:
+                raise ValueError(f"{cell.name}: a breach sector off the drive")
         if cell.kind == "stop" and (cell.stop == "no-hidden-disk") != (
             cell.hidden is None
         ):
@@ -214,6 +234,13 @@ def cmdline(lane: Lane, cell: Cell) -> str:
     """The hidden kernel's command line: the constant, the cell's own words,
     then the output words."""
     return " ".join([lane.cmdline, *cell.words, lane.output])
+
+
+def pstore(lane: Lane) -> str:
+    """What the pstore backend parameter reads in the session. The kernels
+    build pstore in: with no backend registered it reads ``(null)``, and
+    ``pstore.backend=none`` on the command line makes it ``none``."""
+    return "none" if "pstore.backend=none" in lane.cmdline.split() else "(null)"
 
 
 def modules(lane: Lane, cell: Cell) -> tuple[str, ...]:

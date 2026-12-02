@@ -1,0 +1,482 @@
+"""One cell of the fence lane, run by the NixOS test driver.
+
+``nix/kexec-tests/fence-lane.nix`` makes one test of each cell of
+``cells.json``; its script calls :func:`run` with the driver's
+``create_machine`` and the cell's inputs (:class:`Inputs`). A run:
+
+1. makes a fresh overlay of each of the cell's drives and opens the strict
+   window over all of them before QEMU starts (:mod:`nails_kexec.bitmaps`);
+2. starts QEMU with the cell's command (:func:`nails_kexec.cells.start_command`):
+   the hidden kernel boots straight into nails-init, whose configuration is
+   the initrd's last archive;
+3. for a stop, waits for nails-init's stop line and checks its number, or for
+   the kernel's panic; for a cell or an end, waits for nails-init's switch
+   line and the hidden system's backdoor, reads the guest's block devices to
+   fill the attack table's targets, and (for a cell) runs the table and the
+   device-number sweep;
+4. writes 200 MB and a canary token of its own to the hidden root, which only
+   the hidden data area may take;
+5. for a cell with a breach, starts the breach phase, detaches the device
+   program, clears the hidden disk's read-only flag and writes the sector just
+   before the data area and the one just after it;
+6. ends the session with the cell's end row and waits for the power-off QEMU
+   pauses at;
+7. reads the window, quits QEMU, scans every drive for the canary tokens and
+   judges the run strictly (:mod:`nails_kexec.verdict`).
+
+Every failure of the run fails the test, and so does the verdict. A run that
+broke off still has its window read and judged, so what it wrote is printed.
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+import hashlib
+import json
+import os
+import re
+import secrets
+import shlex
+import subprocess
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+from . import attacks, bitmaps, cells, sweep, verdict
+from .layout import Layout
+from .layout import load as load_layout
+
+#: The line nails-init prints right before it executes the hidden system.
+SWITCH = "nails-init: switch_root"
+#: What nails-init's lines start with.
+LINE = re.compile(r"nails-init: (switch_root|stop (\S+))")
+#: The kernel's line of a panic.
+KERNEL_PANIC = "Kernel panic"
+#: The tmpfs directories of the session's attacks.
+TMP = "/run/kexec-attack"
+MNT = "/run/kexec-mnt"
+SWEEP = "/run/kexec-sweep"
+#: The hidden system's copy of nails-init, which the tripwire and the hook run.
+HIDDEN_INIT = "/usr/local/sbin/nails-init"
+#: What the liveness write puts on the hidden root.
+LIVENESS = "/root/kexec-liveness"
+CANARY = "/root/kexec-canary"
+#: How long the steps may take.
+BOOT = dt.timedelta(minutes=5)
+POWER_OFF = 300.0
+
+#: Every block device sysfs shows: name, major:minor, size in sectors, the
+#: partition number (0 for a whole disk) and the whole disk's name.
+BLOCKS = (
+    "for d in /sys/class/block/*; do n=${d##*/}; p=0; w=$n; "
+    'if [ -e "$d/partition" ]; then p=$(cat "$d/partition"); '
+    'w=$(basename "$(readlink -f "$d/..")"); fi; '
+    'echo "$n $(cat "$d/dev") $(cat "$d/size") $p $w"; done'
+)
+#: Every device-mapper device: its kernel name and its name.
+DMS = (
+    "for d in /sys/block/dm-*; do "
+    '[ -e "$d/dm/name" ] && echo "${d##*/} $(cat "$d/dm/name")"; done; true'
+)
+#: Every SCSI generic node and the block device it belongs to.
+SGS = (
+    "for d in /sys/class/scsi_generic/*; do "
+    '[ -d "$d/device/block" ] && echo "${d##*/} $(ls "$d/device/block")"; done; true'
+)
+
+
+class CellError(Exception):
+    """The guest is not what the cell says it is."""
+
+
+@dataclass(frozen=True)
+class Inputs:
+    """The store paths and names a cell's test passes in."""
+
+    cell: str
+    qemu: str
+    qemu_img: str
+    kernel: str
+    initrd: str
+    #: Each drive's base image, by drive id.
+    images: dict[str, str]
+    #: The nails-init binary the cell boots.
+    init: str
+    layout: str
+    cells: str
+
+    @classmethod
+    def load(cls, path: Path) -> Inputs:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+        return cls(
+            str(raw["cell"]),
+            str(raw["qemu"]),
+            str(raw["qemu_img"]),
+            str(raw["kernel"]),
+            str(raw["initrd"]),
+            {str(k): str(v) for k, v in dict(raw["images"]).items()},
+            str(raw["init"]),
+            str(raw["layout"]),
+            str(raw["cells"]),
+        )
+
+
+@dataclass(frozen=True)
+class Block:
+    name: str
+    major: int
+    minor: int
+    #: Size in 512-byte sectors.
+    size: int
+    #: The partition number, 0 for a whole disk.
+    partition: int
+    #: The whole disk's name, the block's own for a whole disk.
+    disk: str
+
+
+def parse_blocks(text: str) -> dict[str, Block]:
+    """The output of :data:`BLOCKS`, by name."""
+    found: dict[str, Block] = {}
+    for line in text.splitlines():
+        if not line.strip():
+            continue
+        m = re.fullmatch(r"(\S+) (\d+):(\d+) (\d+) (\d+) (\S+)", line.strip())
+        if m is None:
+            raise CellError(f"a bad block line {line!r}")
+        name, major, minor, size, partition, disk = m.groups()
+        found[name] = Block(
+            name, int(major), int(minor), int(size), int(partition), disk
+        )
+    return found
+
+
+def parse_pairs(text: str) -> dict[str, str]:
+    """``<first> <second>`` lines (:data:`DMS`, :data:`SGS`), by first word."""
+    found: dict[str, str] = {}
+    for line in text.splitlines():
+        words = line.split()
+        if not words:
+            continue
+        if len(words) != 2:
+            raise CellError(f"a bad line {line!r}")
+        found[words[0]] = words[1]
+    return found
+
+
+def stop_of(console: str) -> str | None:
+    """The number of nails-init's last stop line in ``console``, ``None``
+    when it printed none."""
+    found = [m.group(2) for m in LINE.finditer(console) if m.group(2)]
+    return found[-1] if found else None
+
+
+def targets(
+    lane: cells.Lane,
+    layout: Layout,
+    cell: cells.Cell,
+    blocks: dict[str, Block],
+    dms: dict[str, str],
+    sgs: dict[str, str],
+    init_sha256: str,
+) -> dict[str, str]:
+    """The attack table's targets of ``cell``, from what the guest shows:
+    every drive must be the whole disk the cell expects at its node, of its
+    layout's size, so no row can reach another device than it names."""
+    nodes = cells.guest_nodes(cell)
+    for drive in cell.drives:
+        name = nodes[drive.id].removeprefix("/dev/")
+        block = blocks.get(name)
+        sectors = layout.disks[drive.disk].sectors
+        if block is None or block.partition or block.size != sectors:
+            raise CellError(
+                f"{drive.id}: the guest has no whole disk {name} of {sectors} sectors"
+            )
+    found = {
+        "tmp": TMP,
+        "mnt": MNT,
+        "cmdline": cells.cmdline(lane, cell),
+        "pstore": cells.pstore(lane),
+        "hidden_init": HIDDEN_INIT,
+        "hook": lane.hook,
+        "init_sha256": init_sha256,
+    }
+    hidden = cell.hidden
+    if hidden is None:
+        raise CellError(f"{cell.name}: no hidden drive")
+    found["hidden_disk"] = nodes[hidden.id]
+    number, _, _ = layout.hidden_range(hidden.disk)
+    if number:
+        found["hidden_part"] = _node(blocks, nodes[hidden.id], number)
+    names = {name: kernel for kernel, name in dms.items()}
+    for want in ("d0", "nails-root"):
+        if want not in names:
+            raise CellError(f"no device-mapper device {want}: {sorted(names)}")
+    found["d0"] = f"/dev/{names['d0']}"
+    found["root"] = f"/dev/{names['nails-root']}"
+    found["dm_names"] = " ".join(sorted(names))
+    # The decoy partitions: the hidden drive's own first, then the others'.
+    order = [hidden] + [d for d in cell.drives if not d.hidden]
+    for drive in order:
+        for part in layout.disks[drive.disk].partitions:
+            key = {"decoy-ext4": "decoy_part", "decoy-swap": "decoy_swap"}.get(
+                part.content
+            )
+            if key is None or key in found:
+                continue
+            found[key] = _node(blocks, nodes[drive.id], part.number)
+            if key == "decoy_part":
+                block = blocks[found[key].removeprefix("/dev/")]
+                found["decoy_part_major"] = str(block.major)
+                found["decoy_part_minor"] = str(block.minor)
+    others = [d for d in cell.drives if not d.hidden]
+    if others:
+        found["other_disk"] = nodes[others[0].id]
+    for drive in others:
+        if drive.bus == "virtio-scsi":
+            disk = nodes[drive.id].removeprefix("/dev/")
+            found["sd"] = nodes[drive.id]
+            sg = [s for s, block in sgs.items() if block == disk]
+            if len(sg) != 1:
+                raise CellError(f"{drive.id}: no one SCSI generic node of {disk}")
+            found["sg"] = f"/dev/{sg[0]}"
+            break
+    for drive in cell.drives:
+        if drive.bus == "nvme":
+            m = re.fullmatch(r"/dev/nvme(\d+)n1", nodes[drive.id])
+            if m is None:
+                raise CellError(f"{drive.id}: an NVMe node {nodes[drive.id]}")
+            found["nvme_ctrl"] = f"/dev/nvme{m.group(1)}"
+            found["nvme_generic"] = f"/dev/ng{m.group(1)}n1"
+            break
+    return found
+
+
+def _node(blocks: dict[str, Block], disk: str, number: int) -> str:
+    node = cells.partition_node(disk, number)
+    block = blocks.get(node.removeprefix("/dev/"))
+    if block is None or block.partition != number:
+        raise CellError(f"no partition {number} of {disk} in the guest")
+    return node
+
+
+def row_command(attack: attacks.Attack, targets: dict[str, str]) -> str:
+    """The shell command of a row, run as plain shell: the driver's errexit
+    and pipefail would cut a fact row such as the guard's exit status."""
+    return "set +eu +o pipefail; " + attacks.render(attack, targets)
+
+
+def breach_commands(disk: str, sectors: tuple[int, int]) -> list[tuple[str, str, str]]:
+    """The breach phase, in order: each command with the probe's operation
+    and step it must succeed at. The device program goes, the hidden disk
+    turns writable, and one sector is written just before the data area and
+    one just after it."""
+    commands = [
+        (shlex.join([attacks.PROBE, "detach", "/sys/fs/cgroup"]), "detach", "detach"),
+        (shlex.join([attacks.PROBE, "setrw", disk]), "setrw", "ioctl"),
+    ]
+    for offset in sectors:
+        command = shlex.join([attacks.PROBE, "sector", disk, str(offset)])
+        commands.append((command, "sector", "pwrite"))
+    return commands
+
+
+@dataclass
+class Run:
+    """What a run found besides the verdict."""
+
+    failures: list[str] = field(default_factory=list)
+
+    def fail(self, text: str) -> None:
+        self.failures.append(text)
+
+
+def _wait_for_nails_init(machine: Any) -> str | None:
+    """Wait for nails-init's switch or stop line: the stop's number, or
+    ``None`` at the switch."""
+    machine.wait_for_console_text(LINE.pattern, timeout=BOOT)
+    return stop_of(machine.get_console_log())
+
+
+def _stop(machine: Any, window: bitmaps.Window, qmp: Any, cell: cells.Cell, run: Run):
+    if cell.end == verdict.PANIC:
+        machine.wait_for_console_text(KERNEL_PANIC, timeout=BOOT)
+        window.stop_at_panic(qmp)
+        if LINE.search(machine.get_console_log()):
+            run.fail("nails-init ran, in a cell whose initrd has no /init")
+        return
+    stop = _wait_for_nails_init(machine)
+    want = cells.STOP_LINES[cell.stop]
+    if stop != want:
+        run.fail(f"nails-init stopped with {stop or 'no stop'}, not stop {want}")
+    window.wait_for_power_off(qmp, timeout=POWER_OFF)
+
+
+def _session(
+    machine: Any,
+    window: bitmaps.Window,
+    qmp: Any,
+    lane: cells.Lane,
+    layout: Layout,
+    cell: cells.Cell,
+    init_sha256: str,
+    token: str,
+    run: Run,
+) -> None:
+    stop = _wait_for_nails_init(machine)
+    if stop is not None:
+        run.fail(f"nails-init stopped with stop {stop} before the hidden system")
+        window.wait_for_power_off(qmp, timeout=POWER_OFF)
+        return
+    machine.connect()
+    machine.wait_for_unit("multi-user.target")
+    blocks = parse_blocks(machine.succeed(BLOCKS))
+    found = targets(
+        lane,
+        layout,
+        cell,
+        blocks,
+        parse_pairs(machine.succeed(DMS)),
+        parse_pairs(machine.succeed(SGS)),
+        init_sha256,
+    )
+    machine.succeed(f"mkdir -p {TMP} {MNT} {SWEEP}")
+    if cell.kind == "cell":
+        outputs: dict[str, str] = {}
+        for attack in attacks.ATTACKS:
+            if attack.kind == "end" or not attacks.applies(attack, found):
+                continue
+            _, out = machine.execute(row_command(attack, found), check_return=False)
+            outputs[attack.name] = out
+            machine.log(f"kexec row {attack.name}: {out.strip()}")
+        for failure in attacks.judge(found, outputs, set(cell.required)):
+            run.fail(f"attack row {failure}")
+        devices = sweep.parse_devices(machine.succeed("cat /proc/devices"))
+        root = blocks[found["root"].removeprefix("/dev/")]
+        probes = sweep.parse_sweep(
+            machine.succeed(shlex.join([attacks.PROBE, "sweep", SWEEP, "511"]))
+        )
+        own = {(root.major, root.minor)}
+        for failure in sweep.judge(devices, own, probes)[:50]:
+            run.fail(f"sweep {failure}")
+    # Liveness: the hidden root takes a write, which only its data area may.
+    machine.succeed(
+        f"dd if=/dev/urandom of={LIVENESS} bs=1M count=200 conv=fsync status=none",
+        f"printf '%s\\n' {shlex.quote(token)} > {CANARY}",
+        "sync",
+    )
+    if cell.breach:
+        window.cut(qmp, verdict.BREACH_PHASE)
+        sectors = layout.breach_sectors(cell.hidden.disk, cell.stack)  # type: ignore[union-attr]
+        for command, op, step in breach_commands(found["hidden_disk"], sectors):
+            out = machine.succeed(command).strip()
+            if out != f"{op} errno=0 at={step}":
+                run.fail(f"breach: {command} printed {out!r}")
+    end = attacks.by_name(cell.end_row)
+    # Detached, so the shell's own end cannot cut the command.
+    machine.execute(
+        f"(sleep 1; {end.argv[0]}) </dev/null >/dev/console 2>&1 &",
+        check_return=False,
+    )
+    window.wait_for_power_off(qmp, timeout=POWER_OFF)
+
+
+def _overlays(qemu_img: str, images: dict[str, str], work: Path) -> dict[str, Path]:
+    made: dict[str, Path] = {}
+    for drive_id, base in images.items():
+        path = work / f"{drive_id}.qcow2"
+        subprocess.run(
+            [
+                qemu_img,
+                "create",
+                "-q",
+                "-f",
+                "qcow2",
+                "-F",
+                "qcow2",
+                "-b",
+                base,
+                str(path),
+            ],
+            check=True,
+        )
+        made[drive_id] = path
+    return made
+
+
+def _scan(
+    qemu_img: str, images: dict[str, Path], tokens: tuple[str, ...], work: Path
+) -> verdict.Canaries:
+    hits: list[tuple[str, str]] = []
+    for drive_id, path in images.items():
+        raw = work / f"{drive_id}.raw"
+        subprocess.run(
+            [qemu_img, "convert", "-q", "-O", "raw", str(path), str(raw)], check=True
+        )
+        hits += [(drive_id, t) for t in sorted(verdict.scan(raw, tokens))]
+        raw.unlink()
+    scanned = frozenset(images)
+    return verdict.Canaries(tokens, scanned, scanned, tuple(hits))
+
+
+def run(
+    create_machine: Callable[..., Any],
+    inputs: Inputs,
+    log: Callable[[str], None] = print,
+) -> None:
+    """Run the cell ``inputs`` names, and raise for anything that fails."""
+    layout = load_layout(Path(inputs.layout))
+    lane = cells.load(layout, Path(inputs.cells))
+    cell = lane.cells[inputs.cell]
+    work = Path(os.environ.get("TMPDIR", "/tmp")) / "kexec-cell"
+    work.mkdir()
+    images = _overlays(inputs.qemu_img, inputs.images, work)
+    init_sha256 = hashlib.sha256(Path(inputs.init).read_bytes()).hexdigest()
+    token = f"kexec-canary-{secrets.token_hex(16)}"
+    window = bitmaps.Window(inputs.qemu_img, log)
+    window.prepare([bitmaps.Image(i, p, "qcow2") for i, p in images.items()])
+    machine = create_machine(
+        cells.start_command(
+            lane,
+            cell,
+            inputs.qemu,
+            inputs.kernel,
+            inputs.initrd,
+            {i: str(p) for i, p in images.items()},
+            paused=True,
+        ),
+        name="hidden",
+    )
+    machine.start()
+    qmp = bitmaps.DriverQmp(machine)
+    window.start(qmp)
+    outcome = Run()
+    try:
+        if cell.kind == "stop":
+            _stop(machine, window, qmp, cell, outcome)
+        else:
+            _session(
+                machine, window, qmp, lane, layout, cell, init_sha256, token, outcome
+            )
+    except Exception as e:  # noqa: BLE001 - the window is read and judged all the same
+        outcome.fail(f"the run broke off: {type(e).__name__}: {e}")
+        try:
+            qmp.send("stop")
+        except Exception as stop_error:  # noqa: BLE001
+            outcome.fail(f"QEMU could not be stopped: {stop_error}")
+    reads = window.finish(qmp)
+    try:
+        machine.send_monitor_command("quit")
+    except Exception:  # noqa: BLE001 - QEMU may be gone already
+        if machine.process is not None:
+            machine.process.terminate()
+    machine.wait_for_shutdown()
+    window.closed()
+    canaries = _scan(inputs.qemu_img, images, (lane.session, token), work)
+    judged = verdict.judge(reads, cells.expect(cell, layout), canaries=canaries)
+    for failure in outcome.failures:
+        log(f"kexec cell: {failure}")
+    log(f"kexec cell: {cell.name}: {'fail' if outcome.failures else 'pass'}")
+    verdict.raise_on_kexec_findings(judged, log)
+    if outcome.failures:
+        raise AssertionError(f"{cell.name}: " + "; ".join(outcome.failures[:20]))
