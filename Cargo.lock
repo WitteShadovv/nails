@@ -1271,6 +1271,7 @@ dependencies = [
  "libc",
  "nails-fence",
  "rustix",
+ "tempfile",
 ]
 
 [[package]]
