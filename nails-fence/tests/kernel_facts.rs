@@ -522,11 +522,29 @@ fn zram_cannot_take_a_denied_disk_as_its_backing_device() {
     let disk = Loop::new(false);
     // The control: with no program zram takes the disk by its path.
     std::fs::write(zram.join("backing_dev"), disk.path()).unwrap();
-    std::fs::write(zram.join("reset"), "1").unwrap();
+    settled_write(&zram.join("reset"), "1");
     let denied =
         fenced(&deny(&[disk.dev], &[]), || std::fs::write(zram.join("backing_dev"), disk.path()));
-    std::fs::write("/sys/class/zram-control/hot_remove", &id).unwrap();
+    settled_write(Path::new("/sys/class/zram-control/hot_remove"), &id);
     assert_eq!(errno(denied), Some(libc::EPERM));
+}
+
+/// Write `value` to the sysfs attribute `path` of a device that udev may
+/// still be probing, which holds it open: zram refuses a reset or a removal
+/// with EBUSY while it is open.
+fn settled_write(path: &Path, value: &str) {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        ok("udevadm", &["settle"]);
+        match std::fs::write(path, value) {
+            Err(error)
+                if error.raw_os_error() == Some(libc::EBUSY) && Instant::now() < deadline =>
+            {
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            written => return written.unwrap(),
+        }
+    }
 }
 
 #[test]
