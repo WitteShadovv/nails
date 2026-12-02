@@ -51,7 +51,7 @@ mod frames;
 mod tokens;
 
 use super::escapes::{self, Escape};
-use frames::{Comment, Frame, Stack};
+use frames::{Frame, Frames, Layer};
 use std::ops::Range;
 use tokens::{
     comment_end, comment_text, is_blank, is_token_byte, is_token_start, path_tail_end, skip_blanks,
@@ -88,11 +88,32 @@ pub(super) enum Reading {
     Quotes,
 }
 
+/// The frames comments read, on the code's ([`Layer`]).
+#[derive(Debug)]
+struct Comment {
+    layer: Layer,
+    /// How many frames the code held when it began.
+    base: usize,
+    /// Made for a comment after code on its line: it ends with the line.
+    trailing: bool,
+}
+
+impl Comment {
+    /// A comment on `code`, the code's frames as they stand.
+    fn on(code: &Layer, trailing: bool) -> Self {
+        Self {
+            layer: Layer::over(code),
+            base: code.depth(),
+            trailing,
+        }
+    }
+}
+
 /// Reads a file line by line; see the module docs.
 #[derive(Debug, Default)]
 pub(super) struct Scanner {
     reading: Reading,
-    code: Stack,
+    code: Layer,
     comment: Option<Comment>,
     /// Inside a `/* … */` comment.
     in_block_comment: bool,
@@ -134,25 +155,24 @@ impl Scanner {
         let mut names = Vec::new();
         let mut defined = Vec::new();
         let mut escaped = Vec::new();
-        let in_string = matches!(self.code.top(), Some(Frame::Str { .. }));
+        let in_string = matches!(self.frames(false).top(), Some(Frame::Str { .. }));
         let first = skip_blanks(line, 0);
         let indent = comment_text(line, first);
         if self.in_block_comment
             || (!in_string && (line[first..].starts_with(b"#") || line[first..].starts_with(b"/*")))
         {
-            let comment = self.comment.get_or_insert_with(|| Comment {
-                stack: self.code.clone(),
-                base: self.code.0.len(),
-                trailing: false,
-            });
+            let comment = self
+                .comment
+                .get_or_insert_with(|| Comment::on(&self.code, false));
             comment.trailing = false;
+            let base = comment.base;
             if line.get(indent).is_some_and(|b| !matches!(b, b'}' | b']')) {
-                comment.recover(indent);
+                self.frames(true).recover(base, indent);
             }
         }
         let nix = self.reading == Reading::Nix;
         let mut in_comment = self.in_block_comment;
-        let mut attribute = self.stack(in_comment).expects_attribute();
+        let mut attribute = self.frames(in_comment).expects_attribute();
         // Where the comment the line is in ends on it.
         let mut close = comment_end(line, 0, in_comment);
         let full = line;
@@ -164,8 +184,8 @@ impl Scanner {
         let mut tail_at = usize::MAX;
         let mut i = 0;
         while i < full.len() {
-            // A comment ends where Nix's lexer ends it, whatever the copy of
-            // the frames it is read on holds: a block comment at its first
+            // A comment ends where Nix's lexer ends it, whatever the frames it
+            // is read on hold: a block comment at its first
             // `*/`, also inside a quote the comment holds, and a `#` comment
             // at a carriage return as well as at the end of the line. What
             // it holds is read up to there, a string in it ends with it, and
@@ -174,10 +194,8 @@ impl Scanner {
                 i = close + if self.in_block_comment { 2 } else { 1 };
                 self.in_block_comment = false;
                 in_comment = false;
-                attribute = self.code.expects_attribute();
-                if let Some(comment) = &mut self.comment {
-                    comment.stack.end_strings(comment.base);
-                }
+                attribute = self.frames(false).expects_attribute();
+                self.end_strings();
                 after_comment = i;
                 continue;
             }
@@ -186,9 +204,8 @@ impl Scanner {
             } else {
                 full
             };
-            if let Some(Frame::Str { indented }) = self.stack(in_comment).top() {
-                let indented = *indented;
-                let next = self.stack(in_comment).string(line, i, indented);
+            if let Some(Frame::Str { indented }) = self.frames(in_comment).top().copied() {
+                let next = self.frames(in_comment).string(line, i, indented);
                 let raw = i..next.min(line.len());
                 if let Some(text) = escapes::decode(&line[raw.clone()], indented) {
                     escaped.push(Escape { raw, text });
@@ -200,15 +217,11 @@ impl Scanner {
                 let block = line[i] == b'/';
                 self.in_block_comment = block;
                 if self.comment.is_none() {
-                    self.comment = Some(Comment {
-                        stack: self.code.clone(),
-                        base: self.code.0.len(),
-                        trailing: true,
-                    });
+                    self.comment = Some(Comment::on(&self.code, true));
                 }
                 in_comment = true;
                 if i <= first {
-                    attribute = self.stack(true).expects_attribute();
+                    attribute = self.frames(true).expects_attribute();
                 }
                 i += if block { 2 } else { 1 };
                 close = comment_end(full, i, block);
@@ -217,7 +230,7 @@ impl Scanner {
             if !nix && in_comment && self.in_block_comment && line[i..].starts_with(b"*/") {
                 self.in_block_comment = false;
                 in_comment = false;
-                attribute = self.code.expects_attribute();
+                attribute = self.frames(false).expects_attribute();
                 i += 2;
                 continue;
             }
@@ -233,7 +246,7 @@ impl Scanner {
                 }
                 attribute = false;
                 let (attributes, named) = (defined.len(), names.len());
-                if let Some(next) = self.stack(in_comment).definition(
+                if let Some(next) = self.frames(in_comment).definition(
                     line,
                     i,
                     indent,
@@ -269,9 +282,8 @@ impl Scanner {
                 }
             }
             if nix && i == path_end && line[i..].starts_with(b"${") {
-                self.stack(in_comment)
-                    .0
-                    .push((Frame::PathInterpolation, indent));
+                self.frames(in_comment)
+                    .push(Frame::PathInterpolation, indent);
                 attribute = false;
                 i += 2;
                 continue;
@@ -287,14 +299,14 @@ impl Scanner {
                 } else {
                     i + line[i..].iter().take_while(|&&b| is_token_byte(b)).count()
                 };
-                attribute = self.stack(in_comment).keyword(&line[i..end], indent);
+                attribute = self.frames(in_comment).keyword(&line[i..end], indent);
                 i = end;
                 continue;
             }
-            if nix && line[i] == b'}' && self.stack(in_comment).closes_path_interpolation() {
+            if nix && line[i] == b'}' && self.frames(in_comment).closes_path_interpolation() {
                 tail_at = i + 1;
             }
-            attribute = self.stack(in_comment).punctuation(line, i, indent);
+            attribute = self.frames(in_comment).punctuation(line, i, indent);
             i += if line[i..].starts_with(b"${") || line[i..].starts_with(b"''") {
                 2
             } else {
@@ -307,8 +319,8 @@ impl Scanner {
             .is_some_and(|comment| comment.trailing && !self.in_block_comment);
         if ends {
             self.comment = None;
-        } else if let Some(comment) = &mut self.comment {
-            comment.stack.end_strings(comment.base);
+        } else {
+            self.end_strings();
         }
         escaped.sort_by_key(|escape| escape.raw.start);
         self.defined = defined;
@@ -317,10 +329,18 @@ impl Scanner {
     }
 
     /// The frames that code, or a comment (`in_comment`), reads.
-    fn stack(&mut self, in_comment: bool) -> &mut Stack {
+    fn frames(&mut self, in_comment: bool) -> Frames<'_> {
         match &mut self.comment {
-            Some(comment) if in_comment => &mut comment.stack,
-            _ => &mut self.code,
+            Some(comment) if in_comment => comment.layer.on(self.code.entries()),
+            _ => self.code.on(&[]),
+        }
+    }
+
+    /// End every string the open comment left open, and what is open inside
+    /// it.
+    fn end_strings(&mut self) {
+        if let Some(base) = self.comment.as_ref().map(|comment| comment.base) {
+            self.frames(true).end_strings(base);
         }
     }
 }
