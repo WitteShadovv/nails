@@ -274,29 +274,35 @@ An activation moves through these layers; each names its modules and crates:
   the root overlay at `/run/nextroot`, builds and activates the hidden NixOS
   system there, applies the fstab policy, carries the decoy filesystems the way
   back needs onto the hidden volume, records the decoy's mounts for the way
-  back (`session::way_back`), checks the init and installs the transition
-  drop-in. Any failure undoes all of it, so a populated `/run/nextroot` is
-  never left behind.
+  back (`session::way_back`), checks the init, and installs the transition's
+  unit, which it then checks PID 1 has loaded from that file with no drop-in
+  that changes how it runs (`session::guards`), along with the targets and
+  actions of the switch (`session::switch_units`). Any failure undoes all of
+  it, so a populated `/run/nextroot` is never left behind.
   How a path under the hidden root is resolved without following a planted link
   is described in `nails_base::filesystem::safe_path`; why the overlay covers
   the whole root and is entered with a soft-reboot is explained
   [above](#why-one-overlay-over-the-whole-root).
 - **Transition** (`nails-teardown`, `whole_root::transition`) is the
-  `ExecStart=` of `systemd-soft-reboot.service`, run by systemd from the RAM
-  copy as the last userspace step before each switch. It lets PID 1 switch in
-  one direction only, into the hidden root, on a plan armed for the entry: it
+  `ExecStart=` of `systemd-soft-reboot.service`, which the entry writes whole
+  as a runtime unit in `/run/systemd/system.control`, run by systemd from the
+  RAM copy as the last userspace step before each switch. It ends the session
+  unless it runs in PID 1's mount namespace. It lets PID 1 switch in one
+  direction only, into the hidden root, on a plan armed for the entry: it
   repoints `/run/current-system` (NixOS), checks the init the way PID 1 will,
   installs the masks, skips and generator masks, the session's runtime units
-  and, opted in, the read-only rule for unused disks, masks the units the
-  hidden root does not need (best effort), drops the `utab` lines of the mounts
-  the switch leaves behind and records the entry. It fails closed: every other
+  and, opted in, the read-only rule for unused disks, sets a crash of the
+  hidden session's PID 1 to power off and a kernel panic to reboot at once
+  (`whole_root::crash`), masks the units the hidden root does not need (best
+  effort), drops the `utab` lines of the mounts the switch leaves behind and
+  records the entry. It fails closed: every other
   outcome powers the machine off. In a hidden session every soft-reboot
   powers off, whatever sits at `/run/nextroot`. On the decoy the exceptions
   are no plan at all, a plan armed for nothing, and a `/run/nextroot` nobody
   armed, which it detaches while nothing stays mounted there and its runtime
-  pieces can be removed. The drop-in's
-  `FailureAction=poweroff-force` powers off a step that fails, dies or cannot
-  start. libmount joins a
+  pieces can be removed. The unit's
+  `FailureAction=poweroff-force` powers off a step that fails, dies or whose
+  program cannot be run. libmount joins a
   `utab` line to the
   mount with the line's kernel mount ID, or, for a line without one, to the
   mount at the line's path with its source and root, and the kernel hands the

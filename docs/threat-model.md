@@ -336,7 +336,7 @@ relative to a plain reboot.
 How the code upholds this:
 
 - **Everything is set up at runtime from the hidden volume.** The next root,
-  the session plan, the transition drop-in, the runtime units and the masks
+  the session plan, the transition's unit, the runtime units and the masks
   live in RAM (`/run`) and the hidden volume only, and the power-off at the end
   of the session clears what is in RAM. Nothing is installed on the decoy
   disk.
@@ -403,14 +403,28 @@ them in. So every ending powers the machine off:
 - A switch that hangs past systemd's 30-minute job timeout powers off. The
   guard for this stays for the whole session.
 - The last step before the switch into the hidden session powers off on any
-  failure. In a hidden session every soft-reboot powers off, whatever sits at
-  `/run/nextroot`. On the decoy it lets the switch go on only where NAILS
+  failure, and wherever it runs outside PID 1's mount namespace, where its
+  work would not be what PID 1 sees. The activation refuses unless PID 1
+  starts that step from the unit file NAILS writes, with no drop-in that
+  makes a setting but one that cannot change how the step runs (its lines
+  read as systemd reads them, a carriage return or a NUL ending a line too),
+  and unless no loaded unit, an inactive one included, has an action that
+  would switch past the step or end the switch in a forced reboot, kexec or
+  halt instead of a power-off, but the units that carry one as their packages
+  ship them, and the switch's targets have no job timeout that ends before the
+  switch's. In a hidden session every soft-reboot powers off,
+  whatever sits at `/run/nextroot`. On the decoy it lets the switch go on only where NAILS
   staged nothing in this boot (no session plan), where nothing was armed and
   nothing waits at `/run/nextroot`, or where a tree nobody armed sits there and
   can be detached with nothing left mounted. Two parts of the entry are best
   effort: the masks of the units the hidden root does not need, which fail or
   do nothing there (the boot filesystems they would write to are bound
   read-only), and the cleanup of `utab`, which lives in RAM.
+- A hidden session whose PID 1 crashes powers off (`CrashAction=poweroff`,
+  where systemd has it, and systemd 255, which has not, reboots instead). One
+  whose kernel panics reboots at once (`kernel.panic=-1`), through the
+  firmware, so the decoy boots afresh. The kernel has no power-off at a
+  panic. The last step sets both for the hidden session.
 
 After a session the decoy boots from power-on, as after any power cycle. The
 traces a soft-reboot back into the decoy would leave (the soft-reboot count,
@@ -431,9 +445,25 @@ The limits:
   while a tree is mounted at `/run/nextroot` skips every unit and the last
   step: PID 1 switches straight into the tree. NAILS cannot stop root from
   doing that, and nothing of NAILS does it.
-- The drop-in, the timeout guard and the masks live in `/run`. A root user in
-  the hidden session can remove them, and a soft-reboot then runs without the
-  last step.
+- The step's unit, the timeout guard and the masks live in `/run`. A root
+  user in the hidden session can remove them, and a soft-reboot then runs
+  without the last step.
+- A setting of the decoy's that fails the start of a target the switch
+  requires (`shutdown.target`, `umount.target`, `final.target`), such as an
+  `Assert…=` on it or a `Requires=` of a unit that fails at shutdown, fails
+  the switch's own job before the last step runs. PID 1 then neither switches
+  nor powers off: the machine stays at the end of the decoy's shutdown, the
+  hidden volume open, until you power it off. The activation checks those
+  targets' job timeouts, not every setting that can fail them.
+- A hang that is no panic, an oops the kernel goes on after, and a kernel or
+  firmware that cannot reboot leave the machine up, with the session's memory,
+  until you power it off. The reboot at a panic leaves RAM to the firmware and
+  the decoy's boot to overwrite. The hidden system's own configuration can set
+  the crash and panic settings again. So can the decoy's: a crash action on
+  the kernel command line (`systemd.crash_action=`, `systemd.crash_reboot=`),
+  which systemd reads after its configuration files, and a drop-in of the
+  same name in `/etc/systemd/system.conf.d`, which takes the place of the one
+  NAILS writes in `/run`.
 - A NAILS tree at `/run/nextroot` whose runtime directory someone deleted by
   hand looks like no plan, and a soft-reboot enters it like any other tree.
   NAILS itself always detaches the tree before it removes that directory.
