@@ -33,6 +33,30 @@ fn a_module_already_loaded_is_fine() {
 }
 
 #[test]
+fn a_module_is_named_by_its_file_with_any_compression() {
+    let mut conf = conf();
+    for (paths, nvme) in [
+        (vec!["/lib/modules/nvme.ko"], true),
+        (vec!["/lib/modules/nvme.ko.zst"], true),
+        (vec!["/a/b/nvme.ko.xz"], true),
+        (vec!["/lib/modules/nvme-core.ko", "/lib/modules/nvme-auth.ko"], false),
+        (vec!["/lib/modules/nvme_fabrics.ko", "/lib/modules/nvmet.ko"], false),
+        (vec!["/lib/modules/nvme"], false),
+        (vec![], false),
+    ] {
+        conf.modules = paths.iter().map(|path| path.to_string()).collect();
+        assert_eq!(loads(&conf, "nvme"), nvme, "{paths:?}");
+        let storage = storage(&conf);
+        assert!(nails_fence::cmdline::STORAGE.contains(&storage));
+        assert_eq!(storage, if nvme { ",vmd" } else { ",nvme,vmd" });
+    }
+    conf.modules = vec!["/lib/modules/vmd.ko".into(), "/lib/modules/nvme.ko".into()];
+    assert_eq!(storage(&conf), "");
+    conf.modules = vec!["/lib/modules/vmd.ko".into()];
+    assert_eq!(storage(&conf), ",nvme,vmd", "VMD without NVMe keeps both from loading");
+}
+
+#[test]
 fn a_module_with_no_device_to_drive_or_missing_its_symbols_is_fine() {
     for errno in [libc::ENODEV, libc::ENOENT] {
         for failing in LOADS {

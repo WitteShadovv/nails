@@ -63,10 +63,11 @@ impl Booted {
 }
 
 /// The special filesystems are mounted and the command line is the
-/// constant and output words (invariant 5).
-pub struct Checked(());
+/// constant and output words (invariant 5), with its storage form.
+pub struct Checked(&'static str);
 
-/// The configuration is read, and gone from the RAM disk.
+/// The configuration is read, and gone from the RAM disk, and the storage
+/// form fits its modules (invariant 9).
 pub struct Configured(Conf);
 
 /// The modules and the providers are loaded, and every denied name with a
@@ -108,17 +109,22 @@ pub struct Rooted(Session);
 pub fn check(k: &impl Kernel, _: Booted) -> Result<Checked, Why> {
     mounts::specials(k)?;
     let line = std::fs::read_to_string(at(k, "/proc/cmdline")).map_err(|_| Why::Cmdline)?;
-    cmdline::check(&line).map_err(|_| Why::Cmdline)?;
-    Ok(Checked(()))
+    Ok(Checked(cmdline::check(&line).map_err(|_| Why::Cmdline)?))
 }
 
 /// Read the configuration and unlink it before it is parsed; its bytes are
-/// zeroed when they are dropped.
-pub fn configure(k: &impl Kernel, _: Checked) -> Result<Configured, Why> {
+/// zeroed when they are dropped. Then the command line's storage form must
+/// be the one its modules need: the NVMe driver kept from loading exactly
+/// when no module line loads it (invariant 9).
+pub fn configure(k: &impl Kernel, Checked(storage): Checked) -> Result<Configured, Why> {
     let path = at(k, "/nails.conf");
     let bytes = Secret::new(std::fs::read(&path).map_err(|_| Why::Conf)?);
     std::fs::remove_file(&path).map_err(|_| Why::Conf)?;
-    Ok(Configured(conf::parse(bytes.expose()).map_err(|_| Why::Conf)?))
+    let conf = conf::parse(bytes.expose()).map_err(|_| Why::Conf)?;
+    if modules::storage(&conf) != storage {
+        return Err(Why::Storage);
+    }
+    Ok(Configured(conf))
 }
 
 /// Load the modules, then the providers.

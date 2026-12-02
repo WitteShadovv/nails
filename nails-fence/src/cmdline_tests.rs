@@ -76,21 +76,52 @@ fn compose_keeps_only_the_decoy_s_output_words_in_their_order() {
     let decoy = "BOOT_IMAGE=/vmlinuz root=UUID=x ro console=tty0 quiet splash \
                  console=ttyS0,115200n8 loglevel=3 rd.luks.uuid=y";
     assert_eq!(
-        compose(decoy),
-        format!("{HIDDEN} console=tty0 quiet console=ttyS0,115200n8 loglevel=3")
+        compose(decoy, ",nvme,vmd"),
+        format!("{HIDDEN},nvme,vmd console=tty0 quiet console=ttyS0,115200n8 loglevel=3")
     );
-    assert_eq!(compose(""), HIDDEN);
-    assert!(check(&compose(decoy)).is_ok());
+    for storage in STORAGE {
+        assert_eq!(compose("", storage), format!("{HIDDEN}{storage}"));
+        assert_eq!(check(&compose(decoy, storage)).unwrap(), storage);
+    }
+}
+
+#[test]
+fn the_storage_forms_keep_the_nvme_and_vmd_drivers_unless_the_disk_needs_them() {
+    assert_eq!(STORAGE, [",nvme,vmd", ",vmd", ""]);
+    assert!(HIDDEN.ends_with(
+        " module_blacklist=nvidia,nvidia_drm,nvidia_modeset,nvidia_uvm,\
+                              nouveau,firmware_attributes_class,gsmi"
+    ));
+    for storage in STORAGE {
+        let line = format!("{HIDDEN}{storage} console=ttyS0");
+        assert_eq!(check(&line).unwrap(), storage, "{line}");
+        assert_eq!(line.matches("module_blacklist=").count(), 1);
+    }
+    for bad in [
+        ",nvme",
+        ",vmd,nvme",
+        ",nvme,vmd,nvme",
+        ",nvme,nvme,vmd",
+        ",vmd,vmd",
+        ",nvme,vmd,",
+        ",",
+        ",nvme,vmd module_blacklist=nouveau",
+        " module_blacklist=nvme,vmd",
+        ",nvme,vmd module_blacklist=",
+    ] {
+        let line = format!("{HIDDEN}{bad}");
+        assert!(check(&line).is_err(), "{line:?}");
+    }
 }
 
 #[test]
 fn the_check_accepts_the_constant_and_output_words_with_any_spacing() {
     for good in [
         HIDDEN.to_string(),
-        format!("{HIDDEN}\n"),
-        format!("{HIDDEN} \n"),
+        format!("{HIDDEN},nvme,vmd\n"),
+        format!("{HIDDEN},vmd \n"),
         format!("{HIDDEN}  quiet\tconsole=ttyS0\n"),
-        format!("{HIDDEN} console=ttyS0 console=tty0 loglevel=4 quiet"),
+        format!("{HIDDEN},nvme,vmd console=ttyS0 console=tty0 loglevel=4 quiet"),
     ] {
         assert!(check(&good).is_ok(), "{good:?}");
     }
