@@ -2,8 +2,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! `nails-init`, the PID 1 of the kexec entry's RAM disk. The guard is its
-//! first statement. Until the steps and the power-off hook land, every mode
-//! refuses: the binary prints one line and exits with status 2.
+//! first statement. In the power-off hook's mode it powers off for every
+//! verb but `poweroff`. Until the steps land, the PID 1 mode refuses as an
+//! ordinary start does: the binary prints one line and exits with status 2.
 //!
 //! This file is the kernel's side of the seam: [`Real`] makes each act the
 //! library decides. Nothing else in the crate makes a system call that
@@ -29,6 +30,7 @@ use nails_fence::sys::{DmBuf, open_probe};
 use nails_fence::sysfs::DevNum;
 use nails_init::exit::Kernel;
 use nails_init::guard::{self, Facts, Mode};
+use nails_init::hook;
 use rustix::fs::{FileType, Mode as Perm, OFlags};
 use rustix::mount::MountFlags;
 use rustix::system::RebootCommand;
@@ -157,7 +159,11 @@ fn facts() -> Facts {
 fn main() -> ! {
     let args: Vec<OsString> = std::env::args_os().collect();
     match guard::mode(&facts(), &args) {
-        Mode::Init | Mode::Hook(_) | Mode::Refuse => {
+        Mode::Hook(verb) => {
+            hook::run(&Real, verb);
+            std::process::exit(0)
+        }
+        Mode::Init | Mode::Refuse => {
             Real.say(guard::REFUSAL);
             std::process::exit(2)
         }
