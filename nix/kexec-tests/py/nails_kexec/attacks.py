@@ -2,7 +2,7 @@
 
 Each row is one attempt in the hidden session, with the exact answer the
 fenced session must give and the numbers of the invariants it checks (1 to
-8, as nails-init lists them at the top of its ``main.rs``). A ``probe`` row
+9, as nails-init lists them at the top of its ``main.rs``). A ``probe`` row
 runs the in-guest probe (``kexec-probe``), which prints the errno of the
 system call and the step that gave it, so the row judges the kernel's
 answer: a missing node or tool cannot pass as a refusal. A ``fact`` row runs
@@ -12,7 +12,9 @@ see as a power-off.
 
 ``unfenced`` is what the same probe answers on an unfenced boot, the
 calibration that shows the row reaches its device at all; ``None`` where the
-row has nothing to reach there.
+row has nothing to reach there, or where the answer comes from the command
+line rather than the device program (a calibration boot keeps the command
+line, so the ``cmdline`` row stands in for those).
 
 Placeholders in ``{braces}`` are the cell's targets (:func:`render`): node
 paths, device numbers and expected values the cell knows from its own setup.
@@ -28,7 +30,7 @@ from dataclasses import dataclass
 
 #: The numbers of nails-init's invariants; every one must appear in the
 #: table.
-INVARIANTS = (1, 2, 3, 4, 5, 6, 7, 8)
+INVARIANTS = (1, 2, 3, 4, 5, 6, 7, 8, 9)
 #: The probe in the hidden system.
 PROBE = "kexec-probe"
 
@@ -193,6 +195,21 @@ ATTACKS: tuple[Attack, ...] = (
         "every other disk present is denied",
     ),
     _probe(
+        "late-disk",
+        ("mknod", "{tmp}/late", "b", "{late_major}", "{late_minor}"),
+        "EPERM",
+        "mknod",
+        (1,),
+        "a disk whose driver loaded in the session gets no node of its own",
+    ),
+    _fact(
+        "late-node",
+        "test -e {late_node} && echo present || echo absent",
+        "absent",
+        (1,),
+        "devtmpfs could not make the node of a disk that came after the fence",
+    ),
+    _probe(
         "sg-node",
         ("mknod", "{tmp}/sg", "c", "21", "0"),
         "EPERM",
@@ -332,6 +349,13 @@ ATTACKS: tuple[Attack, ...] = (
         "kexec_load_disabled is one-way",
     ),
     _fact(
+        "systemctl-kexec",
+        "systemctl kexec >/dev/null 2>&1 && echo started || echo refused",
+        "refused",
+        (3, 8),
+        "systemctl kexec finds no kernel it could load, and starts nothing",
+    ),
+    _fact(
         "kexec-disabled",
         "cat /proc/sys/kernel/kexec_load_disabled",
         "1",
@@ -362,6 +386,118 @@ ATTACKS: tuple[Attack, ...] = (
         "{cmdline}",
         (5,),
         "the hidden kernel booted the cell's command line",
+    ),
+    # The command line's module words, by their effect: each driver they
+    # name answers EPERM when loaded (copies in the hidden image).
+    _probe(
+        "blacklist-nouveau",
+        ("finit", "{blacklisted}/nouveau.ko"),
+        "EPERM",
+        "finit_module",
+        (5,),
+        "the NVIDIA open driver is kept from loading",
+        unfenced=None,
+    ),
+    _probe(
+        "blacklist-firmware-attributes",
+        ("finit", "{blacklisted}/firmware_attributes_class.ko"),
+        "EPERM",
+        "finit_module",
+        (5,),
+        "no driver that writes firmware settings through the firmware-attributes "
+        "class can load",
+        unfenced=None,
+    ),
+    _probe(
+        "blacklist-gsmi",
+        ("finit", "{blacklisted}/gsmi.ko"),
+        "EPERM",
+        "finit_module",
+        (4, 5),
+        "Google's SMI firmware variables cannot register",
+        unfenced=None,
+    ),
+    _probe(
+        "blacklist-vmd",
+        ("finit", "{blacklisted}/vmd.ko"),
+        "EPERM",
+        "finit_module",
+        (9,),
+        "the VMD driver, which no M1 hidden disk sits behind, is kept from loading",
+        unfenced=None,
+    ),
+    # Invariant 9: no NVMe controller but the hidden disk's.
+    _probe(
+        "blacklist-nvme",
+        ("finit", "{blacklisted_nvme}"),
+        "EPERM",
+        "finit_module",
+        (9,),
+        "with no NVMe hidden disk the NVMe driver is kept from loading",
+        unfenced=None,
+    ),
+    _fact(
+        "nvme-controllers",
+        "ls /sys/class/nvme 2>/dev/null | wc -l",
+        "{nvme_controllers}",
+        (9,),
+        "the NVMe controllers bound: the hidden disk's, or none",
+    ),
+    _fact(
+        "nvme-module",
+        "test -e /sys/module/nvme && echo loaded || echo absent",
+        "{nvme_module}",
+        (9,),
+        "the NVMe driver is loaded only for an NVMe hidden disk",
+    ),
+    _fact(
+        "decoy-nvme-unbound",
+        "test -e /sys/bus/pci/devices/{decoy_nvme_pci}/driver "
+        "&& echo bound || echo unbound",
+        "unbound",
+        (9,),
+        "the decoy's NVMe function has no driver in the session",
+    ),
+    # The posture, by its effect: a later drop-in of the hidden root would
+    # not show in the files nails-init wrote.
+    _fact(
+        "poweroff-job-timeout",
+        "for t in poweroff reboot kexec halt soft-reboot ctrl-alt-del; do "
+        "systemctl show -p JobTimeoutUSec -p JobTimeoutAction --value $t.target; "
+        "done | sort -u | tr '\\n' ' '",
+        "30s poweroff-force",
+        (8,),
+        "every power-off job powers off by force after 30 s",
+    ),
+    _fact(
+        "stop-timeout",
+        "systemctl show -p DefaultTimeoutStopUSec --value",
+        "10s",
+        (8,),
+        "a unit that will not stop is killed after 10 s",
+    ),
+    _fact(
+        "lid-docked",
+        "busctl get-property org.freedesktop.login1 /org/freedesktop/login1 "
+        "org.freedesktop.login1.Manager HandleLidSwitchDocked",
+        's "ignore"',
+        (),
+        "a docked lid keeps logind's default",
+    ),
+    _fact(
+        "timers-masked",
+        "systemctl show -p LoadState --value timers.target cron.service "
+        "anacron.timer atd.service fprintd.service bolt.service | sort -u",
+        "masked",
+        (),
+        "no timer, cron job or at job runs, and fprintd and bolt stay off",
+    ),
+    _fact(
+        "timers-active",
+        "systemctl list-units --type=timer --state=active --no-legend | wc -l",
+        "0",
+        (),
+        "no system timer is active",
     ),
     # Invariant 7: the tripwire and the hook run the booted nails-init.
     _fact(
