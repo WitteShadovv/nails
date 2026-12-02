@@ -69,7 +69,7 @@ pub(in crate::preflight::checks) mod unit;
 
 use super::super::{CheckResult, PreFlightCheck};
 use crate::filesystem::automount::{Guarded, OnSkip, Snapshot, settle};
-use crate::filesystem::mountinfo::top_mount_at;
+use crate::hidden_root::mount_holding;
 use crate::process::{ProcessCommand, ProcessRunner, RealProcessRunner};
 use crate::{Filesystem, Result};
 use files::DecoyFiles;
@@ -162,8 +162,17 @@ pub fn loaded_units(runner: &dyn ProcessRunner) -> std::result::Result<String, S
 }
 
 /// Where the hidden volume shows on the running system: the hidden root,
-/// resolved as the attach gate resolves it, and every other mount of the
-/// filesystem mounted there. Without a mount table only the root is known.
+/// resolved as the attach gate resolves it, and wherever another mount of the
+/// filesystem that holds it shows the root's tree. The root's folder in that
+/// filesystem is the folder its mount shows (`root` in the mount table) with
+/// the root's path below the mount point, for a root that is a folder below
+/// one as for one that is a mount point. A mount shows what lies below its
+/// own root in the filesystem, so another mount shows the hidden root's tree
+/// where its root holds the root's folder, below its mount point, or where
+/// the root's folder holds its root, at its mount point. One that shows
+/// another folder or btrfs subvolume of the filesystem only, such as the
+/// decoy's `/home` beside a hidden subvolume of the same btrfs, shows none
+/// of it. Without a mount table only the root is known.
 pub fn hidden_locations<F: Filesystem>(fs: &F, hidden_root: &Path) -> Vec<PathBuf> {
     let resolved = fs
         .canonicalize(hidden_root)
@@ -172,14 +181,24 @@ pub fn hidden_locations<F: Filesystem>(fs: &F, hidden_root: &Path) -> Vec<PathBu
     let Ok(table) = fs.mount_table() else {
         return paths;
     };
-    if let Some(volume) = top_mount_at(&table, &resolved) {
-        for other in table
-            .iter()
-            .filter(|entry| entry.dev == volume.dev && entry.mount_point != resolved)
-        {
-            if !paths.contains(&other.mount_point) {
-                paths.push(other.mount_point.clone());
-            }
+    let Some(volume) = mount_holding(&table, &resolved) else {
+        return paths;
+    };
+    // The hidden root's folder in the filesystem.
+    let below = resolved
+        .strip_prefix(&volume.mount_point)
+        .unwrap_or(Path::new(""));
+    let folder: PathBuf = volume.root.join(below).components().collect();
+    for other in table.iter().filter(|entry| entry.dev == volume.dev) {
+        let shown: PathBuf = if let Ok(below) = folder.strip_prefix(&other.root) {
+            other.mount_point.join(below).components().collect()
+        } else if other.root.starts_with(&folder) {
+            other.mount_point.clone()
+        } else {
+            continue;
+        };
+        if !paths.contains(&shown) {
+            paths.push(shown);
         }
     }
     paths
