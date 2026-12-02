@@ -1001,57 +1001,76 @@ fn a_mapping_after_a_path_tail_inside_an_interpolation_or_a_set_is_refused() {
     }
 }
 
-/// The scan reads each line in time linear in its length. Each form below
-/// is one that a reading of the scan once read again from each of its
-/// bytes: slashes and `.` parts in a path, dots, words with dots, `+`, a
-/// ruler of dashes in a comment, numbers such as `0.e5`, an ellipsis,
-/// dashes, quotes and indented quotes in code, the escape of `''` in an
-/// indented string, braces, comment lines and block comments. A run four
-/// times as long takes at most about eight times as long. Sets nested
-/// inside each other are not linear and not tested here: each keeps the
-/// path of the sets around it, so a file thousands deep takes time that
-/// grows with the square of the depth.
-#[test]
-fn the_scan_reads_a_line_in_linear_time() {
+/// The forms the linear-time guards repeat, each a name and a text of `n`
+/// units: the prefix, each unit `n` times in turn, and the suffix. Each is
+/// one that a reading of the scan once read again from each of its bytes:
+/// slashes and `.` parts in a path, dots, words with dots, `+`, a ruler of
+/// dashes in a comment, numbers such as `0.e5`, an ellipsis, dashes, quotes
+/// and indented quotes in code, the escape of `''` in an indented string,
+/// braces, comment lines and block comments. Sets nested inside each other
+/// are not linear and not tested here: each keeps the path of the sets
+/// around it, and a comment a copy of every frame open around it, so a file
+/// thousands deep takes time that grows faster than its size.
+pub(super) const LINEAR_FORMS: &[(&str, &str, &[&str], &str)] = &[
+    ("slashes", "{ x = \"", &["/"], "\"; }"),
+    ("slash dots", "{ x = \"", &["/."], "\"; }"),
+    ("dot slashes", "{ x = \"", &["./"], "\"; }"),
+    ("mount slashes", "{ x = \"/mnt", &["/"], "x\"; }"),
+    ("dots", "{ x = ", &["."], "; }"),
+    ("word dots", "{ x = ", &["a."], "a; }"),
+    ("plus", "{ x = ", &["+"], "; }"),
+    ("ruler", "{ }\n# ", &["-"], "\n"),
+    ("numbers", "{ x = ", &["0.e5"], "; }"),
+    ("ellipsis", "{ x = ", &["..."], "; }"),
+    ("dashes", "{ x = ", &["-"], "; }"),
+    ("quotes", "{ x = ", &["\""], "; }"),
+    ("indented quotes", "{ x = ", &["''"], "; }"),
+    ("escaped indented quotes", "{ x = ''", &["'''"], "''; }"),
+    ("braces", "", &["{"], ""),
+    ("comment lines", "{\n", &["# a = 1; b = [ ];\n"], "}\n"),
+    ("block comments", "{ ", &["/* \" */ "], "}"),
+];
+
+/// Asserts that `scan` reads each of `forms` ([`LINEAR_FORMS`]) in time
+/// linear in its size: four times `short` units take at most about eight
+/// times as long as `short` units.
+pub(super) fn assert_linear(
+    forms: &[(&str, &str, &[&str], &str)],
+    short: usize,
+    scan: impl Fn(&str),
+) {
     use std::time::{Duration, Instant};
-    let cases: [(&str, &str, &str, &str); 17] = [
-        ("slashes", "{ x = \"", "/", "\"; }"),
-        ("slash dots", "{ x = \"", "/.", "\"; }"),
-        ("dot slashes", "{ x = \"", "./", "\"; }"),
-        ("mount slashes", "{ x = \"/mnt", "/", "x\"; }"),
-        ("dots", "{ x = ", ".", "; }"),
-        ("word dots", "{ x = ", "a.", "a; }"),
-        ("plus", "{ x = ", "+", "; }"),
-        ("ruler", "{ }\n# ", "-", "\n"),
-        ("numbers", "{ x = ", "0.e5", "; }"),
-        ("ellipsis", "{ x = ", "...", "; }"),
-        ("dashes", "{ x = ", "-", "; }"),
-        ("quotes", "{ x = ", "\"", "; }"),
-        ("indented quotes", "{ x = ", "''", "; }"),
-        ("escaped indented quotes", "{ x = ''", "'''", "''; }"),
-        ("braces", "", "{", ""),
-        ("comment lines", "{\n", "# a = 1; b = [ ];\n", "}\n"),
-        ("block comments", "{ ", "/* \" */ ", "}"),
-    ];
-    for (name, prefix, unit, suffix) in cases {
+    for (name, prefix, units, suffix) in forms {
         let time = |n: usize| {
-            let text = format!("{prefix}{}{suffix}", unit.repeat(n));
+            let mut text = prefix.to_string();
+            for unit in *units {
+                text.push_str(&unit.repeat(n));
+            }
+            text.push_str(suffix);
             (0..3)
                 .map(|_| {
                     let start = Instant::now();
-                    scan_configuration(&text);
+                    scan(&text);
                     start.elapsed()
                 })
                 .min()
                 .unwrap_or_default()
         };
-        let short = time(2000);
-        let long = time(8000);
+        let (short_time, long_time) = (time(short), time(4 * short));
         assert!(
-            long < Duration::from_millis(50) || long < short * 8,
-            "{name}: {short:?} for 2000, {long:?} for 8000"
+            long_time < Duration::from_millis(50) || long_time < short_time * 8,
+            "{name}: {short_time:?} for {short}, {long_time:?} for {}",
+            4 * short
         );
     }
+}
+
+/// The scan reads each line in time linear in its length.
+#[test]
+fn the_scan_reads_a_line_in_linear_time() {
+    assert_linear(LINEAR_FORMS, 2000, |text| {
+        scan_configuration(text);
+    });
 }
 
 /// The kinds of the references `scan` holds, in order.

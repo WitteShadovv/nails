@@ -600,3 +600,28 @@ fn a_place_that_cannot_be_read_is_kept_for_a_placed_root() {
     let found = scan(&sysfs, Some(&folder_place()), "{ }");
     assert_eq!(found.unread, ["/run/udev/data/b8:18"]);
 }
+
+/// The options a placed root's markers read, run together on a line: each
+/// `subvol=` or `X-mount.subdir=` value once ran on to the end of the run,
+/// and was read again from each key in it.
+const OPTION_FORMS: &[(&str, &str, &[&str], &str)] = &[
+    ("subvol options", "{ x = \"", &["subvol="], "\"; }"),
+    ("subdir options", "{ x = \"", &["x-mount.subdir="], "\"; }"),
+    ("subvolid options", "{ x = \"", &["subvolid=1,"], "\"; }"),
+    ("label tags", "{ x = \"", &["LABEL="], "\"; }"),
+];
+
+/// The scan reads each line in time linear in its length with the markers
+/// of every kind: for a btrfs subvolume root, whose place adds the option
+/// readers to the markers of a root of its own, with the names udev gives
+/// the storage. A folder root's markers are of these kinds too.
+#[test]
+fn the_scan_reads_a_line_in_linear_time_with_every_marker() {
+    use super::super::super::tests::{LINEAR_FORMS, assert_linear};
+    let sysfs = with_udev(luks_on_a_partition());
+    let forms: Vec<_> = LINEAR_FORMS.iter().chain(OPTION_FORMS).copied().collect();
+    let place = subvolume_place();
+    assert_linear(&forms, 1000, |text| {
+        scan(&sysfs, Some(&place), text);
+    });
+}
