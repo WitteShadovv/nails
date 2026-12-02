@@ -1848,3 +1848,55 @@ fn an_updatedb_only_a_person_starts_warns() {
         assert!(result.message().contains(path), "{result:?}");
     }
 }
+
+/// A btrfs whose subvolumes the decoy mounts at `/` and `/home`, with the
+/// hidden subvolume `vol` at the hidden root, the whole filesystem at
+/// `/pool` and a folder of the hidden subvolume bound at `/mnt/bind`.
+const POOL: &str = "22 1 0:31 /@ / rw,relatime shared:1 - btrfs /dev/vda2 rw\n\
+                    30 22 0:31 /@home /home rw,relatime shared:2 - btrfs /dev/vda2 rw\n\
+                    40 22 0:31 /vol /mnt/data rw,relatime shared:3 - btrfs /dev/vda2 rw\n\
+                    50 22 0:31 / /pool rw,relatime shared:4 - btrfs /dev/vda2 rw\n\
+                    60 22 0:31 /vol/sub /mnt/bind rw,relatime shared:5 - btrfs /dev/vda2 rw\n";
+
+/// The hidden volume shows where a mount of its filesystem shows its folder:
+/// the whole filesystem at `/pool` shows it at `/pool/vol`, and a bind of a
+/// folder of it shows it at that bind. The decoy's `/` and `/home`, other
+/// subvolumes of the same btrfs, show none of it, so the units of the homes
+/// are read.
+#[test]
+fn the_hidden_volume_shows_only_where_a_mount_shows_its_folder() {
+    let decoy = Decoy::new();
+    decoy.fs.mock_set_mount_table(POOL);
+    assert_eq!(
+        hidden_locations(&decoy.fs, Path::new(HIDDEN_ROOT)),
+        ["/mnt/data", "/pool/vol", "/mnt/bind"].map(PathBuf::from)
+    );
+    decoy.file(
+        "/home/alice/.config/systemd/user/index.service",
+        "[Service]\nExecStart=/usr/bin/updatedb\n",
+    );
+    fails_naming(
+        &decoy.check(false),
+        &["/home/alice/.config/systemd/user/index.service names updatedb"],
+    );
+}
+
+/// A hidden root that is a folder below a mount point, not a mount point of
+/// its own, is that folder of the filesystem mounted there: another mount of
+/// the filesystem shows it below its own mount point, and one of another
+/// folder of it shows none of it.
+#[test]
+fn a_hidden_root_below_a_mount_point_shows_wherever_its_folder_does() {
+    let decoy = Decoy::new();
+    decoy.fs.mock_set_mount_table(
+        "22 1 0:31 / / rw,relatime shared:1 - btrfs /dev/vda2 rw\n\
+         40 22 254:16 / /mnt rw,relatime shared:20 - ext4 /dev/mapper/data rw\n\
+         41 22 254:16 / /media/again rw,relatime shared:21 - ext4 /dev/mapper/data rw\n\
+         42 22 254:16 /data/notes /media/notes rw,relatime shared:22 - ext4 /dev/mapper/data rw\n\
+         43 22 254:16 /other /media/other rw,relatime shared:23 - ext4 /dev/mapper/data rw\n",
+    );
+    assert_eq!(
+        hidden_locations(&decoy.fs, Path::new(HIDDEN_ROOT)),
+        ["/mnt/data", "/media/again/data", "/media/notes"].map(PathBuf::from)
+    );
+}
