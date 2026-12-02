@@ -12,7 +12,10 @@ Two ways to run a set of tests:
 
 A test whose output is missing from the store after its build failed. Failed
 tests can be retried; one that passes on a retry is a flaky pass, reported as
-FLAKY rather than hidden. A run that must boot every test (``require_boot``)
+FLAKY rather than hidden. A test of the kexec harness is judged by a strict
+oracle, and one with a write it found is never retried: it may run once more
+only when its log shows that no oracle window opened (:func:`retry_refusal`).
+A run that must boot every test (``require_boot``)
 fails a test that was not built in it, because the store or a binary cache
 already held its output, rather than count an earlier run's pass. Durations
 are written as the same ``{"test","result","seconds"}`` JSON lines the weight
@@ -529,13 +532,92 @@ def _write_nix_log(drv: str, path: Path) -> None:
 #: What marks a line of the block-write oracle's report in a test's log
 #: (nix/e2e-tests/py/nails_e2e/blockwrites.py).
 ORACLE_MARK = "block-write oracle"
+#: What marks a line of the kexec harness's strict oracle in a test's log
+#: (nix/kexec-tests/py/nails_kexec/verdict.py).
+KEXEC_ORACLE_MARK = "kexec oracle"
+#: The lines of the strict oracle after which a failed test is never run
+#: again: it prints the first before it puts a bitmap on any drive, so a log
+#: without it comes from a run in which no window opened; the others say what
+#: a window found.
+KEXEC_WINDOW_MARKS = (
+    "kexec oracle: window opened",
+    "kexec oracle: finding",
+    "kexec oracle: error",
+)
+#: The names of the kexec harness's tests: they keep the strict rule even
+#: where their log is lost.
+KEXEC_TEST_PREFIX = "kexec-"
+#: How many times a failed test under the strict rule may run again.
+STRICT_RETRIES = 1
+
+
+def is_strict(test: str, text: str) -> bool:
+    """Whether ``test``, with the log ``text``, runs under the strict oracle."""
+    return test.startswith(KEXEC_TEST_PREFIX) or KEXEC_ORACLE_MARK in text
+
+
+def retry_refusal(test: str, text: str, retry: int) -> str | None:
+    """Why the failed ``test``, whose log holds ``text`` ("" where it has
+    none), may not run its ``retry``-th retry (1 for the first); ``None``
+    when it may.
+
+    A test outside the kexec harness may always, up to the run's retries. A
+    test under its strict oracle may run again once, and only when its log
+    is there and shows that no oracle window opened: a run with a finding or
+    an oracle error is never retried, so a write that happens in one run of
+    two cannot pass on the second.
+    """
+    if not is_strict(test, text):
+        return None
+    if retry > STRICT_RETRIES:
+        return (
+            f"it ran again {STRICT_RETRIES} time(s) already, the most a test "
+            "under the strict oracle gets"
+        )
+    if not text.strip():
+        return "its log is missing, so it cannot show that no oracle window opened"
+    for mark in KEXEC_WINDOW_MARKS:
+        if mark in text:
+            return f"an oracle window opened (its log says {mark!r})"
+    return None
+
+
+def _log_text(log: Path) -> str:
+    try:
+        return log.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return ""
+
+
+def _retryable(
+    tests: Sequence[str], logs: Path, retry: int, refused: set[str]
+) -> list[str]:
+    """Those of the failed ``tests`` that may run their ``retry``-th retry
+    (:func:`retry_refusal`). Each refusal is printed with its reason once and
+    added to ``refused``, and each strict test that runs again says why."""
+    again: list[str] = []
+    for test in tests:
+        if test in refused:
+            continue
+        text = _log_text(logs / f"{test}.log")
+        why = retry_refusal(test, text, retry)
+        if why is not None:
+            refused.add(test)
+            print(f"{test}: not retried: {why}", file=sys.stderr)
+            continue
+        if is_strict(test, text):
+            print(f"{test}: run again: no oracle window opened", file=sys.stderr)
+        again.append(test)
+    return again
 
 
 def keep_oracle_report(log: Path) -> Path | None:
-    """Copy the block-write oracle's report out of ``log`` before a passing
-    test's log is removed, as ``<test>.block-writes.txt`` beside it: its
-    lines and the writer lines indented below each. The oracle reports
-    without failing a test, so a green test's report would go with its log.
+    """Copy the oracles' reports out of ``log`` before a passing test's log is
+    removed, as ``<test>.block-writes.txt`` beside it: the lines of the
+    block-write oracle and of the kexec harness's strict oracle, and the
+    writer lines indented below each. The block-write oracle reports without
+    failing a test, and the strict oracle's passing report holds what the
+    hidden volume took, so a green test's report would go with its log.
     Returns where it is kept, or ``None`` where the log has none."""
     try:
         lines = log.read_text(encoding="utf-8", errors="replace").splitlines()
@@ -544,7 +626,7 @@ def keep_oracle_report(log: Path) -> Path | None:
     kept: list[str] = []
     following = False
     for line in lines:
-        if ORACLE_MARK in line:
+        if ORACLE_MARK in line or KEXEC_ORACLE_MARK in line:
             kept.append(line)
             following = True
         elif following and line.startswith("    "):
@@ -601,7 +683,9 @@ def run_build(
     test starts and finishes.
 
     Failed tests are rebuilt up to ``retries`` more times (Nix does not cache a
-    failure); a test that passes on a retry is a flaky pass. The log of each
+    failure); a test that passes on a retry is a flaky pass. A test under the
+    kexec harness's strict oracle is rebuilt once at most, and only when its
+    log shows that no oracle window opened (:func:`retry_refusal`). The log of each
     failed attempt before a retry is kept in ``log_dir`` as
     ``<test>.attempt-<n>.log`` (:func:`_keep_failed_attempt`). With
     ``require_boot``, a test that passed without being built, because the
@@ -642,27 +726,29 @@ def run_build(
     # served from the store or a binary cache: its pass is an earlier run's.
     served = {test for test in tests if test not in outcomes}
 
+    refused: set[str] = set()
     for done in range(1, retries + 1):
-        if not failed:
+        again = _retryable(failed, logs, done, refused)
+        if not again:
             break
         if limit is not None and limit.left() < MIN_TEST_SECONDS:
             print(
-                f"no time left to retry {len(failed)} failed test(s): "
-                f"{' '.join(failed)}",
+                f"no time left to retry {len(again)} failed test(s): "
+                f"{' '.join(again)}",
                 file=sys.stderr,
             )
             break
         print(
-            f"retrying {len(failed)} failed test(s): {' '.join(failed)}",
+            f"retrying {len(again)} failed test(s): {' '.join(again)}",
             file=sys.stderr,
         )
-        for test in failed:
+        for test in again:
             _keep_failed_attempt(logs, test, done)
-        retry_map = {test_to_drv[test]: test for test in failed}
-        retried = _build_once(failed, retry_map, jobs, clock, logs, limit)
+        retry_map = {test_to_drv[test]: test for test in again}
+        retried = _build_once(again, retry_map, jobs, clock, logs, limit)
         stopped = stopped or retried.stopped
         still_failed = set(missing_outputs(retry_map))
-        for test in failed:
+        for test in again:
             if test not in still_failed:
                 seconds = retried.outcomes.get(test, TestOutcome("pass", 0)).seconds
                 outcomes[test] = TestOutcome("pass", seconds, flaky=True)
@@ -670,7 +756,7 @@ def run_build(
                     served.add(test)
             elif test in retried.outcomes:
                 outcomes[test] = _failure(test, retried, timeouts)
-        failed = [test for test in failed if test in still_failed]
+        failed = [test for test in failed if test not in again or test in still_failed]
 
     not_booted: list[str] = []
     if require_boot:
@@ -910,8 +996,8 @@ def run_drivers(
 
     The drivers are built first, all at once (see :func:`build_drivers`).
     Logs of failed tests stay in ``log_dir`` (passing logs are removed), and
-    so does the log of each failed attempt before a retry; the retry and
-    flaky rules match ``run_build``. A driver runs at most its own
+    so does the log of each failed attempt before a retry; the retry, strict
+    and flaky rules match ``run_build``. A driver runs at most its own
     timeout and a grace beyond it, and with a ``limit`` at most its share of
     the run and no further than the run's deadline; past that it timed out and
     is stopped with its VMs. No test starts, and none is retried, with less
@@ -932,12 +1018,15 @@ def run_drivers(
     logs = log_dir if log_dir is not None else Path(tempfile.mkdtemp(prefix="e2e-"))
     drivers = build_drivers(tests, attr_prefix, eval_batch, eval_workers, limit)
     outcomes: dict[str, TestOutcome] = {}
+    refused: set[str] = set()
     for attempt in range(retries + 1):
         pending = [
             test
             for test in tests
             if test not in outcomes or outcomes[test].result == "fail"
         ]
+        if attempt:
+            pending = _retryable(pending, logs, attempt, refused)
         if not pending:
             break
         if attempt and limit is not None and limit.left() < MIN_TEST_SECONDS:
