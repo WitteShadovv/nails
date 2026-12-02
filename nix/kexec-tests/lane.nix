@@ -7,8 +7,8 @@
 # The stops change one input each: the configuration's first bytes
 # (wrong-first-bytes), its length (truncated-conf), the command line
 # (dm-create-word, extra-word, in cells.json), the first archive (no-init),
-# the range (whole-disk-on-partitioned) or the drives (no-hidden-disk). A
-# stop marked pending in cells.json is not built.
+# the range (whole-disk-on-partitioned) or the drives (no-hidden-disk,
+# two-nvme-controllers). A stop marked pending in cells.json is not built.
 {
   pkgs,
   layout,
@@ -48,10 +48,14 @@ let
   # one that stands in its place in a cell without it.
   chainOf = cell: if hiddenOf cell != null then hiddenOf cell else lib.head cell.drives;
 
+  # A stack may name crypt modules of its own (crypt-<stack>).
   roots =
     cell:
     lib.unique (
-      lane.modules.first ++ lane.modules.${(chainOf cell).bus} ++ lane.modules.crypt ++ lane.modules.fs
+      lane.modules.first
+      ++ lane.modules.${(chainOf cell).bus}
+      ++ (lane.modules."crypt-${cell.stack}" or lane.modules.crypt)
+      ++ lane.modules.fs
     );
 
   diskOf =

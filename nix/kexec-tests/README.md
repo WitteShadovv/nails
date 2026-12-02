@@ -17,6 +17,7 @@ unreleased code and states no property of a release.
 | `disks.nix` | the disks of the layout: GPT and decoy partitions built on the host, the hidden volume made in a build VM with the test volume key |
 | `initrd.nix` | the uncompressed initrd nails-init boots from: `/init` and the decompressed modules it loads |
 | `lane.nix` | each cell's kernel, initrd with its configuration appended, and drives |
+| `fence-lane.nix` | one NixOS test per cell, which `py/nails_kexec/fence.py` runs |
 | `programs.nix` | the in-guest probe (`probe/kexec-probe.c`) and a stand-in for nails-init (`stub/stub-init.c`) |
 | `py/nails_kexec` | the host side: the window over a run's drives, the strict verdict, the attack table, the sweep's judge, the cells, and the build-time scripts |
 
@@ -24,6 +25,45 @@ The flake exposes the library as `legacyPackages.x86_64-linux.kexec`. The
 harness's own smoke test, `kexec.smoke`, boots the LTS kernel into the
 stand-in nails-init under the strict oracle and needs KVM. The hidden volumes
 are made in a build VM and need KVM too. Every other piece builds without.
+
+## The fence lane
+
+Each cell is a NixOS test, `legacyPackages.x86_64-linux.kexec.fence.<cell>`,
+that boots the hidden kernel straight into the packaged nails-init with the
+cell's drives, through the driver's `create_machine` with the cell's own
+QEMU command, under the strict window from the first instruction:
+
+```sh
+nix build -L .#legacyPackages.x86_64-linux.kexec.fence.kexec-fence-f1
+python3 -m ci.kexec run kexec-fence-f1   # with the strict retry rule
+```
+
+- A stop (`kexec-fence-w*`) must print nails-init's stop line with the
+  number its cell provokes, or halt in the kernel's panic for the cell with
+  no `/init`, and power off with nothing written.
+- A cell (`kexec-fence-f*`) must reach the hidden system. Its attack table's
+  targets come from the guest's sysfs, every drive checked against its
+  layout; it runs every row that applies and the device-number sweep,
+  writes 200 MB and a canary token to the hidden root, and, with a breach,
+  detaches the device program and writes the sectors that border the data
+  area.
+- An end (`kexec-fence-e*`) reaches the hidden system and ends it one way,
+  which QEMU must see as a power-off.
+
+| Cell | Kernel | Drives and stack | What it shows |
+|---|---|---|---|
+| F1 | LTS | a LUKS2 hidden partition on virtio-blk beside decoy partitions | the same-disk layout, the module words' and the posture's rows, the breach at both ends of the data area |
+| F2 | newest | a plain volume filling an NVMe disk with no partition table | a whole-disk range on an NVMe namespace (no sector borders it, so no breach) |
+| F3 | LTS | a LUKS2 partition of an NVMe namespace beside decoy partitions | the NVMe controller and generic nodes refuse passthrough; one controller bound |
+| F4 | newest | LUKS1 on virtio-blk, a decoy disk on virtio-scsi | the sd and sg nodes refuse a WRITE(10) at the open |
+| F5 | newest | LUKS2 on an SD card beside decoy partitions | MMC block nodes denied, a range on `mmcblk` |
+| F6 | LTS | LUKS2 on a USB disk, an NVMe decoy disk | the NVMe driver kept from loading, the decoy's function unbound, the USB disk's sd and sg nodes denied |
+| F7 | newest, `qemu64` | LUKS2 `serpent-xts-plain64` on virtio-blk | with no AES-NI and no AVX, the AVX Serpent modules answer ENODEV and the session arrives |
+| W1 to W9 | as F1 (W9 as F3) | one input changed each | no hidden disk, wrong first bytes, a truncated configuration, a `dm-mod.create=` word, an extra word, no `/init` (the kernel's panic), a whole-disk range on a partitioned disk, a second NVMe controller; W6 (a stray device-mapper device) is pending |
+| E1-E10 | as F1 | | `systemctl poweroff`, `reboot`, `start kexec.target` (`systemctl kexec` itself refuses, with no kernel to load), `halt`, `ctrl-alt-del.target`, `soft-reboot`, `reboot -f`, `kexec -f`, `halt -f`; E10 waits for planted cron, timer and user-timer jobs, none of which may run, then powers off with a unit whose stop never ends |
+
+`ci/kexec.py` plans and runs the lane, and `.github/workflows/kexec.yml`
+runs it in CI.
 
 ## The test volume key
 

@@ -26,6 +26,7 @@
   },
   "stacks": {
     "luks2": { "offset": 32768, "sector_size": 4096 },
+    "luks2-serpent": { "offset": 32768, "sector_size": 4096 },
     "luks1": { "offset": 4096, "sector_size": 512 },
     "plain": { "offset": 0, "sector_size": 512 }
   }
