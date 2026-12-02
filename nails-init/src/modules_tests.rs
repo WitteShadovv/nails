@@ -33,12 +33,45 @@ fn a_module_already_loaded_is_fine() {
 }
 
 #[test]
-fn any_other_error_stops_at_its_line() {
+fn a_module_with_no_device_to_drive_or_missing_its_symbols_is_fine() {
+    for errno in [libc::ENODEV, libc::ENOENT] {
+        for failing in LOADS {
+            let fake = fake();
+            fake.fail_with(failing, errno);
+            load(&fake, &conf()).unwrap();
+            assert_eq!(fake.log(), LOADS);
+        }
+    }
+}
+
+#[test]
+fn a_module_file_that_does_not_open_stops() {
     for (at, failing) in LOADS.iter().enumerate() {
         let fake = fake();
-        fake.fail_with(failing, libc::ENOENT);
+        fake.fail_with(failing, 0);
         assert_eq!(load(&fake, &conf()), Err(Why::Module(at + 1)));
-        assert_eq!(fake.log(), LOADS[..=at]);
+    }
+}
+
+#[test]
+fn no_disk_driver_that_binds_leaves_no_disk_to_find() {
+    // The disk driver's ENODEV passes the load; the search then proves the
+    // need by its effect, and finds no disk.
+    let fake = fake();
+    fake.fail_with("module lib/modules/virtio_blk.ko", libc::ENODEV);
+    load(&fake, &conf()).unwrap();
+    assert_eq!(crate::disk::find(&fake, &conf()), Err(Why::NoDisk));
+}
+
+#[test]
+fn any_other_error_stops_at_its_line() {
+    for errno in [libc::EINVAL, libc::EPERM, libc::ENOEXEC, libc::EKEYREJECTED, libc::EBADMSG] {
+        for (at, failing) in LOADS.iter().enumerate() {
+            let fake = fake();
+            fake.fail_with(failing, errno);
+            assert_eq!(load(&fake, &conf()), Err(Why::Module(at + 1)), "{errno} {failing}");
+            assert_eq!(fake.log(), LOADS[..=at]);
+        }
     }
 }
 

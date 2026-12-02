@@ -112,7 +112,8 @@ impl Kernel for Real {
     }
 
     fn load_module(&self, path: &Path) -> io::Result<()> {
-        let file = rustix::fs::open(path, OFlags::RDONLY | OFlags::CLOEXEC, Perm::empty())?;
+        let file = rustix::fs::open(path, OFlags::RDONLY | OFlags::CLOEXEC, Perm::empty());
+        let file = file.map_err(|_| io::Error::from(io::ErrorKind::NotFound))?;
         Ok(rustix::system::finit_module(&file, c"", 0)?)
     }
 
