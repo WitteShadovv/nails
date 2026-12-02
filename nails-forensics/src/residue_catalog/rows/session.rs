@@ -566,7 +566,7 @@ pub(super) const ROWS: &[ResidueClass] = &[
         kind: ResidueKind::Session,
         channel: Channel::Paths(&["/var/lib/systemd/timers"]),
         platforms: Platforms::ALL,
-        risk: "Persistent=true timers stamp their last run; a stamp from the session dates the session, and a timer that came due during the session catches up right after the way back, so its stamp and what its unit writes on the decoy disk date the way back.",
+        risk: "Persistent=true timers stamp their last run; a stamp from the session dates the session. A timer that came due during the session catches up at the decoy's next boot, as after any time the machine was off, so its stamp and what its unit writes on the decoy disk date that boot.",
         preflight: Probe::Paths {
             paths: &["/var/lib/systemd/timers"],
             severity: ProbeSeverity::Info,
@@ -576,7 +576,7 @@ pub(super) const ROWS: &[ResidueClass] = &[
             paths: &["/var/lib/systemd/timers"],
             severity: ProbeSeverity::Info,
         },
-        mitigation: "Session stamps land in the upper; expect the timers that came due during the session to catch up right after the way back.",
+        mitigation: "Session stamps land in the upper; expect the timers that came due during the session to catch up at the decoy's next boot.",
         doc_anchor: "decoy-requirements.md#session-time-records",
         e2e: E2e::Test("examiner-audit"),
         residual: true,
