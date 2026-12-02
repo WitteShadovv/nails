@@ -68,28 +68,29 @@
       # it changed. checks.nails-source keeps it that way.
       sourceFiles = lib.fileset.toSource {
         root = ./.;
-        fileset = lib.fileset.unions [
-          ./Cargo.toml
-          ./Cargo.lock
-          (lib.fileset.maybeMissing ./.cargo)
-          (lib.fileset.maybeMissing ./nails-api)
-          ./nails-base
-          ./nails-cli
-          ./nails-core
-          # nails-fence and nails-init are the kexec preview, and nails-oracle
-          # is a leaf CI tool: the binary links none of them, but cargo reads
-          # their manifests to resolve the workspace. Only the manifests are
-          # here, so editing their sources never rebuilds the binary.
-          ./nails-fence/Cargo.toml
-          ./nails-forensics
-          ./nails-init/Cargo.toml
-          ./nails-oracle/Cargo.toml
-          ./nails-platform
-          ./nails-session
-          ./nails-teardown
-          (lib.fileset.maybeMissing ./rust-toolchain.toml)
-        ];
+        fileset = sourceFileset;
       };
+      sourceFileset = lib.fileset.unions [
+        ./Cargo.toml
+        ./Cargo.lock
+        (lib.fileset.maybeMissing ./.cargo)
+        (lib.fileset.maybeMissing ./nails-api)
+        ./nails-base
+        ./nails-cli
+        ./nails-core
+        # nails-fence and nails-init are the kexec preview, and nails-oracle
+        # is a leaf CI tool: the binary links none of them, but cargo reads
+        # their manifests to resolve the workspace. Only the manifests are
+        # here, so editing their sources never rebuilds the binary.
+        ./nails-fence/Cargo.toml
+        ./nails-forensics
+        ./nails-init/Cargo.toml
+        ./nails-oracle/Cargo.toml
+        ./nails-platform
+        ./nails-session
+        ./nails-teardown
+        (lib.fileset.maybeMissing ./rust-toolchain.toml)
+      ];
 
       # rustc links a +crt-static musl binary against the musl that ships with
       # the Rust toolchain (1.2.5 in Rust 1.99), not the C toolchain's, unless
@@ -198,6 +199,38 @@
           platforms = [ system ];
         };
       };
+
+      # The kexec preview's PID 1, the static build of nails-init, made as the
+      # release binary is. It builds from the release's source plus the two
+      # crates it links, so a change to their sources rebuilds this binary
+      # and never the release's. No release holds it.
+      nails-init = nails.overrideAttrs (old: {
+        pname = "nails-init";
+        src = lib.fileset.toSource {
+          root = ./.;
+          fileset = lib.fileset.unions [
+            sourceFileset
+            ./nails-fence
+            ./nails-init
+          ];
+        };
+        cargoBuildFlags = [
+          "--locked"
+          "--package"
+          "nails-init"
+          "--bin"
+          "nails-init"
+        ];
+        installPhase = ''
+          runHook preInstall
+          install -Dm755 target/${targetTriple}/release/nails-init $out/bin/nails-init
+          runHook postInstall
+        '';
+        meta = old.meta // {
+          description = "The PID 1 of the kexec preview's RAM disk, an unreleased preview";
+          mainProgram = "nails-init";
+        };
+      });
 
       # The same static binary with the test-only hooks compiled in, for the
       # E2E gate and override subtests only. The release `nails` above carries
@@ -405,6 +438,7 @@
         inherit
           nails
           nails-e2e
+          nails-init
           nails-release
           nails-gui
           ;

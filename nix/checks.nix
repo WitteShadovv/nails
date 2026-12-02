@@ -160,6 +160,26 @@ in
     touch "$out"
   '';
 
+  # The kexec preview's crates define no cargo feature: the nails-init that a
+  # test builds is the one the RAM disk runs, with nothing a feature could
+  # switch on in one build and off in the other.
+  kexec-hygiene =
+    let
+      crates = [
+        "nails-fence"
+        "nails-init"
+      ];
+      featured = lib.filter (crate: (lib.importTOML (root + "/${crate}/Cargo.toml")) ? features) crates;
+    in
+    pkgs.runCommandLocal "kexec-hygiene" { } ''
+      featured='${lib.concatStringsSep " " featured}'
+      if [ -n "$featured" ]; then
+        echo "these kexec crates define cargo features: $featured" >&2
+        exit 1
+      fi
+      touch "$out"
+    '';
+
   # The released binary must carry none of the test-only hook strings (the
   # test-detection env vars, the reboot/systemctl path overrides, the
   # unsafe-ops opt-in, the build-directory heuristic or the backdoor
