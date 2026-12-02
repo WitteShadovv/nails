@@ -4,19 +4,99 @@
 //! The frames the scan reads a line on: the attribute sets, lists, `let`
 //! blocks, strings and interpolations open around it, and the definitions
 //! they read.
+//!
+//! The scan reads a file in time linear in its size, however deeply its
+//! frames nest. A frame keeps only the end of the attribute path it is
+//! defined below ([`Path`]), which is all the scan asks of a path. Each
+//! frame knows where the frames below it stand that a `]`, a `}` and the end
+//! of a comment close ([`Entry`]), so none is looked for. And a comment
+//! reads on the code's frames, which code does not change while the comment
+//! is open ([`Layer`]): the comment copies only a frame of the code's that
+//! it changes, and the ones it closes it counts off.
 
 use super::Named;
 use super::tokens::{is_identifier_byte, skip_space};
 use std::ops::Range;
 
+/// A name of an attribute path, as far as the scan asks about it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+enum Word {
+    /// No name: the path is shorter.
+    #[default]
+    None,
+    Devices,
+    Luks,
+    Clevis,
+    Label,
+    Encrypted,
+    Name,
+    /// Any other name.
+    Other,
+}
+
+impl Word {
+    /// The word `name` is, in any case.
+    fn of(name: &[u8]) -> Self {
+        [
+            (&b"devices"[..], Word::Devices),
+            (b"luks", Word::Luks),
+            (b"clevis", Word::Clevis),
+            (b"label", Word::Label),
+            (b"encrypted", Word::Encrypted),
+            (b"name", Word::Name),
+        ]
+        .into_iter()
+        .find(|(word, _)| name.eq_ignore_ascii_case(word))
+        .map_or(Word::Other, |(_, word)| word)
+    }
+}
+
+/// The end of an attribute path: its last four names, the last one last, and
+/// whether one of its names is `fileSystems` or `swapDevices`. That is all
+/// the scan asks of a path, so a path takes the same room however long it is.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(super) struct Path {
+    last: [Word; 4],
+    storage: bool,
+}
+
+impl Path {
+    fn is_empty(&self) -> bool {
+        self.last[3] == Word::None
+    }
+
+    /// This path with the name `name` after it.
+    fn with(self, name: &[u8]) -> Self {
+        let [_, a, b, c] = self.last;
+        Self {
+            last: [a, b, c, Word::of(name)],
+            storage: self.storage
+                || name.eq_ignore_ascii_case(b"filesystems")
+                || name.eq_ignore_ascii_case(b"swapdevices"),
+        }
+    }
+
+    /// Whether an attribute right below this path is an entry of
+    /// `luks.devices` or `clevis.devices`, which names a mapping.
+    fn names_entry(&self) -> bool {
+        entry_of(self.last[3], self.last[2])
+    }
+}
+
+/// Whether the names `devices` and the `owner` before it lead to the entries
+/// of `luks.devices` or `clevis.devices`.
+fn entry_of(devices: Word, owner: Word) -> bool {
+    devices == Word::Devices && matches!(owner, Word::Luks | Word::Clevis)
+}
+
 /// An attribute set, or a `let` block.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Copy, Default)]
 pub(super) struct Attrs {
     /// The path its attributes are defined below.
-    path: Vec<String>,
+    path: Path,
     /// The full path of the definition whose value is being read, from its
     /// `=` to its `;`: a `{` or `[` in that value opens a block of it.
-    value: Option<Vec<String>>,
+    value: Option<Path>,
     /// The indentation of the line that set `value`.
     value_indent: usize,
     /// `with …;` clauses read in that value: their `;` does not end it.
@@ -31,14 +111,14 @@ pub(super) struct Attrs {
 }
 
 /// One open bracket or string.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Copy)]
 pub(super) enum Frame {
     Attrs(Attrs),
     /// A list in the value of a path. In `lib.mkMerge [ { … } { … } ]`
     /// each attribute set in it is a value of that path too; when the list
     /// is the value itself (`elements`), each is an element.
     List {
-        path: Vec<String>,
+        path: Path,
         elements: bool,
     },
     /// An interpolation, `${ … }`.
@@ -64,59 +144,161 @@ impl Frame {
     }
 }
 
-/// The open frames, the file's top level first, each with the indentation of
-/// the line that opened it.
-#[derive(Debug, Clone)]
-pub(super) struct Stack(pub(super) Vec<(Frame, usize)>);
+/// An open frame, the indentation of the line that opened it, and where the
+/// frames stand that close with it: each counts from the bottom of the
+/// stack, the file's top level, which none of them is.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Entry {
+    frame: Frame,
+    indent: usize,
+    /// The frame a `]` here closes: the innermost list with no string or
+    /// interpolation above it.
+    list: Option<usize>,
+    /// The frame a `}` here closes: the innermost attribute set or
+    /// interpolation with only lists above it.
+    brace: Option<usize>,
+    /// The innermost string, at this frame or below it.
+    string: Option<usize>,
+}
 
-impl Default for Stack {
+/// A stack of frames, the file's top level first: the first `shared` frames
+/// of the stack below it, which it reads but never changes, and its own
+/// above them. The code's stack has none below it; a comment's has the
+/// code's.
+#[derive(Debug)]
+pub(super) struct Layer {
+    shared: usize,
+    own: Vec<Entry>,
+}
+
+impl Default for Layer {
+    /// The code's frames at the start of a file: its top level alone.
     fn default() -> Self {
-        Self(vec![(Frame::Attrs(Attrs::default()), 0)])
-    }
-}
-
-/// The copy of the code's frames that comments read.
-#[derive(Debug, Clone)]
-pub(super) struct Comment {
-    pub(super) stack: Stack,
-    /// How many frames were copied from the code.
-    pub(super) base: usize,
-    /// Made for a comment after code on its line: it ends with the line.
-    pub(super) trailing: bool,
-}
-
-impl Comment {
-    /// Close what earlier comment lines opened at `indent` or deeper, except
-    /// a block a definition's value opened at `indent` itself, and end a
-    /// definition such a line left without its `;`.
-    pub(super) fn recover(&mut self, indent: usize) {
-        while self.stack.0.len() > self.base
-            && self
-                .stack
-                .0
-                .last()
-                .is_some_and(|(frame, at)| *at > indent || (*at == indent && !frame.is_value()))
-        {
-            self.stack.0.pop();
-        }
-        if let Some(attrs) = self.stack.attrs_mut()
-            && attrs.value.is_some()
-            && attrs.value_indent >= indent
-        {
-            attrs.value = None;
-            attrs.withs = 0;
+        let top = Entry {
+            frame: Frame::Attrs(Attrs::default()),
+            indent: 0,
+            list: None,
+            brace: None,
+            string: None,
+        };
+        Self {
+            shared: 0,
+            own: vec![top],
         }
     }
 }
 
-impl Stack {
+impl Layer {
+    /// A comment's frames on `below`, the code's, as they stand.
+    pub(super) fn over(below: &Layer) -> Self {
+        Self {
+            shared: below.depth(),
+            own: Vec::new(),
+        }
+    }
+
+    /// How many frames the code's stack holds.
+    pub(super) fn depth(&self) -> usize {
+        self.shared + self.own.len()
+    }
+
+    /// The frames of this layer read as one stack, on `below`, the frames
+    /// of the layer below it.
+    pub(super) fn on<'a>(&'a mut self, below: &'a [Entry]) -> Frames<'a> {
+        debug_assert!(self.shared <= below.len(), "the frames below changed");
+        Frames { below, layer: self }
+    }
+
+    /// This layer's own frames, which a layer above it reads.
+    pub(super) fn entries(&self) -> &[Entry] {
+        &self.own
+    }
+}
+
+/// The frames of a [`Layer`], read as one stack.
+pub(super) struct Frames<'a> {
+    below: &'a [Entry],
+    layer: &'a mut Layer,
+}
+
+impl Frames<'_> {
+    fn len(&self) -> usize {
+        self.layer.depth()
+    }
+
+    fn entry(&self, at: usize) -> &Entry {
+        match at.checked_sub(self.layer.shared) {
+            Some(own) => &self.layer.own[own],
+            None => &self.below[at],
+        }
+    }
+
+    fn last(&self) -> Option<&Entry> {
+        self.len().checked_sub(1).map(|at| self.entry(at))
+    }
+
+    /// The innermost frame, which this layer may change: a frame of the
+    /// layer below is copied first.
+    fn last_mut(&mut self) -> Option<&mut Entry> {
+        if self.layer.own.is_empty() && self.layer.shared > 0 {
+            self.layer.shared -= 1;
+            self.layer.own.push(self.below[self.layer.shared]);
+        }
+        self.layer.own.last_mut()
+    }
+
+    pub(super) fn push(&mut self, frame: Frame, indent: usize) {
+        let at = self.len();
+        let below = self.last().copied();
+        let inherited = |of: fn(&Entry) -> Option<usize>| below.as_ref().and_then(of);
+        let entry = Entry {
+            frame,
+            indent,
+            list: match frame {
+                Frame::List { .. } => Some(at),
+                Frame::Attrs(_) => inherited(|entry| entry.list),
+                _ => None,
+            },
+            brace: match frame {
+                Frame::List { .. } => inherited(|entry| entry.brace),
+                Frame::Str { .. } => None,
+                _ => (at > 0).then_some(at),
+            },
+            string: match frame {
+                Frame::Str { .. } => Some(at),
+                _ => inherited(|entry| entry.string),
+            },
+        };
+        self.layer.own.push(entry);
+    }
+
+    fn pop(&mut self) {
+        if let Some(at) = self.len().checked_sub(1) {
+            self.truncate(at);
+        }
+    }
+
+    /// Close every frame from `at` up.
+    fn truncate(&mut self, at: usize) {
+        match at.checked_sub(self.layer.shared) {
+            Some(own) => self.layer.own.truncate(own),
+            None => {
+                self.layer.own.clear();
+                self.layer.shared = at;
+            }
+        }
+    }
+
     pub(super) fn top(&self) -> Option<&Frame> {
-        self.0.last().map(|(frame, _)| frame)
+        self.last().map(|entry| &entry.frame)
     }
 
     fn attrs_mut(&mut self) -> Option<&mut Attrs> {
-        match self.0.last_mut() {
-            Some((Frame::Attrs(attrs), _)) => Some(attrs),
+        match self.last_mut() {
+            Some(Entry {
+                frame: Frame::Attrs(attrs),
+                ..
+            }) => Some(attrs),
             _ => None,
         }
     }
@@ -128,13 +310,34 @@ impl Stack {
 
     /// The path a block opened here defines below: the definition whose
     /// value is being read, or the list's path; none elsewhere.
-    fn block_path(&self) -> Vec<String> {
+    fn block_path(&self) -> Path {
         match self.top() {
             Some(Frame::Attrs(Attrs {
                 value: Some(path), ..
             }))
-            | Some(Frame::List { path, .. }) => path.clone(),
-            _ => Vec::new(),
+            | Some(Frame::List { path, .. }) => *path,
+            _ => Path::default(),
+        }
+    }
+
+    /// Close what earlier comment lines opened at `indent` or deeper, above
+    /// the `base` frames the comment found, except a block a definition's
+    /// value opened at `indent` itself, and end a definition such a line
+    /// left without its `;`.
+    pub(super) fn recover(&mut self, base: usize, indent: usize) {
+        while self.len() > base
+            && self.last().is_some_and(|entry| {
+                entry.indent > indent || (entry.indent == indent && !entry.frame.is_value())
+            })
+        {
+            self.pop();
+        }
+        if let Some(attrs) = self.attrs_mut()
+            && attrs.value.is_some()
+            && attrs.value_indent >= indent
+        {
+            attrs.value = None;
+            attrs.withs = 0;
         }
     }
 
@@ -146,7 +349,7 @@ impl Stack {
             return i + 2;
         }
         if rest.starts_with(b"${") {
-            self.0.push((Frame::Interpolation, usize::MAX));
+            self.push(Frame::Interpolation, usize::MAX);
             return i + 2;
         }
         if indented {
@@ -157,13 +360,13 @@ impl Stack {
                 return i + 4;
             }
             if rest.starts_with(b"''") {
-                self.0.pop();
+                self.pop();
                 return i + 2;
             }
         } else if rest[0] == b'\\' {
             return i + 2;
         } else if rest[0] == b'"' {
-            self.0.pop();
+            self.pop();
         }
         i + 1
     }
@@ -174,22 +377,22 @@ impl Stack {
     pub(super) fn punctuation(&mut self, line: &[u8], i: usize, indent: usize) -> bool {
         let rest = &line[i..];
         if rest.starts_with(b"${") {
-            self.0.push((Frame::Interpolation, indent));
+            self.push(Frame::Interpolation, indent);
             return false;
         }
         if rest.starts_with(b"''") {
-            self.0.push((Frame::Str { indented: true }, indent));
+            self.push(Frame::Str { indented: true }, indent);
             return false;
         }
         match rest[0] {
-            b'"' => self.0.push((Frame::Str { indented: false }, indent)),
+            b'"' => self.push(Frame::Str { indented: false }, indent),
             b'{' => {
                 let attrs = Attrs {
                     path: self.block_path(),
                     in_list: matches!(self.top(), Some(Frame::List { elements: true, .. })),
                     ..Attrs::default()
                 };
-                self.0.push((Frame::Attrs(attrs), indent));
+                self.push(Frame::Attrs(attrs), indent);
                 return true;
             }
             b'[' => {
@@ -202,15 +405,21 @@ impl Stack {
                         ..
                     }))
                 );
-                self.0.push((Frame::List { path, elements }, indent));
+                self.push(Frame::List { path, elements }, indent);
             }
-            b']' => self.close(|frame| matches!(frame, Frame::List { .. })),
-            b'}' => self.close(|frame| {
-                matches!(
-                    frame,
-                    Frame::Attrs(_) | Frame::Interpolation | Frame::PathInterpolation
-                )
-            }),
+            // The innermost frame each closes, with every frame above it.
+            // Nothing closes when a string, an interpolation or the top
+            // level comes first.
+            b']' => {
+                if let Some(at) = self.last().and_then(|entry| entry.list) {
+                    self.truncate(at);
+                }
+            }
+            b'}' => {
+                if let Some(at) = self.last().and_then(|entry| entry.brace) {
+                    self.truncate(at);
+                }
+            }
             b';' => {
                 if let Some(attrs) = self.attrs_mut() {
                     if attrs.withs > 0 {
@@ -226,36 +435,11 @@ impl Stack {
         false
     }
 
-    /// Whether a `}` here closes an interpolation in a path, as [`Stack::close`]
-    /// finds the frame it closes.
+    /// Whether a `}` here closes an interpolation in a path.
     pub(super) fn closes_path_interpolation(&self) -> bool {
-        for (frame, _) in self.0.iter().skip(1).rev() {
-            match frame {
-                Frame::PathInterpolation => return true,
-                Frame::Attrs(_) | Frame::Interpolation | Frame::Str { .. } => return false,
-                Frame::List { .. } => {}
-            }
-        }
-        false
-    }
-
-    /// Close the innermost frame `closes` takes, and every frame above it.
-    /// Nothing closes when a string, an interpolation or the top level comes
-    /// first.
-    fn close(&mut self, closes: impl Fn(&Frame) -> bool) {
-        for at in (1..self.0.len()).rev() {
-            let frame = &self.0[at].0;
-            if closes(frame) {
-                self.0.truncate(at);
-                return;
-            }
-            if matches!(
-                frame,
-                Frame::Str { .. } | Frame::Interpolation | Frame::PathInterpolation
-            ) {
-                return;
-            }
-        }
+        self.last()
+            .and_then(|entry| entry.brace)
+            .is_some_and(|at| matches!(self.entry(at).frame, Frame::PathInterpolation))
     }
 
     /// The token `word`, which may be a keyword: `let` opens a block of
@@ -270,12 +454,12 @@ impl Stack {
                     binding: true,
                     ..Attrs::default()
                 };
-                self.0.push((Frame::Attrs(attrs), indent));
+                self.push(Frame::Attrs(attrs), indent);
                 true
             }
             b"in" => {
                 if let Some(Frame::Attrs(Attrs { binding: true, .. })) = self.top() {
-                    self.0.pop();
+                    self.pop();
                 }
                 false
             }
@@ -291,15 +475,17 @@ impl Stack {
         }
     }
 
-    /// End every string a comment left open, and what is open inside it.
+    /// End every string a comment left open above the `base` frames it
+    /// found, and what is open inside it. Each string it ends it reads once.
     pub(super) fn end_strings(&mut self, base: usize) {
-        if let Some(at) = self
-            .0
-            .iter()
-            .skip(base)
-            .position(|(frame, _)| matches!(frame, Frame::Str { .. }))
-        {
-            self.0.truncate(base + at);
+        let mut lowest = None;
+        let mut string = self.last().and_then(|entry| entry.string);
+        while let Some(at) = string.filter(|&at| at >= base) {
+            lowest = Some(at);
+            string = at.checked_sub(1).and_then(|below| self.entry(below).string);
+        }
+        if let Some(at) = lowest {
+            self.truncate(at);
         }
     }
 
@@ -319,7 +505,7 @@ impl Stack {
     ) -> Option<usize> {
         let attrs = self.attrs_mut()?;
         // The old list form's elements are no entries: `name` names one.
-        let entries = !(attrs.in_list && names_entry(&attrs.path));
+        let entries = !(attrs.in_list && attrs.path.names_entry());
         // `inherit` in any case, as a keyword is read.
         if line[start..]
             .get(..b"inherit".len())
@@ -329,7 +515,7 @@ impl Stack {
                 .copied()
                 .is_some_and(is_identifier_byte)
         {
-            let entries = entries && names_entry(&attrs.path);
+            let entries = entries && attrs.path.names_entry();
             return Some(inherit(entries, line, start + b"inherit".len(), names));
         }
         let (components, end) = attribute_path(line, start, cr)?;
@@ -337,21 +523,16 @@ impl Stack {
         if line.get(next) != Some(&b'=') || line.get(next + 1) == Some(&b'=') {
             return None;
         }
-        let mut full: Vec<String> = attrs.path.clone();
-        let offset = full.len();
-        full.extend(
-            components
-                .iter()
-                .map(|(text, _)| String::from_utf8_lossy(text).into_owned()),
-        );
-        for (index, (_, range)) in components.into_iter().enumerate() {
-            if entries && names_entry(&full[..offset + index]) {
+        let mut full = attrs.path;
+        for range in components {
+            if entries && full.names_entry() {
                 names.push((range.clone(), Named::Mapping));
             }
+            full = full.with(&line[range.clone()]);
             defined.push(range);
         }
         let value = skip_space(line, next + 1, cr);
-        if let Some(named) = value_names(&full, attrs.in_list)
+        if let Some(named) = value_names(full, attrs.in_list)
             && let Some(range) = quoted(line, value)
         {
             names.push((range, named));
@@ -380,7 +561,7 @@ fn inherit(
             b'(' => depth += 1,
             b')' => depth = depth.saturating_sub(1),
             _ if depth == 0 => {
-                if let Some(((_, range), end)) = component(line, i) {
+                if let Some((range, end)) = component(line, i) {
                     if entries {
                         names.push((range, Named::Mapping));
                     }
@@ -395,35 +576,17 @@ fn inherit(
     i
 }
 
-/// Whether an attribute right below `path` is an entry of `luks.devices` or
-/// `clevis.devices`, which names a mapping.
-fn names_entry(path: &[String]) -> bool {
-    path.len() >= 2
-        && path[path.len() - 1].eq_ignore_ascii_case("devices")
-        && ["luks", "clevis"]
-            .iter()
-            .any(|name| path[path.len() - 2].eq_ignore_ascii_case(name))
-}
-
 /// What the string value of the definition at `full` names, if anything:
 /// `encrypted.label` and the `name` of a `luks.devices` entry name a
 /// mapping, the `label` of a `fileSystems` or `swapDevices` entry a
 /// filesystem label.
-fn value_names(full: &[String], in_list: bool) -> Option<Named> {
-    let (last, parent) = full.split_last()?;
-    let is = |text: &str, word: &str| text.eq_ignore_ascii_case(word);
-    if is(last, "label") && parent.last().is_some_and(|p| is(p, "encrypted")) {
+fn value_names(full: Path, in_list: bool) -> Option<Named> {
+    let [a, b, parent, last] = full.last;
+    if last == Word::Label && parent == Word::Encrypted {
         Some(Named::Mapping)
-    } else if is(last, "label")
-        && parent
-            .iter()
-            .any(|c| is(c, "filesystems") || is(c, "swapdevices"))
-    {
+    } else if last == Word::Label && full.storage {
         Some(Named::Label)
-    } else if is(last, "name")
-        && ((in_list && names_entry(parent))
-            || parent.split_last().is_some_and(|(_, up)| names_entry(up)))
-    {
+    } else if last == Word::Name && ((in_list && entry_of(parent, b)) || entry_of(b, a)) {
         Some(Named::Mapping)
     } else {
         None
@@ -479,12 +642,10 @@ fn string_end(line: &[u8], from: usize) -> Option<usize> {
     None
 }
 
-/// One component of an attribute path being read: its text and its range.
-type Component = (Vec<u8>, Range<usize>);
-
 /// The attribute path at `start` (`a.b."c"`, blanks allowed around each
-/// dot, and carriage returns where `cr`): its components and where it ends.
-fn attribute_path(line: &[u8], start: usize, cr: bool) -> Option<(Vec<Component>, usize)> {
+/// dot, and carriage returns where `cr`): the range of each of its names,
+/// without quotes, and where it ends.
+fn attribute_path(line: &[u8], start: usize, cr: bool) -> Option<(Vec<Range<usize>>, usize)> {
     let mut components = Vec::new();
     let (first, mut end) = component(line, start)?;
     components.push(first);
@@ -502,13 +663,12 @@ fn attribute_path(line: &[u8], start: usize, cr: bool) -> Option<(Vec<Component>
     Some((components, end))
 }
 
-/// One attribute name at `start` (`data` or `"data"`): its text and range
-/// without quotes, and where it ends.
-fn component(line: &[u8], start: usize) -> Option<(Component, usize)> {
+/// One attribute name at `start` (`data` or `"data"`): its range without
+/// quotes, and where it ends.
+fn component(line: &[u8], start: usize) -> Option<(Range<usize>, usize)> {
     if line.get(start) == Some(&b'"') {
         let close = string_end(line, start + 1)?;
-        let range = start + 1..close;
-        return Some(((line[range.clone()].to_vec(), range), close + 1));
+        return Some((start + 1..close, close + 1));
     }
     let len = line
         .get(start..)?
@@ -518,6 +678,5 @@ fn component(line: &[u8], start: usize) -> Option<(Component, usize)> {
     if len == 0 {
         return None;
     }
-    let range = start..start + len;
-    Some(((line[range.clone()].to_vec(), range), start + len))
+    Some((start..start + len, start + len))
 }
