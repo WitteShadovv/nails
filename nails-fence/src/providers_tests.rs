@@ -6,17 +6,12 @@ use crate::devices::tests::{FAMILIES, fixture};
 use crate::program::DENIED_NAMES;
 
 fn resolved(family: &str) -> Vec<Provider> {
-    resolve(
-        &fixture(family, "modules.builtin"),
-        &fixture(family, "modules.dep"),
-    )
-    .unwrap_or_else(|e| panic!("{family}: {e}"))
+    resolve(&fixture(family, "modules.builtin"), &fixture(family, "modules.dep"))
+        .unwrap_or_else(|e| panic!("{family}: {e}"))
 }
 
 fn module(name: &'static str, paths: &[&str], suffix: &str) -> Provider {
-    let paths = paths
-        .iter()
-        .map(|p| format!("kernel/drivers/{p}.ko{suffix}"));
+    let paths = paths.iter().map(|p| format!("kernel/drivers/{p}.ko{suffix}"));
     Provider::Module(name, paths.collect())
 }
 
@@ -26,11 +21,8 @@ fn every_provider_is_a_denied_name() {
     for (name, _) in PROVIDERS {
         assert!(denied.contains(&name), "{name}");
     }
-    let left_out: Vec<&str> = denied
-        .iter()
-        .filter(|name| !PROVIDERS.iter().any(|(n, _)| n == *name))
-        .copied()
-        .collect();
+    let left_out: Vec<&str> =
+        denied.iter().filter(|name| !PROVIDERS.iter().any(|(n, _)| n == *name)).copied().collect();
     assert_eq!(left_out, vec!["vfio-dev"]);
 }
 
@@ -39,22 +31,10 @@ fn debian_13_loads_its_providers_after_their_dependencies() {
     assert_eq!(
         resolved("debian-13"),
         vec![
-            module(
-                "sg",
-                &["scsi/scsi_common", "scsi/scsi_mod", "scsi/sg"],
-                ".xz"
-            ),
+            module("sg", &["scsi/scsi_common", "scsi/scsi_mod", "scsi/sg"], ".xz"),
             Provider::Builtin("bsg"),
-            module(
-                "nvme",
-                &["nvme/common/nvme-auth", "nvme/host/nvme-core"],
-                ".xz"
-            ),
-            module(
-                "nvme-generic",
-                &["nvme/common/nvme-auth", "nvme/host/nvme-core"],
-                ".xz"
-            ),
+            module("nvme", &["nvme/common/nvme-auth", "nvme/host/nvme-core"], ".xz"),
+            module("nvme-generic", &["nvme/common/nvme-auth", "nvme/host/nvme-core"], ".xz"),
             Provider::Builtin("tpm"),
             module("mtd", &["mtd/mtd"], ".xz"),
             module("vfio", &["vfio/vfio"], ".xz"),
@@ -115,13 +95,7 @@ fn module_names_read_dashes_as_underscores_and_any_compression() {
     ] {
         assert_eq!(module_name(path).unwrap(), name);
     }
-    for bad in [
-        "",
-        "kernel/sg",
-        "kernel/sg.ko.bz2",
-        "kernel/.ko",
-        "kernel/sg.kox",
-    ] {
+    for bad in ["", "kernel/sg", "kernel/sg.ko.bz2", "kernel/.ko", "kernel/sg.kox"] {
         assert!(module_name(bad).is_err(), "{bad:?}");
     }
 }
@@ -133,10 +107,5 @@ fn a_list_that_is_not_one_of_modules_is_refused() {
     assert!(resolve("", &format!("{dep}kernel/drivers/scsi/sg.ko.zst:\n")).is_err());
     assert!(resolve("", &format!("{dep}not a module:\n")).is_err());
     assert!(resolve("kernel/block/bsg\n", &dep).is_err());
-    assert!(
-        resolve("", "")
-            .unwrap()
-            .iter()
-            .all(|p| matches!(p, Provider::None(_)))
-    );
+    assert!(resolve("", "").unwrap().iter().all(|p| matches!(p, Provider::None(_))));
 }

@@ -34,10 +34,7 @@ impl Majors {
 /// The lines of one section.
 fn section(text: &str) -> io::Result<Vec<(u32, String)>> {
     let line = |line: &str| {
-        let (major, name) = line
-            .trim_start()
-            .split_once(' ')
-            .ok_or_else(|| invalid(line))?;
+        let (major, name) = line.trim_start().split_once(' ').ok_or_else(|| invalid(line))?;
         if name.is_empty() || name.contains(char::is_whitespace) {
             return Err(invalid(line));
         }
@@ -52,14 +49,11 @@ pub fn parse(text: &str) -> io::Result<Majors> {
     let rest = rest.ok_or_else(|| invalid("no character section"))?;
     let (chars, blocks) = match rest.strip_prefix("\nBlock devices:\n") {
         Some(blocks) => ("", blocks),
-        None => rest
-            .split_once("\n\nBlock devices:\n")
-            .ok_or_else(|| invalid("no block section"))?,
+        None => {
+            rest.split_once("\n\nBlock devices:\n").ok_or_else(|| invalid("no block section"))?
+        }
     };
-    Ok(Majors {
-        char: section(chars)?,
-        block: section(blocks)?,
-    })
+    Ok(Majors { char: section(chars)?, block: section(blocks)? })
 }
 
 /// Read the running kernel's `/proc/devices`.

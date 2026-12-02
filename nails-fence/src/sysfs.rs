@@ -24,18 +24,12 @@ impl DevNum {
     pub fn parse(text: &str) -> io::Result<Self> {
         let number = |part: &str| part.parse::<u32>().map_err(|_| invalid(text));
         let (major, minor) = text.trim().split_once(':').ok_or_else(|| invalid(text))?;
-        Ok(Self {
-            major: number(major)?,
-            minor: number(minor)?,
-        })
+        Ok(Self { major: number(major)?, minor: number(minor)? })
     }
 
     /// From an `st_rdev` or `st_dev`.
     pub fn from_raw(raw: u64) -> Self {
-        Self {
-            major: rustix::fs::major(raw),
-            minor: rustix::fs::minor(raw),
-        }
+        Self { major: rustix::fs::major(raw), minor: rustix::fs::minor(raw) }
     }
 
     /// As an `st_rdev`, for `mknod`.
@@ -56,10 +50,7 @@ impl DevNum {
     /// The inverse of [`DevNum::encode`].
     pub fn decode(raw: u64) -> io::Result<Self> {
         let raw = u32::try_from(raw).map_err(|_| invalid(raw))?;
-        Ok(Self {
-            major: (raw & 0xfff00) >> 8,
-            minor: (raw & 0xff) | ((raw >> 12) & 0xfff00),
-        })
+        Ok(Self { major: (raw & 0xfff00) >> 8, minor: (raw & 0xff) | ((raw >> 12) & 0xfff00) })
     }
 }
 
@@ -77,13 +68,6 @@ pub struct Sysfs {
 }
 
 impl Sysfs {
-    /// The real `/sys`.
-    pub fn system() -> Self {
-        Self {
-            root: PathBuf::from("/sys"),
-        }
-    }
-
     /// The device's directory.
     pub fn dir(&self, dev: DevNum) -> io::Result<PathBuf> {
         std::fs::canonicalize(self.root.join("dev/block").join(dev.to_string()))
@@ -96,9 +80,7 @@ impl Sysfs {
 
     /// An attribute of the device, trimmed.
     pub fn attr(&self, dev: DevNum, name: &str) -> io::Result<String> {
-        Ok(std::fs::read_to_string(self.dir(dev)?.join(name))?
-            .trim()
-            .to_string())
+        Ok(std::fs::read_to_string(self.dir(dev)?.join(name))?.trim().to_string())
     }
 
     /// A numeric attribute of the device (`size`, `start`, `partition`, `ro`).
