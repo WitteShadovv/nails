@@ -29,7 +29,7 @@
 //!
 //! | Interface | Used by | Stability |
 //! |---|---|---|
-//! | `struct dm_ioctl` (version 4) and `DM_TABLE_STATUS` on `/dev/mapper/control` | [`dm`] | stable ABI (`include/uapi/linux/dm-ioctl.h`) |
+//! | `struct dm_ioctl` (version 4) on `/dev/mapper/control`: `DM_LIST_DEVICES`, `DM_DEV_CREATE`, `DM_TABLE_LOAD` with `DM_SECURE_DATA_FLAG`, `DM_DEV_SUSPEND` (resume), `DM_DEV_REMOVE`, `DM_TABLE_STATUS` with `DM_STATUS_TABLE_FLAG` | [`dm`] | stable ABI (`include/uapi/linux/dm-ioctl.h`). The replies' layout is tested on replies captured from Linux 6.12 |
 //! | `BLKROSET`, `BLKROGET`, `BLKGETSIZE64` | [`sys`] | stable ABI. `BLKROSET` only warns at the bio layer since about 5.18, so it is a belt, never the fence |
 //! | `bpf(2)`: `BPF_PROG_LOAD` of a `BPF_PROG_TYPE_CGROUP_DEVICE` program, `BPF_PROG_ATTACH` with `BPF_F_ALLOW_MULTI`, `BPF_OBJ_GET_INFO_BY_FD` | [`program`] | stable ABI (`include/uapi/linux/bpf.h`) |
 //! | `/sys/dev/block/<major>:<minor>` and `/sys/class/block`: `dev`, `ro`, `size`, `start`, `partition`, `device` | [`sysfs`] | stable ABI (`Documentation/ABI/stable/sysfs-block`) |
