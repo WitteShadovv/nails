@@ -961,6 +961,16 @@ fn a_mapping_after_the_rest_of_a_path_after_an_interpolation_is_refused() {
         "./a/b//${x}c",
         "./a//b${x}c",
         "~/${x}//b",
+        // What ends the rest starts a token of its own, here a second path.
+        "./a${x}b~/${x}c",
+        "./a${x}b~/c${x}d",
+        "./a${x}b~/${x}${x}c",
+        "./a${x}//b~/c${x}//d",
+        "./a${x}b/c~/c~/${x}d",
+        "./a${x}-~/${x}d",
+        "/a${x}b~/${x}c",
+        "~/a${x}b~/${x}b",
+        "a/${x}b~/c/${x}d",
     ] {
         let content = format!("let x = \"s\"; p = {path}''; q = ''; /* \" */ in {{ {entry} }}");
         let scan = scan_configuration(&content);
