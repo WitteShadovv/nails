@@ -284,3 +284,7 @@ pub(super) fn is_token_byte(byte: u8) -> bool {
 pub(in super::super) fn is_identifier_byte(byte: u8) -> bool {
     byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-'
 }
+
+#[cfg(test)]
+#[path = "tokens_tests.rs"]
+mod tests;

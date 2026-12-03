@@ -94,6 +94,25 @@ exclude_re = [
     # bits, so `^` in place of either `|` passes the same flags.
     'nails-base/src/filesystem/real/file_ops/mod\.rs:\d+:\d+: replace \| with \^ in on_top$',
 
+    # The NixOS scan's token_end takes a path where it is longer than every
+    # other token that starts at the same byte, or where `${` follows it. A
+    # path there is longer than any name, number, URI or operator, since it
+    # holds a `/` none of them reads past, except a lone `/` before `${`,
+    # which is as long as the operator `/` and has the `${` after it. So
+    # `>=` in place of `>`, or `||` in place of the `&&` before the `${`
+    # test, takes a path in the same places.
+    'nails-platform/src/nixos/config/verify/scan/tokens\.rs:\d+:\d+: replace > with >= in token_end$',
+    'nails-platform/src/nixos/config/verify/scan/tokens\.rs:\d+:\d+: replace && with \|\| in token_end$',
+
+    # path_len and uri_end keep where the path or URI after a run ends, so a
+    # run that token_end reads at each of its bytes is read once. Under
+    # `false` the guard never reuses it and reads it again, with the same
+    # result. That read is short wherever it is repeated: a path or URI it
+    # finds is the longest token there and token_end takes it, so only a
+    # read that finds none, which stops at its first byte, comes again.
+    'nails-platform/src/nixos/config/verify/scan/tokens\.rs:\d+:\d+: replace match guard from == bytes_end with false in path_len$',
+    'nails-platform/src/nixos/config/verify/scan/tokens\.rs:\d+:\d+: replace match guard at == colon with false in uri_end$',
+
     # --- Near-equivalent ---
 
     # walk(), which on_the_way and a remembering view run, reads a link with
