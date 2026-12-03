@@ -982,6 +982,71 @@ fn a_mapping_after_the_rest_of_a_path_after_an_interpolation_is_refused() {
     }
 }
 
+/// Each step of the scan that follows a block counts: an entry commented out
+/// in a live block, a set commented out in a list, a comment that closes
+/// what an earlier comment line opened, a string after an escape that ends
+/// none, `$$` in a string, and a comment line indented less than its block.
+#[test]
+fn a_mapping_in_a_block_the_scan_follows_step_by_step_is_refused() {
+    for (content, line) in [
+        (
+            "{\n  boot.initrd.luks.devices = {\n    # data = { device = \"/dev/sdc1\"; };\n  };\n}\n",
+            3,
+        ),
+        (
+            "{\n  boot.initrd.luks.devices = lib.mkMerge [\n    # {\n    #   data = { device = \"/dev/sdc1\"; };\n    # }\n  ];\n}\n",
+            4,
+        ),
+        (
+            "{\n  # boot.initrd.luks.devices = { # a 5\" disk\n  #   data = { device = \"/dev/sdc1\"; };\n  # };\n}\n",
+            3,
+        ),
+        (
+            "{\n# boot.initrd.luks.devices = {\n#   foo = [ { ];\n#   data = { device = \"/dev/sdc1\"; };\n# };\n}\n",
+            4,
+        ),
+        (
+            "{\n# boot.initrd.luks.devices = {\n#   foo = { a = [ };\n#   data = { device = \"/dev/sdc1\"; };\n# };\n}\n",
+            4,
+        ),
+        (
+            "{ fileSystems.\"/x\".label = ''x'''y''; boot.initrd.luks.devices.data = { }; }",
+            1,
+        ),
+        (
+            "{\n  # see /* here\n  boot.initrd.luks.devices = { data = { device = \"/dev/sdc1\"; }; };\n}\n",
+            3,
+        ),
+        (
+            "{\n  boot.initrd.luks.devices = {\n    other = {\n      # x = {\n      a = 1;\n    };\n    # data = { device = \"/dev/sdc1\"; };\n  };\n}\n",
+            7,
+        ),
+        (
+            "{\n    boot.initrd.luks.devices = {\n# data = { device = \"/dev/sdc1\"; };\n    };\n}\n",
+            3,
+        ),
+        (
+            "{ x = \"$$\"; boot.initrd.luks.devices = { data = { device = \"/dev/sdc1\"; }; }; }",
+            1,
+        ),
+        (
+            "{\n  boot.initrd.luks.devices = {\n    # a = 1; data = { device = \"/dev/sdc1\"; };\n  };\n}\n",
+            3,
+        ),
+    ] {
+        let scan = scan_configuration(content);
+        assert_eq!(
+            only_reference(&scan),
+            (line, "data", ReferenceKind::MapperName),
+            "{content:?}"
+        );
+    }
+    let scan = scan_configuration(
+        "{ x.devices.data = { device = \"/dev/sdc1\"; }; boot.initrd.luks.other.data = 1; }",
+    );
+    assert!(scan.is_clean(), "{scan:?}");
+}
+
 /// The same paths count wherever the scan reads code: inside the
 /// interpolation of a string, in a set, in the set after `in`, and right
 /// after a block comment.
