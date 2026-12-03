@@ -4,7 +4,8 @@ name: Release
 #
 #   version        the tag is annotated and equals v<workspace version>,
 #                  Cargo.lock carries that version and CHANGELOG.md has its
-#                  section (ci/release.py); a mistake fails here, in seconds
+#                  section, short enough for a release body (ci/release.py);
+#                  a mistake fails here, in seconds
 #   build          .#nails-release, compiled from source without the cache
 #   rebuild        reproducibility.yml builds it again on a fresh runner; the
 #                  binary, the archive and checksums.txt must match byte for

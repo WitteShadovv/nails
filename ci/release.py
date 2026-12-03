@@ -1,17 +1,22 @@
 #!/usr/bin/env python3
 """Check a release tag against its tree, write its notes, complete its SBOM.
 
-release.yml runs ``check`` from a checkout of the tag. sbom.yml, which
-release.yml and ci.yml call, runs the SBOM subcommands from a checkout of the
-commit it writes the SBOM of. Five subcommands:
+release.yml runs ``check`` from a checkout of the tag, and ci.yml runs
+``notes-length`` on every change to the Markdown. sbom.yml, which release.yml
+and ci.yml call, runs the SBOM subcommands from a checkout of the commit it
+writes the SBOM of. Six subcommands:
 
 check
     Fails unless the tag is ``v`` plus the workspace version, that version is
     not a ``-dev`` version, every workspace package in Cargo.lock carries it,
-    and CHANGELOG.md has a non-empty section for it. Writes the release notes
-    (that section and a pointer to docs/verify-release.md) to ``--notes`` and
-    prints ``version=`` and ``prerelease=`` lines, the format of
-    ``$GITHUB_OUTPUT``.
+    and CHANGELOG.md has a non-empty section for it whose notes GitHub takes
+    as a release body. Writes the release notes (that section and a pointer to
+    docs/verify-release.md) to ``--notes`` and prints ``version=`` and
+    ``prerelease=`` lines, the format of ``$GITHUB_OUTPUT``.
+notes-length
+    Fails when the notes of any section of CHANGELOG.md, [Unreleased]
+    included, would be too long for the body of a GitHub release. The draft
+    would otherwise fail at the end of a release run, after the tag is pushed.
 sbom-release
     Prints the ``version=`` and ``tag=`` lines of the release an SBOM of the
     tree is written for: the workspace version and ``v`` plus it. A release
@@ -41,9 +46,11 @@ musl-vex
     document they report the patched CVEs as open (``grype --vex`` reads it).
 
 ``check`` runs before the first build and ``sbom-check`` before the E2E
-suite, so a mistake costs one short job instead of a release run. ci.yml runs
-the SBOM steps, ``sbom-check`` among them, on main and on pull requests too,
-so a broken SBOM shows before a tag is pushed.
+suite, so a mistake costs one short job instead of a release run.
+``notes-length`` fails a changelog section too long for a release on the pull
+request that writes it. ci.yml runs the SBOM steps, ``sbom-check`` among
+them, on main and on pull requests too, so a broken SBOM shows before a tag is
+pushed.
 
 Exit status: 0 on success, 1 when a check fails, 2 when an input is missing
 or unreadable.
@@ -95,6 +102,10 @@ ATTEST_VERSION = "v4.2.2"
 ATTEST_COMMIT = "1e69f48acb82d1966a394da916b4c1698aa569d6"  # pragma: allowlist secret
 ATTEST_MAX_SBOM_BYTES = 16 * 1024 * 1024
 ATTEST_CYCLONEDX_FIELDS = ("bomFormat", "serialNumber", "specVersion")
+# GitHub refuses a release whose body is longer: "body is too long (maximum is
+# 125000 characters)". The notes are counted in UTF-8 bytes, never fewer than
+# their characters, so they fit whichever of the two GitHub counts.
+RELEASE_BODY_LIMIT = 125_000
 
 
 class ReleaseError(Exception):
@@ -161,31 +172,40 @@ def stale_lock_packages(cargo_lock: str, version: str) -> list[str]:
     )
 
 
+def changelog_sections(changelog: str) -> list[tuple[str, str]]:
+    """Return the name and the body of each ``## [...]`` section of CHANGELOG.md.
+
+    The name is what the brackets hold, a version or ``Unreleased``; a body
+    may be empty.
+    """
+    lines = changelog.splitlines()
+    sections = []
+    for start, line in enumerate(lines):
+        if not (match := _SECTION.fullmatch(line)):
+            continue
+        end = next(
+            (
+                index
+                for index in range(start + 1, len(lines))
+                if _SECTION_END.match(lines[index])
+            ),
+            len(lines),
+        )
+        sections.append((match["version"], "\n".join(lines[start + 1 : end]).strip()))
+    return sections
+
+
 def changelog_section(changelog: str, version: str) -> str:
     """Return the body of the ``## [version]`` section of CHANGELOG.md."""
-    lines = changelog.splitlines()
-    start = next(
-        (
-            index
-            for index, line in enumerate(lines)
-            if (match := _SECTION.fullmatch(line)) and match["version"] == version
-        ),
+    body = next(
+        (body for name, body in changelog_sections(changelog) if name == version),
         None,
     )
-    if start is None:
+    if body is None:
         raise ReleaseError(
             f"CHANGELOG.md has no '## [{version}] - YYYY-MM-DD' section; "
             "rename [Unreleased] to it before tagging"
         )
-    end = next(
-        (
-            index
-            for index in range(start + 1, len(lines))
-            if _SECTION_END.match(lines[index])
-        ),
-        len(lines),
-    )
-    body = "\n".join(lines[start + 1 : end]).strip()
     if not body:
         raise ReleaseError(f"the CHANGELOG.md section for {version} is empty")
     return body
@@ -228,6 +248,38 @@ def release_notes(section: str, tag: str, repo: str) -> str:
         "Verify what you download before you run it, and not on the decoy "
         f"system: see [docs/verify-release.md]({guide}).\n"
     )
+
+
+def notes_size(notes: str) -> int:
+    """The size of release notes as the limit counts it, in UTF-8 bytes."""
+    return len(notes.encode("utf-8"))
+
+
+def check_notes_size(notes: str) -> None:
+    """Fail unless GitHub takes ``notes`` as the body of a release."""
+    size = notes_size(notes)
+    if size > RELEASE_BODY_LIMIT:
+        raise ReleaseError(
+            f"the release notes have {size} bytes, and GitHub takes at most "
+            f"{RELEASE_BODY_LIMIT} characters in a release body; shorten the "
+            "CHANGELOG.md section and leave the detail to the docs"
+        )
+
+
+def sections_notes_sizes(
+    changelog: str, version: str, repo: str
+) -> list[tuple[str, int]]:
+    """Return the size of the release notes of each CHANGELOG.md section.
+
+    A section named after a version gets the pointer of its own tag;
+    [Unreleased], whose tag is not known yet, gets the pointer of ``v`` plus
+    ``version``, the workspace version. An empty section has no notes: 0.
+    """
+    sizes = []
+    for name, body in changelog_sections(changelog):
+        tag = f"v{name}" if _VERSION.fullmatch(name) else f"v{version}"
+        sizes.append((name, notes_size(release_notes(body, tag, repo)) if body else 0))
+    return sizes
 
 
 def check_release(source: Path, tag: str) -> tuple[Release, str]:
@@ -468,11 +520,39 @@ def musl_vex(
 def _check(args: argparse.Namespace) -> int:
     release, section = check_release(args.source, args.tag)
     notes = release_notes(section, release.tag, args.repo)
+    check_notes_size(notes)
     args.notes.write_text(notes, encoding="utf-8")
     print(f"version={release.version}")
     print(f"prerelease={'true' if release.prerelease else 'false'}")
     kind = "prerelease" if release.prerelease else "release"
     print(f"{release.tag}: {kind} {release.version}", file=sys.stderr)
+    return 0
+
+
+def _notes_length(args: argparse.Namespace) -> int:
+    try:
+        cargo_toml = (args.source / "Cargo.toml").read_text(encoding="utf-8")
+        changelog = (args.source / "CHANGELOG.md").read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as err:
+        raise OSError(f"cannot read the changelog: {err}") from err
+    sizes = sections_notes_sizes(changelog, workspace_version(cargo_toml), args.repo)
+    if not sizes:
+        raise ReleaseError("CHANGELOG.md has no '## [...]' section")
+    too_long = [
+        f"[{name}] ({size} bytes)" for name, size in sizes if size > RELEASE_BODY_LIMIT
+    ]
+    for name, size in sizes:
+        print(
+            f"CHANGELOG.md [{name}]: release notes of {size} bytes, "
+            f"at most {RELEASE_BODY_LIMIT}",
+            file=sys.stderr,
+        )
+    if too_long:
+        raise ReleaseError(
+            f"the notes of CHANGELOG.md {', '.join(too_long)} exceed the "
+            f"{RELEASE_BODY_LIMIT} characters GitHub takes in a release body; "
+            "shorten the section and leave the detail to the docs"
+        )
     return 0
 
 
@@ -553,6 +633,15 @@ def main(argv: list[str] | None = None) -> int:
         "--notes", type=Path, required=True, help="where to write the notes"
     )
     check.set_defaults(run=_check)
+
+    length = sub.add_parser(
+        "notes-length", help="check that every changelog section fits a release"
+    )
+    length.add_argument(
+        "--source", type=Path, default=Path("."), help="checkout of the tree"
+    )
+    length.add_argument("--repo", required=True, help="OWNER/NAME on GitHub")
+    length.set_defaults(run=_notes_length)
 
     named = sub.add_parser(
         "sbom-release", help="print the version and tag the SBOM is written for"

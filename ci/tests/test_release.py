@@ -73,7 +73,8 @@ CYCLONEDX_SERIAL = re.compile(
     r"urn:uuid:[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}"
 )
 
-WORKFLOWS = Path(__file__).resolve().parents[2] / ".github" / "workflows"
+REPO = Path(__file__).resolve().parents[2]
+WORKFLOWS = REPO / ".github" / "workflows"
 # A step's use of actions/attest: the ref and the comment after it, which for
 # a pinned commit names its release ("# v4.2.2"), as Dependabot keeps it.
 ATTEST_USES = re.compile(
@@ -269,6 +270,126 @@ class ChangelogTest(unittest.TestCase):
         notes = release.release_notes("- One\n  entry.", "v1.0.0", "owner/nails")
         self.assertTrue(notes.startswith("- One entry.\n\n---"))
 
+    def test_sections_list_every_release_heading_with_its_body(self) -> None:
+        self.assertEqual(
+            [name for name, _ in release.changelog_sections(CHANGELOG)],
+            ["Unreleased", "0.3.0", "0.2.0"],
+        )
+        text = "## [Unreleased]\n\n## [1.0.0] - 2027-01-01\n\n- Done.\n"
+        self.assertEqual(
+            release.changelog_sections(text),
+            [("Unreleased", ""), ("1.0.0", "- Done.")],
+        )
+
+
+def notes_of(size: int, char: str = "x") -> str:
+    """Notes of ``size`` UTF-8 bytes made of ``char``."""
+    count, rest = divmod(size, len(char.encode("utf-8")))
+    return char * count + "x" * rest
+
+
+class NotesLengthTest(unittest.TestCase):
+    LIMIT = release.RELEASE_BODY_LIMIT
+
+    def test_limit_is_the_one_github_names(self) -> None:
+        self.assertEqual(self.LIMIT, 125_000)
+
+    def test_notes_up_to_the_limit_pass(self) -> None:
+        release.check_notes_size(notes_of(self.LIMIT))
+
+    def test_notes_over_the_limit_fail(self) -> None:
+        with self.assertRaisesRegex(ReleaseError, r"125001 bytes.*at most 125000"):
+            release.check_notes_size(notes_of(self.LIMIT + 1))
+
+    def test_characters_count_by_their_utf8_bytes(self) -> None:
+        notes = notes_of(self.LIMIT + 2, "\u00e9")
+        self.assertLess(len(notes), self.LIMIT)
+        with self.assertRaisesRegex(ReleaseError, "125002 bytes"):
+            release.check_notes_size(notes)
+
+    def test_each_section_is_measured_with_its_pointer(self) -> None:
+        sizes = dict(release.sections_notes_sizes(CHANGELOG, "0.4.0-dev", "o/n"))
+        self.assertEqual(set(sizes), {"Unreleased", "0.3.0", "0.2.0"})
+        unreleased = release.release_notes(
+            "### Added\n- Something not yet released.", "v0.4.0-dev", "o/n"
+        )
+        self.assertEqual(sizes["Unreleased"], len(unreleased.encode("utf-8")))
+        stable = release.release_notes(
+            "### Changed\n- Bumped the version.", "v0.2.0", "o/n"
+        )
+        self.assertEqual(sizes["0.2.0"], len(stable.encode("utf-8")))
+
+    def test_an_empty_section_has_no_notes(self) -> None:
+        text = "## [Unreleased]\n\n## [1.0.0] - 2027-01-01\n\n- Done.\n"
+        sizes = dict(release.sections_notes_sizes(text, "1.0.0", "o/n"))
+        self.assertEqual(sizes["Unreleased"], 0)
+
+    def test_wrapping_does_not_count(self) -> None:
+        wrapped = "- One\n  entry."
+        text = f"## [1.0.0]\n\n{wrapped}\n"
+        sizes = dict(release.sections_notes_sizes(text, "1.0.0", "o/n"))
+        notes = release.release_notes(wrapped, "v1.0.0", "o/n")
+        self.assertEqual(sizes["1.0.0"], len(notes.encode("utf-8")))
+        self.assertIn("- One entry.", notes)
+
+    def tree(self, changelog: str | None) -> Path:
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        (root / "Cargo.toml").write_text(CARGO_TOML.format(version="0.4.0-dev"))
+        if changelog is not None:
+            (root / "CHANGELOG.md").write_text(changelog)
+        return root
+
+    def run_command(self, root: Path) -> tuple[int, str, str]:
+        out, err = io.StringIO(), io.StringIO()
+        argv = ["notes-length", "--source", str(root), "--repo", "o/n"]
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = release.main(argv)
+        return code, out.getvalue(), err.getvalue()
+
+    def test_command_names_the_size_of_each_section(self) -> None:
+        code, out, err = self.run_command(self.tree(CHANGELOG))
+        self.assertEqual(code, 0)
+        self.assertEqual(out, "")
+        for name in ("Unreleased", "0.3.0", "0.2.0"):
+            self.assertIn(f"CHANGELOG.md [{name}]: release notes of ", err)
+
+    def test_command_fails_on_a_section_too_long(self) -> None:
+        entry = "- " + "word " * 20 + "\n"
+        long = entry * (self.LIMIT // len(entry) + 1)
+        changelog = CHANGELOG.replace("- Something not yet released.\n", long).replace(
+            "- The archive name.\n", long
+        )
+        code, _, err = self.run_command(self.tree(changelog))
+        self.assertEqual(code, 1)
+        self.assertRegex(
+            err, r"notes of CHANGELOG.md \[Unreleased\] \(\d+ bytes\), \[0.3.0\]"
+        )
+        self.assertNotIn("[0.2.0] (", err)
+
+    def test_command_takes_an_empty_unreleased_section(self) -> None:
+        changelog = CHANGELOG.replace("### Added\n- Something not yet released.\n", "")
+        code, _, err = self.run_command(self.tree(changelog))
+        self.assertEqual(code, 0)
+        self.assertIn("CHANGELOG.md [Unreleased]: release notes of 0 bytes", err)
+
+    def test_command_without_sections_fails(self) -> None:
+        code, _, err = self.run_command(self.tree("# Changelog\n"))
+        self.assertEqual(code, 1)
+        self.assertIn("no '## [...]' section", err)
+
+    def test_command_without_a_changelog_is_exit_2(self) -> None:
+        code, _, err = self.run_command(self.tree(None))
+        self.assertEqual(code, 2)
+        self.assertIn("cannot read the changelog", err)
+
+    def test_every_section_of_the_repository_fits_a_release(self) -> None:
+        changelog = (REPO / "CHANGELOG.md").read_text(encoding="utf-8")
+        version = release.workspace_version((REPO / "Cargo.toml").read_text())
+        repo = "WitteShadovv/nails"
+        for name, size in release.sections_notes_sizes(changelog, version, repo):
+            with self.subTest(section=name):
+                self.assertLessEqual(size, self.LIMIT)
+
 
 class CheckCommandTest(unittest.TestCase):
     def tree(self, version: str, lock_version: str | None = None) -> Path:
@@ -319,6 +440,18 @@ class CheckCommandTest(unittest.TestCase):
         code, _, err, _ = self.run_check(self.tree("0.4.0"), "v0.4.0")
         self.assertEqual(code, 1)
         self.assertIn("no '## [0.4.0]", err)
+
+    def test_notes_too_long_for_a_release_fail_before_writing(self) -> None:
+        root = self.tree("0.3.0")
+        entry = "- " + "word " * 20 + "\n"
+        long = entry * (release.RELEASE_BODY_LIMIT // len(entry) + 1)
+        changelog = CHANGELOG.replace("- The archive name.\n", long)
+        (root / "CHANGELOG.md").write_text(changelog)
+        code, out, err, notes = self.run_check(root, "v0.3.0")
+        self.assertEqual(code, 1)
+        self.assertEqual(out, "")
+        self.assertIn("GitHub takes at most 125000 characters", err)
+        self.assertFalse(notes.exists())
 
     def test_missing_input_is_exit_2(self) -> None:
         root = self.tree("0.3.0")

@@ -394,9 +394,11 @@ e2e-disk-forensics:
 
 # --- Docs ---
 
-# Fail when docs/ci.md does not list every workflow (and no stale one).
+# Fail when docs/ci.md does not list every workflow (and no stale one), or a
+# CHANGELOG.md section is too long for the notes of a GitHub release.
 docs-check:
     python3 ci/docs_check.py
+    python3 -m ci.release notes-length --repo WitteShadovv/nails
 
 # --- Flaky-test detection ---
 

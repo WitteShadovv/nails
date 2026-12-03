@@ -37,7 +37,9 @@ drafts the GitHub release. Publishing the draft is the only manual step after th
    their SVGs. [docs/assets/README.md](docs/assets/README.md) has the details.
 3. **Write the changelog.** In `CHANGELOG.md`, rename `## [Unreleased]` to
    `## [X.Y.Z] - YYYY-MM-DD` and open a new, empty `## [Unreleased]` above it. That section
-   becomes the release notes word for word, so write it for users.
+   becomes the release notes word for word, so write it for users. GitHub takes at most 125,000
+   characters in a release body: `just docs-check` and the `docs-check` job fail a longer section.
+   Keep each entry to what a user sees and must do, and leave the detail to the docs it names.
 4. **Merge** the pull request into `main` once `gate` and `e2e-result` are green.
 5. **Wait for the runs on `main`.** The push of the merge commit starts `ci.yml`, whose `sbom`
    job writes and checks the SBOM as the release run will, and `e2e.yml`.

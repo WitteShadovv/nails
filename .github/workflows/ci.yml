@@ -524,8 +524,9 @@ jobs:
       - name: Check SPDX/REUSE licensing
         run: nix develop --command reuse lint
 
-  # The cheap documentation gate: link-check the Markdown and reject retired
-  # names. No build, so it stays in the fast lane and runs on docs-only changes.
+  # The cheap documentation gate: link-check the Markdown, reject retired names
+  # and keep each changelog section short enough for the notes of a release.
+  # No build, so it stays in the fast lane and runs on docs-only changes.
   docs-check:
     name: docs-check
     needs: changes
@@ -538,6 +539,12 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+
+      # A section becomes the body of a GitHub release word for word, and
+      # GitHub refuses one over 125,000 characters: the release run would fail
+      # at its last job, after the tag is pushed.
+      - name: Check that each changelog section fits a release
+        run: python3 -m ci.release notes-length --repo "$GITHUB_REPOSITORY"
 
       # lychee comes from the flake's pinned nixpkgs, the same build the dev
       # shell uses (install-action has no lychee and must not fall back).
