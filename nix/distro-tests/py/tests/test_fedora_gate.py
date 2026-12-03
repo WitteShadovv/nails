@@ -3,15 +3,39 @@ Fedora decoy, that run without a VM."""
 
 from __future__ import annotations
 
+import base64
 import contextlib
+import gzip
 import hashlib
 import io
+import os
+import shlex
+import shutil
+import subprocess
 import tempfile
 import unittest
+import zlib
 from typing import Any
 
 import fedora_gate as fg
 import selinux_gate as sg
+
+# The update state of a decoy whose /etc and /var follow /usr.
+CURRENT = "/etc current; /var current"
+
+
+def settled(run: fg.Gate) -> fg.Gate:
+    """``run`` with every switch of its disk and /run listings taken in one
+    update state, and the same names before and after each."""
+    labels = {*run.disk, *run.runs}
+    run.update_states = dict.fromkeys(labels, CURRENT)
+    run.names = {label: ({"/etc"}, {"/etc"}) for label in labels}
+    return run
+
+
+# The folder every gate of these tests writes its results in, removed when
+# the tests end.
+SCRATCH = tempfile.TemporaryDirectory(prefix="gate-test-")
 
 
 def gate(**settings: Any) -> fg.Gate:
@@ -21,7 +45,7 @@ def gate(**settings: Any) -> fg.Gate:
         None,
         None,
         {"image": "fedora-44", **settings},
-        tempfile.mkdtemp(prefix="gate-test-"),
+        tempfile.mkdtemp(prefix="gate-test-", dir=SCRATCH.name),
     )
 
 
@@ -386,21 +410,216 @@ class DecoyDiskTest(unittest.TestCase):
         self.assertEqual([c["passed"] for c in judged], [False])
         self.assertIn("no control", judged[0]["detail"])
 
-    def test_judges_each_way_back_against_every_control(self) -> None:
+    @staticmethod
+    def judged(
+        disk: dict[str, set[str]],
+        states: dict[str, str],
+        names: dict[str, tuple[set[str] | None, set[str] | None]] | None = None,
+    ) -> fg.Gate:
         run = gate()
-        run.disk = {
-            "control-1": {"/var/a"},
-            "way-back-1": {"/var/a", "/var/b"},
-            "control-2": {"/var/b"},
-            "way-back-2": {"/var/a", "/etc/label"},
-        }
+        run.disk = disk
+        run.update_states = states
+        run.names = (
+            names
+            if names is not None
+            else {label: ({"/etc"}, {"/etc"}) for label in disk}
+        )
         quiet(run.judge_disk)
-        judged = [c for c in run.checks if "decoy disk changed" in c["name"]]
+        run.checks = [c for c in run.checks if "decoy disk changed" in c["name"]]
+        return run
+
+    def test_judges_each_way_back_against_every_control(self) -> None:
+        run = self.judged(
+            {
+                "control-1": {"/var/a"},
+                "way-back-1": {"/var/a", "/var/b"},
+                "control-2": {"/var/b"},
+                "way-back-2": {"/var/a", "/etc/label"},
+            },
+            dict.fromkeys(
+                ("control-1", "way-back-1", "control-2", "way-back-2"), CURRENT
+            ),
+        )
         self.assertEqual(
-            [(c["name"].split(":")[0], c["passed"]) for c in judged],
+            [(c["name"].split(":")[0], c["passed"]) for c in run.checks],
             [("way back 1", True), ("way back 2", False)],
         )
-        self.assertIn("/etc/label", judged[1]["detail"])
+        self.assertIn("/etc/label", run.checks[1]["detail"])
+
+    def test_a_control_of_another_update_state_excuses_nothing(self) -> None:
+        # As on arch-boxes before the fix: pacman left an update pending
+        # right before the first plain soft-reboot, which brought /etc and
+        # /var up to date; the way back's entry had none pending.
+        update = {"/etc", "/etc/ld.so.cache", "/etc/.updated", "/var", "/var/.updated"}
+        disk = {
+            "control-1": {"/var/lib/systemd/random-seed", *update},
+            "way-back-1": {"/var/lib/systemd/random-seed", *update},
+            "control-2": {"/var/lib/systemd/random-seed"},
+        }
+        states = {
+            "control-1": "/etc pending; /var pending",
+            "way-back-1": CURRENT,
+            "control-2": CURRENT,
+        }
+        run = self.judged(disk, states)
+        self.assertFalse(run.checks[0]["passed"])
+        for path in update:
+            self.assertIn(path, run.checks[0]["detail"])
+        # In the same state, the control's changes count.
+        run = self.judged(disk, {**states, "way-back-1": states["control-1"]})
+        self.assertTrue(run.checks[0]["passed"])
+        # No control of the way back's state judges nothing.
+        run = self.judged(
+            {"control-1": disk["control-1"], "way-back-1": disk["way-back-1"]},
+            {"control-1": states["control-1"], "way-back-1": CURRENT},
+        )
+        self.assertFalse(run.checks[0]["passed"])
+        self.assertIn("update state", run.checks[0]["detail"])
+
+    def test_an_unknown_update_state_matches_none(self) -> None:
+        self.assertFalse(
+            fg.same_state("/etc unknown; /var current", "/etc unknown; /var current")
+        )
+        self.assertFalse(fg.same_state(None, CURRENT))
+        self.assertTrue(fg.same_state(CURRENT, CURRENT))
+        self.assertEqual(
+            fg.update_state("/etc pending\n/var current\n"),
+            "/etc pending; /var current",
+        )
+        self.assertEqual(fg.update_state("/etc pending"), "/etc pending; /var unknown")
+        self.assertEqual(fg.update_state("oops"), "/etc unknown; /var unknown")
+        self.assertIn("ConditionNeedsUpdate=$d", fg.NEEDS_UPDATE)
+
+    def test_a_deletion_shows_where_its_folder_s_times_do_not(self) -> None:
+        # A plain soft-reboot changes /var's own times, so a file deleted
+        # directly in /var shows only as a name gone.
+        disk = {"control-1": {"/var"}, "way-back-1": {"/var"}}
+        states = dict.fromkeys(disk, CURRENT)
+        names: dict[str, tuple[set[str] | None, set[str] | None]] = {
+            "control-1": ({"/var", "/var/a", "/var/tmp/x"}, {"/var", "/var/a"}),
+            "way-back-1": ({"/var", "/var/a", "/var/tmp/x"}, {"/var", "/var/tmp/x"}),
+        }
+        run = self.judged(disk, states, names)
+        self.assertFalse(run.checks[0]["passed"])
+        self.assertIn("/var/a", run.checks[0]["detail"])
+        # A name a plain soft-reboot also takes away is no sign of the session.
+        names["way-back-1"] = ({"/var", "/var/a", "/var/tmp/x"}, {"/var", "/var/a"})
+        self.assertTrue(self.judged(disk, states, names).checks[0]["passed"])
+        # Names the gate could not read judge nothing.
+        names["way-back-1"] = (None, {"/var"})
+        run = self.judged(disk, states, names)
+        self.assertFalse(run.checks[0]["passed"])
+        self.assertIn("names not read", run.checks[0]["detail"])
+
+    def test_reads_the_names_packed(self) -> None:
+        listing = "/\n/etc\n/etc/x\n/nix/store\n/var/log/wtmp\nfind: gone\n"
+        packed = base64.b64encode(gzip.compress(listing.encode())).decode()
+
+        class Vm:
+            def __init__(self, out: str, status: int = 0) -> None:
+                self.out, self.status = out, status
+
+            def execute(self, cmd: str, timeout: int = 900) -> tuple[int, str]:
+                return self.status, self.out
+
+            def succeed(self, cmd: str) -> str:
+                return "/ btrfs\n/nix/store 9p\n"
+
+        run = gate()
+        run.vm = Vm(packed + "\n")
+        self.assertEqual(run.disk_names("before-1"), {"/", "/etc", "/etc/x"})
+        self.assertEqual(run.facts["disk-names-before-1"], 3)
+        for vm in (Vm(packed[:-8]), Vm("not base64!"), Vm(packed, 1)):
+            run.vm = vm
+            self.assertIsNone(run.disk_names("after-1"))
+
+    def test_a_name_another_state_s_control_took_away_still_counts(self) -> None:
+        disk = {"control-1": {"/var"}, "control-2": {"/var"}, "way-back-1": {"/var"}}
+        states = {
+            "control-1": "/etc pending; /var pending",
+            "control-2": CURRENT,
+            "way-back-1": CURRENT,
+        }
+        names: dict[str, tuple[set[str] | None, set[str] | None]] = {
+            "control-1": ({"/var", "/var/a"}, {"/var"}),
+            "control-2": ({"/var"}, {"/var"}),
+            "way-back-1": ({"/var", "/var/a"}, {"/var"}),
+        }
+        run = self.judged(disk, states, names)
+        self.assertFalse(run.checks[0]["passed"])
+        self.assertIn("/var/a", run.checks[0]["detail"])
+
+    def test_a_corrupt_payload_is_read_again(self) -> None:
+        good = gzip.compress(b"/\n/etc\n")
+        corrupt = None
+        for at in range(10, len(good) - 8):
+            data = bytearray(good)
+            data[at] ^= 0xFF
+            try:
+                gzip.decompress(bytes(data))
+            except zlib.error:
+                corrupt = bytes(data)
+                break
+            except Exception:  # noqa: BLE001 - only a zlib.error is wanted
+                continue
+        assert corrupt is not None
+        outs = [base64.b64encode(corrupt).decode(), base64.b64encode(good).decode()]
+
+        class Vm:
+            def execute(self, cmd: str, timeout: int = 900) -> tuple[int, str]:
+                return 0, outs.pop(0)
+
+            def succeed(self, cmd: str) -> str:
+                return "/ btrfs\n"
+
+        run = gate()
+        run.vm = Vm()
+        self.assertEqual(run.disk_names("before-1"), {"/", "/etc"})
+        self.assertIn("error", str(run.facts["disk-names-before-1"]["failed reads"]))
+
+    def test_a_rerun_whose_quiet_listing_was_not_read_explains_nothing(
+        self,
+    ) -> None:
+        before, rerun, after = fg.RERUN_PARTS
+        read = (
+            f"{before}\n/etc/noise\n{rerun}\n/var/lib/unit/state\n/etc/noise\n"
+            f"{after}\n/var/lib/other/x\n"
+        )
+        self.assertEqual(fg.rerun_changes(read), ["/var/lib/unit/state"])
+        # A walk error in any of the three listings, the quiet time before
+        # the run, the run itself or the quiet time after it, explains nothing.
+        for part in fg.RERUN_PARTS:
+            out = read.replace(f"{part}\n", f"{part}\n{fg.WALK_ERROR} /var\n")
+            self.assertEqual(fg.rerun_changes(out), [], part)
+
+    def test_a_mount_not_read_fails_the_way_back(self) -> None:
+        disk = {"control-1": {"/var"}, "way-back-1": {"/var"}}
+        run = gate()
+        run.disk = disk
+        run.update_states = dict.fromkeys(disk, CURRENT)
+        run.names = {label: ({"/etc"}, {"/etc"}) for label in disk}
+        for failures in ({"control-1": ["/home"]}, {"way-back-1": ["/home"]}):
+            run.checks = []
+            run.walk_failures = failures
+            quiet(run.judge_disk)
+            judged = [c for c in run.checks if "decoy disk changed" in c["name"]]
+            self.assertEqual([c["passed"] for c in judged], [False], failures)
+            self.assertIn("/home", judged[0]["detail"])
+
+    def test_the_listing_records_a_mount_not_read(self) -> None:
+        run = gate()
+        run.fact = lambda label, cmd, timeout=300, again=False: (  # type: ignore[method-assign]
+            "/etc/x\ngate-walk-error /home"
+        )
+        run.other_mounts = lambda: []  # type: ignore[method-assign]
+        self.assertEqual(run.disk_changes("way-back-1", "1"), {"/etc/x"})
+        self.assertEqual(run.walk_failures, {"way-back-1": ["/home"]})
+
+    def test_names_gone(self) -> None:
+        self.assertEqual(
+            fg.gone_names({"/a", "/b", "/c"}, {"/a"}, [({"/b"}, set())]), ["/c"]
+        )
+        self.assertEqual(fg.gone_names({"/a"}, {"/a", "/new"}, []), [])
 
 
 # What DECOY_TIMERS printed after a way back on Fedora 45: unbound-anchor's
@@ -675,7 +894,7 @@ class DecoyTimersTest(unittest.TestCase):
         }
         run.timers = {"way-back-1": way_back_timers()}
         run.facts["carried-1"] = {"switchUs": TIMERS_SWITCH_US}
-        quiet(run.judge_disk)
+        quiet(settled(run).judge_disk)
         self.assertEqual([c["passed"] for c in run.checks], [True, True], run.checks)
 
     def test_a_write_beside_the_timer_runs_still_fails(self) -> None:
@@ -686,7 +905,7 @@ class DecoyTimersTest(unittest.TestCase):
         }
         run.timers = {"way-back-1": way_back_timers()}
         run.facts["carried-1"] = {"switchUs": TIMERS_SWITCH_US}
-        quiet(run.judge_disk)
+        quiet(settled(run).judge_disk)
         self.assertEqual([c["passed"] for c in run.checks], [False, True])
         self.assertIn("'not in a control': ['/etc/x']", run.checks[0]["detail"])
 
@@ -705,6 +924,685 @@ BLIND = (
     "the decoy filesystem compresses file contents, so a leaked canary may be "
     "stored compressed, which this raw plaintext scan cannot match"
 )
+
+
+class PartitionTest(unittest.TestCase):
+    LISTING = (
+        "/dev/vda1 digest-of-vda1\n"
+        "/dev/vda2 digest-of-vda2\n"
+        "/dev/vda3 mounted\n"
+        "/dev/vda4 swap\n"
+    )
+
+    def test_reads_each_partition(self) -> None:
+        self.assertEqual(
+            fg.partition_hashes(self.LISTING + "no disk under x\n"),
+            {
+                "/dev/vda1": "digest-of-vda1",
+                "/dev/vda2": "digest-of-vda2",
+                "/dev/vda3": "mounted",
+                "/dev/vda4": "swap",
+            },
+        )
+
+    def test_a_partition_that_changed_or_was_mounted_since(self) -> None:
+        before = fg.partition_hashes(self.LISTING)
+        self.assertEqual(fg.partition_problems(before, before), [])
+        after = {**before, "/dev/vda1": "00", "/dev/vda2": "mounted"}
+        del after["/dev/vda4"]
+        self.assertEqual(
+            fg.partition_problems(before, after),
+            [
+                "/dev/vda1 holds other bytes than before the entry",
+                "/dev/vda2 was not mounted before the entry and is mounted now",
+            ],
+        )
+        self.assertEqual(
+            fg.partition_problems(before, {}),
+            ["/dev/vda1 is gone", "/dev/vda2 is gone"],
+        )
+
+
+class StreamTest(unittest.TestCase):
+    LISTING = (
+        "journald 230\n"
+        "held 18406\n"
+        "held 18759\n"
+        "held 2001\n"
+        "file 10:18406 systemd-logind.service active\n"
+        "file 10:18759 overlay-runtime-boot.service active\n"
+        "file 10:1999 dbus-broker.service active\n"
+        "file 10:2001 - -\n"
+    )
+
+    def test_a_stream_of_a_unit_of_the_decoy_s_that_runs(self) -> None:
+        self.assertEqual(
+            fg.stream_problems(self.LISTING, ("overlay-runtime",)),
+            {
+                "f /run/systemd/journal/streams/10:18759": (
+                    "it is NAILS's overlay-runtime-boot.service"
+                ),
+                "f /run/systemd/journal/streams/10:1999": (
+                    "the decoy's journald holds no such stream"
+                ),
+                "f /run/systemd/journal/streams/10:2001": "it names no unit",
+            },
+        )
+        stopped = "held 5\nfile 10:5 gate-late.service inactive\n"
+        self.assertEqual(
+            list(fg.stream_problems(stopped).values()),
+            ["its unit gate-late.service does not run (inactive)"],
+        )
+
+    def test_the_shape_of_a_stream_excuses_none(self) -> None:
+        streams = "f /run/systemd/journal/streams"
+        run = gate()
+        run.update_states = {"control-1": CURRENT, "way-back-1": CURRENT}
+        run.runs = {
+            "control-1": (set(), {f"{streams}/10:1"}),
+            "way-back-1": (set(), {f"{streams}/10:2", f"{streams}/10:3"}),
+        }
+        listed = {f"{streams}/10:2", f"{streams}/10:3"}
+        run.streams = {
+            1: {"listed": listed, "problems": {f"{streams}/10:3": "it names no unit"}}
+        }
+        quiet(run.judge_run)
+        self.assertFalse(run.checks[0]["passed"])
+        self.assertEqual(run.facts["run-residue-way-back-1"], [f"{streams}/10:3"])
+        # A stream file the reading did not list is left too.
+        run.checks = []
+        run.streams = {1: {"listed": {f"{streams}/10:3"}, "problems": {}}}
+        quiet(run.judge_run)
+        self.assertEqual(run.facts["run-residue-way-back-1"], [f"{streams}/10:2"])
+        # Streams the gate could not read are all left.
+        run.checks = []
+        run.streams = {1: None}
+        quiet(run.judge_run)
+        self.assertEqual(
+            run.facts["run-residue-way-back-1"], [f"{streams}/10:2", f"{streams}/10:3"]
+        )
+
+
+# The bash the stubs run with: the build sandbox has no /usr/bin/env.
+BASH = shutil.which("bash") or "/bin/sh"
+
+
+def guest(script: str, stubs: dict[str, str], tmp: str) -> str:
+    """What ``script`` prints under bash with the commands of ``stubs`` (name:
+    the body of a bash script) put first on the PATH: a guest command of the
+    gate run against a stand-in of the guest."""
+    bin_dir = os.path.join(tmp, "bin")
+    os.makedirs(bin_dir, exist_ok=True)
+    for name, body in stubs.items():
+        path = os.path.join(bin_dir, name)
+        with open(path, "w", encoding="utf-8") as handle:
+            handle.write(f"#!{BASH}\n{body}\n")
+        os.chmod(path, 0o755)
+    env = {**os.environ, "PATH": bin_dir + os.pathsep + os.environ["PATH"]}
+    done = subprocess.run(
+        [BASH, "-c", script], capture_output=True, text=True, env=env, timeout=60
+    )
+    return done.stdout
+
+
+class GuestCommandTest(unittest.TestCase):
+    """The guest commands of the way back's new reads, run against stubs of
+    the tools they call, so that a change in what they print shows here."""
+
+    def setUp(self) -> None:
+        holder = tempfile.TemporaryDirectory(prefix="gate-guest-")
+        self.addCleanup(holder.cleanup)
+        self.tmp = holder.name
+
+    def test_needs_update_reads_systemd_s_verdict(self) -> None:
+        verdict = (
+            'case "$2" in *=/etc) echo "Conditions succeeded." >&2 ;; '
+            '*=/var) echo "Conditions failed." >&2 ;; esac'
+        )
+        out = guest(fg.NEEDS_UPDATE, {"systemd-analyze": verdict}, self.tmp)
+        self.assertEqual(fg.update_state(out), "/etc pending; /var current")
+        swapped = verdict.replace("/etc)", "/x)").replace("/var)", "/etc)")
+        out = guest(fg.NEEDS_UPDATE, {"systemd-analyze": swapped}, self.tmp)
+        self.assertEqual(fg.update_state(out), "/etc current; /var unknown")
+        out = guest(fg.NEEDS_UPDATE, {"systemd-analyze": "echo oops >&2"}, self.tmp)
+        self.assertEqual(fg.update_state(out), "/etc unknown; /var unknown")
+
+    def test_partitions_reads_the_bytes_of_one_nothing_mounts(self) -> None:
+        parts = [os.path.join(self.tmp, f"vda{i}") for i in (1, 2, 3)]
+        for i, part in enumerate(parts):
+            with open(part, "wb") as handle:
+                handle.write(bytes([i]) * 4096)
+        root = parts[2]
+        findmnt = (
+            f'if [ "$1" = -nvo ]; then echo {root}; exit 0; fi; '
+            f'if [ "$2" = -S ]; then [ "$3" = {root} ]; exit; fi'
+        )
+        lsblk = (
+            'case "$1" in -nro) if [ "$2" = PKNAME ]; then echo vda; '
+            f'elif [ "$3" = {root} ]; then echo /; fi ;; '
+            f'-nrpo) printf "%s part\\n" {" ".join(parts)}; echo /dev/vda disk ;; esac'
+        )
+        out = guest(fg.PARTITIONS, {"findmnt": findmnt, "lsblk": lsblk}, self.tmp)
+        expected = {}
+        for part in parts[:2]:
+            with open(part, "rb") as handle:
+                expected[part] = hashlib.sha256(handle.read()).hexdigest()
+        self.assertEqual(fg.partition_hashes(out), {**expected, root: "mounted"})
+
+    def test_journal_streams_lists_each_stream_with_its_unit(self) -> None:
+        streams = os.path.join(self.tmp, "streams")
+        fds = os.path.join(self.tmp, "fd")
+        os.makedirs(streams)
+        os.makedirs(fds)
+        os.symlink("socket:[18406]", os.path.join(fds, "3"))
+        os.symlink("/dev/null", os.path.join(fds, "4"))
+        with open(os.path.join(streams, "10:18406"), "w", encoding="utf-8") as f:
+            f.write("PRIORITY=6\nUNIT=systemd-logind.service\n")
+        with open(os.path.join(streams, "10:999"), "w", encoding="utf-8") as f:
+            f.write("PRIORITY=6\n")
+        script = fg.JOURNAL_STREAMS.replace(fg.STREAMS_DIR, streams).replace(
+            "/proc/$pid/fd", fds
+        )
+        systemctl = 'case "$3" in MainPID) echo 77 ;; ActiveState) echo active ;; esac'
+        out = guest(script, {"systemctl": systemctl}, self.tmp)
+        entry = f"f {fg.STREAMS_DIR}/10:18406"
+        other = f"f {fg.STREAMS_DIR}/10:999"
+        self.assertEqual(fg.stream_listed(out), {entry, other})
+        self.assertEqual(
+            fg.stream_problems(out),
+            {other: "the decoy's journald holds no such stream"},
+        )
+
+    # Mounts of other filesystems named with glob characters, each beside an
+    # unmounted folder its pattern would match: the walk must leave out the
+    # mount and read the folder. nsub is a btrfs subvolume of its own device
+    # that nothing mounts, which "n*" would match.
+    OTHERS = ("oth[e]r", "a*", "q?", "[b]", "n*")
+    SIBLINGS = ("ab", "qx", "b", "nsub")
+
+    def disk_tree(self) -> tuple[str, dict[str, str]]:
+        """A disk mount with a nested folder, a bind of the same filesystem
+        and other filesystems mounted below it (:data:`OTHERS`), and the stubs
+        that list them: findmnt, stat giving each other filesystem and nsub a
+        device of their own, and find writing down how it was called before
+        it runs."""
+        top = os.path.join(self.tmp, "root")
+        folders = ("var/lib/machines/deep", "srv/bind", *self.OTHERS, *self.SIBLINGS)
+        for folder in folders:
+            os.makedirs(os.path.join(top, folder))
+        open(os.path.join(top, "var/lib/machines/deep/file"), "w").close()
+        open(os.path.join(top, "srv/bind/kept"), "w").close()
+        for name in self.OTHERS:
+            open(os.path.join(top, name, "not-mine"), "w").close()
+        for name in self.SIBLINGS:
+            open(os.path.join(top, name, "file"), "w").close()
+        bind = os.path.join(top, "srv/bind")
+        others = [os.path.join(top, name) for name in self.OTHERS]
+        listed = " ".join(shlex.quote(o) for o in others)
+        findmnt = (
+            f'if [ "$3" = TARGET ]; then printf "%s\\n" {top} {listed} {bind}; '
+            f'else echo "{top} btrfs"; '
+            + "".join(f'echo {shlex.quote(o + " tmpfs")}; ' for o in others)
+            + f'echo "{bind} btrfs"; fi'
+        )
+        real_stat, real_find = shutil.which("stat"), shutil.which("find")
+        elsewhere = [*others, os.path.join(top, "nsub")]
+        stat = (
+            'case "$3" in '
+            + "|".join(shlex.quote(o) for o in elsewhere)
+            + f') echo 999999 ;; *) exec {real_stat} "$@" ;; esac'
+        )
+        find = f'echo "$@" >> {self.tmp}/find-calls; exec {real_find} "$@"'
+        self.bind = bind
+        return top, {"findmnt": findmnt, "stat": stat, "find": find}
+
+    def as_gate_bind(self, script: str) -> str:
+        """``script`` with the tree's bind as the gate's own bind, which it
+        reads only through the mount it binds."""
+        return script.replace(fg.UTAB_BIND, self.bind)
+
+    def find_calls(self) -> str:
+        with open(f"{self.tmp}/find-calls", encoding="utf-8") as handle:
+            return handle.read()
+
+    def test_the_names_reach_every_depth_and_no_other_filesystem(self) -> None:
+        top, stubs = self.disk_tree()
+        out = guest(self.as_gate_bind(fg.names_command()), stubs, self.tmp)
+        names = gzip.decompress(base64.b64decode(out.strip())).decode().split("\n")
+        self.assertIn(f"{top}/var/lib/machines/deep/file", names)
+        self.assertIn(f"{top}/srv/bind/kept", names)
+        self.assertIn(top, names)
+        self.assertFalse([n for n in names if n.endswith("/not-mine")], names)
+        for sibling in self.SIBLINGS:
+            self.assertIn(f"{top}/{sibling}/file", names)
+        # The bind is read through its mount alone.
+        starts = [line.split()[0] for line in self.find_calls().splitlines()]
+        self.assertEqual(starts, [top])
+        # find crosses devices itself, as -xdev would stop at a btrfs
+        # subvolume nested in the mount.
+        self.assertNotIn("-xdev", self.find_calls())
+
+    def test_the_changes_reach_every_depth_and_no_other_filesystem(self) -> None:
+        top, stubs = self.disk_tree()
+        out = guest(self.as_gate_bind(fg.disk_listing("1")), stubs, self.tmp)
+        self.assertIn(f"{top}/var/lib/machines/deep/file", out.splitlines())
+        self.assertIn(f"{top}/srv/bind/kept", out.splitlines())
+        self.assertNotIn("not-mine", out)
+        for sibling in self.SIBLINGS:
+            self.assertIn(f"{top}/{sibling}/file", out.splitlines())
+        self.assertNotIn("-xdev", self.find_calls())
+        self.assertNotIn("-path / ", self.find_calls())
+
+    def test_the_root_is_read_and_other_devices_left_out(self) -> None:
+        calls = f"{self.tmp}/find-calls"
+        findmnt = (
+            'if [ "$3" = TARGET ]; then printf "%s\\n" / /proc /srv/same; '
+            'else echo "/ btrfs"; echo "/proc proc"; fi'
+        )
+        stat = 'case "$3" in /|/srv/same) echo 30 ;; /proc) echo 4 ;; *) exit 1 ;; esac'
+        find = f'echo "$@" >> {calls}'
+        stubs = {"findmnt": findmnt, "stat": stat, "find": find}
+        out = guest(fg.disk_listing("1"), stubs, self.tmp)
+        self.assertEqual(fg.walk_errors(out), [])
+        with open(calls, encoding="utf-8") as handle:
+            args = handle.read().split()
+        self.assertEqual(args[0], "/")
+        self.assertIn("/proc", args)
+        self.assertNotIn("/srv/same", args)
+        self.assertEqual(args.count("-path"), 1)
+
+    def test_a_device_it_cannot_read_fails_the_reading(self) -> None:
+        top, stubs = self.disk_tree()
+        stubs["stat"] = 'case "$3" in *oth*) exit 1 ;; *) echo 7 ;; esac'
+        out = guest(self.as_gate_bind(fg.disk_listing("1")), stubs, self.tmp)
+        self.assertEqual(fg.walk_errors(out), [f"{top}/oth[e]r"])
+        # The names it read of the rest are not taken either.
+        packed = guest(self.as_gate_bind(fg.names_command()), stubs, self.tmp)
+        listed = gzip.decompress(base64.b64decode(packed.strip())).decode()
+        self.assertIn(f"{top}/var/lib/machines/deep/file", listed)
+        # Where stat of the mount itself fails, the walk says so and reads
+        # nothing of it, its bind included.
+        stubs["stat"] = f'[ "$3" = {top} ] && exit 1; echo 7'
+        out = guest(self.as_gate_bind(fg.disk_listing("1")), stubs, self.tmp)
+        self.assertEqual(fg.walk_errors(out), [top])
+        self.assertNotIn(f"{top}/srv/bind/kept", out)
+
+        class Vm:
+            def execute(self, cmd: str, timeout: int = 900) -> tuple[int, str]:
+                return 0, packed
+
+            def succeed(self, cmd: str) -> str:
+                return ""
+
+        run = gate()
+        run.vm = Vm()
+        self.assertIsNone(run.disk_names("after-1"))
+
+    def test_automounts_looks_up_each_automount_point_of_the_disks(self) -> None:
+        calls = f"{self.tmp}/ls-calls"
+        findmnt = (
+            'if [ "$3" = autofs ]; then printf "%s\\n" /efi /proc/sys/fs/binfmt_misc; '
+            'elif [ "$3" = FSTYPE ]; then printf "autofs\\nvfat\\n"; fi'
+        )
+        ls = f'echo "$@" >> {calls}'
+        out = guest(fg.AUTOMOUNTS, {"findmnt": findmnt, "ls": ls}, self.tmp)
+        self.assertEqual(fg.automounts_mounted(out), {"/efi": "vfat"})
+        with open(calls, encoding="utf-8") as handle:
+            self.assertEqual(handle.read().split(), ["/efi"])
+
+    def test_fat_files_hashes_every_file(self) -> None:
+        top = os.path.join(self.tmp, "efi")
+        os.makedirs(os.path.join(top, "EFI/BOOT"))
+        with open(os.path.join(top, "EFI/BOOT/BOOTX64.EFI"), "wb") as handle:
+            handle.write(b"loader")
+        findmnt = f'echo "{top} vfat"; echo "/ btrfs"'
+        found = fg.fat_files(guest(fg.FAT_FILES, {"findmnt": findmnt}, self.tmp))
+        self.assertEqual(
+            found,
+            {
+                top: {
+                    top: "dir",
+                    f"{top}/EFI": "dir",
+                    f"{top}/EFI/BOOT": "dir",
+                    f"{top}/EFI/BOOT/BOOTX64.EFI": hashlib.sha256(
+                        b"loader"
+                    ).hexdigest(),
+                }
+            },
+        )
+
+    def test_record_sizes_reads_each_file(self) -> None:
+        script = fg.RECORD_SIZES
+        for path in fg.RECORD_PATHS:
+            script = script.replace(path + " ", self.tmp + path + " ", 1).replace(
+                path + ";", self.tmp + path + ";", 1
+            )
+        os.makedirs(self.tmp + "/var/log")
+        os.makedirs(self.tmp + "/var/lib/lastlog")
+        with open(self.tmp + "/var/log/wtmp", "wb") as handle:
+            handle.write(b"x" * 384)
+        with open(self.tmp + "/var/lib/lastlog/lastlog2.db", "wb") as handle:
+            handle.write(b"x" * 10)
+        self.assertEqual(
+            fg.record_sizes(guest(script, {}, self.tmp)),
+            {
+                self.tmp + "/var/log/wtmp": 384,
+                self.tmp + "/var/lib/lastlog/lastlog2.db": 10,
+            },
+        )
+
+
+class FatAndRecordsTest(unittest.TestCase):
+    def test_a_fat_file_changed_came_or_went(self) -> None:
+        before = {"/efi": {"/efi": "dir", "/efi/a": "1", "/efi/b": "2"}}
+        self.assertEqual(fg.fat_problems(before, before), [])
+        after = {"/efi": {"/efi": "dir", "/efi/a": "9", "/efi/c": "3"}}
+        self.assertEqual(
+            fg.fat_problems(before, after),
+            [
+                "/efi/a holds other bytes than before the entry",
+                "/efi/b is gone",
+                "/efi/c is new",
+            ],
+        )
+        # A mount on one side alone is a change too: its partition was not
+        # read byte for byte on the side it was mounted.
+        self.assertEqual(
+            fg.fat_problems(before, {}), ["/efi is mounted only before the entry"]
+        )
+        self.assertEqual(
+            fg.fat_problems({}, before), ["/efi is mounted only after the way back"]
+        )
+
+    def test_a_file_beside_the_records_is_compared(self) -> None:
+        listing = "\n".join(
+            (
+                "/var/lib/lastlog",
+                "/var/lib/lastlog/lastlog2.db",
+                "/var/lib/lastlog/lastlog2.db-journal",
+                "/var/lib/lastlog/planted",
+                "/var/lib/wtmpdb/wtmp.db-wal",
+                "/var/log/wtmp",
+                "/var/log/wtmp.db-journal",
+                # Siblings of a record file that are none of SQLite's own.
+                "/var/log/wtmp-journal",
+                "/var/log/btmp-wal",
+                "/var/log/wtmp-20261101",
+                "/var/log/btmp-nails",
+                "/var/log/lastlog-x",
+                "/var/lib/lastlog/lastlog2.db-planted",
+                "/var/lib/wtmpdb/wtmp.db-backup",
+            )
+        )
+        self.assertEqual(
+            fg.changed_paths(listing),
+            {
+                "/var/lib/lastlog/planted",
+                "/var/log/wtmp-20261101",
+                "/var/log/btmp-nails",
+                "/var/log/lastlog-x",
+                "/var/lib/lastlog/lastlog2.db-planted",
+                "/var/lib/wtmpdb/wtmp.db-backup",
+                "/var/log/wtmp-journal",
+                "/var/log/btmp-wal",
+            },
+        )
+        # No record file but SQLite's has SQLite's files beside it.
+        plain = [kept for kept in fg.RECORD_PATHS if not kept.endswith(".db")]
+        self.assertEqual(plain, ["/var/log/wtmp", "/var/log/btmp", "/var/log/lastlog"])
+        beside = {kept + s for kept in plain for s in fg.RECORD_SCRATCH}
+        self.assertEqual(fg.changed_paths("\n".join(sorted(beside))), beside)
+
+    def test_a_record_file_only_grows(self) -> None:
+        before = {"/var/log/btmp": 768, "/var/lib/wtmpdb/wtmp.db-journal": 512}
+        self.assertEqual(fg.record_problems(before, {"/var/log/btmp": 1152}), [])
+        self.assertEqual(
+            fg.record_problems(before, {"/var/log/btmp": 0}),
+            ["/var/log/btmp shrank from 768 to 0 bytes"],
+        )
+        self.assertEqual(fg.record_problems(before, {}), ["/var/log/btmp is gone"])
+
+
+class WayBackDiskTest(unittest.TestCase):
+    FAT = "mount /efi\ndir /efi\nfile d1  /efi/BOOTX64.EFI\n"
+
+    def run_way_back(
+        self,
+        partitions_before: dict[str, str],
+        partitions_after: str,
+        fat_before: str = FAT,
+        fat_after: str = FAT,
+        sizes_before: str = "384 /var/log/wtmp",
+        sizes_after: str = "384 /var/log/wtmp",
+        automounts_before: str = "/efi vfat",
+        automounts_after: str = "/efi vfat",
+    ) -> fg.Gate:
+        """way_back_disk on fakes of what the guest prints before the entry
+        (the state) and after the way back."""
+        run = gate()
+        read: list[str] = []
+        self.order: list[str] = []
+
+        def disk_changes(label: str, since: str) -> set[str]:
+            self.order.append("changes")
+            return set()
+
+        run.disk_changes = disk_changes  # type: ignore[method-assign]
+
+        def disk_names(label: str) -> set[str]:
+            read.append(label)
+            return {f"/{label}"}
+
+        def fact(
+            label: str, cmd: str, timeout: int = 300, again: bool = False
+        ) -> str:
+            self.order.append(label)
+            if cmd == fg.PARTITIONS:
+                return partitions_after
+            if cmd == fg.RECORD_SIZES:
+                return sizes_after
+            if cmd == fg.FAT_FILES:
+                return fat_after
+            if cmd == fg.AUTOMOUNTS:
+                return automounts_after
+            return ""
+
+        run.disk_names = disk_names  # type: ignore[method-assign]
+        run.fact = fact  # type: ignore[method-assign]
+        state = {
+            "since": "1",
+            "automounts": fg.automounts_mounted(automounts_before),
+            "names": {"/before-1"},
+            "partitions": partitions_before,
+            "fat": fg.fat_files(fat_before),
+            "records-sizes": fg.record_sizes(sizes_before),
+        }
+        quiet(run.way_back_disk, 1, state)
+        self.assertEqual(read, ["after-1"])
+        return run
+
+    @staticmethod
+    def passed(run: fg.Gate, name: str) -> list[bool]:
+        return [c["passed"] for c in run.checks if c["name"].startswith(name)]
+
+    def test_the_automounts_must_be_mounted_as_before(self) -> None:
+        name = "way back 1: each automount point of the decoy's disks"
+        part = ({"/dev/vda1": "d1"}, "/dev/vda1 d1")
+        run = self.run_way_back(*part)
+        self.assertEqual(self.passed(run, name), [True])
+        for before, after in (
+            ("/efi vfat", "/efi autofs"),
+            ("/efi vfat", ""),
+            ("", "/efi vfat"),
+        ):
+            run = self.run_way_back(
+                *part, automounts_before=before, automounts_after=after
+            )
+            self.assertEqual(self.passed(run, name), [False], (before, after))
+
+    def test_the_automount_points_are_looked_up_first(self) -> None:
+        self.run_way_back({"/dev/vda1": "d1"}, "/dev/vda1 d1")
+        self.assertEqual(self.order[:2], ["automounts-after-1", "changes"])
+        run = gate()
+        asked: list[str] = []
+
+        def fact(
+            label: str, cmd: str, timeout: int = 300, again: bool = False
+        ) -> str:
+            asked.append(cmd)
+            return ""
+
+        run.fact = fact  # type: ignore[method-assign]
+        run.disk_names = lambda label: asked.append("names") or set()  # type: ignore[method-assign,func-returns-value]
+        run.before_disk(1)
+        self.assertEqual(asked[:2], [fg.AUTOMOUNTS, "names"])
+
+    def test_the_names_after_are_read_after(self) -> None:
+        run = self.run_way_back({"/dev/vda1": "d1"}, "/dev/vda1 d1")
+        self.assertEqual(run.names["way-back-1"], ({"/before-1"}, {"/after-1"}))
+        self.assertTrue(all(c["passed"] for c in run.checks), run.checks)
+
+    def test_a_partition_must_be_read_byte_for_byte(self) -> None:
+        name = "way back 1: the partitions of the decoy's disk"
+        for before, after in (
+            ({}, ""),
+            ({"/dev/vda1": "mounted"}, "/dev/vda1 mounted"),
+            ({"/dev/vda1": "d1"}, "/dev/vda1 d2"),
+        ):
+            run = self.run_way_back(before, after)
+            self.assertEqual(self.passed(run, name), [False], (before, after))
+
+    def test_the_fat_files_after_are_read_and_compared(self) -> None:
+        name = "way back 1: every file of the decoy's FAT filesystems"
+        part = ({"/dev/vda1": "d1"}, "/dev/vda1 d1")
+        changed = self.FAT.replace("d1  ", "d2  ")
+        for before, after in (
+            (self.FAT, changed),
+            ("", self.FAT),
+            ("", ""),
+            (self.FAT, ""),
+        ):
+            run = self.run_way_back(*part, fat_before=before, fat_after=after)
+            self.assertEqual(self.passed(run, name), [False], (before, after))
+
+    def test_the_record_sizes_after_are_read_and_held(self) -> None:
+        name = "way back 1: no login or boot record file shrank or went"
+        part = ({"/dev/vda1": "d1"}, "/dev/vda1 d1")
+        run = self.run_way_back(*part, sizes_after="768 /var/log/wtmp")
+        self.assertEqual(self.passed(run, name), [True])
+        for before, after in (("384 /var/log/wtmp", "0 /var/log/wtmp"), ("", "")):
+            run = self.run_way_back(*part, sizes_before=before, sizes_after=after)
+            self.assertEqual(self.passed(run, name), [False], (before, after))
+
+    def test_the_state_before_the_entry_is_read_from_the_guest(self) -> None:
+        run = gate()
+        answers = {
+            fg.AUTOMOUNTS: "/efi vfat",
+            fg.PARTITIONS: "/dev/vda1 d1",
+            fg.FAT_FILES: self.FAT,
+            fg.RECORD_SIZES: "384 /var/log/wtmp",
+        }
+        run.disk_names = lambda label: {f"/{label}"}  # type: ignore[method-assign]
+        run.fact = lambda label, cmd, timeout=300, again=False: answers.get(cmd, "")  # type: ignore[method-assign]
+        state = run.before_disk(1)
+        self.assertEqual(state["automounts"], {"/efi": "vfat"})
+        self.assertEqual(state["names"], {"/before-1"})
+        self.assertEqual(state["partitions"], {"/dev/vda1": "d1"})
+        self.assertEqual(state["fat"], fg.fat_files(self.FAT))
+        self.assertEqual(state["records-sizes"], {"/var/log/wtmp": 384})
+        # What it read before is what the way back is held to.
+        run = self.run_way_back(
+            state["partitions"], "/dev/vda1 d1", fat_before=self.FAT
+        )
+        self.assertTrue(all(c["passed"] for c in run.checks), run.checks)
+
+    def test_the_session_files_are_the_gate_s_own(self) -> None:
+        cmds: list[str] = []
+
+        class Gate(fg.Gate):
+            session_files = ("/efi/gate-efi-1",)
+
+        run = Gate(
+            None, None, None, None, {"image": "x"}, tempfile.mkdtemp(dir=SCRATCH.name)
+        )
+
+        def fact(
+            label: str, cmd: str, timeout: int = 300, again: bool = False
+        ) -> str:
+            cmds.append(cmd)
+            return ""
+
+        run.fact = fact  # type: ignore[method-assign]
+        quiet(run.session_files_left, 1)
+        self.assertIn("/efi/gate-efi-1", cmds[0])
+        self.assertNotIn("/etc/gate-new", cmds[0])
+
+    def test_a_dangling_link_of_the_session_counts(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="gate-files-") as tmp:
+            link, kept = f"{tmp}/link", f"{tmp}/kept"
+            os.symlink(f"{tmp}/nowhere", link)
+
+            class Gate(fg.Gate):
+                session_files = (link, kept)
+
+            out_dir = tempfile.mkdtemp(dir=SCRATCH.name)
+            run = Gate(None, None, None, None, {"image": "x"}, out_dir)
+            run.fact = lambda label, cmd, timeout=300, again=False: subprocess.run(  # type: ignore[method-assign]
+                [BASH, "-c", cmd], capture_output=True, text=True, timeout=60
+            ).stdout.strip()
+            quiet(run.session_files_left, 1)
+            self.assertFalse(run.checks[0]["passed"])
+            self.assertEqual(run.checks[0]["detail"].splitlines()[0], link)
+
+
+class AuditdTest(unittest.TestCase):
+    def test_pid_1_reloads_only_once_auditd_has_exited(self) -> None:
+        run = gate()
+        ran: list[str] = []
+        rows = {
+            "decoy-persistence": {
+                "status": "fail",
+                "message": "auditd runs",
+                "remediation": "mask ... auditctl --signal stop",
+            }
+        }
+        run.fact = lambda label, cmd, timeout=300, again=False: (  # type: ignore[method-assign]
+            "845" if label == "auditd-before" else "gone"
+        )
+        run.check_rows = lambda *a: (4, rows)  # type: ignore[method-assign]
+        run.read_audit_log = lambda: None  # type: ignore[method-assign]
+
+        def sh(
+            label: str, cmd: str, timeout: int = 300, again: bool = False
+        ) -> tuple[int, str]:
+            ran.append(cmd)
+            return 0, ""
+
+        run.sh = sh  # type: ignore[method-assign]
+        quiet(run.auditd)
+        off = ran[0]
+        self.assertIn("systemctl --no-reload disable auditd.service", off)
+        self.assertIn("systemctl --no-reload mask auditd.service", off)
+        self.assertLess(off.index("pgrep -x auditd"), off.index("daemon-reload"))
+        self.assertLess(off.index("auditctl --signal stop"), off.index("daemon-reload"))
+
+
+class AdvisoryTest(unittest.TestCase):
+    def test_the_advisory_with_the_lines_below_it(self) -> None:
+        log = (
+            "[WARN] decoy-nix-trace: x\n"
+            "[WARN] package-drift: gate-drift (3-1 on the decoy)\n"
+            "In a hidden session (`sudo pacman -U <file>`).\n"
+            "[WARN] binary-location: y\n"
+        )
+        self.assertEqual(
+            fg.advisory_text(log, "package-drift"),
+            "[WARN] package-drift: gate-drift (3-1 on the decoy)\n"
+            "In a hidden session (`sudo pacman -U <file>`).",
+        )
+        self.assertEqual(
+            fg.advisory_text("gate-drift sudo pacman -U", "package-drift"), ""
+        )
 
 
 class RehearseScanTest(unittest.TestCase):
@@ -910,7 +1808,7 @@ class RunResidueTest(unittest.TestCase):
             run.run_invocations = {"way-back-2": reading}
             run.facts["leave-wall-2"] = self.LEAVE
             run.facts["carried-2"] = {"switchUs": switch_us}
-            quiet(run.judge_run)
+            quiet(settled(run).judge_run)
             self.assertEqual(run.facts["run-residue-way-back-2"], left, switch_us)
             self.assertEqual(
                 [c["passed"] for c in run.checks], [False], run.checks
@@ -922,7 +1820,7 @@ class RunResidueTest(unittest.TestCase):
         }
         run.run_invocations = {"way-back-2": reading}
         run.facts["carried-2"] = {"switchUs": int(self.SWITCH * 1_000_000)}
-        quiet(run.judge_run)
+        quiet(settled(run).judge_run)
         self.assertEqual([c["passed"] for c in run.checks], [True], run.checks)
 
     def test_the_invocation_reading_names_only_invocation_links(self) -> None:
@@ -956,16 +1854,29 @@ class RunResidueTest(unittest.TestCase):
             "way-back-2": ({"d /run/a"}, {"d /run/a", "d /run/overlay-runtime-boot/x"}),
         }
         run.pieces = {2: ["/run/overlay-runtime-boot"]}
-        quiet(run.judge_run)
+        quiet(settled(run).judge_run)
         name = "nothing of the session stays in /run, at any depth"
         self.assertEqual(
             [(c["name"], c["passed"]) for c in run.checks],
             [(f"way back 1: {name}", False), (f"way back 2: {name}", True)],
         )
         self.assertEqual(run.facts["run-residue-way-back-1"], ["f /run/left"])
-        # Without a control nothing is judged, so nothing passes.
+        # Without a control nothing is judged, so nothing passes, and a
+        # control of another update state does not count.
         run = gate()
         run.runs = {"way-back-1": ({"d /run/a"}, {"d /run/a"})}
+        quiet(run.judge_run)
+        self.assertFalse(run.checks[0]["passed"])
+        run = gate()
+        run.update_states = {
+            "control-1": "/etc pending; /var pending",
+            "way-back-1": CURRENT,
+        }
+        link = "l /run/u/invocation:ldconfig.service"
+        run.runs = {
+            "control-1": ({"d /run/a"}, {"d /run/a", link}),
+            "way-back-1": ({"d /run/a"}, {"d /run/a", link}),
+        }
         quiet(run.judge_run)
         self.assertFalse(run.checks[0]["passed"])
 

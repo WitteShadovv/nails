@@ -72,8 +72,18 @@ QEMU process:
    PID 1 started after the switch, of a unit not NAILS's whose file lies
    outside ``/run``.
    A timer the gate adds to the decoy before the first entry, which catches
-   up at the first way back, is the positive control of that reading. And a
-   login on the decoy, the positive control of the login records.
+   up at the first way back, is the positive control of that reading. A
+   control counts only where it started in the update state of the way
+   back's entry (whether /etc and /var follow /usr, ``ConditionNeedsUpdate=``);
+   on the disk, read at every depth with the btrfs subvolumes nested in a
+   mount and no other filesystem, no name may be gone that no such control
+   took away, every partition of the decoy's disk that no filesystem is
+   mounted from must hold the bytes it held before the entry (at least one is
+   read so), every file of a mounted FAT filesystem its contents, and no
+   record file may shrink; in ``/run`` a journal stream file counts only
+   where the reading of the streams lists it and the decoy's journald holds
+   its stream open for a unit of the decoy's that runs. And a login on the
+   decoy, the positive control of the login records.
 
 In the variant with the policy's dontaudit rules on, the kernel also records
 every program run from below ``/run`` with its domain, and every program run
@@ -99,6 +109,8 @@ when one does not hold.
 
 from __future__ import annotations
 
+import base64
+import gzip
 import json
 import os
 import re
@@ -106,6 +118,7 @@ import shlex
 import tempfile
 import traceback
 import uuid
+import zlib
 from collections.abc import Iterable, Mapping, Sequence
 from typing import Any
 
@@ -409,16 +422,19 @@ WAY_BACK_PIECES = (
     "/run/systemd/system/multi-user.target.wants/overlay-runtime-boot.service",
 )
 # The decoy's login and boot record files: the records checks judge them, so
-# the comparison of the decoy disk leaves them out, with the folders sqlite
-# writes its journal in beside them.
+# the comparison of the decoy disk leaves them out, with the files SQLite
+# makes beside each as it writes it (``<file>-journal``, ``-wal``, ``-shm``),
+# and the folders those come and go in, whose own times change with them.
+# Any other file in those folders is compared as every file is.
 RECORD_PATHS = (
     "/var/log/wtmp",
     "/var/log/btmp",
     "/var/log/lastlog",
     "/var/log/wtmp.db",
-    "/var/lib/lastlog",
-    "/var/lib/wtmpdb",
+    "/var/lib/lastlog/lastlog2.db",
+    "/var/lib/wtmpdb/wtmp.db",
 )
+RECORD_DIRS = ("/var/lib/lastlog", "/var/lib/wtmpdb")
 # The filesystem types of the decoy's disk mounts.
 DISK_FSTYPES = ("btrfs", "ext4", "xfs", "vfat")
 # How often the gate reads a part of the kernel log before it counts it as
@@ -488,6 +504,122 @@ touch -d @$(( $(date +%s) - 7200 )) {TIMER_STAMPS}/stamp-{GATE_TIMER}.timer
 systemctl enable {GATE_TIMER}.timer
 systemctl is-active {GATE_TIMER}.timer || true
 """
+# Whether the decoy's PID 1 would run, at its next start, the units that bring
+# /etc and /var up to date with /usr (``ConditionNeedsUpdate=``: the linker
+# cache, the system users, the journal's catalog, ``.updated``), as systemd
+# itself judges it: a package manager that changed /usr leaves both pending.
+# A plain soft-reboot in such a state changes files a way back from a state
+# without it would not, so a control counts for a way back only when both
+# were in the same state (:func:`same_state`). Output systemd-analyze does not
+# give as a verdict is ``unknown``, which no state matches.
+NEEDS_UPDATE = (
+    "for d in /etc /var; do "
+    'out=$(systemd-analyze condition "ConditionNeedsUpdate=$d" 2>&1); '
+    'case "$out" in *"Conditions succeeded"*) echo "$d pending" ;; '
+    '*"Conditions failed"*) echo "$d current" ;; *) echo "$d unknown" ;; esac; '
+    "done"
+)
+# The partitions of the disk that holds the decoy's root which no filesystem
+# is mounted from, no swap is on and nothing holds (a device mapper or RAID
+# device), each with the SHA-256 of its bytes: an ESP left behind its automount
+# point, a BIOS boot partition. The comparison of the decoy disk's files reads
+# only what is mounted, so these are compared byte for byte instead. A mounted
+# one is listed as such.
+PARTITIONS = r"""
+root=$(findmnt -nvo SOURCE /)
+disk=$(lsblk -nro PKNAME "$root" | head -n1)
+test -n "$disk" || { echo "no disk under $root"; exit 0; }
+lsblk -nrpo NAME,TYPE "/dev/$disk" | while read -r name type; do
+  test "$type" = part || continue
+  if findmnt -rn -S "$name" >/dev/null ||
+    test -n "$(lsblk -nro MOUNTPOINTS "$name" | tr -d '\n')"; then
+    echo "$name mounted"; continue
+  fi
+  if grep -q "^$name " /proc/swaps; then echo "$name swap"; continue; fi
+  if test -n "$(ls -A "/sys/class/block/${name##*/}/holders" 2>/dev/null)"; then
+    echo "$name held"; continue
+  fi
+  echo "$name $(sha256sum < "$name" | cut -d' ' -f1)"
+done
+"""
+# The automount points of the decoy's disks (an ESP behind gpt-auto's
+# efi.automount), each looked up so that what it mounts is mounted when the
+# gate compares: gpt-auto's automount lets the ESP go after 120 idle seconds
+# (TimeoutIdleSec=), and what else looks it up after a switch (dbus-broker's
+# start on arch-boxes) does so only at its start. Listing a FAT root changes
+# no time of it, as a FAT root keeps none. Those of /proc, /sys, /dev and
+# /run are none of the disks'.
+AUTOMOUNTS = (
+    "findmnt -rn -t autofs -o TARGET | while read -r t; do "
+    'case "$t" in /proc/*|/sys/*|/dev/*|/run/*) continue ;; esac; '
+    'ls "$t" >/dev/null 2>&1; '
+    'echo "$t $(findmnt -rn -o FSTYPE --target "$t" | tail -n1)"; '
+    "done; true"
+)
+
+
+def automounts_mounted(text: str) -> dict[str, str]:
+    """Each automount point :data:`AUTOMOUNTS` looked up, with the type of
+    the filesystem mounted there after the lookup (``autofs`` where nothing
+    came to be)."""
+    found = {}
+    for line in text.splitlines():
+        target, _, fstype = line.partition(" ")
+        if target.startswith("/"):
+            found[target] = fstype.strip()
+    return found
+
+
+# What :data:`PARTITIONS` prints in place of a digest.
+PARTITION_STATES = ("mounted", "swap", "held")
+# journald's stream files in /run and what the gate holds each to after a way
+# back: the socket inodes the decoy's journald holds open, and for each
+# stream file the unit it names (``-`` for none) with that unit's state.
+JOURNAL_STREAMS = r"""
+pid=$(systemctl show -P MainPID systemd-journald.service)
+echo "journald $pid"
+for f in /proc/$pid/fd/*; do readlink "$f"; done 2>/dev/null |
+  sed -n 's/^socket:\[\([0-9]*\)\]$/held \1/p' | sort -u
+for f in /run/systemd/journal/streams/*; do
+  test -f "$f" || continue
+  u=$(sed -n 's/^UNIT=//p' "$f" | head -n1)
+  s=-
+  test -z "$u" || s=$(systemctl show -P ActiveState "$u")
+  echo "file ${f##*/} ${u:--} ${s:--}"
+done
+"""
+# The states of a unit that runs: a stream of one is the decoy's.
+RUNNING_STATES = ("active", "activating", "reloading", "deactivating", "refreshing")
+# How often the gate reads the names on the decoy disk before it counts them
+# as not read.
+NAMES_TRIES = 3
+# Where journald keeps a file of each stream it reads, named
+# ``<device>:<inode>`` after the stream's socket.
+STREAMS_DIR = "/run/systemd/journal/streams"
+# Every file on the decoy's FAT filesystems that are mounted (an ESP), with
+# the SHA-256 of its contents, and every folder, by the mount: FAT keeps a
+# file's change time to the two seconds and no inode change time at all, so
+# its times alone would miss a write that keeps a file's size and time.
+FAT_FILES = r"""
+findmnt -rn -o TARGET,FSTYPE | while read -r target fstype; do
+  test "$fstype" = vfat || continue
+  echo "mount $target"
+  find "$target" -xdev -type d -printf 'dir %p\n'
+  find "$target" -xdev -type f -exec sha256sum {} + | sed 's/^/file /'
+done
+"""
+# The size of each login and boot record file (:data:`RECORD_PATHS`) the
+# decoy has, which the comparison of the decoy disk leaves to the records
+# checks: whatever a way back does to them, none may shrink or go, as a login
+# record file only grows.
+RECORD_SIZES = (
+    "for p in "
+    + " ".join(RECORD_PATHS)
+    + '; do test -f "$p" && stat -c \'%s %n\' "$p"; done; true'
+)
+# The files beside the record files that SQLite makes and removes as it
+# writes, which may go.
+RECORD_SCRATCH = ("-journal", "-wal", "-shm")
 # The blind spot the rehearsal's scan must name for a btrfs root mounted to
 # compress, and its exit status when it names one and finds nothing.
 COMPRESSED_BLIND_SPOT = "compresses file contents"
@@ -566,9 +698,10 @@ _PRIVATE_TMP = re.compile(
 
 def changed_paths(listing: str, mount_points: Iterable[str] = ()) -> set[str]:
     """The paths of a listing of changed files on the decoy, without those the
-    records checks judge (:data:`RECORD_PATHS`, a folder of them with what is
-    below it), and without ``mount_points``, which ``find -xdev`` lists with
-    the times of the filesystem mounted there. A unit's private temporary
+    records checks judge (:data:`RECORD_PATHS`, with SQLite's files beside
+    each, and the folders :data:`RECORD_DIRS` themselves), and without
+    ``mount_points``, which find may list with the times of the filesystem
+    mounted there. A unit's private temporary
     folder is named by its unit alone, its boot ID and random part as ``*``:
     each start of the unit makes a new one, after a way back as after a plain
     soft-reboot, and a control taken before the cold power cycle that comes
@@ -579,7 +712,11 @@ def changed_paths(listing: str, mount_points: Iterable[str] = ()) -> set[str]:
         path = line.strip()
         if not path.startswith("/") or path in mounted:
             continue
-        if any(path == kept or path.startswith(kept + "/") for kept in RECORD_PATHS):
+        if path in RECORD_DIRS or any(
+            path == kept
+            or (kept.endswith(".db") and path in (kept + s for s in RECORD_SCRATCH))
+            for kept in RECORD_PATHS
+        ):
             continue
         private = _PRIVATE_TMP.match(path)
         if private:
@@ -747,8 +884,11 @@ def rerun_changes(out: str, mount_points: Iterable[str] = ()) -> list[str]:
     """The paths the gate's start of a timer's unit by hand changed, from what
     that start printed (:data:`RERUN_PARTS`): those listed from the start
     until it returned, less every path listed in the quiet time before or
-    after it, which another writer changed. Output without all three parts
-    gives no path."""
+    after it, which another writer changed. Output without all three parts,
+    or with a listing that could not read a mount (:func:`walk_errors`), gives
+    no path: what it did not read it cannot say another writer left alone."""
+    if walk_errors(out):
+        return []
     parts: dict[str, list[str]] = {}
     current = None
     for line in out.splitlines():
@@ -792,13 +932,276 @@ def disk_listing(since: str) -> str:
     mounts whose contents or inode (its labels among the extended attributes)
     changed since the wall clock ``since`` (a number, or a shell expansion
     of one), the hidden volume and the gate's bind left out."""
+    return disk_find(f"\\( -newerct @{since} -o -newermt @{since} \\) -print")
+
+
+def disk_find(tests: str) -> str:
+    """The guest command that runs ``find`` with ``tests`` on each of the
+    decoy's disk mounts, the hidden volume and the gate's bind left out, and
+    sorts what it prints. find does not stop at another device, as ``-xdev``
+    would at each btrfs subvolume nested in the mount without a mount of its
+    own (arch-boxes's ``/var/lib/portables``, ``/var/lib/machines`` and
+    ``/swap``): it leaves out each mount point below the mount whose device
+    is not the mount's own, so it reads no other filesystem, and reads on
+    through a bind of the same filesystem (the gate's own bind of
+    :data:`UTAB_BIND`), as ``-xdev`` did. A mount whose device it cannot
+    read it neither prunes nor passes over: it prints a
+    :data:`WALK_ERROR` line, which fails the reading (:func:`walk_errors`).
+    Globbing is off (``set -f``), so a mount point named with glob characters
+    is the one mount point, and its characters are escaped for ``-path``."""
     return (
+        "set -f; mounts=$(findmnt -rn -o TARGET); "
         "findmnt -rn -o TARGET,FSTYPE | while read -r target fstype; do "
         f'case "$fstype" in {"|".join(DISK_FSTYPES)}) ;; *) continue ;; esac; '
         f'case "$target" in {HIDDEN}|{HIDDEN}/*|{UTAB_BIND}) continue ;; esac; '
-        f'find "$target" -xdev \\( -newerct @{since} -o -newermt @{since} \\) '
-        "-print; done | sort -u"
+        f'dev=$(stat -c %d "$target") || {{ echo "{WALK_ERROR} $target"; continue; }}; '
+        "set --; for m in $mounts; do "
+        '[ "$m" = "$target" ] && continue; '
+        'case "$target" in /) ;; *) case "$m" in "$target"/*) ;; *) continue ;; '
+        "esac ;; esac; "
+        f'd=$(stat -c %d "$m") || {{ echo "{WALK_ERROR} $m"; continue; }}; '
+        '[ "$d" = "$dev" ] && continue; '
+        """e=$(printf '%s' "$m" | sed 's/[][*?\\\\]/\\\\&/g'); """
+        'set -- "$@" -path "$e" -prune -o; done; '
+        f'find "$target" "$@" \\( {tests} \\); done | sort -u'
     )
+
+
+# What :func:`disk_find` prints for a mount whose device it could not read.
+WALK_ERROR = "gate-walk-error"
+
+
+def walk_errors(listing: str) -> list[str]:
+    """The mounts :func:`disk_find` could not read the device of, from what
+    it printed (:data:`WALK_ERROR` lines)."""
+    return sorted(
+        line.split(" ", 1)[1]
+        for line in listing.splitlines()
+        if line.startswith(WALK_ERROR + " ") and " " in line
+    )
+
+
+def names_command() -> str:
+    """The guest command that sends every name on the decoy's disk mounts
+    (:func:`disk_find`) packed, find's complaints and status left out."""
+    return (
+        "( set +o pipefail; "
+        f"( {disk_find('-print')} ) 2>/dev/null | gzip -1 | base64 -w0 )"
+    )
+
+
+def advisory_text(log: str, name: str) -> str:
+    """The advisory ``name`` in what an entry printed: its ``[WARN] <name>:``
+    line and the lines below it up to the next ``[`` line, which hold its
+    fix; empty where it printed none."""
+    lines: list[str] = []
+    for line in log.splitlines():
+        if lines and line.startswith("["):
+            break
+        if lines or line.startswith(f"[WARN] {name}:"):
+            lines.append(line)
+    return "\n".join(lines)
+
+
+def update_state(text: str) -> str:
+    """The state :data:`NEEDS_UPDATE` printed, one ``<dir> <verdict>`` per
+    line, sorted; ``unknown`` where it printed no verdict for /etc or /var."""
+    found = {}
+    for line in text.splitlines():
+        words = line.split()
+        if len(words) == 2 and words[0] in ("/etc", "/var"):
+            found[words[0]] = words[1]
+    return "; ".join(
+        f"{d} {found[d] if found.get(d) in ('pending', 'current') else 'unknown'}"
+        for d in ("/etc", "/var")
+    )
+
+
+def same_state(way_back: str | None, control: str | None) -> bool:
+    """Whether a control taken in the update state ``control`` counts for a way
+    back from the state ``way_back`` (each :func:`update_state`): only when
+    both are known and the same."""
+    return (
+        way_back is not None
+        and control is not None
+        and "unknown" not in way_back
+        and way_back == control
+    )
+
+
+def gone_names(
+    before: set[str], after: set[str], controls: Iterable[tuple[set[str], set[str]]]
+) -> list[str]:
+    """The names on the decoy disk (each :func:`changed_paths` of a listing of
+    every name) that were there before a way back's entry and are gone after
+    it, but those a plain soft-reboot also took away (``controls``, each the
+    names before and after it): a file deleted on the decoy shows only in its
+    folder's times, which a plain soft-reboot may change as well."""
+    taken: set[str] = set()
+    for was, now in controls:
+        taken |= was - now
+    return sorted(before - after - taken)
+
+
+def partition_hashes(text: str) -> dict[str, str]:
+    """Each partition :data:`PARTITIONS` listed, with its digest or why it has
+    none (``mounted``, ``swap``, ``held``)."""
+    found = {}
+    for line in text.splitlines():
+        words = line.split()
+        if len(words) == 2 and words[0].startswith("/"):
+            found[words[0]] = words[1]
+    return found
+
+
+def partition_problems(
+    before: Mapping[str, str], after: Mapping[str, str]
+) -> list[str]:
+    """What changed after a way back on the partitions that held a digest
+    before its entry (:func:`partition_hashes`): one whose bytes differ, one
+    mounted since, or one gone."""
+    problems = []
+    for name, digest in sorted(before.items()):
+        if digest in PARTITION_STATES:
+            continue
+        now = after.get(name)
+        if now is None:
+            problems.append(f"{name} is gone")
+        elif now in PARTITION_STATES:
+            problems.append(f"{name} was not mounted before the entry and is {now} now")
+        elif now != digest:
+            problems.append(f"{name} holds other bytes than before the entry")
+    return problems
+
+
+def fat_files(text: str) -> dict[str, dict[str, str]]:
+    """What :data:`FAT_FILES` printed, by the mount: each path with its
+    digest, or ``dir`` for a folder."""
+    found: dict[str, dict[str, str]] = {}
+    current: dict[str, str] | None = None
+    for line in text.splitlines():
+        kind, _, rest = line.partition(" ")
+        if kind == "mount" and rest:
+            current = found.setdefault(rest, {})
+        elif current is None:
+            continue
+        elif kind == "dir" and rest:
+            current[rest] = "dir"
+        elif kind == "file":
+            digest, _, path = rest.partition("  ")
+            if digest and path:
+                current[path] = digest
+    return found
+
+
+def fat_problems(
+    before: Mapping[str, Mapping[str, str]], after: Mapping[str, Mapping[str, str]]
+) -> list[str]:
+    """What changed on the FAT filesystems mounted before an entry and after
+    its way back (:func:`fat_files`): one mounted on one side alone, a file
+    whose contents differ, and a file or folder that came or went."""
+    problems = [
+        f"{mount} is mounted only "
+        + ("before the entry" if mount in before else "after the way back")
+        for mount in sorted(set(before) ^ set(after))
+    ]
+    for mount in sorted(set(before) & set(after)):
+        was, now = before[mount], after[mount]
+        for path in sorted(set(was) | set(now)):
+            if path not in now:
+                problems.append(f"{path} is gone")
+            elif path not in was:
+                problems.append(f"{path} is new")
+            elif was[path] != now[path]:
+                problems.append(f"{path} holds other bytes than before the entry")
+    return problems
+
+
+def record_sizes(text: str) -> dict[str, int]:
+    """Each record file :data:`RECORD_SIZES` printed, with its size."""
+    found = {}
+    for line in text.splitlines():
+        size, _, path = line.partition(" ")
+        if size.isdigit() and path.startswith("/"):
+            found[path] = int(size)
+    return found
+
+
+def record_problems(before: Mapping[str, int], after: Mapping[str, int]) -> list[str]:
+    """The record files that shrank or went since before an entry
+    (:func:`record_sizes`), SQLite's scratch files aside
+    (:data:`RECORD_SCRATCH`)."""
+    problems = []
+    for path, size in sorted(before.items()):
+        if path.endswith(RECORD_SCRATCH):
+            continue
+        if path not in after:
+            problems.append(f"{path} is gone")
+        elif after[path] < size:
+            problems.append(f"{path} shrank from {size} to {after[path]} bytes")
+    return problems
+
+
+def stream_listed(text: str) -> set[str]:
+    """The stream files :data:`JOURNAL_STREAMS` listed, each as its ``f
+    <path>`` entry of /run."""
+    return {
+        f"f {STREAMS_DIR}/{words[1]}"
+        for words in (line.split() for line in text.splitlines())
+        if len(words) >= 2 and words[0] == "file"
+    }
+
+
+def stream_residue(
+    added: Iterable[str], streams: Mapping[str, Any] | None
+) -> list[str]:
+    """The stream files among ``added`` (entries of /run a way back added)
+    that are not the decoy's: every one where the gate read no streams
+    (``streams`` None), and otherwise each that the reading did not list or
+    found a problem with (``streams``: ``listed`` and ``problems``)."""
+    found = []
+    for entry in sorted(added):
+        if not entry.startswith(f"f {STREAMS_DIR}/"):
+            continue
+        if (
+            streams is None
+            or entry not in streams["listed"]
+            or entry in streams["problems"]
+        ):
+            found.append(entry)
+    return found
+
+
+def stream_problems(text: str, own_prefixes: Iterable[str] = ()) -> dict[str, str]:
+    """The stream files of :data:`JOURNAL_STREAMS` that are not the decoy's,
+    by their ``f <path>`` entry of /run, each with why: one whose socket the
+    decoy's journald does not hold open, one that names no unit, one of a
+    unit that does not run (:data:`RUNNING_STATES`), and one of a unit whose
+    name starts with one of ``own_prefixes`` (NAILS's)."""
+    held: set[str] = set()
+    files: dict[str, tuple[str, str]] = {}
+    for line in text.splitlines():
+        words = line.split()
+        if len(words) == 2 and words[0] == "held":
+            held.add(words[1])
+        elif len(words) == 4 and words[0] == "file":
+            files[words[1]] = (words[2], words[3])
+        elif words and words[0] == "file":
+            files[words[1] if len(words) > 1 else ""] = ("-", "-")
+    prefixes = tuple(own_prefixes)
+    problems = {}
+    for name, (unit, state) in files.items():
+        inode = name.rpartition(":")[2]
+        entry = f"f {STREAMS_DIR}/{name}"
+        if inode not in held:
+            problems[entry] = "the decoy's journald holds no such stream"
+        elif unit == "-":
+            problems[entry] = "it names no unit"
+        elif prefixes and unit.startswith(prefixes):
+            problems[entry] = f"it is NAILS's {unit}"
+        elif state not in RUNNING_STATES:
+            problems[entry] = f"its unit {unit} does not run ({state})"
+    return problems
 
 
 def rehearse_scan_problems(
@@ -1271,7 +1674,25 @@ def exec_records(
 
 
 class Gate:
-    """One gate run on the machine ``vm``."""
+    """One gate run on the machine ``vm``.
+
+    The class attributes are what another family's gate sets otherwise
+    (``arch_gate.ArchGate``): the shares the driver mounts, the script that
+    mounts the hidden volume, the warnings of the harness that check gives on
+    the prepared decoy, and the name of the kernel's security state the way
+    back must leave as it was. Such a gate also overrides the methods that
+    read SELinux, and sets ``zram`` where its image sets up no zram."""
+
+    shares: Sequence[tuple[str, str]] = SHARES
+    hidden_root: str = HIDDEN_ROOT
+    harness_warnings: Mapping[str, str] = HARNESS_WARNINGS
+    security_state_name = "the decoy's SELinux booleans"
+    # The files each session writes that must not be on the decoy after its
+    # way back.
+    session_files: Sequence[str] = SESSION_FILES
+    # What the warnings on the prepared decoy may come from, as the clean
+    # check's name says it.
+    warning_sources = "the harness, the VM and an untested release"
 
     def __init__(
         self,
@@ -1289,6 +1710,11 @@ class Gate:
         self.settings = settings
         self.out_dir = out_dir
         self.image = str(settings["image"])
+        # The guest's Python, which reads the kernel log and drives a failed
+        # login: the image's own unless the driver names one.
+        self.python = str(settings.get("python") or "python3")
+        # Whether the zram checks apply: every Fedora image sets up zram.
+        self.zram = True
         variant = str(settings.get("variant", ""))
         self.name = f"{self.image}-gate" + (f"-{variant}" if variant else "")
         self.nonce = uuid.uuid4().hex[:10]
@@ -1303,7 +1729,19 @@ class Gate:
         # The changes on the decoy disk across each switch, by its label, and
         # what the decoy's own timers did there (:meth:`decoy_timers`).
         self.disk: dict[str, set[str]] = {}
+        # The mounts each switch's listing of changes could not read the
+        # device of (:func:`walk_errors`), by its label.
+        self.walk_failures: dict[str, list[str]] = {}
         self.timers: dict[str, dict[str, Any]] = {}
+        # Every name on the decoy disk before and after each switch, by its
+        # label (None where the gate could not read them).
+        self.names: dict[str, tuple[set[str] | None, set[str] | None]] = {}
+        # The update state (:data:`NEEDS_UPDATE`) right before each switch:
+        # a control's before its soft-reboot, a way back's before its entry.
+        self.update_states: dict[str, str] = {}
+        # The journal stream files after each way back that are not the
+        # decoy's (:func:`stream_problems`), None where they were not read.
+        self.streams: dict[int, dict[str, Any] | None] = {}
         # /run before and after each switch, by its label, and the reconcile
         # step's pieces that stayed after each way back.
         self.runs: dict[str, tuple[set[str], set[str]]] = {}
@@ -1368,7 +1806,7 @@ class Gate:
         try:
             for attempt in range(tries):
                 status, out = self.vm.execute(
-                    f"( set +euo pipefail; {cmd} ) 2>&1 | python3 -c "
+                    f"( set +euo pipefail; {cmd} ) 2>&1 | {self.python} -c "
                     + shlex.quote(sg.WHOLE_TEE),
                     timeout=timeout,
                 )
@@ -1428,7 +1866,7 @@ class Gate:
     def failed_login(self, label: str, user: str) -> str:
         """A console login of ``user`` that fails (:data:`FAILED_LOGIN`)."""
         script = f"<<'GATEEOF'\n{FAILED_LOGIN}\nGATEEOF\n"
-        _, out = self.sh(label, f"python3 - {shlex.quote(user)} {script}")
+        _, out = self.sh(label, f"{self.python} - {shlex.quote(user)} {script}")
         return out
 
     def nails(
@@ -1493,7 +1931,9 @@ class Gate:
         while True:
             first = max(current["records"], default=0)
             for _ in range(KMSG_TRIES):
-                _, out = self.vm.execute(sg.kmsg_command(first), timeout=300)
+                _, out = self.vm.execute(
+                    sg.kmsg_command(first, python=self.python), timeout=300
+                )
                 checked = sg.whole(out)
                 if checked is not None:
                     break
@@ -1571,7 +2011,7 @@ class Gate:
         the configuration in /run, and the kernel log's limits lifted."""
         vm = self.vm
         vm.wait_for_unit("multi-user.target")
-        for tag, target in SHARES:
+        for tag, target in self.shares:
             vm.succeed(
                 f"mkdir -p {target} && {{ mountpoint -q {target} || mount -t 9p "
                 "-o defaults,trans=virtio,version=9p2000.L,cache=loose,msize=268435456 "
@@ -1755,7 +2195,9 @@ class Gate:
         )
 
     def booleans(self, label: str) -> str:
-        """The SELinux booleans the kernel's policy holds now."""
+        """The kernel's security state a session could change and a way back
+        would keep (:attr:`security_state_name`): here the SELinux booleans
+        the kernel's policy holds now."""
         return self.fact(f"booleans-{label}", "getsebool -a")
 
     def getty_numbers(self, label: str, units: Iterable[str] = ()) -> dict[str, int]:
@@ -1803,6 +2245,9 @@ class Gate:
         wall clock ``since``: the hidden volume and the gate's bind left out,
         and the record files the records checks judge."""
         listing = self.fact(f"disk-changes-{label}", disk_listing(since), 600)
+        errors = walk_errors(listing)
+        if errors:
+            self.walk_failures[label] = errors
         changed = changed_paths(listing, self.other_mounts())
         self.disk[label] = changed
         return changed
@@ -1912,6 +2357,159 @@ class Gate:
             "times": times,
             "reruns": reruns,
         }
+    def disk_names(self, label: str) -> set[str] | None:
+        """Every name on the decoy's disk mounts, as :meth:`disk_changes`
+        reads them (:func:`changed_paths`), sent packed, as they are many;
+        None where the guest did not send them whole in
+        :data:`NAMES_TRIES` reads. find's complaints of a name that went
+        away while it ran are left out, as is its status. The count, or why
+        each read failed, is kept as a fact."""
+        failures: list[str] = []
+        for _ in range(NAMES_TRIES):
+            try:
+                status, out = self.vm.execute(names_command(), timeout=600)
+            except Exception as error:  # noqa: BLE001 - a dead guest is a result
+                failures.append(f"{type(error).__name__}: {error}")
+                continue
+            try:
+                text = gzip.decompress(
+                    base64.b64decode(out.strip(), validate=True)
+                ).decode("utf-8", "replace")
+            except (ValueError, OSError, EOFError, zlib.error) as error:
+                failures.append(
+                    f"exit {status}, {len(out)} characters: "
+                    f"{type(error).__name__}: {error}"
+                )
+                continue
+            errors = walk_errors(text)
+            if errors:
+                failures.append(f"could not read the device of {', '.join(errors)}")
+                continue
+            names = changed_paths(text, self.other_mounts())
+            if status != 0 or not names:
+                failures.append(f"exit {status}, {len(names)} names")
+                continue
+            self.facts[f"disk-names-{label}"] = (
+                {"names": len(names), "failed reads": failures}
+                if failures
+                else len(names)
+            )
+            return names
+        self.facts[f"disk-names-{label}"] = {"not read": failures}
+        return None
+
+    def before_disk(self, n: int) -> dict[str, Any]:
+        """What way back ``n`` is held to on the decoy disk, read right before
+        its entry (:meth:`way_back_disk` reads the same after it): its names,
+        the bytes of its partitions that no filesystem is mounted from, the
+        files of its FAT filesystems and the sizes of its record files."""
+        automounts = automounts_mounted(
+            self.fact(f"automounts-before-{n}", AUTOMOUNTS, again=True)
+        )
+        return {
+            "automounts": automounts,
+            "names": self.disk_names(f"before-{n}"),
+            "partitions": partition_hashes(
+                self.fact(f"partitions-before-{n}", PARTITIONS, 600, again=True)
+            ),
+            "fat": fat_files(self.fact(f"fat-before-{n}", FAT_FILES, 600, again=True)),
+            "records-sizes": record_sizes(
+                self.fact(f"record-sizes-before-{n}", RECORD_SIZES, again=True)
+            ),
+        }
+
+    def session_files_left(self, n: int) -> None:
+        """None of the files session ``n`` wrote is on the decoy after its way
+        back: the canaries and :attr:`session_files`."""
+        files = [f"/{t}/{distro_checks.canary_name(t)}-{n}" for t in CANARY_TREES]
+        on_decoy = self.fact(
+            f"session-files-{n}",
+            "for p in "
+            + " ".join(shlex.quote(p) for p in (*files, *self.session_files))
+            + '; do test -e "$p" -o -L "$p" && echo "$p"; done; '
+            "grep -nx '# gate' /etc/protocols; true",
+        )
+        self.check(
+            f"way back {n}: none of the session's files is on the decoy",
+            not on_decoy,
+            on_decoy,
+        )
+
+    def way_back_disk(self, n: int, state: Mapping[str, Any]) -> None:
+        """What way back ``n`` left on the decoy disk, read right after it as
+        before its entry (``state``): its changes since the entry, its names,
+        the bytes of its partitions that no filesystem is mounted from, the
+        files of its FAT filesystems and the sizes of its record files. Its
+        automount points are looked up first (:data:`AUTOMOUNTS`)."""
+        automounts = automounts_mounted(
+            self.fact(f"automounts-after-{n}", AUTOMOUNTS, again=True)
+        )
+        self.check(
+            f"way back {n}: each automount point of the decoy's disks has a "
+            "filesystem of the type it had before the entry mounted when the "
+            "gate compares",
+            automounts == state["automounts"],
+            {"before": state["automounts"], "after": automounts},
+        )
+        self.disk_changes(f"way-back-{n}", state["since"])
+        self.names[f"way-back-{n}"] = (state["names"], self.disk_names(f"after-{n}"))
+        partitions = partition_hashes(
+            self.fact(f"partitions-after-{n}", PARTITIONS, 600, again=True)
+        )
+        self.judge_partitions(n, state["partitions"], partitions)
+        fat = fat_files(self.fact(f"fat-after-{n}", FAT_FILES, 600, again=True))
+        problems = fat_problems(state["fat"], fat)
+        self.check(
+            f"way back {n}: every file of the decoy's FAT filesystems holds the "
+            "bytes it held before the entry, and none came or went",
+            bool(set(state["fat"]) & set(fat)) and not problems,
+            {"mounts": sorted(set(state["fat"]) & set(fat)), "problems": problems},
+        )
+        sizes = record_sizes(
+            self.fact(f"record-sizes-after-{n}", RECORD_SIZES, again=True)
+        )
+        problems = record_problems(state["records-sizes"], sizes)
+        self.check(
+            f"way back {n}: no login or boot record file shrank or went",
+            bool(state["records-sizes"]) and not problems,
+            {"before": state["records-sizes"], "after": sizes, "problems": problems},
+        )
+
+    def judge_partitions(
+        self, n: int, before: Mapping[str, str], after: Mapping[str, str]
+    ) -> None:
+        """The partitions of way back ``n`` (:func:`partition_problems`): at
+        least one of them read byte for byte before the entry, as every image
+        of the gate has a BIOS boot partition that nothing mounts, and none
+        changed."""
+        problems = partition_problems(before, after)
+        digests = [
+            name for name, digest in before.items() if digest not in PARTITION_STATES
+        ]
+        self.check(
+            f"way back {n}: the partitions of the decoy's disk that no filesystem "
+            "is mounted from hold the bytes they held before the entry",
+            bool(digests) and not problems,
+            {"before": dict(before), "after": dict(after), "problems": problems},
+        )
+
+    def needs_update(self, label: str) -> str:
+        """The update state right before a switch (:data:`NEEDS_UPDATE`),
+        kept by the switch's label."""
+        return update_state(
+            self.fact(f"needs-update-{label}", NEEDS_UPDATE, again=True)
+        )
+
+    def usable_controls(self, label: str) -> list[str]:
+        """The controls that count for the way back ``label``: those taken in
+        the update state its entry had (:func:`same_state`)."""
+        state = self.update_states.get(label)
+        return [
+            control
+            for control in self.update_states
+            if "control" in control
+            and same_state(state, self.update_states.get(control))
+        ]
 
     # --- the decoy -------------------------------------------------------
 
@@ -1920,7 +2518,7 @@ class Gate:
         mounted, which check needs to judge the decoy."""
         vm = self.vm
         self.mark("prep-decoy")
-        self.sh("hidden-root", HIDDEN_ROOT)
+        self.sh("hidden-root", self.hidden_root)
         self.enforcing("on the decoy before the first entry")
         config = self.fact(
             "selinux-config", "grep -E '^SELINUX(TYPE)?=' /etc/selinux/config"
@@ -2030,17 +2628,25 @@ class Gate:
             "auditctl --signal stop" in fix and "mask" in fix,
             fix,
         )
+        # The documented commands, with PID 1's reload held back until auditd
+        # has exited: a reload logs records of its own (BPF programs loaded
+        # and unloaded), and those that reach auditd while it stops reach
+        # neither its log nor the kernel's, which the gate's count of audit
+        # serials would read as lost.
         self.sh(
             "auditd-off",
-            "systemctl disable auditd.service; systemctl mask auditd.service; "
+            "systemctl --no-reload disable auditd.service; "
+            "systemctl --no-reload mask auditd.service; "
             "auditctl --signal stop; "
             "for i in $(seq 30); do pgrep -x auditd >/dev/null || break; "
             "sleep 1; done; "
+            "systemctl daemon-reload; "
             "pgrep -x auditd; systemctl is-active auditd.service; true",
         )
         gone = self.fact("auditd-after", "pgrep -x auditd || echo gone")
         self.check(
-            "auditd stops for good by the documented commands, without a reboot",
+            "auditd stops for good by the documented commands, PID 1 reloaded "
+            "only once it has exited, without a reboot",
             gone == "gone",
             gone,
         )
@@ -2223,13 +2829,13 @@ class Gate:
             bool(rows) and not failed and status in (0, 9),
             {"exit": status, "rows": len(rows), "failed": failed},
         )
-        allowed = dict(HARNESS_WARNINGS)
+        allowed = dict(self.harness_warnings)
         if not self.settings.get("validated"):
             allowed["platform"] = "the family table does not validate the release yet"
         self.facts["clean-check-allowed"] = allowed
         self.check(
-            "check warns of nothing on the prepared decoy but what the harness, "
-            "the VM and an untested release bring",
+            "check warns of nothing on the prepared decoy but what "
+            f"{self.warning_sources} bring",
             bool(rows) and set(warned) <= set(allowed),
             {name: row.get("message", "") for name, row in warned.items()},
         )
@@ -2296,8 +2902,12 @@ class Gate:
         drift = rows.get("package-drift", {})
         self.facts[f"drift-{n}"] = drift
         # What the way back is held to, taken as close to the entry as the
-        # harness can: /run as the decoy has it, at every depth, and the time
-        # from which the decoy disk's changes count.
+        # harness can: the update state its controls must share, every name
+        # on the decoy disk, the bytes of its partitions no filesystem
+        # mounts, /run as the decoy has it, at every depth, and the time from
+        # which the decoy disk's changes count.
+        self.update_states[f"way-back-{n}"] = self.needs_update(f"before-{n}")
+        state.update(self.before_disk(n))
         state["run"] = self.run_listing(f"before-{n}")
         state["since"] = self.wall()
         self.mark(f"enter-{n}")
@@ -2317,7 +2927,6 @@ class Gate:
 
     def hidden(self, n: int, user: str, state: dict[str, Any]) -> None:
         """The assertions inside a hidden session."""
-        vm = self.vm
         self.enforcing(f"in hidden session {n}")
         root = self.fact(f"root-{n}", "findmnt -no FSTYPE,OPTIONS /")
         self.check(
@@ -2325,6 +2934,43 @@ class Gate:
             root.startswith("overlay") and f"upperdir={UPPER}" in root,
             root,
         )
+        # The session's own files, as the operator writes them: a line added
+        # to a file of the decoy, which copies it up, and new files.
+        work = self.operator(
+            "echo '# gate' >> /etc/protocols; echo n > /etc/gate-new; "
+            "echo n > /root/gate-new; echo n > /var/tmp/gate-new; "
+            "mkdir -p /home/gate-dir && echo n > /home/gate-dir/f"
+        )
+        self.sh(f"session-writes-{n}", work)
+        self.session_security(n, user)
+        if state.get("sleep_guard"):
+            guard = self.fact(
+                f"sleep-guard-{n}",
+                f"systemctl is-active {SLEEP_GUARD}; "
+                f"systemctl show -P ExecStart {SLEEP_GUARD}",
+            )
+            self.check(
+                f"session {n}: the sleep guard runs, so its process is read with "
+                "the watcher's",
+                guard.splitlines()[:1] == ["active"],
+                guard,
+            )
+        self.nails_processes(n)
+        self.hidden_mounts(n)
+        failed = self.judge_failed(
+            f"session {n}", f"failed-hidden-{n}", state.get("zram_runs", "")
+        )
+        self.facts[f"failed-hidden-{n}"] = failed
+        if self.zram:
+            self.zram_in_session(n)
+        self.hidden_logins(n, state)
+        self.volume_label(n)
+        self.late_writer(n, state)
+
+    def session_security(self, n: int, user: str) -> None:
+        """What the policy gives the session's files: the labels of the hidden
+        ``/``, ``/home`` and ``/var``, a copied-up file's type kept and a new
+        one's the policy's, and the fresh home's."""
         labels = self.fact(f"labels-{n}", "stat -c '%C %n' / /home /var")
         types = {
             line.split()[-1]: sg.context_type(line.split()[0])
@@ -2336,14 +2982,9 @@ class Gate:
             types == {"/": "root_t", "/home": "home_root_t", "/var": "var_t"},
             labels,
         )
-        work = self.operator(
-            "echo '# gate' >> /etc/protocols; echo n > /etc/gate-new; "
-            "echo n > /root/gate-new; echo n > /var/tmp/gate-new; "
-            "mkdir -p /home/gate-dir && echo n > /home/gate-dir/f"
-        )
         made = self.fact(
             f"new-files-{n}",
-            f"{work}; stat -c '%C %n' /etc/protocols /etc/gate-new /root/gate-new "
+            f"stat -c '%C %n' /etc/protocols /etc/gate-new /root/gate-new "
             f"/var/tmp/gate-new /home/gate-dir/f {UPPER}/etc/protocols "
             f"{UPPER}/etc/gate-new",
         )
@@ -2376,18 +3017,10 @@ class Gate:
                 bool(first) and sg.context_type(first[0]) == "user_home_dir_t",
                 home,
             )
-        if state.get("sleep_guard"):
-            guard = self.fact(
-                f"sleep-guard-{n}",
-                f"systemctl is-active {SLEEP_GUARD}; "
-                f"systemctl show -P ExecStart {SLEEP_GUARD}",
-            )
-            self.check(
-                f"session {n}: the sleep guard runs, so its domain is read with "
-                "the watcher's",
-                guard.splitlines()[:1] == ["active"],
-                guard,
-            )
+
+    def nails_processes(self, n: int) -> None:
+        """NAILS's processes in the session run unconfined, and its RAM copy
+        is labelled as a program."""
         processes = self.fact(
             f"processes-{n}",
             "ps -e -o label=,pid=,comm=,args= | grep -E 'overlay-runtime|control' | "
@@ -2408,6 +3041,11 @@ class Gate:
             sg.context_type(copy) == "bin_t",
             copy,
         )
+
+    def hidden_mounts(self, n: int) -> None:
+        """Every NAILS overlay pins its feature options, and each canary
+        lands in its upper."""
+        vm = self.vm
         pairs = distro_checks.parse_findmnt_pairs(
             vm.succeed("findmnt -rn -t overlay -o TARGET,OPTIONS")
         )
@@ -2430,10 +3068,11 @@ class Gate:
             ):
                 missing.append(upper)
         self.check(f"session {n}: each canary lands in its upper", not missing, missing)
-        failed = self.judge_failed(
-            f"session {n}", f"failed-hidden-{n}", state.get("zram_runs", "")
-        )
-        self.facts[f"failed-hidden-{n}"] = failed
+
+    def zram_in_session(self, n: int) -> None:
+        """No swap on a zram device and zram-generator masked, the marker of a
+        unit whose memory is reclaimed on no zram device, and in the second
+        session zram0 left set up for the way back to reset."""
         zram = self.fact(f"zram-hidden-{n}", ZRAM_STATE)
         mask = self.fact(f"zram-mask-{n}", f"readlink {ZRAM_MASK}; true")
         swaps = [line for line in zram.splitlines() if line.startswith("/dev/zram")]
@@ -2451,6 +3090,10 @@ class Gate:
         )
         if n == 2:
             self.zram_leftover(n)
+
+    def hidden_logins(self, n: int, state: dict[str, Any]) -> None:
+        """A login and a failed login in the hidden session, each recorded in
+        the session's own files."""
         # A login and a failed login in the hidden session: their records land
         # in the session's own files, and none may reach the decoy.
         start = self.fact(
@@ -2491,6 +3134,9 @@ class Gate:
             failures or self.facts[f"hidden-failed-login-{n}"][-500:],
         )
         state["hidden-btmp"] = failures
+
+    def volume_label(self, n: int) -> None:
+        """The hidden volume keeps the label the session sets on a file."""
         _, label = self.sh(
             f"rt-{n}",
             f"touch {HIDDEN}/.gate-rt && chcon -t etc_t {HIDDEN}/.gate-rt && "
@@ -2501,6 +3147,13 @@ class Gate:
             ":etc_t:" in label,
             label,
         )
+
+    def late_writer(self, n: int, state: dict[str, Any]) -> None:
+        """A file in /run and a kernel log marker of the session, the late
+        writer that logs through each of journald's sockets after the hidden
+        journald stopped, and the gate's own run of a program from runtime
+        data."""
+        vm = self.vm
         vm.succeed(f"echo {self.nonce}-{n} > {RUN_PROBE}-{n}")
         self.vm.execute(f"echo GATEIN-{self.nonce}-{n} > /dev/kmsg", check_return=False)
         self.read_kmsg()
@@ -2610,10 +3263,10 @@ class Gate:
         """The rehearsal's scan on the decoy, in the planting boot, after its
         first way back: nothing found, and the compressing root named as not
         checked."""
-        self.sh("rehearse-hidden-root", HIDDEN_ROOT)
+        self.sh("rehearse-hidden-root", self.hidden_root)
         _, token = self.sh(
             "rehearse-token",
-            f"python3 -c 'import json; print(json.load(open(\"{HIDDEN}/rehearse/"
+            f"{self.python} -c 'import json; print(json.load(open(\"{HIDDEN}/rehearse/"
             "state.json\"))[\"token\"])'",
         )
         token = token.strip()
@@ -2883,8 +3536,17 @@ class Gate:
             self.run_invocations[f"way-back-{n}"] = self.fact(
                 f"invocations-after-{n}", new_links
             )
+        streams = self.fact(f"journal-streams-{n}", JOURNAL_STREAMS, again=True)
+        self.streams[n] = (
+            {
+                "listed": stream_listed(streams),
+                "problems": stream_problems(streams, (NAILS_UNITS,)),
+            }
+            if re.search(r"^held \d+$", streams, re.M)
+            else None
+        )
         after = self.records_capture(f"after-{n}")
-        self.disk_changes(f"way-back-{n}", state["since"])
+        self.way_back_disk(n, state)
         self.decoy_timers(
             f"way-back-{n}", float(self.facts[f"leave-wall-{n}"]), state["since"]
         )
@@ -3052,25 +3714,13 @@ class Gate:
             self.check(
                 f"way back {n}: the attached disk reads getro 0", ro.strip() == "0", ro
             )
-        files = [f"/{t}/{distro_checks.canary_name(t)}-{n}" for t in CANARY_TREES]
-        on_decoy = self.fact(
-            f"session-files-{n}",
-            "for p in "
-            + " ".join(shlex.quote(p) for p in (*files, *SESSION_FILES))
-            + '; do test -e "$p" -o -L "$p" && echo "$p"; done; '
-            "grep -nx '# gate' /etc/protocols; true",
-        )
-        self.check(
-            f"way back {n}: none of the session's files is on the decoy",
-            not on_decoy,
-            on_decoy,
-        )
+        self.session_files_left(n)
         # A boolean set in the session would still be the kernel's after the
         # way back, as a policy loaded there would.
         now = self.booleans(f"after-{n}")
         was = state.get("booleans", "")
         self.check(
-            f"way back {n}: the decoy's SELinux booleans are as they were before "
+            f"way back {n}: {self.security_state_name} are as they were before "
             "the entry",
             bool(now) and now == was,
             sorted(set(now.splitlines()) ^ set(was.splitlines()))[:40],
@@ -3178,22 +3828,8 @@ class Gate:
         units = self.getty_numbers(f"after-{n}", self.cold_units)
         lines = getty_logins(after.wtmp)
         self.fact(f"pids-after-{n}", PID_LISTING)
-        zram = self.fact(f"zram-after-{n}", ZRAM_STATE)
-        cold = self.cold_zram
-        self.check(
-            f"way back {n}: the zram devices, their swap and zram-generator's "
-            "units are as at the cold boot",
-            bool(cold) and zram_shape(zram) == zram_shape(cold),
-            {"cold": zram_shape(cold), "after": zram_shape(zram)},
-        )
-        counts = zram_marker_counts(
-            self.fact(f"zram-marker-after-{n}", self.zram_marker(n)[1])
-        )
-        self.check(
-            f"way back {n}: the session's marker is on no zram device",
-            all(count == 0 for count in counts.values()),
-            counts,
-        )
+        if self.zram:
+            self.zram_after(n)
         problems = [
             *getty_problems(self.cold_units, units, reached),
             *getty_problems(self.cold_lines, lines, reached),
@@ -3229,9 +3865,31 @@ class Gate:
                 {"console": since, "entered": entered, "rows": after.lastlog2},
             )
 
+    def zram_after(self, n: int) -> None:
+        """The zram devices, their swap and zram-generator's units after way
+        back ``n`` as at the cold boot, and the session's marker on none."""
+        zram = self.fact(f"zram-after-{n}", ZRAM_STATE)
+        cold = self.cold_zram
+        self.check(
+            f"way back {n}: the zram devices, their swap and zram-generator's "
+            "units are as at the cold boot",
+            bool(cold) and zram_shape(zram) == zram_shape(cold),
+            {"cold": zram_shape(cold), "after": zram_shape(zram)},
+        )
+        counts = zram_marker_counts(
+            self.fact(f"zram-marker-after-{n}", self.zram_marker(n)[1])
+        )
+        self.check(
+            f"way back {n}: the session's marker is on no zram device",
+            all(count == 0 for count in counts.values()),
+            counts,
+        )
+
     # --- the controls ----------------------------------------------------
 
     def control(self, label: str) -> None:
+        self.update_states[label] = self.needs_update(f"before-{label}")
+        names = self.disk_names(f"before-{label}")
         run = self.run_listing(f"before-{label}")
         since = self.wall()
         self.mark(f"{label}-start")
@@ -3242,6 +3900,7 @@ class Gate:
         self.wait_reconcile()
         self.runs[label] = (run, self.run_listing(f"after-{label}"))
         self.disk_changes(label, since)
+        self.names[label] = (names, self.disk_names(f"after-{label}"))
         self.decoy_timers(label, float(since), since)
         self.enforcing(f"after {label}")
         failed = self.failed_units(f"failed-{label}")
@@ -3270,7 +3929,10 @@ class Gate:
         the records checks judge: a label or a file the session or NAILS wrote
         on the decoy would show as a path neither explains. A path that only a
         timer's run explains in one control is not part of the reference
-        (:func:`decoy_reference`)."""
+        (:func:`decoy_reference`). Only the controls taken in the update state
+        of the way back's entry count (:meth:`usable_controls`), and a name
+        there before the entry and gone after it counts as a change unless
+        such a control took it away too (:func:`gone_names`)."""
         self.where = "the decoy disk"
         timers = {label: dict(found) for label, found in self.timers.items()}
         for label in self.disk:
@@ -3288,26 +3950,60 @@ class Gate:
         controls_by_label = {
             label: paths for label, paths in self.disk.items() if "control" in label
         }
-        controls = decoy_reference(controls_by_label, explained)
         self.facts["disk-controls"] = {
             label: sorted(paths) for label, paths in controls_by_label.items()
         }
+        self.facts["update-states"] = dict(self.update_states)
         for label, paths in self.disk.items():
             if not label.startswith("way-back-"):
                 continue
+            usable = [c for c in self.usable_controls(label) if c in controls_by_label]
+            reference = decoy_reference(
+                {c: controls_by_label[c] for c in usable}, explained
+            )
             own = explained.get(label, {})
-            residue = decoy_disk_residue(paths - set(own), controls)
+            residue = decoy_disk_residue(paths - set(own), reference)
+            before, after = self.names.get(label, (None, None))
+            taken = [
+                (was, now)
+                for was, now in (self.names.get(c, (None, None)) for c in usable)
+                if was is not None and now is not None
+            ]
+            gone = (
+                gone_names(before, after, taken)
+                if before is not None and after is not None
+                else None
+            )
             self.check(
                 f"{label.replace('-', ' ')}: the decoy disk changed only where a "
                 "plain soft-reboot or a run of the decoy's own timer changes it",
-                bool(controls) and not residue,
+                bool(usable)
+                and not residue
+                and gone == []
+                and not any(self.walk_failures.get(c) for c in (label, *usable)),
                 {
                     "not in a control": residue,
+                    "mounts not read": {
+                        c: self.walk_failures[c]
+                        for c in (label, *usable)
+                        if c in self.walk_failures
+                    },
+                    "gone": gone if gone is not None else "names not read",
                     "the decoy's timers": own,
+                    "controls": usable,
                     "changed": sorted(paths),
                 }
-                if controls
-                else "no control was taken",
+                if usable
+                else {
+                    "no control was taken in the update state of its entry": (
+                        self.update_states.get(label)
+                    ),
+                    "controls": {
+                        c: self.update_states[c]
+                        for c in self.update_states
+                        if "control" in c
+                    },
+                },
             )
         # The positive control: the gate's own timer of the decoy caught up at
         # the first way back, and its write counts as its run's.
@@ -3342,20 +4038,37 @@ class Gate:
     def judge_run(self) -> None:
         """/run after each way back holds, at every depth, only what it held
         right before the entry, entries of a shape that a plain soft-reboot
-        also adds (a journal stream, a session or a unit file of the decoy's
-        own start), and the invocation links of runs the decoy's PID 1 started
-        after the switch, of units not NAILS's with their files outside /run
-        (:func:`decoy_invocations`, :func:`run_residue`)."""
+        from the same update state also adds (:meth:`usable_controls`: a
+        session or a unit file of the decoy's own start), a journal stream
+        file only where the decoy's journald holds its stream open for a unit
+        of the decoy's that runs (:func:`stream_problems`), and the invocation
+        links of runs the decoy's PID 1 started after the switch, of units not
+        NAILS's with their files outside /run (:func:`decoy_invocations`,
+        :func:`run_residue`)."""
         self.where = "/run"
-        controls = [pair for label, pair in self.runs.items() if "control" in label]
         for label, (before, after) in self.runs.items():
             if not label.startswith("way-back-"):
                 continue
             n = int(label.rsplit("-", 1)[-1])
+            controls = [
+                self.runs[c] for c in self.usable_controls(label) if c in self.runs
+            ]
             own = decoy_invocations(
                 self.run_invocations.get(label, ""), self.switch_of(n)
             )
             residue = run_residue(before, after, controls, self.pieces.get(n, []), own)
+            # A stream file is of a shape every start adds, so its shape
+            # excuses none: it must be one the decoy's journald holds open,
+            # of a unit of the decoy's that runs now (:func:`stream_problems`).
+            streams = self.streams.get(n)
+            residue = sorted(
+                set(residue) | set(stream_residue(after - before, streams))
+            )
+            self.facts[f"stream-problems-{label}"] = (
+                {"listed": sorted(streams["listed"]), "problems": streams["problems"]}
+                if streams is not None
+                else "not read"
+            )
             self.facts[f"run-residue-{label}"] = residue
             self.facts[f"run-own-{label}"] = {
                 "switch": self.switch_of(n),
@@ -3369,7 +4082,7 @@ class Gate:
                 bool(controls) and not residue,
                 {"left": residue, "new": sorted(after - before)[:200]}
                 if controls
-                else "no control was taken",
+                else "no control was taken in the update state of its entry",
             )
 
     def judge_execs(self) -> None:
@@ -3733,7 +4446,7 @@ class Gate:
         self.cold_zram = self.fact("zram-cold", ZRAM_STATE)
         self.where = "decoy before the first entry"
         # The first session: shared home, ended with deactivate.
-        self.sh("hidden-root-1", HIDDEN_ROOT)
+        self.sh("hidden-root-1", self.hidden_root)
         state = self.before_entry(1)
         self.mark("prep-session-1")
         if self.enter(1, "root", CONFIG, state):
@@ -3760,7 +4473,7 @@ class Gate:
             f"rpm -e --nodeps --noscripts {shlex.quote(removed)}; "
             f"rpm -q {shlex.quote(removed)}",
         )
-        self.sh("hidden-root-2", HIDDEN_ROOT)
+        self.sh("hidden-root-2", self.hidden_root)
         _, rows = self.check_rows("check-drift")
         row = rows.get("package-drift", {})
         # The row's message names each drifted package and what to run in a
@@ -3775,10 +4488,11 @@ class Gate:
         state["sleep_guard"] = True
         if self.enter(2, USER, FRESH_CONFIG, state):
             log = self.facts.get("activate-2.log", "")
+            advisory = advisory_text(log, "package-drift")
             self.check(
                 "the entry shows the drift advisory with its fix",
-                removed in log,
-                log[-2000:],
+                removed in advisory and "sudo dnf" in advisory,
+                advisory or log[-2000:],
             )
             self.hidden(2, USER, state)
             disk = self.hotplug(2)

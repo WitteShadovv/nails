@@ -886,6 +886,8 @@ Layout:
   its older roots, with btrfs-progs.
 - `fedora-gate.nix`: the drivers of Fedora's admission gate
   ([below](#the-admission-gate-of-fedora)).
+- `arch-gate.nix`: the drivers of Arch's admission gate
+  ([below](#the-admission-gate-of-arch)).
 - `default.nix`: maps the scenarios over the table, builds the scenarios of
   the images staged for their family's admission (`stagedImages`), and
   exposes the metadata.
@@ -1419,8 +1421,11 @@ soft-reboot carries listening; each socket PID 1 listens on for journald,
 with its socket inode and its label, and the state and start time of
 journald's socket units as they were at the cold boot; `/run` at every depth,
 udev's device database aside, held against `/run` right before the entry and
-the shapes of what the plain soft-reboots added there (a new journal stream,
-session or unit file of the decoy's own start, its numbers left out) and the
+the shapes of what the plain soft-reboots from the same update state added
+there (a new session or unit file of the decoy's own start, its numbers left
+out), a new journal stream file only where the gate's reading of the streams
+lists it and the decoy's journald holds that stream open for a unit of the
+decoy's that runs and is not NAILS's, and the
 link PID 1 keeps for a unit's run where it leads to the run the decoy's PID 1
 runs now, that run started a second or more after the switch's last step
 ended, as PID 1 gives it to the second, and the unit is none of NAILS's and
@@ -1446,11 +1451,26 @@ wrote in wtmp, numbered below what the session pushed the counter to and in
 the power-of-two range the cold boot gave each. After the first way back the
 rehearsal's scan must find nothing and name the btrfs root, which compresses,
 as not checked. Across each way back the decoy's disk mounts must change only
-where a plain soft-reboot changes them: every file and folder whose contents
+where a plain soft-reboot changes them, read at every depth, a btrfs
+subvolume nested in a mount without a mount of its own included, through a
+bind of the same filesystem (the gate's own) and into no other filesystem
+mounted below them: every file and folder whose contents
 or inode, its labels among its extended attributes, changed since right
 before the entry, held against those that changed across either plain
-soft-reboot, the login record files aside, and a unit's private temporary
-folder counted by its unit, since each start of the unit names a new one. A
+soft-reboot, the login record files aside, with exactly the `-journal`,
+`-wal` and `-shm` files SQLite makes beside the two that are its databases
+(`lastlog2.db` and `wtmp.db`; `wtmp`, `btmp` and `lastlog` have none) and the
+folders those come and go in (any other file there, another sibling of a
+record file included, is compared), and a unit's private temporary
+folder counted by its unit, since each start of the unit names a new one; and
+every name on them right before the entry that is gone after the way back,
+held against the names either plain soft-reboot took away, since a file
+deleted shows only in its folder's times, which a plain soft-reboot may
+change too. A plain soft-reboot counts for a way back only where it started
+in the same update state as the way back's entry, as systemd judges
+`ConditionNeedsUpdate=` for `/etc` and `/var`: one that brought them up to
+date with `/usr` changes the linker cache, the system users and the journal's
+catalog, which a way back from a state with no update pending must not. A
 path the decoy's own start changes at every switch therefore shows nothing of
 a session. A change a run of one of the decoy's own timers made counts as the
 decoy's too, but only when that run, as the decoy's PID 1 reports it, was
@@ -1469,7 +1489,21 @@ up at the next start of PID 1, is the positive control: its write after the
 first way back must count as its run's. A change of a run the hidden root's
 PID 1 started before the switch, contents the session changed that a later
 run only touched, and every change of a way back whose switch's time the
-gate could not read are not explained and still fail the check. In this driver, once auditd is off, the gate masks
+gate could not read are not explained and still fail the check. The
+partitions of the decoy's disk that no filesystem is mounted from, no swap is
+on and nothing holds (a BIOS boot partition, an ESP left behind its automount
+point) must hold the same bytes after each way back as right before its
+entry, and at least one must be read so: every image of the gate has a BIOS
+boot partition. Every file of a FAT filesystem mounted from the decoy's disk
+(an ESP) must hold the same bytes, and no file or folder of it may come or
+go, as FAT keeps a file's time to two seconds and no inode change time; one
+mounted on one side of the way back only fails too, and at least one must be
+compared. And no login or boot record file may shrink or go, as such a file
+only grows, SQLite's `-journal`, `-wal` and `-shm` files beside its two
+databases aside, which come and go as it writes; the records checks judge
+what is in them. The gate reads the names three times
+before it counts them as not read, which fails the comparison. In this
+driver, once auditd is off, the gate masks
 `audit-rules.service`, which loads the image's rules at every start and with
 them one that keeps every process from being audited, and has the kernel
 record every program run from below `/run`, with the domain it runs in, and
@@ -1556,6 +1590,138 @@ mkdir -p /var/tmp/g/out
 TMPDIR=/var/tmp/g XDG_RUNTIME_DIR=/var/tmp/g NAILS_GATE_OUT=/var/tmp/g/out \
   ./fedora-44-rpms/bin/test-driver
 ```
+
+### The admission gate of Arch
+
+Arch is admitted in one commit with its CI matrix entry, once its admission
+gate passes. The drivers that gate runs before that commit are in
+`arch-gate.nix`, one set per Arch image its `expectations` name (arch-boxes
+alone today), and run in the staged suite of `distro-e2e.yml`, beside the
+smoke and records scenarios of arch-boxes. Each is a host driver that writes
+what it found into the directory `NAILS_GATE_OUT` names.
+
+`<image>-gate` is the Fedora gate's scenario run on Arch (`py/arch_gate.py`,
+which builds on `py/fedora_gate.py`), with a test-only build that admits Arch
+(`lib/admitted.nix`): the same power cycles, plain soft-reboots, sessions and
+ways back in one QEMU process, the same reading of the kernel log, of the
+decoy's journal and of journald's sockets, the same login and boot record
+judgments (wtmp, btmp and lastlog2, which Arch keeps through `pam_lastlog2`),
+the consoles' process numbers against the cold boot's, `/run` and the decoy
+disk held against the plain soft-reboots. What it does otherwise follows from
+Arch:
+
+- before the decoy is prepared, check on the stock image must refuse its
+  swap file and its persistent journal, and warn of a lid that suspends and
+  of freed memory that is not zeroed; the decoy is then prepared as
+  [the decoy requirements](../../docs/decoy-requirements.md) ask of any decoy
+  (every swap line of the fstab `noauto` and the swap off, `init_on_free=1`
+  through GRUB, which the next boot's command line must show, with the
+  Fedora gate's `log_buf_len`, which every power cycle checks, the lid locking
+  the screen, the journal made volatile after check refused it, then the core
+  dumps discarded after check warned of them, a warning the journal's refusal
+  hid in the same row), and check must refuse nothing and warn only of what
+  the harness and the VM bring and, from fstab-policy, of exactly what the
+  hidden session does with the image's own filesystems (its swap line masked,
+  the ESP at `/efi` bound read-only and masked, `/var/lib/machines` masked)
+  with no other note or warning in that row;
+- no mandatory access control runs: in every root the kernel's list of
+  security modules (`/sys/kernel/security/lsm`) holds neither SELinux nor
+  AppArmor and is the first boot's, no selinuxfs exists, and `lsm-status`
+  must pass and name each module. A way back must leave the module list, the
+  lockdown mode and Yama's ptrace scope as they were. In place of the
+  denials, the kernel log of every boot is judged whole: no record lost,
+  every marker in it, no gap in the audit serial numbers and no notice of a
+  suppressed record from the gate's first marker on;
+- auditd is installed but off on arch-boxes: check must name no auditd;
+  locate-database is judged where the image has a locate;
+- the hidden volume is LUKS on a disk of its own, as the image ships
+  cryptsetup;
+- the drift control is a package the gate builds in RAM and installs with
+  pacman (no signature checked, as the image's keyring is never set up): on
+  the decoy before the reference boot, then a newer version in the first
+  session, then a newer one again on the decoy, so that hidden sessions list
+  it twice; check must warn of it with pacman's fix and the second entry show
+  the advisory with that fix. pacman's hook leaves `/etc` and `/var` out of
+  date with `/usr` after each transaction, and the next start of PID 1 runs
+  the units that bring them up to date: the reference boot runs them for the
+  first version, and the gate runs them by hand after the third, before the
+  second entry. The gate reads the state as systemd judges it: out of date
+  right after the first and the third install, the positive control of that
+  reading, and up to date after the reference boot and after the run by hand.
+  Each plain soft-reboot and each entry records its own state, and a plain
+  soft-reboot counts for a way back only where the two match;
+- the zram checks run only where the cold boot set up zram or the image
+  ships zram-generator. arch-boxes does neither, so they do not run there;
+  each session must run no swap on a disk instead;
+- NAILS's processes in each session must run as root from its copy in RAM,
+  as `/proc/<pid>/exe` shows, and no process may run a program of NAILS's
+  (`nails`, `control`, or one below `/run/overlay-runtime` or the hidden
+  volume, a program deleted since it started judged by its path) from
+  anywhere else, as the program of every process shows; each session writes
+  a file on `/efi`, which the hidden session masks and binds read-only, and
+  after the way back that file must not be on the decoy;
+- the guest runs the driver's Python from the Nix store the harness mounts,
+  to read the kernel log and to drive the failed console logins, so the gate
+  does not depend on a Python in the image (the run records whether the
+  image has one).
+
+It writes `<image>-gate.json`, `<image>-gate.raw.json` and
+`<image>-gate.kmsg.txt`, and fails at its end when an assertion does not hold.
+Of the decoy disk it compares what is mounted from it by the names, times and
+inodes of its files and folders, with the btrfs subvolumes nested in the root
+without a mount of their own (`/var/lib/portables`, `/var/lib/machines` and
+`/swap` on arch-boxes), the files of its FAT filesystems by their contents
+too, and its partitions that nothing mounts byte for byte. On arch-boxes the
+first are the btrfs root and the ESP at `/efi`, and the last the BIOS boot
+partition. The ESP is mounted by gpt-auto's `efi.automount`, which a start's
+dbus-broker triggers and which lets it go after 120 idle seconds
+(`TimeoutIdleSec=`), so the gate looks up each automount point of the decoy's
+disks right before it reads them, before the entry and after the way back,
+and each must have a filesystem of the same type mounted after the way back
+as before the entry. It compares the type alone, not which filesystem it is.
+A mount whose device the gate cannot read fails the comparison, and a timer's
+run by hand whose listing could not read one explains no change. Of the mounted ESP no
+comparison reads the boot sectors, the FAT tables, the FSInfo sector, the
+free clusters, the entries of deleted files, the files' attributes, or the
+times of `/efi` itself, which a FAT root does not keep.
+
+`<image>-btrfs` runs the btrfs scan controls of the Fedora gate on the stock
+image, for an image whose root is btrfs. On arch-boxes the controls' folder is
+on the root, the top level of the filesystem, so discard is turned off on `/`.
+
+What the gate leaves to the admission:
+
+- it runs on arch-boxes alone, which boots SeaBIOS and GRUB with a swap file.
+  So UEFI and systemd-boot are not covered, and neither is the zram swap the
+  zram checks would judge.
+- the archinstall image (`arch-install` in `images.json`) is pinned and
+  boots UEFI with systemd-boot, which its drivers would get with OVMF as any
+  VM of it does (its `firmware` is `uefi`), its ESP at `/boot`, and swaps on
+  zram. A row in `expectations` alone does not bring it into the gate:
+  `arch_gate.py` sets `init_on_free=1` and `log_buf_len` through GRUB
+  (`PREPARE_DECOY`) and expects the stock swap file refused
+  (`STOCK_VERDICTS`). Its gate needs those arguments in its loader entries
+  instead, stock verdicts of its own, and the `fstabPolicy` its own layout
+  gives. systemd-boot's `loader/random-seed` on its ESP is rewritten at
+  each start, so the comparison of the ESP's files will need an excuse for
+  that file, held to the plain soft-reboots as the other paths are.
+- the oracle nightly's records scan does not run on arch-boxes, as it plants
+  a Fedora decoy's record controls, and no oracle runs on the archinstall
+  image.
+- no desktop session runs in the gate, as arch-boxes is a console image, and
+  the tests with one (`lib/graphical-vm-config.nix`) boot NixOS alone.
+- fstab-policy masks `/var/lib/machines` in the hidden session, so no session
+  of the gate uses it.
+- the comparison of the decoy disk excuses a path that a plain soft-reboot
+  changes whatever its new contents: on arch-boxes the journal's
+  `system.journal`, the random seed, the clock file of timesyncd, the
+  keystore of tpm2-tss and `/var/tmp`; on Fedora, whose plain soft-reboots
+  change about 70 paths on Fedora 44 and 30 on Fedora 45, among them
+  `resolv.conf`, tuned's profile files, root's `.bashrc`, NetworkManager's
+  state and chrony's drift. And it leaves
+  the login and boot record files to the records checks, which read the
+  records in them, while the comparison only holds each such file to
+  growing.
 
 ### Running and CI
 
