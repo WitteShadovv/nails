@@ -176,10 +176,11 @@ impl Scanner {
         // Where the comment the line is in ends on it.
         let mut close = comment_end(line, 0, in_comment);
         let full = line;
-        // Where a comment ended on the line, and where the Nix reading's last
-        // path ended: a token starts right after a comment, and a `${` right
-        // after a path is an interpolation in it.
-        let mut after_comment = usize::MAX;
+        // Where a comment or the rest of a path after an interpolation in it
+        // ended on the line, and where the Nix reading's last path ended: a
+        // token starts right after a comment and after such a rest, and a
+        // `${` right after a path is an interpolation in it.
+        let mut token_at = usize::MAX;
         let mut path_end = usize::MAX;
         let mut tail_at = usize::MAX;
         let mut i = 0;
@@ -196,7 +197,7 @@ impl Scanner {
                 in_comment = false;
                 attribute = self.frames(false).expects_attribute();
                 self.end_strings();
-                after_comment = i;
+                token_at = i;
                 continue;
             }
             let line = if nix && in_comment {
@@ -275,6 +276,9 @@ impl Scanner {
                 let end = path_tail_end(line, i);
                 tail_at = usize::MAX;
                 path_end = end;
+                // Nix's lexer reads what ends the path afresh, so a token
+                // starts there (`./a${x}b~/${x}c''` holds a second path).
+                token_at = end;
                 if end > i {
                     attribute = false;
                     i = end;
@@ -288,8 +292,7 @@ impl Scanner {
                 i += 2;
                 continue;
             }
-            if is_token_start(line, i, nix) || (nix && i == after_comment && is_token_byte(line[i]))
-            {
+            if is_token_start(line, i, nix) || (nix && i == token_at && is_token_byte(line[i])) {
                 let end = if nix {
                     let (end, path) = token_end(line, i);
                     if path {
