@@ -153,6 +153,11 @@ fn values_that_name_a_mapping_or_a_label() {
             (2, "data".to_string(), Named::Label)
         ]
     );
+    // An indented string's text, past the spaces Nix strips in front of it.
+    assert_eq!(
+        names("{ fileSystems.\"/srv\" = { label = '' data''; encrypted.label = ''vault''; }; }"),
+        [(1, "data".to_string(), Named::Label), mapping(1, "vault")]
+    );
 }
 
 /// Names nothing: a `let` binding, an option that merely ends in `label` or
@@ -202,5 +207,115 @@ fn the_attribute_names_a_line_defines_are_recorded() {
             (5, "x".to_string()),
             (5, "vault".to_string()),
         ]
+    );
+}
+
+/// A comment ends where Nix's lexer ends it, and a token too, so the code
+/// after it is read as code: a block comment at its first `*/` though it
+/// holds an odd quote or `''`, also right after a word; a `#` comment at a
+/// carriage return; a name or a URI that holds `''`. Each entry after such a
+/// place counts.
+#[test]
+fn the_code_after_a_comment_or_a_token_nix_ends_is_read_as_code() {
+    let entry = "boot.initrd.luks.devices = { data = { device = \"/dev/sdc1\"; }; };";
+    for before in [
+        "x = 1; /* a 5\" disk */",
+        "x = 1; /* a 5'' disk */",
+        "y = true/* a 5\" disk */;",
+        "y = \"${/* a 5\" disk */ \"a\"}\";",
+        "x = 1; # a note\r",
+        "# a 5\" disk\r",
+        "y = let a'' = 1; in a'';",
+        "y = { a'' = 1; }.a'';",
+        "y = http://example.org/a'';",
+    ] {
+        let text = format!("{{ {before} {entry} }}");
+        assert_eq!(names(&text), [mapping(1, "data")], "{text:?}");
+    }
+    // A block comment's quote does not reach the next line either.
+    let text = format!("{{\n  /* a 5\" disk */ {entry}\n  x = 1;\n}}");
+    assert_eq!(names(&text), [mapping(2, "data")], "{text:?}");
+}
+
+/// Where Nix reads a string, so does the scanner: `''` after a path
+/// (`./a`, `/a`) or a number opens one, as does `"` after a URI. An entry inside it names
+/// nothing.
+#[test]
+fn a_string_or_a_comment_after_a_path_is_read_as_one() {
+    for text in [
+        "{ y = ./a''{ boot.initrd.luks.devices = { data = { }; }; }''; }",
+        "{ y = 1''{ boot.initrd.luks.devices = { data = { }; }; }''; }",
+        "{ y = /a''{ boot.initrd.luks.devices = { data = { }; }; }''; }",
+        "{ y = 2 + /a''{ boot.initrd.luks.devices = { data = { }; }; }''; }",
+        "{ y = http://example.org/a\"{ boot.initrd.luks.devices = { data = { }; }; }\"; }",
+    ] {
+        assert_eq!(names(text), [], "{text:?}");
+    }
+}
+
+/// The scanner reads a file in time linear in its size however deeply its
+/// sets and lists nest, in either reading, comments among them. Each frame
+/// once kept the whole path of the sets around it, and each comment after
+/// code a copy of every frame open around it, so a file of sets nested
+/// thousands deep, with comment lines between the lines of code inside
+/// them, took time that grew with the cube of its size and memory with its
+/// square. Sizes four times as large take at most about eight times as long.
+#[test]
+fn the_scanner_reads_deep_nesting_in_linear_time() {
+    use super::super::tests::assert_linear;
+    let forms: &[(&str, &str, &[&str], &str)] = &[
+        ("nested sets", "", &["a = {\n", "};\n"], ""),
+        ("nested lists", "x = ", &["[\n", "]\n"], ";"),
+        (
+            "comments in nested sets",
+            "",
+            &["a = {\n", "# b = 1;\nc = 1;\n", "};\n"],
+            "",
+        ),
+        ("trailing comments", "", &["a = { # b = {\n", "};\n"], ""),
+        (
+            "comment blocks",
+            "",
+            &["a.b.c = {\n", "# d = { e = \"${ [\n"],
+            "",
+        ),
+        (
+            "block comments",
+            "",
+            &["a = {\n", "/* b = 1; */ c = 1;\n"],
+            "",
+        ),
+    ];
+    for reading in [Reading::Nix, Reading::Quotes] {
+        assert_linear(forms, 4000, |text| {
+            let mut scanner = Scanner::reading(reading);
+            for line in text.split('\n') {
+                scanner.line(line.as_bytes());
+            }
+        });
+    }
+}
+
+/// An `inherit` defines entries below `luks.devices` only, from the start
+/// of its line too, and not the names it takes them from; a definition
+/// reads on past its `=` even with no blank before it.
+#[test]
+fn an_inherit_names_entries_below_the_devices_only() {
+    assert_eq!(names("{\n  inherit data;\n}"), []);
+    assert_eq!(
+        names("{ boot.initrd.luks.devices = {\ninherit data;\n}; }"),
+        [mapping(2, "data")]
+    );
+    assert_eq!(
+        names("{ boot.initrd.luks.devices = {\n  inherit (cfg) vault;\n}; }"),
+        [mapping(2, "vault")]
+    );
+    assert_eq!(names("{ fileSystems.\"/x\".fsType = \"secrets\"; }"), []);
+    assert_eq!(
+        names(
+            "{ boot.initrd.luks.devices.\"data\"= { device = \"/dev/sdb2\"; };\n  \
+             fileSystems.\"/srv\".label = \"x\"; }"
+        ),
+        [mapping(1, "data"), (2, "x".to_string(), Named::Label)]
     );
 }
