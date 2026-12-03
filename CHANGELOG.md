@@ -1447,10 +1447,12 @@ of this changelog for that version becomes the release notes word for word, and
   (`/* x */a''`) or after `0.e5`, which Nix reads as `0`, a `.` and the name `e5''`. Right after a
   path it does start one, also after the rest of a path that follows an interpolation in it
   (`./a${x}b''`), a path that starts with one (`/${x}b''`) and slashes in a row next to one
-  (`./a${x}//b''`). A `luks.devices` block after such a place names its mapping as it does
-  elsewhere. The `label` of a `fileSystems` or `swapDevices` entry, `encrypted.label` and the
-  `name` of a `luks.devices` entry count written as an indented string too
-  (`label = ''secrets'';`). Before, these lines passed.
+  (`./a${x}//b''`), and a token starts where the rest of such a path ends
+  (`./a${x}b~/${x}c''` holds a second path). A `luks.devices` block after such a place names its
+  mapping as it does elsewhere. The `label` of a `fileSystems` or `swapDevices` entry,
+  `encrypted.label` and the `name` of a `luks.devices` entry count written as an indented string
+  too (`label = ''secrets'';`), also one whose text starts on the line after the `''`. Before,
+  these lines passed.
 - On NixOS, `suspicious-nails-reference` reads each file of `/etc/nixos` in time linear in its
   size. For a folder or subvolume root, a line of many `X-mount.subdir=` or `subvol=` values took
   time that grew with the square of its length, 51 seconds for 64,000 of them. Sets nested
