@@ -493,7 +493,9 @@ impl Frames<'_> {
     /// `indent`: `inherit …;` or an attribute path and its `=`. Pushes what
     /// it names to `names` and the attribute names it defines to `defined`,
     /// and returns where to go on, or `None` when no definition starts
-    /// there.
+    /// there, and what the text of its value names where that value is an
+    /// indented string whose text starts on the next line
+    /// ([`indented_text`]).
     pub(super) fn definition(
         &mut self,
         line: &[u8],
@@ -502,7 +504,7 @@ impl Frames<'_> {
         cr: bool,
         names: &mut Vec<(Range<usize>, Named)>,
         defined: &mut Vec<Range<usize>>,
-    ) -> Option<usize> {
+    ) -> Option<(usize, Option<Named>)> {
         let attrs = self.attrs_mut()?;
         // The old list form's elements are no entries: `name` names one.
         let entries = !(attrs.in_list && attrs.path.names_entry());
@@ -516,7 +518,10 @@ impl Frames<'_> {
                 .is_some_and(is_identifier_byte)
         {
             let entries = entries && attrs.path.names_entry();
-            return Some(inherit(entries, line, start + b"inherit".len(), names));
+            return Some((
+                inherit(entries, line, start + b"inherit".len(), names),
+                None,
+            ));
         }
         let (components, end) = attribute_path(line, start, cr)?;
         let next = skip_space(line, end, cr);
@@ -532,16 +537,19 @@ impl Frames<'_> {
             defined.push(range);
         }
         let value = skip_space(line, next + 1, cr);
-        if let Some(named) = value_names(full, attrs.in_list)
-            && let Some(range) = quoted(line, value)
-        {
-            names.push((range, named));
+        let mut below = None;
+        if let Some(named) = value_names(full, attrs.in_list) {
+            if let Some(range) = quoted(line, value) {
+                names.push((range, named));
+            } else if opens_text_below(line, value) {
+                below = Some(named);
+            }
         }
         attrs.value = Some(full);
         attrs.value_indent = indent;
         attrs.withs = 0;
         attrs.list_value = line.get(value) == Some(&b'[');
-        Some(next + 1)
+        Some((next + 1, below))
     }
 }
 
@@ -607,6 +615,22 @@ fn quoted(line: &[u8], at: usize) -> Option<Range<usize>> {
         return None;
     }
     Some(at + 1..string_end(line, at + 1)?)
+}
+
+/// Whether an indented string opens at `at` and only spaces follow it on
+/// the line: Nix's lexer takes them and the line break with the `''`, so
+/// the string's text starts on the next line.
+fn opens_text_below(line: &[u8], at: usize) -> bool {
+    line[at..].starts_with(b"''") && line[at + 2..].iter().all(|&b| b == b' ')
+}
+
+/// The text of an indented string that ends on `line` and whose text
+/// started on it ([`opens_text_below`]). Nix strips the spaces in front of
+/// a string's lines as its indentation, so a string of this one line is its
+/// text without them: `''⏎  data''` is `data`.
+pub(super) fn indented_text(line: &[u8]) -> Option<Range<usize>> {
+    let start = line.iter().take_while(|&&b| b == b' ').count();
+    Some(start..indented_end(line, start)?)
 }
 
 /// The closing `''` of the indented string whose text starts at `from`,
