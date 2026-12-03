@@ -6,9 +6,11 @@
 #
 # The stops change one input each: the configuration's first bytes
 # (wrong-first-bytes), its length (truncated-conf), the command line
-# (dm-create-word, extra-word, in cells.json), the first archive (no-init),
-# the range (whole-disk-on-partitioned) or the drives (no-hidden-disk,
-# two-nvme-controllers). A stop marked pending in cells.json is not built.
+# (dm-create-word, extra-word, in cells.json), the first archive (no-init,
+# and stray-dm, whose /init makes a device-mapper device before it runs
+# nails-init), the range (whole-disk-on-partitioned) or the drives
+# (no-hidden-disk, two-nvme-controllers). A stop marked pending in
+# cells.json is not built.
 {
   pkgs,
   layout,
@@ -20,9 +22,25 @@
   disks,
   # A package with bin/nails-init.
   init,
+  # A package with bin/stray-dm (stray/stray-dm.c).
+  stray,
 }:
 let
   inherit (pkgs) lib;
+  # The archive the stray-dm stop appends to the first one: its /init makes
+  # a device-mapper device and then runs nails-init, kept as /init.nails, as
+  # the same PID 1. The kernel lets a later archive's file replace an
+  # earlier one of the same name.
+  strayArchive = pkgs.runCommand "kexec-stray-archive" { nativeBuildInputs = [ pkgs.cpio ]; } ''
+    mkdir -p $out root
+    install -m 0755 ${stray}/bin/stray-dm root/init
+    install -m 0755 ${init}/bin/nails-init root/init.nails
+    (
+      cd root
+      find . -exec touch -h -d @1 {} +
+      find . -print0 | sort -z | cpio --quiet -o -H newc -R +0:+0 --reproducible --null
+    ) > $out/stray.cpio
+  '';
 
   like = raw: lane.cells.${raw.like};
   drivesOf = raw: raw.drives or (like raw).drives;
@@ -171,6 +189,8 @@ let
       first =
         if cell.stop or "" == "no-init" then
           "head -c 4096 ${base.modules}/modules.cpio"
+        else if cell.stop or "" == "stray-dm" then
+          "cat ${base.initrd}/initrd ${strayArchive}/stray.cpio"
         else
           "cat ${base.initrd}/initrd";
     in

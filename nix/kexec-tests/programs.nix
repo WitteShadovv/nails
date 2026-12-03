@@ -1,6 +1,8 @@
-# The kexec harness's two small static programs: the in-guest probe
-# (probe/kexec-probe.c), and a stand-in for nails-init (stub/stub-init.c)
-# that the harness's own smoke test boots before the real one exists.
+# The kexec harness's small static programs: the in-guest probe
+# (probe/kexec-probe.c), a stand-in for nails-init (stub/stub-init.c) that
+# the harness's own smoke test boots before the real one exists, and the
+# /init of the stray-dm stop (stray/stray-dm.c), which makes a device-mapper
+# device before it runs nails-init.
 { pkgs }:
 let
   static =
@@ -25,4 +27,5 @@ in
 {
   probe = static "kexec-probe" ./probe "kexec-probe.c" "kexec-probe";
   stub = static "kexec-stub-init" ./stub "stub-init.c" "nails-init";
+  stray = static "kexec-stray-dm" ./stray "stray-dm.c" "stray-dm";
 }
