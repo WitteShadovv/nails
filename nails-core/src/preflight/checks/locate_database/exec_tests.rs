@@ -192,42 +192,6 @@ fn a_lone_semicolon_separates_commands() {
 }
 
 #[test]
-fn the_program_is_an_updatedb_by_its_file_name() {
-    for program in [
-        "updatedb",
-        "/usr/bin/updatedb",
-        "/usr/sbin/updatedb.plocate",
-        "updatedb.plocat",
-        "updatedb.find-utils_2.x",
-        "/nix/store/x-plocate-1.1.25/bin/updatedb",
-        "/opt/a+b@c:d,e=f/updatedb",
-    ] {
-        assert!(is_updatedb(program.as_bytes()), "{program}");
-    }
-    for program in [
-        "/usr/bin/plocate",
-        "/bin/sh",
-        "updatedbx",
-        "/updatedb/x",
-        "",
-        "updatedb.",
-        // The whole script of `sh -c`, which is no program's name, however
-        // it ends.
-        "updatedb.plocate --prunepaths tmp",
-        "updatedb.plocate\t-e x",
-        "updatedb.plocate;true",
-        "updatedb --prunepaths \"\" ; ls /usr/bin/updatedb",
-        "updatedb -e x|/usr/bin/updatedb",
-        "true&&/usr/bin/updatedb",
-        "$(echo)/usr/bin/updatedb",
-        "'/usr/bin/updatedb'",
-        "/usr/bin/updatedb\n",
-    ] {
-        assert!(!is_updatedb(program.as_bytes()), "{program}");
-    }
-}
-
-#[test]
 fn errors_read_as_their_reason() {
     assert_eq!(ExecError::Refused("x".to_string()).to_string(), "x");
     assert_eq!(ExecError::Unknown("y".to_string()).to_string(), "y");
@@ -370,5 +334,37 @@ fn variable_names_are_those_systemd_takes() {
     }
     for name in ["", "1A", "A-B", "A B", "A=B", "Ä"] {
         assert!(!is_variable_name(name.as_bytes()), "{name}");
+    }
+}
+
+/// What `unquoted` gives: the text as systemd reads the words in it, each
+/// quote dropped and each escape it knows decoded, the rest kept.
+#[test]
+fn unquoted_reads_the_text_as_systemd_reads_its_words() {
+    for (text, read) in [
+        (
+            r"ExecStart=/usr/sbin/up\x64atedb",
+            "ExecStart=/usr/sbin/updatedb",
+        ),
+        (r"up\144atedb", "updatedb"),
+        (r"updatedb", "updatedb"),
+        (r"up\U00000064atedb", "updatedb"),
+        (r#"up"date"db 'and' it"#, "updatedb and it"),
+        (r"a\sb\tc", "a b\tc"),
+        (r"\\x64", r"\x64"),
+        (r"\'", "'"),
+        // An escape systemd does not know keeps its backslash, and so does
+        // one it refuses or one cut short.
+        (r"up\date", r"up\date"),
+        (r"\x00", r"\x00"),
+        (r"\x6", r"\x6"),
+        ("end\\", "end\\"),
+        ("", ""),
+    ] {
+        assert_eq!(
+            String::from_utf8_lossy(&unquoted(text.as_bytes())),
+            read,
+            "{text}"
+        );
     }
 }

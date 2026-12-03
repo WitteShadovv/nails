@@ -269,9 +269,9 @@ look and the helper's first. Try again in a few minutes, once the run has
 ended (see [Unattended upgrades](#unattended-upgrades)).
 
 The `locate-database` check refuses as well, and no flag lifts its refusal:
-an updatedb that runs now, or that a timer, a path unit, an enabled service or
-a cron job it reads starts, and that does not skip the hidden volume would
-write the name of every file on the volume into the decoy's locate database
+while an updatedb runs now, or a unit that is not masked, a cron job or an
+`at` job may start one, a run while the volume is mounted would write the name
+of every file on it into the decoy's locate database, whatever the run skips
 (see [The locate database](#the-locate-database), which also names what it
 does not read).
 
@@ -846,10 +846,8 @@ logind.
 - **firewalld logging to the journal**: with `services.firewalld` enabled, set
   `services.firewalld.extraArgs = [ "--log-target=syslog" ];`.
 - **noatime**: add `"noatime"` to the root filesystem's mount options.
-- **The locate database skips the hidden volume** (`locate-database`): leave
-  `services.locate` disabled, or for a volume mounted below `/mnt` add
-  `services.locate.prunePaths = lib.mkOptionDefault [ "/mnt" ];` (see
-  [The locate database](#the-locate-database)).
+- **No updatedb runs** (`locate-database`): leave `services.locate` disabled
+  (see [The locate database](#the-locate-database)).
 - **Core dumps kept off the disk**:
   `systemd.coredump.settings.Coredump = { Storage = "none"; ProcessSizeMax = 0; };`.
 - **No swap / hibernation**: leave `swapDevices` empty and do not configure
@@ -1049,9 +1047,9 @@ logind.
   adds to it (`sudo systemctl mask apport-coredump-hook@.service`), which
   reads each crash from the journal whatever those settings say.
 - Mount the root with `noatime`; disable swap and hibernation.
-- With plocate installed, add the directory the hidden volume is mounted in to
-  `PRUNEPATHS` in `/etc/updatedb.conf`, or mask and stop
-  `plocate-updatedb.timer` (`sudo systemctl mask --now`)
+- With plocate installed, remove it with its configuration
+  (`sudo apt purge plocate`), or mask and stop `plocate-updatedb.timer` and
+  `plocate-updatedb.service` and remove `/etc/cron.daily/plocate`
   (`locate-database`; see [The locate database](#the-locate-database)).
 - Install Nix inside a hidden session, not on the decoy (`decoy-nix-trace`;
   see [Nix on the decoy](#nix-on-the-decoy)).
@@ -1077,9 +1075,9 @@ logind.
 - With `systemd-coredump` installed, `Storage=none` and `ProcessSizeMax=0` in a
   `coredump.conf.d/*.conf` drop-in.
 - `noatime`; no swap; no hibernation.
-- With plocate installed, the directory the hidden volume is mounted in in
-  `PRUNEPATHS` of `/etc/updatedb.conf`, or `plocate-updatedb.timer` masked and
-  stopped (`locate-database`; see
+- No plocate (`sudo apt purge plocate`), or `plocate-updatedb.timer` and
+  `plocate-updatedb.service` masked and stopped and `/etc/cron.daily/plocate`
+  removed (`locate-database`; see
   [The locate database](#the-locate-database)).
 - Nix, if you use it, installed inside a hidden session, not on the decoy
   (`decoy-nix-trace`; see [Nix on the decoy](#nix-on-the-decoy)).
@@ -1158,10 +1156,9 @@ logind.
   RAM, and no check warns of it; see
   [Writes that bypass the overlays](#writes-that-bypass-the-overlays)); no
   hibernation.
-- With plocate installed (the Cloud images have none), the directory the
-  hidden volume is mounted in in `PRUNEPATHS` of `/etc/updatedb.conf`, or
-  `plocate-updatedb.timer` masked and stopped (`locate-database`; see
-  [The locate database](#the-locate-database)).
+- No plocate (the Cloud images have none; `sudo dnf remove plocate`), or
+  `plocate-updatedb.timer` and `plocate-updatedb.service` masked and stopped
+  (`locate-database`; see [The locate database](#the-locate-database)).
 - **btrfs.** Fedora keeps its root on btrfs mounted `compress=zstd:1`, and a
   raw scan of the disk cannot read what a compressed file holds: on both Cloud
   images the gate's btrfs controls find a compressed file's contents through
@@ -1306,125 +1303,25 @@ history yourself so an interactive shell has nowhere to write:
   `SHARE_HISTORY` and `INC_APPEND_HISTORY_TIME` (NixOS's `programs.zsh` sets
   `SHARE_HISTORY` by default, through `programs.zsh.setOptions`, Home
   Manager's `programs.zsh` through `history.share`, which is on by default,
-  and so does Oh My Zsh), keep `fc -A`, `fc -W` and `fc -p`, and a write to
-  any file but a device, out of zsh's hooks (`$TTY` counts as any file, as
-  your files may change what it holds: write to `/dev/tty` instead; and a
-  write to a device too where your files define a global alias) and
-  `history -a` and
-  `history -w` out of bash's `PROMPT_COMMAND`, and type the decoy commands in
-  fish only as `fish --private`. For zsh, the check counts any mention of the
-  three options in a file zsh reads as on, an `unsetopt` too, as no reading of
-  the files can show that a turn-off holds: leave them out of every startup file
-  (on NixOS, out of `programs.zsh.setOptions`), or type the decoy commands in a
-  zsh started as `zsh -f`, which reads no startup file but `/etc/zshenv` (and on
-  NixOS `/etc/zshenv.local`). Start that zsh after your last change to its
-  startup files, and on NixOS after the rebuild: zsh keeps what it read as it
-  started, so the check warns for the zsh you type into when a file it reads
-  or looks for, a link or a directory on the way to it changed after that zsh
-  started (an edit, `rm ~/.zshrc`, a rebuild, or any program that makes or
-  removes a file in your home). As zsh reads a history file that holds lines
-  at its start, it makes and removes a lock file beside it unless
-  `HIST_FCNTL_LOCK` is on,
-  so with the history file in your home or `ZDOTDIR` turn that option on, as
-  NixOS does by default, or keep the history file in a directory of its own:
-  else the check warns for a zsh however new it is. The check reads zsh's
-  files by a list of the commands it knows to be harmless, each read by its
-  name and every word, so any other command it reads in your files where zsh
-  may run it makes it warn: an outside program, in the foreground or the
-  background (`stty`, `git` in `precmd`, `sh -c ...`, a script of yours), a
-  key binding other than `bindkey -e` or `bindkey -v`, a widget, a terminal
-  setting, and a name zsh runs as an outside program because no function of
-  it is certainly defined before it runs, or no alias, as an alias counts
-  only on a later line of the same file and in a file sourced after it, and
-  only where nothing may turn `ALIASES` off (see the operator guide). It reads
-  the files by rules that follow zsh 5.9 to 5.9.2 as far as its tests went, so
-  a form they read otherwise than zsh does can still pass. On NixOS, the
-  `/etc/zshrc` that `programs.zsh` generates runs the `hostname` program and
-  sources `/etc/zinputrc`, which binds keys and makes widgets, so a zsh that
-  reads it warns: type the decoy commands in a zsh started as `zsh -f`, which
-  reads `/etc/zshenv` and the `set-environment` NixOS writes, and passes where
-  you add nothing it warns about. The check knows the lines NixOS generates
-  as they are written, and follows `promptinit` into zsh's own directory and
-  the Nix profiles. It warns wherever your files autoload `compinit`, as
-  NixOS's `/etc/zshrc` does with `programs.zsh.enableCompletion` on, the
-  default, and nearly every `.zshrc` does: zsh's own completion functions run
-  what programs print as code as you complete a word, and the programs and
-  settings that may change what they print cannot all be listed (`tar` with a
-  `LANGUAGE` that names a message catalog of yours, `bash` with a
-  `BASH_ENV`). Beside a command off the list, it warns at
-  an alias, a `TRAP...` function, a `trap`, `ARGV0` or a variable of the
-  dynamic loader (`LD_...`) in your `.zshenv` or in
-  `programs.zsh.shellInit` or `interactiveShellInit`, which run before the
-  line of `/etc/zshrc` that runs `dircolors` and may change what it runs, an
-  `ARGV0` or a variable of the dynamic loader (`LD_...`) in the environment you
-  start the shell from, arithmetic in your files that names a parameter that
-  holds no number (`(( i++ ))` before `i` is set in it), a global alias your
-  files use or one named like an operator (`alias -g '>'=...`), any global alias
-  where a hook writes to a device, an `alias` word an expansion, brace
-  expansion or a glob may make a flag of (`alias $g`, `alias {-g,-g}`), a
-  `bindkey` word with a glob or a brace outside quotes, or an expansion there
-  that may make several words of it (`bindkey ^[[A up-line-or-search` written
-  without quotes, `bindkey $k`), `compctl`, an alias
-  named like a reserved word of the code's structure (`alias do=...`),
-  a builtin's word brace expansion or a glob may make a flag or a name of
-  (`setopt {-m,...}`, `functions {-c,f} preexec`), a `histchars` your files set,
-  `RC_QUOTES`, `IGNORE_BRACES` or `IGNORE_CLOSE_BRACES` where a function's `}`
-  follows a command's words, a `typeset -m`, which sets every parameter its
-  pattern matches, an `unset -m` whose pattern may match one the check reads
-  (`ZDOTDIR`, `HOME` and the like), a word of a builtin that sets or takes
-  away a parameter where an expansion, brace expansion or a glob may make its
-  options or the name (`private -$o x`, `typeset {a,b}=x`, `print "$x"`, which
-  `print -r -- "$x"` is not), an attribute that changes what `ZDOTDIR` or
-  `XDG_CONFIG_HOME` expands to or keeps a later assignment from setting it
-  (`typeset -l`, `readonly`, `typeset -a XDG_CONFIG_HOME`), an
-  `XDG_CONFIG_HOME` set otherwise than by an assignment or an `unset`
-  (`read`, `+=`), a `ZDOTDIR` or `XDG_CONFIG_HOME` whose `~` a quote or a
-  backslash keeps (`ZDOTDIR="~/.zd"`), a function or an alias named like a
-  builtin that sets one (`alias export=:`, `unset() { ... }`) or a `disable`
-  of one, an `autoload -X`, `ALIAS_FUNC_DEF` where an alias shares a
-  function's
-  name, a prompt with code where `PROMPT_SUBST` (or `PROMPT_VARS`) may be on, a
-  `NULLCMD` or `READNULLCMD` of any value in the environment you start the shell
-  from, a `TMOUT`, `PERIOD` or `REPORTTIME` (and the like) that is no number,
-  which zsh reads as arithmetic each time it uses it, in your files or in that
-  environment, or tied to another name (`typeset -T TMOUT tmout`), a `TMOUT`
-  above 0 there, with which zsh ends by itself at a prompt left waiting and
-  writes its history then (start the shell you type in without it,
-  `env -u TMOUT zsh -f`), a hook that may end the shell, which writes its
-  history as it ends (`exit`, in a `$(...)` too, `exec`, `kill -HUP $$`), a
-  job your files start that may signal the shell later
-  (`{ sleep 3; kill -HUP $$ } &!`, any program in the background, a process
-  substitution, `nohup`, `setsid`, the code a shell is given with `-c`), a
-  widget that sets the line zsh runs otherwise than to a value as written
-  (`LBUFFER=...`, `BUFFER="sudo $BUFFER"`) or runs a widget of zsh's own that
-  may put other text in it (`zle up-history`, as `up-line-or-beginning-search`
-  does), a line typed or set as written that zsh may expand history in (`!`),
-  a `.zshenv` that sets `ZDOTDIR` or `XDG_CONFIG_HOME` and is not yours, is a
-  link or is one you may not read by its mode, or whose first line holds more
-  than that one assignment, as the check then reads your home's startup files
-  too (keep `export ZDOTDIR=...` alone on the first line of a `.zshenv` you
-  own), a startup file with bytes that are no UTF-8 in it, a
-  builtin's name a hook runs as an outside program (after `command` or a
-  `disable` of it, or of a module zsh does not load, as `stat`), a file your
-  files source by a path with a modifier on `$HOME` (`source $HOME:a/x`), a
-  file your startup files write before zsh reads it (at any point, for one a
-  hook or another function reads), a function
-  or an alias named `sudo`, `doas`, `run0`, `pkexec`, `su` or `nails` (or the
-  path you start `nails` by) that writes a file or hands a program a word an
-  expansion makes (`nails() { sudo /mnt/data/nails "$@" }`; one that only runs
-  its own name through `command`, as `sudo() { command sudo "$@" }`, passes),
-  one named `run-help`, `which-command`, `man` or `run-help-...` that does
-  so, which zsh runs with the line you type as you press Alt-h or Alt-?, or
-  named like a widget a key runs them by (`.run-help`, a name `zle -A` gives
-  one), and a global alias named like a word of the NAILS commands you type
-  (`activate`, `--yes`) or like one of those commands.
-  For any other zsh than one from the Nix store, and when the check finds no
-  shell you typed into, it cannot tell where zsh finds a function your files
-  autoload (`promptinit` too), a doubt. With Home Manager's `programs.zsh`,
-  only `zsh -f` passes the check, as it names the options in `.zshrc` whether
-  it turns them on or off. A history tool that records each command itself,
-  such as atuin, writes as the command runs too. No kill takes back what such
-  a shell has written.
+  and so does Oh My Zsh), keep `fc -A`, `fc -W` and `fc -p` out of zsh's hooks
+  and `history -a` and `history -w` out of bash's `PROMPT_COMMAND`, and type
+  the decoy commands in fish only as `fish --private`. The
+  `incremental-history-flush` check reads bash's startup files and fish's
+  command line, but not zsh's startup files: a zsh the decoy commands are
+  typed into, or the operator's login zsh, always warns, whatever its files
+  hold, and so does a zsh the operator may use wherever one of its startup
+  files is there (`zshenv`, `zprofile`, `zshrc`, `zlogin` or `zlogout` in
+  `/etc` or `/etc/zsh`, NixOS's `/etc/zshenv.local`, and their dot files in
+  the home; not NixOS's `/etc/set-environment`, which every NixOS has, nor
+  the directory a `ZDOTDIR` that it or the environment exports names, where
+  zsh then reads its dot files instead of the home). What
+  zsh may run from its files, its hooks, widgets and completion, and the
+  programs those start, cannot be read to a sure verdict, and nearly every
+  real `.zshrc` warned before for that reason, as zsh's own completion code
+  runs what programs print. So type the decoy commands in a bash with its history off,
+  a `fish --private` or dash, or check your zsh's files yourself. A history
+  tool that records each command itself, such as atuin, writes as the command
+  runs too. No kill takes back what such a shell has written.
 - **Terminal multiplexers.** Leave off the options that end a session when its
   last client goes: tmux's `destroy-unattached` and `exit-unattached`,
   screen's `autodetach off` and zellij's `on_force_close "quit"`. Activation
@@ -1874,7 +1771,7 @@ cache that `kinit` uses by default.
 
 ## The locate database
 
-updatedb, the indexer behind `locate` (plocate, mlocate, and NixOS's
+updatedb, the indexer behind `locate` (plocate, mlocate, findutils, and NixOS's
 `services.locate`), walks the whole tree and writes the name of every file it
 finds into the locate database on the decoy disk:
 `/var/lib/plocate/plocate.db`, `/var/lib/mlocate/mlocate.db`, or
@@ -1883,182 +1780,179 @@ decoy, before activation or after the way back, writes every name on the
 volume there, where `locate` lists it. plocate's and NixOS's timers run daily
 with `Persistent=true`, which catches a missed run up right after boot, when
 the volume is unlocked for a session. Fedora installs and enables plocate by
-default. The default `PRUNEPATHS` of Debian 13, Ubuntu 26.04, Fedora 44 and
-NixOS do not skip `/mnt`; Arch Linux's does.
+default. Debian's and Ubuntu's plocate and mlocate packages start their
+service again at every upgrade, and Ubuntu's runs updatedb when it is
+installed.
 
-The `locate-database` check refuses activation while an updatedb that runs now,
-or that a timer, a path unit, an enabled service or a cron job it reads (below)
-starts, does not skip the hidden volume, whatever flags the run is given. It
-warns instead, and does not refuse, where it cannot tell: an
-`/etc/updatedb.conf` it cannot read, or one that updatedb refuses and stops
-on; a command or option it does not follow; findutils' updatedb, whose prune
-options it does not read; an updatedb it cannot tell is findutils' or not,
-because it cannot resolve the link of its program (no permission, an I/O
-error, a dead network or FUSE mount, an automount point it does not mount),
-where the lists plocate and mlocate read skip the volume (where they do not,
-it refuses, as for plocate's); a unit directory, crontab, cron script,
-`/etc/passwd` or process it cannot read, or a `/proc` that hides processes
-from it; a timer it cannot ask the system manager about, or one whose `Unit=`
-has a specifier the host fills in (below). An unprivileged
-`nails check` cannot read root's crontab or a cron directory only root may
-list, so run it with sudo. It also warns when updatedb is installed but only a person starts it
-and does not skip the volume. When every run skips it, the check passes and
-names the rule that does.
+The `locate-database` check refuses activation while anything on the decoy may
+run updatedb without a person typing it. It does not read what a run skips:
+an `/etc/updatedb.conf` whose `PRUNEPATHS` skips the volume, or a
+`services.locate.prunePaths` that does, does not lift the refusal, and no flag
+does. It refuses while:
 
-What it reads:
-
-- **Services.** A service runs updatedb when a command of its `[Service]`
-  section (`ExecStart=`, `ExecStartPre=`, `ExecStartPost=`, `ExecCondition=`,
-  `ExecReload=`, `ExecStop=`, `ExecStopPost=`) runs a program named `updatedb`
-  or `updatedb.*`, or passes such a word to the program it runs (`nice`,
-  `flock`, `sh -c updatedb`). Only a plain path counts as such a word: the
-  whole script of `sh -c '…'`, or any word with a blank, a quote, `;`, `|`,
-  `&` or `$` in it, is a script NAILS cannot tell about, however it ends. It
-  runs now when the system manager shows it active. It is scheduled when a
-  timer or path unit starts it (its first `Unit=` systemd takes, or the service
-  of its own name, with the specifiers of the timer's own name expanded from
-  the name of its unit file, see
-  [tuned, firewalld and ABRT](#tuned-firewalld-and-abrt); one whose `Unit=` has
-  a specifier the host fills in, such as `%H`, is a timer NAILS cannot tell
-  about where the name of a unit on the disk fits the rest of the value) that
-  is enabled, or that the system manager runs as `systemctl list-units` shows
-  it: one started with `systemctl start`, an instance of a template, a
-  transient one as `systemd-run --on-calendar` makes it in
-  `/run/systemd/transient`, and one masked, or whose file is gone, since it
-  started (systemd leaves no file that says a timer runs, and the file of a
-  transient one may stay a while after it stops); and when it is enabled
-  itself: an entry for it in a `.wants`, `.requires` or `.upholds` directory,
-  as `systemctl enable` and `systemctl add-wants` make. Such a service runs
-  again at the soft-reboot back to the decoy. Where NAILS cannot ask the system
-  manager, a transient trigger whose file is there counts, and one that is not
-  enabled may run all the same, which warns. Units are read from every
-  directory systemd loads them from (`/etc/systemd/system.control`,
+- **a unit names updatedb and is not masked.** A unit file or drop-in names
+  updatedb when its name or its text holds `updatedb` or `locatedb`, in any
+  case (`plocate-updatedb.timer`, `ExecStart=/usr/sbin/updatedb.plocate`,
+  NixOS's `update-locatedb.service`), its text as written or as systemd reads
+  its words, with the quotes dropped and the escapes decoded
+  (`ExecStart=/usr/sbin/up\x64atedb`), and as a shell then reads those words
+  (`ExecStart=/bin/sh -c "up\\datedb"` runs `up\datedb`, which the shell
+  runs as updatedb). Units are read from every directory the system manager
+  loads them from (`/etc/systemd/system.control`,
   `/run/systemd/system.control`, `/run/systemd/transient`, the generator
-  directories, `/etc/systemd/system`, `/run/systemd/system`, their `.attached`
-  siblings, `/usr/local/lib/systemd/system`, `/usr/lib/systemd/system` and
-  `/lib/systemd/system`), with the drop-ins of the unit, of its template, of
-  its name's prefixes and of its aliases, read as for
-  [tuned, firewalld and ABRT](#tuned-firewalld-and-abrt), and an instance is
-  read from its template. Users' managers count too: the units in each home
-  `/etc/passwd` names, in the other directories of `/home` and in the other
-  numbers of `/run/user` (`~/.config/systemd/user`,
-  `~/.local/share/systemd/user`, `/run/user/<uid>/systemd/…`), and those every
-  user shares (`/etc/systemd/user`, `/usr/lib/systemd/user` and the others). Of
-  a user's timers only an enabled or a transient one counts: NAILS asks no
-  user's manager what it runs. `plocate-updatedb.service`,
-  `mlocate-updatedb.service` and `update-locatedb.service` with nothing
-  starting them are ones a person starts. A unit file that is empty or a link
-  to `/dev/null` masks its unit.
-- **Cron.** `/etc/crontab`, the files of `/etc/cron.d`, root's and the users'
-  crontabs (`/var/spool/cron/crontabs`, `/var/spool/cron`), `/etc/anacrontab`,
-  and the scripts of `/etc/cron.hourly`, `daily`, `weekly` and `monthly`. A
-  crontab line is a job when it starts with its schedule, after the `-` with
-  which cronie (Fedora, Arch) runs a job it does not log; its command ends at
-  the first `%` no backslash escapes, and cron feeds the rest to it as input,
-  each further `%` a newline, which a shell reads as a script: that is read as
-  one too. anacron hands its command to the shell as it is. Comments and
-  settings are no jobs. A
-  command or script is read as the shell splits it: quotes and backslashes,
-  commands split at `;`, `&`, `|`, `&&`, `||` and parentheses, comments,
-  redirections, and the first `updatedb` word of a command as the program,
-  whatever runs it. A command whose updatedb gets a word the shell expands (a
-  variable, a backquoted command, a glob), or that names updatedb in a
-  variable or in the script of `sh -c '…'`, is one NAILS cannot tell about: it
-  does not follow variables. Debian's and Ubuntu's `/etc/cron.daily/plocate`
-  ends at once where systemd runs, so it does not count while that test is its
-  first command (after `set -e` and plain assignments).
-- **Processes.** A process whose name or program is an updatedb runs now, one
-  started by hand among them, and is judged by its own command line. One whose
-  name is `updatedb` but whose program is a shell runs a script, such as
-  findutils' updatedb, which NAILS does not read. A `/proc` NAILS cannot list,
-  one that hides process 1 from it (mounted with `hidepid`), and processes it
-  cannot read may hide an updatedb, which warns.
-- **Programs.** An updatedb in `/usr/bin`, `/usr/sbin`, `/bin`, `/sbin`,
-  `/usr/local` or NixOS's system profile is one a person starts.
-- **What a run skips.** `/etc/updatedb.conf`, or the file `--config-file`
-  names (plocate 1.1.24 and later, as Fedora 44, Arch and NixOS ship; a file it
-  names that does not exist stops updatedb), read as plocate and mlocate read
-  it (`PRUNEPATHS`, `PRUNENAMES`, `PRUNEFS`), with the options of the run's
-  command line on top, read as updatedb's `getopt_long()` reads them (a unique
-  prefix such as `--data`, a cluster such as `-vU/mnt/data`):
-  `--prunepaths`, `--prunefs` and `--prunenames` replace the file's list,
-  `--add-prunepaths` (`-e`), `--add-single-prunepath`, `--add-prunefs` and
-  `--add-prunenames` add to it, and `--database-root` (`-U`) starts the scan
-  in another directory. A relative path resolves from where updatedb runs: for
-  a service without `WorkingDirectory=`, `/` under the system manager and the
-  user's home under a user's, and a process's own working directory. A
-  relative path in a cron job, in a unit every user's manager runs, or in a
-  service that sets `WorkingDirectory=`, is one NAILS cannot tell about. An
-  `ExecStart=` is read as systemd reads it, an escape systemd does not know
-  keeping its backslash.
-- **The volume.** The hidden root where its links lead, and every other mount
-  of the filesystem mounted there. updatedb skips it when a `PRUNEPATHS` entry
-  is exactly one of the directories from the scan root down to it (`/mnt` or
-  `/mnt/data` skip `/mnt/data`, `/mnt/` skips nothing), when a `PRUNENAMES`
-  entry is the name of one of them below the scan root, when a `PRUNEFS` entry
-  is, in any ASCII case, the type of a filesystem mounted on the way below the
-  scan root where the device changes, or when the scan starts elsewhere.
-  `PRUNE_BIND_MOUNTS` does not count: a volume mounted from its device is no
-  bind mount.
+  directories, `/etc/systemd/system`, `/run/systemd/system`, their
+  `.attached` siblings, `/usr/local/lib/systemd/system`,
+  `/usr/lib/systemd/system` and `/lib/systemd/system`), with the
+  subdirectories systemd reads (the `.conf` files of a `.d` drop-in
+  directory, and the entries of a `.wants`, `.requires` or `.upholds`
+  directory; another directory, such as `portable`, holds no unit systemd
+  loads), and from the users': those every user shares (`/etc/xdg/systemd/user`,
+  `/etc/systemd/user`, `/run/systemd/user` and `systemd/user` in
+  `/usr/local/share`, `/usr/share`, `/usr/local/lib` and `/usr/lib`), each
+  home's (`~/.config/systemd/user.control`, `~/.config/systemd/user`,
+  `~/.local/share/systemd/user`, for every home `/etc/passwd` names and every
+  directory of `/home`), and each `/run/user/<uid>/systemd`'s (`user.control`,
+  `transient`, `generator.early`, `user`, `generator`, `generator.late`). A
+  unit is masked where the file systemd loads for it first is a link to
+  `/dev/null` or empty, or for an instance, where its template is. A mask
+  stops every way a unit starts: its timer, an enabled entry, another unit's
+  `Wants=`, a socket, `systemctl start`, and a package's own `systemctl start`
+  or `restart`. So the service needs a mask of its own, not only its timer:
+  Debian's and Ubuntu's plocate restarts `plocate-updatedb.service` at every
+  upgrade. A drop-in for a unit that cannot be masked (`service.d`,
+  `plocate-.service.d`) refuses until it is removed, and so does a unit in a
+  user's own directories, and a unit that `systemctl mask` cannot mask: one
+  whose file lies where the mask would go (`/etc/systemd/system`, and
+  `/etc/systemd/user` for a unit every user shares), where `systemctl mask`
+  refuses to write over it, or in a directory systemd reads before that (a
+  `.control` directory, `generator.early`, `/etc/xdg/systemd/user`). Any other
+  unit every user shares refuses until it is masked for every user (`sudo
+  systemctl --global mask`), and a transient unit until it stops and systemd
+  collects it. A unit a generator writes refuses until the generator no
+  longer writes it (take out what has it write the unit, and reload), or, for
+  one the system manager loads from `/run/systemd/generator` or
+  `/run/systemd/generator.late`, until it is masked: systemd reads a mask in
+  `/etc/systemd/system` before those directories, but after
+  `generator.early`. A manager runs
+  what it loaded until it loads its units again, so after removing a file, or
+  masking a unit for every user, run `systemctl daemon-reload`
+  (`systemctl --user daemon-reload` as each user, for a user's unit), and
+  disable and stop a unit before removing its file (`systemctl disable
+  --now`). The check names the fix for each, a template's with a stop of its
+  instances by a pattern (`systemctl stop 'index@*.service'`), as systemctl
+  cannot stop a template by its own name;
+- **the system manager has loaded a unit whose name names updatedb**, as
+  `systemctl list-units --all` lists it, and it is active, or it is loaded
+  and not masked: a timer masked without `--now` still runs, and a unit whose
+  file is gone since it was loaded is still there;
+- **a cron or at job names updatedb**: `/etc/crontab`, `/etc/anacrontab`, the
+  files of `/etc/cron.d`, the scripts of `/etc/cron.hourly`, `daily`,
+  `weekly`, `monthly` and `yearly`, and everything in `/var/spool/cron`
+  (Debian's `crontabs` and `atjobs`, cronie's crontabs), `/var/cron/tabs`
+  (NixOS's `services.cron`), `/var/spool/fcron` (fcron's crontabs),
+  `/var/spool/at` (Fedora's at jobs), `/var/spool/atd` (Arch Linux's) and
+  `/var/spool/atjobs` (NixOS's `services.atd`), by name or text, the text as
+  written or with the quotes and backslashes taken out that the shell takes
+  out of a word (`up''datedb`) and the lines joined where a backslash ends
+  one. The fix removes a cron script or an `at` job, and names the lines to
+  take out of a table, which holds other jobs too: `/etc/crontab`,
+  `/etc/anacrontab`, a `cron.d` file, and a user's crontab, edited with
+  `sudo crontab -u <user> -e` (`sudo fcrontab -u <user> -e` for fcron's).
+  Debian's and Ubuntu's
+  `/etc/cron.daily/plocate` ends at once where systemd runs, but it counts
+  too, and so does the copy that `apt remove` leaves behind: purge the
+  package;
+- **an updatedb runs now**: a process whose name, or the first word of whose
+  command line (`argv[0]`), holds `updatedb` or `locatedb`, so a program
+  started with `exec -a` naming updatedb, or one that renames itself, still
+  counts;
+- **NAILS cannot tell**: a unit directory, cron directory, file,
+  `/etc/passwd` or process it cannot read, a `/proc` that hides process 1 from
+  it, a system manager it cannot ask or whose answer lists no `init.scope`,
+  an automount point it does not mount, or a mount table it cannot read. An
+  unprivileged `nails check` cannot read root's crontab or a cron directory
+  only root may list, so run it with sudo.
+
+An updatedb program in `/usr/bin`, `/usr/sbin`, `/bin`, `/sbin`, `/usr/local`
+or NixOS's system profile (`updatedb`, `updatedb.plocate`, `updatedb.mlocate`,
+`updatedb.findutils`) that nothing above may start warns: a run by hand while
+the volume is mounted lists it too. With none of these, the check passes.
 
 It does not see:
 
-- a script that a service or a cron job runs by its name and that runs
-  updatedb itself;
-- a service another unit pulls in with `Wants=` or `Requires=` in its own
-  file, or that a socket, a udev rule or a target starts;
-- `at` and `batch` jobs, which it does not read;
-- a user's timer started with `systemctl --user start` and not enabled, as no
-  user's manager is asked what it runs, and a user's updatedb running now
-  other than by its process.
+- a script that a unit or a cron job runs by its name and that runs updatedb
+  itself, with no word of the unit or job naming updatedb;
+- a process that runs updatedb with neither its name nor the first word of
+  its command line naming it, such as an updatedb started through a link of
+  another name (`ln -s /usr/sbin/updatedb.plocate /usr/local/bin/reindex`),
+  whose name and `argv[0]` are both the link's, or a shell that runs
+  findutils' updatedb, a script, by its path (`sh /usr/bin/updatedb`);
+- a name put together only as the command runs: from an environment variable
+  or a specifier in a unit (`up${X}db`), or from a variable, an escape, a
+  command, a glob or a brace expansion the shell expands in a job
+  (`up${X}db`, `$'up\x64atedb'`, `/usr/sbin/upd?tedb`, `updat*b`,
+  `{up,}datedb`);
+- a udev rule, a desktop autostart entry, a login script or a package
+  manager's hook (apt's `DPkg::Post-Invoke`, `/etc/pacman.d/hooks`, dnf's
+  post-transaction actions) that runs updatedb;
+- what a user's manager runs now (NAILS asks no user's manager), but for the
+  user's units on the disk and the process of an updatedb running now;
+- what the units the system manager has loaded run: it asks for their names
+  and states alone, so a loaded unit whose file was removed since, without a
+  `systemctl daemon-reload`, counts only where its name names updatedb;
+- a locate package installed while the volume is mounted, whose own scripts
+  start updatedb (Fedora's starts its service when the package is installed,
+  Ubuntu's runs updatedb).
 
 The check writes nothing. It opens each file it reads with `O_NOATIME`, so run
 as root it changes none of their access times (an unprivileged `nails check`
 cannot ask for that, and the links a lookup follows still get theirs), and it
 reads no file that a link leads onto the hidden volume. It runs `systemctl
-list-units`. Run as root, every program NAILS starts runs in a mount namespace
-of its own whose every mount is `noatime`, so neither `systemctl` nor what it
-loads gets a new access time; started by an unprivileged `nails check`, it
-can update the access time of `systemctl` and the libraries it loads, at most
-once a day under the default `relatime`.
+list-units --all`, which asks the system manager for the names and states it
+holds, and not `systemctl show`: that asks for every property of a unit, and
+the system manager then works out the unit's enablement and preset, reading
+its unit file, the directories that enable it and the preset files on the
+decoy disk without `O_NOATIME`. Run as root, every program NAILS starts runs
+in a mount namespace of its own whose every mount is `noatime`, so neither
+`systemctl` nor what it loads gets a new access time; started by an
+unprivileged `nails check`, it can update the access time of `systemctl` and
+the libraries it loads, at most once a day under the default `relatime`.
 
-Make updatedb skip the directory the volume is mounted in long before you use
-the volume again, since a change made just before a session dates it, and keep
-the volume locked until then:
+Before, the check read what each run skips (`PRUNEPATHS`,
+`PRUNENAMES`, `PRUNEFS` and the options of the command line) and passed a run
+that skips the volume. That reader was about 8,500 lines and still had limits
+it could only warn about: a run whose options or configuration it could not
+follow, a timer whose unit the host decides, findutils' updatedb. The rule
+above is stricter and its fix is simple.
 
-- On NixOS, leave `services.locate` disabled, or add the directory:
+Stop every updatedb long before you use the volume again, since a change made
+just before a session dates it, and keep the volume locked until then:
 
-  ```nix
-  services.locate.prunePaths = lib.mkOptionDefault [ "/mnt" ];
-  ```
-
-  `lib.mkOptionDefault` adds to the default list, and only while no other
-  definition sets the option; a plain list replaces the default, and `/tmp`,
-  `/nix/store` and the rest of it are then indexed. Where the configuration
-  sets `services.locate.prunePaths` itself, the check sees a list other than
-  the default and says to add `/mnt` to that list. Another definition joins it
-  only at the same priority: a plain list joins a plain list, replaces one set
-  with `lib.mkDefault` or `lib.mkOptionDefault`, and is dropped beside one set
-  with `lib.mkForce`. A configuration that sets exactly the default list looks
-  like none to the check, whose `lib.mkOptionDefault` line then does nothing:
-  add `/mnt` to that list. The line names
-  `/mnt`, not the mount point `/mnt/data`, so the `suspicious-nails-reference`
-  check does not refuse it; a mount of the volume below its root is pruned
-  with it. For a volume mounted right below `/`, leave `services.locate`
-  disabled: an entry that skips it would name its mount point.
-- On Debian, Ubuntu and Fedora, add the directory to `PRUNEPATHS` in
-  `/etc/updatedb.conf`, or stop what starts updatedb: mask and stop the timer
-  with `sudo systemctl mask --now plocate-updatedb.timer` (a mask alone leaves
-  a running timer running), mask a service that is enabled itself, stop a
-  transient timer, remove the cron job. The check names each one it finds.
-  With the timer masked and `PRUNEPATHS` as it was, the check still warns,
-  since a run by hand indexes the volume. A run that reads another file with
-  `--config-file`, or replaces the list with its own options, needs the
-  directory there.
+- On NixOS, set `services.locate.enable = false;` and rebuild, and take out
+  any unit or cron job of your own that runs updatedb. NixOS builds `/etc`
+  from its configuration, where no `systemctl mask` can be written, so there
+  the check names, beside the option, only the fixes the rebuild does not
+  reach: a unit to stop, a process to wait for, a file outside `/etc` to
+  remove, a line to take out of a crontab outside `/etc`, the source of a
+  unit a generator writes.
+- On Debian and Ubuntu, `sudo apt purge plocate` (or mlocate, or locate, where
+  that is the one installed); a plain `apt remove` leaves
+  `/etc/cron.daily/plocate`, which still counts. On Fedora,
+  `sudo dnf remove plocate`; on Arch Linux, `sudo pacman -Rns plocate`.
+- To keep the package, mask and stop both of its units, for plocate
+  `sudo systemctl mask --now plocate-updatedb.timer plocate-updatedb.service`
+  (a mask alone leaves a running timer running), and on Debian and Ubuntu
+  remove `/etc/cron.daily/plocate`. The check then warns of a run by hand.
+  The check names each unit, job and drop-in it finds, with its fix.
 
 The check cannot see a run that already happened. A database written while the
 volume was mounted lists the volume's files until updatedb runs again with the
-volume locked.
+volume locked, or until it is deleted. Purging the package deletes it on Debian
+and Ubuntu (`apt purge`, not `apt remove`) and on Fedora (`dnf remove`, whose
+package owns the database). On Arch Linux `pacman -Rns plocate` leaves
+`/var/lib/plocate/plocate.db`, and on NixOS `services.locate.enable = false;`
+leaves `/var/cache/locatedb`: delete it yourself there, with the volume
+locked.
 
 ## Nix on the decoy
 
@@ -2866,7 +2760,7 @@ check. A row with "none" in the VM-test column says why no VM test asserts it.
 | [Swap and hibernation](threat-model.md#assumptions) (`swap-hibernation`) | swap partitions and files, the hibernation image | all | `swap` (refuses) | `memory-swap` | No disk or file swap and no resume device; RAM-only zram is fine. zram-generator does not run in the hidden session: the entry masks it in the hidden root. The way back resets a zram device left set up with a swap area no swap uses, and the kernel logs that reset before the way back takes the kernel log's cursor. | `preflight-swap` |
 | [Crash dumps](#warn-surfaced-never-blocking) (`crash-dumps`) | `/var/lib/systemd/coredump`, `/var/crash` | all | `decoy-persistence` | path probe (warn) | Set systemd-coredump to Storage=none and ProcessSizeMax=0, and send other core dumps nowhere persistent: stop and disable a handler other than systemd-coredump, such as apport (systemctl disable --now apport.service), or discard the dumps with a kernel.core_pattern that pipes them to /bin/false, and mask a unit systemd-coredump starts for each crash, such as apport-coredump-hook@.service. | `examiner-audit` |
 | [Armed kdump](#fail-closed-activation-is-refused) (`kdump`) | `/var/crash` | all | `decoy-persistence` (refuses) | none: the crash-dumps row probes /var/crash, where kdump writes its dumps | Disable kdump on the decoy (Ubuntu: kdump-tools, Fedora: kdump). | none: a VM test would have to reserve crash kernel memory and panic the guest kernel; the refusal is unit tested |
-| [Locate database](#the-locate-database) (`locate-database`) | `/var/lib/plocate/plocate.db`, `/var/lib/mlocate/mlocate.db`, `/var/cache/locatedb` | all | `locate-database` (refuses) | path probe (info) | Make updatedb skip the directory the volume is mounted in (PRUNEPATHS in /etc/updatedb.conf, services.locate.prunePaths on NixOS), or stop what schedules it, long before the volume is next used. Activation refuses while an updatedb that runs now, or that a timer, path unit, enabled service or cron job the check reads starts, does not skip it; the docs name what the check does not read. | `locate-database` |
+| [Locate database](#the-locate-database) (`locate-database`) | `/var/lib/plocate/plocate.db`, `/var/lib/mlocate/mlocate.db`, `/var/cache/locatedb` | all | `locate-database` (refuses) | path probe (info) | Purge the locate package, or set services.locate.enable = false on NixOS, or mask and stop each of its units, long before the volume is next used. Activation refuses while an updatedb runs now, or a unit that names updatedb and is not masked, a cron job or an at job may start one, whatever it prunes: reading what each run skips was replaced by this stricter rule. The docs name what the check does not read. | `locate-database` |
 | [Shell history](#shell-history-hardening) (`shell-history`) | `~/.bash_history`, `~/.zsh_history` | all | `incremental-history-flush` | `deep-scan-history` | Harden the decoy shells' history and do not flush history during a session. | `session-emergency` |
 | [Desktop recent-files lists](threat-model.md#what-the-hidden-environment-shares-with-the-decoy) (`desktop-recent-files`) | `~/.local/share/recently-used.xbel` | all | none: written by desktop applications during the session, into the upper on the hidden volume | `deep-scan-recent-files` | Hidden sessions write recent-file lists into the upper; never open hidden files from a decoy session. | `rehearse-canary` |
 | [NAILS's own files and markers](threat-model.md#invariant) (`nails-artifacts`) | the paths and content markers listed in the artifact registry (nails-base/src/artifacts.rs) | all | `suspicious-nails-reference` (refuses) | `artifact-files` | Deactivate normally; `nails recover` finishes an interrupted teardown. | `verify-seeded-artifacts` |

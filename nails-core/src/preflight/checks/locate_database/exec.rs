@@ -158,6 +158,31 @@ fn encode_utf8(c: u32) -> Vec<u8> {
     }
 }
 
+/// `text` with what [`next_word`] takes out of each word taken out of all of
+/// it: every `'` and `"` dropped and every escape systemd knows decoded, one
+/// it does not know kept with its backslash. Each word systemd reads from a
+/// value in `text` shows whole in what this gives, so a name spelled with
+/// quotes or escapes (`up\x64atedb`, `up"date"db`) shows as it runs.
+pub fn unquoted(text: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(text.len());
+    let mut at = 0;
+    while let Some(&byte) = text.get(at) {
+        at += 1;
+        match byte {
+            b'\'' | b'"' => {}
+            b'\\' => match unescape(&text[at..]) {
+                Some((bytes, taken)) => {
+                    out.extend(bytes);
+                    at += taken;
+                }
+                None => out.push(byte),
+            },
+            _ => out.push(byte),
+        }
+    }
+    out
+}
+
 /// `extract_first_word()` with unquoting and C unescaping at `*at`: the next
 /// word, or `None` at the end of the value.
 fn next_word(value: &[u8], at: &mut usize) -> Result<Option<Vec<u8>>, ExecError> {
@@ -467,38 +492,6 @@ fn strip_prefixes(first: &[u8]) -> (&[u8], bool, bool) {
         at += 1;
     }
     (&first[at..], argv0, keep_dollars)
-}
-
-/// Whether `program` is an updatedb: a plain path, of letters, digits and
-/// `/ . _ - + @ : , =` alone, whose file name is `updatedb`, or `updatedb.`
-/// and a suffix of letters, digits, `_`, `-` and `.`, as Debian's
-/// `updatedb.plocate` and `updatedb.mlocate`. The kernel cuts a process's
-/// `comm` to 15 bytes, so a cut name counts too. A word with a blank, a
-/// quote, `;`, `|`, `&`, `$`, a parenthesis or another character no plain
-/// path holds is a script, such as the whole of `sh -c '…'`, and no
-/// updatedb, however it ends.
-pub fn is_updatedb(program: &[u8]) -> bool {
-    let plain = !program.is_empty()
-        && program
-            .iter()
-            .all(|&byte| byte.is_ascii_alphanumeric() || b"/._-+@:,=".contains(&byte));
-    let name = program
-        .rsplit(|&byte| byte == b'/')
-        .next()
-        .unwrap_or(program);
-    plain
-        && (name == b"updatedb"
-            || name.strip_prefix(b"updatedb.").is_some_and(|suffix| {
-                !suffix.is_empty()
-                    && suffix
-                        .iter()
-                        .all(|&byte| byte.is_ascii_alphanumeric() || b"_-.".contains(&byte))
-            }))
-}
-
-/// Whether `text` names updatedb anywhere.
-pub fn mentions_updatedb(text: &[u8]) -> bool {
-    text.windows(8).any(|window| window == b"updatedb")
 }
 
 #[cfg(test)]

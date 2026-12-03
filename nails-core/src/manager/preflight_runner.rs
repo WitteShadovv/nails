@@ -435,12 +435,12 @@ pub fn build_registry<F: Filesystem>(
             .with_hidden_root(hidden_root.clone()),
     ));
 
-    // Refuses an updatedb (plocate, mlocate, NixOS's update-locatedb) that
-    // runs now, or that a timer or cron job schedules, and that does not skip
-    // the hidden volume: a run while the volume is mounted on the decoy writes
-    // the name of every file on it into the locate database on the decoy
-    // disk. No flag lifts this refusal. One NAILS cannot read the prune lists
-    // of, or one only a person starts, warns. Read-only.
+    // Refuses while anything on the decoy may run updatedb (plocate, mlocate,
+    // findutils, NixOS's update-locatedb) without a person typing it: a unit
+    // that names it and is not masked, a cron or at job, a run now, or what
+    // NAILS cannot read. A run while the volume is mounted on the decoy
+    // writes the name of every file on it into the locate database on the
+    // decoy disk. No flag lifts this refusal. Read-only.
     registry.add_check(Box::new(LocateDatabaseCheck::new(
         hidden_root.clone(),
         layered,
@@ -526,11 +526,10 @@ pub fn build_registry<F: Filesystem>(
 
     // Warns (never fails) when the shell the command was typed into, else the
     // operator's login shell, writes each command line to its history file as
-    // it runs (zsh INC_APPEND_HISTORY, SHARE_HISTORY or
-    // INC_APPEND_HISTORY_TIME, bash `history -a` or `history -w` in
-    // PROMPT_COMMAND, fish outside private mode): it has written the decoy
-    // commands before activation kills it. Degrades to a skipped Pass when no
-    // shell could be found.
+    // it runs (bash `history -a` or `history -w` in PROMPT_COMMAND, fish
+    // outside private mode), or is a zsh, whose startup files it does not
+    // read: it has written the decoy commands before activation kills it.
+    // Degrades to a skipped Pass when no shell could be found.
     let shell = inputs
         .typed_shell
         .clone()
