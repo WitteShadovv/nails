@@ -295,3 +295,27 @@ fn the_scanner_reads_deep_nesting_in_linear_time() {
         });
     }
 }
+
+/// An `inherit` defines entries below `luks.devices` only, from the start
+/// of its line too, and not the names it takes them from; a definition
+/// reads on past its `=` even with no blank before it.
+#[test]
+fn an_inherit_names_entries_below_the_devices_only() {
+    assert_eq!(names("{\n  inherit data;\n}"), []);
+    assert_eq!(
+        names("{ boot.initrd.luks.devices = {\ninherit data;\n}; }"),
+        [mapping(2, "data")]
+    );
+    assert_eq!(
+        names("{ boot.initrd.luks.devices = {\n  inherit (cfg) vault;\n}; }"),
+        [mapping(2, "vault")]
+    );
+    assert_eq!(names("{ fileSystems.\"/x\".fsType = \"secrets\"; }"), []);
+    assert_eq!(
+        names(
+            "{ boot.initrd.luks.devices.\"data\"= { device = \"/dev/sdb2\"; };\n  \
+             fileSystems.\"/srv\".label = \"x\"; }"
+        ),
+        [mapping(1, "data"), (2, "x".to_string(), Named::Label)]
+    );
+}

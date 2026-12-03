@@ -120,6 +120,17 @@ exclude_re = [
     # range at its start with no interpolation in it.
     'nails-platform/src/nixos/config/verify/nix_text\.rs:\d+:\d+: replace < with <= in option_values$',
 
+    # indented_end's loop under `<=` runs once more only at the end of the
+    # line, where the rest is empty: no escape or `''` matches it, the
+    # position steps past the end, and the loop gives None as before.
+    'nails-platform/src/nixos/config/verify/scan/frames\.rs:\d+:\d+: replace < with <= in indented_end$',
+
+    # A definition returns where the scan reads on, past its `=`. Under `*`
+    # it reads on at the `=` itself: no token starts there, no comment ends
+    # before it, and as punctuation it changes no frame and leaves the line
+    # expecting no attribute, so the scan reads the same from the next byte.
+    "nails-platform/src/nixos/config/verify/scan/frames\\.rs:\\d+:20: replace \\+ with \\* in Frames<'_>::definition$",
+
     # --- Near-equivalent ---
 
     # walk(), which on_the_way and a remembering view run, reads a link with
