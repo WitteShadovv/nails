@@ -266,9 +266,19 @@ impl ScsiDebug {
 
 impl Drop for ScsiDebug {
     fn drop(&mut self) {
-        run("udevadm", &["settle"]);
-        let (removed, out) = run("modprobe", &["-r", "scsi_debug"]);
-        assert!(removed || std::thread::panicking(), "{out}");
+        // A prober that udev or the runner's own services started can still
+        // hold the disk for a moment after udev settles: the module goes
+        // once it lets go.
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            run("udevadm", &["settle"]);
+            let (removed, out) = run("modprobe", &["-r", "scsi_debug"]);
+            if removed || std::thread::panicking() {
+                break;
+            }
+            assert!(Instant::now() < deadline, "{out}");
+            std::thread::sleep(Duration::from_millis(100));
+        }
     }
 }
 
