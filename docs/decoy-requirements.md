@@ -974,7 +974,9 @@ logind.
   a path it does, also after the rest of one that follows an interpolation
   in it (`./a''`, `./a${x}b''`), one that starts with an interpolation
   (`/${x}b''`) and one with slashes in a row next to an interpolation
-  (`./a${x}//b''`, `./a//${x}b''`). So a `luks.devices` block after such a
+  (`./a${x}//b''`, `./a//${x}b''`), and a token starts where the rest of
+  such a path ends (`./a${x}b~/${x}c''` holds a second path, and the `''`
+  after it opens a string). So a `luks.devices` block after such a
   place names its mapping as it does anywhere else. What a reading by
   quotes alone finds there counts as well, as before: one that takes such a
   quote for the start of a string and reads the escapes of that string.
@@ -1000,11 +1002,17 @@ logind.
   interpolated name (`luks.devices.${"data"}`), nor a name Nix builds from
   parts (`"/mnt/da" + "ta"`, a label `"sec" + "rets"`, `lib.concatStrings`)
   or with an interpolation (a label `"${"secrets"}"`). It reads a label,
-  `encrypted.label` or a mapping's `name` only as a string right after its
-  `=` on the same line: not behind a function such as
-  `lib.mkForce "data"`, in parentheses (`("secrets")`), on the line after
-  the `=`, inherited (`inherit label;`) or merged in from another set
-  (`base // { fsType = "ext4"; }`). It reads a `luks.devices` entry only
+  `encrypted.label` or a mapping's `name` only as a string that opens right
+  after its `=` on the same line (an indented string's text may start on
+  the next line, `label = ''` above `secrets'';`): not behind a function
+  such as `lib.mkForce "data"`, in parentheses (`("secrets")`), after a
+  comment between the `=` and the string (`label = /* x */ "secrets"`), on
+  the line after the `=`, inherited (`inherit label;`) or merged in from
+  another set (`base // { fsType = "ext4"; }`). Nor does it follow an
+  attribute path whose option names are written with an escape
+  (`luks."dev\ices".data`, `"lu\ks".devices`, `"la\bel" = "secrets"`):
+  it knows `luks`, `devices`, `label` and the other option names only
+  spelled out. It reads a `luks.devices` entry only
   where its attribute path and its `=` stand on one line with no comment
   inside or after the path, not where a part of the path or the `=` begins
   the next line (`luks.devices` above `.data.device = …;`, `data` above
