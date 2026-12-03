@@ -51,7 +51,7 @@ mod frames;
 mod tokens;
 
 use super::escapes::{self, Escape};
-use frames::{Frame, Frames, Layer};
+use frames::{Frame, Frames, Layer, indented_text};
 use std::ops::Range;
 use tokens::{
     comment_end, comment_text, is_blank, is_token_byte, is_token_start, path_tail_end, skip_blanks,
@@ -123,6 +123,10 @@ pub(super) struct Scanner {
     /// The escapes in the strings of the line read last
     /// ([`Scanner::escapes`]).
     escapes: Vec<Escape>,
+    /// What the text of an indented string names whose `''` ended the line
+    /// read last, right after a definition's `=` in code
+    /// (`label = ''⏎  secrets'';`).
+    text_below: Option<Named>,
 }
 
 impl Scanner {
@@ -152,7 +156,7 @@ impl Scanner {
     /// and a keyword and an attribute name that leads to a mapping are
     /// compared in any case.
     pub(super) fn line(&mut self, line: &[u8]) -> Vec<(Range<usize>, Named)> {
-        let mut names = Vec::new();
+        let mut names: Vec<_> = self.take_text_below(line).into_iter().collect();
         let mut defined = Vec::new();
         let mut escaped = Vec::new();
         let in_string = matches!(self.frames(false).top(), Some(Frame::Str { .. }));
@@ -247,7 +251,7 @@ impl Scanner {
                 }
                 attribute = false;
                 let (attributes, named) = (defined.len(), names.len());
-                if let Some(next) = self.frames(in_comment).definition(
+                if let Some((next, below)) = self.frames(in_comment).definition(
                     line,
                     i,
                     indent,
@@ -266,6 +270,7 @@ impl Scanner {
                     for range in ranges {
                         escaped.extend(quoted_escapes(line, range));
                     }
+                    self.text_below = below.filter(|_| !in_comment);
                     i = next;
                     continue;
                 }
@@ -329,6 +334,18 @@ impl Scanner {
         self.defined = defined;
         self.escapes = escaped;
         names
+    }
+
+    /// The text of the indented string whose `''` ended the line read last
+    /// right after a definition's `=`, where `line` ends it, and what it
+    /// names.
+    fn take_text_below(&mut self, line: &[u8]) -> Option<(Range<usize>, Named)> {
+        let named = self.text_below.take()?;
+        let in_text = matches!(
+            self.frames(false).top(),
+            Some(Frame::Str { indented: true })
+        );
+        Some((indented_text(line).filter(|_| in_text)?, named))
     }
 
     /// The frames that code, or a comment (`in_comment`), reads.
