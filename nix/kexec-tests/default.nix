@@ -38,6 +38,7 @@ let
       disks
       ;
     init = initPackage;
+    inherit (programs) stray;
   };
   # The fence lane's tests, one per built cell.
   fence = import ./fence-lane.nix {
