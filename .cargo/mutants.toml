@@ -113,6 +113,13 @@ exclude_re = [
     'nails-platform/src/nixos/config/verify/scan/tokens\.rs:\d+:\d+: replace match guard from == bytes_end with false in path_len$',
     'nails-platform/src/nixos/config/verify/scan/tokens\.rs:\d+:\d+: replace match guard at == colon with false in uri_end$',
 
+    # option_values reuses the value it read last for a key found inside it
+    # (`start < end`). Under `<=` it also does so for a key whose value
+    # starts right where the last one ended. That value is empty, since a
+    # terminator ended the last one there, and both ways give the empty
+    # range at its start with no interpolation in it.
+    'nails-platform/src/nixos/config/verify/nix_text\.rs:\d+:\d+: replace < with <= in option_values$',
+
     # --- Near-equivalent ---
 
     # walk(), which on_the_way and a remembering view run, reads a link with
