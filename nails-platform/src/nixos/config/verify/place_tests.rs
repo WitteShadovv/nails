@@ -559,6 +559,26 @@ fn a_label_in_an_indented_string_that_starts_on_the_next_line_counts() {
     }
 }
 
+/// A label counts after a `with` clause in the value before it, and an
+/// indented string that `'''` continues past its text names another label.
+#[test]
+fn a_label_after_a_with_value_counts_and_one_an_escape_continues_does_not() {
+    let sysfs = with_udev(luks_on_a_partition());
+    let content =
+        "{ boot.initrd.luks.devices = with lib; { }; fileSystems.\"/x\".label = \"secrets\"; }";
+    let found = scan(&sysfs, None, content);
+    assert_eq!(
+        shown(&found.references),
+        [(1, "secrets", ReferenceKind::Storage)]
+    );
+    let found = scan(
+        &sysfs,
+        None,
+        "{ fileSystems.\"/x\".label = ''secrets'''x''; }",
+    );
+    assert!(found.is_clean(), "{found:?}");
+}
+
 /// A name of the hidden volume written with an escape counts as it does written out, as Nix reads it: its mount point, its
 /// device, a link and a label of its storage, and its mapping's name in a
 /// `luks.devices` entry, in an `inherit` there, as `encrypted.label`, as a
