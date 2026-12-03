@@ -266,8 +266,7 @@
     },
     "kexec-fence-w6": {
       "like": "kexec-fence-f1",
-      "stop": "stray-dm",
-      "pending": "a dm device made before /init needs dm-mod.create=, which the command-line check refuses first"
+      "stop": "stray-dm"
     },
     "kexec-fence-w7": {
       "like": "kexec-fence-f1",

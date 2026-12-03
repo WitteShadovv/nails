@@ -18,7 +18,7 @@ unreleased code and states no property of a release.
 | `initrd.nix` | the uncompressed initrd nails-init boots from: `/init` and the decompressed modules it loads |
 | `lane.nix` | each cell's kernel, initrd with its configuration appended, and drives |
 | `fence-lane.nix` | one NixOS test per cell, which `py/nails_kexec/fence.py` runs |
-| `programs.nix` | the in-guest probe (`probe/kexec-probe.c`) and a stand-in for nails-init (`stub/stub-init.c`) |
+| `programs.nix` | the in-guest probe (`probe/kexec-probe.c`), a stand-in for nails-init (`stub/stub-init.c`), and the `/init` of the stray device-mapper stop (`stray/stray-dm.c`), which makes a device-mapper device and then runs nails-init as the same PID 1 |
 | `py/nails_kexec` | the host side: the window over a run's drives, the strict verdict, the attack table, the sweep's judge, the cells, and the build-time scripts |
 
 The flake exposes the library as `legacyPackages.x86_64-linux.kexec`. The
@@ -59,7 +59,7 @@ python3 -m ci.kexec run kexec-fence-f1   # with the strict retry rule
 | F5 | newest | LUKS2 on an SD card beside decoy partitions | MMC block nodes denied, a range on `mmcblk` |
 | F6 | LTS | LUKS2 on a USB disk, an NVMe decoy disk | the NVMe driver kept from loading, the decoy's function unbound, the USB disk's sd and sg nodes denied |
 | F7 | newest, `qemu64` | LUKS2 `serpent-xts-plain64` on virtio-blk | with no AES-NI and no AVX, the AVX Serpent modules answer ENODEV and the session arrives |
-| W1 to W9 | as F1 (W9 as F3) | one input changed each | no hidden disk, wrong first bytes, a truncated configuration, a `dm-mod.create=` word, an extra word, no `/init` (the kernel's panic), a whole-disk range on a partitioned disk, a second NVMe controller; W6 (a stray device-mapper device) is pending |
+| W1 to W9 | as F1 (W9 as F3) | one input changed each | no hidden disk, wrong first bytes, a truncated configuration, a `dm-mod.create=` word, an extra word, a device-mapper device made before nails-init starts, no `/init` (the kernel's panic), a whole-disk range on a partitioned disk, a second NVMe controller |
 | E1-E10 | as F1 | | `systemctl poweroff`, `reboot`, `start kexec.target` (`systemctl kexec` itself refuses, with no kernel to load), `halt`, `ctrl-alt-del.target`, `soft-reboot`, `reboot -f`, `kexec -f`, `halt -f`; E10 waits for planted cron, timer and user-timer jobs, none of which may run, then powers off with a unit whose stop never ends |
 
 `ci/kexec.py` plans and runs the lane, and `.github/workflows/kexec.yml`

@@ -18,10 +18,10 @@ class CellsTest(unittest.TestCase):
         self.assertEqual(names, sorted(names))
         self.assertIn("kexec-fence-f1", names)
         self.assertIn("kexec-fence-w1", names)
+        self.assertIn("kexec-fence-w6", names)
         self.assertIn("kexec-fence-e1", names)
         raw = json.loads(kexec.CELLS_JSON.read_text(encoding="utf-8"))
         pending = [n for n, s in raw["stops"].items() if s.get("pending")]
-        self.assertTrue(pending)
         for name in pending:
             self.assertNotIn(name, names)
         for name in names:
