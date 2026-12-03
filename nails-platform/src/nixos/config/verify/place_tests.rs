@@ -248,6 +248,10 @@ fn the_roots_own_folder_and_subvolume_count() {
             "subvol=${name}",
         ),
         (
+            "{ fileSystems.\"/x\".options = [ \"subvol=@${name}\" ]; }",
+            "subvol=@${name}",
+        ),
+        (
             "{ fileSystems.\"/x\".options = [ (\"subvol=\" + name) ]; }",
             "subvol=",
         ),
