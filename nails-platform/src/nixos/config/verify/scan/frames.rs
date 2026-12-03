@@ -704,3 +704,7 @@ fn component(line: &[u8], start: usize) -> Option<(Range<usize>, usize)> {
     }
     Some((start..start + len, start + len))
 }
+
+#[cfg(test)]
+#[path = "frames_tests.rs"]
+mod tests;
