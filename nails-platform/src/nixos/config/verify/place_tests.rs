@@ -493,6 +493,72 @@ fn a_label_written_as_an_indented_string_counts() {
     }
 }
 
+/// An indented string whose `''` ends the line after the `=` holds the
+/// text of the next line: Nix takes the spaces and the line break after the
+/// `''` with it and strips the spaces in front of the text as its
+/// indentation. Nix 2.36 reads each of these as the label `secrets` or the
+/// mapping `data`.
+#[test]
+fn a_label_in_an_indented_string_that_starts_on_the_next_line_counts() {
+    let sysfs = with_udev(luks_on_a_partition());
+    for (content, text, kind) in [
+        (
+            "{ fileSystems.\"/x\" = { label = ''\n  secrets''; fsType = \"ext4\"; }; }",
+            "secrets",
+            ReferenceKind::Storage,
+        ),
+        (
+            "{ fileSystems.\"/x\".label = ''\nsecrets''; }",
+            "secrets",
+            ReferenceKind::Storage,
+        ),
+        (
+            "{ fileSystems.\"/x\".label = ''   \n    secrets''; }",
+            "secrets",
+            ReferenceKind::Storage,
+        ),
+        (
+            "{ config, ... }: { fileSystems = { \"/x\" = { label = ''\n  secrets''; }; }; }",
+            "secrets",
+            ReferenceKind::Storage,
+        ),
+        (
+            "{ swapDevices = [ { label = ''\n  secrets''; } ]; }",
+            "secrets",
+            ReferenceKind::Storage,
+        ),
+        (
+            "{ fileSystems.\"/x\".encrypted.label = ''\n  data''; }",
+            "data",
+            ReferenceKind::MapperName,
+        ),
+        (
+            "{ boot.initrd.luks.devices.vault = { name = ''\n  data''; device = \"/dev/sdc1\"; }; }",
+            "data",
+            ReferenceKind::MapperName,
+        ),
+        (
+            "{ boot.initrd.luks.devices = [ { name = ''\n  data''; device = \"/dev/sdc1\"; } ]; }",
+            "data",
+            ReferenceKind::MapperName,
+        ),
+    ] {
+        let found = scan(&sysfs, None, content);
+        assert_eq!(shown(&found.references), [(2, text, kind)], "{content}");
+    }
+    // Another text passes: one that ends on a later line, so a line break
+    // is part of it, one of two lines, and one that a comment after the
+    // `''` starts, which Nix reads as text too.
+    for content in [
+        "{ fileSystems.\"/x\".label = ''\n  secrets\n''; }",
+        "{ fileSystems.\"/x\".label = ''\n  sec\n  rets''; }",
+        "{ fileSystems.\"/x\".label = '' # x\n  secrets''; }",
+    ] {
+        let found = scan(&sysfs, None, content);
+        assert!(found.is_clean(), "{content}: {found:?}");
+    }
+}
+
 /// A name of the hidden volume written with an escape counts as it does written out, as Nix reads it: its mount point, its
 /// device, a link and a label of its storage, and its mapping's name in a
 /// `luks.devices` entry, in an `inherit` there, as `encrypted.label`, as a
