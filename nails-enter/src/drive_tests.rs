@@ -1,0 +1,124 @@
+// SPDX-FileCopyrightText: 2025-2026 WitteShadovv
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+use super::*;
+use std::os::unix::fs::symlink;
+
+/// An Identify Controller page with `serial`, `model` and LPA `lpa`.
+fn page(serial: &str, model: &str, lpa: u8) -> Vec<u8> {
+    let mut page = vec![0u8; 4096];
+    page[4..24].copy_from_slice(format!("{serial:<20}").as_bytes());
+    page[24..64].copy_from_slice(format!("{model:<40}").as_bytes());
+    page[261] = lpa;
+    page
+}
+
+#[test]
+fn identify_names_the_drive_and_its_event_log() {
+    let qemu = parse_identify(&page("deadbeef", "QEMU NVMe Ctrl", 0x0e)).expect("a drive");
+    assert_eq!(
+        qemu,
+        Drive { model: "QEMU NVMe Ctrl".into(), serial: "deadbeef".into(), event_log: false }
+    );
+    let logging =
+        parse_identify(&page("S6XXNS0T123456", "Samsung SSD 980 PRO 1TB", 0x1e)).expect("a drive");
+    assert!(logging.event_log);
+    assert_eq!(logging.serial, "S6XXNS0T123456");
+    assert!(parse_identify(&page("deadbeef", "x", 0x10)).expect("a drive").event_log);
+}
+
+#[test]
+fn a_short_or_unreadable_page_names_no_drive() {
+    assert_eq!(parse_identify(&[0u8; 261]), None);
+    assert_eq!(parse_identify(&page("", "QEMU NVMe Ctrl", 0)), None);
+    let mut bad = page("deadbeef", "QEMU", 0);
+    bad[5] = 0xff;
+    assert_eq!(parse_identify(&bad), None);
+    let mut control = page("deadbeef", "QEMU", 0);
+    control[30] = b'\n';
+    assert_eq!(parse_identify(&control), None);
+}
+
+#[test]
+fn only_a_logging_drive_not_accepted_by_its_serial_refuses() {
+    let drive = |event_log| Drive { model: "M".into(), serial: "S1".into(), event_log };
+    let none: Vec<String> = Vec::new();
+    assert!(check(None, &none).is_ok(), "no NVMe drive");
+    assert!(check(Some(&drive(false)), &none).is_ok(), "no event log");
+    assert!(check(Some(&drive(true)), &["S1".to_string()]).is_ok(), "accepted");
+    let refused = check(Some(&drive(true)), &none).expect_err("not accepted");
+    assert_eq!(refused.id, "drive-log");
+    assert!(refused.text.contains("accept-drive-log S1"), "{}", refused.text);
+    let other = check(Some(&drive(true)), &["S2".to_string()]).expect_err("another drive");
+    assert_eq!(other.id, "drive-log");
+}
+
+#[test]
+fn the_settings_accept_by_serial_and_refuse_any_other_line() {
+    let text = "# settings\n\naccept-drive-log S1\n  accept-drive-log S2  \n";
+    assert_eq!(accepted(text).expect("read"), ["S1", "S2"]);
+    assert_eq!(accepted("").expect("read"), Vec::<String>::new());
+    for bad in ["accept-drive-log", "accept-drive-log S1 S2", "accept-drive-logs S1", "yes"] {
+        assert_eq!(accepted(bad).expect_err(bad).id, "settings-line");
+    }
+}
+
+/// A sysfs tree with an NVMe namespace on its controller, one shared
+/// through a subsystem, and a virtio disk.
+fn sysfs() -> (tempfile::TempDir, Sysfs) {
+    let dir = tempfile::tempdir().expect("a directory");
+    let root = dir.path();
+    let make = |path: &str, dev: &str| {
+        std::fs::create_dir_all(root.join(path)).expect("mkdir");
+        std::fs::write(root.join(path).join("dev"), format!("{dev}\n")).expect("write");
+    };
+    make("devices/pci0/0000:00:05.0/nvme/nvme0", "240:0");
+    make("devices/pci0/0000:00:05.0/nvme/nvme0/nvme0n1", "259:0");
+    make("devices/pci0/0000:00:06.0/nvme/nvme1", "240:1");
+    make("devices/virtual/nvme-subsystem/nvme-subsys1/nvme1n1", "259:1");
+    make("devices/pci0/0000:00:04.0/virtio1/block/vda", "253:0");
+    let link = |target: &str, at: &str| symlink(root.join(target), root.join(at)).expect("symlink");
+    link(
+        "devices/pci0/0000:00:05.0/nvme/nvme0",
+        "devices/pci0/0000:00:05.0/nvme/nvme0/nvme0n1/device",
+    );
+    link(
+        "devices/virtual/nvme-subsystem/nvme-subsys1",
+        "devices/virtual/nvme-subsystem/nvme-subsys1/nvme1n1/device",
+    );
+    link(
+        "devices/pci0/0000:00:06.0/nvme/nvme1",
+        "devices/virtual/nvme-subsystem/nvme-subsys1/nvme1",
+    );
+    link("devices/pci0/0000:00:04.0/virtio1", "devices/pci0/0000:00:04.0/virtio1/block/vda/device");
+    std::fs::create_dir_all(root.join("dev/block")).expect("mkdir");
+    link("devices/pci0/0000:00:05.0/nvme/nvme0/nvme0n1", "dev/block/259:0");
+    link("devices/virtual/nvme-subsystem/nvme-subsys1/nvme1n1", "dev/block/259:1");
+    link("devices/pci0/0000:00:04.0/virtio1/block/vda", "dev/block/253:0");
+    let sys = Sysfs { root: root.to_path_buf() };
+    (dir, sys)
+}
+
+#[test]
+fn an_nvme_namespace_leads_to_its_controller() {
+    let (_dir, sys) = sysfs();
+    let dev = |text| DevNum::parse(text).expect("a number");
+    let direct = controller(&sys, dev("259:0")).expect("read");
+    assert_eq!(direct, Some((PathBuf::from("/dev/nvme0"), dev("240:0"))));
+    let shared = controller(&sys, dev("259:1")).expect("read");
+    assert_eq!(shared, Some((PathBuf::from("/dev/nvme1"), dev("240:1"))));
+    assert_eq!(controller(&sys, dev("253:0")).expect("read"), None);
+}
+
+#[test]
+fn a_namespace_on_two_controllers_is_an_error() {
+    let (dir, sys) = sysfs();
+    let root = dir.path();
+    std::fs::create_dir_all(root.join("devices/pci0/0000:00:07.0/nvme/nvme2")).expect("mkdir");
+    symlink(
+        root.join("devices/pci0/0000:00:07.0/nvme/nvme2"),
+        root.join("devices/virtual/nvme-subsystem/nvme-subsys1/nvme2"),
+    )
+    .expect("symlink");
+    assert!(controller(&sys, DevNum::parse("259:1").expect("a number")).is_err());
+}
