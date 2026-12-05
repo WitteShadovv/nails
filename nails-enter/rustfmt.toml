@@ -1,0 +1,5 @@
+# The core crates of the kexec entry count their code lines against a
+# budget (nails-core/tests/core_crate_rules.rs). The widest heuristics keep
+# a statement on one line up to the width limit, so the count follows the
+# code rather than where rustfmt would break a short expression.
+use_small_heuristics = "Max"

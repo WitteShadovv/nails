@@ -1,0 +1,85 @@
+// SPDX-FileCopyrightText: 2025-2026 WitteShadovv
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! # nails-enter
+//!
+//! The decoy side of the kexec entry: what `nails-kexec activate` does to
+//! the machine before the decoy shuts down. It runs from a copy of itself in
+//! RAM, chooses the kernel in the volume's own system and the modules that
+//! kernel needs, builds the RAM disk `nails-init` boots from, closes the
+//! volume and loads the kernel.
+//!
+//! The crate is an unreleased preview: no release contains it, and nothing
+//! here is a claim about what a session keeps off the decoy's disks.
+//!
+//! ## Rules
+//!
+//! `nails-core/tests/core_crate_rules.rs` holds the crate's rules as tests:
+//! its dependencies are `nails-fence`, `nails-teardown` (whose leaf modules
+//! it reads), `rustix`, `libc` and `serde_json`; it defines no cargo feature;
+//! its production code holds no fail-open shape and no distribution name;
+//! and it stays within its code-line budget. Outside its tests it denies
+//! `unwrap`, `expect`, `panic!`, indexing and slicing, `todo!` and an
+//! ignored `#[must_use]` value.
+//!
+//! Every text a [`Refusal`] carries is printed on the decoy, so none names
+//! what the volume holds or what the entry is for.
+//!
+//! ## Interface ledger
+//!
+//! Every interface of the kernel and of other programs this crate relies
+//! on, and how stable it is. A change that adds one adds its row here, with
+//! the reason.
+//!
+//! | Interface | Used by | Stability |
+//! |---|---|---|
+//! | `memfd_create(2)` with `MFD_ALLOW_SEALING`, `F_ADD_SEALS`, `execve(2)` of `/proc/self/fd/<n>`, the `/memfd:` name of `/proc/self/exe` | [`memfd`] | stable ABI since Linux 3.17; the link's name is the kernel's for an anonymous file |
+//! | `mlockall(2)`, `PR_SET_DUMPABLE`, `RLIMIT_CORE` | [`memfd`] | stable ABI |
+//! | `openat2(2)` with `RESOLVE_IN_ROOT`: absolute links resolved inside the volume | [`kernel`] | stable ABI since Linux 5.6 |
+//! | a Nix system profile: `nix/var/nix/profiles/system/kernel` and `kernel-modules/lib/modules/<release>` | [`kernel`] | the layout `nixos-rebuild` has kept for a decade |
+//! | the x86 boot protocol's header: `HdrS` at 0x202, `kernel_version` at 0x20E | [`kernel`] | `Documentation/arch/x86/boot.rst`, unchanged since protocol 2.00 |
+//! | `/sys/kernel/security/lockdown`: the active mode in brackets | [`kernel`] | `Documentation/ABI/testing/sysfs-kernel-security`-style text since Linux 5.4 |
+
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        clippy::indexing_slicing,
+        clippy::let_underscore_must_use,
+        clippy::let_underscore_untyped,
+        clippy::todo
+    )
+)]
+
+pub mod kernel;
+pub mod memfd;
+
+use std::fmt;
+
+/// Why the entry stops while the volume is still open: an identifier the
+/// tests pin, and a sentence for the operator that names what to do. No
+/// refusal carries a key or the text of a table line.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Refusal {
+    /// The identifier, stable across versions.
+    pub id: &'static str,
+    /// What is wrong, and what to do about it.
+    pub text: String,
+}
+
+impl Refusal {
+    /// A refusal `id` saying `text`.
+    pub fn new(id: &'static str, text: impl Into<String>) -> Self {
+        Self { id, text: text.into() }
+    }
+}
+
+impl fmt::Display for Refusal {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{} ({})", self.text, self.id)
+    }
+}
+
+impl std::error::Error for Refusal {}
