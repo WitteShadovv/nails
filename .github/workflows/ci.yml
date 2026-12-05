@@ -450,10 +450,10 @@ jobs:
   # and read-only nodes, a device-mapper write past a read-only disk, the
   # device program of a child cgroup against tables, reloads, the control
   # node, mounts, swap, loop and zram's backing device, SG_IO through sg and
-  # device-mapper, and kexec_load_disabled, which stays set: the runner is
-  # thrown away after the job. Built unprivileged and run as root in a
-  # private mount namespace, one test at a time, since a fact moves the test
-  # process into its cgroup.
+  # device-mapper, discards through dm-crypt, and kexec_load_disabled, which
+  # stays set: the runner is thrown away after the job. Built unprivileged
+  # and run as root in a private mount namespace, one test at a time, since a
+  # fact moves the test process into its cgroup.
   fence-kernel:
     name: fence-kernel
     needs: changes

@@ -574,3 +574,56 @@ fn a_linear_table_forwards_sg_io_to_the_whole_disk_and_a_crypt_one_does_not() {
     assert_eq!(sg_io(&part.node, INQUIRY, &[]), "ok 0 0 0", "the control");
     assert_eq!(sg_io(&crypt.node, INQUIRY, &[]), "ENOTTY");
 }
+
+/// `BLKDISCARD` of the first MiB of a block device, opened for writing. It
+/// prints `ok`, or the number of the errno the ioctl failed with (Python
+/// names EOPNOTSUPP by its alias ENOTSUP).
+const DISCARD: &str = r#"
+import fcntl, os, struct, sys
+fd = os.open(sys.argv[1], os.O_RDWR)
+try:
+    fcntl.ioctl(fd, 0x1277, struct.pack("QQ", 0, 1 << 20))
+except OSError as e:
+    print(e.errno); sys.exit(0)
+print("ok")
+"#;
+
+/// The largest discard the block device `dev` takes, from sysfs.
+fn discard_max_bytes(dev: DevNum) -> u64 {
+    let path = format!("/sys/dev/block/{dev}/queue/discard_max_bytes");
+    std::fs::read_to_string(path).unwrap().trim().parse().unwrap()
+}
+
+#[test]
+#[ignore = "needs root and changes the machine; see the module docs"]
+fn a_crypt_table_passes_a_discard_down_only_with_allow_discards() {
+    root();
+    ok("modprobe", &["dm_crypt"]);
+    let disk = Loop::new(false);
+    let key: String = (0..64).map(|b| format!("{b:02x}")).collect();
+    let crypt = |name: &str, words: &str| {
+        let params = format!("aes-xts-plain64 {key} 0 {} 0{words}", disk.dev);
+        map(name, "crypt", params, 8192).unwrap()
+    };
+    let below = File::from(open(&disk.node, OFlags::RDWR).unwrap());
+    let mark = || {
+        below.write_all_at(&block("discard"), 0).unwrap();
+        below.sync_all().unwrap();
+    };
+    let discard = |node: &Path| ok("python3", &["-I", "-c", DISCARD, node.to_str().unwrap()]);
+    // The control: with allow_discards the table takes a discard and passes
+    // it to the loop device, which punches a hole in its file, so the block
+    // below reads back as zeros.
+    mark();
+    let allowed = crypt("nails-facts-discards", " 1 allow_discards");
+    assert_ne!(discard_max_bytes(allowed.dev), 0);
+    assert_eq!(discard(&allowed.node), "ok");
+    assert_eq!(read_block(&disk.node, 0), vec![0; 512]);
+    drop(allowed);
+    // Without the word the table takes no discard, and the block stays.
+    mark();
+    let plain = crypt("nails-facts-no-discards", "");
+    assert_eq!(discard_max_bytes(plain.dev), 0);
+    assert_eq!(discard(&plain.node), libc::EOPNOTSUPP.to_string());
+    assert_eq!(read_block(&disk.node, 0), block("discard"));
+}
