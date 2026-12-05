@@ -70,7 +70,7 @@ const CORES: &[Core] = &[
 
 /// The files of the core crates that hold `unsafe`, and how many of each
 /// one's code lines hold the word. No other file holds it.
-const UNSAFE: &[(&str, usize)] = &[("nails-fence/src/sys.rs", 10)];
+const UNSAFE: &[(&str, usize)] = &[("nails-fence/src/sys.rs", 11)];
 
 /// Shapes that turn an error into a default and go on.
 const FAIL_OPEN: &[&str] = &[
@@ -344,4 +344,40 @@ fn a_test_or_proof_module_declaration_is_not_shipped() {
     std::fs::write(&file, text).expect("write");
     let shipped: Vec<String> = shipped_lines(&file).into_iter().map(|(_, l)| l).collect();
     assert_eq!(shipped, ["fn a() {}", "fn helper() {}", "mod real;"]);
+}
+
+/// The NVMe admin commands the core crates may send: Identify (06h) only.
+/// Get Log Page (02h) would carry the SMART log and the persistent event
+/// log (0Dh) alike, and reading the event log opens a reporting context the
+/// drive counts, so no other opcode may be built, and every command is
+/// built in one place.
+#[test]
+fn the_only_nvme_admin_command_is_identify() {
+    let mut builds = Vec::new();
+    for core in CORES {
+        for path in production_files(core) {
+            for (at, line) in code_lines(&path) {
+                let name = relative(&path);
+                assert!(!line.contains("nvme_passthru"), "{name}:{at}: {line}");
+                if line.contains("NvmeAdmin {") && !line.contains("struct NvmeAdmin") {
+                    builds.push(format!("{name}:{at}"));
+                }
+                let field = line.trim_start().starts_with("opcode: ");
+                if field && !line.contains("opcode: u8") {
+                    assert!(
+                        line.contains("opcode: NVME_IDENTIFY"),
+                        "{name}:{at}: {line}"
+                    );
+                }
+                if line.contains("pub const NVME_IDENTIFY") {
+                    assert!(line.ends_with("= 0x06;"), "{name}:{at}: {line}");
+                }
+            }
+        }
+    }
+    assert_eq!(
+        builds.len(),
+        1,
+        "one NVMe admin command is built: {builds:?}"
+    );
 }

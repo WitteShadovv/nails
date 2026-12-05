@@ -32,3 +32,15 @@ fn bpf_attributes_have_the_kernel_s_layout() {
     assert_eq!(size_of::<ProgLoad>(), 64);
     assert_eq!(size_of::<ProgAttach>(), 16);
 }
+
+#[test]
+fn the_nvme_admin_command_is_laid_out_as_the_kernel_reads_it() {
+    assert_eq!(size_of::<NvmeAdmin>(), 72);
+    assert_eq!(offset_of!(NvmeAdmin, addr), 24);
+    assert_eq!(offset_of!(NvmeAdmin, data_len), 36);
+    assert_eq!(offset_of!(NvmeAdmin, cdw10), 40);
+    assert_eq!(offset_of!(NvmeAdmin, result), 68);
+    // _IOWR('N', 0x41, struct nvme_admin_cmd), as nvme_ioctl.h defines it.
+    assert_eq!(opcode::read_write::<NvmeAdmin>(b'N', 0x41), 0xC048_4E41);
+    assert_eq!(NVME_IDENTIFY, 0x06);
+}
