@@ -1037,7 +1037,7 @@ def guest(script: str, stubs: dict[str, str], tmp: str) -> str:
         path = os.path.join(bin_dir, name)
         with open(path, "w", encoding="utf-8") as handle:
             handle.write(f"#!{BASH}\n{body}\n")
-        os.chmod(path, 0o755)
+        os.chmod(path, 0o700)
     env = {**os.environ, "PATH": bin_dir + os.pathsep + os.environ["PATH"]}
     done = subprocess.run(
         [BASH, "-c", script], capture_output=True, text=True, env=env, timeout=60
