@@ -91,7 +91,7 @@ class TableTest(unittest.TestCase):
 
 
 class NewCellsTest(unittest.TestCase):
-    def test_the_default_layout_a_usb_hidden_disk_beside_an_unbound_nvme_decoy(
+    def test_the_second_disk_layout_a_usb_hidden_disk_beside_an_unbound_nvme_decoy(
         self,
     ) -> None:
         lane = cells.load(LAYOUT)
