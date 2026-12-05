@@ -43,7 +43,7 @@ class TableTest(unittest.TestCase):
         self.assertTrue(
             line.endswith(
                 " panic=0 oops=panic intel_iommu=on iommu.passthrough=0"
-                " module_blacklist=nvidia,nvidia_drm,"
+                " iommu.strict=1 module_blacklist=nvidia,nvidia_drm,"
                 "nvidia_modeset,nvidia_uvm,nouveau,firmware_attributes_class,"
                 "gsmi,nvme,vmd console=ttyS0"
             )
