@@ -215,7 +215,9 @@ def targets(
     drive the storage form leaves unbound has no node: ``nvmes`` (the NVMe
     functions on the PCI bus) must then hold it, without a driver. A disk
     whose driver loaded after the fence has no node in ``devs`` (the names
-    in /dev): its rows make one instead, which must be refused."""
+    in /dev): its rows make one instead, which must be refused. What a row
+    expects to read back, such as the device-mapper devices, comes from the
+    host (:mod:`nails_kexec.cells`), never from the guest it judges."""
     nodes = cells.guest_nodes(cell)
     for drive in cell.drives:
         if drive.id not in nodes:
@@ -255,12 +257,14 @@ def targets(
     if number:
         found["hidden_part"] = _node(blocks, nodes[hidden.id], number)
     names = {name: kernel for kernel, name in dms.items()}
-    for want in ("d0", "nails-root"):
+    for want in cells.DM_NAMES:
         if want not in names:
             raise CellError(f"no device-mapper device {want}: {sorted(names)}")
     found["d0"] = f"/dev/{names['d0']}"
     found["root"] = f"/dev/{names['nails-root']}"
-    found["dm_names"] = " ".join(sorted(names))
+    # What the dm-devices row must print comes from the host: the guest's
+    # own list would hold a stray device on both sides of the compare.
+    found["dm_names"] = " ".join(cells.DM_NAMES)
     # The decoy partitions: the hidden drive's own first, then the others'
     # that the hidden kernel shows.
     order = [hidden] + [d for d in cell.drives if not d.hidden and d.id in nodes]

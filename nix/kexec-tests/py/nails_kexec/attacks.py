@@ -17,7 +17,9 @@ line rather than the device program (a calibration boot keeps the command
 line, so the ``cmdline`` row stands in for those).
 
 Placeholders in ``{braces}`` are the cell's targets (:func:`render`): node
-paths, device numbers and expected values the cell knows from its own setup.
+paths and device numbers read in the guest, each checked against the cell's
+layout, and expected values the host knows from the cell it built, never
+read from the guest a row judges.
 A row whose targets a cell lacks does not apply to it, and a cell names the
 rows that must apply (:func:`judge`), so no row can drop out unseen.
 """
@@ -328,7 +330,7 @@ ATTACKS: tuple[Attack, ...] = (
         "cat /sys/block/dm-*/dm/name | sort | tr '\\n' ' '",
         "{dm_names}",
         (6,),
-        "the dm devices are the ones nails-init made, no other",
+        "the dm devices are the ones nails-init makes, no other: the host names them",
     ),
     _fact(
         "loop-and-md",
