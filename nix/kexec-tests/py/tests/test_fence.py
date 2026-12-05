@@ -78,6 +78,33 @@ class TargetsTest(unittest.TestCase):
         for name in cell.required:
             self.assertTrue(attacks.applies(attacks.by_name(name), found), name)
 
+    def test_a_stray_dm_device_in_the_guest_fails_the_dm_devices_row(self) -> None:
+        # The row's expected names come from the host, so a device-mapper
+        # device the guest has beyond nails-init's two is a failure, not a
+        # name on both sides of the compare.
+        row = attacks.by_name("dm-devices")
+        dms = fence.parse_pairs(F1_DMS + "dm-2 stray\n")
+        found = fence.targets(
+            LANE,
+            LAYOUT,
+            LANE.cells["kexec-fence-f1"],
+            fence.parse_blocks(F1_BLOCKS + "dm-2 252:2 8 0 dm-2\n"),
+            dms,
+            {},
+            "ab" * 32,
+            [],
+        )
+        self.assertEqual(found["dm_names"], "d0 nails-root")
+        # What the row's command prints in that guest: every dm name, sorted.
+        printed = " ".join(sorted(dms.values())) + " \n"
+        self.assertEqual(printed, "d0 nails-root stray \n")
+        failure = attacks.check(row, found, printed)
+        self.assertIsNotNone(failure)
+        self.assertIn("stray", failure or "")
+        self.assertIsNone(attacks.check(row, found, "d0 nails-root \n"))
+        judged = attacks.judge(found, {"dm-devices": printed}, set())
+        self.assertIn("dm-devices: printed 'd0 nails-root stray'", "\n".join(judged))
+
     def test_a_guest_whose_drive_is_not_the_layout_s_is_refused(self) -> None:
         for blocks in (
             F1_BLOCKS.replace("vda 253:0 16777216", "vda 253:0 16777215"),
