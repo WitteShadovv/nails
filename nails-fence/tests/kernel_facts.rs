@@ -10,8 +10,8 @@
 //!
 //! The facts need root and change the machine: loop, device-mapper,
 //! scsi_debug and zram devices, a child cgroup with a device program, a
-//! swap area that is switched off again, and `kexec_load_disabled`, which
-//! stays set until the next boot. They are therefore `#[ignore]`d, and each
+//! swap area that is switched off again, pstore's crash-log size, which is
+//! set back, and `kexec_load_disabled`, which stays set until the next boot. They are therefore `#[ignore]`d, and each
 //! refuses to run unless `NAILS_ROOT_KERNEL_TESTS=1` and the user is root.
 //! Run them only on a machine that is thrown away afterwards, as CI's
 //! `fence-kernel` job does on its runner:
@@ -627,4 +627,37 @@ fn a_crypt_table_passes_a_discard_down_only_with_allow_discards() {
     assert_eq!(discard_max_bytes(plain.dev), 0);
     assert_eq!(discard(&plain.node), libc::EOPNOTSUPP.to_string());
     assert_eq!(read_block(&disk.node, 0), block("discard"));
+}
+
+/// pstore's crash-log size, as its module parameter reads it.
+const KMSG_BYTES: &str = "/sys/module/pstore/parameters/kmsg_bytes";
+
+/// Set pstore's `kmsg_bytes` on its one superblock, mounted at
+/// `/sys/fs/pstore` (mounted there first, in the test's own mount
+/// namespace, when it is not), as the entry mutes it.
+fn pstore_kmsg_bytes(value: &str) {
+    let mount = Path::new("/sys/fs/pstore");
+    let mounted = rustix::fs::statfs(mount).unwrap().f_type == 0x6165_676c;
+    if !mounted {
+        ok("mount", &["-t", "pstore", "pstore", "/sys/fs/pstore"]);
+    }
+    let flags = rustix::mount::FsPickFlags::FSPICK_CLOEXEC;
+    let fs = rustix::mount::fspick(rustix::fs::CWD, mount, flags).unwrap();
+    rustix::mount::fsconfig_set_string(&fs, "kmsg_bytes", value).unwrap();
+    rustix::mount::fsconfig_reconfigure(&fs).unwrap();
+}
+
+#[test]
+#[ignore = "needs root and changes the machine; see the module docs"]
+fn pstore_takes_a_crash_log_size_of_zero_from_a_reconfigure() {
+    root();
+    let read = || std::fs::read_to_string(KMSG_BYTES).unwrap().trim().to_string();
+    let before = read();
+    // The control: the kernel keeps crash logs of this size until told
+    // otherwise.
+    assert_ne!(before, "0");
+    pstore_kmsg_bytes("0");
+    assert_eq!(read(), "0");
+    pstore_kmsg_bytes(&before);
+    assert_eq!(read(), before);
 }
