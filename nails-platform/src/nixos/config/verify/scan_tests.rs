@@ -7,7 +7,12 @@ use super::*;
 
 /// Every name `text` defines, as (line, text, what), the line counted from 1.
 fn names(text: &str) -> Vec<(usize, String, Named)> {
-    let mut scanner = Scanner::default();
+    names_in(Reading::Nix, text)
+}
+
+/// [`names`], with comments and tokens read as `reading` says.
+fn names_in(reading: Reading, text: &str) -> Vec<(usize, String, Named)> {
+    let mut scanner = Scanner::reading(reading);
     let lower = text.to_ascii_lowercase();
     let mut found = Vec::new();
     for (index, line) in lower.split('\n').enumerate() {
@@ -117,8 +122,12 @@ fn a_commented_out_block_is_followed_and_leaves_the_code_alone() {
                 \"/dev/sdb2\";\n";
     assert_eq!(names(text), [mapping(4, "data")]);
 
-    // A comment after code on its line ends with the line.
+    // A comment after code on its line ends with the line, also where a
+    // comment line follows it.
     let text = "{\n  x = 1; # luks.devices = [\n  boot.initrd.luks.devices.data.device = \
+                \"/dev/sdb2\";\n}\n";
+    assert_eq!(names(text), [mapping(3, "data")]);
+    let text = "{\n  x = 1; # luks.devices = [\n  # boot.initrd.luks.devices.data.device = \
                 \"/dev/sdb2\";\n}\n";
     assert_eq!(names(text), [mapping(3, "data")]);
 }
@@ -310,6 +319,12 @@ fn an_inherit_names_entries_below_the_devices_only() {
         names("{ boot.initrd.luks.devices = {\n  inherit (cfg) vault;\n}; }"),
         [mapping(2, "vault")]
     );
+    // A quoted name and one right after it, at the end of the line (Nix
+    // reads `inherit "x"data` as `inherit x data`).
+    assert_eq!(
+        names("{ boot.initrd.luks.devices = {\n  inherit \"x\"data\n  ;\n}; }"),
+        [mapping(2, "x"), mapping(2, "data")]
+    );
     assert_eq!(names("{ fileSystems.\"/x\".fsType = \"secrets\"; }"), []);
     assert_eq!(
         names(
@@ -318,4 +333,52 @@ fn an_inherit_names_entries_below_the_devices_only() {
         ),
         [mapping(1, "data"), (2, "x".to_string(), Named::Label)]
     );
+}
+
+/// Each reading ends a comment where it says: a `#` comment at the end of
+/// its line, so a `*/` in it ends nothing, and a block comment at its first
+/// `*/`, also one that starts a line. What follows is code: an entry, or a
+/// string that holds the line after it.
+#[test]
+fn each_reading_ends_a_comment_where_it_says() {
+    let entry = "boot.initrd.luks.devices.data.device = \"/dev/sdb2\";";
+    for reading in [Reading::Nix, Reading::Quotes] {
+        for text in [
+            format!("{{\n  # see */ x = ''\n  {entry}\n}}"),
+            format!("{{\n  /* a\n*/ {entry}\n}}"),
+        ] {
+            assert_eq!(
+                names_in(reading, &text),
+                [mapping(3, "data")],
+                "{reading:?} {text:?}"
+            );
+        }
+        let text = format!("{{\n  /* a */ x = ''\n  {entry}\n  '';\n}}");
+        assert_eq!(names_in(reading, &text), [], "{reading:?} {text:?}");
+    }
+}
+
+/// A line of a string that starts with `#`, as a script's comment does, is
+/// the string's text, not a comment: a comment line after the string is
+/// read on the brackets open around it, as any is.
+#[test]
+fn a_hash_line_in_a_string_is_no_comment() {
+    let text = "{\n  boot.initrd.luks.devices = lib.mkMerge [\n    ''\n      # a note\n    \
+                ''\n    # { data.device = \"/dev/sdb2\"; }\n  ];\n}";
+    for reading in [Reading::Nix, Reading::Quotes] {
+        assert_eq!(names_in(reading, text), [mapping(6, "data")], "{reading:?}");
+    }
+}
+
+/// A comment defines nothing where code could not: a comment line inside
+/// a definition's value, indented deeper than the definition, is part of
+/// that value, and `==` compares where `=` would define.
+#[test]
+fn a_comment_defines_nothing_where_code_could_not() {
+    let text = "{\n  boot.initrd.luks.devices = {\n    data.device =\n      # vault = \
+                \"/dev/sdc1\";\n      \"/dev/sdb2\";\n  };\n}";
+    assert_eq!(names(text), [mapping(3, "data")]);
+    let text = "{\n  boot.initrd.luks.devices = {\n    # vault == \"old\"\n    data.device = \
+                \"/dev/sdb2\";\n  };\n}";
+    assert_eq!(names(text), [mapping(4, "data")]);
 }
