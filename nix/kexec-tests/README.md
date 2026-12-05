@@ -95,6 +95,18 @@ when:
 6. an unmap counter of any drive changed in the window;
 7. a canary token of the run is on any drive.
 
+Rule 6 sees a trim only on a SCSI drive (virtio-scsi or USB here): of the
+buses the cells use, QEMU counts unmaps only on its SCSI disk, virtio-blk and
+NVMe pass a discard on without counting it, and an SD card erases with plain
+writes. On the other buses a trim inside the hidden data area is a dirty
+range the extent allows, so the attack table carries the property instead:
+in every cell (`kexec-fence-f*`) `root-discard` asks `nails-root` for a
+discard, which the kernel must refuse, and `root-discard-max` reads its
+`discard_max_bytes`, which must be 0. A crypt table with `allow_discards`
+would pass the discard down, as a root kernel fact in
+`nails-fence/tests/kernel_facts.rs` shows. A drive without the counters is an
+oracle error.
+
 A qcow2 drive gets its bitmap offline, before QEMU opens it, so it records
 from the first instruction with no QMP command; a raw drive gets it over QMP
 while QEMU waits at prelaunch (`-S`). Every bitmap has one-sector granularity,
