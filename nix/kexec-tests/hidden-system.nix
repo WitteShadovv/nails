@@ -3,7 +3,8 @@
 # qemu-vm.nix: the hidden system runs from its own volume, never from the
 # host's store), the probe and the tools of the breach phase. Its ext4 image
 # holds the system's closure, the profile link the configuration's init line
-# names, nails-init at /usr/local/sbin, and the /etc links the system's first
+# names, nails-init (and, given one, nails-kexec) at /usr/local/sbin, and the
+# /etc links the system's first
 # activation would make for the power-off hook the configuration names: an
 # installed hidden root has them, and nails-init compares the hook with
 # itself before the hidden system ever runs.
@@ -14,6 +15,9 @@
   kernel,
   # A package with bin/nails-init.
   init,
+  # A package with bin/nails-kexec, installed beside nails-init as an
+  # installed hidden root has it, or null.
+  kexec ? null,
   probe,
 }:
 let
@@ -143,6 +147,10 @@ in
       ln -s /etc/static/systemd/system-shutdown ./files/etc/systemd/system-shutdown
       cp ${init}/bin/nails-init ./files/usr/local/sbin/nails-init
       chmod 0755 ./files/usr/local/sbin/nails-init
+      ${pkgs.lib.optionalString (kexec != null) ''
+        cp ${kexec}/bin/nails-kexec ./files/usr/local/sbin/nails-kexec
+        chmod 0755 ./files/usr/local/sbin/nails-kexec
+      ''}
       touch ./files/etc/NIXOS
     '';
   };

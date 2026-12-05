@@ -20,6 +20,9 @@
   layout,
   # The hidden systems, by kernel (hidden-system.nix).
   hidden,
+  # The flow cells' decoy (flow-decoy.nix), for a disk with an ESP and a
+  # decoy root.
+  flow ? null,
 }:
 let
   inherit (pkgs) lib;
@@ -34,6 +37,8 @@ let
     decoy-ext4 = "0FC63DAF-8483-4772-8E79-3D69D8477DE4";
     hidden = "0FC63DAF-8483-4772-8E79-3D69D8477DE4";
     decoy-swap = "0657FD6D-A4AB-43C4-84E5-0933C84B4F4F";
+    esp = "C12A7328-F81F-11D2-BA4B-00A0C93EC93B";
+    decoy-root = "0FC63DAF-8483-4772-8E79-3D69D8477DE4";
   };
 
   decoyFiles = pkgs.runCommand "kexec-decoy-files" { } ''
@@ -150,7 +155,11 @@ let
       stack,
       kernel,
     }:
-    if content == "decoy-ext4" then
+    if content == "esp" then
+      flow.esp sectors
+    else if content == "decoy-root" then
+      flow.root sectors
+    else if content == "decoy-ext4" then
       ''
         mke2fs -q -F -t ext4 -L decoy -U 4b455843-0000-4000-8000-0000000000d1 \
           -E root_owner=0:0,nodiscard -d ${decoyFiles} part.raw ${toString (sectors / 2)}k
@@ -207,7 +216,8 @@ let
           pkgs.util-linux
           pkgs.e2fsprogs
           pkgs.python3
-        ];
+        ]
+        ++ lib.optionals (flow != null) flow.tools;
       }
       (
         if spec.table == "none" then

@@ -19,7 +19,8 @@ unreleased code and states no property of a release.
 | `lane.nix` | each cell's kernel, initrd with its configuration appended, and drives |
 | `fence-lane.nix` | one NixOS test per cell, which `py/nails_kexec/fence.py` runs |
 | `programs.nix` | the in-guest probe (`probe/kexec-probe.c`), a stand-in for nails-init (`stub/stub-init.c`), and the `/init` of the stray device-mapper stop (`stray/stray-dm.c`), which makes a device-mapper device and then runs nails-init as the same PID 1 |
-| `py/nails_kexec` | the host side: the window over a run's drives, the strict verdict, the attack table, the sweep's judge, the cells, and the build-time scripts |
+| `flow-decoy.nix`, `flow-lane.nix` | the flow cells' decoy and their tests (below) |
+| `py/nails_kexec` | the host side: the window over a run's drives, the strict verdict, the attack table, the sweep's judge, the cells, the flow cells, the network card's handover, and the build-time scripts |
 
 The flake exposes the library as `legacyPackages.x86_64-linux.kexec`. The
 harness's own smoke test, `kexec.smoke`, boots the LTS kernel into the
@@ -65,6 +66,45 @@ python3 -m ci.kexec run kexec-fence-f1   # with the strict retry rule
 | F7 | newest, `qemu64` | LUKS2 `serpent-xts-plain64` on virtio-blk | with no AES-NI and no AVX the session arrives, though its configuration lists every Serpent module, the AVX ones included (nails-init goes on past a module that answers ENODEV or ENOENT; no row checks which of them loaded) |
 | W1 to W9 | as F1 (W9 as F3) | one input changed each | no hidden disk, wrong first bytes, a truncated configuration, a `dm-mod.create=` word, an extra word, a device-mapper device made before nails-init starts, no `/init` (the kernel's panic), a whole-disk range on a partitioned disk, a second NVMe controller |
 | E1-E10 | as F1 | | `systemctl poweroff`, `reboot`, `start kexec.target` (`systemctl kexec` itself refuses, with no kernel to load), `halt`, `ctrl-alt-del.target`, `soft-reboot`, `reboot -f`, `kexec -f`, `halt -f`; E10 waits for planted cron, timer and user-timer jobs, none of which may run, then powers off with a unit whose stop never ends |
+
+## The flow cells
+
+A flow cell (`kexec-flow-*`, `py/nails_kexec/flow.py`, `flow-lane.nix`) boots
+a decoy NixOS (`flow-decoy.nix`) through OVMF from the ESP of the `flow` disk,
+which holds the ESP, the decoy's root, the hidden LUKS2 volume with the
+hidden system, nails-init and nails-kexec, and a swap area nothing activates.
+The decoy's systemd-shutdown holds a kexec at its last userspace instant
+until the host has cut the window there. Each cell runs three boots:
+
+1. the control: the test script unlocks, mounts, unmounts and closes the
+   volume with stock tools, loads the decoy's own kernel with kexec-tools and
+   runs `systemctl kexec`; what it wrote from that command to the hold
+   (`decoy-down`) is the control's;
+2. the entry: the test script unlocks and mounts the volume, writes its
+   settings file `etc/nails/kexec.conf`, runs the volume's own
+   `nails-kexec activate` once answered `no` (it must stop at its question
+   with no kernel loaded and pstore's crash-log size at 0 where the kernel
+   has pstore), then once confirmed with `yes`; after the hold the hidden
+   system takes a liveness write and a canary and powers off;
+3. a cold boot of the decoy from the entry's drives, whose root must need no
+   journal recovery.
+
+The entry's window has three phases: `decoy-up` (the decoy's boot and the
+test's setup, never judged), `decoy-down` (rule 3 below, outside the hidden
+data area) and `strict` (the rules below, over the flow disk and the
+firmware's variable store). The flow cells run no access-time scan yet, so
+rule 3's access-time part does not apply to them, and their hidden system
+runs no attack table (the fence lane's cells run it on the same nails-init). The handover cell (`kexec-flow-h1`) runs the same
+with TCP connects to the decoy's e1000e during the kexec and QEMU's trace of
+the card: no receive write may reach the next kernel's memory between its
+driver turning bus mastering on and its first reset of the card
+(`py/nails_kexec/handover.py`), while the control's trace, with no driver let
+go, shows such writes.
+
+| Cell | Kernel | What it shows |
+|---|---|---|
+| kexec-flow-f1 | LTS | the decoy's shutdown into the session writes nothing outside the data area from the decoy's last userspace instant, and nothing before it beyond the stock-tool control |
+| kexec-flow-h1 | LTS | as F1, and no stale receive write of the network card reaches the session |
 
 `ci/kexec.py` plans and runs the lane, and `.github/workflows/kexec.yml`
 runs it in CI.

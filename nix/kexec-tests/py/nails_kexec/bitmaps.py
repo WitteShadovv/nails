@@ -194,13 +194,15 @@ class Window:
 
     # Before QEMU starts.
 
-    def prepare(self, images: Iterable[Image]) -> bool:
-        """Put the first phase's bitmap on every qcow2 image, offline. Returns
-        whether QEMU must start paused (``-S``) for a raw drive's bitmap."""
+    def prepare(self, images: Iterable[Image], first: str = "strict") -> bool:
+        """Put the first phase's bitmap on every qcow2 image, offline; the
+        phase is ``first`` (a flow cell's starts with the decoy's own boot).
+        Returns whether QEMU must start paused (``-S``) for a raw drive's
+        bitmap."""
         self.images = {image.drive: image for image in images}
         # Printed first, so a run that fails from here on is never retried.
         self.log(f"{WINDOW_OPENED} on " + ", ".join(sorted(self.images)))
-        self.phases = [Phase("strict", FIRST)]
+        self.phases = [Phase(first, FIRST)]
         paused = False
         for image in self.images.values():
             if image.fmt == "qcow2":
