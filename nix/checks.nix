@@ -367,7 +367,7 @@ in
   # typed with no VM. It imports the block-write oracle's core from
   # nix/e2e-tests/py, so that package is an input too, read and never
   # changed, and its configuration writer is checked against nails-fence's
-  # golden file.
+  # golden file and its table of crypt parameters taken and refused.
   kexec-helpers = lint "kexec-helpers" {
     files = fs.unions [
       ./kexec-tests/py
@@ -375,6 +375,7 @@ in
       ./kexec-tests/cells.json
       ./e2e-tests/py
       ../nails-fence/tests/fixtures/nails.conf
+      ../nails-fence/tests/fixtures/crypt-params.txt
       ../pyproject.toml
     ];
     tools = [

@@ -41,3 +41,12 @@ with `dmsetup` over a loop device (7:0):
 `table-crypt-full` and `list-devices-full` are the replies to buffers too
 small for them: the kernel set `DM_BUFFER_FULL_FLAG` and a `data_size`
 below the header's size.
+
+## The configuration (`nails.conf`, `crypt-params.txt`)
+
+`nails.conf` is the golden `/nails.conf` of `src/conf_tests.rs`, which the
+kexec harness's configuration writer (`nix/kexec-tests/py/nails_kexec/conf.py`)
+must write byte for byte for the same inputs. `crypt-params.txt` lists dm-crypt
+parameters a crypt line may and may not carry, among them every spelling of a
+refused word the kernel would still read as that word; the parser and the
+harness's writer must give each case its verdict. Neither is a capture.
