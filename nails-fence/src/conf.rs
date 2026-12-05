@@ -23,8 +23,9 @@
 //! Sizes and offsets are 512-byte sectors, numbers decimal with no leading
 //! zero, hex lower case. The format has one spelling: [`parse`] refuses
 //! anything [`write`] would not write, so a truncated file, a line out of
-//! place, an unknown or repeated key, a crypt line with `allow_discards` or
-//! an `integrity:` feature, or a length that does not match is an error.
+//! place, an unknown or repeated key, a crypt line with an optional word
+//! not in [`OPTIONS`] or a byte the kernel would read differently, or a
+//! length that does not match is an error.
 //! The crypt lines carry keys: the written bytes are a [`Secret`], and no
 //! error names a crypt line's text.
 
@@ -37,6 +38,19 @@ use std::io;
 pub const MATCH: usize = 4096;
 /// The largest file [`write`] writes, in one allocation that never moves.
 const LIMIT: usize = 1 << 20;
+
+/// The optional words of dm-crypt a crypt line may carry, each at most once
+/// and in this order, the order the kernel writes them in a table. Every
+/// other word is refused: `allow_discards` would let a trim through to the
+/// disk, and the integrity words change what dm-crypt writes. The kernel
+/// matches these words in any case, splits its parameters at any white
+/// space and reads a backslash as an escape, so a crypt line holds only
+/// printable ASCII words split by single spaces, no backslash, and these
+/// words only in lower case: the kernel then reads the words written.
+pub const OPTIONS: &str = concat!(
+    "same_cpu_crypt high_priority submit_from_crypt_cpus no_read_workqueue no_write_workqueue ",
+    "sector_size:1024 sector_size:2048 sector_size:4096 iv_large_sectors"
+);
 
 /// Where the hidden range lies, in 512-byte sectors of its disk.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -159,19 +173,30 @@ fn path(text: &str) -> io::Result<String> {
     Ok(text.to_string())
 }
 
-/// A crypt line's value. Its error never names its text, which holds a key.
+/// A crypt line's value: its start and length, then the dm-crypt parameters
+/// with no device, the cipher, the key, the IV offset and the offset, then
+/// none or the count of the [`OPTIONS`] that follow. Its error never names
+/// its text, which holds a key.
 fn crypt(value: &str) -> io::Result<Crypt> {
     let mut parts = value.splitn(3, ' ');
     let (Some(start), Some(len), Some(params)) = (parts.next(), parts.next(), parts.next()) else {
         return Err(invalid("a crypt line"));
     };
-    let refused = |w: &str| w.is_empty() || w == "allow_discards" || w.starts_with("integrity:");
-    if params.split(' ').any(refused) {
+    let words: Vec<&str> = params.split(' ').collect();
+    let plain = params.bytes().all(|b| b == b' ' || (b.is_ascii_graphic() && b != b'\\'));
+    if !plain || words.contains(&"") || !words.get(4..).is_some_and(options) {
         return Err(invalid("a crypt feature"));
     }
     let (start, len) = (number(start)?, number(len)?);
     let params = Secret::new(params.as_bytes().to_vec());
     Ok(Crypt { start, len, params })
+}
+
+/// Whether `rest`, the words after a crypt line's offset, are none, or
+/// their count and as many [`OPTIONS`], each once and in its order.
+fn options(rest: &[&str]) -> bool {
+    let kept: Vec<&str> = OPTIONS.split(' ').filter(|option| rest.contains(option)).collect();
+    rest.is_empty() || rest.join(" ") == format!("{} {}", kept.len(), kept.join(" "))
 }
 
 /// The lines of a configuration, taken in order.

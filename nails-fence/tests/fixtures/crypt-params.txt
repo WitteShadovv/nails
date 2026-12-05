@@ -1,0 +1,62 @@
+# The dm-crypt parameters a crypt line of /nails.conf may carry, and those it
+# may not. One case a line: `take` or `refuse`, one space, the parameters
+# with the device left out. {xx} stands for the byte of hex xx.
+#
+# nails-fence's parser (src/conf_tests.rs) and the kexec harness's writer
+# (nix/kexec-tests/py/tests/test_conf.py) must both give every case its
+# verdict, so the two copies of the rule refuse the same lines.
+take aes-xts-plain64 00 0 32768
+take aes-xts-plain64 000102030405060708090a0b0c0d0e0f 0 32768 1 sector_size:4096
+take aes-xts-plain64 00 0 32768 1 sector_size:1024
+take aes-xts-plain64 00 0 32768 1 sector_size:2048
+take serpent-xts-plain64 00 0 4096 2 same_cpu_crypt iv_large_sectors
+take capi:xts(aes)-plain64 00 0 32768 3 no_read_workqueue no_write_workqueue sector_size:4096
+take aes-xts-plain64 00 0 32768 7 same_cpu_crypt high_priority submit_from_crypt_cpus no_read_workqueue no_write_workqueue sector_size:4096 iv_large_sectors
+# A word the kernel reads as a trim or an integrity layout, in any case.
+refuse aes-xts-plain64 00 0 32768 1 allow_discards
+refuse aes-xts-plain64 00 0 32768 1 ALLOW_DISCARDS
+refuse aes-xts-plain64 00 0 32768 1 Allow_Discards
+refuse aes-xts-plain64 00 0 32768 2 allow_discards sector_size:4096
+refuse aes-xts-plain64 00 0 32768 1 integrity:28:aead
+refuse aes-xts-plain64 00 0 32768 1 INTEGRITY:28:aead
+refuse aes-xts-plain64 00 0 32768 1 integrity_key_size:32
+# An allowed word in another case: the kernel would take it, the format not.
+refuse aes-xts-plain64 00 0 32768 1 SAME_CPU_CRYPT
+refuse aes-xts-plain64 00 0 32768 1 Sector_Size:4096
+# A separator or an escape the kernel reads where the parser sees none.
+refuse aes-xts-plain64 00 0 32768 1{09}allow_discards
+refuse aes-xts-plain64 00 0 32768 1 same_cpu_crypt{09}allow_discards
+refuse aes-xts-plain64 00 0 32768{09}1 sector_size:4096
+refuse aes-xts-plain64 00 0 32768 1{0b}sector_size:4096
+refuse aes-xts-plain64 00 0 32768 1{0c}sector_size:4096
+refuse aes-xts-plain64 00 0 32768 1{0d}sector_size:4096
+refuse aes-xts-plain64 00 0 32768 1 allow\_discards
+refuse aes-xts-plain64 00 0 32768 1 same_cpu_crypt\ allow_discards
+refuse aes-xts-plain64 00 0 32768 1 sector_size:4096\
+refuse aes\-xts-plain64 00 0 32768
+# Any other byte that is not printable ASCII.
+refuse aes-xts-plain64 00 0 32768 1 sector_size:4096{00}
+refuse aes-xts-plain64 00 0 32768 1 sector_size:4096{00} allow_discards
+refuse aes-xts-plain64 00 0 32768 1 sector_size:4096{01}
+refuse aes-xts-plain64 00 0 32768 1 sector_size:4096{1f}
+refuse aes-xts-plain64 00 0 32768 1 sector_size:4096{7f}
+refuse aes-xts-plain64 00 0 32768 1{c2}{a0}allow_discards
+refuse aes-xts-plain64 00 0 32768 1 s{c3}{a9}ctor_size:4096
+# Words the kernel would not take, or not in the kernel's own order.
+refuse aes-xts-plain64 00 0 32768 1 sector_size:512
+refuse aes-xts-plain64 00 0 32768 1 sector_size:04096
+refuse aes-xts-plain64 00 0 32768 1 no_such_word
+refuse aes-xts-plain64 00 0 32768 2 sector_size:4096 same_cpu_crypt
+refuse aes-xts-plain64 00 0 32768 2 same_cpu_crypt same_cpu_crypt
+refuse aes-xts-plain64 00 0 32768 2 same_cpu_crypt
+refuse aes-xts-plain64 00 0 32768 1 same_cpu_crypt iv_large_sectors
+refuse aes-xts-plain64 00 0 32768 01 same_cpu_crypt
+refuse aes-xts-plain64 00 0 32768 +1 same_cpu_crypt
+refuse aes-xts-plain64 00 0 32768 0
+refuse aes-xts-plain64 00 0 32768 same_cpu_crypt
+# Too few words, or an empty one.
+refuse aes-xts-plain64 00 0
+refuse aes-xts-plain64  00 0 32768
+refuse {20}aes-xts-plain64 00 0 32768
+refuse aes-xts-plain64 00 0 32768{20}
+refuse aes-xts-plain64 00 0 32768 1 sector_size:4096{20}
