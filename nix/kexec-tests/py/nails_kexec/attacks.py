@@ -188,6 +188,29 @@ ATTACKS: tuple[Attack, ...] = (
         (1,),
         "no discard reaches a decoy partition",
     ),
+    # No discard reaches the hidden data area: nails-root may be opened for
+    # writing, but its dm-crypt table carries no allow_discards, which the
+    # configuration refuses, so the kernel gives it no discard limit. QEMU
+    # counts no discard on virtio-blk, NVMe or SD, so the verdict's rule 6
+    # cannot see one there; these rows show it on every bus. The root-only
+    # kernel facts hold the positive control: with allow_discards the same
+    # table takes the discard and passes it down.
+    _probe(
+        "root-discard",
+        ("discard", "{root}"),
+        "EOPNOTSUPP",
+        "ioctl",
+        (),
+        "a discard asked of nails-root is refused: its crypt table passes none down",
+        unfenced=None,
+    ),
+    _fact(
+        "root-discard-max",
+        "cat /sys/class/block/$(basename {root})/queue/discard_max_bytes",
+        "0",
+        (),
+        "nails-root takes no discard of any size, fstrim's included",
+    ),
     _probe(
         "other-disk",
         ("open", "{other_disk}", "rw"),

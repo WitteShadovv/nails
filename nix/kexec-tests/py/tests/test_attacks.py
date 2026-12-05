@@ -80,6 +80,18 @@ class TableTest(unittest.TestCase):
         self.assertFalse(attacks.applies(attacks.by_name("sg-write"), TARGETS))
         self.assertEqual(attacks.placeholders(attacks.by_name("kexec")), set())
 
+    def test_the_discard_rows_need_only_nails_root(self) -> None:
+        # Every session names nails-root, or its cell fails, so every full
+        # cell runs both rows.
+        for name in ("root-discard", "root-discard-max"):
+            with self.subTest(row=name):
+                row = attacks.by_name(name)
+                self.assertEqual(attacks.placeholders(row), {"root"})
+        self.assertEqual(
+            attacks.render(attacks.by_name("root-discard"), TARGETS),
+            "kexec-probe discard /dev/mapper/nails-root",
+        )
+
 
 class CheckTest(unittest.TestCase):
     def test_a_refusal_must_be_the_exact_errno_at_the_exact_step(self) -> None:
@@ -110,6 +122,20 @@ class CheckTest(unittest.TestCase):
         loops = attacks.by_name("loop-and-md")
         self.assertIsNone(attacks.check(loops, TARGETS, "0\n0\n"))
         self.assertIsNotNone(attacks.check(loops, TARGETS, "1\n0\n"))
+
+    def test_a_discard_nails_root_takes_fails(self) -> None:
+        row = attacks.by_name("root-discard")
+        refused = "discard errno=EOPNOTSUPP at=ioctl"
+        self.assertIsNone(attacks.check(row, TARGETS, refused))
+        taken = attacks.check(row, TARGETS, "discard errno=0 at=ioctl") or ""
+        self.assertIn("not EOPNOTSUPP", taken)
+        denied = attacks.check(row, TARGETS, "discard errno=EPERM at=open") or ""
+        self.assertIn("not EOPNOTSUPP", denied)
+        limit = attacks.by_name("root-discard-max")
+        self.assertIsNone(attacks.check(limit, TARGETS, "0\n"))
+        for output in ("4294966784\n", "512", ""):
+            with self.subTest(output=output):
+                self.assertIsNotNone(attacks.check(limit, TARGETS, output))
 
     def test_an_allowed_row_must_succeed(self) -> None:
         row = attacks.by_name("root")
