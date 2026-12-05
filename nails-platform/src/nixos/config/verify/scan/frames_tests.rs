@@ -75,3 +75,21 @@ fn a_name_names_a_mapping_only_below_the_devices() {
     assert_eq!(value_names(path(&["users", "x", "name"]), true), None);
     assert_eq!(value_names(path(&["users", "name"]), true), None);
 }
+
+/// A `}` or a `]` read on a string closes nothing: the string comes first.
+#[test]
+fn a_bracket_on_a_string_closes_nothing() {
+    let mut layer = Layer::default();
+    let mut frames = layer.on(&[]);
+    for open in [b"{", b"[", b"\""] {
+        frames.punctuation(open, 0, 0);
+    }
+    for bracket in [b"}", b"]"] {
+        frames.punctuation(bracket, 0, 0);
+        assert!(
+            matches!(frames.top(), Some(Frame::Str { indented: false })),
+            "{:?}",
+            frames.top()
+        );
+    }
+}
