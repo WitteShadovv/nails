@@ -7,11 +7,14 @@
 //! the panic hook and runs the steps, the command line first, and every
 //! step that fails powers off. As systemd-shutdown's hook it powers off for
 //! every verb but `poweroff`. Started any other way it prints one line and
-//! exits with status 2.
+//! exits with status 2; a process that fakes the guard's facts inside
+//! namespaces of its own starts it only there (`guard.rs`).
 //!
-//! This file is the kernel's side of the seam: [`Real`] makes each act the
-//! library decides. Nothing else in the crate makes a system call that
-//! changes anything.
+//! This file is the kernel's side of the seam: [`Real`] makes each act on a
+//! device or on the kernel's state that the library decides. The library
+//! makes its plain file writes itself, in the RAM disk, its tmpfs mounts,
+//! the hidden root's mount points and one sysfs attribute (`lib.rs` lists
+//! them).
 //!
 //! ## Invariants
 //!
@@ -25,7 +28,7 @@
 //! | 3 | No kexec in the session | `kexec_load_disabled=1` on the command line and in the posture, the self-test's probe |
 //! | 4 | No EFI runtime and no pstore backend | `efi=noruntime`, `erst_disable` and `pstore.backend=none` on the command line, the self-test |
 //! | 5 | The command line is the constant plus output-only words | the check right after the specials mount |
-//! | 6 | No device-mapper, md or loop device exists that nails-init did not make | the check before `d0`, the control node denied after the attach |
+//! | 6 | No device-mapper, md or loop device of non-zero size exists that nails-init did not make. One of size 0 (no table, no backing, an inactive array) is let be: it carries no I/O | the check before `d0`, the control node denied after the attach |
 //! | 7 | The tripwire and the power-off hook run the booted nails-init | the byte compare before the switch |
 //! | 8 | Every end through systemd or a gesture of the session is a power-off | the posture's targets and drop-ins, `RuntimeWatchdogSec=off`, the power-off hook, whose sync waits at most a second. A reboot by root (`systemctl reboot -ff`, `reboot(2)`, SysRq+B, a reset button) is not prevented |
 //! | 9 | The hidden kernel binds no NVMe controller but the hidden disk's | the command line's storage form, which keeps the NVMe and VMD drivers from loading unless the hidden disk needs them; the check that the form fits the configuration's modules; the count of bound NVMe controllers once the disk is found. A rescan or a driver override by root is not prevented |
