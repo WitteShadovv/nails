@@ -1857,7 +1857,11 @@ does. It refuses while:
   one. The fix removes a cron script or an `at` job, and names the lines to
   take out of a table, which holds other jobs too: `/etc/crontab`,
   `/etc/anacrontab`, a `cron.d` file, and a user's crontab, edited with
-  `sudo crontab -u <user> -e` (`sudo fcrontab -u <user> -e` for fcron's).
+  `sudo crontab -u <user> -e` (`sudo fcrontab -u <user> -e` for fcron's), the
+  lines numbered as that editor shows them, so without the three header lines that vixie cron's
+  `crontab` writes and hides (cronie writes none). A table whose name alone names updatedb is
+  removed or renamed, one where only the hidden header lines name it is removed
+  (`remove <table>`), and a fix lists ten line numbers at most and counts the rest.
   Debian's and Ubuntu's
   `/etc/cron.daily/plocate` ends at once where systemd runs, but it counts
   too, and so does the copy that `apt remove` leaves behind: purge the
