@@ -158,6 +158,14 @@ exclude_re = [
     # expecting no attribute, so the scan reads the same from the next byte.
     "nails-platform/src/nixos/config/verify/scan/frames\\.rs:\\d+:20: replace \\+ with \\* in Frames<'_>::definition$",
 
+    # Frames::push numbers each frame from the bottom of the stack, the
+    # file's top level, and records no frame at 0 for a `}` to close. It
+    # never pushes onto an empty stack: the code's stack starts with the top
+    # level, a comment's with the code's frames, and what closes frames
+    # closes only those above the top level. So `at` is never 0, and `>=`
+    # in place of the `>` that keeps 0 out gives the same frames.
+    "nails-platform/src/nixos/config/verify/scan/frames\\.rs:\\d+:\\d+: replace > with >= in Frames<'_>::push$",
+
     # --- Near-equivalent ---
 
     # The byte compare of the hidden root's copies of nails-init opens the
