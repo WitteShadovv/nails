@@ -1,0 +1,57 @@
+kernel/arch/x86/crypto/serpent-sse2-x86_64.ko.xz: kernel/crypto/serpent_generic.ko.xz
+kernel/arch/x86/crypto/serpent-avx-x86_64.ko.xz: kernel/crypto/serpent_generic.ko.xz
+kernel/arch/x86/crypto/serpent-avx2.ko.xz: kernel/arch/x86/crypto/serpent-avx-x86_64.ko.xz kernel/crypto/serpent_generic.ko.xz
+kernel/arch/x86/crypto/aesni-intel.ko.xz: kernel/lib/crypto/gf128mul.ko.xz kernel/crypto/aead.ko.xz
+kernel/fs/mbcache.ko.xz:
+kernel/fs/ext4/ext4.ko.xz: kernel/lib/crc/crc16.ko.xz kernel/fs/mbcache.ko.xz kernel/fs/jbd2/jbd2.ko.xz
+kernel/fs/jbd2/jbd2.ko.xz:
+kernel/security/keys/trusted-keys/trusted.ko.xz: kernel/lib/asn1_encoder.ko.xz kernel/drivers/tee/tee.ko.xz
+kernel/security/keys/encrypted-keys/encrypted-keys.ko.xz: kernel/security/keys/trusted-keys/trusted.ko.xz kernel/lib/asn1_encoder.ko.xz kernel/drivers/tee/tee.ko.xz
+kernel/crypto/aead.ko.xz:
+kernel/crypto/cbc.ko.xz:
+kernel/crypto/xts.ko.xz:
+kernel/crypto/serpent_generic.ko.xz:
+kernel/crypto/aes.ko.xz:
+kernel/crypto/authenc.ko.xz: kernel/crypto/aead.ko.xz
+kernel/crypto/essiv.ko.xz: kernel/crypto/authenc.ko.xz kernel/crypto/aead.ko.xz
+kernel/lib/crc/crc16.ko.xz:
+kernel/lib/crypto/gf128mul.ko.xz:
+kernel/lib/lz4/lz4hc_compress.ko.xz:
+kernel/lib/842/842_compress.ko.xz:
+kernel/lib/842/842_decompress.ko.xz:
+kernel/lib/asn1_encoder.ko.xz:
+kernel/drivers/leds/led-class.ko.xz:
+kernel/drivers/virtio/virtio.ko.xz: kernel/drivers/virtio/virtio_ring.ko.xz
+kernel/drivers/virtio/virtio_ring.ko.xz:
+kernel/drivers/virtio/virtio_pci_modern_dev.ko.xz:
+kernel/drivers/virtio/virtio_pci_legacy_dev.ko.xz:
+kernel/drivers/virtio/virtio_pci.ko.xz: kernel/drivers/virtio/virtio_pci_legacy_dev.ko.xz kernel/drivers/virtio/virtio_pci_modern_dev.ko.xz kernel/drivers/virtio/virtio.ko.xz kernel/drivers/virtio/virtio_ring.ko.xz
+kernel/drivers/iommu/iommufd/iommufd.ko.xz:
+kernel/drivers/block/virtio_blk.ko.xz: kernel/drivers/virtio/virtio.ko.xz kernel/drivers/virtio/virtio_ring.ko.xz
+kernel/drivers/block/zram/zram.ko.xz: kernel/lib/842/842_decompress.ko.xz kernel/lib/842/842_compress.ko.xz kernel/lib/lz4/lz4hc_compress.ko.xz
+kernel/drivers/misc/rpmb-core.ko.xz:
+kernel/drivers/scsi/scsi_mod.ko.xz: kernel/drivers/scsi/scsi_common.ko.xz
+kernel/drivers/scsi/scsi_common.ko.xz:
+kernel/drivers/scsi/sd_mod.ko.xz: kernel/drivers/scsi/scsi_mod.ko.xz kernel/drivers/scsi/scsi_common.ko.xz
+kernel/drivers/scsi/sg.ko.xz: kernel/drivers/scsi/scsi_mod.ko.xz kernel/drivers/scsi/scsi_common.ko.xz
+kernel/drivers/nvme/common/nvme-auth.ko.xz:
+kernel/drivers/nvme/common/nvme-keyring.ko.xz:
+kernel/drivers/nvme/host/nvme-core.ko.xz: kernel/drivers/nvme/common/nvme-keyring.ko.xz kernel/drivers/nvme/common/nvme-auth.ko.xz
+kernel/drivers/nvme/host/nvme.ko.xz: kernel/drivers/nvme/host/nvme-core.ko.xz kernel/drivers/nvme/common/nvme-keyring.ko.xz kernel/drivers/nvme/common/nvme-auth.ko.xz
+kernel/drivers/usb/host/xhci-hcd.ko.xz:
+kernel/drivers/usb/host/xhci-pci.ko.xz: kernel/drivers/usb/host/xhci-hcd.ko.xz
+kernel/drivers/usb/storage/usb-storage.ko.xz: kernel/drivers/scsi/scsi_mod.ko.xz kernel/drivers/scsi/scsi_common.ko.xz
+kernel/drivers/md/dm-mod.ko.xz:
+kernel/drivers/md/dm-crypt.ko.xz: kernel/drivers/md/dm-mod.ko.xz kernel/security/keys/encrypted-keys/encrypted-keys.ko.xz kernel/security/keys/trusted-keys/trusted.ko.xz kernel/lib/asn1_encoder.ko.xz kernel/drivers/tee/tee.ko.xz kernel/crypto/aead.ko.xz
+kernel/drivers/mmc/host/sdhci.ko.xz: kernel/drivers/mmc/core/mmc_core.ko.xz kernel/drivers/leds/led-class.ko.xz
+kernel/drivers/mmc/host/sdhci-uhs2.ko.xz: kernel/drivers/mmc/host/sdhci.ko.xz kernel/drivers/mmc/core/mmc_core.ko.xz kernel/drivers/leds/led-class.ko.xz
+kernel/drivers/mmc/host/sdhci-pci.ko.xz: kernel/drivers/mmc/host/sdhci-uhs2.ko.xz kernel/drivers/mmc/host/sdhci.ko.xz kernel/drivers/mmc/host/cqhci.ko.xz kernel/drivers/mmc/core/mmc_core.ko.xz kernel/drivers/leds/led-class.ko.xz
+kernel/drivers/mmc/host/cqhci.ko.xz: kernel/drivers/mmc/core/mmc_core.ko.xz
+kernel/drivers/mmc/core/mmc_core.ko.xz:
+kernel/drivers/mmc/core/mmc_block.ko.xz: kernel/drivers/misc/rpmb-core.ko.xz kernel/drivers/mmc/core/mmc_core.ko.xz
+kernel/drivers/crypto/padlock-aes.ko.xz:
+kernel/drivers/mtd/mtd.ko.xz:
+kernel/drivers/uio/uio.ko.xz:
+kernel/drivers/vfio/vfio.ko.xz: kernel/drivers/iommu/iommufd/iommufd.ko.xz
+kernel/drivers/vfio/vfio_iommu_type1.ko.xz: kernel/drivers/vfio/vfio.ko.xz kernel/drivers/iommu/iommufd/iommufd.ko.xz
+kernel/drivers/tee/tee.ko.xz:

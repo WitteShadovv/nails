@@ -1,0 +1,3 @@
+softdep ext4 pre: crc32c
+softdep xts pre: ecb
+softdep vfio post: vfio_iommu_type1 vfio_iommu_spapr_tce
