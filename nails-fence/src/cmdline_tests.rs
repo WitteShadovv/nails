@@ -21,6 +21,9 @@ fn the_constant_holds_every_word_once_and_nothing_that_selects_output() {
             "systemd.restore_state=0",
             "pstore.backend=none",
             "panic=0",
+            "oops=panic",
+            "intel_iommu=on",
+            "iommu.passthrough=0",
             "module_blacklist=nvidia,nvidia_drm,nvidia_modeset,nvidia_uvm,nouveau,\
              firmware_attributes_class,gsmi",
         ]
@@ -151,6 +154,11 @@ fn the_check_refuses_an_extra_missing_or_moved_word() {
         HIDDEN.replace("pstore.backend=none", "pstore.backend=efi_pstore"),
         HIDDEN.replace(" systemd.restore_state=0", ""),
         HIDDEN.replace("panic=0", "panic=0\u{b}rd.break"),
+        HIDDEN.replace(" oops=panic", ""),
+        HIDDEN.replace(" intel_iommu=on", ""),
+        HIDDEN.replace("iommu.passthrough=0", "iommu.passthrough=1"),
+        HIDDEN.replace("intel_iommu=on", "intel_iommu=off"),
+        format!("{HIDDEN} iommu=pt"),
     ] {
         assert!(check(&bad).is_err(), "{bad:?}");
     }

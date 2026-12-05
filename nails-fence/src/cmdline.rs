@@ -13,9 +13,15 @@
 //! from opening a crypttab, reading an fstab or mounting a GPT partition of
 //! its own, and from writing saved backlight and radio states back into
 //! the firmware, lets no pstore backend register, halts on a panic instead
-//! of rebooting into the decoy, and keeps from loading the NVIDIA drivers,
-//! the firmware-attributes class (so no driver that writes firmware settings
-//! through it can load) and Google's SMI firmware variables.
+//! of rebooting into the decoy, and on an oops instead of running on
+//! damaged. It turns DMA translation on where the machine has an IOMMU
+//! (Intel's by its word; AMD's is on unless told otherwise), with no
+//! passthrough domain, so that a device still writing through a buffer of
+//! the decoy's faults instead of writing the session's memory; a machine
+//! without an IOMMU has no such guard. And it keeps from loading the NVIDIA
+//! drivers, the firmware-attributes class (so no driver that writes
+//! firmware settings through it can load) and Google's SMI firmware
+//! variables.
 //!
 //! The `module_blacklist=` word ends in the storage form ([`STORAGE`]): the
 //! NVMe driver and the VMD driver stay unloaded unless the hidden disk needs
@@ -29,7 +35,8 @@ use std::io;
 /// The words every hidden kernel boots with, in this order.
 pub const HIDDEN: &str = "efi=noruntime erst_disable init_on_free=1 \
     sysctl.kernel.kexec_load_disabled=1 nohibernate raid=noautodetect luks=no fstab=no \
-    systemd.gpt_auto=0 systemd.restore_state=0 pstore.backend=none panic=0 \
+    systemd.gpt_auto=0 systemd.restore_state=0 pstore.backend=none panic=0 oops=panic \
+    intel_iommu=on iommu.passthrough=0 \
     module_blacklist=nvidia,nvidia_drm,nvidia_modeset,nvidia_uvm,nouveau,\
     firmware_attributes_class,gsmi";
 
