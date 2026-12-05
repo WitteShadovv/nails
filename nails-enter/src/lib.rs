@@ -46,6 +46,7 @@
 //! | `/sys/bus/pci/devices/<address>/class` and `driver`, a driver's `unbind` | [`netdma`] | stable ABI (`Documentation/ABI/testing/sysfs-bus-pci`) |
 //! | `kexec_file_load(2)` (through nails-fence) with `KEXEC_FILE_UNLOAD`, and `/sys/kernel/kexec_loaded` | [`load`] | stable ABI; the flag is `kernel/ksysfs.c`'s since Linux 2.6 |
 //! | `umount(2)`, `DM_DEV_REMOVE` (through nails-fence), `O_DIRECT` reads aligned to `queue/logical_block_size` | [`close`] | stable ABI |
+//! | pstore's superblock through `fspick(2)`, `fsopen(2)` and `fsconfig(2)` with `kmsg_bytes`; `/sys/module/pstore/parameters/{kmsg_bytes,backend}`, `efi_pstore`'s `pstore_disable`, `ramoops`' `console_size`, `/proc/sys/kernel/tainted` | [`crashlog`] | stable ABI; `kmsg_bytes` is pstore's mount option since Linux 3.5 |
 //! | the initramfs format: "newc" cpio archives, one after another, unpacked by the kernel into its root file system | [`cpio`], [`initrd`] | `Documentation/driver-api/early-userspace/buffer-format.rst`, unchanged since Linux 2.6 |
 //! | `finit_module(2)` with `MODULE_INIT_COMPRESSED_FILE`, which nails-init passes for a compressed module | [`initrd`] | stable ABI since Linux 5.17, with `CONFIG_MODULE_DECOMPRESS` |
 
@@ -64,6 +65,7 @@
 
 pub mod close;
 pub mod cpio;
+pub mod crashlog;
 pub mod drive;
 pub mod initrd;
 pub mod kernel;
