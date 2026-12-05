@@ -1,6 +1,7 @@
 """The golden ``/nails.conf`` of a fence-lane cell, written on the host.
 
-The cell boots the hidden kernel straight into nails-init with this file as
+The cell boots the hidden kernel into nails-init (a stray-dm cell through a
+program that runs it, a no-init cell not at all) with this file as
 the initrd's last archive, so the harness writes what the entry will write
 for the same inputs: one key and its values per line, in a fixed order,
 numbers in decimal with no leading zero, hex in lower case, and last the

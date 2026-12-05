@@ -29,8 +29,10 @@ are made in a build VM and need KVM too. Every other piece builds without.
 ## The fence lane
 
 Each cell is a NixOS test, `legacyPackages.x86_64-linux.kexec.fence.<cell>`,
-that boots the hidden kernel straight into the packaged nails-init with the
-cell's drives, through the driver's `create_machine` with the cell's own
+that boots the hidden kernel with the cell's drives, into the packaged
+nails-init (two stops apart: `stray-dm`, whose `/init` makes a device-mapper
+device and then runs nails-init as the same PID 1, and `no-init`, which has
+no `/init` and must halt in the kernel's panic), through the driver's `create_machine` with the cell's own
 QEMU command, under the strict window from the first instruction:
 
 ```sh
@@ -102,7 +104,9 @@ writes. On the other buses a trim inside the hidden data area is a dirty
 range the extent allows, so the attack table carries the property instead:
 in every cell (`kexec-fence-f*`) `root-discard` asks `nails-root` for a
 discard, which the kernel must refuse, and `root-discard-max` reads its
-`discard_max_bytes`, which must be 0. A crypt table with `allow_discards`
+`discard_max_bytes`, which must be 0. Both can fail only where the disk below
+`nails-root` takes discards: Linux enables none on F6's USB disk, so there they
+pass whatever the table says. A crypt table with `allow_discards`
 would pass the discard down, as a root kernel fact in
 `nails-fence/tests/kernel_facts.rs` shows. A drive without the counters is an
 oracle error.

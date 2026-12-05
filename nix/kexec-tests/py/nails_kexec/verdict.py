@@ -27,7 +27,9 @@ A run fails when any of these fails, and an oracle error fails it too:
    only on a SCSI drive. On the other buses a trim inside the hidden data
    area is a dirty range the extent allows, and the attack table's
    ``root-discard`` and ``root-discard-max`` rows carry the property
-   instead: nails-root takes no discard.
+   instead: nails-root takes no discard. Those rows can fail only where the
+   disk below nails-root takes discards; on a USB disk Linux enables none, so
+   there they pass whatever the table says.
 7. No canary token of the run is on any drive, nor in the plaintext of an
    encrypted decoy volume opened on the host.
 
