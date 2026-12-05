@@ -44,16 +44,18 @@ FILTERS: dict[str, re.Pattern[str]] = {
     # the VM tests and fixtures under nix/e2e-tests/ that they read, and the
     # facts the distribution probes recorded, which the lsm-status tests
     # judge, the kexec harness's attack table, which names the invariant ids
-    # nails-init's tests check against it, and its cells, whose command line
-    # nails-fence's tests check against its own. A change to one runs the
-    # rust job, which runs every test of the workspace. A test that reads another
-    # file from outside the crates adds its path here.
+    # nails-init's tests check against it, its cells, whose command line
+    # nails-fence's tests check against its own, and its configuration
+    # writer, whose optional dm-crypt words nails-fence's tests check against
+    # its own. A change to one runs the rust job, which runs every test of the
+    # workspace. A test that reads another file from outside the crates adds
+    # its path here.
     "testdata": re.compile(
         r"^(copy-lint\.toml|README\.md|nails\.1"
         r"|docs/(cli|configuration|decoy-requirements|operator-guide|threat-model)\.md"
         r"|docs/assets/screenshots/help\.txt|nix/e2e-tests/fixtures/indicators\.json"
-        r"|nix/distro-tests/probe/[^/]+\.json|nix/kexec-tests/py/nails_kexec/attacks\.py"
-        r"|nix/kexec-tests/cells\.json)$"
+        r"|nix/distro-tests/probe/[^/]+\.json"
+        r"|nix/kexec-tests/py/nails_kexec/(attacks|conf)\.py|nix/kexec-tests/cells\.json)$"
         r"|^(docs/schemas|nix/e2e-tests/tests|nix/e2e-tests/fixtures/configs)/"
     ),
     # The fuzz crate, a workspace of its own: the lint job checks its lock and
