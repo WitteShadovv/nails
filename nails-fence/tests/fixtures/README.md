@@ -47,6 +47,6 @@ below the header's size.
 `nails.conf` is the golden `/nails.conf` of `src/conf_tests.rs`, which the
 kexec harness's configuration writer (`nix/kexec-tests/py/nails_kexec/conf.py`)
 must write byte for byte for the same inputs. `crypt-params.txt` lists dm-crypt
-parameters a crypt line may and may not carry, among them every spelling of a
-refused word the kernel would still read as that word; the parser and the
+parameters a crypt line may and may not carry, with examples of each kind of
+line the format refuses, a comment heading each kind; the parser and the
 harness's writer must give each case its verdict. Neither is a capture.
