@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import tempfile
 import unittest
 from pathlib import Path
@@ -13,6 +14,9 @@ KEY = bytes(range(64)).hex()
 #: nails-fence's golden configuration, written by the entry's writer for the
 #: inputs of :func:`example`.
 GOLDEN = Path(__file__).resolve().parents[4] / "nails-fence/tests/fixtures/nails.conf"
+#: The crypt parameters nails-fence's parser takes and refuses, one case a
+#: line, which its own tests read too.
+CASES = GOLDEN.with_name("crypt-params.txt")
 TABLE = f"0 2064384 crypt aes-xts-plain64 {KEY} 0 252:0 32768 1 sector_size:4096"
 
 
@@ -93,6 +97,27 @@ class WriteTest(unittest.TestCase):
                 }
             ),
             conf.Conf(**{**good.__dict__, "crypt": (conf.Crypt(0, 8, "aes  k"),)}),
+            conf.Conf(
+                **{
+                    **good.__dict__,
+                    "crypt": (conf.Crypt(0, 8, "aes k 0 0 1 ALLOW_DISCARDS"),),
+                }
+            ),
+            conf.Conf(
+                **{
+                    **good.__dict__,
+                    "crypt": (conf.Crypt(0, 8, "aes k 0 0 1\tallow_discards"),),
+                }
+            ),
+            conf.Conf(
+                **{
+                    **good.__dict__,
+                    "crypt": (conf.Crypt(0, 8, "aes k 0 0 1 allow\\_discards"),),
+                }
+            ),
+            conf.Conf(
+                **{**good.__dict__, "crypt": (conf.Crypt(0, 8, "aes k 0 0\n1"),)}
+            ),
             conf.Conf(**{**good.__dict__, "noproviders": ("watchdog",)}),
             conf.Conf(**{**good.__dict__, "init": "relative/init"}),
             conf.Conf(**{**good.__dict__, "hook": "relative/hook"}),
@@ -108,6 +133,73 @@ class WriteTest(unittest.TestCase):
         self.assertNotIn("252:0", layer.params)
         with self.assertRaises(ValueError):
             conf.crypt_from_table("0 8 linear 252:0 0")
+
+
+def shared_cases() -> list[tuple[bool, str]]:
+    """The cases of nails-fence's ``crypt-params.txt``: whether each is
+    taken, and its parameters, ``{xx}`` read as the byte of hex ``xx``."""
+    cases: list[tuple[bool, str]] = []
+    for line in CASES.read_text(encoding="utf-8").splitlines():
+        if not line or line.startswith("#"):
+            continue
+        verdict, spelled = line.split(" ", 1)
+        if verdict not in ("take", "refuse"):
+            raise ValueError(f"a case is take or refuse: {line!r}")
+        raw = re.sub(
+            rb"\{([0-9a-f]{2})\}",
+            lambda m: bytes.fromhex(m.group(1).decode()),
+            spelled.encode(),
+        )
+        cases.append((verdict == "take", raw.decode("utf-8")))
+    return cases
+
+
+class CryptParamsTest(unittest.TestCase):
+    def test_every_shared_case_is_written_as_nails_fence_reads_it(self) -> None:
+        # nails-fence's parser gives every case of the same file the same
+        # verdict, so the two copies of the rule refuse the same lines.
+        cases = shared_cases()
+        self.assertGreaterEqual(len([c for c in cases if c[0]]), 5)
+        self.assertGreaterEqual(len([c for c in cases if not c[0]]), 30)
+        good = example()
+        for take, params in cases:
+            with self.subTest(params=params):
+                self.assertEqual(conf.crypt_params_taken(params), take)
+                crypt = (conf.Crypt(0, 8, params),)
+                layer = conf.Conf(**{**good.__dict__, "crypt": crypt})
+                if take:
+                    self.assertIn(f"crypt 0 8 {params}\n".encode(), conf.write(layer))
+                else:
+                    with self.assertRaises(ValueError):
+                        conf.write(layer)
+
+    def test_the_options_are_lower_case_and_none_is_refused(self) -> None:
+        self.assertEqual(len(conf.OPTIONS), len(set(conf.OPTIONS)))
+        for option in conf.OPTIONS:
+            with self.subTest(option=option):
+                self.assertEqual(option, option.lower())
+                self.assertNotEqual(option, "allow_discards")
+                self.assertFalse(option.startswith("integrity"))
+                self.assertTrue(conf.crypt_params_taken(f"aes k 0 0 1 {option}"))
+
+    def test_a_table_line_s_options_are_taken_in_the_kernel_s_order(self) -> None:
+        layer = conf.crypt_from_table(
+            "0 8 crypt aes-xts-plain64 00 0 252:0 0 2 same_cpu_crypt sector_size:4096"
+        )
+        self.assertTrue(conf.crypt_params_taken(layer.params))
+        with self.assertRaises(ValueError):
+            conf.write(
+                conf.Conf(
+                    **{
+                        **example().__dict__,
+                        "crypt": (
+                            conf.crypt_from_table(
+                                "0 8 crypt aes 00 0 252:0 0 1 allow_discards"
+                            ),
+                        ),
+                    }
+                )
+            )
 
 
 class ScriptTest(unittest.TestCase):

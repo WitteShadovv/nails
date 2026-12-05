@@ -36,6 +36,24 @@ DENIED_NAMES = (
     "uio",
     "rpmb",
 )
+#: The optional words of dm-crypt a crypt layer may carry, each at most once
+#: and in this order, the kernel's (nails-fence's ``conf::OPTIONS``, which a
+#: test of nails-fence compares with this one). The kernel matches them in
+#: any case, splits at any white space and reads a backslash as an escape,
+#: so a layer's parameters are printable ASCII words split by single spaces,
+#: with no backslash: the cipher, the key, the IV offset and the offset, then
+#: none or the count of the words of this list that follow, in lower case.
+OPTIONS = (
+    "same_cpu_crypt",
+    "high_priority",
+    "submit_from_crypt_cpus",
+    "no_read_workqueue",
+    "no_write_workqueue",
+    "sector_size:1024",
+    "sector_size:2048",
+    "sector_size:4096",
+    "iv_large_sectors",
+)
 
 
 @dataclass(frozen=True)
@@ -75,6 +93,19 @@ def _path(text: str) -> str:
     return text
 
 
+def crypt_params_taken(params: str) -> bool:
+    """Whether nails-init takes ``params`` as a crypt layer's parameters
+    (:data:`OPTIONS`): ``allow_discards`` and the integrity words, in any
+    spelling the kernel would read as them, are refused."""
+    words = params.split(" ")
+    plain = all(c == " " or ("!" <= c <= "~" and c != "\\") for c in params)
+    if not plain or "" in words or len(words) < 4:
+        return False
+    rest = words[4:]
+    kept = [option for option in OPTIONS if option in rest]
+    return not rest or " ".join(rest) == f"{len(kept)} {' '.join(kept)}"
+
+
 def write(conf: Conf) -> bytes:
     """The configuration's bytes. Refuses what nails-init would refuse."""
     if len(conf.session) != 16:
@@ -84,13 +115,8 @@ def write(conf: Conf) -> bytes:
     if not conf.crypt:
         raise ValueError("no crypt layer")
     for layer in conf.crypt:
-        words = layer.params.split(" ")
-        if any(
-            not w or w == "allow_discards" or w.startswith("integrity:") for w in words
-        ):
-            raise ValueError("a crypt layer with a refused feature")
-        if "\n" in layer.params:
-            raise ValueError("a crypt layer over two lines")
+        if not crypt_params_taken(layer.params):
+            raise ValueError("a crypt layer nails-init would refuse")
     for name in conf.noproviders:
         if name not in DENIED_NAMES:
             raise ValueError(f"no denied name {name!r}")
