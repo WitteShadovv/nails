@@ -25,14 +25,16 @@ name: Kexec lane
 on:
   push:
     branches-ignore: [main]
-    # What the cells are mainly built from: the two crates, the harness, the
-    # oracle core it imports, the runner, the flake and the locks, the
-    # toolchain pin and this workflow with the action it sets Nix up with.
-    # nails-init's build also reads the root Cargo.toml, .cargo and the
+    # What the cells are mainly built from: the crates of the entry, the
+    # harness, the oracle core it imports, the runner, the flake and the
+    # locks, the toolchain pin and this workflow with the action it sets Nix
+    # up with. The builds also read the root Cargo.toml, .cargo and the
     # release's crates; a push that changes only those runs no cell.
     paths:
+      - "nails-enter/**"
       - "nails-fence/**"
       - "nails-init/**"
+      - "nails-kexec/**"
       - "nix/kexec-tests/**"
       - "nix/e2e-tests/py/**"
       - "ci/kexec.py"

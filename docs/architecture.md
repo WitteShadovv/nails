@@ -114,6 +114,10 @@ flowchart TD
     init[nails-init] --> fence[nails-fence]
     enter[nails-enter] --> fence
     enter --> teardown
+    kexec[nails-kexec] --> enter
+    kexec --> fence
+    kexec --> core
+    kexec --> teardown
 ```
 
 `nails-cli` reaches `nails-teardown` directly because `main` runs the emergency
@@ -165,9 +169,9 @@ and the transition step before anything else is initialised.
   no NAILS crate, so a window or another consumer can link the wire shapes
   without the tool. `nails-base` reaches it for the event types its progress
   reporter adapts into; `nails-core` and `nails-cli` reach it for the rest.
-- **`nails-fence`**, **`nails-init`** and **`nails-enter`** are an unreleased
-  preview of a kexec entry: no release contains them and the `nails` binary
-  links none of them. `nails-fence` holds the kernel interfaces the
+- **`nails-fence`**, **`nails-init`**, **`nails-enter`** and **`nails-kexec`**
+  are an unreleased preview of a kexec entry: no release contains them and the
+  `nails` binary links none of them. `nails-fence` holds the kernel interfaces the
   entry needs (device-mapper, block and bpf calls, the device program, the
   hidden kernel's command line and the configuration format), with `rustix`
   and `libc` as its only dependencies. `nails-init` is the PID 1 of the RAM
@@ -176,9 +180,12 @@ and the transition step before anything else is initialised.
   entry's decoy side: the copies in RAM, the kernel and its modules, the RAM
   disk, the close and the load. It reaches `nails-fence` and the leaf modules
   of `nails-teardown`, and beside them `rustix`, `libc` and `serde_json`.
-  `nails-core/tests/core_crate_rules.rs` keeps all three small: their
+  `nails-core/tests/core_crate_rules.rs` keeps these three small: their
   dependencies, their `unsafe` code, their code-line budgets and the shapes
-  their code may not use.
+  their code may not use. `nails-kexec` is the development binary with the
+  verbs (`activate`, `deactivate`, `emergency`) and the order of `activate`;
+  it adds the checks of `nails-core` that it keeps, and the same test file
+  pins its refusal identifiers.
 
 The logic lives in the libraries rather than in the binary, so the whole
 threat-relevant surface can be tested without going through the binary or a

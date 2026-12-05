@@ -1287,6 +1287,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "nails-kexec"
+version = "0.3.0-rc.3"
+dependencies = [
+ "nails-core",
+ "nails-enter",
+ "nails-fence",
+ "nails-init",
+ "nails-teardown",
+ "rustix",
+ "signal-hook",
+ "tempfile",
+]
+
+[[package]]
 name = "nails-oracle"
 version = "0.3.0-rc.3"
 dependencies = [
