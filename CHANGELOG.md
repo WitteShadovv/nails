@@ -412,8 +412,10 @@ of this changelog for that version becomes the release notes word for word, and
   stop each unit (a template's instances by a pattern, as systemctl cannot stop a template by its
   own name), remove the file of one no mask reaches, remove each cron script or `at` job it names,
   and take the lines that name updatedb out of a crontab, the anacrontab or a `cron.d` file (a
-  user's with `crontab -e`, numbered as it shows them) rather than remove a table that holds other
-  jobs too (one whose own file name names updatedb is removed or renamed); on NixOS, whose
+  user's with `crontab -e`, numbered as it shows them: without the three header lines that vixie
+  cron hides, and with every line of a cronie table) rather than remove a table that holds other
+  jobs too (one whose own file name names updatedb is removed or renamed, and one where only the
+  hidden header lines name it is removed); on NixOS, whose
   `/etc` the rebuild writes, it names beside the option only the fixes the rebuild does not reach.
   An updatedb started through a link of another name, whose process name and first word are both
   the link's, it does not see. Arch Linux's package and NixOS
