@@ -69,7 +69,7 @@ fn golden() -> BTreeMap<String, String> {
         (
             "systemd/system.conf.d",
             "[Manager]\nRuntimeWatchdogSec=off\nRebootWatchdogSec=off\n\
-             CtrlAltDelBurstAction=poweroff-force\nDefaultTimeoutStopSec=10s\n",
+             CtrlAltDelBurstAction=poweroff-force\nDefaultTimeoutStopSec=10s\nCrashAction=poweroff\n",
         ),
         ("sysctl.d", "kernel.sysrq = 176\nkernel.kexec_load_disabled = 1\n"),
     ];
