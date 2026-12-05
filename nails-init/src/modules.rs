@@ -9,6 +9,10 @@
 //! provider therefore loads first, and nails-init stops unless each denied
 //! name the kernel has a provider of is registered then.
 //!
+//! A compressed module file (`.ko.xz`, `.ko.zst`, `.ko.gz`) is loaded for
+//! the kernel to decompress, which a kernel built without module
+//! decompression refuses: that stops like any other refused load.
+//!
 //! A module already loaded (EEXIST) is fine, and so is one that finds no
 //! device to drive (ENODEV): a cipher's x86 module answers ENODEV on a
 //! processor without the instructions it needs, where the generic module
@@ -25,6 +29,13 @@ use crate::{at, majors};
 use nails_fence::conf::Conf;
 use nails_fence::providers::PROVIDERS;
 use std::path::Path;
+
+/// Whether the module file at `path` is compressed, which the kernel then
+/// decompresses itself: a `.ko.xz`, `.ko.zst` or `.ko.gz` file.
+pub fn compressed(path: &Path) -> bool {
+    let name = path.file_name().and_then(|name| name.to_str());
+    name.is_some_and(|name| [".ko.xz", ".ko.zst", ".ko.gz"].iter().any(|end| name.ends_with(end)))
+}
 
 /// Whether a `module` line of `conf` loads the module `name`: a file
 /// `<name>.ko`, compressed or not (`nvme-core.ko` is not `nvme`).

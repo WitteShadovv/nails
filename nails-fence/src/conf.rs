@@ -36,6 +36,10 @@ use std::io;
 
 /// The bytes of the range's start that `nails-init` compares.
 pub const MATCH: usize = 4096;
+/// What every `nails-init` binary holds, and the entry looks for in the one
+/// it boots, so that both come from one version and read one format.
+pub const INIT_MARKER: &str =
+    concat!("\0nails-init ", env!("CARGO_PKG_VERSION"), " nails.conf 1\0");
 /// The largest file [`write`] writes, in one allocation that never moves.
 const LIMIT: usize = 1 << 20;
 
