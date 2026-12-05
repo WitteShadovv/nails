@@ -24,6 +24,7 @@ fn the_constant_holds_every_word_once_and_nothing_that_selects_output() {
             "oops=panic",
             "intel_iommu=on",
             "iommu.passthrough=0",
+            "iommu.strict=1",
             "module_blacklist=nvidia,nvidia_drm,nvidia_modeset,nvidia_uvm,nouveau,\
              firmware_attributes_class,gsmi",
         ]
@@ -158,6 +159,8 @@ fn the_check_refuses_an_extra_missing_or_moved_word() {
         HIDDEN.replace(" intel_iommu=on", ""),
         HIDDEN.replace("iommu.passthrough=0", "iommu.passthrough=1"),
         HIDDEN.replace("intel_iommu=on", "intel_iommu=off"),
+        HIDDEN.replace(" iommu.strict=1", ""),
+        HIDDEN.replace("iommu.strict=1", "iommu.strict=0"),
         format!("{HIDDEN} iommu=pt"),
     ] {
         assert!(check(&bad).is_err(), "{bad:?}");
