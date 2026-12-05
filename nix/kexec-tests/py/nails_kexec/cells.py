@@ -62,6 +62,12 @@ STOP_LINES = {
     "two-nvme-controllers": "20",
 }
 
+#: The device-mapper devices nails-init makes, by name, in sorted order:
+#: ``d0`` over the hidden range and ``nails-root`` on it, the one crypt
+#: layer every stack of ``layout.json`` has. The attack table's dm-devices
+#: row expects these from the host's side, never from the guest it judges.
+DM_NAMES = ("d0", "nails-root")
+
 
 @dataclass(frozen=True)
 class Drive:

@@ -42,8 +42,10 @@ python3 -m ci.kexec run kexec-fence-f1   # with the strict retry rule
   number its cell provokes, or halt in the kernel's panic for the cell with
   no `/init`, and power off with nothing written.
 - A cell (`kexec-fence-f*`) must reach the hidden system. Its attack table's
-  targets come from the guest's sysfs, every drive checked against its
-  layout; it runs every row that applies and the device-number sweep,
+  nodes and device numbers come from the guest's sysfs, every drive checked
+  against its layout, and what a row expects to read back, such as the
+  device-mapper devices nails-init makes, from the host; it runs every row
+  that applies and the device-number sweep,
   writes 200 MB and a canary token to the hidden root, and, with a breach,
   detaches the device program and writes the sectors that border the data
   area.
