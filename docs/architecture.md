@@ -169,7 +169,8 @@ and the transition step before anything else is initialised.
   entry needs (device-mapper, block and bpf calls, the device program, the
   hidden kernel's command line and the configuration format), with `rustix`
   and `libc` as its only dependencies. `nails-init` is the PID 1 of the RAM
-  disk the entry boots and depends on `nails-fence` alone.
+  disk the entry boots; of the NAILS crates it depends on `nails-fence`
+  alone, and beside it only on `rustix` and `libc`.
   `nails-core/tests/core_crate_rules.rs` keeps both small: their
   dependencies, their `unsafe` code, their code-line budgets and the shapes
   their code may not use.

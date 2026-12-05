@@ -9,6 +9,15 @@
 //! its own; during the session PID 1 is systemd. Started any other way it
 //! prints one line and exits 2. The guard only reads, so a refusal has
 //! changed nothing.
+//!
+//! The guard trusts what the kernel shows the process, and a process can
+//! fake that inside user, PID and mount namespaces of its own: be their
+//! PID 1 on a tmpfs root, or have their PID 1 named systemd-shutdown. Either
+//! mode then starts there, with no privilege over the machine: the mounts
+//! stay in those namespaces, module loads and device-mapper, block and bpf
+//! ioctls and calls fail, and the power-off, after a sync of at most a
+//! second, ends only that PID namespace or fails with EPERM, and the
+//! process waits.
 
 use crate::steps::Booted;
 use std::ffi::OsString;
