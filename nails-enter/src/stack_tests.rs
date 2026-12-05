@@ -1,0 +1,282 @@
+// SPDX-FileCopyrightText: 2025-2026 WitteShadovv
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+use super::*;
+use std::collections::BTreeMap;
+use std::path::Path;
+
+/// A test key, 64 hex digits.
+const KEY: &str =
+    concat!("0123456789abcdef", "0123456789abcdef", "0123456789abcdef", "0123456789abcdef");
+
+/// One block device of a fake sysfs: its path below `devices`, number,
+/// size, whether hardware sits below it, its partition number and start,
+/// and its device-mapper name.
+struct Node<'a> {
+    path: &'a str,
+    dev: &'a str,
+    size: u64,
+    hardware: bool,
+    partition: Option<(u32, u64)>,
+    dm: Option<&'a str>,
+}
+
+fn sysfs(nodes: &[Node<'_>]) -> (tempfile::TempDir, Sysfs) {
+    let dir = tempfile::tempdir().expect("a directory");
+    let root = dir.path();
+    for dir in ["dev/block", "class/block"] {
+        std::fs::create_dir_all(root.join(dir)).expect("mkdir");
+    }
+    for node in nodes {
+        let at = root.join("devices").join(node.path);
+        std::fs::create_dir_all(&at).expect("mkdir");
+        std::fs::write(at.join("dev"), format!("{}\n", node.dev)).expect("write");
+        std::fs::write(at.join("size"), format!("{}\n", node.size)).expect("write");
+        if node.hardware {
+            std::fs::create_dir_all(at.join("device")).expect("mkdir");
+        }
+        if let Some((number, start)) = node.partition {
+            std::fs::write(at.join("partition"), format!("{number}\n")).expect("write");
+            std::fs::write(at.join("start"), format!("{start}\n")).expect("write");
+        }
+        if let Some(name) = node.dm {
+            std::fs::create_dir_all(at.join("dm")).expect("mkdir");
+            std::fs::write(at.join("dm/name"), format!("{name}\n")).expect("write");
+        }
+        std::os::unix::fs::symlink(&at, root.join("dev/block").join(node.dev)).expect("symlink");
+        let name = Path::new(node.path).file_name().expect("a name");
+        std::os::unix::fs::symlink(&at, root.join("class/block").join(name)).expect("symlink");
+    }
+    let sys = Sysfs { root: root.to_path_buf() };
+    (dir, sys)
+}
+
+fn dev(text: &str) -> DevNum {
+    DevNum::parse(text).expect("a device number")
+}
+
+fn crypt(len: u64, params: &str) -> DmTarget {
+    DmTarget {
+        start: 0,
+        len,
+        kind: "crypt".into(),
+        params: Secret::new(params.as_bytes().to_vec()),
+    }
+}
+
+/// A disk `vda` (253:0) of 100,000 sectors with `vda1` (253:1, sectors
+/// 2,048 to 22,047) and `vda2` (253:2, from 22,048 for 60,000 sectors),
+/// and two device-mapper devices for the tables.
+fn machine() -> (tempfile::TempDir, Sysfs) {
+    let node = |path, dev, size, hardware, partition, dm| Node {
+        path,
+        dev,
+        size,
+        hardware,
+        partition,
+        dm,
+    };
+    sysfs(&[
+        node("pci0/vda", "253:0", 100_000, true, None, None),
+        node("pci0/vda/vda1", "253:1", 20_000, false, Some((1, 2_048)), None),
+        node("pci0/vda/vda2", "253:2", 60_000, false, Some((2, 22_048)), None),
+        node("virtual/dm-0", "254:0", 59_968, false, None, Some("hidden-outer")),
+        node("virtual/dm-1", "254:1", 59_968, false, None, Some("hidden-inner")),
+        node("virtual/loop0", "7:0", 59_968, false, None, None),
+    ])
+}
+
+/// A table target's start, length, kind and parameters, kept to hand out
+/// again.
+type Kept = (u64, u64, String, Vec<u8>);
+
+fn tables(
+    map: BTreeMap<&'static str, Vec<DmTarget>>,
+) -> impl Fn(DevNum) -> io::Result<Vec<DmTarget>> {
+    let map: BTreeMap<String, Vec<Kept>> = map
+        .into_iter()
+        .map(|(dev, targets)| {
+            let copies = targets
+                .iter()
+                .map(|t| (t.start, t.len, t.kind.clone(), t.params.expose().to_vec()))
+                .collect();
+            (dev.to_string(), copies)
+        })
+        .collect();
+    move |dev: DevNum| {
+        let targets = map.get(&dev.to_string()).ok_or_else(|| io::Error::other("no table"))?;
+        Ok(targets
+            .iter()
+            .map(|(start, len, kind, params)| DmTarget {
+                start: *start,
+                len: *len,
+                kind: kind.clone(),
+                params: Secret::new(params.clone()),
+            })
+            .collect())
+    }
+}
+
+fn params(layer: &Layer) -> String {
+    String::from_utf8(layer.crypt.params.expose().to_vec()).expect("text")
+}
+
+#[test]
+fn one_layer_on_a_partition_is_the_range_after_its_offset() {
+    let (_dir, sys) = machine();
+    let table = format!("aes-xts-plain64 {KEY} 0 253:2 32 1 allow_discards");
+    let stack =
+        read(&sys, tables(BTreeMap::from([("254:0", vec![crypt(59_968, &table)])])), dev("254:0"))
+            .expect("a stack");
+    assert_eq!(stack.disk, dev("253:0"));
+    assert_eq!(stack.range, Disk { capacity: 100_000, partition: 2, start: 22_080, len: 59_968 });
+    assert_eq!(stack.layers.len(), 1);
+    assert_eq!(stack.layers[0].name, "hidden-outer");
+    assert_eq!(stack.layers[0].cipher, "aes-xts-plain64");
+    assert_eq!(params(&stack.layers[0]), format!("aes-xts-plain64 {KEY} 0 0"));
+    assert_eq!((stack.layers[0].crypt.start, stack.layers[0].crypt.len), (0, 59_968));
+}
+
+#[test]
+fn layers_come_bottom_first_and_an_upper_one_keeps_its_offset() {
+    let (_dir, sys) = machine();
+    let outer =
+        format!("serpent-xts-plain64 {KEY} 256 253:2 32 2 sector_size:4096 iv_large_sectors");
+    let inner = format!(
+        "aes-xts-plain64 {KEY} 256 254:0 0 3 same_cpu_crypt iv_large_sectors sector_size:4096"
+    );
+    let map = BTreeMap::from([
+        ("254:0", vec![crypt(59_968, &outer)]),
+        ("254:1", vec![crypt(59_968, &inner)]),
+    ]);
+    let stack = read(&sys, tables(map), dev("254:1")).expect("a stack");
+    let names: Vec<&str> = stack.layers.iter().map(|layer| layer.name.as_str()).collect();
+    assert_eq!(names, ["hidden-outer", "hidden-inner"]);
+    assert_eq!(
+        params(&stack.layers[0]),
+        format!("serpent-xts-plain64 {KEY} 256 0 2 sector_size:4096 iv_large_sectors")
+    );
+    assert_eq!(
+        params(&stack.layers[1]),
+        format!("aes-xts-plain64 {KEY} 256 0 2 sector_size:4096 iv_large_sectors")
+    );
+    for layer in &stack.layers {
+        assert!(nails_fence::conf::OPTIONS.contains("sector_size:4096"), "{}", layer.name);
+    }
+}
+
+#[test]
+fn a_whole_disk_without_partitions_is_its_own_range() {
+    let node = |path, dev, size, hardware, partition, dm| Node {
+        path,
+        dev,
+        size,
+        hardware,
+        partition,
+        dm,
+    };
+    let (_dir, sys) = sysfs(&[
+        node("pci1/nvme0n1", "259:0", 50_000, true, None, None),
+        node("virtual/dm-0", "254:0", 49_968, false, None, Some("data")),
+    ]);
+    let table = format!("aes-xts-plain64 {KEY} 0 259:0 32");
+    let stack =
+        read(&sys, tables(BTreeMap::from([("254:0", vec![crypt(49_968, &table)])])), dev("254:0"))
+            .expect("a stack");
+    assert_eq!(stack.range, Disk { capacity: 50_000, partition: 0, start: 32, len: 49_968 });
+}
+
+#[test]
+fn a_whole_disk_with_partitions_refuses() {
+    let (_dir, sys) = machine();
+    let table = format!("aes-xts-plain64 {KEY} 0 253:0 32");
+    let refused =
+        read(&sys, tables(BTreeMap::from([("254:0", vec![crypt(59_968, &table)])])), dev("254:0"));
+    assert_eq!(refused.err().map(|r| r.id), Some("stack-disk"));
+}
+
+#[test]
+fn a_range_past_its_partition_refuses() {
+    let (_dir, sys) = machine();
+    let table = format!("aes-xts-plain64 {KEY} 0 253:2 64");
+    let refused =
+        read(&sys, tables(BTreeMap::from([("254:0", vec![crypt(59_968, &table)])])), dev("254:0"));
+    assert_eq!(refused.err().map(|r| r.id), Some("stack-disk"));
+}
+
+#[test]
+fn anything_but_crypt_over_physical_storage_refuses() {
+    let (_dir, sys) = machine();
+    let on = |below: &str| format!("aes-xts-plain64 {KEY} 0 {below} 32");
+    let linear = DmTarget {
+        start: 0,
+        len: 59_968,
+        kind: "linear".into(),
+        params: Secret::new(b"253:2 0".to_vec()),
+    };
+    let cases: Vec<(Vec<DmTarget>, &str)> = vec![
+        (vec![linear], "stack-not-crypt"),
+        (vec![crypt(59_968, &on("7:0"))], "stack-disk"),
+        (vec![crypt(59_000, &on("253:2"))], "stack-not-crypt"),
+        (vec![crypt(29_984, &on("253:2")), crypt(29_984, &on("253:2"))], "stack-not-crypt"),
+        (vec![], "stack-not-crypt"),
+    ];
+    for (targets, id) in cases {
+        let refused = read(&sys, tables(BTreeMap::from([("254:0", targets)])), dev("254:0"));
+        assert_eq!(refused.err().map(|r| r.id), Some(id));
+    }
+    let refused = read(&sys, tables(BTreeMap::new()), dev("253:2"));
+    assert_eq!(refused.err().map(|r| r.id), Some("stack-disk"), "no crypt layer at all");
+}
+
+#[test]
+fn a_keyring_key_refuses_with_the_command_that_fixes_it() {
+    let (_dir, sys) = machine();
+    let table =
+        "aes-xts-plain64 :64:logon:cryptsetup:3f2504e0-4f89-11d3-9a0c-0305e82c3301-d0 0 253:2 32";
+    let refused =
+        read(&sys, tables(BTreeMap::from([("254:0", vec![crypt(59_968, table)])])), dev("254:0"))
+            .err()
+            .expect("refused");
+    assert_eq!(refused.id, "crypt-keyring");
+    assert!(refused.text.contains("cryptsetup refresh --disable-keyring"));
+    assert!(!refused.text.contains("3f2504e0"), "no table text in a refusal");
+}
+
+#[test]
+fn a_feature_this_version_does_not_map_refuses_without_naming_the_table() {
+    let (_dir, sys) = machine();
+    for table in [
+        format!("aes-xts-plain64 {KEY} 0 253:2 32 1 integrity:28:aead"),
+        format!("aes-xts-plain64 {KEY} 0 253:2 32 2 iv_large_sectors"),
+        format!("aes-xts-plain64 {KEY} 0 253:2 32 1"),
+        format!("aes-xts-plain64 {KEY} 0 253:2"),
+        format!("aes-xts-plain64 {}X 0 253:2 32", &KEY[1..]),
+        format!("aes-xts-plain64 {} 0 253:2 32", KEY.to_uppercase()),
+        format!("aes-xts-plain64 {KEY} 01 253:2 32"),
+        format!("aes-xts-plain64 {KEY} 0 253:2 32 1 sector_size:8192"),
+    ] {
+        let refused = read(
+            &sys,
+            tables(BTreeMap::from([("254:0", vec![crypt(59_968, &table)])])),
+            dev("254:0"),
+        )
+        .err()
+        .expect("refused");
+        assert_eq!(refused.id, "crypt-feature", "{table}");
+        assert!(!refused.text.contains(&KEY[..8]), "{}", refused.text);
+    }
+}
+
+#[test]
+fn the_default_sector_size_and_the_performance_words_are_dropped() {
+    let (_dir, sys) = machine();
+    let table = format!(
+        "aes-xts-plain64 {KEY} 0 253:2 32 6 allow_discards same_cpu_crypt high_priority \
+         submit_from_crypt_cpus no_read_workqueue sector_size:512"
+    );
+    let stack =
+        read(&sys, tables(BTreeMap::from([("254:0", vec![crypt(59_968, &table)])])), dev("254:0"))
+            .expect("a stack");
+    assert_eq!(params(&stack.layers[0]), format!("aes-xts-plain64 {KEY} 0 0"));
+}
