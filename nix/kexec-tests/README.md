@@ -11,7 +11,7 @@ unreleased code and states no property of a release.
 | File | What |
 |---|---|
 | `layout.json` | the layout constants: every disk's partitions and the data offset of each crypt stack, in 512-byte sectors |
-| `cells.json` | the fence lane's cells: the drives, kernel and stack of each, the stops of nails-init and the ends of a session |
+| `cells.json` | the fence lane's cells: the drives, kernel and stack of each, the stops of nails-init and the ends of a session. The initrd carries the hidden drive's driver chain, and that of a decoy drive marked `early` |
 | `hidden-module.nix` | the NixOS module of a hidden system nails-init boots: no boot loader, no initrd, no mounts of its own, nails-init's power-off hook |
 | `hidden-system.nix` | the hidden test system (the module, the driver's backdoor, the probe) and its ext4 image |
 | `disks.nix` | the disks of the layout: GPT and decoy partitions built on the host, the hidden volume made in a build VM with the test volume key |
@@ -57,7 +57,7 @@ python3 -m ci.kexec run kexec-fence-f1   # with the strict retry rule
 | F1 | LTS | a LUKS2 hidden partition on virtio-blk beside decoy partitions | the same-disk layout, the module words' and the posture's rows, the breach at both ends of the data area |
 | F2 | newest | a plain volume filling an NVMe disk with no partition table | a whole-disk range on an NVMe namespace (no sector borders it, so no breach) |
 | F3 | LTS | a LUKS2 partition of an NVMe namespace beside decoy partitions | the NVMe controller and generic nodes refuse passthrough; one controller bound |
-| F4 | newest | LUKS1 on virtio-blk, a decoy disk on virtio-scsi | the sd and sg nodes refuse a WRITE(10) at the open |
+| F4 | newest | LUKS1 on virtio-blk, a decoy disk on virtio-scsi whose driver the initrd loads too, and a decoy USB disk the hidden system binds after the fence | the SCSI decoy's sd and sg nodes, made before the fence, refuse their open, an `SG_IO` WRITE(10) through each included; the USB disk gets no node, and none of its number can be made |
 | F5 | newest | LUKS2 on an SD card beside decoy partitions | MMC block nodes denied, a range on `mmcblk` |
 | F6 | LTS | LUKS2 on a USB disk, an NVMe decoy disk | the NVMe driver kept from loading, the decoy's function unbound, the USB disk's sd and sg nodes denied |
 | F7 | newest, `qemu64` | LUKS2 `serpent-xts-plain64` on virtio-blk | with no AES-NI and no AVX, the AVX Serpent modules answer ENODEV and the session arrives |

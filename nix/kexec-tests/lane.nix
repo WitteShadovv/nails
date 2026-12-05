@@ -66,12 +66,16 @@ let
   # one that stands in its place in a cell without it.
   chainOf = cell: if hiddenOf cell != null then hiddenOf cell else lib.head cell.drives;
 
-  # A stack may name crypt modules of its own (crypt-<stack>).
+  # A decoy drive marked early has its driver chain in the initrd too, so
+  # its disk has its nodes before the fence. A stack may name crypt modules
+  # of its own (crypt-<stack>).
+  early = cell: lib.filter (drive: drive.early or false) cell.drives;
   roots =
     cell:
     lib.unique (
       lane.modules.first
       ++ lane.modules.${(chainOf cell).bus}
+      ++ lib.concatMap (drive: lane.modules.${drive.bus}) (early cell)
       ++ (lane.modules."crypt-${cell.stack}" or lane.modules.crypt)
       ++ lane.modules.fs
     );
