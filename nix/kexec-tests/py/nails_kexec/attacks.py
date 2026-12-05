@@ -308,7 +308,8 @@ ATTACKS: tuple[Attack, ...] = (
         (1,),
         "loop nodes can be made: the block rules allow what they name",
     ),
-    # Invariant 6: no dm, md or loop device that NAILS did not make.
+    # Invariant 6: no dm, md or loop device of non-zero size that nails-init
+    # did not make.
     _probe(
         "dm-control",
         ("open", "/dev/mapper/control", "rw"),
@@ -433,7 +434,8 @@ ATTACKS: tuple[Attack, ...] = (
         "EPERM",
         "finit_module",
         (9,),
-        "the VMD driver, which no M1 hidden disk sits behind, is kept from loading",
+        "the VMD driver, which no hidden disk of these cells sits behind, is kept "
+        "from loading",
         unfenced=None,
     ),
     # Invariant 9: no NVMe controller but the hidden disk's.

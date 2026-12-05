@@ -2,8 +2,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! The switch into the hidden root. `nails-root` mounts on `/sysroot` as
-//! ext4 without discard, so no trim of freed blocks is ever asked of the
-//! layers below. At the switch the RAM disk's files go, `/init` and the
+//! ext4 with `nodiscard`, so ext4 asks no discard of the blocks it frees on
+//! its own. A trim asked in the session (`fstrim`, or `BLKDISCARD` on
+//! `nails-root`) goes no further than `nails-root`: dm-crypt passes no
+//! discard down without `allow_discards`, which the configuration refuses.
+//! At the switch the RAM disk's files go, `/init` and the
 //! modules among them, so their RAM is free before the hidden system
 //! starts; the specials move into the hidden root, which becomes the root,
 //! and its init is executed in place of nails-init, as PID 1.
