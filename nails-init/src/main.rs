@@ -118,7 +118,9 @@ impl Kernel for Real {
     fn load_module(&self, path: &Path) -> io::Result<()> {
         let file = rustix::fs::open(path, OFlags::RDONLY | OFlags::CLOEXEC, Perm::empty());
         let file = file.map_err(|_| io::Error::from(io::ErrorKind::NotFound))?;
-        Ok(rustix::system::finit_module(&file, c"", 0)?)
+        // MODULE_INIT_COMPRESSED_FILE: the kernel decompresses the file.
+        let flags = if nails_init::modules::compressed(path) { 4 } else { 0 };
+        Ok(rustix::system::finit_module(&file, c"", flags)?)
     }
 
     fn node(&self, dir: &Path, name: &str, block: bool, dev: DevNum) -> io::Result<PathBuf> {
@@ -202,6 +204,8 @@ fn main() -> ! {
     let args: Vec<OsString> = std::env::args_os().collect();
     match guard::mode(&facts(), &args) {
         Mode::Init(booted) => {
+            // The marker the entry looks for stays in the binary.
+            std::hint::black_box(nails_fence::conf::INIT_MARKER);
             exit::install_panic_hook(&REAL);
             let why = steps::run(&REAL, booted);
             exit::power_off(&REAL, why)

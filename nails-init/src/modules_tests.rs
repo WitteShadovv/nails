@@ -127,3 +127,18 @@ fn an_unreadable_proc_devices_stops() {
     fake.put("/proc/devices", "Character devices:\n  1 mem\n");
     assert_eq!(load(&fake, &conf()), Err(Why::Names));
 }
+
+#[test]
+fn only_a_compressed_module_file_is_one() {
+    for (path, compressed_file) in [
+        ("/lib/modules/ext4.ko.xz", true),
+        ("/lib/modules/ext4.ko.zst", true),
+        ("/lib/modules/ext4.ko.gz", true),
+        ("/lib/modules/ext4.ko", false),
+        ("/lib/modules/ext4.xz", false),
+        ("/lib/modules/xz.ko", false),
+        ("/", false),
+    ] {
+        assert_eq!(compressed(Path::new(path)), compressed_file, "{path}");
+    }
+}
