@@ -112,16 +112,18 @@ def offline_bitmaps(text: str) -> dict[str, list[str]]:
 
 def unmaps(stats: list[dict[str, Any]]) -> dict[str, tuple[int, int]]:
     """``(unmap_operations, unmap_bytes)`` of every drive in a
-    ``query-blockstats`` reply, by device (its node name where it has none)."""
+    ``query-blockstats`` reply, by device (its node name where it has none).
+    A drive whose entry lacks either counter is left out, which the verdict
+    takes for an oracle error: a missing counter never reads as 0."""
     found: dict[str, tuple[int, int]] = {}
     for entry in stats:
         name = str(entry.get("device") or entry.get("node-name") or "")
         counters = entry.get("stats") or {}
-        if not name:
+        if not name or not {"unmap_operations", "unmap_bytes"} <= set(counters):
             continue
         found[name] = (
-            int(counters.get("unmap_operations", 0)),
-            int(counters.get("unmap_bytes", 0)),
+            int(counters["unmap_operations"]),
+            int(counters["unmap_bytes"]),
         )
     return found
 
