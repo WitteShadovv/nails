@@ -299,6 +299,19 @@ pub fn nvme_identify_controller(ctrl: BorrowedFd<'_>) -> io::Result<Vec<u8>> {
     }
 }
 
+/// `syslog(SYSLOG_ACTION_CLEAR)`: empty the kernel's ring buffer, so that a
+/// crash report made later carries none of the lines logged before.
+#[allow(unsafe_code)]
+pub fn clear_kernel_log() -> io::Result<()> {
+    // SAFETY: SYSLOG_ACTION_CLEAR (5) is given no buffer and length 0, and
+    // reads or writes no memory of this process.
+    let ret = unsafe { libc::klogctl(5, std::ptr::null_mut(), 0) };
+    if ret < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
+}
+
 /// `kexec_file_load(2)`: load the kernel open as `kernel` with the initrd
 /// open as `initrd` and the command line `cmdline`, for a later kexec.
 /// `None` passes -1, which only a probe wants: the kernel checks whether
