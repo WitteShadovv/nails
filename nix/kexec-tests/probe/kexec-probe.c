@@ -10,9 +10,11 @@
  * exit status is 0 whenever a line was printed, 2 on a usage error.
  *
  * Nothing here writes to a device except `sector`, the breach phase's
- * one-sector writer, and the passthrough attacks `sg-write` and `nvme-io`,
- * which reach a device only where its open was not refused, that is where
- * the fence failed. `detach`, the breach phase's first step, takes every
+ * one-sector writer, `discard`, which asks a device it opens for writing to
+ * discard its first 4 KiB (the attack table asks it of nails-root, whose
+ * table passes no discard down), and the passthrough attacks `sg-write` and
+ * `nvme-io`, which reach a device only where its open was not refused, that
+ * is where the fence failed. `detach`, the breach phase's first step, takes every
  * device program off a cgroup. The sweep makes nodes in a directory the caller names
  * (a tmpfs) and removes each at once; it opens only nodes of numbers the
  * device program refused to make, which it then expects to be refused too.

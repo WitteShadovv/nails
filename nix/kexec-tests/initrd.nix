@@ -1,6 +1,7 @@
 # The initrd nails-init boots from, as the entry will build it: nails-init as
 # /init (makeInitrdNG makes /init a link to nails-init in its store path,
-# which it copies in, and adds empty run, tmp and var directories), the
+# which it copies in, and adds empty run and tmp directories and var with an
+# empty var/empty and the link var/run to ../run), the
 # modules it loads as plain .ko files under /lib/modules (it carries no
 # decompressor), and no compression, so the configuration can be appended as
 # one more archive at run time. The modules are the hidden

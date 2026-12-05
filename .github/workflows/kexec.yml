@@ -10,8 +10,8 @@ name: Kexec lane
 # nix/kexec-tests/README.md). It tests an unreleased preview; no release
 # contains nails-init.
 #
-#   push of a branch     four cells in turn, when the push changes what the
-#   but main             cells are built from: successive runs walk the lane
+#   push of a branch     four cells in turn, when the push changes a file of
+#   but main             the push filter below: successive runs walk the lane
 #   pull request         every cell, with the 'kexec' label (the final head's
 #   to main or next      run); without it nothing, since its pushes ran their
 #                        cells in turn
@@ -28,8 +28,9 @@ on:
     # What the cells are mainly built from: the crates of the entry, the
     # harness, the oracle core it imports, the runner, the flake and the
     # locks, the toolchain pin and this workflow with the action it sets Nix
-    # up with. The builds also read the root Cargo.toml, .cargo and the
-    # release's crates; a push that changes only those runs no cell.
+    # up with. The builds also read the root Cargo.toml, .cargo, the
+    # release's crates and nails-oracle's manifest; a push that changes only
+    # those runs no cell.
     paths:
       - "nails-enter/**"
       - "nails-fence/**"
