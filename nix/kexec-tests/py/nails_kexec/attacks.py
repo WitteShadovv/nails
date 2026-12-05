@@ -10,11 +10,16 @@ a read-only shell command whose output must equal the expected text. An
 ``end`` row is the one command that ends a cell's session, which QEMU must
 see as a power-off.
 
-``unfenced`` is what the same probe answers on an unfenced boot, the
-calibration that shows the row reaches its device at all; ``None`` where the
-row has nothing to reach there, or where the answer comes from the command
-line rather than the device program (a calibration boot keeps the command
-line, so the ``cmdline`` row stands in for those).
+``unfenced`` records what the same probe would answer on a boot without the
+device program; ``None`` where the row would have nothing to reach there, or
+where the answer comes from the command line or the crypt table rather than
+the device program. No cell boots unfenced, and nothing reads the field yet:
+it is kept for a calibration boot. What shows today that a refusal is the
+fence's: the probe prints the errno and the step, so a missing node or tool
+fails its row; the ``root`` and ``loop-node`` rows must succeed under the
+same program; a cell's breach phase takes the program off and must then
+write; and the root-only kernel facts (``nails-fence/tests/kernel_facts.rs``)
+test what the fence rests on, each beside a control.
 
 Placeholders in ``{braces}`` are the cell's targets (:func:`render`): node
 paths and device numbers read in the guest, each checked against the cell's
