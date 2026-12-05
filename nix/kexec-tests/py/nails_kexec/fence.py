@@ -7,8 +7,10 @@
 1. makes a fresh overlay of each of the cell's drives and opens the strict
    window over all of them before QEMU starts (:mod:`nails_kexec.bitmaps`);
 2. starts QEMU with the cell's command (:func:`nails_kexec.cells.start_command`):
-   the hidden kernel boots straight into nails-init, whose configuration is
-   the initrd's last archive;
+   the hidden kernel boots into nails-init, whose configuration is the
+   initrd's last archive (a stray-dm stop boots a program that makes a
+   device-mapper device and then runs nails-init as the same PID 1; a
+   no-init stop has no /init and must halt in the kernel's panic);
 3. for a stop, waits for nails-init's stop line and checks its number, or for
    the kernel's panic; for a cell or an end, waits for nails-init's switch
    line and the hidden system's backdoor, waits until every drive of the

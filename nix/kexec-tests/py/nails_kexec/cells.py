@@ -1,8 +1,9 @@
 """The fence lane's cells (``cells.json``): what each boots and must show.
 
-A fence-lane cell boots the hidden kernel straight into nails-init, with the
-cell's drives and its golden configuration (:mod:`nails_kexec.conf`), under
-the strict oracle from the first instruction. ``cells`` boot the hidden
+A fence-lane cell boots the hidden kernel into nails-init (stray-dm and
+no-init apart), with the cell's drives and its golden configuration
+(:mod:`nails_kexec.conf`), under the strict oracle from the first
+instruction. ``cells`` boot the hidden
 system and run the attack table, the sweep, a write to the hidden root and
 the breach; ``stops`` provoke one stop of nails-init each, which must power
 off before the hidden system with nothing written; ``ends`` end the hidden
