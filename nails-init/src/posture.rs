@@ -12,7 +12,8 @@
 //! after 30 s, so an orderly end that hangs still ends soon; a unit that
 //! will not stop is killed after 10 s. Sleep and hibernation are off, no
 //! hardware watchdog runs during the session or resets a shutdown that
-//! hangs, Ctrl+Alt+Del powers off, and kexec stays disabled. SysRq allows
+//! hangs, Ctrl+Alt+Del powers off, a crash of systemd itself powers off
+//! instead of freezing with no init, and kexec stays disabled. SysRq allows
 //! only sync, remount read-only, and power-off and reboot, which share one
 //! bit: whoever is at the keyboard can reboot at once with SysRq+B, as with
 //! a reset button. The lid powers off on battery and on mains; a docked lid
@@ -116,6 +117,7 @@ RuntimeWatchdogSec=off
 RebootWatchdogSec=off
 CtrlAltDelBurstAction=poweroff-force
 DefaultTimeoutStopSec=10s
+CrashAction=poweroff
 ",
     ),
     ("sysctl.d", "kernel.sysrq = 176\nkernel.kexec_load_disabled = 1\n"),
