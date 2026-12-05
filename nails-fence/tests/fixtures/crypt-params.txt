@@ -42,7 +42,10 @@ refuse aes-xts-plain64 00 0 32768 1 sector_size:4096{1f}
 refuse aes-xts-plain64 00 0 32768 1 sector_size:4096{7f}
 refuse aes-xts-plain64 00 0 32768 1{c2}{a0}allow_discards
 refuse aes-xts-plain64 00 0 32768 1 s{c3}{a9}ctor_size:4096
-# Words the kernel would not take, or not in the kernel's own order.
+# Optional words outside the format's one spelling: a word or a value OPTIONS
+# does not list, words out of its order or repeated, and a count that does not
+# match the words, is spelled otherwise, stands with no word or is missing.
+# The kernel itself refuses four of these lines and takes the other seven.
 refuse aes-xts-plain64 00 0 32768 1 sector_size:512
 refuse aes-xts-plain64 00 0 32768 1 sector_size:04096
 refuse aes-xts-plain64 00 0 32768 1 no_such_word

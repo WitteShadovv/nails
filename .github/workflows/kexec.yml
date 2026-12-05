@@ -1,10 +1,12 @@
 name: Kexec lane
 
 # The fence lane of the kexec harness (nix/kexec-tests). Each cell of
-# cells.json boots the hidden kernel straight into nails-init with the cell's
-# drives, under the harness's strict oracle from the first instruction, and
-# fails on any byte written outside the hidden data area, on any attack the
-# fence lets through and on any end that is not a power-off (ci/kexec.py,
+# cells.json boots the hidden kernel into nails-init with the cell's drives
+# (one stop first runs a program that makes a device-mapper device, another
+# has no /init), under the harness's strict oracle from the first
+# instruction, and fails on any byte written outside the hidden data area, on
+# any attack the fence lets through and on any end other than its cell's: a
+# power-off, or the kernel's panic for the stop with no /init (ci/kexec.py,
 # nix/kexec-tests/README.md). It tests an unreleased preview; no release
 # contains nails-init.
 #
@@ -23,9 +25,11 @@ name: Kexec lane
 on:
   push:
     branches-ignore: [main]
-    # What the cells are built from: the two crates, the harness, the oracle
-    # core it imports, the runner, the flake and the lock, the toolchain pin
-    # and this workflow with the action it sets Nix up with.
+    # What the cells are mainly built from: the two crates, the harness, the
+    # oracle core it imports, the runner, the flake and the locks, the
+    # toolchain pin and this workflow with the action it sets Nix up with.
+    # nails-init's build also reads the root Cargo.toml, .cargo and the
+    # release's crates; a push that changes only those runs no cell.
     paths:
       - "nails-fence/**"
       - "nails-init/**"
@@ -59,7 +63,8 @@ concurrency:
   # A new push supersedes the cells of the push before it, and a pull
   # request's runs share a group. A run for a label other than 'kexec' tests
   # nothing and gets a group of its own, so it cannot cancel one that tests.
-  # A dispatch, the nightly one included, waits instead.
+  # A dispatch, the nightly one included, waits instead; GitHub keeps one
+  # waiting run a group, so a third dispatch cancels the one that waits.
   group: kexec-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}${{ github.event_name == 'pull_request' && github.event.action == 'labeled' && github.event.label.name != 'kexec' && format('-{0}', github.run_id) || '' }}
   cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' }}
 

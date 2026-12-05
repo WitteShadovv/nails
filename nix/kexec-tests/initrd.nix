@@ -1,7 +1,9 @@
 # The initrd nails-init boots from, as the entry will build it: nails-init as
-# /init, the modules it loads as plain .ko files under /lib/modules (it
-# carries no decompressor), and no compression, so the configuration can be
-# appended as one more archive at run time. The modules are the hidden
+# /init (makeInitrdNG makes /init a link to nails-init in its store path,
+# which it copies in, and adds empty run, tmp and var directories), the
+# modules it loads as plain .ko files under /lib/modules (it carries no
+# decompressor), and no compression, so the configuration can be appended as
+# one more archive at run time. The modules are the hidden
 # drive's driver chain, the crypt layers and ext4 (`roots`, in load order,
 # each after its dependencies), and the providers of every denied character
 # name the kernel has (nvme_core, sg, ...), resolved from the kernel's own
