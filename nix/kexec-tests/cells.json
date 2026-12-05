@@ -12,6 +12,11 @@
     "nvme": [
       "nvme"
     ],
+    "virtio-scsi": [
+      "virtio_pci",
+      "virtio_scsi",
+      "sd_mod"
+    ],
     "sd": [
       "sdhci_pci",
       "mmc_block"
@@ -147,12 +152,23 @@
           "disk": "decoy",
           "bus": "virtio-scsi",
           "serial": "decoy",
+          "hidden": false,
+          "early": true
+        },
+        {
+          "id": "late",
+          "disk": "decoy",
+          "bus": "usb",
+          "serial": "late",
           "hidden": false
         }
       ],
       "breach": true,
       "required": [
+        "other-disk",
         "sg-node",
+        "sg-write",
+        "sd-sgio-write",
         "late-disk",
         "late-node"
       ]

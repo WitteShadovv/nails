@@ -76,6 +76,10 @@ class Drive:
     bus: str
     serial: str
     hidden: bool
+    #: Whether the initrd loads this decoy drive's driver chain too, so its
+    #: disk has its nodes before the fence; a decoy drive is otherwise bound,
+    #: if at all, by the hidden system after the fence and has none.
+    early: bool = False
 
 
 @dataclass(frozen=True)
@@ -132,6 +136,7 @@ def _drives(raw: list[dict[str, Any]]) -> tuple[Drive, ...]:
             str(d["bus"]),
             str(d["serial"]),
             bool(d["hidden"]),
+            bool(d.get("early", False)),
         )
         for d in raw
     )
@@ -213,6 +218,14 @@ def check(lane: Lane, layout: Layout) -> None:
             holds = drive.disk in _hidden_disks(layout)
             if drive.hidden != holds:
                 raise ValueError(f"{cell.name}: {drive.id}: hidden is not its disk's")
+            # An early NVMe drive would load the driver the storage form
+            # keeps from loading.
+            if drive.early and (
+                drive.hidden or drive.bus == "nvme" or drive.bus not in lane.modules
+            ):
+                raise ValueError(
+                    f"{cell.name}: {drive.id}: early only on a decoy chain"
+                )
         if len([d for d in cell.drives if d.hidden]) > 1:
             raise ValueError(f"{cell.name}: two hidden drives")
         if cell.kind != "stop" and cell.hidden is None:
@@ -278,15 +291,18 @@ def pstore(lane: Lane) -> str:
 
 def modules(lane: Lane, cell: Cell) -> tuple[str, ...]:
     """The modules the cell's initrd loads, in order: zram first, the hidden
-    drive's driver chain, the crypt layers (a stack may name a list of its
-    own, ``crypt-<stack>``), ext4."""
+    drive's driver chain, the chains of the decoy drives marked early, the
+    crypt layers (a stack may name a list of its own, ``crypt-<stack>``),
+    ext4."""
     hidden = cell.hidden or cell.drives[0]
     chain = lane.modules[hidden.bus]
+    early = [name for d in cell.drives if d.early for name in lane.modules[d.bus]]
     crypt = lane.modules.get(f"crypt-{cell.stack}", lane.modules["crypt"])
     found: list[str] = []
     for name in (
         *lane.modules["first"],
         *chain,
+        *early,
         *crypt,
         *lane.modules["fs"],
     ):
