@@ -35,10 +35,16 @@ struct Core {
 }
 
 const CORES: &[Core] = &[
+    // Raised from 1,000 for the entry's decoy side: the NVMe Identify read
+    // and its pinned `unsafe` (whether the hidden disk's drive keeps a
+    // persistent event log), the version marker nails-init carries, the
+    // command line's DMA translation and oops words, and, later, the lines
+    // that keep named PCI functions unbound and the carried command-line
+    // words' grammar.
     Core {
         name: "nails-fence",
         dependencies: &["libc", "rustix"],
-        budget: 1_000,
+        budget: 1_100,
     },
     Core {
         name: "nails-init",
