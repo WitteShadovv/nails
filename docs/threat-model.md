@@ -408,11 +408,17 @@ them in. So every ending powers the machine off:
   starts that step from the unit file NAILS writes, with no drop-in that
   makes a setting but one that cannot change how the step runs (its lines
   read as systemd reads them, a carriage return or a NUL ending a line too),
-  and unless no loaded unit, an inactive one included, has an action that
-  would switch past the step or end the switch in a forced reboot, kexec or
-  halt instead of a power-off, but the units that carry one as their packages
-  ship them, and the switch's targets have no job timeout that ends before the
-  switch's. In a hidden session every soft-reboot powers off,
+  unless no unit that runs, or that PID 1 would start during the switch by
+  itself, has an action that would switch past the step or end the switch in
+  a forced reboot, kexec or halt instead of a power-off, unless the switch's
+  targets have no job timeout that ends before the switch's, and unless no
+  unit the switch requires that is not active, and no unit one of the
+  switch's own units conflicts with, could fail the switch before the step
+  runs, where the step would take no action. A start that a program or a
+  person asks for during the switch (a `systemctl` command, a D-Bus
+  activation, Ctrl+Alt+Del, a device plugged in, a filesystem mounted by
+  hand) is not judged: whoever can ask for one can reboot the machine as
+  well. In a hidden session every soft-reboot powers off,
   whatever sits at `/run/nextroot`. On the decoy it lets the switch go on only where NAILS
   staged nothing in this boot (no session plan), where nothing was armed and
   nothing waits at `/run/nextroot`, or where a tree nobody armed sits there and
