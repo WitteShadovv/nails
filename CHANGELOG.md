@@ -2505,15 +2505,25 @@ of this changelog for that version becomes the release notes word for word, and
   off where its mount namespace is not PID 1's, or where it is PID 1 of a PID namespace of its own.
 - Activation refuses a job timeout of the last step's unit as long as the switch's (the two
   raced), a job timeout of `shutdown.target`, `umount.target` or `final.target` no longer than the
-  switch's, a loaded unit, an inactive one too, with an action that switches past the last step
-  or ends the switch in a forced reboot, kexec or halt instead of a power-off (`soft-reboot-force`,
+  switch's, and a job timeout of `soft-reboot.target` longer than systemd's own 30 minutes
+  (`switch-units`, `switch-timeout`). It refuses a unit that `soft-reboot.target`, the last step's
+  unit or those targets require, need active or bind to, a link in a `.requires/` directory
+  included, where that unit is not active, and a conflict of one of them: a start or a stop that
+  fails there would fail the switch before the last step runs, and the step, which never ran,
+  would not power off. And it refuses an action that switches past the last step or ends the
+  switch in a forced reboot, kexec or halt instead of a power-off (`soft-reboot-force`,
   `reboot-force`, `reboot-immediate`, `kexec-force`, `halt-force`, `halt-immediate`; systemd skips
-  the plain actions while a shutdown runs), other than the units that carry one as their packages
-  ship them (the step's unit, systemd's reboot, kexec and halt units, its measured boot steps
-  `systemd-pcr*` and `systemd-validatefs@`), and a job timeout of `soft-reboot.target` longer than
-  systemd's own 30 minutes (`switch-units`, `switch-timeout`). Activation asks PID 1 about the
-  switch's guards and units again after its last reload, which loads what a decoy process wrote
-  while the hidden root was built.
+  the plain actions while a shutdown runs) on a unit PID 1 could take it on during the switch: one
+  that runs, whose stop at the switch can fire it, and one PID 1 would start then by itself, as
+  the switch pulls it in, or a unit that runs starts it when it stops, fails or succeeds, upholds
+  or triggers it, or restarts and pulls it in. It judges a unit by what it does, not by its name:
+  systemd's reboot, kexec and halt units, and its measured boot steps (`systemd-pcr*`, systemd
+  262's `systemd-pcrosseparator.service` among them) where the machine did not boot measured,
+  pass, as nothing starts them during the switch. A measured boot step that runs, whose stop at
+  the switch reboots by force where it fails, refuses, and a drop-in that sets its action to
+  `poweroff-force` lets the activation go on. A start that a program or a person asks for during
+  the switch is not judged. Activation asks PID 1 about the switch's guards and units again after
+  its last reload, which loads what a decoy process wrote while the hidden root was built.
 - A hidden session whose PID 1 crashes now powers off (systemd 255 reboots), and a kernel panic in
   it reboots at once through the firmware. Before, a crash left the machine up with the session's
   memory live. A hang that is no panic, and an oops the kernel goes on after, still do. A crash
