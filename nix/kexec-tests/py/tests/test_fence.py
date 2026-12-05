@@ -77,6 +77,11 @@ class TargetsTest(unittest.TestCase):
         cell = LANE.cells["kexec-fence-f1"]
         for name in cell.required:
             self.assertTrue(attacks.applies(attacks.by_name(name), found), name)
+        limit = attacks.by_name("root-discard-max")
+        self.assertEqual(
+            attacks.render(limit, found),
+            "cat /sys/class/block/$(basename /dev/dm-1)/queue/discard_max_bytes",
+        )
 
     def test_a_stray_dm_device_in_the_guest_fails_the_dm_devices_row(self) -> None:
         # The row's expected names come from the host, so a device-mapper
