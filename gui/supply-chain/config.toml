@@ -521,6 +521,11 @@ version = "0.2.4"
 criteria = "safe-to-deploy"
 notes = "Not audited by this project, and no imported audit covers 0.2.4. It runs at build time only, through slint (the Slint toolkit the window draws with). It is built only for a system other than Linux. Exempted at this version only, so a new version needs an audit or a new exemption."
 
+[[exemptions.form_urlencoded]]
+version = "1.2.3"
+criteria = "safe-to-deploy"
+notes = "Not audited by this project, and no imported audit covers 1.2.3 (the imported audits stop at 1.2.2). It is in the window through slint (the Slint toolkit the window draws with), by way of url, and runs at build time through slint and slint-build (the Slint compiler that turns the window's markup into Rust). Exempted at this version only, so a new version needs an audit or a new exemption."
+
 [[exemptions.futures]]
 version = "0.3.34"
 criteria = "safe-to-deploy"
@@ -1252,9 +1257,9 @@ criteria = "safe-to-deploy"
 notes = "Not audited by this project, and no imported audit covers 1.1.13. It runs at build time only, through slint (the Slint toolkit the window draws with), and in the tests. Exempted at this version only, so a new version needs an audit or a new exemption."
 
 [[exemptions.pin-project-lite]]
-version = "0.2.17"
+version = "0.2.19"
 criteria = "safe-to-deploy"
-notes = "Not audited by this project, and no imported audit covers 0.2.17. It is in the window through slint (the Slint toolkit the window draws with), and in its tests. Exempted at this version only, so a new version needs an audit or a new exemption."
+notes = "Not audited by this project, and no imported audit covers 0.2.19. It is in the window through slint (the Slint toolkit the window draws with), and in its tests. Exempted at this version only, so a new version needs an audit or a new exemption."
 
 [[exemptions.pin-utils]]
 version = "0.1.1"
@@ -1782,9 +1787,9 @@ criteria = "safe-to-deploy"
 notes = "Not audited by this project, and no imported audit covers 0.0.4. No build of the window compiles it: it is in the lock only as an optional dependency in the graph of slint (the Slint toolkit the window draws with) that no feature the window uses turns on. Exempted at this version only, so a new version needs an audit or a new exemption."
 
 [[exemptions.url]]
-version = "2.5.8"
+version = "2.5.9"
 criteria = "safe-to-deploy"
-notes = "Not audited by this project, and no imported audit covers 2.5.8. It is in the window through slint (the Slint toolkit the window draws with), and runs at build time through slint (the Slint toolkit the window draws with) and slint-build (the Slint compiler that turns the window's markup into Rust). Exempted at this version only, so a new version needs an audit or a new exemption."
+notes = "Not audited by this project, and no imported audit covers 2.5.9. It is in the window through slint (the Slint toolkit the window draws with), and runs at build time through slint (the Slint toolkit the window draws with) and slint-build (the Slint compiler that turns the window's markup into Rust). Exempted at this version only, so a new version needs an audit or a new exemption."
 
 [[exemptions.usvg]]
 version = "0.48.1"
