@@ -6,9 +6,10 @@
 //! unloads the kernel unless the shutdown that kexecs into it is under way.
 //! An image left loaded would turn any later reboot into an entry.
 //!
-//! It is armed when logind reports `PreparingForShutdown` within
-//! [`ARM_WITHIN`] of its start; until then a SIGTERM, or no arming in time,
-//! unloads. Once armed, only a live logind that reports `false` again (the
+//! It is armed when it sees the shutdown under way ([`Seen::Preparing`]
+//! `true`: logind reports `PreparingForShutdown`, or systemd reports the
+//! system stopping) within [`ARM_WITHIN`] of its start; until then a
+//! SIGTERM, or no arming in time, unloads. Once armed, only a live logind that reports `false` again (the
 //! shutdown failed or was cancelled) unloads; a logind that stops answering,
 //! or a SIGTERM, means the shutdown is under way, and the guard leaves
 //! without an unload, or every entry would fall back to a plain reboot. Its

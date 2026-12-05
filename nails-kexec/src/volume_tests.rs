@@ -1,0 +1,57 @@
+// SPDX-FileCopyrightText: 2025-2026 WitteShadovv
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+use super::*;
+use nails_teardown::mountinfo::parse_mountinfo;
+
+const TABLE: &str = "\
+22 1 254:0 / / rw,relatime - ext4 /dev/mapper/root rw
+30 22 254:1 / /mnt/data rw,relatime - ext4 /dev/mapper/data rw
+31 30 0:40 / /mnt/data/run rw - tmpfs tmpfs rw
+32 22 254:0 /home /srv/home rw - ext4 /dev/mapper/root rw
+";
+
+fn dev(text: &str) -> DevNum {
+    DevNum::parse(text).expect("a device number")
+}
+
+#[test]
+fn the_volume_is_the_deepest_mount_above_the_program() {
+    let entries = parse_mountinfo(TABLE);
+    let file = Path::new("/mnt/data/usr/local/sbin/x");
+    let volume = find(&entries, file, dev("254:1")).expect("the volume");
+    assert_eq!(volume, Volume { root: PathBuf::from("/mnt/data"), dev: dev("254:1") });
+}
+
+#[test]
+fn a_program_on_the_system_root_a_bind_mount_or_another_device_is_refused() {
+    let entries = parse_mountinfo(TABLE);
+    let refused = |file: &str, number: &str| {
+        find(&entries, Path::new(file), dev(number)).expect_err("refused").id
+    };
+    assert_eq!(refused("/usr/local/sbin/x", "254:0"), "volume-mount");
+    assert_eq!(refused("/srv/home/x", "254:0"), "volume-mount");
+    assert_eq!(refused("/mnt/data/x", "254:7"), "volume-mount");
+    assert_eq!(refused("/mnt/data/run/x", "254:1"), "volume-mount");
+    assert_eq!(find(&[], Path::new("/x"), dev("1:1")).expect_err("no mount").id, "volume-mount");
+}
+
+#[test]
+fn settings_are_empty_without_a_file_and_read_with_one() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let root = nails_enter::kernel::open_root(dir.path()).expect("the root");
+    assert_eq!(settings(rustix::fd::AsFd::as_fd(&root)).expect("no file"), "");
+    std::fs::create_dir_all(dir.path().join("etc/nails")).expect("the folder");
+    std::fs::write(dir.path().join(SETTINGS), "accept-drive-log S1\n").expect("the file");
+    let text = settings(rustix::fd::AsFd::as_fd(&root)).expect("the file");
+    assert_eq!(text, "accept-drive-log S1\n");
+}
+
+#[test]
+fn the_init_program_is_read_from_beside_the_program() {
+    let dir = tempfile::tempdir().expect("a directory");
+    std::fs::write(dir.path().join("nails-init"), b"init").expect("the init");
+    assert_eq!(init_beside(&dir.path().join("prog")).expect("read"), b"init");
+    let missing = init_beside(&dir.path().join("sub/prog")).expect_err("none");
+    assert_eq!(missing.id, "init-missing");
+}

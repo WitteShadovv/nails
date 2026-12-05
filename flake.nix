@@ -78,15 +78,16 @@
         ./nails-base
         ./nails-cli
         ./nails-core
-        # nails-enter, nails-fence and nails-init are the kexec preview, and
-        # nails-oracle is a leaf CI tool: the binary links none of them, but
-        # cargo reads their manifests to resolve the workspace. Only the
-        # manifests are here, so editing their sources never rebuilds the
-        # binary.
+        # nails-enter, nails-fence, nails-init and nails-kexec are the kexec
+        # preview, and nails-oracle is a leaf CI tool: the binary links none
+        # of them, but cargo reads their manifests to resolve the workspace.
+        # Only the manifests are here, so editing their sources never rebuilds
+        # the binary.
         ./nails-enter/Cargo.toml
         ./nails-fence/Cargo.toml
         ./nails-forensics
         ./nails-init/Cargo.toml
+        ./nails-kexec/Cargo.toml
         ./nails-oracle/Cargo.toml
         ./nails-platform
         ./nails-session
@@ -231,6 +232,37 @@
         meta = old.meta // {
           description = "The PID 1 of the kexec preview's RAM disk, an unreleased preview";
           mainProgram = "nails-init";
+        };
+      });
+
+      # The kexec preview's development binary, built the same way from the
+      # release's source plus the crates it links. No release holds it.
+      nails-kexec = nails.overrideAttrs (old: {
+        pname = "nails-kexec";
+        src = lib.fileset.toSource {
+          root = ./.;
+          fileset = lib.fileset.unions [
+            sourceFileset
+            ./nails-enter
+            ./nails-fence
+            ./nails-kexec
+          ];
+        };
+        cargoBuildFlags = [
+          "--locked"
+          "--package"
+          "nails-kexec"
+          "--bin"
+          "nails-kexec"
+        ];
+        installPhase = ''
+          runHook preInstall
+          install -Dm755 target/${targetTriple}/release/nails-kexec $out/bin/nails-kexec
+          runHook postInstall
+        '';
+        meta = old.meta // {
+          description = "The kexec preview's development binary, an unreleased preview";
+          mainProgram = "nails-kexec";
         };
       });
 
@@ -449,6 +481,7 @@
           nails
           nails-e2e
           nails-init
+          nails-kexec
           nails-release
           nails-gui
           ;
