@@ -249,6 +249,56 @@ fn bpf<A: BpfAttr>(attr: &mut A) -> io::Result<libc::c_long> {
     Ok(ret)
 }
 
+/// `struct nvme_passthru_cmd` of `include/uapi/linux/nvme_ioctl.h`, an
+/// admin command and its reply.
+#[repr(C)]
+#[derive(Default)]
+struct NvmeAdmin {
+    opcode: u8,
+    flags: u8,
+    rsvd1: u16,
+    nsid: u32,
+    cdw2: u32,
+    cdw3: u32,
+    metadata: u64,
+    addr: u64,
+    metadata_len: u32,
+    data_len: u32,
+    cdw10: [u32; 6],
+    timeout_ms: u32,
+    result: u32,
+}
+
+const _: () = assert!(size_of::<NvmeAdmin>() == 72);
+
+/// Identify, the only NVMe admin command this crate sends: it reads what a
+/// controller says of itself, and opens no log the drive would count.
+pub const NVME_IDENTIFY: u8 = 0x06;
+
+/// Identify with CNS 01h on the NVMe controller open as `ctrl`
+/// (`NVME_IOCTL_ADMIN_CMD`): the controller's 4,096-byte data structure.
+#[allow(unsafe_code)]
+pub fn nvme_identify_controller(ctrl: BorrowedFd<'_>) -> io::Result<Vec<u8>> {
+    let mut page = vec![0u8; 4096];
+    let mut cmd = NvmeAdmin {
+        opcode: NVME_IDENTIFY,
+        addr: page.as_mut_ptr() as u64,
+        data_len: 4096,
+        cdw10: [1, 0, 0, 0, 0, 0],
+        ..NvmeAdmin::default()
+    };
+    let request = opcode::read_write::<NvmeAdmin>(b'N', 0x41);
+    // SAFETY: `cmd` is a `struct nvme_passthru_cmd` whose `addr` and
+    // `data_len` name `page`, 4,096 bytes this function owns for the whole
+    // call, into which the controller's reply is written, and nothing else.
+    let ret = unsafe { libc::ioctl(ctrl.as_raw_fd(), request as _, std::ptr::from_mut(&mut cmd)) };
+    match ret {
+        0 => Ok(page),
+        n if n < 0 => Err(io::Error::last_os_error()),
+        status => Err(io::Error::other(format!("NVMe status {status:#x}"))),
+    }
+}
+
 /// `kexec_file_load(2)`: load the kernel open as `kernel` with the initrd
 /// open as `initrd` and the command line `cmdline`, for a later kexec.
 /// `None` passes -1, which only a probe wants: the kernel checks whether
