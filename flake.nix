@@ -78,10 +78,12 @@
         ./nails-base
         ./nails-cli
         ./nails-core
-        # nails-fence and nails-init are the kexec preview, and nails-oracle
-        # is a leaf CI tool: the binary links none of them, but cargo reads
-        # their manifests to resolve the workspace. Only the manifests are
-        # here, so editing their sources never rebuilds the binary.
+        # nails-enter, nails-fence and nails-init are the kexec preview, and
+        # nails-oracle is a leaf CI tool: the binary links none of them, but
+        # cargo reads their manifests to resolve the workspace. Only the
+        # manifests are here, so editing their sources never rebuilds the
+        # binary.
+        ./nails-enter/Cargo.toml
         ./nails-fence/Cargo.toml
         ./nails-forensics
         ./nails-init/Cargo.toml

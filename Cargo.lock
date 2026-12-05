@@ -1236,6 +1236,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "nails-enter"
+version = "0.3.0-rc.3"
+dependencies = [
+ "libc",
+ "nails-fence",
+ "nails-teardown",
+ "proptest",
+ "rustix",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "nails-fence"
 version = "0.3.0-rc.3"
 dependencies = [

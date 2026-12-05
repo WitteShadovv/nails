@@ -4,6 +4,7 @@ members = [
     "nails-base",
     "nails-cli",
     "nails-core",
+    "nails-enter",
     "nails-fence",
     "nails-forensics",
     "nails-init",

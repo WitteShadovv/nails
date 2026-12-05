@@ -1,9 +1,9 @@
 // SPDX-FileCopyrightText: 2025-2026 WitteShadovv
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! The rules of the kexec preview's core crates, `nails-fence` and
-//! `nails-init`, as tests: one mechanism for every rule, so a change to a rule
-//! is a change to this file.
+//! The rules of the kexec preview's core crates, `nails-fence`, `nails-init`
+//! and the entry's decoy side `nails-enter`, as tests: one mechanism for every
+//! rule, so a change to a rule is a change to this file.
 //!
 //! - Each crate depends on its allowlist only, and defines no cargo feature
 //!   and no build script: the binary that is tested is the one that runs.
@@ -44,6 +44,21 @@ const CORES: &[Core] = &[
         name: "nails-init",
         dependencies: &["libc", "nails-fence", "rustix"],
         budget: 1_500,
+    },
+    // The entry's decoy side reads nails-teardown's leaf modules (the
+    // mountinfo parser, the process and shell readers, the bounded tool
+    // runner and the access-time rule) until they move, and serde_json for
+    // busctl's JSON output.
+    Core {
+        name: "nails-enter",
+        dependencies: &[
+            "libc",
+            "nails-fence",
+            "nails-teardown",
+            "rustix",
+            "serde_json",
+        ],
+        budget: 1_900,
     },
 ];
 
