@@ -206,6 +206,7 @@ class SelectTest(unittest.TestCase):
             "nix/e2e-tests/fixtures/indicators.json",
             "nix/distro-tests/probe/fedora-44-enforcing.json",
             "nix/kexec-tests/py/nails_kexec/attacks.py",
+            "nix/kexec-tests/py/nails_kexec/conf.py",
             "nix/kexec-tests/cells.json",
         ):
             with self.subTest(path=path):
