@@ -1,0 +1,104 @@
+// SPDX-FileCopyrightText: 2025-2026 WitteShadovv
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! The unload guard: a process of its own, started from the same memory
+//! copy of the program before the final load and holding no key, that
+//! unloads the kernel unless the shutdown that kexecs into it is under way.
+//! An image left loaded would turn any later reboot into an entry.
+//!
+//! It is armed when logind reports `PreparingForShutdown` within
+//! [`ARM_WITHIN`] of its start; until then a SIGTERM, or no arming in time,
+//! unloads. Once armed, only a live logind that reports `false` again (the
+//! shutdown failed or was cancelled) unloads; a logind that stops answering,
+//! or a SIGTERM, means the shutdown is under way, and the guard leaves
+//! without an unload, or every entry would fall back to a plain reboot. Its
+//! decision ([`decide`]) is a function of what it saw. When an unload fails,
+//! or leaves an image loaded, the guard powers off: the image's RAM disk
+//! holds the keys by then.
+
+use std::io;
+use std::time::Duration;
+
+/// How long logind has to report the shutdown.
+pub const ARM_WITHIN: Duration = Duration::from_secs(10);
+
+/// How often the guard looks.
+pub const POLL: Duration = Duration::from_millis(100);
+
+/// What the guard saw in one look.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Seen {
+    /// logind answered `PreparingForShutdown`.
+    Preparing(bool),
+    /// logind did not answer.
+    NoAnswer,
+    /// A SIGTERM arrived.
+    Term,
+}
+
+/// What the guard does next.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Act {
+    /// Look again.
+    Wait,
+    /// Unload the image.
+    Unload,
+    /// Leave: the shutdown is under way.
+    Leave,
+}
+
+/// The guard's next act, and whether it is armed, after it saw `seen`,
+/// `elapsed` after its start, armed or not.
+pub fn decide(armed: bool, elapsed: Duration, seen: Seen) -> (bool, Act) {
+    let late = elapsed >= ARM_WITHIN;
+    match (armed, seen) {
+        (true, Seen::Preparing(false)) => (true, Act::Unload),
+        (true, Seen::NoAnswer | Seen::Term) => (true, Act::Leave),
+        (_, Seen::Preparing(true)) => (true, Act::Wait),
+        (false, Seen::Term) => (false, Act::Unload),
+        (false, Seen::Preparing(false) | Seen::NoAnswer) if late => (false, Act::Unload),
+        (false, _) => (false, Act::Wait),
+    }
+}
+
+/// How the guard ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum End {
+    /// It left the image for the shutdown.
+    Left,
+    /// It unloaded the image, and none is loaded.
+    Unloaded,
+    /// The unload failed or left an image: power off.
+    PowerOff,
+}
+
+/// Watch until the guard leaves or unloads: `look` sees, `unload` unloads,
+/// `loaded` reads whether an image is loaded, `clock` tells the time since
+/// the start and `pause` waits between looks.
+pub fn watch(
+    mut look: impl FnMut() -> Seen,
+    unload: impl FnOnce() -> io::Result<()>,
+    loaded: impl FnOnce() -> io::Result<bool>,
+    clock: impl Fn() -> Duration,
+    pause: impl Fn(),
+) -> End {
+    let mut armed = false;
+    loop {
+        let (now_armed, act) = decide(armed, clock(), look());
+        armed = now_armed;
+        match act {
+            Act::Wait => pause(),
+            Act::Leave => return End::Left,
+            Act::Unload => {
+                return match unload().and_then(|()| loaded()) {
+                    Ok(false) => End::Unloaded,
+                    Ok(true) | Err(_) => End::PowerOff,
+                };
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "guard_tests.rs"]
+mod tests;
