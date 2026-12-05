@@ -39,6 +39,8 @@
 //! | a Nix system profile: `nix/var/nix/profiles/system/kernel` and `kernel-modules/lib/modules/<release>` | [`kernel`] | the layout `nixos-rebuild` has kept for a decade |
 //! | the x86 boot protocol's header: `HdrS` at 0x202, `kernel_version` at 0x20E | [`kernel`] | `Documentation/arch/x86/boot.rst`, unchanged since protocol 2.00 |
 //! | `/sys/kernel/security/lockdown`: the active mode in brackets | [`kernel`] | `Documentation/ABI/testing/sysfs-kernel-security`-style text since Linux 5.4 |
+//! | depmod's `modules.dep`, `modules.alias`, `modules.softdep`, `modules.builtin` and `modules.builtin.modinfo` | [`modules`] | depmod(8) and modules.dep(5); resolved as kmod's modprobe resolves them, checked against kmod 31 on the harness's two kernels |
+//! | the `driver/module` link of a device in `/sys/devices` | [`modules`] | stable ABI (`Documentation/ABI/stable/sysfs-module`) |
 
 #![cfg_attr(
     not(test),
@@ -55,6 +57,7 @@
 
 pub mod kernel;
 pub mod memfd;
+pub mod modules;
 
 use std::fmt;
 
