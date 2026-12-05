@@ -35,8 +35,10 @@ CELLS_JSON = REPO_ROOT / "nix" / "kexec-tests" / "cells.json"
 ATTR_PREFIX = ".#legacyPackages.x86_64-linux.kexec.fence"
 #: How many cells a rotating run takes.
 ROTATING = 4
-#: Each cell's own timeout (fence-lane.nix's globalTimeout), in seconds.
+#: Each cell's own timeout (fence-lane.nix's globalTimeout), in seconds, and
+#: a flow cell's (flow-lane.nix's: two boots of the decoy and a cold one).
 TIMEOUT = 1200
+FLOW_TIMEOUT = 2400
 
 
 class PlanError(Exception):
@@ -44,10 +46,12 @@ class PlanError(Exception):
 
 
 def cells(path: Path = CELLS_JSON) -> list[str]:
-    """The names of the lane's built cells, sorted: every cell, stop and end
-    of ``cells.json`` but a stop marked pending."""
+    """The names of the lane's built cells, sorted: every cell, stop, end and
+    flow of ``cells.json`` but a stop marked pending."""
     lane = json.loads(path.read_text(encoding="utf-8"))
-    names = list(lane["cells"]) + list(lane.get("ends", {}))
+    names = (
+        list(lane["cells"]) + list(lane.get("ends", {})) + list(lane.get("flows", {}))
+    )
     names += [n for n, raw in lane.get("stops", {}).items() if not raw.get("pending")]
     return sorted(names)
 
@@ -117,7 +121,10 @@ def _run(args: argparse.Namespace) -> int:
         retries=args.retries,
         log_dir=args.log_dir,
         report=_reporter(args),
-        timeouts={cell: TIMEOUT for cell in selected},
+        timeouts={
+            cell: FLOW_TIMEOUT if cell.startswith("kexec-flow-") else TIMEOUT
+            for cell in selected
+        },
         limit=limit,
     )
 

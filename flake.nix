@@ -461,6 +461,7 @@
       kexecTests = import ./nix/kexec-tests {
         inherit pkgs nixpkgs;
         init = nails-init;
+        kexec = nails-kexec;
       };
       e2eTestMetadata = {
         # Research spikes and soak tests build as `e2e.<name>` but are not

@@ -60,6 +60,9 @@ BREACH_PHASE = "breach"
 #: The phase of a flow cell from the trigger to the decoy's last userspace
 #: instant.
 DECOY_DOWN_PHASE = "decoy-down"
+#: The phase of a flow cell from the decoy's first instruction to the
+#: trigger: the decoy's own boot and the test's setup, never judged.
+DECOY_UP_PHASE = "decoy-up"
 #: QEMU's reason for a guest power-off.
 GUEST_SHUTDOWN = "guest-shutdown"
 #: The end of a run that must halt in a kernel panic, which the harness saw.
@@ -150,7 +153,7 @@ def judge(
             )
     phases = [STRICT_PHASE] + ([BREACH_PHASE] if expect.breach else [])
     if decoy_down is not None:
-        phases.insert(0, DECOY_DOWN_PHASE)
+        phases[:0] = [DECOY_UP_PHASE, DECOY_DOWN_PHASE]
     if reads.phases != phases:
         verdict.errors.append(f"the window had the phases {reads.phases}, not {phases}")
     for drive in reads.drives:

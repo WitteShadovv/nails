@@ -268,7 +268,10 @@ class RuleTest(unittest.TestCase):
     def test_the_decoy_down_phase_is_judged_by_the_control(self) -> None:
         reads = self.reads(root__strict=[], **{"root__decoy-down": [(0, 4096)]})
         reads.drives = ["hidden", "other", "root"]
-        reads.phases = ["decoy-down", "strict"]
+        reads.phases = ["decoy-up", "decoy-down", "strict"]
+        for each in reads.drives:
+            # The decoy's own boot writes anywhere, and is never judged.
+            reads.ranges[(each, "decoy-up")] = [(0, 1 << 20)]
         reads.ranges[("hidden", "decoy-down")] = []
         reads.ranges[("other", "decoy-down")] = []
         reads.unmaps_before["root"] = reads.unmaps_after["root"] = (0, 0)
@@ -290,6 +293,8 @@ class RuleTest(unittest.TestCase):
         self.assertIn(
             "was not live", self.judge(reads, expect, decoy_down=ok).errors[0]
         )
+        reads.phases = ["decoy-down", "strict"]
+        self.assertIn("phases", self.judge(reads, expect, decoy_down=ok).errors[0])
 
     def test_window_errors_fail_the_run(self) -> None:
         reads = self.reads()

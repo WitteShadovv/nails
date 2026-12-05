@@ -18,7 +18,7 @@ from typing import Any
 LAYOUT = Path(__file__).resolve().parent.parent.parent / "layout.json"
 
 #: What a partition, or a disk with no partition table, may hold.
-CONTENTS = ("hidden", "decoy-ext4", "decoy-swap")
+CONTENTS = ("hidden", "decoy-ext4", "decoy-swap", "esp", "decoy-root")
 #: The sectors GPT keeps at the end of a disk for its backup header and table.
 GPT_TAIL = 33
 #: Partitions start on a 1 MiB boundary.
