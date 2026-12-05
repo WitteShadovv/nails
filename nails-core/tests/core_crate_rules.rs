@@ -14,6 +14,10 @@
 //! - Each crate stays within its code-line budget. A budget only goes down,
 //!   unless the commit that raises it says why.
 //!
+//! Two rules cover the entry's decoy side, `nails-enter` and the development
+//! binary `nails-kexec`: the identifiers of the refusals `activate` can give
+//! are pinned, and no text either crate holds names what the entry is for.
+//!
 //! A code line is a line that is neither blank nor a `//` comment, as
 //! `scripts/check-line-count.sh` counts them. Production code is what a
 //! release would build: not a test file (`tests.rs`, `tests_*.rs`,
@@ -379,5 +383,211 @@ fn the_only_nvme_admin_command_is_identify() {
         builds.len(),
         1,
         "one NVMe admin command is built: {builds:?}"
+    );
+}
+
+/// The decoy side of the entry: the crates whose texts `activate` prints.
+const DECOY_SIDE: &[&str] = &["nails-enter", "nails-kexec"];
+
+/// Every refusal identifier `activate` and the other verbs can give. A new
+/// refusal adds its identifier here, and a removed one takes it out.
+const REFUSAL_IDS: &[&str] = &[
+    "cancel",
+    "cancelled",
+    "close",
+    "close-align",
+    "copy",
+    "crash-collector",
+    "crash-kernel",
+    "crash-reporter",
+    "crypt-cipher",
+    "crypt-feature",
+    "crypt-iv",
+    "crypt-keyring",
+    "deactivate",
+    "drive",
+    "drive-log",
+    "emergency",
+    "end",
+    "guard",
+    "init-missing",
+    "init-version",
+    "kept-check",
+    "kernel-header",
+    "kernel-lockdown",
+    "kernel-modules",
+    "kernel-release",
+    "kernel-storage",
+    "kernel-unreadable",
+    "kexec-disabled",
+    "kexec-limit",
+    "kexec-load",
+    "kexec-loaded",
+    "kexec-unload",
+    "load-kexec",
+    "memory",
+    "module-missing",
+    "module-name",
+    "module-unreadable",
+    "not-confirmed",
+    "nvme-other",
+    "platform",
+    "root",
+    "settings-line",
+    "settings-unreadable",
+    "shutdown-blockers",
+    "signals",
+    "stack-disk",
+    "stack-not-crypt",
+    "stack-unreadable",
+    "tools",
+    "unreadable",
+    "vmd",
+    "volume-mount",
+    "watchdog",
+];
+
+/// Words no text of the decoy side may hold, in any case: what the entry is
+/// for, and the tool's name.
+const DENIED: &[&str] = &["other system", "hidden", "protected", "written", "nails"];
+
+/// The decoy side's string literals that are no text it prints, each with
+/// why.
+const NOT_PRINTED: &[&str] = &[
+    // The configuration's file name inside the RAM disk.
+    "nails.conf",
+    // The settings file's path in the volume, read and never named.
+    "etc/nails/kexec.conf",
+    // The power-off hook's path in the volume's system, written into the
+    // configuration.
+    "/etc/systemd/system-shutdown/nails-power-off",
+    // The file name of the init program beside this one, which is read.
+    "nails-init",
+    // A kept check's identifier, pinned against nails-core's registry, whose
+    // checks and texts are the soft-reboot entry's.
+    "hidden-volume",
+];
+
+/// The production files of the decoy side.
+fn decoy_side_files() -> Vec<PathBuf> {
+    let mut files = Vec::new();
+    for crate_dir in DECOY_SIDE {
+        let dir = workspace_root().join(crate_dir).join("src");
+        files.extend(
+            rust_files(&dir)
+                .into_iter()
+                .filter(|path| !is_test_file(path)),
+        );
+    }
+    files
+}
+
+/// The string literals of `text`, outside comments and character literals.
+fn string_literals(text: &str) -> Vec<String> {
+    let mut found = Vec::new();
+    for line in text.lines() {
+        let mut chars = line.chars().peekable();
+        while let Some(c) = chars.next() {
+            match c {
+                '/' if chars.peek() == Some(&'/') => break,
+                '\'' => {
+                    let rest: String = chars.clone().take(3).collect();
+                    let skip = if rest.starts_with('\\') {
+                        rest.find('\'').map_or(0, |end| end + 1).max(3)
+                    } else if rest.chars().nth(1) == Some('\'') {
+                        2
+                    } else {
+                        0
+                    };
+                    for _ in 0..skip {
+                        chars.next();
+                    }
+                }
+                '"' => {
+                    let mut literal = String::new();
+                    while let Some(c) = chars.next() {
+                        match c {
+                            '\\' => literal.extend(chars.next()),
+                            '"' => break,
+                            c => literal.push(c),
+                        }
+                    }
+                    found.push(literal);
+                }
+                _ => {}
+            }
+        }
+    }
+    found
+}
+
+/// The identifiers passed to `Refusal::new` in `text`.
+fn refusal_ids(text: &str) -> Vec<String> {
+    text.split("Refusal::new(")
+        .skip(1)
+        .filter_map(|after| {
+            string_literals(after.trim_start().lines().next()?)
+                .into_iter()
+                .next()
+        })
+        .collect()
+}
+
+/// `activate`'s refusals keep their identifiers, which tests, the harness
+/// and the operator's notes match on, and each is listed once.
+#[test]
+fn kexec_refusal_ids_are_pinned() {
+    let mut found = BTreeSet::new();
+    for path in decoy_side_files() {
+        let text = std::fs::read_to_string(&path).expect("a source file");
+        found.extend(refusal_ids(&text));
+    }
+    let pinned: BTreeSet<String> = REFUSAL_IDS.iter().map(|id| id.to_string()).collect();
+    assert_eq!(
+        pinned.len(),
+        REFUSAL_IDS.len(),
+        "an identifier is pinned twice"
+    );
+    assert_eq!(found, pinned, "the refusal identifiers changed");
+}
+
+/// No text the decoy side holds names what the entry is for: the decoy's
+/// terminal, logs and process list are the decoy's.
+#[test]
+fn decoy_visible_strings_name_nothing_denied() {
+    let mut named = Vec::new();
+    for path in decoy_side_files() {
+        let text = std::fs::read_to_string(&path).expect("a source file");
+        for literal in string_literals(&text) {
+            let lower = literal.to_lowercase();
+            if NOT_PRINTED.contains(&literal.as_str()) {
+                continue;
+            }
+            if let Some(word) = DENIED.iter().find(|word| lower.contains(*word)) {
+                named.push(format!("{}: {literal:?} holds {word:?}", relative(&path)));
+            }
+        }
+    }
+    assert!(named.is_empty(), "{named:#?}");
+}
+
+#[test]
+fn the_string_scanner_sees_literals_and_skips_comments_and_characters() {
+    let text = "let a = \"one \\\"two\\\"\"; // \"comment\"\n\
+                let b = '\"'; let c = '\\''; let d: &'a str = \"three\";\n\
+                Refusal::new(\n    \"an-id\", \"a text\");\n";
+    assert_eq!(
+        string_literals(text),
+        ["one \"two\"", "three", "an-id", "a text"]
+    );
+    assert_eq!(refusal_ids(text), ["an-id"]);
+    let denied = string_literals("say(\"the Hidden one\")")
+        .into_iter()
+        .next()
+        .expect("one");
+    assert!(
+        DENIED
+            .iter()
+            .any(|word| denied.to_lowercase().contains(word))
     );
 }

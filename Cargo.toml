@@ -8,6 +8,7 @@ members = [
     "nails-fence",
     "nails-forensics",
     "nails-init",
+    "nails-kexec",
     "nails-oracle",
     "nails-platform",
     "nails-session",

@@ -1,0 +1,39 @@
+// SPDX-FileCopyrightText: 2025-2026 WitteShadovv
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+use super::*;
+
+#[test]
+fn only_output_words_are_carried() {
+    let line = "BOOT_IMAGE=/k init=/nix/store/x/init quiet loglevel=4 console=ttyS0,115200 \
+                nvme_core.default_ps_max_latency_us=0 mitigations=off";
+    let dropped = [
+        "BOOT_IMAGE=/k",
+        "init=/nix/store/x/init",
+        "nvme_core.default_ps_max_latency_us=0",
+        "mitigations=off",
+    ];
+    assert_eq!(dropped_words(line), dropped);
+}
+
+#[test]
+fn options_lines_are_listed_for_the_ram_disk_modules_only() {
+    let text = "# x\noptions nvme-core default_ps_max_latency_us=0\noptions kvm nx=1\n\
+                blacklist nvme\noptions dm_crypt x=1\n";
+    let modules = ["nvme_core".to_string(), "dm-crypt".to_string()];
+    let listed = ["options nvme-core default_ps_max_latency_us=0", "options dm_crypt x=1"];
+    assert_eq!(module_options(text, &modules), listed);
+    let dir = tempfile::tempdir().expect("a directory");
+    std::fs::write(dir.path().join("b.conf"), "options dm_crypt b=1\n").expect("b");
+    std::fs::write(dir.path().join("a.conf"), "options dm_crypt a=1\n").expect("a");
+    std::fs::write(dir.path().join("c.txt"), "options dm_crypt c=1\n").expect("c");
+    let dirs = [dir.path().to_str().expect("a path"), "/nonexistent-dir"];
+    let found = options_in(&dirs, &modules).expect("read");
+    assert_eq!(found, ["options dm_crypt a=1", "options dm_crypt b=1"]);
+}
+
+#[test]
+fn module_names_come_from_the_file_names() {
+    let paths = ["kernel/drivers/block/virtio_blk.ko.xz".to_string(), "x/dm-crypt.ko".to_string()];
+    assert_eq!(module_names(&paths), ["virtio_blk", "dm-crypt"]);
+}
