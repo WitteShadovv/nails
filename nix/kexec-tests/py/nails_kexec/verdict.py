@@ -20,7 +20,14 @@ A run fails when any of these fails, and an oracle error fails it too:
 5. QEMU's shutdown reason is the one the run expects: ``guest-shutdown``, or
    a kernel panic the harness saw for a run that must halt there.
 6. The unmap counters of every drive are the same at the window's end as at
-   its start.
+   its start, and a drive without them is an oracle error. Of the buses the
+   cells use, QEMU counts unmaps only on its SCSI disk (behind virtio-scsi
+   or usb-storage): virtio-blk and NVMe pass a discard on without counting
+   it, and an SD card erases with plain writes. So this rule sees a trim
+   only on a SCSI drive. On the other buses a trim inside the hidden data
+   area is a dirty range the extent allows, and the attack table's
+   ``root-discard`` and ``root-discard-max`` rows carry the property
+   instead: nails-root takes no discard.
 7. No canary token of the run is on any drive, nor in the plaintext of an
    encrypted decoy volume opened on the host.
 

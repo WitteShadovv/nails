@@ -14,6 +14,8 @@ from nails_kexec.bitmaps import Image
 
 from .fakes import FakeQmp, FakeTools, drive
 
+COUNTERS = ("unmap_operations", "unmap_bytes")
+
 
 def window(tools: FakeTools, log: list[str]) -> bitmaps.Window:
     ticks = iter(range(10_000))
@@ -244,10 +246,20 @@ class ParseTest(unittest.TestCase):
     def test_unmaps(self) -> None:
         stats = [
             {"device": "d", "stats": {"unmap_operations": 2, "unmap_bytes": 8192}},
-            {"device": "", "node-name": "#n", "stats": {}},
+            {"device": "", "node-name": "#n", "stats": dict.fromkeys(COUNTERS, 0)},
             {"device": "", "stats": {}},
         ]
         self.assertEqual(bitmaps.unmaps(stats), {"d": (2, 8192), "#n": (0, 0)})
+
+    def test_a_drive_without_both_counters_is_left_out(self) -> None:
+        # The verdict then fails the run with an oracle error for it, where
+        # a counter read as 0 would let a discard pass unseen.
+        stats: list[dict[str, Any]] = [
+            {"device": "hidden", "stats": {"unmap_operations": 0}},
+            {"device": "other", "stats": {"unmap_bytes": 0}},
+            {"device": "third"},
+        ]
+        self.assertEqual(bitmaps.unmaps(stats), {})
 
 
 class DriverQmpTest(unittest.TestCase):

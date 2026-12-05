@@ -237,6 +237,14 @@ class RuleTest(unittest.TestCase):
         reads.unmaps_after = {"hidden": (0, 0)}
         found = self.judge(reads, verdict.Expect("hidden", EXTENT))
         self.assertEqual(found.errors, ["other: no unmap counters"])
+        # A reply without the counters is no reply of zeros.
+        reads.unmaps_after = bitmaps.unmaps(
+            [{"device": "hidden", "stats": {}}, {"device": "other"}]
+        )
+        found = self.judge(reads, verdict.Expect("hidden", EXTENT))
+        self.assertEqual(
+            found.errors, ["hidden: no unmap counters", "other: no unmap counters"]
+        )
 
     def test_canaries_found_or_not_scanned_fail(self) -> None:
         reads = self.reads()
