@@ -12,18 +12,21 @@
 //! after 30 s, so an orderly end that hangs still ends soon; a unit that
 //! will not stop is killed after 10 s. Sleep and hibernation are off, no
 //! hardware watchdog runs during the session or resets a shutdown that
-//! hangs, Ctrl+Alt+Del powers off, SysRq allows only sync, remount
-//! read-only and power-off, and kexec stays disabled. The lid powers off
-//! on battery and on mains; a docked lid keeps logind's default, which
-//! ignores it, since a lid shut at entry would otherwise end the session.
+//! hangs, Ctrl+Alt+Del powers off, and kexec stays disabled. SysRq allows
+//! only sync, remount read-only, and power-off and reboot, which share one
+//! bit: whoever is at the keyboard can reboot at once with SysRq+B, as with
+//! a reset button. The lid powers off on battery and on mains; a docked lid
+//! keeps logind's default, which ignores it, since a lid shut at entry would
+//! otherwise end the session.
 //!
 //! Units are masked for two reasons. Some would only make noise against the
 //! fence, which refuses what they would write or ask of a disk: firmware
 //! updates, SMART polling, crash dumps, multipath. Others keep state the
-//! fence cannot see: cron, anacron and at run inherited jobs, and every
-//! timer of the system's and the users' managers (`timers.target` is masked
-//! for both, and no timer is wanted again), jobs that may copy files to
-//! other machines; fprintd and bolt write enrolment records into the
+//! fence cannot see: cron, anacron and at run inherited jobs, and so do the
+//! timers that `timers.target` starts for the system's and the users'
+//! managers (it is masked for both; a timer another unit wants, such as
+//! sysstat's collector, still runs), jobs that may copy files to other
+//! machines; fprintd and bolt write enrolment records into the
 //! fingerprint reader and the Thunderbolt controller. A hidden root's
 //! `/etc/systemd/user` outranks `/run/systemd/user`, so a system that
 //! installs `timers.target` there must mask it itself.
