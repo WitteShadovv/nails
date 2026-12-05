@@ -67,7 +67,9 @@ pub struct Disk {
 
 /// One crypt layer, mapped on the layer below it.
 pub struct Crypt {
-    /// Its first sector on the layer below.
+    /// The target's own first sector in its device-mapper table, which the
+    /// kernel takes only as 0. Where the layer lies on the layer below is
+    /// the offset word of its parameters.
     pub start: u64,
     /// Its length.
     pub len: u64,
