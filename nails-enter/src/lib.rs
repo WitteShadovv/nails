@@ -45,6 +45,7 @@
 //! | an NVMe namespace's `device` link to its controller (or to its subsystem, whose `nvme<n>` entries are its controllers), the controller's `dev`; Identify Controller's SN, MN and LPA bit 4 | [`drive`] | stable ABI (`Documentation/ABI/testing/sysfs-class-nvme`); the Identify layout is the NVMe base specification's |
 //! | `/sys/bus/pci/devices/<address>/class` and `driver`, a driver's `unbind` | [`netdma`] | stable ABI (`Documentation/ABI/testing/sysfs-bus-pci`) |
 //! | `kexec_file_load(2)` (through nails-fence) with `KEXEC_FILE_UNLOAD`, and `/sys/kernel/kexec_loaded` | [`load`] | stable ABI; the flag is `kernel/ksysfs.c`'s since Linux 2.6 |
+//! | `umount(2)`, `DM_DEV_REMOVE` (through nails-fence), `O_DIRECT` reads aligned to `queue/logical_block_size` | [`close`] | stable ABI |
 //! | the initramfs format: "newc" cpio archives, one after another, unpacked by the kernel into its root file system | [`cpio`], [`initrd`] | `Documentation/driver-api/early-userspace/buffer-format.rst`, unchanged since Linux 2.6 |
 //! | `finit_module(2)` with `MODULE_INIT_COMPRESSED_FILE`, which nails-init passes for a compressed module | [`initrd`] | stable ABI since Linux 5.17, with `CONFIG_MODULE_DECOMPRESS` |
 
@@ -61,6 +62,7 @@
     )
 )]
 
+pub mod close;
 pub mod cpio;
 pub mod drive;
 pub mod initrd;
