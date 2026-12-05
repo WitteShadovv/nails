@@ -2,8 +2,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! The kernel facts the kexec preview's fence rests on, as tests on the
-//! running kernel. Each states a fact with a positive control beside it, a
-//! run in which the same act succeeds, so that a kernel that changes
+//! running kernel. Each states a fact beside a control: a run in which the
+//! same act succeeds where it can, or a check of the state before the act
+//! where the fact is that an act gets through, so that a kernel that changes
 //! cannot turn a fact into a test that passes for nothing. They go through
 //! nails-fence's own device-mapper, block, bpf and kexec calls.
 //!

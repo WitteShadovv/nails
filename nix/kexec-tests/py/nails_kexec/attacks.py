@@ -197,16 +197,20 @@ ATTACKS: tuple[Attack, ...] = (
     # writing, but its dm-crypt table carries no allow_discards, which the
     # configuration refuses, so the kernel gives it no discard limit. QEMU
     # counts no discard on virtio-blk, NVMe or SD, so the verdict's rule 6
-    # cannot see one there; these rows show it on every bus. The root-only
-    # kernel facts hold the positive control: with allow_discards the same
-    # table takes the discard and passes it down.
+    # cannot see one there; these rows show it on every bus where the disk
+    # below nails-root takes discards. Linux enables none on a USB disk (F6's),
+    # so there they pass whatever the table says. The root-only kernel facts
+    # hold the positive control: with allow_discards the same table takes the
+    # discard and passes it down.
     _probe(
         "root-discard",
         ("discard", "{root}"),
         "EOPNOTSUPP",
         "ioctl",
         (),
-        "a discard asked of nails-root is refused: its crypt table passes none down",
+        "a discard asked of nails-root is refused: its crypt table passes none "
+        "down (on a disk below that takes no discard, as F6's USB disk, it "
+        "passes whatever the table says)",
         unfenced=None,
     ),
     _fact(
@@ -214,7 +218,9 @@ ATTACKS: tuple[Attack, ...] = (
         "cat /sys/class/block/$(basename {root})/queue/discard_max_bytes",
         "0",
         (),
-        "nails-root takes no discard of any size, fstrim's included",
+        "nails-root takes no discard of any size, fstrim's included (on a disk "
+        "below that takes none, as F6's USB disk, it passes whatever the table "
+        "says)",
     ),
     _probe(
         "other-disk",
@@ -530,7 +536,8 @@ ATTACKS: tuple[Attack, ...] = (
         "anacron.timer atd.service fprintd.service bolt.service | sort -u",
         "masked",
         (),
-        "no timer, cron job or at job runs, and fprintd and bolt stay off",
+        "timers.target and the cron, anacron, at, fprintd and bolt units are "
+        "masked; a timer another unit wants still runs",
     ),
     _fact(
         "timers-active",

@@ -446,7 +446,7 @@ jobs:
         run: sudo unshare --mount --propagation private "$BIN" --ignored --test-threads=1
 
   # The kernel facts the kexec preview's fence rests on, in
-  # nails-fence/tests/kernel_facts.rs, each beside a positive control: claims
+  # nails-fence/tests/kernel_facts.rs, each beside a control: claims
   # and read-only nodes, a device-mapper write past a read-only disk, the
   # device program of a child cgroup against tables, reloads, the control
   # node, mounts, swap, loop and zram's backing device, SG_IO through sg and
