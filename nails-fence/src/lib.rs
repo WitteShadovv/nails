@@ -33,6 +33,7 @@
 //! | `BLKROSET`, `BLKROGET`, `BLKGETSIZE64`, `BLKRRPART` | [`sys`] | stable ABI. `BLKROSET` only warns at the bio layer since about 5.18, so it is a belt, never the fence |
 //! | `bpf(2)`: `BPF_PROG_LOAD` of a `BPF_PROG_TYPE_CGROUP_DEVICE` program, `BPF_PROG_ATTACH` with `BPF_F_ALLOW_MULTI` | [`program`] | stable ABI (`include/uapi/linux/bpf.h`) |
 //! | `NVME_IOCTL_ADMIN_CMD` with Identify (06h, CNS 01h) on an NVMe controller, the only admin command sent | [`sys`] | stable ABI (`include/uapi/linux/nvme_ioctl.h`); the Identify Controller layout is the NVMe base specification's |
+//! | `syslog(2)` with `SYSLOG_ACTION_CLEAR` | [`sys`] | stable ABI (`include/linux/syslog.h`) |
 //! | `kexec_file_load(2)`, whose permission check (`kexec_load_disabled`, `CAP_SYS_BOOT`) comes before it reads a descriptor | [`sys`] | stable ABI; the order of the checks is `kernel/kexec_file.c`'s and is tested by the root kernel facts |
 //! | the kernel command-line words of [`cmdline::HIDDEN`] and `/proc/cmdline` | [`cmdline`] | documented in `Documentation/admin-guide/kernel-parameters.txt`; `luks=`, `fstab=`, `systemd.gpt_auto=` and `systemd.restore_state=` in systemd's manuals |
 //! | `/proc/devices`: the two sections, `<major> <name>` per line | [`devices`] | stable for decades; tested on captures of the five families' kernels |
