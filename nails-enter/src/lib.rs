@@ -41,6 +41,8 @@
 //! | `/sys/kernel/security/lockdown`: the active mode in brackets | [`kernel`] | `Documentation/ABI/testing/sysfs-kernel-security`-style text since Linux 5.4 |
 //! | depmod's `modules.dep`, `modules.alias`, `modules.softdep`, `modules.builtin` and `modules.builtin.modinfo` | [`modules`] | depmod(8) and modules.dep(5); resolved as kmod's modprobe resolves them, checked against kmod 31 on the harness's two kernels |
 //! | the `driver/module` link of a device in `/sys/devices` | [`modules`] | stable ABI (`Documentation/ABI/stable/sysfs-module`) |
+//! | the initramfs format: "newc" cpio archives, one after another, unpacked by the kernel into its root file system | [`cpio`], [`initrd`] | `Documentation/driver-api/early-userspace/buffer-format.rst`, unchanged since Linux 2.6 |
+//! | `finit_module(2)` with `MODULE_INIT_COMPRESSED_FILE`, which nails-init passes for a compressed module | [`initrd`] | stable ABI since Linux 5.17, with `CONFIG_MODULE_DECOMPRESS` |
 
 #![cfg_attr(
     not(test),
@@ -55,9 +57,14 @@
     )
 )]
 
+pub mod cpio;
+pub mod initrd;
 pub mod kernel;
 pub mod memfd;
 pub mod modules;
+
+#[cfg(test)]
+mod tests_newc;
 
 use std::fmt;
 
