@@ -7,11 +7,14 @@
 # `init` is the nails-init package the cells boot (the flake passes the
 # packaged one). Without it the library is built with a stand-in
 # (stub/stub-init.c) that powers off at once; the smoke test always boots the
-# stand-in, since it tests the harness and not nails-init.
+# stand-in, since it tests the harness and not nails-init. `kexec` is the
+# nails-kexec package the hidden images carry beside it, which the flow cells
+# run from the volume; without it there are no flow cells.
 {
   pkgs,
   nixpkgs,
   init ? null,
+  kexec ? null,
 }:
 let
   inherit (pkgs) lib;
@@ -23,12 +26,21 @@ let
   hidden = lib.genAttrs [ "lts" "newest" ] (
     kernel:
     import ./hidden-system.nix {
-      inherit pkgs nixpkgs kernel;
+      inherit
+        pkgs
+        nixpkgs
+        kernel
+        kexec
+        ;
       init = initPackage;
       inherit (programs) probe;
     }
   );
-  disks = import ./disks.nix { inherit pkgs layout hidden; };
+  flowDecoy = import ./flow-decoy.nix { inherit pkgs nixpkgs layout; };
+  disks = import ./disks.nix {
+    inherit pkgs layout hidden;
+    flow = flowDecoy;
+  };
   cells = import ./lane.nix {
     inherit
       pkgs
@@ -41,10 +53,21 @@ let
     inherit (programs) stray;
   };
   # The fence lane's tests, one per built cell.
-  fence = import ./fence-lane.nix {
-    inherit pkgs cells python;
-    init = initPackage;
-  };
+  fence =
+    import ./fence-lane.nix {
+      inherit pkgs cells python;
+      init = initPackage;
+    }
+    // lib.optionalAttrs (kexec != null) (
+      import ./flow-lane.nix {
+        inherit
+          pkgs
+          lane
+          disks
+          python
+          ;
+      }
+    );
 
   # The oracle core, built from nix/e2e-tests/py as that suite builds it, and
   # this harness's own package beside it.

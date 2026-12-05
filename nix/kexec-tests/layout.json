@@ -15,6 +15,16 @@
       "table": "none",
       "content": "hidden"
     },
+    "flow": {
+      "sectors": 18874368,
+      "table": "gpt",
+      "partitions": [
+        { "number": 1, "start": 2048, "sectors": 524288, "content": "esp" },
+        { "number": 2, "start": 526336, "sectors": 8388608, "content": "decoy-root" },
+        { "number": 3, "start": 8914944, "sectors": 8388608, "content": "hidden" },
+        { "number": 4, "start": 17303552, "sectors": 131072, "content": "decoy-swap" }
+      ]
+    },
     "decoy": {
       "sectors": 2097152,
       "table": "gpt",

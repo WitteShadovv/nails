@@ -1,0 +1,49 @@
+# The flow cells: one NixOS test per entry of cells.json's `flows`, which
+# `py/nails_kexec/flow.py` runs. Each boots the decoy (flow-decoy.nix)
+# through OVMF from the flow disk, a control run and an entry run with the
+# volume's own nails-kexec, then a cold boot of the decoy.
+{
+  pkgs,
+  lane,
+  disks,
+  python,
+}:
+let
+  inherit (pkgs) lib;
+  test =
+    name: flow:
+    let
+      disk = disks.disk {
+        name = "flow";
+        inherit (flow) stack kernel;
+      };
+      inputs = pkgs.writeText "kexec-inputs-${name}.json" (
+        builtins.toJSON {
+          cell = name;
+          qemu = "${pkgs.qemu_test}/bin/qemu-system-x86_64";
+          qemu_img = "${pkgs.qemu-utils}/bin/qemu-img";
+          ovmf_code = "${pkgs.OVMF.fd}/FV/OVMF_CODE.fd";
+          ovmf_vars = "${pkgs.OVMF.fd}/FV/OVMF_VARS.fd";
+          disk = "${disk}/disk.qcow2";
+          layout = "${./layout.json}";
+          inherit (flow) stack traffic;
+          tools = {
+            debugfs = "${pkgs.e2fsprogs}/bin/debugfs";
+            sfdisk = "${pkgs.util-linux}/bin/sfdisk";
+          };
+        }
+      );
+    in
+    pkgs.testers.runNixOSTest {
+      inherit name;
+      nodes = { };
+      globalTimeout = 2400;
+      extraPythonPackages = python;
+      testScript = ''
+        from pathlib import Path
+        from nails_kexec import flow
+        flow.run(create_machine, flow.Inputs.load(Path("${inputs}")))
+      '';
+    };
+in
+lib.mapAttrs test (lane.flows or { })

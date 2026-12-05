@@ -356,5 +356,9 @@
       "end": "end-poweroff-hung",
       "jobs": true
     }
+  },
+  "flows": {
+    "kexec-flow-f1": { "stack": "luks2", "kernel": "lts", "traffic": false },
+    "kexec-flow-h1": { "stack": "luks2", "kernel": "lts", "traffic": true }
   }
 }
