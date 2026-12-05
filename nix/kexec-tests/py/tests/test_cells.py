@@ -82,6 +82,12 @@ class TableTest(unittest.TestCase):
             )
         )
         bad(lambda raw: raw["ends"]["kexec-fence-e1"].update(end="hidden-disk-read"))
+        # Only a decoy drive whose chain the lane names may be early, and an
+        # NVMe one never: its driver is the one the storage form keeps out.
+        f4 = lambda raw: raw["cells"]["kexec-fence-f4"]  # noqa: E731
+        bad(lambda raw: f4(raw)["drives"][0].update(early=True))
+        bad(lambda raw: f4(raw)["drives"][1].update(bus="nvme"))
+        bad(lambda raw: raw["modules"].pop("virtio-scsi"))
 
 
 class NewCellsTest(unittest.TestCase):
@@ -164,6 +170,41 @@ class ExpectTest(unittest.TestCase):
         self.assertEqual(w1.hidden_drive, "")
 
 
+class F4Test(unittest.TestCase):
+    def test_the_scsi_decoy_is_bound_before_the_fence_and_the_usb_disk_after(
+        self,
+    ) -> None:
+        lane = cells.load(LAYOUT)
+        f4 = lane.cells["kexec-fence-f4"]
+        self.assertEqual(
+            [d.bus for d in f4.drives], ["virtio-blk", "virtio-scsi", "usb"]
+        )
+        self.assertEqual([d.early for d in f4.drives], [False, True, False])
+        modules = cells.modules(lane, f4)
+        # The initrd binds the hidden disk and the SCSI decoy, never the USB
+        # disk, whose driver only the hidden system loads.
+        self.assertEqual(
+            modules[1:5], ("virtio_pci", "virtio_blk", "virtio_scsi", "sd_mod")
+        )
+        self.assertNotIn("usb_storage", modules)
+        self.assertNotIn(
+            "virtio_scsi", cells.modules(lane, lane.cells["kexec-fence-f1"])
+        )
+        self.assertEqual(
+            cells.guest_nodes(f4),
+            {"hidden": "/dev/vda", "decoy": "/dev/sda", "late": "/dev/sdb"},
+        )
+        self.assertEqual(cells.storage(f4), ",nvme,vmd")
+        for row in (
+            "other-disk",
+            "sg-write",
+            "sd-sgio-write",
+            "late-disk",
+            "late-node",
+        ):
+            self.assertIn(row, f4.required)
+
+
 class StartTest(unittest.TestCase):
     def test_the_start_command_names_every_drive_with_unmap_and_pauses(self) -> None:
         lane = cells.load(LAYOUT)
@@ -174,7 +215,11 @@ class StartTest(unittest.TestCase):
             "qemu-system-x86_64",
             "/k/bzImage",
             "/i/initrd",
-            {"hidden": "/s/hidden.qcow2", "decoy": "/s/decoy.qcow2"},
+            {
+                "hidden": "/s/hidden.qcow2",
+                "decoy": "/s/decoy.qcow2",
+                "late": "/s/late.qcow2",
+            },
         )
         argv = shlex.split(command)
         self.assertEqual(argv[argv.index("-action") + 1], "shutdown=pause")
@@ -186,13 +231,21 @@ class StartTest(unittest.TestCase):
             [
                 "file=/s/hidden.qcow2,if=none,id=hidden,format=qcow2,discard=unmap",
                 "file=/s/decoy.qcow2,if=none,id=decoy,format=qcow2,discard=unmap",
+                "file=/s/late.qcow2,if=none,id=late,format=qcow2,discard=unmap",
             ],
         )
         self.assertIn("scsi-hd,drive=decoy,bus=scsi1.0,serial=decoy", argv)
+        self.assertIn("usb-storage,drive=late,bus=xhci2.0,serial=late", argv)
         self.assertNotIn("snapshot", command)
         self.assertNotIn("-S", argv)
         held = cells.start_command(
-            lane, f4, "q", "k", "i", {"hidden": "h", "decoy": "d"}, paused=True
+            lane,
+            f4,
+            "q",
+            "k",
+            "i",
+            {"hidden": "h", "decoy": "d", "late": "l"},
+            paused=True,
         )
         self.assertIn("-S", shlex.split(held))
 

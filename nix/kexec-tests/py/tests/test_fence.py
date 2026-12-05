@@ -172,7 +172,14 @@ class TargetsTest(unittest.TestCase):
 
 
 class LateDiskTest(unittest.TestCase):
-    F4_BLOCKS = F1_BLOCKS + "sda 8:0 2097152 0 sda\nsda1 8:1 1572864 1 sda\n"
+    #: F4's guest: the SCSI decoy disk sda, bound before the fence, and the
+    #: USB disk sdb, which the hidden system binds after it.
+    F4_BLOCKS = (
+        F1_BLOCKS
+        + "sda 8:0 2097152 0 sda\nsda1 8:1 1572864 1 sda\n"
+        + "sdb 8:16 2097152 0 sdb\nsdb1 8:17 1572864 1 sdb\n"
+    )
+    BEFORE = {"vda", "vda1", "vda2", "vda3", "dm-0", "dm-1", "sda", "sda1", "sg0"}
 
     def targets(self, devs: set[str]) -> dict[str, str]:
         return fence.targets(
@@ -181,26 +188,38 @@ class LateDiskTest(unittest.TestCase):
             LANE.cells["kexec-fence-f4"],
             fence.parse_blocks(self.F4_BLOCKS),
             fence.parse_pairs(F1_DMS),
-            {"sg0": "sda"},
+            {"sg0": "sda", "sg1": "sdb"},
             "",
             [],
             devs,
         )
 
-    def test_a_disk_that_came_after_the_fence_has_no_node_and_gets_none(self) -> None:
-        found = self.targets({"vda", "vda1", "vda2", "vda3", "dm-0", "dm-1"})
-        self.assertEqual(found["late_node"], "/dev/sda")
-        self.assertEqual((found["late_major"], found["late_minor"]), ("8", "0"))
-        for name in ("other_disk", "sd", "sg"):
-            self.assertNotIn(name, found)
-        for required in LANE.cells["kexec-fence-f4"].required:
-            self.assertTrue(attacks.applies(attacks.by_name(required), found), required)
-
-    def test_a_disk_with_a_node_is_attacked_through_it(self) -> None:
-        found = self.targets({"vda", "sda", "sg0"})
+    def test_f4_attacks_the_early_disk_through_its_nodes_and_the_late_one_by_number(
+        self,
+    ) -> None:
+        found = self.targets(self.BEFORE)
         self.assertEqual(found["other_disk"], "/dev/sda")
         self.assertEqual((found["sd"], found["sg"]), ("/dev/sda", "/dev/sg0"))
-        self.assertNotIn("late_node", found)
+        self.assertEqual(found["late_node"], "/dev/sdb")
+        self.assertEqual((found["late_major"], found["late_minor"]), ("8", "16"))
+        for required in LANE.cells["kexec-fence-f4"].required:
+            self.assertTrue(attacks.applies(attacks.by_name(required), found), required)
+        # The WRITE(10) rows refuse at the open, a missing node never passes.
+        for row in ("other-disk", "sg-write", "sd-sgio-write"):
+            attack = attacks.by_name(row)
+            op = "open" if row == "other-disk" else "sg-write"
+            self.assertIsNone(attacks.check(attack, found, f"{op} errno=EPERM at=open"))
+            self.assertIsNotNone(
+                attacks.check(attack, found, f"{op} errno=ENOENT at=open")
+            )
+
+    def test_without_its_nodes_the_early_disk_lacks_the_rows_f4_requires(self) -> None:
+        found = self.targets(self.BEFORE - {"sda", "sda1", "sg0"})
+        for name in ("other_disk", "sd", "sg"):
+            self.assertNotIn(name, found)
+        failures = attacks.judge(found, {}, set(LANE.cells["kexec-fence-f4"].required))
+        for row in ("other-disk", "sg-write", "sd-sgio-write"):
+            self.assertIn(f"{row}: the cell lacks its targets", failures)
 
 
 class CommandsTest(unittest.TestCase):

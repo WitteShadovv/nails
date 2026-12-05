@@ -11,9 +11,10 @@
    the initrd's last archive;
 3. for a stop, waits for nails-init's stop line and checks its number, or for
    the kernel's panic; for a cell or an end, waits for nails-init's switch
-   line and the hidden system's backdoor, reads the guest's block devices to
-   fill the attack table's targets, and (for a cell) runs the table and the
-   device-number sweep;
+   line and the hidden system's backdoor, waits until every drive of the
+   cell shows in sysfs, reads the guest's block devices to fill the attack
+   table's targets, and (for a cell) runs the table and the device-number
+   sweep;
 4. writes 200 MB and a canary token of its own to the hidden root, which only
    the hidden data area may take;
 5. for a cell with a breach, starts the breach phase, detaches the device
@@ -65,6 +66,9 @@ CANARY = "/root/kexec-canary"
 #: How long the steps may take.
 BOOT = dt.timedelta(minutes=5)
 POWER_OFF = 300.0
+#: How long the hidden system may take to show every drive of the cell in
+#: sysfs: a disk whose driver it loads itself arrives after its boot.
+DRIVES = 120
 #: How long a cell with planted jobs waits for them, and the bound on its
 #: power-off with a unit whose stop never ends: the power-off job's 30 s
 #: timeout, systemd-shutdown's own, and the power-off itself.
@@ -397,6 +401,9 @@ def _session(
         return
     machine.connect()
     machine.wait_for_unit("multi-user.target")
+    nodes = cells.guest_nodes(cell).values()
+    shown = [f"/sys/class/block/{node.removeprefix('/dev/')}" for node in nodes]
+    machine.wait_until_succeeds(f"ls {shlex.join(shown)}", timeout=DRIVES)
     blocks = parse_blocks(machine.succeed(BLOCKS))
     found = targets(
         lane,
