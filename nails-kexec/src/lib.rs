@@ -12,8 +12,8 @@
 //!   The volume is the mount that holds the program, and `nails-init` is the
 //!   file beside it. In this order ([`activate`]):
 //!   1. it runs again from a sealed copy of itself in RAM, with its memory
-//!      locked, no core dump, SIGHUP ignored and SIGINT or SIGTERM read as a
-//!      cancel between the steps;
+//!      locked, no core dump, SIGHUP and the terminal's stop signals ignored
+//!      and SIGINT or SIGTERM read as a cancel between the steps;
 //!   2. the kept checks of the decoy and the kexec facts ([`checks`]);
 //!   3. the decoy kernel's crash stores muted;
 //!   4. the volume's crypt stack and its range on the disk, and the drive's
@@ -84,15 +84,23 @@ pub fn ignore(signal: i32) -> io::Result<()> {
     Ok(())
 }
 
-/// A flag that SIGINT and SIGTERM set, with SIGHUP ignored: the cancel the
-/// steps of `activate` read between them.
+/// A flag that SIGINT and SIGTERM set, with SIGHUP and the terminal's stop
+/// signals ignored: the cancel the steps of `activate` read between them.
 #[derive(Debug, Clone, Default)]
 pub struct Cancel(Arc<AtomicBool>);
 
+/// The signals `activate` ignores ([`Cancel::install`]): the terminal's
+/// hangup, and the three signals by which the terminal stops a process (the
+/// stop key, and a read or a write from the background).
+pub const IGNORED: [i32; 4] = {
+    use signal_hook::consts::{SIGHUP, SIGTSTP, SIGTTIN, SIGTTOU};
+    [SIGHUP, SIGTSTP, SIGTTIN, SIGTTOU]
+};
+
 impl Cancel {
-    /// Ignore SIGHUP and read SIGINT and SIGTERM into a new flag. Refused
-    /// when a signal cannot be set: it would otherwise end the process
-    /// between two steps.
+    /// Ignore [`IGNORED`] and read SIGINT and SIGTERM into a new flag.
+    /// Refused when a signal cannot be set: it would otherwise end or stop
+    /// the process between two steps.
     ///
     /// SIGHUP is ignored ([`ignore`]), not handled: nothing reads it, and
     /// the unload guard, which `activate` starts while the terminal's
@@ -100,10 +108,20 @@ impl Cancel {
     /// handled SIGHUP is back to its default in a spawned child until that
     /// child's own handling is in place, and the hangup would end it there
     /// (the guard's report, [`guard::start`], is what proves it lives).
+    ///
+    /// SIGTSTP, SIGTTIN and SIGTTOU are ignored the same way, so that the
+    /// terminal cannot stop `activate` between two steps: stopped after the
+    /// guard's start (the operator's Ctrl-Z before the shells are killed,
+    /// then `fg` later), it could go on past the guard's ten seconds, when
+    /// an unarmed guard has unloaded and ended. Nothing in `activate` stops
+    /// itself or waits to be stopped. Its question to the operator then
+    /// reads no answer from the background, where it would have stopped,
+    /// and the entry refuses; the programs it starts (the guard, its tools)
+    /// inherit the ignore and use no job control.
     pub fn install() -> Result<Self, Refusal> {
-        use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM};
+        use signal_hook::consts::{SIGINT, SIGTERM};
         let cancel = Self::default();
-        let set = ignore(SIGHUP).and_then(|()| {
+        let set = IGNORED.into_iter().try_for_each(ignore).and_then(|()| {
             [SIGINT, SIGTERM].into_iter().try_for_each(|signal| {
                 signal_hook::flag::register(signal, Arc::clone(&cancel.0)).map(drop)
             })

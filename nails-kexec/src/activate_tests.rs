@@ -62,17 +62,30 @@ fn sigint_and_sigterm_cancel_and_sighup_does_not() {
 
 /// Install the cancel, take a SIGHUP, then `signal`, which must cancel. The
 /// SIGHUP is ignored, not handled: a program started after the install,
-/// such as the unload guard, ignores it from its start on.
+/// such as the unload guard, ignores it from its start on, and the
+/// terminal's stop signals too, as its mask of ignored signals shows.
 fn cancels_on(signal: i32) {
     use signal_hook::consts::SIGHUP;
     let cancel = Cancel::install().expect("the handlers");
     signal_hook::low_level::raise(SIGHUP).expect("a hangup");
     assert!(!cancel.is_set(), "a hangup is ignored");
     let shell = std::process::Command::new("/bin/sh")
-        .args(["-c", "kill -HUP $$; echo alive"])
+        .args([
+            "-c",
+            "kill -HUP $$; echo alive\n\
+             while read -r key value; do [ \"$key\" = SigIgn: ] && echo \"$value\"; done \
+             < /proc/$$/status",
+        ])
         .output()
         .expect("the shell ran");
-    assert_eq!(shell.stdout, b"alive\n", "a child inherits the ignored hangup: {shell:?}");
+    let said = String::from_utf8_lossy(&shell.stdout);
+    let mut lines = said.lines();
+    assert_eq!(lines.next(), Some("alive"), "a child inherits the ignored hangup: {shell:?}");
+    let mask = lines.next().map(|mask| u64::from_str_radix(mask, 16));
+    let mask = mask.expect("the child's SigIgn").expect("a mask");
+    for ignored in crate::IGNORED {
+        assert_ne!(mask & (1 << (ignored - 1)), 0, "{ignored} ignored in a child: {shell:?}");
+    }
     signal_hook::low_level::raise(signal).expect("the signal");
     assert!(cancel.is_set());
 }
