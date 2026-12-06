@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 use super::*;
+use crate::tests_child::{child, is_child, tool};
 
 #[test]
 fn the_storage_form_is_the_one_nails_init_reads() {
@@ -38,4 +39,238 @@ fn a_provider_module_two_names_share_is_listed_once_in_its_first_place() {
     let (paths, none) = provider_lines(resolved);
     assert_eq!(paths, ["kernel/nvme-auth.ko.xz", "kernel/nvme-core.ko.xz", "kernel/tpm.ko.xz"]);
     assert_eq!(none, ["rpmb"]);
+}
+
+#[test]
+fn a_set_cancel_stops_at_the_next_checkpoint() {
+    let cancel = Cancel::default();
+    assert!(!cancel.is_set());
+    assert_eq!(cancel.checkpoint(), Ok(()));
+    // A clone shares the flag, as the signal handlers do.
+    cancel.clone().set();
+    assert!(cancel.is_set());
+    assert_eq!(cancel.checkpoint().expect_err("cancelled").id, "cancelled");
+}
+
+#[test]
+fn sigint_and_sigterm_cancel_and_sighup_does_not() {
+    for name in ["child_cancels_on_sigint", "child_cancels_on_sigterm"] {
+        let output = child(&format!("activate::tests::{name}"), "");
+        assert!(output.status.success(), "{name}: {output:?}");
+    }
+}
+
+/// Install the cancel, take a SIGHUP, then `signal`, which must cancel.
+fn cancels_on(signal: i32) {
+    use signal_hook::consts::SIGHUP;
+    let cancel = Cancel::install().expect("the handlers");
+    signal_hook::low_level::raise(SIGHUP).expect("a hangup");
+    assert!(!cancel.is_set(), "a hangup is ignored");
+    signal_hook::low_level::raise(signal).expect("the signal");
+    assert!(cancel.is_set());
+}
+
+#[test]
+#[ignore = "sigint_and_sigterm_cancel_and_sighup_does_not runs it in a child"]
+fn child_cancels_on_sigint() {
+    if is_child() {
+        cancels_on(signal_hook::consts::SIGINT);
+    }
+}
+
+#[test]
+#[ignore = "sigint_and_sigterm_cancel_and_sighup_does_not runs it in a child"]
+fn child_cancels_on_sigterm() {
+    if is_child() {
+        cancels_on(signal_hook::consts::SIGTERM);
+    }
+}
+
+#[test]
+fn a_line_for_the_operator_goes_to_standard_error() {
+    let output = child("activate::tests::child_says", "");
+    assert!(output.status.success(), "{output:?}");
+    assert!(String::from_utf8_lossy(&output.stderr).contains("a line for the operator\n"));
+}
+
+#[test]
+#[ignore = "a_line_for_the_operator_goes_to_standard_error runs it in a child"]
+fn child_says() {
+    if is_child() {
+        say("a line for the operator");
+    }
+}
+
+#[test]
+fn only_yes_goes_on() {
+    for (answer, goes_on) in
+        [("yes\n", true), ("  yes \n", true), ("no\n", false), ("YES\n", false), ("", false)]
+    {
+        let output = child("activate::tests::child_confirms", answer);
+        assert_eq!(output.status.success(), goes_on, "{answer:?}: {output:?}");
+        let said = String::from_utf8_lossy(&output.stderr);
+        assert!(said.contains("Type yes to go on"), "{said}");
+        assert!(!said.contains("does not carry"), "nothing is dropped: {said}");
+    }
+}
+
+#[test]
+#[ignore = "only_yes_goes_on runs it in a child"]
+fn child_confirms() {
+    if is_child() {
+        confirm("quiet", &[]).expect("confirmed");
+    }
+}
+
+#[test]
+fn what_the_next_start_does_not_carry_is_listed_before_the_question() {
+    let output = child("activate::tests::child_lists_what_is_dropped", "no\n");
+    assert!(output.status.success(), "{output:?}");
+    let said = String::from_utf8_lossy(&output.stderr);
+    let listed = "does not carry these start settings of this system:\n  mitigations=off\n";
+    assert!(said.contains(listed), "{said}");
+}
+
+#[test]
+#[ignore = "what_the_next_start_does_not_carry_is_listed_before_the_question runs it in a child"]
+fn child_lists_what_is_dropped() {
+    if is_child() {
+        let refused = confirm("quiet mitigations=off", &[]).expect_err("not confirmed");
+        assert_eq!(refused.id, "not-confirmed");
+    }
+}
+
+#[test]
+fn a_missing_file_reads_as_none_and_an_unreadable_one_refuses() {
+    let dir = tempfile::tempdir().expect("a directory");
+    std::fs::write(dir.path().join("set"), "1\n").expect("write");
+    let path = |name: &str| dir.path().join(name).to_str().expect("a path").to_string();
+    assert_eq!(read_opt(&path("set")), Ok(Some("1\n".to_string())));
+    assert_eq!(read_opt(&path("missing")), Ok(None));
+    assert_eq!(read(&path("set")), Ok("1\n".to_string()));
+    assert_eq!(read(&path("missing")).expect_err("missing").id, "unreadable");
+    // A directory is there, but does not read.
+    assert_eq!(read_opt(&path("")).expect_err("a directory").id, "unreadable");
+}
+
+#[test]
+fn each_session_gets_its_own_random_id() {
+    let (one, other) = (session_id().expect("an id"), session_id().expect("an id"));
+    assert_ne!(one, other);
+}
+
+#[test]
+fn only_a_function_the_vmd_driver_holds_counts() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let driver = dir.path().join("vmd");
+    assert_eq!(vmd_bound(&driver), Ok(false), "no driver");
+    std::fs::create_dir(&driver).expect("mkdir");
+    for name in ["bind", "unbind", "module", "new_id"] {
+        std::fs::write(driver.join(name), "").expect("write");
+    }
+    assert_eq!(vmd_bound(&driver), Ok(false), "the driver holds nothing");
+    std::fs::create_dir(driver.join("0000:00:0e.0")).expect("mkdir");
+    assert_eq!(vmd_bound(&driver), Ok(true));
+    let file = dir.path().join("file");
+    std::fs::write(&file, "").expect("write");
+    assert_eq!(vmd_bound(&file).expect_err("not a directory").id, "unreadable");
+}
+
+/// What a fake `systemctl stop` does: whether it says it stopped the unit,
+/// and whether the unit then is inactive.
+#[derive(Clone, Copy)]
+struct Stop {
+    says: bool,
+    does: bool,
+}
+
+const STOPS: Stop = Stop { says: true, does: true };
+
+/// A systemctl in `dir` for which the units of `active` are active, whose
+/// `stop` notes the unit in `dir/stopped` and acts as `stop` says.
+fn systemctl(dir: &Path, active: &[&str], stop: Stop) -> PathBuf {
+    let (units, stopped) = (dir.join("active"), dir.join("stopped"));
+    std::fs::write(&units, active.iter().map(|unit| format!("{unit}\n")).collect::<String>())
+        .expect("write");
+    let body = format!(
+        "units='{}'; stopped='{}'\n\
+         is_active() {{ while read -r u; do [ \"$u\" = \"$1\" ] && return 0; done < \"$units\"; return 1; }}\n\
+         case \"$1\" in\n\
+         is-active) is_active \"$3\" ;;\n\
+         stop) echo \"$2\" >> \"$stopped\"\n\
+           if [ {} = true ]; then\n\
+             rest=$(while read -r u; do [ \"$u\" = \"$2\" ] || echo \"$u\"; done < \"$units\")\n\
+             printf '%s\\n' \"$rest\" > \"$units\"\n\
+           fi\n\
+           [ {} = true ] ;;\n\
+         *) exit 2 ;;\n\
+         esac",
+        units.display(),
+        stopped.display(),
+        stop.does,
+        stop.says
+    );
+    tool(dir, "systemctl", &body)
+}
+
+/// What `reporters` answers with a systemctl that `active` and `stop`
+/// describe, and the units it stopped.
+fn reporters_with(
+    active: &[&str],
+    stop: Stop,
+    restrict: &str,
+) -> (Result<(), &'static str>, String) {
+    let dir = tempfile::tempdir().expect("a directory");
+    let tool = systemctl(dir.path(), active, stop);
+    let answer = reporters(&tool, restrict).map_err(|refusal| refusal.id);
+    let stopped = std::fs::read_to_string(dir.path().join("stopped")).unwrap_or_default();
+    (answer, stopped)
+}
+
+#[test]
+fn no_crash_reporter_keeps_a_crash_on_the_disk() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let (open, closed) = (dir.path().join("open"), dir.path().join("closed"));
+    std::fs::write(&open, "0\n").expect("write");
+    std::fs::write(&closed, "1\n").expect("write");
+    let missing = dir.path().join("missing");
+    let [open, closed, missing] =
+        [&open, &closed, &missing].map(|path| path.to_str().expect("a path").to_string());
+    let answer = |active: &[&str], restrict: &str| reporters_with(active, STOPS, restrict).0;
+    assert_eq!(reporters_with(&[], STOPS, &open), (Ok(()), String::new()), "nothing runs");
+    assert_eq!(answer(&["apport.service"], &closed), Err("crash-reporter"));
+    assert_eq!(answer(&["kerneloops.service"], &open), Err("crash-reporter"));
+    assert_eq!(answer(&["kerneloops.service"], &missing), Err("crash-reporter"));
+    assert_eq!(answer(&["kerneloops.service"], &closed), Ok(()), "a log for root alone");
+}
+
+#[test]
+fn abrt_is_stopped_or_refuses() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let restrict = dir.path().join("dmesg_restrict");
+    std::fs::write(&restrict, "1\n").expect("write");
+    let restrict = restrict.to_str().expect("a path");
+    let abrt = ["abrtd.service", "abrt-oops.service"];
+    let stopped = "abrtd.service\nabrt-oops.service\n".to_string();
+    assert_eq!(reporters_with(&abrt, STOPS, restrict), (Ok(()), stopped));
+    for stop in [Stop { says: false, does: false }, Stop { says: true, does: false }] {
+        let (answer, stopped) = reporters_with(&abrt, stop, restrict);
+        assert_eq!((answer, stopped.as_str()), (Err("crash-reporter"), "abrtd.service\n"));
+    }
+}
+
+#[test]
+fn the_real_machine_reads_the_cancel_and_zeroes_the_ram_disk() {
+    let cancel = Cancel::default();
+    let kernel = nails_enter::memfd::create().expect("a memory file");
+    let initrd = nails_enter::memfd::create().expect("a memory file");
+    (&initrd).write_all(b"the configuration").expect("write");
+    let busctl = Path::new("/nonexistent/busctl");
+    let mut machine =
+        Real { cancel: &cancel, kernel: &kernel, initrd: &initrd, cmdline: "", busctl };
+    assert!(!machine.cancelled());
+    cancel.set();
+    assert!(machine.cancelled());
+    machine.zero_ram_disk();
+    assert_eq!(initrd.metadata().expect("metadata").len(), 0);
 }

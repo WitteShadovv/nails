@@ -55,3 +55,14 @@ fn the_init_program_is_read_from_beside_the_program() {
     let missing = init_beside(&dir.path().join("sub/prog")).expect_err("none");
     assert_eq!(missing.id, "init-missing");
 }
+
+#[test]
+fn settings_that_do_not_open_refuse() {
+    let dir = tempfile::tempdir().expect("a directory");
+    std::fs::create_dir_all(dir.path().join("etc/nails")).expect("the folder");
+    // A link to itself never opens: no answer, rather than no settings.
+    std::os::unix::fs::symlink("kexec.conf", dir.path().join(SETTINGS)).expect("a link");
+    let root = nails_enter::kernel::open_root(dir.path()).expect("the root");
+    let refused = settings(rustix::fd::AsFd::as_fd(&root)).expect_err("refused");
+    assert_eq!(refused.id, "settings-unreadable");
+}
