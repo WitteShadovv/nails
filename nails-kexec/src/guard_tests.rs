@@ -3,7 +3,7 @@
 
 use super::*;
 use nails_enter::guard::{ARM_WITHIN, Act, POLL, decide, watch};
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::time::Duration;
 
 fn never() -> Option<bool> {
@@ -27,12 +27,16 @@ fn otherwise_a_sigterm_counts_then_logind() {
     assert_eq!(seen(false, None, || None), Seen::NoAnswer);
 }
 
+/// More looks than any test needs: a guard still looking then never ends.
+const LOOKS: usize = 10_000;
+
 /// What one look finds: a SIGTERM so far, systemd's state, logind's answer.
 type Look = (bool, Option<&'static str>, Option<bool>);
 
 /// Run the guard over the looks of `script`, one per [`POLL`], through
 /// [`seen`] and the guard's own [`watch`], with an unload that only records
-/// that it was asked. Past the script, logind does not answer.
+/// that it was asked. Past the script, logind does not answer; past
+/// [`LOOKS`] looks, the test fails.
 fn watched(
     script: &[Look],
     unload: io::Result<()>,
@@ -42,6 +46,7 @@ fn watched(
     let unloaded = Cell::new(false);
     let end = watch(
         || {
+            assert!(at.get() < LOOKS, "the guard never ended");
             let (term, state, logind) =
                 script.get(at.get()).copied().unwrap_or((false, None, None));
             at.set(at.get() + 1);
@@ -136,4 +141,104 @@ fn every_failed_unload_powers_off() {
         let unreadable = watched(&script, Ok(()), Err(io::Error::other("unreadable")));
         assert_eq!(unreadable.0, End::PowerOff, "{script:?}");
     }
+}
+
+#[test]
+fn a_look_reads_the_flag_then_the_state_then_logind() {
+    let order = RefCell::new(Vec::new());
+    let step = |name: &'static str| order.borrow_mut().push(name);
+    let looked = |term: bool, state: &str| {
+        order.borrow_mut().clear();
+        let seen = look(
+            || {
+                step("flag");
+                term
+            },
+            || {
+                step("state");
+                Some(state.to_string())
+            },
+            || {
+                step("logind");
+                Some(false)
+            },
+        );
+        (seen, order.borrow().clone())
+    };
+    assert_eq!(looked(false, "running"), (Seen::Preparing(false), vec!["flag", "state", "logind"]));
+    assert_eq!(looked(true, "running"), (Seen::Term, vec!["flag", "state"]));
+    assert_eq!(looked(false, "stopping\n"), (Seen::Preparing(true), vec!["flag", "state"]));
+    assert_eq!(looked(true, "stopping\n"), (Seen::TermWhileStopping, vec!["flag", "state"]));
+    assert_eq!(look(|| false, || None, || None), Seen::NoAnswer);
+}
+
+/// A guard whose first state query answers `first` and, while `systemctl`
+/// is still running, gets the shutdown's SIGTERM; every later query answers
+/// `stopping`. `state_first` reads the flag after the state, as the guard
+/// once did. Returns how it ended, whether it unloaded, and how many state
+/// queries it made.
+fn sigterm_during_the_query(
+    first: &str,
+    logind: Option<bool>,
+    state_first: bool,
+) -> (End, bool, usize) {
+    let term = Cell::new(false);
+    let queries = Cell::new(0usize);
+    let paused = Cell::new(0u32);
+    let unloaded = Cell::new(false);
+    let state = || {
+        assert!(queries.get() < LOOKS, "the guard never ended");
+        queries.set(queries.get() + 1);
+        if queries.get() == 1 {
+            term.set(true);
+            return Some(first.to_string());
+        }
+        Some("stopping".to_string())
+    };
+    let end = watch(
+        || {
+            if state_first {
+                let state = state();
+                seen(term.get(), state.as_deref(), || logind)
+            } else {
+                look(|| term.get(), state, || logind)
+            }
+        },
+        || {
+            unloaded.set(true);
+            Ok(())
+        },
+        || Ok(false),
+        || POLL * paused.get(),
+        || paused.set(paused.get() + 1),
+    );
+    (end, unloaded.get(), queries.get())
+}
+
+/// The shutdown begins during a look: PID 1 answers, and the session's
+/// SIGTERM lands before `systemctl` has ended. The flag, read before the
+/// query, is still clear: the guard waits (armed when the answer was
+/// `stopping` or logind's `true`), sees the SIGTERM with `stopping` in the
+/// next look, and leaves. Whatever PID 1 and logind answered, it never
+/// unloads.
+#[test]
+fn a_sigterm_that_lands_during_the_state_query_never_unloads() {
+    for first in ["stopping", "running", "degraded"] {
+        for logind in [None, Some(true), Some(false)] {
+            let ended = sigterm_during_the_query(first, logind, false);
+            assert_eq!(ended, (End::Left, false, 2), "{first} {logind:?}");
+        }
+    }
+}
+
+/// Why the flag comes first: read after the state, the same SIGTERM meets
+/// the `running` PID 1 answered before the shutdown began, and the guard
+/// unloads the image the shutdown is about to boot.
+#[test]
+fn read_after_the_state_the_same_sigterm_would_have_unloaded() {
+    for logind in [None, Some(true), Some(false)] {
+        let ended = sigterm_during_the_query("running", logind, true);
+        assert_eq!(ended, (End::Unloaded, true, 1), "{logind:?}");
+    }
+    assert_eq!(sigterm_during_the_query("stopping", None, true), (End::Left, false, 1));
 }
