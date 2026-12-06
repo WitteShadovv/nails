@@ -1532,7 +1532,10 @@ the kernel log and, while auditd runs on the stock decoy, from auditd's log,
 by the wall clock of the markers: a denial is new when a NAILS process or
 path has it, or when the reference boot, the decoy prepared and its first
 plain soft-reboot, did not log its signature (each run of check aside), a
-race of the image's own aside. The audit serial numbers of the boot from the gate's first marker on,
+race of the image's own aside. The start of a boot, before the gate's first
+marker in it, is judged so too where the boot is the decoy's cold boot after a
+session. In a boot before the first entry it is judged for NAILS's own denials
+only. The audit serial numbers of the boot from the gate's first marker on,
 once it lifted printk's rate limit, must leave no gap between the two logs,
 and no phase from that marker on may hold the kernel's notice of a lost
 record; what the boot's start lost before it is recorded. Each assertion is

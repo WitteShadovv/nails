@@ -1871,6 +1871,67 @@ class DenialsTest(unittest.TestCase):
             ["no new denial from marker prep-decoy on"],
         )
 
+    @staticmethod
+    def later_boot(why: str, label: str, placed: dict[int, str]) -> dict[str, Any]:
+        """A boot ``why`` whose kernel log runs from 1 to 40 without a gap: the
+        first audit record (serial 1), the marker ``label`` at 20, the first
+        audit record after it (serial 3), ``placed`` by their sequence numbers,
+        and filler."""
+        records = {seq: kmsg(seq, "filler") for seq in range(1, 41)}
+        records[1] = kmsg(1, "audit: type=2000 audit(0.100:1): state=initialized")
+        records[20] = kmsg(20, sg.marker(label, "n"))
+        records[21] = kmsg(21, "audit: type=1130 audit(200.500:3): pid=1 res=1")
+        for seq, message in placed.items():
+            records[seq] = kmsg(seq, message)
+        return {
+            "why": why,
+            "records": records,
+            "dropped": 0,
+            "markers": [marker(label, 20, 200.0)],
+            "console": [],
+            "audit": [],
+            "btime": 0,
+        }
+
+    @staticmethod
+    def failures(run: fg.Gate, *boots: dict[str, Any]) -> list[tuple[str, str]]:
+        run.boots = list(boots)
+        quiet(run.judge_denials)
+        return [(c["where"], c["name"]) for c in run.checks if not c["passed"]]
+
+    def test_a_new_decoy_denial_at_the_cold_boot_after_a_session_fails(
+        self,
+    ) -> None:
+        # A decoy daemon denied at the start of the decoy's cold boot after the
+        # first session's power-off, before the gate's marker cold-1 in it,
+        # which the reference boot did not log: what a session left on the
+        # decoy disk could cause it.
+        chronyd = {5: denial(190.0, 2, "chronyd", "chronyd_t")}
+        after = self.later_boot("deactivate-1", "cold-1", chronyd)
+        self.assertEqual(
+            self.failures(gate(), self.boot({}), after),
+            [("boot deactivate-1", "no new denial from the boot's start on")],
+        )
+        # The reference boot's start logged it too: the baseline holds it.
+        reference = self.boot({5: denial(50.0, 2, "chronyd", "chronyd_t")})
+        self.assertEqual(self.failures(gate(), reference, after), [])
+        # The start of a boot before the first entry is the decoy's own,
+        # before any session: only NAILS's denials count there.
+        before = self.later_boot("first", "boot-ready", chronyd)
+        self.assertEqual(self.failures(gate(), before, self.boot({})), [])
+        nails = self.later_boot("first", "boot-ready", {5: denial(190.0, 2, "nails")})
+        self.assertEqual(
+            self.failures(gate(), nails, self.boot({})),
+            [("boot first", "no new denial from the boot's start on")],
+        )
+        # Without the dontaudit rules the other programs' quiet denials there
+        # are recorded, under the boot's name.
+        run = gate(dontaudit=False)
+        self.assertEqual(self.failures(run, self.boot({}), after), [])
+        self.assertEqual(
+            len(run.facts["noda-other-new"]["the boot's start (deactivate-1)"]), 1
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
