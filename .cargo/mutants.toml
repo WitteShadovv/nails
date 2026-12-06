@@ -140,6 +140,12 @@ exclude_re = [
     'nails-platform/src/nixos/config/verify/scan/tokens\.rs:\d+:\d+: replace match guard from == bytes_end with false in path_len$',
     'nails-platform/src/nixos/config/verify/scan/tokens\.rs:\d+:\d+: replace match guard at == colon with false in uri_end$',
 
+    # run_end reuses the run it read last for a byte inside it. Under `<=`
+    # it does so for the byte right after the run too, which ended there
+    # because the run takes no such byte: read afresh, the run from there
+    # is empty and ends at the same byte.
+    'nails-platform/src/nixos/config/verify/scan/tokens\.rs:\d+:\d+: replace < with <= in run_end$',
+
     # option_values reuses the value it read last for a key found inside it
     # (`start < end`). Under `<=` it also does so for a key whose value
     # starts right where the last one ended. That value is empty, since a
@@ -159,12 +165,33 @@ exclude_re = [
     "nails-platform/src/nixos/config/verify/scan/frames\\.rs:\\d+:20: replace \\+ with \\* in Frames<'_>::definition$",
 
     # Frames::push numbers each frame from the bottom of the stack, the
-    # file's top level, and records no frame at 0 for a `}` to close. It
-    # never pushes onto an empty stack: the code's stack starts with the top
-    # level, a comment's with the code's frames, and what closes frames
-    # closes only those above the top level. So `at` is never 0, and `>=`
-    # in place of the `>` that keeps 0 out gives the same frames.
+    # file's top level, and records no frame at 0 for a `}` to close, and
+    # Frames::last_mut copies a frame of the stack below only while there is
+    # one. Neither meets an empty stack: the code's stack starts with the
+    # top level, a comment's with the code's frames, and what closes frames
+    # closes only those above the top level. So `at` is never 0 in push, a
+    # layer with no frames of its own always has one below in last_mut, and
+    # `>=` in place of either `>` gives the same frames.
     "nails-platform/src/nixos/config/verify/scan/frames\\.rs:\\d+:\\d+: replace > with >= in Frames<'_>::push$",
+    "nails-platform/src/nixos/config/verify/scan/frames\\.rs:\\d+:\\d+: replace > with >= in Frames<'_>::last_mut$",
+
+    # The NixOS scan reads the rest of a path after an interpolation in it
+    # right after the interpolation's `}`, which leaves no attribute
+    # expected. Where that rest is empty, `>=` in place of the `>` that
+    # skips the step expects no attribute again and reads on from the same
+    # byte, as the scan does without the step.
+    'nails-platform/src/nixos/config/verify/scan\.rs:\d+:24: replace > with >= in Scanner::line$',
+
+    # escapes::fstab's loop under `<=` runs once more only at the end of
+    # the text, where no backslash and three digits fit: it finds no
+    # escape, steps past the end and returns what it found before.
+    'nails-platform/src/nixos/config/verify/escapes\.rs:\d+:\d+: replace < with <= in fstab$',
+
+    # Shell::line reads a word whole and steps one byte past anything else,
+    # so it never stands inside a word: the byte before it is never part of
+    # one. With `<` in place of the `>` of `i > 0` the test that would skip
+    # such a byte is false, as it always is.
+    'nails-platform/src/nixos/config/verify/nix_text\.rs:\d+:\d+: replace > with < in Shell::line$',
 
     # --- Near-equivalent ---
 

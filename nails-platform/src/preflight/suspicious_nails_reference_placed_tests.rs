@@ -407,7 +407,9 @@ fn the_check_the_nixos_layer_registers_refuses_the_stock_install() {
 }
 
 /// The fix for a placed root says why only for a name of a device; for a
-/// root on storage of its own the fix is the one for any root.
+/// root on storage of its own the fix is the one for any root. For a name
+/// of the root's own subvolume it says how to keep the root, and that the
+/// flag never lets such a line be.
 #[test]
 fn the_fix_for_a_placed_root_names_the_flag_only_for_a_device() {
     let machine = btrfs_install(&[]);
@@ -424,6 +426,20 @@ fn the_fix_for_a_placed_root_names_the_flag_only_for_a_device() {
         result.remediation(),
         Some(ReferenceKind::MountPoint.remedy()),
         "{result:?}"
+    );
+    machine.nixos(&[(
+        "/etc/nixos/configuration.nix",
+        "{\n  fileSystems.\"/data\".options = [ \"subvol=@vault\" ];\n}\n",
+    )]);
+    let result = machine.check();
+    let fix = result.remediation().unwrap_or_default();
+    assert!(
+        fix.contains("whose name appears nowhere in /etc/nixos"),
+        "{fix}"
+    );
+    assert!(
+        fix.contains("--allow-decoy-storage never lets it be"),
+        "{fix}"
     );
 }
 
