@@ -35,11 +35,12 @@
 //! inactive and nothing the switch starts pulls them in, so they pass, as
 //! will a unit a later systemd adds; a measured boot step that runs, whose
 //! stop at the switch extends a TPM register and reboots where that fails,
-//! does not. A start that a program or a person asks for during the switch
-//! (`systemctl`, a D-Bus activation, a connection to a socket that starts a
-//! unit for each, a key such as Ctrl+Alt+Del, a device plugged in, a
-//! filesystem mounted by hand) is not judged: those can reboot the machine
-//! anyway.
+//! does not, nor does any other unit with such an action that runs, whether
+//! or not its stop can fail. A start that a program or a person asks for
+//! during the switch (`systemctl`, a D-Bus activation, a connection to a
+//! socket that starts a unit for each, a key such as Ctrl+Alt+Del, a device
+//! plugged in, a filesystem mounted by hand) is not judged: where the unit
+//! such a start reaches has such an action, the switch can still end in it.
 
 use super::guards::{GuardHost, SWITCH_STEP_UNIT, timespan_usec};
 use crate::error::{NailsError, Result};

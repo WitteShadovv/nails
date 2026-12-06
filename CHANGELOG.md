@@ -2515,15 +2515,21 @@ of this changelog for that version becomes the release notes word for word, and
   `reboot-force`, `reboot-immediate`, `kexec-force`, `halt-force`, `halt-immediate`; systemd skips
   the plain actions while a shutdown runs) on a unit PID 1 could take it on during the switch: one
   that runs, whose stop at the switch can fire it, and one PID 1 would start then by itself, as
-  the switch pulls it in, or a unit that runs starts it when it stops, fails or succeeds, upholds
-  or triggers it, or restarts and pulls it in. It judges a unit by what it does, not by its name:
-  systemd's reboot, kexec and halt units, and its measured boot steps (`systemd-pcr*`, systemd
-  262's `systemd-pcrosseparator.service` among them) where the machine did not boot measured,
-  pass, as nothing starts them during the switch. A measured boot step that runs, whose stop at
-  the switch reboots by force where it fails, refuses, and a drop-in that sets its action to
-  `poweroff-force` lets the activation go on. A start that a program or a person asks for during
-  the switch is not judged. Activation asks PID 1 about the switch's guards and units again after
-  its last reload, which loads what a decoy process wrote while the hidden root was built.
+  the switch pulls it in, through a unit that is activating, deactivating, in maintenance or has
+  a job queued too, whose start PID 1 keeps, or a unit that runs starts it when it stops, fails or
+  succeeds, upholds or triggers it, or restarts and pulls it in. It judges a unit by what it does,
+  not by its name: systemd's reboot, kexec and halt units, and its measured boot steps
+  (`systemd-pcr*`, systemd 262's `systemd-pcrosseparator.service` among them) where the machine
+  did not boot measured, pass, as nothing starts them during the switch. A unit with such an
+  action that runs refuses, whether or not its stop can fail: from systemd 258 on, each measured
+  boot step where the machine booted measured (`FailureAction=reboot-force`) and a
+  `systemd-validatefs@` unit for a mount that systemd validates (`FailureAction=reboot-immediate`).
+  A drop-in that sets its action to `poweroff-force` lets the activation go on, one unit at a
+  time. A start that a program or a person asks for during the switch is not judged: where the
+  unit it reaches has such an action, it can still end the switch in a forced reboot, kexec or
+  halt with the hidden volume's key in RAM. Activation asks PID 1 about the switch's guards and
+  units again after its last reload, which loads what a decoy process wrote while the hidden root
+  was built.
 - A hidden session whose PID 1 crashes now powers off (systemd 255 reboots), and a kernel panic in
   it reboots at once through the firmware. Before, a crash left the machine up with the session's
   memory live. A hang that is no panic, and an oops the kernel goes on after, still do. A crash
@@ -2930,15 +2936,15 @@ of this changelog for that version becomes the release notes word for word, and
 ### Known issues
 
 - A hidden session still writes to the decoy disk, as the block-write oracle of the VM tests
-  measures it (none of these is fixed yet): (1) the power-off that ends every session writes the
+  measures it (none of these is fixed yet): (1) the power-off that ends a session can write the
   superblock and a journal block of an ext4 filesystem the decoy keeps mounted read-write below the
   session, as the final shutdown unmounts it, which dates the session's end, and the first sector of
   the ESP, most likely vfat's clean mark in its boot sector as the last read-write mount of the ESP
-  ends (the cause is not confirmed). In one run of the tests that was the root's ext4 on NixOS in 70
-  of the 81 sessions that ended in a power-off (the 11 that wrote nothing all ended in an
-  emergency), the root's and `/boot`'s ext4 and the ESP's first sector on Ubuntu 24.04 and 26.04,
-  and the ESP's first sector alone on Debian 13, Fedora 44 and Fedora 45, and the first 4 KiB of
-  the ESP on Arch's arch-boxes image. (2) On Arch's btrfs root, blocks the oracle cannot attribute:
+  ends (the cause is not confirmed). In the NixOS VM tests that was the root's ext4 in most sessions
+  that ended in a power-off, not in every one. In one run of the distribution tests it was the
+  root's and `/boot`'s ext4 and the ESP's first sector on Ubuntu 24.04 and 26.04, the ESP's first
+  sector alone on Debian 13, Fedora 44 and Fedora 45, and the first 4 KiB of the ESP on Arch's
+  arch-boxes image. (2) On Arch's btrfs root, blocks the oracle cannot attribute:
   424 KiB in eight ranges at the power-off of the smoke scenario's first session. A disk the
   session mounts and writes itself takes those writes too. Besides, the switch itself writes what
   the decoy's own stop jobs write at a plain soft-reboot (`random-seed`, `wtmp`), stamped with the
