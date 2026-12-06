@@ -285,6 +285,71 @@ class JudgeTest(unittest.TestCase):
         self.assertEqual(session.BOUND, 15.0)
 
 
+def guard(stamp: float, start: int, uptime: str) -> str:
+    """The guard's mark as the hold prints it: stamped at ``stamp``, the
+    guard's start ``start`` in clock ticks, the uptime ``uptime``."""
+    return f"[{stamp:12.6f}] kexec-flow: guard {start} {uptime}"
+
+
+class GuardTest(unittest.TestCase):
+    def test_the_time_runs_from_the_guards_start_to_stopping(self) -> None:
+        # Found 0.25 s after its start (54.10 s of uptime against its start
+        # at tick 5385), stamped at 54.50: it started at 54.25, 0.75 s before
+        # stopping.
+        lines = console(guard(54.5, 5385, "54.10"), *ENTRY)
+        self.assertAlmostEqual(session.guard_to_reboot(lines), 0.75)
+        # The boot clock and the kernel log's may differ: only the time the
+        # guard had run counts, not where its start lies on the boot clock.
+        lines = console(guard(54.5, 1385, "14.10"), *ENTRY)
+        self.assertAlmostEqual(session.guard_to_reboot(lines), 0.75)
+
+    def test_the_first_stamped_mark_counts_wherever_it_stands(self) -> None:
+        # A prompt before it, and the hold's dump of the same mark after it.
+        lines = [
+            "root@decoy:~# " + guard(50.0, 4990, "50.00"),
+            *console(*ENTRY, stopping=52.0),
+        ]
+        lines.insert(-2, guard(50.0, 4990, "50.00"))
+        self.assertAlmostEqual(session.guard_to_reboot(lines), 2.1)
+
+    def test_a_missing_partial_or_unstamped_mark_is_an_error(self) -> None:
+        for mark in (
+            None,
+            "[  54.500000] kexec-flow: guard",
+            "[  54.500000] kexec-flow: guard 5385",
+            "[  54.500000] kexec-flow: guard x 54.10",
+            "kexec-flow: guard 5385 54.10",
+        ):
+            lines = console(*ENTRY) if mark is None else console(mark, *ENTRY)
+            with self.assertRaises(session.SessionError, msg=mark):
+                session.guard_to_reboot(lines)
+        lines = [
+            line
+            for line in console(guard(54.5, 5385, "54.10"), *ENTRY)
+            if session.mark(session.STOPPING) not in line
+        ]
+        with self.assertRaises(session.SessionError):
+            session.guard_to_reboot(lines)
+
+    def test_a_start_after_the_look_or_after_stopping_is_an_error(self) -> None:
+        with self.assertRaises(session.SessionError):
+            session.guard_to_reboot(console(guard(54.5, 5420, "54.10"), *ENTRY))
+        late = console(guard(56.0, 5600, "56.00"), *ENTRY, stopping=55.0)
+        with self.assertRaises(session.SessionError):
+            session.guard_to_reboot(late)
+
+    def test_the_bound_is_inclusive_and_set(self) -> None:
+        self.assertEqual(session.GUARD_BOUND, 5.0)
+        self.assertEqual(session.judge_guard(0.4), [])
+        self.assertEqual(session.judge_guard(session.GUARD_BOUND), [])
+        failures = session.judge_guard(5.01)
+        self.assertEqual(len(failures), 1, failures)
+        self.assertIn(
+            "5.01 s from the unload guard's start to the reboot call", failures[0]
+        )
+        self.assertNotEqual(session.judge_guard(1.0, bound=0.5), [])
+
+
 class LoginTest(unittest.TestCase):
     SEEN = (
         "Id=3\nScope=session-3.scope\nService=sshd\nClass=user\nRemote=yes\n"

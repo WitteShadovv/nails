@@ -101,9 +101,20 @@ driver turning bus mastering on and its first reset of the card
 (`py/nails_kexec/handover.py`), while the control's trace, with no driver let
 go, shows such writes.
 
+Every flow cell's entry also times the unload guard's budget: an unarmed
+guard unloads and ends ten seconds after its start, so `activate` must ask
+for the reboot well inside that. Before the cut, a watch looks for the
+guard every 50 ms and, once it finds it running, writes a mark to the
+kernel log with the guard's start time (from its `stat`) and the uptime
+then; a second watch marks the first `stopping` that `systemctl
+is-system-running` answers, a few milliseconds after logind takes the
+reboot call. The hold prints both with the kernel's time stamps, and the
+cell fails when the time from the guard's start to `stopping` passes 5 s
+(`py/nails_kexec/session.py`, `GUARD_BOUND`).
+
 | Cell | Kernel | What it shows |
 |---|---|---|
-| kexec-flow-f1 | LTS | the decoy's shutdown into the session writes nothing outside the data area from the decoy's last userspace instant, and nothing before it beyond the stock-tool control |
+| kexec-flow-f1 | LTS | the decoy's shutdown into the session writes nothing outside the data area from the decoy's last userspace instant, and nothing before it beyond the stock-tool control; the entry asks for the reboot within 5 s of the unload guard's start |
 | kexec-flow-h1 | LTS | as F1, and no stale receive write of the network card reaches the session |
 | kexec-flow-s1 | LTS | as F1, run from an ssh login to the decoy itself; the shutdown takes no longer than 15 s from the reboot call to the kexec, and the decoy's journal says nothing more of the login session than the control's, but three named kinds of line (below) |
 
