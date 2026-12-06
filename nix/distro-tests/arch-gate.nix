@@ -8,8 +8,10 @@
 #                 scenario run on Arch) on the stock image, with a test-only
 #                 build of nails that admits Arch (lib/admitted.nix). It
 #                 writes <image>-gate.json, every assertion with its outcome,
-#                 and <image>-gate.kmsg.txt, the whole kernel log of each
-#                 boot, into the directory NAILS_GATE_OUT names (the working
+#                 and <image>-gate.kmsg.txt, the kernel log of each boot as
+#                 far as the gate read it (a hidden session's up to its leave
+#                 marker, as the power-off that ends the session clears the
+#                 rest), into the directory NAILS_GATE_OUT names (the working
 #                 directory when it is unset).
 #   <image>-btrfs the btrfs scan controls on the stock image
 #                 (py/btrfs_controls.py), as Fedora's gate runs them: a file
