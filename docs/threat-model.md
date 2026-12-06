@@ -744,16 +744,17 @@ into the hidden root:
    dates the session's end. In one run of the tests that was the root's on
    NixOS in 70 of the 81 sessions that ended in a power-off (the 11 that wrote
    nothing all ended in an emergency), and the root's and `/boot`'s on Ubuntu
-   24.04 and 26.04. Debian 13's and Fedora 44's roots took no such write.
+   24.04 and 26.04. Debian 13's and Fedora 44's and 45's roots took no such
+   write.
 2. The same power-off writes the first sector of the ESP: on Debian 13,
-   Ubuntu 24.04 and 26.04 and Fedora 44, and in `session-decoy-mount-table`
-   (NixOS, its ESP behind an automount). Most likely this is vfat's clean mark
-   in its boot sector, written when the last read-write mount of the ESP ends.
-   Not confirmed. Arch's smoke and records scenarios showed the same sector
-   while sessions still went back to the decoy.
-3. On Arch's btrfs root, in the smoke scenario, blocks the oracle does not
-   attribute (it names the writers on ext4 only), measured while sessions still
-   went back to the decoy.
+   Ubuntu 24.04 and 26.04, Fedora 44 and 45, on Arch's arch-boxes image (its
+   first 4 KiB there, the ESP behind systemd's GPT automount), and in
+   `session-decoy-mount-table` (NixOS, its ESP behind an automount). Most
+   likely this is vfat's clean mark in its boot sector, written when the last
+   read-write mount of the ESP ends. Not confirmed.
+3. On Arch's btrfs root, blocks the oracle does not attribute (it names the
+   writers on ext4 only): 424 KiB in eight ranges at the power-off of the
+   smoke scenario's first session.
 
 A disk the session mounts and writes itself takes the session's writes too.
 
