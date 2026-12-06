@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::kernel::open_root;
+use crate::tests_deadline::within;
 use crate::tests_newc::unpack;
 use std::os::fd::AsFd;
 
@@ -48,7 +49,8 @@ fn the_ram_disk_holds_init_the_modules_and_then_the_configuration() {
     assert_eq!(all[..first_len], bytes[..]);
     let conf = unpack(&all[first_len..]).expect("the second archive");
     assert_eq!(conf, [("nails.conf".to_string(), 0o100_600, b"nails.conf 1\n".to_vec())]);
-    zero(&file).expect("zero");
+    let zeroed = file.try_clone().expect("a second handle");
+    within(move || zero(&zeroed)).expect("zero");
     assert_eq!(file.metadata().expect("metadata").len(), 0);
 }
 
@@ -57,8 +59,25 @@ fn zeroing_overwrites_before_it_empties() {
     let file = memfd::create().expect("a memory file");
     file.write_all_at(&vec![7u8; 200_000], 0).expect("write");
     let probe = file.try_clone().expect("a second handle");
-    zero(&file).expect("zero");
+    within(move || zero(&file)).expect("zero");
     assert_eq!(probe.metadata().expect("metadata").len(), 0);
+}
+
+#[test]
+fn zeroing_overwrites_every_byte_and_no_more() {
+    // A file sealed against shrinking keeps what the overwrite left, since
+    // the emptying then fails: every byte zero, the length unchanged.
+    let len = 200_000;
+    let mut file = memfd::create().expect("a memory file");
+    file.write_all_at(&vec![7u8; len], 0).expect("write");
+    rustix::fs::fcntl_add_seals(&file, rustix::fs::SealFlags::SHRINK).expect("seal");
+    let zeroed = file.try_clone().expect("a second handle");
+    assert!(within(move || zero(&zeroed)).is_err(), "the emptying is refused");
+    let mut bytes = Vec::new();
+    file.rewind().expect("rewind");
+    file.read_to_end(&mut bytes).expect("read");
+    assert_eq!(bytes.len(), len);
+    assert!(bytes.iter().all(|byte| *byte == 0));
 }
 
 #[test]

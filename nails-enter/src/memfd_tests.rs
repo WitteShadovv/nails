@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 use super::*;
+use crate::tests_deadline::within;
 use std::io::{Seek, SeekFrom, Write};
 use std::os::unix::fs::FileExt;
 
@@ -59,6 +60,10 @@ impl Read for Trickle<'_> {
 
 #[test]
 fn bytes_compare_whatever_the_reads_return() {
+    within(bytes_compare);
+}
+
+fn bytes_compare() {
     let long: Vec<u8> = (0..70_000u32).map(|n| (n % 7) as u8).collect();
     assert!(same_bytes(&mut Trickle(&long), &mut long.as_slice()).expect("compare"));
     let mut other = long.clone();
@@ -73,6 +78,10 @@ fn bytes_compare_whatever_the_reads_return() {
 
 #[test]
 fn the_origin_is_believed_only_with_the_programs_own_bytes() {
+    within(origin_is_checked);
+}
+
+fn origin_is_checked() {
     let dir = tempfile::tempdir().expect("a directory");
     let (exe, same, other) =
         (dir.path().join("exe"), dir.path().join("same"), dir.path().join("other"));
@@ -83,4 +92,61 @@ fn the_origin_is_believed_only_with_the_programs_own_bytes() {
     assert!(origin(&other, &exe).is_err());
     assert!(origin(Path::new("same"), &exe).is_err());
     assert!(origin(&dir.path().join("missing"), &exe).is_err());
+}
+
+/// What makes a child test of this file do its part.
+const CHILD: &str = "NAILS_ENTER_MEMFD_CHILD";
+
+/// Run the ignored test `name` of this file, alone, in a child started
+/// from `program`: whether it ran and passed.
+fn child(program: &Path, name: &str) -> bool {
+    let output = Command::new(program)
+        .args(["--exact", &format!("memfd::tests::{name}"), "--ignored", "--test-threads=1"])
+        .env(CHILD, "1")
+        .output()
+        .expect("the child ran");
+    output.status.success() && String::from_utf8_lossy(&output.stdout).contains("1 passed")
+}
+
+#[test]
+fn a_copy_run_from_memory_knows_it() {
+    let copy = copy(&mut File::open(SELF_EXE).expect("this program")).expect("a copy");
+    let path = PathBuf::from(format!("/proc/self/fd/{}", copy.as_raw_fd()));
+    assert!(child(&path, "child_runs_from_a_memory_file"));
+}
+
+#[test]
+#[ignore = "a_copy_run_from_memory_knows_it runs it, from a copy in memory"]
+fn child_runs_from_a_memory_file() {
+    if std::env::var_os(CHILD).is_some() {
+        assert!(running_from_memfd().expect("read /proc/self/exe"));
+    }
+}
+
+#[test]
+fn a_hardened_process_is_locked_in_memory_and_keeps_no_dump() {
+    let program = std::env::current_exe().expect("this program");
+    assert!(child(&program, "child_hardens_itself"));
+}
+
+#[test]
+#[ignore = "a_hardened_process_is_locked_in_memory_and_keeps_no_dump runs it in a child"]
+fn child_hardens_itself() {
+    if std::env::var_os(CHILD).is_none() {
+        return;
+    }
+    match harden() {
+        // A user without the right to lock this much memory gets no further.
+        Err(e) if matches!(e.raw_os_error(), Some(libc::ENOMEM | libc::EPERM)) => {}
+        Err(e) => panic!("the hardening failed: {e}"),
+        Ok(()) => {
+            let dumpable = rustix::process::dumpable_behavior().expect("read");
+            assert_eq!(dumpable, DumpableBehavior::NotDumpable);
+            let core = rustix::process::getrlimit(Resource::Core);
+            assert_eq!((core.current, core.maximum), (Some(0), Some(0)));
+            let status = std::fs::read_to_string("/proc/self/status").expect("read");
+            let locked = status.lines().find_map(|line| line.strip_prefix("VmLck:"));
+            assert_ne!(locked.map(str::trim), Some("0 kB"), "{status}");
+        }
+    }
 }
