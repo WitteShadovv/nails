@@ -8,10 +8,14 @@
 # Test-only additions: the test driver's backdoor, kexec-tools for the
 # control run's stock kexec, and a hook in systemd-shutdown that holds the
 # kexec at the decoy's last userspace instant: once everything is unmounted
-# or read-only, it prints a hold line on the console and waits until the
-# host, which has cut the window there, answers. A power-off or reboot is
-# not held. A hook that waits too long is ended by systemd-shutdown after
-# 90 s, and the host fails a run whose hold it never answered.
+# or read-only, it marks the instant in the kernel log, prints the kernel
+# log's marks with their time stamps and a hold line on the console, and
+# waits until the host, which has cut the window there, answers. A
+# power-off or reboot is not held. A hook that waits too long is ended by
+# systemd-shutdown after 90 s, and the host fails a run whose hold it never
+# answered. For the session cell, sshd with a public test key for root (RFC
+# 9500's, as NixOS's own tests use), which nothing starts at boot: only that
+# cell starts it, to log in to the decoy itself.
 {
   pkgs,
   nixpkgs,
@@ -21,10 +25,13 @@ let
   inherit (pkgs) lib;
   # disks.nix's partition UUIDs: the root is the flow disk's partition 2.
   rootUuid = "4b455843-0000-4000-8000-000000000002";
+  keys = import (nixpkgs + "/nixos/tests/ssh-keys.nix") pkgs;
   hold = pkgs.writeShellScript "kexec-hold" ''
     [ "$1" = kexec ] || exit 0
+    echo 'kexec-flow: held' > /dev/kmsg
     exec 3<>/dev/ttyS0
     while ${pkgs.coreutils}/bin/timeout --foreground 0.2 ${pkgs.coreutils}/bin/head -n 1 <&3 >/dev/null; do :; done
+    ${pkgs.util-linux}/bin/dmesg | ${pkgs.gnugrep}/bin/grep -F 'kexec-flow: ' >&3 || :
     while :; do
       echo 'kexec-flow hold' >&3
       if line=$(${pkgs.coreutils}/bin/timeout --foreground 1 ${pkgs.coreutils}/bin/head -n 1 <&3); then
@@ -75,10 +82,19 @@ let
             networkConfig.DHCP = "ipv4";
           };
           shutdown.zz-kexec-hold = hold;
+          services = {
+            sshd.wantedBy = lib.mkForce [ ];
+            sshd-keygen.wantedBy = lib.mkForce [ ];
+          };
         };
+        services.openssh.enable = true;
+        users.users.root.openssh.authorizedKeys.keys = [ keys.snakeOilPublicKey ];
+        # The private half, which the session cell copies to /run for ssh.
+        system.extraDependencies = [ keys.snakeOilPrivateKey ];
         environment.systemPackages = [
           pkgs.cryptsetup
           pkgs.kexec-tools
+          pkgs.openssh
         ];
         documentation.enable = false;
         nix.enable = false;
@@ -92,6 +108,7 @@ let
 in
 {
   inherit system toplevel;
+  sshKey = keys.snakeOilPrivateKey;
   # The tools the two commands below need.
   tools = [
     pkgs.dosfstools
