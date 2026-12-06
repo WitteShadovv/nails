@@ -116,7 +116,7 @@ cell fails when the time from the guard's start to `stopping` passes 5 s
 |---|---|---|
 | kexec-flow-f1 | LTS | the decoy's shutdown into the session writes nothing outside the data area from the decoy's last userspace instant, and nothing before it beyond the stock-tool control; the entry asks for the reboot within 5 s of the unload guard's start |
 | kexec-flow-h1 | LTS | as F1, and no stale receive write of the network card reaches the session |
-| kexec-flow-s1 | LTS | as F1, run from an ssh login to the decoy itself; the shutdown takes no longer than 15 s from the reboot call to the kexec, and the decoy's journal says nothing more of the login session than the control's, but three named kinds of line (below) |
+| kexec-flow-s1 | LTS | as F1, run from an ssh login to the decoy itself; the shutdown takes no longer than 15 s from the reboot call to the kexec, the decoy's journal says nothing more of the login session than the control's but four named kinds of line (below), and the entry's holds the two lines the cell requires: logind's note of its reboot request and the SIGTERM the stop of its session's scope sends the unload guard (the control's must hold its own request note) |
 
 The session cell (`kexec-flow-s1`, `py/nails_kexec/session.py`) logs in to the
 decoy itself over ssh as root, with the decoy's public test key, and types
