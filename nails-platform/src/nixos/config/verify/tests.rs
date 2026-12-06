@@ -1366,6 +1366,7 @@ fn a_short_root_matches_only_its_own_path() {
         only_reference(&scan),
         (1, "/data", ReferenceKind::MountPoint)
     );
+    assert!(!scan.is_clean());
 }
 
 /// A pseudo source such as `tmpfs` names no device.
@@ -1379,6 +1380,29 @@ fn a_root_without_a_device_has_no_device_marker() {
         "36 35 0:42 / /mnt/data rw - tmpfs tmpfs rw\n",
     );
     assert!(scan_at(&fs, ROOT).is_clean());
+}
+
+/// A source of `/dev/mapper/` alone names no mapping, and a root of `/` no
+/// mount point: an empty name would match the decoy's own `luks.devices`
+/// entries, and `/` its own root.
+#[test]
+fn a_mapping_without_a_name_and_a_root_of_slash_name_nothing() {
+    let fs = host(
+        &[(
+            "/etc/nixos/configuration.nix",
+            "{ boot.initrd.luks.devices.${name}.device = \"/dev/sda2\"; }",
+        )],
+        "36 35 254:0 / /mnt/data rw - ext4 /dev/mapper/ rw\n",
+    );
+    assert!(scan_at(&fs, ROOT).is_clean());
+    let fs = host(
+        &[(
+            "/etc/nixos/configuration.nix",
+            "{ fileSystems.\"/\".device = \"/dev/sda1\"; }",
+        )],
+        "",
+    );
+    assert!(scan_at(&fs, "/").is_clean());
 }
 
 #[test]
