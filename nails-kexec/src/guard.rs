@@ -4,9 +4,27 @@
 //! The unload guard as a process: `activate` starts it from its own copy in
 //! RAM ([`spawn`]), with the verb `guard`, in a process group of its own, so
 //! that no hangup of the terminal reaches it, and with no descriptor of
-//! `activate`'s, so it holds no key. It watches logind as
-//! nails-enter's `guard` decides, with SIGTERM read and SIGHUP and SIGINT
-//! ignored, and powers off when an unload fails or leaves an image loaded.
+//! `activate`'s but the write end of a pipe made for its report alone, so it
+//! holds no key. It watches logind as nails-enter's `guard` decides, with
+//! SIGTERM read and SIGHUP and SIGINT ignored, and powers off when an unload
+//! fails or leaves an image loaded.
+//!
+//! `activate` loads nothing until the guard has reported in ([`start`]):
+//! once its signal handling is in place ([`signals`]) and it leads a process
+//! group of its own, the guard writes [`READY`] into that pipe, its
+//! standard output, and puts `/dev/null` in the pipe's place at once
+//! ([`report_in`]). `activate` waits for that byte for [`REPORT_WITHIN`];
+//! the pipe's end without it (the guard died first), the wait running out,
+//! another byte or an error, each refuses the entry with nothing loaded. A
+//! guard that failed silently would leave the three cases only it covers
+//! uncovered: `activate` killed after the load, a reboot call whose outcome
+//! is unknown, and a shutdown cancelled or failed after logind took it.
+//! Such a failure is real: the guard is a `posix_spawn` child, in
+//! `activate`'s process group until its `setpgid`, where every signal
+//! `activate` handles is back to its default, so a hangup of the terminal
+//! that reached the group in that instant ended it before its `exec`, and
+//! the spawn still reported success. `activate` ignores SIGHUP for this
+//! ([`crate::Cancel`]), which the child inherits; the report is the proof.
 //!
 //! What it sees ([`seen`]) starts from systemd's own state: a system that is
 //! stopping is shutting down, whatever logind still answers. logind is
@@ -35,39 +53,123 @@ use crate::power::{self, Real};
 use nails_enter::guard::{self, End, Seen};
 use nails_enter::{load, logind, memfd};
 use nails_teardown::whole_root::tools;
-use std::io;
+use rustix::event::{PollFd, PollFlags, Timespec};
+use std::fs::File;
+use std::io::{self, PipeReader, Read};
 use std::os::unix::process::CommandExt;
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
-/// Start the guard from this process's own file, in a process group of its
-/// own and without the standard streams.
+/// The byte the guard writes to report in.
+pub const READY: u8 = b'+';
+
+/// How long `activate` waits for the guard to report in: its start takes
+/// milliseconds, and the guard's own time to see the shutdown runs from its
+/// report on.
+pub const REPORT_WITHIN: Duration = Duration::from_secs(5);
+
+/// Start the guard from this process's own file and wait for its report
+/// ([`start`]).
 pub fn spawn() -> io::Result<()> {
     let mut guard = Command::new(memfd::SELF_EXE);
-    guard.arg0("copy").arg("guard").stdin(Stdio::null()).stdout(Stdio::null());
-    guard.stderr(Stdio::null()).current_dir("/").process_group(0);
-    guard.spawn().map(drop)
+    guard.arg0("copy").arg("guard");
+    start(guard, REPORT_WITHIN).map(drop)
+}
+
+/// Start `guard` in a process group of its own, with `/dev/null` for its
+/// standard input and error and a new pipe for its standard output, and
+/// wait up to `within` for it to report in: [`READY`] on that pipe. The
+/// pipe's end without it, the wait running out, another byte or an error
+/// is an error. Returns the started guard.
+pub fn start(mut guard: Command, within: Duration) -> io::Result<Child> {
+    let (report, writer) = io::pipe()?;
+    guard.stdin(Stdio::null()).stdout(writer).stderr(Stdio::null());
+    guard.current_dir("/").process_group(0);
+    let started = guard.spawn();
+    // The command holds this process's copy of the write end: kept, the pipe
+    // would not end when the guard does, and a dead guard would read as a
+    // slow one.
+    drop(guard);
+    let started = started?;
+    reported(report, within)?;
+    Ok(started)
+}
+
+/// Wait up to `within` for the report on `report`.
+fn reported(mut report: PipeReader, within: Duration) -> io::Result<()> {
+    let deadline = Instant::now() + within;
+    loop {
+        let left = deadline.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            let text = format!("it did not report in within {within:?}");
+            return Err(io::Error::new(io::ErrorKind::TimedOut, text));
+        }
+        let timeout = Timespec::try_from(left).map_err(io::Error::other)?;
+        match rustix::event::poll(&mut [PollFd::new(&report, PollFlags::IN)], Some(&timeout)) {
+            Ok(0) | Err(rustix::io::Errno::INTR) => {}
+            Ok(_) => break,
+            Err(e) => return Err(e.into()),
+        }
+    }
+    let mut byte = [0u8; 1];
+    match report.read_exact(&mut byte) {
+        Ok(()) if byte == [READY] => Ok(()),
+        Ok(()) => Err(io::Error::new(io::ErrorKind::InvalidData, "it wrote another byte")),
+        Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => {
+            Err(io::Error::new(e.kind(), "it ended before it reported in"))
+        }
+        Err(e) => Err(e),
+    }
+}
+
+/// The guard's signal handling: SIGHUP and SIGINT ignored, so that a
+/// hangup or an interrupt cannot end it, and SIGTERM read into the flag it
+/// returns.
+pub fn signals() -> io::Result<Arc<AtomicBool>> {
+    use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM};
+    crate::ignore(SIGHUP)?;
+    crate::ignore(SIGINT)?;
+    let term = Arc::new(AtomicBool::new(false));
+    signal_hook::flag::register(SIGTERM, Arc::clone(&term))?;
+    Ok(term)
+}
+
+/// Report in to `activate`: [`READY`] on the standard output, the pipe
+/// `activate` made for this alone, when this process leads its own process
+/// group; then `/dev/null` in the pipe's place, reported or not, so that
+/// the guard keeps no descriptor of `activate`'s and `activate` reads the
+/// pipe's end at once when there was no report.
+pub fn report_in() -> io::Result<()> {
+    let reported = if rustix::process::getpgrp() == rustix::process::getpid() {
+        rustix::io::write(rustix::stdio::stdout(), &[READY]).map(drop).map_err(io::Error::from)
+    } else {
+        Err(io::Error::other("not in a process group of its own"))
+    };
+    let replaced = File::options()
+        .write(true)
+        .open("/dev/null")
+        .and_then(|null| rustix::stdio::dup2_stdout(&null).map_err(io::Error::from));
+    reported.and(replaced)
 }
 
 /// The guard's run, from its start: how it ended.
 pub fn run() -> End {
-    let term = Arc::new(AtomicBool::new(false));
-    let sink = Arc::new(AtomicBool::new(false));
-    use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM};
-    let handled = [
-        signal_hook::flag::register(SIGTERM, Arc::clone(&term)),
-        signal_hook::flag::register(SIGHUP, Arc::clone(&sink)),
-        signal_hook::flag::register(SIGINT, sink),
-    ];
-    // Without the handlers a signal would end it with the image loaded.
-    if handled.iter().any(Result::is_err) {
+    // Without its signal handling a signal could end it with the image
+    // loaded. It reports nothing then, so `activate` loads none.
+    let Ok(term) = signals() else {
         return unload_or_power_off();
+    };
+    let start = Instant::now();
+    // Unreported, `activate` refuses with nothing loaded, and the watch
+    // unloads whatever is loaded unless a shutdown comes: watching is safe
+    // either way.
+    match report_in() {
+        Ok(()) | Err(_) => {}
     }
     let (busctl, systemctl) = (tools::find(None, "busctl"), tools::find(None, "systemctl"));
-    let start = Instant::now();
     let each = || {
         look(
             || term.load(Ordering::SeqCst),

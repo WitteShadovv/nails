@@ -27,13 +27,15 @@ name = "nails-kexec"
 path = "src/main.rs"
 
 # The entry's decoy side (nails-enter, with nails-fence's kernel interfaces
-# and nails-teardown's leaf modules) and the kept checks of nails-core.
+# and nails-teardown's leaf modules) and the kept checks of nails-core. libc
+# only to ignore a signal, which neither rustix nor signal-hook offers.
 [dependencies]
+libc = "0.2"
 nails-core = { path = "../nails-core" }
 nails-enter = { path = "../nails-enter" }
 nails-fence = { path = "../nails-fence" }
 nails-teardown = { path = "../nails-teardown" }
-rustix = { workspace = true, features = ["fs", "process", "system"] }
+rustix = { workspace = true, features = ["event", "fs", "process", "stdio", "system"] }
 signal-hook = { workspace = true }
 
 [dev-dependencies]
