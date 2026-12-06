@@ -364,8 +364,23 @@ fn a_guard_that_ended_or_is_stopped_is_not_alive() {
     signal(&guard, Signal::KILL);
     wait_until(&guard, WaitIdOptions::EXITED);
     assert!(!alive(&mut guard), "a zombie is gone");
+    // The look reaped it: no child of that pid is left to wait for.
+    let pid = WaitId::Pid(Pid::from_child(&guard));
+    let left = waitid(pid, WaitIdOptions::EXITED | WaitIdOptions::NOHANG | WaitIdOptions::NOWAIT);
+    assert_eq!(left.map(|found| found.is_some()), Err(rustix::io::Errno::CHILD), "not reaped");
     assert!(!alive(&mut guard), "and stays gone once the look reaped it");
-    assert!(guard.try_wait().expect("its status").is_some(), "the look reaped it");
+}
+
+/// The look for a stop: none found reads as running; a stop found, or any
+/// error, as gone.
+#[test]
+fn a_stop_or_an_error_of_the_look_reads_as_gone() {
+    use rustix::io::Errno;
+    assert!(unstopped::<(), Errno>(Ok(None)));
+    assert!(!unstopped::<(), Errno>(Ok(Some(()))));
+    for error in [Errno::CHILD, Errno::INTR, Errno::INVAL] {
+        assert!(!unstopped::<(), _>(Err(error)), "{error:?}");
+    }
 }
 
 /// A guard that ends of itself right after its report is gone too.

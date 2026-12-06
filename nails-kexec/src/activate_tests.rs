@@ -65,7 +65,7 @@ fn sigint_and_sigterm_cancel_and_sighup_does_not() {
 /// such as the unload guard, ignores it from its start on, and the
 /// terminal's stop signals too, as its mask of ignored signals shows.
 fn cancels_on(signal: i32) {
-    use signal_hook::consts::SIGHUP;
+    use signal_hook::consts::{SIGHUP, SIGTSTP, SIGTTIN, SIGTTOU};
     let cancel = Cancel::install().expect("the handlers");
     signal_hook::low_level::raise(SIGHUP).expect("a hangup");
     assert!(!cancel.is_set(), "a hangup is ignored");
@@ -83,8 +83,12 @@ fn cancels_on(signal: i32) {
     assert_eq!(lines.next(), Some("alive"), "a child inherits the ignored hangup: {shell:?}");
     let mask = lines.next().map(|mask| u64::from_str_radix(mask, 16));
     let mask = mask.expect("the child's SigIgn").expect("a mask");
-    for ignored in crate::IGNORED {
-        assert_ne!(mask & (1 << (ignored - 1)), 0, "{ignored} ignored in a child: {shell:?}");
+    // Named here, not read from the list the code ignores: a signal taken
+    // out of that list fails this test.
+    for (name, ignored) in
+        [("SIGHUP", SIGHUP), ("SIGTSTP", SIGTSTP), ("SIGTTIN", SIGTTIN), ("SIGTTOU", SIGTTOU)]
+    {
+        assert_ne!(mask & (1 << (ignored - 1)), 0, "{name} ignored in a child: {shell:?}");
     }
     signal_hook::low_level::raise(signal).expect("the signal");
     assert!(cancel.is_set());

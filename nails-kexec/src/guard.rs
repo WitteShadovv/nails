@@ -125,11 +125,16 @@ pub fn alive(guard: &mut Child) -> bool {
         Ok(None) => {}
         Ok(Some(_)) | Err(_) => return false,
     }
-    let stopped = waitid(
+    unstopped(waitid(
         WaitId::Pid(Pid::from_child(guard)),
         WaitIdOptions::STOPPED | WaitIdOptions::NOHANG | WaitIdOptions::NOWAIT,
-    );
-    matches!(stopped, Ok(None))
+    ))
+}
+
+/// Whether a look for a stop that does not wait found none. A stop found,
+/// or an error, reads as gone.
+fn unstopped<T, E>(answer: Result<Option<T>, E>) -> bool {
+    matches!(answer, Ok(None))
 }
 
 /// Start `guard` in a process group of its own, with `/dev/null` for its
