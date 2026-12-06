@@ -2,9 +2,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 use super::*;
+use crate::Cancel;
+use crate::finish::{Ended, Machine, finish};
+use crate::tests_child::{child, is_child, tool};
 use nails_enter::guard::{ARM_WITHIN, Act, POLL, decide, watch};
+use nails_teardown::whole_root::tools::Outcome;
+use rustix::process::{Signal, getpid, kill_process_group, setpgid};
 use std::cell::{Cell, RefCell};
-use std::time::Duration;
 
 fn never() -> Option<bool> {
     panic!("logind is asked only while systemd is not stopping and no SIGTERM came")
@@ -241,4 +245,295 @@ fn read_after_the_state_the_same_sigterm_would_have_unloaded() {
         assert_eq!(ended, (End::Unloaded, true, 1), "{logind:?}");
     }
     assert_eq!(sigterm_during_the_query("stopping", None, true), (End::Left, false, 1));
+}
+
+/// A fake guard: the shell script `body`, in a directory of its own.
+fn fake(body: &str) -> (tempfile::TempDir, Command) {
+    let dir = tempfile::tempdir().expect("a directory");
+    let path = tool(dir.path(), "guard", body);
+    (dir, Command::new(path))
+}
+
+/// Start the fake guard `body`, waiting up to `within`: how it went, and
+/// how long it took.
+fn started(body: &str, within: Duration) -> (io::Result<Child>, Duration) {
+    let (_dir, guard) = fake(body);
+    let begun = Instant::now();
+    let started = start(guard, within);
+    (started, begun.elapsed())
+}
+
+/// The fake guard's report, as a line of shell.
+fn ready() -> String {
+    format!("printf '{}'", char::from(READY))
+}
+
+/// End a started fake guard.
+fn end(mut guard: Child) {
+    guard.kill().expect("the guard ended");
+    guard.wait().expect("the guard reaped");
+}
+
+#[test]
+fn a_guard_that_reports_in_is_started_and_still_runs() {
+    let (started, took) = started(&format!("{}; exec sleep 5 >/dev/null", ready()), REPORT_WITHIN);
+    let mut guard = started.expect("it reported in");
+    assert!(took < REPORT_WITHIN, "{took:?}");
+    assert_eq!(guard.try_wait().expect("its status"), None, "it still runs");
+    end(guard);
+}
+
+/// The guard runs in a process group of its own, with `/dev/null` for its
+/// standard input and error, a pipe for its standard output, in `/`: the
+/// fake reports in only when it finds all of that.
+#[test]
+fn the_guard_starts_in_its_own_group_with_null_streams_and_the_report_pipe() {
+    let body = format!(
+        "[ \"$(cut -d' ' -f5 /proc/$$/stat)\" = \"$$\" ] || exit 1\n\
+         [ \"$(readlink /proc/$$/fd/0)\" = /dev/null ] || exit 1\n\
+         [ \"$(readlink /proc/$$/fd/2)\" = /dev/null ] || exit 1\n\
+         case \"$(readlink /proc/$$/fd/1)\" in pipe:*) ;; *) exit 1 ;; esac\n\
+         [ \"$(readlink /proc/$$/cwd)\" = / ] || exit 1\n{}",
+        ready()
+    );
+    let (started, _) = started(&body, REPORT_WITHIN);
+    started.expect("it found its group, streams and directory").wait().expect("it ended");
+}
+
+/// A guard that dies before it reports in, of a hangup or otherwise, is
+/// refused at once: the pipe ends, and the wait does not run out.
+#[test]
+fn a_guard_that_dies_before_it_reports_in_is_refused_at_once() {
+    for body in ["exit 0", "kill -HUP $$; kill -KILL $$", "exec true"] {
+        let (started, took) = started(body, REPORT_WITHIN);
+        let error = started.expect_err(body);
+        assert_eq!(error.kind(), io::ErrorKind::UnexpectedEof, "{body}: {error}");
+        assert_eq!(error.to_string(), "it ended before it reported in", "{body}");
+        assert!(took < Duration::from_secs(2), "{body}: {took:?}");
+    }
+}
+
+#[test]
+fn a_guard_that_never_reports_in_is_refused_once_the_wait_runs_out() {
+    let within = Duration::from_millis(300);
+    let (started, took) = started("exec sleep 3", within);
+    let error = started.expect_err("no report");
+    assert_eq!(error.kind(), io::ErrorKind::TimedOut, "{error}");
+    assert!(took >= within && took < Duration::from_secs(2), "{took:?}");
+}
+
+#[test]
+fn a_guard_that_writes_another_byte_or_cannot_start_is_refused() {
+    let (started, _) = started("printf 'x'", REPORT_WITHIN);
+    assert_eq!(started.expect_err("another byte").kind(), io::ErrorKind::InvalidData);
+    let missing = Command::new("/nonexistent/guard");
+    assert_eq!(
+        start(missing, REPORT_WITHIN).expect_err("no program").kind(),
+        io::ErrorKind::NotFound
+    );
+}
+
+#[test]
+fn the_report_comes_only_from_a_group_of_its_own_and_ends_the_pipe() {
+    let output = child("guard::tests::child_reports_in", "");
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(output.stdout.iter().filter(|&&byte| byte == READY).count(), 1, "{output:?}");
+    assert_eq!(output.stdout.last(), Some(&READY), "nothing after the report: {output:?}");
+    let output = child("guard::tests::child_does_not_report_in", "");
+    assert!(output.status.success(), "{output:?}");
+    assert!(!output.stdout.contains(&READY), "{output:?}");
+}
+
+/// The standard output is `/dev/null` now.
+fn out_is_null() {
+    let out = std::fs::read_link("/proc/self/fd/1").expect("the standard output");
+    assert_eq!(out, Path::new("/dev/null"));
+}
+
+#[test]
+#[ignore = "the_report_comes_only_from_a_group_of_its_own_and_ends_the_pipe runs it in a child"]
+fn child_reports_in() {
+    if is_child() {
+        setpgid(None, None).expect("a group of its own");
+        report_in().expect("reported");
+        out_is_null();
+    }
+}
+
+#[test]
+#[ignore = "the_report_comes_only_from_a_group_of_its_own_and_ends_the_pipe runs it in a child"]
+fn child_does_not_report_in() {
+    if is_child() {
+        report_in().expect_err("in the test program's group");
+        out_is_null();
+    }
+}
+
+#[test]
+fn the_guard_ignores_a_hangup_and_an_interrupt_and_reads_sigterm() {
+    let output = child("guard::tests::child_signals", "");
+    assert!(output.status.success(), "{output:?}");
+}
+
+/// Whether a shell started now outlives a SIGHUP and a SIGINT it sends
+/// itself: whether it inherited both as ignored.
+fn a_child_ignores_hangups() -> bool {
+    let output = Command::new("/bin/sh")
+        .args(["-c", "kill -HUP $$; kill -INT $$; echo alive"])
+        .output()
+        .expect("the shell ran");
+    output.stdout == b"alive\n"
+}
+
+#[test]
+#[ignore = "the_guard_ignores_a_hangup_and_an_interrupt_and_reads_sigterm runs it in a child"]
+fn child_signals() {
+    if is_child() {
+        use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM};
+        let term = signals().expect("the guard's signals");
+        for signal in [SIGHUP, SIGINT] {
+            signal_hook::low_level::raise(signal).expect("raised");
+        }
+        assert!(!term.load(Ordering::SeqCst), "a hangup or an interrupt is no SIGTERM");
+        assert!(a_child_ignores_hangups(), "a tool the guard starts ignores both too");
+        signal_hook::low_level::raise(SIGTERM).expect("raised");
+        assert!(term.load(Ordering::SeqCst));
+    }
+}
+
+/// The end of `activate` with the guard a fake started for real ([`start`])
+/// and every other act recorded only. The fake marks a file and reports in;
+/// the load checks that the guard reported in and still runs.
+struct Race<'a> {
+    cancel: &'a Cancel,
+    guard: &'a Path,
+    mark: &'a Path,
+    started: Option<Child>,
+    acts: Vec<&'static str>,
+}
+
+impl Machine for Race<'_> {
+    fn cancelled(&self) -> bool {
+        self.cancel.is_set()
+    }
+    fn kill_shells(&mut self) {
+        self.acts.push("kill");
+    }
+    fn start_guard(&mut self) -> io::Result<()> {
+        self.acts.push("guard");
+        let mut guard = Command::new(self.guard);
+        guard.arg(self.mark);
+        self.started = Some(start(guard, REPORT_WITHIN)?);
+        Ok(())
+    }
+    fn load(&mut self) -> io::Result<()> {
+        let runs = self.started.as_mut().map(|guard| guard.try_wait().expect("its status"));
+        assert_eq!(runs, Some(None), "a load with no guard running");
+        assert!(self.mark.exists(), "a load before the guard reported in");
+        self.acts.push("load");
+        Ok(())
+    }
+    fn zero_ram_disk(&mut self) {
+        self.acts.push("zero");
+    }
+    fn unbind_network(&mut self) -> io::Result<()> {
+        self.acts.push("unbind");
+        Ok(())
+    }
+    fn reboot(&mut self) -> Outcome {
+        self.acts.push("reboot");
+        Outcome::Done
+    }
+    fn unload(&mut self) -> io::Result<bool> {
+        self.acts.push("unload");
+        Ok(false)
+    }
+}
+
+/// How many ends each race runs.
+const RACES: usize = 40;
+
+/// In a process group of its own, send SIGHUP to that group without pause,
+/// as the terminal's hangup reaches `activate`'s, while `RACES` ends start
+/// their guards. Returns how many ends were handed and how many refused.
+fn race(cancel: &Cancel) -> (usize, usize) {
+    setpgid(None, None).expect("a group of its own");
+    let group = getpid();
+    let dir = tempfile::tempdir().expect("a directory");
+    let body = format!(": > \"$1\" && {} && exec sleep 5 >/dev/null", ready());
+    let guard = tool(dir.path(), "guard", &body);
+    let stop = Arc::new(AtomicBool::new(false));
+    let hammer = {
+        let stop = Arc::clone(&stop);
+        std::thread::spawn(move || {
+            let mut sent = 0usize;
+            while !stop.load(Ordering::SeqCst) {
+                kill_process_group(group, Signal::HUP).expect("a hangup sent");
+                sent += 1;
+                std::thread::yield_now();
+            }
+            sent
+        })
+    };
+    let (mut handed, mut refused) = (0, 0);
+    for at in 0..RACES {
+        let mark = dir.path().join(format!("reported-{at}"));
+        let mut m = Race { cancel, guard: &guard, mark: &mark, started: None, acts: Vec::new() };
+        match finish(&mut m) {
+            Ended::Handed => handed += 1,
+            Ended::Refused(why) => {
+                assert_eq!(m.acts, ["guard", "unload"], "{}", why.text);
+                assert!(why.text.contains("did not report in"), "{}", why.text);
+                refused += 1;
+            }
+            Ended::PowerOff(why) => panic!("a power-off: {}", why.text),
+        }
+        if let Some(guard) = m.started {
+            end(guard);
+        }
+    }
+    stop.store(true, Ordering::SeqCst);
+    assert!(hammer.join().expect("the hangups") > 0);
+    assert!(!cancel.is_set(), "a hangup is no cancel");
+    eprintln!("races: {handed} handed, {refused} refused");
+    (handed, refused)
+}
+
+/// The race of the first shell kill's hangup with the guard's start: a
+/// hangup that reaches `activate`'s process group while the guard is being
+/// spawned, still in that group. With SIGHUP ignored, as `activate` sets
+/// it, every guard lives and every end goes on with it; with SIGHUP handled,
+/// as it once was, a hangup can end the guard before its `exec`, and that
+/// end refuses with nothing loaded. In neither does a load happen without
+/// a guard that reported in and runs.
+#[test]
+fn a_hangup_during_the_guards_start_never_leaves_a_load_without_a_live_guard() {
+    for name in ["child_races_with_the_hangup_ignored", "child_races_with_the_hangup_handled"] {
+        let output = child(&format!("guard::tests::{name}"), "");
+        let said = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "{name}: {output:?}");
+        let races = said.lines().find(|line| line.starts_with("races: "));
+        eprintln!("{name}: {}", races.expect("the child's count"));
+    }
+}
+
+#[test]
+#[ignore = "a_hangup_during_the_guards_start_never_leaves_a_load_without_a_live_guard runs it in a child"]
+fn child_races_with_the_hangup_ignored() {
+    if is_child() {
+        let cancel = Cancel::install().expect("the cancel");
+        assert_eq!(race(&cancel), (RACES, 0), "an ignored hangup ends no guard");
+    }
+}
+
+#[test]
+#[ignore = "a_hangup_during_the_guards_start_never_leaves_a_load_without_a_live_guard runs it in a child"]
+fn child_races_with_the_hangup_handled() {
+    if is_child() {
+        let cancel = Cancel::install().expect("the cancel");
+        let sink = Arc::new(AtomicBool::new(false));
+        signal_hook::flag::register(signal_hook::consts::SIGHUP, sink).expect("a handler");
+        let (handed, refused) = race(&cancel);
+        assert_eq!(handed + refused, RACES);
+    }
 }

@@ -4,7 +4,10 @@
 //! The unload guard: a process of its own, started from the same memory
 //! copy of the program before the final load and holding no key, that
 //! unloads the kernel unless the shutdown that kexecs into it is under way.
-//! An image left loaded would turn any later reboot into an entry.
+//! An image left loaded would turn any later reboot into an entry. The
+//! program loads nothing until the guard has reported in, running in a
+//! process group of its own with its signal handling in place (nails-kexec's
+//! `guard`): a guard that died unseen would leave the image unwatched.
 //!
 //! It is armed when it sees the shutdown under way ([`Seen::Preparing`]
 //! `true`: logind reports `PreparingForShutdown`, or systemd reports the

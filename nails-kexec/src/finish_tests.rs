@@ -57,16 +57,32 @@ impl Machine for Fake {
     }
 }
 
-const ORDER: [&str; 7] = ["kill", "guard", "load", "zero", "unbind", "kill", "reboot"];
+const ORDER: [&str; 7] = ["guard", "kill", "load", "zero", "unbind", "kill", "reboot"];
 
 #[test]
-fn the_shells_die_before_the_guard_the_load_and_right_before_the_reboot() {
+fn the_guard_reports_in_first_and_the_shells_die_before_the_load_and_the_reboot() {
     let mut fake = Fake::default();
     assert_eq!(finish(&mut fake), Ended::Handed);
     assert_eq!(fake.acts, ORDER);
     let last_kill = fake.acts.iter().rposition(|act| *act == "kill");
     assert_eq!(last_kill, Some(fake.acts.len() - 2), "the last kill comes right before the reboot");
-    assert_eq!(fake.acts.first(), Some(&"kill"), "no shell outlives the start of the end");
+    assert_eq!(fake.acts.first(), Some(&"guard"), "nothing happens before the guard reported in");
+    let first_kill = fake.acts.iter().position(|act| *act == "kill");
+    let load = fake.acts.iter().position(|act| *act == "load");
+    assert!(first_kill < load, "no shell outlives the load");
+}
+
+/// A guard that did not report in (it died first, or ran out of time, or
+/// did not start: the Machine's start reports each as an error) stops the
+/// end before anything is loaded or killed.
+#[test]
+fn a_guard_that_did_not_report_in_refuses_with_nothing_loaded() {
+    let mut fake = Fake { fail: vec!["guard"], ..Fake::default() };
+    let ended = finish(&mut fake);
+    let Ended::Refused(why) = ended else { panic!("refused: {ended:?}") };
+    assert!(why.text.contains("the unload guard did not report in: guard"), "{}", why.text);
+    assert_eq!(fake.acts, ["guard", "unload"]);
+    assert!(!fake.loaded);
 }
 
 #[test]

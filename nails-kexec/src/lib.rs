@@ -26,9 +26,10 @@
 //!   8. the close: flush, unmount, the crypt layers removed, the range's first
 //!      bytes read past the cache; then the configuration, with the keys,
 //!      appended to the RAM disk, and the kernel's ring buffer emptied;
-//!   9. the end ([`finish`]): the operator's shells killed, the unload guard
-//!      started, the final load, every network function let go, the shells
-//!      killed again, and logind asked for the reboot that kexecs.
+//!   9. the end ([`finish`]): the unload guard started and its report
+//!      awaited, the operator's shells killed, the final load, every network
+//!      function let go, the shells killed again, and logind asked for the
+//!      reboot that kexecs.
 //! - `activate --cancel` unloads a kernel left loaded.
 //! - `deactivate` asks systemd to power off; `emergency` powers off at once
 //!   after a sync bounded to about a second ([`power`]).
@@ -63,8 +64,25 @@ mod tests_child;
 
 pub use nails_enter::Refusal;
 
+use std::io;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+
+/// Ignore `signal` in this process from now on. Unlike a handler, which a
+/// child's `exec` sets back to the default (and `posix_spawn` already before
+/// it), an ignored signal stays ignored in every child started after this,
+/// from the child's first instruction on.
+#[allow(unsafe_code)]
+pub fn ignore(signal: i32) -> io::Result<()> {
+    // SAFETY: `signal(2)` with SIG_IGN installs no handler and touches no
+    // memory of this process; it only sets the disposition of `signal`,
+    // which no signal-hook handler of this program is registered for.
+    let previous = unsafe { libc::signal(signal, libc::SIG_IGN) };
+    if previous == libc::SIG_ERR {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
+}
 
 /// A flag that SIGINT and SIGTERM set, with SIGHUP ignored: the cancel the
 /// steps of `activate` read between them.
@@ -72,20 +90,26 @@ use std::sync::atomic::{AtomicBool, Ordering};
 pub struct Cancel(Arc<AtomicBool>);
 
 impl Cancel {
-    /// Read SIGINT and SIGTERM into a new flag and ignore SIGHUP. Refused
-    /// when a handler cannot be set: the signal would otherwise end the
-    /// process between two steps.
+    /// Ignore SIGHUP and read SIGINT and SIGTERM into a new flag. Refused
+    /// when a signal cannot be set: it would otherwise end the process
+    /// between two steps.
+    ///
+    /// SIGHUP is ignored ([`ignore`]), not handled: nothing reads it, and
+    /// the unload guard, which `activate` starts while the terminal's
+    /// hangup may still reach its process group, inherits the ignore. A
+    /// handled SIGHUP is back to its default in a spawned child until that
+    /// child's own handling is in place, and the hangup would end it there
+    /// (the guard's report, [`guard::start`], is what proves it lives).
     pub fn install() -> Result<Self, Refusal> {
         use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM};
         let cancel = Self::default();
-        let sink = Arc::new(AtomicBool::new(false));
-        let registered = [SIGINT, SIGTERM]
-            .into_iter()
-            .map(|signal| signal_hook::flag::register(signal, Arc::clone(&cancel.0)))
-            .chain([signal_hook::flag::register(SIGHUP, sink)])
-            .collect::<Result<Vec<_>, _>>();
-        match registered {
-            Ok(_) => Ok(cancel),
+        let set = ignore(SIGHUP).and_then(|()| {
+            [SIGINT, SIGTERM].into_iter().try_for_each(|signal| {
+                signal_hook::flag::register(signal, Arc::clone(&cancel.0)).map(drop)
+            })
+        });
+        match set {
+            Ok(()) => Ok(cancel),
             Err(e) => Err(Refusal::new("signals", format!("cannot handle signals: {e}"))),
         }
     }
