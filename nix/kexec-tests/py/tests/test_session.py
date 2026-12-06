@@ -41,6 +41,8 @@ REQUEST = (
     "('busctl') (unit session-3.scope)...\x1b[0m"
 )
 ABANDONED = f"[55.02] {SCOPE} Killing process 812 (exe) with signal SIGTERM."
+#: An entry's span: its request, the guard's SIGTERM, and the stock stop.
+ENTRY = (REQUEST, ABANDONED, *STOCK[1:])
 TIMED_OUT = (
     "[145.01] systemd[1]: \x1b[0;1;38:5:185msession-3.scope: Stopping timed out. "
     "Killing.\x1b[0m",
@@ -107,8 +109,20 @@ class PromptTest(unittest.TestCase):
         shutdown = session.read(prompted, HOLD)
         self.assertEqual(shutdown.session, STOCK)
         self.assertEqual(
-            session.judge(shutdown, session.read(console(*STOCK), HOLD)), []
+            session.judge(shutdown, session.read(console(*ENTRY), HOLD)), []
         )
+
+    def test_a_session_line_that_lost_its_stamp_before_another_still_counts(
+        self,
+    ) -> None:
+        glued = "".join(session.STAMP.sub("", line, count=1) for line in TIMED_OUT[:2])
+        lines = console(REQUEST, ABANDONED, glued + STOCK[1], *STOCK[2:])
+        entry = session.read(lines, HOLD)
+        glued = session.COLOUR.sub("", glued)
+        self.assertIn(glued, entry.session)
+        self.assertIn(STOCK[1], entry.session)
+        failures = session.judge(session.read(console(*STOCK), HOLD), entry)
+        self.assertIn(f"the entry's journal: {glued}", failures)
 
 
 class NormalizeTest(unittest.TestCase):
@@ -132,36 +146,98 @@ class JudgeTest(unittest.TestCase):
     def control(self) -> session.Shutdown:
         return session.read(console(*STOCK), HOLD)
 
-    def test_an_entry_like_the_stock_control_passes(self) -> None:
-        entry = session.read(console(*STOCK), HOLD)
+    def test_an_entry_with_its_request_and_the_guards_sigterm_passes(self) -> None:
+        entry = session.read(console(*ENTRY), HOLD)
         self.assertEqual(session.judge(self.control(), entry), [])
 
     def test_the_known_lines_pass_and_nothing_like_them(self) -> None:
         control = session.read(console(*STOCK[:4], *STOCK[5:]), HOLD)
-        entry = session.read(console(REQUEST, ABANDONED, *STOCK[1:]), HOLD)
+        entry = session.read(console(*ENTRY), HOLD)
         self.assertEqual(session.judge(control, entry), [])
-        for comm in ("(3)", "(busctl)", "(systemctl)"):
-            left = ABANDONED.replace("(exe)", comm)
-            entry = session.read(console(REQUEST, left, *STOCK[1:]), HOLD)
+        for comm in ("(3)", "(busctl)", "(systemctl)", "(n/a)"):
+            left = ABANDONED.replace("(exe)", comm).replace("812", "813")
+            entry = session.read(console(REQUEST, ABANDONED, left, *STOCK[1:]), HOLD)
             self.assertEqual(session.judge(control, entry), [], comm)
         for odd in (
             ABANDONED.replace("(exe)", "(sleep)"),
             ABANDONED.replace("(exe)", "(bash)"),
+            ABANDONED.replace("(exe)", "(n/b)"),
             ABANDONED.replace("SIGTERM", "SIGHUP"),
+            ABANDONED.replace("(exe)", "(n/a)").replace("SIGTERM", "SIGHUP"),
             ABANDONED.replace("SIGTERM", "SIGINT"),
             REQUEST.replace("busctl", "dbus-send"),
             REQUEST.replace("kexec", "reboot"),
         ):
-            entry = session.read(console(odd, *STOCK), HOLD)
+            entry = session.read(console(odd, *ENTRY), HOLD)
             failures = session.judge(self.control(), entry)
             self.assertEqual(len(failures), 1, odd)
             self.assertIn("the control lacks", failures[0])
+
+    def test_the_entrys_logout_note_passes_where_the_control_has_none(self) -> None:
+        control = session.read(console(*STOCK[:5], STOCK[6]), HOLD)
+        entry = session.read(console(STOCK[5], *ENTRY), HOLD)
+        self.assertEqual(session.judge(control, entry), [])
+        other = STOCK[5].replace("logged out", "logged in")
+        entry = session.read(console(other, *ENTRY), HOLD)
+        self.assertEqual(len(session.judge(control, entry)), 1)
+
+    def test_a_sigkill_is_a_failure_whatever_the_name(self) -> None:
+        for comm in ("(exe)", "(n/a)"):
+            killed = TIMED_OUT[1].replace("(exe)", comm)
+            entry = session.read(console(*ENTRY, killed), HOLD)
+            failures = session.judge(self.control(), entry)
+            self.assertIn(f"the entry's journal: {killed}", failures, comm)
+
+    def test_an_entry_without_the_guards_sigterm_fails(self) -> None:
+        for without in (
+            (REQUEST, *STOCK[1:]),
+            (REQUEST, ABANDONED.replace("(exe)", "(n/a)"), *STOCK[1:]),
+            (REQUEST, ABANDONED.replace("session-3", "session-4"), *STOCK[1:]),
+        ):
+            entry = session.read(console(*without), HOLD)
+            self.assertEqual(
+                session.judge(self.control(), entry),
+                [
+                    "the entry's journal: no SIGTERM to the unload guard (exe) in "
+                    "the stop of session-3.scope"
+                ],
+                without,
+            )
+
+    def test_a_run_without_its_request_fails(self) -> None:
+        entry = session.read(console(ABANDONED, *STOCK[1:]), HOLD)
+        self.assertEqual(
+            session.judge(self.control(), entry),
+            ["the entry's journal: no note of logind's reboot request by busctl"],
+        )
+        asked = session.read(console(ABANDONED, *STOCK), HOLD)
+        self.assertIn(
+            "the entry's journal: no note of logind's reboot request by busctl",
+            session.judge(self.control(), asked),
+        )
+        control = session.read(console(*STOCK[1:]), HOLD)
+        self.assertEqual(
+            session.judge(control, session.read(console(*ENTRY), HOLD)),
+            ["the control's journal: no note of logind's reboot request by systemctl"],
+        )
+
+    def test_spans_with_no_session_line_fail_inside_the_bound(self) -> None:
+        empty = session.read(console(held=56.0), HOLD)
+        self.assertEqual(empty.session, ())
+        self.assertEqual(
+            session.judge(empty, empty),
+            [
+                "the control's journal: no note of logind's reboot request by "
+                "systemctl",
+                "the entry's journal: no note of logind's reboot request by busctl",
+            ],
+        )
 
     def test_a_session_held_up_to_its_timeout_fails_on_the_time_and_every_line(
         self,
     ) -> None:
         entry = session.read(
-            console(ABANDONED, *TIMED_OUT, *STOCK, held=146.0),
+            console(REQUEST, ABANDONED, *TIMED_OUT, *STOCK[1:], held=146.0),
             HOLD,
         )
         self.assertAlmostEqual(entry.seconds, 91.0)
@@ -186,7 +262,7 @@ class JudgeTest(unittest.TestCase):
 
     def test_a_line_the_control_lacks_fails(self) -> None:
         odd = f"[55.40] {SCOPE} Unit process 9 (sleep) remains running."
-        entry = session.read(console(*STOCK, odd), HOLD)
+        entry = session.read(console(*ENTRY, odd), HOLD)
         self.assertEqual(
             session.judge(self.control(), entry),
             [
@@ -197,14 +273,15 @@ class JudgeTest(unittest.TestCase):
 
     def test_a_slow_control_fails_the_bound_itself(self) -> None:
         slow = session.read(console(*STOCK, held=75.0), HOLD)
-        failures = session.judge(slow, slow)
+        failures = session.judge(slow, session.read(console(*ENTRY, held=75.0), HOLD))
         self.assertEqual(len(failures), 2, failures)
         self.assertIn("the bound does not hold here", failures[0])
 
     def test_the_bound_is_inclusive_and_set(self) -> None:
-        at_bound = session.read(console(*STOCK, held=70.0), HOLD)
-        self.assertEqual(at_bound.seconds, session.BOUND)
-        self.assertEqual(session.judge(at_bound, at_bound), [])
+        control = session.read(console(*STOCK, held=70.0), HOLD)
+        entry = session.read(console(*ENTRY, held=70.0), HOLD)
+        self.assertEqual(entry.seconds, session.BOUND)
+        self.assertEqual(session.judge(control, entry), [])
         self.assertEqual(session.BOUND, 15.0)
 
 

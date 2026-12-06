@@ -128,17 +128,25 @@ to the hold (a stock `systemctl kexec` takes about a second here; systemd
 waits 90 s before it kills a unit's processes that outlive its stop), when a
 line says that a session scope's stop timed out, failed with a timeout or sent
 SIGKILL, and when the entry's span holds a line naming the session that the
-control's does not, numbers aside. Three kinds of such line are let through,
+control's does not, numbers aside. Four kinds of such line are let through,
 each in full: logind's note of the reboot request names `busctl`, which the
 entry asks it with, where the control's names `systemctl`; the stop of the
 session's scope logs the SIGTERM it sends each of the entry's own processes
-still in it (the unload guard and its `systemctl`, and, when the shutdown
-comes first, `activate` and its `busctl`), since the entry kills the
+still in it (the unload guard and its `systemctl` or `busctl`, and, when the
+shutdown comes first, `activate` and its `busctl`), since the entry kills the
 operator's shell, the login ends before the shutdown, and logind abandons the
-scope while they still run in it; and systemd logs the scope's resource
+scope while they still run in it, and it names a process that ended before
+its turn `n/a`; logind notes the entry's logout, which it notes for the
+control's login, ended by the shutdown itself, only when sshd releases the
+session before PID 1 stops its scope; and systemd logs the scope's resource
 account, which it does only past a threshold (1 s of CPU, 64 MB of memory, 1
 MB of disk I/O) that the entry's work in the session passes about every other
-run and the control's one command never.
+run and the control's one command never. A run must also show what there is
+to judge: the cell fails when the control's span lacks logind's note of its
+request, and when the entry's lacks its own or the SIGTERM the stop of that
+session's scope sends the unload guard (`exe`). So neither an entry whose
+guard is not running at the shutdown nor a console without the session's
+lines passes.
 
 `ci/kexec.py` plans and runs the lane, and `.github/workflows/kexec.yml`
 runs it in CI.
