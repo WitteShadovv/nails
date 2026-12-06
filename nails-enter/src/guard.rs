@@ -39,8 +39,22 @@
 //! - A soft-reboot. It keeps the running kernel, and with it the loaded
 //!   image; a guard armed by its stopping system leaves. Only root can start
 //!   one past logind while logind holds the entry's reboot (on PID 1
-//!   directly); one logind takes first refuses the entry's reboot, and the
-//!   program unloads.
+//!   directly). One logind takes first makes logind refuse the entry's
+//!   reboot, and the program unloads, when the program reads that answer.
+//!   When the reboot call's outcome is unknown instead (`busctl` overran its
+//!   budget or died by a signal), the program leaves the end to the guard
+//!   (nails-kexec's `finish`), and the guard, armed by the soft-reboot's
+//!   stopping system, leaves with the image loaded: a second fault, and
+//!   root's soft-reboot first.
+//! - A guard gone after the program's last look at it. The program looks at
+//!   the guard right before the load and again right before the reboot call
+//!   (nails-kexec's `guard`), and not after. A guard that root stops or kills
+//!   (SIGSTOP, SIGKILL) between that last look and the call, or that is
+//!   killed after the call (by root or the kernel's OOM killer), leaves the
+//!   image unwatched: the shutdown still boots it, but a shutdown cancelled
+//!   or failed after logind took the call, or a call whose outcome is
+//!   unknown, then leaves it loaded for a later reboot. Each needs root or
+//!   the OOM killer, and one of those faults on top.
 
 use std::io;
 use std::time::Duration;
