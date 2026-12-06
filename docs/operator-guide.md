@@ -512,7 +512,7 @@ Keep all of it `root`-owned on the hidden volume.
    hidden volume's key in RAM, and PID 1 could take that action during the
    switch: the unit runs, so its stop at the switch can fire it, or PID 1 may
    start it then by itself. The check does not work out which of those
-   starts PID 1 keeps; it counts every start but one kind. The switch's own
+   starts PID 1 keeps; it counts every start but one kind, and not every restart (see the limits below). The switch's own
    start of `soft-reboot.target`, a start of a unit with a job queued, what a
    unit names in `OnFailure=`, `OnSuccess=`, `Upholds=` or `Triggers=` (a
    timer that elapses, a unit that fails), and a restart of a unit that runs
@@ -522,7 +522,8 @@ Keep all of it `root`-owned on the hidden volume.
    through every unit pulled in so. A start pulled in counts as dropped, with
    what only it would pull in, only where its unit is active, reloading or
    refreshing and conflicts with `shutdown.target` or `umount.target`, which
-   the switch starts: PID 1 deletes such a start. A start of any other unit
+   the switch starts: inside the switch's own transaction PID 1 deletes such a
+   start. A start of any other unit
    that is active counts, as PID 1 keeps one where a stop job of that unit
    joins it in the switch and is merged away. systemd skips the plain actions
    while a shutdown runs, and a job timeout's action never fires on a unit
@@ -549,8 +550,11 @@ Keep all of it `root`-owned on the hidden volume.
    unit at a time: the refusal names the unit, and a drop-in of that unit that
    sets the action to `poweroff-force` lets the activation go on.
    `systemctl edit --runtime <unit>` keeps that drop-in in `/run` for one boot
-   and writes nothing to the decoy disk; `systemctl edit <unit>` writes it
-   there (see [the decoy requirements](decoy-requirements.md)). The check does
+   and the drop-in writes nothing to the decoy disk; `systemctl edit <unit>`
+   writes it there (see [the decoy requirements](decoy-requirements.md)). The
+   editor `systemctl edit` opens may still keep history on the decoy disk (vim
+   keeps the file's name in `~/.viminfo`), and the shell or sudo may record the
+   command line; systemctl 262 has `edit --stdin`, which avoids the editor. The check does
    not judge a start that comes from outside the switch: one a program or a
    person asks for during the switch (`systemctl`, a D-Bus activation, a
    connection to a socket that starts a unit for each, Ctrl+Alt+Del, a
@@ -558,7 +562,19 @@ Keep all of it `root`-owned on the hidden volume.
    udev property `SYSTEMD_WANTS` (a device plugged in, or one that changes).
    Where the unit such a start reaches has such an action, it can still end
    the switch in a forced reboot, kexec or halt with the hidden volume's key
-   in RAM. And the check reads each unit's state as PID 1 lists it when the
+   in RAM. The check also has these limits. An active unit that
+   conflicts with `shutdown.target` or `umount.target` has its pulled-in start
+   deleted only inside the switch's own transaction: a start PID 1 makes in a
+   transaction of its own before the switch's jobs are queued (a timer, a
+   restart) is dropped as done already, and what it pulls in can still start.
+   A restart of a unit that does not run when the entry asks, but is started
+   and fails during the switch, can restart units bound to it (`PartOf=`,
+   `Requires=`, `Requisite=`, `BindsTo=`), and what those pull in is not
+   counted. `OnFailureJobMode=flush` or `OnSuccessJobMode=flush` on a unit
+   that fails or succeeds during the switch cancels the switch's jobs, and the
+   switch ends without its power-off: the check does not read those job modes.
+   And a required unit that is up when the entry asks, then fails and is
+   restarted by PID 1 during the switch, can fail the switch's jobs. And the check reads each unit's state as PID 1 lists it when the
    activation asks, not as the switch leaves it. The activation
    asks PID 1 all of this again after its last reload, which loads what a
    decoy process wrote while the hidden root was built. The transition step itself

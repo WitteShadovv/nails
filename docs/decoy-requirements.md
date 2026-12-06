@@ -179,7 +179,9 @@ The decoy also has to be one the session can enter:
   switch may start. systemd 258 and newer ship two kinds of such units,
   which run only on some decoys:
   - the measured boot steps, which run where the decoy booted measured (a
-    unified kernel image with a TPM), among them `systemd-pcrphase.service`,
+    unified kernel image with a TPM; from systemd 261 on they are conditioned
+    on measured-os, which the kernel command line switch
+    `systemd.tpm2_measured_os=` also sets), among them `systemd-pcrphase.service`,
     `systemd-pcrphase-sysinit.service`, `systemd-pcrmachine.service`,
     `systemd-pcrfs-root.service` and `systemd-pcrfs@*.service`, and in
     systemd 259 and 260 `systemd-pcrnvdone.service`, each with
