@@ -31,7 +31,12 @@ From those it judges each run:
 3. every line of that span that names the session (``session-N.scope``,
    ``Session N``, ``session N``), with its numbers, time stamp and colours
    taken out, is one the control's span holds too, but those of
-   :data:`KNOWN`.
+   :data:`KNOWN`;
+4. each span holds logind's note of its run's reboot request, from a
+   session scope (:data:`REQUESTED`), and the entry's also the SIGTERM the
+   stop of that scope sends the unload guard (:data:`GUARD_TERM`). A span
+   without them has nothing to judge: no session lines on the console, or
+   no guard in the session, would pass the other rules, so they fail.
 """
 
 from __future__ import annotations
@@ -82,15 +87,26 @@ KNOWN = (
     # The entry kills the operator's interactive shell, so the ssh login
     # ends and logind abandons the session's scope while the entry's own
     # processes still run in it: the unload guard (exe, as it runs from
-    # /proc/self/exe) and its systemctl, and, when the shutdown comes before
-    # they end, activate (its copy in RAM, named by a descriptor's number)
-    # and the busctl that asked for the reboot. systemd logs each process
-    # the stop of an abandoned scope sends SIGTERM to. A stock systemctl
-    # kexec leaves the shell running, so its scope is never abandoned
-    # before the stop. SIGTERM only: a SIGKILL is a stop that timed out.
+    # /proc/self/exe) and its systemctl or busctl, and, when the shutdown
+    # comes before they end, activate (its copy in RAM, named by a
+    # descriptor's number) and the busctl that asked for the reboot. systemd
+    # logs each process the stop of an abandoned scope sends SIGTERM to. It
+    # reads the scope's processes once and then signals them one by one, and
+    # names one that ended and was reaped before its turn "n/a": the guard's
+    # and activate's short-lived tools often do. A stock systemctl kexec
+    # leaves the shell running, so its scope is never abandoned before the
+    # stop. SIGTERM only: a SIGKILL is a stop that timed out.
     re.compile(
         r"systemd\[#\]: session-#\.scope: Killing process # "
-        r"\((exe|systemctl|busctl|#)\) with signal SIGTERM\."
+        r"\((exe|systemctl|busctl|#|n/a)\) with signal SIGTERM\."
+    ),
+    # The entry's login ends before the shutdown, since the entry kills the
+    # operator's shell, so logind always notes its logout. The control's
+    # login ends in the shutdown, and logind notes it only when sshd releases
+    # the session before PID 1 has begun to stop its scope: in most runs,
+    # not in all.
+    re.compile(
+        r"systemd-logind\[#\]: Session # logged out\. Waiting for processes to exit\."
     ),
     # systemd logs a stopped unit's resource account only once it passes a
     # threshold (1 s of CPU, 64 MB of memory, 1 MB of disk I/O), else at debug
@@ -98,6 +114,20 @@ KNOWN = (
     # it about every other run, the control's one command never.
     re.compile(r"systemd\[#\]: session-#\.scope: Consumed #"),
 )
+
+
+#: logind's note of a reboot request that kexecs, with the program that asked
+#: and the session scope it asked from.
+REQUESTED = re.compile(
+    r"systemd-logind\[\d+\]: kexec requested from client PID \d+ "
+    r"\('(?P<program>[^']*)'\) \(unit (?P<scope>session-\d+\.scope)\)\.\.\."
+)
+#: The program each run asks logind with.
+CONTROL_ASKS = "systemctl"
+ENTRY_ASKS = "busctl"
+#: PID 1's note of the SIGTERM the stop of the session scope ``{scope}``
+#: sends the unload guard, which runs as ``exe``.
+GUARD_TERM = r"systemd\[1\]: {scope}: Killing process \d+ \(exe\) with signal SIGTERM\."
 
 
 class SessionError(Exception):
@@ -191,18 +221,45 @@ def read(lines: Sequence[str], hold: str) -> Shutdown:
     held = _stamped(lines, HELD, down)
     if held < stopping:
         raise SessionError(f"{mark(HELD)!r} is stamped before {mark(STOPPING)!r}")
-    span = [_record(line) for line in lines[down + 1 : end]]
+    span = [record for line in lines[down + 1 : end] for record in _records(line)]
     session = tuple(line for line in span if SESSION.search(line))
     return Shutdown(held - stopping, session)
 
 
-def _record(line: str) -> str:
-    """A console line without its colours and without what another writer
-    left before the first time stamp: the shell's prompt, which ends in no
-    newline, puts the next journal line on its own line."""
+def _records(line: str) -> list[str]:
+    """A console line without its colours, cut at its first time stamp: the
+    shell's prompt, which ends in no newline, puts the next journal line on
+    its own line, and is dropped. What stands before the stamp is kept as a
+    line of its own when it names the session: a journal line that lost its
+    stamp and its newline still counts."""
     line = COLOUR.sub("", line)
     stamp = STAMP.search(line)
-    return line[stamp.start() :] if stamp is not None else line
+    if stamp is None:
+        return [line]
+    before, record = line[: stamp.start()], line[stamp.start() :]
+    return [before, record] if SESSION.search(before) else [record]
+
+
+def lacking(shutdown: Shutdown, asks: str, guard: bool) -> list[str]:
+    """What a run's span lacks of what each run must show: logind's note of
+    a reboot request by ``asks``, and with ``guard`` the unload guard's
+    SIGTERM in the stop of the session scope that request came from."""
+    scopes = [
+        found.group("scope")
+        for found in map(REQUESTED.search, shutdown.session)
+        if found is not None and found.group("program") == asks
+    ]
+    if not scopes:
+        return [f"no note of logind's reboot request by {asks}"]
+    if not guard:
+        return []
+    terms = [re.compile(GUARD_TERM.format(scope=re.escape(scope))) for scope in scopes]
+    if not any(term.search(line) for term in terms for line in shutdown.session):
+        return [
+            "no SIGTERM to the unload guard (exe) in the stop of "
+            + ", ".join(sorted(set(scopes)))
+        ]
+    return []
 
 
 def judge(control: Shutdown, entry: Shutdown, bound: float = BOUND) -> list[str]:
@@ -218,6 +275,14 @@ def judge(control: Shutdown, entry: Shutdown, bound: float = BOUND) -> list[str]
             f"the entry took {entry.seconds:.1f} s from the reboot to the kexec, "
             f"over the {bound:.0f} s bound (the control took {control.seconds:.1f} s)"
         )
+    failures += [
+        f"the control's journal: {lack}"
+        for lack in lacking(control, CONTROL_ASKS, guard=False)
+    ]
+    failures += [
+        f"the entry's journal: {lack}"
+        for lack in lacking(entry, ENTRY_ASKS, guard=True)
+    ]
     failures += [f"the entry's journal: {line.strip()}" for line in entry.timed_out]
     extra = sorted(
         line
