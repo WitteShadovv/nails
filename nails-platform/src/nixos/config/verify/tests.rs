@@ -1386,6 +1386,42 @@ fn the_scan_reads_nested_values_after_short_ones_in_linear_time() {
     });
 }
 
+/// Values in code and in comments in turn on one line, each of whose
+/// indented strings holds the rest of the line: the code first, the comment
+/// first, and a `#` comment that a carriage return ends before each value
+/// in code. With readings kept for code and comments both, a comment's
+/// reading, which ends with the comment, would take the place of the
+/// code's, and each value would read on by itself to the end of the line.
+const CODE_AND_COMMENT_FORMS: &[(&str, &str, &[&str], &str)] = &[
+    (
+        "labels in code and in block comments in turn",
+        "",
+        &["{ fileSystems.x.label = ''${ /* { fileSystems.x.label = ''${ */ "],
+        "",
+    ),
+    (
+        "labels in block comments and in code in turn",
+        "{ ",
+        &["/* { fileSystems.x.label = ''${ */ fileSystems.x.label = ''${ { "],
+        "",
+    ),
+    (
+        "labels in code after comments a carriage return ends",
+        "",
+        &["# { fileSystems.x.label = ''${ \r{ fileSystems.x.label = ''${ "],
+        "",
+    ),
+];
+
+/// The scan reads a line of values in code and in comments in turn in time
+/// linear in its length.
+#[test]
+fn the_scan_reads_values_in_code_and_comments_in_turn_in_linear_time() {
+    assert_linear(CODE_AND_COMMENT_FORMS, NESTED_UNITS, |text| {
+        scan_configuration(text);
+    });
+}
+
 /// The kinds of the references `scan` holds, in order.
 fn shown_lines(scan: &BaseConfigScan) -> Vec<ReferenceKind> {
     scan.references.iter().map(|found| found.kind).collect()
