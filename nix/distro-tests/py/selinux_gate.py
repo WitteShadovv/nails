@@ -115,13 +115,6 @@ IMAGE_RACES = frozenset(
 _RECORD = re.compile(r"^(\d+),(\d+),(\d+),([^;]*);(.*)$")
 _FIELD = re.compile(r"(\w+)=(\"[^\"]*\"|'[^']*'|\S+)")
 _PERMS = re.compile(r"\{ ([^}]*) \}")
-_BANNER = re.compile(r"systemd\[1\]: systemd \d+")
-# The records PID 1 logs once the switch's last userspace step has ended.
-_STEP_END = (
-    "systemd-soft-reboot.service: Deactivated successfully",
-    "systemd-soft-reboot.service: Main process exited",
-    "Soft-rebooting.",
-)
 # What the kernel prints when it lost audit records or kernel log lines: a rate
 # limit that suppressed printk callbacks, and the audit subsystem's own notices
 # of a record it dropped (audit_log_lost) or held back past its queue.
