@@ -35,6 +35,20 @@
 //! next of those looks; after the last one nothing looks at it again
 //! (nails-enter's `guard` names what that leaves).
 //!
+//! The guard's ten seconds are a budget for `activate`. An unarmed guard
+//! unloads and ends [`ARM_WITHIN`](nails_enter::guard::ARM_WITHIN) after its
+//! start, so everything from the guard's start to the reboot call (the
+//! report, the shell kills, the load, the network functions let go) must
+//! fit in it, with room left for the guard's looks to see the shutdown that
+//! call begins. The flow cells fail when the time from the guard's start to
+//! the reboot call passes five seconds (`nix/kexec-tests`), and `activate`
+//! ignores the terminal's stop signals so that the terminal cannot hold it
+//! up between two steps ([`crate::Cancel`]). A step that overran the
+//! budget would meet a guard that unloads on its own: during the load that
+//! unload fails (the load holds the kernel's lock) and the guard powers
+//! off; after it, nothing is loaded any more, and the look before the
+//! reboot call refuses once the guard has ended.
+//!
 //! What it sees ([`seen`]) starts from systemd's own state: a system that is
 //! stopping is shutting down, whatever logind still answers. logind is
 //! stopped early in the shutdown, often before the guard's next look after
