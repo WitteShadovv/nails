@@ -42,3 +42,47 @@ fn only_a_block_on_shutdown_blocks() {
     assert_eq!(parse_blockers(r#"{"data":[[["shutdown"]]]}"#), None);
     assert_eq!(parse_blockers("not json"), None);
 }
+
+/// A busctl in `dir` that notes its arguments and prints `reply`, ending
+/// with `status`: the calls file, and the tool.
+fn busctl(dir: &Path, reply: &str, status: u8) -> (std::path::PathBuf, std::path::PathBuf) {
+    let (calls, tool) = (dir.join("calls"), dir.join("busctl"));
+    let script = format!(
+        "#!/bin/sh\necho \"$*\" >> '{}'\nprintf '%s\\n' '{reply}'\nexit {status}\n",
+        calls.display()
+    );
+    nails_teardown::test_support::write_executable(&tool, script, 0o755);
+    (calls, tool)
+}
+
+const MANAGER_ARGS: &str =
+    "org.freedesktop.login1 /org/freedesktop/login1 org.freedesktop.login1.Manager";
+
+#[test]
+fn the_shutdown_flag_is_asked_of_logind() {
+    for (data, preparing) in [("true", true), ("false", false)] {
+        let dir = tempfile::tempdir().expect("a directory");
+        let (calls, tool) = busctl(dir.path(), &format!("{{\"type\":\"b\",\"data\":{data}}}"), 0);
+        assert_eq!(preparing_for_shutdown(&tool), Some(preparing));
+        let asked = std::fs::read_to_string(calls).expect("the calls");
+        let expected =
+            format!("--json=short --timeout=2 get-property {MANAGER_ARGS} PreparingForShutdown\n");
+        assert_eq!(asked, expected);
+    }
+    let dir = tempfile::tempdir().expect("a directory");
+    let (_, tool) = busctl(dir.path(), "{\"type\":\"b\",\"data\":true}", 1);
+    assert_eq!(preparing_for_shutdown(&tool), None, "a busctl that failed");
+}
+
+#[test]
+fn the_blockers_are_asked_of_logind() {
+    let reply = r#"{"type":"a(ssssuu)","data":[[["shutdown","apt","Upgrading","block",0,900]]]}"#;
+    let dir = tempfile::tempdir().expect("a directory");
+    let (calls, tool) = busctl(dir.path(), reply, 0);
+    assert_eq!(blockers(&tool), Some(vec!["apt".to_string()]));
+    let asked = std::fs::read_to_string(calls).expect("the calls");
+    assert_eq!(asked, format!("--json=short --timeout=2 call {MANAGER_ARGS} ListInhibitors\n"));
+    let dir = tempfile::tempdir().expect("a directory");
+    let (_, tool) = busctl(dir.path(), reply, 1);
+    assert_eq!(blockers(&tool), None, "a busctl that failed");
+}

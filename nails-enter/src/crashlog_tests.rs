@@ -54,3 +54,39 @@ fn the_facts_read_back_from_a_tree_without_pstore() {
     assert_eq!(facts, Facts { tainted: "0\n".into(), ..Facts::default() });
     assert!(judge(&facts).is_ok());
 }
+
+/// A tree with procfs's taint flags and the files of sysfs `files` names.
+fn tree(files: &[(&str, &str)]) -> tempfile::TempDir {
+    let dir = tempfile::tempdir().expect("a directory");
+    for (path, text) in [("proc/sys/kernel/tainted", "0\n")].iter().chain(files) {
+        let path = dir.path().join(path);
+        std::fs::create_dir_all(path.parent().expect("a parent")).expect("mkdir");
+        std::fs::write(path, text).expect("write");
+    }
+    dir
+}
+
+#[test]
+fn the_firmware_store_is_switched_off_and_the_switch_read_back() {
+    let dir = tree(&[
+        ("sys/module/efi_pstore/parameters/pstore_disable", "N\n"),
+        ("sys/module/ramoops/parameters/console_size", "0\n"),
+    ]);
+    let facts = mute(&dir.path().join("sys"), &dir.path().join("proc")).expect("read");
+    let expected = Facts {
+        efi_disable: Some("Y".into()),
+        console_size: Some("0\n".into()),
+        tainted: "0\n".into(),
+        ..Facts::default()
+    };
+    assert_eq!(facts, expected);
+}
+
+#[test]
+fn a_fact_that_does_not_read_is_an_error_not_an_absent_store() {
+    let dir = tree(&[]);
+    // A directory where the console size should be: there, but unreadable.
+    let at = dir.path().join("sys/module/ramoops/parameters/console_size");
+    std::fs::create_dir_all(at).expect("mkdir");
+    assert!(mute(&dir.path().join("sys"), &dir.path().join("proc")).is_err());
+}

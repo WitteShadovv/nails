@@ -122,3 +122,20 @@ fn a_namespace_on_two_controllers_is_an_error() {
     .expect("symlink");
     assert!(controller(&sys, DevNum::parse("259:1").expect("a number")).is_err());
 }
+
+#[test]
+fn a_disk_without_a_device_is_no_drive_and_an_unreadable_link_is_an_error() {
+    let (dir, sys) = sysfs();
+    let root = dir.path();
+    for (name, dev) in [("zram0", "252:0"), ("loop0", "7:0")] {
+        let at = root.join("devices/virtual/block").join(name);
+        std::fs::create_dir_all(&at).expect("mkdir");
+        std::fs::write(at.join("dev"), format!("{dev}\n")).expect("write");
+        symlink(&at, root.join("dev/block").join(dev)).expect("symlink");
+    }
+    // A link to itself never resolves: no answer, rather than no drive.
+    symlink("device", root.join("devices/virtual/block/loop0/device")).expect("symlink");
+    let dev = |text| DevNum::parse(text).expect("a number");
+    assert_eq!(controller(&sys, dev("252:0")).expect("read"), None);
+    assert!(controller(&sys, dev("7:0")).is_err());
+}

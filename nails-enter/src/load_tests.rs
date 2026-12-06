@@ -34,6 +34,8 @@ fn a_refused_load_says_why_in_the_operators_words() {
         let refused = refusal(&io::Error::from_raw_os_error(errno));
         assert_eq!(refused.id, "kexec-load");
         assert!(refused.text.contains(words), "{}", refused.text);
+        // The operator reads the sentence, then the identifier.
+        assert_eq!(refused.to_string(), format!("{} (kexec-load)", refused.text));
     }
 }
 
