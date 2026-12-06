@@ -978,12 +978,16 @@ logind.
 
   The check reads text; it does not evaluate Nix. It does not follow a
   mapping defined through a `let` binding, `lib.listToAttrs` or an
-  interpolated name (`luks.devices.${"data"}`), nor a name Nix builds from
+  interpolated name (`luks.devices.${"data"}`), nor a label below an
+  interpolated name (`fileSystems.${"/x"}.label = "secrets"`,
+  `${"label"} = "secrets"`), nor a name Nix builds from
   parts (`"/mnt/da" + "ta"`, a label `"sec" + "rets"`, `lib.concatStrings`)
   or with an interpolation (a label `"${"secrets"}"`). It reads a label,
   `encrypted.label` or a mapping's `name` only as a string that opens right
   after its `=` on the same line (an indented string's text may start on
-  the next line, `label = ''` above `secrets'';`): not behind a function
+  the next line, `label = ''` above `secrets'';`, but not in a comment:
+  `# label = ''` above `#   secrets'';` passes, while a label commented out
+  on one line counts): not behind a function
   such as `lib.mkForce "data"`, in parentheses (`("secrets")`), after a
   comment between the `=` and the string (`label = /* x */ "secrets"`), on
   the line after the `=`, inherited (`inherit label;`) or merged in from
@@ -991,17 +995,26 @@ logind.
   attribute path whose option names are written with an escape
   (`luks."dev\ices".data`, `"lu\ks".devices`, `"la\bel" = "secrets"`):
   it knows `luks`, `devices`, `label` and the other option names only
-  spelled out. It reads a `luks.devices` entry only
-  where its attribute path and its `=` stand on one line with no comment
-  inside or after the path, not where a part of the path or the `=` begins
-  the next line (`luks.devices` above `.data.device = …;`, `data` above
-  `= { … };`), nor `luks.devices./* x */data` or `data # x` above its `=`;
-  and only where the set that holds it is the value itself: not after
-  `assert …;` (`luks.devices = assert true; { data = … }`) or as a set
-  selected from another (`{ a = { data = … }; }.a`). It reads `let`, `in`,
-  `with` and `inherit` in any case, as a comment may write them, so a name
-  such as `LET` or `WITH`, which Nix reads as a plain name, throws its
-  reading of the block around it off. Nor does it follow a path written with a
+  spelled out. It reads a `luks.devices` entry, a label and a mapping's
+  `name` only where its attribute path and its `=` stand on one line with
+  no comment inside or after the path, not where a part of the path or the
+  `=` begins the next line (`luks.devices` above `.data.device = …;`,
+  `data` above `= { … };`, `label` above `= "secrets";`), nor
+  `luks.devices./* x */data`, `label /* x */ = "secrets"` or `data # x`
+  above its `=`; and only where the set that holds it is the value itself:
+  not after `assert …;` (`luks.devices = assert true; { data = … }`,
+  `fileSystems."/x" = assert true; { label = … }`), nor a `luks.devices`
+  entry in a set selected from another (`{ a = { data = … }; }.a`). It
+  reads an `inherit` in a `luks.devices` block only where the names it
+  inherits stand on the line of the keyword: not `data;` below `inherit`,
+  `inherit (c)` or `inherit other`. An `inherit` whose source in
+  parentheses holds a `;` (`inherit ({ a = { }; }) a;`), and a name that
+  starts with `inherit'` (`inherit'x = { … };`), throw its reading off for
+  what follows them: an entry or a label after them in their block is not
+  read. It reads `let`, `in`, `with` and `inherit` in any case, as a
+  comment may write them, so a name such as `LET` or `WITH`, which Nix
+  reads as a plain name, throws its reading of the block around it off.
+  Nor does it follow a path written with a
   `..` component after one of its names or relative to the file
   (`/mnt/x/../data`, `../../mnt/data`); a `.` part or a doubled slash it
   reads as the kernel does, and so a `..` part right after the leading slash
@@ -1014,7 +1027,7 @@ logind.
   when that is written in one of the forms above. Run
   `nixos-generate-config` only while the hidden volume is closed: it writes
   an entry for every mounted filesystem. The check reads each file in time
-  linear in its size, however deeply its sets and lists nest.
+  linear in its size, however deeply its sets, lists and strings nest.
 
   The check reads `.nix` files only. Keep the other files in `/etc/nixos`
   (notes, scripts, a README) free of these names too, and, where
