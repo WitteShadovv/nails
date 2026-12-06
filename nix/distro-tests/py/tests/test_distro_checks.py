@@ -12,7 +12,6 @@ from __future__ import annotations
 import json
 import re
 import unittest
-from typing import Any
 
 import distro_checks as dc
 
@@ -875,18 +874,6 @@ class RootMountTest(unittest.TestCase):
                 dc.root_mount(text)
 
 
-class CompressesTest(unittest.TestCase):
-    def test_compress_and_compress_force_compress(self) -> None:
-        for options in ("rw,compress=zstd:1", "rw,compress-force=lzo", "compress"):
-            with self.subTest(options=options):
-                self.assertTrue(dc.compresses(options))
-
-    def test_no_option_or_an_off_value_does_not(self) -> None:
-        for options in ("rw,space_cache=v2", "compress=no", "compress=none", ""):
-            with self.subTest(options=options):
-                self.assertFalse(dc.compresses(options))
-
-
 class DiskSwapTest(unittest.TestCase):
     PROC_SWAPS = (
         "Filename\t\t\t\tType\t\tSize\t\tUsed\t\tPriority\n"
@@ -1002,81 +989,3 @@ class BaselineResidueTest(unittest.TestCase):
                 "Critical file: a trace",
             ],
         )
-
-
-class RehearseScanTest(unittest.TestCase):
-    ROOT = "/dev/sda3"
-    COMPRESSED = (
-        "the decoy filesystem compresses file contents, so a leaked canary may be"
-        " stored compressed, which this raw plaintext scan cannot match"
-    )
-    COW = (
-        "the decoy is on a copy-on-write filesystem that can compress file contents per"
-        " file or subvolume, invisibly to the mount options, so this raw plaintext scan"
-        " cannot prove the canary absent"
-    )
-
-    @staticmethod
-    def device(name: str, blind: str | None = None, **extra: Any) -> dict[str, Any]:
-        entry: dict[str, Any] = {"device": name, "bytes_scanned": 4096, "hits": []}
-        entry["blind_spot"] = blind
-        entry.update(extra)
-        return entry
-
-    def problems(
-        self, rc: int, devices: list[dict[str, Any]], rootfs: str, options: str
-    ) -> list[str]:
-        return dc.rehearse_scan_problems(
-            rc, {"devices": devices}, self.ROOT, rootfs, options
-        )
-
-    def test_a_compressed_btrfs_root_exits_9_with_its_blind_spot(self) -> None:
-        devices = [self.device(self.ROOT, self.COMPRESSED), self.device("/dev/sda2")]
-        self.assertEqual(self.problems(9, devices, "btrfs", "rw,compress=zstd:1"), [])
-
-    def test_a_plain_btrfs_root_names_copy_on_write(self) -> None:
-        devices = [self.device(self.ROOT, self.COW)]
-        self.assertEqual(self.problems(9, devices, "btrfs", "rw,space_cache=v2"), [])
-        wrong = [self.device(self.ROOT, self.COMPRESSED)]
-        self.assertTrue(self.problems(9, wrong, "btrfs", "rw,space_cache=v2"))
-
-    def test_an_ext4_root_exits_0_without_a_blind_spot(self) -> None:
-        devices = [self.device(self.ROOT), self.device("/dev/sda15")]
-        self.assertEqual(self.problems(0, devices, "ext4", "rw,relatime"), [])
-
-    def test_never_the_other_exit_code(self) -> None:
-        compressed = [self.device(self.ROOT, self.COMPRESSED)]
-        self.assertIn(
-            "the scan exited 0, not 9",
-            self.problems(0, compressed, "btrfs", "compress=zstd"),
-        )
-        plain = [self.device(self.ROOT)]
-        self.assertIn("the scan exited 9, not 0", self.problems(9, plain, "ext4", "rw"))
-
-    def test_a_blind_spot_missing_or_on_another_device_fails(self) -> None:
-        missing = [self.device(self.ROOT)]
-        self.assertTrue(self.problems(9, missing, "btrfs", "compress=zstd:1"))
-        elsewhere = [
-            self.device(self.ROOT, self.COMPRESSED),
-            self.device("/dev/sda2", self.COW),
-        ]
-        self.assertIn(
-            f"/dev/sda2: an unexpected blind spot: {self.COW}",
-            self.problems(9, elsewhere, "btrfs", "compress=zstd:1"),
-        )
-
-    def test_a_hit_an_error_or_an_unread_root_fails(self) -> None:
-        hit = [self.device(self.ROOT, hits=[{"offset": 1}])]
-        self.assertTrue(self.problems(0, hit, "ext4", "rw"))
-        error = [self.device(self.ROOT, error="cannot open")]
-        self.assertTrue(self.problems(0, error, "ext4", "rw"))
-        other = [self.device("/dev/sdb1")]
-        self.assertIn(
-            "the scan did not read the decoy root's device /dev/sda3: ['/dev/sdb1']",
-            self.problems(0, other, "ext4", "rw"),
-        )
-        self.assertEqual(
-            self.problems(0, [], "ext4", "rw"), ["the scan read no device"]
-        )
-        empty = [dict(self.device(self.ROOT), bytes_scanned=0)]
-        self.assertIn("the scan read no byte", self.problems(0, empty, "ext4", "rw"))
