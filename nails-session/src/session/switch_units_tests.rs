@@ -116,8 +116,8 @@ fn refused(pid1: &Pid1) -> String {
 
 /// A unit with nothing set lists as `systemctl show` lists a unit that runs
 /// nothing and is wanted by nothing: inactive, no job, no job timeout, each
-/// action `none`, each dependency empty, and no `Restart`, which PID 1 lists
-/// of a service alone.
+/// action `none`, each dependency empty, and no `Restart` or
+/// `RestartForceExitStatus`, which PID 1 lists of a service alone.
 #[test]
 fn a_unit_with_nothing_set_lists_as_pid_1_lists_it() {
     let block = listed("x.target", &[]);
@@ -137,7 +137,10 @@ fn a_unit_with_nothing_set_lists_as_pid_1_lists_it() {
         assert!(block.lines().any(|l| l == line), "{line}: {block}");
     }
     assert!(!block.contains("Restart="), "{block}");
+    assert!(!block.contains("RestartForceExitStatus="), "{block}");
     assert!(listed("x.service", &[("Restart", "no")]).contains("\nRestart=no\n"));
+    let block = listed("x.service", &[("RestartForceExitStatus", "7")]);
+    assert!(block.contains("\nRestartForceExitStatus=7\n"), "{block}");
 }
 
 #[test]
@@ -154,11 +157,13 @@ fn a_stock_pid_1_passes() {
 /// systemd 262's units with an action that would end the switch elsewhere,
 /// as Fedora 45 and Arch Linux ship them and `systemctl show` lists them on
 /// a machine that did not boot measured: each is inactive, and none is
-/// pulled in by what the switch starts. They pass, whatever their names,
-/// systemd 262's new `systemd-pcrosseparator.service` among them. Where the
-/// machine booted measured, `systemd-pcrphase.service` runs, and its stop at
-/// the switch extends a TPM register, which reboots by force where it fails:
-/// that refuses.
+/// pulled in by what the switch starts, as `sysinit.target`, which wants
+/// them, conflicts with `shutdown.target`. They pass, whatever their names:
+/// `systemd-pcrnvdone.service` (from systemd 259, an initrd step from 261 on)
+/// and `systemd-pcrosseparator.service` (an initrd step, from systemd 261)
+/// among them. Where the machine booted measured, `systemd-pcrphase.service`
+/// runs, and its stop at the switch extends a TPM register, which reboots by
+/// force where it fails: that refuses.
 #[test]
 fn systemd_262_s_own_units_pass_unless_they_run() {
     let targets = "shutdown.target umount.target final.target system.slice";
@@ -387,11 +392,15 @@ fn an_action_on_a_unit_that_runs_refuses_the_entry() {
                 )),
                 "{reason}"
             );
-            assert!(fix.contains(&format!("systemctl cat {id}")), "{fix}");
             assert!(
-                fix.contains(&format!("set {action}=poweroff-force in a drop-in of {id}")),
+                fix.starts_with(&format!(
+                    "Set {action}=poweroff-force in a drop-in of {id} that lives in /run until \
+                     the next boot, so that nothing is written to the decoy disk (`systemctl \
+                     edit --runtime {id}`), and activate again."
+                )),
                 "{fix}"
             );
+            assert!(fix.contains(&format!("systemctl cat {id}")), "{fix}");
         }
     }
     for state in [
@@ -500,7 +509,8 @@ fn an_action_on_a_unit_the_switch_starts_refuses_the_entry() {
     let pid1 = changed(&[("final.target", "Wants=a.service")], &[a, b]);
     assert!(check_switch_units(&pid1).is_ok());
     // What a unit that runs starts by itself (a socket, which has no
-    // restart of its own).
+    // restart of its own). The refusal names the socket, as a unit that runs
+    // or as one the check follows from the service it triggers.
     for edge in EVENT_EDGES {
         let pid1 = changed(
             &[(
@@ -509,12 +519,15 @@ fn an_action_on_a_unit_the_switch_starts_refuses_the_entry() {
             )],
             std::slice::from_ref(&x),
         );
-        assert_eq!(
-            refused(&pid1),
-            refusal_for(&format!(
-                "systemd-journald.socket, which runs, names it in {edge}="
-            )),
-            "{edge}"
+        let reason = refused(&pid1);
+        assert!(
+            [
+                format!("systemd-journald.socket, which runs, names it in {edge}="),
+                format!("systemd-journald.socket names it in {edge}="),
+            ]
+            .iter()
+            .any(|why| reason == refusal_for(why)),
+            "{edge}: {reason}"
         );
         // A unit that does not run starts nothing so.
         let pid1 = changed(
@@ -546,11 +559,14 @@ fn an_action_on_a_unit_the_switch_starts_refuses_the_entry() {
 /// A start the switch asks of a unit that is activating, deactivating or in
 /// maintenance PID 1 keeps, and it pulls in again what that unit starts: an
 /// action that would end the switch elsewhere on a unit pulled in so refuses,
-/// through each dependency that starts a unit. So does a start of a unit with
-/// a job queued, whatever its state (a stop job queued keeps the start), and
-/// of a unit whose state the listing does not give. A start of a unit that is
-/// active, reloading or refreshing, with no job queued, PID 1 drops, and what
-/// only that start would pull in stays out.
+/// through each dependency that starts a unit. So does a start of a unit that
+/// is active, reloading or refreshing, which PID 1 keeps where a stop job of
+/// that unit joins it in the transaction, as the listing cannot tell; of a
+/// unit with a job queued, whatever its state; and of a unit whose state the
+/// listing does not give. Only a start of a unit that is active, reloading or
+/// refreshing and conflicts with `shutdown.target` or `umount.target`, which
+/// the switch starts, counts as dropped, and what only it would pull in stays
+/// out; with a job queued it does not.
 #[test]
 fn a_start_pid_1_keeps_pulls_in_again_what_the_unit_starts() {
     let x = rebooter("x.service");
@@ -582,18 +598,64 @@ fn a_start_pid_1_keeps_pulls_in_again_what_the_unit_starts() {
         for edge in START_EDGES.iter().filter(|e| !EVENT_EDGES.contains(e)) {
             let y = listed("y.service", &[("ActiveState", state), (edge, "x.service")]);
             let pid1 = changed(&[("final.target", "Wants=y.service")], &[y, x.clone()]);
-            assert!(check_switch_units(&pid1).is_ok(), "{state} {edge}");
-            let y = listed(
-                "y.service",
-                &[("ActiveState", state), ("Job", "42"), (edge, "x.service")],
-            );
-            let pid1 = changed(&[("final.target", "Wants=y.service")], &[y, x.clone()]);
             assert_eq!(
                 refused(&pid1),
                 refusal_for(&format!("y.service names it in {edge}=")),
-                "{state} {edge} with a job queued"
+                "{state} {edge}"
             );
+            for target in STOPPED_BY_SWITCH {
+                let conflicts = format!("emergency.target {target}");
+                let y = listed(
+                    "y.service",
+                    &[
+                        ("ActiveState", state),
+                        ("Conflicts", conflicts.as_str()),
+                        (edge, "x.service"),
+                    ],
+                );
+                let pid1 = changed(&[("final.target", "Wants=y.service")], &[y, x.clone()]);
+                assert!(check_switch_units(&pid1).is_ok(), "{state} {edge} {target}");
+                let y = listed(
+                    "y.service",
+                    &[
+                        ("ActiveState", state),
+                        ("Job", "42"),
+                        ("Conflicts", conflicts.as_str()),
+                        (edge, "x.service"),
+                    ],
+                );
+                let pid1 = changed(&[("final.target", "Wants=y.service")], &[y, x.clone()]);
+                assert_eq!(
+                    refused(&pid1),
+                    refusal_for(&format!("y.service names it in {edge}=")),
+                    "{state} {edge} {target} with a job queued"
+                );
+            }
         }
+    }
+    // A unit that conflicts with the switch's targets but is not up: its
+    // start pulls in what it starts.
+    for state in [
+        "inactive",
+        "failed",
+        "activating",
+        "deactivating",
+        "maintenance",
+    ] {
+        let y = listed(
+            "y.service",
+            &[
+                ("ActiveState", state),
+                ("Conflicts", "shutdown.target"),
+                ("Wants", "x.service"),
+            ],
+        );
+        let pid1 = changed(&[("final.target", "Wants=y.service")], &[y, x.clone()]);
+        assert_eq!(
+            refused(&pid1),
+            refusal_for("y.service names it in Wants="),
+            "{state}"
+        );
     }
     // A unit whose state the listing does not give.
     let pid1 = changed(
@@ -603,6 +665,376 @@ fn a_start_pid_1_keeps_pulls_in_again_what_the_unit_starts() {
     assert_eq!(refused(&pid1), refusal_for("y.service names it in Wants="));
 }
 
+/// The refusal for `x.service`, an inactive service that reboots by force
+/// where it fails ([`rebooter`]), that PID 1 may start during the switch
+/// for `why`.
+fn x_refusal(why: &str) -> String {
+    format!(
+        "x.service has FailureAction=reboot-force with every drop-in loaded, and PID 1 may start \
+         it during the switch ({why}): where that action fires during the switch, PID 1 would \
+         switch past the switch's last step, or end the switch in a forced reboot, kexec or \
+         halt instead of a power-off, the hidden volume's key still in RAM"
+    )
+}
+
+/// A start PID 1 asks for itself is the first job of a transaction of its
+/// own, which it never drops as done already: what a timer that elapses, a
+/// socket or a path triggers, what a unit that fails or succeeds names in
+/// `OnFailure=` or `OnSuccess=`, and what a unit that runs upholds, whatever
+/// that unit's state, and even where it conflicts with the switch's targets.
+/// Such a start pulls in what the unit wants: an action that would end the
+/// switch elsewhere on a unit pulled in so refuses. So does what a unit with
+/// a job queued wants, whatever its state.
+#[test]
+fn a_start_pid_1_asks_for_itself_pulls_in_whatever_the_unit_s_state() {
+    let x = rebooter("x.service");
+    for state in [
+        "inactive",
+        "active",
+        "reloading",
+        "refreshing",
+        "activating",
+    ] {
+        for conflicts in ["", "shutdown.target", "umount.target"] {
+            let y = listed(
+                "y.service",
+                &[
+                    ("ActiveState", state),
+                    ("Restart", "no"),
+                    ("Conflicts", conflicts),
+                    ("Wants", "x.service"),
+                ],
+            );
+            for (by, edge) in [
+                ("y.timer", "Triggers"),
+                ("y.socket", "Triggers"),
+                ("y.path", "Triggers"),
+                ("f.service", "OnFailure"),
+                ("f.service", "OnSuccess"),
+                ("f.service", "Upholds"),
+            ] {
+                let by_unit = listed(by, &[("ActiveState", "active"), (edge, "y.service")]);
+                let pid1 = changed(&[], &[by_unit, y.clone(), x.clone()]);
+                assert_eq!(
+                    refused(&pid1),
+                    x_refusal("y.service names it in Wants="),
+                    "{by} {edge}=y.service[{state}, Conflicts={conflicts}]"
+                );
+                // The control: a unit that does not run asks for nothing.
+                let by_unit = listed(by, &[(edge, "y.service")]);
+                let pid1 = changed(&[], &[by_unit, y.clone(), x.clone()]);
+                assert!(
+                    check_switch_units(&pid1).is_ok(),
+                    "{by} {edge}=y.service[{state}, Conflicts={conflicts}], {by} inactive"
+                );
+            }
+            // A unit the switch starts that would name it so.
+            for edge in EVENT_EDGES {
+                let pid1 = changed(
+                    &[("final.target", format!("{edge}=y.service").as_str())],
+                    &[y.clone(), x.clone()],
+                );
+                assert_eq!(
+                    refused(&pid1),
+                    x_refusal("y.service names it in Wants="),
+                    "final.target {edge}=y.service[{state}, Conflicts={conflicts}]"
+                );
+            }
+            // A unit with a job queued.
+            let y = listed(
+                "y.service",
+                &[
+                    ("ActiveState", state),
+                    ("Job", "77"),
+                    ("Restart", "no"),
+                    ("Conflicts", conflicts),
+                    ("Wants", "x.service"),
+                ],
+            );
+            let pid1 = changed(&[], &[y, x.clone()]);
+            assert_eq!(
+                refused(&pid1),
+                x_refusal("y.service names it in Wants="),
+                "y.service[{state}, Job=77, Conflicts={conflicts}]"
+            );
+        }
+    }
+}
+
+/// A start the switch pulls in of a unit that is active, reloading or
+/// refreshing PID 1 keeps where a stop job of that unit joins it in the
+/// switch's transaction and is merged away: the unit conflicts with another
+/// unit the switch starts, it is part of a unit the switch stops, or a unit
+/// the switch starts conflicts with it. PID 1 then drops the start only in
+/// its second redundancy pass, which no garbage collection follows, and
+/// starts what it pulled in. Each such shape refuses, as the listing cannot
+/// tell them from a start PID 1 drops at once; the same shapes with a unit
+/// that conflicts with `shutdown.target` pass, as PID 1 deletes that start
+/// for the stop of the conflict.
+#[test]
+fn a_start_pid_1_keeps_for_a_stop_it_merges_away_pulls_in_again() {
+    let x = rebooter("x.service");
+    let u = |state: &str, conflicts: &str, edge: &str| {
+        listed(
+            "u.service",
+            &[
+                ("ActiveState", state),
+                ("Restart", "no"),
+                ("Conflicts", conflicts),
+                (edge, "x.service"),
+            ],
+        )
+    };
+    for state in ["active", "reloading", "refreshing"] {
+        // u conflicts with w.target, which final.target wants as well.
+        for edge in ["Wants", "Requires"] {
+            let pid1 = changed(
+                &[("final.target", "Wants=u.service w.target")],
+                &[
+                    u(state, "w.target", edge),
+                    listed("w.target", &[]),
+                    x.clone(),
+                ],
+            );
+            assert_eq!(
+                refused(&pid1),
+                x_refusal(&format!("u.service names it in {edge}=")),
+                "{state} {edge}"
+            );
+            let pid1 = changed(
+                &[("final.target", "Wants=u.service w.target")],
+                &[
+                    u(state, "w.target shutdown.target", edge),
+                    listed("w.target", &[]),
+                    x.clone(),
+                ],
+            );
+            assert!(check_switch_units(&pid1).is_ok(), "{state} {edge}");
+        }
+        // u is part of z.service, which the switch stops.
+        let z = listed(
+            "z.service",
+            &[
+                ("ActiveState", "active"),
+                ("Restart", "no"),
+                ("ConsistsOf", "u.service"),
+                ("Conflicts", "shutdown.target"),
+            ],
+        );
+        let pid1 = changed(
+            &[("shutdown.target", "Wants=u.service")],
+            &[u(state, "", "Wants"), z, x.clone()],
+        );
+        assert_eq!(
+            refused(&pid1),
+            x_refusal("u.service names it in Wants="),
+            "{state}"
+        );
+        // final.target requires u and wants w.service, which conflicts with
+        // u.
+        let w = listed(
+            "w.service",
+            &[("Restart", "no"), ("Conflicts", "u.service")],
+        );
+        let pid1 = changed(
+            &[
+                ("final.target", "Requires=u.service"),
+                ("final.target", "Wants=w.service"),
+            ],
+            &[u(state, "", "Wants"), w, x.clone()],
+        );
+        assert_eq!(
+            refused(&pid1),
+            x_refusal("u.service names it in Wants="),
+            "{state}"
+        );
+    }
+}
+
+/// The switch's own start, of `soft-reboot.target`, PID 1 keeps whatever
+/// that target's state, and it pulls in what the switch starts and requires
+/// even where a decoy left the target active: an action on a unit the switch
+/// starts refuses, and so does a requirement that could fail the switch. A
+/// switch step left active pulls in what it requires as well.
+#[test]
+fn the_switch_s_own_start_pulls_in_whatever_its_state() {
+    let x = rebooter("x.service");
+    let root = transition::SWITCH_TIMEOUT_UNIT;
+    for state in ["inactive", "active", "reloading", "refreshing"] {
+        let active = format!("ActiveState={state}");
+        let pid1 = changed(
+            &[(root, active.as_str()), ("final.target", "Wants=x.service")],
+            std::slice::from_ref(&x),
+        );
+        assert_eq!(
+            refused(&pid1),
+            x_refusal("final.target names it in Wants="),
+            "{state}"
+        );
+        let pid1 = changed(
+            &[
+                (root, active.as_str()),
+                ("final.target", "Requires=y.service"),
+            ],
+            &[listed("y.service", &[("Restart", "no")])],
+        );
+        assert!(
+            refused(&pid1).starts_with("final.target has Requires=y.service with every drop-in"),
+            "{state}: {}",
+            refused(&pid1)
+        );
+    }
+    let pid1 = changed(
+        &[
+            (SWITCH_STEP_UNIT, "ActiveState=active"),
+            ("final.target", "Wants=x.service"),
+        ],
+        &[x],
+    );
+    assert_eq!(refused(&pid1), x_refusal("final.target names it in Wants="));
+}
+
+/// A unit the switch's own units require, need active or bind to that is
+/// active, reloading or refreshing with a job queued refuses: the job may be
+/// a stop, which keeps the start the switch asks for, and that start pulls in
+/// again what the unit requires, whose failed start fails the unit's job and
+/// the switch's with it. With no job queued it passes, what it requires
+/// failing no job of the switch.
+#[test]
+fn a_required_unit_with_a_job_queued_refuses_the_entry() {
+    let z = listed("z.service", &[("Restart", "no")]);
+    for edge in REQUIREMENT_EDGES {
+        for by in SWITCH_TARGETS {
+            for state in ["active", "reloading", "refreshing"] {
+                let line = format!("{edge}=y.service");
+                let y = listed(
+                    "y.service",
+                    &[
+                        ("ActiveState", state),
+                        ("Job", "16"),
+                        ("Restart", "no"),
+                        ("Requires", "z.service"),
+                    ],
+                );
+                let pid1 = changed(&[(by, line.as_str())], &[y, z.clone()]);
+                assert_eq!(
+                    refused(&pid1),
+                    format!(
+                        "{by} has {edge}=y.service with every drop-in loaded, a link in its \
+                         `.requires/` directory included, and y.service is not active, or has a \
+                         job queued: a start of y.service that fails fails the job of {by}, and \
+                         with it the switch, before the switch's last step runs and without its \
+                         power-off, the hidden volume's key in RAM"
+                    ),
+                    "{by} {edge} {state}"
+                );
+                let y = listed(
+                    "y.service",
+                    &[
+                        ("ActiveState", state),
+                        ("Restart", "no"),
+                        ("Requires", "z.service"),
+                    ],
+                );
+                let pid1 = changed(&[(by, line.as_str())], &[y, z.clone()]);
+                assert!(check_switch_units(&pid1).is_ok(), "{by} {edge} {state}");
+            }
+        }
+    }
+}
+
+/// A service whose `Restart=` is `no` but that names an exit status in
+/// `RestartForceExitStatus=` restarts where it exits so, and starts again
+/// what it wants: that refuses as `Restart=` does. With none named it does
+/// not restart.
+#[test]
+fn restart_force_exit_status_counts_as_a_restart() {
+    let x = rebooter("x.service");
+    let y = |statuses: &str| {
+        listed(
+            "y.service",
+            &[
+                ("ActiveState", "active"),
+                ("Restart", "no"),
+                ("RestartForceExitStatus", statuses),
+                ("Wants", "x.service"),
+            ],
+        )
+    };
+    for statuses in ["7", "1 SIGKILL"] {
+        let pid1 = changed(&[], &[y(statuses), x.clone()]);
+        assert_eq!(
+            refused(&pid1),
+            x_refusal("y.service, which can restart during the switch, names it in Wants="),
+            "{statuses}"
+        );
+    }
+    for statuses in ["", " "] {
+        let pid1 = changed(&[], &[y(statuses), x.clone()]);
+        assert!(check_switch_units(&pid1).is_ok(), "{statuses:?}");
+    }
+}
+
+/// What runs requires `sysinit.target`, which wants systemd's measured boot
+/// steps: it is active and conflicts with `shutdown.target`, so its start
+/// counts as dropped, and the steps, inactive where the machine did not boot
+/// measured, stay out. Where it did not conflict, they would refuse. The root
+/// mount, which what runs requires too, conflicts with neither of the
+/// switch's targets: where it wants `systemd-pcrfs-root.service`, as
+/// systemd's GPT auto-discovery has it, that step refuses, measured or not.
+#[test]
+fn what_runs_reaches_a_measured_boot_step_only_through_the_root_mount() {
+    let requires = (
+        "systemd-journald.service",
+        "Requires=system.slice systemd-journald.socket sysinit.target -.mount",
+    );
+    let root = |wants: &str| {
+        listed(
+            "-.mount",
+            &[
+                ("ActiveState", "active"),
+                ("Requires", "-.slice"),
+                ("Wants", wants),
+            ],
+        )
+    };
+    let slice = listed("-.slice", &[("ActiveState", "active")]);
+    let pid1 = changed(&[requires], &[root(""), slice.clone()]);
+    assert!(check_switch_units(&pid1).is_ok());
+    let pid1 = changed(
+        &[requires, ("sysinit.target", "Conflicts=")],
+        &[root(""), slice.clone()],
+    );
+    assert!(
+        refused(&pid1).starts_with(
+            "systemd-pcrphase-sysinit.service has FailureAction=reboot-force with every drop-in \
+             loaded, and PID 1 may start it during the switch (sysinit.target names it in Wants=)"
+        ),
+        "{}",
+        refused(&pid1)
+    );
+    let pcrfs = listed(
+        "systemd-pcrfs-root.service",
+        &[
+            ("Restart", "no"),
+            ("FailureAction", "reboot-force"),
+            ("Conflicts", "shutdown.target"),
+        ],
+    );
+    let pid1 = changed(
+        &[requires],
+        &[root("systemd-pcrfs-root.service"), slice, pcrfs],
+    );
+    assert!(
+        refused(&pid1).starts_with(
+            "systemd-pcrfs-root.service has FailureAction=reboot-force with every drop-in \
+             loaded, and PID 1 may start it during the switch (-.mount names it in Wants=)"
+        ),
+        "{}",
+        refused(&pid1)
+    );
+}
+
 /// A unit that runs and restarts by itself starts what it requires or wants
 /// again at its restart, and restarts the units that run and require it, need
 /// it, bind to it or are part of it, which start what they want in turn. One
@@ -610,10 +1042,14 @@ fn a_start_pid_1_keeps_pulls_in_again_what_the_unit_starts() {
 #[test]
 fn what_a_restart_starts_refuses_the_entry() {
     let x = rebooter("x.service");
+    // Here nothing starts journald but its restart: its socket, which
+    // triggers it, triggers nothing.
+    let untriggered = ("systemd-journald.socket", "Triggers=");
     for restart in ["always", "on-failure", "on-abnormal"] {
         for edge in START_EDGES {
             let pid1 = changed(
                 &[
+                    untriggered,
                     (
                         "systemd-journald.service",
                         format!("Restart={restart}").as_str(),
@@ -636,12 +1072,26 @@ fn what_a_restart_starts_refuses_the_entry() {
     }
     let pid1 = changed(
         &[
+            untriggered,
             ("systemd-journald.service", "Restart=no"),
             ("systemd-journald.service", "Wants=x.service"),
         ],
         std::slice::from_ref(&x),
     );
     assert!(check_switch_units(&pid1).is_ok());
+    // Its socket, which triggers it, starts it whatever its state.
+    let pid1 = changed(
+        &[
+            ("systemd-journald.service", "Restart=no"),
+            ("systemd-journald.service", "Wants=x.service"),
+        ],
+        std::slice::from_ref(&x),
+    );
+    assert!(
+        refused(&pid1).contains("(systemd-journald.service names it in Wants=)"),
+        "{}",
+        refused(&pid1)
+    );
     // The restart goes on to what runs and requires the restarted unit.
     for edge in RESTART_EDGES {
         let t = listed(
@@ -769,9 +1219,9 @@ fn an_action_that_powers_off_or_joins_the_switch_passes() {
 /// `.requires/` directory included, that is not active refuses: its failed
 /// start would fail their jobs before the last step runs, and the step, which
 /// never ran, takes no action. A unit that is active, reloading or refreshing
-/// passes, and what it requires in turn does not count: PID 1 drops its start
-/// job. A conflict of one of the switch's own units, whose failed stop fails
-/// their start, refuses as well.
+/// with no job queued passes, and what it requires in turn does not count:
+/// PID 1 drops its start job before it is installed. A conflict of one of the
+/// switch's own units, whose failed stop fails their start, refuses as well.
 #[test]
 fn a_requirement_that_could_fail_the_switch_refuses_the_entry() {
     let step_requires = "shutdown.target umount.target final.target system.slice";
@@ -803,10 +1253,10 @@ fn a_requirement_that_could_fail_the_switch_refuses_the_entry() {
                     reason,
                     format!(
                         "{by} has {edge}=x.service with every drop-in loaded, a link in its \
-                         `.requires/` directory included, and x.service is not active: a start \
-                         of x.service that fails fails the job of {by}, and with it the switch, \
-                         before the switch's last step runs and without its power-off, the \
-                         hidden volume's key in RAM"
+                         `.requires/` directory included, and x.service is not active, or has a \
+                         job queued: a start of x.service that fails fails the job of {by}, and \
+                         with it the switch, before the switch's last step runs and without its \
+                         power-off, the hidden volume's key in RAM"
                     )
                 );
                 assert!(fix.contains(&format!("systemctl cat {by}")), "{fix}");
@@ -875,7 +1325,14 @@ fn the_listing_asks_for_every_loaded_unit() {
         .chain(&EVENT_EDGES)
         .chain(&RESTART_EDGES)
         .chain(&REQUIREMENT_EDGES)
-        .chain(&["Id", "ActiveState", "Job", "Restart", "Conflicts"])
+        .chain(&[
+            "Id",
+            "ActiveState",
+            "Job",
+            "Restart",
+            "RestartForceExitStatus",
+            "Conflicts",
+        ])
     {
         assert!(UNIT_PROPERTIES.contains(property), "{property}");
     }
@@ -978,8 +1435,9 @@ fn a_host_that_does_not_ask_pid_1_refuses_the_entry() {
 /// The entry's host asks the running PID 1 through `systemctl show`: where
 /// there is a service manager to ask, the listing names the switch's targets
 /// first, each as a unit of its own with every property asked for but a
-/// service's own `Restart`; where there is none (no `systemctl`, or no
-/// systemd running), it is an error, as a refusal reads it.
+/// service's own `Restart` and `RestartForceExitStatus`; where there is none
+/// (no `systemctl`, or no systemd running), it is an error, as a refusal
+/// reads it.
 #[test]
 fn the_entry_s_host_lists_the_switch_s_targets_from_pid_1() {
     match super::super::entry::RealEntryHost.switch_units() {
@@ -987,7 +1445,10 @@ fn the_entry_s_host_lists_the_switch_s_targets_from_pid_1() {
             let read = units(&listing);
             for (unit, target) in read.iter().zip(SWITCH_TARGETS) {
                 assert_eq!(value(unit, "Id"), Some(target), "{listing}");
-                for property in UNIT_PROPERTIES.iter().filter(|p| **p != "Restart") {
+                for property in UNIT_PROPERTIES
+                    .iter()
+                    .filter(|p| !["Restart", "RestartForceExitStatus"].contains(p))
+                {
                     assert!(value(unit, property).is_some(), "{property}: {listing}");
                 }
             }
