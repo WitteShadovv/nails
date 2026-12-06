@@ -37,3 +37,12 @@ fn module_names_come_from_the_file_names() {
     let paths = ["kernel/drivers/block/virtio_blk.ko.xz".to_string(), "x/dm-crypt.ko".to_string()];
     assert_eq!(module_names(&paths), ["virtio_blk", "dm-crypt"]);
 }
+
+#[test]
+fn a_settings_folder_that_does_not_read_is_an_error() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let file = dir.path().join("sysctl.d");
+    std::fs::write(&file, "").expect("a file where a folder belongs");
+    assert!(conf_files(&[file.to_str().expect("a path")]).is_err());
+    assert_eq!(conf_files(&["/nonexistent-dir"]).expect("none"), Vec::new());
+}

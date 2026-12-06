@@ -58,6 +58,9 @@ pub mod power;
 pub mod volume;
 pub mod words;
 
+#[cfg(test)]
+mod tests_child;
+
 pub use nails_enter::Refusal;
 
 use std::sync::Arc;

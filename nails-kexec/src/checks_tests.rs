@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 use super::*;
+use crate::tests_child::{child, is_child, tool};
 
 fn clean() -> Facts {
     Facts {
@@ -117,4 +118,55 @@ fn a_failed_check_refuses_and_a_warning_does_not() {
     ];
     let refusal = report(&failed).expect_err("refused");
     assert_eq!((refusal.id, refusal.text.as_str()), ("kept-check", "refused by swap, tools"));
+}
+
+#[test]
+fn a_warning_and_a_refusal_are_shown_and_a_pass_is_not() {
+    let output = child("checks::tests::child_reports", "");
+    assert!(output.status.success(), "{output:?}");
+    let said = String::from_utf8_lossy(&output.stderr);
+    assert!(said.contains("tools: warning: two tools are old\n"), "{said}");
+    assert!(said.contains("swap: refused: on a disk\nturn it off\n"), "{said}");
+    assert!(!said.contains("fine"), "{said}");
+}
+
+#[test]
+#[ignore = "a_warning_and_a_refusal_are_shown_and_a_pass_is_not runs it in a child"]
+fn child_reports() {
+    if is_child() {
+        let results = [
+            ("locate".to_string(), CheckResult::Pass("fine".into())),
+            ("tools".to_string(), CheckResult::Warn("two tools are old".into())),
+            ("swap".to_string(), CheckResult::fail_with("on a disk", "turn it off")),
+        ];
+        assert_eq!(report(&results).expect_err("refused").id, "kept-check");
+    }
+}
+
+/// The blockers check with a busctl that answers `reply`.
+fn blockers_with(reply: &str) -> CheckResult {
+    let dir = tempfile::tempdir().expect("a directory");
+    let busctl = tool(dir.path(), "busctl", &format!("printf '%s\\n' '{reply}'"));
+    PreFlightCheck::<RealFilesystem>::run(&Blockers(Some(busctl)), &RealFilesystem)
+        .expect("the check ran")
+}
+
+#[test]
+fn a_program_that_blocks_a_shutdown_fails_the_check() {
+    let none = r#"{"type":"a(ssssuu)","data":[[]]}"#;
+    assert!(blockers_with(none).is_pass());
+    let apt = r#"{"type":"a(ssssuu)","data":[[["shutdown","apt","Upgrading","block",0,900]]]}"#;
+    let blocked = blockers_with(apt);
+    assert!(blocked.is_fail());
+    assert!(blocked.message().contains("apt"), "{}", blocked.message());
+    let unanswered = PreFlightCheck::<RealFilesystem>::run(&Blockers(None), &RealFilesystem);
+    assert!(unanswered.expect("the check ran").is_fail(), "no busctl");
+}
+
+#[test]
+fn a_unit_is_active_unless_systemctl_says_it_is_not() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let systemctl = tool(dir.path(), "systemctl", "[ \"$3\" = running.service ]");
+    assert!(active(&systemctl, "running.service"));
+    assert!(!active(&systemctl, "stopped.service"));
 }
