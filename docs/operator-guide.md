@@ -502,46 +502,64 @@ Keep all of it `root`-owned on the hidden volume.
    longer than the switch's, whose end would fail the switch before its
    power-off. It refuses where `soft-reboot.target`, the transition's unit or
    one of those targets requires, needs active or binds to a unit that is not
-   active (a link in a `.requires/` directory counts too), or conflicts with
-   any unit: a start or a stop of that unit that fails would fail the switch
-   before the transition step runs, with no power-off. And it refuses where a
-   unit has an action that would switch at once past the transition step
-   (`soft-reboot-force`) or end the switch in a forced reboot, kexec or halt
-   instead of a power-off (`reboot-force`, `reboot-immediate`,
+   active or has a job queued (a link in a `.requires/` directory counts too),
+   or conflicts with any unit: a start or a stop of that unit that fails would
+   fail the switch before the transition step runs, with no power-off. And it
+   refuses where a unit has an action that would switch at once past the
+   transition step (`soft-reboot-force`) or end the switch in a forced reboot,
+   kexec or halt instead of a power-off (`reboot-force`, `reboot-immediate`,
    `kexec-force`, `halt-force`, `halt-immediate`), each of which leaves the
    hidden volume's key in RAM, and PID 1 could take that action during the
-   switch: the unit runs, so its stop at the switch can fire it, or PID 1
-   starts it then by itself, because the switch pulls it in (through a unit
-   that is activating, deactivating, in maintenance or has a job queued too,
-   whose start PID 1 keeps and whose dependencies it pulls in again), or a
-   unit that
-   runs starts it when it stops, fails or succeeds, upholds it, triggers it,
-   or restarts and pulls it in. systemd skips the plain actions while a
-   shutdown runs, and a job timeout's action never fires on a unit without a
-   job timeout. A unit that does not run, and that nothing starts during the
-   switch, passes whatever its name: systemd's reboot, kexec and halt units,
-   and its measured boot steps (`systemd-pcr*`) where the machine did not
-   boot measured. Where it booted measured, systemd 258 and newer run its
-   measured boot steps with `FailureAction=reboot-force`
+   switch: the unit runs, so its stop at the switch can fire it, or PID 1 may
+   start it then by itself. The check does not work out which of those
+   starts PID 1 keeps; it counts every start but one kind. The switch's own
+   start of `soft-reboot.target`, a start of a unit with a job queued, what a
+   unit names in `OnFailure=`, `OnSuccess=`, `Upholds=` or `Triggers=` (a
+   timer that elapses, a unit that fails), and a restart of a unit that runs
+   (`Restart=`, or an exit status in `RestartForceExitStatus=`) count whatever
+   the unit's state, and each pulls in what its unit requires, wants, binds
+   to, upholds, triggers or starts when it fails or succeeds, and so on
+   through every unit pulled in so. A start pulled in counts as dropped, with
+   what only it would pull in, only where its unit is active, reloading or
+   refreshing and conflicts with `shutdown.target` or `umount.target`, which
+   the switch starts: PID 1 deletes such a start. A start of any other unit
+   that is active counts, as PID 1 keeps one where a stop job of that unit
+   joins it in the switch and is merged away. systemd skips the plain actions
+   while a shutdown runs, and a job timeout's action never fires on a unit
+   without a job timeout. A unit that does not run, and that nothing starts
+   during the switch, passes whatever its name: systemd's reboot, kexec and
+   halt units, and its measured boot steps (`systemd-pcr*`) where the machine
+   did not boot measured, as what wants them (`sysinit.target`, and a mount
+   that conflicts with `umount.target`) conflicts with one of those two
+   targets itself. The root mount conflicts with neither: where it wants
+   `systemd-pcrfs-root.service` (systemd's GPT auto-discovery mounted the
+   root, or the root's fstab line has `x-systemd.pcrfs`), the check refuses
+   that step even where the machine did not boot measured. Where it booted measured, systemd 258 and newer run
+   its measured boot steps with `FailureAction=reboot-force`
    (`systemd-pcrphase.service`, `systemd-pcrphase-sysinit.service`,
    `systemd-pcrmachine.service`, `systemd-pcrfs-root.service` and
-   `systemd-pcrfs@*.service` among them, and from systemd 262
-   `systemd-pcrosseparator.service` and `systemd-pcrnvdone.service`), and
-   the two `systemd-pcrphase` units extend the TPM again at their stop. A
-   `systemd-validatefs@*.service` that runs, for a partition systemd's GPT
-   auto-discovery mounted or a mount with `x-systemd.validatefs`, has
-   `FailureAction=reboot-immediate`. The check refuses each such unit that
-   runs, whether or not its stop can fail, one unit at a time: the refusal
-   names the unit, and a drop-in of that unit that sets the action to
-   `poweroff-force` (`systemctl edit <unit>`, or `systemctl edit --runtime
-   <unit>` for one boot) lets the activation go on (see
-   [the decoy requirements](decoy-requirements.md)). The check does not
-   judge a start that a program or a person asks for during the switch
-   (`systemctl`, a D-Bus activation, a connection to a socket that starts a
-   unit for each, Ctrl+Alt+Del, a device plugged in, a filesystem mounted by
-   hand): where the unit such a start reaches has such an action, it can
-   still end the switch in a forced reboot, kexec or halt with the hidden
-   volume's key in RAM. The activation
+   `systemd-pcrfs@*.service` among them, and in systemd 259 and 260
+   `systemd-pcrnvdone.service`; from systemd 261 on that one and
+   `systemd-pcrosseparator.service` run only in the initrd, never on the
+   booted decoy), and the two `systemd-pcrphase` units extend the TPM again
+   at their stop. A `systemd-validatefs@*.service` that runs, for a partition
+   systemd's GPT auto-discovery mounted or a mount with
+   `x-systemd.validatefs`, has `FailureAction=reboot-immediate`. The check
+   refuses each such unit that runs, whether or not its stop can fail, one
+   unit at a time: the refusal names the unit, and a drop-in of that unit that
+   sets the action to `poweroff-force` lets the activation go on.
+   `systemctl edit --runtime <unit>` keeps that drop-in in `/run` for one boot
+   and writes nothing to the decoy disk; `systemctl edit <unit>` writes it
+   there (see [the decoy requirements](decoy-requirements.md)). The check does
+   not judge a start that comes from outside the switch: one a program or a
+   person asks for during the switch (`systemctl`, a D-Bus activation, a
+   connection to a socket that starts a unit for each, Ctrl+Alt+Del, a
+   filesystem mounted by hand), and one a device's uevent asks for through its
+   udev property `SYSTEMD_WANTS` (a device plugged in, or one that changes).
+   Where the unit such a start reaches has such an action, it can still end
+   the switch in a forced reboot, kexec or halt with the hidden volume's key
+   in RAM. And the check reads each unit's state as PID 1 lists it when the
+   activation asks, not as the switch leaves it. The activation
    asks PID 1 all of this again after its last reload, which loads what a
    decoy process wrote while the hidden root was built. The transition step itself
    powers off where it runs outside PID 1's mount namespace. The unit and
