@@ -9,10 +9,12 @@
 //! frames nest. A frame keeps only the end of the attribute path it is
 //! defined below ([`Path`]), which is all the scan asks of a path. Each
 //! frame knows where the frames below it stand that a `]`, a `}` and the end
-//! of a comment close ([`Entry`]), so none is looked for. And a comment
-//! reads on the code's frames, which code does not change while the comment
-//! is open ([`Layer`]): the comment copies only a frame of the code's that
-//! it changes, and the ones it closes it counts off.
+//! of a comment close ([`Entry`]), so none is looked for. A comment reads on
+//! the code's frames, which code does not change while the comment is open
+//! ([`Layer`]): the comment copies only a frame of the code's that it
+//! changes, and the ones it closes it counts off. And the indented strings
+//! of the values on a line, which may hold each other, are read to their end
+//! in time linear in the length of the line ([`Values`]).
 
 use super::Named;
 use super::tokens::{is_identifier_byte, skip_space};
@@ -490,12 +492,11 @@ impl Frames<'_> {
     }
 
     /// Read the definition that may start at `start` on a line indented by
-    /// `indent`: `inherit …;` or an attribute path and its `=`. Pushes what
-    /// it names to `names` and the attribute names it defines to `defined`,
-    /// and returns where to go on, or `None` when no definition starts
-    /// there, and what the text of its value names where that value is an
-    /// indented string whose text starts on the next line
-    /// ([`indented_text`]).
+    /// `indent`: `inherit …;` or an attribute path and its `=`. Pushes the
+    /// names its path names to `names` and the attribute names it defines
+    /// to `defined`, and returns where to go on, or `None` when no
+    /// definition starts there, and where its value starts with what a
+    /// string there names, for [`Values::read`] to read.
     pub(super) fn definition(
         &mut self,
         line: &[u8],
@@ -504,7 +505,7 @@ impl Frames<'_> {
         cr: bool,
         names: &mut Vec<(Range<usize>, Named)>,
         defined: &mut Vec<Range<usize>>,
-    ) -> Option<(usize, Option<Named>)> {
+    ) -> Option<(usize, Option<(usize, Named)>)> {
         let attrs = self.attrs_mut()?;
         // The old list form's elements are no entries: `name` names one.
         let entries = !(attrs.in_list && attrs.path.names_entry());
@@ -537,19 +538,58 @@ impl Frames<'_> {
             defined.push(range);
         }
         let value = skip_space(line, next + 1, cr);
-        let mut below = None;
-        if let Some(named) = value_names(full, attrs.in_list) {
-            if let Some(range) = quoted(line, value) {
-                names.push((range, named));
-            } else if opens_text_below(line, value) {
-                below = Some(named);
-            }
-        }
+        let named = value_names(full, attrs.in_list).map(|named| (value, named));
         attrs.value = Some(full);
         attrs.value_indent = indent;
         attrs.withs = 0;
         attrs.list_value = line.get(value) == Some(&b'[');
-        Some((next + 1, below))
+        Some((next + 1, named))
+    }
+}
+
+/// The values on one line that may name something, read in the order of
+/// the line ([`Values::read`]).
+///
+/// The reading of an indented string takes `''$` for an escape, so where a
+/// value's `''${` opens an interpolation that holds another value's `''${`
+/// (`label = ''${ f { label = ''${ … }''; } }'';`), the reading of each runs
+/// on past the next one's opening to the same end. A reading stops where it
+/// meets the last one, so the readings take time linear in the length of
+/// the line however many such values it holds ([`indented_end`]).
+#[derive(Debug, Default)]
+pub(super) struct Values {
+    last: Option<Read>,
+}
+
+/// Where the last reading of an indented string on a line started and
+/// ended ([`indented_end`]).
+#[derive(Debug, Clone, Copy)]
+struct Read {
+    from: usize,
+    /// The length of the line it read: a comment's reading ends with the
+    /// comment.
+    len: usize,
+    /// Its closing `''`, `None` where it ran to the end of the line.
+    end: Option<usize>,
+}
+
+impl Values {
+    /// Read the value at `at` whose string names `named` ([`value_names`]):
+    /// the text of a `"…"` or `''…''` string that ends on its line goes to
+    /// `names`. Returns `named` where an indented string opens there whose
+    /// text starts on the next line ([`indented_text`]).
+    pub(super) fn read(
+        &mut self,
+        line: &[u8],
+        at: usize,
+        named: Named,
+        names: &mut Vec<(Range<usize>, Named)>,
+    ) -> Option<Named> {
+        if let Some(range) = quoted(line, at, &mut self.last) {
+            names.push((range, named));
+            return None;
+        }
+        opens_text_below(line, at).then_some(named)
     }
 }
 
@@ -604,10 +644,11 @@ fn value_names(full: Path, in_list: bool) -> Option<Named> {
 /// The text of a `"…"` or `''…''` string that starts at `at` and ends on
 /// its line, escapes as the file spells them. Nix strips the spaces in
 /// front of the text of an indented string on one line as its indentation,
-/// so `'' data''` is `data`.
-fn quoted(line: &[u8], at: usize) -> Option<Range<usize>> {
+/// so `'' data''` is `data`. `last` is the last reading of an indented
+/// string on the line ([`indented_end`]).
+fn quoted(line: &[u8], at: usize, last: &mut Option<Read>) -> Option<Range<usize>> {
     if line[at..].starts_with(b"''") {
-        let end = indented_end(line, at + 2)?;
+        let end = indented_end(line, at + 2, last)?;
         let start = at + 2 + line[at + 2..end].iter().take_while(|&&b| b == b' ').count();
         return Some(start..end);
     }
@@ -630,26 +671,53 @@ fn opens_text_below(line: &[u8], at: usize) -> bool {
 /// text without them: `''⏎  data''` is `data`.
 pub(super) fn indented_text(line: &[u8]) -> Option<Range<usize>> {
     let start = line.iter().take_while(|&&b| b == b' ').count();
-    Some(start..indented_end(line, start)?)
+    Some(start..indented_end(line, start, &mut None)?)
 }
 
 /// The closing `''` of the indented string whose text starts at `from`,
 /// past its escapes (`'''`, `''$` and `''\` with the byte after it).
-fn indented_end(line: &[u8], from: usize) -> Option<usize> {
+///
+/// `last` is the last reading on the same line, which this one replaces.
+/// Where this one comes to a byte that one passed, other than `'` and `\`,
+/// it ends where that one ended. That one either stood on the byte as well,
+/// or stepped over it from the escape in front of it (the `$` of `''$`, the
+/// byte after `''\`) to the byte after it, and a byte other than `'` begins
+/// no `''`, so this one steps there too: from there on, both read alike. A
+/// reading reads on by itself only up to the first such byte, which stands
+/// at the latest at the `=` of the next definition on the line (no escape
+/// steps over it), and past the end of the last reading. So the readings of
+/// a line take time linear in its length, however many values it holds.
+fn indented_end(line: &[u8], from: usize, last: &mut Option<Read>) -> Option<usize> {
+    let known = last.filter(|read| read.len == line.len() && read.from <= from);
     let mut at = from;
-    while at < line.len() {
+    let mut end = None;
+    while let Some(&byte) = line.get(at) {
+        if let Some(read) = known
+            && byte != b'\''
+            && byte != b'\\'
+            && read.end.is_none_or(|stop| at <= stop)
+        {
+            end = read.end;
+            break;
+        }
         let rest = &line[at..];
         if rest.starts_with(b"'''") || rest.starts_with(b"''$") {
             at += 3;
         } else if rest.starts_with(b"''\\") {
             at += 4;
         } else if rest.starts_with(b"''") {
-            return Some(at);
+            end = Some(at);
+            break;
         } else {
             at += 1;
         }
     }
-    None
+    *last = Some(Read {
+        from,
+        len: line.len(),
+        end,
+    });
+    end
 }
 
 /// The closing quote of the `"…"` string whose text starts at `from`, past
