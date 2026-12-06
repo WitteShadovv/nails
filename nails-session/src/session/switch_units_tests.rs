@@ -667,6 +667,46 @@ fn a_start_pid_1_keeps_pulls_in_again_what_the_unit_starts() {
     assert_eq!(refused(&pid1), refusal_for("y.service names it in Wants="));
 }
 
+/// The two targets the switch stops, and no other, make a start count as
+/// dropped: an active unit that conflicts with `shutdown.target` or
+/// `umount.target` has its start deleted by PID 1, but one that conflicts with
+/// `final.target`, which the switch starts and keeps, or with any other
+/// target, does not, so its start pulls in what the unit wants.
+#[test]
+fn only_shutdown_target_and_umount_target_make_a_start_count_as_dropped() {
+    assert_eq!(
+        STOPPED_BY_SWITCH.as_slice(),
+        ["shutdown.target", "umount.target"].as_slice()
+    );
+    let x = rebooter("x.service");
+    for (conflicts, dropped) in [
+        ("shutdown.target", true),
+        ("umount.target", true),
+        ("final.target", false),
+        ("emergency.target", false),
+        ("soft-reboot.target", false),
+    ] {
+        let y = listed(
+            "y.service",
+            &[
+                ("ActiveState", "active"),
+                ("Conflicts", conflicts),
+                ("Wants", "x.service"),
+            ],
+        );
+        let pid1 = changed(&[("final.target", "Wants=y.service")], &[y, x.clone()]);
+        if dropped {
+            assert!(check_switch_units(&pid1).is_ok(), "{conflicts}");
+        } else {
+            assert_eq!(
+                refused(&pid1),
+                x_refusal("y.service names it in Wants="),
+                "{conflicts}"
+            );
+        }
+    }
+}
+
 /// The refusal for `x.service`, an inactive service that reboots by force
 /// where it fails ([`rebooter`]), that PID 1 may start during the switch
 /// for `why`.
