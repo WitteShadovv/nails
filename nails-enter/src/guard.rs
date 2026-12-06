@@ -48,13 +48,23 @@
 //!   root's soft-reboot first.
 //! - A guard gone after the program's last look at it. The program looks at
 //!   the guard right before the load and again right before the reboot call
-//!   (nails-kexec's `guard`), and not after. A guard that root stops or kills
-//!   (SIGSTOP, SIGKILL) between that last look and the call, or that is
-//!   killed after the call (by root or the kernel's OOM killer), leaves the
-//!   image unwatched: the shutdown still boots it, but a shutdown cancelled
-//!   or failed after logind took the call, or a call whose outcome is
-//!   unknown, then leaves it loaded for a later reboot. Each needs root or
-//!   the OOM killer, and one of those faults on top.
+//!   (nails-kexec's `guard`), and not after. A guard that root kills between
+//!   that last look and the call, that is killed after the call (by root or
+//!   the kernel's OOM killer), or that root stops once the program has
+//!   ended, leaves the image unwatched: the shutdown still boots it, but a
+//!   shutdown cancelled or failed after logind took the call, or a call
+//!   whose outcome is unknown, then leaves it loaded for a later reboot. A
+//!   guard root stops while the program still runs is held only until the
+//!   program ends: the program's exit orphans the guard's process group, and
+//!   the kernel sends a stopped orphaned group SIGHUP, which the guard
+//!   ignores, and SIGCONT. Each needs root or the OOM killer, and one of
+//!   those faults on top.
+//! - A guard held without a signal. The program's look sees a guard that
+//!   ended or that a signal stopped. One that root holds under a tracer (a
+//!   debugger's stop, or a zombie its tracer has not reaped) or in a frozen
+//!   cgroup (`systemctl freeze` of its unit) reads as running, at the looks
+//!   and after them, and watches nothing for as long as root holds it: the
+//!   same gap as a guard killed after the last look, and as rare.
 
 use std::io;
 use std::time::Duration;
