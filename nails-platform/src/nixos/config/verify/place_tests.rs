@@ -563,6 +563,20 @@ fn a_label_in_an_indented_string_that_starts_on_the_next_line_counts() {
     }
 }
 
+/// A label in a comment whose `''` ends the comment reads no text on the
+/// next line: Nix reads the `${''` after the comment and the line below it
+/// as an attribute name, `secrets`, and the file defines no label.
+#[test]
+fn a_label_in_a_comment_reads_no_text_on_the_next_line() {
+    let sysfs = with_udev(luks_on_a_partition());
+    let found = scan(
+        &sysfs,
+        None,
+        "{ /* fileSystems.\"/x\".label = '' */ ${''\n  secrets''} = 1; }",
+    );
+    assert!(found.is_clean(), "{found:?}");
+}
+
 /// A label counts after a `with` clause in the value before it, and an
 /// indented string that `'''` continues past its text names another label.
 #[test]
