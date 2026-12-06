@@ -98,6 +98,19 @@ class ReadTest(unittest.TestCase):
             session.read(console(*STOCK, stopping=61.0, held=60.0), HOLD)
 
 
+class PromptTest(unittest.TestCase):
+    def test_a_prompt_before_a_journal_line_or_the_down_mark_is_dropped(self) -> None:
+        prompted = [
+            "-bash-5.3# " + line if line in (STOCK[1], "kexec-flow: down") else line
+            for line in console(*STOCK)
+        ]
+        shutdown = session.read(prompted, HOLD)
+        self.assertEqual(shutdown.session, STOCK)
+        self.assertEqual(
+            session.judge(shutdown, session.read(console(*STOCK), HOLD)), []
+        )
+
+
 class NormalizeTest(unittest.TestCase):
     def test_colours_numbers_stamps_and_the_resource_account_go(self) -> None:
         self.assertEqual(
