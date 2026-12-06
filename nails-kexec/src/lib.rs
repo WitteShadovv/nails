@@ -37,6 +37,7 @@
 //! `nails-core/tests/core_crate_rules.rs`, which also checks that no text
 //! this program or nails-enter prints names what the entry is for.
 
+#![cfg_attr(test, allow(unsafe_code))]
 #![cfg_attr(
     not(test),
     deny(
