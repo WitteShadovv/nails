@@ -26,6 +26,37 @@
 //! the spawn still reported success. `activate` ignores SIGHUP for this
 //! ([`crate::Cancel`]), which the child inherits; the report is the proof.
 //!
+//! The report proves that the guard ran then. `activate` keeps the started
+//! guard and looks at it twice more ([`alive`]): right before the load,
+//! where a guard that has ended or that a signal stopped refuses the entry
+//! with nothing loaded, and right before the reboot call, where it refuses
+//! the entry and unloads, or powers off when the unload fails. A guard
+//! killed (by root or the OOM killer) or stopped by a signal after its
+//! report is caught at the next of those looks; after the last one nothing
+//! looks at it again. A guard that root holds without a signal (under a
+//! tracer, or in a frozen cgroup) reads as running. nails-enter's `guard`
+//! names what each leaves.
+//!
+//! The guard's ten seconds are a budget for `activate`. An unarmed guard
+//! unloads and ends at its first look that begins
+//! [`ARM_WITHIN`](nails_enter::guard::ARM_WITHIN) or more after its start
+//! and sees no shutdown; a look that sees the shutdown arms it, early or
+//! late. So everything from the guard's start to the reboot call (the
+//! report, the shell kills, the load, the network functions let go) must
+//! fit well inside the ten seconds, for the shutdown that call begins to be
+//! under way when such a look comes. The flow cells fail when the time from
+//! the guard's start to the reboot call passes five seconds
+//! (`nix/kexec-tests`), and `activate` ignores the terminal's stop signals
+//! so that the terminal cannot hold it up between two steps
+//! ([`crate::Cancel`]). A step that overran the budget would meet a guard
+//! that unloads on its own, and the entry ends in one of three ways: during
+//! the load that unload fails (the load holds the kernel's lock) and the
+//! guard powers off; after the load and before the last look, that look
+//! refuses once the guard has ended; after the last look, or while the
+//! guard has unloaded and not yet ended, the reboot finds no image and is a
+//! plain one (logind, and systemd-shutdown after it, fall back to it), with
+//! nothing loaded.
+//!
 //! What it sees ([`seen`]) starts from systemd's own state: a system that is
 //! stopping is shutting down, whatever logind still answers. logind is
 //! stopped early in the shutdown, often before the guard's next look after
@@ -64,6 +95,7 @@ use nails_enter::guard::{self, End, Seen};
 use nails_enter::{load, logind, memfd};
 use nails_teardown::whole_root::tools;
 use rustix::event::{PollFd, PollFlags, Timespec};
+use rustix::process::{Pid, WaitId, WaitIdOptions, waitid};
 use std::fs::File;
 use std::io::{self, PipeReader, Read};
 use std::os::unix::process::CommandExt;
@@ -82,11 +114,38 @@ pub const READY: u8 = b'+';
 pub const REPORT_WITHIN: Duration = Duration::from_secs(5);
 
 /// Start the guard from this process's own file and wait for its report
-/// ([`start`]).
-pub fn spawn() -> io::Result<()> {
+/// ([`start`]). Returns the started guard, which `activate` keeps to look
+/// at again ([`alive`]).
+pub fn spawn() -> io::Result<Child> {
     let mut guard = Command::new(memfd::SELF_EXE);
     guard.arg0("copy").arg("guard");
-    start(guard, REPORT_WITHIN).map(drop)
+    start(guard, REPORT_WITHIN)
+}
+
+/// Whether the started `guard` still runs, as far as its parent sees: it
+/// has not ended, and no signal has stopped it. A guard that ended is
+/// reaped here if it was not before, and reads as ended from then on; one a
+/// signal stopped (SIGSTOP, from root) cannot unload, so it counts as gone
+/// too. An error reads as gone. The stop is looked at without taking it
+/// (`WNOWAIT`), and only while the guard is unreaped, so its pid is still
+/// the guard's. What a parent does not see reads as running: a stop under a
+/// tracer, a zombie its tracer has not reaped, a guard in a frozen cgroup;
+/// each needs root.
+pub fn alive(guard: &mut Child) -> bool {
+    match guard.try_wait() {
+        Ok(None) => {}
+        Ok(Some(_)) | Err(_) => return false,
+    }
+    unstopped(waitid(
+        WaitId::Pid(Pid::from_child(guard)),
+        WaitIdOptions::STOPPED | WaitIdOptions::NOHANG | WaitIdOptions::NOWAIT,
+    ))
+}
+
+/// Whether a look for a stop that does not wait found none. A stop found,
+/// or an error, reads as gone.
+fn unstopped<T, E>(answer: Result<Option<T>, E>) -> bool {
+    matches!(answer, Ok(None))
 }
 
 /// Start `guard` in a process group of its own, with `/dev/null` for its

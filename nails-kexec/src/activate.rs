@@ -22,6 +22,7 @@ use rustix::fd::AsFd;
 use std::fs::File;
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
+use std::process::Child;
 
 /// The hidden system's init and its power-off hook, as a NixOS system
 /// installed for the entry has them.
@@ -317,13 +318,43 @@ fn session_id() -> io::Result<[u8; 16]> {
     Ok(id)
 }
 
-/// The running system's side of the end.
+/// The RAM disk's memory file, overwritten with zeros when it goes out of
+/// scope, since the configuration appended to it holds the keys. The end
+/// ([`finish`]) and the steps between the close and the end zero it on each
+/// of their ways out already; this covers any way out of `enter` they do not
+/// reach, the unwinding of a panic among them (the binary unwinds). A second
+/// overwrite of an emptied file writes nothing.
+struct Wiped(File);
+
+impl Drop for Wiped {
+    fn drop(&mut self) {
+        match initrd::zero(&self.0) {
+            Ok(()) | Err(_) => {}
+        }
+    }
+}
+
+impl std::ops::Deref for Wiped {
+    type Target = File;
+    fn deref(&self) -> &File {
+        &self.0
+    }
+}
+
+impl std::ops::DerefMut for Wiped {
+    fn deref_mut(&mut self) -> &mut File {
+        &mut self.0
+    }
+}
+
+/// The running system's side of the end, with the guard once it started.
 struct Real<'a> {
     cancel: &'a Cancel,
     kernel: &'a File,
     initrd: &'a File,
     cmdline: &'a str,
     busctl: &'a Path,
+    guard: Option<Child>,
 }
 
 impl Machine for Real<'_> {
@@ -334,7 +365,11 @@ impl Machine for Real<'_> {
         drop(nails_teardown::shells::kill_interactive_shells_newest_first());
     }
     fn start_guard(&mut self) -> io::Result<()> {
-        guard::spawn()
+        self.guard = Some(guard::spawn()?);
+        Ok(())
+    }
+    fn guard_alive(&mut self) -> bool {
+        self.guard.as_mut().is_some_and(guard::alive)
     }
     fn load(&mut self) -> io::Result<()> {
         load::load(self.kernel, self.initrd, self.cmdline)
@@ -385,7 +420,8 @@ fn enter(origin: &Path, wanted: Option<&str>) -> Result<Ended, Refusal> {
     kernel::check_lockdown(read_opt("/sys/kernel/security/lockdown")?.as_deref())?;
     let k = kernel::profile_kernel(root.as_fd(), wanted)?;
     let found = resolve(&root, &sys, &k, &stack.layers, stack.disk)?;
-    let mut ram_disk = initrd::first(&init, &found.files).map_err(unreadable("the RAM disk"))?;
+    let mut ram_disk =
+        Wiped(initrd::first(&init, &found.files).map_err(unreadable("the RAM disk"))?);
     drop(found.files);
     let cmdline = nails_fence::cmdline::compose(
         &read("/proc/cmdline")?,
@@ -447,6 +483,7 @@ fn enter(origin: &Path, wanted: Option<&str>) -> Result<Ended, Refusal> {
         initrd: &ram_disk,
         cmdline: &cmdline,
         busctl: &busctl,
+        guard: None,
     };
     Ok(finish::finish(&mut machine))
 }

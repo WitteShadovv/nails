@@ -62,17 +62,34 @@ fn sigint_and_sigterm_cancel_and_sighup_does_not() {
 
 /// Install the cancel, take a SIGHUP, then `signal`, which must cancel. The
 /// SIGHUP is ignored, not handled: a program started after the install,
-/// such as the unload guard, ignores it from its start on.
+/// such as the unload guard, ignores it from its start on, and the
+/// terminal's stop signals too, as its mask of ignored signals shows.
 fn cancels_on(signal: i32) {
-    use signal_hook::consts::SIGHUP;
+    use signal_hook::consts::{SIGHUP, SIGTSTP, SIGTTIN, SIGTTOU};
     let cancel = Cancel::install().expect("the handlers");
     signal_hook::low_level::raise(SIGHUP).expect("a hangup");
     assert!(!cancel.is_set(), "a hangup is ignored");
     let shell = std::process::Command::new("/bin/sh")
-        .args(["-c", "kill -HUP $$; echo alive"])
+        .args([
+            "-c",
+            "kill -HUP $$; echo alive\n\
+             while read -r key value; do [ \"$key\" = SigIgn: ] && echo \"$value\"; done \
+             < /proc/$$/status",
+        ])
         .output()
         .expect("the shell ran");
-    assert_eq!(shell.stdout, b"alive\n", "a child inherits the ignored hangup: {shell:?}");
+    let said = String::from_utf8_lossy(&shell.stdout);
+    let mut lines = said.lines();
+    assert_eq!(lines.next(), Some("alive"), "a child inherits the ignored hangup: {shell:?}");
+    let mask = lines.next().map(|mask| u64::from_str_radix(mask, 16));
+    let mask = mask.expect("the child's SigIgn").expect("a mask");
+    // Named here, not read from the list the code ignores: a signal taken
+    // out of that list fails this test.
+    for (name, ignored) in
+        [("SIGHUP", SIGHUP), ("SIGTSTP", SIGTSTP), ("SIGTTIN", SIGTTIN), ("SIGTTOU", SIGTTOU)]
+    {
+        assert_ne!(mask & (1 << (ignored - 1)), 0, "{name} ignored in a child: {shell:?}");
+    }
     signal_hook::low_level::raise(signal).expect("the signal");
     assert!(cancel.is_set());
 }
@@ -273,11 +290,61 @@ fn the_real_machine_reads_the_cancel_and_zeroes_the_ram_disk() {
     let initrd = nails_enter::memfd::create().expect("a memory file");
     (&initrd).write_all(b"the configuration").expect("write");
     let busctl = Path::new("/nonexistent/busctl");
-    let mut machine =
-        Real { cancel: &cancel, kernel: &kernel, initrd: &initrd, cmdline: "", busctl };
+    let mut machine = Real {
+        cancel: &cancel,
+        kernel: &kernel,
+        initrd: &initrd,
+        cmdline: "",
+        busctl,
+        guard: None,
+    };
     assert!(!machine.cancelled());
     cancel.set();
     assert!(machine.cancelled());
     machine.zero_ram_disk();
     assert_eq!(initrd.metadata().expect("metadata").len(), 0);
+}
+
+/// The real machine looks at the guard it started, and with none started
+/// the guard counts as gone.
+#[test]
+fn the_real_machine_looks_at_the_guard_it_started() {
+    let (cancel, null) = (Cancel::default(), File::open("/dev/null").expect("/dev/null"));
+    let busctl = Path::new("/nonexistent/busctl");
+    let mut machine =
+        Real { cancel: &cancel, kernel: &null, initrd: &null, cmdline: "", busctl, guard: None };
+    assert!(!machine.guard_alive(), "no guard started");
+    let started = std::process::Command::new("/bin/sh")
+        .args(["-c", "exec sleep 30"])
+        .spawn()
+        .expect("a stand-in guard");
+    machine.guard = Some(started);
+    assert!(machine.guard_alive(), "it runs");
+    let started = machine.guard.as_mut().expect("the stand-in");
+    started.kill().expect("killed");
+    started.wait().expect("reaped");
+    assert!(!machine.guard_alive(), "it ended");
+}
+
+/// The RAM disk is overwritten with zeros when it goes out of scope, on a
+/// plain way out and while a panic unwinds.
+#[test]
+fn the_ram_disk_is_zeroed_on_every_way_out_a_panic_included() {
+    for unwinds in [false, true] {
+        let file = nails_enter::memfd::create().expect("a memory file");
+        (&file).write_all(b"nails.conf: crypt THE-VOLUME-KEY").expect("write");
+        let seen = file.try_clone().expect("a second descriptor");
+        let held = Wiped(file);
+        assert_eq!(held.metadata().expect("its size").len(), 32, "it reads through");
+        if unwinds {
+            let unwound = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
+                let _held = held;
+                panic!("a panic in the end");
+            }));
+            assert!(unwound.is_err());
+        } else {
+            drop(held);
+        }
+        assert_eq!(seen.metadata().expect("its size").len(), 0, "unwinds: {unwinds}");
+    }
 }

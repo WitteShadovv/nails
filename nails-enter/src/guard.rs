@@ -39,8 +39,32 @@
 //! - A soft-reboot. It keeps the running kernel, and with it the loaded
 //!   image; a guard armed by its stopping system leaves. Only root can start
 //!   one past logind while logind holds the entry's reboot (on PID 1
-//!   directly); one logind takes first refuses the entry's reboot, and the
-//!   program unloads.
+//!   directly). One logind takes first makes logind refuse the entry's
+//!   reboot, and the program unloads, when the program reads that answer.
+//!   When the reboot call's outcome is unknown instead (`busctl` overran its
+//!   budget or died by a signal), the program leaves the end to the guard
+//!   (nails-kexec's `finish`), and the guard, armed by the soft-reboot's
+//!   stopping system, leaves with the image loaded: a second fault, and
+//!   root's soft-reboot first.
+//! - A guard gone after the program's last look at it. The program looks at
+//!   the guard right before the load and again right before the reboot call
+//!   (nails-kexec's `guard`), and not after. A guard that root kills between
+//!   that last look and the call, that is killed after the call (by root or
+//!   the kernel's OOM killer), or that root stops once the program has
+//!   ended, leaves the image unwatched: the shutdown still boots it, but a
+//!   shutdown cancelled or failed after logind took the call, or a call
+//!   whose outcome is unknown, then leaves it loaded for a later reboot. A
+//!   guard root stops while the program still runs is held only until the
+//!   program ends: the program's exit orphans the guard's process group, and
+//!   the kernel sends a stopped orphaned group SIGHUP, which the guard
+//!   ignores, and SIGCONT. Each needs root or the OOM killer, and one of
+//!   those faults on top.
+//! - A guard held without a signal. The program's look sees a guard that
+//!   ended or that a signal stopped. One that root holds under a tracer (a
+//!   debugger's stop, or a zombie its tracer has not reaped) or in a frozen
+//!   cgroup (`systemctl freeze` of its unit) reads as running, at the looks
+//!   and after them, and watches nothing for as long as root holds it: the
+//!   same gap as a guard killed after the last look, and as rare.
 
 use std::io;
 use std::time::Duration;

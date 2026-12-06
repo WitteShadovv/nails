@@ -15,8 +15,8 @@ journal line from its time stamp. Three marks bound what the cell reads:
 - ``down``, written to the console right after the cut to ``decoy-down``,
   before the command is typed: the start of the span;
 - ``stopping``, written to the kernel log by a watch of ``systemctl
-  is-system-running`` when it first answers ``stopping``, a few
-  milliseconds after logind takes the reboot;
+  is-system-running`` when it first answers ``stopping``, within a poll of
+  50 ms and one ``systemctl`` call after logind takes the reboot;
 - ``held``, written to the kernel log by the hold in the decoy's
   systemd-shutdown, its last userspace instant before the kexec, which then
   prints every mark of the kernel log, with the kernel's time stamps, on
@@ -37,6 +37,13 @@ From those it judges each run:
    stop of that scope sends the unload guard (:data:`GUARD_TERM`). A span
    without them has nothing to judge: no session lines on the console, or
    no guard in the session, would pass the other rules, so they fail.
+
+Every flow cell's entry, the session cell's among them, also times the
+unload guard's budget (:func:`guard_to_reboot`). An unarmed guard unloads
+at its first look that begins ten seconds or more after its start and sees
+no shutdown, so ``activate`` must ask for the reboot well inside that: a
+watch marks the guard's start (``guard``), and the time from there to
+``stopping`` must stay under :data:`GUARD_BOUND`.
 """
 
 from __future__ import annotations
@@ -49,6 +56,16 @@ from dataclasses import dataclass
 DOWN = "down"
 STOPPING = "stopping"
 HELD = "held"
+#: The mark of the unload guard's start, ``kexec-flow: guard <start>
+#: <uptime>``: written to the kernel log by a watch once it finds the guard
+#: running, with the guard's start time from its ``stat`` (in clock ticks
+#: since boot) and ``/proc/uptime``'s seconds when it looked. Both read the
+#: boot clock, so their difference is how long the guard had run when the
+#: mark was stamped, whenever the watch found it.
+GUARD = "guard"
+#: The clock ticks per second of a ``stat`` start time (the kernel's
+#: USER_HZ, 100 on x86).
+TICKS = 100
 
 #: The longest time from the reboot call to the kexec, in seconds. A stock
 #: ``systemctl kexec`` from the same login takes about a second in the cell
@@ -56,6 +73,16 @@ HELD = "held"
 #: stays far under the 90 s that systemd waits for a unit's stop before it
 #: kills what is left, which a session the guard held up waits out.
 BOUND = 15.0
+
+#: The longest time from the unload guard's start to the reboot call, in
+#: seconds. An unarmed guard unloads at its first look that begins ten
+#: seconds or more after its start (nails-enter's ``ARM_WITHIN``) and sees
+#: no shutdown; a look that sees the shutdown arms it, early or late. With
+#: the call within half that time, the shutdown has been under way for five
+#: seconds or more when such a look begins, however long a look in between
+#: takes (systemctl and busctl, each cut off at 3 s). The flow cells take a
+#: fraction of a second.
+GUARD_BOUND = 5.0
 
 #: A line that names the session.
 SESSION = re.compile(r"session-\d+\.scope|[Ss]ession \d+")
@@ -174,6 +201,43 @@ def _stamped(lines: Sequence[str], name: str, start: int) -> float:
         if found is not None:
             return float(found.group(1))
     raise SessionError(f"no time-stamped {mark(name)!r} on the console")
+
+
+def guard_to_reboot(lines: Sequence[str]) -> float:
+    """Seconds from the unload guard's start to the reboot call, on the
+    kernel log's clock, from a run's console ``lines``: from the guard's
+    start, which its time-stamped mark (:data:`GUARD`) places that long
+    before its stamp, to the time-stamped ``stopping``. ``stopping`` comes
+    up to a poll of 50 ms and one ``systemctl`` call after logind took the
+    call, so the time read errs long; the start is known to about 10 ms
+    either way (both clock readings are cut to 10 ms ticks, and the mark is
+    stamped a moment after the uptime is read)."""
+    pattern = re.compile(
+        STAMP.pattern + re.escape(mark(GUARD)) + r" (\d+) (\d+(?:\.\d+)?)\s*$"
+    )
+    found = next(filter(None, map(pattern.search, lines)), None)
+    if found is None:
+        raise SessionError(f"no time-stamped {mark(GUARD)!r} with its two times")
+    stamp, ticks, uptime = float(found[1]), int(found[2]), float(found[3])
+    ran = uptime - ticks / TICKS
+    if ran < 0:
+        raise SessionError(f"{found[0].strip()!r}: the guard starts after the look")
+    stopping = _stamped(lines, STOPPING, 0)
+    seconds = stopping - (stamp - ran)
+    if seconds < 0:
+        raise SessionError(f"{mark(STOPPING)!r} comes before the guard's start")
+    return seconds
+
+
+def judge_guard(seconds: float, bound: float = GUARD_BOUND) -> list[str]:
+    """The failure of the time from the guard's start to the reboot call."""
+    if seconds > bound:
+        return [
+            f"the entry took {seconds:.2f} s from the unload guard's start to the "
+            f"reboot call, over the {bound:.0f} s bound: the guard unloads ten "
+            "seconds after its start unless it sees the shutdown"
+        ]
+    return []
 
 
 def normalize(line: str) -> str:
