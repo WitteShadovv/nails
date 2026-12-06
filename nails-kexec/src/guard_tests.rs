@@ -553,7 +553,7 @@ fn race(cancel: &Cancel) -> (usize, usize) {
         match finish(&mut m) {
             Ended::Handed => handed += 1,
             Ended::Refused(why) => {
-                assert_eq!(m.acts, ["guard", "unload"], "{}", why.text);
+                assert_eq!(m.acts, ["guard", "zero", "unload"], "{}", why.text);
                 assert!(why.text.contains("did not report in"), "{}", why.text);
                 refused += 1;
             }
@@ -613,7 +613,7 @@ fn child_races_with_the_hangup_handled() {
 /// the OOM killer would) or stopped after its report: at the first kill,
 /// the look before the load stops the end with nothing loaded; at the
 /// unbind, after the load, the look before the reboot call stops it and
-/// unloads. Neither asks for the reboot.
+/// unloads. Each zeroes the RAM disk first, and neither asks for the reboot.
 #[test]
 fn a_guard_killed_or_stopped_after_its_report_stops_the_end() {
     let dir = tempfile::tempdir().expect("a directory");
@@ -645,7 +645,7 @@ fn a_guard_killed_or_stopped_after_its_report_stops_the_end() {
         } else {
             vec!["guard", "kill", "alive", "load", "zero", "unbind", "kill", "alive"]
         };
-        assert_eq!(m.acts, [before, vec!["unload"]].concat(), "{case}");
+        assert_eq!(m.acts, [before, vec!["zero", "unload"]].concat(), "{case}");
         end(m.started.take().expect("a started guard"));
     }
 }
