@@ -2,10 +2,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 use super::*;
+use std::fs::File;
+use std::io::Write;
 
 /// A machine that records every act, cancels once it has done `cancel_after`
 /// acts, fails the acts named in `fail`, and answers that the guard is gone
-/// from its look `gone_from` on (counted from 0).
+/// from its look `gone_from` on (counted from 0). With `ram_disk`, its zeroing
+/// is the real one on that memory file.
 #[derive(Default)]
 struct Fake {
     acts: Vec<&'static str>,
@@ -15,6 +18,7 @@ struct Fake {
     loaded: bool,
     gone_from: Option<usize>,
     looks: usize,
+    ram_disk: Option<File>,
 }
 
 impl Fake {
@@ -50,6 +54,9 @@ impl Machine for Fake {
     }
     fn zero_ram_disk(&mut self) {
         self.acts.push("zero");
+        if let Some(file) = &self.ram_disk {
+            nails_enter::initrd::zero(file).expect("zeroed");
+        }
     }
     fn unbind_network(&mut self) -> io::Result<()> {
         self.act("unbind")
@@ -119,7 +126,7 @@ fn a_guard_gone_before_the_load_refuses_with_nothing_loaded() {
         "{}",
         why.text
     );
-    assert_eq!(fake.acts, ["guard", "kill", "alive", "unload"]);
+    assert_eq!(fake.acts, ["guard", "kill", "alive", "zero", "unload"]);
     assert!(!fake.loaded);
 }
 
@@ -137,7 +144,7 @@ fn a_guard_gone_after_the_load_refuses_and_unloads() {
         why.text
     );
     let mut acts = ORDER[..ORDER.len() - 1].to_vec();
-    acts.push("unload");
+    acts.extend(["zero", "unload"]);
     assert_eq!(fake.acts, acts);
     assert!(!fake.loaded);
 }
@@ -157,7 +164,7 @@ fn a_guard_gone_and_a_failed_unload_power_off() {
                 "{gone_from} {unload}: {}",
                 why.text
             );
-            assert_eq!(fake.acts.last(), Some(&"unload"), "{gone_from} {unload}");
+            assert!(fake.acts.ends_with(&["zero", "unload"]), "{gone_from} {unload}");
             assert!(!fake.acts.contains(&"reboot"), "{gone_from} {unload}");
         }
     }
@@ -172,7 +179,7 @@ fn a_guard_that_did_not_report_in_refuses_with_nothing_loaded() {
     let ended = finish(&mut fake);
     let Ended::Refused(why) = ended else { panic!("refused: {ended:?}") };
     assert!(why.text.contains("the unload guard did not report in: guard"), "{}", why.text);
-    assert_eq!(fake.acts, ["guard", "unload"]);
+    assert_eq!(fake.acts, ["guard", "zero", "unload"]);
     assert!(!fake.loaded);
 }
 
@@ -183,17 +190,23 @@ fn a_reboot_logind_may_have_taken_is_left_to_the_guard() {
     assert!(!fake.acts.contains(&"unload"));
 }
 
+/// Each of the three cancel checks, pinned by the whole list of acts: a
+/// cancel set right before a check is read there, and the end zeroes the RAM
+/// disk and unloads at once. A check taken out would read the cancel only at
+/// the next one, after more acts.
 #[test]
 fn a_cancel_at_each_step_unloads_and_leaves_nothing_loaded() {
-    // A cancel seen after the first kill, the load and the unbind.
-    for (after, done) in [(2, 2), (5, 5), (6, 6)] {
+    let cases: [(usize, &[&str]); 3] = [
+        (2, &["guard", "kill", "zero", "unload"]),
+        (5, &["guard", "kill", "alive", "load", "zero", "zero", "unload"]),
+        (6, &["guard", "kill", "alive", "load", "zero", "unbind", "zero", "unload"]),
+    ];
+    for (after, acts) in cases {
         let mut fake = Fake { cancel_after: Some(after), ..Fake::default() };
         let ended = finish(&mut fake);
         assert!(matches!(ended, Ended::Refused(ref why) if why.id == "end"), "{after}: {ended:?}");
-        assert_eq!(fake.acts.get(..done), ORDER.get(..done), "{after}");
-        assert_eq!(fake.acts.last(), Some(&"unload"), "{after}");
+        assert_eq!(fake.acts, acts, "{after}");
         assert!(!fake.loaded, "{after}");
-        assert!(!fake.acts.contains(&"reboot"), "{after}");
     }
 }
 
@@ -203,11 +216,8 @@ fn every_failed_step_unloads_and_a_failed_unload_powers_off() {
         let mut fake = Fake { fail: vec![failed], ..Fake::default() };
         let ended = finish(&mut fake);
         assert!(matches!(ended, Ended::Refused(_)), "{failed}: {ended:?}");
-        assert_eq!(fake.acts.last(), Some(&"unload"), "{failed}");
+        assert!(fake.acts.ends_with(&["zero", "unload"]), "{failed}: {:?}", fake.acts);
         assert!(!fake.acts.contains(&"reboot"), "{failed}");
-        if failed != "guard" {
-            assert!(fake.acts.contains(&"zero"), "the RAM disk is zeroed after any load");
-        }
         for unload in ["unload", "stays"] {
             let mut fake = Fake { fail: vec![failed, unload], ..Fake::default() };
             assert!(matches!(finish(&mut fake), Ended::PowerOff(_)), "{failed} {unload}");
@@ -215,5 +225,32 @@ fn every_failed_step_unloads_and_a_failed_unload_powers_off() {
     }
     let mut fake = Fake { reboot: Some(Outcome::Refused), ..Fake::default() };
     assert!(matches!(finish(&mut fake), Ended::Refused(_)));
-    assert_eq!(fake.acts.last(), Some(&"unload"));
+    assert!(fake.acts.ends_with(&["zero", "unload"]), "{:?}", fake.acts);
+}
+
+/// Every way out of the end, with the real zeroing on a memory file that
+/// holds a configuration: the file is empty afterwards, before the load as
+/// after it, refused, powered off or handed.
+#[test]
+fn every_way_out_leaves_the_real_ram_disk_empty() {
+    let cases: Vec<(&str, Fake)> = vec![
+        ("no report", Fake { fail: vec!["guard"], ..Fake::default() }),
+        ("a cancel after the kill", Fake { cancel_after: Some(2), ..Fake::default() }),
+        ("gone before the load", Fake { gone_from: Some(0), ..Fake::default() }),
+        ("a failed load", Fake { fail: vec!["load"], ..Fake::default() }),
+        ("a cancel after the load", Fake { cancel_after: Some(5), ..Fake::default() }),
+        ("a failed unbind", Fake { fail: vec!["unbind"], ..Fake::default() }),
+        ("gone before the reboot", Fake { gone_from: Some(1), ..Fake::default() }),
+        ("refused", Fake { reboot: Some(Outcome::Refused), ..Fake::default() }),
+        ("handed", Fake::default()),
+        ("a failed unload", Fake { fail: vec!["guard", "unload"], ..Fake::default() }),
+    ];
+    for (case, mut fake) in cases {
+        let file = nails_enter::memfd::create().expect("a memory file");
+        (&file).write_all(b"nails.conf: crypt THE-VOLUME-KEY").expect("write");
+        let seen = file.try_clone().expect("a second descriptor");
+        fake.ram_disk = Some(file);
+        let ended = finish(&mut fake);
+        assert_eq!(seen.metadata().expect("its size").len(), 0, "{case}: {ended:?}");
+    }
 }

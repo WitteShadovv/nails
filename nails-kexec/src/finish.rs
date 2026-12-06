@@ -37,10 +37,12 @@
 //! and write their history when they end.
 //!
 //! A cancel by SIGINT or SIGTERM is read between the steps. Every way back
-//! unloads the kernel and reads `kexec_loaded`: an image left loaded would
-//! make any later reboot an entry, and its RAM disk holds the keys, so when
-//! the unload fails the machine powers off. Once logind took the reboot, or
-//! the call's outcome is unknown, the guard decides.
+//! overwrites the RAM disk with zeros, before the load as after it, since
+//! the configuration in it holds the keys. It then unloads the kernel and
+//! reads `kexec_loaded`: an image left loaded would make any later reboot an
+//! entry, and its RAM disk holds the keys, so when the unload fails the
+//! machine powers off. Once logind took the reboot, or the call's outcome is
+//! unknown, the guard decides.
 //!
 //! The order is a function of the [`Machine`] seam, so the tests check it
 //! without a kexec, a kill or a reboot.
@@ -83,8 +85,11 @@ pub enum Ended {
     PowerOff(Refusal),
 }
 
-/// Leave with `why` after unloading whatever is loaded.
+/// Leave with `why`: the RAM disk overwritten with zeros, since its
+/// configuration holds the keys (after the load it is empty already), then
+/// whatever is loaded unloaded.
 fn back(m: &mut impl Machine, why: Refusal) -> Ended {
+    m.zero_ram_disk();
     match m.unload() {
         Ok(false) => Ended::Refused(why),
         Ok(true) | Err(_) => Ended::PowerOff(why),
