@@ -273,11 +273,38 @@ fn the_real_machine_reads_the_cancel_and_zeroes_the_ram_disk() {
     let initrd = nails_enter::memfd::create().expect("a memory file");
     (&initrd).write_all(b"the configuration").expect("write");
     let busctl = Path::new("/nonexistent/busctl");
-    let mut machine =
-        Real { cancel: &cancel, kernel: &kernel, initrd: &initrd, cmdline: "", busctl };
+    let mut machine = Real {
+        cancel: &cancel,
+        kernel: &kernel,
+        initrd: &initrd,
+        cmdline: "",
+        busctl,
+        guard: None,
+    };
     assert!(!machine.cancelled());
     cancel.set();
     assert!(machine.cancelled());
     machine.zero_ram_disk();
     assert_eq!(initrd.metadata().expect("metadata").len(), 0);
+}
+
+/// The real machine looks at the guard it started, and with none started
+/// the guard counts as gone.
+#[test]
+fn the_real_machine_looks_at_the_guard_it_started() {
+    let (cancel, null) = (Cancel::default(), File::open("/dev/null").expect("/dev/null"));
+    let busctl = Path::new("/nonexistent/busctl");
+    let mut machine =
+        Real { cancel: &cancel, kernel: &null, initrd: &null, cmdline: "", busctl, guard: None };
+    assert!(!machine.guard_alive(), "no guard started");
+    let started = std::process::Command::new("/bin/sh")
+        .args(["-c", "exec sleep 30"])
+        .spawn()
+        .expect("a stand-in guard");
+    machine.guard = Some(started);
+    assert!(machine.guard_alive(), "it runs");
+    let started = machine.guard.as_mut().expect("the stand-in");
+    started.kill().expect("killed");
+    started.wait().expect("reaped");
+    assert!(!machine.guard_alive(), "it ended");
 }
