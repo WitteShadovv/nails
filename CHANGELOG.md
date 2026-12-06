@@ -2532,17 +2532,18 @@ of this changelog for that version becomes the release notes word for word, and
   time; the refusal names `systemctl edit --runtime`, which keeps it in `/run`. A start from
   outside the switch is not judged, one a program or a person asks for or a device's uevent asks
   for through udev's `SYSTEMD_WANTS`: where the unit it reaches has such an action, it can still
-  end the switch in a forced reboot, kexec or halt with the hidden volume's key in RAM. It also has these limits: an active unit that conflicts with those targets has its
-  pulled-in start deleted only inside the switch's own transaction, so a start PID 1 makes in a
-  transaction of its own before the switch's jobs are queued (a timer, a restart) is dropped as
-  done already and what it pulls in can still start; a restart of a unit that does not run when
-  the entry asks, but is started and fails during the switch, can restart units bound to it
-  (`PartOf=`, `Requires=`, `Requisite=`, `BindsTo=`), and what those pull in is not counted;
-  `OnFailureJobMode=flush` or `OnSuccessJobMode=flush` on a unit that fails or succeeds during the
-  switch cancels the switch's jobs and the switch ends without its power-off, and the check does
-  not read those job modes; and a required unit that is up when the entry asks, then fails and is
-  restarted by PID 1 during the switch, can fail the switch's jobs. And it
-  reads each unit's state as PID 1 lists it when the activation asks, not as the switch leaves it.
+  end the switch in a forced reboot, kexec or halt with the hidden volume's key in RAM. It also has
+  these limits: an active unit that conflicts with those targets has its pulled-in start deleted
+  only inside the switch's own transaction, so a start PID 1 makes in a transaction of its own
+  before the switch's jobs are queued (a timer, a restart) is dropped as done already and what it
+  pulls in can still start; a restart of a unit that does not run when the entry asks, but is
+  started and fails during the switch, can restart units bound to it (`PartOf=`, `Requires=`,
+  `Requisite=`, `BindsTo=`), and what those pull in is not counted; `OnFailureJobMode=flush` or
+  `OnSuccessJobMode=flush` on a unit that fails or succeeds during the switch cancels the switch's
+  jobs and the switch ends without its power-off, and the check does not read those job modes; and a
+  required unit that is up when the entry asks, then fails and is restarted by PID 1 during the
+  switch, can fail the switch's jobs and the switch ends without its power-off. And it reads each
+  unit's state as PID 1 lists it when the activation asks, not as the switch leaves it.
   Activation asks PID 1 about the switch's guards and units again after its last reload, which
   loads what a decoy process wrote while the hidden root was built.
 - A hidden session whose PID 1 crashes now powers off (systemd 255 reboots), and a kernel panic in
