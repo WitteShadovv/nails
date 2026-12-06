@@ -60,12 +60,19 @@ fn sigint_and_sigterm_cancel_and_sighup_does_not() {
     }
 }
 
-/// Install the cancel, take a SIGHUP, then `signal`, which must cancel.
+/// Install the cancel, take a SIGHUP, then `signal`, which must cancel. The
+/// SIGHUP is ignored, not handled: a program started after the install,
+/// such as the unload guard, ignores it from its start on.
 fn cancels_on(signal: i32) {
     use signal_hook::consts::SIGHUP;
     let cancel = Cancel::install().expect("the handlers");
     signal_hook::low_level::raise(SIGHUP).expect("a hangup");
     assert!(!cancel.is_set(), "a hangup is ignored");
+    let shell = std::process::Command::new("/bin/sh")
+        .args(["-c", "kill -HUP $$; echo alive"])
+        .output()
+        .expect("the shell ran");
+    assert_eq!(shell.stdout, b"alive\n", "a child inherits the ignored hangup: {shell:?}");
     signal_hook::low_level::raise(signal).expect("the signal");
     assert!(cancel.is_set());
 }

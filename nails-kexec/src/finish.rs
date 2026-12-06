@@ -4,11 +4,15 @@
 //! The end of `activate`, once the volume is closed and the configuration
 //! with the keys is in the RAM disk, in this order:
 //!
-//! 1. the operator's interactive shells are killed with SIGKILL, the newest
+//! 1. the unload guard starts, a process of its own that unloads the kernel
+//!    unless logind begins the shutdown within ten seconds, and reports in:
+//!    `activate` goes on only once it holds the guard's proof of life
+//!    (running, in a process group of its own, with its signal handling in
+//!    place; see [`crate::guard`]), and refuses with nothing loaded when the
+//!    guard died first, did not report in time, or did not start;
+//! 2. the operator's interactive shells are killed with SIGKILL, the newest
 //!    first, so that none writes its history at the shutdown's SIGHUP (the
 //!    kept history check holds only because of this);
-//! 2. the unload guard starts: a process of its own that unloads the kernel
-//!    unless logind begins the shutdown within ten seconds;
 //! 3. the final load, after which the RAM disk's memory file, keys and all,
 //!    is overwritten with zeros, loaded or not;
 //! 4. every network function is let go, after everything that needs the
@@ -16,6 +20,17 @@
 //!    once the next kernel's driver turns bus mastering back on;
 //! 5. the shells are killed again, right before
 //! 6. logind's reboot that kexecs.
+//!
+//! The guard comes before the first kill. Killing the shell that leads the
+//! terminal's session makes the kernel hang up the terminal, and the hangup
+//! goes to `activate`'s process group, which a guard being spawned belongs
+//! to until its `setpgid`; started first, the guard is in its own group and
+//! has reported in before any such hangup. The kills cannot hit the guard:
+//! they take only processes named as a shell, and the guard runs as `exe`.
+//! A guard that does not report in now also leaves the operator's shells
+//! alive to read the refusal. Nothing the kills protect happens between the
+//! guard's start and the first kill: the shells only wait for `activate`,
+//! and write their history when they end.
 //!
 //! A cancel by SIGINT or SIGTERM is read between the steps. Every way back
 //! unloads the kernel and reads `kexec_loaded`: an image left loaded would
@@ -36,7 +51,7 @@ pub trait Machine {
     fn cancelled(&self) -> bool;
     /// SIGKILL the interactive shells, the newest first.
     fn kill_shells(&mut self);
-    /// Start the unload guard.
+    /// Start the unload guard and wait for it to report in.
     fn start_guard(&mut self) -> io::Result<()>;
     /// Load the kernel with the RAM disk and the command line.
     fn load(&mut self) -> io::Result<()>;
@@ -76,10 +91,10 @@ fn stopped(what: &str) -> Refusal {
 
 /// The end, in the order of this module's docs.
 pub fn finish(m: &mut impl Machine) -> Ended {
-    m.kill_shells();
     if let Err(e) = m.start_guard() {
-        return back(m, stopped(&format!("the unload guard did not start: {e}")));
+        return back(m, stopped(&format!("the unload guard did not report in: {e}")));
     }
+    m.kill_shells();
     if m.cancelled() {
         return back(m, stopped("stopped by a signal"));
     }

@@ -1290,6 +1290,7 @@ dependencies = [
 name = "nails-kexec"
 version = "0.3.0-rc.3"
 dependencies = [
+ "libc",
  "nails-core",
  "nails-enter",
  "nails-fence",
