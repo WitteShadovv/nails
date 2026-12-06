@@ -21,12 +21,12 @@ fn an_indented_string_ends_past_its_escapes() {
     assert_eq!(end(b"a", 0), None);
 }
 
-/// A reading of an indented string that comes to a byte the last reading
+/// A reading of an indented string that comes to a byte a reading before it
 /// on its line passed, other than `'` and `\`, ends where that one ended.
-/// Elsewhere it reads on by itself: at a `'` or a `\` that the last reading
-/// stepped over as part of an escape, where it starts past the end of the
-/// last reading or before its start, and on a line of another length, as a
-/// comment's is.
+/// Elsewhere it reads on by itself: at a `'` or a `\` that the reading
+/// before stepped over as part of an escape, where it starts past the end of
+/// the reading before or before its start, and on a line of another length,
+/// as a comment's is.
 #[test]
 fn an_indented_string_ends_where_the_last_reading_it_meets_ended() {
     let read = |line: &[u8], starts: &[usize]| {
@@ -50,6 +50,33 @@ fn an_indented_string_ends_where_the_last_reading_it_meets_ended() {
     let mut last = None;
     assert_eq!(indented_end(line, 0, &mut last), Some(6));
     assert_eq!(indented_end(&line[..4], 1, &mut last), Some(2));
+}
+
+/// A line keeps the reading that reached farthest. One that ends sooner, as
+/// the empty string `''''` ends before a value that holds the next one, or
+/// where it ends leaves it, so a reading after it still ends where it meets
+/// the one kept; one that ends past it, or at the end of the line, takes
+/// its place. The ends are a reading afresh's either way, and only the time
+/// differs: a reading of the scan once kept the last reading instead, so
+/// each value after a `''''` read on by itself to the end of the line.
+#[test]
+fn a_line_keeps_the_reading_that_reached_farthest() {
+    let kept = |line: &[u8], starts: &[usize]| {
+        let mut farthest = None;
+        for &from in starts {
+            indented_end(line, from, &mut farthest);
+        }
+        farthest.map(|read| (read.from, read.end))
+    };
+    // To the end of the line; then the `''''` at 5, which ends at once;
+    // then from the `$` at 14, which ends where it meets the first.
+    let line = b"a''$ ''''; b''$ c";
+    assert_eq!(kept(line, &[0]), Some((0, None)));
+    assert_eq!(kept(line, &[0, 7]), Some((0, None)));
+    assert_eq!(kept(line, &[0, 7, 14]), Some((0, None)));
+    // Past the end of the one kept, and to the end of the line.
+    assert_eq!(kept(b"ab''cd''", &[0, 4]), Some((4, Some(6))));
+    assert_eq!(kept(line, &[7, 14]), Some((14, None)));
 }
 
 /// A `"…"` string ends at the first quote no backslash escapes: Nix reads

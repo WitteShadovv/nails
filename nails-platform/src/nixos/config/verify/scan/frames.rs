@@ -554,15 +554,17 @@ impl Frames<'_> {
 /// value's `''${` opens an interpolation that holds another value's `''${`
 /// (`label = ''${ f { label = ''${ … }''; } }'';`), the reading of each runs
 /// on past the next one's opening to the same end. A reading stops where it
-/// meets the last one, so the readings take time linear in the length of
-/// the line however many such values it holds ([`indented_end`]).
+/// meets the one before it that reached farthest, also after a value whose
+/// reading ends at once (`label = '''';`), so the readings take time linear
+/// in the length of the line however many values it holds
+/// ([`indented_end`]).
 #[derive(Debug, Default)]
 pub(super) struct Values {
-    last: Option<Read>,
+    farthest: Option<Read>,
 }
 
-/// Where the last reading of an indented string on a line started and
-/// ended ([`indented_end`]).
+/// Where a reading of an indented string on a line started and ended
+/// ([`indented_end`]).
 #[derive(Debug, Clone, Copy)]
 struct Read {
     from: usize,
@@ -585,7 +587,7 @@ impl Values {
         named: Named,
         names: &mut Vec<(Range<usize>, Named)>,
     ) -> Option<Named> {
-        if let Some(range) = quoted(line, at, &mut self.last) {
+        if let Some(range) = quoted(line, at, &mut self.farthest) {
             names.push((range, named));
             return None;
         }
@@ -644,11 +646,11 @@ fn value_names(full: Path, in_list: bool) -> Option<Named> {
 /// The text of a `"…"` or `''…''` string that starts at `at` and ends on
 /// its line, escapes as the file spells them. Nix strips the spaces in
 /// front of the text of an indented string on one line as its indentation,
-/// so `'' data''` is `data`. `last` is the last reading of an indented
-/// string on the line ([`indented_end`]).
-fn quoted(line: &[u8], at: usize, last: &mut Option<Read>) -> Option<Range<usize>> {
+/// so `'' data''` is `data`. `farthest` is the reading of an indented
+/// string on the line that reached farthest ([`indented_end`]).
+fn quoted(line: &[u8], at: usize, farthest: &mut Option<Read>) -> Option<Range<usize>> {
     if line[at..].starts_with(b"''") {
-        let end = indented_end(line, at + 2, last)?;
+        let end = indented_end(line, at + 2, farthest)?;
         let start = at + 2 + line[at + 2..end].iter().take_while(|&&b| b == b' ').count();
         return Some(start..end);
     }
@@ -677,18 +679,26 @@ pub(super) fn indented_text(line: &[u8]) -> Option<Range<usize>> {
 /// The closing `''` of the indented string whose text starts at `from`,
 /// past its escapes (`'''`, `''$` and `''\` with the byte after it).
 ///
-/// `last` is the last reading on the same line, which this one replaces.
-/// Where this one comes to a byte that one passed, other than `'` and `\`,
-/// it ends where that one ended. That one either stood on the byte as well,
-/// or stepped over it from the escape in front of it (the `$` of `''$`, the
-/// byte after `''\`) to the byte after it, and a byte other than `'` begins
-/// no `''`, so this one steps there too: from there on, both read alike. A
-/// reading reads on by itself only up to the first such byte, which stands
-/// at the latest at the `=` of the next definition on the line (no escape
-/// steps over it), and past the end of the last reading. So the readings of
-/// a line take time linear in its length, however many values it holds.
-fn indented_end(line: &[u8], from: usize, last: &mut Option<Read>) -> Option<usize> {
-    let known = last.filter(|read| read.len == line.len() && read.from <= from);
+/// `farthest` is the reading before this one on the same line (of the same
+/// length: a comment's reading ends with the comment) that reached
+/// farthest. Where this one comes to a byte that one passed, other than `'`
+/// and `\`, it ends where that one ended. That one either stood on the byte
+/// as well, or stepped over it from the escape in front of it (the `$` of
+/// `''$`, the byte after `''\`) to the byte after it, and a byte other than
+/// `'` begins no `''`, so this one steps there too: from there on, both
+/// read alike. So each reading ends where a reading afresh ends.
+///
+/// The readings of a line, made in its order, stand on at most twice as
+/// many bytes as it holds. A reading that stands on a byte past the end of
+/// every reading before it ends there or past it and takes the place of
+/// `farthest`, so no later reading does so on that byte. Short of that end,
+/// a reading stands on bytes only from its start to the first byte other
+/// than `'` and `\`, at the latest the `=` of the next value's definition,
+/// which no escape steps over (the byte before it is a blank or ends a
+/// name, never a `\`), so these stretches do not overlap. A reading that
+/// ends sooner (`''''`, `''\''`) leaves `farthest` as it is.
+fn indented_end(line: &[u8], from: usize, farthest: &mut Option<Read>) -> Option<usize> {
+    let known = farthest.filter(|read| read.len == line.len() && read.from <= from);
     let mut at = from;
     let mut end = None;
     while let Some(&byte) = line.get(at) {
@@ -712,11 +722,15 @@ fn indented_end(line: &[u8], from: usize, last: &mut Option<Read>) -> Option<usi
             at += 1;
         }
     }
-    *last = Some(Read {
-        from,
-        len: line.len(),
-        end,
-    });
+    // A reading to the end of the line reaches farthest.
+    let reach = |end: Option<usize>| end.unwrap_or(line.len());
+    if known.is_none_or(|read| reach(end) > reach(read.end)) {
+        *farthest = Some(Read {
+            from,
+            len: line.len(),
+            end,
+        });
+    }
     end
 }
 

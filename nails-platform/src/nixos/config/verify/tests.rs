@@ -1251,7 +1251,137 @@ const NESTED_VALUE_FORMS: &[(&str, &str, &[&str], &str)] = &[
 /// in time linear in its length.
 #[test]
 fn the_scan_reads_nested_indented_values_in_linear_time() {
-    assert_linear(NESTED_VALUE_FORMS, 100, |text| {
+    assert_linear(NESTED_VALUE_FORMS, NESTED_UNITS, |text| {
+        scan_configuration(text);
+    });
+}
+
+/// How many units the nested forms read first: a reading in time that grows
+/// with the square of the line takes well over the guard's 50 ms for four
+/// times as many, also in a release build.
+const NESTED_UNITS: usize = 200;
+
+/// The nested forms with a value before each nested one whose reading ends
+/// at once: the empty string `''''`, `''\''` and `'''''''`, which the
+/// reading of the value around it takes for escapes. A reading of the scan
+/// once kept such a reading in place of the long one before it, so each
+/// nested value read on by itself again. As labels, `encrypted.label`, a
+/// mapping's `name`, both labels in turn, labels in a list, the short value
+/// inside the nested set, unclosed, and in a `#` comment, a `/* … */`
+/// comment and a block comment for each pair.
+const SHORT_VALUE_FORMS: &[(&str, &str, &[&str], &str)] = &[
+    (
+        "an empty label before each nested label",
+        "",
+        &[
+            "{ fileSystems.x.label = ''''; fileSystems.y.label = ''${ builtins.typeOf ",
+            "{ } }''; }",
+        ],
+        "",
+    ),
+    (
+        "a backslash label before each nested label",
+        "",
+        &[
+            "{ fileSystems.x.label = ''\\''; fileSystems.y.label = ''${ builtins.typeOf ",
+            "{ } }''; }",
+        ],
+        "",
+    ),
+    (
+        "a quoted label before each nested label",
+        "",
+        &[
+            "{ fileSystems.x.label = '''''''; fileSystems.y.label = ''${ builtins.typeOf ",
+            "{ } }''; }",
+        ],
+        "",
+    ),
+    (
+        "an empty encrypted label before each nested one",
+        "",
+        &[
+            concat!(
+                "{ fileSystems.x.encrypted.label = ''''; ",
+                "fileSystems.y.encrypted.label = ''${ builtins.typeOf "
+            ),
+            "{ } }''; }",
+        ],
+        "",
+    ),
+    (
+        "an empty mapping name before each nested one",
+        "",
+        &[
+            concat!(
+                "{ boot.initrd.luks.devices.a.name = ''''; ",
+                "boot.initrd.luks.devices.b.name = ''${ builtins.typeOf "
+            ),
+            "{ } }''; }",
+        ],
+        "",
+    ),
+    (
+        "an empty encrypted label before each nested label",
+        "",
+        &[
+            concat!(
+                "{ fileSystems.x.encrypted.label = ''''; ",
+                "fileSystems.y.label = ''${ builtins.typeOf "
+            ),
+            "{ } }''; }",
+        ],
+        "",
+    ),
+    (
+        "an empty label before each nested label in a list",
+        "",
+        &[
+            "{ swapDevices = [ { label = ''''; } { label = ''${ builtins.typeOf ",
+            "{ } }''; } ]; }",
+        ],
+        "",
+    ),
+    (
+        "an empty label inside each nested set",
+        "",
+        &[
+            "{ fileSystems.y.label = ''${ builtins.typeOf { fileSystems.x.label = ''''; z = ",
+            "1; } }''; }",
+        ],
+        "",
+    ),
+    (
+        "an empty label before each nested label, unclosed",
+        "",
+        &["{ fileSystems.x.label = ''''; fileSystems.y.label = ''${ "],
+        "",
+    ),
+    (
+        "an empty label before each nested label in a comment",
+        "# ",
+        &["{ fileSystems.x.label = ''''; fileSystems.y.label = ''${ "],
+        "",
+    ),
+    (
+        "an empty label before each nested label in a block comment",
+        "{ /* ",
+        &["{ fileSystems.x.label = ''''; fileSystems.y.label = ''${ "],
+        " */ }",
+    ),
+    (
+        "an empty label before each nested label in a block comment each",
+        "{ ",
+        &["/* { fileSystems.x.label = ''''; fileSystems.y.label = ''${ */ "],
+        "}",
+    ),
+];
+
+/// The scan reads a line of nested values in time linear in its length
+/// also where a value whose reading ends at once comes before each.
+#[test]
+fn the_scan_reads_nested_values_after_short_ones_in_linear_time() {
+    assert_linear(SHORT_VALUE_FORMS, NESTED_UNITS, |text| {
         scan_configuration(text);
     });
 }
