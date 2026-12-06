@@ -16,7 +16,10 @@ boots). [docs/architecture.md](architecture.md) shows where the crates sit.
   dependencies, their `unsafe` code, their code-line budgets, the shapes their
   code may not use, the one NVMe command they send), the pinned refusal
   identifiers of `nails-kexec` and `nails-enter`, and a check of their texts
-  against a list of denied words. `nails-core/tests/crate_graph.rs`: the
+  against a list of denied words. That text check covers the string literals of
+  `nails-enter` and `nails-kexec`. The kept checks print the texts of
+  `nails-core`, which go to the operator's terminal only on a refusal or a
+  warning. `nails-core/tests/crate_graph.rs`: the
   crates' place in the dependency graph.
 - `nails-fence/tests/kernel_facts.rs`: kernel facts that need root, run by
   CI's `fence-kernel` job.
