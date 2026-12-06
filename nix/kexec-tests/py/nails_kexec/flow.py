@@ -32,6 +32,10 @@ entry's ``activate`` typed into an interactive login shell of an ssh login to
 the decoy itself, a session logind holds as it holds an operator's, and
 judges the time from the reboot to the kexec and what the decoy's journal
 says about the session (:mod:`session`).
+
+Every flow cell's entry also marks the unload guard's start and the reboot
+call in the kernel log, and fails when the time between them is not well
+inside the guard's ten seconds (:func:`session.guard_to_reboot`).
 """
 
 from __future__ import annotations
@@ -237,10 +241,13 @@ def _open(machine: Any, layout: Any) -> None:
 def _detached(machine: Any, unit: str, command: str) -> None:
     """Run ``command`` as a transient unit with no default dependencies, so
     that the shutdown's transaction does not stop it: it runs on until it
-    ends or systemd-shutdown ends it, as a remote ssh client would."""
+    ends or systemd-shutdown ends it, as a remote ssh client would. systemd
+    leaves the command's ``${...}`` to the shell: it would expand them as
+    its own environment variables otherwise."""
     command = f"PATH=/run/current-system/sw/bin; {command}"
     machine.succeed(
         f"systemd-run --quiet --unit={unit} --property=DefaultDependencies=no "
+        "--expand-environment=no "
         f"/run/current-system/sw/bin/sh -c {shlex.quote(command)}"
     )
 
@@ -292,6 +299,14 @@ def _login(machine: Any, inputs: Inputs, first: tuple[str, ...]) -> list[str]:
     machine.log(
         f"kexec flow: the login: {seen.strip()}; logind lists: {listed.strip()}"
     )
+    _watch_stopping(machine)
+    return session.login_failures(seen, listed)
+
+
+def _watch_stopping(machine: Any) -> None:
+    """Start the watch that marks ``stopping`` in the kernel log at the first
+    ``stopping`` that ``systemctl is-system-running`` answers: a few
+    milliseconds after logind takes the reboot."""
     _detached(
         machine,
         "kexec-flow-stopping",
@@ -299,7 +314,26 @@ def _login(machine: Any, inputs: Inputs, first: tuple[str, ...]) -> list[str]:
         "do sleep 0.05; done; "
         f"echo {shlex.quote(session.mark(session.STOPPING))} > /dev/kmsg",
     )
-    return session.login_failures(seen, listed)
+
+
+def _watch_guard(machine: Any) -> None:
+    """Start the watch that marks the unload guard's start in the kernel
+    log (:func:`session.guard_mark`): once it finds the guard running (its
+    command line is ``copy guard``), the guard's start time from its
+    ``stat`` and the uptime then, both on the clock of ``/proc/uptime``.
+    The guard runs for a few hundred milliseconds at least, from its start
+    to the shutdown's SIGTERM, so a look every 50 ms finds it."""
+    _detached(
+        machine,
+        "kexec-flow-guard",
+        "until pid=$(pgrep -o -x -f 'copy guard') "
+        '&& { read -r stat < "/proc/$pid/stat"; } 2>/dev/null '
+        "&& read -r up _ < /proc/uptime; do sleep 0.05; done; "
+        # The fields after the command name, which ends in ") ": the
+        # start time is the 22nd field of the line, the 20th of these.
+        "set -- ${stat##*) }; shift 19; "
+        f'echo "{session.mark(session.GUARD)} $1 $up" > /dev/kmsg',
+    )
 
 
 def _at_hold(boot: Boot, then: str) -> None:
@@ -511,6 +545,9 @@ def run(
             raise FlowError("the declined entry failed, so the entry is not tried")
         if inputs.session:
             failures += _login(machine, inputs, ())
+        else:
+            _watch_stopping(machine)
+        _watch_guard(machine)
         machine.succeed("sync")
         boot.window.cut(boot.qmp, verdict.DECOY_DOWN_PHASE)
         if inputs.session:
@@ -556,6 +593,7 @@ def run(
         failures += handover.judge(seen)
     items = _items(inputs, boot, reads, work)
     log(f"{said} the entry's decoy-down items: {sorted(items)}")
+    failures += _guard_time(boot, log, said)
     if inputs.session:
         shutdown = _shutdown(boot, failures, "entry")
         if shutdown is not None:
@@ -573,6 +611,17 @@ def run(
     verdict.raise_on_kexec_findings(judged, log)
     if failures:
         raise AssertionError(f"{inputs.cell}: " + "; ".join(failures[:20]))
+
+
+def _guard_time(boot: Boot, log: Callable[[str], None], said: str) -> list[str]:
+    """The failures of the time from the unload guard's start to the reboot
+    call, which the entry's console shows."""
+    try:
+        seconds = session.guard_to_reboot(boot.machine.get_console_log().splitlines())
+    except session.SessionError as e:
+        return [f"the entry's console: {e}"]
+    log(f"{said} the unload guard's start to the reboot call: {seconds:.3f} s")
+    return session.judge_guard(seconds)
 
 
 def _said(shutdown: session.Shutdown) -> str:
