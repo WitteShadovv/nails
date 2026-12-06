@@ -552,7 +552,10 @@ fn kexec_refusal_ids_are_pinned() {
 }
 
 /// No text the decoy side holds names what the entry is for: the decoy's
-/// terminal, logs and process list are the decoy's.
+/// terminal, logs and process list are the decoy's. The test covers the string
+/// literals of `nails-enter` and `nails-kexec`. The kept checks print the texts
+/// of `nails-core`, which go to the operator's terminal only on a refusal or
+/// a warning.
 #[test]
 fn decoy_visible_strings_name_nothing_denied() {
     let mut named = Vec::new();
