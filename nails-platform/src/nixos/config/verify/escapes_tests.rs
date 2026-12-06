@@ -54,6 +54,7 @@ fn each_escape_reads_as_nix_evaluates_it() {
             "luks.devices.\"d\\ata\" = { };",
             "luks.devices.\"data\" = { };",
         ),
+        ("x.\"v\\a\\ult\" = 1;", "x.\"vault\" = 1;"),
         ("# x = \"/mnt/d\\ata\";", "# x = \"/mnt/data\";"),
         // Outside a string a backslash is no escape.
         ("# mnt-my\\x2ddata.mount", "# mnt-my\\x2ddata.mount"),
@@ -84,8 +85,11 @@ fn ranges_map_between_the_line_and_its_decoded_text() {
     // `'''` gives two bytes, each standing for all three.
     assert_eq!(decoded.raw(&(16..17)), 17..20);
     assert_eq!(decoded.raw(&(16..18)), 17..20);
-    // An empty range and the end of the line.
+    // An empty range and the end of the line, the start of the line and the
+    // place between the two bytes of `'''`.
     assert_eq!(decoded.raw(&(22..22)), 24..24);
+    assert_eq!(decoded.raw(&(0..0)), 0..0);
+    assert_eq!(decoded.raw(&(17..17)), 17..17);
     assert_eq!(decoded.decoded(&(24..24)), 22..22);
 }
 

@@ -200,6 +200,7 @@ fn a_word_is_bounded_by_non_identifier_bytes() {
         Some("nails")
     );
     assert_eq!(found(&word, "# nails").as_deref(), Some("nails"));
+    assert_eq!(found(&word, "nails").as_deref(), Some("nails"));
     assert_eq!(found(&word, "hostName = \"snails-box\";"), None);
     assert_eq!(found(&word, "x = nails_y;"), None);
 }
@@ -218,12 +219,15 @@ fn the_mapping_name_counts_where_it_names_the_mapping_comments_included() {
         "# environment.etc.crypttab.text = \"data /dev/sdb2 none tcrypt\";",
         "text = ''\n  data UUID=7d2c9e14 none luks\n'';",
         "text = ''\n  data /var/lib/vault.img none luks\n'';",
+        "text = ''\n  data /var/lib/vault.img - luks\n'';",
         "# data /dev/sdb2 none tcrypt",
         "script = \"cryptsetup open /dev/sdb2 data\";",
         "# cryptsetup open /dev/sdb2 data",
         "after = [ \"systemd-cryptsetup@data.service\" ];",
         "script = ''\n  cryptsetup open --type luks \\\n    /dev/disk/by-id/ata-x-part2 data\n'';",
         "script = ''\n  cryptsetup \\\n    luksOpen /dev/sdb2 data\n'';",
+        "script = ''\n  cryptsetup open \\ \n    /dev/sdb2 data\n'';",
+        "script = ''\r\n  cryptsetup open \\\r\n    /dev/sdb2 data\r\n'';",
         "script = \"/run/current-system/sw/bin/cryptsetup close data\";",
         "script = \"cryptsetup create data $DEV\";",
         "script = ''\n  cryptsetup create data /dev/sdb2\n'';",
@@ -294,6 +298,10 @@ fn the_mapping_name_as_an_ordinary_word_or_directory_passes() {
         "x = \"data2\";",
         "users.users.alice = {\n  data = 1;\n};",
         "boot.initrd.luks.devices.database.device = \"/dev/sdb2\";",
+        "boot.initrd.luks.devices.\"database\".device = \"/dev/sdb2\";",
+        "script = \"cryptsetup open /dev/sdb2 mydata\";",
+        "script = \"cryptsetup open /dev/sdb2 database\";",
+        "x = \"dataid=5\";",
         "boot.initrd.luks.devices = { root = { }; };\nservices.x = {\n  data = 1;\n};",
         "boot.initrd.luks = { devices.root.device = \"/dev/sda2\"; };\ndata = 1;",
         "boot.initrd.luks = {\n  devices.root = { device = \"/dev/sda2\"; };\n  data = 1;\n};",
@@ -443,12 +451,14 @@ fn a_subvolume_id_is_read_as_the_kernel_reads_it() {
         "\"subvolid=${toString id}\"",
         "\"subvolid=\"",
         "\"subvolid=258x\"",
+        "subvolid=++257",
     ] {
         assert!(found(&id, hit).is_some(), "{hit}");
     }
     for miss in [
         "subvolid=2580",
         "subvolid=257",
+        "subvolid=0",
         "subvolid=0x1020",
         "xsubvolid=258",
         "subvol=258",
