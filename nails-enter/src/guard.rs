@@ -9,13 +9,19 @@
 //! It is armed when it sees the shutdown under way ([`Seen::Preparing`]
 //! `true`: logind reports `PreparingForShutdown`, or systemd reports the
 //! system stopping) within [`ARM_WITHIN`] of its start; until then a
-//! SIGTERM, or no arming in time, unloads. Once armed, only a live logind that reports `false` again (the
-//! shutdown failed or was cancelled) unloads; a logind that stops answering,
-//! or a SIGTERM, means the shutdown is under way, and the guard leaves
-//! without an unload, or every entry would fall back to a plain reboot. Its
-//! decision ([`decide`]) is a function of what it saw. When an unload fails,
-//! or leaves an image loaded, the guard powers off: the image's RAM disk
-//! holds the keys by then.
+//! SIGTERM ([`Seen::Term`]), or no arming in time, unloads. Once armed, only
+//! a live logind that reports `false` again (the shutdown failed or was
+//! cancelled) unloads; a logind that stops answering, or a SIGTERM, means
+//! the shutdown is under way, and the guard leaves without an unload, or
+//! every entry would fall back to a plain reboot. A SIGTERM that comes while
+//! systemd reports the system stopping ([`Seen::TermWhileStopping`]) is the
+//! shutdown stopping the session the guard runs in: the guard arms and
+//! leaves in that one look, armed before or not. A guard that went on
+//! waiting would hold up the session's stop until its timeout, when systemd
+//! kills it: a wait on the screen, and lines in the decoy's log that a stock
+//! shutdown does not leave. Its decision ([`decide`]) is a function of what
+//! it saw. When an unload fails, or leaves an image loaded, the guard powers
+//! off: the image's RAM disk holds the keys by then.
 
 use std::io;
 use std::time::Duration;
@@ -35,6 +41,8 @@ pub enum Seen {
     NoAnswer,
     /// A SIGTERM arrived.
     Term,
+    /// A SIGTERM arrived, and systemd reports the system stopping.
+    TermWhileStopping,
 }
 
 /// What the guard does next.
@@ -53,6 +61,7 @@ pub enum Act {
 pub fn decide(armed: bool, elapsed: Duration, seen: Seen) -> (bool, Act) {
     let late = elapsed >= ARM_WITHIN;
     match (armed, seen) {
+        (_, Seen::TermWhileStopping) => (true, Act::Leave),
         (true, Seen::Preparing(false)) => (true, Act::Unload),
         (true, Seen::NoAnswer | Seen::Term) => (true, Act::Leave),
         (_, Seen::Preparing(true)) => (true, Act::Wait),
