@@ -80,6 +80,8 @@ pub mod netdma;
 pub mod stack;
 
 #[cfg(test)]
+mod tests_deadline;
+#[cfg(test)]
 mod tests_newc;
 
 use std::fmt;
