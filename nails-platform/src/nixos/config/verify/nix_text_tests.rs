@@ -116,6 +116,39 @@ fn a_path_counts_however_many_slashes_part_it() {
     );
 }
 
+/// At the root the kernel reads a `.` part as the root and a `..` part too,
+/// so a path counts with such parts right after its leading slash, as a
+/// string or a path literal writes it, and the text reported begins at that
+/// slash. A part that only starts with dots is a name of its own.
+#[test]
+fn a_path_counts_with_dot_parts_after_its_leading_slash() {
+    let path = Pattern::Path("/mnt/data".into());
+    for (hit, text) in [
+        ("x = \"/./mnt/data\";", "/./mnt/data"),
+        ("x = /./mnt/data;", "/./mnt/data"),
+        ("x = \"/../mnt/data\";", "/../mnt/data"),
+        ("x = \"/.//.././mnt//data\";", "/.//.././mnt//data"),
+        ("x = \"//./mnt/data\";", "/./mnt/data"),
+        ("# mount it at /./MNT/./DATA first", "/./mnt/./data"),
+    ] {
+        assert_eq!(found(&path, hit).as_deref(), Some(text), "{hit}");
+    }
+    for miss in [
+        "x = \"/.../mnt/data\";",
+        "x = \"/.mnt/data\";",
+        "x = \"/./mnt/data2\";",
+        "x = \"/./srv/mnt/data\";",
+        "x = \"./mnt/data\";",
+    ] {
+        assert_eq!(found(&path, miss), None, "{miss}");
+    }
+    let device = Pattern::Path("/dev/mapper/data".into());
+    assert_eq!(
+        found(&device, "device = \"/./dev/mapper/data\";").as_deref(),
+        Some("/./dev/mapper/data")
+    );
+}
+
 /// systemd allows prefixes before a path in a setting (`-` for a file that
 /// may be missing, `+`, `!`, `!!`, `@`, `:`): a run of them that starts a
 /// value, after `=`, a quote, a blank or at the start of the line, is no
@@ -167,6 +200,7 @@ fn a_word_is_bounded_by_non_identifier_bytes() {
         Some("nails")
     );
     assert_eq!(found(&word, "# nails").as_deref(), Some("nails"));
+    assert_eq!(found(&word, "nails").as_deref(), Some("nails"));
     assert_eq!(found(&word, "hostName = \"snails-box\";"), None);
     assert_eq!(found(&word, "x = nails_y;"), None);
 }
@@ -185,12 +219,15 @@ fn the_mapping_name_counts_where_it_names_the_mapping_comments_included() {
         "# environment.etc.crypttab.text = \"data /dev/sdb2 none tcrypt\";",
         "text = ''\n  data UUID=7d2c9e14 none luks\n'';",
         "text = ''\n  data /var/lib/vault.img none luks\n'';",
+        "text = ''\n  data /var/lib/vault.img - luks\n'';",
         "# data /dev/sdb2 none tcrypt",
         "script = \"cryptsetup open /dev/sdb2 data\";",
         "# cryptsetup open /dev/sdb2 data",
         "after = [ \"systemd-cryptsetup@data.service\" ];",
         "script = ''\n  cryptsetup open --type luks \\\n    /dev/disk/by-id/ata-x-part2 data\n'';",
         "script = ''\n  cryptsetup \\\n    luksOpen /dev/sdb2 data\n'';",
+        "script = ''\n  cryptsetup open \\ \n    /dev/sdb2 data\n'';",
+        "script = ''\r\n  cryptsetup open \\\r\n    /dev/sdb2 data\r\n'';",
         "script = \"/run/current-system/sw/bin/cryptsetup close data\";",
         "script = \"cryptsetup create data $DEV\";",
         "script = ''\n  cryptsetup create data /dev/sdb2\n'';",
@@ -261,6 +298,10 @@ fn the_mapping_name_as_an_ordinary_word_or_directory_passes() {
         "x = \"data2\";",
         "users.users.alice = {\n  data = 1;\n};",
         "boot.initrd.luks.devices.database.device = \"/dev/sdb2\";",
+        "boot.initrd.luks.devices.\"database\".device = \"/dev/sdb2\";",
+        "script = \"cryptsetup open /dev/sdb2 mydata\";",
+        "script = \"cryptsetup open /dev/sdb2 database\";",
+        "x = \"dataid=5\";",
         "boot.initrd.luks.devices = { root = { }; };\nservices.x = {\n  data = 1;\n};",
         "boot.initrd.luks = { devices.root.device = \"/dev/sda2\"; };\ndata = 1;",
         "boot.initrd.luks = {\n  devices.root = { device = \"/dev/sda2\"; };\n  data = 1;\n};",
@@ -410,12 +451,14 @@ fn a_subvolume_id_is_read_as_the_kernel_reads_it() {
         "\"subvolid=${toString id}\"",
         "\"subvolid=\"",
         "\"subvolid=258x\"",
+        "subvolid=++257",
     ] {
         assert!(found(&id, hit).is_some(), "{hit}");
     }
     for miss in [
         "subvolid=2580",
         "subvolid=257",
+        "subvolid=0",
         "subvolid=0x1020",
         "xsubvolid=258",
         "subvol=258",

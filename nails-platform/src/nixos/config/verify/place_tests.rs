@@ -248,6 +248,10 @@ fn the_roots_own_folder_and_subvolume_count() {
             "subvol=${name}",
         ),
         (
+            "{ fileSystems.\"/x\".options = [ \"subvol=@${name}\" ]; }",
+            "subvol=@${name}",
+        ),
+        (
             "{ fileSystems.\"/x\".options = [ (\"subvol=\" + name) ]; }",
             "subvol=",
         ),
@@ -392,6 +396,207 @@ fn an_escape_in_the_roots_own_name_counts() {
     }
 }
 
+/// The root's own name written with fstab's octal escapes, which NixOS
+/// passes to `/etc/fstab` unchanged and libmount decodes, counts as it does
+/// written out: in a `subvol=` or `X-mount.subdir=` option and in a bind's
+/// device.
+#[test]
+fn the_roots_own_name_written_with_fstab_s_octal_escapes_counts() {
+    let sysfs = with_udev(luks_on_a_partition());
+    let subvolume = subvolume_place();
+    let folder = folder_place();
+    let options = |options: &str| format!("{{ fileSystems.\"/srv\".options = [ {options} ]; }}");
+    for (place, content, text) in [
+        (&subvolume, options("\"subvol=@va\\\\165lt\""), "@va\\\\165lt"),
+        (&subvolume, options("\"X-mount.subdir=@va\\\\165lt\""), "@va\\\\165lt"),
+        (
+            &subvolume,
+            "{ fileSystems.\"/data\" = { device = \"/var/lib/pool/@va\\\\165lt\"; options = [ \"bind\" ]; }; }"
+                .to_string(),
+            "@va\\\\165lt",
+        ),
+        (
+            &folder,
+            "{ fileSystems.\"/srv\" = { device = \"/home/alice/va\\\\165lt\"; fsType = \"none\"; options = [ \"bind\" ]; }; }"
+                .to_string(),
+            "/home/alice/va\\\\165lt",
+        ),
+    ] {
+        let found = scan(&sysfs, Some(place), &content);
+        assert_eq!(
+            shown(&found.references),
+            [(1, text, ReferenceKind::RootPlace)],
+            "{content}"
+        );
+    }
+}
+
+/// A token starts right after a block comment, so `''` in a name there
+/// starts no string, as in Nix, and the label of a `fileSystems` entry after
+/// it counts.
+#[test]
+fn a_label_after_a_name_right_after_a_block_comment_counts() {
+    let sysfs = with_udev(luks_on_a_partition());
+    let found = scan(
+        &sysfs,
+        None,
+        "let a'' = 1; in { y = [ /* x */a'' ]; fileSystems.\"/x\" = { label = \"secrets\"; fsType = \"ext4\"; }; }",
+    );
+    assert_eq!(
+        shown(&found.references),
+        [(1, "secrets", ReferenceKind::Storage)]
+    );
+}
+
+/// The label of a filesystem or swap entry and `encrypted.label` count
+/// written as an indented string too, as Nix reads one: past the spaces it
+/// strips in front of the text and with its escapes read. Nix 2.35 reads
+/// each of these as the label `secrets` or the mapping `data`.
+#[test]
+fn a_label_written_as_an_indented_string_counts() {
+    let sysfs = with_udev(luks_on_a_partition());
+    for (content, text, kind) in [
+        (
+            "{ fileSystems.\"/x\" = { label = ''secrets''; fsType = \"ext4\"; }; }",
+            "secrets",
+            ReferenceKind::Storage,
+        ),
+        (
+            "{ fileSystems.\"/x\".label = ''  secrets''; }",
+            "secrets",
+            ReferenceKind::Storage,
+        ),
+        (
+            "{ swapDevices = [ { label = ''secr''\\ets''; } ]; }",
+            "secr''\\ets",
+            ReferenceKind::Storage,
+        ),
+        (
+            "{ fileSystems.\"/x\".encrypted.label = ''data''; }",
+            "data",
+            ReferenceKind::MapperName,
+        ),
+        (
+            "{ boot.initrd.luks.devices.vault.name = ''data''; }",
+            "data",
+            ReferenceKind::MapperName,
+        ),
+    ] {
+        let found = scan(&sysfs, None, content);
+        assert_eq!(shown(&found.references), [(1, text, kind)], "{content}");
+    }
+    // Another text passes: a blank after the label, a tab in front of it,
+    // which Nix keeps, and a quote, which `'''` leaves in front of it.
+    for content in [
+        "{ fileSystems.\"/x\".label = ''secrets ''; }",
+        "{ fileSystems.\"/x\".label = ''\tsecrets''; }",
+        "{ fileSystems.\"/x\".encrypted.label = '''data''; }",
+    ] {
+        let found = scan(&sysfs, None, content);
+        assert!(found.is_clean(), "{content}: {found:?}");
+    }
+}
+
+/// An indented string whose `''` ends the line after the `=` holds the
+/// text of the next line: Nix takes the spaces and the line break after the
+/// `''` with it and strips the spaces in front of the text as its
+/// indentation. Nix 2.36 reads each of these as the label `secrets` or the
+/// mapping `data`.
+#[test]
+fn a_label_in_an_indented_string_that_starts_on_the_next_line_counts() {
+    let sysfs = with_udev(luks_on_a_partition());
+    for (content, text, kind) in [
+        (
+            "{ fileSystems.\"/x\" = { label = ''\n  secrets''; fsType = \"ext4\"; }; }",
+            "secrets",
+            ReferenceKind::Storage,
+        ),
+        (
+            "{ fileSystems.\"/x\".label = ''\nsecrets''; }",
+            "secrets",
+            ReferenceKind::Storage,
+        ),
+        (
+            "{ fileSystems.\"/x\".label = ''   \n    secrets''; }",
+            "secrets",
+            ReferenceKind::Storage,
+        ),
+        (
+            "{ config, ... }: { fileSystems = { \"/x\" = { label = ''\n  secrets''; }; }; }",
+            "secrets",
+            ReferenceKind::Storage,
+        ),
+        (
+            "{ swapDevices = [ { label = ''\n  secrets''; } ]; }",
+            "secrets",
+            ReferenceKind::Storage,
+        ),
+        (
+            "{ fileSystems.\"/x\".encrypted.label = ''\n  data''; }",
+            "data",
+            ReferenceKind::MapperName,
+        ),
+        (
+            "{ boot.initrd.luks.devices.vault = { name = ''\n  data''; device = \"/dev/sdc1\"; }; }",
+            "data",
+            ReferenceKind::MapperName,
+        ),
+        (
+            "{ boot.initrd.luks.devices = [ { name = ''\n  data''; device = \"/dev/sdc1\"; } ]; }",
+            "data",
+            ReferenceKind::MapperName,
+        ),
+    ] {
+        let found = scan(&sysfs, None, content);
+        assert_eq!(shown(&found.references), [(2, text, kind)], "{content}");
+    }
+    // Another text passes: one that ends on a later line, so a line break
+    // is part of it, one of two lines, and one that a comment after the
+    // `''` starts, which Nix reads as text too.
+    for content in [
+        "{ fileSystems.\"/x\".label = ''\n  secrets\n''; }",
+        "{ fileSystems.\"/x\".label = ''\n  sec\n  rets''; }",
+        "{ fileSystems.\"/x\".label = '' # x\n  secrets''; }",
+    ] {
+        let found = scan(&sysfs, None, content);
+        assert!(found.is_clean(), "{content}: {found:?}");
+    }
+}
+
+/// A label in a comment whose `''` ends the comment reads no text on the
+/// next line: Nix reads the `${''` after the comment and the line below it
+/// as an attribute name, `secrets`, and the file defines no label.
+#[test]
+fn a_label_in_a_comment_reads_no_text_on_the_next_line() {
+    let sysfs = with_udev(luks_on_a_partition());
+    let found = scan(
+        &sysfs,
+        None,
+        "{ /* fileSystems.\"/x\".label = '' */ ${''\n  secrets''} = 1; }",
+    );
+    assert!(found.is_clean(), "{found:?}");
+}
+
+/// A label counts after a `with` clause in the value before it, and an
+/// indented string that `'''` continues past its text names another label.
+#[test]
+fn a_label_after_a_with_value_counts_and_one_an_escape_continues_does_not() {
+    let sysfs = with_udev(luks_on_a_partition());
+    let content =
+        "{ boot.initrd.luks.devices = with lib; { }; fileSystems.\"/x\".label = \"secrets\"; }";
+    let found = scan(&sysfs, None, content);
+    assert_eq!(
+        shown(&found.references),
+        [(1, "secrets", ReferenceKind::Storage)]
+    );
+    let found = scan(
+        &sysfs,
+        None,
+        "{ fileSystems.\"/x\".label = ''secrets'''x''; }",
+    );
+    assert!(found.is_clean(), "{found:?}");
+}
+
 /// A name of the hidden volume written with an escape counts as it does written out, as Nix reads it: its mount point, its
 /// device, a link and a label of its storage, and its mapping's name in a
 /// `luks.devices` entry, in an `inherit` there, as `encrypted.label`, as a
@@ -498,4 +703,29 @@ fn a_place_that_cannot_be_read_is_kept_for_a_placed_root() {
         .mock_set_lookup_error("/run/udev/data/b8:18", std::io::ErrorKind::Other);
     let found = scan(&sysfs, Some(&folder_place()), "{ }");
     assert_eq!(found.unread, ["/run/udev/data/b8:18"]);
+}
+
+/// The options a placed root's markers read, run together on a line: each
+/// `subvol=` or `X-mount.subdir=` value once ran on to the end of the run,
+/// and was read again from each key in it.
+const OPTION_FORMS: &[(&str, &str, &[&str], &str)] = &[
+    ("subvol options", "{ x = \"", &["subvol="], "\"; }"),
+    ("subdir options", "{ x = \"", &["x-mount.subdir="], "\"; }"),
+    ("subvolid options", "{ x = \"", &["subvolid=1,"], "\"; }"),
+    ("label tags", "{ x = \"", &["LABEL="], "\"; }"),
+];
+
+/// The scan reads each line in time linear in its length with the markers
+/// of every kind: for a btrfs subvolume root, whose place adds the option
+/// readers to the markers of a root of its own, with the names udev gives
+/// the storage. A folder root's markers are of these kinds too.
+#[test]
+fn the_scan_reads_a_line_in_linear_time_with_every_marker() {
+    use super::super::super::tests::{LINEAR_FORMS, assert_linear};
+    let sysfs = with_udev(luks_on_a_partition());
+    let forms: Vec<_> = LINEAR_FORMS.iter().chain(OPTION_FORMS).copied().collect();
+    let place = subvolume_place();
+    assert_linear(&forms, 1000, |text| {
+        scan(&sysfs, Some(&place), text);
+    });
 }
