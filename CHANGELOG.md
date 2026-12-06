@@ -2508,28 +2508,34 @@ of this changelog for that version becomes the release notes word for word, and
   switch's, and a job timeout of `soft-reboot.target` longer than systemd's own 30 minutes
   (`switch-units`, `switch-timeout`). It refuses a unit that `soft-reboot.target`, the last step's
   unit or those targets require, need active or bind to, a link in a `.requires/` directory
-  included, where that unit is not active, and a conflict of one of them: a start or a stop that
-  fails there would fail the switch before the last step runs, and the step, which never ran,
-  would not power off. And it refuses an action that switches past the last step or ends the
-  switch in a forced reboot, kexec or halt instead of a power-off (`soft-reboot-force`,
-  `reboot-force`, `reboot-immediate`, `kexec-force`, `halt-force`, `halt-immediate`; systemd skips
-  the plain actions while a shutdown runs) on a unit PID 1 could take it on during the switch: one
-  that runs, whose stop at the switch can fire it, and one PID 1 would start then by itself, as
-  the switch pulls it in, through a unit that is activating, deactivating, in maintenance or has
-  a job queued too, whose start PID 1 keeps, or a unit that runs starts it when it stops, fails or
-  succeeds, upholds or triggers it, or restarts and pulls it in. It judges a unit by what it does,
+  included, where that unit is not active or has a job queued, and a conflict of one of them: a
+  start or a stop that fails there would fail the switch before the last step runs, and the step,
+  which never ran, would not power off. And it refuses an action that switches past the last step
+  or ends the switch in a forced reboot, kexec or halt instead of a power-off
+  (`soft-reboot-force`, `reboot-force`, `reboot-immediate`, `kexec-force`, `halt-force`,
+  `halt-immediate`; systemd skips the plain actions while a shutdown runs) on a unit PID 1 could
+  take it on during the switch: one that runs, whose stop at the switch can fire it, and one PID 1
+  may start then by itself. It does not work out which starts PID 1 keeps. The switch's own start,
+  a job queued, what a unit names in `OnFailure=`, `OnSuccess=`, `Upholds=` or `Triggers=`, and a
+  restart (`Restart=`, `RestartForceExitStatus=`) pull in what their unit starts whatever its
+  state, and a start pulled in counts as dropped only where its unit is active and conflicts with
+  `shutdown.target` or `umount.target`, which the switch starts. It judges a unit by what it does,
   not by its name: systemd's reboot, kexec and halt units, and its measured boot steps
-  (`systemd-pcr*`, systemd 262's `systemd-pcrosseparator.service` among them) where the machine
-  did not boot measured, pass, as nothing starts them during the switch. A unit with such an
-  action that runs refuses, whether or not its stop can fail: from systemd 258 on, each measured
-  boot step where the machine booted measured (`FailureAction=reboot-force`) and a
+  (`systemd-pcr*`) where the machine did not boot measured, pass, as nothing the check follows
+  starts them during the switch, but for `systemd-pcrfs-root.service` where the root mount wants it
+  (GPT auto-discovery, `x-systemd.pcrfs`). A unit with such an action that runs refuses, whether
+  or not its stop can fail: from systemd 258 on, each measured boot step where the machine booted
+  measured (`FailureAction=reboot-force`; `systemd-pcrnvdone.service` in systemd 259 and 260, which
+  runs only in the initrd from 261 on, as `systemd-pcrosseparator.service` does) and a
   `systemd-validatefs@` unit for a mount that systemd validates (`FailureAction=reboot-immediate`).
   A drop-in that sets its action to `poweroff-force` lets the activation go on, one unit at a
-  time. A start that a program or a person asks for during the switch is not judged: where the
-  unit it reaches has such an action, it can still end the switch in a forced reboot, kexec or
-  halt with the hidden volume's key in RAM. Activation asks PID 1 about the switch's guards and
-  units again after its last reload, which loads what a decoy process wrote while the hidden root
-  was built.
+  time; the refusal names `systemctl edit --runtime`, which keeps it in `/run`. A start from
+  outside the switch is not judged, one a program or a person asks for or a device's uevent asks
+  for through udev's `SYSTEMD_WANTS`: where the unit it reaches has such an action, it can still
+  end the switch in a forced reboot, kexec or halt with the hidden volume's key in RAM. And it
+  reads each unit's state as PID 1 lists it when the activation asks, not as the switch leaves it.
+  Activation asks PID 1 about the switch's guards and units again after its last reload, which
+  loads what a decoy process wrote while the hidden root was built.
 - A hidden session whose PID 1 crashes now powers off (systemd 255 reboots), and a kernel panic in
   it reboots at once through the firmware. Before, a crash left the machine up with the session's
   memory live. A hang that is no panic, and an oops the kernel goes on after, still do. A crash

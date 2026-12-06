@@ -175,15 +175,19 @@ The decoy also has to be one the session can enter:
   (`switch-units`). Activation refuses a unit with an action that reboots,
   hands RAM to another kernel or halts by force while the unit runs, as its
   stop at the switch, or its end while the switch runs, could take that
-  action and leave the hidden volume's key in RAM. systemd 258 and newer
-  ship two kinds of such units, which run only on some decoys:
+  action and leave the hidden volume's key in RAM, and such a unit that the
+  switch may start. systemd 258 and newer ship two kinds of such units,
+  which run only on some decoys:
   - the measured boot steps, which run where the decoy booted measured (a
     unified kernel image with a TPM), among them `systemd-pcrphase.service`,
     `systemd-pcrphase-sysinit.service`, `systemd-pcrmachine.service`,
-    `systemd-pcrfs-root.service` and `systemd-pcrfs@*.service`, and from
-    systemd 262 `systemd-pcrosseparator.service` and
-    `systemd-pcrnvdone.service`, each with `FailureAction=reboot-force`. The
-    two `systemd-pcrphase` units extend the TPM again when they stop;
+    `systemd-pcrfs-root.service` and `systemd-pcrfs@*.service`, and in
+    systemd 259 and 260 `systemd-pcrnvdone.service`, each with
+    `FailureAction=reboot-force`. From systemd 261 on
+    `systemd-pcrnvdone.service` and the new
+    `systemd-pcrosseparator.service` run only in the initrd, never on the
+    booted decoy. The two `systemd-pcrphase` units extend the TPM again when
+    they stop;
   - `systemd-validatefs@*.service`, with `FailureAction=reboot-immediate`,
     which runs for a partition other than the root that systemd's GPT
     auto-discovery mounted, and for a mount with `x-systemd.validatefs` in its
@@ -202,7 +206,12 @@ The decoy also has to be one the session can enter:
   keeps the drop-in in `/run` for the current boot, which the session's
   power-off clears. `sudo systemctl edit <unit>` keeps it on the decoy disk,
   where an examiner can read it. A decoy that did not boot measured and has
-  no such mount passes, as these units do not run there.
+  no such mount passes, as these units do not run there and nothing the check
+  follows starts them, with one exception: where the root mount wants
+  `systemd-pcrfs-root.service`, as it does where systemd's GPT auto-discovery
+  mounted the root or the root's fstab line has `x-systemd.pcrfs`, the check
+  counts that step as one the switch may start and refuses it there too,
+  until it has the same drop-in.
 
 This document lists what an amnesic decoy must look like, what NAILS enforces at
 pre-flight, and how to satisfy each requirement on the supported platforms. The
