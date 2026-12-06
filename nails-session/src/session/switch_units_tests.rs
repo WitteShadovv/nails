@@ -395,8 +395,10 @@ fn an_action_on_a_unit_that_runs_refuses_the_entry() {
             assert!(
                 fix.starts_with(&format!(
                     "Set {action}=poweroff-force in a drop-in of {id} that lives in /run until \
-                     the next boot, so that nothing is written to the decoy disk (`systemctl \
-                     edit --runtime {id}`), and activate again."
+                     the next boot, so that the drop-in writes nothing to the decoy disk \
+                     (`systemctl edit --runtime {id}`; the editor it opens may keep history, \
+                     such as ~/.viminfo, and the shell or sudo may record the command line, \
+                     which `edit --stdin` of systemctl 262 avoids), and activate again."
                 )),
                 "{fix}"
             );
