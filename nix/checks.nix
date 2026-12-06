@@ -399,8 +399,8 @@ in
   # and unit-tested without a VM, the same fast lane as e2e-helpers. The smoke
   # and refusal scenarios load distro_checks on the driver; this proves the pure
   # rules they depend on -- the smoke scenario's mount-aware canary uppers,
-  # boot-filesystem read-back and overlay feature-option check, its swap,
-  # residue-baseline and rehearsal expectations and the btrfs logical scan
+  # boot-filesystem read-back and overlay feature-option check, its swap and
+  # residue-baseline expectations and the btrfs logical scan
   # (btrfs_scan), and the refusal scenario's listings, change comparison and
   # journal search -- stay correct,
   # linted and typed on every `nix flake check`, not only when a distro VM test
