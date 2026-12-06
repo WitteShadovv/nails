@@ -13,8 +13,8 @@
 //! 2. the operator's interactive shells are killed with SIGKILL, the newest
 //!    first, so that none writes its history at the shutdown's SIGHUP (the
 //!    kept history check holds only because of this);
-//! 3. a look at the guard: one that has ended or is stopped refuses the
-//!    entry with nothing loaded;
+//! 3. a look at the guard: one that has ended or that a signal stopped
+//!    refuses the entry with nothing loaded;
 //! 4. the final load, after which the RAM disk's memory file, keys and all,
 //!    is overwritten with zeros, loaded or not;
 //! 5. every network function is let go, after everything that needs the
@@ -22,7 +22,7 @@
 //!    once the next kernel's driver turns bus mastering back on;
 //! 6. the shells are killed again;
 //! 7. a look at the guard again, which refuses the entry and unloads when
-//!    the guard has ended or is stopped, right before
+//!    the guard has ended or a signal stopped it, right before
 //! 8. logind's reboot that kexecs.
 //!
 //! The guard comes before the first kill. Killing the shell that leads the
@@ -59,8 +59,8 @@ pub trait Machine {
     fn kill_shells(&mut self);
     /// Start the unload guard and wait for it to report in.
     fn start_guard(&mut self) -> io::Result<()>;
-    /// Whether the guard started still runs: it has not ended, and it is not
-    /// stopped.
+    /// Whether the guard started still runs: it has not ended, and no signal
+    /// stopped it ([`crate::guard::alive`]).
     fn guard_alive(&mut self) -> bool;
     /// Load the kernel with the RAM disk and the command line.
     fn load(&mut self) -> io::Result<()>;
