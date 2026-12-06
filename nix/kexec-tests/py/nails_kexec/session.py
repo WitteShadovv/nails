@@ -8,7 +8,9 @@ persistent one, and its journald forwards every record to the serial
 console (the test instrumentation's ``ForwardToConsole``), one whole line
 per write. From the cut on, the cell keeps the kernel's own lines off the
 console (``dmesg -n 1``): a kernel line splits a journal line wherever it
-lands. Three marks bound what the cell reads:
+lands. The ssh client writes the login's output there too, and a prompt,
+which ends in no newline, starts the next journal line; the cell reads each
+journal line from its time stamp. Three marks bound what the cell reads:
 
 - ``down``, written to the console right after the cut to ``decoy-down``,
   before the command is typed: the start of the span;
@@ -177,7 +179,8 @@ def read(lines: Sequence[str], hold: str) -> Shutdown:
     """The shutdown a run's console ``lines`` show, the first line that
     holds ``hold`` after the ``down`` mark ending the span."""
     down = next(
-        (at for at, line in enumerate(lines) if line.strip() == mark(DOWN)), None
+        (at for at, line in enumerate(lines) if line.rstrip().endswith(mark(DOWN))),
+        None,
     )
     if down is None:
         raise SessionError(f"no {mark(DOWN)!r} line on the console")
@@ -188,9 +191,18 @@ def read(lines: Sequence[str], hold: str) -> Shutdown:
     held = _stamped(lines, HELD, down)
     if held < stopping:
         raise SessionError(f"{mark(HELD)!r} is stamped before {mark(STOPPING)!r}")
-    span = [COLOUR.sub("", line) for line in lines[down + 1 : end]]
+    span = [_record(line) for line in lines[down + 1 : end]]
     session = tuple(line for line in span if SESSION.search(line))
     return Shutdown(held - stopping, session)
+
+
+def _record(line: str) -> str:
+    """A console line without its colours and without what another writer
+    left before the first time stamp: the shell's prompt, which ends in no
+    newline, puts the next journal line on its own line."""
+    line = COLOUR.sub("", line)
+    stamp = STAMP.search(line)
+    return line[stamp.start() :] if stamp is not None else line
 
 
 def judge(control: Shutdown, entry: Shutdown, bound: float = BOUND) -> list[str]:
