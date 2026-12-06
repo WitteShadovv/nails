@@ -44,3 +44,22 @@ fn the_nvme_admin_command_is_laid_out_as_the_kernel_reads_it() {
     assert_eq!(opcode::read_write::<NvmeAdmin>(b'N', 0x41), 0xC048_4E41);
     assert_eq!(NVME_IDENTIFY, 0x06);
 }
+
+#[test]
+fn a_device_that_is_no_nvme_controller_answers_identify_with_its_error() {
+    // /dev/null has no ioctl: the kernel's own error, not a page.
+    let null = rustix::fs::open("/dev/null", OFlags::RDONLY | OFlags::CLOEXEC, Mode::empty())
+        .expect("/dev/null");
+    let error = nvme_identify_controller(null.as_fd()).expect_err("no controller");
+    assert_eq!(error.raw_os_error(), Some(libc::ENOTTY), "{error}");
+}
+
+#[test]
+fn a_user_without_the_right_cannot_empty_the_kernel_log() {
+    // Root would empty the log of the machine the tests run on.
+    if rustix::process::geteuid().is_root() {
+        return;
+    }
+    let error = clear_kernel_log().expect_err("not allowed");
+    assert_eq!(error.raw_os_error(), Some(libc::EPERM), "{error}");
+}
