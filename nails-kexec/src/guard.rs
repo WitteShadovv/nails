@@ -13,8 +13,13 @@
 //! stopped early in the shutdown, often before the guard's next look after
 //! the reboot call, and the operator's session, the guard's among it, gets
 //! SIGTERM about then; read alone, either would unload the image the
-//! shutdown is about to boot. Only while systemd does not report stopping
-//! does a SIGTERM count, and logind's `PreparingForShutdown` decide.
+//! shutdown is about to boot. So a stopping system arms the guard, and a
+//! SIGTERM while systemd reports stopping is the shutdown stopping the
+//! session: the guard leaves at once, without an unload, armed before or
+//! not, and the session's stop does not wait for it. Only while systemd
+//! does not report stopping does a SIGTERM count as one before the
+//! shutdown (it unloads unless the guard is armed), and logind's
+//! `PreparingForShutdown` decide.
 
 use crate::power::{self, Real};
 use nails_enter::guard::{self, End, Seen};
@@ -74,11 +79,12 @@ pub fn run() -> End {
 }
 
 /// What the guard sees: the shutdown under way when systemd's state
-/// (`systemctl is-system-running`) is `stopping`; else a SIGTERM; else what
-/// logind answers for `PreparingForShutdown`, which it asks only then.
+/// (`systemctl is-system-running`) is `stopping`, and with a SIGTERM the
+/// shutdown stopping the guard's session; else a SIGTERM; else what logind
+/// answers for `PreparingForShutdown`, which it asks only then.
 pub fn seen(term: bool, state: Option<&str>, logind: impl FnOnce() -> Option<bool>) -> Seen {
     if state.map(str::trim) == Some("stopping") {
-        return Seen::Preparing(true);
+        return if term { Seen::TermWhileStopping } else { Seen::Preparing(true) };
     }
     if term {
         return Seen::Term;

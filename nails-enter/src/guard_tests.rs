@@ -28,6 +28,10 @@ fn every_case_of_the_decision() {
         (true, LATE, NoAnswer, (true, Leave)),
         (true, EARLY, Term, (true, Leave)),
         (true, LATE, Term, (true, Leave)),
+        (false, EARLY, TermWhileStopping, (true, Leave)),
+        (false, LATE, TermWhileStopping, (true, Leave)),
+        (true, EARLY, TermWhileStopping, (true, Leave)),
+        (true, LATE, TermWhileStopping, (true, Leave)),
     ] {
         assert_eq!(decide(armed, elapsed, seen), want, "{armed} {elapsed:?} {seen:?}");
     }
@@ -61,6 +65,29 @@ fn an_armed_shutdown_is_left_alone_when_logind_goes_away() {
     assert_eq!(run(&looks, Ok(()), Ok(false)), (End::Left, 4, false));
 }
 
+/// The shutdown stops the guard's session: it leaves at once, on the first
+/// look or after it armed, and never unloads.
+#[test]
+fn the_shutdown_stopping_the_session_leaves_the_image() {
+    let cases: [&[Seen]; 3] = [
+        &[Seen::TermWhileStopping],
+        &[Seen::Preparing(true), Seen::TermWhileStopping],
+        &[Seen::Preparing(false), Seen::Preparing(true), Seen::TermWhileStopping],
+    ];
+    for looks in cases {
+        assert_eq!(run(looks, Ok(()), Ok(false)), (End::Left, looks.len(), false), "{looks:?}");
+    }
+    let late = vec![Seen::Preparing(true); 150];
+    let looks = [late.as_slice(), &[Seen::TermWhileStopping]].concat();
+    assert_eq!(run(&looks, Ok(()), Ok(false)), (End::Left, 151, false));
+}
+
+#[test]
+fn a_sigterm_before_the_shutdown_unloads() {
+    let looks = [Seen::Preparing(false), Seen::Term];
+    assert_eq!(run(&looks, Ok(()), Ok(false)), (End::Unloaded, 2, true));
+}
+
 #[test]
 fn a_cancelled_shutdown_unloads() {
     let looks = [Seen::Preparing(true), Seen::Preparing(false)];
@@ -75,10 +102,24 @@ fn no_shutdown_in_time_unloads_after_ten_seconds() {
     assert_eq!(looked, 101, "the look at 10 s decides");
 }
 
+/// Each way to an unload: a SIGTERM before the shutdown, a cancelled
+/// shutdown, and no arming in time.
+fn unloading_looks() -> [Vec<Seen>; 3] {
+    [
+        vec![Seen::Term],
+        vec![Seen::Preparing(true), Seen::Preparing(false)],
+        vec![Seen::NoAnswer; 101],
+    ]
+}
+
 #[test]
 fn a_failed_unload_or_an_image_left_loaded_powers_off() {
-    let looks = [Seen::Term];
-    assert_eq!(run(&looks, Err(io::Error::other("busy")), Ok(false)).0, End::PowerOff);
-    assert_eq!(run(&looks, Ok(()), Ok(true)).0, End::PowerOff);
-    assert_eq!(run(&looks, Ok(()), Err(io::Error::other("unreadable"))).0, End::PowerOff);
+    for looks in unloading_looks() {
+        let failed = run(&looks, Err(io::Error::other("busy")), Ok(false));
+        assert_eq!(failed, (End::PowerOff, looks.len(), true), "{looks:?}");
+        assert_eq!(run(&looks, Ok(()), Ok(true)).0, End::PowerOff, "{looks:?}");
+        let unreadable = run(&looks, Ok(()), Err(io::Error::other("unreadable")));
+        assert_eq!(unreadable.0, End::PowerOff, "{looks:?}");
+        assert_eq!(run(&looks, Ok(()), Ok(false)).0, End::Unloaded, "{looks:?}");
+    }
 }
