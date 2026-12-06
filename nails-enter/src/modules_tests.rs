@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 use super::*;
+use crate::tests_deadline::within;
 use std::os::unix::fs::symlink;
 
 const DEP: &str = "\
@@ -72,6 +73,10 @@ fn dashes_are_underscores_outside_brackets() {
 
 #[test]
 fn patterns_match_as_fnmatch_does() {
+    within(patterns_match);
+}
+
+fn patterns_match() {
     for (pattern, text, matches) in [
         ("crypto_aes", "crypto_aes", true),
         ("crypto_aes", "crypto_aes_all", false),
@@ -80,12 +85,20 @@ fn patterns_match_as_fnmatch_does() {
         ("virtio:d00000002v*", "virtio:d00000001v00001af4", false),
         ("a*b*c", "axxbyyc", true),
         ("a*b*c", "axxbyyd", false),
+        ("ab*b", "abb", true),
+        ("*_generic", "aes_generic", true),
+        ("*_generic", "aes_generi", false),
         ("a?c", "abc", true),
         ("a?c", "ac", false),
         ("[a-c]x", "bx", true),
         ("[a-c]x", "dx", false),
         ("[!a]x", "bx", true),
         ("[!a]x", "ax", false),
+        ("[!a]x", "!x", true),
+        ("[!a-c]x", "dx", true),
+        ("x[a-c]", "xb", true),
+        ("[a-]", "a", true),
+        ("[a-]", "-", true),
         ("[]]", "]", true),
         ("[a", "a", false),
         ("*", "", true),
@@ -100,6 +113,10 @@ fn patterns_match_as_fnmatch_does() {
 
 #[test]
 fn a_name_resolves_as_modprobe_resolves_it() {
+    within(names_resolve);
+}
+
+fn names_resolve() {
     let index = index();
     assert_eq!(index.lookup("dm-crypt"), Some(Found::Modules(vec!["dm_crypt".into()])));
     let both = Found::Modules(vec!["aes_generic".into(), "aesni_intel".into()]);
@@ -222,6 +239,24 @@ fn a_cipher_names_its_algorithms() {
     assert_eq!(names("aes"), cbc);
     assert_eq!(names("aes-plain"), cbc);
     assert_eq!(
+        names("capi:authenc(hmac(sha256),essiv(cbc(aes),sha256))-random"),
+        want(&[
+            ("crypto-authenc(hmac(sha256),essiv(cbc(aes),sha256))", false),
+            ("crypto-authenc", true),
+            ("crypto-hmac(sha256)", false),
+            ("crypto-hmac", true),
+            ("crypto-sha256", true),
+            ("crypto-essiv(cbc(aes),sha256)", false),
+            ("crypto-essiv", true),
+            ("crypto-cbc(aes)", false),
+            ("crypto-cbc", true),
+            ("crypto-aes", true),
+            ("crypto-sha256", true),
+        ])
+    );
+    let dashed = names("aes-cbc-essiv:sha3-256");
+    assert_eq!(dashed.last(), Some(&("crypto-sha3-256".to_string(), true)));
+    assert_eq!(
         names("aes-ecb"),
         want(&[("crypto-ecb(aes)", false), ("crypto-ecb", true), ("crypto-aes", true)])
     );
@@ -281,6 +316,34 @@ fn the_disks_drivers_come_bus_first() {
     let disk = devices.join("pci0000:00/0000:00:04.0/virtio1/block/vda");
     assert_eq!(disk_chain(&devices, &disk).expect("a chain"), ["virtio_pci", "virtio_blk"]);
     assert_eq!(disk_chain(&devices, &devices).expect("nothing"), Vec::<String>::new());
+}
+
+#[test]
+fn nothing_at_or_above_the_devices_directory_counts() {
+    let dir = sysfs();
+    let devices = dir.path().join("devices");
+    let stray = dir.path().join("bus/drivers/stray");
+    std::fs::create_dir_all(&stray).expect("mkdir");
+    std::fs::create_dir_all(dir.path().join("module/stray")).expect("mkdir");
+    symlink(dir.path().join("module/stray"), stray.join("module")).expect("symlink");
+    for at in [&devices, &dir.path().to_path_buf()] {
+        symlink(&stray, at.join("driver")).expect("symlink");
+    }
+    let disk = devices.join("pci0000:00/0000:00:04.0/virtio1/block/vda");
+    assert_eq!(disk_chain(&devices, &disk).expect("a chain"), ["virtio_pci", "virtio_blk"]);
+}
+
+#[test]
+fn a_module_entry_that_is_no_link_is_an_error() {
+    let dir = sysfs();
+    let devices = dir.path().join("devices");
+    let odd = dir.path().join("bus/drivers/odd");
+    std::fs::create_dir_all(&odd).expect("mkdir");
+    std::fs::write(odd.join("module"), "").expect("write");
+    std::fs::remove_file(devices.join("pci0000:00/driver")).expect("unlink");
+    symlink(&odd, devices.join("pci0000:00/driver")).expect("symlink");
+    let disk = devices.join("pci0000:00/0000:00:04.0/virtio1/block/vda");
+    assert!(disk_chain(&devices, &disk).is_err());
 }
 
 /// The index of a fixture kernel (`tests/fixtures/README.md`).
