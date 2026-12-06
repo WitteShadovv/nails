@@ -1116,36 +1116,59 @@ pub(super) const LINEAR_FORMS: &[(&str, &str, &[&str], &str)] = &[
 
 /// Asserts that `scan` reads each of `forms` ([`LINEAR_FORMS`]) in time
 /// linear in its size: four times `short` units take at most about eight
-/// times as long as `short` units.
+/// times as long as `short` units, where a reading in time that grows with
+/// the square of the size takes about sixteen times as long. The time is
+/// the processor time the thread spends on a reading, which a busy machine
+/// that holds the thread back does not add to, and the two sizes are read
+/// in turn three times, and up to nine times while the bound fails: the
+/// fastest reading of each size counts.
 pub(super) fn assert_linear(
     forms: &[(&str, &str, &[&str], &str)],
     short: usize,
     scan: impl Fn(&str),
 ) {
-    use std::time::{Duration, Instant};
+    use std::time::Duration;
+    let linear = |[short_time, long_time]: [Duration; 2]| {
+        long_time < Duration::from_millis(50) || long_time < short_time * 8
+    };
     for (name, prefix, units, suffix) in forms {
-        let time = |n: usize| {
+        let text = |n: usize| {
             let mut text = prefix.to_string();
             for unit in *units {
                 text.push_str(&unit.repeat(n));
             }
             text.push_str(suffix);
-            (0..3)
-                .map(|_| {
-                    let start = Instant::now();
-                    scan(&text);
-                    start.elapsed()
-                })
-                .min()
-                .unwrap_or_default()
+            text
         };
-        let (short_time, long_time) = (time(short), time(4 * short));
+        let texts = [text(short), text(4 * short)];
+        let mut fastest = [Duration::MAX; 2];
+        for round in 1..=9 {
+            for (text, fastest) in texts.iter().zip(&mut fastest) {
+                *fastest = (*fastest).min(thread_time(|| scan(text)));
+            }
+            if round >= 3 && linear(fastest) {
+                break;
+            }
+        }
+        let [short_time, long_time] = fastest;
         assert!(
-            long_time < Duration::from_millis(50) || long_time < short_time * 8,
+            linear(fastest),
             "{name}: {short_time:?} for {short}, {long_time:?} for {}",
             4 * short
         );
     }
+}
+
+/// The processor time the calling thread spends running `run`.
+fn thread_time(run: impl FnOnce()) -> std::time::Duration {
+    use nix::time::ClockId;
+    let now = || {
+        let time = ClockId::CLOCK_THREAD_CPUTIME_ID.now();
+        std::time::Duration::from(time.expect("the thread's processor time"))
+    };
+    let start = now();
+    run();
+    now().saturating_sub(start)
 }
 
 /// The scan reads each line in time linear in its length.
