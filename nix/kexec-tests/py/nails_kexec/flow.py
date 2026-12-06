@@ -26,6 +26,12 @@ A handover cell does the same with inbound traffic on the decoy's e1000e
 during the kexec and QEMU's trace of the card, whose stale receive writes
 must be none (:mod:`handover`); its control shows them, so the trace and the
 traffic are live.
+
+A session cell does the same with the control's ``systemctl kexec`` and the
+entry's ``activate`` typed into an interactive login shell of an ssh login to
+the decoy itself, a session logind holds as it holds an operator's, and
+judges the time from the reboot to the kexec and what the decoy's journal
+says about the session (:mod:`session`).
 """
 
 from __future__ import annotations
@@ -46,7 +52,7 @@ from typing import Any
 
 from nails_e2e import blockwrites
 
-from . import bitmaps, handover, verdict
+from . import bitmaps, handover, session, verdict
 from .layout import load as load_layout
 
 #: The hold the decoy's systemd-shutdown prints for a kexec, and the answer.
@@ -62,6 +68,11 @@ VARS = "pflash1"
 #: Seconds the decoy has to reach the hold, and the session its power-off.
 HOLD_WAIT = 300
 POWER_OFF = 300
+#: The session cell's login: the FIFO its shell reads the typed lines from,
+#: the file it writes logind's view of itself to, and where its key goes.
+TYPED = "/run/kexec-flow-typed"
+SEEN = "/run/kexec-flow-session"
+KEY = "/run/kexec-flow-key"
 #: The guest port the traffic connects to (none listens: every SYN is a frame
 #: the card receives), and how often.
 TRAFFIC_PORT = 9
@@ -86,6 +97,8 @@ class Inputs:
     stack: str
     traffic: bool
     tools: dict[str, str]
+    session: bool = False
+    ssh_key: str = ""
 
     @classmethod
     def load(cls, path: Path) -> Inputs:
@@ -101,6 +114,8 @@ class Inputs:
             str(raw["stack"]),
             bool(raw["traffic"]),
             {str(k): str(v) for k, v in raw["tools"].items()},
+            bool(raw.get("session", False)),
+            str(raw.get("ssh_key", "")),
         )
 
 
@@ -219,6 +234,74 @@ def _open(machine: Any, layout: Any) -> None:
     )
 
 
+def _detached(machine: Any, unit: str, command: str) -> None:
+    """Run ``command`` as a transient unit with no default dependencies, so
+    that the shutdown's transaction does not stop it: it runs on until it
+    ends or systemd-shutdown ends it, as a remote ssh client would."""
+    command = f"PATH=/run/current-system/sw/bin; {command}"
+    machine.succeed(
+        f"systemd-run --quiet --unit={unit} --property=DefaultDependencies=no "
+        f"/run/current-system/sw/bin/sh -c {shlex.quote(command)}"
+    )
+
+
+def _cut_mark(machine: Any) -> None:
+    """Right after the cut: keep the kernel's own lines off the console from
+    here, so that none splits a journal line, and mark the cut there."""
+    mark = shlex.quote(session.mark(session.DOWN))
+    machine.succeed("dmesg -n 1", f"echo {mark} > /dev/ttyS0")
+
+
+def _type(machine: Any, line: str) -> None:
+    """Type ``line`` into the session's login shell."""
+    machine.succeed(f"printf '%s\\n' {shlex.quote(line)} > {TYPED}")
+
+
+def _login(machine: Any, inputs: Inputs, first: tuple[str, ...]) -> list[str]:
+    """Log in to the decoy itself over ssh as root, into an interactive login
+    shell that reads the lines typed into :data:`TYPED`, type ``first``, and
+    start the watch that marks ``stopping``. Return the failures of the
+    session: it must be logind's, of sshd, in its own scope."""
+    machine.succeed(
+        "systemctl start sshd.service",
+        f"install -m 600 {inputs.ssh_key} {KEY}",
+        f"rm -f {TYPED} {SEEN}",
+        f"mkfifo -m 600 {TYPED}",
+    )
+    # A writer that never ends, so the shell never reads the end of its input.
+    _detached(machine, "kexec-flow-typed", f"exec sleep infinity > {TYPED}")
+    _detached(
+        machine,
+        "kexec-flow-login",
+        f"exec ssh -tt -e none -i {KEY} -o IdentitiesOnly=yes -o BatchMode=yes "
+        "-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null "
+        "-o GlobalKnownHostsFile=/dev/null -o LogLevel=ERROR root@127.0.0.1 "
+        f"< {TYPED} > /dev/ttyS0 2>&1",
+    )
+    _type(
+        machine,
+        f'{{ loginctl show-session "$XDG_SESSION_ID" -p Id -p Scope -p Service '
+        f"-p Class -p Remote; cat /proc/self/cgroup; }} > {SEEN}.part "
+        f"&& mv {SEEN}.part {SEEN}",
+    )
+    for line in first:
+        _type(machine, line)
+    machine.wait_until_succeeds(f"test -s {SEEN}", timeout=120)
+    seen = machine.succeed(f"cat {SEEN}")
+    listed = machine.succeed("loginctl list-sessions --no-legend")
+    machine.log(
+        f"kexec flow: the login: {seen.strip()}; logind lists: {listed.strip()}"
+    )
+    _detached(
+        machine,
+        "kexec-flow-stopping",
+        'until [ "$(systemctl is-system-running 2>/dev/null)" = stopping ]; '
+        "do sleep 0.05; done; "
+        f"echo {shlex.quote(session.mark(session.STOPPING))} > /dev/kmsg",
+    )
+    return session.login_failures(seen, listed)
+
+
 def _at_hold(boot: Boot, then: str) -> None:
     """Wait for the decoy's hold, cut the window to ``then`` there, and
     release the shutdown."""
@@ -316,14 +399,35 @@ def _free_port() -> int:
         return int(s.getsockname()[1])
 
 
+def _shutdown(boot: Boot, failures: list[str], run: str) -> session.Shutdown | None:
+    """The session cell's shutdown of ``run`` as its console shows it, or
+    ``None`` with a failure when a mark is missing."""
+    try:
+        return session.read(boot.machine.get_console_log().splitlines(), HOLD)
+    except session.SessionError as e:
+        failures.append(f"the {run}'s console: {e}")
+        return None
+
+
+@dataclass
+class Control:
+    """What the control run gives the entry's judgment: its ``decoy-down``
+    items, with traffic the handover the trace shows, in a session cell its
+    shutdown, and the failures of its login."""
+
+    items: set[str]
+    handover: handover.Handover | None
+    shutdown: session.Shutdown | None
+    failures: list[str]
+
+
 def control(
     create_machine: Callable[..., Any],
     inputs: Inputs,
     work: Path,
     log: Callable[[str], None],
-) -> tuple[set[str], handover.Handover | None]:
-    """The control run: its ``decoy-down`` items, and with traffic the
-    handover the trace shows."""
+) -> Control:
+    """The control run."""
     layout = load_layout(Path(inputs.layout))
     port = _free_port() if inputs.traffic else None
     trace = work / "control.trace" if inputs.traffic else None
@@ -335,10 +439,20 @@ def control(
         "cryptsetup close volume",
         "kexec -l /run/current-system/kernel --initrd=/run/current-system/initrd "
         '--append="$(cat /proc/cmdline)"',
-        "sync",
     )
+    failures: list[str] = []
+    if inputs.session:
+        # The control's shell writes no history at the shutdown's hangup, so
+        # the entry's decoy-down items are held to a stock kexec's that
+        # leaves the shell running.
+        failures += _login(machine, inputs, ("unset HISTFILE",))
+    machine.succeed("sync")
     boot.window.cut(boot.qmp, verdict.DECOY_DOWN_PHASE)
-    machine.execute("(sleep 1; systemctl kexec) </dev/null >/dev/null 2>&1 &")
+    if inputs.session:
+        _cut_mark(machine)
+        _type(machine, "systemctl kexec")
+    else:
+        machine.execute("(sleep 1; systemctl kexec) </dev/null >/dev/null 2>&1 &")
     seen = None
     if port is not None and trace is not None:
         # The decoy's own kernel starts the card again; wait for its first
@@ -355,7 +469,8 @@ def control(
     boot.window.closed()
     if reads.errors:
         raise FlowError("the control's window: " + "; ".join(reads.errors))
-    return _items(inputs, boot, reads, work), seen
+    shutdown = _shutdown(boot, failures, "control") if inputs.session else None
+    return Control(_items(inputs, boot, reads, work), seen, shutdown, failures)
 
 
 def run(
@@ -367,13 +482,16 @@ def run(
     layout = load_layout(Path(inputs.layout))
     work = Path(os.environ.get("TMPDIR", "/tmp")) / "kexec-flow"
     work.mkdir()
-    control_items, control_handover = control(create_machine, inputs, work, log)
+    ran = control(create_machine, inputs, work, log)
+    control_items, control_handover = ran.items, ran.handover
     # Each fact of the flow on an oracle line, which the run's extract keeps.
     said = f"{bitmaps.MARK}: flow:"
     log(f"{said} the control's decoy-down items: {sorted(control_items)}")
     if control_handover is not None:
         log(f"{said} the control's handover: {control_handover}")
-    failures: list[str] = []
+    if ran.shutdown is not None:
+        log(f"{said} the control's shutdown: {_said(ran.shutdown)}")
+    failures: list[str] = list(ran.failures)
     if control_handover is not None and control_handover.stale_writes == 0:
         failures.append("the control's trace shows no stale receive write: not live")
     token = f"kexec-canary-{secrets.token_hex(16)}"
@@ -391,12 +509,20 @@ def run(
         if declined:
             failures += declined
             raise FlowError("the declined entry failed, so the entry is not tried")
+        if inputs.session:
+            failures += _login(machine, inputs, ())
         machine.succeed("sync")
         boot.window.cut(boot.qmp, verdict.DECOY_DOWN_PHASE)
-        machine.execute(
-            f"(printf 'yes\\n' | {MNT}/usr/local/sbin/nails-kexec activate) "
-            "</dev/null >/dev/ttyS0 2>&1 &"
-        )
+        if inputs.session:
+            _cut_mark(machine)
+            _type(
+                machine, f"printf 'yes\\n' | {MNT}/usr/local/sbin/nails-kexec activate"
+            )
+        else:
+            machine.execute(
+                f"(printf 'yes\\n' | {MNT}/usr/local/sbin/nails-kexec activate) "
+                "</dev/null >/dev/ttyS0 2>&1 &"
+            )
         if port is not None:
             with Traffic(port):
                 _at_hold(boot, verdict.STRICT_PHASE)
@@ -430,6 +556,12 @@ def run(
         failures += handover.judge(seen)
     items = _items(inputs, boot, reads, work)
     log(f"{said} the entry's decoy-down items: {sorted(items)}")
+    if inputs.session:
+        shutdown = _shutdown(boot, failures, "entry")
+        if shutdown is not None:
+            log(f"{said} the entry's shutdown: {_said(shutdown)}")
+        if shutdown is not None and ran.shutdown is not None:
+            failures += session.judge(ran.shutdown, shutdown)
     failures += _cold_boot(create_machine, inputs, boot, work)
     canaries = _scan(inputs, boot, (token,), work)
     expect = verdict.Expect(DISK, layout.data_area(DISK, inputs.stack))
@@ -441,6 +573,14 @@ def run(
     verdict.raise_on_kexec_findings(judged, log)
     if failures:
         raise AssertionError(f"{inputs.cell}: " + "; ".join(failures[:20]))
+
+
+def _said(shutdown: session.Shutdown) -> str:
+    """A shutdown's facts on one line."""
+    lines = " | ".join(line.strip() for line in shutdown.session)
+    return (
+        f"{shutdown.seconds:.2f} s from the reboot to the kexec; session lines: {lines}"
+    )
 
 
 def _cold_boot(

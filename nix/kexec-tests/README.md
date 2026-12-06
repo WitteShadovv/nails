@@ -105,6 +105,40 @@ go, shows such writes.
 |---|---|---|
 | kexec-flow-f1 | LTS | the decoy's shutdown into the session writes nothing outside the data area from the decoy's last userspace instant, and nothing before it beyond the stock-tool control |
 | kexec-flow-h1 | LTS | as F1, and no stale receive write of the network card reaches the session |
+| kexec-flow-s1 | LTS | as F1, run from an ssh login to the decoy itself; the shutdown takes no longer than 15 s from the reboot call to the kexec, and the decoy's journal says nothing more of the login session than the control's, but three named kinds of line (below) |
+
+The session cell (`kexec-flow-s1`, `py/nails_kexec/session.py`) logs in to the
+decoy itself over ssh as root, with the decoy's public test key, and types
+both runs' commands into that login's interactive shell: the control's
+`systemctl kexec` (with `HISTFILE` unset, so its shell writes nothing at the
+hangup) and the entry's `nails-kexec activate`. logind holds the login as it
+holds an operator's: the cell checks that `loginctl` lists it, of sshd, with
+the shell in its own `session-N.scope`. The ssh client and a watch of
+`systemctl is-system-running` run as transient units that the shutdown does
+not stop. The decoy keeps its journal in RAM, as the entry requires, and
+forwards every record to the serial console (the test instrumentation's
+`ForwardToConsole`), so the cell reads the journal there. From the cut on it
+keeps the kernel's own lines off the console (`dmesg -n 1`), since a kernel
+line splits a journal line wherever it lands, and it reads the span from a
+mark it writes on the console at the cut to the hold. The watch writes a mark
+to the kernel log at the first `stopping` it reads (the reboot call), the hold
+writes one, and the hold prints both with the kernel's time stamps before its
+hold line. The cell fails when either run takes more than 15 s from `stopping`
+to the hold (a stock `systemctl kexec` takes about a second here; systemd
+waits 90 s before it kills a unit's processes that outlive its stop), when a
+line says that a session scope's stop timed out, failed with a timeout or sent
+SIGKILL, and when the entry's span holds a line naming the session that the
+control's does not, numbers aside. Three kinds of such line are let through,
+each in full: logind's note of the reboot request names `busctl`, which the
+entry asks it with, where the control's names `systemctl`; the stop of the
+session's scope logs the SIGTERM it sends each of the entry's own processes
+still in it (the unload guard and its `systemctl`, and, when the shutdown
+comes first, `activate` and its `busctl`), since the entry kills the
+operator's shell, the login ends before the shutdown, and logind abandons the
+scope while they still run in it; and systemd logs the scope's resource
+account, which it does only past a threshold (1 s of CPU, 64 MB of memory, 1
+MB of disk I/O) that the entry's work in the session passes about every other
+run and the control's one command never.
 
 `ci/kexec.py` plans and runs the lane, and `.github/workflows/kexec.yml`
 runs it in CI.

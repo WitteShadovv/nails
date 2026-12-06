@@ -66,6 +66,7 @@ let
           disks
           python
           ;
+        decoy = flowDecoy;
       }
     );
 
