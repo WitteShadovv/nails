@@ -40,14 +40,24 @@
 //! `PreparingForShutdown` decide.
 //!
 //! Each look ([`look`]) reads the SIGTERM flag before it asks systemd for
-//! its state. systemd sends the session's SIGTERM only once it is stopping,
-//! and a stopping system goes back to running only when its shutdown is
-//! cancelled, so a flag read set means the state read after it says
-//! `stopping`, and a SIGTERM that comes after the flag read is seen in the
-//! next look, again with `stopping`. Read the other way round, a SIGTERM
-//! that came while `systemctl` was still answering would meet the `running`
-//! it answered before the shutdown began, and unload the image the shutdown
-//! is about to boot.
+//! its state. The shutdown's own stop of the session sends its SIGTERM only
+//! once systemd reports stopping, and a stopping system goes back to running
+//! only when its shutdown is cancelled, so for that SIGTERM a flag read set
+//! means the state read after it says `stopping`, and one that comes after
+//! the flag read is seen in the next look, again with `stopping`. Read the
+//! other way round, a SIGTERM that came while `systemctl` was still
+//! answering would meet the `running` it answered before the shutdown
+//! began, and unload the image the shutdown is about to boot.
+//!
+//! That order rests on the shutdown's own SIGTERM. A SIGTERM can come from
+//! elsewhere too: from logind stopping the session (with
+//! `KillUserProcesses=yes` once the operator's shells are killed, or on
+//! `loginctl terminate-session`), or from `systemctl stop` or `kill` of its
+//! scope; and a state query that fails or overruns its budget reports no
+//! state at all. For such a SIGTERM the state need not say `stopping`, and
+//! when it does not, the SIGTERM reads as [`Seen::Term`]: an unarmed guard
+//! unloads, and an armed one, which saw the shutdown under way before,
+//! leaves (nails-enter's `guard` names where that falls short).
 
 use crate::power::{self, Real};
 use nails_enter::guard::{self, End, Seen};

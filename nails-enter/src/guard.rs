@@ -25,6 +25,22 @@
 //! shutdown does not leave. Its decision ([`decide`]) is a function of what
 //! it saw. When an unload fails, or leaves an image loaded, the guard powers
 //! off: the image's RAM disk holds the keys by then.
+//!
+//! What the guard does not cover:
+//!
+//! - A guard armed by logind alone. While a delay inhibitor is held (any
+//!   user may hold one; the entry refuses only blocking ones), logind
+//!   reports `PreparingForShutdown` before systemd stops anything, for up to
+//!   its `InhibitDelayMaxSec`. An armed guard that then gets no answer once,
+//!   or a SIGTERM, leaves before the shutdown has begun, and the image stays
+//!   loaded if that delayed shutdown then never starts (logind restarted or
+//!   crashed in the delay): two faults, and none an unprivileged user can
+//!   cause.
+//! - A soft-reboot. It keeps the running kernel, and with it the loaded
+//!   image; a guard armed by its stopping system leaves. Only root can start
+//!   one past logind while logind holds the entry's reboot (on PID 1
+//!   directly); one logind takes first refuses the entry's reboot, and the
+//!   program unloads.
 
 use std::io;
 use std::time::Duration;
