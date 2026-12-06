@@ -7,7 +7,7 @@ use crate::finish::{Ended, Machine, finish};
 use crate::tests_child::{child, is_child, tool};
 use nails_enter::guard::{ARM_WITHIN, Act, POLL, decide, watch};
 use nails_teardown::whole_root::tools::Outcome;
-use rustix::process::{Signal, getpid, kill_process_group, setpgid};
+use rustix::process::{Signal, getpid, kill_process, kill_process_group, setpgid};
 use std::cell::{Cell, RefCell};
 
 fn never() -> Option<bool> {
@@ -333,6 +333,50 @@ fn a_guard_that_writes_another_byte_or_cannot_start_is_refused() {
     );
 }
 
+/// Wait until `guard` is in the state `what` names, without taking that
+/// state from it.
+fn wait_until(guard: &Child, what: WaitIdOptions) {
+    let pid = WaitId::Pid(Pid::from_child(guard));
+    let seen = waitid(pid, what | WaitIdOptions::NOWAIT).expect("its state");
+    assert!(seen.is_some(), "{what:?}");
+}
+
+/// Send `signal` to the started `guard` alone.
+fn signal(guard: &Child, signal: Signal) {
+    kill_process(Pid::from_child(guard), signal).expect("the signal sent");
+}
+
+/// A started guard is alive while it runs, gone while it is stopped (and
+/// alive again once continued), and gone once it ended: as a zombie, which
+/// the look reaps, and after that.
+#[test]
+fn a_guard_that_ended_or_is_stopped_is_not_alive() {
+    let (_dir, guard) = fake(&format!("{}; exec sleep 30 >/dev/null", ready()));
+    let mut guard = start(guard, REPORT_WITHIN).expect("it reported in");
+    assert!(alive(&mut guard), "it runs");
+    signal(&guard, Signal::STOP);
+    wait_until(&guard, WaitIdOptions::STOPPED);
+    assert!(!alive(&mut guard), "a stopped guard cannot unload");
+    assert!(!alive(&mut guard), "the look leaves the stop to be seen again");
+    signal(&guard, Signal::CONT);
+    wait_until(&guard, WaitIdOptions::CONTINUED);
+    assert!(alive(&mut guard), "a continued guard runs again");
+    signal(&guard, Signal::KILL);
+    wait_until(&guard, WaitIdOptions::EXITED);
+    assert!(!alive(&mut guard), "a zombie is gone");
+    assert!(!alive(&mut guard), "and stays gone once the look reaped it");
+    assert!(guard.try_wait().expect("its status").is_some(), "the look reaped it");
+}
+
+/// A guard that ends of itself right after its report is gone too.
+#[test]
+fn a_guard_that_ends_after_its_report_is_not_alive() {
+    let (_dir, guard) = fake(&ready());
+    let mut guard = start(guard, REPORT_WITHIN).expect("it reported in");
+    wait_until(&guard, WaitIdOptions::EXITED);
+    assert!(!alive(&mut guard));
+}
+
 #[test]
 fn the_report_comes_only_from_a_group_of_its_own_and_ends_the_pipe() {
     let output = child("guard::tests::child_reports_in", "");
@@ -402,14 +446,30 @@ fn child_signals() {
 }
 
 /// The end of `activate` with the guard a fake started for real ([`start`])
-/// and every other act recorded only. The fake marks a file and reports in;
-/// the load checks that the guard reported in and still runs.
+/// and looked at for real ([`alive`]), and every other act recorded only.
+/// The fake marks a file and reports in; the load checks that the guard
+/// reported in and still runs. With `ending`, the act named there sends the
+/// guard that signal and waits until it took it.
 struct Race<'a> {
     cancel: &'a Cancel,
     guard: &'a Path,
     mark: &'a Path,
     started: Option<Child>,
     acts: Vec<&'static str>,
+    ending: Option<(&'static str, Signal)>,
+}
+
+impl Race<'_> {
+    fn act(&mut self, act: &'static str) {
+        self.acts.push(act);
+        let Some((at, sent)) = self.ending else { return };
+        let Some(guard) = self.started.as_ref().filter(|_| at == act) else { return };
+        signal(guard, sent);
+        let what =
+            if sent == Signal::STOP { WaitIdOptions::STOPPED } else { WaitIdOptions::EXITED };
+        wait_until(guard, what);
+        self.ending = None;
+    }
 }
 
 impl Machine for Race<'_> {
@@ -417,7 +477,7 @@ impl Machine for Race<'_> {
         self.cancel.is_set()
     }
     fn kill_shells(&mut self) {
-        self.acts.push("kill");
+        self.act("kill");
     }
     fn start_guard(&mut self) -> io::Result<()> {
         self.acts.push("guard");
@@ -425,6 +485,10 @@ impl Machine for Race<'_> {
         guard.arg(self.mark);
         self.started = Some(start(guard, REPORT_WITHIN)?);
         Ok(())
+    }
+    fn guard_alive(&mut self) -> bool {
+        self.acts.push("alive");
+        self.started.as_mut().is_some_and(alive)
     }
     fn load(&mut self) -> io::Result<()> {
         let runs = self.started.as_mut().map(|guard| guard.try_wait().expect("its status"));
@@ -437,7 +501,7 @@ impl Machine for Race<'_> {
         self.acts.push("zero");
     }
     fn unbind_network(&mut self) -> io::Result<()> {
-        self.acts.push("unbind");
+        self.act("unbind");
         Ok(())
     }
     fn reboot(&mut self) -> Outcome {
@@ -478,7 +542,14 @@ fn race(cancel: &Cancel) -> (usize, usize) {
     let (mut handed, mut refused) = (0, 0);
     for at in 0..RACES {
         let mark = dir.path().join(format!("reported-{at}"));
-        let mut m = Race { cancel, guard: &guard, mark: &mark, started: None, acts: Vec::new() };
+        let mut m = Race {
+            cancel,
+            guard: &guard,
+            mark: &mark,
+            started: None,
+            acts: Vec::new(),
+            ending: None,
+        };
         match finish(&mut m) {
             Ended::Handed => handed += 1,
             Ended::Refused(why) => {
@@ -535,5 +606,46 @@ fn child_races_with_the_hangup_handled() {
         signal_hook::flag::register(signal_hook::consts::SIGHUP, sink).expect("a handler");
         let (handed, refused) = race(&cancel);
         assert_eq!(handed + refused, RACES);
+    }
+}
+
+/// The end with a guard started and looked at for real, killed (as root or
+/// the OOM killer would) or stopped after its report: at the first kill,
+/// the look before the load stops the end with nothing loaded; at the
+/// unbind, after the load, the look before the reboot call stops it and
+/// unloads. Neither asks for the reboot.
+#[test]
+fn a_guard_killed_or_stopped_after_its_report_stops_the_end() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let body = format!(": > \"$1\" && {} && exec sleep 30 >/dev/null", ready());
+    let guard = tool(dir.path(), "guard", &body);
+    let mark = dir.path().join("reported");
+    let cancel = Cancel::default();
+    for (at, sent) in [
+        ("kill", Signal::KILL),
+        ("kill", Signal::STOP),
+        ("unbind", Signal::KILL),
+        ("unbind", Signal::STOP),
+    ] {
+        let ending = Some((at, sent));
+        let mut m = Race {
+            cancel: &cancel,
+            guard: &guard,
+            mark: &mark,
+            started: None,
+            acts: Vec::new(),
+            ending,
+        };
+        let ended = finish(&mut m);
+        let case = format!("{at} {sent:?}");
+        let Ended::Refused(why) = ended else { panic!("{case}: {ended:?}") };
+        assert!(why.text.contains("the unload guard ended or was stopped"), "{case}: {}", why.text);
+        let before = if at == "kill" {
+            vec!["guard", "kill", "alive"]
+        } else {
+            vec!["guard", "kill", "alive", "load", "zero", "unbind", "kill", "alive"]
+        };
+        assert_eq!(m.acts, [before, vec!["unload"]].concat(), "{case}");
+        end(m.started.take().expect("a started guard"));
     }
 }

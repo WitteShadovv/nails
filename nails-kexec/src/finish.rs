@@ -13,13 +13,17 @@
 //! 2. the operator's interactive shells are killed with SIGKILL, the newest
 //!    first, so that none writes its history at the shutdown's SIGHUP (the
 //!    kept history check holds only because of this);
-//! 3. the final load, after which the RAM disk's memory file, keys and all,
+//! 3. a look at the guard: one that has ended or is stopped refuses the
+//!    entry with nothing loaded;
+//! 4. the final load, after which the RAM disk's memory file, keys and all,
 //!    is overwritten with zeros, loaded or not;
-//! 4. every network function is let go, after everything that needs the
+//! 5. every network function is let go, after everything that needs the
 //!    network: a card still receiving would write into the session's memory
 //!    once the next kernel's driver turns bus mastering back on;
-//! 5. the shells are killed again, right before
-//! 6. logind's reboot that kexecs.
+//! 6. the shells are killed again;
+//! 7. a look at the guard again, which refuses the entry and unloads when
+//!    the guard has ended or is stopped, right before
+//! 8. logind's reboot that kexecs.
 //!
 //! The guard comes before the first kill. Killing the shell that leads the
 //! terminal's session makes the kernel hang up the terminal, and the hangup
@@ -53,6 +57,9 @@ pub trait Machine {
     fn kill_shells(&mut self);
     /// Start the unload guard and wait for it to report in.
     fn start_guard(&mut self) -> io::Result<()>;
+    /// Whether the guard started still runs: it has not ended, and it is not
+    /// stopped.
+    fn guard_alive(&mut self) -> bool;
     /// Load the kernel with the RAM disk and the command line.
     fn load(&mut self) -> io::Result<()>;
     /// Overwrite the RAM disk's memory file with zeros.
@@ -98,6 +105,9 @@ pub fn finish(m: &mut impl Machine) -> Ended {
     if m.cancelled() {
         return back(m, stopped("stopped by a signal"));
     }
+    if !m.guard_alive() {
+        return back(m, stopped("the unload guard ended or was stopped before the load"));
+    }
     let loaded = m.load();
     m.zero_ram_disk();
     if let Err(e) = loaded {
@@ -113,6 +123,9 @@ pub fn finish(m: &mut impl Machine) -> Ended {
         return back(m, stopped("stopped by a signal"));
     }
     m.kill_shells();
+    if !m.guard_alive() {
+        return back(m, stopped("the unload guard ended or was stopped before the restart"));
+    }
     match m.reboot() {
         Outcome::Done | Outcome::Unknown => Ended::Handed,
         Outcome::Refused => back(m, stopped("logind refused the restart")),

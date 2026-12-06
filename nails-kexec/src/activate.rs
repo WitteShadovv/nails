@@ -22,6 +22,7 @@ use rustix::fd::AsFd;
 use std::fs::File;
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
+use std::process::Child;
 
 /// The hidden system's init and its power-off hook, as a NixOS system
 /// installed for the entry has them.
@@ -317,13 +318,14 @@ fn session_id() -> io::Result<[u8; 16]> {
     Ok(id)
 }
 
-/// The running system's side of the end.
+/// The running system's side of the end, with the guard once it started.
 struct Real<'a> {
     cancel: &'a Cancel,
     kernel: &'a File,
     initrd: &'a File,
     cmdline: &'a str,
     busctl: &'a Path,
+    guard: Option<Child>,
 }
 
 impl Machine for Real<'_> {
@@ -334,7 +336,11 @@ impl Machine for Real<'_> {
         drop(nails_teardown::shells::kill_interactive_shells_newest_first());
     }
     fn start_guard(&mut self) -> io::Result<()> {
-        guard::spawn()
+        self.guard = Some(guard::spawn()?);
+        Ok(())
+    }
+    fn guard_alive(&mut self) -> bool {
+        self.guard.as_mut().is_some_and(guard::alive)
     }
     fn load(&mut self) -> io::Result<()> {
         load::load(self.kernel, self.initrd, self.cmdline)
@@ -447,6 +453,7 @@ fn enter(origin: &Path, wanted: Option<&str>) -> Result<Ended, Refusal> {
         initrd: &ram_disk,
         cmdline: &cmdline,
         busctl: &busctl,
+        guard: None,
     };
     Ok(finish::finish(&mut machine))
 }
