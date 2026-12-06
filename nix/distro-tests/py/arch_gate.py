@@ -19,10 +19,11 @@ differs is what Arch is:
   holds the decoy's boot after a session to the SELinux booleans the decoy
   had, this one holds it to the kernel's security state a session could
   change: the module list, the lockdown mode and Yama's ptrace scope. In place
-  of the denials, the kernel log of every boot is judged whole
-  (:meth:`ArchGate.judge_denials`): no record lost, every marker in it, no
-  notice of a suppressed record from the gate's first marker on, and no gap
-  in the audit serial numbers;
+  of the denials, the kernel log of every boot is judged whole as far as the
+  gate reads it (:meth:`ArchGate.judge_denials`): no record lost, every marker
+  in it, no notice of a suppressed record from the gate's first marker on,
+  and no gap in the audit serial numbers. Of a hidden session the gate reads
+  that log up to the session's leave marker only, as the Fedora gate does;
 - the decoy is prepared as ``docs/decoy-requirements.md`` asks of any decoy
   (what NAILS enforces, and the lid switch), in the way arch-boxes needs it:
   the journal volatile (check refuses the stock persistent one first), the
@@ -802,11 +803,15 @@ class ArchGate(fg.Gate):
 
     def judge_denials(self) -> None:
         """No mandatory access control runs on Arch, so there is no denial
-        to count: the kernel log of every boot is judged whole instead. No
-        record lost, every marker in it, from the first marker on every
-        audit record's serial number and no notice that the kernel
-        suppressed or lost a record, so that what the gate reads of the kernel
-        log is all of it."""
+        to count: the kernel log of every boot is judged whole instead, as far
+        as the gate reads it. No record lost, every marker in it, from the
+        first marker on every audit record's serial number and no notice that
+        the kernel suppressed or lost a record, so that what the gate reads of
+        the kernel log is all of it up to its last read. Of a hidden session
+        that read is at its leave marker: the power-off that ends the session
+        clears the hidden kernel's log before the gate could read past it, and
+        those records never reach the decoy disk, so what the kernel logs from
+        that marker on is not judged."""
         for boot in self.boots:
             records = list(boot["records"].values())
             dropped = boot["dropped"] or sg.gaps(sorted(boot["records"]))
