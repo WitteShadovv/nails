@@ -25,7 +25,12 @@
 //! by the unit's name: an action fires only when its unit stops, fails,
 //! succeeds, restarts or has a job that times out, so it can fire only on a
 //! unit that runs, or one PID 1 starts during the switch by itself
-//! ([`started`]). systemd's own reboot, kexec and halt units, and its
+//! ([`started`]). A start the switch asks of a unit that is active,
+//! reloading or refreshing PID 1 drops, and with it what only that start
+//! would pull in. A start of a unit that is activating, deactivating or in
+//! maintenance, or that has a job queued, PID 1 keeps, and it pulls in
+//! again what that unit requires, wants, binds to or upholds
+//! ([`start_dropped`]). systemd's own reboot, kexec and halt units, and its
 //! measured boot steps where the machine did not boot measured, are
 //! inactive and nothing the switch starts pulls them in, so they pass, as
 //! will a unit a later systemd adds; a measured boot step that runs, whose
@@ -214,6 +219,28 @@ fn runs(unit: &[(&str, &str)]) -> bool {
     !matches!(value(unit, "ActiveState"), Some("inactive" | "failed"))
 }
 
+/// Whether `unit` is active, reloading or refreshing: the states in which
+/// PID 1 counts a start of the unit as done already, and drops its job
+/// (`job_type_is_redundant`, `UNIT_IS_ACTIVE_OR_RELOADING`). systemd 257
+/// added refreshing. No other state counts so: not activating, deactivating
+/// or maintenance.
+fn active_or_reloading(unit: &[(&str, &str)]) -> bool {
+    matches!(
+        value(unit, "ActiveState"),
+        Some("active" | "reloading" | "refreshing")
+    )
+}
+
+/// Whether PID 1 drops a start of `unit` that the switch asks for, and with
+/// it what only that start would pull in: the unit is active, reloading or
+/// refreshing ([`active_or_reloading`]) and has no job queued. PID 1 keeps a
+/// start of a unit with a stop job queued, which the start conflicts with,
+/// and the listing does not say what kind of job a unit has queued: a unit
+/// with any job queued counts as one whose start PID 1 keeps.
+fn start_dropped(unit: &[(&str, &str)]) -> bool {
+    active_or_reloading(unit) && value(unit, "Job").unwrap_or_default().trim().is_empty()
+}
+
 /// Whether PID 1 restarts `unit` by itself where it ends: a service whose
 /// `Restart=` is anything but `no`.
 fn restarts_by_itself(unit: &[(&str, &str)]) -> bool {
@@ -235,9 +262,12 @@ enum Step {
 /// yet and is started so, or one that runs and restarts by itself, starts
 /// with it ([`START_EDGES`]). A restart restarts in turn the units that
 /// run and require the restarted one, or are part of it ([`RESTART_EDGES`]).
-/// A unit that runs already is not started again: PID 1 drops its start job,
-/// and with it the units only that job would pull in. A unit the listing
-/// does not have is the error: nothing could be told of it.
+/// A start of a unit that is active, reloading or refreshing, with no job
+/// queued, pulls nothing in: PID 1 drops it, and with it the units only that
+/// start would pull in ([`start_dropped`]). A start of a unit in any other
+/// state pulls in what the unit starts, one that is activating, deactivating
+/// or in maintenance too: PID 1 keeps that start. A unit the listing does
+/// not have is the error: nothing could be told of it.
 fn started<'a>(
     units: &BTreeMap<&'a str, &'a [(&'a str, &'a str)]>,
 ) -> std::result::Result<BTreeMap<&'a str, String>, String> {
@@ -282,7 +312,7 @@ fn started<'a>(
             Step::Start if starts.contains_key(id) => false,
             Step::Start => {
                 starts.insert(id, why);
-                !runs(unit)
+                !start_dropped(unit)
             }
             Step::Restart => runs(unit) && restarts.insert(id),
         };
@@ -349,7 +379,8 @@ fn fires(
 /// Why a failed job of a unit `soft-reboot.target` requires could fail the
 /// switch's before its last step runs, or `None`: following what it
 /// requires, needs active or binds to ([`REQUIREMENT_EDGES`]) through every
-/// unit that is not active (a start job of an active one PID 1 drops), no
+/// unit that is not active, reloading or refreshing (a start job of such a
+/// unit PID 1 drops, [`active_or_reloading`]), no
 /// unit but the switch's own (`soft-reboot.target`, its last step and
 /// [`SWITCH_TARGETS`]) may be reached, and none of those may conflict with
 /// another unit, whose failed stop would fail their start. Each failure
@@ -379,7 +410,7 @@ fn requirement<'a>(
         if !seen.insert(id) {
             continue;
         }
-        if matches!(value(unit, "ActiveState"), Some("active" | "reloading")) {
+        if active_or_reloading(unit) {
             continue;
         }
         if !own(id) {
