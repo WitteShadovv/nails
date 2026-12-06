@@ -178,6 +178,7 @@ fn ordinary_definitions_name_nothing() {
         "{ system.nixos.label = \"data\"; users.users.data.name = \"data\"; }",
         "{ imports = [ ./let/in.nix ./with/data.nix ]; }",
         "{ boot.initrd.luks.devices = { };\n  data = 1; }",
+        "{ boot.initrd.luks.devices = { ${\"a\"} = { }; };\n  data = 1; }",
         "{ x = with lib; [ data ]; }",
     ] {
         assert_eq!(names(text), [], "{text}");
