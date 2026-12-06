@@ -2937,12 +2937,13 @@ of this changelog for that version becomes the release notes word for word, and
   ends (the cause is not confirmed). In one run of the tests that was the root's ext4 on NixOS in 70
   of the 81 sessions that ended in a power-off (the 11 that wrote nothing all ended in an
   emergency), the root's and `/boot`'s ext4 and the ESP's first sector on Ubuntu 24.04 and 26.04,
-  and the ESP's first sector alone on Debian 13 and Fedora 44. (2) On Arch's btrfs root, blocks the
-  oracle cannot attribute, in the smoke scenario, measured while sessions still went back to the
-  decoy. A disk the session mounts and writes itself takes those writes too. Besides, the switch
-  itself writes what the decoy's own stop jobs write at a plain soft-reboot (`random-seed`, `wtmp`),
-  stamped with the activation's time; dhcpcd's lease and `/etc/resolv.conf` where it binds a lease
-  then; and an activation with a hidden NixOS configuration (`--nixos-flake`) writes the decoy's
+  and the ESP's first sector alone on Debian 13, Fedora 44 and Fedora 45, and the first 4 KiB of
+  the ESP on Arch's arch-boxes image. (2) On Arch's btrfs root, blocks the oracle cannot attribute:
+  424 KiB in eight ranges at the power-off of the smoke scenario's first session. A disk the
+  session mounts and writes itself takes those writes too. Besides, the switch itself writes what
+  the decoy's own stop jobs write at a plain soft-reboot (`random-seed`, `wtmp`), stamped with the
+  activation's time; dhcpcd's lease and `/etc/resolv.conf` where it binds a lease then; and an
+  activation with a hidden NixOS configuration (`--nixos-flake`) writes the decoy's
   `/nix/var/nix` (its store database's `db.sqlite-shm`, `temproots`). In the unattended-upgrades
   scenario on Debian 13 and Ubuntu, which holds an apt run across the switch, the switch also writes
   apt's stamps in `/var/lib/apt/periodic`, which a plain soft-reboot of that decoy does not.
