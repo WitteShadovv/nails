@@ -73,3 +73,13 @@ fn with_every_network_function_let_go_the_list_is_returned() {
     }
     assert_eq!(unbind_all(&devices).expect("nothing bound"), Vec::<String>::new());
 }
+
+#[test]
+fn a_driver_link_that_does_not_resolve_is_an_error_not_an_unbound_card() {
+    let dir = tree();
+    let function = dir.path().join("devices/0000:00:09.0");
+    std::fs::create_dir_all(&function).expect("mkdir");
+    std::fs::write(function.join("class"), "0x020000\n").expect("write");
+    symlink("driver", function.join("driver")).expect("a link to itself");
+    assert!(bound(&dir.path().join("devices")).is_err());
+}

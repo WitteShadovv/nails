@@ -280,3 +280,16 @@ fn the_default_sector_size_and_the_performance_words_are_dropped() {
             .expect("a stack");
     assert_eq!(params(&stack.layers[0]), format!("aes-xts-plain64 {KEY} 0 0"));
 }
+
+#[test]
+fn a_device_mapper_name_that_does_not_read_refuses() {
+    let (dir, sys) = machine();
+    // A directory where dm-0's name should be: there, but unreadable.
+    let name = dir.path().join("devices/virtual/dm-0/dm/name");
+    std::fs::remove_file(&name).expect("unlink");
+    std::fs::create_dir(&name).expect("mkdir");
+    let table = format!("aes-xts-plain64 {KEY} 0 253:2 32");
+    let tables = tables(BTreeMap::from([("254:0", vec![crypt(59_968, &table)])]));
+    let refused = read(&sys, tables, dev("254:0")).err().expect("refused");
+    assert_eq!(refused.id, "stack-unreadable");
+}
