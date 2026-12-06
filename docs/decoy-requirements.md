@@ -1039,8 +1039,13 @@ logind.
   the blocks around it, on their line or a later one, unless it or the
   block it stands in is defined with the whole option path
   (`fileSystems."/x".label = "secrets";`, a new
-  `boot.initrd.luks.devices = { data = … };`). A path after them
-  (`/mnt/data`) still counts. It reads `let`, `in`, `with` and `inherit`
+  `boot.initrd.luks.devices = { data = … };`). Where the `;` that ends
+  such a reading stands in a quoted string (`inherit ({ a = "x;y"; })
+  a;`), not even that holds: the reading takes strings for code and code
+  for strings on that line and the lines after it, up to one with an odd
+  number of `"`, and passes a label or an entry there however it is
+  defined. A path after them (`/mnt/data`) still counts. It reads `let`,
+  `in`, `with` and `inherit`
   in any case, as a comment may write them, so a name such as `LET` or
   `WITH`, which Nix reads as a plain name, throws its reading of the block
   around it off.

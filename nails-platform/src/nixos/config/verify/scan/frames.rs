@@ -688,15 +688,17 @@ pub(super) fn indented_text(line: &[u8]) -> Option<Range<usize>> {
 /// `'` begins no `''`, so this one steps there too: from there on, both
 /// read alike. So each reading ends where a reading afresh ends.
 ///
-/// The readings of a line, made in its order, stand on at most twice as
-/// many bytes as it holds. A reading that stands on a byte past the end of
-/// every reading before it ends there or past it and takes the place of
-/// `farthest`, so no later reading does so on that byte. Short of that end,
-/// a reading stands on bytes only from its start to the first byte other
-/// than `'` and `\`, at the latest the `=` of the next value's definition,
-/// which no escape steps over (the byte before it is a blank or ends a
-/// name, never a `\`), so these stretches do not overlap. A reading that
-/// ends sooner (`''''`, `''\''`) leaves `farthest` as it is.
+/// The readings that share one `farthest`, made in the line's order, stand on
+/// at most twice as many bytes as the line holds. The code and the comments
+/// keep one each, so all the readings of a line stand on at most four times its
+/// bytes. A reading that stands on a byte past the end of every reading before
+/// it ends there or past it and takes the place of `farthest`, so no later
+/// reading does so on that byte. Short of that end, a reading stands on bytes
+/// only from its start to the first byte other than `'` and `\`, at the latest
+/// the `=` of the next value's definition, which no escape steps over (the byte
+/// before it is a blank or ends a name, never a `\`), so these stretches do not
+/// overlap. A reading that ends sooner (`''''`, `''\''`) leaves `farthest` as
+/// it is.
 fn indented_end(line: &[u8], from: usize, farthest: &mut Option<Read>) -> Option<usize> {
     let known = farthest.filter(|read| read.len == line.len() && read.from <= from);
     let mut at = from;
