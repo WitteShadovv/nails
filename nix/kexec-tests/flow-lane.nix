@@ -1,11 +1,14 @@
 # The flow cells: one NixOS test per entry of cells.json's `flows`, which
 # `py/nails_kexec/flow.py` runs. Each boots the decoy (flow-decoy.nix)
 # through OVMF from the flow disk, a control run and an entry run with the
-# volume's own nails-kexec, then a cold boot of the decoy.
+# volume's own nails-kexec, then a cold boot of the decoy. A cell marked
+# `session` types both runs' commands into an ssh login to the decoy itself,
+# with the decoy's test key.
 {
   pkgs,
   lane,
   disks,
+  decoy,
   python,
 }:
 let
@@ -27,6 +30,8 @@ let
           disk = "${disk}/disk.qcow2";
           layout = "${./layout.json}";
           inherit (flow) stack traffic;
+          session = flow.session or false;
+          ssh_key = "${decoy.sshKey}";
           tools = {
             debugfs = "${pkgs.e2fsprogs}/bin/debugfs";
             sfdisk = "${pkgs.util-linux}/bin/sfdisk";
