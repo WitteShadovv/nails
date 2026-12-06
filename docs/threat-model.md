@@ -738,14 +738,13 @@ The VM tests count the writes to the decoy disk from the host (the block-write
 oracle, see `nix/e2e-tests/README.md`). These writes remain after the switch
 into the hidden root:
 
-1. The power-off that ends every session writes the superblock and one journal
+1. The power-off that ends a session can write the superblock and a journal
    block of an ext4 filesystem the decoy keeps mounted read-write below the
    session: the final shutdown unmounts it, so the superblock's write time
-   dates the session's end. In one run of the tests that was the root's on
-   NixOS in 70 of the 81 sessions that ended in a power-off (the 11 that wrote
-   nothing all ended in an emergency), and the root's and `/boot`'s on Ubuntu
-   24.04 and 26.04. Debian 13's and Fedora 44's and 45's roots took no such
-   write.
+   dates the session's end. In the NixOS VM tests the oracle names these two
+   blocks of the root's filesystem in most sessions that end in a power-off,
+   not in every one. On Ubuntu 24.04 and 26.04 the root's and `/boot`'s took
+   such writes. Debian 13's and Fedora 44's and 45's roots took no such write.
 2. The same power-off writes the first sector of the ESP: on Debian 13,
    Ubuntu 24.04 and 26.04, Fedora 44 and 45, on Arch's arch-boxes image (its
    first 4 KiB there, the ESP behind systemd's GPT automount), and in

@@ -171,6 +171,38 @@ The decoy also has to be one the session can enter:
   policy too, without checking the domains. Fedora runs SELinux enforcing as
   it installs it, so there all of this applies; on the other families NAILS
   admits it applies only where a host was set up to run SELinux.
+- **No running unit whose action could end the switch in a reboot**
+  (`switch-units`). Activation refuses a unit with an action that reboots,
+  hands RAM to another kernel or halts by force while the unit runs, as its
+  stop at the switch, or its end while the switch runs, could take that
+  action and leave the hidden volume's key in RAM. systemd 258 and newer
+  ship two kinds of such units, which run only on some decoys:
+  - the measured boot steps, which run where the decoy booted measured (a
+    unified kernel image with a TPM), among them `systemd-pcrphase.service`,
+    `systemd-pcrphase-sysinit.service`, `systemd-pcrmachine.service`,
+    `systemd-pcrfs-root.service` and `systemd-pcrfs@*.service`, and from
+    systemd 262 `systemd-pcrosseparator.service` and
+    `systemd-pcrnvdone.service`, each with `FailureAction=reboot-force`. The
+    two `systemd-pcrphase` units extend the TPM again when they stop;
+  - `systemd-validatefs@*.service`, with `FailureAction=reboot-immediate`,
+    which runs for a partition other than the root that systemd's GPT
+    auto-discovery mounted, and for a mount with `x-systemd.validatefs` in its
+    options.
+
+  The check judges such a unit by whether it runs, not by whether its stop
+  can fail, so such a decoy is refused until each of them has a drop-in that
+  sets the action to `poweroff-force`. The refusal names one unit at a time.
+  `sudo systemctl edit --runtime <unit>` with
+
+  ```ini
+  [Unit]
+  FailureAction=poweroff-force
+  ```
+
+  keeps the drop-in in `/run` for the current boot, which the session's
+  power-off clears. `sudo systemctl edit <unit>` keeps it on the decoy disk,
+  where an examiner can read it. A decoy that did not boot measured and has
+  no such mount passes, as these units do not run there.
 
 This document lists what an amnesic decoy must look like, what NAILS enforces at
 pre-flight, and how to satisfy each requirement on the supported platforms. The

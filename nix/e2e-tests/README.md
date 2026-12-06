@@ -1513,9 +1513,13 @@ And no login or boot record file may shrink or go, as such a file only grows,
 SQLite's `-journal`, `-wal` and `-shm` files beside its two databases aside,
 which come and go as it writes; the records checks judge what is in them. The
 gate reads the names three times before it counts them as not read, which
-fails the comparison. The gate reads the kernel log up to the moment it asks
-for the power-off, so a denial logged during the power-off itself is not
-judged. In this driver, once auditd is off, the gate masks
+fails the comparison. Of a hidden session the gate reads the kernel log up to
+the session's leave marker, right before it asks for the power-off, and no
+further: the power-off clears that log before the gate could read past the
+marker, and its records never reach the decoy disk. So a denial or a lost
+record logged from the leave marker on, the session's end and its power-off
+included, is not judged, and the assertions on that marker's phase see only
+what was logged up to it. In this driver, once auditd is off, the gate masks
 `audit-rules.service`, which loads the image's rules at every start and with
 them one that keeps every process from being audited, and has the kernel
 record every program run from below `/run`, with the domain it runs in, and
@@ -1570,7 +1574,8 @@ one that does not reach it whole fails the run, but for the reads of the
 decoy's journal and of auditd's log, the largest, which are read again first
 as a part of the kernel log is. From the boot it counts from
 on, the kernel's log buffer holds 16 MiB (`log_buf_len=16M`, which the gate
-checks on the kernel command line of each boot) instead of the 256 KiB of
+checks on the kernel command line of each power cycle it starts, though not
+of the cold boot after a session) instead of the 256 KiB of
 Fedora's kernel, so that a part read again is still there: one switch of this
 variant logs about 100 KB of text.
 
@@ -1644,9 +1649,10 @@ cycle. What it does otherwise follows from Arch:
   must pass and name each module. The decoy's boot after each session must
   show the module list, the lockdown mode and Yama's ptrace scope as they
   were before the entry. In place of the denials, the kernel log of every
-  boot is judged whole: no record lost, every marker in it, no gap in the
-  audit serial numbers and no notice of a suppressed record from the gate's
-  first marker on;
+  boot is judged whole as far as the gate reads it, a hidden session's up to
+  its leave marker as in the Fedora gate: no record lost, every marker in it,
+  no gap in the audit serial numbers and no notice of a suppressed record
+  from the gate's first marker on;
 - auditd is installed but off on arch-boxes: check must name no auditd;
   locate-database is judged where the image has a locate;
 - the hidden volume is LUKS on a disk of its own, as the image ships

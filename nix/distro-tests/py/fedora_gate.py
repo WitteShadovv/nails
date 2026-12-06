@@ -96,7 +96,13 @@ boot after a session. In a boot before the first entry it is judged for
 NAILS's own denials only. From the gate's first marker on, the
 audit serial numbers of the boot must leave no gap between the two logs, and
 no phase may hold the kernel's notice of a lost record; what the boot's start
-lost before it is recorded. Each assertion is recorded with its outcome and
+lost before it is recorded. Of a hidden session the gate reads the kernel log
+up to the session's leave marker and no further: the power-off that ends the
+session clears that log before the gate could read past the marker, and its
+records never reach the decoy disk. So a denial or a lost record logged from
+the leave marker on, the session's end and its power-off included, is not
+judged, and the assertions on that marker's phase see only what was logged up
+to it. Each assertion is recorded with its outcome and
 the run goes on where it can, so one run says which assertions hold and which
 do not; ``<name>.json``, ``<name>.kmsg.txt`` and ``<name>.audit.log`` in the
 directory ``NAILS_GATE_OUT`` names hold them, and the run fails at its end

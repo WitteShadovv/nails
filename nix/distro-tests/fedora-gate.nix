@@ -15,8 +15,11 @@
 #                 SELinux enforcing, with the release binary and the locked
 #                 closure shared in
 #                 over 9p. It writes <image>-gate.json, every assertion with its
-#                 outcome, and <image>-gate.kmsg.txt, the whole kernel log of
-#                 each boot. It is defined once the image has a lock.
+#                 outcome, and <image>-gate.kmsg.txt, the kernel log of each
+#                 boot as far as the gate read it: a hidden session's up to
+#                 its leave marker, as the power-off that ends the session
+#                 clears the rest before the gate could read it. It is defined
+#                 once the image has a lock.
 #   <image>-gate-noda
 #                 the same scenario with the policy's dontaudit rules off
 #                 (semodule -DB before the reference boot), so that a denial
