@@ -90,7 +90,10 @@ Every denial and SELinux error is counted from the boot before NAILS ran, in
 both roots, from the kernel log and, while auditd runs on the stock decoy,
 from its log: one is new when it is NAILS's own, or when the reference boot,
 the decoy prepared and its first plain soft-reboot (each check aside), did
-not log its signature (``selinux_gate``). From the gate's first marker on, the
+not log its signature (``selinux_gate``). The start of a boot, before the
+gate's first marker in it, is judged so too where the boot is the decoy's cold
+boot after a session. In a boot before the first entry it is judged for
+NAILS's own denials only. From the gate's first marker on, the
 audit serial numbers of the boot must leave no gap between the two logs, and
 no phase may hold the kernel's notice of a lost record; what the boot's start
 lost before it is recorded. Each assertion is recorded with its outcome and
@@ -3302,12 +3305,21 @@ class Gate:
         return found
 
     def judge_denials(self) -> None:
-        """Every phase NAILS ran in, in both roots, holds no new denial, and
-        no phase holds a denial of NAILS's own; the kernel lost no record, and
-        no audit record of the boot reached neither log."""
+        """Every phase NAILS ran in, in both roots, and the start of each boot
+        after the first entry, the decoy's cold boot after a session's
+        power-off, hold no new denial, and no phase holds a denial of NAILS's
+        own; the kernel lost no record, and no audit record of the boot
+        reached neither log."""
         known = self.baseline()
         self.facts["baseline-signatures"] = sorted(known)
+        entered = False
         for boot in self.boots:
+            # A boot after the one NAILS first entered from starts as the
+            # decoy's cold boot after a session's power-off.
+            after_entry = entered
+            entered = entered or any(
+                str(m["label"]).startswith("enter-") for m in boot["markers"]
+            )
             records = list(boot["records"].values())
             dropped = boot["dropped"] or sg.gaps(sorted(boot["records"]))
             self.where = f"boot {boot['why']}"
@@ -3327,8 +3339,7 @@ class Gate:
                 int(r["serial"]) for r in audit
             }
             # From the first marker on, after the gate lifted printk's rate
-            # limit: what the boot's start lost there, before NAILS ran, is
-            # recorded only.
+            # limit: what the boot's start lost before it is recorded only.
             first = markers[0]
             later = sg.audit_serials(
                 r["msg"] for r in records if int(r["seq"]) > int(first["seq"])
@@ -3361,9 +3372,9 @@ class Gate:
                 name = label or "the boot's start"
                 boot.setdefault("phases", []).append({"label": name, **found})
                 if label is None:
-                    # Before the gate's first marker, before NAILS ran and
-                    # before the gate could lift printk's rate limit in this
-                    # boot: what the boot's start lost is recorded.
+                    # Before the gate's first marker, before the gate could
+                    # lift printk's rate limit in this boot: what the boot's
+                    # start lost is recorded.
                     self.facts[f"lost-at-the-boots-start-{boot['why']}"] = found[
                         "suppressed"
                     ]
@@ -3375,13 +3386,19 @@ class Gate:
                     )
                 new = found["new"]
                 where = f"{'marker ' + label if label else name}"
-                if label is None or label in labels:
+                # The start of a boot before the first entry is the decoy's
+                # own, before any session: only NAILS's denials count there.
+                # The start of a later boot is the decoy's cold boot after a
+                # session, judged as every phase is, against the baseline,
+                # which holds the reference boot's start.
+                if (label is None and not after_entry) or label in labels:
                     new = [a for a in new if a["source"] == "nails"]
                 elif self.settings.get("dontaudit") is False:
                     # Without the dontaudit rules the policy's quiet denials of
                     # every program show: those of NAILS are judged, the others
-                    # recorded.
-                    self.facts.setdefault("noda-other-new", {})[where] = [
+                    # recorded, a boot's start under the boot's name.
+                    key = where if label else f"{where} ({boot['why']})"
+                    self.facts.setdefault("noda-other-new", {})[key] = [
                         f"{a['signature']} ({a['why']}, {a['log']} log)"
                         for a in new
                         if a["source"] != "nails"
