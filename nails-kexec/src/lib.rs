@@ -27,9 +27,9 @@
 //!      bytes read past the cache; then the configuration, with the keys,
 //!      appended to the RAM disk, and the kernel's ring buffer emptied;
 //!   9. the end ([`finish`]): the unload guard started and its report
-//!      awaited, the operator's shells killed, the final load, every network
-//!      function let go, the shells killed again, and logind asked for the
-//!      reboot that kexecs.
+//!      awaited, the operator's shells killed, the guard looked at, the final
+//!      load, every network function let go, the shells killed again, the
+//!      guard looked at again, and logind asked for the reboot that kexecs.
 //! - `activate --cancel` unloads a kernel left loaded.
 //! - `deactivate` asks systemd to power off; `emergency` powers off at once
 //!   after a sync bounded to about a second ([`power`]).

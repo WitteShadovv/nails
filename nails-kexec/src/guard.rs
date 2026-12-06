@@ -26,6 +26,15 @@
 //! the spawn still reported success. `activate` ignores SIGHUP for this
 //! ([`crate::Cancel`]), which the child inherits; the report is the proof.
 //!
+//! The report proves that the guard ran then. `activate` keeps the started
+//! guard and looks at it twice more ([`alive`]): right before the load,
+//! where a guard that has ended or is stopped refuses the entry with
+//! nothing loaded, and right before the reboot call, where it refuses the
+//! entry and unloads, or powers off when the unload fails. A guard killed
+//! (by root or the OOM killer) or stopped after its report is caught at the
+//! next of those looks; after the last one nothing looks at it again
+//! (nails-enter's `guard` names what that leaves).
+//!
 //! What it sees ([`seen`]) starts from systemd's own state: a system that is
 //! stopping is shutting down, whatever logind still answers. logind is
 //! stopped early in the shutdown, often before the guard's next look after
@@ -64,6 +73,7 @@ use nails_enter::guard::{self, End, Seen};
 use nails_enter::{load, logind, memfd};
 use nails_teardown::whole_root::tools;
 use rustix::event::{PollFd, PollFlags, Timespec};
+use rustix::process::{Pid, WaitId, WaitIdOptions, waitid};
 use std::fs::File;
 use std::io::{self, PipeReader, Read};
 use std::os::unix::process::CommandExt;
@@ -82,11 +92,30 @@ pub const READY: u8 = b'+';
 pub const REPORT_WITHIN: Duration = Duration::from_secs(5);
 
 /// Start the guard from this process's own file and wait for its report
-/// ([`start`]).
-pub fn spawn() -> io::Result<()> {
+/// ([`start`]). Returns the started guard, which `activate` keeps to look
+/// at again ([`alive`]).
+pub fn spawn() -> io::Result<Child> {
     let mut guard = Command::new(memfd::SELF_EXE);
     guard.arg0("copy").arg("guard");
-    start(guard, REPORT_WITHIN).map(drop)
+    start(guard, REPORT_WITHIN)
+}
+
+/// Whether the started `guard` still runs: it has not ended, and it is not
+/// stopped. A guard that ended is reaped here if it was not before, and
+/// reads as ended from then on; one stopped (SIGSTOP, from root) cannot
+/// unload, so it counts as gone too. An error reads as gone. The stop is
+/// looked at without taking it (`WNOWAIT`), and only while the guard is
+/// unreaped, so its pid is still the guard's.
+pub fn alive(guard: &mut Child) -> bool {
+    match guard.try_wait() {
+        Ok(None) => {}
+        Ok(Some(_)) | Err(_) => return false,
+    }
+    let stopped = waitid(
+        WaitId::Pid(Pid::from_child(guard)),
+        WaitIdOptions::STOPPED | WaitIdOptions::NOHANG | WaitIdOptions::NOWAIT,
+    );
+    matches!(stopped, Ok(None))
 }
 
 /// Start `guard` in a process group of its own, with `/dev/null` for its

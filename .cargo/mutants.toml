@@ -121,6 +121,11 @@ exclude_re = [
     'nails-init/src/hook\.rs:\d+:\d+: replace \| with \^ in same_binary$',
     'nails-init/src/posture\.rs:\d+:\d+: replace \| with \^ in refuse_masks$',
 
+    # The kexec entry's look at its unload guard calls waitid with `STOPPED |
+    # NOHANG | NOWAIT`, three distinct bits (WSTOPPED, WNOHANG, WNOWAIT), so
+    # `^` in place of either `|` passes the same options.
+    'nails-kexec/src/guard\.rs:\d+:\d+: replace \| with \^ in alive$',
+
     # --- Near-equivalent ---
 
     # The byte compare of the hidden root's copies of nails-init opens the
