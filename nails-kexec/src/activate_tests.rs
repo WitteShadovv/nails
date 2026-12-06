@@ -321,3 +321,26 @@ fn the_real_machine_looks_at_the_guard_it_started() {
     started.wait().expect("reaped");
     assert!(!machine.guard_alive(), "it ended");
 }
+
+/// The RAM disk is overwritten with zeros when it goes out of scope, on a
+/// plain way out and while a panic unwinds.
+#[test]
+fn the_ram_disk_is_zeroed_on_every_way_out_a_panic_included() {
+    for unwinds in [false, true] {
+        let file = nails_enter::memfd::create().expect("a memory file");
+        (&file).write_all(b"nails.conf: crypt THE-VOLUME-KEY").expect("write");
+        let seen = file.try_clone().expect("a second descriptor");
+        let held = Wiped(file);
+        assert_eq!(held.metadata().expect("its size").len(), 32, "it reads through");
+        if unwinds {
+            let unwound = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
+                let _held = held;
+                panic!("a panic in the end");
+            }));
+            assert!(unwound.is_err());
+        } else {
+            drop(held);
+        }
+        assert_eq!(seen.metadata().expect("its size").len(), 0, "unwinds: {unwinds}");
+    }
+}

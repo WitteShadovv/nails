@@ -318,6 +318,35 @@ fn session_id() -> io::Result<[u8; 16]> {
     Ok(id)
 }
 
+/// The RAM disk's memory file, overwritten with zeros when it goes out of
+/// scope, since the configuration appended to it holds the keys. The end
+/// ([`finish`]) and the steps between the close and the end zero it on each
+/// of their ways out already; this covers any way out of `enter` they do not
+/// reach, the unwinding of a panic among them (the binary unwinds). A second
+/// overwrite of an emptied file writes nothing.
+struct Wiped(File);
+
+impl Drop for Wiped {
+    fn drop(&mut self) {
+        match initrd::zero(&self.0) {
+            Ok(()) | Err(_) => {}
+        }
+    }
+}
+
+impl std::ops::Deref for Wiped {
+    type Target = File;
+    fn deref(&self) -> &File {
+        &self.0
+    }
+}
+
+impl std::ops::DerefMut for Wiped {
+    fn deref_mut(&mut self) -> &mut File {
+        &mut self.0
+    }
+}
+
 /// The running system's side of the end, with the guard once it started.
 struct Real<'a> {
     cancel: &'a Cancel,
@@ -391,7 +420,8 @@ fn enter(origin: &Path, wanted: Option<&str>) -> Result<Ended, Refusal> {
     kernel::check_lockdown(read_opt("/sys/kernel/security/lockdown")?.as_deref())?;
     let k = kernel::profile_kernel(root.as_fd(), wanted)?;
     let found = resolve(&root, &sys, &k, &stack.layers, stack.disk)?;
-    let mut ram_disk = initrd::first(&init, &found.files).map_err(unreadable("the RAM disk"))?;
+    let mut ram_disk =
+        Wiped(initrd::first(&init, &found.files).map_err(unreadable("the RAM disk"))?);
     drop(found.files);
     let cmdline = nails_fence::cmdline::compose(
         &read("/proc/cmdline")?,
