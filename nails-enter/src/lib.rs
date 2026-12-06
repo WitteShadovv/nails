@@ -51,6 +51,7 @@
 //! | the initramfs format: "newc" cpio archives, one after another, unpacked by the kernel into its root file system | [`cpio`], [`initrd`] | `Documentation/driver-api/early-userspace/buffer-format.rst`, unchanged since Linux 2.6 |
 //! | `finit_module(2)` with `MODULE_INIT_COMPRESSED_FILE`, which nails-init passes for a compressed module | [`initrd`] | stable ABI since Linux 5.17, with `CONFIG_MODULE_DECOMPRESS` |
 
+#![cfg_attr(test, allow(unsafe_code))]
 #![cfg_attr(
     not(test),
     deny(
