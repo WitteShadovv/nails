@@ -305,8 +305,8 @@ def _login(machine: Any, inputs: Inputs, first: tuple[str, ...]) -> list[str]:
 
 def _watch_stopping(machine: Any) -> None:
     """Start the watch that marks ``stopping`` in the kernel log at the first
-    ``stopping`` that ``systemctl is-system-running`` answers: a few
-    milliseconds after logind takes the reboot."""
+    ``stopping`` that ``systemctl is-system-running`` answers: within a poll
+    of 50 ms and one ``systemctl`` call after logind takes the reboot."""
     _detached(
         machine,
         "kexec-flow-stopping",
@@ -318,11 +318,11 @@ def _watch_stopping(machine: Any) -> None:
 
 def _watch_guard(machine: Any) -> None:
     """Start the watch that marks the unload guard's start in the kernel
-    log (:func:`session.guard_mark`): once it finds the guard running (its
+    log (:data:`session.GUARD`): once it finds the guard running (its
     command line is ``copy guard``), the guard's start time from its
     ``stat`` and the uptime then, both on the clock of ``/proc/uptime``.
     The guard runs for a few hundred milliseconds at least, from its start
-    to the shutdown's SIGTERM, so a look every 50 ms finds it."""
+    until after the reboot call, so a look every 50 ms finds it."""
     _detached(
         machine,
         "kexec-flow-guard",

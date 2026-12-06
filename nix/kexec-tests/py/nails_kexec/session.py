@@ -15,8 +15,8 @@ journal line from its time stamp. Three marks bound what the cell reads:
 - ``down``, written to the console right after the cut to ``decoy-down``,
   before the command is typed: the start of the span;
 - ``stopping``, written to the kernel log by a watch of ``systemctl
-  is-system-running`` when it first answers ``stopping``, a few
-  milliseconds after logind takes the reboot;
+  is-system-running`` when it first answers ``stopping``, within a poll of
+  50 ms and one ``systemctl`` call after logind takes the reboot;
 - ``held``, written to the kernel log by the hold in the decoy's
   systemd-shutdown, its last userspace instant before the kexec, which then
   prints every mark of the kernel log, with the kernel's time stamps, on
@@ -40,9 +40,10 @@ From those it judges each run:
 
 Every flow cell's entry, the session cell's among them, also times the
 unload guard's budget (:func:`guard_to_reboot`). An unarmed guard unloads
-and ends ten seconds after its start, so ``activate`` must ask for the
-reboot well inside that: a watch marks the guard's start (``guard``), and
-the time from there to ``stopping`` must stay under :data:`GUARD_BOUND`.
+at its first look that begins ten seconds or more after its start and sees
+no shutdown, so ``activate`` must ask for the reboot well inside that: a
+watch marks the guard's start (``guard``), and the time from there to
+``stopping`` must stay under :data:`GUARD_BOUND`.
 """
 
 from __future__ import annotations
@@ -74,11 +75,13 @@ TICKS = 100
 BOUND = 15.0
 
 #: The longest time from the unload guard's start to the reboot call, in
-#: seconds. An unarmed guard unloads and ends ten seconds after its start
-#: (nails-enter's ``ARM_WITHIN``), and the shutdown the call begins has to
-#: show in one of the guard's looks before then: a look runs systemctl and
-#: busctl, each bounded to a few seconds, and comes every 100 ms. Half the
-#: guard's time leaves that room, and many times what the flow cells take.
+#: seconds. An unarmed guard unloads at its first look that begins ten
+#: seconds or more after its start (nails-enter's ``ARM_WITHIN``) and sees
+#: no shutdown; a look that sees the shutdown arms it, early or late. With
+#: the call within half that time, the shutdown has been under way for five
+#: seconds or more when such a look begins, however long a look in between
+#: takes (systemctl and busctl, each cut off at 3 s). The flow cells take a
+#: fraction of a second.
 GUARD_BOUND = 5.0
 
 #: A line that names the session.
@@ -204,9 +207,11 @@ def guard_to_reboot(lines: Sequence[str]) -> float:
     """Seconds from the unload guard's start to the reboot call, on the
     kernel log's clock, from a run's console ``lines``: from the guard's
     start, which its time-stamped mark (:data:`GUARD`) places that long
-    before its stamp, to the time-stamped ``stopping``. ``stopping`` comes a
-    few milliseconds after logind took the call, and a start time is cut to
-    the tick, so the time read is a little longer than the real one."""
+    before its stamp, to the time-stamped ``stopping``. ``stopping`` comes
+    up to a poll of 50 ms and one ``systemctl`` call after logind took the
+    call, so the time read errs long; the start is known to about 10 ms
+    either way (both clock readings are cut to 10 ms ticks, and the mark is
+    stamped a moment after the uptime is read)."""
     pattern = re.compile(
         STAMP.pattern + re.escape(mark(GUARD)) + r" (\d+) (\d+(?:\.\d+)?)\s*$"
     )
