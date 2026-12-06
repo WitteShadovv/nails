@@ -39,4 +39,6 @@ signal-hook = { workspace = true }
 [dev-dependencies]
 # Only to check that both read the storage form of one module list alike.
 nails-init = { path = "../nails-init" }
+# Its test-support feature writes the fake tools the tests run.
+nails-teardown = { path = "../nails-teardown", features = ["test-support"] }
 tempfile = { workspace = true }
