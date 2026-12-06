@@ -394,7 +394,13 @@ fn an_action_on_a_unit_that_runs_refuses_the_entry() {
             );
         }
     }
-    for state in ["activating", "deactivating", "reloading", "maintenance"] {
+    for state in [
+        "activating",
+        "deactivating",
+        "reloading",
+        "refreshing",
+        "maintenance",
+    ] {
         let pid1 = changed(
             &[
                 (
@@ -493,14 +499,6 @@ fn an_action_on_a_unit_the_switch_starts_refuses_the_entry() {
     let b = listed("b.service", &[("Requires", "a.service")]);
     let pid1 = changed(&[("final.target", "Wants=a.service")], &[a, b]);
     assert!(check_switch_units(&pid1).is_ok());
-    // A unit that runs already is not started again, and what only its start
-    // would pull in stays out.
-    let y = listed(
-        "y.service",
-        &[("ActiveState", "active"), ("Wants", "x.service")],
-    );
-    let pid1 = changed(&[("final.target", "Wants=y.service")], &[y, x.clone()]);
-    assert!(check_switch_units(&pid1).is_ok());
     // What a unit that runs starts by itself (a socket, which has no
     // restart of its own).
     for edge in EVENT_EDGES {
@@ -543,6 +541,66 @@ fn an_action_on_a_unit_the_switch_starts_refuses_the_entry() {
     assert!(refused(&pid1).contains("(it has a job queued (Job=42))"));
     let pid1 = with("systemd-pcrphase.service", "Job= ");
     assert!(check_switch_units(&pid1).is_ok());
+}
+
+/// A start the switch asks of a unit that is activating, deactivating or in
+/// maintenance PID 1 keeps, and it pulls in again what that unit starts: an
+/// action that would end the switch elsewhere on a unit pulled in so refuses,
+/// through each dependency that starts a unit. So does a start of a unit with
+/// a job queued, whatever its state (a stop job queued keeps the start), and
+/// of a unit whose state the listing does not give. A start of a unit that is
+/// active, reloading or refreshing, with no job queued, PID 1 drops, and what
+/// only that start would pull in stays out.
+#[test]
+fn a_start_pid_1_keeps_pulls_in_again_what_the_unit_starts() {
+    let x = rebooter("x.service");
+    let refusal_for = |why: &str| {
+        format!(
+            "x.service has FailureAction=reboot-force with every drop-in loaded, and PID 1 may \
+             start it during the switch ({why}): where that action fires during the switch, PID 1 \
+             would switch past the switch's last step, or end the switch in a forced reboot, \
+             kexec or halt instead of a power-off, the hidden volume's key still in RAM"
+        )
+    };
+    // final.target wants y.service, which wants x.service: only y.service's
+    // state changes.
+    for state in ["activating", "deactivating", "maintenance"] {
+        for edge in START_EDGES {
+            let y = listed("y.service", &[("ActiveState", state), (edge, "x.service")]);
+            let pid1 = changed(&[("final.target", "Wants=y.service")], &[y, x.clone()]);
+            // What a unit that runs starts by itself, when it fails, succeeds,
+            // or what it upholds or triggers, refuses before, by that way.
+            let why = if EVENT_EDGES.contains(&edge) {
+                format!("y.service, which runs, names it in {edge}=")
+            } else {
+                format!("y.service names it in {edge}=")
+            };
+            assert_eq!(refused(&pid1), refusal_for(&why), "{state} {edge}");
+        }
+    }
+    for state in ["active", "reloading", "refreshing"] {
+        for edge in START_EDGES.iter().filter(|e| !EVENT_EDGES.contains(e)) {
+            let y = listed("y.service", &[("ActiveState", state), (edge, "x.service")]);
+            let pid1 = changed(&[("final.target", "Wants=y.service")], &[y, x.clone()]);
+            assert!(check_switch_units(&pid1).is_ok(), "{state} {edge}");
+            let y = listed(
+                "y.service",
+                &[("ActiveState", state), ("Job", "42"), (edge, "x.service")],
+            );
+            let pid1 = changed(&[("final.target", "Wants=y.service")], &[y, x.clone()]);
+            assert_eq!(
+                refused(&pid1),
+                refusal_for(&format!("y.service names it in {edge}=")),
+                "{state} {edge} with a job queued"
+            );
+        }
+    }
+    // A unit whose state the listing does not give.
+    let pid1 = changed(
+        &[("final.target", "Wants=y.service")],
+        &["Id=y.service\nWants=x.service\n".to_string(), x],
+    );
+    assert_eq!(refused(&pid1), refusal_for("y.service names it in Wants="));
 }
 
 /// A unit that runs and restarts by itself starts what it requires or wants
@@ -710,10 +768,10 @@ fn an_action_that_powers_off_or_joins_the_switch_passes() {
 /// switch's targets requires, needs active or binds to, a link in a
 /// `.requires/` directory included, that is not active refuses: its failed
 /// start would fail their jobs before the last step runs, and the step, which
-/// never ran, takes no action. A unit that is active passes, and what it
-/// requires in turn does not count: PID 1 drops its start job. A conflict of
-/// one of the switch's own units, whose failed stop fails their start,
-/// refuses as well.
+/// never ran, takes no action. A unit that is active, reloading or refreshing
+/// passes, and what it requires in turn does not count: PID 1 drops its start
+/// job. A conflict of one of the switch's own units, whose failed stop fails
+/// their start, refuses as well.
 #[test]
 fn a_requirement_that_could_fail_the_switch_refuses_the_entry() {
     let step_requires = "shutdown.target umount.target final.target system.slice";
@@ -731,7 +789,13 @@ fn a_requirement_that_could_fail_the_switch_refuses_the_entry() {
             } else {
                 "x.service".to_string()
             };
-            for state in ["inactive", "failed", "activating"] {
+            for state in [
+                "inactive",
+                "failed",
+                "activating",
+                "deactivating",
+                "maintenance",
+            ] {
                 let x = listed("x.service", &[("ActiveState", state)]);
                 let pid1 = changed(&[(by, format!("{edge}={names}").as_str())], &[x]);
                 let (_, reason, fix) = refusal(&check_switch_units(&pid1).unwrap_err());
@@ -747,7 +811,7 @@ fn a_requirement_that_could_fail_the_switch_refuses_the_entry() {
                 );
                 assert!(fix.contains(&format!("systemctl cat {by}")), "{fix}");
             }
-            for state in ["active", "reloading"] {
+            for state in ["active", "reloading", "refreshing"] {
                 let x = listed(
                     "x.service",
                     &[("ActiveState", state), ("Requires", "z.service")],
