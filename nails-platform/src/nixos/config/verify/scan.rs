@@ -51,7 +51,7 @@ mod frames;
 mod tokens;
 
 use super::escapes::{self, Escape};
-use frames::{Frame, Frames, Layer, indented_text};
+use frames::{Frame, Frames, Layer, Values, indented_text};
 use std::ops::Range;
 use tokens::{
     comment_end, comment_text, is_blank, is_token_byte, is_token_start, path_tail_end, skip_blanks,
@@ -187,6 +187,9 @@ impl Scanner {
         let mut token_at = usize::MAX;
         let mut path_end = usize::MAX;
         let mut tail_at = usize::MAX;
+        // The values of the definitions on the line, in code and in
+        // comments.
+        let mut values = <[Values; 2]>::default();
         let mut i = 0;
         while i < full.len() {
             // A comment ends where Nix's lexer ends it, whatever the frames it
@@ -251,7 +254,7 @@ impl Scanner {
                 }
                 attribute = false;
                 let (attributes, named) = (defined.len(), names.len());
-                if let Some((next, below)) = self.frames(in_comment).definition(
+                if let Some((next, value)) = self.frames(in_comment).definition(
                     line,
                     i,
                     indent,
@@ -259,6 +262,9 @@ impl Scanner {
                     &mut names,
                     &mut defined,
                 ) {
+                    let below = value.and_then(|(at, named)| {
+                        values[usize::from(in_comment)].read(line, at, named, &mut names)
+                    });
                     // The escapes of the quoted names it defines or names.
                     let quoted = defined[attributes..]
                         .iter()

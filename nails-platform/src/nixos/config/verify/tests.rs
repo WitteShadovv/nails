@@ -1179,6 +1179,83 @@ fn the_scan_reads_a_line_in_linear_time() {
     });
 }
 
+/// Values on one line whose indented strings hold each other: each value's
+/// `''${` opens an interpolation that holds the next value, and a reading
+/// of the scan once read on from each value's string to the same end. As
+/// labels, `encrypted.label` and the `name` of a `luks.devices` entry, after
+/// `'''` too, and in a `#` and a `/* … */` comment.
+const NESTED_VALUE_FORMS: &[(&str, &str, &[&str], &str)] = &[
+    (
+        "nested labels",
+        "",
+        &[
+            "{ fileSystems.x.label = ''${ builtins.typeOf ",
+            "{ } }''; }",
+        ],
+        "",
+    ),
+    (
+        "nested encrypted labels",
+        "",
+        &[
+            "{ fileSystems.x.encrypted.label = ''${ builtins.typeOf ",
+            "{ } }''; }",
+        ],
+        "",
+    ),
+    (
+        "nested mapping names",
+        "",
+        &[
+            "{ boot.initrd.luks.devices.a.name = ''${ builtins.typeOf ",
+            "{ } }''; }",
+        ],
+        "",
+    ),
+    (
+        "nested labels after a quote",
+        "",
+        &[
+            "{ fileSystems.x.label = '''${ builtins.typeOf ",
+            "{ } }''; }",
+        ],
+        "",
+    ),
+    (
+        "nested labels in a comment",
+        "# ",
+        &["{ fileSystems.x.label = ''${ "],
+        "",
+    ),
+    (
+        "nested mapping names in a comment",
+        "# ",
+        &["{ boot.initrd.luks.devices.a.name = ''${ "],
+        "",
+    ),
+    (
+        "nested labels in a block comment",
+        "{ /* ",
+        &["{ fileSystems.x.label = ''${ "],
+        " */ }",
+    ),
+    (
+        "nested encrypted labels in a block comment",
+        "{ /* ",
+        &["{ fileSystems.x.encrypted.label = ''${ "],
+        " */ }",
+    ),
+];
+
+/// The scan reads a line of values whose indented strings hold each other
+/// in time linear in its length.
+#[test]
+fn the_scan_reads_nested_indented_values_in_linear_time() {
+    assert_linear(NESTED_VALUE_FORMS, 100, |text| {
+        scan_configuration(text);
+    });
+}
+
 /// The kinds of the references `scan` holds, in order.
 fn shown_lines(scan: &BaseConfigScan) -> Vec<ReferenceKind> {
     scan.references.iter().map(|found| found.kind).collect()

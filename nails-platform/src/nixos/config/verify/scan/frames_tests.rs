@@ -11,13 +11,45 @@ use super::*;
 /// as `a''b` and `''a''\nb''` as `a\nb`.
 #[test]
 fn an_indented_string_ends_past_its_escapes() {
-    assert_eq!(indented_end(b"a'''b''", 0), Some(5));
-    assert_eq!(indented_end(b"a''$b''", 0), Some(5));
-    assert_eq!(indented_end(b"a''\\nb''", 0), Some(6));
-    assert_eq!(indented_end(b"''a'''b''", 2), Some(7));
-    assert_eq!(indented_end(b"a''", 0), Some(1));
-    assert_eq!(indented_end(b"a'''", 0), None);
-    assert_eq!(indented_end(b"a", 0), None);
+    let end = |line: &[u8], from| indented_end(line, from, &mut None);
+    assert_eq!(end(b"a'''b''", 0), Some(5));
+    assert_eq!(end(b"a''$b''", 0), Some(5));
+    assert_eq!(end(b"a''\\nb''", 0), Some(6));
+    assert_eq!(end(b"''a'''b''", 2), Some(7));
+    assert_eq!(end(b"a''", 0), Some(1));
+    assert_eq!(end(b"a'''", 0), None);
+    assert_eq!(end(b"a", 0), None);
+}
+
+/// A reading of an indented string that comes to a byte the last reading
+/// on its line passed, other than `'` and `\`, ends where that one ended.
+/// Elsewhere it reads on by itself: at a `'` or a `\` that the last reading
+/// stepped over as part of an escape, where it starts past the end of the
+/// last reading or before its start, and on a line of another length, as a
+/// comment's is.
+#[test]
+fn an_indented_string_ends_where_the_last_reading_it_meets_ended() {
+    let read = |line: &[u8], starts: &[usize]| {
+        let mut last = None;
+        let ends: Vec<_> = starts
+            .iter()
+            .map(|&from| indented_end(line, from, &mut last))
+            .collect();
+        ends
+    };
+    // The `$` of `''$`, which the first reading stepped over, ends there
+    // too. A `'` and a `\` it stepped over begin an end of their own.
+    assert_eq!(read(b"a''$b''", &[0, 3]), [Some(5), Some(5)]);
+    assert_eq!(read(b"''''x''", &[0, 2]), [Some(5), Some(2)]);
+    assert_eq!(read(b"a''\\''x''", &[0, 3]), [Some(7), Some(4)]);
+    // Past the end of the first reading, and before its start.
+    assert_eq!(read(b"ab''cd''", &[0, 4]), [Some(2), Some(6)]);
+    assert_eq!(read(b"xa''b''", &[4, 0]), [Some(5), Some(2)]);
+    // A comment's line, shorter than the first reading's.
+    let line = b"ab''$c''";
+    let mut last = None;
+    assert_eq!(indented_end(line, 0, &mut last), Some(6));
+    assert_eq!(indented_end(&line[..4], 1, &mut last), Some(2));
 }
 
 /// A `"…"` string ends at the first quote no backslash escapes: Nix reads
