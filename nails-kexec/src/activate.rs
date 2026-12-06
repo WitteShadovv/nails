@@ -91,26 +91,34 @@ fn check(root: &Path) -> Result<(), Refusal> {
 /// The decoy kernel's crash stores muted, and its crash reporters stopped
 /// or refused.
 fn mute_crashes() -> Result<(), Refusal> {
-    let refused = |text: &str| Refusal::new("crash-reporter", text);
     let facts = crashlog::mute(Path::new("/sys"), Path::new("/proc")).map_err(|e| {
         Refusal::new("crash-collector", format!("the crash store did not take the mute: {e}"))
     })?;
     crashlog::judge(&facts)?;
-    let systemctl = tools::find(None, "systemctl").ok_or_else(|| refused("no systemctl"))?;
-    if checks::active(&systemctl, "apport.service") {
+    let systemctl = tools::find(None, "systemctl")
+        .ok_or_else(|| Refusal::new("crash-reporter", "no systemctl"))?;
+    reporters(&systemctl, "/proc/sys/kernel/dmesg_restrict")
+}
+
+/// The crash reporters, by `systemctl`: apport refuses, kerneloops refuses
+/// unless the file `dmesg_restrict` keeps the kernel log from other users,
+/// and abrt is stopped or refuses.
+fn reporters(systemctl: &Path, dmesg_restrict: &str) -> Result<(), Refusal> {
+    let refused = |text: &str| Refusal::new("crash-reporter", text);
+    if checks::active(systemctl, "apport.service") {
         return Err(refused(
             "apport keeps reports of kernel crashes on the disk; stop and disable it first",
         ));
     }
-    let restricted = read_opt("/proc/sys/kernel/dmesg_restrict")?.is_some_and(|t| t.trim() == "1");
-    if !restricted && checks::active(&systemctl, "kerneloops.service") {
+    let restricted = read_opt(dmesg_restrict)?.is_some_and(|t| t.trim() == "1");
+    if !restricted && checks::active(systemctl, "kerneloops.service") {
         return Err(refused("kerneloops reads kernel crashes from a log every user may read here"));
     }
     for unit in ["abrtd.service", "abrt-oops.service"] {
-        if checks::active(&systemctl, unit) {
+        if checks::active(systemctl, unit) {
             let stopped =
-                tools::run(&systemctl, &["stop", unit], tools::TOOL_BUDGET) == Outcome::Done;
-            if !stopped || checks::active(&systemctl, unit) {
+                tools::run(systemctl, &["stop", unit], tools::TOOL_BUDGET) == Outcome::Done;
+            if !stopped || checks::active(systemctl, unit) {
                 return Err(refused("abrt keeps crash reports on the disk, and did not stop"));
             }
         }
@@ -213,7 +221,7 @@ fn resolve(
     let (provider_paths, noproviders) =
         provider_lines(resolved.map_err(unreadable("the kernel's module index"))?);
     let names = words::module_names(&paths);
-    if vmd_bound()? && !names.iter().any(|name| name == "vmd") {
+    if vmd_bound(Path::new(VMD_DRIVER))? && !names.iter().any(|name| name == "vmd") {
         return Err(Refusal::new(
             "vmd",
             "a VMD controller drives disks here, and the volume's disk is not behind it",
@@ -255,9 +263,13 @@ pub fn provider_lines(resolved: Vec<Provider>) -> (Vec<String>, Vec<String>) {
     (paths, none)
 }
 
-/// Whether the VMD driver holds a PCI function.
-fn vmd_bound() -> Result<bool, Refusal> {
-    let entries = match std::fs::read_dir("/sys/bus/pci/drivers/vmd") {
+/// Where sysfs shows the VMD driver.
+const VMD_DRIVER: &str = "/sys/bus/pci/drivers/vmd";
+
+/// Whether the VMD driver, whose sysfs directory is `driver`, holds a PCI
+/// function.
+fn vmd_bound(driver: &Path) -> Result<bool, Refusal> {
+    let entries = match std::fs::read_dir(driver) {
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(false),
         entries => entries.map_err(unreadable("the VMD driver"))?,
     };
