@@ -126,10 +126,13 @@ exclude_re = [
     # path there is longer than any name, number, URI or operator, since it
     # holds a `/` none of them reads past, except a lone `/` before `${`,
     # which is as long as the operator `/` and has the `${` after it. So
-    # `>=` in place of `>`, or `||` in place of the `&&` before the `${`
-    # test, takes a path in the same places.
+    # `>=` in place of the `>` of `as_path > len`, or `||` in place of the
+    # `&&` before the `${` test, takes a path in the same places. And `>=`
+    # in place of the `>` of `as_path > 0` tests for a `${` also where no
+    # path starts. Another token starts there, or the loop would have
+    # stopped, and no token starts with `$`.
     'nails-platform/src/nixos/config/verify/scan/tokens\.rs:\d+:\d+: replace > with >= in token_end$',
-    'nails-platform/src/nixos/config/verify/scan/tokens\.rs:\d+:\d+: replace && with \|\| in token_end$',
+    'nails-platform/src/nixos/config/verify/scan/tokens\.rs:\d+:46: replace && with \|\| in token_end$',
 
     # path_len and uri_end keep where the path or URI after a run ends, so a
     # run that token_end reads at each of its bytes is read once. Under
