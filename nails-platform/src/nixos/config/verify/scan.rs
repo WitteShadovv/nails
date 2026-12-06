@@ -188,7 +188,9 @@ impl Scanner {
         let mut path_end = usize::MAX;
         let mut tail_at = usize::MAX;
         // The values of the definitions on the line, in code and in
-        // comments.
+        // comments, each with its own readings: a comment's reading ends
+        // with the comment, so readings kept for both would let a line of
+        // values in code and in comments in turn read each on by itself.
         let mut values = <[Values; 2]>::default();
         let mut i = 0;
         while i < full.len() {
