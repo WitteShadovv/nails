@@ -159,4 +159,62 @@ exclude_re = [
     # host keeps them, and PID 1 and logind answer the same through either.
     # Only a live hidden session takes this arm, and no Rust test has one.
     'nails-core/src/app/deactivate\.rs:\d+:\d+: delete match arm SessionView::Hidden\(plan\) in [A-Za-z]+Deactivation::(may_)?leave$',
+
+    # --- The kexec preview's decoy side ---
+
+    # The flags of these calls share no bit, and O_RDONLY is 0, so `^` in
+    # place of any `|` between them gives the same flags: read_first's
+    # (RDONLY, DIRECT, CLOEXEC, NOCTTY), open_in's resolve flags (IN_ROOT,
+    # NO_MAGICLINKS; column 41, while `^` in the other `|` of open_in clears
+    # a CLOEXEC the caller passed, which a test catches), names_in's
+    # (RDONLY, DIRECTORY), open_root's (PATH, DIRECTORY, CLOEXEC), the
+    # memory file's (CLOEXEC, ALLOW_SEALING), its seals (SEAL, SHRINK, GROW,
+    # WRITE) and mlockall's (CURRENT, FUTURE).
+    'nails-enter/src/close\.rs:\d+:\d+: replace \| with \^ in read_first$',
+    'nails-enter/src/kernel\.rs:\d+:41: replace \| with \^ in open_in$',
+    'nails-enter/src/kernel\.rs:\d+:\d+: replace \| with \^ in (names_in|open_root)$',
+    'nails-enter/src/memfd\.rs:\d+:\d+: replace \| with \^ in (create|seal|harden)$',
+
+    # `&` in place of the last `|` of read_first's flags binds tighter than
+    # the other two, so it drops CLOEXEC and NOCTTY alone and keeps DIRECT.
+    # The descriptor lives for one read and is closed before the function
+    # returns, while activate starts no program; the node is a disk, which
+    # never becomes a controlling terminal. (`&` in place of either other
+    # `|` drops DIRECT, which the procfs test catches.)
+    'nails-enter/src/close\.rs:\d+:67: replace \| with & in read_first$',
+
+    # A cpio entry's mode is the regular-file type bit `|` the permission
+    # bits masked with 0o7777, which never hold the type bit; the taint mask
+    # is bit 7 `|` bit 9. `^` gives the same number in both.
+    'nails-enter/src/cpio\.rs:\d+:\d+: replace \| with \^ in write$',
+    'nails-enter/src/crashlog\.rs:\d+:\d+: replace \| with \^$',
+
+    # HEAD, the bytes of a kernel image read for its version string, is
+    # 0x200 + 0x1_0000 + 256: past the furthest place the header's 16-bit
+    # pointer can name, at least 257 bytes of text remain. `*` in place of
+    # either `+` reads more of the image. The first word read there is
+    # compared with the name of the module tree's directory, at most 255
+    # bytes: a word that fits reads the same, and one that does not equals no
+    # such name under either size, with the same refusal.
+    'nails-enter/src/kernel\.rs:\d+:\d+: replace \+ with \*$',
+
+    # When glob backtracks to its last `*` at (at, from), `at * 1` in place
+    # of `at + 1` sets the pattern back on the `*`, whose next step records
+    # (at, from + 1) and moves past it: the state `at + 1` gives, a step
+    # later. `from * 1` in place of the first `from + 1` retries the text
+    # from `from`, which the last attempt did and failed the same way, then
+    # goes on from `from + 1` as the code does. Same answers (checked on
+    # every pattern of `a`, `b`, `*` and `?` up to five long against every
+    # text of `a` and `b` up to five long). The third `+`, column 92, never
+    # moves the star on, and the tests catch it.
+    'nails-enter/src/modules\.rs:\d+:(62|72): replace \+ with \* in glob$',
+
+    # nvme_identify_controller matches the ioctl's result 0 first, so the
+    # guard `n < 0` never sees 0 and `n <= 0` takes the same arms.
+    'nails-fence/src/sys\.rs:\d+:\d+: replace < with <= in nvme_identify_controller$',
+
+    # The entry's own kept checks have a description, as every check must,
+    # but nothing in nails-kexec reads one: report prints a check's name and
+    # result, and the registry's runs read only the name.
+    'nails-kexec/src/checks\.rs:\d+:\d+: replace <impl PreFlightCheck<F> for (Blockers|Tools)>::description -> &.static str with "(xyzzy)?"$',
 ]
