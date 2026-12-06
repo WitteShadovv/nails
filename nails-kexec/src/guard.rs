@@ -15,11 +15,21 @@
 //! SIGTERM about then; read alone, either would unload the image the
 //! shutdown is about to boot. So a stopping system arms the guard, and a
 //! SIGTERM while systemd reports stopping is the shutdown stopping the
-//! session: the guard leaves at once, without an unload, armed before or
-//! not, and the session's stop does not wait for it. Only while systemd
-//! does not report stopping does a SIGTERM count as one before the
+//! session: the guard leaves in that look, without an unload, armed before
+//! or not, so the session's stop need not wait out its timeout. Only while
+//! systemd does not report stopping does a SIGTERM count as one before the
 //! shutdown (it unloads unless the guard is armed), and logind's
 //! `PreparingForShutdown` decide.
+//!
+//! Each look ([`look`]) reads the SIGTERM flag before it asks systemd for
+//! its state. systemd sends the session's SIGTERM only once it is stopping,
+//! and a stopping system goes back to running only when its shutdown is
+//! cancelled, so a flag read set means the state read after it says
+//! `stopping`, and a SIGTERM that comes after the flag read is seen in the
+//! next look, again with `stopping`. Read the other way round, a SIGTERM
+//! that came while `systemctl` was still answering would meet the `running`
+//! it answered before the shutdown began, and unload the image the shutdown
+//! is about to boot.
 
 use crate::power::{self, Real};
 use nails_enter::guard::{self, End, Seen};
@@ -58,15 +68,18 @@ pub fn run() -> End {
     }
     let (busctl, systemctl) = (tools::find(None, "busctl"), tools::find(None, "systemctl"));
     let start = Instant::now();
-    let look = || {
-        let state = systemctl.as_deref().and_then(|systemctl| {
-            tools::run_output_any_status(systemctl, &["is-system-running"], tools::TOOL_BUDGET)
-        });
-        let logind = || busctl.as_deref().and_then(logind::preparing_for_shutdown);
-        seen(term.load(Ordering::SeqCst), state.as_deref(), logind)
+    let each = || {
+        look(
+            || term.load(Ordering::SeqCst),
+            || {
+                let systemctl = systemctl.as_deref()?;
+                tools::run_output_any_status(systemctl, &["is-system-running"], tools::TOOL_BUDGET)
+            },
+            || busctl.as_deref().and_then(logind::preparing_for_shutdown),
+        )
     };
     let end = guard::watch(
-        look,
+        each,
         load::unload,
         || load::loaded(Path::new(load::KEXEC_LOADED)),
         || start.elapsed(),
@@ -76,6 +89,19 @@ pub fn run() -> End {
         power::panic_off(&Real);
     }
     end
+}
+
+/// One look: the SIGTERM flag (`term`) first, then systemd's state
+/// (`state`), then what [`seen`] makes of them, asking `logind` only when it
+/// needs to.
+pub fn look(
+    term: impl FnOnce() -> bool,
+    state: impl FnOnce() -> Option<String>,
+    logind: impl FnOnce() -> Option<bool>,
+) -> Seen {
+    let term = term();
+    let state = state();
+    seen(term, state.as_deref(), logind)
 }
 
 /// What the guard sees: the shutdown under way when systemd's state
