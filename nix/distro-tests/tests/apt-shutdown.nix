@@ -645,9 +645,14 @@ distroVm.buildVmTest {
         print(f"the helper's log on the decoy disk:\n{tail(helper_log)}")
         print(f"the runs' log on the decoy disk:\n{tail(run_log)}")
         assert count(helper_log, SHUTDOWN_MODE) > mode_before, tail(helper_log)
-        # Without python3-gi, the helper the decoy's cold boot started wrote
-        # its two lines.
+        # Without python3-gi, the helper the decoy's cold boot started writes
+        # its two lines once its Python runs, which can come after the boot
+        # reached multi-user.target: wait for them.
         if vm.execute(f"test -e {gi_module}")[0] != 0:
+            vm.wait_until_succeeds(
+                f"test $(grep -c -F {shlex.quote(POLLING)} {helper_log}) -gt {polling_before}",
+                timeout=120,
+            )
             assert count(helper_log, POLLING) > polling_before, tail(helper_log)
 
     with subtest("a helper stopped but enabled only warns, and the session's end adds no shutdown-mode line"):
