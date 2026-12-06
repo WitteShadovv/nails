@@ -40,12 +40,11 @@
 //! tell. So the check counts a start as dropped only where its unit is
 //! active, reloading or refreshing and conflicts with `shutdown.target` or
 //! `umount.target`, and the start is pulled in by another: the switch starts
-//! and needs both targets, and inside the switch's own transaction PID 1 deletes
-//! such a start, with what only it pulls in, for the stop that conflict
-//! brings ([`start_dropped`]). Every
-//! other start pulls in again what its unit requires, wants, binds to or
-//! upholds, starts when it fails or succeeds, or triggers, whatever its
-//! state.
+//! and needs both targets, and inside the switch's own transaction PID 1
+//! deletes such a start, with what only it pulls in, for the stop that conflict
+//! brings ([`start_dropped`]). Every other start pulls in again what its unit
+//! requires, wants, binds to or upholds, starts when it fails or succeeds, or
+//! triggers, whatever its state.
 //!
 //! systemd's own reboot, kexec and halt units, which nothing wants, and its
 //! measured boot steps where the machine did not boot measured are inactive.
@@ -69,21 +68,20 @@
 //! asks for through its udev property `SYSTEMD_WANTS` (a device plugged in,
 //! or one that changes). Where the unit such a start reaches has such an
 //! action, the switch can still end in it. The check has these limits too. An
-//! active unit that conflicts with `shutdown.target` or `umount.target` has
-//! its pulled-in start deleted only inside the switch's own transaction: a
-//! start PID 1 makes in a transaction of its own before the switch's jobs are
-//! queued (a timer, a restart) is dropped as done already, and what it pulls
-//! in can still start. A restart of a unit that does not run when the entry
-//! asks, but is started and fails during the switch, can restart units bound
-//! to it (`PartOf=`, `Requires=`, `Requisite=`, `BindsTo=`), and what those
-//! pull in is not counted. `OnFailureJobMode=flush` or
-//! `OnSuccessJobMode=flush` on a unit that fails or succeeds during the
-//! switch cancels the switch's jobs, so the switch ends without its
-//! power-off; the check does not read those job modes. And a required unit
-//! that is up when the entry asks, then fails and is restarted by PID 1
-//! during the switch, can fail the switch's jobs. And the check reads each
-//! unit's
-//! state as PID 1 lists it when the entry asks, not as the switch leaves it.
+//! active unit that conflicts with `shutdown.target` or `umount.target` has its
+//! pulled-in start deleted only inside the switch's own transaction: a start
+//! PID 1 makes in a transaction of its own before the switch's jobs are queued
+//! (a timer, a restart) is dropped as done already, and what it pulls in can
+//! still start. A restart of a unit that does not run when the entry asks, but
+//! is started and fails during the switch, can restart units bound to it
+//! (`PartOf=`, `Requires=`, `Requisite=`, `BindsTo=`), and what those pull in
+//! is not counted. `OnFailureJobMode=flush` or `OnSuccessJobMode=flush` on a
+//! unit that fails or succeeds during the switch cancels the switch's jobs, so
+//! the switch ends without its power-off; the check does not read those job
+//! modes. A required unit that is up when the entry asks, then fails and is
+//! restarted by PID 1 during the switch, can fail the switch's jobs, and the
+//! switch ends without its power-off. And the check reads each unit's state as
+//! PID 1 lists it when the entry asks, not as the switch leaves it.
 
 use super::guards::{GuardHost, SWITCH_STEP_UNIT, timespan_usec};
 use crate::error::{NailsError, Result};
