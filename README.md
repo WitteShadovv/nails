@@ -140,7 +140,7 @@ model is written down; read it before relying on NAILS.
 | Linux 6.1 or newer | The default kernel of Debian 13 (6.12), Ubuntu 24.04 (6.8) and 26.04, Fedora 44 and 45 (6.19 and 7.2 on the images the tests pin) and of current NixOS is new enough. NAILS keeps the programs it starts as root from changing the decoy's access times, and the service manager while it reads the decoy from changing those on the decoy's local disk mounts, through `mount_setattr` (Linux 5.12). The `kernel-version` check refuses an older kernel, and one whose release it cannot read or tell the version of, and names the running release. |
 | An amnesic decoy | The decoy must keep no durable record of the session: volatile journald, no rsyslog, syslog-ng or auditd, no tuned logging to a file, no armed kdump, no unattended-upgrades set to install at shutdown, no disk swap. Activation fails closed otherwise; `--allow-persistent-decoy` overrides the journal, syslog, audit, tuned, kdump and install-at-shutdown refusals for one run, never the swap check. See [docs/decoy-requirements.md](docs/decoy-requirements.md). |
 | A decoy root on a block device | ext4, xfs, btrfs or f2fs. Activation refuses a RAM, overlay or ZFS root. |
-| A hidden volume | Storage of its own: not a folder, a subvolume or a bind mount of a filesystem the computer uses, nor a volume inside its storage. Mounted, writable and kernel-managed (dm-crypt, a loop device), with a filesystem that can host an overlayfs upper: ext4, xfs, btrfs or f2fs. See [docs/backends.md](docs/backends.md). |
+| A hidden volume | Storage of its own: a partition or a whole drive, behind a LUKS or VeraCrypt mapping where it shares a disk with the decoy. Not a folder, a subvolume or a bind mount of a filesystem the computer uses, nor a volume inside its storage. Activation also refuses a container file on any disk, a drive of its own included, and a filesystem straight on a partition of the decoy's disk, which the [write fence](docs/threat-model.md#the-write-fence) would have to keep writable. Mounted, writable and kernel-managed (dm-crypt, or a plain partition or drive, not a FUSE mount), with a filesystem that can host an overlayfs upper: ext4, xfs, btrfs or f2fs. See [docs/backends.md](docs/backends.md). |
 | Host tools | `systemctl` and `loginctl` (systemd), `dmsetup` when the hidden volume is on device-mapper, and `nix` on NixOS. Activation is refused while one is missing; `nails check` names it and the package that provides it. The decoy needs no `ip`, `nft` or `iw`. |
 | Root (`sudo`) | `activate`, `deactivate`, `emergency`, `recover` and the writing `rehearse` steps refuse to run without it. Run `init`, `check`, `status`, `verify`, `config` and `discard` with `sudo` too, as the examples do, so they can read and write root-owned files: the configuration `init` writes is readable by root only. |
 | A local account | The account you run `sudo` from must be in `/etc/passwd`: the static binary does not use NSS, so LDAP or SSSD accounts cannot be resolved. |
@@ -188,7 +188,12 @@ Also refused by the pre-flight checks:
   these before anything is written; `--allow-decoy-storage`
   turns the refusal of the decoy's storage, and of an `nbd` or `ublk` device,
   into a warning, and never covers a folder, a covered root or storage that
-  cannot be judged (`hidden-volume`);
+  cannot be judged (`hidden-volume`). Activation still refuses a subvolume or
+  a bind mount of a filesystem the decoy has mounted, and an image file on
+  one, with the flag or without it (the write fence, below), so for
+  activation the flag is left with a volume of its own stacked on the decoy's
+  storage, such as a logical volume in its volume group, and with an `nbd` or
+  `ublk` device;
 - a hidden volume whose filesystem is also mounted at another place in the
   decoy's mount table, as a desktop that mounts drives by itself can mount it
   once it is unlocked, by the device number of the mount at the root or through
@@ -238,8 +243,34 @@ Also refused by the pre-flight checks:
 - running inside a container or another mount namespace than PID 1's
   (`mount-namespace`).
 
-`nails check` runs every check and prints what activation would do. It leaves
-no file behind, and no mount but in two rare cases: its probes write only on
+Activation also refuses what the
+[write fence](docs/threat-model.md#the-write-fence), which keeps the decoy's
+disks read-only for the whole session, cannot cover. Only `activate` checks
+this, after the confirmation and before the soft-reboot: `check` and
+`activate --dry-run` do not. It refuses:
+
+- a hidden root that shares a filesystem with the decoy, with
+  `--allow-decoy-storage` or without it: a folder, a btrfs subvolume or a bind
+  mount of a filesystem the decoy has mounted, or a container or image file on
+  any disk filesystem mounted at activation, a drive of its own included;
+- a hidden filesystem straight on a partition or the whole of a decoy disk,
+  with no LUKS or VeraCrypt mapping between;
+- a decoy disk under a device that writes to it on its own: md, LVM RAID,
+  thin, cache and every other device-mapper target but `linear`, `striped` and
+  `crypt`, bcache, drbd;
+- a decoy ZFS dataset, and a decoy filesystem or swap area on a ZFS volume, an
+  `nbd` or `ublk` device, a loop device bound to a device node or a `zram`
+  device that writes pages back to a device;
+- a decoy filesystem whose device cannot be found, an ext3 or ext4 one whose
+  journal cannot be told, and a decoy with no disk found at all;
+- a writable loop device bound to a file on a decoy filesystem;
+- a crash store the fence cannot mute: a `ramoops` console region, ACPI ERST
+  unless the decoy boots with `erst_disable`, mtd or a block device;
+- a kernel that does not load the fence's device program.
+
+`nails check` runs every pre-flight check and prints what activation would
+do, all but these refusals of the write fence. It leaves no file behind, and
+no mount but in two rare cases: its probes write only on
 the hidden volume and remove what they write, the small overlay it tries there
 is mounted detached, so no mount table ever lists it, and in the places where
 an automount point can be, such as `/usr/local`, `/var`, `/boot`,
@@ -290,11 +321,15 @@ supported; [docs/distribution.md](docs/distribution.md) explains why.
    leave a copy on the decoy disk:
 
    ```bash
-   sudo cryptsetup open --type tcrypt --veracrypt --tcrypt-hidden \
-     "$HOME/Downloads/family_photos" data
+   sudo cryptsetup open --type tcrypt --veracrypt --tcrypt-hidden /dev/sdX2 data
    sudo mount /dev/mapper/data /mnt/data
    sudo install -m0755 /path/to/verified/nails /mnt/data/nails
    ```
+
+   `/dev/sdX2` stands for the partition, or the whole drive, that holds the
+   volume. A hidden volume in a container file does not activate, not even on
+   a drive of its own; [docs/backends.md](docs/backends.md) has the commands
+   for each kind of volume that does.
 
 The examples use the mapping name `data` and the mount point `/mnt/data`. Keep
 yours neutral too, and give the filesystem no label: names surface in
