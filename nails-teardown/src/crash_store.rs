@@ -22,8 +22,11 @@
 //! back, and the backends the mute does not reach. `efi_pstore` keeps dumps
 //! only, so the mute silences it on any kernel, built in or a module. A
 //! `ramoops` console region records the kernel log as it is written, not at
-//! a dump, and a warm reboot keeps it, so it refuses. Every other backend
-//! refuses: they may keep more than dumps, and NAILS has not checked them.
+//! a dump, and a warm reboot keeps it, so it refuses. ACPI ERST keeps dumps
+//! only too, but the kernel also writes the record of a fatal machine check
+//! into it itself, with the time, past pstore (`apei_write_mce`), so it
+//! refuses; a kernel booted with `erst_disable` has none. Every other backend
+//! refuses: NAILS has not checked what they keep.
 //!
 //! The write fence ([`crate::whole_root::fence`]) and the kexec entry's
 //! decoy side read the stores through this module.

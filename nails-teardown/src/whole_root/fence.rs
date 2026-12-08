@@ -845,6 +845,15 @@ fn crash_store_refusal(kept: &Keeps) -> String {
         Keeps::RamoopsConsole => "the kernel keeps its console log in ramoops, which a warm \
                                   reboot keeps, and a panic in the session reboots at once"
             .to_string(),
+        // pstore's dumps into ERST are muted as into the EFI backend, but on
+        // a fatal machine check the kernel writes the check's record, with
+        // the time, into ERST itself (`apei_write_mce`), past pstore.
+        Keeps::Backend(erst) if erst == "erst" => "the kernel keeps its crash records in the \
+                                                   firmware's ERST, where it also writes the \
+                                                   record of a fatal machine check itself, \
+                                                   past the mute; boot the decoy with \
+                                                   erst_disable on its kernel command line"
+            .to_string(),
         Keeps::Backend(other) => format!(
             "the kernel keeps its crash records in {other}, which NAILS cannot mute for the \
              session"
