@@ -2,12 +2,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 use super::*;
-use crate::tests_fake::{Fake, dev, key};
+use crate::tests_fake::{Fake, dev, key, reading};
 
 /// The steps from the guard's token to the baseline.
 fn through_baseline(k: &Fake) -> Result<Baselined, Why> {
     let configured = configure(k, check(k, Booted::new())?)?;
-    let found = find(k, load(k, configured)?)?;
+    let found = find(k, load(k, fresh(k, configured)?)?)?;
     let fenced = fence(k, map(k, claim(k, found)?)?)?;
     baseline(k, verify(k, fenced)?)
 }
@@ -31,10 +31,14 @@ fn the_steps_run_in_their_order() {
     assert_eq!(baselined.0.hidden.disk, dev(253, 0));
     assert_eq!((baselined.0.d0, baselined.0.root), (dev(254, 0), dev(254, 1)));
     let kinds = kinds(&fake.log());
-    let want = ["mount", "module", "mknod", "read", "dm", "ro", "attach", "open", "kexec", "fds"];
+    let want =
+        ["mount", "module", "rtc", "mknod", "read", "dm", "ro", "attach", "open", "kexec", "fds"];
     assert_eq!(kinds, want);
     let log = fake.log();
     let place = |act: &str| log.iter().position(|line| line == act).unwrap();
+    // The clock's driver alone loads before the clock is read.
+    assert_eq!(place("module lib/modules/rtc-cmos.ko") + 1, place("rtc"));
+    assert!(place("rtc") < place("module lib/modules/virtio_blk.ko"));
     assert!(place("dm resume d0") < place("ro 253:0"));
     assert!(place("ro 253:0") < place("dm create nails-root"));
     assert!(place("ro 254:0") < place("attach sys/fs/cgroup"));
@@ -170,6 +174,28 @@ fn the_root_step_stops_on_another_binary_an_override_or_no_posture() {
     assert_eq!(run(&fake, Booted::new()), Why::Root);
     let fake = Fake::booted();
     assert_eq!(run(&fake, Booted::new()), Why::Binary, "no hidden root's binary to compare");
+}
+
+#[test]
+fn a_stale_image_or_an_unread_clock_stops_before_any_disk_or_key() {
+    for (clock, why) in [
+        (Ok(reading(2026, 1, 1, 1, 0, 0)), Why::Stale),
+        (Ok(reading(2025, 12, 31, 23, 0, 0)), Why::Stale),
+        (Err(libc::ENOENT), Why::Clock),
+    ] {
+        let fake = Fake::booted();
+        fake.hidden_root();
+        *fake.clock.lock().unwrap() = clock;
+        assert_eq!(run(&fake, Booted::new()), why, "{clock:?}");
+        // Only the specials were mounted and the clock's driver loaded: no
+        // other module, no node, no read of a disk, no device-mapper table.
+        let log = fake.log();
+        let acts: Vec<&str> =
+            log.iter().filter(|a| !a.starts_with("mount ")).map(String::as_str).collect();
+        assert_eq!(acts, ["module lib/modules/rtc-cmos.ko", "rtc"], "{clock:?}");
+        assert!(log.iter().all(|act| !act.starts_with("mount ext4")));
+        assert!(!at(&fake, "/nails.conf").exists(), "the configuration is gone");
+    }
 }
 
 #[test]
