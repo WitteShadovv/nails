@@ -94,3 +94,32 @@ fn a_power_off_that_returned_is_followed_by_the_unload_and_says_so() {
         ]
     );
 }
+
+/// `activate --cancel`: nothing loaded is nothing to do; an image is
+/// unloaded and the machine powers off; an unreadable answer refuses, names
+/// `emergency` and touches nothing.
+#[test]
+fn the_cancel_unloads_and_powers_off_only_when_a_kernel_is_loaded() {
+    let fake = Fake::default();
+    let (unload, _) = ending(&fake);
+    assert_eq!(cancel(&fake, || Ok(false), unload), Ok(()));
+    assert!(fake.acts.lock().expect("the acts").is_empty(), "nothing loaded, nothing done");
+
+    let fake = Fake::default();
+    let (unload, _) = ending(&fake);
+    let refused = cancel(&fake, || Ok(true), unload).expect_err("the power-off returned");
+    assert_eq!(refused.id, "cancel");
+    assert_eq!(
+        refused.text,
+        "the power-off did not happen: fake; switch this computer off by hand"
+    );
+    assert_eq!(*fake.acts.lock().expect("the acts"), ["unload", "sync", "synced", "power-off"]);
+
+    let fake = Fake::default();
+    let (unload, _) = ending(&fake);
+    let refused = cancel(&fake, || Err(io::Error::other("gone")), unload).expect_err("unreadable");
+    assert_eq!(refused.id, "cancel");
+    assert!(refused.text.starts_with("cannot read whether a kernel is loaded: gone"));
+    assert!(refused.text.contains("`emergency`"), "{}", refused.text);
+    assert!(fake.acts.lock().expect("the acts").is_empty(), "unreadable, nothing done");
+}

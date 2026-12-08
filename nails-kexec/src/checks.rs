@@ -377,7 +377,9 @@ pub fn judge(facts: &Facts) -> Vec<Refusal> {
         ));
     }
     if facts.loaded.trim() != "0" {
-        let text = "a kernel is loaded for a restart already; unload it with `activate --cancel`";
+        let text = "a kernel is loaded for a restart already; `activate --cancel` unloads it and \
+                    powers this computer off, since one left by an entry that stopped holds the \
+                    volume's keys";
         refused.push(Refusal::new("kexec-loaded", text));
     }
     if facts.crash_loaded.as_deref().is_some_and(|text| text.trim() != "0") {

@@ -39,7 +39,8 @@
 //!      from the final load on every way out is the kexec or a power-off,
 //!      since the running kernel may hold the keys by then and an unload
 //!      wipes nothing.
-//! - `activate --cancel` unloads a kernel left loaded.
+//! - `activate --cancel` powers the machine off when a kernel is loaded,
+//!   after unloading it: one left by an entry that stopped holds the keys.
 //! - `deactivate` asks systemd to power off; `emergency` powers off at once
 //!   after a sync bounded to about a second ([`power`]).
 //!

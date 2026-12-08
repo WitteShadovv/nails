@@ -23,7 +23,10 @@ fn main() -> ExitCode {
     };
     let done = match verb {
         Verb::Activate { kernel } => return activate(&arg0, &rest, kernel.as_deref()),
-        Verb::Cancel => root().and_then(|()| cancel()),
+        Verb::Cancel => root().and_then(|()| {
+            let loaded = || load::loaded(Path::new(load::KEXEC_LOADED));
+            power::cancel(&Real, loaded, load::unload)
+        }),
         Verb::Deactivate => power::deactivate(),
         Verb::Emergency => Err(Refusal::new("emergency", power::panic_off(&Real).to_string())),
         Verb::Guard => match nails_kexec::guard::run() {
@@ -46,15 +49,6 @@ fn root() -> Result<(), Refusal> {
         return Err(Refusal::new("root", "run this as root"));
     }
     Ok(())
-}
-
-/// Unload a kernel left loaded, and check that none is.
-fn cancel() -> Result<(), Refusal> {
-    match load::unload().and_then(|()| load::loaded(Path::new(load::KEXEC_LOADED))) {
-        Ok(false) => Ok(()),
-        Ok(true) => Err(Refusal::new("cancel", "a kernel is still loaded")),
-        Err(e) => Err(Refusal::new("cancel", format!("the unload failed: {e}"))),
-    }
 }
 
 /// `activate`: run again from a copy in RAM, then enter from there.
