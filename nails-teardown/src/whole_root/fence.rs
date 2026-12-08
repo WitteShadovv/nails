@@ -49,7 +49,10 @@
 //! The entry refuses at activation what the fence cannot cover ([`check`]):
 //! no decoy disk found, a decoy filesystem whose device or journal cannot be
 //! found, a hidden root that shares a filesystem with the decoy (a folder or
-//! subvolume of a decoy filesystem, a container file on one), a stacked
+//! subvolume of a decoy filesystem, a container file on one), a hidden
+//! filesystem straight on a decoy disk with no mapping between (its own
+//! device would read read-only, which a filesystem does not keep writing
+//! through whole), a stacked
 //! device that writes on its own (md, device-mapper's raid, mirror, cache,
 //! thin and the like, bcache, a writable loop device over a decoy file), a
 //! crash store the mute does not reach (a `ramoops` console region, which a
@@ -693,6 +696,30 @@ pub fn targets(spec: &FenceSpec, mounts: &[MountEntry], sys: &Sysfs) -> Targets 
     }
 }
 
+/// The superblocks of the hidden storage that lie straight on a device the
+/// fence sets read-only, each once as `major:minor (type) at <mount point>`:
+/// a hidden filesystem on a partition of a decoy disk, or on the whole of
+/// one, with no mapping between. Such a device cannot stay writable, as the
+/// whole disk's read-only flag covers each of its partitions, and a
+/// filesystem whose own device reads read-only stops writing parts of itself
+/// (XFS its log's unmount record, f2fs every checkpoint) and refuses a
+/// remount that names `rw`.
+fn hidden_on_fence(
+    spec: &FenceSpec,
+    mounts: &[MountEntry],
+    targets: &Targets,
+    sys: &Sysfs,
+) -> Vec<String> {
+    let mut seen = BTreeSet::new();
+    mounts
+        .iter()
+        .filter(|m| spec.kept_superblocks.contains(&m.dev))
+        .filter(|m| device_of(m, sys).is_some_and(|dev| targets.rules.block.contains(&dev)))
+        .filter(|m| seen.insert(m.dev.clone()))
+        .map(|m| format!("{} ({}) at {}", m.dev, m.fstype, m.mount_point.display()))
+        .collect()
+}
+
 // ---------------------------------------------------------------------------
 // Putting it up
 
@@ -825,6 +852,13 @@ pub fn put_up(
         return Err(fail("decoy disks", spec.unfound.join("; ")));
     }
     let targets = targets(spec, mounts, sys);
+    let bare = hidden_on_fence(spec, mounts, &targets, sys);
+    if !bare.is_empty() {
+        return Err(fail(
+            "hidden storage",
+            format!("{} lies straight on a decoy disk", bare.join(", ")),
+        ));
+    }
     let active = fence_stack::active_stacks(&targets, sys, kernel);
     if !active.is_empty() {
         return Err(fail(
@@ -864,7 +898,9 @@ pub fn put_up(
 
 /// The entry's check, at activation, that the fence can go up at the switch:
 /// a decoy disk was found, the hidden root shares no filesystem with the
-/// decoy, every decoy filesystem's device and journal was found, no stacked
+/// decoy, every decoy filesystem's device and journal was found, no
+/// superblock of the hidden storage lies straight on a device the fence sets
+/// read-only (a partition of a decoy disk with no mapping between), no stacked
 /// device on a decoy disk writes on its own and no writable loop device is
 /// bound to a decoy file ([`crate::whole_root::fence_stack`]), the mute
 /// reaches the kernel's crash store ([`crash_store::backend_keeps`]; it is
@@ -901,6 +937,16 @@ pub fn check(
         ));
     }
     let targets = targets(&spec, mounts, sys);
+    let bare = hidden_on_fence(&spec, mounts, &targets, sys);
+    if !bare.is_empty() {
+        return Err(format!(
+            "the hidden volume's filesystem {} lies straight on a decoy disk, with no mapping \
+             between: the fence sets that disk read-only for the session, and a filesystem on \
+             a read-only device stops writing parts of itself; put the hidden volume behind a \
+             LUKS or VeraCrypt mapping, or on a disk of its own",
+            bare.join(", ")
+        ));
+    }
     let active = fence_stack::active_stacks(&targets, sys, kernel);
     if !active.is_empty() {
         return Err(format!(

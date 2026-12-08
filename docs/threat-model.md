@@ -662,8 +662,9 @@ until the power-off ends it:
   log replay of a new mount are refused. The flag alone would not stop a
   mounted filesystem, a device-mapper mapping, md or swap: the kernel only
   warns about such a write and lets it through, which is also why the hidden
-  volume keeps writing where it sits on a partition, a LUKS mapping or a
-  volume group of the decoy's;
+  volume's own mapping (LUKS, VeraCrypt, a logical volume) keeps writing where
+  it sits on a partition of a decoy disk or in the decoy's LUKS or volume
+  group;
 - discard is turned off on them (`queue/discard_max_bytes` 0), as a read-only
   ext4 or btrfs still sends `fstrim`'s discards;
 - a device-cgroup program on the root cgroup denies every open of those
@@ -698,7 +699,12 @@ btrfs root the mount table shows only as `/dev/root`), or an ext3 or ext4
 whose journal cannot be told; the hidden root shares a filesystem with the
 decoy (a folder or subvolume of a decoy filesystem, which
 `--allow-decoy-storage` accepts for `check`, or a container file on one),
-which the session would have to keep writable; a stacked device on a decoy
+which the session would have to keep writable; the hidden volume's filesystem
+lies straight on a partition of a decoy disk, or on the whole of one, with no
+mapping between (the whole disk's read-only flag covers that partition too,
+and a filesystem whose own device reads read-only stops writing parts of
+itself: XFS its log's unmount record, f2fs every checkpoint; behind a LUKS or
+VeraCrypt mapping the volume is left out of the fence); a stacked device on a decoy
 disk that writes to it on its own, whatever its read-only flag says: md and
 LVM RAID (device-mapper's `raid`) write their superblocks and bitmaps, with
 the time of the update, seconds after the last write they carried, and so do
@@ -721,10 +727,11 @@ the window around the switch.
 
 At the switch the transition first ends the decoy's leftover processes, all
 but udevd's, which PID 1 kills a moment later as at a plain soft-reboot. It
-then checks the stacked devices again and puts the fence up. Where a step
-fails, the session ends in a power-off with what is up of the fence. A step
-fails on a stacked device that writes on its own, a swap area active on a
-decoy disk, a filesystem that cannot go read-only because a process still
+then checks the stacked devices and the hidden volume's place again and puts
+the fence up. Where a step fails, the session ends in a power-off with what is
+up of the fence. A step fails on a stacked device that writes on its own, a
+hidden filesystem straight on a decoy disk, a swap area active on a decoy
+disk, a filesystem that cannot go read-only because a process still
 holds a file of it open for writing or a deleted file of it open (the reason,
 which `status` shows once the hidden volume is open again, names those
 processes), and any filesystem of a fenced device that the mount table still
