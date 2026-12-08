@@ -81,6 +81,7 @@ mod kernel_tests {
                 start: nails_teardown::whole_root::program_label::Started::by_hand(),
                 namespaces: nails_teardown::whole_root::transition::Namespaces::as_pid1_starts_it(),
                 kernel_panic: self.run.path().join("kernel-panic"),
+                fence: None,
             }
         }
     }
@@ -128,6 +129,7 @@ mod kernel_tests {
             kernel_settings: Vec::new(),
             quiet_mounts: Vec::new(),
             pids: Default::default(),
+            fence: None,
         }
     }
 

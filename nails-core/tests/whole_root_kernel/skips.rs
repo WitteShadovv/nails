@@ -120,6 +120,7 @@ fn the_units_a_boot_target_requires_are_skipped_at_the_switch_while_their_device
             start: nails_teardown::whole_root::program_label::Started::by_hand(),
             namespaces: nails_teardown::whole_root::transition::Namespaces::as_pid1_starts_it(),
             kernel_panic: paths.run.join("kernel-panic"),
+            fence: None,
         };
         assert_eq!(transition::run(&env), Outcome::Entered);
         for unit in skipped {

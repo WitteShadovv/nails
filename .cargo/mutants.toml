@@ -218,6 +218,12 @@ exclude_re = [
     # other `||` of spec, between ext3 and ext4, is caught.)
     'nails-teardown/src/whole_root/fence\.rs:\d+:38: replace \|\| with && in spec$',
 
+    # deleted_file_releases looks for udevd among the processes after PID 1,
+    # which it checked on its own just before. PID 1 runs in /init.scope,
+    # never in udevd's unit, so `>=` in place of the `>` adds a process that
+    # cannot match.
+    'nails-session/src/session/entry/deleted_files\.rs:\d+:\d+: replace > with >= in deleted_file_releases$',
+
     # --- Near-equivalent ---
 
     # The byte compare of the hidden root's copies of nails-init opens the

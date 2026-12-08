@@ -82,6 +82,15 @@ impl EntryHost for BuildHost {
     fn daemon_reload(&self) -> Result<()> {
         self.host.daemon_reload()
     }
+    /// No real disks: no fence.
+    fn fence_spec(
+        &self,
+        _: &[nails_teardown::mountinfo::MountEntry],
+        _: &Path,
+        _: &Path,
+    ) -> Result<Option<nails_teardown::whole_root::fence::FenceSpec>> {
+        Ok(None)
+    }
     /// What a build leaves in the next root's store: the toplevel, which
     /// links its etc by an absolute path, as NixOS's does, and its init.
     fn build_hidden_system(&self, _: &NixOSBuilder, root: &Path, _: &Path) -> Result<PathBuf> {

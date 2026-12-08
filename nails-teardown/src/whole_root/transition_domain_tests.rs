@@ -75,6 +75,7 @@ fn armed_step(
         selinux,
         start,
         namespaces: Namespaces::as_pid1_starts_it(),
+        fence: None,
         ..world.env(true, 1_000)
     }
 }

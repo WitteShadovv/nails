@@ -23,6 +23,16 @@ of this changelog for that version becomes the release notes word for word, and
   `poweroff_requested` only. A `nails.toml` that sets `window.emergency = "return"` still loads, and
   that setting now powers off; `config set window.emergency return` is refused, as `return` is no
   longer a choice.
+- Activation now refuses layouts that the write fence cannot keep read-only, which 0.3.0-rc.3
+  entered: a hidden root that is a folder or subvolume of a decoy filesystem (which
+  `check --allow-decoy-storage` still accepts) or a container file on one, a decoy disk under md,
+  LVM RAID, bcache, drbd or any device-mapper target but `linear`, `striped` and `crypt`, a writable
+  loop device bound to a decoy file, and a kernel crash store that the mute does not reach (a
+  `ramoops` console region, ACPI ERST, mtd or a block device). `activate` names what it found, and
+  nothing is staged. Move the hidden volume to a partition or a disk of its own before you activate
+  with the new binary. In a session the decoy's disks are closed to every process, so
+  `nails rehearse scan` and a mount of a decoy partition the session masked run on the decoy, after
+  the power-off.
 - Entries below that describe what the way back does (the `/run` scrub, the kernel log cursor,
   journald's sockets, the process numbers, the network state put back, the login and boot records
   made to read as a power cycle, the zram reset, the decoy mounts made again) describe code that no
@@ -2603,6 +2613,54 @@ of this changelog for that version becomes the release notes word for word, and
   `/run/nextroot` skips the step, and a root user in the session can remove the step's unit and
   guards from `/run`. RAM keeps data for a while after the power-off, so leave the machine off for
   a few minutes before you hand it over.
+- The decoy's disks are read-only in the kernel for the whole hidden session (the write fence), so a
+  program that writes to them around the overlays gets an error instead of leaving a trace. The
+  fence stays up until the power-off that ends every session. The entry transition, after the
+  decoy's shutdown and before the switch, ends the decoy's leftover processes (but udevd's), makes
+  every decoy filesystem still mounted read-only at the superblock (after a `sync`; ext4 and btrfs
+  commit and mark themselves clean once, at entry, and XFS writes back its log items and covers its
+  log, which a plain `sync` would leave for tens of seconds later), mutes the kernel's crash store
+  (pstore's `kmsg_bytes` 0, and `efi_pstore.pstore_disable` where the module has it: pstore's EFI
+  backend writes a kernel crash log into an EFI variable itself, past efivarfs, which
+  `systemd-pstore` copies onto the decoy disk at the next boot), sets every disk the decoy mounts at
+  entry (with the other devices a multi-device btrfs keeps data on, an XFS log or realtime device,
+  an ext3 or ext4 journal on a device of its own as jbd2 names it, and its swap), each partition of
+  it and every device stacked on them read-only with `BLKROSET` (only the hidden volume's own top
+  device left out), turns discard off on them, makes efivarfs and pstore read-only, and attaches a
+  device-cgroup program to the root cgroup that denies every open of those devices, of the sg, bsg
+  and NVMe controller and generic nodes of their hardware (an NVMe multipath head's through its
+  paths; every sg node where a fenced disk is a SCSI device) and of `/dev/efi_test` and
+  `/dev/efi_capsule_loader`: raw writes and reads, SG_IO and NVMe passthrough, read-write mounts,
+  `mknod` and swap onto them are refused. A read-only mount of a decoy ext4, XFS or f2fs with its
+  type given still works, since the kernel reuses its live read-only superblock; a btrfs mount scans
+  its devices and is refused. `BLKROSET` alone stops none of a mounted filesystem's,
+  device-mapper's, md's or swap's writes, which the kernel only warns about; the hidden volume on a
+  partition, LUKS mapping or volume group of the decoy's keeps writing for that reason. Activation
+  refuses when no decoy disk is found, when a decoy filesystem's device or an ext4 journal cannot be
+  found, when the hidden root shares a filesystem with the decoy (a folder or subvolume of a decoy
+  filesystem, or a container file on one, which the session would have to keep writable), when a
+  stacked device on a decoy disk writes to it on its own past the read-only flag (md, and every
+  device-mapper target but `linear`, `striped` and `crypt`, LVM RAID, mirror, cache, thin and
+  integrity among them, as the kernel's table shows them; bcache, drbd), when a writable loop device
+  is bound to a decoy file, when the kernel's crash store is one the mute does not reach (a
+  `ramoops` console region, which a warm reboot keeps, or a backend other than the EFI one and
+  `ramoops`: ACPI ERST, mtd, a block device), and when the kernel does not load the device program;
+  with the decoy's mounts `noatime` for its reloads, it has PID 1 execute itself again and restarts
+  udevd where either still maps a deleted file (an `ld.so.cache` a package update replaced). A step
+  of the fence that fails at the switch (a stacked device that writes, a swap area active on a decoy
+  disk, a filesystem still busy, whose holders the reason names, a filesystem of a fenced device
+  still read-write once the fence is up) ends the session in a power-off. Not covered: a root user
+  of the session who undoes it (detaches the program, clears the flag, remounts; loads a table into
+  the hidden volume's mapping naming a decoy device it holds; sends SCSI commands through a hidden
+  mapping that is a linear part of a decoy disk); a `mount -o remount,rw` of a decoy btrfs through a
+  mount the session sees (the carried decoy filesystems), which btrfs lets through on a read-only
+  device; a btrfs with a second copy of its data or metadata (DUP, RAID profiles), which writes the
+  good copy over a damaged one when a read finds a bad checksum; a process that survives the switch,
+  or a loop device set up before it, holding a decoy device; a USB decoy disk's `/dev/bus/usb` node;
+  on Linux 6.8 a disk's revalidation, which gives it discard back; disks the decoy does not mount at
+  entry; a `ramoops` region for program messages or function traces; the TPM and the drive's
+  internal state. See [The write fence](docs/threat-model.md#the-write-fence). VM tests
+  `session-decoy-write-fence` and `session-crash-log-fence`.
 - `check` and activation refuse a hidden volume whose filesystem is also mounted at another place in
   the decoy's mount table. A desktop that mounts drives by itself (gnome-shell through gvfs and
   udisks2, KDE Plasma, udiskie) can mount a volume unlocked from a terminal again under
@@ -2976,24 +3034,17 @@ of this changelog for that version becomes the release notes word for word, and
 
 ### Known issues
 
-- A hidden session still writes to the decoy disk, as the block-write oracle of the VM tests
-  measures it (none of these is fixed yet): (1) the power-off that ends a session can write the
-  superblock and a journal block of an ext4 filesystem the decoy keeps mounted read-write below the
-  session, as the final shutdown unmounts it, which dates the session's end, and the first sector of
-  the ESP, most likely vfat's clean mark in its boot sector as the last read-write mount of the ESP
-  ends (the cause is not confirmed). In the NixOS VM tests that was the root's ext4 in most sessions
-  that ended in a power-off, not in every one. In one run of the distribution tests it was the
-  root's and `/boot`'s ext4 and the ESP's first sector on Ubuntu 24.04 and 26.04, the ESP's first
-  sector alone on Debian 13, Fedora 44 and Fedora 45, and the first 4 KiB of the ESP on Arch's
-  arch-boxes image. (2) On Arch's btrfs root, blocks the oracle cannot attribute:
-  424 KiB in eight ranges at the power-off of the smoke scenario's first session. A disk the
-  session mounts and writes itself takes those writes too. Besides, the switch itself writes what
-  the decoy's own stop jobs write at a plain soft-reboot (`random-seed`, `wtmp`), stamped with the
-  activation's time; dhcpcd's lease and `/etc/resolv.conf` where it binds a lease then; and an
-  activation with a hidden NixOS configuration (`--nixos-flake`) writes the decoy's
-  `/nix/var/nix` (its store database's `db.sqlite-shm`, `temproots`). In the unattended-upgrades
-  scenario on Debian 13 and Ubuntu, which holds an apt run across the switch, the switch also writes
-  apt's stamps in `/var/lib/apt/periodic`, which a plain soft-reboot of that decoy does not.
+- The switch into a hidden session still writes to the decoy disk, as the block-write oracle of the
+  VM tests measures it: what the decoy's own stop jobs write at a plain soft-reboot (`random-seed`,
+  `wtmp`), stamped with the activation's time; the write fence's read-only reconfigure, which writes
+  each decoy ext4's superblock once, with the entry's time; dhcpcd's lease and `/etc/resolv.conf`
+  where it binds a lease then; and an activation with a hidden NixOS configuration (`--nixos-flake`)
+  writes the decoy's `/nix/var/nix` (its store database's `db.sqlite-shm`, `temproots`). In the
+  unattended-upgrades scenario on Debian 13 and Ubuntu, which holds an apt run across the switch,
+  the switch also writes apt's stamps in `/var/lib/apt/periodic`, which a plain soft-reboot of that
+  decoy does not. In the session itself, up to its power-off, the oracle measures no write to a disk
+  the decoy mounted at entry, in any NixOS test or distribution scenario: the write fence keeps
+  those disks read-only. A disk the session mounts and writes itself takes those writes.
 - Some checks still judge what the decoy does at its next boot as they judged its start after the
   way back, which no session takes any more: the auditd findings of `decoy-persistence` (an
   enabled auditd that does not run, or one a timer or socket can start), its core-pattern and
