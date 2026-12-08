@@ -12,8 +12,13 @@
 //! in this computer's memory ([`off_first`], [`off_then_unload`]): the
 //! power-off comes first, an unload only when the power-off returned, and
 //! any word only after both. A word written first could hold the power-off
-//! back for as long as the terminal is stopped. The unload guard powers off
-//! the same way when an image it could not unload holds the keys.
+//! back for as long as the terminal is stopped, and an unload first would
+//! take away the loaded image, the one sign of the keys that outlives
+//! `activate`: the unload guard powers off for it if `activate` dies before
+//! the power is cut. The unload guard powers off the same way when it stops
+//! with an image loaded ([`off_then_unload`]). A power-off is the only end
+//! that takes the keys with it: the kernel frees a loaded image's memory as
+//! it is, so an unload wipes nothing.
 
 use nails_teardown::whole_root::tools::{self, Outcome, TOOL_BUDGET};
 use std::io;
@@ -71,8 +76,9 @@ pub fn panic_off<P: Power + Clone + Send + 'static>(power: &P) -> io::Error {
 }
 
 /// Power off, and only when the power-off returned call `unload`, best
-/// effort: the power-off's error. Once the power-off has failed, the unload
-/// keeps a later restart from booting the image.
+/// effort: the power-off's error. Until the power is cut the image stays
+/// loaded, for the unload guard to see; once the power-off has failed, the
+/// unload keeps a later restart from booting it.
 pub fn off_then_unload<P: Power + Clone + Send + 'static>(
     power: &P,
     unload: impl FnOnce() -> io::Result<()>,

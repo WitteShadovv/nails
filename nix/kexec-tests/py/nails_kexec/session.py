@@ -39,9 +39,10 @@ From those it judges each run:
    no guard in the session, would pass the other rules, so they fail.
 
 Every flow cell's entry, the session cell's among them, also times the
-unload guard's budget (:func:`guard_to_reboot`). An unarmed guard unloads
-at its first look that begins ten seconds or more after its start and sees
-no shutdown, so ``activate`` must ask for the reboot well inside that: a
+unload guard's budget (:func:`guard_to_reboot`). An unarmed guard stops at
+its first look that begins ten seconds or more after its start and sees no
+shutdown, and with the kernel loaded it powers the decoy off, so
+``activate`` must ask for the reboot well inside that: a
 watch marks the guard's start (``guard``), and the time from there to
 ``stopping`` must stay under :data:`GUARD_BOUND`.
 
@@ -82,7 +83,7 @@ TICKS = 100
 BOUND = 15.0
 
 #: The longest time from the unload guard's start to the reboot call, in
-#: seconds. An unarmed guard unloads at its first look that begins ten
+#: seconds. An unarmed guard stops at its first look that begins ten
 #: seconds or more after its start (nails-enter's ``ARM_WITHIN``) and sees
 #: no shutdown; a look that sees the shutdown arms it, early or late. With
 #: the call within half that time, the shutdown has been under way for five
@@ -265,8 +266,9 @@ def judge_guard(seconds: float, bound: float = GUARD_BOUND) -> list[str]:
     if seconds > bound:
         return [
             f"the entry took {seconds:.2f} s from the unload guard's start to the "
-            f"reboot call, over the {bound:.0f} s bound: the guard unloads ten "
-            "seconds after its start unless it sees the shutdown"
+            f"reboot call, over the {bound:.0f} s bound: the guard stops ten "
+            "seconds after its start unless it sees the shutdown, and powers "
+            "the decoy off with the kernel loaded"
         ]
     return []
 
