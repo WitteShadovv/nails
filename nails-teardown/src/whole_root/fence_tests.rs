@@ -1472,6 +1472,20 @@ fn a_decoy_filesystem_or_swap_the_fence_cannot_follow_to_a_disk_is_refused() {
         );
         assert!(switched.is_some(), "{name} passes the switch");
     }
+    // A stale mount of a disk pulled out: sysfs shows no device of its number.
+    let (checked, switched) = on("8:99", "sdz1");
+    let checked = checked.expect("a device that is gone passes the check");
+    assert!(
+        checked.contains(
+            "the ext4 filesystem at /data (from /nonexistent/sdz1) lies on 8:99, a device that \
+             is gone, whose data NAILS cannot follow to a disk it can make read-only"
+        ),
+        "{checked}"
+    );
+    assert!(
+        switched.is_some(),
+        "a device that is gone passes the switch"
+    );
     // zram that writes nothing back, or whose kernel has no writeback, a RAM
     // disk, and a loop device bound to a file, gone since or not, keep their
     // data in RAM or in a file.
