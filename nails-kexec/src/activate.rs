@@ -54,6 +54,12 @@ fn unreadable(what: &str) -> impl Fn(io::Error) -> Refusal + '_ {
     move |e| Refusal::new("unreadable", format!("cannot read {what}: {e}"))
 }
 
+/// The target of the link `path`, as text.
+fn read_link(path: &str) -> Result<String, Refusal> {
+    let link = std::fs::read_link(path).map_err(unreadable(path))?;
+    Ok(link.to_string_lossy().into_owned())
+}
+
 /// The kept checks and the kexec facts.
 fn check(root: &Path) -> Result<(), Refusal> {
     let platform = nails_core::platform::detect_platform(&RealFilesystem);
@@ -83,6 +89,8 @@ fn check(root: &Path) -> Result<(), Refusal> {
         default_kexec: read_opt("/etc/default/kexec")?,
         cmdline,
         system_conf,
+        pid_ns: read_link("/proc/self/ns/pid")?,
+        kexec_units: checks::kexec_units(tools::find(None, "systemctl").as_deref()),
     };
     let refused = checks::judge(&facts);
     refused.iter().for_each(|refusal| say(&refusal.to_string()));
