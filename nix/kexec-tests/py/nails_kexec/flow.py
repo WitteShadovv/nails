@@ -34,6 +34,19 @@ the decoy itself, a session logind holds as it holds an operator's, and
 judges the time from the reboot to the kexec and what the decoy's journal
 says about the session (:mod:`session`).
 
+Before the entry, in its first boot, every flow cell with an entry runs
+``activate`` three ways that must stop with the volume open: answered
+``no`` (:func:`_declined`), straight from the test driver's shell, which runs
+in a service (:func:`_unscoped`), and with signals at its question
+(:func:`_signalled`).
+
+The power-off cell (``off``, :func:`run_off`) runs two boots with no
+control, no hold, no hidden system and no cold boot, each ending in the
+decoy's own power-off: ``activate`` killed right after its final load, which
+the guard must power off for (:func:`_killed_after_load`), and logind's
+refusal of the restart, which ``activate`` must power off for itself, before
+it writes a word (:func:`_refused_after_load`).
+
 Every flow cell's entry also marks the unload guard's start and the reboot
 call in the kernel log, and fails when the time between them is not well
 inside the guard's ten seconds (:func:`session.guard_to_reboot`). The
@@ -47,9 +60,11 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import secrets
 import shlex
 import shutil
+import signal
 import socket
 import subprocess
 import threading
@@ -88,6 +103,29 @@ KEY = "/run/kexec-flow-key"
 #: the card receives), and how often.
 TRAFFIC_PORT = 9
 TRAFFIC_EVERY = 0.05
+#: A row that holds ``activate`` at its question: the FIFO it reads its
+#: answer from, the file of the pid of the writer that holds the FIFO open
+#: until the answer, and the files of ``activate``'s pid, words and status.
+ANSWER = "/run/kexec-flow-answer"
+HOLDER = "/run/kexec-flow-holder"
+PID = "/run/kexec-flow-pid"
+SAID = "/run/kexec-flow-said"
+STATUS = "/run/kexec-flow-status"
+#: The question ``activate`` asks before the close.
+QUESTION = "Type yes to go on"
+#: The power-off cell's mark of the kill after the load, written to the
+#: console with what ``kexec_loaded`` and systemd's state read right after
+#: the kill. The mark's own line has a digit after it, where the command line
+#: that writes it, which systemd may log, has a variable.
+KILLED = "kexec-flow: killed"
+KILLED_LINE = re.compile(re.escape(KILLED) + r" (\d+) ?(\S*)")
+#: Seconds from the kill to the guard's power-off at most: its ten seconds
+#: from its start, then its looks and the sync.
+GUARD_OFF = 30
+#: Seconds from the answer to ``activate``'s own power-off at most. The
+#: guard, started after the answer, powers off no earlier than ten seconds
+#: after its start, so a power-off within these seconds is ``activate``'s.
+ACTIVATE_OFF = 10
 
 
 class FlowError(Exception):
@@ -110,6 +148,7 @@ class Inputs:
     tools: dict[str, str]
     session: bool = False
     ssh_key: str = ""
+    off: bool = False
 
     @classmethod
     def load(cls, path: Path) -> Inputs:
@@ -127,6 +166,7 @@ class Inputs:
             {str(k): str(v) for k, v in raw["tools"].items()},
             bool(raw.get("session", False)),
             str(raw.get("ssh_key", "")),
+            bool(raw.get("off", False)),
         )
 
 
@@ -452,6 +492,88 @@ def _unscoped(machine: Any) -> list[str]:
     return failures
 
 
+def _ask(machine: Any, words: str) -> None:
+    """Start ``activate`` in a scope of its own, its standard input the FIFO
+    :data:`ANSWER`, which a writer holds open until the test answers, its
+    words going to ``words`` and its pid and status to :data:`PID` and
+    :data:`STATUS`. Its question then holds it as long as the test wants."""
+    machine.succeed(
+        f"rm -f {ANSWER} {HOLDER} {PID} {SAID} {STATUS}",
+        f"mkfifo -m 600 {ANSWER}",
+    )
+    machine.execute(
+        f"(sh -c 'echo $$ > {HOLDER}; exec sleep 600' > {ANSWER}) "
+        "</dev/null >/dev/null 2>&1 &"
+    )
+    machine.execute(
+        f"(set +e; sh -c 'echo $$ > {PID}; exec {_scoped(ACTIVATE)}' "
+        f"< {ANSWER} > {words} 2>&1; echo $? > {STATUS}) </dev/null >/dev/null 2>&1 &"
+    )
+
+
+def _answer(machine: Any, answer: str) -> None:
+    """Answer ``activate``'s question with ``answer``. A FIFO with no reader
+    left would hold the write: it gives up after ten seconds."""
+    machine.execute(f"printf '%s\\n' {answer} | timeout 10 tee {ANSWER} >/dev/null")
+
+
+def _let_go(machine: Any) -> None:
+    """End what a held ``activate`` left: the FIFO's writer, and ``activate``
+    itself when it has not ended."""
+    machine.execute(
+        f"set +e; kill $(cat {HOLDER}) 2>/dev/null; "
+        f"[ -s {STATUS} ] || kill -KILL $(cat {PID}) 2>/dev/null; rm -f {ANSWER}"
+    )
+
+
+def _signalled(machine: Any) -> list[str]:
+    """Signals at the entry's question, the one point the test can hold it
+    at; a signal there does not end the read, so the answer follows it. A
+    SIGINT, then ``yes``: the entry must stop at the checkpoint after the
+    question, cancelled. SIGHUP, SIGQUIT and SIGTSTP, then ``no``: it must
+    ignore all three, as its mask of ignored signals shows at the question,
+    and live on to its refusal. (The test driver's shell is in a process
+    group of its own with no parent in its session, so the kernel would
+    drop a SIGTSTP to ``activate`` even if it did not ignore it: the mask
+    shows that it does.) Each must leave no kernel loaded and the volume
+    mounted."""
+    failures = []
+    for sent, answer, ends in (
+        (("INT",), "yes", "(cancelled)"),
+        (("HUP", "QUIT", "TSTP"), "no", "(not-confirmed)"),
+    ):
+        case = "the entry signalled " + "+".join(sent)
+        _ask(machine, SAID)
+        try:
+            machine.wait_until_succeeds(f"grep -q '{QUESTION}' {SAID}", timeout=120)
+            pid = machine.succeed(f"cat {PID}").strip()
+            mask = machine.succeed(
+                f"sed -n 's/^SigIgn:[[:space:]]*//p' /proc/{pid}/status"
+            )
+            for name in sent:
+                number = signal.Signals[f"SIG{name}"].value
+                if name != "INT" and not int(mask.strip(), 16) >> (number - 1) & 1:
+                    failures.append(
+                        f"activate does not ignore SIG{name}: SigIgn {mask.strip()}"
+                    )
+                machine.succeed(f"kill -{name} {pid}")
+            _answer(machine, answer)
+            machine.wait_until_succeeds(f"test -s {STATUS}", timeout=120)
+            status = machine.succeed(f"cat {STATUS}").strip()
+            said = machine.succeed(f"cat {SAID}")
+        finally:
+            _let_go(machine)
+        machine.log(f"kexec flow: {case} said: {said.strip()}")
+        if status == "0" or ends not in said:
+            failures.append(f"{case} ended {status}: {said.strip()[-400:]}")
+        loaded = machine.succeed("cat /sys/kernel/kexec_loaded").strip()
+        if loaded != "0":
+            failures.append(f"{case} left kexec_loaded at {loaded}")
+        if machine.execute(f"mountpoint -q {MNT}")[0] != 0:
+            failures.append(f"{case} did not leave the volume mounted")
+    return failures
+
+
 def _wait_for_reset(trace: Path, timeout: float = 180.0) -> handover.Handover:
     """The handover the trace shows once the next kernel reset the card, or
     when ``timeout`` ran out."""
@@ -549,6 +671,9 @@ def run(
     log: Callable[[str], None] = print,
 ) -> None:
     """Run the flow cell ``inputs`` names, and raise for anything that fails."""
+    if inputs.off:
+        run_off(create_machine, inputs, log)
+        return
     layout = load_layout(Path(inputs.layout))
     work = Path(os.environ.get("TMPDIR", "/tmp")) / "kexec-flow"
     work.mkdir()
@@ -575,7 +700,7 @@ def run(
             f"mkdir -p {MNT}/etc/nails",
             f"printf '# written by the harness\\n' > {MNT}/etc/nails/kexec.conf",
         )
-        declined = _declined(machine) + _unscoped(machine)
+        declined = _declined(machine) + _unscoped(machine) + _signalled(machine)
         if declined:
             failures += declined
             raise FlowError(
@@ -649,6 +774,175 @@ def run(
     verdict.raise_on_kexec_findings(judged, log)
     if failures:
         raise AssertionError(f"{inputs.cell}: " + "; ".join(failures[:20]))
+
+
+def run_off(
+    create_machine: Callable[..., Any],
+    inputs: Inputs,
+    log: Callable[[str], None] = print,
+) -> None:
+    """Run the power-off cell ``inputs`` names, a boot per row, and raise for
+    anything that fails."""
+    layout = load_layout(Path(inputs.layout))
+    work = Path(os.environ.get("TMPDIR", "/tmp")) / "kexec-flow"
+    work.mkdir()
+    rows: tuple[tuple[str, Callable[[Any, Boot], list[str]]], ...] = (
+        ("killed", _killed_after_load),
+        ("refused", _refused_after_load),
+    )
+    failures: list[str] = []
+    for name, row in rows:
+        failures += _off_row(create_machine, inputs, layout, work, log, name, row)
+    for failure in failures:
+        log(f"kexec flow: {failure}")
+    log(f"kexec flow: {inputs.cell}: {'fail' if failures else 'pass'}")
+    if failures:
+        raise AssertionError(f"{inputs.cell}: " + "; ".join(failures[:20]))
+
+
+def _off_row(
+    create_machine: Callable[..., Any],
+    inputs: Inputs,
+    layout: Any,
+    work: Path,
+    log: Callable[[str], None],
+    name: str,
+    row: Callable[[Any, Boot], list[str]],
+) -> list[str]:
+    """One boot of the power-off cell: the volume opened and mounted, its
+    settings file and a canary token written into it, then ``row``, which
+    cuts the window to ``decoy-down`` and must end in the decoy's own
+    power-off. The console must never show the hold: a hold means the entry
+    went on to the restart. The run is judged by
+    :func:`verdict.judge_power_off`, and the token, which only the volume's
+    plaintext holds, must be on no drive."""
+    token = f"kexec-canary-{secrets.token_hex(16)}"
+    boot = _boot(create_machine, inputs, work, name, log)
+    machine = boot.machine
+    failures: list[str] = []
+    try:
+        _open(machine, layout)
+        machine.succeed(
+            f"mkdir -p {MNT}/etc/nails",
+            f"printf '# written by the harness\\n' > {MNT}/etc/nails/kexec.conf",
+            f"printf '%s\\n' {shlex.quote(token)} > {MNT}/kexec-flow-canary",
+            "sync",
+        )
+        failures += [f"the {name} row: {failure}" for failure in row(machine, boot)]
+    except Exception as e:  # noqa: BLE001 - the window is read and judged all the same
+        failures.append(f"the {name} row broke off: {type(e).__name__}: {e}")
+        try:
+            boot.qmp.send("stop")
+        except Exception as stop_error:  # noqa: BLE001
+            failures.append(f"QEMU could not be stopped: {stop_error}")
+    reads = boot.window.finish(boot.qmp)
+    _quit(boot)
+    boot.window.closed()
+    if HOLD in boot.machine.get_console_log():
+        failures.append(
+            f"the {name} row's console shows the hold: the entry went on to the restart"
+        )
+    judged = verdict.judge_power_off(reads, _scan(inputs, boot, (token,), work))
+    verdict.report(judged, log)
+    failures += [f"the {name} row's oracle: finding: {f}" for f in judged.findings]
+    failures += [f"the {name} row's oracle: error: {e}" for e in judged.errors]
+    return failures
+
+
+def _killed_after_load(machine: Any, boot: Boot) -> list[str]:
+    """``activate`` killed right after its final load: the guard must power
+    the decoy off. A watch in a unit the shutdown does not stop waits for the
+    guard, so that the trial load before it does not count, reads the
+    guard's parent (``activate``) from its ``stat``, reads ``kexec_loaded``
+    in a tight loop until it reads 1, sends that parent SIGKILL, and marks
+    on the console what ``kexec_loaded`` and systemd's state read then. The
+    mark must read 1 and not ``stopping``: one that reads ``stopping``, or a
+    hold, means the kill came after the reboot call. The power-off must come
+    within :data:`GUARD_OFF` of the mark: the guard's own, the only place its
+    real power-off runs."""
+    _detached(
+        machine,
+        "kexec-flow-kill",
+        "until pid=$(pgrep -o -x -f 'copy guard'); do sleep 0.01; done; "
+        'read -r stat < "/proc/$pid/stat"; set -- ${stat##*) }; parent=$2; '
+        'until read -r loaded < /sys/kernel/kexec_loaded && [ "$loaded" = 1 ]; '
+        "do :; done; "
+        'kill -KILL "$parent"; '
+        "read -r loaded < /sys/kernel/kexec_loaded; "
+        "state=$(systemctl is-system-running 2>/dev/null); "
+        f'echo "{KILLED} $loaded $state" > /dev/ttyS0',
+    )
+    machine.succeed("sync")
+    boot.window.cut(boot.qmp, verdict.DECOY_DOWN_PHASE)
+    machine.execute(
+        f"(printf 'yes\\n' | {_scoped(ACTIVATE)}) </dev/null >/dev/ttyS0 2>&1 &"
+    )
+    machine.wait_for_console_text(KILLED_LINE.pattern, timeout=HOLD_WAIT)
+    marked = time.monotonic()
+    boot.window.wait_for_power_off(boot.qmp, timeout=GUARD_OFF * 2)
+    took = time.monotonic() - marked
+    machine.log(f"kexec flow: the decoy powered off {took:.1f} s after the kill")
+    found = KILLED_LINE.search(machine.get_console_log())
+    failures = []
+    if found is None or found[1] != "1" or found[2] == "stopping":
+        mark = found[0] if found is not None else "none"
+        failures.append(
+            f"the kill came before the load or after the reboot call: {mark!r}"
+        )
+    if took > GUARD_OFF:
+        failures.append(
+            f"the guard powered off {took:.1f} s after the kill, over {GUARD_OFF} s"
+        )
+    return failures
+
+
+def _refused_after_load(machine: Any, boot: Boot) -> list[str]:
+    """logind refuses the restart after the final load: ``activate`` must
+    power the decoy off itself, at once, and write no word before it. At the
+    question the test masks ``kexec.target`` for this boot. The entry read
+    that unit's load state among the kexec facts before the question, and
+    the questions it asks logind later do not ask it again, so it goes on
+    through the close and the load, and logind refuses the reboot call. No
+    race: the power-off must come within :data:`ACTIVATE_OFF` of the answer,
+    so it is ``activate``'s own, the only place its power-off arm runs, and
+    the console must hold none of the words of that way out, which would
+    mean they came before the power-off.
+
+    The mask is a link to ``/dev/null`` in ``/run/systemd/system.control``.
+    NixOS links every unit in ``/etc/systemd/system``, which outranks
+    ``/run/systemd/system``, where ``systemctl mask --runtime`` puts its
+    link: there that mask does not take. Only the two ``system.control``
+    directories outrank ``/etc/systemd/system``. A mask that did not take
+    breaks the row off before the answer."""
+    machine.succeed("sync")
+    boot.window.cut(boot.qmp, verdict.DECOY_DOWN_PHASE)
+    _ask(machine, "/dev/ttyS0")
+    machine.wait_for_console_text(QUESTION, timeout=HOLD_WAIT)
+    machine.succeed(
+        "mkdir -p /run/systemd/system.control",
+        "ln -sf /dev/null /run/systemd/system.control/kexec.target",
+        "systemctl daemon-reload",
+    )
+    state = machine.succeed("systemctl show --property=LoadState --value kexec.target")
+    if state.strip() != "masked":
+        raise FlowError(f"kexec.target reads {state.strip()!r} after the mask")
+    asked = len(machine.get_console_log())
+    answered = time.monotonic()
+    _answer(machine, "yes")
+    boot.window.wait_for_power_off(boot.qmp, timeout=ACTIVATE_OFF * 6)
+    took = time.monotonic() - answered
+    machine.log(f"kexec flow: the decoy powered off {took:.1f} s after the answer")
+    failures = []
+    if took > ACTIVATE_OFF:
+        failures.append(
+            f"the decoy powered off {took:.1f} s after the answer, over "
+            f"{ACTIVATE_OFF} s: not activate's own power-off"
+        )
+    after = machine.get_console_log()[asked:]
+    for words in ("logind refused the restart", "the power-off did not happen"):
+        if words in after:
+            failures.append(f"activate wrote {words!r} before its power-off")
+    return failures
 
 
 def _guard_time(boot: Boot, log: Callable[[str], None], said: str) -> list[str]:
