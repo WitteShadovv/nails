@@ -382,9 +382,11 @@ impl Sysfs {
     /// The character devices below the hardware a disk sits on (sg, bsg, an
     /// NVMe controller and its generic nodes), and whether the disk is a SCSI
     /// device. For an NVMe multipath head, whose `device` is its virtual
-    /// subsystem, the controllers come from the paths it lists under
-    /// `multipath/`. The walk follows no link and goes at most three levels
-    /// down.
+    /// subsystem (the head's generic node lies there), the controllers come
+    /// from the link the subsystem keeps to each of them by its name
+    /// (`nvme0`), as every kernel makes it; the paths a head lists under
+    /// `multipath/` exist only from Linux 6.15 on. The walk follows no other
+    /// link and goes at most three levels down.
     fn hardware_nodes(&self, disk: DevNum) -> (Vec<DevNum>, bool) {
         let Some(dir) = self.dir(disk) else {
             return (Vec::new(), false);
@@ -392,13 +394,20 @@ impl Sysfs {
         let mut starts: Vec<PathBuf> = std::fs::canonicalize(dir.join("device"))
             .into_iter()
             .collect();
-        for path in std::fs::read_dir(dir.join("multipath"))
-            .into_iter()
-            .flatten()
-            .flatten()
-        {
-            starts.extend(std::fs::canonicalize(path.path().join("device")));
-        }
+        let controllers: Vec<PathBuf> = starts
+            .iter()
+            .filter(|s| {
+                std::fs::read_link(s.join("subsystem"))
+                    .is_ok_and(|l| l.file_name().is_some_and(|n| n == "nvme-subsystem"))
+            })
+            .flat_map(|s| std::fs::read_dir(s).into_iter().flatten().flatten())
+            .filter(|e| {
+                e.file_type().is_ok_and(|t| t.is_symlink())
+                    && numbered(&e.file_name().to_string_lossy(), "nvme")
+            })
+            .filter_map(|e| std::fs::canonicalize(e.path()).ok())
+            .collect();
+        starts.extend(controllers);
         let scsi = starts.iter().any(|s| s.join("scsi_device").is_dir());
         let mut found = Vec::new();
         let mut stack: Vec<(PathBuf, usize)> = starts.into_iter().map(|s| (s, 0)).collect();
