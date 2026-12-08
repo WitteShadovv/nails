@@ -1392,7 +1392,7 @@ fn add_leaf(fake: &Fake, name: &str, dev_text: &str) -> PathBuf {
 }
 
 #[test]
-fn a_decoy_filesystem_or_swap_on_a_device_that_leads_to_no_disk_is_refused() {
+fn a_decoy_filesystem_or_swap_the_fence_cannot_follow_to_a_disk_is_refused() {
     let fake = Fake::new();
     add_leaf(&fake, "zd0", "230:0");
     let nbd = add_leaf(&fake, "nbd0", "43:0");
@@ -1457,8 +1457,8 @@ fn a_decoy_filesystem_or_swap_on_a_device_that_leads_to_no_disk_is_refused() {
         let checked = checked.unwrap_or_else(|| panic!("{name} passes the check"));
         assert!(
             checked.contains(&format!(
-                "the ext4 filesystem at /data (from /nonexistent/{name}) lies on {end}, which \
-                 leads to no disk NAILS can make read-only"
+                "the ext4 filesystem at /data (from /nonexistent/{name}) lies on {end}, whose \
+                 data NAILS cannot follow to a disk it can make read-only"
             )),
             "{checked}"
         );
@@ -1487,7 +1487,7 @@ fn a_decoy_filesystem_or_swap_on_a_device_that_leads_to_no_disk_is_refused() {
     );
     let refused = check(swapped, &mounts, &fake.sys, &Mock::default()).unwrap_err();
     assert!(
-        refused.contains("a swap area lies on zd0, which leads to no disk"),
+        refused.contains("a swap area lies on zd0, whose data NAILS cannot follow"),
         "{refused}"
     );
 }
