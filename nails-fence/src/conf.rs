@@ -6,14 +6,16 @@
 //! its values per line, in this order:
 //!
 //! ```text
-//! nails.conf 1
+//! nails.conf 2
 //! session <32 hex digits>
+//! rtc <seconds>                                   (the hardware clock's reading)
 //! disk <capacity> <partition number, or 0 for the whole disk> <start> <length>
 //! match <8192 hex digits: the range's first 4 KiB>
 //! crypt <start> <length> <dm-crypt parameters>   (one or more, bottom first)
 //! fs ext4
 //! init <absolute path>
 //! hook <absolute path>
+//! rtcmodule <absolute path>                       (any, in load order)
 //! module <absolute path>                          (any, in load order)
 //! provider <absolute path>                        (any, in load order)
 //! noprovider <denied name>                        (any)
@@ -21,7 +23,9 @@
 //! ```
 //!
 //! Sizes and offsets are 512-byte sectors, numbers decimal with no leading
-//! zero, hex lower case. The format has one spelling: [`parse`] refuses
+//! zero, hex lower case. `rtc` is the hardware clock's reading when the
+//! configuration was formed, in [`crate::rtc::seconds`], and the `rtcmodule`
+//! lines load that clock's driver, which `nails-init` loads first. The format has one spelling: [`parse`] refuses
 //! anything [`write`] would not write, so a truncated file, a line out of
 //! place, an unknown or repeated key, a crypt line with an optional word
 //! not in [`OPTIONS`] or a byte the kernel would read differently, or a
@@ -39,7 +43,7 @@ pub const MATCH: usize = 4096;
 /// What every `nails-init` binary holds, and the entry looks for in the one
 /// it boots, so that both come from one version and read one format.
 pub const INIT_MARKER: &str =
-    concat!("\0nails-init ", env!("CARGO_PKG_VERSION"), " nails.conf 1\0");
+    concat!("\0nails-init ", env!("CARGO_PKG_VERSION"), " nails.conf 2\0");
 /// The largest file [`write`] writes, in one allocation that never moves.
 const LIMIT: usize = 1 << 20;
 
@@ -85,6 +89,8 @@ pub struct Crypt {
 pub struct Conf {
     /// The session's identifier.
     pub session: [u8; 16],
+    /// The hardware clock's reading when the configuration was formed.
+    pub rtc: u64,
     /// The hidden range.
     pub disk: Disk,
     /// The range's first [`MATCH`] bytes.
@@ -96,6 +102,8 @@ pub struct Conf {
     /// The power-off hook in the hidden system's systemd-shutdown
     /// directory, which nails-init checks is itself.
     pub hook: String,
+    /// The modules of the hardware clock's driver, loaded first, in order.
+    pub rtc_modules: Vec<String>,
     /// The modules to load, in order.
     pub modules: Vec<String>,
     /// The modules that register denied names, in order.
@@ -128,8 +136,9 @@ fn hex(bytes: &[u8]) -> String {
 pub fn write(conf: &Conf) -> io::Result<Secret> {
     let mut secret = Secret::new(Vec::with_capacity(LIMIT));
     let out = &mut secret.0;
-    line(out, "nails.conf", &[b"1"])?;
+    line(out, "nails.conf", &[b"2"])?;
     line(out, "session", &[hex(&conf.session).as_bytes()])?;
+    line(out, "rtc", &[conf.rtc.to_string().as_bytes()])?;
     let d = conf.disk;
     let disk = format!("{} {} {} {}", d.capacity, d.partition, d.start, d.len);
     line(out, "disk", &[disk.as_bytes()])?;
@@ -141,8 +150,9 @@ pub fn write(conf: &Conf) -> io::Result<Secret> {
     line(out, "fs", &[b"ext4"])?;
     line(out, "init", &[conf.init.as_bytes()])?;
     line(out, "hook", &[conf.hook.as_bytes()])?;
-    let lists = [("module", &conf.modules), ("provider", &conf.providers)];
-    for (key, values) in lists.into_iter().chain([("noprovider", &conf.noproviders)]) {
+    let lists = [("rtcmodule", &conf.rtc_modules), ("module", &conf.modules)];
+    let lists = lists.into_iter().chain([("provider", &conf.providers)]);
+    for (key, values) in lists.chain([("noprovider", &conf.noproviders)]) {
         for value in values {
             line(out, key, &[value.as_bytes()])?;
         }
@@ -244,10 +254,11 @@ pub fn parse(bytes: &[u8]) -> io::Result<Conf> {
         return Err(invalid("a length that does not match"));
     }
     let mut lines = Lines(head.split('\n').peekable());
-    if lines.one("nails.conf")? != "1" {
+    if lines.one("nails.conf")? != "2" {
         return Err(invalid("an unknown version"));
     }
     let session = unhex(lines.one("session")?, 16)?;
+    let rtc = number(lines.one("rtc")?)?;
     let disk: Vec<u64> = lines.one("disk")?.split(' ').map(number).collect::<io::Result<_>>()?;
     let [capacity, partition, start, len] = disk[..] else {
         return Err(invalid("a disk line"));
@@ -259,6 +270,7 @@ pub fn parse(bytes: &[u8]) -> io::Result<Conf> {
         return Err(invalid("no crypt layer or no ext4"));
     }
     let (init, hook) = (path(lines.one("init")?)?, path(lines.one("hook")?)?);
+    let rtc_modules = lines.paths("rtcmodule")?;
     let (modules, providers) = (lines.paths("module")?, lines.paths("provider")?);
     let noproviders: Vec<String> = lines.all("noprovider").into_iter().map(String::from).collect();
     let denied = |name: &String| PROVIDERS.iter().any(|(denied, _)| denied == name);
@@ -267,11 +279,13 @@ pub fn parse(bytes: &[u8]) -> io::Result<Conf> {
     }
     Ok(Conf {
         session: session.try_into().map_err(|_| invalid("session"))?,
+        rtc,
         disk: Disk { capacity, partition, start, len },
         first,
         crypt,
         init,
         hook,
+        rtc_modules,
         modules,
         providers,
         noproviders,

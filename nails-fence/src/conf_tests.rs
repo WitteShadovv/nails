@@ -15,11 +15,13 @@ pub(crate) fn fixture() -> Conf {
     let strings = |list: &[&str]| list.iter().map(|s| s.to_string()).collect();
     Conf {
         session: [0x5a; 16],
+        rtc: 1_767_225_600,
         disk: Disk { capacity: 4194304, partition: 2, start: 1050624, len: 2097152 },
         first: (0..MATCH).map(|i| (i % 251) as u8).collect(),
         crypt: vec![Crypt { start: 0, len: 2064384, params: Secret::new(params.into_bytes()) }],
         init: "/nix/var/nix/profiles/system/init".to_string(),
         hook: "/etc/systemd/system-shutdown/nails-poweroff".to_string(),
+        rtc_modules: strings(&["/lib/modules/rtc-cmos.ko"]),
         modules: strings(&[
             "/lib/modules/virtio_blk.ko",
             "/lib/modules/dm-mod.ko",
@@ -38,12 +40,12 @@ fn golden() -> Vec<u8> {
 
 /// Every field of a configuration, comparable.
 type View = (
-    [u8; 16],
+    ([u8; 16], u64),
     Disk,
     Vec<u8>,
     Vec<(u64, u64, Vec<u8>)>,
     (String, String),
-    Vec<String>,
+    (Vec<String>, Vec<String>),
     Vec<String>,
     Vec<String>,
 );
@@ -51,12 +53,12 @@ type View = (
 fn view(conf: &Conf) -> View {
     let crypt = conf.crypt.iter();
     (
-        conf.session,
+        (conf.session, conf.rtc),
         conf.disk,
         conf.first.clone(),
         crypt.map(|c| (c.start, c.len, c.params.expose().to_vec())).collect(),
         (conf.init.clone(), conf.hook.clone()),
-        conf.modules.clone(),
+        (conf.rtc_modules.clone(), conf.modules.clone()),
         conf.providers.clone(),
         conf.noproviders.clone(),
     )
@@ -96,15 +98,16 @@ fn every_strict_prefix_is_refused() {
 #[test]
 fn a_changed_version_end_or_length_is_refused() {
     for bad in [
-        with(|t| t.replacen("nails.conf 1", "nails.conf 2", 1)),
-        with(|t| ended(&t.replacen("nails.conf 1", "nails.conf 01", 1))),
-        with(|t| t.replace("end 8793\n", "end 8792\n")),
-        with(|t| t.replace("end 8793\n", "end 08793\n")),
-        with(|t| t.replace("end 8793\n", "end 8793")),
-        with(|t| t.replace("end 8793\n", "end 8793\n\n")),
-        with(|t| t.replace("end 8793\n", "end 8793\r\n")),
+        with(|t| t.replacen("nails.conf 2", "nails.conf 3", 1)),
+        with(|t| ended(&t.replacen("nails.conf 2", "nails.conf 1", 1))),
+        with(|t| ended(&t.replacen("nails.conf 2", "nails.conf 02", 1))),
+        with(|t| t.replace("end 8843\n", "end 8842\n")),
+        with(|t| t.replace("end 8843\n", "end 08843\n")),
+        with(|t| t.replace("end 8843\n", "end 8843")),
+        with(|t| t.replace("end 8843\n", "end 8843\n\n")),
+        with(|t| t.replace("end 8843\n", "end 8843\r\n")),
         with(|t| format!("{t}module /x\n")),
-        with(|t| t.replace("end 8793\n", "")),
+        with(|t| t.replace("end 8843\n", "")),
         with(|t| ended(&t.replacen("fs ext4\n", "end 1\nfs ext4\n", 1))),
         with(|t| ended(&t.replacen("fs ext4\n", "", 1))),
         with(|t| ended(&t.replacen("fs ext4", "fs btrfs", 1))),
@@ -148,6 +151,51 @@ fn an_unknown_repeated_or_misplaced_key_is_refused() {
     ] {
         assert!(parse(&bad).is_err(), "{}", String::from_utf8_lossy(&bad));
     }
+}
+
+#[test]
+fn a_clock_line_out_of_place_or_spelled_otherwise_is_refused() {
+    let rtc = "rtc 1767225600\n";
+    let module = "rtcmodule /lib/modules/rtc-cmos.ko\n";
+    for bad in [
+        with(|t| ended(&t.replacen(rtc, "", 1))),
+        with(|t| ended(&t.replacen(rtc, "rtc 01767225600\n", 1))),
+        with(|t| ended(&t.replacen(rtc, "rtc -1\n", 1))),
+        with(|t| ended(&t.replacen(rtc, "rtc 18446744073709551616\n", 1))),
+        with(|t| ended(&t.replacen(rtc, "rtc 2026-01-01\n", 1))),
+        with(|t| ended(&t.replacen(rtc, "rtc  1767225600\n", 1))),
+        with(|t| ended(&t.replacen(rtc, &format!("{rtc}{rtc}"), 1))),
+        with(|t| {
+            ended(&t.replacen(rtc, "", 1).replacen("fs ext4\n", &format!("{rtc}fs ext4\n"), 1))
+        }),
+        with(|t| ended(&t.replacen(module, "rtcmodule lib/rtc-cmos.ko\n", 1))),
+        with(|t| {
+            let moved = t.replacen(module, "", 1);
+            ended(&moved.replacen(
+                "provider /lib/modules/nvme-auth.ko\n",
+                &format!("{module}provider /lib/modules/nvme-auth.ko\n"),
+                1,
+            ))
+        }),
+        with(|t| {
+            let moved = t.replacen(module, "", 1);
+            ended(&moved.replacen("hook ", &format!("{module}hook "), 1))
+        }),
+    ] {
+        assert!(parse(&bad).is_err(), "{}", String::from_utf8_lossy(&bad));
+    }
+    // No clock module: a kernel with the driver built in.
+    let builtin = parse(&with(|t| ended(&t.replacen(module, "", 1)))).unwrap();
+    assert!(builtin.rtc_modules.is_empty());
+    assert_eq!(builtin.rtc, 1_767_225_600);
+    // Two, in their order, and the largest reading.
+    let two = with(|t| {
+        let t = t.replacen(rtc, &format!("rtc {}\n", u64::MAX), 1);
+        ended(&t.replacen(module, &format!("{module}rtcmodule /lib/modules/b.ko\n"), 1))
+    });
+    let two = parse(&two).unwrap();
+    assert_eq!(two.rtc_modules, ["/lib/modules/rtc-cmos.ko", "/lib/modules/b.ko"]);
+    assert_eq!(two.rtc, u64::MAX);
 }
 
 #[test]
@@ -429,14 +477,27 @@ fn a_configuration_over_its_size_is_not_written() {
 
 /// A configuration from its fields.
 fn from_view(view: View) -> Conf {
-    let (session, disk, first, crypt, (init, hook), modules, providers, noproviders) = view;
+    let ((session, rtc), disk, first, crypt, (init, hook), lists, providers, noproviders) = view;
+    let (rtc_modules, modules) = lists;
     let crypt = crypt.into_iter().map(|(start, len, params)| Crypt {
         start,
         len,
         params: Secret::new(params),
     });
     let crypt = crypt.collect();
-    Conf { session, disk, first, crypt, init, hook, modules, providers, noproviders }
+    Conf {
+        session,
+        rtc,
+        disk,
+        first,
+        crypt,
+        init,
+        hook,
+        rtc_modules,
+        modules,
+        providers,
+        noproviders,
+    }
 }
 
 /// The fields of a configuration `write` writes and `parse` reads.
@@ -453,11 +514,11 @@ fn conf() -> impl Strategy<Value = View> {
         len,
     });
     let first = proptest::collection::vec(any::<u8>(), MATCH);
-    let head = (any::<[u8; 16]>(), disk, first, crypt);
-    (head, (path, path), paths(), paths(), names).prop_map(
-        |((session, disk, first, crypt), init, modules, providers, names)| {
+    let head = ((any::<[u8; 16]>(), any::<u64>()), disk, first, crypt);
+    (head, (path, path), (paths(), paths()), paths(), names).prop_map(
+        |((ids, disk, first, crypt), init, lists, providers, names)| {
             let noproviders = names.into_iter().map(str::to_string).collect();
-            (session, disk, first, crypt, init, modules, providers, noproviders)
+            (ids, disk, first, crypt, init, lists, providers, noproviders)
         },
     )
 }

@@ -28,6 +28,7 @@ kernel/drivers/nvme/host/nvme-core.ko.xz: kernel/drivers/nvme/common/nvme-auth.k
 kernel/drivers/nvme/common/nvme-auth.ko.xz:
 kernel/drivers/vfio/vfio.ko.xz:
 kernel/drivers/uio/uio.ko.zst:
+kernel/drivers/rtc/rtc-cmos.ko.xz:
 """
 
 
@@ -79,6 +80,24 @@ class PlanTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "no module nvme"):
             initrd_modules.plan(index, ["nvme"])
 
+    def test_the_clock_s_driver_comes_first_and_only_once(self) -> None:
+        index = initrd_modules.Index.parse(BUILTIN, DEP)
+        found = initrd_modules.plan(index, ["rtc_cmos", "dm_crypt"], "rtc_cmos")
+        self.assertEqual(found.rtc_modules, ["kernel/drivers/rtc/rtc-cmos.ko.xz"])
+        self.assertEqual(
+            found.modules,
+            ["kernel/drivers/md/dm-mod.ko.xz", "kernel/drivers/md/dm-crypt.ko.xz"],
+        )
+        # A clock driver the kernel has built in needs no module.
+        self.assertEqual(initrd_modules.plan(index, [], "loop").rtc_modules, [])
+        self.assertEqual(initrd_modules.plan(index, [], "rtc_x|loop").rtc_modules, [])
+        with self.assertRaisesRegex(ValueError, "no module rtc_x"):
+            initrd_modules.plan(index, [], "rtc_x")
+        # A provider the clock's driver loaded already is not listed again.
+        shared = initrd_modules.plan(index, [], "vfio")
+        self.assertEqual(shared.rtc_modules, ["kernel/drivers/vfio/vfio.ko.xz"])
+        self.assertNotIn("kernel/drivers/vfio/vfio.ko.xz", shared.providers)
+
     def test_bad_index_lines_are_refused(self) -> None:
         with self.assertRaises(ValueError):
             initrd_modules.Index.parse("", "kernel/a.ko.xz\n")
@@ -113,19 +132,26 @@ class ScriptTest(unittest.TestCase):
             out = Path(tmp) / "out"
             self.assertEqual(
                 initrd_modules.main(
-                    ["initrd_modules.py", str(tree), str(out), "dm_crypt"]
+                    ["initrd_modules.py", str(tree), str(out), "rtc_cmos", "dm_crypt"]
                 ),
                 0,
             )
             order = json.loads((out / "order.json").read_text(encoding="utf-8"))
+            self.assertEqual(order["rtc_modules"], ["/lib/modules/rtc-cmos.ko"])
             self.assertEqual(
                 order["modules"], ["/lib/modules/dm-mod.ko", "/lib/modules/dm-crypt.ko"]
+            )
+            self.assertEqual(
+                (out / "lib/modules/rtc-cmos.ko").read_bytes(), b"module rtc-cmos.ko.xz"
             )
             self.assertEqual(order["noproviders"], ["mtd", "uio", "rpmb"])
             self.assertEqual(
                 (out / "lib/modules/dm-crypt.ko").read_bytes(), b"module dm-crypt.ko.xz"
             )
             self.assertEqual(initrd_modules.main(["initrd_modules.py"]), 2)
+            self.assertEqual(
+                initrd_modules.main(["initrd_modules.py", str(tree), str(out)]), 2
+            )
 
 
 if __name__ == "__main__":
