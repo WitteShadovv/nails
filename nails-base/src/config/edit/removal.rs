@@ -3,12 +3,12 @@
 
 //! Removing a key from the document without losing its comments.
 //!
-//! The comments above a removed key, inside its value and at the end of its
-//! line move to where the next thing the document writes starts: the next key
-//! of the same body, the next table's header, or the text at the end of the
-//! file.
+//! The comments above a removed key, beside its `=`, inside its value and at
+//! the end of its line move to where the next thing the document writes
+//! starts: the next key of the same body, the next table's header, or the
+//! text at the end of the file.
 
-use toml_edit::{DocumentMut, Item, Key, KeyMut, Value as TomlValue};
+use toml_edit::{DocumentMut, InlineTable, Item, Key, KeyMut, Value as TomlValue};
 
 use super::Setting;
 use super::document::{
@@ -70,7 +70,7 @@ fn remove_value(doc: &mut DocumentMut, table: &[&str], keys: &[&str]) {
 }
 
 /// Remove `name` from the inline table at the top-level key `table`. Its
-/// comments go before the next key, or before the closing brace.
+/// comments go before the key written next, or before the closing brace.
 fn remove_inline(doc: &mut DocumentMut, table: &str, name: &str) {
     let Some(inline) = doc
         .as_table_mut()
@@ -79,12 +79,15 @@ fn remove_inline(doc: &mut DocumentMut, table: &str, name: &str) {
     else {
         return;
     };
-    let keys: Vec<String> = inline.iter().map(|(key, _)| key.to_string()).collect();
-    let next = keys
+    // The keys of the value written after the removed one. Of a dotted key
+    // the last part carries the text before it.
+    let removed = |keys: &[&Key]| keys.first().is_some_and(|key| key.get() == name);
+    let next: Option<Vec<String>> = inline
+        .get_values()
         .iter()
-        .position(|key| key == name)
-        .and_then(|at| keys.get(at + 1))
-        .cloned();
+        .skip_while(|(keys, _)| !removed(keys))
+        .find(|(keys, _)| !removed(keys))
+        .map(|(keys, _)| keys.iter().map(|key| key.get().to_string()).collect());
     let Some((key, value)) = inline.remove_entry(name) else {
         return;
     };
@@ -106,7 +109,7 @@ fn remove_inline(doc: &mut DocumentMut, table: &str, name: &str) {
     if moved.is_empty() {
         return;
     }
-    match next.as_deref().and_then(|next| inline.key_mut(next)) {
+    match next.as_deref().and_then(|next| key_at_mut(inline, next)) {
         Some(mut key) => {
             let old = raw_or(key.leaf_decor().prefix(), " ");
             key.leaf_decor_mut().set_prefix(format!("{moved}{old}"));
@@ -118,15 +121,27 @@ fn remove_inline(doc: &mut DocumentMut, table: &str, name: &str) {
     }
 }
 
+/// The last of `keys` in `inline`, through the dotted tables of the others.
+fn key_at_mut<'a>(mut inline: &'a mut InlineTable, keys: &[String]) -> Option<KeyMut<'a>> {
+    let (leaf, parents) = keys.split_last()?;
+    for parent in parents {
+        inline = inline.get_mut(parent)?.as_inline_table_mut()?;
+    }
+    inline.key_mut(leaf)
+}
+
 /// The comments of a removed key and value, as whole lines: the lines above
-/// the key as they were, blank ones included, then the comments inside the
-/// value and the one at the end of its line, each on a line of its own at the
-/// key's indentation. Empty when none of it is a comment.
+/// the key as they were, blank ones included, then the comments beside its
+/// `=` (an inline table holds them there), inside the value and at the end of
+/// its line, each on a line of its own at the key's indentation. Empty when
+/// none of it is a comment.
 fn removed_comments(key: &Key, item: &Item) -> String {
     let prefix = raw(key.leaf_decor().prefix());
     let (above, indent) = split_indent(&prefix);
     let mut lines = Vec::new();
+    raw_comments(key.leaf_decor().suffix(), &mut lines);
     if let Some(value) = item.as_value() {
+        raw_comments(value.decor().prefix(), &mut lines);
         inner_comments(value, &mut lines);
         raw_comments(value.decor().suffix(), &mut lines);
     }
