@@ -10,6 +10,10 @@ tests set the times themselves.
 
 from __future__ import annotations
 
+import base64
+import contextlib
+import hashlib
+import io
 import json
 import os
 import tempfile
@@ -20,9 +24,31 @@ import atime_walk as walk
 
 REF = 1_000_000_000_000
 
+# What the driver's console does to an output while the driver does not read:
+# the guest writes the output's base64 text 2048 characters at a time, the
+# socket takes 49 such writes, and QEMU drops the ones after them.
+CONSOLE_WRITE = 2048
+CONSOLE_HOLDS = 49
+
 
 def stamp(path: str, atime: int, ctime: int = REF - 5, kind: str = "f") -> at.Stamp:
     return at.Stamp(path=path, atime=atime, ctime=ctime, mtime=0, kind=kind)
+
+
+def receipt_of(text: str) -> at.Receipt:
+    data = text.encode()
+    return at.Receipt(size=len(data), sha256=hashlib.sha256(data).hexdigest())
+
+
+def read_late(text: str, back_after: int) -> str:
+    """What reaches a driver of a command's output when it reads nothing
+    until the guest has written ``back_after`` writes of the output's base64
+    text: the console keeps the first :data:`CONSOLE_HOLDS` writes and drops
+    the rest of them, and everything after them arrives."""
+    encoded = base64.b64encode(text.encode())
+    kept = encoded[: CONSOLE_HOLDS * CONSOLE_WRITE]
+    rest = encoded[max(back_after, CONSOLE_HOLDS) * CONSOLE_WRITE :]
+    return base64.b64decode(kept + rest).decode()
 
 
 class ParseTest(unittest.TestCase):
@@ -38,6 +64,37 @@ class ParseTest(unittest.TestCase):
         self.assertEqual(listing.walked, 12)
         self.assertEqual(listing.ref, REF)
         self.assertEqual(listing.stamps, (stamp("/usr/bin/ip", REF + 7, REF - 9),))
+
+    def test_an_entry_without_its_five_fields_is_an_error_that_shows_it(self) -> None:
+        text = json.dumps(
+            {
+                "walked": 12,
+                "ref": REF,
+                "entries": [
+                    ["/usr/bin/ip", REF + 7, REF - 9, 0, "f"],
+                    ["/usr/bin/nft", REF + 8],
+                ],
+            }
+        )
+        with self.assertRaises(ValueError) as caught:
+            at.parse_listing(text)
+        self.assertEqual(
+            str(caught.exception),
+            "entry 1 of 2 of the listing has not its five fields: "
+            f"['/usr/bin/nft', {REF + 8}] after "
+            f"['/usr/bin/ip', {REF + 7}, {REF - 9}, 0, 'f']",
+        )
+        first = json.dumps({"walked": 1, "ref": REF, "entries": ["/usr"]})
+        with self.assertRaisesRegex(ValueError, r"entry 0 of 1 .*: '/usr'$"):
+            at.parse_listing(first)
+
+    def test_a_text_that_is_not_json_is_an_error_that_shows_where(self) -> None:
+        text = '{"walked": 1, "ref": 5, "entries": [["/usr/bin/ip", 7, 3'
+        with self.assertRaises(ValueError) as caught:
+            at.parse_listing(text)
+        message = str(caught.exception)
+        self.assertIn(f"at character {len(text)} of {len(text)}", message)
+        self.assertIn('[["/usr/bin/ip", 7, 3', message)
 
     def test_the_shell_clock_reads_with_either_decimal_point(self) -> None:
         self.assertEqual(at.parse_epoch_ns("1731700000.123456\n"), 1731700000123456000)
@@ -75,6 +132,117 @@ class ParseTest(unittest.TestCase):
         self.assertEqual(at.trigger_output([at.OUTPUT_BEGIN, "Error"]), "Error")
         self.assertEqual(at.trigger_output([at.OUTPUT_BEGIN]), "")
         self.assertIsNone(at.trigger_output(["nails-trigger-exit=4 degraded"]))
+
+
+class PiecesTest(unittest.TestCase):
+    """How a listing reaches the host: in pieces, checked against a receipt."""
+
+    def listing_text(self, entries: int, longer: dict[int, int] | None = None) -> str:
+        # Entries of 96 bytes each, so that a hole of dropped console writes
+        # (1536 bytes, 16 entries) leaves whole entries on both sides.
+        # ``longer`` gives single entries a path that many characters longer.
+        longer = longer or {}
+        rows = [
+            [
+                f"/usr/lib/file-{n:08d}" + "x" * longer.get(n, 0),
+                REF + 10**18 + n,
+                REF + 10**18,
+                10**18,
+                "f",
+            ]
+            for n in range(entries)
+        ]
+        text = json.dumps({"walked": entries, "ref": REF, "entries": rows}) + "\n"
+        self.assertEqual(len(json.dumps(rows[-1]) + ", "), 96)
+        return text
+
+    def test_a_file_is_cut_into_pieces_in_its_order(self) -> None:
+        self.assertEqual(at.pieces_of(0), [])
+        self.assertEqual(at.pieces_of(10, 4), [(0, 4), (4, 4), (8, 2)])
+        self.assertEqual(at.pieces_of(8, 4), [(0, 4), (4, 4)])
+        self.assertEqual(
+            at.pieces_of(at.PIECE_BYTES + 1),
+            [(0, at.PIECE_BYTES), (at.PIECE_BYTES, 1)],
+        )
+
+    def test_a_receipt_reads_back_as_its_size_and_digest(self) -> None:
+        text = json.dumps({"file": "/run/l.json", "bytes": 3, "sha256": "ab"}) + "\n"
+        self.assertEqual(at.parse_receipt(text), at.Receipt(size=3, sha256="ab"))
+
+    def test_the_pieces_of_a_file_join_to_its_text(self) -> None:
+        text = self.listing_text(40)
+        pieces = [text[o : o + n] for o, n in at.pieces_of(len(text), 1000)]
+        self.assertGreater(len(pieces), 3)
+        self.assertEqual(at.join_pieces(receipt_of(text), pieces), text)
+        self.assertEqual(at.join_pieces(receipt_of(""), []), "")
+
+    def test_a_piece_is_a_third_of_what_the_console_holds(self) -> None:
+        writes = -(-len(base64.b64encode(bytes(at.PIECE_BYTES))) // CONSOLE_WRITE)
+        self.assertLessEqual(3 * writes, CONSOLE_HOLDS)
+        # A piece that a driver reads late arrives whole.
+        piece = "x" * at.PIECE_BYTES
+        self.assertEqual(read_late(piece, back_after=10**6), piece)
+
+    def test_a_listing_read_late_as_one_output_can_lose_entries_unseen(self) -> None:
+        # What the pieces are for. The listing is larger than the console
+        # holds; the driver comes back three writes late. What arrives is a
+        # listing that lacks 48 entries, and nothing but the receipt says so.
+        text = self.listing_text(1000)
+        self.assertGreater(len(text), CONSOLE_HOLDS * 1536)
+        arrived = read_late(text, back_after=CONSOLE_HOLDS + 3)
+        self.assertEqual(len(text) - len(arrived), 3 * 1536)
+        self.assertEqual(len(at.parse_listing(text).stamps), 1000)
+        self.assertEqual(len(at.parse_listing(arrived).stamps), 1000 - 48)
+        with self.assertRaises(ValueError) as caught:
+            at.join_pieces(receipt_of(text), [arrived])
+        message = str(caught.exception)
+        self.assertIn(f"{len(arrived)} bytes", message)
+        self.assertIn(f"{len(text)} bytes", message)
+        self.assertIn(receipt_of(text).sha256, message)
+        # The same listing in pieces, each read as late, arrives whole.
+        pieces = [
+            read_late(text[o : o + n], back_after=10**6)
+            for o, n in at.pieces_of(len(text))
+        ]
+        self.assertEqual(at.join_pieces(receipt_of(text), pieces), text)
+
+    def test_a_hole_whose_ends_meet_in_one_entry_leaves_it_two_fields(self) -> None:
+        # The driver comes back one write late, and the hole runs from two
+        # digits into an entry's access time to the bracket that closes a
+        # later one. What arrives is JSON in which that entry is its path and
+        # the number 10: the unpacking of it into five fields is what failed
+        # as "not enough values to unpack (expected 5, got 2)".
+        hold = CONSOLE_HOLDS * 1536
+        start = self.listing_text(1000).index("[[") + 1
+        first = (hold - start - 29) % 96
+        cut = (hold - start - first) // 96
+        text = self.listing_text(1000, longer={0: first, cut + 3: 32})
+        self.assertTrue(text[:hold].endswith(f'["/usr/lib/file-{cut:08d}", 10'))
+        self.assertEqual(text[hold + 1536], "]")
+        arrived = read_late(text, back_after=CONSOLE_HOLDS + 1)
+        self.assertEqual(len(text) - len(arrived), 1536)
+        entries = json.loads(arrived)["entries"]
+        self.assertEqual(entries[cut], [f"/usr/lib/file-{cut:08d}", 10])
+        self.assertEqual(len(entries), 1000 - 15)
+        with self.assertRaises(ValueError) as caught:
+            at.parse_listing(arrived)
+        self.assertTrue(
+            str(caught.exception).startswith(
+                f"entry {cut} of 985 of the listing has not its five fields: "
+                f"['/usr/lib/file-{cut:08d}', 10] after "
+                f"['/usr/lib/file-{cut - 1:08d}', "
+            ),
+            str(caught.exception),
+        )
+        with self.assertRaisesRegex(ValueError, "not the file of the receipt"):
+            at.join_pieces(receipt_of(text), [arrived])
+
+    def test_a_piece_with_the_right_size_and_other_bytes_is_refused(self) -> None:
+        text = self.listing_text(40)
+        other = text.replace("file-00000007", "file-00000008")
+        self.assertEqual(len(other), len(text))
+        with self.assertRaisesRegex(ValueError, "not the file of the receipt"):
+            at.join_pieces(receipt_of(text), [other])
 
 
 class ReadsTest(unittest.TestCase):
@@ -236,6 +404,63 @@ class WalkTest(unittest.TestCase):
             listed = at.parse_listing(json.dumps(walk.listing(ref, [top])))
         self.assertEqual(listed.walked, 4)
         self.assertEqual([s.path for s in listed.stamps], [new])
+
+    def test_a_listing_written_to_a_file_comes_back_whole_in_pieces(self) -> None:
+        with tempfile.TemporaryDirectory() as top, tempfile.TemporaryDirectory() as run:
+            for n in range(30):
+                open(os.path.join(top, f"file-{n}"), "w").close()
+            out = os.path.join(run, "listing.json")
+            printed = io.StringIO()
+            with contextlib.redirect_stdout(printed):
+                status = walk.main(
+                    ["--skip", os.path.join(top, "file-7"), "--out", out]
+                    + ["list", "0", top]
+                )
+            self.assertEqual(status, 0)
+            receipt = at.parse_receipt(printed.getvalue())
+            self.assertEqual(json.loads(printed.getvalue())["file"], out)
+            self.assertEqual(receipt.size, os.path.getsize(out))
+            pieces = []
+            for offset, length in at.pieces_of(receipt.size, 100):
+                answer = io.TextIOWrapper(io.BytesIO(), encoding="ascii")
+                with contextlib.redirect_stdout(answer):
+                    status = walk.main(["piece", out, str(offset), str(length)])
+                self.assertEqual(status, 0)
+                answer.flush()
+                pieces.append(answer.buffer.getvalue().decode("ascii"))
+            self.assertGreater(len(pieces), 10)
+            listed = at.parse_listing(at.join_pieces(receipt, pieces))
+            direct = at.parse_listing(json.dumps(walk.listing(0, [top])))
+        self.assertEqual(listed.walked, 30)
+        self.assertEqual(
+            [s.path for s in listed.stamps],
+            [s.path for s in direct.stamps if not s.path.endswith("file-7")],
+        )
+
+    def test_a_piece_is_the_bytes_asked_for_and_ends_with_the_file(self) -> None:
+        with tempfile.TemporaryDirectory() as run:
+            path = os.path.join(run, "file")
+            with open(path, "wb") as handle:
+                handle.write(b"0123456789")
+            self.assertEqual(walk.piece(path, 0, 4), b"0123")
+            self.assertEqual(walk.piece(path, 8, 4), b"89")
+            self.assertEqual(walk.piece(path, 10, 4), b"")
+
+    def test_a_receipt_names_the_file_s_size_and_digest(self) -> None:
+        with tempfile.TemporaryDirectory() as run:
+            out = os.path.join(run, "out.json")
+            receipt = walk.write_out({"mounts": ["/"]}, out)
+            with open(out, "rb") as handle:
+                data = handle.read()
+        self.assertEqual(data, b'{"mounts": ["/"]}\n')
+        self.assertEqual(
+            receipt,
+            {
+                "file": out,
+                "bytes": len(data),
+                "sha256": hashlib.sha256(data).hexdigest(),
+            },
+        )
 
 
 if __name__ == "__main__":

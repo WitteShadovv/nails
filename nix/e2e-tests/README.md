@@ -1313,7 +1313,18 @@ makes whenever it handles a kernel event, are listed and do not fail the
 scenario; every other finding does. Every command of the scenario that
 reads the decoy runs through `lib/noatime-run.c`, a static helper that runs it
 in a mount namespace whose every mount is noatime, so the scenario's own reads
-never count. The run prints its findings first and then its whole report, every phase's
+never count. A listing does not reach the driver as one command's output. The
+driver reads an output as base64 text from the guest's console, whose socket
+holds 75264 bytes of output while the driver does not read. QEMU drops what
+the guest writes beyond that, 1536 bytes of output at a time and with no
+error, and a driver reads late now and then, a few milliseconds after a large
+output began. A control's listing is larger, and one that lost such pieces
+can still read as a listing, with entries missing. So the walker writes each
+listing to a file in `/run` and prints a receipt of its size and SHA-256, and
+the scenario reads the file 24 KiB at a time, a third of what the socket
+holds, and takes the listing only where the pieces are the file of the
+receipt (`py/access_times.py`).
+The run prints its findings first and then its whole report, every phase's
 reads with their times, between `=== ACCESS-TIME REPORT ===` lines, and for each session PID 1's
 journal from the activation to the switch, which PID 1 writes at debug level
 for that time, so a read can be lined up with what PID 1 did. An activation
