@@ -1374,8 +1374,8 @@ hardware configuration in `root/upper/etc/nixos/`, where they are missing.
 [ ] Neither the outer nor the hidden volume opened with cryptsetup's --allow-discards
 [ ] Hidden backend is a local Linux filesystem that can host an overlayfs upper
     (ext4/xfs/btrfs/f2fs; NOT NFS/SMB/9p/FUSE or FAT/exFAT/NTFS)
-[ ] Hidden backend is kernel-managed (dm-crypt, loop), not a FUSE process that
-    the soft-reboot would kill
+[ ] Hidden backend is kernel-managed (dm-crypt, or a plain partition or drive),
+    not a FUSE process that the soft-reboot would kill
 [ ] `nails check` passes: systemd 254 or newer, the soft-reboot units, a decoy
     root that can be mounted again by device
 [ ] Reviewed the fstab-policy decisions in `nails check`: the ESP read-only,

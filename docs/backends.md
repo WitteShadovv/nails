@@ -112,11 +112,12 @@ Whatever the backend, the filesystem at the hidden root must:
   `<root>/root/work`, and `<root>/root/mounts/<path>/` for each other decoy
   filesystem it overlays), so do not mount another filesystem inside the hidden
   root;
-- **be kernel-managed** (dm-crypt, a loop device). Activation soft-reboots:
-  every userspace process stops, so a FUSE mount backed by a process dies at the
-  switch. A kernel mount survives it: the decoy's shutdown unmounts the hidden
-  volume's own mount unit, but the bind NAILS places inside the next root keeps
-  it alive, and it appears at the same path in the hidden session;
+- **be kernel-managed** (dm-crypt, or a plain partition or drive). Activation
+  soft-reboots: every userspace process stops, so a FUSE mount backed by a
+  process dies at the switch. A kernel mount survives it: the decoy's shutdown
+  unmounts the hidden volume's own mount unit, but the bind NAILS places inside
+  the next root keeps it alive, and it appears at the same path in the hidden
+  session;
 - **lie on a partition whose type systemd leaves alone**, when it is on a
   disk the decoy boots from (`backend-partition-type`): the generic Linux
   type, never that of a `/home`, `/srv`, `/var`, `/var/tmp` or swap
@@ -139,8 +140,8 @@ follow), and reports:
 | Finding | Detected from | What to do |
 |---|---|---|
 | **Refuses:** discards are enabled over the hidden volume | a cryptsetup mapping (`dm/uuid` starts with `CRYPT-`) or a mapping the VeraCrypt application made has a non-zero `queue/discard_max_bytes`, or its LUKS2 header `config.flags` holds `allow-discards`; a stack whose bottom devices are all RAM-only `zram` devices is excepted, but not one that also rests on a disk (a logical volume cached on `zram`, say), nor one whose devices the check could not all read (it reads at most 16) | Re-open the hidden volume without discards. For a stored LUKS2 flag, run `cryptsetup refresh --persistent <name>` without `--allow-discards`, then check `cryptsetup luksDump` reports `(no flags)`. To accept the risk for one run instead, pass `nails activate --allow-discards`, a NAILS flag distinct from cryptsetup's that only the long help (`--help`) lists. See [Discards](#discards-trim). |
-| The hidden root lives in a file container | A loop device in the stack has a `loop/backing_file` that is a regular file | Accept the [timestamp exposure](#timestamps) or move to a whole-device hidden volume. |
-| The container sits on a copy-on-write filesystem | The container file's filesystem is btrfs, zfs or bcachefs | Prefer a whole-device hidden volume; at least disable automatic snapshots of that filesystem. |
+| The hidden root lives in a file container | A loop device in the stack has a `loop/backing_file` that is a regular file | Move to a whole-device hidden volume, on a partition or a whole drive. On a disk there is nothing to accept: activation refuses a container file on any disk filesystem, a drive of its own included, which the [write fence](threat-model.md#the-write-fence) would have to keep writable. `check` only warns, and the [timestamp exposure](#timestamps) stays with any container you keep. |
+| The container sits on a copy-on-write filesystem | The container file's filesystem is btrfs, zfs or bcachefs | Move to a whole-device hidden volume: activation refuses the container (see the row above). Disable automatic snapshots of that filesystem while it holds a container you keep. |
 | The loop device is backed by a file on a FUSE mount | The backing file's filesystem is `fuse.*` (for example the VeraCrypt application without kernel crypto) | The attach gate already refuses such a root (`storage_unjudged`) before the check runs. Open the volume with cryptsetup so the kernel manages the mapping. |
 | The LUKS2 header carries a `systemd-tpm2`, `systemd-fido2` or `systemd-pkcs11` token | `tokens.*.type` in the LUKS2 JSON header | The token names the unlock method in plain text, and a TPM2 token seals the key to this machine's TPM, binding the volume to the host. Remove it with `systemd-cryptenroll --wipe-slot` or `cryptsetup token remove` if the volume must not point at this machine. |
 | The device below a LUKS mapping keeps a LUKS header the mapping was not opened with | The device starts with a LUKS header whose uuid is not the one the mapping names (cryptsetup writes the volume's uuid into `dm/uuid`); or, for a mapping opened with a detached header, the device holds a LUKS2 secondary header at one of the offsets cryptsetup puts one at, 16 KiB to 4 MiB in | blkid and an examiner identify the device as LUKS. See [Leftover LUKS headers](#leftover-luks-headers). |

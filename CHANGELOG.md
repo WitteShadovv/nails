@@ -2670,11 +2670,13 @@ of this changelog for that version becomes the release notes word for word, and
   (the carried decoy filesystems), which btrfs lets through on a read-only device; a btrfs with a
   second copy of its data (DUP, RAID profiles), which on Linux 6.12 and 6.18 writes the good copy
   over a damaged one when a read finds a bad checksum, read-only superblock or not (7.3 does not,
-  and no kernel repairs metadata there); a process that survives the switch, or a loop device set up
-  before it, holding a decoy device; a USB decoy disk's `/dev/bus/usb` node; on Linux 6.8 a disk's
-  revalidation, which gives it discard back; disks the decoy does not mount at entry (a ZFS pool's
-  among them, where the decoy mounts no dataset of it); a `ramoops` region for program messages or
-  function traces; the TPM and the drive's internal state. See
+  and no kernel repairs metadata there); a process that survives the switch with a decoy device
+  mapped shared; a kernel storage target (nvmet, LIO's block backstore) left serving a decoy device
+  at the switch, which writes what an initiator sends past the read-only flag and shows no holder
+  link in sysfs; a USB decoy disk's `/dev/bus/usb` node; on Linux 6.8 a disk's revalidation, which
+  gives it discard back; disks the decoy does not mount at entry (a ZFS pool's among them, where the
+  decoy mounts no dataset of it); a `ramoops` region for program messages or function traces; the
+  TPM and the drive's internal state. See
   [The write fence](docs/threat-model.md#the-write-fence). VM tests `session-decoy-write-fence` and
   `session-crash-log-fence`.
 - `check` and activation refuse a hidden volume whose filesystem is also mounted at another place in
