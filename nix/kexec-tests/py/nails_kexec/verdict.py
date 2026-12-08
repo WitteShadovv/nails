@@ -33,6 +33,13 @@ A run fails when any of these fails, and an oracle error fails it too:
 7. No canary token of the run is on any drive, nor in the plaintext of an
    encrypted decoy volume opened on the host.
 
+A run that must end in the decoy's own power-off from its decoy-down phase
+(the power-off cell's rows) is judged by rules 5 to 7 alone
+(:func:`judge_power_off`): QEMU ends with ``guest-shutdown``, the unmap
+counters hold, and no canary token is on any drive. What the decoy wrote
+before that power-off is not judged: it is the decoy's own emergency end, a
+power-off with no unmount, and the preview claims nothing about it.
+
 Every line it prints starts with ``kexec oracle``: ci/e2e/run.py reads them to
 decide that a failed run is never retried.
 """
@@ -168,6 +175,30 @@ def judge(
     if reads.end != expect.end:
         verdict.findings.append(
             f"QEMU ended with {reads.end or 'no shutdown'}, not {expect.end}"
+        )
+    _rule_unmaps(reads, verdict)
+    if canaries is None:
+        verdict.errors.append("no canary scan ran")
+    else:
+        _rule_canaries(canaries, verdict)
+    return verdict
+
+
+def judge_power_off(reads: Reads, canaries: Canaries | None) -> Verdict:
+    """The verdict of a run that ends in the decoy's own power-off from its
+    decoy-down phase: the phases are the decoy's two and every drive was
+    read in each, and rules 5 to 7 hold, with ``guest-shutdown`` the end."""
+    verdict = Verdict(errors=list(reads.errors))
+    phases = [DECOY_UP_PHASE, DECOY_DOWN_PHASE]
+    if reads.phases != phases:
+        verdict.errors.append(f"the window had the phases {reads.phases}, not {phases}")
+    for drive in reads.drives:
+        for phase in reads.phases:
+            if (drive, phase) not in reads.ranges:
+                verdict.errors.append(f"{drive}: the {phase} phase was not read")
+    if reads.end != GUEST_SHUTDOWN:
+        verdict.findings.append(
+            f"QEMU ended with {reads.end or 'no shutdown'}, not {GUEST_SHUTDOWN}"
         )
     _rule_unmaps(reads, verdict)
     if canaries is None:
