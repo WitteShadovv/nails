@@ -53,22 +53,26 @@ fn a_set_cancel_stops_at_the_next_checkpoint() {
 }
 
 #[test]
-fn sigint_and_sigterm_cancel_and_sighup_does_not() {
+fn sigint_and_sigterm_cancel_and_a_hangup_or_a_quit_does_not() {
     for name in ["child_cancels_on_sigint", "child_cancels_on_sigterm"] {
         let output = child(&format!("activate::tests::{name}"), "");
         assert!(output.status.success(), "{name}: {output:?}");
     }
 }
 
-/// Install the cancel, take a SIGHUP, then `signal`, which must cancel. The
-/// SIGHUP is ignored, not handled: a program started after the install,
-/// such as the unload guard, ignores it from its start on, and the
-/// terminal's stop signals too, as its mask of ignored signals shows.
+/// Install the cancel, take a SIGHUP and a SIGQUIT, then `signal`, which
+/// must cancel. The SIGHUP and the SIGQUIT are ignored, not handled: a
+/// program started after the install, such as the unload guard, ignores them
+/// from its start on, and the terminal's stop signals too, as its mask of
+/// ignored signals shows.
 fn cancels_on(signal: i32) {
-    use signal_hook::consts::{SIGHUP, SIGTSTP, SIGTTIN, SIGTTOU};
+    use signal_hook::consts::{SIGHUP, SIGQUIT, SIGTSTP, SIGTTIN, SIGTTOU};
     let cancel = Cancel::install().expect("the handlers");
     signal_hook::low_level::raise(SIGHUP).expect("a hangup");
     assert!(!cancel.is_set(), "a hangup is ignored");
+    // The terminal's quit key neither ends this process nor cancels.
+    signal_hook::low_level::raise(SIGQUIT).expect("a quit");
+    assert!(!cancel.is_set(), "a quit is ignored");
     let shell = std::process::Command::new("/bin/sh")
         .args([
             "-c",
@@ -85,9 +89,13 @@ fn cancels_on(signal: i32) {
     let mask = mask.expect("the child's SigIgn").expect("a mask");
     // Named here, not read from the list the code ignores: a signal taken
     // out of that list fails this test.
-    for (name, ignored) in
-        [("SIGHUP", SIGHUP), ("SIGTSTP", SIGTSTP), ("SIGTTIN", SIGTTIN), ("SIGTTOU", SIGTTOU)]
-    {
+    for (name, ignored) in [
+        ("SIGHUP", SIGHUP),
+        ("SIGQUIT", SIGQUIT),
+        ("SIGTSTP", SIGTSTP),
+        ("SIGTTIN", SIGTTIN),
+        ("SIGTTOU", SIGTTOU),
+    ] {
         assert_ne!(mask & (1 << (ignored - 1)), 0, "{name} ignored in a child: {shell:?}");
     }
     signal_hook::low_level::raise(signal).expect("the signal");
@@ -95,7 +103,7 @@ fn cancels_on(signal: i32) {
 }
 
 #[test]
-#[ignore = "sigint_and_sigterm_cancel_and_sighup_does_not runs it in a child"]
+#[ignore = "sigint_and_sigterm_cancel_and_a_hangup_or_a_quit_does_not runs it in a child"]
 fn child_cancels_on_sigint() {
     if is_child() {
         cancels_on(signal_hook::consts::SIGINT);
@@ -103,7 +111,7 @@ fn child_cancels_on_sigint() {
 }
 
 #[test]
-#[ignore = "sigint_and_sigterm_cancel_and_sighup_does_not runs it in a child"]
+#[ignore = "sigint_and_sigterm_cancel_and_a_hangup_or_a_quit_does_not runs it in a child"]
 fn child_cancels_on_sigterm() {
     if is_child() {
         cancels_on(signal_hook::consts::SIGTERM);
