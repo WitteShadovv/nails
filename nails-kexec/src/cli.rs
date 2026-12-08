@@ -19,7 +19,7 @@ use std::ffi::OsString;
 pub enum Verb {
     /// Enter, with the kernel release `--kernel` names.
     Activate { kernel: Option<String> },
-    /// Unload a kernel left loaded.
+    /// Unload a kernel left loaded, and power off: it may hold the keys.
     Cancel,
     /// Power off through systemd.
     Deactivate,

@@ -50,9 +50,10 @@ fn each_kexec_fact_refuses_with_its_own_id() {
 }
 
 #[test]
-fn the_loaded_refusal_names_the_cancel() {
+fn the_loaded_refusal_names_the_cancel_and_its_power_off() {
     let refused = judge(&Facts { loaded: "1".into(), ..clean() });
-    assert!(refused.iter().any(|r| r.text.contains("activate --cancel")));
+    let said = |words: &str| refused.iter().any(|r| r.text.contains(words));
+    assert!(said("`activate --cancel` unloads it and powers this computer off"));
 }
 
 /// Only two lines that both say `loaded` pass: one unit's answer alone, a
