@@ -61,6 +61,15 @@ impl EntryHost for FakeEntryHost {
         self.reloads.set(self.reloads.get() + 1);
         Ok(())
     }
+    /// No real disks: no fence.
+    fn fence_spec(
+        &self,
+        _: &[nails_teardown::mountinfo::MountEntry],
+        _: &Path,
+        _: &Path,
+    ) -> Result<Option<nails_teardown::whole_root::fence::FenceSpec>> {
+        Ok(None)
+    }
     fn build_hidden_system(&self, _: &NixOSBuilder, _: &Path, _: &Path) -> Result<PathBuf> {
         Err(NailsError::NixOSError("not in this test".into()))
     }
@@ -257,6 +266,7 @@ fn plan(hidden: &Path) -> Plan {
         kernel_settings: Vec::new(),
         quiet_mounts: Vec::new(),
         pids: Default::default(),
+        fence: None,
     }
 }
 
