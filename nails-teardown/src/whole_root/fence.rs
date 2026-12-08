@@ -49,21 +49,22 @@
 //! The entry refuses at activation what the fence cannot cover ([`check`]):
 //! no decoy disk found, a decoy filesystem whose device or journal cannot be
 //! found, a decoy ZFS dataset (its pool writes to its disks on its own), a
-//! decoy filesystem or swap area on a device that leads to no disk (a ZFS
-//! volume, `nbd`, `ublk`; `zram`, RAM disks and loop devices bound to a file
-//! keep their data in RAM or in a file), a hidden root that shares a
-//! filesystem with the decoy (a folder or subvolume of a decoy filesystem, a
-//! container file on one), a hidden filesystem straight on a decoy disk with
-//! no mapping between (its own device would read read-only, which a
-//! filesystem does not keep writing through whole), a stacked device that
-//! writes on its own (md, device-mapper's raid, mirror, cache, thin and the
-//! like, bcache, a writable loop device over a decoy file), a crash store the
-//! mute does not reach (a `ramoops` console region, which a warm reboot
-//! keeps, and every backend but `efi_pstore` and `ramoops`), and a kernel
-//! that does not load the device program. A step that fails at the switch
-//! ends the session there ([`FenceError`]); the caller powers off with what
-//! is up of the fence, which nothing undoes. Everything here is kernel state
-//! in RAM: nothing of the fence reaches a disk, and a power-off ends it.
+//! decoy filesystem or swap area on a device whose data the fence cannot
+//! follow to a disk (a ZFS volume, `nbd`, `ublk`; `zram`, RAM disks and loop
+//! devices bound to a file keep their data in RAM or in a file), a hidden
+//! root that shares a filesystem with the decoy (a folder or subvolume of a
+//! decoy filesystem, a container file on one), a hidden filesystem straight
+//! on a decoy disk with no mapping between (its own device would read
+//! read-only, which a filesystem does not keep writing through whole), a
+//! stacked device that writes on its own (md, device-mapper's raid, mirror,
+//! cache, thin and the like, bcache, a writable loop device over a decoy
+//! file), a crash store the mute does not reach (a `ramoops` console region,
+//! which a warm reboot keeps, and every backend but `efi_pstore` and
+//! `ramoops`), and a kernel that does not load the device program. A step
+//! that fails at the switch ends the session there ([`FenceError`]); the
+//! caller powers off with what is up of the fence, which nothing undoes.
+//! Everything here is kernel state in RAM: nothing of the fence reaches a
+//! disk, and a power-off ends it.
 //!
 //! **Not closed**, and said so in the threat model: a root user of the hidden
 //! session who sets out to undo it (detach the program, clear the flag,
@@ -117,8 +118,8 @@ pub struct FenceSpec {
     /// What of the decoy's storage the fence cannot reach, each a clause that
     /// names it: a block filesystem whose device cannot be told, an ext3 or
     /// ext4 journal that cannot be told, a ZFS dataset, and a filesystem or
-    /// swap area on a device that leads to no disk (a ZFS volume, `nbd`,
-    /// `ublk`). The entry refuses them ([`check`]).
+    /// swap area on a device whose data the fence cannot follow to a disk (a
+    /// ZFS volume, `nbd`, `ublk`). The entry refuses them ([`check`]).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub unfound: Vec<String>,
 }
@@ -558,10 +559,11 @@ const BLOCK_FILESYSTEMS: [&str; 12] = [
 const POOL_FILESYSTEMS: [&str; 1] = ["zfs"];
 
 /// What [`FenceSpec::unfound`] says of a filesystem or swap area (`what`)
-/// that keeps its data on `end`, a device below which no disk can be found.
+/// that keeps its data on `end`, a device whose data the fence cannot follow
+/// to a disk.
 fn untraced(what: &str, end: DevNum, sys: &Sysfs) -> String {
     format!(
-        "{what} lies on {}, which leads to no disk NAILS can make read-only",
+        "{what} lies on {}, whose data NAILS cannot follow to a disk it can make read-only",
         sys.name(end).unwrap_or_else(|| end.text())
     )
 }
