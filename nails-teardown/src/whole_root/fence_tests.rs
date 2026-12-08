@@ -922,6 +922,31 @@ fn a_ramoops_console_or_a_store_the_mute_cannot_reach_refuses_the_fence() {
 }
 
 #[test]
+fn an_erst_store_is_refused_for_its_machine_check_records_with_the_way_out() {
+    // The mute silences pstore's dumps into ERST, as into the EFI backend;
+    // what it cannot reach is the record the kernel writes there itself on a
+    // fatal machine check. Activation and the switch both say so, and how to
+    // boot the decoy without ERST; another backend keeps its own reason.
+    let fake = Fake::new();
+    let mounts = decoy_table("253:1");
+    let spec = spec_of(&fake, &mounts);
+    for (backend, way_out) in [("erst", true), ("pstore_blk", false)] {
+        let kernel = Mock::default();
+        kernel.state.lock().unwrap().crash = store(backend);
+        let refused = check(spec.clone(), &mounts, &fake.sys, &kernel).unwrap_err();
+        let error = apply(&sample_targets(), &kernel, Path::new("/s")).unwrap_err();
+        for text in [refused, error.detail] {
+            assert_eq!(text.contains("machine check"), way_out, "{text}");
+            assert_eq!(text.contains("erst_disable"), way_out, "{text}");
+            assert!(
+                text.contains(if way_out { "ERST" } else { backend }),
+                "{text}"
+            );
+        }
+    }
+}
+
+#[test]
 fn a_crash_store_the_mute_does_not_take_refuses_the_fence() {
     let kernel = Mock::default();
     {

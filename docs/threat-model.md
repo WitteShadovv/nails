@@ -720,15 +720,17 @@ write they carried, and so do device-mapper's `mirror`, `cache`, `writecache`,
 that cannot be read counts as one that writes); a loop device that may write
 and is bound to a file of a decoy filesystem; a crash store the mute does not
 reach: a `ramoops` console region, which records the kernel log as it is
-written and which a warm reboot keeps, or a backend other than the EFI one and
-`ramoops` (ACPI ERST, mtd, a block device), which may keep more than a crash's
-log; or the kernel does not load the device program for the devices it would
-deny. Where PID 1 still maps or holds a deleted file (an `ld.so.cache` or
-library a package update replaced, which it keeps until it executes itself
-again) the activation has it do so (`systemctl daemon-reexec`), and where
-udevd does, it restarts udevd; both run while the decoy's mounts are `noatime`
-for the activation's reloads, before them, and the decoy's journal records
-them in the window around the switch.
+written and which a warm reboot keeps; ACPI ERST, where the kernel also writes
+the record of a fatal machine check itself, with its time, past the mute (such
+a machine's decoy needs `erst_disable` on its kernel command line, which turns
+ERST off and leaves pstore the EFI backend); or another backend (mtd, a block
+device), which NAILS has not checked; or the kernel does not load the device
+program for the devices it would deny. Where PID 1 still maps or holds a
+deleted file (an `ld.so.cache` or library a package update replaced, which it
+keeps until it executes itself again) the activation has it do so
+(`systemctl daemon-reexec`), and where udevd does, it restarts udevd; both run
+while the decoy's mounts are `noatime` for the activation's reloads, before
+them, and the decoy's journal records them in the window around the switch.
 
 At the switch the transition first ends the decoy's leftover processes, all
 but udevd's, which PID 1 kills a moment later as at a plain soft-reboot. It
