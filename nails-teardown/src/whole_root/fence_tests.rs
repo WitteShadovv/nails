@@ -1301,7 +1301,7 @@ fn the_devices_an_xfs_or_btrfs_names_and_an_ext4_s_own_journal_are_decoy_disks()
 fn a_decoy_filesystem_whose_device_cannot_be_found_is_refused() {
     let fake = Fake::new();
     let mounts = parse_mountinfo(
-        "1 0 0:44 / / rw - btrfs /dev/root rw,subvol=/\n\
+        "1 0 0:44 / / rw - btrfs /nonexistent/root rw,subvol=/\n\
          2 1 252:1 / /boot rw - vfat /nonexistent/vda1 rw\n\
          3 1 253:1 / /mnt/data rw - ext4 /nonexistent/mapper/data rw\n",
     );
@@ -1309,7 +1309,7 @@ fn a_decoy_filesystem_whose_device_cannot_be_found_is_refused() {
     assert!(
         checked
             .unwrap()
-            .contains("btrfs filesystem at / (from /dev/root)")
+            .contains("btrfs filesystem at / (from /nonexistent/root)")
     );
     assert!(switched.is_some());
 }
