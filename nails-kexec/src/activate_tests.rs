@@ -62,7 +62,7 @@ fn sigint_and_sigterm_cancel_and_a_hangup_or_a_quit_does_not() {
 
 /// Install the cancel, take a SIGHUP and a SIGQUIT, then `signal`, which
 /// must cancel. The SIGHUP and the SIGQUIT are ignored, not handled: a
-/// program started after the install, such as the unload guard, ignores them
+/// program started after the install, such as the guard, ignores them
 /// from its start on, and the terminal's stop signals too, as its mask of
 /// ignored signals shows.
 fn cancels_on(signal: i32) {

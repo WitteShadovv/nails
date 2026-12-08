@@ -31,7 +31,7 @@
 //!      bytes read past the cache; logind asked a last time; then the
 //!      configuration, with the keys, appended to the RAM disk, and the
 //!      kernel's ring buffer emptied;
-//!   9. the end ([`finish`]): the unload guard started and its report
+//!   9. the end ([`finish`]): the guard started and its report
 //!      awaited, the operator's shells killed, the guard looked at, the final
 //!      load, every network function let go, the shells killed again, the
 //!      guard looked at again, and logind asked for the reboot that kexecs.
@@ -114,7 +114,7 @@ impl Cancel {
     /// the process between two steps.
     ///
     /// SIGHUP is ignored ([`ignore`]), not handled: nothing reads it, and
-    /// the unload guard, which `activate` starts while the terminal's
+    /// the guard, which `activate` starts while the terminal's
     /// hangup may still reach its process group, inherits the ignore. A
     /// handled SIGHUP is back to its default in a spawned child until that
     /// child's own handling is in place, and the hangup would end it there
