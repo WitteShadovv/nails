@@ -19,9 +19,13 @@ const MANAGER: [&str; 3] =
 /// `SD_LOGIND_REBOOT_VIA_KEXEC`.
 pub const VIA_KEXEC: &str = "2";
 
-/// The arguments of `busctl` for the kexec reboot.
+/// The arguments of `busctl` for the kexec reboot. The call carries no
+/// `--timeout`: with one, `busctl` gives up on a logind that answers late
+/// and ends with an error, which reads as a refusal while logind still acts
+/// on the call it got. Without it the tool runner's budget ends the wait,
+/// and that outcome is unknown, which the end leaves to the guard.
 pub fn reboot_args() -> Vec<&'static str> {
-    let mut args = vec!["--timeout=2", "call"];
+    let mut args = vec!["call"];
     args.extend(MANAGER);
     args.extend(["RebootWithFlags", "t", VIA_KEXEC]);
     args
