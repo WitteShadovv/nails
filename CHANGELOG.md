@@ -25,17 +25,19 @@ of this changelog for that version becomes the release notes word for word, and
   longer a choice.
 - Activation now refuses layouts that the write fence cannot keep read-only, which 0.3.0-rc.3
   entered: a hidden root that is a folder or subvolume of a decoy filesystem (which
-  `check --allow-decoy-storage` still accepts) or a container file on one, a hidden filesystem
-  straight on a partition of a decoy disk with no LUKS or VeraCrypt mapping between, a decoy ZFS
-  dataset, a decoy filesystem or swap area on a ZFS volume, an nbd or ublk device, a decoy disk
-  under md, LVM RAID, bcache, drbd or any device-mapper target but `linear`, `striped` and `crypt`,
-  a writable loop device bound to a decoy file, and a kernel crash store that the mute does not
-  reach (a `ramoops` console region, ACPI ERST unless the decoy boots with `erst_disable`, mtd or a
-  block device). `activate` names what it found, and nothing is staged. Move the hidden volume
-  behind a LUKS or VeraCrypt mapping on a partition, or to a disk of its own, before you activate
-  with the new binary. In a session the decoy's disks are closed to every process, so
-  `nails rehearse scan` and a mount of a decoy partition the session masked run on the decoy, after
-  the power-off.
+  `check --allow-decoy-storage` still accepts); a hidden volume in a container file on any disk, one
+  on a drive of its own included, since the filesystem that holds the file is mounted at entry and
+  the fence counts it as the decoy's; a hidden filesystem straight on a partition of a decoy disk
+  with no LUKS or VeraCrypt mapping between; a decoy ZFS dataset, and a decoy filesystem or swap
+  area on a ZFS volume, an nbd or ublk device; a decoy disk under md, LVM RAID, bcache, drbd or any
+  device-mapper target but `linear`, `striped` and `crypt`; a writable loop device bound to a decoy
+  file; and a kernel crash store that the mute does not reach (a `ramoops` console region, ACPI ERST
+  unless the decoy boots with `erst_disable`, mtd or a block device). `activate` names what it
+  found, and nothing is staged. No container file on a disk activates any more: before you activate
+  with the new binary, move the hidden volume to a partition or a whole drive, behind LUKS or
+  VeraCrypt where it shares a disk with the decoy. In a session the decoy's disks are closed to
+  every process, so `nails rehearse scan` and a mount of a decoy partition the session masked run
+  on the decoy, after the power-off.
 - Entries below that describe what the way back does (the `/run` scrub, the kernel log cursor,
   journald's sockets, the process numbers, the network state put back, the login and boot records
   made to read as a power cycle, the zram reset, the decoy mounts made again) describe code that no
@@ -2644,33 +2646,35 @@ of this changelog for that version becomes the release notes word for word, and
   pool writes to its disks on its own) or keeps a filesystem or swap area on a device that leads to
   no disk the fence can make read-only (a ZFS volume, an nbd or ublk device, a loop device bound to
   a device node, zram that writes pages back to a device), when the hidden root shares a filesystem
-  with the decoy (a folder or subvolume of a decoy filesystem, or a container file on one, which the
-  session would have to keep writable), when the hidden volume's filesystem lies straight on a
-  partition of a decoy disk with no mapping between (the disk's read-only flag covers it, and a
-  filesystem on a read-only device stops writing parts of itself, XFS its log's unmount record and
-  f2fs its checkpoints), when a stacked device on a decoy disk writes to it on its own past the
-  read-only flag (md, and every device-mapper target but `linear`, `striped` and `crypt`, LVM RAID,
-  mirror, cache, thin and integrity among them, as the kernel's table shows them; bcache, drbd),
-  when a writable loop device is bound to a decoy file, when the kernel's crash store is one the
-  mute does not reach (a `ramoops` console region, which a warm reboot keeps, ACPI ERST, where the
-  kernel writes a fatal machine check's record itself, which `erst_disable` on the decoy's kernel
-  command line turns off, or another backend: mtd, a block device), and when the kernel does not
-  load the device program; with the decoy's mounts `noatime` for its reloads, it has PID 1 execute
-  itself again and restarts udevd where either still maps a deleted file (an `ld.so.cache` a package
-  update replaced). A step of the fence that fails at the switch (a stacked device that writes, a
-  hidden filesystem straight on a decoy disk, a swap area active on a decoy disk, a filesystem still
-  busy, whose holders the reason names, a filesystem of a fenced device still read-write once the
-  fence is up) ends the session in a power-off. Not covered: a root user of the session who undoes
-  it (detaches the program, clears the flag, remounts; loads a table into the hidden volume's
-  mapping naming a decoy device it holds; sends SCSI commands through a hidden mapping that is a
-  linear part of a decoy disk); a `mount -o remount,rw` of a decoy btrfs through a mount the session
-  sees (the carried decoy filesystems), which btrfs lets through on a read-only device; a btrfs with
-  a second copy of its data or metadata (DUP, RAID profiles), which writes the good copy over a
-  damaged one when a read finds a bad checksum; a process that survives the switch, or a loop device
-  set up before it, holding a decoy device; a USB decoy disk's `/dev/bus/usb` node; on Linux 6.8 a
-  disk's revalidation, which gives it discard back; disks the decoy does not mount at entry (a ZFS
-  pool's among them, where the decoy mounts no dataset of it); a `ramoops` region for program
-  messages or function traces; the TPM and the drive's internal state. See
+  with the decoy (a folder or subvolume of a decoy filesystem, or a container file on one or on any
+  disk the decoy mounts at entry, a drive of its own included, which the session would have to keep
+  writable), when the hidden volume's filesystem lies straight on a partition of a decoy disk with
+  no mapping between (the disk's read-only flag covers it, and a filesystem on a read-only device
+  stops writing parts of itself, XFS its log's unmount record and f2fs its checkpoints), when a
+  stacked device on a decoy disk writes to it on its own past the read-only flag (md, and every
+  device-mapper target but `linear`, `striped` and `crypt`, LVM RAID, mirror, cache, thin and
+  integrity among them, as the kernel's table shows them; bcache, drbd), when a writable loop device
+  is bound to a decoy file, when the kernel's crash store is one the mute does not reach (a
+  `ramoops` console region, which a warm reboot keeps, ACPI ERST, where the kernel writes a fatal
+  machine check's record itself, which `erst_disable` on the decoy's kernel command line turns off,
+  or another backend: mtd, a block device), and when the kernel does not load the device program;
+  with the decoy's mounts `noatime` for its reloads, it has PID 1 execute itself again and restarts
+  udevd where either still maps a deleted file (an `ld.so.cache` a package update replaced). A step
+  of the fence that fails at the switch (a stacked device that writes, a hidden filesystem straight
+  on a decoy disk, a swap area active on a decoy disk, a filesystem still busy, whose holders the
+  reason names, a filesystem of a fenced device still read-write once the fence is up) ends the
+  session in a power-off. Not covered: a root user of the session who undoes it (detaches the
+  program, clears the flag, remounts; loads a table into a mapping that already holds a decoy
+  device, naming it; sends SCSI commands through a hidden mapping that is a linear part of a decoy
+  disk); a `mount -o remount,rw` of a decoy btrfs through a mount the session sees (the carried
+  decoy filesystems), which btrfs lets through on a read-only device; a btrfs with a second copy of
+  its data (DUP, RAID profiles), which on Linux 6.12 and 6.18 writes the good copy over a damaged
+  one when a read finds a bad checksum, read-only superblock or not (7.3 does not, and no kernel
+  repairs metadata there); a process that survives the switch, or a loop device set up before it,
+  holding a decoy device; a USB decoy disk's `/dev/bus/usb` node; on Linux 6.8 a disk's
+  revalidation, which gives it discard back; disks the decoy does not mount at entry (a ZFS pool's
+  among them, where the decoy mounts no dataset of it); a `ramoops` region for program messages or
+  function traces; the TPM and the drive's internal state. See
   [The write fence](docs/threat-model.md#the-write-fence). VM tests `session-decoy-write-fence` and
   `session-crash-log-fence`.
 - `check` and activation refuse a hidden volume whose filesystem is also mounted at another place in

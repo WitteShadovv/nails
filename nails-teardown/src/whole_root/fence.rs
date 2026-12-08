@@ -1020,9 +1020,9 @@ pub fn check(
     if !spec.shared_superblocks.is_empty() {
         return Err(format!(
             "the hidden root shares a filesystem with the decoy ({}): a folder or subvolume \
-             of a decoy filesystem, or a container file on one, which the session would \
-             have to keep writable on the decoy disk; put the hidden root on storage of its \
-             own",
+             of a decoy filesystem, or a container file on a disk filesystem mounted now (a \
+             drive of its own counts too), which the session would have to keep writable; \
+             put the hidden volume on a partition or a whole drive",
             spec.shared_superblocks.join(", ")
         ));
     }

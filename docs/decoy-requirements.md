@@ -2771,8 +2771,9 @@ The audit reads the raw disk when given `--disk` and reports:
 A VeraCrypt hidden volume inside an outer volume is indistinguishable from the
 outer volume's free space; what stands out is the outer volume itself. Fill free
 disk space with random data when the disk is set up so the encrypted region does
-not stand out, and prefer a partition or whole device over a container file on
-the decoy.
+not stand out, and use a partition or whole device: a hidden volume in a
+container file does not activate (see
+[the write fence](threat-model.md#the-write-fence)).
 
 ### Partition types systemd acts on
 
