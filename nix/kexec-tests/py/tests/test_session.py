@@ -285,6 +285,45 @@ class JudgeTest(unittest.TestCase):
         self.assertEqual(session.BOUND, 15.0)
 
 
+class StopTest(unittest.TestCase):
+    """The time from the reboot call to the hold, which every flow cell's
+    entry is held to: a guard that does not leave at the shutdown's SIGTERM
+    holds its scope's stop for 90 s."""
+
+    def test_the_time_runs_from_stopping_to_held_over_the_whole_console(
+        self,
+    ) -> None:
+        lines = console(*ENTRY, stopping=55.0, held=60.1)
+        self.assertAlmostEqual(session.stopping_to_held(lines), 5.1)
+        # No cut mark is needed: a cell that is no session cell writes none.
+        uncut = [line for line in lines if line != session.mark(session.DOWN)]
+        self.assertAlmostEqual(session.stopping_to_held(uncut), 5.1)
+
+    def test_a_missing_or_unstamped_mark_or_held_first_is_an_error(self) -> None:
+        lines = console(*ENTRY)
+        for name in (session.STOPPING, session.HELD):
+            without = [line for line in lines if session.mark(name) not in line]
+            with self.assertRaises(session.SessionError, msg=name):
+                session.stopping_to_held(without)
+            unstamped = [
+                session.mark(name) if line.endswith(session.mark(name)) else line
+                for line in lines
+            ]
+            with self.assertRaises(session.SessionError, msg=name):
+                session.stopping_to_held(unstamped)
+        with self.assertRaises(session.SessionError):
+            session.stopping_to_held(console(*ENTRY, stopping=61.0, held=60.0))
+
+    def test_the_bound_is_the_session_cells_and_inclusive(self) -> None:
+        self.assertEqual(session.judge_stop(1.2), [])
+        self.assertEqual(session.judge_stop(session.BOUND), [])
+        failures = session.judge_stop(91.0)
+        self.assertEqual(len(failures), 1, failures)
+        self.assertIn("91.0 s from the reboot call to the hold", failures[0])
+        self.assertIn("over the 15 s bound", failures[0])
+        self.assertNotEqual(session.judge_stop(1.0, bound=0.5), [])
+
+
 def guard(stamp: float, start: int, uptime: str) -> str:
     """The guard's mark as the hold prints it: stamped at ``stamp``, the
     guard's start ``start`` in clock ticks, the uptime ``uptime``."""
