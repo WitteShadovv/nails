@@ -74,7 +74,8 @@ a decoy NixOS (`flow-decoy.nix`) through OVMF from the ESP of the `flow` disk,
 which holds the ESP, the decoy's root, the hidden LUKS2 volume with the
 hidden system, nails-init and nails-kexec, and a swap area nothing activates.
 The decoy's systemd-shutdown holds a kexec at its last userspace instant
-until the host has cut the window there. Each cell runs three boots:
+until the host has cut the window there. Each cell but the power-off cell
+(below) runs three boots:
 
 1. the control: the test script unlocks, mounts, unmounts and closes the
    volume with stock tools, loads the decoy's own kernel with kexec-tools and
@@ -92,7 +93,13 @@ until the host has cut the window there. Each cell runs three boots:
    operator would from such a shell. Before the entry, `activate` answered
    `yes` straight from that shell must refuse up front, with `(unit)` and
    `backdoor.service` in its words, no kernel loaded, the volume still
-   mounted and no guard started;
+   mounted and no guard started. Then `activate` runs twice more in a scope,
+   held at its question by a FIFO it reads the answer from: sent SIGINT
+   there and answered `yes`, it must stop cancelled (`(cancelled)`); sent
+   SIGHUP, SIGQUIT and SIGTSTP there and answered `no`, it must show all
+   three in its mask of ignored signals, live through them and stop at the
+   answer (`(not-confirmed)`); each with no kernel loaded and the volume
+   still mounted;
 3. a cold boot of the decoy from the entry's drives, whose root must need no
    journal recovery.
 
@@ -131,7 +138,52 @@ entry's time from `stopping` to the hold passes 15 s (`session.BOUND`).
 |---|---|---|
 | kexec-flow-f1 | LTS | the decoy's shutdown into the session writes nothing outside the data area from the decoy's last userspace instant, and nothing before it beyond the stock-tool control; the entry asks for the reboot within 5 s of the unload guard's start, and the shutdown takes no longer than 15 s from the reboot call to the kexec |
 | kexec-flow-h1 | LTS | as F1, and no stale receive write of the network card reaches the session |
+| kexec-flow-p1 | LTS | the power-off cell (below): `activate` killed after its final load ends in the guard's power-off, and logind's refusal of the restart after the load ends in `activate`'s own power-off, with no word written before it |
 | kexec-flow-s1 | LTS | as F1, run from an ssh login to the decoy itself; the shutdown takes no longer than 15 s from the reboot call to the kexec, the decoy's journal says nothing more of the login session than the control's but four named kinds of line (below), and the entry's holds the two lines the cell requires: logind's note of its reboot request and the SIGTERM the stop of its session's scope sends the unload guard (the control's must hold its own request note) |
+
+The power-off cell (`kexec-flow-p1`, marked `off` in `cells.json`) has no
+control, no hold, no hidden system and no cold boot: a root after a power-off
+with no unmount needs its journal. It boots the decoy once per row, opens and
+mounts the volume, writes its settings file and a canary token into it, cuts
+the window to `decoy-down` and runs `activate` in a scope, then waits for the
+decoy's own power-off. Each row fails when the console shows the hold (the
+entry went on to the restart), when QEMU ends other than with
+`guest-shutdown`, on an unmap, and when the token, which only the volume's
+plaintext holds, is on a drive (`verdict.judge_power_off`). What the decoy
+wrote before its own power-off is not judged: it is the decoy's emergency end,
+and the preview claims nothing about it.
+
+- **`activate` killed after the load.** A watch in a unit the shutdown does
+  not stop waits for the guard, reads the guard's parent (`activate`) from
+  its `stat`, reads `kexec_loaded` in a tight loop until it reads 1, sends
+  `activate` SIGKILL, and writes a mark to the console with what
+  `kexec_loaded` and `systemctl is-system-running` read then. Waiting for the
+  guard first keeps the trial load from counting. The row fails unless the
+  mark reads 1 and not `stopping`, and unless the power-off comes within 30 s
+  of the mark: the guard's ten seconds from its start, and its looks. This is
+  the only run of the guard's real power-off.
+- **logind refuses after the load.** `activate` runs held at its question by
+  a FIFO. There the test masks `kexec.target` for the boot, then answers
+  `yes`. The mask is a link to `/dev/null` in `/run/systemd/system.control`:
+  NixOS links every unit in `/etc/systemd/system`, which outranks
+  `/run/systemd/system`, so `systemctl mask --runtime` would not take there.
+  The entry read that unit's load state before the question, and its later
+  questions to logind do not ask it again, so it goes through the close and
+  the load, and logind refuses the reboot call. No race. The row
+  fails unless the power-off comes within 10 s of the answer (the guard,
+  started after the answer, powers off no earlier than ten seconds after its
+  start, so this power-off is `activate`'s own), and when the console shows
+  the words of that way out, which would mean `activate` wrote before it
+  powered off. This is the only run of `activate`'s power-off.
+
+Two rows stay with the unit tests. A signal during the close or between the
+load and the reboot call cannot be placed by the test without a hook in the
+binary: the close takes under a tenth of a second here, and the stretch from
+the load to the reboot call tens of milliseconds; nails-kexec's `finish`
+tests pin all three cancel checks by their acts. A guard killed before the
+last look would race: one killed after it lets the entry go through. Its
+unit test runs the real start and look against a stand-in guard, killed and
+stopped at both looks, and the row above runs the same power-off arm.
 
 The session cell (`kexec-flow-s1`, `py/nails_kexec/session.py`) logs in to the
 decoy itself over ssh as root, with the decoy's public test key, and types

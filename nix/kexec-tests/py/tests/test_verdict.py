@@ -303,6 +303,72 @@ class RuleTest(unittest.TestCase):
         self.assertEqual(found.errors, ["the window could not be read: boom"])
 
 
+class PowerOffTest(unittest.TestCase):
+    """The verdict of a run that ends in the decoy's own power-off."""
+
+    def reads(self) -> Reads:
+        found = Reads(drives=["flow", "pflash1"], phases=["decoy-up", "decoy-down"])
+        # The decoy's boot, and its power-off with no unmount, write anywhere:
+        # neither is judged.
+        found.ranges = {
+            ("flow", "decoy-up"): [(0, 1 << 20)],
+            ("flow", "decoy-down"): [(0, 4096), (EXTENT.offset, 512)],
+            ("pflash1", "decoy-up"): [(0, 512)],
+            ("pflash1", "decoy-down"): [],
+        }
+        found.end = "guest-shutdown"
+        found.unmaps_before = {"flow": (0, 0), "pflash1": (0, 0)}
+        found.unmaps_after = {"flow": (0, 0), "pflash1": (0, 0)}
+        return found
+
+    def canaries(self, *hits: tuple[str, str]) -> verdict.Canaries:
+        drives = frozenset({"flow", "pflash1"})
+        return verdict.Canaries(("tok",), drives, drives, tuple(hits))
+
+    def test_a_power_off_passes_whatever_the_decoy_wrote(self) -> None:
+        found = verdict.judge_power_off(self.reads(), self.canaries())
+        self.assertTrue(found.passed, found)
+        self.assertEqual((found.findings, found.errors), ([], []))
+
+    def test_the_end_must_be_the_guests_power_off(self) -> None:
+        for end in ("guest-reset", "panic", "host-qmp-quit", None):
+            with self.subTest(end=end):
+                reads = self.reads()
+                reads.end = end
+                found = verdict.judge_power_off(reads, self.canaries())
+                self.assertEqual(
+                    found.findings,
+                    [f"QEMU ended with {end or 'no shutdown'}, not guest-shutdown"],
+                )
+
+    def test_the_phases_must_be_the_decoys_and_each_read(self) -> None:
+        reads = self.reads()
+        reads.phases = ["decoy-up", "decoy-down", "strict"]
+        found = verdict.judge_power_off(reads, self.canaries())
+        self.assertIn("the window had the phases", found.errors[0])
+        reads = self.reads()
+        del reads.ranges[("pflash1", "decoy-down")]
+        found = verdict.judge_power_off(reads, self.canaries())
+        self.assertEqual(found.errors, ["pflash1: the decoy-down phase was not read"])
+
+    def test_an_unmap_a_canary_or_an_oracle_error_fails(self) -> None:
+        reads = self.reads()
+        reads.unmaps_after = {"flow": (2, 8192), "pflash1": (0, 0)}
+        found = verdict.judge_power_off(reads, self.canaries())
+        self.assertIn("unmap operations and bytes went from", found.findings[0])
+        reads.unmaps_after = {"flow": (0, 0)}
+        found = verdict.judge_power_off(reads, self.canaries())
+        self.assertEqual(found.errors, ["pflash1: no unmap counters"])
+        found = verdict.judge_power_off(self.reads(), self.canaries(("flow", "tok")))
+        self.assertEqual(found.findings, ["flow: holds the canary token tok"])
+        found = verdict.judge_power_off(self.reads(), None)
+        self.assertEqual(found.errors, ["no canary scan ran"])
+        reads = self.reads()
+        reads.errors = ["the window could not be read: boom"]
+        found = verdict.judge_power_off(reads, self.canaries())
+        self.assertEqual(found.errors, ["the window could not be read: boom"])
+
+
 class RaiseTest(unittest.TestCase):
     def test_every_line_starts_with_the_oracle_mark_and_a_failure_raises(self) -> None:
         log: list[str] = []
