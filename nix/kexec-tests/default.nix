@@ -104,6 +104,7 @@ let
         inherit pkgs;
         hidden = hidden.lts;
         init = programs.stub;
+        rtc = lib.concatStringsSep "|" lane.modules.rtc;
         roots = [ "zram" ];
       };
       decoy = disks.disk { name = "decoy"; };

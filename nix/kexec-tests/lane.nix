@@ -138,6 +138,7 @@ let
     import ./initrd.nix {
       inherit pkgs init;
       hidden = hidden.${cell.kernel};
+      rtc = lib.concatStringsSep "|" lane.modules.rtc;
       roots = roots cell;
     };
 
@@ -151,7 +152,12 @@ let
         inherit (cell) stack kernel;
       };
       spec = {
-        inherit (lane) session init hook;
+        inherit (lane)
+          session
+          init
+          hook
+          rtc
+          ;
         disk =
           if whole then
             [

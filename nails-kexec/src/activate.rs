@@ -14,7 +14,7 @@ use nails_core::{RealFilesystem, RuntimeEnv, TargetUser};
 use nails_enter::guard::Seen;
 use nails_enter::modules::{self, Found, Index};
 use nails_enter::{
-    close, crashlog, drive, initrd, iommu, kernel, load, logind, memfd, netdma, stack,
+    clock, close, crashlog, drive, initrd, iommu, kernel, load, logind, memfd, netdma, stack,
 };
 use nails_fence::conf::{self, Conf};
 use nails_fence::providers::{self, Provider};
@@ -258,17 +258,21 @@ pub fn storage(names: &[String]) -> &'static str {
     }
 }
 
-/// The modules: the configuration's `module` and `provider` paths in the RAM
-/// disk, the denied names without a provider, and the files with their
-/// places in the RAM disk.
+/// The modules: the configuration's `rtcmodule`, `module` and `provider`
+/// paths in the RAM disk, the denied names without a provider, and the
+/// files with their places in the RAM disk.
 struct Modules {
+    rtc: Vec<String>,
     modules: Vec<String>,
     providers: Vec<String>,
     noproviders: Vec<String>,
     files: Vec<(String, Vec<u8>)>,
 }
 
-/// Resolve the modules the session needs in the kernel's tree.
+/// Resolve the modules the session needs in the kernel's tree: first the
+/// hardware clock's driver, which nails-init loads before any other module
+/// to read the clock, and which the volume's kernel must have; then the
+/// rest, without the clock's.
 fn resolve(
     root: &File,
     sys: &Sysfs,
@@ -313,10 +317,14 @@ fn resolve(
         needs.extend(modules::crypto_needs(&layer.cipher)?);
     }
     needs.extend(["dm_mod", "dm_crypt", "ext4"].map(|name| (name.to_string(), true)));
-    let paths = index.closure(&needs)?;
+    let driver = clock::driver(Path::new(clock::DEVICE))
+        .map_err(unreadable("the hardware clock's driver"))?;
+    let rtc = index.closure(&[(driver, true)])?;
+    let needed = index.closure(&needs)?;
     let resolved = providers::resolve(&builtin, &dep);
     let (provider_paths, noproviders) =
         provider_lines(resolved.map_err(unreadable("the kernel's module index"))?);
+    let (paths, all) = module_files(&rtc, needed, &provider_paths);
     let names = words::module_names(&paths);
     if vmd_bound(Path::new(VMD_DRIVER))? && !names.iter().any(|name| name == "vmd") {
         return Err(Refusal::new(
@@ -324,19 +332,38 @@ fn resolve(
             "a VMD controller drives disks here, and the volume's disk is not behind it",
         ));
     }
-    let mut all = paths.clone();
-    all.extend(provider_paths.iter().filter(|path| !paths.contains(path)).cloned());
     let ram = |list: &[String]| {
         list.iter()
             .map(|path| initrd::ram_path(path).map_err(unreadable(path)))
             .collect::<Result<Vec<_>, _>>()
     };
     Ok(Modules {
+        rtc: ram(&rtc)?,
         modules: ram(&paths)?,
         providers: ram(&provider_paths)?,
         noproviders,
         files: initrd::read_modules(root.as_fd(), &k.modules, &all)?,
     })
+}
+
+/// The `module` paths of the session, `needed` without the clock driver's
+/// `rtc`, which load before them all on lines of their own, and every file
+/// the RAM disk carries, each once: the clock's, the session's, then the
+/// `providers` neither holds.
+pub fn module_files(
+    rtc: &[String],
+    needed: Vec<String>,
+    providers: &[String],
+) -> (Vec<String>, Vec<String>) {
+    let paths: Vec<String> = needed.into_iter().filter(|path| !rtc.contains(path)).collect();
+    let mut all = rtc.to_vec();
+    all.extend(paths.iter().cloned());
+    for path in providers {
+        if !all.contains(path) {
+            all.push(path.clone());
+        }
+    }
+    (paths, all)
 }
 
 /// The `provider` paths of `resolved`, each once in its first place (two
@@ -486,26 +513,29 @@ impl Machine for Real<'_> {
     }
 }
 
-/// The configuration nails-init reads: the session, the stack's range and
+/// The configuration nails-init reads: the session and the hardware clock's
+/// reading, the stack's range and
 /// crypt layers bottom first, the range's first bytes, the hidden system's
 /// init and power-off hook, and the module lists (to load, the providers of
 /// denied names, the denied names with none) in their order. The fence
 /// lane's harness writes the same file for the same inputs, which a golden
 /// test holds.
 fn configuration(
-    session: [u8; 16],
+    (session, rtc): ([u8; 16], u64),
     stack: stack::Stack,
     first: Vec<u8>,
     (init, hook): (String, &str),
-    [modules, providers, noproviders]: [Vec<String>; 3],
+    [rtc_modules, modules, providers, noproviders]: [Vec<String>; 4],
 ) -> Conf {
     Conf {
         session,
+        rtc,
         disk: stack.range,
         first,
         crypt: stack.layers.into_iter().map(|layer| layer.crypt).collect(),
         init,
         hook: hook.into(),
+        rtc_modules,
         modules,
         providers,
         noproviders,
@@ -581,9 +611,13 @@ fn enter(origin: &Path, wanted: Option<&str>) -> Result<Ended, Refusal> {
                 format!("{}; the volume is closed, so mount it again to try again", refusal.text);
             Refusal::new(refusal.id, text)
         })?;
+        // The hardware clock's reading as the image forms, which nails-init
+        // compares with its own before it loads anything else.
+        let rtc = clock::read(Path::new(clock::RTC))
+            .map_err(closed("the hardware clock did not read"))?;
         let session = session_id().map_err(closed("no random session id"))?;
-        let lists = [found.modules, found.providers, found.noproviders];
-        let conf = configuration(session, stack, first, (start, hook), lists);
+        let lists = [found.rtc, found.modules, found.providers, found.noproviders];
+        let conf = configuration((session, rtc), stack, first, (start, hook), lists);
         let bytes: Secret = conf::write(&conf).map_err(closed("the configuration did not form"))?;
         initrd::append_conf(&mut ram_disk, bytes.expose())
             .map_err(closed("the RAM disk did not take the configuration"))?;
