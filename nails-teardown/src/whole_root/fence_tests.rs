@@ -120,18 +120,23 @@ impl Fake {
         link(&dm0, "holders", &dm4);
         link(&dm5, "slaves", &dm0);
         link(&dm0, "holders", &dm5);
-        // An NVMe multipath head (nvme1n1, 259:2) whose device is its virtual
-        // subsystem, with one path through the controller nvme1 (240:1) and
-        // its generic node (241:1).
+        // An NVMe multipath head (nvme1n1, 259:2) as Linux 6.15 and later
+        // show it: its device is its virtual subsystem, which holds the
+        // head's generic node (ng1n1, 241:1) and a link to the controller
+        // nvme1 (240:1), whose hidden path the head lists under `multipath/`.
         let subsys = devices.join("virtual/nvme-subsystem/nvme-subsys1");
         std::fs::create_dir_all(&subsys).unwrap();
+        std::os::unix::fs::symlink(root.join("class/nvme-subsystem"), subsys.join("subsystem"))
+            .unwrap();
         let head = block("virtual/nvme-subsystem/nvme-subsys1/nvme1n1", "259:2");
         std::os::unix::fs::symlink(&subsys, head.join("device")).unwrap();
+        node(&subsys.join("ng1n1"), "241:1");
         let ctrl1 = devices.join("pci4/nvme/nvme1");
         node(&ctrl1, "240:1");
-        node(&ctrl1.join("ng1n1"), "241:1");
+        std::os::unix::fs::symlink(&ctrl1, subsys.join("nvme1")).unwrap();
         let path = ctrl1.join("nvme1c1n1");
         std::fs::create_dir_all(&path).unwrap();
+        std::os::unix::fs::symlink(root.join("class/block"), path.join("subsystem")).unwrap();
         std::os::unix::fs::symlink(&ctrl1, path.join("device")).unwrap();
         link(&head, "multipath", &path);
         // A btrfs over vdd and vde, two disks the decoy table mounts nowhere.
@@ -481,6 +486,48 @@ fn an_nvme_multipath_head_is_a_disk_and_its_controllers_are_denied() {
     assert_eq!(spec.disks, vec![dev("259:2")]);
     let targets = targets(&spec, &mounts, &fake.sys);
     assert_eq!(targets.rules.chars, vec![dev("240:1"), dev("241:1")]);
+}
+
+#[test]
+fn an_nvme_multipath_head_before_linux_6_15_has_its_controllers_denied_too() {
+    // Linux 6.8 and 6.12 list no paths under a head's `multipath/`: only the
+    // subsystem's link by name leads to the controller (nvme2, 240:2). A
+    // link of another name there is not followed.
+    let fake = Fake::new();
+    let root = fake.sys.root.clone();
+    let link = |to: &Path, at: &Path| std::os::unix::fs::symlink(to, at).unwrap();
+    let node = |at: &Path, dev: &str| {
+        std::fs::create_dir_all(at).unwrap();
+        std::fs::write(at.join("dev"), format!("{dev}\n")).unwrap();
+    };
+    let subsys = root.join("devices/virtual/nvme-subsystem/nvme-subsys2");
+    std::fs::create_dir_all(&subsys).unwrap();
+    link(
+        &root.join("class/nvme-subsystem"),
+        &subsys.join("subsystem"),
+    );
+    let head = subsys.join("nvme2n1");
+    node(&head, "259:4");
+    std::fs::write(head.join("ro"), "0\n").unwrap();
+    link(&head, &root.join("dev/block/259:4"));
+    link(&head, &root.join("class/block/nvme2n1"));
+    link(&root.join("class/block"), &head.join("subsystem"));
+    link(&subsys, &head.join("device"));
+    journal_inside(&root, "nvme2n1", "259:4");
+    node(&subsys.join("ng2n1"), "241:2");
+    let ctrl = root.join("devices/pci7/nvme/nvme2");
+    node(&ctrl, "240:2");
+    std::fs::create_dir_all(ctrl.join("nvme2c2n1")).unwrap();
+    link(&root.join("class/block"), &ctrl.join("nvme2c2n1/subsystem"));
+    link(&ctrl, &subsys.join("nvme2"));
+    let other = root.join("devices/virtual/misc/other");
+    node(&other, "10:200");
+    link(&other, &subsys.join("nvme-fabrics"));
+    let mounts = parse_mountinfo("1 0 259:4 / / rw - ext4 /nonexistent/nvme2n1 rw\n");
+    let spec = spec_of(&fake, &mounts);
+    assert_eq!(spec.disks, vec![dev("259:4")]);
+    let targets = targets(&spec, &mounts, &fake.sys);
+    assert_eq!(targets.rules.chars, vec![dev("240:2"), dev("241:2")]);
 }
 
 #[test]
