@@ -44,6 +44,13 @@ at its first look that begins ten seconds or more after its start and sees
 no shutdown, so ``activate`` must ask for the reboot well inside that: a
 watch marks the guard's start (``guard``), and the time from there to
 ``stopping`` must stay under :data:`GUARD_BOUND`.
+
+The entry of a flow cell that is no session cell runs in a scope of its
+own, which the shutdown stops with a SIGTERM to the guard as the session
+cell's login scope does, and is held to the same :data:`BOUND` from
+``stopping`` to ``held`` (:func:`stopping_to_held`): a guard that does not
+leave at that SIGTERM holds its scope's stop until systemd kills it, after
+90 s.
 """
 
 from __future__ import annotations
@@ -227,6 +234,30 @@ def guard_to_reboot(lines: Sequence[str]) -> float:
     if seconds < 0:
         raise SessionError(f"{mark(STOPPING)!r} comes before the guard's start")
     return seconds
+
+
+def stopping_to_held(lines: Sequence[str]) -> float:
+    """Seconds from the reboot call to the hold, on the kernel log's clock,
+    from a run's console ``lines``: from the first time-stamped ``stopping``
+    to the first time-stamped ``held``, which the hold prints, wherever they
+    stand. A run with no cut mark (a cell that is no session cell) is read
+    whole."""
+    stopping = _stamped(lines, STOPPING, 0)
+    held = _stamped(lines, HELD, 0)
+    if held < stopping:
+        raise SessionError(f"{mark(HELD)!r} is stamped before {mark(STOPPING)!r}")
+    return held - stopping
+
+
+def judge_stop(seconds: float, bound: float = BOUND) -> list[str]:
+    """The failure of the time from the reboot call to the hold."""
+    if seconds > bound:
+        return [
+            f"the entry took {seconds:.1f} s from the reboot call to the hold, "
+            f"over the {bound:.0f} s bound: a guard that does not leave at the "
+            "shutdown's SIGTERM holds its scope's stop until systemd kills it"
+        ]
+    return []
 
 
 def judge_guard(seconds: float, bound: float = GUARD_BOUND) -> list[str]:

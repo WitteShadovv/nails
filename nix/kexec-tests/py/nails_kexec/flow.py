@@ -14,7 +14,8 @@ decoy's boot and the test's setup) is never judged:
    is the control's.
 2. The entry: the test script unlocks and mounts the volume, writes the
    volume's settings file, cuts the window and runs the volume's own
-   ``nails-kexec activate``, confirmed with ``yes``. At the hold the window
+   ``nails-kexec activate`` in a scope of its own (``systemd-run --scope``),
+   confirmed with ``yes``. At the hold the window
    is cut again (``strict``) and the shutdown released: the kexec, nails-init
    and the hidden system, which takes a liveness write and a canary, then a
    power-off. ``decoy-down`` must write nothing beyond the control's, and
@@ -35,7 +36,11 @@ says about the session (:mod:`session`).
 
 Every flow cell's entry also marks the unload guard's start and the reboot
 call in the kernel log, and fails when the time between them is not well
-inside the guard's ten seconds (:func:`session.guard_to_reboot`).
+inside the guard's ten seconds (:func:`session.guard_to_reboot`). The
+shutdown stops the entry's scope, or the session cell's login scope, with a
+SIGTERM to the guard, and the entry fails when the time from the reboot call
+to the hold passes :data:`session.BOUND` (:func:`session.stopping_to_held`):
+a guard that does not leave at that SIGTERM holds the scope's stop for 90 s.
 """
 
 from __future__ import annotations
@@ -66,6 +71,8 @@ RELEASE = "kexec-flow-release"
 PASSPHRASE = "kexec-harness-test"
 #: Where the decoy mounts the volume.
 MNT = "/mnt/volume"
+#: The volume's own nails-kexec, as the entry runs it.
+ACTIVATE = f"{MNT}/usr/local/sbin/nails-kexec activate"
 #: The flow disk's drive id, and the firmware's variable store's.
 DISK = "flow"
 VARS = "pflash1"
@@ -252,6 +259,15 @@ def _detached(machine: Any, unit: str, command: str) -> None:
     )
 
 
+def _scoped(command: str) -> str:
+    """``command`` in a transient scope of its own, as an operator starts
+    ``activate`` from a shell that runs in a service. Made this way the scope
+    has systemd's default dependencies, so the shutdown stops it with a
+    SIGTERM to every process in it, the unload guard among them, as the stop
+    of the session cell's login scope does."""
+    return f"systemd-run --scope --quiet {command}"
+
+
 def _cut_mark(machine: Any) -> None:
     """Right after the cut: keep the kernel's own lines off the console from
     here, so that none splits a journal line, and mark the cut there."""
@@ -398,9 +414,7 @@ def _declined(machine: Any) -> list[str]:
     """Run the entry up to its question and answer no, in the decoy's own
     phase: it must stop there, with no kernel left loaded and the crash
     store muted where the kernel has one."""
-    status, out = machine.execute(
-        f"printf 'no\\n' | {MNT}/usr/local/sbin/nails-kexec activate 2>&1"
-    )
+    status, out = machine.execute(f"printf 'no\\n' | {_scoped(ACTIVATE)} 2>&1")
     machine.log(f"kexec flow: the declined entry said: {out.strip()}")
     failures = []
     if status == 0 or "(not-confirmed)" not in out:
@@ -552,13 +566,10 @@ def run(
         boot.window.cut(boot.qmp, verdict.DECOY_DOWN_PHASE)
         if inputs.session:
             _cut_mark(machine)
-            _type(
-                machine, f"printf 'yes\\n' | {MNT}/usr/local/sbin/nails-kexec activate"
-            )
+            _type(machine, f"printf 'yes\\n' | {ACTIVATE}")
         else:
             machine.execute(
-                f"(printf 'yes\\n' | {MNT}/usr/local/sbin/nails-kexec activate) "
-                "</dev/null >/dev/ttyS0 2>&1 &"
+                f"(printf 'yes\\n' | {_scoped(ACTIVATE)}) </dev/null >/dev/ttyS0 2>&1 &"
             )
         if port is not None:
             with Traffic(port):
@@ -594,6 +605,9 @@ def run(
     items = _items(inputs, boot, reads, work)
     log(f"{said} the entry's decoy-down items: {sorted(items)}")
     failures += _guard_time(boot, log, said)
+    if not inputs.session:
+        # The session cell holds both runs to the bound in its judgment.
+        failures += _stop_time(boot, log, said)
     if inputs.session:
         shutdown = _shutdown(boot, failures, "entry")
         if shutdown is not None:
@@ -622,6 +636,17 @@ def _guard_time(boot: Boot, log: Callable[[str], None], said: str) -> list[str]:
         return [f"the entry's console: {e}"]
     log(f"{said} the unload guard's start to the reboot call: {seconds:.3f} s")
     return session.judge_guard(seconds)
+
+
+def _stop_time(boot: Boot, log: Callable[[str], None], said: str) -> list[str]:
+    """The failures of the time from the reboot call to the hold, which the
+    entry's console shows."""
+    try:
+        seconds = session.stopping_to_held(boot.machine.get_console_log().splitlines())
+    except session.SessionError as e:
+        return [f"the entry's console: {e}"]
+    log(f"{said} the entry's reboot call to the hold: {seconds:.3f} s")
+    return session.judge_stop(seconds)
 
 
 def _said(shutdown: session.Shutdown) -> str:
