@@ -1279,6 +1279,146 @@ fn a_hidden_filesystem_straight_on_a_decoy_disk_is_refused_before_the_fence_goes
 }
 
 #[test]
+fn a_decoy_zfs_dataset_is_refused_whatever_device_its_name_resembles() {
+    // A dataset shows an anonymous device number and its pool's name; one
+    // named like a disk of the fake (`tank/sda`) is refused the same way.
+    let fake = Fake::new();
+    for line in [
+        "9 1 0:40 / /data rw,relatime - zfs tank/data rw,xattr,noacl\n",
+        "9 1 0:41 / /pool rw,relatime - zfs tank/sda rw,xattr,noacl\n",
+    ] {
+        let mut mounts = decoy_table("253:1");
+        mounts.extend(parse_mountinfo(line));
+        let kernel = Mock::default();
+        let (checked, switched) = refusals(&fake, &mounts, &kernel);
+        let checked = checked.unwrap_or_else(|| panic!("activation passes {line}"));
+        assert!(
+            checked.contains("the zfs filesystem at /")
+                && checked.contains("lies in a ZFS pool, which writes to its disks on its own"),
+            "{checked}"
+        );
+        assert!(switched.unwrap_or_default().contains("ZFS pool"), "{line}");
+        assert!(kernel.log().is_empty(), "{line}: {:?}", kernel.log());
+    }
+}
+
+/// Add a whole block device `name` (`dev_text`) with nothing below it in
+/// sysfs, as a ZFS volume, `nbd`, `ublk`, `zram`, a RAM disk and a loop
+/// device show; an ext4 on it keeps its journal inside.
+fn add_leaf(fake: &Fake, name: &str, dev_text: &str) -> PathBuf {
+    let root = fake.sys.root.clone();
+    let d = root.join("devices/virtual/block").join(name);
+    std::fs::create_dir_all(&d).unwrap();
+    std::fs::write(d.join("dev"), format!("{dev_text}\n")).unwrap();
+    std::fs::write(d.join("ro"), "0\n").unwrap();
+    std::os::unix::fs::symlink(&d, root.join("dev/block").join(dev_text)).unwrap();
+    std::os::unix::fs::symlink(&d, root.join("class/block").join(name)).unwrap();
+    journal_inside(&root, name, dev_text);
+    d
+}
+
+#[test]
+fn a_decoy_filesystem_or_swap_on_a_device_that_leads_to_no_disk_is_refused() {
+    let fake = Fake::new();
+    add_leaf(&fake, "zd0", "230:0");
+    let nbd = add_leaf(&fake, "nbd0", "43:0");
+    let part = nbd.join("nbd0p1");
+    std::fs::create_dir_all(&part).unwrap();
+    std::fs::write(part.join("dev"), "43:1\n").unwrap();
+    std::fs::write(part.join("partition"), "1\n").unwrap();
+    std::os::unix::fs::symlink(&part, fake.sys.root.join("dev/block/43:1")).unwrap();
+    std::os::unix::fs::symlink(&part, fake.sys.root.join("class/block/nbd0p1")).unwrap();
+    journal_inside(&fake.sys.root, "nbd0p1", "43:1");
+    add_leaf(&fake, "ublkb0", "250:0");
+    add_stacked(&fake, "dm-9", "253:9", "zd0", "dm");
+    for (name, zram) in [
+        ("zram1", Some("none")),
+        ("zram2", Some("/dev/vdb")),
+        ("zram3", None),
+    ] {
+        let d = add_leaf(&fake, name, &format!("251:{}", &name[4..]));
+        if let Some(backing) = zram {
+            std::fs::write(d.join("backing_dev"), format!("{backing}\n")).unwrap();
+        }
+    }
+    add_leaf(&fake, "ram0", "1:0");
+    for (name, dev_text, file) in [
+        ("loop6", "7:6", "/dev/null".to_string()),
+        (
+            "loop7",
+            "7:7",
+            "/nonexistent/gone.img (deleted)".to_string(),
+        ),
+        (
+            "loop8",
+            "7:8",
+            fake.dir.path().join("backing").display().to_string(),
+        ),
+    ] {
+        let d = add_leaf(&fake, name, dev_text);
+        std::fs::create_dir_all(d.join("loop")).unwrap();
+        std::fs::write(d.join("loop/backing_file"), format!("{file}\n")).unwrap();
+        // Bound read-only, so that only what lies below them counts.
+        std::fs::write(d.join("ro"), "1\n").unwrap();
+    }
+    let on = |dev_text: &str, name: &str| {
+        let mut mounts = decoy_table("253:1");
+        mounts.extend(parse_mountinfo(&format!(
+            "9 1 {dev_text} / /data rw - ext4 /nonexistent/{name} rw\n"
+        )));
+        refusals(&fake, &mounts, &Mock::default())
+    };
+    // A ZFS volume, nbd (a partition of it too), ublk, a mapping over a ZFS
+    // volume, zram that writes pages back to a device, and a loop device
+    // bound to a device node keep their data where the fence does not reach.
+    for (dev_text, name, end) in [
+        ("230:0", "zd0", "zd0"),
+        ("43:1", "nbd0p1", "nbd0"),
+        ("250:0", "ublkb0", "ublkb0"),
+        ("253:9", "dm-9", "zd0"),
+        ("251:2", "zram2", "zram2"),
+        ("7:6", "loop6", "loop6"),
+    ] {
+        let (checked, switched) = on(dev_text, name);
+        let checked = checked.unwrap_or_else(|| panic!("{name} passes the check"));
+        assert!(
+            checked.contains(&format!(
+                "the ext4 filesystem at /data (from /nonexistent/{name}) lies on {end}, which \
+                 leads to no disk NAILS can make read-only"
+            )),
+            "{checked}"
+        );
+        assert!(switched.is_some(), "{name} passes the switch");
+    }
+    // zram that writes nothing back, or whose kernel has no writeback, a RAM
+    // disk, and a loop device bound to a file, gone since or not, keep their
+    // data in RAM or in a file.
+    for (dev_text, name) in [
+        ("251:1", "zram1"),
+        ("251:3", "zram3"),
+        ("1:0", "ram0"),
+        ("7:7", "loop7"),
+        ("7:8", "loop8"),
+    ] {
+        assert_eq!(on(dev_text, name), (None, None), "{name}");
+    }
+    // A swap area on a ZFS volume, as one on any such device.
+    let mounts = decoy_table("253:1");
+    let swapped = spec(
+        &mounts,
+        &[Swap::Device(dev("230:0"))],
+        Path::new("/"),
+        Path::new("/mnt/data"),
+        &fake.sys,
+    );
+    let refused = check(swapped, &mounts, &fake.sys, &Mock::default()).unwrap_err();
+    assert!(
+        refused.contains("a swap area lies on zd0, which leads to no disk"),
+        "{refused}"
+    );
+}
+
+#[test]
 fn a_filesystem_on_a_fenced_device_still_read_write_after_the_fence_ends_the_switch() {
     let fake = Fake::new();
     // The ESP's superblock read-only already, by its options; the kernel
