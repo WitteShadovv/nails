@@ -48,6 +48,7 @@
 //! | `umount(2)`, `DM_DEV_REMOVE` (through nails-fence), `O_DIRECT` reads aligned to `queue/logical_block_size` | [`close`] | stable ABI |
 //! | pstore's superblock through `fspick(2)`, `fsopen(2)` and `fsconfig(2)` with `kmsg_bytes`; `/sys/module/pstore/parameters/{kmsg_bytes,backend}`, `efi_pstore`'s `pstore_disable`, `ramoops`' `console_size`, `/proc/sys/kernel/tainted` | [`crashlog`] | stable ABI; `kmsg_bytes` is pstore's mount option since Linux 3.5 |
 //! | logind's `RebootWithFlags` with `SD_LOGIND_REBOOT_VIA_KEXEC` (2), `PreparingForShutdown` and `ListInhibitors`, through `busctl --json=short` | [`logind`], [`guard`] | logind's D-Bus API (`org.freedesktop.login1(5)`); `RebootWithFlags` since systemd 254 |
+//! | logind's `ListSessions` and its properties `KillUserProcesses`, `KillOnlyUsers` and `KillExcludeUsers`, through `busctl --json=short` | [`logind`] | logind's D-Bus API (`org.freedesktop.login1(5)`); the rule the three settings feed is `manager_shall_kill` in `logind-core.c`, the same from systemd 255 to 262 |
 //! | the initramfs format: "newc" cpio archives, one after another, unpacked by the kernel into its root file system | [`cpio`], [`initrd`] | `Documentation/driver-api/early-userspace/buffer-format.rst`, unchanged since Linux 2.6 |
 //! | `finit_module(2)` with `MODULE_INIT_COMPRESSED_FILE`, which nails-init passes for a compressed module | [`initrd`] | stable ABI since Linux 5.17, with `CONFIG_MODULE_DECOMPRESS` |
 

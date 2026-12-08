@@ -15,7 +15,9 @@
 //!      locked, no core dump, SIGHUP, SIGQUIT and the terminal's stop
 //!      signals ignored and SIGINT or SIGTERM read as a cancel between the
 //!      steps;
-//!   2. the kept checks of the decoy and the kexec facts ([`checks`]);
+//!   2. the kept checks of the decoy, the kexec facts and where it runs
+//!      ([`checks`]): in the computer's first process namespace, and in a
+//!      systemd scope that does not stop when the operator's shell ends;
 //!   3. the decoy kernel's crash stores muted;
 //!   4. the volume's crypt stack and its range on the disk, and the drive's
 //!      event log (refused unless accepted for that drive);

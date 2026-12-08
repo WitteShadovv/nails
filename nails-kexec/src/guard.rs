@@ -88,7 +88,10 @@
 //! state at all. For such a SIGTERM the state need not say `stopping`, and
 //! when it does not, the SIGTERM reads as [`Seen::Term`]: an unarmed guard
 //! unloads, and an armed one, which saw the shutdown under way before,
-//! leaves (nails-enter's `guard` names where that falls short).
+//! leaves (nails-enter's `guard` names where that falls short). `activate`
+//! refuses up front to run where such a SIGTERM is sure to come: in a unit
+//! that stops once the shell it was started from ends, and in a login whose
+//! programs logind ends ([`crate::checks`]).
 
 use crate::power::{self, Real};
 use nails_enter::guard::{self, End, Seen};
