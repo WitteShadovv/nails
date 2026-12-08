@@ -1,0 +1,145 @@
+// SPDX-FileCopyrightText: 2025-2026 WitteShadovv
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! The kernel's crash stores, muted so that a crash of the running kernel
+//! leaves no report that outlives it ([`mute`], [`keeps`]).
+//!
+//! pstore keeps the kernel log of an oops or a panic (a dump) in the backend
+//! that registered with it: an EFI variable (`efi_pstore`), ACPI ERST, a
+//! block device or an MTD partition (`pstore_blk`, `mtdpstore`), or a RAM
+//! region that a warm reboot keeps (`ramoops`). At the next boot
+//! `systemd-pstore` copies every record it finds onto the disk.
+//!
+//! [`mute`] sets pstore's `kmsg_bytes` to 0 through its one superblock
+//! (reconfigured where it is mounted at `/sys/fs/pstore`, made unmounted
+//! otherwise), so a dump writes no byte to any backend. The value is
+//! pstore's own and outlives every later mount of it, which takes the value
+//! it finds unless it names another. Where `efi_pstore` has its
+//! `pstore_disable` switch, [`mute`] sets it too (from Linux 6.12 on that
+//! unregisters the backend). Then it reads the facts back.
+//!
+//! [`keeps`] says what could still keep a report: a mute that did not read
+//! back, and the backends the mute does not reach. `efi_pstore` keeps dumps
+//! only, so the mute silences it on any kernel, built in or a module. A
+//! `ramoops` console region records the kernel log as it is written, not at
+//! a dump, and a warm reboot keeps it, so it refuses. Every other backend
+//! refuses: they may keep more than dumps, and NAILS has not checked them.
+//!
+//! The kexec entry's decoy side reads the stores through this module.
+
+use rustix::mount::{FsOpenFlags, FsPickFlags};
+use std::io;
+use std::path::Path;
+
+/// pstore's superblock magic (`PSTOREFS_MAGIC`).
+const PSTOREFS_MAGIC: i64 = 0x6165_676c;
+
+/// What pstore says of its crash stores.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Facts {
+    /// `pstore`'s `kmsg_bytes`, `None` without pstore.
+    pub kmsg_bytes: Option<String>,
+    /// `pstore`'s `backend`, `None` without pstore.
+    pub backend: Option<String>,
+    /// `ramoops`' `console_size`, `None` without ramoops.
+    pub console_size: Option<String>,
+    /// `efi_pstore`'s `pstore_disable`, `None` without the switch.
+    pub efi_disable: Option<String>,
+}
+
+/// What could keep a crash report ([`keeps`], [`backend_keeps`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Keeps {
+    /// pstore's `kmsg_bytes` does not read 0, so a dump would write.
+    Unmuted,
+    /// `efi_pstore`'s `pstore_disable` does not read `Y`.
+    EfiOn,
+    /// `ramoops` keeps a console region, which a warm reboot keeps.
+    RamoopsConsole,
+    /// Another backend, by the name it registered.
+    Backend(String),
+}
+
+/// What could keep a crash report once the store is muted, by its backend
+/// alone: none, `efi_pstore` and `ramoops` without a console region keep
+/// nothing; any other backend may. `None` without pstore.
+pub fn backend_keeps(facts: &Facts) -> Option<Keeps> {
+    match facts.backend.as_deref().map(str::trim)? {
+        "(null)" | "efi_pstore" => None,
+        "ramoops" if facts.console_size.as_deref().map(str::trim) == Some("0") => None,
+        "ramoops" => Some(Keeps::RamoopsConsole),
+        other => Some(Keeps::Backend(other.to_string())),
+    }
+}
+
+/// What could keep a crash report, from the facts [`mute`] read back:
+/// nothing without pstore; otherwise `kmsg_bytes` must read 0 and
+/// `pstore_disable`, where it exists, `Y`, and then the backend decides
+/// ([`backend_keeps`]).
+pub fn keeps(facts: &Facts) -> Option<Keeps> {
+    facts.backend.as_ref()?;
+    if facts.kmsg_bytes.as_deref().map(str::trim) != Some("0") {
+        return Some(Keeps::Unmuted);
+    }
+    if facts
+        .efi_disable
+        .as_deref()
+        .is_some_and(|value| value.trim() != "Y")
+    {
+        return Some(Keeps::EfiOn);
+    }
+    backend_keeps(facts)
+}
+
+/// A file's text, `None` when it does not exist.
+fn read_text(path: &Path) -> io::Result<Option<String>> {
+    match std::fs::read_to_string(path) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+        read => read.map(Some),
+    }
+}
+
+/// The facts as they are, below the sysfs at `sys` (`/sys`), muting
+/// nothing. A fact that is there but does not read is an error.
+pub fn read(sys: &Path) -> io::Result<Facts> {
+    let params = sys.join("module/pstore/parameters");
+    Ok(Facts {
+        kmsg_bytes: read_text(&params.join("kmsg_bytes"))?,
+        backend: read_text(&params.join("backend"))?,
+        console_size: read_text(&sys.join("module/ramoops/parameters/console_size"))?,
+        efi_disable: read_text(&sys.join("module/efi_pstore/parameters/pstore_disable"))?,
+    })
+}
+
+/// Mute pstore and `efi_pstore` below the sysfs at `sys` (`/sys`), then read
+/// the facts back ([`read`]).
+pub fn mute(sys: &Path) -> io::Result<Facts> {
+    if sys.join("module/pstore/parameters").try_exists()? {
+        let mount = sys.join("fs/pstore");
+        let mounted = match rustix::fs::statfs(&mount) {
+            Ok(fs) => fs.f_type == PSTOREFS_MAGIC,
+            Err(rustix::io::Errno::NOENT) => false,
+            Err(e) => return Err(e.into()),
+        };
+        let fs = if mounted {
+            rustix::mount::fspick(rustix::fs::CWD, &mount, FsPickFlags::FSPICK_CLOEXEC)?
+        } else {
+            rustix::mount::fsopen("pstore", FsOpenFlags::FSOPEN_CLOEXEC)?
+        };
+        rustix::mount::fsconfig_set_string(&fs, "kmsg_bytes", "0")?;
+        if mounted {
+            rustix::mount::fsconfig_reconfigure(&fs)?;
+        } else {
+            rustix::mount::fsconfig_create(&fs)?;
+        }
+    }
+    let efi = sys.join("module/efi_pstore/parameters/pstore_disable");
+    if efi.try_exists()? {
+        std::fs::write(&efi, "Y")?;
+    }
+    read(sys)
+}
+
+#[cfg(test)]
+#[path = "crash_store_tests.rs"]
+mod tests;
