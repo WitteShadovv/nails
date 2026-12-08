@@ -556,7 +556,10 @@ dataset) or that lies on a ZFS volume, and a root with a second filesystem
 mounted over it; it runs before `init`, `activate` and `check` write or probe
 anything. `--allow-decoy-storage` turns the refusal of the decoy's storage, and
 of an `nbd` or `ublk` device, into a warning; a folder is always refused (see
-[the attach gate](threat-model.md#the-attach-gate)). The decoy root must be a disk
+[the attach gate](threat-model.md#the-attach-gate)), and activation refuses a
+btrfs subvolume or a bind mount of a filesystem the decoy has mounted, and an
+image file on one, with the flag or without it, for the
+[write fence](threat-model.md#the-write-fence). The decoy root must be a disk
 filesystem on a block device (the `decoy-root` check refuses a tmpfs, ZFS or
 overlay root).
 
