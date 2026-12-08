@@ -13,19 +13,16 @@
 //! it is set and read back. Then the backend must be none, efi_pstore
 //! (muted), or ramoops without a console region, which survives the warm
 //! reboot a failed kexec falls back to; ERST, pstore_blk and any other
-//! backend refuse. A kernel already tainted by an oops or a warning
-//! refuses, since its state is not the one the entry was tested in. After
-//! the close the ring buffer is emptied (nails-fence's
-//! `clear_kernel_log`), so a later report carries none of the volume's
-//! lines.
+//! backend refuse. The mute and that rule are nails-teardown's
+//! `crash_store`. A kernel already tainted by an oops or a warning refuses,
+//! since its state is not the one the entry was tested in. After the close
+//! the ring buffer is emptied (nails-fence's `clear_kernel_log`), so a later
+//! report carries none of the volume's lines.
 
 use crate::Refusal;
-use rustix::mount::{FsOpenFlags, FsPickFlags};
+use nails_teardown::crash_store::{self, Keeps};
 use std::io;
 use std::path::Path;
-
-/// pstore's superblock magic (`PSTOREFS_MAGIC`).
-const PSTOREFS_MAGIC: i64 = 0x6165_676c;
 
 /// The taint bits of an oops (`D`, 7) and a warning (`W`, 9).
 const OOPS_OR_WARN: u64 = (1 << 7) | (1 << 9);
@@ -61,61 +58,35 @@ pub fn judge(facts: &Facts) -> Result<(), Refusal> {
             "the running kernel has had an oops or a warning since it booted; restart it first",
         ));
     }
-    let Some(backend) = facts.backend.as_deref().map(str::trim) else { return Ok(()) };
-    if facts.kmsg_bytes.as_deref().map(str::trim) != Some("0") {
-        return Err(refused("the kernel's crash store could not be muted"));
-    }
-    if facts.efi_disable.as_deref().is_some_and(|value| value.trim() != "Y") {
-        return Err(refused("the firmware crash store could not be switched off"));
-    }
-    match backend {
-        "(null)" | "efi_pstore" => Ok(()),
-        "ramoops" if facts.console_size.as_deref().map(str::trim) == Some("0") => Ok(()),
-        "ramoops" => Err(refused("ramoops keeps a console region, which survives a warm reboot")),
-        other => Err(refused(&format!("the crash store {other} cannot be muted for the entry"))),
-    }
-}
-
-/// A file's text, `None` when it does not exist.
-fn read(path: &Path) -> io::Result<Option<String>> {
-    match std::fs::read_to_string(path) {
-        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
-        read => read.map(Some),
+    let store = crash_store::Facts {
+        kmsg_bytes: facts.kmsg_bytes.clone(),
+        backend: facts.backend.clone(),
+        console_size: facts.console_size.clone(),
+        efi_disable: facts.efi_disable.clone(),
+    };
+    match crash_store::keeps(&store) {
+        None => Ok(()),
+        Some(Keeps::Unmuted) => Err(refused("the kernel's crash store could not be muted")),
+        Some(Keeps::EfiOn) => Err(refused("the firmware crash store could not be switched off")),
+        Some(Keeps::RamoopsConsole) => {
+            Err(refused("ramoops keeps a console region, which survives a warm reboot"))
+        }
+        Some(Keeps::Backend(other)) => {
+            Err(refused(&format!("the crash store {other} cannot be muted for the entry")))
+        }
     }
 }
 
 /// Mute pstore and efi_pstore below the sysfs and procfs of `sys` and
-/// `proc` (`/sys`, `/proc`), then read the facts back.
+/// `proc` (`/sys`, `/proc`; nails-teardown's `crash_store::mute`), then read
+/// the facts back.
 pub fn mute(sys: &Path, proc: &Path) -> io::Result<Facts> {
-    let params = sys.join("module/pstore/parameters");
-    if params.try_exists()? {
-        let mount = sys.join("fs/pstore");
-        let mounted = match rustix::fs::statfs(&mount) {
-            Ok(fs) => fs.f_type == PSTOREFS_MAGIC,
-            Err(rustix::io::Errno::NOENT) => false,
-            Err(e) => return Err(e.into()),
-        };
-        let fs = if mounted {
-            rustix::mount::fspick(rustix::fs::CWD, &mount, FsPickFlags::FSPICK_CLOEXEC)?
-        } else {
-            rustix::mount::fsopen("pstore", FsOpenFlags::FSOPEN_CLOEXEC)?
-        };
-        rustix::mount::fsconfig_set_string(&fs, "kmsg_bytes", "0")?;
-        if mounted {
-            rustix::mount::fsconfig_reconfigure(&fs)?;
-        } else {
-            rustix::mount::fsconfig_create(&fs)?;
-        }
-    }
-    let efi = sys.join("module/efi_pstore/parameters/pstore_disable");
-    if efi.try_exists()? {
-        std::fs::write(&efi, "Y")?;
-    }
+    let store = crash_store::mute(sys)?;
     Ok(Facts {
-        kmsg_bytes: read(&params.join("kmsg_bytes"))?,
-        backend: read(&params.join("backend"))?,
-        console_size: read(&sys.join("module/ramoops/parameters/console_size"))?,
-        efi_disable: read(&efi)?,
+        kmsg_bytes: store.kmsg_bytes,
+        backend: store.backend,
+        console_size: store.console_size,
+        efi_disable: store.efi_disable,
         tainted: std::fs::read_to_string(proc.join("sys/kernel/tainted"))?,
     })
 }
