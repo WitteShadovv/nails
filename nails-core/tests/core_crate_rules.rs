@@ -443,6 +443,7 @@ const REFUSAL_IDS: &[&str] = &[
     "stack-not-crypt",
     "stack-unreadable",
     "tools",
+    "unit",
     "unreadable",
     "vmd",
     "volume-mount",

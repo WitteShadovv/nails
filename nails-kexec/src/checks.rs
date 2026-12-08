@@ -1,8 +1,8 @@
 // SPDX-FileCopyrightText: 2025-2026 WitteShadovv
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! The checks before the entry: the kept checks of the decoy and the kexec
-//! facts.
+//! The checks before the entry: the kept checks of the decoy, the kexec
+//! facts, and where the entry runs.
 //!
 //! A check of the soft-reboot entry is kept when the fact it guards can
 //! still cause a write or a record on the decoy in the window from
@@ -56,6 +56,36 @@
 //! power-off would end only that namespace and leave the machine running,
 //! with a kernel loaded.
 //!
+//! Where the entry runs ([`judge_unit`]). The end kills the operator's
+//! shells before the final load, and the restart must outlive them. So the
+//! entry refuses, while the volume is still open and the refusal can be
+//! read:
+//!
+//! - in a systemd unit that is no scope. A service stops when its main
+//!   process ends, and systemd then sends the rest of it SIGTERM: started
+//!   from a shell that runs as such a service, or as the service's own main
+//!   process, `activate` and the guard would get that SIGTERM in the middle
+//!   of the end, on every attempt. Under `systemd-run -t` the shell runs as
+//!   a service, and under `run0` too where `run0` opens no login session
+//!   (no `pam_systemd` in its PAM stack, or `--slice`). A scope has no main
+//!   process and stops only when it is told to;
+//! - in the scope of a login whose programs logind ends once the login
+//!   does (`KillUserProcesses`, `KillOnlyUsers`, `KillExcludeUsers`, as
+//!   logind holds them, by its own rule): the shell kill ends the login.
+//!   A login on a console or over ssh, `machinectl shell` and `run0` with
+//!   `pam_systemd` (without `--slice`) each open a login session, so this
+//!   rule judges them, not the one above.
+//!
+//! Each refusal names the way out that works anywhere: a scope of its own,
+//! `systemd-run --scope`. A terminal that runs inside a compositor's
+//! service is refused too, though it would have worked: the rule is a
+//! positive one. What the rule does not foresee: a user record of its own
+//! that tells logind to end that user's programs, a user manager that stops
+//! at once when the user's last login ends (`UserStopDelaySec=0`) above a
+//! scope of its, a scope that another unit takes down with it (`BindsTo=`),
+//! and a stop someone asks for by hand. A machine with no unified control
+//! group hierarchy is refused, since the unit cannot be told.
+//!
 //! [`logind`]: nails_enter::logind
 
 use crate::Refusal;
@@ -65,6 +95,7 @@ use nails_core::preflight::{
     PreFlightCheck, PreFlightRegistry, SwapCheck, UpgradeRunCheck,
 };
 use nails_core::{Filesystem, RealFilesystem};
+use nails_enter::logind::Kill;
 use nails_teardown::whole_root::tools::{self, Outcome, TOOL_BUDGET};
 use std::path::{Path, PathBuf};
 
@@ -244,6 +275,80 @@ pub fn kexec_units(systemctl: Option<&Path>) -> Option<String> {
 fn kexec_units_loaded(text: &str) -> bool {
     let states: Vec<&str> = text.lines().map(str::trim).filter(|line| !line.is_empty()).collect();
     states == ["loaded", "loaded"]
+}
+
+/// What logind says of the login whose scope the entry runs in.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Login {
+    /// The login's user.
+    pub user: String,
+    /// logind's settings for what a login leaves behind.
+    pub kill: Kill,
+}
+
+/// The endings of systemd's unit names.
+const UNIT_TYPES: [&str; 11] = [
+    ".scope",
+    ".service",
+    ".slice",
+    ".socket",
+    ".mount",
+    ".swap",
+    ".automount",
+    ".target",
+    ".timer",
+    ".path",
+    ".device",
+];
+
+/// The innermost systemd unit of the control group that `cgroup`, the text
+/// of `/proc/self/cgroup`, names on its unified line (`0::<path>`): the
+/// last part of the path that is a unit's name.
+pub fn innermost_unit(cgroup: &str) -> Option<&str> {
+    let path = cgroup.lines().find_map(|line| line.strip_prefix("0::"))?;
+    path.rsplit('/').find(|part| UNIT_TYPES.iter().any(|unit| part.ends_with(unit)))
+}
+
+/// The identifier of the login whose scope `unit` is: logind names a
+/// login's scope `session-<identifier>.scope`.
+pub fn session_of(unit: &str) -> Option<&str> {
+    unit.strip_prefix("session-")?.strip_suffix(".scope").filter(|id| !id.is_empty())
+}
+
+/// Why the entry does not run where `cgroup` (the text of
+/// `/proc/self/cgroup`) says it does, `None` when it may: only in a scope,
+/// and in a login's scope only when logind (`login`, `None` when it did not
+/// answer) lets that login's programs be once the login ends.
+pub fn judge_unit(cgroup: &str, login: Option<&Login>) -> Option<Refusal> {
+    let elsewhere = "start it from a login on a console or over ssh, or in a scope of its own \
+                     (systemd-run --scope)";
+    let Some(unit) = innermost_unit(cgroup) else {
+        let text = format!("cannot tell which systemd unit this program runs in; {elsewhere}");
+        return Some(Refusal::new("unit", text));
+    };
+    if !unit.ends_with(".scope") {
+        let text = format!(
+            "this program runs in {unit}, which is no scope: such a unit can stop once the shell \
+             this was started from ends, in the middle of the restart; {elsewhere}"
+        );
+        return Some(Refusal::new("unit", text));
+    }
+    // Any other scope is no login's: logind's settings do not reach it.
+    session_of(unit)?;
+    let text = match login {
+        Some(login) if !login.kill.ends(&login.user) => return None,
+        Some(login) => format!(
+            "logind ends the programs of a login of {} once its shell ends (its settings \
+             KillUserProcesses, KillOnlyUsers and KillExcludeUsers), which would stop the \
+             restart halfway; start it from a login that logind lets be, as root's is unless \
+             set otherwise, or in a scope of its own (systemd-run --scope)",
+            login.user
+        ),
+        None => "logind does not say whether it ends this login's programs once its shell \
+                 ends; start it in a scope of its own (systemd-run --scope)"
+            .to_string(),
+    };
+    Some(Refusal::new("unit", text))
 }
 
 /// The value of `key=` in `text`'s last assignment, quotes taken off.
