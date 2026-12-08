@@ -124,7 +124,13 @@ know the decoy does not use (for example a disk its fstab lists but never
 mounts), since everything written there lands on it. It turns the refusal of an
 `nbd` or `ublk` device into a warning too: use it there only when you know the
 program that serves the device keeps the data on storage this computer does not
-use, such as another computer. It never covers a folder, a covered root, a root
+use, such as another computer. With the flag or without it, activation refuses
+a root on a filesystem the decoy has mounted (a btrfs subvolume or a bind mount
+of a folder of it, an image file on it), which the write fence would have to
+keep writable, though `check` passes such a root with the flag's warning: for
+activation the flag is left with a volume of the hidden volume's own stacked
+on the decoy's storage, such as a logical volume in its volume group, and with
+an `nbd` or `ublk` device. It never covers a folder, a covered root, a root
 whose files another mount of its filesystem reaches too (one that neither `/`
 nor a line of the fstab makes), storage that cannot be judged (a ZFS volume
 among it, wherever the root's data reaches one) or a decoy entry for the

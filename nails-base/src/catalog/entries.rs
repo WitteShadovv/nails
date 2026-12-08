@@ -103,8 +103,10 @@ pub const CANCEL_ACTIVATE_WARNED_STORAGE: Message = Message {
     text: "Activation cancelled. What it wrote to the hidden volume stays there.",
     note: "Shown instead of activate.cancelled and activate.cancelled-keeps-build when the \
            attach gate accepted the hidden volume with a warning of its own, shown before the \
-           activation went on: an encrypted container file on a filesystem the decoy uses, or \
-           a device the decoy shares only with storage it never mounts at boot. \
+           activation went on: a device the decoy shares only with storage it never mounts at \
+           boot, or an encrypted container file on a filesystem the decoy uses, for which the \
+           notice follows only a cancel at the prompt or before the entry refuses the file for \
+           the write fence. \
            What the activation wrote went to that storage, so the notice says only that it \
            stays, and nothing about this computer's disk. It is also the notice of a cancel \
            reported without knowing where the hidden volume lies. The same text is the --json \

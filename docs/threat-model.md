@@ -572,21 +572,32 @@ own. When the filesystem that holds the root's image file lies in an image
 file itself, the gate judges that file as it judges the root's own, as deep as
 such files go.
 
-An encrypted container file on a decoy filesystem only warns (unless that
-filesystem lies on a ZFS volume or an `nbd` or `ublk` device, see above):
-filesystem journals and copy-on-write snapshots of that filesystem can keep old
-copies of the parts of the container that changed. `--allow-decoy-storage` (on
-`init`, `activate`, `check` and `discard`) turns the refusal of the decoy's
-storage into a warning; activation then repeats it in the logout confirmation, the session
-plan records it for `status`, and `rehearse plant` refuses a root the override
-accepted: on the decoy's storage a rehearsal cannot pass, and on a disk a
-program serves nothing shows where the canary lands. It also turns the refusal of an `nbd` or `ublk`
-device into a warning, for one you know is served from storage the decoy does
-not use, such as another computer. The override never covers a folder, a
-covered root, a root whose files another mount of its filesystem reaches too
-(one that neither `/` nor a line of the fstab makes), storage that cannot be
-judged (a ZFS volume among it), or `backend-entries`, except that for a root it
-accepted as a folder or a btrfs subvolume of a filesystem the decoy uses, that
+An encrypted container file on a decoy filesystem only warns at the gate
+(unless that filesystem lies on a ZFS volume or an `nbd` or `ublk` device, see
+above): filesystem journals and copy-on-write snapshots of that filesystem can
+keep old copies of the parts of the container that changed. Activation refuses
+it all the same, as it refuses a container file on any disk filesystem mounted
+at entry: the [write fence](#the-write-fence) would have to keep that
+filesystem writable. `--allow-decoy-storage` (on `init`, `activate`, `check`
+and `discard`) turns the gate's refusal of the decoy's storage into a warning;
+activation then repeats it in the logout confirmation, the session plan records
+it for `status`, and `rehearse plant` refuses a root the override accepted: on
+the decoy's storage a rehearsal cannot pass, and on a disk a program serves
+nothing shows where the canary lands. It also turns the refusal of an `nbd` or
+`ublk` device into a warning, for one you know is served from storage the decoy
+does not use, such as another computer. With the override or without it,
+activation refuses a root on a filesystem the decoy has mounted (a btrfs
+subvolume or a bind mount of a folder of it, the filesystem itself, an image
+file on it), which the write fence would have to keep writable, though `check`
+passes such a root with the override's warning. For activation the override is
+left with a volume of the hidden volume's own stacked on the decoy's storage,
+such as a logical volume in the decoy's volume group, which the fence leaves
+writable, and with an `nbd` or `ublk` device. The override never covers a
+folder, a covered root, a root whose files another mount of its filesystem
+reaches too (one that neither `/` nor a line of the fstab makes), storage that
+cannot be judged (a ZFS volume among it), or `backend-entries`, except that for
+a root it accepted as a folder or a btrfs subvolume of a filesystem the decoy
+uses, which activation then refuses as above, that
 check lets be the decoy's own fstab lines that the boot mounted at `/` or at a
 system folder, a folder below `/var` or `/.snapshots` among them, outside the
 hidden root for another part of that filesystem, while the mount there shows
