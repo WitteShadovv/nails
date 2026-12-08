@@ -8,8 +8,12 @@
 //! record and no systemctl. A sync stuck on a dead mount never holds the
 //! power-off back, since nobody joins its thread.
 //!
-//! The unload guard powers off the same way when an image it could not
-//! unload holds the keys.
+//! The entry powers off the same way when it stops with the volume's keys
+//! in this computer's memory ([`off_first`], [`off_then_unload`]): the
+//! power-off comes first, an unload only when the power-off returned, and
+//! any word only after both. A word written first could hold the power-off
+//! back for as long as the terminal is stopped. The unload guard powers off
+//! the same way when an image it could not unload holds the keys.
 
 use nails_teardown::whole_root::tools::{self, Outcome, TOOL_BUDGET};
 use std::io;
@@ -64,6 +68,40 @@ pub fn panic_off<P: Power + Clone + Send + 'static>(power: &P) -> io::Error {
         }
     }
     power.power_off()
+}
+
+/// Power off, and only when the power-off returned call `unload`, best
+/// effort: the power-off's error. Once the power-off has failed, the unload
+/// keeps a later restart from booting the image.
+pub fn off_then_unload<P: Power + Clone + Send + 'static>(
+    power: &P,
+    unload: impl FnOnce() -> io::Result<()>,
+) -> io::Error {
+    let error = panic_off(power);
+    match unload() {
+        Ok(()) | Err(_) => {}
+    }
+    error
+}
+
+/// The end of an entry that stopped with the volume's keys in this
+/// computer's memory, because of `why`: the power-off first
+/// ([`off_then_unload`]), and the words, through `say`, only when it
+/// returned.
+pub fn off_first<P: Power + Clone + Send + 'static>(
+    power: &P,
+    unload: impl FnOnce() -> io::Result<()>,
+    mut say: impl FnMut(&str),
+    why: &crate::Refusal,
+) {
+    let error = off_then_unload(power, unload);
+    say(&why.to_string());
+    say(&not_off(&error));
+}
+
+/// What the operator reads when a power-off returned with `error`.
+fn not_off(error: &io::Error) -> String {
+    format!("the power-off did not happen: {error}; switch this computer off by hand")
 }
 
 /// Ask systemd for the orderly power-off.
