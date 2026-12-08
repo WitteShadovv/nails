@@ -8,7 +8,9 @@
 # drive's driver chain, the crypt layers and ext4 (`roots`, in load order,
 # each after its dependencies), and the providers of every denied character
 # name the kernel has (nvme_core, sg, ...), resolved from the kernel's own
-# modules.dep and modules.builtin (py/nails_kexec/initrd_modules.py). With
+# modules.dep and modules.builtin (py/nails_kexec/initrd_modules.py), and
+# the hardware clock's driver (`rtc`), which nails-init loads before them
+# all, on configuration lines of its own. With
 # no modprobe in the initrd, a module the kernel asks for by name at another
 # module's start is a root of its own, ahead of that module: dm-crypt needs
 # encrypted-keys, which allocates cbc(aes) when it starts, so cbc and the
@@ -19,6 +21,9 @@
   hidden,
   # A package with bin/nails-init.
   init,
+  # The hardware clock's driver: a module name, or `a|b` for the first of
+  # those the kernel has.
+  rtc,
   roots,
 }:
 let
@@ -33,7 +38,7 @@ let
       }
       ''
         mkdir -p $out root
-        python3 -I ${./py/nails_kexec/initrd_modules.py} ${hidden.modules} root ${lib.escapeShellArgs roots}
+        python3 -I ${./py/nails_kexec/initrd_modules.py} ${hidden.modules} root ${lib.escapeShellArg rtc} ${lib.escapeShellArgs roots}
         mv root/order.json $out/order.json
         (
           cd root

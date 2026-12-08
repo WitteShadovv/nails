@@ -42,13 +42,13 @@ fn the_ram_disk_holds_init_the_modules_and_then_the_configuration() {
     assert_eq!(names, ["lib", "lib/modules", "init", "lib/modules/ext4.ko.xz"]);
     assert_eq!(read[2].2, init);
     let first_len = bytes.len();
-    append_conf(&mut file, b"nails.conf 1\n").expect("append");
+    append_conf(&mut file, b"nails.conf 2\n").expect("append");
     let mut all = Vec::new();
     file.rewind().expect("rewind");
     file.read_to_end(&mut all).expect("read");
     assert_eq!(all[..first_len], bytes[..]);
     let conf = unpack(&all[first_len..]).expect("the second archive");
-    assert_eq!(conf, [("nails.conf".to_string(), 0o100_600, b"nails.conf 1\n".to_vec())]);
+    assert_eq!(conf, [("nails.conf".to_string(), 0o100_600, b"nails.conf 2\n".to_vec())]);
     let zeroed = file.try_clone().expect("a second handle");
     within(move || zero(&zeroed)).expect("zero");
     assert_eq!(file.metadata().expect("metadata").len(), 0);

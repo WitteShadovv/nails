@@ -245,6 +245,9 @@ class StartTest(unittest.TestCase):
         )
         argv = shlex.split(command)
         self.assertEqual(argv[argv.index("-action") + 1], "shutdown=pause")
+        # The clock starts at the reading every cell's configuration carries.
+        self.assertEqual(lane.rtc, "2026-01-01T00:00:00")
+        self.assertEqual(argv[argv.index("-rtc") + 1], f"base={lane.rtc},clock=host")
         self.assertIn("-nodefaults", argv)
         self.assertEqual(argv[argv.index("-append") + 1], cells.cmdline(lane, f4))
         drives = [argv[i + 1] for i, a in enumerate(argv) if a == "-drive"]

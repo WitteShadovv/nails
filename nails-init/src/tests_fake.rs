@@ -447,18 +447,24 @@ pub(crate) fn key() -> String {
     (0u8..64).map(|b| format!("{b:02x}")).collect()
 }
 
+/// The hardware clock's reading the tests' configuration was formed at:
+/// 2026-01-01 00:00:00.
+pub(crate) const FORMED: u64 = 1_767_225_600;
+
 /// The configuration the tests boot with: the hidden range is partition 2
-/// of a 2 GiB disk, under one LUKS2 layer.
+/// of a 2 GiB disk, under one LUKS2 layer, its image formed at [`FORMED`].
 pub(crate) fn conf() -> Conf {
     let params = format!("aes-xts-plain64 {} 0 32768 1 sector_size:4096", key());
     let strings = |list: &[&str]| list.iter().map(|s| s.to_string()).collect();
     Conf {
         session: [0x5a; 16],
+        rtc: FORMED,
         disk: Disk { capacity: 4194304, partition: 2, start: 1050624, len: 2097152 },
         first: first(),
         crypt: vec![Crypt { start: 0, len: 2064384, params: Secret::new(params.into_bytes()) }],
         init: "/nix/var/nix/profiles/system/init".to_string(),
         hook: "/etc/systemd/system-shutdown/nails-poweroff".to_string(),
+        rtc_modules: strings(&["/lib/modules/rtc-cmos.ko"]),
         modules: strings(&["/lib/modules/virtio_blk.ko", "/lib/modules/dm-mod.ko"]),
         providers: strings(&["/lib/modules/nvme-core.ko"]),
         noproviders: Vec::new(),

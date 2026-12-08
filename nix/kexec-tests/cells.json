@@ -4,6 +4,7 @@
   "init": "/nix/var/nix/profiles/system/init",
   "hook": "/etc/systemd/system-shutdown/nails-power-off",
   "session": "5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a",
+  "rtc": "2026-01-01T00:00:00",
   "modules": {
     "virtio-blk": [
       "virtio_pci",
@@ -50,6 +51,9 @@
     ],
     "first": [
       "zram"
+    ],
+    "rtc": [
+      "rtc_cmos"
     ]
   },
   "cells": {

@@ -2,14 +2,16 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 #
 # Keys and values of /nails.conf (nails-fence/src/conf.rs).
-"nails.conf 1\x0a"
+"nails.conf 2\x0a"
 "session "
+"rtc "
 "disk "
 "match "
 "crypt "
 "fs ext4\x0a"
 "init /"
 "hook /"
+"rtcmodule /"
 "module /"
 "provider /"
 "noprovider "

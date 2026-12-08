@@ -11,11 +11,11 @@ unreleased code and states no property of a release.
 | File | What |
 |---|---|
 | `layout.json` | the layout constants: every disk's partitions and the data offset of each crypt stack, in 512-byte sectors |
-| `cells.json` | the fence lane's cells: the drives, kernel and stack of each, the stops of nails-init and the ends of a session. The initrd carries the hidden drive's driver chain, and that of a decoy drive marked `early` |
+| `cells.json` | the fence lane's cells: the drives, kernel and stack of each, the stops of nails-init and the ends of a session. The initrd carries the hardware clock's driver, the hidden drive's driver chain, and that of a decoy drive marked `early`. Every cell's QEMU starts its hardware clock at `rtc` (`-rtc base=`), and its configuration carries that reading as the image's |
 | `../../nails-kexec/src/hidden-module.nix` | the NixOS module (shared with `nails-kexec init`) of a hidden system nails-init boots: no boot loader, no initrd, no mounts of its own, nails-init's power-off hook, and the user managers' `timers.target` masked in `/etc/systemd/user`, which outranks nails-init's mask in `/run` (E10's user timer rests on it) |
 | `hidden-system.nix` | the hidden test system (the module, the driver's backdoor, the probe) and its ext4 image |
 | `disks.nix` | the disks of the layout: GPT and decoy partitions built on the host, the hidden volume made in a build VM with the test volume key |
-| `initrd.nix` | the uncompressed initrd nails-init boots from: the decompressed modules it loads, then `/init`, a link to the nails-init it carries in its store path, empty `run` and `tmp` directories, and `var` with an empty `var/empty` and the link `var/run` to `../run` |
+| `initrd.nix` | the uncompressed initrd nails-init boots from: the decompressed modules it loads (the hardware clock's driver on configuration lines of its own, loaded first), then `/init`, a link to the nails-init it carries in its store path, empty `run` and `tmp` directories, and `var` with an empty `var/empty` and the link `var/run` to `../run` |
 | `lane.nix` | each cell's kernel, initrd with its configuration appended, and drives |
 | `fence-lane.nix` | one NixOS test per cell, which `py/nails_kexec/fence.py` runs |
 | `programs.nix` | the in-guest probe (`probe/kexec-probe.c`), a stand-in for nails-init (`stub/stub-init.c`), and the `/init` of the stray device-mapper stop (`stray/stray-dm.c`), which makes a device-mapper device and then runs nails-init as the same PID 1 |

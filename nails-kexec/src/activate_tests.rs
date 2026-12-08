@@ -10,11 +10,13 @@ fn the_storage_form_is_the_one_nails_init_reads() {
         let names: Vec<String> = names.iter().map(|name| name.to_string()).collect();
         let conf = Conf {
             session: [0; 16],
+            rtc: 0,
             disk: nails_fence::conf::Disk { capacity: 8, partition: 1, start: 0, len: 8 },
             first: Vec::new(),
             crypt: Vec::new(),
             init: INIT.into(),
             hook: HOOK.into(),
+            rtc_modules: Vec::new(),
             modules: names.iter().map(|name| format!("/lib/modules/{name}.ko.xz")).collect(),
             providers: Vec::new(),
             noproviders: Vec::new(),
@@ -39,6 +41,30 @@ fn a_provider_module_two_names_share_is_listed_once_in_its_first_place() {
     let (paths, none) = provider_lines(resolved);
     assert_eq!(paths, ["kernel/nvme-auth.ko.xz", "kernel/nvme-core.ko.xz", "kernel/tpm.ko.xz"]);
     assert_eq!(none, ["rpmb"]);
+}
+
+#[test]
+fn the_clock_s_modules_load_on_their_own_lines_and_every_file_is_carried_once() {
+    let list = |names: &[&str]| names.iter().map(|name| name.to_string()).collect::<Vec<_>>();
+    let rtc = list(&["kernel/rtc-cmos.ko.xz", "kernel/shared.ko.xz"]);
+    let needed = list(&["kernel/virtio.ko.xz", "kernel/shared.ko.xz", "kernel/dm-mod.ko.xz"]);
+    let providers =
+        list(&["kernel/nvme-core.ko.xz", "kernel/dm-mod.ko.xz", "kernel/rtc-cmos.ko.xz"]);
+    let (paths, all) = module_files(&rtc, needed, &providers);
+    assert_eq!(paths, ["kernel/virtio.ko.xz", "kernel/dm-mod.ko.xz"]);
+    assert_eq!(
+        all,
+        [
+            "kernel/rtc-cmos.ko.xz",
+            "kernel/shared.ko.xz",
+            "kernel/virtio.ko.xz",
+            "kernel/dm-mod.ko.xz",
+            "kernel/nvme-core.ko.xz",
+        ]
+    );
+    // A clock driver built into the kernel: nothing of its own.
+    let (paths, all) = module_files(&[], list(&["kernel/virtio.ko.xz"]), &[]);
+    assert_eq!((paths, all), (list(&["kernel/virtio.ko.xz"]), list(&["kernel/virtio.ko.xz"])));
 }
 
 #[test]

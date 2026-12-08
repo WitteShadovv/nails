@@ -44,11 +44,14 @@ const CORES: &[Core] = &[
     // persistent event log), the version marker nails-init carries, the
     // command line's DMA translation and oops words, and, later, the lines
     // that keep named PCI functions unbound and the carried command-line
-    // words' grammar.
+    // words' grammar. Raised from 1,100 for the image's expiry: the hardware
+    // clock's read and its pinned `unsafe`, the one way both sides count its
+    // reading, and the configuration's lines that carry the reading and the
+    // clock's driver.
     Core {
         name: "nails-fence",
         dependencies: &["libc", "rustix"],
-        budget: 1_100,
+        budget: 1_110,
     },
     Core {
         name: "nails-init",
