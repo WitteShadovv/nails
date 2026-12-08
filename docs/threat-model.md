@@ -787,8 +787,18 @@ What it does not cover:
   only where a copy of the data on the decoy disk was already damaged.
 - **Writers that hold their access from before the fence**: a process that
   survives the switch (a unit with `SurviveFinalKillSignal=`) and holds a
-  decoy device open or mapped shared, and a loop device the decoy set up over
-  a decoy device before the entry, write through what they hold.
+  decoy device mapped shared writes through that mapping, whose write-back the
+  kernel only warns about. A write through a descriptor it holds open fails on
+  the read-only flag, as every write of a loop device bound to a decoy device
+  does, though the device program, which refuses opens, does not reach a
+  descriptor opened before it. The kernel's own storage targets write past the
+  flag as well: an NVMe target (`nvmet`) or LIO's block backstore that still
+  serves a decoy device at the switch writes what an initiator sends it (on
+  Linux 6.8 an `nvmet` target over a partition wrote to it after `BLKROSET` on
+  the partition and its disk), and sysfs shows no holder link for such a target,
+  so the check of stacked devices does not see it. That needs a target left
+  configured at the switch, which a target service that clears its
+  configuration when it stops takes away, and an initiator that writes.
 - **USB passthrough**: a decoy disk on USB is also reachable through its USB
   device node (`/dev/bus/usb`), which the program does not deny, by a program
   that speaks the mass-storage protocol itself.
