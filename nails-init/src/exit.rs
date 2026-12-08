@@ -17,6 +17,7 @@
 //! block and device-mapper request instead of making it.
 
 use nails_fence::program::Policy;
+use nails_fence::rtc::RtcTime;
 use nails_fence::sys::DmBuf;
 use nails_fence::sysfs::DevNum;
 use rustix::mount::MountFlags;
@@ -88,6 +89,13 @@ pub enum Why {
     /// for good: another layout, or other first bytes. A disk that is
     /// slow to come is [`Why::NoDisk`].
     Mismatch,
+    /// The hardware clock did not read: a module of its driver did not
+    /// load, `/dev/rtc0` did not open or answer, or its time does not count.
+    Clock,
+    /// The image is stale by the hardware clock: older than
+    /// [`crate::clock::BOUND`], or formed later than the clock reads now by
+    /// more than [`crate::clock::SKEW`].
+    Stale,
 }
 
 impl Why {
@@ -115,6 +123,8 @@ impl Why {
             Why::Panic => 19,
             Why::Storage => 20,
             Why::Mismatch => 21,
+            Why::Clock => 22,
+            Why::Stale => 23,
         }
     }
 }
@@ -181,6 +191,8 @@ pub trait Kernel {
     /// `kexec_file_load(-1, -1, "", 0)`, a probe of whether a kexec may
     /// load.
     fn kexec(&self) -> io::Result<()>;
+    /// `RTC_RD_TIME` on `/dev/rtc0`: the hardware clock's broken-down time.
+    fn rtc(&self) -> io::Result<RtcTime>;
     /// The devices this process holds open: block or character, and number.
     fn device_fds(&self) -> io::Result<Vec<(bool, DevNum)>>;
     /// Make `new_root` the root and execute `init` there, in place of this
