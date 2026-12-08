@@ -8,6 +8,7 @@ use crate::exit::{Kernel, SyncJob};
 use nails_fence::conf::{Conf, Crypt, Disk, MATCH};
 use nails_fence::dm::{self, Secret};
 use nails_fence::program::{DEV_BLOCK, DEV_CHAR, Policy, Verdict};
+use nails_fence::rtc::RtcTime;
 use nails_fence::sys::{DM_HEADER, DmBuf};
 use nails_fence::sysfs::DevNum;
 use rustix::mount::MountFlags;
@@ -47,6 +48,8 @@ pub(crate) struct Fake {
     pub(crate) kexec: Mutex<i32>,
     /// The devices the process holds open.
     pub(crate) fds: Mutex<Vec<(bool, DevNum)>>,
+    /// What the hardware clock reads, or the errno its read fails with.
+    pub(crate) clock: Mutex<Result<RtcTime, i32>>,
     /// Whether a halt prints the log and ends the process (in a panic hook,
     /// where nothing can unwind) instead of unwinding.
     exit_on_halt: bool,
@@ -62,6 +65,7 @@ impl Fake {
         let sleeps = Mutex::new((0, None));
         let (mapped, policy, kexec) = (Mutex::default(), Mutex::default(), Mutex::new(libc::EPERM));
         let fds = Mutex::new(vec![(false, dev(5, 1)); 3]);
+        let clock = Mutex::new(Ok(reading(2026, 1, 1, 0, 0, 30)));
         Self {
             dir,
             log,
@@ -73,6 +77,7 @@ impl Fake {
             policy,
             kexec,
             fds,
+            clock,
             exit_on_halt: false,
             stuck_sync: false,
         }
@@ -406,6 +411,11 @@ impl Kernel for Fake {
         Err(io::Error::from_raw_os_error(*self.kexec.lock().unwrap()))
     }
 
+    fn rtc(&self) -> io::Result<RtcTime> {
+        self.act("rtc".to_string());
+        (*self.clock.lock().unwrap()).map_err(io::Error::from_raw_os_error)
+    }
+
     fn device_fds(&self) -> io::Result<Vec<(bool, DevNum)>> {
         self.try_act("fds".to_string())?;
         Ok(self.fds.lock().unwrap().clone())
@@ -448,8 +458,21 @@ pub(crate) fn key() -> String {
 }
 
 /// The hardware clock's reading the tests' configuration was formed at:
-/// 2026-01-01 00:00:00.
+/// 2026-01-01 00:00:00. The fake's clock reads 30 seconds later.
 pub(crate) const FORMED: u64 = 1_767_225_600;
+
+/// The clock's broken-down time of `year-month-day hour:minute:second`.
+pub(crate) fn reading(year: i32, month: i32, day: i32, hour: i32, min: i32, sec: i32) -> RtcTime {
+    RtcTime {
+        tm_sec: sec,
+        tm_min: min,
+        tm_hour: hour,
+        tm_mday: day,
+        tm_mon: month - 1,
+        tm_year: year - 1900,
+        ..RtcTime::default()
+    }
+}
 
 /// The configuration the tests boot with: the hidden range is partition 2
 /// of a 2 GiB disk, under one LUKS2 layer, its image formed at [`FORMED`].

@@ -4,8 +4,9 @@
 //! `nails-init`, the PID 1 of the kexec entry's RAM disk.
 //!
 //! The guard is its first statement. As the PID 1 of a RAM disk it installs
-//! the panic hook and runs the steps, the command line first, and every
-//! step that fails powers off. As systemd-shutdown's hook it powers off for
+//! the panic hook and runs the steps, the command line first, then the
+//! configuration and the image's age by the hardware clock, and every step
+//! that fails powers off. As systemd-shutdown's hook it powers off for
 //! every verb but `poweroff`. Started any other way it prints one line and
 //! exits with status 2; a process that fakes the guard's facts inside
 //! namespaces of its own starts it only there (`guard.rs`).
@@ -48,6 +49,7 @@
 
 use nails_fence::dm::Control;
 use nails_fence::program::{self, Policy};
+use nails_fence::rtc::RtcTime;
 use nails_fence::sys::{DmBuf, open_probe};
 use nails_fence::sysfs::DevNum;
 use nails_init::exit::{self, Kernel, SyncJob};
@@ -157,6 +159,12 @@ impl Kernel for Real {
 
     fn kexec(&self) -> io::Result<()> {
         nails_fence::sys::kexec_file_load(None, None, c"", 0)
+    }
+
+    fn rtc(&self) -> io::Result<RtcTime> {
+        // Opened as the entry opens it on the decoy (`File::open`).
+        let clock = rustix::fs::open("/dev/rtc0", OFlags::RDONLY | OFlags::CLOEXEC, Perm::empty())?;
+        nails_fence::sys::rtc_read_time(clock.as_fd())
     }
 
     fn device_fds(&self) -> io::Result<Vec<(bool, DevNum)>> {

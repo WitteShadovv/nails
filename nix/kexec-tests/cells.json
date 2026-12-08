@@ -297,6 +297,18 @@
       "like": "kexec-fence-f1",
       "stop": "whole-disk-on-partitioned"
     },
+    "kexec-fence-w10": {
+      "like": "kexec-fence-f1",
+      "stop": "stale-image"
+    },
+    "kexec-fence-w11": {
+      "like": "kexec-fence-f1",
+      "stop": "clock-back"
+    },
+    "kexec-fence-w12": {
+      "like": "kexec-fence-f1",
+      "stop": "no-clock-driver"
+    },
     "kexec-fence-w9": {
       "like": "kexec-fence-f3",
       "stop": "two-nvme-controllers",

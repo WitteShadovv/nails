@@ -9,18 +9,19 @@
 //!
 //! The library holds every decision. Each act on a device or on the
 //! kernel's state (a mount, a module load, a device node, a block or
-//! device-mapper ioctl, the device program, `kexec_file_load`, a sync, the
-//! power-off, the switch) goes through the [`exit::Kernel`] seam, which the
-//! binary implements with the kernel itself and the tests with a fake that
-//! records the acts. Plain file reads and writes do not: the library makes
-//! them itself, each below the seam's root ([`exit::Kernel::root`]), which
-//! the tests point at a directory of their own. It writes only the RAM
-//! disk's own files (the configuration's unlink, the mount points of the
-//! specials and of `/sysroot`, the files the switch removes), the posture in
-//! the tmpfs `/run`, the counters and the self-test's directory in the
-//! tmpfs `/run/nails`, the mount points the specials move to in the hidden
-//! root, and one sysfs attribute, the hidden disk's `queue/iostats`, which
-//! it turns on. `main.rs` lists the invariants the crate keeps.
+//! device-mapper ioctl, the device program, `kexec_file_load`, the hardware
+//! clock's read, a sync, the power-off, the switch) goes through the
+//! [`exit::Kernel`] seam, which the binary implements with the kernel itself
+//! and the tests with a fake that records the acts. Plain file reads and
+//! writes do not: the library makes them itself, each below the seam's root
+//! ([`exit::Kernel::root`]), which the tests point at a directory of their
+//! own. It writes only the RAM disk's own files (the configuration's unlink,
+//! the mount points of the specials and of `/sysroot`, the files the switch
+//! removes), the posture in the tmpfs `/run`, the counters and the
+//! self-test's directory in the tmpfs `/run/nails`, the mount points the
+//! specials move to in the hidden root, and one sysfs attribute, the hidden
+//! disk's `queue/iostats`, which it turns on. `main.rs` lists the
+//! invariants the crate keeps.
 //!
 //! `nails-core/tests/core_crate_rules.rs` holds the rules of this crate as
 //! tests: it depends on `nails-fence`, `rustix` and `libc` only, defines no
@@ -42,6 +43,7 @@
     )
 )]
 
+pub mod clock;
 pub mod disk;
 pub mod exit;
 pub mod fence;

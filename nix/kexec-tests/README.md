@@ -44,6 +44,13 @@ python3 -m ci.kexec run kexec-fence-f1   # with the strict retry rule
 - A stop (`kexec-fence-w*`) must print nails-init's stop line with the
   number its cell provokes, or halt in the kernel's panic for the cell with
   no `/init`, and power off with nothing written.
+- Every cell's QEMU starts the hardware clock at `rtc` of `cells.json`
+  (2026-01-01 00:00:00 UTC, `-rtc base=`), and its configuration carries
+  that reading as the image's, so nails-init, which reads the clock right
+  after the configuration and before any other module, finds the image
+  fresh. Three stops change that: the reading an hour before the clock's
+  start (`stale-image`), an hour after it (`clock-back`), and no driver of
+  the clock in the initrd (`no-clock-driver`).
 - A cell (`kexec-fence-f*`) must reach the hidden system. Its attack table's
   nodes and device numbers come from the guest's sysfs, every drive checked
   against its layout, and what a row expects to read back, such as the
@@ -64,7 +71,7 @@ python3 -m ci.kexec run kexec-fence-f1   # with the strict retry rule
 | F5 | newest | LUKS2 on an SD card beside decoy partitions | MMC block nodes denied, a range on `mmcblk` |
 | F6 | LTS | LUKS2 on a USB disk, an NVMe decoy disk | the second-disk layout: the NVMe driver kept from loading, the decoy's function unbound, the USB disk's sd and sg nodes denied |
 | F7 | newest, `qemu64` | LUKS2 `serpent-xts-plain64` on virtio-blk | with no AES-NI and no AVX the session arrives, though its configuration lists every Serpent module, the AVX ones included (nails-init goes on past a module that answers ENODEV or ENOENT; no row checks which of them loaded) |
-| W1 to W9 | as F1 (W9 as F3) | one input changed each | no hidden disk, wrong first bytes, a truncated configuration, a `dm-mod.create=` word, an extra word, a device-mapper device made before nails-init starts, no `/init` (the kernel's panic), a whole-disk range on a partitioned disk, a second NVMe controller |
+| W1 to W12 | as F1 (W9 as F3) | one input changed each | no hidden disk, wrong first bytes, a truncated configuration, a `dm-mod.create=` word, an extra word, a device-mapper device made before nails-init starts, no `/init` (the kernel's panic), a whole-disk range on a partitioned disk, a second NVMe controller, an image an hour old by the hardware clock (stop 23), a clock that reads an hour before the image's formation (stop 23), no driver of the clock (stop 22) |
 | E1-E10 | as F1 | | `systemctl poweroff`, `reboot`, `start kexec.target` (`systemctl kexec` itself refuses, with no kernel to load), `halt`, `ctrl-alt-del.target`, `soft-reboot`, `reboot -f`, `kexec -f`, `halt -f`; E10 waits for planted cron, timer and user-timer jobs, none of which may run, then powers off with a unit whose stop never ends |
 | E11-E13 | as F1 | | the session's own ends, from the hidden system's `nails-kexec`: E11 `emergency` with a hard NFS mount of the guest's own export holding dirty pages after its server became unreachable (the cell first shows that `sync` does not return within 5 s), QEMU paused at the power-off within 6 s of the call (the 5 s bound and the lane's 1 s delay); E12 `systemctl reboot` in the same state, within 180 s (systemd-shutdown's own sync waits 30 s before it goes on); E13 `deactivate`. E11 and E13 are built only with nails-kexec in the image |
 
