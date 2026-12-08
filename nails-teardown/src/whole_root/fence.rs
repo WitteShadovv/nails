@@ -48,20 +48,22 @@
 //!
 //! The entry refuses at activation what the fence cannot cover ([`check`]):
 //! no decoy disk found, a decoy filesystem whose device or journal cannot be
-//! found, a hidden root that shares a filesystem with the decoy (a folder or
-//! subvolume of a decoy filesystem, a container file on one), a hidden
-//! filesystem straight on a decoy disk with no mapping between (its own
-//! device would read read-only, which a filesystem does not keep writing
-//! through whole), a stacked
-//! device that writes on its own (md, device-mapper's raid, mirror, cache,
-//! thin and the like, bcache, a writable loop device over a decoy file), a
-//! crash store the mute does not reach (a `ramoops` console region, which a
-//! warm reboot keeps, and every backend but `efi_pstore` and `ramoops`), and
-//! a kernel that does not load the device program. A step
-//! that fails at the switch ends the session there ([`FenceError`]); the
-//! caller powers off with what is up of the fence, which nothing undoes.
-//! Everything here is kernel state in RAM: nothing of the fence reaches a
-//! disk, and a power-off ends it.
+//! found, a decoy ZFS dataset (its pool writes to its disks on its own), a
+//! decoy filesystem or swap area on a device that leads to no disk (a ZFS
+//! volume, `nbd`, `ublk`; `zram`, RAM disks and loop devices bound to a file
+//! keep their data in RAM or in a file), a hidden root that shares a
+//! filesystem with the decoy (a folder or subvolume of a decoy filesystem, a
+//! container file on one), a hidden filesystem straight on a decoy disk with
+//! no mapping between (its own device would read read-only, which a
+//! filesystem does not keep writing through whole), a stacked device that
+//! writes on its own (md, device-mapper's raid, mirror, cache, thin and the
+//! like, bcache, a writable loop device over a decoy file), a crash store the
+//! mute does not reach (a `ramoops` console region, which a warm reboot
+//! keeps, and every backend but `efi_pstore` and `ramoops`), and a kernel
+//! that does not load the device program. A step that fails at the switch
+//! ends the session there ([`FenceError`]); the caller powers off with what
+//! is up of the fence, which nothing undoes. Everything here is kernel state
+//! in RAM: nothing of the fence reaches a disk, and a power-off ends it.
 //!
 //! **Not closed**, and said so in the threat model: a root user of the hidden
 //! session who sets out to undo it (detach the program, clear the flag,
@@ -112,9 +114,11 @@ pub struct FenceSpec {
     /// ([`check`]).
     #[serde(default)]
     pub shared_superblocks: Vec<String>,
-    /// What the entry could not find of the decoy's storage: a block
-    /// filesystem whose device cannot be told, an ext3 or ext4 journal that
-    /// cannot be told. The entry refuses them ([`check`]).
+    /// What of the decoy's storage the fence cannot reach, each a clause that
+    /// names it: a block filesystem whose device cannot be told, an ext3 or
+    /// ext4 journal that cannot be told, a ZFS dataset, and a filesystem or
+    /// swap area on a device that leads to no disk (a ZFS volume, `nbd`,
+    /// `ublk`). The entry refuses them ([`check`]).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub unfound: Vec<String>,
 }
@@ -425,12 +429,60 @@ impl Sysfs {
     fn is_disk_hardware(&self, dev: DevNum) -> bool {
         self.is_hardware(dev) || self.dir(dev).is_some_and(|d| d.join("multipath").is_dir())
     }
+
+    /// Whether a whole device with no hardware and no other device below it
+    /// keeps its data in RAM or in a file: a `zram` device that writes no
+    /// page back to a device (`backing_dev` reads `none`, or its kernel has
+    /// no writeback), a RAM disk (`ram<N>`), and a loop device bound to a
+    /// file, not to a device node. RAM ends at the power-off, and a file lies
+    /// in a filesystem the fence makes read-only or in RAM. Any other such
+    /// device, a ZFS volume, `nbd` or `ublk` among them, keeps its data where
+    /// the fence does not reach.
+    fn is_ram_or_file_backed(&self, dev: DevNum) -> bool {
+        let (Some(dir), Some(name)) = (self.dir(dev), self.name(dev)) else {
+            return false;
+        };
+        if numbered(&name, "zram") {
+            return match std::fs::read_to_string(dir.join("backing_dev")) {
+                Ok(text) => text.trim_end_matches('\n') == "none",
+                Err(e) => e.kind() == io::ErrorKind::NotFound,
+            };
+        }
+        if numbered(&name, "ram") {
+            return true;
+        }
+        if !dir.join("loop").is_dir() {
+            return false;
+        }
+        self.loop_backing(dev).is_some_and(|file| {
+            let file = file
+                .to_str()
+                .and_then(|f| f.strip_suffix(" (deleted)"))
+                .map_or(file.clone(), PathBuf::from);
+            // A file gone since (deleted, or out of this namespace's reach)
+            // is still a file.
+            match std::fs::metadata(&file) {
+                Ok(meta) => meta.is_file(),
+                Err(_) => true,
+            }
+        })
+    }
 }
 
-/// The whole hardware disks a device is on: itself for a disk, the disk of a
-/// partition, and those below every device it is stacked on.
-fn disks_below(sys: &Sysfs, dev: DevNum) -> BTreeSet<DevNum> {
+/// Whether a kernel name is `prefix` followed by a number (`zram0`, `nvme1`).
+fn numbered(name: &str, prefix: &str) -> bool {
+    name.strip_prefix(prefix)
+        .is_some_and(|rest| rest.parse::<u32>().is_ok())
+}
+
+/// What lies below a device: the whole hardware disks it is on (itself for a
+/// disk, the disk of a partition, those below every device it is stacked
+/// on), and the whole devices at the bottom of its stack that are no
+/// hardware disk and keep their data where the fence does not reach
+/// ([`Sysfs::is_ram_or_file_backed`] tells the others).
+fn below(sys: &Sysfs, dev: DevNum) -> (BTreeSet<DevNum>, BTreeSet<DevNum>) {
     let mut disks = BTreeSet::new();
+    let mut untraced = BTreeSet::new();
     let mut seen = BTreeSet::new();
     let mut todo = vec![dev];
     while let Some(dev) = todo.pop() {
@@ -441,12 +493,14 @@ fn disks_below(sys: &Sysfs, dev: DevNum) -> BTreeSet<DevNum> {
         if !slaves.is_empty() {
             todo.extend(slaves);
         } else if let Some(disk) = sys.parent(dev) {
-            disks.insert(disk);
+            todo.push(disk);
         } else if sys.is_disk_hardware(dev) {
             disks.insert(dev);
+        } else if !sys.is_ram_or_file_backed(dev) {
+            untraced.insert(dev);
         }
     }
-    disks
+    (disks, untraced)
 }
 
 /// The devices other than its source a filesystem keeps data on, named in its
@@ -487,6 +541,21 @@ const BLOCK_FILESYSTEMS: [&str; 12] = [
     "ext2", "ext3", "ext4", "xfs", "btrfs", "f2fs", "vfat", "exfat", "ntfs3", "jfs", "bcachefs",
     "nilfs2",
 ];
+
+/// The filesystem types whose data lies in a pool that writes to its disks
+/// on its own, past any read-only flag of theirs: a ZFS dataset (a snapshot,
+/// as an auto-snapshot timer takes, an export, a scrub), whatever device its
+/// name may resemble.
+const POOL_FILESYSTEMS: [&str; 1] = ["zfs"];
+
+/// What [`FenceSpec::unfound`] says of a filesystem or swap area (`what`)
+/// that keeps its data on `end`, a device below which no disk can be found.
+fn untraced(what: &str, end: DevNum, sys: &Sysfs) -> String {
+    format!(
+        "{what} lies on {}, which leads to no disk NAILS can make read-only",
+        sys.name(end).unwrap_or_else(|| end.text())
+    )
+}
 
 /// The fence's record of the decoy at entry. `mounts` is the decoy's mount
 /// table, `swaps` the active swap areas, `root` the decoy root (`/`) and
@@ -545,16 +614,24 @@ pub fn spec(
     let mut disks = BTreeSet::new();
     let mut unfound = Vec::new();
     for mount in &decoy_mounts {
+        let what = format!(
+            "the {} filesystem at {} (from {})",
+            mount.fstype,
+            mount.mount_point.display(),
+            mount.source.display()
+        );
+        if POOL_FILESYSTEMS.contains(&mount.fstype.as_str()) {
+            unfound.push(format!(
+                "{what} lies in a ZFS pool, which writes to its disks on its own past a \
+                 read-only flag"
+            ));
+            continue;
+        }
         // A btrfs mount shows an anonymous device number; its source names
         // one member, which sysfs also knows by its kernel name.
         let found = device_of(mount, sys);
         if found.is_none() && BLOCK_FILESYSTEMS.contains(&mount.fstype.as_str()) {
-            unfound.push(format!(
-                "the {} filesystem at {} (from {}), whose device cannot be found",
-                mount.fstype,
-                mount.mount_point.display(),
-                mount.source.display()
-            ));
+            unfound.push(format!("{what}, whose device cannot be found"));
         }
         let mut devices: Vec<DevNum> = found.into_iter().collect();
         if mount.fstype == "btrfs"
@@ -567,8 +644,8 @@ pub fn spec(
         {
             match sys.ext4_journal(dev) {
                 Ok(journal) => devices.extend(journal),
-                Err(what) => unfound.push(format!(
-                    "the journal of the {} filesystem at {} ({what} cannot be read)",
+                Err(unread) => unfound.push(format!(
+                    "the journal of the {} filesystem at {} ({unread} cannot be read)",
                     mount.fstype,
                     mount.mount_point.display()
                 )),
@@ -576,16 +653,24 @@ pub fn spec(
         }
         devices.extend(option_devices(mount, sys));
         for dev in devices {
-            if !kept_devices.contains(&dev) {
-                disks.extend(disks_below(sys, dev));
+            if kept_devices.contains(&dev) {
+                continue;
             }
+            let (on, ends) = below(sys, dev);
+            disks.extend(on);
+            unfound.extend(ends.into_iter().map(|end| untraced(&what, end, sys)));
         }
     }
     for swap in swaps {
         if let Swap::Device(dev) = swap
             && !kept_devices.contains(dev)
         {
-            disks.extend(disks_below(sys, *dev));
+            let (on, ends) = below(sys, *dev);
+            disks.extend(on);
+            unfound.extend(
+                ends.into_iter()
+                    .map(|end| untraced("a swap area", end, sys)),
+            );
         }
     }
     let shared_superblocks = decoy_mounts
@@ -836,12 +921,6 @@ pub fn put_up(
     kernel: &dyn FenceKernel,
     runtime_dir: &Path,
 ) -> Result<(), FenceError> {
-    if spec.disks.is_empty() {
-        return Err(fail(
-            "decoy disks",
-            "the entry found no disk the decoy mounts",
-        ));
-    }
     if !spec.shared_superblocks.is_empty() {
         return Err(fail(
             "hidden storage",
@@ -850,6 +929,12 @@ pub fn put_up(
     }
     if !spec.unfound.is_empty() {
         return Err(fail("decoy disks", spec.unfound.join("; ")));
+    }
+    if spec.disks.is_empty() {
+        return Err(fail(
+            "decoy disks",
+            "the entry found no disk the decoy mounts",
+        ));
     }
     let targets = targets(spec, mounts, sys);
     let bare = hidden_on_fence(spec, mounts, &targets, sys);
@@ -914,13 +999,6 @@ pub fn check(
     sys: &Sysfs,
     kernel: &dyn FenceKernel,
 ) -> Result<FenceSpec, String> {
-    if spec.disks.is_empty() {
-        return Err(
-            "no disk the decoy mounts was found, so the decoy disk cannot be made \
-             read-only for the session"
-                .to_string(),
-        );
-    }
     if !spec.shared_superblocks.is_empty() {
         return Err(format!(
             "the hidden root shares a filesystem with the decoy ({}): a folder or subvolume \
@@ -932,9 +1010,16 @@ pub fn check(
     }
     if !spec.unfound.is_empty() {
         return Err(format!(
-            "the decoy disk cannot be made read-only for the session: NAILS cannot find {}",
+            "the decoy disk cannot be made read-only for the session: {}",
             spec.unfound.join("; ")
         ));
+    }
+    if spec.disks.is_empty() {
+        return Err(
+            "no disk the decoy mounts was found, so the decoy disk cannot be made \
+             read-only for the session"
+                .to_string(),
+        );
     }
     let targets = targets(&spec, mounts, sys);
     let bare = hidden_on_fence(&spec, mounts, &targets, sys);

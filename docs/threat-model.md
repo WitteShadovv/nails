@@ -694,36 +694,41 @@ until the power-off ends it:
   load of either module in the session gets the same settings.
 
 Activation refuses what the fence cannot cover, before the soft-reboot: no
-decoy disk is found; a decoy filesystem whose device cannot be found (a
-btrfs root the mount table shows only as `/dev/root`), or an ext3 or ext4
-whose journal cannot be told; the hidden root shares a filesystem with the
-decoy (a folder or subvolume of a decoy filesystem, which
-`--allow-decoy-storage` accepts for `check`, or a container file on one),
-which the session would have to keep writable; the hidden volume's filesystem
-lies straight on a partition of a decoy disk, or on the whole of one, with no
-mapping between (the whole disk's read-only flag covers that partition too,
-and a filesystem whose own device reads read-only stops writing parts of
-itself: XFS its log's unmount record, f2fs every checkpoint; behind a LUKS or
-VeraCrypt mapping the volume is left out of the fence); a stacked device on a decoy
-disk that writes to it on its own, whatever its read-only flag says: md and
-LVM RAID (device-mapper's `raid`) write their superblocks and bitmaps, with
-the time of the update, seconds after the last write they carried, and so do
-device-mapper's `mirror`, `cache`, `writecache`, `integrity`, `thin-pool`
-and every other target but `linear`, `striped` and `crypt`, bcache and drbd
-(the device-mapper table is read from the kernel; one that cannot be read
-counts as one that writes); a loop device that may write and is bound to a
-file of a decoy filesystem; a crash store the mute does not reach: a
-`ramoops` console region, which records the kernel log as it is written and
-which a warm reboot keeps, or a backend other than the EFI one and `ramoops`
-(ACPI ERST, mtd, a block device), which may keep more than a crash's log; or
-the kernel
-does not load the device program for the devices it would deny. Where PID 1
-still maps or holds a deleted file (an `ld.so.cache` or library a package
-update replaced, which it keeps until it executes itself again) the
-activation has it do so (`systemctl daemon-reexec`), and where udevd does, it
-restarts udevd; both run while the decoy's mounts are `noatime` for the
-activation's reloads, before them, and the decoy's journal records them in
-the window around the switch.
+decoy disk is found; a decoy filesystem whose device cannot be found (a btrfs
+root the mount table shows only as `/dev/root`), or an ext3 or ext4 whose
+journal cannot be told; a decoy ZFS dataset, whose pool writes to its disks on
+its own past a read-only flag (a snapshot, as an auto-snapshot timer takes
+one, writes hundreds of sectors); a decoy filesystem or swap area on a device
+that leads to no disk the fence can make read-only (a ZFS volume, an `nbd` or
+`ublk` device, a loop device bound to a device node, a `zram` device that
+writes pages back to a device; `zram` that writes nothing back, a RAM disk and
+a loop device bound to a file keep their data in RAM or in a file); the hidden
+root shares a filesystem with the decoy (a folder or subvolume of a decoy
+filesystem, which `--allow-decoy-storage` accepts for `check`, or a container
+file on one), which the session would have to keep writable; the hidden
+volume's filesystem lies straight on a partition of a decoy disk, or on the
+whole of one, with no mapping between (the whole disk's read-only flag covers
+that partition too, and a filesystem whose own device reads read-only stops
+writing parts of itself: XFS its log's unmount record, f2fs every checkpoint;
+behind a LUKS or VeraCrypt mapping the volume is left out of the fence); a
+stacked device on a decoy disk that writes to it on its own, whatever its
+read-only flag says: md and LVM RAID (device-mapper's `raid`) write their
+superblocks and bitmaps, with the time of the update, seconds after the last
+write they carried, and so do device-mapper's `mirror`, `cache`, `writecache`,
+`integrity`, `thin-pool` and every other target but `linear`, `striped` and
+`crypt`, bcache and drbd (the device-mapper table is read from the kernel; one
+that cannot be read counts as one that writes); a loop device that may write
+and is bound to a file of a decoy filesystem; a crash store the mute does not
+reach: a `ramoops` console region, which records the kernel log as it is
+written and which a warm reboot keeps, or a backend other than the EFI one and
+`ramoops` (ACPI ERST, mtd, a block device), which may keep more than a crash's
+log; or the kernel does not load the device program for the devices it would
+deny. Where PID 1 still maps or holds a deleted file (an `ld.so.cache` or
+library a package update replaced, which it keeps until it executes itself
+again) the activation has it do so (`systemctl daemon-reexec`), and where
+udevd does, it restarts udevd; both run while the decoy's mounts are `noatime`
+for the activation's reloads, before them, and the decoy's journal records
+them in the window around the switch.
 
 At the switch the transition first ends the decoy's leftover processes, all
 but udevd's, which PID 1 kills a moment later as at a plain soft-reboot. It
@@ -773,7 +778,9 @@ What it does not cover:
 - **Linux 6.8**: a revalidation of a decoy disk (a rescan, a media change)
   gives it its discard limit back.
 - **Disks the decoy does not mount at entry**: a second disk outside its
-  fstab, a USB drive, a disk attached during the session. These keep the
+  fstab, a USB drive, a disk attached during the session, and the disks of a
+  ZFS pool the decoy has imported without mounting a dataset or using a
+  volume of it. These keep the
   behaviour of [disks mounted during the session](configuration.md#disks-mounted-during-the-session),
   whose `session_mounts.read_only` sets them read-only at the block layer but
   leaves their device nodes open.
