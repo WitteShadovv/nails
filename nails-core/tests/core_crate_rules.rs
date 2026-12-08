@@ -438,6 +438,7 @@ const REFUSAL_IDS: &[&str] = &[
     "settings-line",
     "settings-unreadable",
     "shutdown-blockers",
+    "shutdown-under-way",
     "signals",
     "stack-disk",
     "stack-not-crypt",

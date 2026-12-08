@@ -11,6 +11,7 @@ use crate::words::{self, MODPROBE_DIRS, SYSCTL_DIRS, SYSTEM_CONF_DIRS};
 use crate::{Cancel, Refusal, guard, volume};
 use nails_core::preflight::InspectedShell;
 use nails_core::{RealFilesystem, RuntimeEnv, TargetUser};
+use nails_enter::guard::Seen;
 use nails_enter::modules::{self, Found, Index};
 use nails_enter::{close, crashlog, drive, initrd, kernel, load, logind, memfd, netdma, stack};
 use nails_fence::conf::{self, Conf};
@@ -108,6 +109,45 @@ fn check(root: &Path) -> Result<(), Refusal> {
     refused.extend(checks::judge_unit(&cgroup, login.as_ref()));
     refused.iter().for_each(|refusal| say(&refusal.to_string()));
     refused.into_iter().next().map_or(Ok(()), Err)
+}
+
+/// What stands in the way of logind's reboot that can be known before it
+/// is asked: a program that blocks a shutdown (`blockers`, `None` when
+/// logind did not answer), a shutdown already under way (`seen`, one look
+/// as the guard looks), or a sleep logind began (`sleep`). logind refuses
+/// the reboot for each, and that refusal would come after the load.
+pub fn ready_from(
+    blockers: Option<Vec<String>>,
+    seen: Seen,
+    sleep: Option<bool>,
+) -> Result<(), Refusal> {
+    match blockers {
+        Some(names) if names.is_empty() => {}
+        _ => {
+            return Err(Refusal::new(
+                "shutdown-blockers",
+                "a program blocks a shutdown now, or logind does not answer",
+            ));
+        }
+    }
+    if seen != Seen::Preparing(false) || sleep != Some(false) {
+        return Err(Refusal::new(
+            "shutdown-under-way",
+            "a shutdown or a sleep is under way already, or logind does not answer",
+        ));
+    }
+    Ok(())
+}
+
+/// [`ready_from`], asked of logind (`busctl`) and systemd (`systemctl`) now,
+/// with systemd's own state first, as the guard looks.
+fn ready(busctl: &Path, systemctl: Option<&Path>) -> Result<(), Refusal> {
+    let state = || {
+        let args = ["is-system-running"];
+        tools::run_output_any_status(systemctl?, &args, tools::TOOL_BUDGET)
+    };
+    let seen = guard::look(|| false, state, || logind::preparing_for_shutdown(busctl));
+    ready_from(logind::blockers(busctl), seen, logind::preparing_for_sleep(busctl))
 }
 
 /// The decoy kernel's crash stores muted, and its crash reporters stopped
@@ -451,15 +491,7 @@ fn enter(origin: &Path, wanted: Option<&str>) -> Result<Ended, Refusal> {
     cancel.checkpoint()?;
     load::dry_run(&k.image, &ram_disk, &cmdline)?;
     let busctl = tools::find(None, "busctl").ok_or_else(|| Refusal::new("tools", "no busctl"))?;
-    match logind::blockers(&busctl) {
-        Some(names) if names.is_empty() => {}
-        _ => {
-            return Err(Refusal::new(
-                "shutdown-blockers",
-                "a program blocks a shutdown now, or logind does not answer",
-            ));
-        }
-    }
+    let systemctl = tools::find(None, "systemctl");
     close::check_alignment(&sys, stack.disk, stack.range.start)?;
     let node = sys
         .devices()
@@ -470,12 +502,21 @@ fn enter(origin: &Path, wanted: Option<&str>) -> Result<Ended, Refusal> {
         .join(node.ok_or_else(|| Refusal::new("unreadable", "the disk has no name"))?.1);
     confirm(&cmdline, &found.modules)?;
     cancel.checkpoint()?;
+    // The operator may have taken a while to answer: ask logind again while
+    // the volume is still open.
+    ready(&busctl, systemctl.as_deref())?;
     let names: Vec<String> = stack.layers.iter().rev().map(|layer| layer.name.clone()).collect();
     drop(root);
     close::close(&ctl, &volume.root, &names)?;
     let handed = (|| -> Result<(), Refusal> {
         let first = close::read_first(&node, stack.range.start)
             .map_err(closed("the volume's first bytes did not read"))?;
+        // The last refusal before the keys leave this process's own memory.
+        ready(&busctl, systemctl.as_deref()).map_err(|refusal| {
+            let text =
+                format!("{}; the volume is closed, so mount it again to try again", refusal.text);
+            Refusal::new(refusal.id, text)
+        })?;
         let conf = Conf {
             session: session_id().map_err(closed("no random session id"))?,
             disk: stack.range,
