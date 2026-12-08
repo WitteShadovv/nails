@@ -47,6 +47,9 @@ STOPS = (
     "no-init",
     "whole-disk-on-partitioned",
     "two-nvme-controllers",
+    "stale-image",
+    "clock-back",
+    "no-clock-driver",
 )
 #: The number on nails-init's console line of each stop that powers off
 #: (``nails-init: stop <n>``): the stop must be the one its cell provokes,
@@ -61,7 +64,14 @@ STOP_LINES = {
     "stray-dm": "8",
     "whole-disk-on-partitioned": "21",
     "two-nvme-controllers": "20",
+    "stale-image": "23",
+    "clock-back": "23",
+    "no-clock-driver": "22",
 }
+#: How far a stop moves its configuration's clock reading from the clock's
+#: start, in seconds: an hour before it (the image is an hour old) or an
+#: hour after it (the clock reads an hour earlier than at the formation).
+RTC_OFFSETS = {"stale-image": -3600, "clock-back": 3600}
 
 #: The device-mapper devices nails-init makes, by name, in sorted order:
 #: ``d0`` over the hidden range and ``nails-root`` on it, the one crypt
