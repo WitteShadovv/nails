@@ -175,7 +175,8 @@ and the transition step before anything else is initialised.
   are an unreleased preview of a kexec entry: no release contains them and the
   `nails` binary links none of them. `nails-fence` holds the kernel interfaces the
   entry needs (device-mapper, block and bpf calls, the device program, the
-  hidden kernel's command line and the configuration format), with `rustix`
+  hidden kernel's command line, the hardware clock's reading and the
+  configuration format), with `rustix`
   and `libc` as its only dependencies. `nails-init` is the PID 1 of the RAM
   disk the entry boots; of the NAILS crates it depends on `nails-fence`
   alone, and beside it only on `rustix` and `libc`. `nails-enter` is the
