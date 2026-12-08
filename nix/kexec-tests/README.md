@@ -85,7 +85,11 @@ until the host has cut the window there. Each cell runs three boots:
    `nails-kexec activate` once answered `no` (it must stop at its question
    with no kernel loaded and pstore's crash-log size at 0 where the kernel
    has pstore), then once confirmed with `yes`; after the hold the hidden
-   system takes a liveness write and a canary and powers off;
+   system takes a liveness write and a canary and powers off. Outside the
+   session cell, whose login has a scope of its own, the test script starts
+   `activate` from the test driver's shell, which runs in a service, so it
+   starts it in a transient scope of its own (`systemd-run --scope`), as an
+   operator would from such a shell;
 3. a cold boot of the decoy from the entry's drives, whose root must need no
    journal recovery.
 
@@ -113,9 +117,16 @@ reboot call. The hold prints both with the kernel's time stamps, and the
 cell fails when the time from the guard's start to `stopping` passes 5 s
 (`py/nails_kexec/session.py`, `GUARD_BOUND`).
 
+The guard must also leave at the shutdown. The shutdown stops the scope the
+entry runs in (its own scope, or the session cell's login scope) with a
+SIGTERM to every process in it, and a guard that sees that SIGTERM while
+systemd is stopping leaves at once. One that did not would hold the scope's
+stop for 90 s, until systemd kills it, so every flow cell fails when the
+entry's time from `stopping` to the hold passes 15 s (`session.BOUND`).
+
 | Cell | Kernel | What it shows |
 |---|---|---|
-| kexec-flow-f1 | LTS | the decoy's shutdown into the session writes nothing outside the data area from the decoy's last userspace instant, and nothing before it beyond the stock-tool control; the entry asks for the reboot within 5 s of the unload guard's start |
+| kexec-flow-f1 | LTS | the decoy's shutdown into the session writes nothing outside the data area from the decoy's last userspace instant, and nothing before it beyond the stock-tool control; the entry asks for the reboot within 5 s of the unload guard's start, and the shutdown takes no longer than 15 s from the reboot call to the kexec |
 | kexec-flow-h1 | LTS | as F1, and no stale receive write of the network card reaches the session |
 | kexec-flow-s1 | LTS | as F1, run from an ssh login to the decoy itself; the shutdown takes no longer than 15 s from the reboot call to the kexec, the decoy's journal says nothing more of the login session than the control's but four named kinds of line (below), and the entry's holds the two lines the cell requires: logind's note of its reboot request and the SIGTERM the stop of its session's scope sends the unload guard (the control's must hold its own request note) |
 
