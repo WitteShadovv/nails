@@ -27,7 +27,7 @@ fn main() -> ExitCode {
         Verb::Deactivate => power::deactivate(),
         Verb::Emergency => Err(Refusal::new("emergency", power::panic_off(&Real).to_string())),
         Verb::Guard => match nails_kexec::guard::run() {
-            End::Left | End::Unloaded => Ok(()),
+            End::Left | End::Clean => Ok(()),
             End::PowerOff => Err(Refusal::new("guard", "the power-off did not happen")),
         },
     };

@@ -62,7 +62,8 @@ fn ending(fake: &Fake) -> (impl FnOnce() -> io::Result<()> + '_, impl FnMut(&str
 }
 
 /// The power-off comes before the unload and before any word: a word to a
-/// stopped terminal would hold it back.
+/// stopped terminal would hold it back, and an unload would take away the
+/// image the guard sees, which it powers off for if this process dies first.
 #[test]
 fn the_power_off_comes_before_the_unload_and_before_any_word() {
     let fake = Fake::default();
