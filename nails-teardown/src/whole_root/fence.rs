@@ -564,7 +564,8 @@ const POOL_FILESYSTEMS: [&str; 1] = ["zfs"];
 fn untraced(what: &str, end: DevNum, sys: &Sysfs) -> String {
     format!(
         "{what} lies on {}, whose data NAILS cannot follow to a disk it can make read-only",
-        sys.name(end).unwrap_or_else(|| end.text())
+        sys.name(end)
+            .unwrap_or_else(|| format!("{}, a device that is gone", end.text()))
     )
 }
 
