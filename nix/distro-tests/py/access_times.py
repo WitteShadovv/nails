@@ -48,10 +48,31 @@ So is a listing of udevd's rule and link directories (:func:`split_udevd`):
 udevd lists them whenever it handles a uevent, every three seconds at most, to
 see whether one changed, so their access times follow the machine's own
 uevents. The scenario lists both kinds and fails on every other finding.
+
+A listing reaches the host in pieces. The driver reads a command's output as
+base64 text from the guest's console, a virtio console that QEMU passes on to
+a socket without making the guest wait. While the driver does not read, the
+socket takes 49 of the guest's writes of 2048 characters (75264 bytes of
+output), and QEMU drops every further write until the driver reads again,
+with no error on either side. A driver reads late now and then: its thread
+gets to run a few milliseconds after a large output began. What arrives then
+still decodes, as each dropped write is 1536 whole bytes of the output: a
+listing with a hole in it, which is JSON again where the two ends of the hole
+meet in tokens of one kind, with one entry of too few or too many fields or
+with nothing that shows the hole, and whose missing entries would be reads
+the scenario never judges. Where the driver stays away until the output's
+end, the newline that ends it is dropped too, and the driver waits for it
+for good. A control's listing is larger than 75264 bytes. So
+``atime_walk.py`` writes the listing to a file and prints the file's receipt,
+its size and SHA-256 (:func:`parse_receipt`). The scenario reads the file
+with one command for each :data:`PIECE_BYTES` of it (:func:`pieces_of`), a
+third of what the socket takes, and :func:`join_pieces` gives the listing
+only where the pieces are the file of the receipt.
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
@@ -84,20 +105,84 @@ class Listing:
     stamps: tuple[Stamp, ...]
 
 
-def parse_listing(text: str) -> Listing:
-    """Read the JSON ``atime_walk.py list`` printed."""
+#: The bytes of a file of the guest that one command reads: a third of what
+#: the console holds for a driver that reads late (see the module docs).
+PIECE_BYTES = 24 * 1024
+
+
+@dataclass(frozen=True)
+class Receipt:
+    """What ``atime_walk.py --out FILE`` printed for the file it wrote: the
+    file's size in bytes and the SHA-256 of its bytes."""
+
+    size: int
+    sha256: str
+
+
+def parse_receipt(text: str) -> Receipt:
+    """Read the receipt ``atime_walk.py --out FILE`` printed."""
     data = json.loads(text)
-    stamps = tuple(
-        Stamp(
-            path=str(path),
-            atime=int(atime),
-            ctime=int(ctime),
-            mtime=int(mtime),
-            kind=str(kind),
+    return Receipt(size=int(data["bytes"]), sha256=str(data["sha256"]))
+
+
+def pieces_of(size: int, piece: int = PIECE_BYTES) -> list[tuple[int, int]]:
+    """The offset and the length of each piece of a file of ``size`` bytes, in
+    the file's order: what ``atime_walk.py piece`` is asked for."""
+    return [(offset, min(piece, size - offset)) for offset in range(0, size, piece)]
+
+
+def join_pieces(receipt: Receipt, pieces: Sequence[str]) -> str:
+    """The text of a file from its pieces, in the file's order. Pieces that
+    are not the file of the receipt, by its size or by its SHA-256, are an
+    error that names both and each piece's size: a piece that lost a write of
+    the console is 1536 bytes short, or a multiple of that."""
+    text = "".join(pieces)
+    data = text.encode()
+    digest = hashlib.sha256(data).hexdigest()
+    if len(data) != receipt.size or digest != receipt.sha256:
+        raise ValueError(
+            f"the pieces are not the file of the receipt: {len(data)} bytes "
+            f"with SHA-256 {digest} arrived in pieces of "
+            f"{[len(piece.encode()) for piece in pieces]} bytes, {receipt.size} "
+            f"bytes with SHA-256 {receipt.sha256} were written"
         )
-        for path, atime, ctime, mtime, kind in data["entries"]
+    return text
+
+
+def parse_listing(text: str) -> Listing:
+    """Read the JSON ``atime_walk.py list`` wrote. A text that is no listing
+    is an error that shows where it breaks: the text around the place where
+    it stops being JSON, or the entry that has not its five fields, with the
+    one before it."""
+    try:
+        data = json.loads(text)
+    except json.JSONDecodeError as error:
+        raise ValueError(
+            f"the listing is not JSON ({error.msg} at character {error.pos} of "
+            f"{len(text)}): {text[max(0, error.pos - 100) : error.pos + 100]!r}"
+        ) from error
+    entries = data["entries"]
+    stamps = []
+    for index, entry in enumerate(entries):
+        if not isinstance(entry, list) or len(entry) != 5:
+            after = f" after {entries[index - 1]!r}" if index else ""
+            raise ValueError(
+                f"entry {index} of {len(entries)} of the listing has not its "
+                f"five fields: {entry!r}{after}"
+            )
+        path, atime, ctime, mtime, kind = entry
+        stamps.append(
+            Stamp(
+                path=str(path),
+                atime=int(atime),
+                ctime=int(ctime),
+                mtime=int(mtime),
+                kind=str(kind),
+            )
+        )
+    return Listing(
+        walked=int(data["walked"]), ref=int(data["ref"]), stamps=tuple(stamps)
     )
-    return Listing(walked=int(data["walked"]), ref=int(data["ref"]), stamps=stamps)
 
 
 def parse_epoch_ns(text: str) -> int:

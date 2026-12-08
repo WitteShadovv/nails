@@ -48,6 +48,14 @@
 # helper and the walker are copied to a directory of the decoy disk that the
 # walker leaves out (its own start reads the helper's file and nothing else).
 #
+# A listing does not come over as one command's output: it is larger than the
+# driver's console holds for a driver that reads late, as one does now and
+# then, and what does not fit is lost without an error, which can leave a
+# listing that still reads as one and lacks entries (py/access_times.py). The
+# walker writes it to a file in /run, a tmpfs that a cold boot has too, with
+# a receipt of its size and SHA-256, and the file comes over a piece that
+# fits at a time, checked against the receipt.
+#
 # The scenario runs NAILS as an operator does: the binary from the hidden
 # volume, the configuration in /run and the hidden root on a loop device
 # backed by a tmpfs (lib/hidden-root.nix), for an operator account it adds,
@@ -162,6 +170,8 @@ distroVm.buildVmTest {
     QUIET = f"{TOOLS}/noatime-run"
     NAILS = "/mnt/data/nails"
     CONFIG = "/run/nails-atime.toml"
+    # Where the walker writes a listing (see the header).
+    LISTING = "/run/atime-listing.json"
     OPERATOR = "atimeop"
     # Filled in once the operator account exists (see the header).
     OPERATOR_ENV = ""
@@ -187,10 +197,12 @@ distroVm.buildVmTest {
         return f"{QUIET} /bin/sh -c {shlex.quote(command)}"
 
 
-    def walker(args, timeout=900, skip=()):
-        skips = " ".join(f"--skip {shlex.quote(path)}" for path in (TOOLS, *skip))
+    def walker(args, timeout=900, skip=(), out=None):
+        options = " ".join(f"--skip {shlex.quote(path)}" for path in (TOOLS, *skip))
+        if out is not None:
+            options += f" --out {shlex.quote(out)}"
         return vm.succeed(
-            f"{QUIET} /usr/bin/python3 -I {TOOLS}/atime_walk.py {skips} {args}",
+            f"{QUIET} /usr/bin/python3 -I {TOOLS}/atime_walk.py {options} {args}",
             timeout=timeout,
         )
 
@@ -376,11 +388,19 @@ distroVm.buildVmTest {
 
 
     def reads_of(label, ref):
-        listing = at.parse_listing(walker(f"list {ref} {MOUNT_ARGS}"))
+        # The listing, written to a file and read a piece at a time (see the
+        # header): the pieces must be the file the walker's receipt names.
+        receipt = at.parse_receipt(walker(f"list {ref} {MOUNT_ARGS}", out=LISTING))
+        pieces = [
+            walker(f"piece {LISTING} {offset} {length}")
+            for offset, length in at.pieces_of(receipt.size)
+        ]
+        listing = at.parse_listing(at.join_pieces(receipt, pieces))
         reads = at.reads_since(listing)
         report["phases"][label].update(
             {
                 "walked": listing.walked,
+                "bytes": receipt.size,
                 "reads": [[s.path, s.atime, s.kind] for s in reads],
             }
         )
