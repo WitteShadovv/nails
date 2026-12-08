@@ -637,8 +637,8 @@ that creating the volume on this computer left behind (the setup tools' own
 files, shell history, a changed partition table): only preparing the volume
 elsewhere avoids them. A refusal names the storage and says nothing was
 written. The override is for storage the gate takes for the decoy's that the
-operator knows the decoy does not use (for example a disk its fstab lists but
-never mounts), and for an `nbd` or `ublk` device the operator knows is served
+operator knows the decoy does not use (such as a logical volume of its own in
+the decoy's volume group), and for an `nbd` or `ublk` device the operator knows is served
 from storage elsewhere; everything written there lands on that storage.
 
 ## The write fence
