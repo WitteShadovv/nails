@@ -16,13 +16,13 @@
 //! 3. a look at the guard: one that has ended or that a signal stopped
 //!    refuses the entry with nothing loaded;
 //! 4. the final load, after which the RAM disk's memory file, keys and all,
-//!    is overwritten with zeros, loaded or not;
+//!    is overwritten with zeros, loaded or not: the line between two kinds
+//!    of way out (below);
 //! 5. every network function is let go, after everything that needs the
 //!    network: a card still receiving would write into the session's memory
 //!    once the next kernel's driver turns bus mastering back on;
 //! 6. the shells are killed again;
-//! 7. a look at the guard again, which refuses the entry and unloads when
-//!    the guard has ended or a signal stopped it, right before
+//! 7. a look at the guard again, right before
 //! 8. logind's reboot that kexecs.
 //!
 //! The guard comes before the first kill. Killing the shell that leads the
@@ -36,13 +36,26 @@
 //! guard's start and the first kill: the shells only wait for `activate`,
 //! and write their history when they end.
 //!
-//! A cancel by SIGINT or SIGTERM is read between the steps. Every way back
-//! overwrites the RAM disk with zeros, before the load as after it, since
-//! the configuration in it holds the keys. It then unloads the kernel and
-//! reads `kexec_loaded`: an image left loaded would make any later reboot an
-//! entry, and its RAM disk holds the keys, so when the unload fails the
-//! machine powers off. Once logind took the reboot, or the call's outcome is
-//! unknown, the guard decides.
+//! The call of the final load is the line between two kinds of way out. A
+//! cancel by SIGINT or SIGTERM is read between the steps on both sides.
+//!
+//! Before that call the keys are in the RAM disk's memory file and in this
+//! process only. A way out overwrites the file with zeros, checks that no
+//! kernel is loaded, and refuses: the decoy keeps running ([`Ended::Refused`]).
+//! An unload that fails, or leaves a kernel loaded, powers off instead.
+//!
+//! From that call on the running kernel may hold the keys: it reads the RAM
+//! disk into memory of its own early in the load, before nearly every way
+//! the load can fail, and it frees that memory, as it frees a loaded
+//! image's at an unload, as it is. No unload wipes it, so a decoy that kept
+//! running would keep the keys in its free memory. Every way out from the
+//! call on is therefore the kexec or a power-off ([`Ended::PowerOff`]), a
+//! failed load among them, with no look at why it failed. On such a way out
+//! the image stays loaded while the guard lives; with no guard left it is
+//! unloaded first, so that nothing boots it later. The power-off itself is
+//! the caller's ([`crate::power::off_first`]): the power-off first, words
+//! only when it returned. Once logind took the reboot, or the call's outcome
+//! is unknown, the guard decides.
 //!
 //! The order is a function of the [`Machine`] seam, so the tests check it
 //! without a kexec, a kill or a reboot.
@@ -79,61 +92,81 @@ pub trait Machine {
 pub enum Ended {
     /// logind took the reboot, or may have: the guard watches it.
     Handed,
-    /// The entry stopped, and no kernel is loaded.
+    /// The entry stopped before the final load, and no kernel is loaded: the
+    /// decoy keeps running.
     Refused(Refusal),
-    /// The entry stopped and a kernel may still be loaded: power off.
+    /// The entry stopped from the final load on, or with a kernel loaded
+    /// that did not unload: power off.
     PowerOff(Refusal),
 }
 
-/// Leave with `why`: the RAM disk overwritten with zeros, since its
-/// configuration holds the keys (after the load it is empty already), then
-/// whatever is loaded unloaded.
-fn back(m: &mut impl Machine, why: Refusal) -> Ended {
+/// Leave before the final load, because of `why`: the RAM disk overwritten
+/// with zeros, since its configuration holds the keys, then whatever is
+/// loaded unloaded. Nothing of this entry is loaded yet, so the decoy keeps
+/// running; an unload that fails or leaves a kernel loaded powers off.
+fn refuse(m: &mut impl Machine, why: &str) -> Ended {
     m.zero_ram_disk();
     match m.unload() {
-        Ok(false) => Ended::Refused(why),
-        Ok(true) | Err(_) => Ended::PowerOff(why),
+        Ok(false) => {
+            let text = format!("{why}; the volume is closed, so mount it again to try again");
+            Ended::Refused(Refusal::new("end", text))
+        }
+        Ok(true) | Err(_) => {
+            let text = format!("{why}, and a kernel is loaded that did not unload");
+            Ended::PowerOff(Refusal::new("end", text))
+        }
     }
 }
 
-fn stopped(what: &str) -> Refusal {
-    let text = format!("{what}; the volume is closed, so mount it again to try again");
-    Refusal::new("end", text)
+/// Leave from the final load on, because of `why`: always a power-off,
+/// since the running kernel may hold the keys and frees them as they are.
+/// The image stays loaded while the guard lives; with no guard left it is
+/// unloaded, best effort, so that no later restart boots it.
+fn power_off(m: &mut impl Machine, why: &str) -> Ended {
+    if !m.guard_alive() {
+        match m.unload() {
+            Ok(_) | Err(_) => {}
+        }
+    }
+    let text = format!("{why}; the running kernel may hold the volume's keys by now");
+    Ended::PowerOff(Refusal::new("end", text))
 }
 
 /// The end, in the order of this module's docs.
 pub fn finish(m: &mut impl Machine) -> Ended {
     if let Err(e) = m.start_guard() {
-        return back(m, stopped(&format!("the unload guard did not report in: {e}")));
+        return refuse(m, &format!("the unload guard did not report in: {e}"));
     }
     m.kill_shells();
     if m.cancelled() {
-        return back(m, stopped("stopped by a signal"));
+        return refuse(m, "stopped by a signal");
     }
     if !m.guard_alive() {
-        return back(m, stopped("the unload guard ended or was stopped before the load"));
+        return refuse(m, "the unload guard ended or was stopped before the load");
     }
+    // The line: from this call on the running kernel may hold the keys, and
+    // no way out goes back to a decoy that keeps running.
     let loaded = m.load();
     m.zero_ram_disk();
     if let Err(e) = loaded {
-        return back(m, stopped(&nails_enter::load::refusal(&e).text));
+        return power_off(m, &nails_enter::load::refusal(&e).text);
     }
     if m.cancelled() {
-        return back(m, stopped("stopped by a signal"));
+        return power_off(m, "stopped by a signal");
     }
     if let Err(e) = m.unbind_network() {
-        return back(m, stopped(&format!("a network function did not let go: {e}")));
+        return power_off(m, &format!("a network function did not let go: {e}"));
     }
     if m.cancelled() {
-        return back(m, stopped("stopped by a signal"));
+        return power_off(m, "stopped by a signal");
     }
     m.kill_shells();
     if !m.guard_alive() {
-        return back(m, stopped("the unload guard ended or was stopped before the restart"));
+        return power_off(m, "the unload guard ended or was stopped before the restart");
     }
     match m.reboot() {
         Outcome::Done | Outcome::Unknown => Ended::Handed,
-        Outcome::Refused => back(m, stopped("logind refused the restart")),
+        Outcome::Refused => power_off(m, "logind refused the restart"),
     }
 }
 
