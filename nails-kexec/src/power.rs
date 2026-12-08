@@ -16,7 +16,8 @@
 //! take away the loaded image, the one sign of the keys that outlives
 //! `activate`: the unload guard powers off for it if `activate` dies before
 //! the power is cut. The unload guard powers off the same way when it stops
-//! with an image loaded ([`off_then_unload`]). A power-off is the only end
+//! with an image loaded ([`off_then_unload`]), and `activate --cancel` when
+//! it finds a kernel loaded ([`cancel`]). A power-off is the only end
 //! that takes the keys with it: the kernel frees a loaded image's memory as
 //! it is, so an unload wipes nothing.
 
@@ -108,6 +109,37 @@ pub fn off_first<P: Power + Clone + Send + 'static>(
 /// What the operator reads when a power-off returned with `error`.
 fn not_off(error: &io::Error) -> String {
     format!("the power-off did not happen: {error}; switch this computer off by hand")
+}
+
+/// `activate --cancel`: with no kernel loaded (`loaded` reads `false`) there
+/// is nothing to do. One that is loaded may be the image of an entry that
+/// stopped, whose RAM disk holds the volume's keys, and an unload frees
+/// them as they are: so it is unloaded, best effort, and the machine powers
+/// off. Nothing else watches such an image, so the unload comes first here,
+/// and a power-off that did not happen leaves nothing a restart would boot.
+/// When `kexec_loaded` does not read, nothing is done, and the refusal names
+/// `emergency`.
+pub fn cancel<P: Power + Clone + Send + 'static>(
+    power: &P,
+    loaded: impl FnOnce() -> io::Result<bool>,
+    unload: impl FnOnce() -> io::Result<()>,
+) -> Result<(), crate::Refusal> {
+    match loaded() {
+        Ok(false) => Ok(()),
+        Ok(true) => {
+            match unload() {
+                Ok(()) | Err(_) => {}
+            }
+            Err(crate::Refusal::new("cancel", not_off(&panic_off(power))))
+        }
+        Err(e) => {
+            let text = format!(
+                "cannot read whether a kernel is loaded: {e}; if an entry stopped halfway, \
+                 power off with `emergency`"
+            );
+            Err(crate::Refusal::new("cancel", text))
+        }
+    }
 }
 
 /// Ask systemd for the orderly power-off.
