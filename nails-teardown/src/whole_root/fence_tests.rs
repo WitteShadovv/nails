@@ -531,9 +531,11 @@ fn an_nvme_multipath_head_before_linux_6_15_has_its_controllers_denied_too() {
 }
 
 #[test]
-fn an_xfs_log_device_on_another_disk_makes_that_disk_a_decoy_disk() {
+fn an_option_that_names_no_block_device_names_no_decoy_disk() {
+    // /dev/null is no block device, and sysfs knows no disk of its name: the
+    // option names nothing. The disk an XFS log device is on counts as a
+    // decoy disk in the_devices_an_xfs_or_btrfs_names_and_an_ext4_s_own_journal_are_decoy_disks.
     let mount = parse_mountinfo("1 0 8:2 / / rw - xfs /nonexistent/x rw,logdev=/dev/null\n");
-    // /dev/null is no block device: nothing is named.
     assert!(
         option_devices(
             &mount[0],
