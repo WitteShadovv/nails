@@ -196,6 +196,28 @@ exclude_re = [
     # such a byte is false, as it always is.
     'nails-platform/src/nixos/config/verify/nix_text\.rs:\d+:\d+: replace > with < in Shell::line$',
 
+    # The write fence joins fields that share no bit, so `^` in place of a
+    # `|` between them gives the same value: DM_TABLE_STATUS's direction,
+    # size, type and number (a test pins the value), a device number's three
+    # fields in dm_encode (a Linux major has 12 bits, so it ends below the
+    # minor's upper bits at bit 20), a BPF instruction's
+    # source and destination registers in their own four bits each (BPF has
+    # registers 0 to 10), reconfigure_at's fspick flags and the flags of the
+    # scratch mount a reconfigure makes where no mount shows the filesystem.
+    'nails-teardown/src/whole_root/fence_kernel\.rs:\d+:\d+: replace \| with \^$',
+    'nails-teardown/src/whole_root/fence_kernel\.rs:\d+:\d+: replace \| with \^ in dm_encode$',
+    'nails-teardown/src/whole_root/fence_kernel\.rs:\d+:\d+: replace \| with \^ in reconfigure_at$',
+    'nails-teardown/src/whole_root/fence_kernel\.rs:\d+:\d+: replace \| with \^ in <impl FenceKernel for RealKernel>::reconfigure$',
+    'nails-teardown/src/whole_root/fence_bpf\.rs:\d+:\d+: replace \| with \^ in insn$',
+
+    # spec walks down from the hidden volume's own top device to the backing
+    # file of a loop device below it, skipping a device it saw before and a
+    # hardware device. `&&` in place of that `||` (column 38) skips neither
+    # alone: a hardware device has no backing file and no device below it,
+    # and a device walked twice adds what it added the first time. (The
+    # other `||` of spec, between ext3 and ext4, is caught.)
+    'nails-teardown/src/whole_root/fence\.rs:\d+:38: replace \|\| with && in spec$',
+
     # --- Near-equivalent ---
 
     # The byte compare of the hidden root's copies of nails-init opens the
@@ -235,6 +257,26 @@ exclude_re = [
     # through either. Only a live hidden session takes this arm, and no Rust
     # test has one.
     'nails-core/src/app/deactivate\.rs:\d+:\d+: delete match arm Ok\(SessionView::Hidden\(plan\)\) in LockedDeactivation::host$',
+
+    # reconfigure_at fspicks a mount point the mount table lists and a lookup
+    # reaches, a directory the mount covers, or a scratch directory of its
+    # own below the runtime directory: FSPICK_NO_AUTOMOUNT and
+    # FSPICK_SYMLINK_NOFOLLOW have nothing to stop there, and FSPICK_CLOEXEC
+    # guards a descriptor that lives for one reconfigure while the step
+    # starts no program. `&` in place of either `|` drops some of them. The
+    # scratch mount lives for that one reconfigure and is detached right
+    # after, so NOSUID, NODEV and NOEXEC, which `&` drops in part, guard
+    # nothing that runs there.
+    'nails-teardown/src/whole_root/fence_kernel\.rs:\d+:\d+: replace \| with & in reconfigure_at$',
+    'nails-teardown/src/whole_root/fence_kernel\.rs:\d+:\d+: replace \| with & in <impl FenceKernel for RealKernel>::reconfigure$',
+
+    # hardware_nodes walks a disk's own device directory three levels deep:
+    # the sg and bsg nodes of a SCSI device sit two levels below it, an NVMe
+    # controller's generic nodes and an eMMC card's RPMB one level, and no
+    # disk's device directory holds a node further down. `*` in place of the
+    # `+` that counts the levels keeps the count at 0, so the walk goes on
+    # below level three, where it finds nothing more.
+    'nails-teardown/src/whole_root/fence\.rs:\d+:\d+: replace \+ with \* in Sysfs::hardware_nodes$',
 
     # --- The kexec preview's decoy side ---
 
