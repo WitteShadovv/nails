@@ -26,6 +26,7 @@ use std::fs::File;
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::Child;
+use std::time::{Duration, Instant};
 
 /// The hidden system's init and its power-off hook, as a NixOS system
 /// installed for the entry has them.
@@ -151,6 +152,45 @@ fn ready(busctl: &Path, systemctl: Option<&Path>) -> Result<(), Refusal> {
     };
     let seen = guard::look(|| false, state, || logind::preparing_for_shutdown(busctl));
     ready_from(logind::blockers(busctl), seen, logind::preparing_for_sleep(busctl))
+}
+
+/// How far the hardware clock may fall behind the time this program measures
+/// between its two readings: the whole seconds both readings drop, and a
+/// small correction of the clock by the running kernel.
+pub const CLOCK_SLACK: u64 = 2;
+
+/// The refusal of a hardware clock that did not read: `e` is why.
+pub fn clock_unread(e: &io::Error) -> Refusal {
+    let text = if e.raw_os_error() == Some(libc::EBUSY) {
+        "another program holds the hardware clock open (/dev/rtc0); end it, then try again"
+            .to_string()
+    } else {
+        format!("the hardware clock does not read (/dev/rtc0: {e})")
+    };
+    Refusal::new("clock", text)
+}
+
+/// The hardware clock's reading `now` as the configuration forms, against
+/// the reading `before` taken `elapsed` earlier, before the question: the
+/// reading the configuration carries. Refused when it does not read, and
+/// when the clock gained less than `elapsed` (in whole seconds) but
+/// [`CLOCK_SLACK`], as a clock that stands, runs slow or was set back does:
+/// the next start would take the image for younger than it is.
+pub fn formed(before: u64, elapsed: Duration, now: io::Result<u64>) -> Result<u64, Refusal> {
+    let now = now.map_err(|e| clock_unread(&e))?;
+    let behind = match now.checked_sub(before) {
+        Some(gained) => gained.saturating_add(CLOCK_SLACK) < elapsed.as_secs(),
+        None => true,
+    };
+    if behind {
+        let text = format!(
+            "the hardware clock moved from {before} to {now} in {} s: it stands, runs slow or was \
+             set back",
+            elapsed.as_secs()
+        );
+        return Err(Refusal::new("clock", text));
+    }
+    Ok(now)
 }
 
 /// The decoy kernel's crash stores muted, and its crash reporters stopped
@@ -500,6 +540,11 @@ fn enter(origin: &Path, wanted: Option<&str>) -> Result<Ended, Refusal> {
     let init = volume::init_beside(origin)?;
     initrd::check_init(&init)?;
     check(&volume.root)?;
+    // The first reading, to know now that the clock reads, since nails-init
+    // powers off when it cannot read it, and to see it move by the time the
+    // configuration forms.
+    let before = clock::read(Path::new(clock::RTC)).map_err(|e| clock_unread(&e))?;
+    let read_at = Instant::now();
     cancel.checkpoint()?;
     mute_crashes()?;
     cancel.checkpoint()?;
@@ -549,8 +594,12 @@ fn enter(origin: &Path, wanted: Option<&str>) -> Result<Ended, Refusal> {
         })?;
         // The hardware clock's reading as the image forms, which nails-init
         // compares with its own before it loads anything else.
-        let rtc = clock::read(Path::new(clock::RTC))
-            .map_err(closed("the hardware clock did not read"))?;
+        let rtc =
+            formed(before, read_at.elapsed(), clock::read(Path::new(clock::RTC))).map_err(|r| {
+                let text =
+                    format!("{}; the volume is closed, so mount it again to try again", r.text);
+                Refusal::new(r.id, text)
+            })?;
         let conf = Conf {
             session: session_id().map_err(closed("no random session id"))?,
             rtc,

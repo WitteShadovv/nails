@@ -505,3 +505,37 @@ fn the_ram_disk_is_zeroed_on_every_way_out_a_panic_included() {
         assert_eq!(seen.metadata().expect("its size").len(), 0, "unwinds: {unwinds}");
     }
 }
+
+#[test]
+fn a_clock_that_does_not_read_refuses_and_names_a_program_that_holds_it() {
+    let busy = clock_unread(&io::Error::from_raw_os_error(libc::EBUSY));
+    assert_eq!(busy.id, "clock");
+    assert!(busy.text.contains("another program holds the hardware clock open"), "{busy}");
+    let invalid = clock_unread(&io::Error::from_raw_os_error(libc::EINVAL));
+    assert_eq!(invalid.id, "clock");
+    assert!(invalid.text.starts_with("the hardware clock does not read"), "{invalid}");
+    let refused = formed(100, Duration::ZERO, Err(io::Error::from_raw_os_error(libc::ENOENT)));
+    assert_eq!(refused.expect_err("no reading").id, "clock");
+}
+
+#[test]
+fn the_formed_reading_must_have_moved_with_the_time_since_the_first() {
+    let secs = Duration::from_secs;
+    // A clock that kept time, or gained more (a sleep, a correction forward).
+    assert_eq!(formed(1000, secs(30), Ok(1030)), Ok(1030));
+    assert_eq!(formed(1000, Duration::from_millis(30_999), Ok(1030)), Ok(1030));
+    assert_eq!(formed(1000, secs(30), Ok(5000)), Ok(5000));
+    // Within the slack of whole seconds dropped and a small correction.
+    assert_eq!(formed(1000, secs(30), Ok(1028)), Ok(1028));
+    assert_eq!(formed(1000, secs(1), Ok(1000)), Ok(1000));
+    assert_eq!(formed(1000, secs(2), Ok(1000)), Ok(1000));
+    // A clock that stands, runs slow or was set back refuses.
+    for (elapsed, now) in [(30, 1027), (30, 1000), (3, 1000), (0, 999), (30, 0)] {
+        let refused = formed(1000, secs(elapsed), Ok(now)).expect_err("behind");
+        assert_eq!(refused.id, "clock", "{elapsed} {now}");
+        assert!(refused.text.contains(&format!("in {elapsed} s")), "{refused}");
+    }
+    // No overflow at the ends of the range.
+    assert_eq!(formed(u64::MAX, secs(u64::MAX), Ok(u64::MAX)).expect_err("behind").id, "clock");
+    assert_eq!(formed(0, secs(3), Ok(u64::MAX)), Ok(u64::MAX));
+}

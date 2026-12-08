@@ -18,6 +18,7 @@
 //!   2. the kept checks of the decoy, the kexec facts and where it runs
 //!      ([`checks`]): in the computer's first process namespace, and in a
 //!      systemd scope that does not stop when the operator's shell ends;
+//!      then a first reading of the hardware clock, which must read;
 //!   3. the decoy kernel's crash stores muted;
 //!   4. the volume's crypt stack and its range on the disk, and the drive's
 //!      event log (refused unless accepted for that drive);
@@ -30,7 +31,8 @@
 //!      anything stands in the way of the reboot;
 //!   8. the close: flush, unmount, the crypt layers removed, the range's first
 //!      bytes read past the cache; logind asked a last time; then the
-//!      configuration, with the keys and the hardware clock's reading,
+//!      configuration, with the keys and the hardware clock's second
+//!      reading, which must have moved with the time since the first,
 //!      appended to the RAM disk, and the kernel's ring buffer emptied;
 //!   9. the end ([`finish`]): the guard started and its report
 //!      awaited, the operator's shells killed, the guard looked at, the final
