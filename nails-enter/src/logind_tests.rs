@@ -8,7 +8,6 @@ fn the_reboot_asks_logind_to_kexec() {
     assert_eq!(
         reboot_args(),
         [
-            "--timeout=2",
             "call",
             "org.freedesktop.login1",
             "/org/freedesktop/login1",
@@ -18,6 +17,15 @@ fn the_reboot_asks_logind_to_kexec() {
             "2"
         ]
     );
+}
+
+/// The reboot call waits for logind's answer as long as the tool runner
+/// lets it: with a `--timeout` of its own, `busctl` gives up on a logind that
+/// answers late and ends with an error, which reads as a refusal while
+/// logind still acts on the call.
+#[test]
+fn the_reboot_call_sets_no_timeout_of_its_own() {
+    assert!(!reboot_args().iter().any(|arg| arg.starts_with("--timeout")), "{:?}", reboot_args());
 }
 
 #[test]
