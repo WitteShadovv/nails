@@ -62,8 +62,12 @@ invoke it by its absolute path.
 ## Where setup happens
 
 Everything NAILS writes goes to the hidden root, so the hidden root must be
-storage of its own: a whole device, a partition or an encrypted volume that the
-decoy does not use. A folder, a btrfs subvolume or a bind mount of a filesystem
+storage of its own: a whole device, or a partition that the decoy does not use,
+behind LUKS or VeraCrypt where it lies on the decoy's disk (activation refuses a
+filesystem straight on a partition of the decoy's disk, and a container file on
+any disk). Do not put it on a loop device over a partition of the decoy's disk:
+activation does not refuse that yet, but once the write fence is up every write
+through it fails. A folder, a btrfs subvolume or a bind mount of a filesystem
 the decoy uses, a logical volume or other device stacked on the decoy's own
 storage or swap, or an image file on a decoy filesystem is not: everything
 written there lands on the decoy's disk, where an examination can find it. Nor
@@ -120,8 +124,8 @@ lies on an `nbd` or `ublk` device, the container is refused as one on that devic
 on a ZFS volume, as one on that volume. `--allow-decoy-storage` (on `init`,
 `activate`, `check` and `discard`) turns the refusal of the decoy's own storage
 into a warning; use it only for storage the gate takes for the decoy's that you
-know the decoy does not use (for example a disk its fstab lists but never
-mounts), since everything written there lands on it. It turns the refusal of an
+know the decoy does not use (such as a logical volume of its own in the
+decoy's volume group), since everything written there lands on it. It turns the refusal of an
 `nbd` or `ublk` device into a warning too: use it there only when you know the
 program that serves the device keeps the data on storage this computer does not
 use, such as another computer. With the flag or without it, activation refuses

@@ -254,7 +254,7 @@ this, after the confirmation and before the soft-reboot: `check` and
   mount of a filesystem the decoy has mounted, or a container or image file on
   any disk filesystem mounted at activation, a drive of its own included;
 - a hidden filesystem straight on a partition or the whole of a decoy disk,
-  with no LUKS or VeraCrypt mapping between;
+  with no mapping between (put it behind LUKS or VeraCrypt);
 - a decoy disk under a device that writes to it on its own: md, LVM RAID,
   thin, cache and every other device-mapper target but `linear`, `striped` and
   `crypt`, bcache, drbd;
@@ -761,9 +761,12 @@ your setup before running the new binary.
 - **A volume of its own.** The hidden root must be a volume of its own. NAILS
   now refuses a root that 0.2 accepted: a folder (no mount point), a btrfs
   subvolume or bind of a folder of a filesystem the decoy uses, a logical volume
-  in the decoy's volume group, an image file on a decoy filesystem, and an
-  overlay, FUSE, network or ZFS filesystem. Move the hidden volume to a device
-  of its own (see
+  in the decoy's volume group, an image file on a decoy filesystem, a hidden
+  volume in a container file on any disk, a drive of its own included, an
+  unencrypted filesystem or a bound folder of one straight on a partition of the
+  decoy's disk, and an overlay, FUSE, network or ZFS filesystem. Move the hidden
+  volume to a partition or a whole drive, behind LUKS or VeraCrypt where it
+  shares a disk with the decoy (see
   [Where setup happens](docs/operator-guide.md#where-setup-happens) in the
   operator guide). An unprivileged `check` or `status` on a distribution whose
   `/etc/crypttab` only root can read gets `storage_unjudged` and logs to stderr
