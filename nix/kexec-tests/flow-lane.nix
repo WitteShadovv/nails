@@ -4,7 +4,9 @@
 # volume's own nails-kexec, then a cold boot of the decoy. A cell marked
 # `session` types both runs' commands into an ssh login to the decoy itself,
 # with the decoy's test key. A cell marked `off` instead boots the decoy once
-# per row, each ending in the decoy's own power-off.
+# per row, each ending in the decoy's own power-off, and a cell marked
+# `expiry` once per row, each restarting the decoy as usual into an image the
+# entry left loaded.
 {
   pkgs,
   lane,
@@ -33,6 +35,7 @@ let
           inherit (flow) stack traffic;
           session = flow.session or false;
           off = flow.off or false;
+          expiry = flow.expiry or false;
           ssh_key = "${decoy.sshKey}";
           tools = {
             debugfs = "${pkgs.e2fsprogs}/bin/debugfs";

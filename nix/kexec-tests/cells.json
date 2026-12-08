@@ -395,6 +395,12 @@
     "kexec-flow-f1": { "stack": "luks2", "kernel": "lts", "traffic": false },
     "kexec-flow-h1": { "stack": "luks2", "kernel": "lts", "traffic": true },
     "kexec-flow-p1": { "stack": "luks2", "kernel": "lts", "traffic": false, "off": true },
+    "kexec-flow-x1": {
+      "stack": "luks2",
+      "kernel": "lts",
+      "traffic": false,
+      "expiry": true
+    },
     "kexec-flow-s1": { "stack": "luks2", "kernel": "lts", "traffic": false, "session": true }
   }
 }

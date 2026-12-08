@@ -83,7 +83,7 @@ which holds the ESP, the decoy's root, the hidden LUKS2 volume with the
 hidden system, nails-init and nails-kexec, and a swap area nothing activates.
 The decoy's systemd-shutdown holds a kexec at its last userspace instant
 until the host has cut the window there. Each cell but the power-off cell
-(below) runs three boots:
+and the expiry cell (below) runs three boots:
 
 1. the control: the test script unlocks, mounts, unmounts and closes the
    volume with stock tools, loads the decoy's own kernel with kexec-tools and
@@ -147,6 +147,7 @@ entry's time from `stopping` to the hold passes 15 s (`session.BOUND`).
 | kexec-flow-f1 | LTS | the decoy's shutdown into the session writes nothing outside the data area from the decoy's last userspace instant, and nothing before it beyond the stock-tool control; the entry asks for the reboot within 5 s of the guard's start, and the shutdown takes no longer than 15 s from the reboot call to the kexec |
 | kexec-flow-h1 | LTS | as F1, and no stale receive write of the network card reaches the session |
 | kexec-flow-p1 | LTS | the power-off cell (below): `activate` killed after its final load ends in the guard's power-off, and logind's refusal of the restart after the load ends in `activate`'s own power-off, with no word written before it |
+| kexec-flow-x1 | LTS | the expiry cell (below): `activate` and its guard killed together after the final load leave the image loaded, and the decoy's ordinary restart boots it; with the hardware clock moved past the image's bound nails-init powers off before it opens anything, and within the bound the hidden system arrives |
 | kexec-flow-s1 | LTS | as F1, run from an ssh login to the decoy itself; the shutdown takes no longer than 15 s from the reboot call to the kexec, the decoy's journal says nothing more of the login session than the control's but four named kinds of line (below), and the entry's holds the two lines the cell requires: logind's note of its reboot request and the SIGTERM the stop of its session's scope sends the guard (the control's must hold its own request note) |
 
 The power-off cell (`kexec-flow-p1`, marked `off` in `cells.json`) has no
@@ -183,6 +184,46 @@ and the preview claims nothing about it.
   start, so this power-off is `activate`'s own), and when the console shows
   the words of that way out, which would mean `activate` wrote before it
   powered off. This is the only run of `activate`'s power-off.
+
+The expiry cell (`kexec-flow-x1`, marked `expiry` in `cells.json`,
+`py/nails_kexec/expiry.py`) has no control run, no login and no cold boot
+either. It boots the decoy once per row, opens and mounts the volume, writes
+its settings file and a canary token into it, lays a copy of `/proc/cmdline`
+with `console=ttyS0` appended over it, starts a watch in a unit the shutdown
+does not stop, cuts the window to `decoy-down` and runs `activate` in a scope.
+The decoy's last console word is the test instrumentation's `console=tty0`, a
+virtual terminal with no display here, and `activate` carries the decoy's
+console words to the kernel it loads: without the appended word nails-init's
+stop line would not reach the serial port. The watch waits for the guard, reads its control group (`activate`'s
+scope), reads `kexec_loaded` in a tight loop until it reads 1 and writes 1 to
+that group's `cgroup.kill`, so that `activate` and the guard die together, as
+a kill of their control group by systemd-oomd or `systemctl kill` takes them.
+It marks what `kexec_loaded` and `systemctl is-system-running` read then and
+how many processes the group still holds, waits 15 s, past the guard's ten
+seconds, and marks `kexec_loaded` again. Then it asks for an ordinary
+`systemctl reboot`, which logind turns into a kexec of the loaded image. The
+watch does all this by itself, since the entry kills the operator's shells.
+At the decoy's hold the window turns strict.
+
+- **expired.** Before the restart the watch stops timesyncd and sets the
+  system clock and the hardware clock 20 minutes past the hardware clock's
+  own reading (`date -s`, `hwclock --systohc --utc --noadjfile`), and marks
+  the hardware clock before and after. nails-init cannot tell that from 20
+  minutes passing, and the image's bound is 15. The row fails unless
+  nails-init prints stop 23, QEMU ends in `guest-shutdown`, and no drive
+  takes a byte in the strict phase, the hidden data area included.
+- **within.** The same restart without the move: the hidden system must
+  arrive, take a liveness write and a canary and power off, with nothing
+  written outside the hidden data area.
+
+Both rows fail when a mark does not read as it must (the kill after the load
+and before the reboot call, no process left, the image still loaded after
+the guard's time, the clock moved past the bound in the expired row only),
+and when a token is on a drive. What the decoy wrote from the cut to the
+hold, `activate`'s run up to the kill and its own restart, is not judged.
+The bound is never shortened for the test: the cell moves the clock, so the
+binary it tests is the one that ships. The clock is written only in that
+guest, whose hardware clock is QEMU's.
 
 Two rows stay with the unit tests. A signal during the close or between the
 load and the reboot call cannot be placed by the test without a hook in the
