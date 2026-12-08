@@ -11,6 +11,8 @@ fn clean() -> Facts {
         crash_loaded: Some("0\n".into()),
         limit_reboot: Some("-1\n".into()),
         cmdline: "init=/x quiet\n".into(),
+        pid_ns: FIRST_PID_NS.into(),
+        kexec_units: Some("loaded\n\nloaded\n".into()),
         ..Facts::default()
     }
 }
@@ -28,13 +30,17 @@ fn a_clean_system_passes_every_kexec_fact() {
 
 #[test]
 fn each_kexec_fact_refuses_with_its_own_id() {
-    let rows: [(Facts, &str); 6] = [
+    let rows: [(Facts, &str); 10] = [
         (Facts { load_disabled: "1".into(), ..clean() }, "kexec-disabled"),
         (Facts { loaded: "1".into(), ..clean() }, "kexec-loaded"),
         (Facts { crash_loaded: Some("1".into()), ..clean() }, "crash-kernel"),
         (Facts { limit_reboot: Some("2".into()), ..clean() }, "kexec-limit"),
         (Facts { default_kexec: Some("LOAD_KEXEC=\"true\"\n".into()), ..clean() }, "load-kexec"),
         (Facts { cmdline: "quiet systemd.watchdog_sec=30".into(), ..clean() }, "watchdog"),
+        (Facts { kexec_units: Some("masked\n\nloaded\n".into()), ..clean() }, "kexec-target"),
+        (Facts { kexec_units: Some("loaded\n\nnot-found\n".into()), ..clean() }, "kexec-target"),
+        (Facts { kexec_units: None, ..clean() }, "kexec-target"),
+        (Facts { pid_ns: "pid:[4026532201]".into(), ..clean() }, "pid-namespace"),
     ];
     for (facts, id) in rows {
         assert_eq!(ids(&facts), [id]);
@@ -47,6 +53,52 @@ fn each_kexec_fact_refuses_with_its_own_id() {
 fn the_loaded_refusal_names_the_cancel() {
     let refused = judge(&Facts { loaded: "1".into(), ..clean() });
     assert!(refused.iter().any(|r| r.text.contains("activate --cancel")));
+}
+
+/// Only two lines that both say `loaded` pass: one unit's answer alone, a
+/// third line, or any other state refuses. The process namespace must be the
+/// first one, read as the link's text.
+#[test]
+fn both_units_of_a_kexec_restart_must_be_loaded() {
+    for (text, passes) in [
+        ("loaded\n\nloaded\n", true),
+        ("loaded\nloaded", true),
+        ("  loaded \n\n loaded\n", true),
+        ("loaded\n", false),
+        ("", false),
+        ("loaded\n\nloaded\n\nloaded\n", false),
+        ("loaded\n\nmasked\n", false),
+        ("bad-setting\n\nloaded\n", false),
+        ("error\n\nloaded\n", false),
+    ] {
+        let facts = Facts { kexec_units: Some(text.into()), ..clean() };
+        assert_eq!(ids(&facts).is_empty(), passes, "{text:?}");
+    }
+    assert_eq!(
+        KEXEC_UNITS,
+        ["show", "--property=LoadState", "--value", "kexec.target", "systemd-kexec.service"]
+    );
+    let namespaced = Facts { pid_ns: String::new(), ..clean() };
+    assert_eq!(ids(&namespaced), ["pid-namespace"], "an unread link refuses");
+    let spaced = Facts { pid_ns: format!("{FIRST_PID_NS}\n"), ..clean() };
+    assert!(ids(&spaced).is_empty());
+    assert_eq!(FIRST_PID_NS, "pid:[4026531836]", "the kernel's PROC_PID_INIT_INO");
+}
+
+/// What `systemctl` answers for the two units, by a fake that notes its
+/// arguments; none when it is not there or fails.
+#[test]
+fn the_load_states_are_asked_of_systemd() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let calls = dir.path().join("calls");
+    let body = format!("echo \"$*\" >> '{}'\nprintf 'loaded\\n\\nmasked\\n'", calls.display());
+    let systemctl = tool(dir.path(), "systemctl", &body);
+    assert_eq!(kexec_units(Some(&systemctl)).as_deref(), Some("loaded\n\nmasked\n"));
+    let asked = std::fs::read_to_string(&calls).expect("the calls");
+    assert_eq!(asked, "show --property=LoadState --value kexec.target systemd-kexec.service\n");
+    let failing = tool(dir.path(), "failing", "exit 1");
+    assert_eq!(kexec_units(Some(&failing)), None, "a systemctl that failed");
+    assert_eq!(kexec_units(None), None, "no systemctl");
 }
 
 #[test]
