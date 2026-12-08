@@ -29,11 +29,11 @@
 //! The report proves that the guard ran then. `activate` keeps the started
 //! guard and looks at it twice more ([`alive`]): right before the load,
 //! where a guard that has ended or that a signal stopped refuses the entry
-//! with nothing loaded, and right before the reboot call, where it refuses
-//! the entry and unloads, or powers off when the unload fails. A guard
-//! killed (by root or the OOM killer) or stopped by a signal after its
-//! report is caught at the next of those looks; after the last one nothing
-//! looks at it again. A guard that root holds without a signal (under a
+//! with nothing loaded, and right before the reboot call, after the load,
+//! where it powers off, and unloads first, since no guard is left to see the
+//! image. A guard killed (by root or the OOM killer) or stopped by a signal
+//! after its report is caught at the next of those looks; after the last one
+//! nothing looks at it again. A guard that root holds without a signal (under a
 //! tracer, or in a frozen cgroup) reads as running. nails-enter's `guard`
 //! names what each leaves.
 //!
@@ -52,7 +52,7 @@
 //! that unloads on its own, and the entry ends in one of three ways: during
 //! the load that unload fails (the load holds the kernel's lock) and the
 //! guard powers off; after the load and before the last look, that look
-//! refuses once the guard has ended; after the last look, or while the
+//! powers off once the guard has ended; after the last look, or while the
 //! guard has unloaded and not yet ended, the reboot finds no image and is a
 //! plain one (logind, and systemd-shutdown after it, fall back to it), with
 //! nothing loaded.

@@ -35,6 +35,10 @@
 //!      awaited, the operator's shells killed, the guard looked at, the final
 //!      load, every network function let go, the shells killed again, the
 //!      guard looked at again, and logind asked for the reboot that kexecs.
+//!      Up to the final load a way out refuses and the decoy keeps running;
+//!      from the final load on every way out is the kexec or a power-off,
+//!      since the running kernel may hold the keys by then and an unload
+//!      wipes nothing.
 //! - `activate --cancel` unloads a kernel left loaded.
 //! - `deactivate` asks systemd to power off; `emergency` powers off at once
 //!   after a sync bounded to about a second ([`power`]).
