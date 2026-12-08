@@ -1233,6 +1233,52 @@ fn a_decoy_filesystem_whose_device_cannot_be_found_is_refused() {
 }
 
 #[test]
+fn a_hidden_filesystem_straight_on_a_decoy_disk_is_refused_before_the_fence_goes_up() {
+    // The hidden volume an ext4 straight on vda3, a partition of the decoy's
+    // disk, with no mapping between, and a second mount of it below the
+    // hidden root. The whole disk's read-only flag would cover vda3 too.
+    let fake = Fake::new();
+    let mut mounts = decoy_table("252:3");
+    mounts.extend(parse_mountinfo(
+        "8 5 252:3 /sub /mnt/data/sub rw - ext4 /nonexistent/vda3 rw\n",
+    ));
+    let spec = spec_of(&fake, &mounts);
+    assert!(spec.kept_devices.is_empty(), "{:?}", spec.kept_devices);
+    assert_eq!(spec.kept_superblocks, vec!["252:3".to_string()]);
+    // Never made read-only by the fence, though its device is fenced.
+    let fenced = targets(&spec, &mounts, &fake.sys);
+    assert!(fenced.rules.block.contains(&dev("252:3")));
+    assert!(fenced.superblocks.iter().all(|sb| sb.sb_dev != "252:3"));
+    let kernel = Mock::default();
+    let (checked, switched) = refusals(&fake, &mounts, &kernel);
+    let checked = checked.expect("activation refuses it");
+    assert!(
+        checked.contains("the hidden volume's filesystem 252:3 (ext4) at /mnt/data lies straight"),
+        "{checked}"
+    );
+    assert_eq!(checked.matches("252:3").count(), 1, "named once: {checked}");
+    let switched = switched.expect("the switch refuses it");
+    assert!(
+        switched.contains("(hidden storage): 252:3 (ext4) at /mnt/data lies straight"),
+        "{switched}"
+    );
+    assert!(
+        kernel.log().is_empty(),
+        "the switch put up {:?}",
+        kernel.log()
+    );
+    // Behind a mapping of its own on the same partition, or straight on a
+    // disk the decoy does not mount, the hidden volume enters.
+    for hidden in ["253:1", "252:16"] {
+        assert_eq!(
+            refusals(&fake, &decoy_table(hidden), &Mock::default()),
+            (None, None),
+            "{hidden}"
+        );
+    }
+}
+
+#[test]
 fn a_filesystem_on_a_fenced_device_still_read_write_after_the_fence_ends_the_switch() {
     let fake = Fake::new();
     // The ESP's superblock read-only already, by its options; the kernel
