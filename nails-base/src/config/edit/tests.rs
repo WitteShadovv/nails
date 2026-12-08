@@ -571,6 +571,32 @@ mask_inherited = [
     assert_eq!(text, "[persona]\n# the sync client\n# its unit\n");
 }
 
+/// An inline table may run over lines, with a comment even between a key and
+/// its `=` or between the `=` and the value. A removed key's comments go
+/// before the key written next, the last part of a dotted one, or before the
+/// closing brace.
+#[test]
+fn a_key_removed_from_an_inline_table_keeps_every_comment() {
+    let before = "\
+persona = { mode = # before the value
+  \"shared-home\", mask_inherited # before the sign
+  = [\"a\"], extra.kept = 1 } # inline
+";
+    let text = edited(before, &[unset("persona.mode")]);
+    assert_eq!(
+        text,
+        "persona = { # before the value\n mask_inherited # before the sign\n  = [\"a\"], extra.kept = 1 } # inline\n"
+    );
+    assert_eq!(sorted_comments(&text), sorted_comments(before));
+    let both = [unset("persona.mode"), unset("persona.mask_inherited")];
+    let text = edited(before, &both);
+    assert_eq!(
+        text,
+        "persona = { # before the value\n # before the sign\n extra.kept = 1 } # inline\n"
+    );
+    assert_eq!(sorted_comments(&text), sorted_comments(before));
+}
+
 #[test]
 fn keys_the_writer_does_not_know_stay_where_they_are() {
     // Unknown keys are the loader's to refuse; the edit itself keeps them.
