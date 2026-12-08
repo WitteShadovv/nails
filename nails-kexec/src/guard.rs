@@ -6,8 +6,10 @@
 //! that no hangup of the terminal reaches it, and with no descriptor of
 //! `activate`'s but the write end of a pipe made for its report alone, so it
 //! holds no key. It watches logind as nails-enter's `guard` decides, with
-//! SIGTERM read and SIGHUP and SIGINT ignored, and powers off when an unload
-//! fails or leaves an image loaded.
+//! SIGTERM read and SIGHUP and SIGINT ignored, and powers off when it stops
+//! with a kernel loaded: the shutdown that would boot the image is not
+//! under way, and an unload would leave the image's keys in free memory.
+//! It unloads only when the power-off returned ([`ended`]).
 //!
 //! `activate` loads nothing until the guard has reported in ([`start`]):
 //! once its signal handling is in place ([`signals`]) and it leads a process
@@ -32,13 +34,13 @@
 //! with nothing loaded, and right before the reboot call, after the load,
 //! where it powers off, and unloads first, since no guard is left to see the
 //! image. A guard killed (by root or the OOM killer) or stopped by a signal
-//! after its report is caught at the next of those looks; after the last one
-//! nothing looks at it again. A guard that root holds without a signal (under a
-//! tracer, or in a frozen cgroup) reads as running. nails-enter's `guard`
-//! names what each leaves.
+//! after its report is caught at the next of those looks; after the last
+//! one nothing looks at it again. A guard that root holds without a signal
+//! (under a tracer, or in a frozen cgroup) reads as running. nails-enter's
+//! `guard` names what each leaves.
 //!
 //! The guard's ten seconds are a budget for `activate`. An unarmed guard
-//! unloads and ends at its first look that begins
+//! stops at its first look that begins
 //! [`ARM_WITHIN`](nails_enter::guard::ARM_WITHIN) or more after its start
 //! and sees no shutdown; a look that sees the shutdown arms it, early or
 //! late. So everything from the guard's start to the reboot call (the
@@ -49,26 +51,25 @@
 //! (`nix/kexec-tests`), and `activate` ignores the terminal's stop signals
 //! so that the terminal cannot hold it up between two steps
 //! ([`crate::Cancel`]). A step that overran the budget would meet a guard
-//! that unloads on its own, and the entry ends in one of three ways: during
-//! the load that unload fails (the load holds the kernel's lock) and the
-//! guard powers off; after the load and before the last look, that look
-//! powers off once the guard has ended; after the last look, or while the
-//! guard has unloaded and not yet ended, the reboot finds no image and is a
-//! plain one (logind, and systemd-shutdown after it, fall back to it), with
-//! nothing loaded.
+//! that stops on its own, and the entry ends in one of two ways, neither of
+//! them a session. A guard that stops with no kernel loaded ends, and
+//! `activate` sees that at its next look: before the load it refuses with
+//! nothing loaded, and after it it powers off. A guard that stops with the
+//! kernel loaded powers off itself. There is no plain reboot with the keys
+//! in free memory any more: the guard sends no unload under a live image.
 //!
 //! What it sees ([`seen`]) starts from systemd's own state: a system that is
 //! stopping is shutting down, whatever logind still answers. logind is
 //! stopped early in the shutdown, often before the guard's next look after
 //! the reboot call, and the operator's session, the guard's among it, gets
-//! SIGTERM about then; read alone, either would unload the image the
-//! shutdown is about to boot. So a stopping system arms the guard, and a
-//! SIGTERM while systemd reports stopping is the shutdown stopping the
-//! session: the guard leaves in that look, without an unload, armed before
-//! or not, so the session's stop need not wait out its timeout. Only while
-//! systemd does not report stopping does a SIGTERM count as one before the
-//! shutdown (it unloads unless the guard is armed), and logind's
-//! `PreparingForShutdown` decide.
+//! SIGTERM about then; read alone, either would stop the guard and power
+//! off the machine the shutdown is about to take into the image. So a
+//! stopping system arms the guard, and a SIGTERM while systemd reports
+//! stopping is the shutdown stopping the session: the guard leaves in that
+//! look, armed before or not, so the session's stop need not wait out its
+//! timeout. Only while systemd does not report stopping does a SIGTERM
+//! count as one before the shutdown (it stops the guard unless the guard is
+//! armed), and logind's `PreparingForShutdown` decide.
 //!
 //! Each look ([`look`]) reads the SIGTERM flag before it asks systemd for
 //! its state. The shutdown's own stop of the session sends its SIGTERM only
@@ -78,7 +79,8 @@
 //! the flag read is seen in the next look, again with `stopping`. Read the
 //! other way round, a SIGTERM that came while `systemctl` was still
 //! answering would meet the `running` it answered before the shutdown
-//! began, and unload the image the shutdown is about to boot.
+//! began, and power off the machine the shutdown is about to take into the
+//! image.
 //!
 //! That order rests on the shutdown's own SIGTERM. A SIGTERM can come from
 //! elsewhere too: from logind stopping the session (with
@@ -87,13 +89,13 @@
 //! scope; and a state query that fails or overruns its budget reports no
 //! state at all. For such a SIGTERM the state need not say `stopping`, and
 //! when it does not, the SIGTERM reads as [`Seen::Term`]: an unarmed guard
-//! unloads, and an armed one, which saw the shutdown under way before,
-//! leaves (nails-enter's `guard` names where that falls short). `activate`
+//! stops, and an armed one, which saw the shutdown under way before, leaves
+//! (nails-enter's `guard` names where that falls short). `activate`
 //! refuses up front to run where such a SIGTERM is sure to come: in a unit
 //! that stops once the shell it was started from ends, and in a login whose
 //! programs logind ends ([`crate::checks`]).
 
-use crate::power::{self, Real};
+use crate::power::{self, Power, Real};
 use nails_enter::guard::{self, End, Seen};
 use nails_enter::{load, logind, memfd};
 use nails_teardown::whole_root::tools;
@@ -128,8 +130,8 @@ pub fn spawn() -> io::Result<Child> {
 /// Whether the started `guard` still runs, as far as its parent sees: it
 /// has not ended, and no signal has stopped it. A guard that ended is
 /// reaped here if it was not before, and reads as ended from then on; one a
-/// signal stopped (SIGSTOP, from root) cannot unload, so it counts as gone
-/// too. An error reads as gone. The stop is looked at without taking it
+/// signal stopped (SIGSTOP, from root) cannot power off, so it counts as
+/// gone too. An error reads as gone. The stop is looked at without taking it
 /// (`WNOWAIT`), and only while the guard is unreaped, so its pid is still
 /// the guard's. What a parent does not see reads as running: a stop under a
 /// tracer, a zombie its tracer has not reaped, a guard in a frozen cgroup;
@@ -227,16 +229,21 @@ pub fn report_in() -> io::Result<()> {
     reported.and(replaced)
 }
 
+/// Whether a kernel is loaded now.
+fn image() -> io::Result<bool> {
+    load::loaded(Path::new(load::KEXEC_LOADED))
+}
+
 /// The guard's run, from its start: how it ended.
 pub fn run() -> End {
     // Without its signal handling a signal could end it with the image
     // loaded. It reports nothing then, so `activate` loads none.
     let Ok(term) = signals() else {
-        return unload_or_power_off();
+        return ended(guard::stop(image), &Real, load::unload);
     };
     let start = Instant::now();
     // Unreported, `activate` refuses with nothing loaded, and the watch
-    // unloads whatever is loaded unless a shutdown comes: watching is safe
+    // ends with nothing loaded unless a shutdown comes: watching is safe
     // either way.
     match report_in() {
         Ok(()) | Err(_) => {}
@@ -252,15 +259,20 @@ pub fn run() -> End {
             || busctl.as_deref().and_then(logind::preparing_for_shutdown),
         )
     };
-    let end = guard::watch(
-        each,
-        load::unload,
-        || load::loaded(Path::new(load::KEXEC_LOADED)),
-        || start.elapsed(),
-        || std::thread::sleep(guard::POLL),
-    );
+    let end = guard::watch(each, image, || start.elapsed(), || std::thread::sleep(guard::POLL));
+    ended(end, &Real, load::unload)
+}
+
+/// What the guard does once its watch ended with `end`: for
+/// [`End::PowerOff`] it powers off, and unloads only when the power-off
+/// returned ([`power::off_then_unload`]); for the other ends, nothing.
+pub fn ended<P: Power + Clone + Send + 'static>(
+    end: End,
+    power: &P,
+    unload: impl FnOnce() -> io::Result<()>,
+) -> End {
     if end == End::PowerOff {
-        power::panic_off(&Real);
+        power::off_then_unload(power, unload);
     }
     end
 }
@@ -292,17 +304,6 @@ pub fn seen(term: bool, state: Option<&str>, logind: impl FnOnce() -> Option<boo
     match logind() {
         Some(preparing) => Seen::Preparing(preparing),
         None => Seen::NoAnswer,
-    }
-}
-
-/// Unload at once; power off when that fails.
-fn unload_or_power_off() -> End {
-    match load::unload().and_then(|()| load::loaded(Path::new(load::KEXEC_LOADED))) {
-        Ok(false) => End::Unloaded,
-        Ok(true) | Err(_) => {
-            power::panic_off(&Real);
-            End::PowerOff
-        }
     }
 }
 

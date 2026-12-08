@@ -123,7 +123,7 @@ impl Cancel {
     /// terminal cannot stop `activate` between two steps: stopped after the
     /// guard's start (the operator's Ctrl-Z before the shells are killed,
     /// then `fg` later), it could go on past the guard's ten seconds, when
-    /// an unarmed guard has unloaded and ended. Nothing in `activate` stops
+    /// an unarmed guard has stopped watching. Nothing in `activate` stops
     /// itself or waits to be stopped. Its question to the operator then
     /// reads no answer from the background, where it would have stopped,
     /// and the entry refuses; the programs it starts (the guard, its tools)

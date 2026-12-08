@@ -109,9 +109,9 @@ driver turning bus mastering on and its first reset of the card
 go, shows such writes.
 
 Every flow cell's entry also times the unload guard's budget: an unarmed
-guard unloads at its first look that begins ten seconds or more after its
-start and sees no shutdown, so `activate` must ask for the reboot well
-inside that. A watch started before the cut looks for the guard every 50 ms
+guard stops at its first look that begins ten seconds or more after its
+start and sees no shutdown, and with the kernel loaded it powers the decoy
+off, so `activate` must ask for the reboot well inside that. A watch started before the cut looks for the guard every 50 ms
 and, once it finds it running, writes a mark to the kernel log with the
 guard's start time (from its `stat`) and the uptime then; a second watch
 marks the first `stopping` that `systemctl is-system-running` answers,

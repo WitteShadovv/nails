@@ -4,12 +4,13 @@
 //! The end of `activate`, once the volume is closed and the configuration
 //! with the keys is in the RAM disk, in this order:
 //!
-//! 1. the unload guard starts, a process of its own that unloads the kernel
-//!    unless logind begins the shutdown within ten seconds, and reports in:
-//!    `activate` goes on only once it holds the guard's proof of life
-//!    (running, in a process group of its own, with its signal handling in
-//!    place; see [`crate::guard`]), and refuses with nothing loaded when the
-//!    guard died first, did not report in time, or did not start;
+//! 1. the unload guard starts, a process of its own that powers the machine
+//!    off when a kernel is loaded and the shutdown that boots it is not
+//!    under way within ten seconds, and reports in: `activate` goes on only
+//!    once it holds the guard's proof of life (running, in a process group
+//!    of its own, with its signal handling in place; see [`crate::guard`]),
+//!    and refuses with nothing loaded when the guard died first, did not
+//!    report in time, or did not start;
 //! 2. the operator's interactive shells are killed with SIGKILL, the newest
 //!    first, so that none writes its history at the shutdown's SIGHUP (the
 //!    kept history check holds only because of this);

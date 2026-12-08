@@ -38,16 +38,11 @@ const LOOKS: usize = 10_000;
 type Look = (bool, Option<&'static str>, Option<bool>);
 
 /// Run the guard over the looks of `script`, one per [`POLL`], through
-/// [`seen`] and the guard's own [`watch`], with an unload that only records
-/// that it was asked. Past the script, logind does not answer; past
-/// [`LOOKS`] looks, the test fails.
-fn watched(
-    script: &[Look],
-    unload: io::Result<()>,
-    loaded: io::Result<bool>,
-) -> (End, usize, bool) {
+/// [`seen`] and the guard's own [`watch`], with `loaded` for what
+/// `kexec_loaded` reads when the guard stops. Past the script, logind does
+/// not answer; past [`LOOKS`] looks, the test fails.
+fn watched(script: &[Look], loaded: io::Result<bool>) -> (End, usize) {
     let at = Cell::new(0usize);
-    let unloaded = Cell::new(false);
     let end = watch(
         || {
             assert!(at.get() < LOOKS, "the guard never ended");
@@ -56,15 +51,11 @@ fn watched(
             at.set(at.get() + 1);
             seen(term, state, || logind)
         },
-        || {
-            unloaded.set(true);
-            unload
-        },
         || loaded,
         || POLL * u32::try_from(at.get()).expect("a count"),
         || {},
     );
-    (end, at.get(), unloaded.get())
+    (end, at.get())
 }
 
 const RUNNING: Look = (false, Some("running"), Some(false));
@@ -74,7 +65,7 @@ const STOPPING_TERM: Look = (true, Some("stopping"), None);
 /// The race the flow cell met: the reboot asked, logind stopped before the
 /// guard looked, then the session's SIGTERM. The guard arms on systemd's
 /// state and leaves on the SIGTERM, however late it looks, and never
-/// unloads.
+/// stops, though the image is loaded.
 #[test]
 fn a_shutdown_that_stops_logind_before_the_first_look_keeps_the_image() {
     let early = Duration::from_millis(300);
@@ -83,68 +74,123 @@ fn a_shutdown_that_stops_logind_before_the_first_look_keeps_the_image() {
     assert_eq!(decide(armed, early, seen(true, Some("stopping"), never)), (true, Act::Leave));
     let late = ARM_WITHIN + Duration::from_secs(5);
     assert_eq!(decide(armed, late, seen(true, Some("stopping"), never)), (true, Act::Leave));
-    // Read alone, logind's silence and the SIGTERM would have unloaded.
-    assert_eq!(decide(false, late, Seen::NoAnswer), (false, Act::Unload));
-    assert_eq!(decide(false, early, Seen::Term), (false, Act::Unload));
-    assert_eq!(
-        watched(&[RUNNING, STOPPING, STOPPING_TERM], Ok(()), Ok(false)),
-        (End::Left, 3, false)
-    );
+    // Read alone, logind's silence and the SIGTERM would have stopped it,
+    // and with the image loaded the machine would have powered off.
+    assert_eq!(decide(false, late, Seen::NoAnswer), (false, Act::Stop));
+    assert_eq!(decide(false, early, Seen::Term), (false, Act::Stop));
+    assert_eq!(watched(&[RUNNING, STOPPING, STOPPING_TERM], Ok(true)), (End::Left, 3));
 }
 
 /// The session's SIGTERM, and systemd stopping, both before the guard's
 /// first look: it arms and leaves in that one look, early or late.
 #[test]
 fn the_sessions_sigterm_during_the_shutdown_leaves_at_once() {
-    assert_eq!(watched(&[STOPPING_TERM], Ok(()), Ok(false)), (End::Left, 1, false));
+    assert_eq!(watched(&[STOPPING_TERM], Ok(true)), (End::Left, 1));
     for elapsed in [Duration::ZERO, ARM_WITHIN, ARM_WITHIN * 3] {
         let decided = decide(false, elapsed, seen(true, Some("stopping"), never));
         assert_eq!(decided, (true, Act::Leave), "{elapsed:?}");
     }
     let waiting = vec![STOPPING; 150];
     let script = [waiting.as_slice(), &[STOPPING_TERM]].concat();
-    assert_eq!(watched(&script, Ok(()), Ok(false)), (End::Left, 151, false));
+    assert_eq!(watched(&script, Ok(true)), (End::Left, 151));
 }
 
 /// A SIGTERM while systemd is not stopping and the guard is not armed
-/// unloads, whatever logind would have said.
+/// stops the guard, whatever logind would have said, and so does no arming
+/// in time: with no image loaded it ends, with one loaded it powers off.
 #[test]
-fn before_the_shutdown_a_sigterm_or_no_arming_unloads() {
-    assert_eq!(decide(false, Duration::ZERO, seen(true, Some("running"), never)).1, Act::Unload);
+fn before_the_shutdown_a_sigterm_or_no_arming_stops() {
+    assert_eq!(decide(false, Duration::ZERO, seen(true, Some("running"), never)).1, Act::Stop);
     let late = ARM_WITHIN;
-    assert_eq!(decide(false, late, seen(false, Some("running"), || Some(false))).1, Act::Unload);
+    assert_eq!(decide(false, late, seen(false, Some("running"), || Some(false))).1, Act::Stop);
     for state in [Some("running"), Some("degraded"), Some("starting"), None] {
         let script = [RUNNING, (true, state, Some(true))];
-        assert_eq!(watched(&script, Ok(()), Ok(false)), (End::Unloaded, 2, true), "{state:?}");
+        assert_eq!(watched(&script, Ok(false)), (End::Clean, 2), "{state:?}");
+        assert_eq!(watched(&script, Ok(true)), (End::PowerOff, 2), "{state:?}");
     }
     let script = vec![RUNNING; 200];
-    assert_eq!(watched(&script, Ok(()), Ok(false)), (End::Unloaded, 101, true));
+    assert_eq!(watched(&script, Ok(false)), (End::Clean, 101));
+    assert_eq!(watched(&script, Ok(true)), (End::PowerOff, 101));
 }
 
-/// Armed by a stopping system, the guard unloads once systemd no longer
+/// Armed by a stopping system, the guard stops once systemd no longer
 /// reports stopping and logind reports no shutdown: the shutdown was
-/// cancelled or failed.
+/// cancelled or failed, and the image it would have booted is still loaded,
+/// so the machine powers off.
 #[test]
-fn an_armed_guard_unloads_when_logind_reports_the_shutdown_gone() {
+fn an_armed_guard_powers_off_when_logind_reports_the_shutdown_gone() {
     let script = [STOPPING, STOPPING, (false, Some("running"), Some(false))];
-    assert_eq!(watched(&script, Ok(()), Ok(false)), (End::Unloaded, 3, true));
+    assert_eq!(watched(&script, Ok(true)), (End::PowerOff, 3));
+    assert_eq!(watched(&script, Ok(false)), (End::Clean, 3));
     let script = [(false, Some("running"), Some(true)), (false, Some("degraded"), Some(false))];
-    assert_eq!(watched(&script, Ok(()), Ok(false)), (End::Unloaded, 2, true));
+    assert_eq!(watched(&script, Ok(true)), (End::PowerOff, 2));
 }
 
-/// Every way to an unload powers off when the unload fails, or leaves an
-/// image loaded, or its result cannot be read.
+/// Every way to a stop powers off when the guard cannot read whether a
+/// kernel is loaded.
 #[test]
-fn every_failed_unload_powers_off() {
+fn a_stop_that_cannot_read_the_loaded_flag_powers_off() {
     let cancelled = vec![STOPPING, (false, Some("running"), Some(false))];
     let sigterm = vec![(true, Some("running"), None)];
     for script in [cancelled, sigterm, vec![RUNNING; 101]] {
-        let busy = watched(&script, Err(io::Error::other("busy")), Ok(false));
-        assert_eq!(busy, (End::PowerOff, script.len(), true), "{script:?}");
-        assert_eq!(watched(&script, Ok(()), Ok(true)).0, End::PowerOff, "{script:?}");
-        let unreadable = watched(&script, Ok(()), Err(io::Error::other("unreadable")));
-        assert_eq!(unreadable.0, End::PowerOff, "{script:?}");
+        let unreadable = watched(&script, Err(io::Error::other("unreadable")));
+        assert_eq!(unreadable, (End::PowerOff, script.len()), "{script:?}");
     }
+}
+
+/// The guard's read of whether a kernel is loaded is the kernel's own flag,
+/// read as nails-enter's `load` reads it, and nothing else: a read of a
+/// file, with no kexec call. On a test machine nothing is loaded, so the
+/// read says so.
+#[test]
+fn the_guards_read_says_what_kexec_loaded_says() {
+    let flag = load::loaded(Path::new(load::KEXEC_LOADED));
+    assert_eq!(image().ok(), flag.ok());
+}
+
+/// A machine that records its power-off, for [`ended`].
+#[derive(Clone, Default)]
+struct Off(Arc<std::sync::Mutex<Vec<&'static str>>>);
+
+impl Off {
+    fn acts(&self) -> Vec<&'static str> {
+        self.0.lock().expect("the acts").clone()
+    }
+}
+
+impl Power for Off {
+    fn sync(&self) {
+        self.0.lock().expect("the acts").push("sync");
+    }
+    fn power_off(&self) -> io::Error {
+        self.0.lock().expect("the acts").push("power-off");
+        io::Error::other("fake")
+    }
+}
+
+/// The guard powers off for [`End::PowerOff`] alone, and sends its unload
+/// only after a power-off that returned: never before it, and never for
+/// another end.
+#[test]
+fn the_guard_powers_off_first_and_unloads_only_when_that_returned() {
+    for end in [End::Left, End::Clean] {
+        let off = Off::default();
+        let acts = off.0.clone();
+        let unload = move || {
+            acts.lock().expect("the acts").push("unload");
+            Ok(())
+        };
+        assert_eq!(ended(end, &off, unload), end);
+        assert!(off.acts().is_empty(), "{end:?}: {:?}", off.acts());
+    }
+    let off = Off::default();
+    let acts = off.0.clone();
+    let unload = move || {
+        acts.lock().expect("the acts").push("unload");
+        Err(io::Error::other("busy"))
+    };
+    assert_eq!(ended(End::PowerOff, &off, unload), End::PowerOff);
+    assert_eq!(off.acts(), ["sync", "power-off", "unload"]);
 }
 
 #[test]
@@ -178,18 +224,13 @@ fn a_look_reads_the_flag_then_the_state_then_logind() {
 
 /// A guard whose first state query answers `first` and, while `systemctl`
 /// is still running, gets the shutdown's SIGTERM; every later query answers
-/// `stopping`. `state_first` reads the flag after the state, as the guard
-/// once did. Returns how it ended, whether it unloaded, and how many state
+/// `stopping`. The image is loaded. `state_first` reads the flag after the
+/// state, as the guard once did. Returns how it ended and how many state
 /// queries it made.
-fn sigterm_during_the_query(
-    first: &str,
-    logind: Option<bool>,
-    state_first: bool,
-) -> (End, bool, usize) {
+fn sigterm_during_the_query(first: &str, logind: Option<bool>, state_first: bool) -> (End, usize) {
     let term = Cell::new(false);
     let queries = Cell::new(0usize);
     let paused = Cell::new(0u32);
-    let unloaded = Cell::new(false);
     let state = || {
         assert!(queries.get() < LOOKS, "the guard never ended");
         queries.set(queries.get() + 1);
@@ -208,15 +249,11 @@ fn sigterm_during_the_query(
                 look(|| term.get(), state, || logind)
             }
         },
-        || {
-            unloaded.set(true);
-            Ok(())
-        },
-        || Ok(false),
+        || Ok(true),
         || POLL * paused.get(),
         || paused.set(paused.get() + 1),
     );
-    (end, unloaded.get(), queries.get())
+    (end, queries.get())
 }
 
 /// The shutdown begins during a look: PID 1 answers, and the session's
@@ -224,27 +261,28 @@ fn sigterm_during_the_query(
 /// query, is still clear: the guard waits (armed when the answer was
 /// `stopping` or logind's `true`), sees the SIGTERM with `stopping` in the
 /// next look, and leaves. Whatever PID 1 and logind answered, it never
-/// unloads.
+/// stops.
 #[test]
-fn a_sigterm_that_lands_during_the_state_query_never_unloads() {
+fn a_sigterm_that_lands_during_the_state_query_never_stops_the_guard() {
     for first in ["stopping", "running", "degraded"] {
         for logind in [None, Some(true), Some(false)] {
             let ended = sigterm_during_the_query(first, logind, false);
-            assert_eq!(ended, (End::Left, false, 2), "{first} {logind:?}");
+            assert_eq!(ended, (End::Left, 2), "{first} {logind:?}");
         }
     }
 }
 
 /// Why the flag comes first: read after the state, the same SIGTERM meets
 /// the `running` PID 1 answered before the shutdown began, and the guard
-/// unloads the image the shutdown is about to boot.
+/// stops and powers off the machine the shutdown is about to take into the
+/// image.
 #[test]
-fn read_after_the_state_the_same_sigterm_would_have_unloaded() {
+fn read_after_the_state_the_same_sigterm_would_have_powered_off() {
     for logind in [None, Some(true), Some(false)] {
         let ended = sigterm_during_the_query("running", logind, true);
-        assert_eq!(ended, (End::Unloaded, true, 1), "{logind:?}");
+        assert_eq!(ended, (End::PowerOff, 1), "{logind:?}");
     }
-    assert_eq!(sigterm_during_the_query("stopping", None, true), (End::Left, false, 1));
+    assert_eq!(sigterm_during_the_query("stopping", None, true), (End::Left, 1));
 }
 
 /// A fake guard: the shell script `body`, in a directory of its own.
