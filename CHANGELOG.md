@@ -2631,30 +2631,30 @@ of this changelog for that version becomes the release notes word for word, and
   device left out), turns discard off on them, makes efivarfs and pstore read-only, and attaches a
   device-cgroup program to the root cgroup that denies every open of those devices, of the sg, bsg
   and NVMe controller and generic nodes of their hardware (an NVMe multipath head's through its
-  paths; every sg node where a fenced disk is a SCSI device) and of `/dev/efi_test` and
-  `/dev/efi_capsule_loader`: raw writes and reads, SG_IO and NVMe passthrough, read-write mounts,
-  `mknod` and swap onto them are refused. A read-only mount of a decoy ext4, XFS or f2fs with its
-  type given still works, since the kernel reuses its live read-only superblock; a btrfs mount scans
-  its devices and is refused. `BLKROSET` alone stops none of a mounted filesystem's,
-  device-mapper's, md's or swap's writes, which the kernel only warns about; the hidden volume's own
-  mapping on a partition of a decoy disk or in the decoy's LUKS or volume group keeps writing for
-  that reason. Activation refuses when no decoy disk is found, when a decoy filesystem's device or
-  an ext4 journal cannot be found, when the decoy mounts a ZFS dataset (its pool writes to its disks
-  on its own) or keeps a filesystem or swap area on a device that leads to no disk the fence can
-  make read-only (a ZFS volume, an nbd or ublk device, a loop device bound to a device node, zram
-  that writes pages back to a device), when the hidden root shares a filesystem with the decoy (a
-  folder or subvolume of a decoy filesystem, or a container file on one, which the session would
-  have to keep writable), when the hidden volume's filesystem lies straight on a partition of a
-  decoy disk with no mapping between (the disk's read-only flag covers it, and a filesystem on a
-  read-only device stops writing parts of itself, XFS its log's unmount record and f2fs its
-  checkpoints), when a stacked device on a decoy disk writes to it on its own past the read-only
-  flag (md, and every device-mapper target but `linear`, `striped` and `crypt`, LVM RAID, mirror,
-  cache, thin and integrity among them, as the kernel's table shows them; bcache, drbd), when a
-  writable loop device is bound to a decoy file, when the kernel's crash store is one the mute does
-  not reach (a `ramoops` console region, which a warm reboot keeps, or a backend other than the EFI
-  one and `ramoops`: ACPI ERST, mtd, a block device), and when the kernel does not load the device
-  program; with the decoy's mounts `noatime` for its reloads, it has PID 1 execute itself again and
-  restarts udevd where either still maps a deleted file (an `ld.so.cache` a package update
+  subsystem, on every kernel; every sg node where a fenced disk is a SCSI device) and of
+  `/dev/efi_test` and `/dev/efi_capsule_loader`: raw writes and reads, SG_IO and NVMe passthrough,
+  read-write mounts, `mknod` and swap onto them are refused. A read-only mount of a decoy ext4, XFS
+  or f2fs with its type given still works, since the kernel reuses its live read-only superblock; a
+  btrfs mount scans its devices and is refused. `BLKROSET` alone stops none of a mounted
+  filesystem's, device-mapper's, md's or swap's writes, which the kernel only warns about; the
+  hidden volume's own mapping on a partition of a decoy disk or in the decoy's LUKS or volume group
+  keeps writing for that reason. Activation refuses when no decoy disk is found, when a decoy
+  filesystem's device or an ext4 journal cannot be found, when the decoy mounts a ZFS dataset (its
+  pool writes to its disks on its own) or keeps a filesystem or swap area on a device that leads to
+  no disk the fence can make read-only (a ZFS volume, an nbd or ublk device, a loop device bound to
+  a device node, zram that writes pages back to a device), when the hidden root shares a filesystem
+  with the decoy (a folder or subvolume of a decoy filesystem, or a container file on one, which the
+  session would have to keep writable), when the hidden volume's filesystem lies straight on a
+  partition of a decoy disk with no mapping between (the disk's read-only flag covers it, and a
+  filesystem on a read-only device stops writing parts of itself, XFS its log's unmount record and
+  f2fs its checkpoints), when a stacked device on a decoy disk writes to it on its own past the
+  read-only flag (md, and every device-mapper target but `linear`, `striped` and `crypt`, LVM RAID,
+  mirror, cache, thin and integrity among them, as the kernel's table shows them; bcache, drbd),
+  when a writable loop device is bound to a decoy file, when the kernel's crash store is one the
+  mute does not reach (a `ramoops` console region, which a warm reboot keeps, or a backend other
+  than the EFI one and `ramoops`: ACPI ERST, mtd, a block device), and when the kernel does not load
+  the device program; with the decoy's mounts `noatime` for its reloads, it has PID 1 execute itself
+  again and restarts udevd where either still maps a deleted file (an `ld.so.cache` a package update
   replaced). A step of the fence that fails at the switch (a stacked device that writes, a hidden
   filesystem straight on a decoy disk, a swap area active on a decoy disk, a filesystem still busy,
   whose holders the reason names, a filesystem of a fenced device still read-write once the fence is

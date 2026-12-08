@@ -670,16 +670,16 @@ until the power-off ends it:
 - a device-cgroup program on the root cgroup denies every open of those
   devices, reading included, and of the character devices that reach the same
   hardware (sg, bsg, the NVMe controllers and their generic nodes, an NVMe
-  multipath head's controllers through its paths; every sg node where a
-  fenced disk is a SCSI device, since sg nodes can appear later): no process
-  can send SCSI (SG_IO) or NVMe commands past the block layer, `mknod` a new
-  node for them, swap onto them or mount them read-write. It needs only
-  `CONFIG_CGROUP_BPF` and a cgroup2 hierarchy, which every supported
-  distribution has; a kernel lockdown would not close these paths. A
+  multipath head's controllers through its subsystem, on every kernel; every
+  sg node where a fenced disk is a SCSI device, since sg nodes can appear
+  later): no process can send SCSI (SG_IO) or NVMe commands past the block
+  layer, `mknod` a new node for them, swap onto them or mount them read-write.
+  It needs only `CONFIG_CGROUP_BPF` and a cgroup2 hierarchy, which every
+  supported distribution has; a kernel lockdown would not close these paths. A
   read-only mount of a decoy ext4, XFS or f2fs with its type given still
   works: the kernel finds the filesystem's live superblock by its device
-  number without opening the device, and that superblock is read-only. A
-  btrfs mount scans its devices and is refused;
+  number without opening the device, and that superblock is read-only. A btrfs
+  mount scans its devices and is refused;
 - efivarfs and pstore are made read-only, and the program denies the
   firmware's own nodes past them (`/dev/efi_test`, `/dev/efi_capsule_loader`);
 - the kernel's crash store is muted. pstore keeps the kernel log of every
