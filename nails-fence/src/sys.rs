@@ -1,9 +1,10 @@
 // SPDX-FileCopyrightText: 2025-2026 WitteShadovv
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! The crate's only `unsafe` code: the device-mapper, block and bpf system
-//! calls, each in one function with one scoped `#[allow(unsafe_code)]` and
-//! the argument that makes it sound, and the layout of `struct dm_ioctl`.
+//! The crate's only `unsafe` code: the device-mapper, block, bpf and
+//! hardware clock system calls, each in one function with one scoped
+//! `#[allow(unsafe_code)]` and the argument that makes it sound, and the
+//! layout of `struct dm_ioctl`.
 //! It also holds the crate's other calls into the kernel that tests cannot
 //! make (the opens of the control node, a cgroup and a probed node) and the
 //! zeroing of secrets, so that every other module is pure: the tests reach
@@ -11,6 +12,7 @@
 
 use crate::dm::Control;
 use crate::program::{Insn, PROGRAM_NAME};
+use crate::rtc::RtcTime;
 use rustix::fd::{AsFd, AsRawFd, BorrowedFd, FromRawFd, OwnedFd};
 use rustix::fs::{Mode, OFlags};
 use rustix::ioctl::{Getter, NoArg, Setter, ioctl, opcode};
@@ -192,6 +194,21 @@ pub fn blk_size(dev: BorrowedFd<'_>) -> io::Result<u64> {
     // through the pointer the Getter passes.
     let size = unsafe { ioctl(dev, Getter::<{ opcode::read::<u64>(BLK, 114) }, u64>::new()) }?;
     Ok(size)
+}
+
+const _: () = assert!(size_of::<RtcTime>() == 36);
+
+/// `RTC_RD_TIME` (`_IOR('p', 0x09, struct rtc_time)`).
+const RTC_RD_TIME: rustix::ioctl::Opcode = opcode::read::<RtcTime>(b'p', 0x09);
+
+/// `RTC_RD_TIME`: the broken-down time of the hardware clock open as `rtc`.
+/// The kernel answers `EINVAL` for a time its `rtc_valid_tm` refuses.
+#[allow(unsafe_code)]
+pub fn rtc_read_time(rtc: BorrowedFd<'_>) -> io::Result<RtcTime> {
+    // SAFETY: RTC_RD_TIME writes one `struct rtc_time`, which `RtcTime` lays
+    // out, through the pointer the Getter passes.
+    let time = unsafe { ioctl(rtc, Getter::<RTC_RD_TIME, RtcTime>::new()) }?;
+    Ok(time)
 }
 
 /// A `#[repr(C)]` prefix of `union bpf_attr` for one `bpf(2)` command. Only

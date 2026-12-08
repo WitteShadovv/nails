@@ -55,6 +55,25 @@ fn a_device_that_is_no_nvme_controller_answers_identify_with_its_error() {
 }
 
 #[test]
+fn the_clock_s_time_is_laid_out_as_the_kernel_writes_it() {
+    assert_eq!(size_of::<RtcTime>(), 36);
+    assert_eq!(offset_of!(RtcTime, tm_mday), 12);
+    assert_eq!(offset_of!(RtcTime, tm_year), 20);
+    assert_eq!(offset_of!(RtcTime, tm_isdst), 32);
+    // _IOR('p', 0x09, struct rtc_time), as rtc.h defines RTC_RD_TIME.
+    assert_eq!(RTC_RD_TIME, 0x8024_7009);
+}
+
+#[test]
+fn a_device_that_is_no_clock_answers_the_clock_s_read_with_its_error() {
+    // /dev/null has no ioctl: the kernel's own error, not a time.
+    let null = rustix::fs::open("/dev/null", OFlags::RDONLY | OFlags::CLOEXEC, Mode::empty())
+        .expect("/dev/null");
+    let error = rtc_read_time(null.as_fd()).expect_err("no clock");
+    assert_eq!(error.raw_os_error(), Some(libc::ENOTTY), "{error}");
+}
+
+#[test]
 fn a_user_without_the_right_cannot_empty_the_kernel_log() {
     // Root would empty the log of the machine the tests run on.
     if rustix::process::geteuid().is_root() {
