@@ -88,6 +88,20 @@ disk of the kernel it loads. From there it ends in one of three ways.
   unload the kernel and say why, and that the computer must be switched off by
   hand.
 
+The loaded kernel's RAM disk also carries the hardware clock's reading from
+when `activate` formed it. Its first program, `nails-init`, reads the same
+clock the same way before it loads any other module, opens a disk or uses a
+key, and powers the computer off at once, after a sync of at most a second,
+when the clock reads more than 15 minutes later than that, more than a minute
+earlier, or does not read at all. Its one line on the screen names only the
+stop's number. So a restart into a kernel an entry left loaded, more than 15
+minutes after `activate` formed it, ends in that power-off and not in the
+volume's system. Both readings come from the
+hardware clock (the RTC) and neither from the system clock, so a hardware
+clock kept in local time, as on a computer that also starts Windows, counts as
+one kept in UTC. The 15 minutes are fixed in `nails-init`: nothing read when
+it runs changes them.
+
 The power-off has a price. Unsaved work in the running system is lost, and its
 file systems replay their journals at its next start, which dates an abrupt
 stop. Nothing records why the computer went off: no trace may go to the running
@@ -111,10 +125,17 @@ says to power off with `emergency` if an entry stopped halfway.
 What would stop the restart and can be known before, `activate` refuses before
 the keys are formed. Before its question it refuses a program that blocks a
 shutdown, a masked or missing `kexec.target` or `systemd-kexec.service`, a
-container or another process namespace, and a systemd unit that stops when the
-shell ends. Right after the answer, while the volume is still open, and once
+container or another process namespace, a systemd unit that stops when the
+shell ends, a hardware clock that does not read (`/dev/rtc0`, which another
+program may hold open), and a kernel in the volume without a driver for that
+clock. Right after the answer, while the volume is still open, and once
 more after the close, before the keys are formed, it asks logind again for a
 program that blocks a shutdown and for a shutdown or a sleep that is under way.
+Right before the keys are formed it reads the clock a second time, and refuses
+when it does not read or moved less than the time `activate` measured since
+the first reading, by more than two seconds: a clock that stands, runs slow or
+was set back would make the kernel it loads look younger to `nails-init` than
+it is.
 
 Start `activate` from a login on a console or over ssh, or from a terminal
 window that runs in a scope of its own. `activate` refuses to run in a systemd
@@ -142,10 +163,27 @@ does nothing.
   compressed copy in a zram swap.
 - One kill that takes `activate` and the guard together after the load, as a
   kill of their control group does (systemd-oomd, `systemctl kill`). The kernel
-  stays loaded, and the next restart would boot it. `activate --cancel` or
-  `emergency` powers off. A later `activate` refuses and says so.
+  stays loaded, and a restart within 15 minutes of its forming, by the hardware
+  clock, boots it. A later one ends in `nails-init`'s power-off (above).
+  `activate --cancel` or `emergency` powers off. A later `activate` refuses and
+  says so.
 - The guard killed after `activate`'s last look at it, and a restart that then
   comes to nothing. The kernel stays loaded, as above.
+- What the 15 minutes cannot see. Somebody who sets the hardware clock back
+  before the restart, with root on the running system or in the firmware's
+  setup, makes an old kernel look fresh, and so does a clock that stands or
+  runs slow after `activate` formed the RAM disk. Until the power is cut the keys stay
+  in the running kernel's memory: the 15 minutes act at the restart only, and
+  the loaded kernel starts, on the screen, before `nails-init` powers off.
+- A hardware clock that something sets during the entry's last seconds by more
+  than a minute back or 15 minutes forward, as the running kernel does when an
+  NTP service first corrects a wrong clock (its 11-minute sync), a clock that
+  runs backwards, and a shutdown of the running system that takes longer than
+  15 minutes: the entry ends in the power-off. `activate` checks that the
+  volume's kernel has the clock's driver, not that it reads the same clock
+  through `/dev/rtc0`: a kernel built without that node ends every entry in the
+  power-off, and in one whose first clock is another clock than the running
+  system's, `nails-init` compares the readings of two clocks.
 - A restart into the loaded kernel that fails at its last step. systemd then
   restarts the computer plainly, and a restart does not clear memory.
 - A shutdown that somebody else starts in the last moment before the restart is
@@ -182,7 +220,15 @@ does nothing.
   SIGTERM. The cell `kexec-flow-p1` ends two boots in the decoy's own
   power-off: `activate` killed right after the final load, where the guard
   powers off, and logind's refusal after the load, where `activate` powers off
-  within ten seconds with nothing printed first.
+  within ten seconds with nothing printed first. The cell `kexec-flow-x1` kills
+  `activate` and the guard together right after the final load, through their
+  control group, and restarts the decoy with `systemctl reboot`, which boots
+  the kernel they left: once with the hardware clock moved 20 minutes forward,
+  where `nails-init` must power off with nothing written, and once without,
+  where the volume's system must start. The cell moves the clock instead of
+  waiting, so the 15 minutes it tests are the ones that ship. Three stops of
+  the fence lane give `nails-init` a reading an hour old, one an hour ahead and
+  no driver of the clock, and each must power off with nothing written.
 - Two endings stay with the unit tests of `nails-kexec`, since the harness
   cannot place them without a hook in the binary or a race: a signal during the
   close or between the load and the reboot call (the close takes under a tenth
