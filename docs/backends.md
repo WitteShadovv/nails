@@ -21,8 +21,8 @@ generated mount unit names and the journal. Give the filesystem no label at all
 |---|---|---|
 | **Tested** | LUKS2 + ext4 on a whole block device | Every E2E run: `nix/e2e-tests/lib/hidden-volume.nix` formats a dedicated virtual disk with `cryptsetup luksFormat`, opens it and creates ext4 inside. |
 | **Tested** | VeraCrypt hidden volume, opened with `cryptsetup open --type tcrypt --tcrypt-hidden`, ext4 inside | The VeraCrypt VM test in `nix/e2e-tests/tests/backends/` creates an outer and a hidden VeraCrypt volume with the `veracrypt` console tool, opens the hidden one with `cryptsetup`, runs a session over it and images the decoy root. It runs in every E2E run that rebuilds the tests (each pull request that changes the code, each push to `main`) and nightly. The whole configuration on real hardware was evaluated by hand once. |
-| **Tested** | A directory on a separate local disk, bind-mounted at the hidden root | The `bind-mounted-root` VM test: an ext4 disk that the decoy does not mount or list in its fstab, with a directory of it bound at `/mnt/data`. Unmount the disk's own mount once the directory is bound: while the disk stays mounted elsewhere too, its filesystem is mounted twice, and `check` and activation refuse that (the test checks that `check` does). A bind of a folder of a filesystem the decoy uses is refused (see below). |
-| **Refused** | A folder; a btrfs subvolume or a bind mount of a filesystem the decoy uses; the filesystem the decoy's fstab mounts; a logical volume, a device-mapper mapping, an md array or a loop device stacked on the decoy's storage or swap; an unencrypted image file on a decoy filesystem; a network block device (`nbd`) or a userspace block device (`ublk`), whole or partitioned, anything stacked on one, and a filesystem that keeps its log, journal or another of its devices on one | Not storage of its own: everything written there lands on the decoy's disk. A program serves an `nbd` or `ublk` device, and nothing on this computer shows where it keeps the data, which can be an image file on the decoy's disk. Refused by the attach gate before anything is written (see [the attach gate](threat-model.md#the-attach-gate)); the `preflight-decoy-filesystem` VM test covers the folder, subvolume, bind, image-file, fstab-filesystem and `nbd` cases, an XFS log and an ext4 journal on `nbd` among them. A folder is always refused; `--allow-decoy-storage` turns the other refusals into a warning, for storage you know the decoy does not use, or an `nbd` or `ublk` device you know is served from storage it does not use. Activation still refuses a hidden root on a filesystem the decoy uses (a subvolume or a bind of a folder of it, a container file on it), which the [write fence](threat-model.md#the-write-fence) would have to keep writable for the session; a logical volume or mapping of its own on the decoy's storage is fenced around. A session on such a device also needs its server and connection to survive the soft-reboots, which stop every userspace daemon. |
+| **Tested** | A directory on a separate local disk, bind-mounted at the hidden root | The `bind-mounted-root` VM test: an ext4 disk that the decoy does not mount or list in its fstab, with a directory of it bound at `/mnt/data`. Unmount the disk's own mount once the directory is bound: while the disk stays mounted elsewhere too, its filesystem is mounted twice, and `check` and activation refuse that (the test checks that `check` does). A bind of a folder of a filesystem the decoy uses is refused (see below), and so is a bind of a folder of a filesystem straight on a partition of the decoy's disk, which activation refuses as a hidden filesystem on a decoy disk with no mapping between. |
+| **Refused** | A folder; a btrfs subvolume or a bind mount of a filesystem the decoy uses; the filesystem the decoy's fstab mounts; a logical volume, a device-mapper mapping, an md array or a loop device stacked on the decoy's storage or swap; an unencrypted image file on a decoy filesystem; a network block device (`nbd`) or a userspace block device (`ublk`), whole or partitioned, anything stacked on one, and a filesystem that keeps its log, journal or another of its devices on one | Not storage of its own: everything written there lands on the decoy's disk. A program serves an `nbd` or `ublk` device, and nothing on this computer shows where it keeps the data, which can be an image file on the decoy's disk. Refused by the attach gate before anything is written (see [the attach gate](threat-model.md#the-attach-gate)); the `preflight-decoy-filesystem` VM test covers the folder, subvolume, bind, image-file, fstab-filesystem and `nbd` cases, an XFS log and an ext4 journal on `nbd` among them. A folder is always refused; `--allow-decoy-storage` turns the other refusals into a warning, for storage you know the decoy does not use, or an `nbd` or `ublk` device you know is served from storage it does not use. Activation still refuses a hidden root on a filesystem the decoy uses (a subvolume or a bind of a folder of it), a container file on any disk (the filesystem that holds it is mounted at entry, a drive of its own included) and a filesystem straight on a partition of the decoy's disk, which the [write fence](threat-model.md#the-write-fence) would have to keep writable for the session; a logical volume or mapping of its own on the decoy's storage is fenced around. A session on such a device also needs its server and connection to survive the soft-reboots, which stop every userspace daemon. |
 | **Expected to work** | Any local Linux filesystem that passes the preflight probes (ext4, xfs, btrfs, f2fs) on any other kernel block device, including iSCSI devices | Untested. The preflight probes decide. Network traffic to a remote block device is outside the host-side threat model, and the connection must survive the soft-reboots, which stop every userspace daemon (an iSCSI client among them). |
 | **Unsupported** | NFS, CIFS/SMB, sshfs, 9p, overlays, FUSE filesystems, ZFS datasets and ZFS volumes as the hidden root; FAT, exFAT, NTFS | The attach gate refuses a filesystem that shows no disk it stores its data on (`storage_unjudged`), since where its writes land cannot be told. A ZFS dataset is one: its mount names only its pool, and the gate does not read which disks the pool is on. An image file on such a filesystem is refused the same way, unless the decoy mounts that filesystem at `/` or one of its system folders (`/home`, `/var` and the like) or lists it in its fstab; there an encrypted container only warns, as on a decoy filesystem on an ordinary disk. A ZFS volume (a zvol, `/dev/zd*`) keeps its data in its pool too, so a hidden root on one is refused the same way, whether its filesystem is on the volume itself, on a partition of it or on anything stacked on it, and so is one whose data reaches such a volume any other way: in an image file on a filesystem on it, through a log, journal or other device its filesystem keeps on it, or on a filesystem of the decoy's on it, a bind of a folder of one or the one its fstab mounts at the root included. `--allow-decoy-storage` lifts none of these. A ZFS dataset the decoy mounts elsewhere, or a bind of a folder of one, is refused as the decoy's filesystem instead (see above), which the flag does lift; `hidden-volume` then passes it with the flag's warning only where a line of the decoy's fstab mounts that dataset (NixOS's legacy mount points), as a mount that ZFS makes by the dataset's mountpoint property counts as a second mount (see below). One its fstab mounts at the root is refused as storage that cannot be judged. FAT, exFAT and NTFS cannot host an overlayfs upper layer and are refused by the `upper-fs-capability` preflight check. |
 | **Unsupported** | A VeraCrypt volume made with Argon2id ("Argon2" in the KDF list of VeraCrypt 1.26.29 and newer) | No cryptsetup release can open it yet, so cryptsetup on the decoy cannot unlock it. See [VeraCrypt volumes made with Argon2id](#veracrypt-volumes-made-with-argon2id). |
@@ -71,8 +71,12 @@ Whatever the backend, the filesystem at the hidden root must:
   parts of the container that changed), but activation refuses it, as it
   refuses a root that `--allow-decoy-storage` accepted on a filesystem the
   decoy uses: the [write fence](threat-model.md#the-write-fence) would have to
-  keep that filesystem writable for the whole session. Use a whole device or a
-  partition the decoy does not use. Where that filesystem lies on an
+  keep that filesystem writable for the whole session. Activation refuses a
+  container file on a drive of its own as well, since that drive's
+  filesystem is mounted at entry and the fence counts it as the decoy's: no
+  container file on a disk activates. Use a whole device or a partition,
+  behind LUKS or VeraCrypt where it shares a disk with the decoy. Where that
+  filesystem lies on an
   `nbd` or `ublk` device the container is refused, which the override lifts,
   and where it lies on a ZFS volume it is refused outright. Only root can read
   the loop device's record of where the container file lives, so run `init` and
@@ -393,6 +397,10 @@ the type shows in the partition table either way.
 
 ## Per-backend summary
 
+Activation refuses a hidden volume in a file container: no container file on
+a disk activates (see the file container section below). The column stays for
+`check` and for what a container shows to someone who looks.
+
 | | VeraCrypt file container | VeraCrypt device | LUKS2 |
 |---|---|---|---|
 | **Unlock** | `cryptsetup open --type tcrypt --veracrypt --tcrypt-hidden <file> data` | `cryptsetup open --type tcrypt --veracrypt --tcrypt-hidden /dev/sdX2 data` | `cryptsetup open /dev/sdX2 data` |
@@ -406,6 +414,15 @@ cryptsetup creates a plain kernel dm-crypt mapping with no userspace process
 behind it, which is what the kernel-managed requirement above needs.
 
 ### VeraCrypt hidden volume in a file container
+
+Activation refuses a hidden volume in a file container. The filesystem that
+holds the container is mounted when you activate, whether on the decoy's disk
+or on a drive of its own, so the
+[write fence](threat-model.md#the-write-fence) counts it as the decoy's and
+would have to keep it writable for the whole session. `check` still reads such
+a root, with sudo, and warns. To use a VeraCrypt hidden volume, make it on a
+partition or a whole drive instead (the whole-device section below); what
+follows is for `check` and for containers you open without NAILS.
 
 ```bash
 sudo cryptsetup open --type tcrypt --veracrypt --tcrypt-hidden \
@@ -664,7 +681,9 @@ still to re-open the volume with discards off.
 
 ### Timestamps
 
-A file container is a regular file on the decoy filesystem. Every read-write
+Activation refuses a hidden volume in a file container, so these hazards
+apply to `check` and to containers used without NAILS. A file container is a
+regular file on the decoy filesystem. Every read-write
 session updates its mtime and ctime, and reads can update its atime. A
 container whose timestamps keep moving while nothing on the decoy explains it
 points at use. Restoring mtime with `touch` sets ctime to the current time, and
@@ -683,7 +702,7 @@ way, out of reach of the operating system, and an adversary who images the
 disk more than once can compare the images directly. A journaling filesystem
 can also keep copies of recently changed metadata.
 
-For a decoy on a copy-on-write filesystem or an SSD, prefer a hidden volume on
-a whole device or partition over a file container, and disable automatic
-snapshots (snapper, timeshift, btrbk, zfs auto-snapshot) of any filesystem
-that holds a container.
+For a decoy on a copy-on-write filesystem or an SSD, a hidden volume on a
+whole device or partition avoids all of this, and it is the only kind that
+activates. Disable automatic snapshots (snapper, timeshift, btrbk, zfs
+auto-snapshot) of any filesystem that holds a container you keep.

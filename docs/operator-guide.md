@@ -108,10 +108,15 @@ own storage, and the check says to put it on storage of its own instead. The
 lines only the hidden volume needs still go, and where both kinds are flagged
 the check says both.
 
-An encrypted container file on a decoy filesystem only warns: the filesystem's
-journal and copy-on-write snapshots (btrfs, snapper) can keep old copies of the
-parts of the container that changed. Where that filesystem lies on an `nbd` or
-`ublk` device, the container is refused as one on that device, and where it lies
+An encrypted container file on a decoy filesystem only warns in `check`: the
+filesystem's journal and copy-on-write snapshots (btrfs, snapper) can keep old
+copies of the parts of the container that changed. Activation refuses every
+container file on a disk: the filesystem that holds it is mounted when you
+activate, so the [write fence](threat-model.md#the-write-fence) counts it as
+the decoy's and would have to keep it writable, and that holds for a drive of
+its own too. Put the hidden volume on a partition or a whole drive, behind
+LUKS or VeraCrypt where that drive holds decoy data. Where that filesystem
+lies on an `nbd` or `ublk` device, the container is refused as one on that device, and where it lies
 on a ZFS volume, as one on that volume. `--allow-decoy-storage` (on `init`,
 `activate`, `check` and `discard`) turns the refusal of the decoy's own storage
 into a warning; use it only for storage the gate takes for the decoy's that you
@@ -598,9 +603,8 @@ Keep all of it `root`-owned on the hidden volume.
    entry of an activation that builds a hidden NixOS system had begun, a
    second line follows:
    `Anything already built stays on the hidden volume for the next activation.`
-   Where the gate warned about the hidden root, as it does for an encrypted
-   container file on a decoy filesystem, the activation's writes went to that
-   storage, and the notice says only that they stay:
+   Where the gate warned about the hidden root, the activation's writes went to
+   that storage, and the notice says only that they stay:
    `Activation cancelled. What it wrote to the hidden volume stays there.` On
    storage you allowed with `--allow-decoy-storage`, it says that what the
    activation wrote there stays.
@@ -2510,8 +2514,8 @@ decoy's, or do not route it through Tor.
 
 SSDs distribute writes and keep spare blocks, so `shred`/`truncate`/`wipe` on an
 SSD are mostly ineffective and old data can survive in remapped cells. Use
-full-disk encryption so wear-levelled blocks are encrypted, prefer a whole-device
-or partition hidden volume over a file container, and **never enable TRIM/discard
+full-disk encryption so wear-levelled blocks are encrypted, use a whole-device
+or partition hidden volume (a file container does not activate), and **never enable TRIM/discard
 on, or `fstrim` through, a volume that contains a hidden volume** — discards
 destroy or expose it.
 
@@ -2524,6 +2528,7 @@ Across all setups:
   never mount with `-o discard`, never `fstrim` the outer or hidden volume.
 - **File containers expose timestamps.** Using a container updates its
   mtime/ctime; ctime cannot be restored, so it shows when it was last used.
+  Activation refuses a hidden volume in a file container on any disk.
 - **Do not open a container file for writing during a session** — overlayfs
   copies the whole file up.
 - **Copy-on-write filesystems and SSDs keep old blocks.** Put the hidden volume
