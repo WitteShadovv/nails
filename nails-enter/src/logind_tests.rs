@@ -95,6 +95,22 @@ fn the_blockers_are_asked_of_logind() {
     assert_eq!(blockers(&tool), None, "a busctl that failed");
 }
 
+#[test]
+fn the_sleep_flag_is_asked_of_logind() {
+    for (data, preparing) in [("true", true), ("false", false)] {
+        let dir = tempfile::tempdir().expect("a directory");
+        let (calls, tool) = busctl(dir.path(), &format!("{{\"type\":\"b\",\"data\":{data}}}"), 0);
+        assert_eq!(preparing_for_sleep(&tool), Some(preparing));
+        let asked = std::fs::read_to_string(calls).expect("the calls");
+        let expected =
+            format!("--json=short --timeout=2 get-property {MANAGER_ARGS} PreparingForSleep\n");
+        assert_eq!(asked, expected);
+    }
+    let dir = tempfile::tempdir().expect("a directory");
+    let (_, tool) = busctl(dir.path(), "{\"type\":\"b\",\"data\":false}", 1);
+    assert_eq!(preparing_for_sleep(&tool), None, "a busctl that failed");
+}
+
 fn kill_of(user_processes: bool, only: &[&str], exclude: &[&str]) -> Kill {
     let own = |names: &[&str]| names.iter().map(|name| name.to_string()).collect();
     Kill { user_processes, only: own(only), exclude: own(exclude) }
