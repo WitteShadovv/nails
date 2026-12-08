@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2025-2026 WitteShadovv
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! The unload guard: a process of its own, started from the same memory
+//! The guard: a process of its own, started from the same memory
 //! copy of the program before the final load and holding no key, that
 //! powers the machine off when a kernel is loaded and the shutdown that
 //! kexecs into it is not under way. An image left loaded would turn any

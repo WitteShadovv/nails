@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2025-2026 WitteShadovv
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! The unload guard as a process: `activate` starts it from its own copy in
+//! The guard as a process: `activate` starts it from its own copy in
 //! RAM ([`spawn`]), with the verb `guard`, in a process group of its own, so
 //! that no hangup of the terminal reaches it, and with no descriptor of
 //! `activate`'s but the write end of a pipe made for its report alone, so it

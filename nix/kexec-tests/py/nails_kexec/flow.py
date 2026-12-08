@@ -47,7 +47,7 @@ the guard must power off for (:func:`_killed_after_load`), and logind's
 refusal of the restart, which ``activate`` must power off for itself, before
 it writes a word (:func:`_refused_after_load`).
 
-Every flow cell's entry also marks the unload guard's start and the reboot
+Every flow cell's entry also marks the guard's start and the reboot
 call in the kernel log, and fails when the time between them is not well
 inside the guard's ten seconds (:func:`session.guard_to_reboot`). The
 shutdown stops the entry's scope, or the session cell's login scope, with a
@@ -304,7 +304,7 @@ def _scoped(command: str) -> str:
     ``activate`` from a shell that runs in a service, where it refuses to
     run: a service can stop once the shell it was started from ends. Made
     this way the scope has systemd's default dependencies, so the shutdown
-    stops it with a SIGTERM to every process in it, the unload guard among
+    stops it with a SIGTERM to every process in it, the guard among
     them, as the stop of the session cell's login scope does."""
     return f"systemd-run --scope --quiet {command}"
 
@@ -374,7 +374,7 @@ def _watch_stopping(machine: Any) -> None:
 
 
 def _watch_guard(machine: Any) -> None:
-    """Start the watch that marks the unload guard's start in the kernel
+    """Start the watch that marks the guard's start in the kernel
     log (:data:`session.GUARD`): once it finds the guard running (its
     command line is ``copy guard``), the guard's start time from its
     ``stat`` and the uptime then, both on the clock of ``/proc/uptime``.
@@ -946,13 +946,13 @@ def _refused_after_load(machine: Any, boot: Boot) -> list[str]:
 
 
 def _guard_time(boot: Boot, log: Callable[[str], None], said: str) -> list[str]:
-    """The failures of the time from the unload guard's start to the reboot
+    """The failures of the time from the guard's start to the reboot
     call, which the entry's console shows."""
     try:
         seconds = session.guard_to_reboot(boot.machine.get_console_log().splitlines())
     except session.SessionError as e:
         return [f"the entry's console: {e}"]
-    log(f"{said} the unload guard's start to the reboot call: {seconds:.3f} s")
+    log(f"{said} the guard's start to the reboot call: {seconds:.3f} s")
     return session.judge_guard(seconds)
 
 
