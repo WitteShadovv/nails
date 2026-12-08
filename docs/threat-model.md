@@ -705,29 +705,31 @@ writes pages back to a device; `zram` that writes nothing back, a RAM disk and
 a loop device bound to a file keep their data in RAM or in a file); the hidden
 root shares a filesystem with the decoy (a folder or subvolume of a decoy
 filesystem, which `--allow-decoy-storage` accepts for `check`, or a container
-file on one), which the session would have to keep writable; the hidden
-volume's filesystem lies straight on a partition of a decoy disk, or on the
-whole of one, with no mapping between (the whole disk's read-only flag covers
-that partition too, and a filesystem whose own device reads read-only stops
-writing parts of itself: XFS its log's unmount record, f2fs every checkpoint;
-behind a LUKS or VeraCrypt mapping the volume is left out of the fence); a
-stacked device on a decoy disk that writes to it on its own, whatever its
-read-only flag says: md and LVM RAID (device-mapper's `raid`) write their
-superblocks and bitmaps, with the time of the update, seconds after the last
-write they carried, and so do device-mapper's `mirror`, `cache`, `writecache`,
-`integrity`, `thin-pool` and every other target but `linear`, `striped` and
-`crypt`, bcache and drbd (the device-mapper table is read from the kernel; one
-that cannot be read counts as one that writes); a loop device that may write
-and is bound to a file of a decoy filesystem; a crash store the mute does not
-reach: a `ramoops` console region, which records the kernel log as it is
-written and which a warm reboot keeps; ACPI ERST, where the kernel also writes
-the record of a fatal machine check itself, with its time, past the mute (such
-a machine's decoy needs `erst_disable` on its kernel command line, which turns
-ERST off and leaves pstore the EFI backend); or another backend (mtd, a block
-device), which NAILS has not checked; or the kernel does not load the device
-program for the devices it would deny. Where PID 1 still maps or holds a
-deleted file (an `ld.so.cache` or library a package update replaced, which it
-keeps until it executes itself again) the activation has it do so
+file on one, which is any disk filesystem mounted at entry, a drive of its own
+included, so that no container file on a disk activates), which the session
+would have to keep writable; the hidden volume's filesystem lies straight on a
+partition of a decoy disk, or on the whole of one, with no mapping between
+(the whole disk's read-only flag covers that partition too, and a filesystem
+whose own device reads read-only stops writing parts of itself: XFS its log's
+unmount record, f2fs every checkpoint; behind a LUKS or VeraCrypt mapping the
+volume is left out of the fence); a stacked device on a decoy disk that writes
+to it on its own, whatever its read-only flag says: md and LVM RAID
+(device-mapper's `raid`) write their superblocks and bitmaps, with the time of
+the update, seconds after the last write they carried, and so do
+device-mapper's `mirror`, `cache`, `writecache`, `integrity`, `thin-pool` and
+every other target but `linear`, `striped` and `crypt`, bcache and drbd (the
+device-mapper table is read from the kernel; one that cannot be read counts as
+one that writes); a loop device that may write and is bound to a file of a
+decoy filesystem; a crash store the mute does not reach: a `ramoops` console
+region, which records the kernel log as it is written and which a warm reboot
+keeps; ACPI ERST, where the kernel also writes the record of a fatal machine
+check itself, with its time, past the mute (such a machine's decoy needs
+`erst_disable` on its kernel command line, which turns ERST off and leaves
+pstore the EFI backend); or another backend (mtd, a block device), which NAILS
+has not checked; or the kernel does not load the device program for the
+devices it would deny. Where PID 1 still maps or holds a deleted file (an
+`ld.so.cache` or library a package update replaced, which it keeps until it
+executes itself again) the activation has it do so
 (`systemctl daemon-reexec`), and where udevd does, it restarts udevd; both run
 while the decoy's mounts are `noatime` for the activation's reloads, before
 them, and the decoy's journal records them in the window around the switch.
@@ -749,13 +751,14 @@ What it does not cover:
 
 - **A root user who sets out to undo it.** Detaching the program, clearing the
   flag and remounting read-write take deliberate steps; no stock kernel stops
-  root from taking them. So does a root user who loads a new table into the
-  hidden volume's own mapping that names a decoy device the mapping already
-  holds (device-mapper reuses that open device), and one who sends SCSI
-  commands through the hidden volume's mapping where it is a linear part of a
-  decoy disk (device-mapper passes the command to the whole disk below for a
-  caller with `CAP_SYS_RAWIO`). The fence is against programs that write where
-  they should not, not against the operator.
+  root from taking them. So does a root user who loads a new table into any
+  mapping that already holds a decoy device, the hidden volume's or a fenced
+  one of the decoy's, naming that device (device-mapper reuses the open
+  device, and a reload with a resume gives a mapping its discard limit back),
+  and one who sends SCSI commands through the hidden volume's mapping where it
+  is a linear part of a decoy disk (device-mapper passes the command to the
+  whole disk below for a caller with `CAP_SYS_RAWIO`). The fence is against
+  programs that write where they should not, not against the operator.
 - **A read-write remount of btrfs.** btrfs keeps no block device of its own
   on its superblock, so the kernel's refusal of a read-write remount on a
   read-only device skips it, and btrfs itself only counts the devices it
@@ -764,12 +767,13 @@ What it does not cover:
   `<hidden_volume_root>/root/decoy`) makes it read-write again, and its next
   transaction reaches the disk. A new mount of it, another subvolume
   included, is refused, since that opens the device.
-- **btrfs read repair.** A btrfs that keeps a second copy of its data or
-  metadata (the DUP, RAID1, RAID1C3/4, RAID10 and RAID5/6 profiles) writes
-  the good copy over a bad one when a read finds a checksum that does not
-  match, read-only superblock or not, and the kernel lets that write through
-  the read-only flag. It writes only where a copy on the decoy disk was
-  already damaged.
+- **btrfs read repair of data.** A btrfs that keeps a second copy of its data
+  (the DUP, RAID1, RAID1C3/4, RAID10 and RAID5/6 profiles) writes the good
+  copy over a bad one when a read of a file finds a checksum that does not
+  match. Linux 6.12 and 6.18 do so on a read-only superblock too, and the
+  kernel lets that write through the read-only flag; Linux 7.3 repairs nothing
+  on a read-only superblock, and no kernel repairs metadata there. It writes
+  only where a copy of the data on the decoy disk was already damaged.
 - **Writers that hold their access from before the fence**: a process that
   survives the switch (a unit with `SurviveFinalKillSignal=`) and holds a
   decoy device open or mapped shared, and a loop device the decoy set up over
