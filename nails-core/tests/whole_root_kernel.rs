@@ -580,6 +580,9 @@ mod skips_kernel_tests;
 #[path = "whole_root_kernel/mount_units.rs"]
 mod mount_units_kernel_tests;
 
+#[path = "whole_root_kernel/fence.rs"]
+mod fence_kernel_tests;
+
 mod nixos_kernel_tests {
     //! The chrooted activation of a hidden toplevel:
     //! it runs inside the next root, sees `/proc`, `/dev` and `/sys`, writes
