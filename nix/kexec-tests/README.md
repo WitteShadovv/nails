@@ -115,7 +115,7 @@ driver turning bus mastering on and its first reset of the card
 (`py/nails_kexec/handover.py`), while the control's trace, with no driver let
 go, shows such writes.
 
-Every flow cell's entry also times the unload guard's budget: an unarmed
+Every flow cell's entry also times the guard's budget: an unarmed
 guard stops at its first look that begins ten seconds or more after its
 start and sees no shutdown, and with the kernel loaded it powers the decoy
 off, so `activate` must ask for the reboot well inside that. A watch started before the cut looks for the guard every 50 ms
@@ -136,10 +136,10 @@ entry's time from `stopping` to the hold passes 15 s (`session.BOUND`).
 
 | Cell | Kernel | What it shows |
 |---|---|---|
-| kexec-flow-f1 | LTS | the decoy's shutdown into the session writes nothing outside the data area from the decoy's last userspace instant, and nothing before it beyond the stock-tool control; the entry asks for the reboot within 5 s of the unload guard's start, and the shutdown takes no longer than 15 s from the reboot call to the kexec |
+| kexec-flow-f1 | LTS | the decoy's shutdown into the session writes nothing outside the data area from the decoy's last userspace instant, and nothing before it beyond the stock-tool control; the entry asks for the reboot within 5 s of the guard's start, and the shutdown takes no longer than 15 s from the reboot call to the kexec |
 | kexec-flow-h1 | LTS | as F1, and no stale receive write of the network card reaches the session |
 | kexec-flow-p1 | LTS | the power-off cell (below): `activate` killed after its final load ends in the guard's power-off, and logind's refusal of the restart after the load ends in `activate`'s own power-off, with no word written before it |
-| kexec-flow-s1 | LTS | as F1, run from an ssh login to the decoy itself; the shutdown takes no longer than 15 s from the reboot call to the kexec, the decoy's journal says nothing more of the login session than the control's but four named kinds of line (below), and the entry's holds the two lines the cell requires: logind's note of its reboot request and the SIGTERM the stop of its session's scope sends the unload guard (the control's must hold its own request note) |
+| kexec-flow-s1 | LTS | as F1, run from an ssh login to the decoy itself; the shutdown takes no longer than 15 s from the reboot call to the kexec, the decoy's journal says nothing more of the login session than the control's but four named kinds of line (below), and the entry's holds the two lines the cell requires: logind's note of its reboot request and the SIGTERM the stop of its session's scope sends the guard (the control's must hold its own request note) |
 
 The power-off cell (`kexec-flow-p1`, marked `off` in `cells.json`) has no
 control, no hold, no hidden system and no cold boot: a root after a power-off
@@ -210,7 +210,7 @@ control's does not, numbers aside. Four kinds of such line are let through,
 each in full: logind's note of the reboot request names `busctl`, which the
 entry asks it with, where the control's names `systemctl`; the stop of the
 session's scope logs the SIGTERM it sends each of the entry's own processes
-still in it (the unload guard and its `systemctl` or `busctl`, and, when the
+still in it (the guard and its `systemctl` or `busctl`, and, when the
 shutdown comes first, `activate` and its `busctl`), since the entry kills the
 operator's shell, the login ends before the shutdown, and logind abandons the
 scope while they still run in it, and it names a process that ended before
@@ -222,7 +222,7 @@ MB of disk I/O) that the entry's work in the session passes about every other
 run and the control's one command never. A run must also show what there is
 to judge: the cell fails when the control's span lacks logind's note of its
 request, and when the entry's lacks its own or the SIGTERM the stop of that
-session's scope sends the unload guard (`exe`). So neither an entry whose
+session's scope sends the guard (`exe`). So neither an entry whose
 guard is not running at the shutdown nor a console without the session's
 lines passes.
 

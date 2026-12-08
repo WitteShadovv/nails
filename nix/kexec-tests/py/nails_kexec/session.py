@@ -34,12 +34,12 @@ From those it judges each run:
    :data:`KNOWN`;
 4. each span holds logind's note of its run's reboot request, from a
    session scope (:data:`REQUESTED`), and the entry's also the SIGTERM the
-   stop of that scope sends the unload guard (:data:`GUARD_TERM`). A span
+   stop of that scope sends the guard (:data:`GUARD_TERM`). A span
    without them has nothing to judge: no session lines on the console, or
    no guard in the session, would pass the other rules, so they fail.
 
 Every flow cell's entry, the session cell's among them, also times the
-unload guard's budget (:func:`guard_to_reboot`). An unarmed guard stops at
+guard's budget (:func:`guard_to_reboot`). An unarmed guard stops at
 its first look that begins ten seconds or more after its start and sees no
 shutdown, and with the kernel loaded it powers the decoy off, so
 ``activate`` must ask for the reboot well inside that: a
@@ -64,7 +64,7 @@ from dataclasses import dataclass
 DOWN = "down"
 STOPPING = "stopping"
 HELD = "held"
-#: The mark of the unload guard's start, ``kexec-flow: guard <start>
+#: The mark of the guard's start, ``kexec-flow: guard <start>
 #: <uptime>``: written to the kernel log by a watch once it finds the guard
 #: running, with the guard's start time from its ``stat`` (in clock ticks
 #: since boot) and ``/proc/uptime``'s seconds when it looked. Both read the
@@ -82,7 +82,7 @@ TICKS = 100
 #: kills what is left, which a session the guard held up waits out.
 BOUND = 15.0
 
-#: The longest time from the unload guard's start to the reboot call, in
+#: The longest time from the guard's start to the reboot call, in
 #: seconds. An unarmed guard stops at its first look that begins ten
 #: seconds or more after its start (nails-enter's ``ARM_WITHIN``) and sees
 #: no shutdown; a look that sees the shutdown arms it, early or late. With
@@ -121,7 +121,7 @@ KNOWN = (
     ),
     # The entry kills the operator's interactive shell, so the ssh login
     # ends and logind abandons the session's scope while the entry's own
-    # processes still run in it: the unload guard (exe, as it runs from
+    # processes still run in it: the guard (exe, as it runs from
     # /proc/self/exe) and its systemctl or busctl, and, when the shutdown
     # comes before they end, activate (its copy in RAM, named by a
     # descriptor's number) and the busctl that asked for the reboot. systemd
@@ -161,7 +161,7 @@ REQUESTED = re.compile(
 CONTROL_ASKS = "systemctl"
 ENTRY_ASKS = "busctl"
 #: PID 1's note of the SIGTERM the stop of the session scope ``{scope}``
-#: sends the unload guard, which runs as ``exe``.
+#: sends the guard, which runs as ``exe``.
 GUARD_TERM = r"systemd\[1\]: {scope}: Killing process \d+ \(exe\) with signal SIGTERM\."
 
 
@@ -212,7 +212,7 @@ def _stamped(lines: Sequence[str], name: str, start: int) -> float:
 
 
 def guard_to_reboot(lines: Sequence[str]) -> float:
-    """Seconds from the unload guard's start to the reboot call, on the
+    """Seconds from the guard's start to the reboot call, on the
     kernel log's clock, from a run's console ``lines``: from the guard's
     start, which its time-stamped mark (:data:`GUARD`) places that long
     before its stamp, to the time-stamped ``stopping``. ``stopping`` comes
@@ -265,7 +265,7 @@ def judge_guard(seconds: float, bound: float = GUARD_BOUND) -> list[str]:
     """The failure of the time from the guard's start to the reboot call."""
     if seconds > bound:
         return [
-            f"the entry took {seconds:.2f} s from the unload guard's start to the "
+            f"the entry took {seconds:.2f} s from the guard's start to the "
             f"reboot call, over the {bound:.0f} s bound: the guard stops ten "
             "seconds after its start unless it sees the shutdown, and powers "
             "the decoy off with the kernel loaded"
@@ -339,7 +339,7 @@ def _records(line: str) -> list[str]:
 
 def lacking(shutdown: Shutdown, asks: str, guard: bool) -> list[str]:
     """What a run's span lacks of what each run must show: logind's note of
-    a reboot request by ``asks``, and with ``guard`` the unload guard's
+    a reboot request by ``asks``, and with ``guard`` the guard's
     SIGTERM in the stop of the session scope that request came from."""
     scopes = [
         found.group("scope")
@@ -353,7 +353,7 @@ def lacking(shutdown: Shutdown, asks: str, guard: bool) -> list[str]:
     terms = [re.compile(GUARD_TERM.format(scope=re.escape(scope))) for scope in scopes]
     if not any(term.search(line) for term in terms for line in shutdown.session):
         return [
-            "no SIGTERM to the unload guard (exe) in the stop of "
+            "no SIGTERM to the guard (exe) in the stop of "
             + ", ".join(sorted(set(scopes)))
         ]
     return []

@@ -4,7 +4,7 @@
 //! The end of `activate`, once the volume is closed and the configuration
 //! with the keys is in the RAM disk, in this order:
 //!
-//! 1. the unload guard starts, a process of its own that powers the machine
+//! 1. the guard starts, a process of its own that powers the machine
 //!    off when a kernel is loaded and the shutdown that boots it is not
 //!    under way within ten seconds, and reports in: `activate` goes on only
 //!    once it holds the guard's proof of life (running, in a process group
@@ -71,7 +71,7 @@ pub trait Machine {
     fn cancelled(&self) -> bool;
     /// SIGKILL the interactive shells, the newest first.
     fn kill_shells(&mut self);
-    /// Start the unload guard and wait for it to report in.
+    /// Start the guard and wait for it to report in.
     fn start_guard(&mut self) -> io::Result<()>;
     /// Whether the guard started still runs: it has not ended, and no signal
     /// stopped it ([`crate::guard::alive`]).
@@ -136,14 +136,14 @@ fn power_off(m: &mut impl Machine, why: &str) -> Ended {
 /// The end, in the order of this module's docs.
 pub fn finish(m: &mut impl Machine) -> Ended {
     if let Err(e) = m.start_guard() {
-        return refuse(m, &format!("the unload guard did not report in: {e}"));
+        return refuse(m, &format!("the guard did not report in: {e}"));
     }
     m.kill_shells();
     if m.cancelled() {
         return refuse(m, "stopped by a signal");
     }
     if !m.guard_alive() {
-        return refuse(m, "the unload guard ended or was stopped before the load");
+        return refuse(m, "the guard ended or was stopped before the load");
     }
     // The line: from this call on the running kernel may hold the keys, and
     // no way out goes back to a decoy that keeps running.
@@ -163,7 +163,7 @@ pub fn finish(m: &mut impl Machine) -> Ended {
     }
     m.kill_shells();
     if !m.guard_alive() {
-        return power_off(m, "the unload guard ended or was stopped before the restart");
+        return power_off(m, "the guard ended or was stopped before the restart");
     }
     match m.reboot() {
         Outcome::Done | Outcome::Unknown => Ended::Handed,

@@ -122,11 +122,7 @@ fn a_guard_gone_before_the_load_refuses_with_nothing_loaded() {
     let ended = finish(&mut fake);
     let Ended::Refused(why) = ended else { panic!("refused: {ended:?}") };
     assert_eq!(why.id, "end");
-    assert!(
-        why.text.contains("the unload guard ended or was stopped before the load"),
-        "{}",
-        why.text
-    );
+    assert!(why.text.contains("the guard ended or was stopped before the load"), "{}", why.text);
     assert!(why.text.ends_with("the volume is closed, so mount it again to try again"));
     assert_eq!(fake.acts, ["guard", "kill", "alive", "zero", "unload"]);
     assert!(!fake.loaded);
@@ -141,11 +137,7 @@ fn a_guard_gone_after_the_load_powers_off_and_unloads_first() {
     let ended = finish(&mut fake);
     let Ended::PowerOff(why) = ended else { panic!("a power-off: {ended:?}") };
     assert_eq!(why.id, "end");
-    assert!(
-        why.text.contains("the unload guard ended or was stopped before the restart"),
-        "{}",
-        why.text
-    );
+    assert!(why.text.contains("the guard ended or was stopped before the restart"), "{}", why.text);
     assert!(!why.text.contains("mount it again"), "{}", why.text);
     let mut acts = ORDER[..ORDER.len() - 1].to_vec();
     acts.extend(["alive", "unload"]);
@@ -162,7 +154,7 @@ fn a_guard_gone_before_the_load_and_a_failed_unload_power_off() {
         let mut fake = Fake { gone_from: Some(0), fail: vec![unload], ..Fake::default() };
         let ended = finish(&mut fake);
         let Ended::PowerOff(why) = ended else { panic!("{unload}: {ended:?}") };
-        assert!(why.text.contains("the unload guard ended"), "{unload}: {}", why.text);
+        assert!(why.text.contains("the guard ended"), "{unload}: {}", why.text);
         assert!(why.text.ends_with("a kernel is loaded that did not unload"), "{}", why.text);
         assert_eq!(fake.acts, ["guard", "kill", "alive", "zero", "unload"], "{unload}");
     }
@@ -176,7 +168,7 @@ fn a_guard_that_did_not_report_in_refuses_with_nothing_loaded() {
     let mut fake = Fake { fail: vec!["guard"], ..Fake::default() };
     let ended = finish(&mut fake);
     let Ended::Refused(why) = ended else { panic!("refused: {ended:?}") };
-    assert!(why.text.contains("the unload guard did not report in: guard"), "{}", why.text);
+    assert!(why.text.contains("the guard did not report in: guard"), "{}", why.text);
     assert_eq!(fake.acts, ["guard", "zero", "unload"]);
     assert!(!fake.loaded);
 }

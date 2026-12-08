@@ -198,7 +198,7 @@ class JudgeTest(unittest.TestCase):
             self.assertEqual(
                 session.judge(self.control(), entry),
                 [
-                    "the entry's journal: no SIGTERM to the unload guard (exe) in "
+                    "the entry's journal: no SIGTERM to the guard (exe) in "
                     "the stop of session-3.scope"
                 ],
                 without,
@@ -383,9 +383,7 @@ class GuardTest(unittest.TestCase):
         self.assertEqual(session.judge_guard(session.GUARD_BOUND), [])
         failures = session.judge_guard(5.01)
         self.assertEqual(len(failures), 1, failures)
-        self.assertIn(
-            "5.01 s from the unload guard's start to the reboot call", failures[0]
-        )
+        self.assertIn("5.01 s from the guard's start to the reboot call", failures[0])
         self.assertNotEqual(session.judge_guard(1.0, bound=0.5), [])
 
 

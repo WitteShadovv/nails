@@ -10,7 +10,7 @@
 //! emergency
 //! ```
 //!
-//! `guard` is the unload guard's own verb, which `activate` starts.
+//! `guard` is the guard's own verb, which `activate` starts.
 
 use std::ffi::OsString;
 
@@ -25,7 +25,7 @@ pub enum Verb {
     Deactivate,
     /// Power off at once.
     Emergency,
-    /// The unload guard.
+    /// The guard.
     Guard,
 }
 
