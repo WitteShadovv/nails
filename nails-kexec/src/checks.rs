@@ -47,8 +47,14 @@
 //! source when it is set), no image may be loaded already, no crash kernel
 //! loaded, no load limit counting the loads and unloads, no kexec-tools
 //! setting that loads its own kernel at shutdown, no hardware watchdog kept
-//! armed across the kexec, and no crash reporter that would keep a report
-//! of an oops on the disk.
+//! armed across the kexec, no crash reporter that would keep a report of an
+//! oops on the disk, systemd's two units of a kexec restart loaded
+//! (`kexec.target` and `systemd-kexec.service`: logind refuses the reboot
+//! when the target is masked or missing), and the program running in the
+//! computer's first process namespace. In a child namespace (a container,
+//! or `unshare`) its kills would not reach the shells outside, and a
+//! power-off would end only that namespace and leave the machine running,
+//! with a kernel loaded.
 //!
 //! [`logind`]: nails_enter::logind
 
@@ -210,6 +216,34 @@ pub struct Facts {
     /// systemd's `system.conf` and its drop-ins, in the order systemd reads
     /// them.
     pub system_conf: Vec<String>,
+    /// The link `/proc/self/ns/pid`, as text.
+    pub pid_ns: String,
+    /// The load states of `kexec.target` and `systemd-kexec.service`, a line
+    /// each, as `systemctl` prints them for [`KEXEC_UNITS`]; `None` when
+    /// systemd did not answer.
+    pub kexec_units: Option<String>,
+}
+
+/// The link of the computer's first process namespace: the kernel gives it
+/// this inode number on every machine (`PROC_PID_INIT_INO`).
+pub const FIRST_PID_NS: &str = "pid:[4026531836]";
+
+/// The arguments of `systemctl` for the load states of the two units of a
+/// kexec restart.
+pub const KEXEC_UNITS: [&str; 5] =
+    ["show", "--property=LoadState", "--value", "kexec.target", "systemd-kexec.service"];
+
+/// The load states of the two units of a kexec restart, asked of `systemctl`
+/// ([`KEXEC_UNITS`]); `None` with no `systemctl`, or when it did not answer.
+pub fn kexec_units(systemctl: Option<&Path>) -> Option<String> {
+    tools::run_output(systemctl?, &KEXEC_UNITS, TOOL_BUDGET)
+}
+
+/// Whether `text`, the answer to [`KEXEC_UNITS`], says both units are
+/// loaded: two states, both `loaded`.
+fn kexec_units_loaded(text: &str) -> bool {
+    let states: Vec<&str> = text.lines().map(str::trim).filter(|line| !line.is_empty()).collect();
+    states == ["loaded", "loaded"]
 }
 
 /// The value of `key=` in `text`'s last assignment, quotes taken off.
@@ -268,6 +302,17 @@ pub fn judge(facts: &Facts) -> Vec<Refusal> {
         let text = "a hardware watchdog stays armed across the restart (systemd.watchdog_sec= or \
                     KExecWatchdogSec=) and would reset the machine into this system";
         refused.push(Refusal::new("watchdog", text));
+    }
+    if facts.kexec_units.as_deref().map(kexec_units_loaded) != Some(true) {
+        let text = "systemd would not start the restart: kexec.target or systemd-kexec.service \
+                    is masked or missing, or systemd did not answer";
+        refused.push(Refusal::new("kexec-target", text));
+    }
+    if facts.pid_ns.trim() != FIRST_PID_NS {
+        let text = "this program does not run in the computer's first process namespace (it \
+                    runs in a container, or under unshare): it would not reach the shells \
+                    outside, and its power-off would end only that namespace";
+        refused.push(Refusal::new("pid-namespace", text));
     }
     refused
 }

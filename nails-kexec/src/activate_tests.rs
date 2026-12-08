@@ -186,6 +186,20 @@ fn a_missing_file_reads_as_none_and_an_unreadable_one_refuses() {
 }
 
 #[test]
+fn a_link_reads_as_its_target_and_a_missing_one_refuses() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let link = dir.path().join("ns");
+    std::os::unix::fs::symlink("pid:[4026531836]", &link).expect("a link");
+    let path = |name: &std::path::Path| name.to_str().expect("a path").to_string();
+    assert_eq!(read_link(&path(&link)), Ok("pid:[4026531836]".to_string()));
+    let missing = dir.path().join("missing");
+    assert_eq!(read_link(&path(&missing)).expect_err("missing").id, "unreadable");
+    let file = dir.path().join("file");
+    std::fs::write(&file, "").expect("write");
+    assert_eq!(read_link(&path(&file)).expect_err("no link").id, "unreadable");
+}
+
+#[test]
 fn each_session_gets_its_own_random_id() {
     let (one, other) = (session_id().expect("an id"), session_id().expect("an id"));
     assert_ne!(one, other);
