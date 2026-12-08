@@ -25,7 +25,8 @@
 //! a dump, and a warm reboot keeps it, so it refuses. Every other backend
 //! refuses: they may keep more than dumps, and NAILS has not checked them.
 //!
-//! The kexec entry's decoy side reads the stores through this module.
+//! The write fence ([`crate::whole_root::fence`]) and the kexec entry's
+//! decoy side read the stores through this module.
 
 use rustix::mount::{FsOpenFlags, FsPickFlags};
 use std::io;

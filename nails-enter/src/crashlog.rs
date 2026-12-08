@@ -14,10 +14,11 @@
 //! (muted), or ramoops without a console region, which survives the warm
 //! reboot a failed kexec falls back to; ERST, pstore_blk and any other
 //! backend refuse. The mute and that rule are nails-teardown's
-//! `crash_store`. A kernel already tainted by an oops or a warning refuses,
-//! since its state is not the one the entry was tested in. After the close
-//! the ring buffer is emptied (nails-fence's `clear_kernel_log`), so a later
-//! report carries none of the volume's lines.
+//! `crash_store`, which the soft-reboot entry's write fence shares. A
+//! kernel already tainted by an oops or a warning refuses, since its state
+//! is not the one the entry was tested in. After the close the ring buffer
+//! is emptied (nails-fence's `clear_kernel_log`), so a later report carries
+//! none of the volume's lines.
 
 use crate::Refusal;
 use nails_teardown::crash_store::{self, Keeps};

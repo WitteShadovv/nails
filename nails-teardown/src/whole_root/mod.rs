@@ -53,6 +53,9 @@
 //!   unmount line, ended, emptied and quieted before the kmsg cursor, and
 //!   the empty `/run/nextroot` the switch leaves;
 //! - [`unit_name`]: the name PID 1 gives the mount unit of a mount point;
+//! - [`fence`]: the decoy disk read-only in the kernel for the whole session,
+//!   with [`fence_bpf`] (the device program), [`fence_kernel`] (the running
+//!   kernel's side) and [`fence_stack`] (the stacked devices it refuses);
 //! - [`disk_guard`]: unused disks read-only for the session (opt-in), with
 //!   [`guard_policy`] (what the loaded SELinux policy lets the guard do);
 //! - [`kill`]: killing all of userspace but PID 1 and the invocation;
@@ -73,6 +76,10 @@ pub mod crash;
 pub mod decoy_mounts;
 pub mod disk_guard;
 pub mod emergency;
+pub mod fence;
+pub mod fence_bpf;
+pub mod fence_kernel;
+pub mod fence_stack;
 pub mod fresh_pids;
 pub mod guard_policy;
 pub mod kernel_helpers;
