@@ -76,8 +76,8 @@ fn activate(arg0: &OsString, rest: &[OsString], kernel: Option<&str>) -> ExitCod
             ExitCode::FAILURE
         }
         Ended::PowerOff(refusal) => {
-            say(&refusal.to_string());
-            say(&power::panic_off(&Real).to_string());
+            // The power-off first, the words only when it returned.
+            power::off_first(&Real, load::unload, say, &refusal);
             ExitCode::FAILURE
         }
     }
