@@ -431,29 +431,28 @@ defines without an id, does not, so its discards are not counted).
   when nothing was written at all. `SWITCH_VERDICT` and `SESSION_VERDICT` in
   `blockwrites.py` are `report`: the findings, the verdicts and the oracle's
   errors are printed, and no test fails. `strict` fails the test, an oracle
-  error included; the session phase is to turn strict once the decoy disk is
-  read-only for the session, after the limits below are fixed.
+  error included. The decoy disk is read-only for the session now (the write
+  fence); the session phase is to turn strict once the limits below are fixed.
 
-**What next writes** (named in the CHANGELOG's known issues). In the switch
-phase: the decoy's own stop jobs (`random-seed`, `wtmp`, the directories of
-the private `/tmp` of the units that stop); what dhcpcd writes whenever it binds
-a lease (`eth0.lease`, `/etc/resolv.conf`), which is no stop job and falls in a
-window or a control by chance; and, for an activation with a hidden NixOS
-configuration (`--nixos-flake`), the activation's own writes to the decoy's
-`/nix/var/nix` (its store database's `db.sqlite-shm`, `temproots`); and, in the
-unattended-upgrades scenario on Debian 13 and Ubuntu, which holds an apt run
-across the switch, apt's stamps in `/var/lib/apt/periodic`. In the session phase: the decoy root's ext4 superblock and a journal block at a
-power-off from the session in `session-wayback-poweroff` (after `deactivate`
-and after a plain `emergency`), `session-sleep-guard`, `session-switch-timeout`,
-`session-window-emergency` and `faults-backend-watch-planless`, and in
-`session-emergency` at the plain `emergency` with a disk over the hidden root
-(8 of the last 10 runs) and at `emergency --poweroff` (5 of 10); the
-first sector of the ESP in
-`session-decoy-mount-table` and in Arch's smoke and records scenarios; blocks
-of Arch's btrfs root the oracle does not attribute, in Arch's smoke scenario;
-and what the tests that mount a disk in the session
-(`session-disk-mounts`, `session-emergency`, `session-alert-delivery`) write
-there.
+**What a session still writes** (named in the CHANGELOG's known issues). In
+the switch phase: the decoy's own stop jobs (`random-seed`, `wtmp`, the
+directories of the private `/tmp` of the units that stop); the write fence's
+read-only reconfigure, which writes each decoy ext4's superblock once, at the
+switch (`superblock`), where a plain soft-reboot leaves it; what dhcpcd writes
+whenever it binds a lease (`eth0.lease`, `/etc/resolv.conf`), which is no stop
+job and falls in a window or a control by chance; and, for an activation with
+a hidden NixOS configuration (`--nixos-flake`), the activation's own writes to
+the decoy's `/nix/var/nix` (its store database's `db.sqlite-shm`,
+`temproots`); and, in the unattended-upgrades scenario on Debian 13 and Ubuntu,
+which holds an apt run across the switch, apt's stamps in
+`/var/lib/apt/periodic`. In the session phase, with the write fence up,
+nothing reaches a disk the decoy mounted at entry, in any NixOS test or
+distribution scenario. What is left is what the tests that mount a disk in the
+session (`session-disk-mounts`, `session-emergency`, `session-alert-delivery`)
+write there, and the hidden volume's own writes on a drive that also holds
+decoy data (`session-decoy-write-fence`, and `bind-mounted-root`, whose hidden
+root is a folder of the filesystem on its drive), which the oracle cannot tell
+from the decoy's and reports with an oracle error.
 
 **Limits, to fix before a verdict turns strict.**
 
@@ -728,6 +727,23 @@ hidden session (a hidden session never goes back to the decoy) with
   has the timeout guard (see `session-switch-timeout`) from the activation's
   reload on, the killed activation leaves it, and every one of the others
   removes it and leaves PID 1 without it;
+- `session-crash-log-fence`: under OVMF, a panic on the plain decoy leaves a
+  crash record (the control), and in the hidden session pstore's `kmsg_bytes`
+  reads 0 and its EFI backend is unregistered, so the same panic leaves no EFI
+  variable, nothing in `/sys/fs/pstore` and nothing below
+  `/var/lib/systemd/pstore` after the next cold boot;
+- `session-decoy-write-fence`: the write fence on SCSI disks, with the hidden
+  volume on a partition of a disk that also holds a decoy ext4 and btrfs: a
+  decoy on LVM RAID1 is refused at activation, naming its device-mapper `raid`
+  target; in the session every decoy device and superblock is read-only,
+  opening a decoy device (reading included), `dd`, `blockdev --setrw`,
+  `mknod`, a read-write mount, a btrfs subvolume mount and SG_IO writes
+  through the disk, its sg and bsg nodes fail, a read-only mount with its type
+  given reuses the read-only superblock, the decoy disks' write counters do
+  not move while the hidden partition's grows, a decoy XFS whose log items
+  were due at the fence writes nothing for 90 seconds, and after the session's
+  power-off the decoy has none of the session's files, the control block SG_IO
+  wrote on the decoy is intact and the XFS mounts without log recovery;
 - `session-refused-switch`: an entry the transition refuses (a unit's stop
   hides the next root's os-release during the decoy's shutdown) powering the
   machine off for real (the step fails closed), the cold boot coming up on the
