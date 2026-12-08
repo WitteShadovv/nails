@@ -114,7 +114,8 @@ fn a_live_guard_goes_on() {
 }
 
 /// A guard that ended or was stopped after it reported in, seen at the look
-/// before the load: the end stops with nothing loaded.
+/// before the load: the end stops with nothing loaded, and the decoy keeps
+/// running.
 #[test]
 fn a_guard_gone_before_the_load_refuses_with_nothing_loaded() {
     let mut fake = Fake { gone_from: Some(0), ..Fake::default() };
@@ -126,47 +127,44 @@ fn a_guard_gone_before_the_load_refuses_with_nothing_loaded() {
         "{}",
         why.text
     );
+    assert!(why.text.ends_with("the volume is closed, so mount it again to try again"));
     assert_eq!(fake.acts, ["guard", "kill", "alive", "zero", "unload"]);
     assert!(!fake.loaded);
 }
 
-/// Seen at the look before the reboot call, after the load: the end stops
-/// and unloads, and asks for no reboot.
+/// Seen at the look before the reboot call, after the load: the end powers
+/// off, asks for no reboot, and unloads first, since no guard is left to
+/// power off for the image if this process dies before the power is cut.
 #[test]
-fn a_guard_gone_after_the_load_refuses_and_unloads() {
+fn a_guard_gone_after_the_load_powers_off_and_unloads_first() {
     let mut fake = Fake { gone_from: Some(1), ..Fake::default() };
     let ended = finish(&mut fake);
-    let Ended::Refused(why) = ended else { panic!("refused: {ended:?}") };
+    let Ended::PowerOff(why) = ended else { panic!("a power-off: {ended:?}") };
     assert_eq!(why.id, "end");
     assert!(
         why.text.contains("the unload guard ended or was stopped before the restart"),
         "{}",
         why.text
     );
+    assert!(!why.text.contains("mount it again"), "{}", why.text);
     let mut acts = ORDER[..ORDER.len() - 1].to_vec();
-    acts.extend(["zero", "unload"]);
+    acts.extend(["alive", "unload"]);
     assert_eq!(fake.acts, acts);
     assert!(!fake.loaded);
 }
 
-/// A guard gone at either look and an unload that fails, or leaves an
-/// image loaded: power off.
+/// A guard gone at the look before the load and an unload that fails, or
+/// leaves a kernel loaded: power off, with words that do not tell the
+/// operator to mount again.
 #[test]
-fn a_guard_gone_and_a_failed_unload_power_off() {
-    for gone_from in [0, 1] {
-        for unload in ["unload", "stays"] {
-            let mut fake =
-                Fake { gone_from: Some(gone_from), fail: vec![unload], ..Fake::default() };
-            let ended = finish(&mut fake);
-            let Ended::PowerOff(why) = ended else { panic!("{gone_from} {unload}: {ended:?}") };
-            assert!(
-                why.text.contains("the unload guard ended"),
-                "{gone_from} {unload}: {}",
-                why.text
-            );
-            assert!(fake.acts.ends_with(&["zero", "unload"]), "{gone_from} {unload}");
-            assert!(!fake.acts.contains(&"reboot"), "{gone_from} {unload}");
-        }
+fn a_guard_gone_before_the_load_and_a_failed_unload_power_off() {
+    for unload in ["unload", "stays"] {
+        let mut fake = Fake { gone_from: Some(0), fail: vec![unload], ..Fake::default() };
+        let ended = finish(&mut fake);
+        let Ended::PowerOff(why) = ended else { panic!("{unload}: {ended:?}") };
+        assert!(why.text.contains("the unload guard ended"), "{unload}: {}", why.text);
+        assert!(why.text.ends_with("a kernel is loaded that did not unload"), "{}", why.text);
+        assert_eq!(fake.acts, ["guard", "kill", "alive", "zero", "unload"], "{unload}");
     }
 }
 
@@ -191,41 +189,123 @@ fn a_reboot_logind_may_have_taken_is_left_to_the_guard() {
 }
 
 /// Each of the three cancel checks, pinned by the whole list of acts: a
-/// cancel set right before a check is read there, and the end zeroes the RAM
-/// disk and unloads at once. A check taken out would read the cancel only at
-/// the next one, after more acts.
+/// cancel set right before a check is read there. Before the load the end
+/// zeroes the RAM disk, unloads and refuses; from the load on it powers
+/// off, and leaves the image to the live guard. A check taken out would
+/// read the cancel only at the next one, after more acts.
 #[test]
-fn a_cancel_at_each_step_unloads_and_leaves_nothing_loaded() {
-    let cases: [(usize, &[&str]); 3] = [
-        (2, &["guard", "kill", "zero", "unload"]),
-        (5, &["guard", "kill", "alive", "load", "zero", "zero", "unload"]),
-        (6, &["guard", "kill", "alive", "load", "zero", "unbind", "zero", "unload"]),
+fn a_cancel_before_the_load_refuses_and_one_after_it_powers_off() {
+    let mut fake = Fake { cancel_after: Some(2), ..Fake::default() };
+    let ended = finish(&mut fake);
+    assert!(matches!(ended, Ended::Refused(ref why) if why.id == "end"), "{ended:?}");
+    assert_eq!(fake.acts, ["guard", "kill", "zero", "unload"]);
+    assert!(!fake.loaded);
+    let cases: [(usize, &[&str]); 2] = [
+        (5, &["guard", "kill", "alive", "load", "zero", "alive"]),
+        (6, &["guard", "kill", "alive", "load", "zero", "unbind", "alive"]),
     ];
     for (after, acts) in cases {
         let mut fake = Fake { cancel_after: Some(after), ..Fake::default() };
         let ended = finish(&mut fake);
-        assert!(matches!(ended, Ended::Refused(ref why) if why.id == "end"), "{after}: {ended:?}");
+        assert!(matches!(ended, Ended::PowerOff(ref why) if why.id == "end"), "{after}: {ended:?}");
         assert_eq!(fake.acts, acts, "{after}");
-        assert!(!fake.loaded, "{after}");
+        assert!(fake.loaded, "{after}: the image is the live guard's sign of the keys");
     }
 }
 
+/// The ways out from the call of the final load on, each as a machine that
+/// takes it, with what the end's last acts are while the guard lives.
+fn ways_out_after_the_load() -> Vec<(&'static str, Fake, &'static [&'static str])> {
+    vec![
+        (
+            "a failed load",
+            Fake { fail: vec!["load"], ..Fake::default() },
+            &["load", "zero", "alive"],
+        ),
+        (
+            "a cancel after the load",
+            Fake { cancel_after: Some(5), ..Fake::default() },
+            &["load", "zero", "alive"],
+        ),
+        ("a failed unbind", Fake { fail: vec!["unbind"], ..Fake::default() }, &["unbind", "alive"]),
+        (
+            "a cancel after the unbind",
+            Fake { cancel_after: Some(6), ..Fake::default() },
+            &["unbind", "alive"],
+        ),
+        (
+            "logind refused",
+            Fake { reboot: Some(Outcome::Refused), ..Fake::default() },
+            &["alive", "reboot", "alive"],
+        ),
+    ]
+}
+
+/// The contract of the end: from the call of the final load on, no way out
+/// goes back to a running decoy. Each is a power-off, the failed load among
+/// them, whose words do not tell the operator to mount again; none asks for
+/// a reboot it did not already ask for; and none unloads while the guard
+/// lives, since the image is what the guard powers off for.
 #[test]
-fn every_failed_step_unloads_and_a_failed_unload_powers_off() {
-    for failed in ["guard", "load", "unbind"] {
-        let mut fake = Fake { fail: vec![failed], ..Fake::default() };
+fn every_way_out_from_the_load_on_powers_off_and_leaves_the_image_to_a_live_guard() {
+    for (case, mut fake, last) in ways_out_after_the_load() {
         let ended = finish(&mut fake);
-        assert!(matches!(ended, Ended::Refused(_)), "{failed}: {ended:?}");
-        assert!(fake.acts.ends_with(&["zero", "unload"]), "{failed}: {:?}", fake.acts);
-        assert!(!fake.acts.contains(&"reboot"), "{failed}");
-        for unload in ["unload", "stays"] {
-            let mut fake = Fake { fail: vec![failed, unload], ..Fake::default() };
-            assert!(matches!(finish(&mut fake), Ended::PowerOff(_)), "{failed} {unload}");
+        let Ended::PowerOff(why) = ended else { panic!("{case}: {ended:?}") };
+        assert_eq!(why.id, "end", "{case}");
+        assert!(
+            why.text.ends_with("the running kernel may hold the volume's keys by now"),
+            "{case}: {}",
+            why.text
+        );
+        assert!(!why.text.contains("mount it again"), "{case}: {}", why.text);
+        assert!(fake.acts.ends_with(last), "{case}: {:?}", fake.acts);
+        assert!(!fake.acts.contains(&"unload"), "{case}: {:?}", fake.acts);
+        assert_eq!(fake.acts.iter().filter(|act| **act == "zero").count(), 1, "{case}");
+        let reboots = usize::from(case == "logind refused");
+        assert_eq!(fake.acts.iter().filter(|act| **act == "reboot").count(), reboots, "{case}");
+    }
+}
+
+/// The same ways out with no guard left at the end's look (it ended or was
+/// stopped after the look before the load): a power-off all the same, and
+/// the image unloaded first, since nobody is left to power off for it.
+#[test]
+fn every_way_out_from_the_load_on_unloads_first_when_no_guard_is_left() {
+    for (case, fake, _) in ways_out_after_the_load() {
+        for unload in [None, Some("unload"), Some("stays")] {
+            let mut fake = Fake {
+                gone_from: Some(1),
+                cancel_after: fake.cancel_after,
+                fail: fake.fail.iter().copied().chain(unload).collect(),
+                reboot: fake.reboot,
+                ..Fake::default()
+            };
+            let ended = finish(&mut fake);
+            // With the guard gone at its second look, the end never reaches
+            // the reboot call: the look before it powers off.
+            assert!(matches!(ended, Ended::PowerOff(_)), "{case} {unload:?}: {ended:?}");
+            assert!(
+                fake.acts.ends_with(&["alive", "unload"]),
+                "{case} {unload:?}: {:?}",
+                fake.acts
+            );
+            assert!(!fake.acts.contains(&"reboot"), "{case} {unload:?}");
         }
     }
-    let mut fake = Fake { reboot: Some(Outcome::Refused), ..Fake::default() };
-    assert!(matches!(finish(&mut fake), Ended::Refused(_)));
+}
+
+/// A step that fails before the load refuses, and powers off only when the
+/// unload fails or leaves a kernel loaded.
+#[test]
+fn a_failed_step_before_the_load_refuses_and_a_failed_unload_powers_off() {
+    let mut fake = Fake { fail: vec!["guard"], ..Fake::default() };
+    let ended = finish(&mut fake);
+    assert!(matches!(ended, Ended::Refused(_)), "{ended:?}");
     assert!(fake.acts.ends_with(&["zero", "unload"]), "{:?}", fake.acts);
+    for unload in ["unload", "stays"] {
+        let mut fake = Fake { fail: vec!["guard", unload], ..Fake::default() };
+        assert!(matches!(finish(&mut fake), Ended::PowerOff(_)), "{unload}");
+    }
 }
 
 /// Every way out of the end, with the real zeroing on a memory file that
@@ -244,6 +324,11 @@ fn every_way_out_leaves_the_real_ram_disk_empty() {
         ("refused", Fake { reboot: Some(Outcome::Refused), ..Fake::default() }),
         ("handed", Fake::default()),
         ("a failed unload", Fake { fail: vec!["guard", "unload"], ..Fake::default() }),
+        ("a cancel after the unbind", Fake { cancel_after: Some(6), ..Fake::default() }),
+        (
+            "gone after a failed load",
+            Fake { gone_from: Some(1), fail: vec!["load"], ..Fake::default() },
+        ),
     ];
     for (case, mut fake) in cases {
         let file = nails_enter::memfd::create().expect("a memory file");

@@ -626,9 +626,10 @@ fn child_races_with_the_hangup_handled() {
 
 /// The end with a guard started and looked at for real, killed (as root or
 /// the OOM killer would) or stopped after its report: at the first kill,
-/// the look before the load stops the end with nothing loaded; at the
-/// unbind, after the load, the look before the reboot call stops it and
-/// unloads. Each zeroes the RAM disk first, and neither asks for the reboot.
+/// the look before the load refuses with nothing loaded, the RAM disk
+/// zeroed first; at the unbind, after the load, the look before the reboot
+/// call powers off, and unloads first, since the guard that would power off
+/// for the image is gone. Neither asks for the reboot.
 #[test]
 fn a_guard_killed_or_stopped_after_its_report_stops_the_end() {
     let dir = tempfile::tempdir().expect("a directory");
@@ -653,14 +654,20 @@ fn a_guard_killed_or_stopped_after_its_report_stops_the_end() {
         };
         let ended = finish(&mut m);
         let case = format!("{at} {sent:?}");
-        let Ended::Refused(why) = ended else { panic!("{case}: {ended:?}") };
-        assert!(why.text.contains("the unload guard ended or was stopped"), "{case}: {}", why.text);
-        let before = if at == "kill" {
-            vec!["guard", "kill", "alive"]
-        } else {
-            vec!["guard", "kill", "alive", "load", "zero", "unbind", "kill", "alive"]
+        let acts = match (at, ended) {
+            ("kill", Ended::Refused(why)) => {
+                assert!(why.text.contains("stopped before the load"), "{case}: {}", why.text);
+                vec!["guard", "kill", "alive", "zero", "unload"]
+            }
+            ("unbind", Ended::PowerOff(why)) => {
+                assert!(why.text.contains("stopped before the restart"), "{case}: {}", why.text);
+                let mut acts = vec!["guard", "kill", "alive", "load", "zero", "unbind", "kill"];
+                acts.extend(["alive", "alive", "unload"]);
+                acts
+            }
+            (_, ended) => panic!("{case}: {ended:?}"),
         };
-        assert_eq!(m.acts, [before, vec!["zero", "unload"]].concat(), "{case}");
+        assert_eq!(m.acts, acts, "{case}");
         end(m.started.take().expect("a started guard"));
     }
 }
