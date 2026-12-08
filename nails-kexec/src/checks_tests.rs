@@ -102,6 +102,102 @@ fn the_load_states_are_asked_of_systemd() {
 }
 
 #[test]
+fn the_innermost_unit_is_the_last_unit_name_of_the_unified_line() {
+    for (cgroup, unit) in [
+        ("0::/user.slice/user-0.slice/session-3.scope\n", Some("session-3.scope")),
+        (
+            "0::/user.slice/user-1000.slice/user@1000.service/app.slice/kitty-79463-0.scope\n",
+            Some("kitty-79463-0.scope"),
+        ),
+        ("0::/system.slice/run-u37.service\n", Some("run-u37.service")),
+        ("0::/system.slice/run-r6f2.scope\n", Some("run-r6f2.scope")),
+        // A group below a unit that is no unit: the unit above it.
+        ("0::/system.slice/docker.service/payload\n", Some("docker.service")),
+        ("0::/user.slice/user-0.slice/session-c1.scope/sub\n", Some("session-c1.scope")),
+        // Each of the other kinds of unit.
+        ("0::/user.slice\n", Some("user.slice")),
+        ("0::/system.slice/x.socket\n", Some("x.socket")),
+        ("0::/system.slice/x.mount\n", Some("x.mount")),
+        ("0::/system.slice/x.swap\n", Some("x.swap")),
+        ("0::/system.slice/x.automount\n", Some("x.automount")),
+        ("0::/x.target\n", Some("x.target")),
+        ("0::/x.timer\n", Some("x.timer")),
+        ("0::/x.path\n", Some("x.path")),
+        ("0::/x.device\n", Some("x.device")),
+        // At the root, or with no unified line.
+        ("0::/\n", None),
+        ("0::/payload/sub\n", None),
+        ("1:name=systemd:/user.slice/user-0.slice/session-3.scope\n", None),
+        ("", None),
+        // The unified line among others.
+        ("1:cpu:/x.service\n0::/init.scope\n", Some("init.scope")),
+    ] {
+        assert_eq!(innermost_unit(cgroup), unit, "{cgroup:?}");
+    }
+    assert_eq!(session_of("session-3.scope"), Some("3"));
+    assert_eq!(session_of("session-c1.scope"), Some("c1"));
+    for other in ["session-.scope", "run-r6f2.scope", "session-3.service", "user-session-3.scope"] {
+        assert_eq!(session_of(other), None, "{other}");
+    }
+}
+
+fn login(user: &str, user_processes: bool) -> Login {
+    let kill = Kill { user_processes, only: Vec::new(), exclude: vec!["root".into()] };
+    Login { user: user.into(), kill }
+}
+
+/// The entry runs only in a scope, and in a login's scope only when logind
+/// lets that login's programs be: each row with the first words of its
+/// refusal, or none. Every refusal names the way out that works anywhere.
+#[test]
+fn the_entry_runs_only_in_a_scope_that_outlives_the_shell() {
+    let root = "0::/user.slice/user-0.slice/session-3.scope\n";
+    let ada = "0::/user.slice/user-1000.slice/session-7.scope\n";
+    let window = "0::/user.slice/user-1000.slice/user@1000.service/app.slice/vte-spawn-1.scope\n";
+    let rows: [(&str, Option<Login>, Option<&str>); 12] = [
+        // A login session's scope (a console, ssh, machinectl shell, run0 with
+        // pam_systemd and no --slice) with the settings every distribution
+        // ships.
+        (root, Some(login("root", false)), None),
+        (ada, Some(login("ada", false)), None),
+        // KillUserProcesses=yes: root's login is let be, another user's is not.
+        (root, Some(login("root", true)), None),
+        (ada, Some(login("ada", true)), Some("logind ends the programs of a login of ada")),
+        // A login's scope, and logind did not answer.
+        (root, None, Some("logind does not say")),
+        // A terminal window's scope and a scope of its own are no login's:
+        // logind is not asked, and its answer does not count.
+        (window, None, None),
+        (window, Some(login("ada", true)), None),
+        ("0::/system.slice/run-r6f2.scope\n", None, None),
+        // A service: systemd-run -t, run0 where it opens no login session (no
+        // pam_systemd, or --slice), a getty with no logind session, a terminal
+        // in a compositor's service.
+        ("0::/system.slice/run-u37.service\n", None, Some("this program runs in run-u37.service")),
+        (
+            "0::/user.slice/user-1000.slice/user@1000.service/session.slice/wm.service\n",
+            Some(login("ada", false)),
+            Some("this program runs in wm.service"),
+        ),
+        // No unit to tell.
+        ("0::/\n", None, Some("cannot tell which systemd unit")),
+        ("", Some(login("root", false)), Some("cannot tell which systemd unit")),
+    ];
+    for (cgroup, login, refused) in rows {
+        let judged = judge_unit(cgroup, login.as_ref());
+        match (&judged, refused) {
+            (None, None) => {}
+            (Some(refusal), Some(words)) => {
+                assert_eq!(refusal.id, "unit", "{cgroup:?}");
+                assert!(refusal.text.starts_with(words), "{cgroup:?}: {}", refusal.text);
+                assert!(refusal.text.contains("systemd-run --scope"), "{}", refusal.text);
+            }
+            _ => panic!("{cgroup:?} {login:?}: {judged:?}"),
+        }
+    }
+}
+
+#[test]
 fn the_disabled_refusal_names_its_source() {
     let facts = Facts {
         load_disabled: "1".into(),

@@ -60,7 +60,17 @@ fn read_link(path: &str) -> Result<String, Refusal> {
     Ok(link.to_string_lossy().into_owned())
 }
 
-/// The kept checks and the kexec facts.
+/// What logind (`busctl`) says of the login whose scope `cgroup` names,
+/// when it names one: `None` for any other unit, with no `busctl`, and when
+/// logind does not answer.
+fn login_of(cgroup: &str, busctl: Option<&Path>) -> Option<checks::Login> {
+    let id = checks::innermost_unit(cgroup).and_then(checks::session_of)?;
+    let busctl = busctl?;
+    let user = logind::session_user(busctl, id)?;
+    Some(checks::Login { user, kill: logind::kill(busctl)? })
+}
+
+/// The kept checks, the kexec facts and where the entry runs.
 fn check(root: &Path) -> Result<(), Refusal> {
     let platform = nails_core::platform::detect_platform(&RealFilesystem);
     let platform =
@@ -92,7 +102,10 @@ fn check(root: &Path) -> Result<(), Refusal> {
         pid_ns: read_link("/proc/self/ns/pid")?,
         kexec_units: checks::kexec_units(tools::find(None, "systemctl").as_deref()),
     };
-    let refused = checks::judge(&facts);
+    let mut refused = checks::judge(&facts);
+    let cgroup = read("/proc/self/cgroup")?;
+    let login = login_of(&cgroup, tools::find(None, "busctl").as_deref());
+    refused.extend(checks::judge_unit(&cgroup, login.as_ref()));
     refused.iter().for_each(|refusal| say(&refusal.to_string()));
     refused.into_iter().next().map_or(Ok(()), Err)
 }

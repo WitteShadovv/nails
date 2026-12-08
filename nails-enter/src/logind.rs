@@ -6,7 +6,9 @@
 //! environment and without access times): the reboot that kexecs into the
 //! loaded kernel (`RebootWithFlags` with `SD_LOGIND_REBOOT_VIA_KEXEC`, as
 //! `systemctl kexec` asks it), whether logind holds a shutdown
-//! (`PreparingForShutdown`), and the programs that block a shutdown.
+//! (`PreparingForShutdown`), the programs that block a shutdown, and
+//! whether logind ends what a login leaves behind once the login ends (its
+//! kill settings, and the user of a session).
 
 use nails_teardown::whole_root::tools::{self, Outcome, TOOL_BUDGET};
 use serde_json::Value;
@@ -76,6 +78,82 @@ pub fn blockers(busctl: &Path) -> Option<Vec<String>> {
     args.extend(MANAGER);
     args.push("ListInhibitors");
     parse_blockers(&tools::run_output(busctl, &args, TOOL_BUDGET)?)
+}
+
+/// logind's settings for the programs a login leaves behind when it ends.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Kill {
+    /// `KillUserProcesses`, as logind holds it: its default is a build
+    /// option, so the settings files alone do not tell it.
+    pub user_processes: bool,
+    /// `KillOnlyUsers`.
+    pub only: Vec<String>,
+    /// `KillExcludeUsers`.
+    pub exclude: Vec<String>,
+}
+
+impl Kill {
+    /// Whether logind stops the scope of a login of `user` once the login
+    /// ends, as its own rule decides (`manager_shall_kill`): never root
+    /// while no user is excluded by name, never an excluded user, only the
+    /// named users when some are named, else `KillUserProcesses`.
+    pub fn ends(&self, user: &str) -> bool {
+        if self.exclude.is_empty() && user == "root" {
+            return false;
+        }
+        if self.exclude.iter().any(|name| name == user) {
+            return false;
+        }
+        if !self.only.is_empty() {
+            return self.only.iter().any(|name| name == user);
+        }
+        self.user_processes
+    }
+}
+
+/// The names in a JSON array of strings.
+fn names(value: &Value) -> Option<Vec<String>> {
+    value.as_array()?.iter().map(|name| name.as_str().map(str::to_string)).collect()
+}
+
+/// The kill settings in a `get-property … KillUserProcesses KillOnlyUsers
+/// KillExcludeUsers` reply: one JSON line for each, in that order, and no
+/// other.
+pub fn parse_kill(text: &str) -> Option<Kill> {
+    let mut lines = text.lines().filter(|line| !line.trim().is_empty());
+    let user_processes = data(lines.next()?)?.as_bool()?;
+    let only = names(&data(lines.next()?)?)?;
+    let exclude = names(&data(lines.next()?)?)?;
+    match lines.next() {
+        None => Some(Kill { user_processes, only, exclude }),
+        Some(_) => None,
+    }
+}
+
+/// logind's kill settings; `None` when it does not answer.
+pub fn kill(busctl: &Path) -> Option<Kill> {
+    let mut args = vec!["--json=short", "--timeout=2", "get-property"];
+    args.extend(MANAGER);
+    args.extend(["KillUserProcesses", "KillOnlyUsers", "KillExcludeUsers"]);
+    parse_kill(&tools::run_output(busctl, &args, TOOL_BUDGET)?)
+}
+
+/// The user of the session `id` in a `ListSessions` reply, whose entries
+/// are the session's identifier, the user's number and the user's name.
+pub fn parse_session_user(text: &str, id: &str) -> Option<String> {
+    let reply = data(text)?;
+    let sessions = reply.get(0)?.as_array()?;
+    let found = sessions.iter().find(|entry| entry.get(0).and_then(Value::as_str) == Some(id))?;
+    found.get(2)?.as_str().map(str::to_string)
+}
+
+/// The user of logind's session `id`; `None` when logind does not answer
+/// or knows no such session.
+pub fn session_user(busctl: &Path, id: &str) -> Option<String> {
+    let mut args = vec!["--json=short", "--timeout=2", "call"];
+    args.extend(MANAGER);
+    args.push("ListSessions");
+    parse_session_user(&tools::run_output(busctl, &args, TOOL_BUDGET)?, id)
 }
 
 #[cfg(test)]

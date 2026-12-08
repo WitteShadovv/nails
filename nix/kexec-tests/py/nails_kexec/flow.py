@@ -261,10 +261,11 @@ def _detached(machine: Any, unit: str, command: str) -> None:
 
 def _scoped(command: str) -> str:
     """``command`` in a transient scope of its own, as an operator starts
-    ``activate`` from a shell that runs in a service. Made this way the scope
-    has systemd's default dependencies, so the shutdown stops it with a
-    SIGTERM to every process in it, the unload guard among them, as the stop
-    of the session cell's login scope does."""
+    ``activate`` from a shell that runs in a service, where it refuses to
+    run: a service can stop once the shell it was started from ends. Made
+    this way the scope has systemd's default dependencies, so the shutdown
+    stops it with a SIGTERM to every process in it, the unload guard among
+    them, as the stop of the session cell's login scope does."""
     return f"systemd-run --scope --quiet {command}"
 
 
@@ -430,6 +431,27 @@ def _declined(machine: Any) -> list[str]:
     return failures
 
 
+def _unscoped(machine: Any) -> list[str]:
+    """Run the entry answered yes straight from the test driver's shell,
+    which runs in a service (``backdoor.service``): it must refuse up front,
+    naming that unit, with no kernel loaded, the volume still mounted and no
+    guard started. Without the refusal the entry would go on to the restart
+    and the cell would break off."""
+    status, out = machine.execute(f"printf 'yes\\n' | {ACTIVATE} 2>&1")
+    machine.log(f"kexec flow: the unscoped entry said: {out.strip()}")
+    failures = []
+    if status == 0 or "(unit)" not in out or "backdoor.service" not in out:
+        failures.append(f"the unscoped entry ended {status}: {out.strip()[-400:]}")
+    loaded = machine.succeed("cat /sys/kernel/kexec_loaded").strip()
+    if loaded != "0":
+        failures.append(f"the unscoped entry left kexec_loaded at {loaded}")
+    if machine.execute(f"mountpoint -q {MNT}")[0] != 0:
+        failures.append("the unscoped entry did not leave the volume mounted")
+    if machine.execute("pgrep -x -f 'copy guard'")[0] == 0:
+        failures.append("the unscoped entry started a guard")
+    return failures
+
+
 def _wait_for_reset(trace: Path, timeout: float = 180.0) -> handover.Handover:
     """The handover the trace shows once the next kernel reset the card, or
     when ``timeout`` ran out."""
@@ -553,10 +575,12 @@ def run(
             f"mkdir -p {MNT}/etc/nails",
             f"printf '# written by the harness\\n' > {MNT}/etc/nails/kexec.conf",
         )
-        declined = _declined(machine)
+        declined = _declined(machine) + _unscoped(machine)
         if declined:
             failures += declined
-            raise FlowError("the declined entry failed, so the entry is not tried")
+            raise FlowError(
+                "an entry that must stop did not, so the entry is not tried"
+            )
         if inputs.session:
             failures += _login(machine, inputs, ())
         else:

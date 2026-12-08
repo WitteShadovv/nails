@@ -89,7 +89,10 @@ until the host has cut the window there. Each cell runs three boots:
    session cell, whose login has a scope of its own, the test script starts
    `activate` from the test driver's shell, which runs in a service, so it
    starts it in a transient scope of its own (`systemd-run --scope`), as an
-   operator would from such a shell;
+   operator would from such a shell. Before the entry, `activate` answered
+   `yes` straight from that shell must refuse up front, with `(unit)` and
+   `backdoor.service` in its words, no kernel loaded, the volume still
+   mounted and no guard started;
 3. a cold boot of the decoy from the entry's drives, whose root must need no
    journal recovery.
 

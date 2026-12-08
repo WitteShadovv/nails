@@ -199,6 +199,46 @@ fn a_link_reads_as_its_target_and_a_missing_one_refuses() {
     assert_eq!(read_link(&path(&file)).expect_err("no link").id, "unreadable");
 }
 
+/// A busctl in `dir` that notes its arguments in `dir/calls` and answers
+/// the list of sessions and the kill settings, or fails with `fails`.
+fn fake_logind(dir: &Path, fails: bool) -> PathBuf {
+    let sessions = r#"{"type":"a(susso)","data":[[["3",0,"root","","/s/3"],["7",1000,"ada","seat0","/s/7"]]]}"#;
+    let kill = "{\"type\":\"b\",\"data\":true}\n{\"type\":\"as\",\"data\":[]}\n{\"type\":\"as\",\"data\":[\"root\"]}";
+    let body = format!(
+        "echo \"$*\" >> '{}'\n[ {fails} = false ] || exit 1\n\
+         case \"$*\" in\n*ListSessions*) printf '%s\\n' '{sessions}';;\n\
+         *KillUserProcesses*) printf '%s\\n' '{kill}';;\n*) exit 1;;\nesac",
+        dir.join("calls").display()
+    );
+    tool(dir, "busctl", &body)
+}
+
+/// logind is asked of a login's scope only: its user, and its kill
+/// settings. Another unit asks nothing, and no answer is none.
+#[test]
+fn the_login_is_asked_of_logind_for_a_logins_scope_only() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let busctl = fake_logind(dir.path(), false);
+    let calls = || std::fs::read_to_string(dir.path().join("calls")).unwrap_or_default();
+    let kill =
+        logind::Kill { user_processes: true, only: Vec::new(), exclude: vec!["root".into()] };
+    let ada = login_of("0::/user.slice/user-1000.slice/session-7.scope\n", Some(&busctl));
+    assert_eq!(ada, Some(checks::Login { user: "ada".into(), kill }));
+    assert_eq!(calls().lines().count(), 2, "{}", calls());
+    let root = login_of("0::/user.slice/user-0.slice/session-3.scope\n", Some(&busctl));
+    assert_eq!(root.map(|login| login.user).as_deref(), Some("root"));
+    assert_eq!(login_of("0::/user.slice/user-0.slice/session-9.scope\n", Some(&busctl)), None);
+    let asked = calls();
+    for other in ["0::/system.slice/run-r6f2.scope\n", "0::/system.slice/run-u37.service\n", ""] {
+        assert_eq!(login_of(other, Some(&busctl)), None, "{other:?}");
+    }
+    assert_eq!(calls(), asked, "another unit asks logind nothing");
+    assert_eq!(login_of("0::/user.slice/user-0.slice/session-3.scope\n", None), None);
+    let silent = tempfile::tempdir().expect("a directory");
+    let failing = fake_logind(silent.path(), true);
+    assert_eq!(login_of("0::/user.slice/user-0.slice/session-3.scope\n", Some(&failing)), None);
+}
+
 #[test]
 fn each_session_gets_its_own_random_id() {
     let (one, other) = (session_id().expect("an id"), session_id().expect("an id"));
