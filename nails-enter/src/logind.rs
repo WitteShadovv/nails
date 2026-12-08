@@ -5,8 +5,9 @@
 //! call bounded (nails-teardown's tool runner, which runs it with a clean
 //! environment and without access times): the reboot that kexecs into the
 //! loaded kernel (`RebootWithFlags` with `SD_LOGIND_REBOOT_VIA_KEXEC`, as
-//! `systemctl kexec` asks it), whether logind holds a shutdown
-//! (`PreparingForShutdown`), the programs that block a shutdown, and
+//! `systemctl kexec` asks it), whether logind holds a shutdown or a sleep
+//! (`PreparingForShutdown`, `PreparingForSleep`), the programs that block a
+//! shutdown, and
 //! whether logind ends what a login leaves behind once the login ends (its
 //! kill settings, and the user of a session).
 
@@ -50,12 +51,23 @@ pub fn parse_preparing(text: &str) -> Option<bool> {
     data(text)?.as_bool()
 }
 
-/// Whether logind holds a shutdown; `None` when it does not answer.
-pub fn preparing_for_shutdown(busctl: &Path) -> Option<bool> {
+/// logind's boolean property `property`; `None` when it does not answer.
+fn preparing(busctl: &Path, property: &'static str) -> Option<bool> {
     let mut args = vec!["--json=short", "--timeout=2", "get-property"];
     args.extend(MANAGER);
-    args.push("PreparingForShutdown");
+    args.push(property);
     parse_preparing(&tools::run_output(busctl, &args, TOOL_BUDGET)?)
+}
+
+/// Whether logind holds a shutdown; `None` when it does not answer.
+pub fn preparing_for_shutdown(busctl: &Path) -> Option<bool> {
+    preparing(busctl, "PreparingForShutdown")
+}
+
+/// Whether logind holds a sleep; `None` when it does not answer. While it
+/// holds a shutdown or a sleep, logind refuses a reboot call.
+pub fn preparing_for_sleep(busctl: &Path) -> Option<bool> {
+    preparing(busctl, "PreparingForSleep")
 }
 
 /// The programs a `ListInhibitors` reply names as blocking a shutdown: an

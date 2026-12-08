@@ -239,6 +239,75 @@ fn the_login_is_asked_of_logind_for_a_logins_scope_only() {
     assert_eq!(login_of("0::/user.slice/user-0.slice/session-3.scope\n", Some(&failing)), None);
 }
 
+/// The questions to logind before the keys are formed: each thing it
+/// would refuse the reboot for refuses here, and so does no answer.
+#[test]
+fn what_logind_would_refuse_the_reboot_for_refuses_before_the_keys() {
+    let quiet = || Some(Vec::<String>::new());
+    assert_eq!(ready_from(quiet(), Seen::Preparing(false), Some(false)), Ok(()));
+    let blocked = ready_from(Some(vec!["apt".into()]), Seen::Preparing(false), Some(false));
+    assert_eq!(blocked.expect_err("a blocker").id, "shutdown-blockers");
+    let unanswered = ready_from(None, Seen::Preparing(false), Some(false));
+    assert_eq!(unanswered.expect_err("no list").id, "shutdown-blockers");
+    for (seen, sleep) in [
+        // A shutdown under way, by systemd's state or by logind's flag.
+        (Seen::Preparing(true), Some(false)),
+        // logind did not answer for the shutdown, or for the sleep.
+        (Seen::NoAnswer, Some(false)),
+        (Seen::Preparing(false), None),
+        // A sleep logind began.
+        (Seen::Preparing(false), Some(true)),
+        // What the look never returns without a SIGTERM refuses all the same.
+        (Seen::Term, Some(false)),
+        (Seen::TermWhileStopping, Some(false)),
+    ] {
+        let refused = ready_from(quiet(), seen, sleep).expect_err("refused");
+        assert_eq!(refused.id, "shutdown-under-way", "{seen:?} {sleep:?}");
+    }
+}
+
+/// A busctl in `dir` that answers the blockers call with no inhibitor and
+/// the two flags with `shutdown` and `sleep`, and a systemctl that says
+/// `state`.
+fn asked(dir: &Path, shutdown: bool, sleep: bool, state: &str) -> (PathBuf, PathBuf) {
+    let flag = |value: bool| format!("{{\"type\":\"b\",\"data\":{value}}}");
+    let script = format!(
+        "case \"$*\" in\n\
+         *ListInhibitors*) printf '%s\\n' '{{\"type\":\"a(ssssuu)\",\"data\":[[]]}}';;\n\
+         *PreparingForSleep*) printf '%s\\n' '{}';;\n\
+         *PreparingForShutdown*) printf '%s\\n' '{}';;\n\
+         *) exit 1;;\nesac",
+        flag(sleep),
+        flag(shutdown)
+    );
+    let busctl = tool(dir, "busctl", &script);
+    let systemctl =
+        tool(dir, "systemctl", &format!("[ \"$1\" = is-system-running ] && echo {state}"));
+    (busctl, systemctl)
+}
+
+/// The questions as asked of the two tools: nothing in the way passes; a
+/// stopping system, logind's shutdown flag, its sleep flag, and a logind
+/// that does not answer each refuse. Without systemctl, logind's flags
+/// decide.
+#[test]
+fn the_questions_are_asked_of_logind_and_systemd() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let (busctl, systemctl) = asked(dir.path(), false, false, "running");
+    assert_eq!(ready(&busctl, Some(&systemctl)), Ok(()));
+    assert_eq!(ready(&busctl, None), Ok(()));
+    let (busctl, systemctl) = asked(dir.path(), false, false, "stopping");
+    assert_eq!(ready(&busctl, Some(&systemctl)).expect_err("stopping").id, "shutdown-under-way");
+    let (busctl, systemctl) = asked(dir.path(), true, false, "running");
+    assert_eq!(ready(&busctl, Some(&systemctl)).expect_err("a shutdown").id, "shutdown-under-way");
+    let (busctl, _) = asked(dir.path(), true, false, "running");
+    assert_eq!(ready(&busctl, None).expect_err("a shutdown").id, "shutdown-under-way");
+    let (busctl, systemctl) = asked(dir.path(), false, true, "degraded");
+    assert_eq!(ready(&busctl, Some(&systemctl)).expect_err("a sleep").id, "shutdown-under-way");
+    let silent = tool(dir.path(), "busctl", "exit 1");
+    assert_eq!(ready(&silent, Some(&systemctl)).expect_err("no answer").id, "shutdown-blockers");
+}
+
 #[test]
 fn each_session_gets_its_own_random_id() {
     let (one, other) = (session_id().expect("an id"), session_id().expect("an id"));

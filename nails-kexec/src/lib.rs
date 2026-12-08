@@ -25,10 +25,12 @@
 //!   6. the RAM disk with `nails-init` and the modules, in a memory file;
 //!   7. a trial load of the kernel, and every other refusal it can know, while
 //!      the volume is still open; the start settings it will not carry are
-//!      listed, and the operator confirms;
+//!      listed, the operator confirms, and logind is asked once more whether
+//!      anything stands in the way of the reboot;
 //!   8. the close: flush, unmount, the crypt layers removed, the range's first
-//!      bytes read past the cache; then the configuration, with the keys,
-//!      appended to the RAM disk, and the kernel's ring buffer emptied;
+//!      bytes read past the cache; logind asked a last time; then the
+//!      configuration, with the keys, appended to the RAM disk, and the
+//!      kernel's ring buffer emptied;
 //!   9. the end ([`finish`]): the unload guard started and its report
 //!      awaited, the operator's shells killed, the guard looked at, the final
 //!      load, every network function let go, the shells killed again, the
