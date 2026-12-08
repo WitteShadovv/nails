@@ -395,7 +395,15 @@ fn a_hidden_root_that_shares_a_decoy_filesystem_is_refused_at_activation() {
         &Mock::default(),
         runtime.path(),
     );
-    assert_eq!(at_switch.unwrap_err().step, "hidden storage");
+    // Its own refusal, not the one of a hidden filesystem straight on a
+    // decoy disk, which this layout meets later under the same step.
+    assert_eq!(
+        at_switch.unwrap_err(),
+        FenceError {
+            step: "hidden storage",
+            detail: "the hidden root shares a filesystem with the decoy".to_string(),
+        }
+    );
 
     // A container file on a decoy filesystem, through a loop device.
     let backing = fake.backing_dev();
