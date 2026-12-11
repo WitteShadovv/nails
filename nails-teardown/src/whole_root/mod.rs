@@ -8,7 +8,7 @@
 //! The modules that served the way back (a second soft-reboot into the
 //! decoy, which is gone) stay until a removal of their own, and nothing
 //! reaches them any more: [`run_scrub`]'s scrub, [`run_records`]'s restore,
-//! [`network`]'s restore, [`boot_records`], [`boot_writer`], [`fresh_pids`],
+//! [`network`]'s restore, [`fresh_pids`],
 //! [`zram`], [`ret`]'s return, [`decoy_mounts`]'s making again, and
 //! [`tail`]'s drain.
 //!
@@ -27,10 +27,6 @@
 //!   [`network_policy`] (policy-routing rules, firewall tables and network
 //!   settings) and [`network_run`] (the service manager's per-link runtime
 //!   state), asked of the kernel through [`net_kernel`];
-//! - [`boot_records`]: making the decoy's login and boot records read as one
-//!   clean power cycle after the way back;
-//! - [`boot_writer`]: starting the decoy's wtmpdb boot writer so it records
-//!   the way back as a power cycle would;
 //! - [`fresh_pids`]: process numbers after the way back that read like a
 //!   fresh boot;
 //! - [`utab`]: libmount's `utab` lines that still name a mount after a switch;
@@ -69,8 +65,6 @@
 //! - [`unit_bus`]: a service's commands as PID 1 has them loaded, read over
 //!   D-Bus.
 
-pub mod boot_records;
-pub mod boot_writer;
 pub mod carry;
 pub mod crash;
 pub mod decoy_mounts;
