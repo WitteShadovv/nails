@@ -7,7 +7,13 @@
 //! number (in the hidden kernel's own sysfs) contains the range, or which
 //! has no partition at all for a range on the whole disk, and whose range
 //! starts with the configuration's 4 KiB. nails-init looks every 100 ms for
-//! 30 s, and waits for no other disk. No such disk, or two, stops.
+//! 60 s, since a real disk can take that long to link up after the kexec
+//! (a SATA disk waking from a low-power link state, a controller retrying
+//! its reset), and waits for no other disk. No such disk within the wait,
+//! or two, stops. A disk of the configuration's capacity whose layout or
+//! first bytes are final and differ stops at once with its own reason: no
+//! longer wait would change it. Only a partition the kernel does not show
+//! yet is waited for.
 
 use crate::exit::{Kernel, Why};
 use crate::{at, modules, node, sysfs};
@@ -17,9 +23,9 @@ use nails_fence::sysfs::{DevNum, Sysfs};
 use std::io;
 use std::time::Duration;
 
-/// How often, and how many times, nails-init looks: every 100 ms for 30 s.
+/// How often, and how many times, nails-init looks: every 100 ms for 60 s.
 const POLL: Duration = Duration::from_millis(100);
-const POLLS: u32 = 300;
+const POLLS: u32 = 600;
 
 /// The bytes of a sector, the unit of the configuration's numbers.
 const SECTOR: u64 = 512;
@@ -67,8 +73,9 @@ pub fn find(k: &impl Kernel, conf: &Conf) -> Result<Hidden, Why> {
         if poll > 0 {
             k.sleep(POLL);
         }
-        if let Ok(found) = look(k, conf) {
+        if let Ok((found, differs)) = look(k, conf) {
             match found.as_slice() {
+                [] if differs => return Err(Why::Mismatch),
                 [] => {}
                 [hidden] => return one_controller(k, conf).map(|()| *hidden),
                 _ => return Err(Why::TwoDisks),
@@ -93,29 +100,45 @@ fn one_controller(k: &impl Kernel, conf: &Conf) -> Result<(), Why> {
     }
 }
 
-/// Every disk that holds the hidden range now.
-fn look(k: &impl Kernel, conf: &Conf) -> io::Result<Vec<Hidden>> {
-    let sys = sysfs(k);
-    let mut found = Vec::new();
-    for disk in whole_disks(&sys)? {
-        let capacity = sys.number(disk, "size")?;
-        if capacity == conf.disk.capacity
-            && let Some(range) = holds(k, &sys, conf, disk, capacity)?
-        {
-            found.push(Hidden { disk, range });
-        }
-    }
-    Ok(found)
+/// What a disk of the configuration's capacity shows of the hidden range.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Shows {
+    /// It holds the range.
+    Holds(HiddenRange),
+    /// Its partition of the configuration's number is not shown (yet).
+    Absent,
+    /// Its layout or first bytes differ, and will not change by waiting.
+    Differs,
 }
 
-/// The hidden range on `disk`, when `disk` holds it.
+/// Every disk that holds the hidden range now, and whether a disk of the
+/// configuration's capacity differs for good.
+fn look(k: &impl Kernel, conf: &Conf) -> io::Result<(Vec<Hidden>, bool)> {
+    let sys = sysfs(k);
+    let mut found = Vec::new();
+    let mut differs = false;
+    for disk in whole_disks(&sys)? {
+        let capacity = sys.number(disk, "size")?;
+        if capacity != conf.disk.capacity {
+            continue;
+        }
+        match holds(k, &sys, conf, disk, capacity)? {
+            Shows::Holds(range) => found.push(Hidden { disk, range }),
+            Shows::Absent => {}
+            Shows::Differs => differs = true,
+        }
+    }
+    Ok((found, differs))
+}
+
+/// What `disk` shows of the hidden range.
 fn holds(
     k: &impl Kernel,
     sys: &Sysfs,
     conf: &Conf,
     disk: DevNum,
     capacity: u64,
-) -> io::Result<Option<HiddenRange>> {
+) -> io::Result<Shows> {
     let node = node(k, true, disk)?;
     if conf.disk.partition == 0 {
         // A range on the whole disk needs a disk with no partition table,
@@ -134,18 +157,18 @@ fn holds(
         0 => None,
         number => match partitions.iter().find(|(n, _)| *n == u64::from(number)) {
             Some(&(_, span)) => Some(span),
-            None => return Ok(None),
+            None => return Ok(Shows::Absent),
         },
     };
     let want = Span { start: conf.disk.start, len: conf.disk.len };
     let Ok(range) = range::inside(want, partition, capacity, !partitions.is_empty()) else {
-        return Ok(None);
+        return Ok(Shows::Differs);
     };
     let offset = range.span().start.checked_mul(SECTOR);
     let offset = offset.ok_or_else(|| io::Error::other("a range past the end of u64"))?;
     let mut first = vec![0; MATCH];
     k.read_at(&node, offset, &mut first)?;
-    Ok((first == conf.first).then_some(range))
+    Ok(if first == conf.first { Shows::Holds(range) } else { Shows::Differs })
 }
 
 /// Keep the counters of the hidden disk and of `d0` from before the hidden

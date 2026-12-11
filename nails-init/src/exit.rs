@@ -49,7 +49,8 @@ pub enum Why {
     /// A denied name with a provider is not registered after the providers
     /// loaded.
     Names,
-    /// No disk holds the hidden range within the wait.
+    /// No disk holds the hidden range within the wait, and none of its
+    /// capacity showed a different one.
     NoDisk,
     /// More than one disk holds it.
     TwoDisks,
@@ -83,6 +84,10 @@ pub enum Why {
     /// modules, or the NVMe driver, loaded, bound another controller than
     /// one (invariant 9).
     Storage,
+    /// A disk of the configuration's capacity showed a range that differs
+    /// for good: another layout, or other first bytes. A disk that is
+    /// slow to come is [`Why::NoDisk`].
+    Mismatch,
 }
 
 impl Why {
@@ -109,6 +114,7 @@ impl Why {
             Why::Switch => 18,
             Why::Panic => 19,
             Why::Storage => 20,
+            Why::Mismatch => 21,
         }
     }
 }

@@ -6,7 +6,7 @@ use crate::tests_fake::{Fake, halts};
 use std::time::Instant;
 
 /// One of each reason, in the order of their numbers.
-const ALL: [Why; 20] = [
+const ALL: [Why; 21] = [
     Why::Mount,
     Why::Cmdline,
     Why::Conf,
@@ -27,6 +27,7 @@ const ALL: [Why; 20] = [
     Why::Switch,
     Why::Panic,
     Why::Storage,
+    Why::Mismatch,
 ];
 
 /// Where `why` stands in [`ALL`]. The match lists every reason, so a new
@@ -53,6 +54,7 @@ fn place(why: Why) -> usize {
         Why::Switch => 17,
         Why::Panic => 18,
         Why::Storage => 19,
+        Why::Mismatch => 20,
     }
 }
 

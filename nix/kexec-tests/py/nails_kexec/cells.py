@@ -54,12 +54,12 @@ STOPS = (
 #: archive (``no-init``) never reaches nails-init and halts in the kernel.
 STOP_LINES = {
     "no-hidden-disk": "6",
-    "wrong-first-bytes": "6",
+    "wrong-first-bytes": "21",
     "truncated-conf": "3",
     "dm-create-word": "2",
     "extra-word": "2",
     "stray-dm": "8",
-    "whole-disk-on-partitioned": "6",
+    "whole-disk-on-partitioned": "21",
     "two-nvme-controllers": "20",
 }
 

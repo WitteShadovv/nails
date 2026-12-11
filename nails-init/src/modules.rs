@@ -21,7 +21,7 @@
 //! after serpent_avx_x86_64 on a processor without AVX): that is fine too.
 //! A module file that does not open stops. A load's answer proves nothing
 //! either way; every need is proven by its effect: the denied names in
-//! `/proc/devices` (stop 5), the hidden disk found (stop 6), the crypt
+//! `/proc/devices` (stop 5), the hidden disk found (stop 6, or 21 for a disk whose range differs), the crypt
 //! layers mapped (stop 11) and the hidden root mounted (stop 15).
 
 use crate::exit::{Kernel, Why};
