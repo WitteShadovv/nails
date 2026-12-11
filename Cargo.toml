@@ -43,7 +43,7 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3.22", features = ["json"] }
 
 # Filesystem operations (AR9)
-nix = { version = "0.31.3", features = ["mount", "sched"] }
+nix = { version = "0.32.0", features = ["mount", "sched"] }
 
 # Async-signal-safe signal handling. Only the atomic-flag registration is used:
 # SIGINT/SIGTERM set a cancel flag the activation path polls between steps, and
@@ -106,7 +106,7 @@ insta-cmd = "0.7.0"
 # fixtures the E2E suite uses are enforced here against real command output.
 # `default-features = false` drops the HTTP/file `$ref` resolvers and the format
 # assertions the fixtures do not rely on.
-jsonschema = { version = "0.58.4", default-features = false }
+jsonschema = { version = "0.65.0", default-features = false }
 
 # Compile-time code policy shared by every crate and target. `unsafe_code` is
 # denied: each production unsafe site opts in with a scoped
