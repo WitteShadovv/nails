@@ -49,12 +49,17 @@ fuzz_target!(|data: &[u8]| {
                 Edit::Unset(_) => None,
             };
             let setting = edit.setting();
-            assert_eq!(value_of(&written, setting), wanted, "{}", setting.key);
+            let value = value_of(&written, setting);
+            assert!(
+                same_option(value.as_ref(), wanted.as_ref()),
+                "{}: {value:?} != {wanted:?}",
+                setting.key
+            );
         }
-        assert_eq!(
-            without(&written, &edits),
-            without(&read, &edits),
-            "every other key holds what it held:\n{}",
+        let (kept, held) = (without(&written, &edits), without(&read, &edits));
+        assert!(
+            same_table(&kept, &held),
+            "every other key holds what it held: {kept:?} != {held:?}\n{}",
             edited.text
         );
     }
@@ -113,4 +118,33 @@ fn without(table: &toml::Table, edits: &[Edit]) -> toml::Table {
         }
     }
     table
+}
+
+/// Whether two values are equal, a NaN float counting as equal to a NaN float
+/// (TOML's `nan` is a value the file holds, but NaN != NaN for `==`).
+fn same(a: &toml::Value, b: &toml::Value) -> bool {
+    match (a, b) {
+        (toml::Value::Float(x), toml::Value::Float(y)) => x == y || (x.is_nan() && y.is_nan()),
+        (toml::Value::Array(x), toml::Value::Array(y)) => {
+            x.len() == y.len() && x.iter().zip(y).all(|(x, y)| same(x, y))
+        }
+        (toml::Value::Table(x), toml::Value::Table(y)) => same_table(x, y),
+        _ => a == b,
+    }
+}
+
+/// [`same`] for two tables.
+fn same_table(a: &toml::Table, b: &toml::Table) -> bool {
+    a.len() == b.len()
+        && a.iter()
+            .all(|(key, x)| b.get(key).is_some_and(|y| same(x, y)))
+}
+
+/// [`same`] for two values that may be missing.
+fn same_option(a: Option<&toml::Value>, b: Option<&toml::Value>) -> bool {
+    match (a, b) {
+        (Some(a), Some(b)) => same(a, b),
+        (None, None) => true,
+        _ => false,
+    }
 }
