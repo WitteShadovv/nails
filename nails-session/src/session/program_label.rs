@@ -56,9 +56,7 @@
 //! as the units do: one that an `SELinuxContext=` or a relabel started
 //! elsewhere starts itself again from its copy, and where it still runs
 //! elsewhere it refuses the switch, and on the way back powers off first
-//! ([`nails_teardown::whole_root::transition`]). The way back's last step
-//! gives the copy it leaves for the decoy's first start the label, or leaves
-//! that copy out ([`nails_teardown::whole_root::boot_records::install`]).
+//! ([`nails_teardown::whole_root::transition`]).
 
 use super::guards::GuardHost;
 use super::labels::{Labels, Reason};

@@ -206,7 +206,7 @@ pub const ARTIFACTS: &[Artifact] = &[
         kind: ArtifactKind::AbsolutePath,
         scope: ArtifactScope::Runtime,
         severity: ArtifactSeverity::Warn,
-        value: nails_teardown::whole_root::boot_records::FIXUP_DIR_PATH,
+        value: "/run/overlay-runtime-boot",
         description: "RAM copy of the binary that the way back leaves on an FHS decoy for its first start, which runs it to make the login and boot records read as a power cycle and then removes it; a leftover means that step never ran, and /run may still be executable.",
     },
     Artifact {
@@ -214,7 +214,7 @@ pub const ARTIFACTS: &[Artifact] = &[
         kind: ArtifactKind::AbsolutePath,
         scope: ArtifactScope::Runtime,
         severity: ArtifactSeverity::Warn,
-        value: nails_teardown::whole_root::boot_records::FIXUP_UNIT_PATH,
+        value: "/run/systemd/system/overlay-runtime-boot.service",
         description: "Runtime one-shot unit the way back leaves on an FHS decoy to reconcile its login and boot records on the first start; it removes itself, so a leftover means it never ran.",
     },
     Artifact {
@@ -222,7 +222,7 @@ pub const ARTIFACTS: &[Artifact] = &[
         kind: ArtifactKind::AbsolutePath,
         scope: ArtifactScope::Runtime,
         severity: ArtifactSeverity::Warn,
-        value: nails_teardown::whole_root::boot_records::FIXUP_LINK_PATH,
+        value: "/run/systemd/system/multi-user.target.wants/overlay-runtime-boot.service",
         description: "Runtime link that pulls the login- and boot-record one-shot into the decoy's first start after the way back; removed with the unit.",
     },
     Artifact {
@@ -230,7 +230,7 @@ pub const ARTIFACTS: &[Artifact] = &[
         kind: ArtifactKind::AbsolutePath,
         scope: ArtifactScope::Runtime,
         severity: ArtifactSeverity::Warn,
-        value: nails_teardown::whole_root::boot_writer::DROPIN_PATH,
+        value: "/run/systemd/system/wtmpdb-update-boot.service.d/zz-overlay-runtime.conf",
         description: "Runtime drop-in the way back leaves for a wtmpdb decoy's boot writer, so that it records the way back as a power cycle; removed when the writer starts, so a leftover means it never started.",
     },
     Artifact {
@@ -504,21 +504,23 @@ mod tests {
 
     #[test]
     fn the_boot_record_artifacts_name_the_pieces_the_way_back_leaves() {
-        use nails_teardown::whole_root::boot_records::{FIXUP_DIR, FIXUP_UNIT, FIXUP_WANTED_BY};
-        use nails_teardown::whole_root::boot_writer::{DROPIN_DIR, DROPIN_NAME};
+        // The pieces an older release's way back left: this release writes
+        // none of them, and verify keeps finding them by these paths.
         for (id, path) in [
-            ("boot-records-copy", format!("/run/{FIXUP_DIR}")),
+            ("boot-records-copy", "/run/overlay-runtime-boot".to_string()),
             (
                 "boot-records-unit",
-                format!("/run/systemd/system/{FIXUP_UNIT}"),
+                "/run/systemd/system/overlay-runtime-boot.service".to_string(),
             ),
             (
                 "boot-records-unit-link",
-                format!("/run/systemd/system/{FIXUP_WANTED_BY}.wants/{FIXUP_UNIT}"),
+                "/run/systemd/system/multi-user.target.wants/overlay-runtime-boot.service"
+                    .to_string(),
             ),
             (
                 "boot-writer-dropin",
-                format!("/run/{DROPIN_DIR}/{DROPIN_NAME}"),
+                "/run/systemd/system/wtmpdb-update-boot.service.d/zz-overlay-runtime.conf"
+                    .to_string(),
             ),
             (
                 "nextroot-removal",

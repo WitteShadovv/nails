@@ -6,9 +6,7 @@
 //! PID 1 starts NAILS's own steps from a RAM copy of the binary: the
 //! transition step of `systemd-soft-reboot.service`, in both directions, and
 //! the hidden session's watcher and sleep guard from the copy in
-//! [`RUNTIME_DIR`](crate::whole_root::plan::RUNTIME_DIR); after the way back,
-//! the decoy's reconcile one-shot and the wtmpdb writer's drop-in from the copy
-//! in [`FIXUP_DIR_PATH`](crate::whole_root::boot_records::FIXUP_DIR_PATH).
+//! [`RUNTIME_DIR`](crate::whole_root::plan::RUNTIME_DIR).
 //! Under SELinux a program PID 1 starts runs in the domain the loaded policy
 //! gives a start from PID 1's context through the label of the program's
 //! file, and in PID 1's own domain where it gives none. A file written in
@@ -30,10 +28,7 @@
 //! - [`label_file`] gives a copy the label right after it is written, through
 //!   the descriptor it was written through, and reads it back: a label that
 //!   does not read back as written fails, so no step starts from a copy that
-//!   kept the label of the files in `/run`. The entry does this for its copy,
-//!   and the way back's last step for the copy it leaves for the decoy's first
-//!   start ([`crate::whole_root::boot_records::install`]), whose pieces it
-//!   leaves out when the copy does not take the label;
+//!   kept the label of the files in `/run`. The entry does this for its copy;
 //! - [`ready`] gives the copy at a path the label again and asks the loaded
 //!   policy what PID 1's start of it comes to ([`check_start`]): the entry,
 //!   `deactivate` and the emergency's way back do this right before they arm

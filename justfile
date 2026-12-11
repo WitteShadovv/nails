@@ -448,8 +448,7 @@ stress iterations="10":
 mutants_dirs := "nails-base/src/state " + \
     "nails-teardown/src/whole_root " + \
     "nails-session/src/session"
-mutants_skipped := "nails-teardown/src/whole_root/boot_records.rs " + \
-    "nails-teardown/src/whole_root/carry.rs " + \
+mutants_skipped := "nails-teardown/src/whole_root/carry.rs " + \
     "nails-teardown/src/whole_root/decoy_mounts.rs " + \
     "nails-teardown/src/whole_root/disk_guard.rs " + \
     "nails-teardown/src/whole_root/kernel_helpers.rs " + \
