@@ -3,28 +3,23 @@
 
 //! The kernel's network configuration, asked over netlink.
 //!
-//! Entry records the decoy's network state and the way back puts it back
-//! ([`crate::whole_root::network`]). Both ask the kernel itself, over the
-//! netlink sockets that `ip`, `nft` and `iw` use, instead of starting those
-//! programs: a program started on the decoy reads its own file, its libraries
+//! Entry records the decoy's network state ([`crate::whole_root::network`]).
+//! It asks the kernel itself, over the netlink sockets that `ip` and `nft`
+//! use, instead of starting those programs: a program started on the decoy reads its own file, its libraries
 //! and its data files there, and on a root mounted `relatime` each such read
 //! can set an access time to the moment of the activation. The crate takes no
 //! dependency beyond the ones its `boundary` test allows, so the few messages
 //! are built and read here, over rustix's netlink sockets:
 //!
-//! - [`route`]: the policy-routing rules (list, delete), and a link's
-//!   deletion, hardware address and up flag (`NETLINK_ROUTE`);
-//! - [`filter`]: the nftables tables (list, delete), asked only where
-//!   nf_tables is in the kernel, so that no request makes the kernel load it;
-//! - [`wireless`]: a Wi-Fi interface's deletion (nl80211 over
-//!   `NETLINK_GENERIC`), asked only where cfg80211 is in the kernel.
+//! - [`route`]: the policy-routing rules (`NETLINK_ROUTE`);
+//! - [`filter`]: the nftables tables, asked only where nf_tables is in the
+//!   kernel, so that no request makes the kernel load it.
 //!
 //! A socket waits at most [`TIMEOUT`] for each reply, so a request costs at
 //! most that long, as the bounded tool calls did.
 
 pub mod filter;
 pub mod route;
-pub mod wireless;
 
 use rustix::fd::OwnedFd;
 use rustix::net::netlink::SocketAddrNetlink;
@@ -48,8 +43,6 @@ const ATTR_FLAGS: u16 = 0xc000;
 pub const F_REQUEST: u16 = 0x1;
 /// A reply that is one part of several (`NLM_F_MULTI`).
 const F_MULTI: u16 = 0x2;
-/// Ask for an acknowledgement (`NLM_F_ACK`).
-pub const F_ACK: u16 = 0x4;
 /// List every object (`NLM_F_DUMP`).
 pub const F_DUMP: u16 = 0x300;
 /// A part of a list that changed while the kernel sent it
@@ -199,11 +192,6 @@ pub fn find<'a>(attrs: &[(u16, &'a [u8])], kind: u16) -> Option<&'a [u8]> {
         .map(|(_, payload)| *payload)
 }
 
-/// A 32-bit attribute in the host's byte order.
-pub fn u32_of(payload: &[u8]) -> Option<u32> {
-    Some(u32::from_ne_bytes(payload.get(..4)?.try_into().ok()?))
-}
-
 /// A NUL-terminated string attribute, without its NUL.
 pub fn str_of(payload: &[u8]) -> Option<&str> {
     let end = payload
@@ -339,50 +327,6 @@ impl Socket {
         Err(io::Error::other(
             "the kernel's list changed each time it was read",
         ))
-    }
-
-    /// Send a request that asks for one object and return the kernel's
-    /// answer.
-    pub fn get(&mut self, request: &Message) -> io::Result<Reply> {
-        let seqs = self.send(std::slice::from_ref(request))?;
-        let mut reply = None;
-        self.receive(&seqs, |message| match message.kind {
-            MSG_ERROR | MSG_DONE => status(message.body).map(|()| true),
-            kind => {
-                reply = Some(Reply {
-                    kind,
-                    body: message.body.to_vec(),
-                });
-                Ok(true)
-            }
-        })?;
-        reply.ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "no answer"))
-    }
-
-    /// Send a request that changes something (`F_ACK`) and wait for the
-    /// kernel's answer.
-    pub fn change(&mut self, request: &Message) -> io::Result<()> {
-        let seqs = self.send(std::slice::from_ref(request))?;
-        self.receive(&seqs, |message| match message.kind {
-            MSG_ERROR => status(message.body).map(|()| true),
-            _ => Ok(false),
-        })
-    }
-
-    /// Send `messages` as one write and wait for the answer to `acked`, the
-    /// one among them that asked for an acknowledgement: the change of an
-    /// nftables batch, between its begin and its end.
-    pub fn batch(&mut self, messages: &[Message], acked: usize) -> io::Result<()> {
-        let seqs = self.send(messages)?;
-        let wanted = *seqs
-            .get(acked)
-            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "no such message"))?;
-        // An error of the begin or the end comes back under its own number.
-        self.receive(&seqs, |message| match message.kind {
-            MSG_ERROR if message.seq == wanted => status(message.body).map(|()| true),
-            MSG_ERROR => status(message.body).map(|()| false),
-            _ => Ok(false),
-        })
     }
 }
 

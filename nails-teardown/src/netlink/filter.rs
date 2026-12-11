@@ -11,7 +11,7 @@
 //! ([`presence`]). Where it is not, there is no table to list: a table lives
 //! in nf_tables.
 
-use super::{F_ACK, F_DUMP, F_REQUEST, Message, Socket, attributes, find, str_of};
+use super::{F_DUMP, F_REQUEST, Message, Socket, attributes, find, str_of};
 use rustix::net::netlink;
 use std::io::{self, BufRead};
 use std::path::Path;
@@ -22,12 +22,6 @@ const SUBSYS_NFTABLES: u16 = 10;
 const NFT_MSG_NEWTABLE: u16 = 0;
 /// `NFT_MSG_GETTABLE`.
 const NFT_MSG_GETTABLE: u16 = 1;
-/// `NFT_MSG_DELTABLE`.
-const NFT_MSG_DELTABLE: u16 = 2;
-/// `NFNL_MSG_BATCH_BEGIN`.
-const BATCH_BEGIN: u16 = 0x10;
-/// `NFNL_MSG_BATCH_END`.
-const BATCH_END: u16 = 0x11;
 /// `NFTA_TABLE_NAME`.
 const NFTA_TABLE_NAME: u16 = 1;
 /// `NFTA_TABLE_HANDLE`, a 64-bit big-endian number.
@@ -50,14 +44,6 @@ pub fn family_name(number: u8) -> Option<&'static str> {
         .iter()
         .find(|(_, n)| *n == number)
         .map(|(name, _)| *name)
-}
-
-/// The number of family `name`.
-pub fn family_number(name: &str) -> Option<u8> {
-    FAMILIES
-        .iter()
-        .find(|(n, _)| *n == name)
-        .map(|(_, number)| *number)
 }
 
 /// One table as the kernel lists it.
@@ -154,23 +140,4 @@ pub fn tables() -> io::Result<Vec<Listed>> {
         });
     }
     Ok(tables)
-}
-
-/// Delete the table of `family` with `handle`, in a batch of its own as
-/// nf_tables takes every change. Call it only where [`presence`] says
-/// nf_tables is in the kernel.
-pub fn delete_table(family: u8, handle: u64) -> io::Result<()> {
-    let mut socket = Socket::open(Some(netlink::NETFILTER))?;
-    let batch = header(0, SUBSYS_NFTABLES);
-    let messages = [
-        Message::new(BATCH_BEGIN, F_REQUEST, &batch),
-        Message::new(
-            kind(NFT_MSG_DELTABLE),
-            F_REQUEST | F_ACK,
-            &header(family, 0),
-        )
-        .attr(NFTA_TABLE_HANDLE, &handle.to_be_bytes()),
-        Message::new(BATCH_END, F_REQUEST, &batch),
-    ];
-    socket.batch(&messages, 1)
 }

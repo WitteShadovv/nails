@@ -164,12 +164,11 @@ jobs:
 
       # The prompt syntax tests skip a shell that is not installed. The
       # chrooted-activation kernel test runs a statically linked busybox when
-      # the host has no Nix store to bind, and the network way-back kernel
-      # tests run nft.
+      # the host has no Nix store to bind.
       - name: Install the tools the tests run
         run: |
           sudo apt-get update
-          sudo apt-get install -y zsh fish busybox-static nftables
+          sudo apt-get install -y zsh fish busybox-static
 
       # The network way-back kernel tests add dummy links and firewall tables
       # in a network namespace of their own, and NAILS_REQUIRE_USERNS fails

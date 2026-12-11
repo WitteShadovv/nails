@@ -9,35 +9,24 @@
 //! where `ip rule del` rebuilds them from the words `ip rule show` prints. A
 //! link is named by its interface index.
 
-use super::{F_ACK, F_DUMP, F_REQUEST, Message, Socket, attributes, find, u32_of};
+use super::{F_DUMP, F_REQUEST, Message, Socket, attributes};
 use serde::{Deserialize, Serialize};
 use std::io;
 
-/// `RTM_DELLINK`.
-const RTM_DELLINK: u16 = 17;
-/// `RTM_NEWLINK`, which also changes an existing link.
-const RTM_NEWLINK: u16 = 16;
 /// `RTM_NEWRULE`, the type of each rule a list sends.
 const RTM_NEWRULE: u16 = 32;
-/// `RTM_DELRULE`.
-const RTM_DELRULE: u16 = 33;
 /// `RTM_GETRULE`.
 const RTM_GETRULE: u16 = 34;
 
-/// `IFLA_ADDRESS`: a link's hardware address.
-const IFLA_ADDRESS: u16 = 1;
 /// `FRA_PRIORITY`: a rule's priority.
+#[cfg(test)]
 const FRA_PRIORITY: u16 = 6;
 /// `FRA_TABLE`: a rule's table, where it does not fit the header's byte.
+#[cfg(test)]
 const FRA_TABLE: u16 = 15;
 
 /// The size of `struct fib_rule_hdr`.
 const RULE_HEADER_LEN: usize = 12;
-/// The size of `struct ifinfomsg`.
-const LINK_HEADER_LEN: usize = 16;
-
-/// `IFF_UP`, a link's administrative up flag.
-const IFF_UP: u32 = 0x1;
 
 /// The rule flags the kernel sets and clears by itself as other objects come
 /// and go, which are not part of what the rule is: `FIB_RULE_UNRESOLVED` (a
@@ -96,25 +85,6 @@ impl Rule {
         }
         body
     }
-
-    /// The address family (`AF_INET`, `AF_INET6`).
-    pub fn family(&self) -> u8 {
-        self.body.first().copied().unwrap_or_default()
-    }
-
-    /// The rule's priority.
-    pub fn priority(&self) -> u32 {
-        find(&attributes(&self.body, RULE_HEADER_LEN), FRA_PRIORITY)
-            .and_then(u32_of)
-            .unwrap_or(0)
-    }
-
-    /// The table the rule looks up.
-    pub fn table(&self) -> u32 {
-        find(&attributes(&self.body, RULE_HEADER_LEN), FRA_TABLE)
-            .and_then(u32_of)
-            .unwrap_or_else(|| u32::from(self.body.get(4).copied().unwrap_or_default()))
-    }
 }
 
 /// The rules of `family` ([`AF_INET`], [`AF_INET6`]), in the kernel's order.
@@ -132,52 +102,6 @@ pub fn rules(family: u8) -> io::Result<Vec<Rule>> {
             })
         })
         .collect()
-}
-
-/// Delete `rule`, given back as it was listed.
-pub fn delete_rule(rule: &Rule) -> io::Result<()> {
-    Socket::open(None)?.change(&Message::new(RTM_DELRULE, F_REQUEST | F_ACK, &rule.body))
-}
-
-/// A request about the link with interface index `index`, setting the flags
-/// in `change` to those in `flags`.
-fn link_message(kind: u16, index: u32, flags: u32, change: u32) -> Message {
-    let mut header = [0u8; LINK_HEADER_LEN];
-    header[4..8].copy_from_slice(&index.to_ne_bytes());
-    header[8..12].copy_from_slice(&flags.to_ne_bytes());
-    header[12..16].copy_from_slice(&change.to_ne_bytes());
-    Message::new(kind, F_REQUEST | F_ACK, &header)
-}
-
-/// Delete the link with interface index `index`.
-pub fn delete_link(index: u32) -> io::Result<()> {
-    Socket::open(None)?.change(&link_message(RTM_DELLINK, index, 0, 0))
-}
-
-/// Give the link with interface index `index` the hardware address `mac`.
-pub fn set_link_address(index: u32, mac: &[u8]) -> io::Result<()> {
-    Socket::open(None)?.change(&link_message(RTM_NEWLINK, index, 0, 0).attr(IFLA_ADDRESS, mac))
-}
-
-/// Bring the link with interface index `index` up or take it down.
-pub fn set_link_up(index: u32, up: bool) -> io::Result<()> {
-    let flags = if up { IFF_UP } else { 0 };
-    Socket::open(None)?.change(&link_message(RTM_NEWLINK, index, flags, IFF_UP))
-}
-
-/// A hardware address as the kernel prints it (`02:00:00:00:00:01`, lower-
-/// or upper-case hex pairs separated by colons) as its bytes; `None` for
-/// anything else.
-pub fn parse_mac(text: &str) -> Option<Vec<u8>> {
-    let bytes: Option<Vec<u8>> = text
-        .split(':')
-        .map(|pair| {
-            (pair.len() == 2)
-                .then(|| u8::from_str_radix(pair, 16).ok())
-                .flatten()
-        })
-        .collect();
-    bytes.filter(|bytes| !bytes.is_empty())
 }
 
 #[cfg(test)]
