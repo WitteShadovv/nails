@@ -5,12 +5,6 @@
 //! `systemctl soft-reboot` through `/run/nextroot`. A session never goes back
 //! to the decoy's kernel: it ends in a power-off ([`session_end`]).
 //!
-//! The modules that served the way back (a second soft-reboot into the
-//! decoy, which is gone) stay until a removal of their own, and nothing
-//! reaches them any more: [`run_scrub`]'s scrub,
-//! [`network`]'s restore, [`fresh_pids`], [`ret`]'s return and
-//! [`decoy_mounts`]'s making again.
-//!
 //! - [`plan`]: the session plan on the decoy's `/run`, carried across every
 //!   soft-reboot;
 //! - [`nextroot`]: the mount primitives and the pre-switch init check;
@@ -18,20 +12,17 @@
 //!   hidden root (the arm check, the `current-system` repoint, the masks), and
 //!   the power-off where it cannot do its work;
 //! - [`session_end`]: how every hidden session ends, in one place;
-//! - [`run_scrub`]: the `/run` snapshot and scrub;
+//! - [`run_scrub`]: the snapshot of the decoy's `/run`;
 //! - [`network`]: the decoy's network state (links, addresses and hostname),
-//!   recorded at entry and put back on the way back, with
+//!   recorded at entry, with
 //!   [`network_policy`] (policy-routing rules, firewall tables and network
 //!   settings) and [`network_run`] (the service manager's per-link runtime
 //!   state), asked of the kernel through [`net_kernel`];
-//! - [`fresh_pids`]: process numbers after the way back that read like a
-//!   fresh boot;
+//! - [`fresh_pids`]: the decoy's process numbers, recorded at entry;
 //! - [`utab`]: libmount's `utab` lines that still name a mount after a switch;
-//! - [`ret`]: preparing the way back to the decoy;
-//! - [`carry`]: the decoy filesystems the hidden session holds for the way
-//!   back;
-//! - [`decoy_mounts`]: the decoy's mounts the way back makes again, in the
-//!   decoy's order with their options;
+//! - [`ret`]: the hidden backend's close;
+//! - [`carry`]: the decoy filesystems the hidden session holds;
+//! - [`decoy_mounts`]: the decoy's mounts, recorded at entry;
 //! - [`runtime_units`]: runtime units and masks in `/run`;
 //! - [`skips`]: runtime drop-ins that make the hidden systemd skip a unit a
 //!   boot target requires, where a mask would keep the target from being
@@ -39,7 +30,8 @@
 //! - [`switch_refusal`]: why the last switch was refused, kept on the hidden
 //!   volume (a refused entry) or in the runtime directory (a refused way
 //!   back) so `status` can say so;
-//! - [`unit_name`]: the name PID 1 gives the mount unit of a mount point;
+//! - [`tail`]: the decoy's leftover processes, ended before the switch;
+//! - [`unit_name`]: the names PID 1 gives units;
 //! - [`fence`]: the decoy disk read-only in the kernel for the whole session,
 //!   with [`fence_bpf`] (the device program), [`fence_kernel`] (the running
 //!   kernel's side) and [`fence_stack`] (the stacked devices it refuses);

@@ -41,7 +41,9 @@ of this changelog for that version becomes the release notes word for word, and
 - Entries below that describe what the way back does (the `/run` scrub, the kernel log cursor,
   journald's sockets, the process numbers, the network state put back, the login and boot records
   made to read as a power cycle, the zram reset, the decoy mounts made again) describe code that no
-  session reaches any more. It stays in the source until a later release removes it.
+  session reaches any more, and this release removes it. The hidden `nails reconcile-records` and
+  `nails boot-writer` command lines, which only units left by that code started, are gone with it.
+  `nails verify` still reports the pieces an older release's way back left in `/run`.
 - A `nails.toml` that still sets `accept_persistent_decoy` is refused by the new binary, and the
   decoy is no place to edit it. Before you move `<hidden-root>/nails.new` over `<hidden-root>/nails`,
   run `<hidden-root>/nails.new config validate` inside a hidden session (it checks the
