@@ -38,7 +38,7 @@ files the tools below keep in the home directory: cosign's copy of Sigstore's pu
 - **Updates:** download from inside an active hidden session, into the hidden volume.
 
 The examples assume the hidden volume is mounted at `/mnt/data` and the release is
-`v0.3.0`.
+`v0.4.0`.
 
 ## 1. Download
 
@@ -47,7 +47,7 @@ Download them from the release page with the browser of the live environment, or
 
 ```bash
 cd /mnt/data
-tag=v0.3.0
+tag=v0.4.0
 for file in nails checksums.txt provenance.sigstore.json; do
   curl -fsSLO "https://github.com/WitteShadovv/nails/releases/download/$tag/$file"
 done
