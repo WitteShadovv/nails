@@ -13,6 +13,7 @@ fn clean() -> Facts {
         cmdline: "init=/x quiet\n".into(),
         pid_ns: FIRST_PID_NS.into(),
         kexec_units: Some("loaded\n\nloaded\n".into()),
+        watchdogs: Some(Vec::new()),
         ..Facts::default()
     }
 }
@@ -318,4 +319,49 @@ fn a_unit_is_active_unless_systemctl_says_it_is_not() {
     let systemctl = tool(dir.path(), "systemctl", "[ \"$3\" = running.service ]");
     assert!(active(&systemctl, "running.service"));
     assert!(!active(&systemctl, "stopped.service"));
+}
+
+fn dog(state: Option<&str>) -> Watchdog {
+    Watchdog {
+        name: "watchdog0".into(),
+        identity: Some("iTCO_wdt\n".into()),
+        state: state.map(Into::into),
+        timeout: Some("30\n".into()),
+    }
+}
+
+#[test]
+fn a_running_hardware_watchdog_refuses_and_names_the_fix() {
+    let running = Facts { watchdogs: Some(vec![dog(Some("active\n"))]), ..clean() };
+    assert_eq!(ids(&running), ["hardware-watchdog"]);
+    let text = judge(&running)[0].to_string();
+    assert!(text.contains("iTCO_wdt") && text.contains("30 s"), "{text}");
+    assert!(text.contains("stop") && text.contains("disable it in the firmware"), "{text}");
+    let stopped = Facts { watchdogs: Some(vec![dog(Some("inactive\n"))]), ..clean() };
+    assert!(ids(&stopped).is_empty());
+}
+
+#[test]
+fn a_hardware_watchdog_that_cannot_be_read_refuses() {
+    let unknown = Facts { watchdogs: Some(vec![dog(None)]), ..clean() };
+    assert_eq!(ids(&unknown), ["hardware-watchdog"]);
+    assert_eq!(ids(&Facts { watchdogs: None, ..clean() }), ["hardware-watchdog"]);
+}
+
+#[test]
+fn the_watchdogs_read_from_the_class_directory() {
+    let dir = tempfile::tempdir().expect("a directory");
+    assert_eq!(watchdogs(&dir.path().join("absent")).expect("no class"), []);
+    let one = dir.path().join("watchdog0");
+    std::fs::create_dir(&one).expect("a watchdog");
+    std::fs::write(one.join("identity"), "iTCO_wdt\n").expect("identity");
+    std::fs::write(one.join("state"), "active\n").expect("state");
+    std::fs::write(one.join("timeout"), "30\n").expect("timeout");
+    std::fs::create_dir(dir.path().join("watchdog1")).expect("a bare watchdog");
+    let mut found = watchdogs(dir.path()).expect("the class");
+    found.sort_by(|a, b| a.name.cmp(&b.name));
+    assert_eq!(
+        found,
+        [dog(Some("active\n")), Watchdog { name: "watchdog1".into(), ..Watchdog::default() }]
+    );
 }

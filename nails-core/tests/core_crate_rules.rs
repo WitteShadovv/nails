@@ -410,6 +410,7 @@ const REFUSAL_IDS: &[&str] = &[
     "emergency",
     "end",
     "guard",
+    "hardware-watchdog",
     "init-missing",
     "init-version",
     "kept-check",
