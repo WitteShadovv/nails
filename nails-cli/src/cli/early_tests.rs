@@ -5,18 +5,16 @@
 //! refuse or parse as something else.
 
 use super::{
-    CopyUnit, EarlyArgs, ReconcileArgs, UnitEnd, again_command, boot_writer, end_of, fixup_copy,
-    guarded_device, is_transition, recognise, reconcile_records, session_copy, session_unit,
+    CopyUnit, EarlyArgs, UnitEnd, again_command, end_of, guarded_device, is_transition, recognise,
+    session_copy, session_unit,
 };
 use crate::cli::args::{Cli, Commands};
 use nails_teardown::test_support::FakeSelinux;
 use nails_teardown::whole_root::emergency::Finish;
 use nails_teardown::whole_root::program_label::{PROGRAM_LABEL, Started};
-use nails_teardown::whole_root::{boot_records, boot_writer as writer};
 use std::cell::RefCell;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
 
 fn argv(words: &[&str]) -> Vec<OsString> {
     std::iter::once("nails")
@@ -197,69 +195,6 @@ fn only_a_device_node_after_the_bare_guard_word_is_the_device_guard() {
     assert!(matches!(cli.command, Commands::GuardDevice { .. }));
 }
 
-#[test]
-fn the_reconcile_step_is_recognised_exactly_as_its_unit_starts_it() {
-    // The command line comes from the same function the unit text uses, so a
-    // change to one cannot leave the other behind: the step would then never
-    // run, and /run would stay executable.
-    for (switched_at, restore_noexec) in [
-        (Duration::ZERO, false),
-        (Duration::from_micros(1_234_567_890), true),
-    ] {
-        let args = boot_records::reconcile_args(switched_at, restore_noexec);
-        let words: Vec<&str> = args.iter().map(String::as_str).collect();
-        assert_eq!(
-            reconcile_records(&argv(&words)),
-            Some(ReconcileArgs {
-                switched_at,
-                restore_noexec
-            }),
-            "{words:?}"
-        );
-        let cli = Cli::try_parse_checked_from(argv(&words)).unwrap();
-        assert!(matches!(cli.command, Commands::ReconcileRecords { .. }));
-    }
-    for words in [
-        vec!["reconcile-records"],
-        vec!["reconcile-records", "--restore-noexec"],
-        vec!["reconcile-records", "12x"],
-        vec!["reconcile-records", "-1"],
-        vec!["reconcile-records", "1", "--bogus"],
-        vec!["reconcile-records", "1", "--restore-noexec", "x"],
-        vec!["-v", "reconcile-records", "1"],
-        vec!["transition", "1"],
-    ] {
-        assert_eq!(reconcile_records(&argv(&words)), None, "{words:?}");
-    }
-    assert_eq!(reconcile_records(&[]), None, "an empty command line");
-}
-
-#[test]
-fn the_writer_start_is_recognised_exactly_as_its_drop_in_gives_it() {
-    let switched_at = Duration::from_micros(987_654_321);
-    let command = ["/usr/bin/wtmpdb".to_string(), "boot".to_string()];
-    let args = writer::writer_args(switched_at, &command);
-    let words: Vec<&str> = args.iter().map(String::as_str).collect();
-    let line = argv(&words);
-    let (clock, started) = boot_writer(&line).expect("the drop-in's command line");
-    assert_eq!(clock, switched_at);
-    assert_eq!(started, [OsString::from("/usr/bin/wtmpdb"), "boot".into()]);
-    let cli = Cli::try_parse_checked_from(argv(&words)).unwrap();
-    assert!(matches!(cli.command, Commands::BootWriter { .. }));
-
-    for words in [
-        vec!["boot-writer"],
-        vec!["boot-writer", "1"],
-        vec!["boot-writer", "1", "wtmpdb", "boot"],
-        vec!["boot-writer", "x", "/usr/bin/wtmpdb", "boot"],
-        vec!["-v", "boot-writer", "1", "/usr/bin/wtmpdb"],
-        vec!["reconcile-records", "1", "/usr/bin/wtmpdb"],
-    ] {
-        assert_eq!(boot_writer(&argv(&words)), None, "{words:?}");
-    }
-    assert_eq!(boot_writer(&[]), None, "an empty command line");
-}
-
 /// The command line of each of the hidden session's own units, as its unit
 /// file gives it: the copy, then the words.
 fn unit_command_lines() -> Vec<Vec<OsString>> {
@@ -324,42 +259,17 @@ fn the_start_again_takes_the_copy_the_same_arguments_and_the_variable() {
             Some(std::ffi::OsStr::new("1"))
         )]
     );
-    assert_eq!(
-        fixup_copy(),
-        std::path::Path::new(boot_records::FIXUP_DIR_PATH).join(boot_records::FIXUP_BINARY)
-    );
     assert!(again_command(&copy, &[]).get_args().next().is_none());
 }
 
 /// Each unit PID 1 starts from a RAM copy is told by exactly the command line
-/// its unit file or drop-in gives, and checks its domain against the copy it
-/// starts from: the session's for the watcher and the sleep guard, the one
-/// the way back leaves for the units of the decoy's first start.
+/// its unit file gives, and checks its domain against the copy it starts
+/// from: the session's for the watcher and the sleep guard.
 #[test]
 fn each_unit_started_from_a_copy_is_told_by_its_command_line_and_checks_its_copy() {
     for line in unit_command_lines() {
         assert_eq!(CopyUnit::of(&line), Some(CopyUnit::Session), "{line:?}");
     }
-    let args = boot_records::reconcile_args(Duration::from_secs(5), true);
-    let words: Vec<&str> = args.iter().map(String::as_str).collect();
-    assert_eq!(
-        CopyUnit::of(&argv(&words)),
-        Some(CopyUnit::Reconcile(ReconcileArgs {
-            switched_at: Duration::from_secs(5),
-            restore_noexec: true,
-        }))
-    );
-    let command = ["/usr/bin/wtmpdb".to_string(), "boot".to_string()];
-    let args = writer::writer_args(Duration::from_secs(5), &command);
-    let words: Vec<&str> = args.iter().map(String::as_str).collect();
-    let line = argv(&words);
-    assert_eq!(
-        CopyUnit::of(&line),
-        Some(CopyUnit::Writer(
-            Duration::from_secs(5),
-            &[OsString::from("/usr/bin/wtmpdb"), "boot".into()]
-        ))
-    );
     for words in [
         vec![],
         vec!["emergency"],
@@ -376,14 +286,6 @@ fn each_unit_started_from_a_copy_is_told_by_its_command_line_and_checks_its_copy
         session_copy(),
         Path::new("/run/overlay-runtime").join(nails_teardown::whole_root::plan::BINARY_NAME)
     );
-    let reconcile = CopyUnit::Reconcile(ReconcileArgs {
-        switched_at: Duration::ZERO,
-        restore_noexec: false,
-    });
-    for unit in [reconcile, CopyUnit::Writer(Duration::ZERO, &[])] {
-        assert_eq!(unit.copy(), fixup_copy(), "{unit:?}");
-    }
-    assert_ne!(session_copy(), fixup_copy());
 }
 
 const INIT: &str = "system_u:system_r:init_t:s0";
@@ -420,35 +322,9 @@ fn copy_in(dir: &tempfile::TempDir) -> PathBuf {
 }
 
 /// Every unit started from a copy, each with the end it takes where it
-/// cannot run in its domain: the watcher and the sleep guard power off, the
-/// reconcile step only cleans up after itself with the `noexec` flag it was
-/// given, the drop-in starts the writer as the decoy runs it.
-fn units_and_their_fail_closed_ends(writer: &[OsString]) -> Vec<(CopyUnit<'_>, UnitEnd<'_>)> {
-    let reconcile = |restore_noexec| {
-        CopyUnit::Reconcile(ReconcileArgs {
-            switched_at: Duration::from_secs(5),
-            restore_noexec,
-        })
-    };
-    vec![
-        (CopyUnit::Session, UnitEnd::Emergency(Finish::Poweroff)),
-        (
-            reconcile(true),
-            UnitEnd::CleanUp {
-                restore_noexec: true,
-            },
-        ),
-        (
-            reconcile(false),
-            UnitEnd::CleanUp {
-                restore_noexec: false,
-            },
-        ),
-        (
-            CopyUnit::Writer(Duration::from_secs(5), writer),
-            UnitEnd::AsDecoy(writer),
-        ),
-    ]
+/// cannot run in its domain: the watcher and the sleep guard power off.
+fn units_and_their_fail_closed_ends() -> Vec<(CopyUnit, UnitEnd)> {
+    vec![(CopyUnit::Session, UnitEnd::Emergency(Finish::Poweroff))]
 }
 
 /// A unit PID 1 started in its own domain gives its copy the label again and
@@ -459,12 +335,11 @@ fn units_and_their_fail_closed_ends(writer: &[OsString]) -> Vec<(CopyUnit<'_>, U
 fn a_unit_that_cannot_run_in_its_domain_takes_its_fail_closed_end() {
     let dir = tempfile::tempdir().unwrap();
     let copy = copy_in(&dir);
-    let writer = [OsString::from("/usr/bin/wtmpdb"), "boot".into()];
     let in_init = || FakeSelinux {
         current: INIT.to_string(),
         ..FakeSelinux::targeted()
     };
-    for (unit, end) in units_and_their_fail_closed_ends(&writer) {
+    for (unit, end) in units_and_their_fail_closed_ends() {
         STARTED_AGAIN_FROM.with(|from| from.borrow_mut().clear());
 
         let selinux = in_init();
@@ -508,9 +383,8 @@ fn a_unit_that_cannot_run_in_its_domain_takes_its_fail_closed_end() {
 fn a_unit_in_its_domain_without_a_policy_or_run_by_hand_does_its_work() {
     let dir = tempfile::tempdir().unwrap();
     let copy = copy_in(&dir);
-    let writer = [OsString::from("/usr/bin/wtmpdb"), "boot".into()];
     STARTED_AGAIN_FROM.with(|from| from.borrow_mut().clear());
-    for (unit, _) in units_and_their_fail_closed_ends(&writer) {
+    for (unit, _) in units_and_their_fail_closed_ends() {
         let in_domain = FakeSelinux::targeted();
         assert_eq!(
             end_of(unit, &copy, &in_domain, &BY_PID1),
