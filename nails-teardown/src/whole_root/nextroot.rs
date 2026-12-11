@@ -12,7 +12,6 @@
 //!   lower, the upper and work directories on the hidden volume;
 //! - plain and read-only binds (`/run`, the hidden volume, the ESP);
 //! - an overlay over one other decoy filesystem (a separate `/home`);
-//! - the decoy root device mounted again, for the way back;
 //! - detaching a whole tree (rollback, a stray `/run/nextroot`).
 //!
 //! Every mount below the next root is private from the moment it exists. The
@@ -106,12 +105,6 @@ pub fn remount_read_only(target: &Path) -> io::Result<()> {
     remount_bind(target, true)
 }
 
-/// Make the bind mount at `target` writable again, keeping its other per-mount
-/// flags.
-pub fn remount_writable(target: &Path) -> io::Result<()> {
-    remount_bind(target, false)
-}
-
 fn remount_bind(target: &Path, read_only: bool) -> io::Result<()> {
     let current = rustix::fs::statvfs(target).map_err(to_io)?.f_flag;
     let mut flags = MountFlags::BIND;
@@ -155,38 +148,6 @@ pub fn per_mount_flags(options: &str) -> Option<MountFlags> {
         }
     }
     Some(flags | atime)
-}
-
-/// Give the mount at `target` exactly the per-mount flags of `options` (see
-/// [`per_mount_flags`]), whatever it had.
-pub fn set_per_mount_options(target: &Path, options: &str) -> io::Result<()> {
-    let flags = per_mount_flags(options).ok_or_else(|| {
-        io::Error::new(
-            io::ErrorKind::InvalidInput,
-            format!("the mount options {options} cannot be set again"),
-        )
-    })?;
-    rustix::mount::mount_remount(target, MountFlags::BIND | flags, "").map_err(to_io)
-}
-
-/// The ID, as the mount table numbers it, of the mount a lookup of `path`
-/// ends on: from `statx`, or from the mount table where `statx` does not tell
-/// (Linux before 5.8).
-pub fn mount_id_at(path: &Path) -> io::Result<i32> {
-    use rustix::fs::{AtFlags, CWD, StatxFlags, statx};
-    let stat = statx(CWD, path, AtFlags::NO_AUTOMOUNT, StatxFlags::MNT_ID).map_err(to_io)?;
-    if stat.stx_mask & StatxFlags::MNT_ID.bits() != 0 {
-        return i32::try_from(stat.stx_mnt_id)
-            .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "mount ID out of range"));
-    }
-    crate::mountinfo::top_mount_at(&read_mountinfo()?, path)
-        .map(|mount| mount.mount_id)
-        .ok_or_else(|| {
-            io::Error::new(
-                io::ErrorKind::NotFound,
-                format!("{} is no mount point", path.display()),
-            )
-        })
 }
 
 /// Whether the mount at `path` is `noexec`.
@@ -368,19 +329,6 @@ pub fn overlay_over(
     mounted
 }
 
-/// Mount the block device `source` (`fstype`, with optional `data`) at
-/// `target`.
-pub fn mount_device(
-    source: &Path,
-    fstype: &str,
-    data: Option<&str>,
-    target: &Path,
-) -> io::Result<()> {
-    let data = data.map(c_string).transpose()?;
-    rustix::mount::mount(source, target, fstype, MountFlags::empty(), data.as_deref())
-        .map_err(to_io)
-}
-
 /// The mount points of the live mount table, or why it could not be read.
 pub fn mount_points() -> io::Result<Vec<PathBuf>> {
     Ok(read_mountinfo()?
@@ -538,22 +486,6 @@ fn open_at_raw(
             resolve,
         )
     })
-}
-
-/// Open (`O_PATH`) the file or directory at `path` below `dir` without
-/// leaving the mount `dir` is on and without following a symlink: a lookup
-/// that would cross into another mount fails (`EXDEV`), one that would leave
-/// `dir` or meet a symlink fails too. An empty `path` opens `dir` itself.
-pub fn open_in_mount(dir: &OwnedFd, path: &Path) -> io::Result<OwnedFd> {
-    let resolve = ResolveFlags::BENEATH | ResolveFlags::NO_XDEV | ResolveFlags::NO_SYMLINKS;
-    open_at(dir, path, OFlags::PATH, resolve)
-}
-
-/// Open (`O_PATH`) the file or directory at `path` as if the directory `root`
-/// were `/`, through the mounts below it but without following a symlink.
-pub fn open_in_tree(root: &OwnedFd, path: &Path) -> io::Result<OwnedFd> {
-    let resolve = ResolveFlags::IN_ROOT | ResolveFlags::NO_SYMLINKS;
-    open_at(root, path, OFlags::PATH, resolve)
 }
 
 /// Open (`O_PATH`) the directory at `path`: the root of the mount a lookup of
@@ -831,9 +763,8 @@ pub fn read_in_root(root: &Path, path: &Path) -> io::Result<Vec<u8>> {
 /// process may make sure of it: through a detached copy of its mounts, each
 /// `noatime` ([`crate::noatime::quiet_copy`]), as root of the system's own
 /// user namespace, and through the root itself elsewhere, where a lookup
-/// that follows a symlink updates the link's access time. The way back looks
-/// at the decoy root at `/run/nextroot` this way after the hidden session
-/// stopped, a moment at which no start of the decoy reads it.
+/// that follows a symlink updates the link's access time. The pre-switch
+/// check looks at the next root this way ([`precheck`]).
 #[derive(Debug)]
 pub struct QuietRoot(OwnedFd);
 
@@ -862,43 +793,6 @@ impl QuietRoot {
     pub fn is_file(&self, path: &Path) -> bool {
         self.stat(path, true)
             .is_ok_and(|stat| (stat.st_mode & libc::S_IFMT) == libc::S_IFREG)
-    }
-
-    /// Whether something is at `path`, a symlink that leads nowhere included,
-    /// or may be: only nothing there (`NotFound`, or a file on the way) is
-    /// `false`, and a lookup that fails otherwise is `true`.
-    pub fn may_exist(&self, path: &Path) -> bool {
-        match self.stat(path, false) {
-            Ok(_) => true,
-            Err(e) => !matches!(
-                e.kind(),
-                io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
-            ),
-        }
-    }
-
-    /// The size of what `path` leads to, `None` when the lookup fails.
-    pub fn size(&self, path: &Path) -> Option<u64> {
-        self.stat(path, true)
-            .ok()
-            .and_then(|stat| u64::try_from(stat.st_size).ok())
-    }
-
-    /// The text of the file `path` leads to, opened with `O_NOATIME`
-    /// ([`with_noatime`]), which covers a caller without root.
-    pub fn read_to_string(&self, path: &Path) -> io::Result<String> {
-        let fd = with_noatime(|noatime| {
-            open_at_raw(
-                &self.0,
-                path,
-                noatime | OFlags::RDONLY,
-                ResolveFlags::IN_ROOT,
-            )
-        })
-        .map_err(to_io)?;
-        let mut text = String::new();
-        std::io::Read::read_to_string(&mut std::fs::File::from(fd), &mut text)?;
-        Ok(text)
     }
 }
 

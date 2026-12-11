@@ -516,24 +516,6 @@ pub fn enter_domain(
     Err(Outside::NotStarted(start_again()))
 }
 
-/// What keeps the copy at `path` from being ready, as a sentence of its own
-/// for a report: "the RAM copy of the binary at /run/overlay-runtime/control
-/// could not take the label: ...".
-pub fn not_ready_text(path: &Path, label: &str, not_ready: &NotReady) -> String {
-    let path = path.display();
-    match not_ready {
-        NotReady::Unlabelled(unlabelled) => format!(
-            "the RAM copy of the binary at {path}, which must carry the SELinux label {label}, \
-             {unlabelled}"
-        ),
-        NotReady::Unfit(unfit) => {
-            format!(
-                "PID 1's start of the RAM copy of the binary at {path}, labelled {label}, {unfit}"
-            )
-        }
-    }
-}
-
 #[cfg(test)]
 #[path = "program_label_tests.rs"]
 mod tests;

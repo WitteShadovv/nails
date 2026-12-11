@@ -980,13 +980,12 @@ fn a_shared_home_entry_walks_only_as_far_as_the_upper_holds_the_way_to_the_home(
 }
 
 /// The entry's own reading of the decoy's process numbers against a real
-/// procfs, and the way back's measure and counter after it: the test runs as
-/// PID 1 of a PID namespace of its own, so the processes it starts are all the
-/// userspace there is, and the counter it sets is that namespace's.
+/// procfs: the test runs as PID 1 of a PID namespace of its own, so the
+/// processes it starts are all the userspace there is.
 mod kernel_tests {
     use super::*;
     use nails_base::test_support::{Rerun, skip_host};
-    use nails_teardown::whole_root::fresh_pids::{self, Anchor, Lowered, Places};
+    use nails_teardown::whole_root::fresh_pids::Anchor;
     use std::io::Read;
     use std::os::unix::process::CommandExt;
     use std::process::{Child, Command, Stdio};
@@ -1062,8 +1061,14 @@ mod kernel_tests {
             let Some(sh) = nails_teardown::whole_root::tools::find(None, "sh") else {
                 skip_host("no sh in the system directories");
             };
-            let places = Places::system();
-            let Some(before) = places.current() else {
+            let current = || {
+                std::fs::read_to_string("/proc/sys/kernel/ns_last_pid")
+                    .ok()?
+                    .trim()
+                    .parse::<u32>()
+                    .ok()
+            };
+            let Some(before) = current() else {
                 skip_host("this kernel has no ns_last_pid (CONFIG_CHECKPOINT_RESTORE)");
             };
             let dir = tempfile::tempdir().unwrap();
@@ -1076,7 +1081,7 @@ mod kernel_tests {
             use_up(&sh, 50);
             let mut getty = start(dir.path(), &sh, "agetty");
             let tty = nails_teardown::proc::stat(getty.id()).unwrap().tty;
-            let mut record = RealEntryHost.pid_record();
+            let record = RealEntryHost.pid_record();
             // One that had ended would be a zombie, which the entry leaves out.
             for child in [&mut storage, &mut journal, &mut getty] {
                 assert_eq!(child.try_wait().unwrap(), None, "a stand-in ended");
@@ -1092,30 +1097,7 @@ mod kernel_tests {
                 }]
             );
 
-            // The switch, and a hidden start whose getty follows it.
-            record.at_switch = places.current();
-            let hidden = start(dir.path(), &sh, "agetty");
-            let used = hidden.id() - record.at_switch.unwrap();
-            record.counter = fresh_pids::counter(&record, Path::new("/proc"));
-            assert_eq!(record.counter, Some(fresh_pids::aim(getty.id()) - used));
-
-            // The hidden session runs on and stops; the way back sets the
-            // counter, and the next process gets a number below where it was.
-            use_up(&sh, 20);
-            stop(hidden);
-            let reached = places.current().unwrap();
-            let target = record.way_back_counter().unwrap();
-            assert_eq!(
-                fresh_pids::lower(Some(target), &places),
-                Lowered::Set(target)
-            );
-            let next = start(dir.path(), &sh, "agetty");
-            assert!(
-                target < next.id() && next.id() <= reached,
-                "{target} < {} <= {reached}",
-                next.id()
-            );
-            for child in [storage, journal, getty, next] {
+            for child in [storage, journal, getty] {
                 stop(child);
             }
         });
