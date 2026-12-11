@@ -51,8 +51,8 @@ its UUID when it has none. The commands below use `/media/amnesia/data`; put in 
 
 ## 3. Download the release
 
-This page and the rest of the NAILS documentation describe NAILS 0.3.0. Until 0.3.0 is released, it
-exists only as release candidates, named `v0.3.0-rc.N` and marked *Pre-release* on the
+This page and the rest of the NAILS documentation describe NAILS 0.4.0. Until 0.4.0 is released, it
+exists only as release candidates, named `v0.4.0-rc.N` and marked *Pre-release* on the
 [Releases page](https://github.com/WitteShadovv/nails/releases); the newest one can lack changes
 the documentation already describes, which [CHANGELOG.md](../CHANGELOG.md) lists under
 *Unreleased*. Until then the release marked *Latest* is 0.2.0, the current stable release (see

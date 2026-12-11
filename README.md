@@ -307,8 +307,8 @@ supported; [docs/distribution.md](docs/distribution.md) explains why.
    and build provenance). For more assurance, rebuild it:
    [docs/release-artifact-reproducibility.md](docs/release-artifact-reproducibility.md).
 
-   This README and the docs describe NAILS 0.3.0. Until 0.3.0 is released, it
-   exists only as release candidates (`v0.3.0-rc.N`, marked *Pre-release*),
+   This README and the docs describe NAILS 0.4.0. Until 0.4.0 is released, it
+   exists only as release candidates (`v0.4.0-rc.N`, marked *Pre-release*),
    and the newest one can lack changes that
    [CHANGELOG.md](CHANGELOG.md) lists under *Unreleased*. Until then the
    release marked *Latest* is 0.2.0, the earlier per-directory live-overlay
