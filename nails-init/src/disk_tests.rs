@@ -58,13 +58,54 @@ fn whole_disks_are_those_with_hardware_and_no_parent() {
 }
 
 #[test]
-fn no_disk_with_the_bytes_is_no_disk_after_thirty_seconds() {
+fn no_disk_of_the_capacity_is_no_disk_after_sixty_seconds() {
+    let fake = fake();
+    let mut other = conf();
+    other.disk.capacity += 1;
+    assert_eq!(find(&fake, &other), Err(Why::NoDisk));
+    assert_eq!(sleeps(&fake), 599);
+    assert!(fake.log().iter().all(|line| !line.starts_with("sleep ") || line == "sleep 100ms"));
+}
+
+#[test]
+fn a_disk_with_other_first_bytes_stops_at_once() {
     let fake = fake();
     let mut other = conf();
     other.first[4095] ^= 1;
-    assert_eq!(find(&fake, &other), Err(Why::NoDisk));
-    assert_eq!(sleeps(&fake), 299);
-    assert!(fake.log().iter().all(|line| !line.starts_with("sleep ") || line == "sleep 100ms"));
+    assert_eq!(find(&fake, &other), Err(Why::Mismatch));
+    assert_eq!(sleeps(&fake), 0);
+}
+
+#[test]
+fn a_disk_that_comes_late_after_fifty_seconds_is_found() {
+    let fake = Fake::new();
+    std::fs::create_dir_all(at(&fake, NAILS)).unwrap();
+    fake.on_sleep(|fake, count| {
+        if count == 500 {
+            fake.disks();
+        }
+    });
+    assert_eq!(find(&fake, &conf()).unwrap().disk, dev(253, 0));
+}
+
+#[test]
+fn a_partition_not_shown_yet_is_waited_for() {
+    let fake = fake();
+    let mut later = conf();
+    later.disk.partition = 3;
+    fake.on_sleep(|fake, count| {
+        if count == 5 {
+            fake.block(
+                "pci0/virtio1/block/vda/vda3",
+                dev(253, 3),
+                3143680,
+                false,
+                Some((3, 1050624)),
+            );
+        }
+    });
+    assert_eq!(find(&fake, &later).unwrap().disk, dev(253, 0));
+    assert_eq!(sleeps(&fake), 5);
 }
 
 #[test]
@@ -105,15 +146,17 @@ fn a_disk_that_cannot_be_read_decides_nothing() {
 
 #[test]
 fn another_partition_or_capacity_is_no_match() {
-    for edit in [
-        |c: &mut nails_fence::conf::Conf| c.disk.partition = 1,
-        |c: &mut nails_fence::conf::Conf| c.disk.partition = 3,
-        |c: &mut nails_fence::conf::Conf| c.disk.capacity += 1,
-    ] {
+    type Edit = fn(&mut nails_fence::conf::Conf);
+    let edits: [(Edit, Why); 3] = [
+        (|c| c.disk.partition = 1, Why::Mismatch),
+        (|c| c.disk.partition = 3, Why::NoDisk),
+        (|c| c.disk.capacity += 1, Why::NoDisk),
+    ];
+    for (edit, why) in edits {
         let fake = fake();
         let mut other = conf();
         edit(&mut other);
-        assert_eq!(find(&fake, &other), Err(Why::NoDisk));
+        assert_eq!(find(&fake, &other), Err(why));
         assert!(fake.log().iter().all(|line| !line.starts_with("read ")), "{:?}", fake.log());
     }
 }
@@ -144,7 +187,7 @@ fn a_whole_disk_range_needs_a_disk_without_partitions() {
     let mut whole = conf();
     whole.disk =
         nails_fence::conf::Disk { capacity: 4194304, partition: 0, start: 1050624, len: 1024 };
-    assert_eq!(find(&partitioned, &whole), Err(Why::NoDisk));
+    assert_eq!(find(&partitioned, &whole), Err(Why::Mismatch));
 
     let bare = fake();
     bare.hold(dev(253, 16), 2048 * 512, first());
@@ -165,7 +208,7 @@ fn a_whole_disk_whose_table_appears_at_the_rescan_is_no_match() {
         nails_fence::conf::Disk { capacity: 2097152, partition: 0, start: 2048, len: 4096 };
     // The partition the rescan shows: sysfs holds it from the start here.
     fake.block("pci0/virtio2/block/vdb/vdb1", dev(253, 17), 2048, false, Some((1, 2048)));
-    assert_eq!(find(&fake, &whole), Err(Why::NoDisk));
+    assert_eq!(find(&fake, &whole), Err(Why::Mismatch));
     let fake2 = fake_with_failing_rescan();
     assert_eq!(find(&fake2.0, &fake2.1), Err(Why::NoDisk));
 }
