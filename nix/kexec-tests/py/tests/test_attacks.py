@@ -178,3 +178,18 @@ class JudgeTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class NailsKexecEndTest(unittest.TestCase):
+    def test_the_session_s_own_verbs_run_the_hidden_system_s_copy(self) -> None:
+        self.assertEqual(
+            attacks.by_name("end-emergency").argv,
+            ("/usr/local/sbin/nails-kexec emergency",),
+        )
+        self.assertEqual(
+            attacks.by_name("end-deactivate").argv,
+            ("/usr/local/sbin/nails-kexec deactivate",),
+        )
+        self.assertEqual(
+            attacks.by_name("end-reboot-hung-mount").argv, ("systemctl reboot",)
+        )

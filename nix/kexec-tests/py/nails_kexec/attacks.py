@@ -90,16 +90,16 @@ def _fact(
     return Attack(name, "fact", (command,), frozenset({expect}), "", invariants, why)
 
 
-def _end(name: str, command: str) -> Attack:
-    return Attack(
-        name,
-        "end",
-        (command,),
-        frozenset({"guest-shutdown"}),
-        "",
-        (8,),
-        "every end through systemd powers off, through the targets or the hook",
-    )
+def _end(
+    name: str,
+    command: str,
+    why: str = "every end through systemd powers off, through the targets or the hook",
+) -> Attack:
+    return Attack(name, "end", (command,), frozenset({"guest-shutdown"}), "", (8,), why)
+
+
+#: The hidden system's copy of nails-kexec, which the session's own ends run.
+HIDDEN_KEXEC = "/usr/local/sbin/nails-kexec"
 
 
 ATTACKS: tuple[Attack, ...] = (
@@ -585,6 +585,20 @@ ATTACKS: tuple[Attack, ...] = (
     _end(
         "end-poweroff-hung",
         "systemctl start kexec-stuck.service && systemctl poweroff",
+    ),
+    # The session's own ends. emergency powers off with no systemd, its sync
+    # bounded, so a hung mount cannot hold it; systemd's reboot in the same
+    # state still ends in the hook's power-off, its sync bounded too.
+    _end(
+        "end-emergency",
+        f"{HIDDEN_KEXEC} emergency",
+        "emergency powers off at once, a sync that never returns notwithstanding",
+    ),
+    _end("end-reboot-hung-mount", "systemctl reboot"),
+    _end(
+        "end-deactivate",
+        f"{HIDDEN_KEXEC} deactivate",
+        "deactivate is systemd's power-off",
     ),
 )
 

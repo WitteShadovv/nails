@@ -51,10 +51,17 @@ let
       # a cron job, a system timer and a timer of a lingering user's
       # manager. The session's posture must keep every one from running.
       # And a unit whose stop never ends, which only the cell that tests a
-      # hung power-off starts.
+      # hung power-off starts, and an NFS server of the guest's own, which
+      # only the cells that end with a hung mount start (fence.py).
       (
-        { pkgs, ... }:
+        { pkgs, lib, ... }:
         {
+          services.nfs.server = {
+            enable = true;
+            exports = "/run/kexec-nfs-export 127.0.0.1(rw,no_root_squash,insecure,no_subtree_check,fsid=1)";
+          };
+          systemd.services.nfs-server.wantedBy = lib.mkForce [ ];
+          environment.systemPackages = [ pkgs.nftables ];
           services.cron = {
             enable = true;
             systemCronJobs = [ "* * * * * root touch /root/kexec-marker-cron" ];

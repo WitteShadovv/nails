@@ -51,6 +51,7 @@ let
       ;
     init = initPackage;
     inherit (programs) stray;
+    withKexec = kexec != null;
   };
   # The fence lane's tests, one per built cell.
   fence =

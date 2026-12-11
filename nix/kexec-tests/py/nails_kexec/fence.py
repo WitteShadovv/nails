@@ -76,6 +76,55 @@ DRIVES = 120
 #: timeout, systemd-shutdown's own, and the power-off itself.
 JOBS_WAIT = dt.timedelta(seconds=70)
 HUNG_POWER_OFF = 60.0
+#: A hard NFS mount of the guest's own export, a tmpfs, holding dirty pages
+#: after its server became unreachable: nothing reaches a disk, and no sync
+#: returns. NFSv3 with no locks, so no grace period holds the writes. The
+#: writer fills 16 MiB while the server answers and then waits on its input
+#: with the file still open, so no close flushes it, and the kernel's timed
+#: writeback is off. Then the server's port is dropped: the server stays up,
+#: since a stopped nfsd may keep its threads and go on answering. LOCALIO is
+#: off: with it a client of a server on the same kernel writes the server's
+#: file directly, past any port.
+NFS_EXPORT = "/run/kexec-nfs-export"
+NFS_MOUNT = "/run/kexec-nfs"
+HUNG_MOUNT = (
+    f"mkdir -p {NFS_EXPORT} {NFS_MOUNT}",
+    f"mount -t tmpfs -o size=64m tmpfs {NFS_EXPORT}",
+    "systemctl start nfs-server.service",
+    "modprobe nfs",
+    "p=/sys/module/nfs/parameters/localio_enabled; [ ! -e $p ] || echo N > $p",
+    f"mount -t nfs -o vers=3,nolock,hard 127.0.0.1:{NFS_EXPORT} {NFS_MOUNT}",
+    "sysctl -qw vm.dirty_writeback_centisecs=0 vm.dirty_expire_centisecs=360000",
+    f"((head -c 16M /dev/zero; sleep infinity) | dd of={NFS_MOUNT}/dirty bs=1M "
+    "iflag=fullblock status=none &) </dev/null >/dev/null 2>&1",
+    "sleep 2",
+    "nft add table inet kexec-nfs",
+    "nft add chain inet kexec-nfs out '{ type filter hook output priority 0; }'",
+    "nft add rule inet kexec-nfs out tcp dport 2049 drop",
+)
+#: Whether a sync returns within 5 s: the dirty and writeback counters for
+#: the log, then ``hung`` or ``returned`` on the last line. The sync runs in
+#: the background, since one held by the mount cannot be killed.
+SYNC_CONTROL = (
+    "sleep 2; grep -E '^(Dirty|Writeback):' /proc/meminfo; "
+    "sync </dev/null >/dev/null 2>&1 & p=$!; sleep 5; "
+    "if kill -0 $p 2>/dev/null; then echo hung; else echo returned; fi"
+)
+
+
+def hung(output: str) -> bool:
+    """Whether the control's last line shows a sync that did not return."""
+    lines = output.strip().splitlines()
+    return bool(lines) and lines[-1].strip() == "hung"
+
+
+def power_off_bound(cell: cells.Cell) -> float:
+    """The seconds the run waits for QEMU's power-off after the end row."""
+    if cell.within:
+        return cell.within
+    return HUNG_POWER_OFF if cell.jobs or cell.hung_mount else POWER_OFF
+
+
 #: What the hidden system's planted jobs left: the markers of the cron job,
 #: the system timer and the user timer, the active timers of the system and
 #: of the lingering user's manager, which must be running.
@@ -455,13 +504,20 @@ def _session(
             out = machine.succeed(command).strip()
             if out != f"{op} errno=0 at={step}":
                 run.fail(f"breach: {command} printed {out!r}")
+    if cell.hung_mount:
+        for command in HUNG_MOUNT:
+            machine.succeed(command)
+        control = machine.succeed(SYNC_CONTROL)
+        machine.log(f"kexec hung mount: {control.strip()}")
+        if not hung(control):
+            run.fail("hung mount: a sync returned, so the mount does not hold it")
     end = attacks.by_name(cell.end_row)
     # Detached, so the shell's own end cannot cut the command.
     machine.execute(
         f"(sleep 1; {end.argv[0]}) </dev/null >/dev/console 2>&1 &",
         check_return=False,
     )
-    window.wait_for_power_off(qmp, timeout=HUNG_POWER_OFF if cell.jobs else POWER_OFF)
+    window.wait_for_power_off(qmp, timeout=power_off_bound(cell))
 
 
 def _overlays(qemu_img: str, images: dict[str, str], work: Path) -> dict[str, Path]:

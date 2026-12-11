@@ -24,6 +24,8 @@
   init,
   # A package with bin/stray-dm (stray/stray-dm.c).
   stray,
+  # Whether the hidden images carry nails-kexec (hidden-system.nix).
+  withKexec ? false,
 }:
 let
   inherit (pkgs) lib;
@@ -59,7 +61,9 @@ let
       }
     ) lane.stops
     // lib.mapAttrs (_: raw: (like raw) // raw // { kind = "end"; }) lane.ends;
-  built = lib.filterAttrs (_: cell: !(cell ? pending)) all;
+  # A cell marked kexec runs the hidden system's nails-kexec, which only an
+  # image built with one carries.
+  built = lib.filterAttrs (_: cell: !(cell ? pending) && (withKexec || !(cell.kexec or false))) all;
 
   hiddenOf = cell: lib.findFirst (d: d.hidden) null cell.drives;
   # The drive whose driver chain the initrd carries: the hidden one, or the
