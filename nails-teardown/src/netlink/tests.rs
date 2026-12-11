@@ -183,3 +183,11 @@ fn nf_tables_is_present_when_loaded_or_built_in_and_unknown_when_neither_reads()
         "a file is no module"
     );
 }
+
+#[test]
+fn a_string_attribute_reads_up_to_its_nul() {
+    assert_eq!(str_of(b"inet\0junk"), Some("inet"));
+    assert_eq!(str_of(b"keep"), Some("keep"));
+    assert_eq!(str_of(b"\0"), Some(""));
+    assert_eq!(str_of(b"\xff\0"), None);
+}

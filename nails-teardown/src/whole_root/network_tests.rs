@@ -96,3 +96,25 @@ fn the_hostname_file_is_read_trimmed() {
     // An absent file reads as empty.
     assert!(read_hostname(Path::new("/no/such/hostname")).is_empty());
 }
+
+#[test]
+fn the_record_encodes_as_json_that_reads_back_as_itself() {
+    let sys = sys_with(&[("eth0", 2, "52:54:00:12:34:56", true)]);
+    let dir = tempfile::tempdir().unwrap();
+    let places = Places {
+        run: dir.path().join("run"),
+        sys_class_net: sys.path().to_path_buf(),
+        proc_hostname: dir.path().join("hostname"),
+        proc_sys: dir.path().join("proc-sys"),
+    };
+    fs::write(&places.proc_hostname, "decoy-host\n").unwrap();
+    let record = NetworkRecord::capture(&places, &crate::test_support::FakeNetKernel::offline());
+    let bytes = record.encode();
+    assert!(
+        bytes.starts_with(b"{\"links\":["),
+        "{}",
+        String::from_utf8_lossy(&bytes)
+    );
+    let back: NetworkRecord = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(back, record);
+}

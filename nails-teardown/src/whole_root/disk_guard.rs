@@ -554,6 +554,49 @@ mod tests {
     }
 
     #[test]
+    fn the_rule_runs_the_ram_copy_for_every_disk_and_partition() {
+        let text = rule_text(Path::new("/run/overlay-runtime/control"));
+        assert!(text.contains("SUBSYSTEM==\"block\""), "{text}");
+        assert!(text.contains("ENV{DEVTYPE}==\"disk|partition\""), "{text}");
+        assert!(
+            text.contains("RUN+=\"/run/overlay-runtime/control guard-device $devnode\""),
+            "{text}"
+        );
+        assert!(!text.to_lowercase().contains("nails"));
+        let run = tempfile::tempdir().unwrap();
+        let path = install_rule(run.path(), Path::new("/x")).unwrap();
+        assert_eq!(path, run.path().join(RULE_DIR).join(RULE_NAME));
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            rule_text(Path::new("/x"))
+        );
+    }
+
+    #[test]
+    fn the_record_lists_each_device_with_its_node() {
+        let runtime = tempfile::tempdir().unwrap();
+        record(runtime.path(), dev("8:32"), Path::new("/dev/sdc")).unwrap();
+        record(runtime.path(), dev("8:33"), Path::new("/dev/sdc1")).unwrap();
+        let path = runtime.path().join(RECORD_NAME);
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            "8:32 /dev/sdc\n8:33 /dev/sdc1\n"
+        );
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
+    }
+
+    #[test]
+    fn a_path_that_is_not_a_block_device_is_skipped() {
+        let (_dir, sys) = sysfs();
+        let runtime = tempfile::tempdir().unwrap();
+        let outcome = guard(Path::new("/dev/null"), &sample(), &[], &sys, runtime.path()).unwrap();
+        assert_eq!(outcome, Guarded::Skipped);
+        assert!(!runtime.path().join(RECORD_NAME).exists());
+    }
+
+    #[test]
     fn a_mount_reads_from_its_block_source_else_a_real_device_number() {
         let mounts = parse_mountinfo(
             "1 0 8:2 / / rw - ext4 /nonexistent/vda2 rw\n\

@@ -45,7 +45,14 @@ fn the_record_is_written_privately_and_matches_what_was_captured() {
         &places,
         &nails_teardown::test_support::FakeNetKernel::offline(),
     );
-    assert_eq!(fs::read(&out).unwrap(), expected.encode());
+    let written = fs::read(&out).unwrap();
+    assert_eq!(written, expected.encode());
+    // What was captured, not an empty or a stand-in record: the decoy's
+    // hardware address and its forwarding setting are in it.
+    let text = String::from_utf8(written).unwrap();
+    assert!(text.starts_with("{\"links\":["), "{text}");
+    assert!(text.contains("aa:bb:cc:dd:ee:ff"), "{text}");
+    assert!(text.contains("net/ipv4/ip_forward"), "{text}");
     // Private: the record names the decoy's hardware address and hostname.
     let mode = fs::metadata(&out).unwrap().permissions().mode() & 0o777;
     assert_eq!(mode, 0o600);
