@@ -193,6 +193,13 @@ A mock is **not enough on its own** when:
 4. **The code talks to systemd.** It needs a VM subtest (tier c), with a time
    budget when the cost matters.
 
+A unit test never depends on the host's devices. A path that a test expects to
+be missing is one that cannot exist, such as `/nonexistent/root`, never a real
+device name like `/dev/root` or `/dev/sda`. Runners differ: `/dev/root` exists
+on GitHub's runners and not on the build servers, so such a test passes on one
+and fails on the other. A test that needs a real device belongs in tier (a) or
+(c).
+
 And for every test: **assert the effect, not the call.** Check the state file,
 the bytes in the upper, the mount table after the entry. A recorded operation
 list is a supplement, never the only assertion.
