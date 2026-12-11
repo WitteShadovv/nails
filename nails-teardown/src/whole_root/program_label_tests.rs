@@ -344,60 +344,6 @@ fn a_policy_that_cannot_be_asked_fails() {
     ));
 }
 
-/// Before a switch the copy takes the label again and the start is checked:
-/// either failing keeps the switch from being armed, and says why.
-#[test]
-fn a_copy_is_ready_once_labelled_and_started_in_the_domain() {
-    let dir = tempfile::tempdir().unwrap();
-    let copy = dir.path().join("control");
-    std::fs::write(&copy, b"\x7fELF").unwrap();
-    let selinux = FakeSelinux::targeted();
-    ready(&selinux, &copy, PROGRAM_LABEL).unwrap();
-    assert_eq!(selinux.labels_written().len(), 1);
-
-    let refused = FakeSelinux {
-        write_error: Some(libc::EACCES),
-        ..FakeSelinux::targeted()
-    };
-    let not_ready = ready(&refused, &copy, PROGRAM_LABEL).unwrap_err();
-    assert!(
-        matches!(not_ready, NotReady::Unlabelled(_)),
-        "{not_ready:?}"
-    );
-    assert!(
-        refused.questions().is_empty(),
-        "nothing asked before the label"
-    );
-    let text = not_ready_text(&copy, PROGRAM_LABEL, &not_ready);
-    assert!(
-        text.starts_with(&format!(
-            "the RAM copy of the binary at {}, which must carry the SELinux label \
-             system_u:object_r:bin_t:s0, could not take the label: ",
-            copy.display()
-        )),
-        "{text}"
-    );
-
-    let own = FakeSelinux {
-        entered: INIT.to_string(),
-        ..FakeSelinux::targeted()
-    };
-    let not_ready = ready(&own, &copy, PROGRAM_LABEL).unwrap_err();
-    assert!(matches!(
-        not_ready,
-        NotReady::Unfit(Unfit::OwnDomain { .. })
-    ));
-    let text = not_ready_text(&copy, PROGRAM_LABEL, &not_ready);
-    assert!(
-        text.starts_with(&format!(
-            "PID 1's start of the RAM copy of the binary at {}, labelled \
-             system_u:object_r:bin_t:s0, runs in PID 1's own domain",
-            copy.display()
-        )),
-        "{text}"
-    );
-}
-
 /// The label is the one a targeted policy gives the system's programs, and
 /// the domain the one it starts them in from PID 1.
 #[test]

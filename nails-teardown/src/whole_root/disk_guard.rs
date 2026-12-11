@@ -37,10 +37,8 @@
 //! device mapper, md, zram). A disk someone mounts below the hidden root,
 //! outside `<root>/root`, is guarded like any other.
 //!
-//! The devices set read-only are recorded in the runtime directory, and the
-//! way back (the leave transition) makes exactly those writable again before
-//! the switch, so the decoy finds its disks as it left them. A device that was
-//! already read-only is never recorded. A root user in the hidden session can
+//! The devices set read-only are recorded in the runtime directory; a device
+//! that was already read-only is never recorded. A root user in the hidden session can
 //! always set a disk writable again (`blockdev --setrw`): this guards against
 //! mistakes and automounts, not against intent.
 
@@ -116,13 +114,6 @@ pub fn install_rule(run: &Path, binary: &Path) -> io::Result<PathBuf> {
         crate::whole_root::plan::SERVICE_CONFIG_MODE,
     )?;
     Ok(path)
-}
-
-/// Remove the rule under `run`, and its directory when that is left empty.
-pub fn remove_rule(run: &Path) {
-    let dir = run.join(RULE_DIR);
-    let _ = std::fs::remove_file(dir.join(RULE_NAME));
-    let _ = std::fs::remove_dir(&dir);
 }
 
 /// The block device a path names, if it is one.
@@ -360,34 +351,6 @@ pub fn sweep(plan: &Plan, mounts: &[MountEntry], sys: &Sysfs, runtime_dir: &Path
     set
 }
 
-/// The devices the record lists, each with the node it was set through.
-pub fn recorded(runtime_dir: &Path) -> Vec<(DevNum, PathBuf)> {
-    let text = std::fs::read_to_string(runtime_dir.join(RECORD_NAME)).unwrap_or_default();
-    let mut seen = BTreeSet::new();
-    text.lines()
-        .filter_map(|line| {
-            let (dev, node) = line.split_once(' ')?;
-            let dev = DevNum::parse(dev)?;
-            seen.insert(dev).then(|| (dev, PathBuf::from(node)))
-        })
-        .collect()
-}
-
-/// Make every recorded device writable again (the way back). Returns how many
-/// were; a device that is gone is skipped.
-pub fn release(runtime_dir: &Path) -> usize {
-    recorded(runtime_dir)
-        .into_iter()
-        .filter(|(dev, node)| {
-            let by_number = Path::new("/dev/block").join(dev.text());
-            [node.as_path(), by_number.as_path()]
-                .into_iter()
-                .find(|n| block_device(n) == Some(*dev))
-                .is_some_and(|n| set_read_only(n, false).is_ok())
-        })
-        .count()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -588,51 +551,6 @@ mod tests {
         for path_only in ["8:32", "8:48"] {
             assert!(kept.contains(&dev(path_only)), "{path_only}: {kept:?}");
         }
-    }
-
-    #[test]
-    fn the_rule_runs_the_ram_copy_for_every_disk_and_partition() {
-        let text = rule_text(Path::new("/run/overlay-runtime/control"));
-        assert!(text.contains("SUBSYSTEM==\"block\""), "{text}");
-        assert!(text.contains("ENV{DEVTYPE}==\"disk|partition\""), "{text}");
-        assert!(
-            text.contains("RUN+=\"/run/overlay-runtime/control guard-device $devnode\""),
-            "{text}"
-        );
-        assert!(!text.to_lowercase().contains("nails"));
-        let run = tempfile::tempdir().unwrap();
-        let path = install_rule(run.path(), Path::new("/x")).unwrap();
-        assert_eq!(path, run.path().join(RULE_DIR).join(RULE_NAME));
-        remove_rule(run.path());
-        assert!(!path.exists());
-        assert!(!run.path().join(RULE_DIR).exists());
-    }
-
-    #[test]
-    fn the_record_lists_each_device_once() {
-        let runtime = tempfile::tempdir().unwrap();
-        assert!(recorded(runtime.path()).is_empty());
-        record(runtime.path(), dev("8:32"), Path::new("/dev/sdc")).unwrap();
-        record(runtime.path(), dev("8:33"), Path::new("/dev/sdc1")).unwrap();
-        record(runtime.path(), dev("8:32"), Path::new("/dev/sdc")).unwrap();
-        assert_eq!(
-            recorded(runtime.path()),
-            vec![
-                (dev("8:32"), PathBuf::from("/dev/sdc")),
-                (dev("8:33"), PathBuf::from("/dev/sdc1")),
-            ]
-        );
-        // Nothing to release here: the nodes are not block devices.
-        assert_eq!(release(runtime.path()), 0);
-    }
-
-    #[test]
-    fn a_path_that_is_not_a_block_device_is_skipped() {
-        let (_dir, sys) = sysfs();
-        let runtime = tempfile::tempdir().unwrap();
-        let outcome = guard(Path::new("/dev/null"), &sample(), &[], &sys, runtime.path()).unwrap();
-        assert_eq!(outcome, Guarded::Skipped);
-        assert!(recorded(runtime.path()).is_empty());
     }
 
     #[test]

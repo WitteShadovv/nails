@@ -1,91 +1,27 @@
 // SPDX-FileCopyrightText: 2025-2026 WitteShadovv
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! Process numbers after the way back that read like a fresh boot.
+//! The decoy's process numbers, recorded at entry.
 //!
-//! A soft-reboot keeps the kernel, and with it the counter the kernel hands
-//! out process numbers from. Every process the decoy and the hidden session
-//! started moved it on, so without help the decoy's units would start on the
-//! way back with numbers no fresh boot gives them: where the decoy keeps
-//! classic wtmp, its getty and login records keep those numbers on the decoy
-//! disk, next to the low numbers of every earlier boot.
-//!
-//! The way back sets the counter (`/proc/sys/kernel/ns_last_pid`) back as its
-//! very last step ([`lower`]), when every hidden process has stopped but
-//! udevd's, which it leaves to PID 1, and those the soft-reboot leaves running,
-//! and before PID 1 starts a single decoy unit. The kernel skips a number still in
-//! use, so nothing can get a number twice. Where to set it is measured
-//! ([`Record`]):
-//!
-//! 1. the entry, in the decoy, records the number of an anchor, a process the
-//!    decoy's boot started and every start of its service manager starts again
-//!    (the getty, else logind), and the lowest number the decoy's own
-//!    userspace holds, the floor ([`record`]);
-//! 2. the entry's switch records the counter as it hands over to the hidden
-//!    root, which a soft-reboot starts much as it starts the decoy again;
-//! 3. the way back, armed in the hidden session, reads how many numbers the
-//!    hidden start used up to its own copy of the anchor, and sets the counter
-//!    that many below its aim for the decoy's anchor ([`counter`]): for the
-//!    getty, the decoy's number of it moved at least [`BAND_MARGIN`] inside
-//!    the edges of that number's power-of-two range ([`aim`]); for logind,
-//!    its own number. The decoy's anchor lands off the aim by the difference
-//!    between the numbers the decoy's start and the hidden start pass up to
-//!    it, kernel threads and numbers still in use included; where the getty
-//!    is the anchor and that difference is less than the margin, the getty
-//!    lands in the range of its number at the entry, from 128 on. Each entry
-//!    anchors on the number the last way back gave, so the difference adds up
-//!    over sessions without a power-off between them, but each aim moves the
-//!    getty in from the edges of the range again.
-//!
-//! A process counts as one a start ran only when it started at most
-//! [`START_WINDOW`] after the first process of that start still running: the
-//! floor's in the decoy, the first above the switch's counter in the hidden
-//! session. A getty started again after a logout, or on demand for another
-//! terminal, took its number after everything that ran before it, so it is no
-//! anchor and no measure, and the next anchor is tried. When the getty is
-//! passed over, the measure goes by logind, and the getty's own number is not
-//! measured.
+//! The entry, in the decoy, records the number of an anchor, a process the
+//! decoy's boot started and every start of its service manager starts again
+//! (the getty, else logind), and the lowest number the decoy's own userspace
+//! holds, the floor ([`record`]). A process counts as one a start ran only
+//! when it started at most [`START_WINDOW`] after the first process of that
+//! start still running.
 //!
 //! A process a soft-reboot leaves running ([`survives_soft_reboot`]: a unit
 //! with `SurviveFinalKillSignal=yes`, or a root storage daemon) keeps the
-//! number and the start time it started with, and after a way back it still
-//! runs in the decoy's root beside the units the way back's start ran. It is
-//! left out of both readings. So in the second and later sessions without a
-//! power-off between them, the entry reads the decoy's start that the last way
-//! back ran as the first entry reads the boot: its floor and the getty it
-//! started. Left in, such a unit kept from the cold boot could hold a lower
-//! number than every unit of that start and pass for its first process, and
-//! the getty and logind, started long after it, would fall outside the window.
+//! number and the start time it started with. It is left out of the reading,
+//! and the transition leaves it running too.
 //!
-//! Without an anchor to measure by, the counter goes to just below the floor.
-//! The decoy's start then numbers its units from where its own boot's
-//! userspace began; no test measures how close its getty lands to its own
-//! boot's from there. A measured counter may well lie below the floor: a
-//! soft-reboot start runs its generators and other short-lived processes
-//! before the first one that keeps running, so the floor of a decoy that came
-//! back from an earlier session sits above where its start began. Only the
-//! anchor is measured: the decoy's other units get their numbers in the order
-//! its start runs them, which a soft-reboot need not share with a cold boot.
-//!
-//! It is best effort and never stops the way back: without a record, outside
-//! PID 1's PID namespace, when the counter is already lower or cannot be
-//! written (a kernel built without `CONFIG_CHECKPOINT_RESTORE` has no such
-//! file), the numbers continue as before. The transition cannot report that,
-//! so `deactivate` checks before the switch ([`way_back_can_lower`]) and warns,
-//! as it does when it finds nothing to measure by ([`counter`]) and the
-//! counter can only go just below the floor.
-//!
-//! The emergency and `deactivate` measure the counter on their way out, so the
-//! measure must not wait on a filesystem: it tells a process's root by the
-//! inode the kernel holds for it ([`file_id`]), and a process rooted on an NFS
-//! or FUSE filesystem whose server no longer answers holds neither up.
+//! The reading must not wait on a filesystem: it tells a process's root by
+//! the inode the kernel holds for it ([`file_id`]), and a process rooted on an
+//! NFS or FUSE filesystem whose server no longer answers holds neither up.
 
 use crate::proc::parse_stat;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
-
-/// The kernel's last allocated process number of the writer's PID namespace.
-pub const NS_LAST_PID: &str = "/proc/sys/kernel/ns_last_pid";
 
 /// The processes the entry may anchor on, by `comm`, in order: the getty,
 /// whose number reaches wtmp, then logind.
@@ -94,18 +30,6 @@ pub const ANCHORS: [&str; 2] = ["agetty", "systemd-logind"];
 /// How far above the floor an anchor may sit: one further up was started
 /// again long after the boot and says nothing about where its units began.
 const ANCHOR_SPAN: u32 = 2048;
-
-/// How many numbers a start of the service manager may use up to its anchor
-/// for the measure to count.
-const START_SPAN: u32 = 4096;
-
-/// How far inside the edges of its power-of-two range the way back aims the
-/// decoy's getty ([`aim`]). The decoy's start after a way back need not run
-/// as many processes up to its anchor as the hidden start did, and the kernel
-/// skips the numbers still in use, so the anchor lands off the aim by some
-/// numbers either way: on the Fedora 44 and 45 admission gate the consoles'
-/// units landed up to 35 off their number before the session.
-pub const BAND_MARGIN: u32 = 64;
 
 /// The clock ticks a second in which `/proc/<pid>/stat` gives a process's
 /// start (`USER_HZ`, what `sysconf(_SC_CLK_TCK)` returns): 100 on every
@@ -153,17 +77,6 @@ impl Record {
     /// Whether nothing was recorded.
     pub fn is_empty(&self) -> bool {
         *self == Self::default()
-    }
-
-    /// The counter the way back sets: the measured one, else just below the
-    /// floor.
-    pub fn way_back_counter(&self) -> Option<u32> {
-        self.counter.or_else(|| self.below_floor())
-    }
-
-    /// Just below the floor, the lowest counter the way back sets.
-    fn below_floor(&self) -> Option<u32> {
-        self.floor.map(|floor| floor.saturating_sub(1).max(1))
     }
 }
 
@@ -286,13 +199,6 @@ fn is_storage_daemon(dir: &Path) -> bool {
             == Some(0)
 }
 
-/// The lowest number of a live userspace process in the root PID 1 runs in
-/// (see [`processes`]), under the procfs at `proc` and the cgroup hierarchy
-/// beside it. `None` when there is none.
-pub fn boot_floor(proc: &Path) -> Option<u32> {
-    processes(proc).iter().map(|p| p.pid).min()
-}
-
 /// The entry's part of the record, read in the decoy under the procfs at
 /// `proc` and the cgroup hierarchy beside it (`/sys/fs/cgroup` for `/proc`):
 /// the floor ([`boot_floor`]) and, for each of [`ANCHORS`], the
@@ -325,70 +231,6 @@ pub fn record(proc: &Path) -> Record {
     }
 }
 
-/// The power-of-two range `[2^k, 2^(k+1) - 1]` the number `pid` falls in, as
-/// the forensic oracle keys a process number. `None` for 0.
-pub fn pid_range(pid: u32) -> Option<(u32, u32)> {
-    let low = 1u32 << pid.checked_ilog2()?;
-    Some((low, low - 1 + low))
-}
-
-/// The number the way back aims the decoy's getty at, from its number at the
-/// entry: that number, but at least [`BAND_MARGIN`] inside the edges of its
-/// power-of-two range ([`pid_range`]), or the middle of a range of no more
-/// than twice the margin's numbers. From 128 on, a getty that lands off its aim by less than
-/// the margin stays in the range its number at the entry was in, after one
-/// session and after each further one without a power-off between them,
-/// since each entry anchors on the number the last way back gave.
-pub fn aim(anchor: u32) -> u32 {
-    let Some((low, high)) = pid_range(anchor) else {
-        return anchor;
-    };
-    if high - low < 2 * BAND_MARGIN {
-        return low + (high - low) / 2;
-    }
-    anchor.clamp(low + BAND_MARGIN, high - BAND_MARGIN)
-}
-
-/// The counter the way back sets, measured in the hidden session under the
-/// procfs at `proc` when it is armed: for the first anchor the hidden start
-/// also ran (the same `comm` on the same terminal, started with the first
-/// process above the switch's counter still running, [`START_WINDOW`]), the
-/// number the way back aims the decoy's anchor at ([`target`]) less the
-/// numbers the hidden start used up to its own copy. `None` when no anchor can be
-/// measured, which leaves the floor.
-pub fn counter(record: &Record, proc: &Path) -> Option<u32> {
-    let at_switch = record.at_switch?;
-    let live: Vec<Process> = processes(proc)
-        .into_iter()
-        .filter(|p| p.pid > at_switch)
-        .collect();
-    let first = live.iter().min_by_key(|p| p.pid)?;
-    record.anchors.iter().find_map(|anchor| {
-        let hidden = live
-            .iter()
-            .filter(|p| p.comm == anchor.comm && p.tty == anchor.tty && p.started_with(first))
-            .map(|p| p.pid)
-            .min()?;
-        let used = hidden - at_switch;
-        if used > START_SPAN {
-            return None;
-        }
-        target(anchor).checked_sub(used).filter(|&c| c >= 1)
-    })
-}
-
-/// The number the way back sets the counter below for `anchor`: the getty's
-/// [`aim`], or logind's own number. A way back that measures by logind lands
-/// the getty off logind by what it was off at the entry, so moving logind's
-/// aim would move the getty, whose number is not measured, by as much.
-fn target(anchor: &Anchor) -> u32 {
-    if anchor.comm == ANCHORS[0] {
-        aim(anchor.pid)
-    } else {
-        anchor.pid
-    }
-}
-
 /// The device and inode of the file `path` names, following a link: the
 /// directory a `/proc/<pid>/root` link names, or a namespace.
 ///
@@ -403,106 +245,6 @@ fn file_id(path: &Path) -> Option<(u32, u32, u64)> {
     StatxFlags::from_bits_retain(stat.stx_mask)
         .contains(StatxFlags::INO)
         .then_some((stat.stx_dev_major, stat.stx_dev_minor, stat.stx_ino))
-}
-
-/// Where [`lower`] looks.
-#[derive(Debug, Clone)]
-pub struct Places {
-    /// The counter, [`NS_LAST_PID`].
-    pub ns_last_pid: PathBuf,
-    /// This process's PID namespace (`/proc/self/ns/pid`).
-    pub own_namespace: PathBuf,
-    /// PID 1's PID namespace (`/proc/1/ns/pid`).
-    pub init_namespace: PathBuf,
-}
-
-impl Places {
-    /// The real system.
-    pub fn system() -> Self {
-        Self::under(Path::new("/"))
-    }
-
-    /// The places below `root` (`/` on the real system).
-    pub fn under(root: &Path) -> Self {
-        let proc = root.join("proc");
-        Self {
-            ns_last_pid: root.join(NS_LAST_PID.trim_start_matches('/')),
-            own_namespace: proc.join("self/ns/pid"),
-            init_namespace: proc.join("1/ns/pid"),
-        }
-    }
-
-    /// Whether this process runs in PID 1's PID namespace, whose counter the
-    /// decoy's units are numbered from.
-    fn in_init_namespace(&self) -> bool {
-        match (file_id(&self.own_namespace), file_id(&self.init_namespace)) {
-            (Some(own), Some(init)) => own == init,
-            _ => false,
-        }
-    }
-
-    /// PID 1's counter now: `None` when it cannot be read or this process
-    /// runs in another PID namespace.
-    pub fn current(&self) -> Option<u32> {
-        if !self.in_init_namespace() {
-            return None;
-        }
-        std::fs::read_to_string(&self.ns_last_pid)
-            .ok()?
-            .trim()
-            .parse()
-            .ok()
-    }
-}
-
-/// What [`lower`] did.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Lowered {
-    /// The counter was set to this number: the next process gets the lowest
-    /// free number above it.
-    Set(u32),
-    /// The plan records nothing to set it to.
-    NoRecord,
-    /// This process does not run in PID 1's PID namespace.
-    OtherNamespace,
-    /// The counter is at or below that number already.
-    AlreadyLow,
-    /// The counter could not be read or written.
-    Failed,
-}
-
-/// Set the counter to `target` ([`Record::way_back_counter`]), so the next
-/// process PID 1 starts is numbered as the decoy's own boot numbered its
-/// units. Never raises the counter. See the module docs.
-pub fn lower(target: Option<u32>, places: &Places) -> Lowered {
-    let Some(target) = target else {
-        return Lowered::NoRecord;
-    };
-    if !places.in_init_namespace() {
-        return Lowered::OtherNamespace;
-    }
-    let Some(current) = places.current() else {
-        return Lowered::Failed;
-    };
-    if current <= target {
-        return Lowered::AlreadyLow;
-    }
-    match std::fs::write(&places.ns_last_pid, target.to_string()) {
-        Ok(()) => Lowered::Set(target),
-        Err(_) => Lowered::Failed,
-    }
-}
-
-/// Whether the way back will be able to set the counter back, checked in the
-/// hidden session before the switch: the plan records where to (`record`),
-/// this process runs in PID 1's PID namespace, and the counter takes a write.
-/// The write puts back the value just read, which changes nothing: a process
-/// started in between only makes the kernel skip the number it took.
-pub fn way_back_can_lower(record: &Record, places: &Places) -> bool {
-    record.floor.is_some()
-        && places
-            .current()
-            .is_some_and(|now| std::fs::write(&places.ns_last_pid, now.to_string()).is_ok())
 }
 
 #[cfg(test)]

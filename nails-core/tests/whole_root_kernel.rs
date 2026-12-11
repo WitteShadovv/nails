@@ -561,9 +561,6 @@ mod kernel_tests {
 #[path = "whole_root_kernel/entry.rs"]
 mod entry_kernel_tests;
 
-#[path = "whole_root_kernel/way_back.rs"]
-mod way_back_kernel_tests;
-
 #[path = "whole_root_kernel/labels.rs"]
 mod labels_kernel_tests;
 
