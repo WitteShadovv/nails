@@ -108,9 +108,9 @@ fn before_the_shutdown_a_sigterm_or_no_arming_stops() {
         assert_eq!(watched(&script, Ok(false)), (End::Clean, 2), "{state:?}");
         assert_eq!(watched(&script, Ok(true)), (End::PowerOff, 2), "{state:?}");
     }
-    let script = vec![RUNNING; 200];
-    assert_eq!(watched(&script, Ok(false)), (End::Clean, 101));
-    assert_eq!(watched(&script, Ok(true)), (End::PowerOff, 101));
+    let script = vec![RUNNING; 400];
+    assert_eq!(watched(&script, Ok(false)), (End::Clean, 301));
+    assert_eq!(watched(&script, Ok(true)), (End::PowerOff, 301));
 }
 
 /// Armed by a stopping system, the guard stops once systemd no longer
@@ -132,7 +132,7 @@ fn an_armed_guard_powers_off_when_logind_reports_the_shutdown_gone() {
 fn a_stop_that_cannot_read_the_loaded_flag_powers_off() {
     let cancelled = vec![STOPPING, (false, Some("running"), Some(false))];
     let sigterm = vec![(true, Some("running"), None)];
-    for script in [cancelled, sigterm, vec![RUNNING; 101]] {
+    for script in [cancelled, sigterm, vec![RUNNING; 301]] {
         let unreadable = watched(&script, Err(io::Error::other("unreadable")));
         assert_eq!(unreadable, (End::PowerOff, script.len()), "{script:?}");
     }
