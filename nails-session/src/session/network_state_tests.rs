@@ -45,8 +45,7 @@ fn the_record_is_written_privately_and_matches_what_was_captured() {
         &places,
         &nails_teardown::test_support::FakeNetKernel::offline(),
     );
-    let written = NetworkRecord::decode(&fs::read(&out).unwrap()).unwrap();
-    assert_eq!(written, expected);
+    assert_eq!(fs::read(&out).unwrap(), expected.encode());
     // Private: the record names the decoy's hardware address and hostname.
     let mode = fs::metadata(&out).unwrap().permissions().mode() & 0o777;
     assert_eq!(mode, 0o600);

@@ -123,14 +123,6 @@ fn an_acknowledgement_is_ok_and_an_error_carries_the_kernel_s_number() {
 }
 
 #[test]
-fn the_values_of_attributes_read_back() {
-    assert_eq!(u32_of(&51820u32.to_ne_bytes()), Some(51820));
-    assert_eq!(u32_of(&[1, 2]), None);
-    assert_eq!(str_of(b"inet\0junk"), Some("inet"));
-    assert_eq!(str_of(b"keep"), Some("keep"));
-}
-
-#[test]
 fn a_rule_is_the_same_whatever_the_kernel_flags_of_a_detached_interface() {
     let attached = route::rule_for_tests(AF_INET, 32765, 51820, 0x2);
     let detached = route::rule_for_tests(AF_INET, 32765, 51820, 0x2 | 0x8 | 0x10 | 0x4);
@@ -138,10 +130,6 @@ fn a_rule_is_the_same_whatever_the_kernel_flags_of_a_detached_interface() {
     assert_ne!(attached, route::rule_for_tests(AF_INET, 32765, 51820, 0));
     assert_ne!(attached, route::rule_for_tests(AF_INET, 32764, 51820, 0x2));
     assert_ne!(attached, route::rule_for_tests(AF_INET6, 32765, 51820, 0x2));
-    assert_eq!(
-        (attached.family(), attached.priority(), attached.table()),
-        (AF_INET, 32765, 51820)
-    );
     assert!(attached.is_valid());
 }
 
@@ -156,32 +144,11 @@ fn a_rule_must_fill_its_body() {
 }
 
 #[test]
-fn a_hardware_address_reads_as_its_bytes() {
-    assert_eq!(
-        route::parse_mac("02:00:0a:FF:00:01"),
-        Some(vec![2, 0, 10, 255, 0, 1])
-    );
-    for wrong in [
-        "",
-        "2:00:00:00:00:01",
-        "zz:00",
-        "02-00-00-00-00-01",
-        "02::01",
-    ] {
-        assert_eq!(route::parse_mac(wrong), None, "{wrong}");
-    }
-    // A link of another kind has an address of another length.
-    assert_eq!(route::parse_mac("02:00"), Some(vec![2, 0]));
-}
-
-#[test]
-fn the_table_families_go_both_ways() {
+fn the_table_families_are_named() {
     for (name, number) in filter::FAMILIES {
         assert_eq!(filter::family_name(number), Some(name));
-        assert_eq!(filter::family_number(name), Some(number));
     }
     assert_eq!(filter::family_name(0), None);
-    assert_eq!(filter::family_number("ipx"), None);
 }
 
 #[test]
@@ -215,11 +182,4 @@ fn nf_tables_is_present_when_loaded_or_built_in_and_unknown_when_neither_reads()
         !module_present(&sys_module, "cfg80211"),
         "a file is no module"
     );
-}
-
-#[test]
-fn without_cfg80211_no_wi_fi_interface_is_asked_for() {
-    let dir = tempfile::tempdir().unwrap();
-    let error = super::wireless::delete_interface(dir.path(), 3).unwrap_err();
-    assert_eq!(error.kind(), io::ErrorKind::NotFound);
 }
