@@ -164,18 +164,19 @@ jobs:
 
       # The prompt syntax tests skip a shell that is not installed. The
       # chrooted-activation kernel test runs a statically linked busybox when
-      # the host has no Nix store to bind.
+      # the host has no Nix store to bind, and the network record kernel test
+      # runs nft.
       - name: Install the tools the tests run
         run: |
           sudo apt-get update
-          sudo apt-get install -y zsh fish busybox-static
+          sudo apt-get install -y zsh fish busybox-static nftables
 
-      # The network way-back kernel tests add dummy links and firewall tables
-      # in a network namespace of their own, and NAILS_REQUIRE_USERNS fails
-      # them on a kernel without either; a module the runner's kernel lacks
-      # fails this step instead.
-      - name: Load the modules of the network kernel tests
-        run: sudo modprobe -a dummy nf_tables
+      # The network record kernel test adds firewall tables in a network
+      # namespace of its own, and NAILS_REQUIRE_USERNS fails it on a kernel
+      # without nf_tables; a runner kernel that lacks the module fails this
+      # step instead.
+      - name: Load the module of the network kernel test
+        run: sudo modprobe nf_tables
 
       # The tests run against an empty private TMPDIR that must still be empty
       # afterwards: a test that leaks temp files makes the suite order-dependent.

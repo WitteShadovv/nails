@@ -114,3 +114,29 @@ fn a_list_the_kernel_cannot_give_is_recorded_as_unknown() {
     assert_eq!(policy.rules_v6, None);
     assert_eq!(policy.tables, None);
 }
+
+#[test]
+fn the_policy_holds_the_rules_tables_and_settings_the_kernel_gives() {
+    let dir = tempfile::tempdir().unwrap();
+    let (kernel, sys) = decoy(dir.path());
+    let policy = Policy::capture(&kernel, &sys);
+    assert_eq!(
+        policy.rules_v4,
+        Some(vec![
+            v4(0, 255),
+            v4(32765, 51820),
+            v4(32766, 254),
+            v4(32767, 253),
+        ])
+    );
+    assert_eq!(policy.rules_v6, Some(vec![v6(0, 255), v6(32766, 254)]));
+    assert_eq!(
+        policy.tables,
+        Some(vec![
+            table("inet", "filter", 1),
+            table("ip", "wg-quick-wg0", 2),
+        ])
+    );
+    assert_eq!(policy.settings, read_settings(&sys));
+    assert_eq!(policy.settings.len(), 6);
+}
