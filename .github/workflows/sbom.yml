@@ -81,7 +81,7 @@ jobs:
       # Prebuilt binaries, checked against the digests that install-action
       # pins, instead of tools compiled or downloaded unchecked here.
       - name: Install cargo-cyclonedx and cyclonedx-cli
-        uses: taiki-e/install-action@1168f6810a3cb30a3514bf5756a3b7f0422c6df8
+        uses: taiki-e/install-action@b581dad4aab2de49d9f6c9a8dfadeeef765c8960
         with:
           tool: cargo-cyclonedx@0.5.9,cyclonedx@0.33.1
 
