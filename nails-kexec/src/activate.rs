@@ -102,6 +102,7 @@ fn check(root: &Path) -> Result<(), Refusal> {
         system_conf,
         pid_ns: read_link("/proc/self/ns/pid")?,
         kexec_units: checks::kexec_units(tools::find(None, "systemctl").as_deref()),
+        watchdogs: checks::watchdogs(Path::new(checks::WATCHDOG_CLASS)).ok(),
     };
     let mut refused = checks::judge(&facts);
     let cgroup = read("/proc/self/cgroup")?;

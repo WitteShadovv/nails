@@ -47,7 +47,9 @@
 //! source when it is set), no image may be loaded already, no crash kernel
 //! loaded, no load limit counting the loads and unloads, no kexec-tools
 //! setting that loads its own kernel at shutdown, no hardware watchdog kept
-//! armed across the kexec, no crash reporter that would keep a report of an
+//! armed across the kexec, no hardware watchdog timer running (such as the
+//! chipset's `iTCO_wdt`, which firmware can start; one that does not show
+//! its state refuses too), no crash reporter that would keep a report of an
 //! oops on the disk, systemd's two units of a kexec restart loaded
 //! (`kexec.target` and `systemd-kexec.service`: logind refuses the reboot
 //! when the target is masked or missing), and the program running in the
@@ -253,6 +255,78 @@ pub struct Facts {
     /// each, as `systemctl` prints them for [`KEXEC_UNITS`]; `None` when
     /// systemd did not answer.
     pub kexec_units: Option<String>,
+    /// The hardware watchdogs under [`WATCHDOG_CLASS`]; `None` when the
+    /// directory could not be read.
+    pub watchdogs: Option<Vec<Watchdog>>,
+}
+
+/// Where the kernel lists its hardware watchdogs.
+pub const WATCHDOG_CLASS: &str = "/sys/class/watchdog";
+
+/// A hardware watchdog, as its directory under [`WATCHDOG_CLASS`] shows it;
+/// an attribute is `None` where the kernel does not show it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Watchdog {
+    /// The directory's name, such as `watchdog0`.
+    pub name: String,
+    /// `identity`, the driver's name for it, such as `iTCO_wdt`.
+    pub identity: Option<String>,
+    /// `state`: `active` while its timer runs.
+    pub state: Option<String>,
+    /// `timeout`, in seconds.
+    pub timeout: Option<String>,
+}
+
+/// The hardware watchdogs under `class`: none when it does not exist.
+pub fn watchdogs(class: &Path) -> std::io::Result<Vec<Watchdog>> {
+    let entries = match std::fs::read_dir(class) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        entries => entries?,
+    };
+    let attribute = |dir: &Path, name: &str| match std::fs::read_to_string(dir.join(name)) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        text => text.map(Some),
+    };
+    let mut found = Vec::new();
+    for entry in entries {
+        let dir = entry?.path();
+        found.push(Watchdog {
+            name: dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
+            identity: attribute(&dir, "identity")?,
+            state: attribute(&dir, "state")?,
+            timeout: attribute(&dir, "timeout")?,
+        });
+    }
+    Ok(found)
+}
+
+/// The refusal of a hardware watchdog whose timer runs or cannot be told:
+/// it would reset the machine in the hidden session, and a warm reset
+/// starts this system with that session's memory still in place.
+fn hardware_watchdog(dogs: Option<&[Watchdog]>) -> Option<Refusal> {
+    const FIX: &str = "stop it (RuntimeWatchdogSec=off in systemd's settings, or stop the program \
+                       that holds /dev/watchdog), or disable it in the firmware setup, then try \
+                       again";
+    let Some(dogs) = dogs else {
+        let text = format!(
+            "cannot read the hardware watchdogs ({WATCHDOG_CLASS}); one left running would \
+             reset the machine during the session"
+        );
+        return Some(Refusal::new("hardware-watchdog", text));
+    };
+    let dog = dogs.iter().find(|dog| dog.state.as_deref().map(str::trim) != Some("inactive"))?;
+    let identity = dog.identity.as_deref().map_or("an unknown driver", str::trim);
+    let timeout = dog.timeout.as_deref().map_or("an unknown", str::trim);
+    let how = match dog.state.as_deref() {
+        Some(_) => format!("is running with a {timeout} s timeout"),
+        None => "does not show whether it is running".to_owned(),
+    };
+    let text = format!(
+        "the hardware watchdog {} ({identity}) {how}, and would reset the machine during the \
+         session, which starts this system on the session's memory; {FIX}",
+        dog.name
+    );
+    Some(Refusal::new("hardware-watchdog", text))
 }
 
 /// The link of the computer's first process namespace: the kernel gives it
@@ -410,6 +484,7 @@ pub fn judge(facts: &Facts) -> Vec<Refusal> {
                     KExecWatchdogSec=) and would reset the machine into this system";
         refused.push(Refusal::new("watchdog", text));
     }
+    refused.extend(hardware_watchdog(facts.watchdogs.as_deref()));
     if facts.kexec_units.as_deref().map(kexec_units_loaded) != Some(true) {
         let text = "systemd would not start the restart: kexec.target or systemd-kexec.service \
                     is masked or missing, or systemd did not answer";
