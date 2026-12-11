@@ -42,7 +42,9 @@ of this changelog for that version becomes the release notes word for word, and
   journald's sockets, the process numbers, the network state put back, the login and boot records
   made to read as a power cycle, the zram reset, the decoy mounts made again) describe code that no
   session reaches any more, and this release removes it. The hidden `nails reconcile-records` and
-  `nails boot-writer` command lines, which only units left by that code started, are gone with it.
+  `nails boot-writer` command lines, which only units left by that code started, are gone with it:
+  either is now an unknown subcommand that ends with exit status 2, and the shell completions no
+  longer list them.
   `nails verify` still reports the pieces an older release's way back left in `/run`.
 - A `nails.toml` that still sets `accept_persistent_decoy` is refused by the new binary, and the
   decoy is no place to edit it. Before you move `<hidden-root>/nails.new` over `<hidden-root>/nails`,

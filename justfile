@@ -440,8 +440,8 @@ stress iterations="10":
 # stays in the sweep, and a new file is swept until it is listed there. The
 # skipped files are the ones the sweep has not covered so far, not files that
 # decide nothing: several make safety decisions too (the switch transition, the
-# init check before a switch, the /run scrub, the disk guard and the teardown
-# side of the way back), and widening the sweep to them is a budget decision.
+# init check before a switch, the /run snapshot and the disk guard), and
+# widening the sweep to them is a budget decision.
 # The single mutants that no test can kill are another list: .cargo/mutants.toml
 # excludes them, with their reasons, from every cargo-mutants run, the in-diff
 # lane's too.
