@@ -245,6 +245,79 @@ fn a_switch_timeout_longer_than_systemd_s_own_refuses_the_entry() {
     }
 }
 
+/// A switch with no job timeout never reaches the guard's power-off: the
+/// entry is refused, and the fix names where the timeout went. Any timeout
+/// at all lets it go on, a shorter or longer one than the unit's own too.
+#[test]
+fn a_switch_without_a_job_timeout_refuses_the_entry() {
+    let pid1 = Pid1 {
+        timeout: "infinity\n",
+        ..Pid1::default()
+    };
+    let (check, reason, fix) = refusal(&check_switch_timeout(&pid1).unwrap_err());
+    assert_eq!(check, "switch-timeout");
+    assert_eq!(
+        reason,
+        format!(
+            "soft-reboot.target has no job timeout with every drop-in loaded \
+             (JobTimeoutUSec=infinity): a switch that hung would never reach the timeout at \
+             which {TIMEOUT_GUARD} powers the machine off, and would stay where it stopped, the \
+             hidden volume's key in RAM, until the machine is powered off by hand"
+        )
+    );
+    assert_eq!(
+        fix,
+        "Remove the JobTimeoutSec= that turns the timeout off (`systemctl cat \
+         soft-reboot.target` shows the drop-in or unit file that has it) and activate again"
+    );
+    for timeout in [
+        "1min\n",
+        "30min",
+        "29min 59.999999s",
+        "1us",
+        "1min 30s",
+        "1.500000s",
+    ] {
+        let pid1 = Pid1 {
+            timeout,
+            ..Pid1::default()
+        };
+        assert!(check_switch_timeout(&pid1).is_ok(), "{timeout}");
+    }
+}
+
+/// A timeout that reads as no span of time, as systemd prints one, is no
+/// answer to go on with: the entry refuses it, as an answer that cannot be
+/// read at all.
+#[test]
+fn a_timeout_that_reads_as_no_span_of_time_refuses_the_entry() {
+    for timeout in [
+        "forever",
+        "30",
+        "1 min",
+        "-1",
+        "30min!",
+        "1.s",
+        ".5s",
+        "1min  30s",
+        "1fortnight",
+    ] {
+        let pid1 = Pid1 {
+            timeout,
+            ..Pid1::default()
+        };
+        let error = check_switch_timeout(&pid1).unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            NailsError::InvalidState(format!(
+                "systemctl show printed JobTimeoutUSec={timeout} for soft-reboot.target, which \
+                 reads as no span of time"
+            ))
+            .to_string()
+        );
+    }
+}
+
 /// What systemd's `format_timespan()` prints reads as a span of time: `0`, or
 /// numbers with their units set apart by single spaces, a fraction only
 /// before a unit.

@@ -336,6 +336,71 @@ mod tests {
         assert_eq!(calls(dir.path()), ["--no-wall soft-reboot"]);
     }
 
+    /// The real host asks PID 1 with its `systemctl` for each guarded
+    /// property, by unit or of PID 1 itself, and answers with what it prints;
+    /// a `systemctl` that fails, or none at all, is an error that names it.
+    #[test]
+    fn the_real_host_asks_pid_1_about_the_guards_with_its_systemctl() {
+        let dir = tempfile::tempdir().unwrap();
+        let d = dir.path().display();
+        let host = real_host(dir.path(), "exit 0");
+        nails_base::test_support::write_executable(
+            host.systemctl.as_deref().unwrap(),
+            format!(
+                "#!/bin/sh\necho \"$*\" >> {d}/calls\n\
+                 case \"$*\" in\n\
+                 'show --property=ExecStop --value blk-availability.service') echo stop ;;\n\
+                 'show --property=JobTimeoutAction --value soft-reboot.target') \
+                 echo poweroff-force ;;\n\
+                 'show --property=JobTimeoutUSec --value soft-reboot.target') echo 30min ;;\n\
+                 'show --property=ServiceWatchdogs --value') echo yes ;;\n\
+                 *) exit 1 ;;\n\
+                 esac\nexit 0\n"
+            ),
+            0o755,
+        );
+        assert_eq!(
+            host.unit_stop_commands("blk-availability.service").unwrap(),
+            "stop\n"
+        );
+        assert_eq!(
+            host.job_timeout_action("soft-reboot.target").unwrap(),
+            "poweroff-force\n"
+        );
+        assert_eq!(host.job_timeout("soft-reboot.target").unwrap(), "30min\n");
+        assert_eq!(host.service_watchdogs().unwrap(), "yes\n");
+        assert_eq!(
+            calls(dir.path()),
+            [
+                "show --property=ExecStop --value blk-availability.service",
+                "show --property=JobTimeoutAction --value soft-reboot.target",
+                "show --property=JobTimeoutUSec --value soft-reboot.target",
+                "show --property=ServiceWatchdogs --value",
+            ]
+        );
+        let failed = host.job_timeout("other.target").unwrap_err();
+        assert_eq!(
+            failed.to_string(),
+            NailsError::InvalidState("systemctl show other.target failed".to_string()).to_string()
+        );
+        let failed = guards::show_property(host.systemctl.as_deref(), None, "Nope").unwrap_err();
+        assert!(
+            failed
+                .to_string()
+                .contains("systemctl show --property=Nope failed"),
+            "{failed}"
+        );
+        let without = RealTargetHost {
+            systemctl: None,
+            ..host
+        };
+        let missing = without.job_timeout("soft-reboot.target").unwrap_err();
+        assert!(
+            missing.to_string().contains("systemctl not found"),
+            "{missing}"
+        );
+    }
+
     /// A program that blocks shutdown outright refuses the session's end
     /// before anything is enqueued.
     #[test]
