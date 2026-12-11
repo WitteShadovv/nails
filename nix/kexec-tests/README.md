@@ -171,7 +171,7 @@ and the preview claims nothing about it.
   questions to logind do not ask it again, so it goes through the close and
   the load, and logind refuses the reboot call. No race. The row
   fails unless the power-off comes within 10 s of the answer (the guard,
-  started after the answer, powers off no earlier than ten seconds after its
+  started after the answer, powers off no earlier than thirty seconds after its
   start, so this power-off is `activate`'s own), and when the console shows
   the words of that way out, which would mean `activate` wrote before it
   powered off. This is the only run of `activate`'s power-off.

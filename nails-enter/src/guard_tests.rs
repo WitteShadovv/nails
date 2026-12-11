@@ -97,7 +97,7 @@ fn stopping_looks() -> [Vec<Seen>; 3] {
     [
         vec![Seen::Term],
         vec![Seen::Preparing(true), Seen::Preparing(false)],
-        vec![Seen::NoAnswer; 101],
+        vec![Seen::NoAnswer; 301],
     ]
 }
 
@@ -108,9 +108,9 @@ fn a_stop_with_nothing_loaded_ends_clean() {
     assert_eq!(run(&[Seen::Preparing(false), Seen::Term], Ok(false)), (End::Clean, 2, 1));
     let cancelled = [Seen::Preparing(true), Seen::Preparing(false)];
     assert_eq!(run(&cancelled, Ok(false)), (End::Clean, 2, 1));
-    let (end, looked, reads) = run(&[Seen::Preparing(false); 200], Ok(false));
+    let (end, looked, reads) = run(&[Seen::Preparing(false); 400], Ok(false));
     assert_eq!((end, reads), (End::Clean, 1));
-    assert_eq!(looked, 101, "the look at 10 s decides");
+    assert_eq!(looked, 301, "the look at 30 s decides");
 }
 
 /// A stop with an image loaded powers off, by every way to a stop: the

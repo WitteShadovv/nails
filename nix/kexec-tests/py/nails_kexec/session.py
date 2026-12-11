@@ -83,13 +83,13 @@ TICKS = 100
 BOUND = 15.0
 
 #: The longest time from the guard's start to the reboot call, in
-#: seconds. An unarmed guard stops at its first look that begins ten
+#: seconds. An unarmed guard stops at its first look that begins thirty
 #: seconds or more after its start (nails-enter's ``ARM_WITHIN``) and sees
 #: no shutdown; a look that sees the shutdown arms it, early or late. With
-#: the call within half that time, the shutdown has been under way for five
-#: seconds or more when such a look begins, however long a look in between
-#: takes (systemctl and busctl, each cut off at 3 s). The flow cells take a
-#: fraction of a second.
+#: the call within a sixth of that time, the shutdown has been under way
+#: for twenty-five seconds or more when such a look begins, however long a
+#: look in between takes (systemctl and busctl, each cut off at 3 s). The
+#: flow cells take a fraction of a second.
 GUARD_BOUND = 5.0
 
 #: A line that names the session.

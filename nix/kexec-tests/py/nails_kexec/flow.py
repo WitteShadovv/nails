@@ -119,11 +119,11 @@ QUESTION = "Type yes to go on"
 #: that writes it, which systemd may log, has a variable.
 KILLED = "kexec-flow: killed"
 KILLED_LINE = re.compile(re.escape(KILLED) + r" (\d+) ?(\S*)")
-#: Seconds from the kill to the guard's power-off at most: its ten seconds
-#: from its start, then its looks and the sync.
-GUARD_OFF = 30
+#: Seconds from the kill to the guard's power-off at most: its thirty
+#: seconds from its start, then its looks and the sync.
+GUARD_OFF = 50
 #: Seconds from the answer to ``activate``'s own power-off at most. The
-#: guard, started after the answer, powers off no earlier than ten seconds
+#: guard, started after the answer, powers off no earlier than thirty seconds
 #: after its start, so a power-off within these seconds is ``activate``'s.
 ACTIVATE_OFF = 10
 

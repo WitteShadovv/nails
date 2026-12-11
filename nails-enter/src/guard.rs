@@ -93,8 +93,15 @@
 use std::io;
 use std::time::Duration;
 
-/// How long logind has to report the shutdown.
-pub const ARM_WITHIN: Duration = Duration::from_secs(10);
+/// How long logind has to report the shutdown. It covers everything from
+/// the guard's start to the reboot call (nails-kexec's `finish`: the
+/// kills, the final load of the kernel and its RAM disk, and the unbind of
+/// the network functions, where a real driver resets its device) and then
+/// logind's answer. Those steps take a fraction of a second in a VM and
+/// seconds on real hardware; 30 s leaves room for a slow disk and driver.
+/// A longer time only delays the power-off of a guard whose shutdown never
+/// came; which end it takes stays the same.
+pub const ARM_WITHIN: Duration = Duration::from_secs(30);
 
 /// How often the guard looks.
 pub const POLL: Duration = Duration::from_millis(100);
