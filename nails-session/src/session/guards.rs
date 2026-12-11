@@ -19,9 +19,6 @@
 //!
 //! A hidden session never goes back to the decoy: it ends in a power-off,
 //! which needs none of these guards, and asks PID 1 about none of them.
-//! [`check_way_back`], which asked the hidden session's PID 1 the same before
-//! a way back, and the texts of a refused way back here, are kept for that
-//! way back, which this build never takes.
 
 use crate::error::{NailsError, Result};
 use nails_teardown::whole_root::plan::Direction;
@@ -341,8 +338,7 @@ fn sets_in_unit_section(text: &str, key: &str) -> bool {
 }
 
 /// The drop-in of the switch's unit that sets `key` last ([`setter`]), on the
-/// way in, whose fix names it. The way back's refusal names no drop-in: its
-/// fix names the other ways to end the session instead ([`way_back_fix`]).
+/// way in, whose fix names it. Any other direction names none.
 fn named(host: &(impl GuardHost + ?Sized), direction: Direction, key: &str) -> Option<String> {
     if direction == Direction::Enter {
         setter(host, transition::SWITCH_TIMEOUT_UNIT, key)
@@ -980,59 +976,6 @@ pub fn check_switch_step(host: &(impl GuardHost + ?Sized), binary: &Path) -> Res
         ));
     }
     Ok(())
-}
-
-/// Refuse the way back unless the guards the entry checked in the decoy's
-/// PID 1 hold in the hidden session's: `blk-availability.service` runs no
-/// stop command ([`stop_guards`]), and a switch that hangs until its job
-/// timeout powers the machine off ([`switch_timeout`]). A PID 1 that cannot
-/// be asked refuses it too. The refusal names the two other ways to end the
-/// session ([`way_back_fix`]), after the one command that makes the guard
-/// hold where the session has one ([`Unheld::in_session`]).
-pub fn check_way_back(host: &(impl GuardHost + ?Sized)) -> Result<()> {
-    let asked = |check: &'static str, found: Result<Option<Unheld>>| {
-        found.map_err(|error| match error {
-            NailsError::InvalidState(why) => (check, why),
-            other => (check, other.to_string()),
-        })
-    };
-    let unheld = asked(STOP_GUARD, stop_guards(host)).and_then(|unheld| match unheld {
-        Some(unheld) => Ok(Some(unheld)),
-        None => asked(SWITCH_TIMEOUT, switch_timeout(host, Direction::Leave)),
-    });
-    let (check, reason, in_session) = match unheld {
-        Ok(None) => return Ok(()),
-        Ok(Some(unheld)) => (unheld.check, unheld.reason, unheld.in_session),
-        Err((check, error)) => (
-            check,
-            format!(
-                "the hidden session's PID 1 could not be asked whether its guards hold: {error}"
-            ),
-            None,
-        ),
-    };
-    Err(NailsError::PreFlightCheckFailed(vec![(
-        check.to_string(),
-        reason,
-        Some(way_back_fix(in_session.as_deref())),
-    )]))
-}
-
-/// The fix of a refused way back: the one command that makes the guard hold
-/// (`in_session`), where the session has one, then the two other ways to end
-/// the session, `deactivate --poweroff`, whose power-off goes through no
-/// soft-reboot, and `emergency`, which does not ask PID 1 about the guards.
-fn way_back_fix(in_session: Option<&str>) -> String {
-    use nails_base::next_step::{NextStep, sudo_line};
-    let endings = format!(
-        "the session with `{}`, which powers off, or with `{}`",
-        sudo_line(NextStep::DeactivatePoweroff),
-        sudo_line(NextStep::Emergency)
-    );
-    match in_session {
-        Some(change) => format!("{change}, or end {endings}"),
-        None => format!("End {endings}"),
-    }
 }
 
 #[cfg(test)]

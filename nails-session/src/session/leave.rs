@@ -360,49 +360,6 @@ mod tests {
         assert!(calls(dir.path()).is_empty());
     }
 
-    /// The real host asks PID 1 with its `systemctl` for the guarded units'
-    /// loaded properties and for PID 1's own, and cannot ask without one,
-    /// which refuses the return.
-    #[test]
-    fn the_real_host_asks_pid_1_about_the_guards_with_its_systemctl() {
-        let dir = tempfile::tempdir().unwrap();
-        let d = dir.path().display();
-        let host = real_host(dir.path(), "exit 0");
-        nails_base::test_support::write_executable(
-            host.systemctl.as_deref().unwrap(),
-            format!(
-                "#!/bin/sh\necho \"$*\" >> {d}/calls\n\
-                 case \"$*\" in\n\
-                 'show --property=JobTimeoutAction --value soft-reboot.target') \
-                 echo poweroff-force ;;\n\
-                 'show --property=JobTimeoutUSec --value soft-reboot.target') echo 30min ;;\n\
-                 'show --property=ServiceWatchdogs --value') echo yes ;;\n\
-                 esac\nexit 0\n"
-            ),
-            0o755,
-        );
-        guards::check_way_back(&host).unwrap();
-        assert_eq!(
-            calls(dir.path()),
-            [
-                "show --property=ExecStop --value blk-availability.service",
-                "show --property=JobTimeoutAction --value soft-reboot.target",
-                "show --property=ServiceWatchdogs --value",
-                "show --property=JobTimeoutUSec --value soft-reboot.target",
-            ]
-        );
-        let without = RealTargetHost {
-            systemctl: None,
-            ..host
-        };
-        let error = guards::check_way_back(&without).unwrap_err();
-        let NailsError::PreFlightCheckFailed(failures) = &error else {
-            panic!("{error}")
-        };
-        assert_eq!(failures[0].0, "stop-guard");
-        assert!(failures[0].1.contains("systemctl not found"), "{error}");
-    }
-
     /// A host whose PID 1 reports `unheld`, a (property, value), in place of
     /// what its guard sets, and holds every other guard; it records the
     /// targets it is asked to start, and starts none, a power-off least of

@@ -42,28 +42,15 @@
 //! - gives the copy the label again and asks the policy again right before it
 //!   arms the switch ([`ready_for_entry`]).
 //!
-//! `deactivate` refuses a return before it prepares anything where the policy
-//! would not start the way back's step from the copy as it needs, or the
-//! hidden session's PID 1 starts that unit in an `SELinuxContext=` of its own
-//! ([`check_way_back`]), and gives the copy the label again and asks the
-//! policy again right before it arms the switch ([`ready_for_way_back`]). The
-//! emergency's way back gives the label again and asks the policy too, and
-//! powers off where either fails
-//! ([`nails_teardown::whole_root::emergency`]); it asks PID 1 nothing, as for
-//! the runtime guards, so it does not see an `SELinuxContext=` of that unit,
-//! and a refusal for one names only the power-offs besides deactivating
-//! again. The step of each armed switch checks its own domain when it starts,
-//! as the units do: one that an `SELinuxContext=` or a relabel started
-//! elsewhere starts itself again from its copy, and where it still runs
-//! elsewhere it refuses the switch, and on the way back powers off first
-//! ([`nails_teardown::whole_root::transition`]).
+//! The step of the armed switch checks its own domain when it starts, as the
+//! units do: one that an `SELinuxContext=` or a relabel started elsewhere
+//! starts itself again from its copy, and where it still runs elsewhere it
+//! refuses the switch ([`nails_teardown::whole_root::transition`]).
 
 use super::guards::GuardHost;
 use super::labels::{Labels, Reason};
 use crate::error::{NailsError, Result};
-use nails_base::next_step::{NextStep, sudo_line};
 use nails_platform::HostProfile;
-use nails_teardown::whole_root::plan::Plan;
 use nails_teardown::whole_root::program_label::{
     self, DOMAIN, Effect, NotReady, Unfit, Unlabelled, check_start,
 };
@@ -269,132 +256,6 @@ pub fn check_switch_unit(why: Option<Why>, host: &(impl GuardHost + ?Sized)) -> 
              {SWITCH_UNIT}` shows where it is) and activate again"
         ),
     ))
-}
-
-/// The fix of a way back refused for its copy or for what the policy makes
-/// of its start: the power-off, which a plain emergency also comes to here,
-/// since it gives the copy the label again and asks the policy as well.
-fn way_back_fix() -> String {
-    format!(
-        "End the session with `{}`, which powers off, as `{}` does here",
-        sudo_line(NextStep::DeactivatePoweroff),
-        sudo_line(NextStep::Emergency)
-    )
-}
-
-/// The fix of a way back refused for how the hidden session's PID 1 starts
-/// [`SWITCH_UNIT`], or because it could not be asked (`asked` false). A plain
-/// emergency asks PID 1 nothing: its last step starts in that context, then
-/// starts itself again in the domain the copy's label gives it or powers off
-/// ([`nails_teardown::whole_root::transition`]). So only the power-offs,
-/// whose end that context does not decide, are named besides deactivating
-/// again.
-fn switch_unit_fix(asked: bool) -> String {
-    let first = if asked {
-        format!(
-            "Remove that setting from the hidden session's drop-in of {SWITCH_UNIT} that sets \
-             it (`systemctl cat {SWITCH_UNIT}` shows where it is) and deactivate again"
-        )
-    } else {
-        "Deactivate again once PID 1 answers".to_string()
-    };
-    format!(
-        "{first}, or end the session with `{}` or `{}`, which power off",
-        sudo_line(NextStep::DeactivatePoweroff),
-        sudo_line(NextStep::EmergencyPoweroff)
-    )
-}
-
-/// What a step of the way back from a copy whose start is `unfit` comes to,
-/// after "that step".
-fn way_back_effect(unfit: &Unfit) -> &'static str {
-    way_back_effect_of(unfit.effect())
-}
-
-/// What a step of the way back comes to where its start has `effect`.
-fn way_back_effect_of(effect: Effect) -> &'static str {
-    match effect {
-        Effect::NotStarted => {
-            "would not start, and the switch to the decoy would go on without it: the decoy \
-             would start with the hidden session's files in /run"
-        }
-        Effect::Confined => {
-            "would run in a domain the policy confines, which keeps it from taking the kernel \
-             log's cursor: the decoy's journal would take in the hidden session's kernel log"
-        }
-        Effect::Unknown => "might not start, or might run in a domain the policy confines",
-    }
-}
-
-/// Refuse a return to the decoy, before anything is prepared, where `plan`
-/// records a label for the RAM copy and the loaded policy, as `host`'s SELinux
-/// tells it, would not start a program of that label from PID 1 in
-/// [`DOMAIN`] ([`check_start`]), or the hidden session's PID 1, which `host`
-/// asks, starts [`SWITCH_UNIT`] in an `SELinuxContext=` of its own; a PID 1
-/// that cannot be asked refuses the return too. The way back's last step
-/// starts from that copy. A power-off needs no such step and asks nothing.
-pub fn check_way_back(plan: &Plan, host: &(impl GuardHost + ?Sized)) -> Result<()> {
-    let Some(label) = plan.program_label.as_deref() else {
-        return Ok(());
-    };
-    check_start(host.selinux(), label).map_err(|unfit| {
-        refusal(
-            format!(
-                "PID 1 starts the last step of the way back from the RAM copy of the binary, \
-                 labelled {label}, but its start of a file so labelled {unfit}: that step {}",
-                way_back_effect(&unfit)
-            ),
-            way_back_fix(),
-        )
-    })?;
-    let (unheld, asked) = match switch_unit_unheld(host) {
-        Ok(None) => return Ok(()),
-        Ok(Some(unheld)) => (unheld, true),
-        Err(error) => (
-            format!(
-                "the hidden session's PID 1 could not be asked how it starts {SWITCH_UNIT}: {}",
-                match error {
-                    NailsError::InvalidState(why) => why,
-                    other => other.to_string(),
-                }
-            ),
-            false,
-        ),
-    };
-    Err(refusal(
-        format!(
-            "PID 1 starts the last step of the way back from the RAM copy of the binary, labelled \
-             {label}, but {unheld}: that step could run in a domain the policy confines"
-        ),
-        switch_unit_fix(asked),
-    ))
-}
-
-/// Give the copy at `copy` the label `plan` records again and ask the policy
-/// again, right before the way back is armed ([`program_label::ready`]), so
-/// that whatever relabelled `/run` during the session does not decide the
-/// domain of the way back's step. Nothing where the plan records no label.
-pub fn ready_for_way_back(plan: &Plan, selinux: &dyn Selinux, copy: &Path) -> Result<()> {
-    let Some(label) = plan.program_label.as_deref() else {
-        return Ok(());
-    };
-    program_label::ready(selinux, copy, label).map_err(|not_ready| {
-        let what = program_label::not_ready_text(copy, label, &not_ready);
-        let effect = match &not_ready {
-            // No copy to start, or something else in its place.
-            NotReady::Unlabelled(Unlabelled::Open(_) | Unlabelled::NotAFile) => {
-                way_back_effect_of(Effect::NotStarted)
-            }
-            // A copy that keeps another label, which PID 1 starts in its
-            // own domain, as it does the files in /run.
-            NotReady::Unlabelled(_) => way_back_effect_of(Effect::Confined),
-            NotReady::Unfit(unfit) => way_back_effect(unfit),
-        };
-        refusal(
-            format!("{what}: the last step of the way back, which starts from it, {effect}"),
-            way_back_fix(),
-        )
-    })
 }
 
 /// The refusal of a switch, under [`CHECK`].
