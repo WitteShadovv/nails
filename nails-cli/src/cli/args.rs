@@ -209,18 +209,6 @@ pub enum Commands {
         /// The device node.
         device: std::path::PathBuf,
     },
-    /// Reconcile the decoy's login and boot records after the way back (run by systemd, not by hand)
-    #[command(name = "reconcile-records", hide = true)]
-    ReconcileRecords {
-        /// What the one-shot unit passes.
-        #[arg(
-            num_args = 0..,
-            trailing_var_arg = true,
-            allow_hyphen_values = true,
-            value_parser = clap::value_parser!(OsString)
-        )]
-        args: Vec<OsString>,
-    },
     /// Serve a window on stdin and stdout (started for the window, not by hand)
     #[cfg(feature = "gui")]
     #[command(hide = true)]
@@ -231,18 +219,6 @@ pub enum Commands {
     #[cfg(feature = "gui")]
     #[command(hide = true)]
     Gui,
-    /// Start the decoy's wtmpdb boot writer after the way back (run by systemd, not by hand)
-    #[command(name = "boot-writer", hide = true)]
-    BootWriter {
-        /// What the writer's drop-in passes.
-        #[arg(
-            num_args = 0..,
-            trailing_var_arg = true,
-            allow_hyphen_values = true,
-            value_parser = clap::value_parser!(OsString)
-        )]
-        args: Vec<OsString>,
-    },
 }
 
 /// `nails helper` arguments.
@@ -859,8 +835,6 @@ mod tests {
             "sleep-guard",
             "transition",
             "guard-device",
-            "reconcile-records",
-            "boot-writer",
         ] {
             let sub = command
                 .get_subcommands()
