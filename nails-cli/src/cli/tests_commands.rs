@@ -183,8 +183,6 @@ fn test_only_the_commands_that_change_the_system_count_as_mutating() {
         &["sleep-guard"],
         &["transition"],
         &["guard-device", "/dev/sdb"],
-        &["reconcile-records"],
-        &["boot-writer"],
         #[cfg(feature = "gui")]
         &["gui"],
     ];

@@ -34,9 +34,7 @@ pub fn requires_root(command: &Commands) -> bool {
         | Commands::Emergency(_)
         | Commands::Recover(_)
         | Commands::Transition
-        | Commands::GuardDevice { .. }
-        | Commands::ReconcileRecords { .. }
-        | Commands::BootWriter { .. } => true,
+        | Commands::GuardDevice { .. } => true,
         // The window's helper reads the root-only configuration and runs the
         // mutating operations for a window that runs as the operator.
         #[cfg(feature = "gui")]
@@ -78,8 +76,6 @@ fn subcommand_name(command: &Commands) -> &'static str {
         Commands::SleepGuard => "sleep-guard",
         Commands::Transition => "transition",
         Commands::GuardDevice { .. } => "guard-device",
-        Commands::ReconcileRecords { .. } => "reconcile-records",
-        Commands::BootWriter { .. } => "boot-writer",
         #[cfg(feature = "gui")]
         Commands::Helper(_) => "helper",
         #[cfg(feature = "gui")]
