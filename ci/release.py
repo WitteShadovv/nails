@@ -8,7 +8,8 @@ commit it writes the SBOM of. Five subcommands:
 check
     Fails unless the tag is ``v`` plus the workspace version, that version is
     not a ``-dev`` version, every workspace package in Cargo.lock carries it,
-    and CHANGELOG.md has a non-empty section for it. Writes the release notes
+    and CHANGELOG.md has a non-empty section for it, short enough for a
+    release page (``NOTES_LIMIT``). Writes the release notes
     (that section and a pointer to docs/verify-release.md) to ``--notes`` and
     prints ``version=`` and ``prerelease=`` lines, the format of
     ``$GITHUB_OUTPUT``.
@@ -219,15 +220,30 @@ def unwrap(markdown: str) -> str:
     return "\n".join(out)
 
 
+# GitHub refuses a release body over 125,000 characters, and the release run
+# would only find out after building and testing the tag. The project keeps
+# each section under 100,000, so the margin leaves room for later fixes.
+NOTES_LIMIT = 100_000
+
+
 def release_notes(section: str, tag: str, repo: str) -> str:
-    """Append the verification pointer to a CHANGELOG section."""
+    """Append the verification pointer to a CHANGELOG section.
+
+    Fails when the notes reach ``NOTES_LIMIT`` characters.
+    """
     guide = f"https://github.com/{repo}/blob/{tag}/docs/verify-release.md"
-    return (
+    notes = (
         f"{unwrap(section)}\n\n"
         "---\n\n"
         "Verify what you download before you run it, and not on the decoy "
         f"system: see [docs/verify-release.md]({guide}).\n"
     )
+    if len(notes) >= NOTES_LIMIT:
+        raise ReleaseError(
+            f"the release notes for {tag} are {len(notes):,} characters, and "
+            f"must stay under {NOTES_LIMIT:,}; shorten the CHANGELOG.md section"
+        )
+    return notes
 
 
 def check_release(source: Path, tag: str) -> tuple[Release, str]:

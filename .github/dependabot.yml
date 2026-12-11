@@ -20,6 +20,10 @@
 # and waits a 7-day cooldown after a release before proposing it, so a freshly
 # published version has time to be yanked before it reaches a branch.
 #
+# Version updates open against next, the integration branch, and reach main
+# with its next release step. Security updates still go to main, the default
+# branch.
+#
 # Merge policy: Dependabot opens the pull requests; merging is manual. Only a
 # dev-dependency patch or minor update with a green gate is a candidate for
 # auto-merge (configured as a branch rule, not here). Security updates are
@@ -30,6 +34,7 @@ version: 2
 multi-ecosystem-groups:
   # rust-toolchain.toml and the rust-overlay input it is built from.
   rust-toolchain:
+    target-branch: "next"
     schedule:
       interval: "monthly"
     commit-message:
@@ -42,6 +47,7 @@ multi-ecosystem-groups:
 updates:
   # Rust workspace (Cargo.toml / Cargo.lock at the repository root).
   - package-ecosystem: "cargo"
+    target-branch: "next"
     directory: "/"
     schedule:
       interval: "monthly"
@@ -88,6 +94,7 @@ updates:
   # The fuzz crate, a workspace of its own with its own Cargo.lock: libFuzzer's
   # bindings and the dependencies of the NAILS crates it fuzzes.
   - package-ecosystem: "cargo"
+    target-branch: "next"
     directory: "/fuzz"
     schedule:
       interval: "monthly"
@@ -113,6 +120,7 @@ updates:
   # OSS-Fuzz's Rust builder image, pinned by digest in the ClusterFuzzLite
   # build of the fuzz targets.
   - package-ecosystem: "docker"
+    target-branch: "next"
     directory: "/.clusterfuzzlite"
     schedule:
       interval: "monthly"
@@ -131,6 +139,7 @@ updates:
 
   # GitHub Actions pinned in the workflows and in the composite actions.
   - package-ecosystem: "github-actions"
+    target-branch: "next"
     # "/" covers .github/workflows; the composite actions pin their own
     # third-party actions in separate directories.
     directories:
@@ -163,6 +172,7 @@ updates:
   # toolchain below. A nixpkgs update changes every VM test derivation, so the
   # pull request's affected E2E selection runs the whole suite.
   - package-ecosystem: "nix"
+    target-branch: "next"
     directory: "/"
     schedule:
       interval: "monthly"
@@ -184,6 +194,7 @@ updates:
 
   # The hook revisions in .pre-commit-config.yaml.
   - package-ecosystem: "pre-commit"
+    target-branch: "next"
     directory: "/"
     schedule:
       interval: "monthly"
