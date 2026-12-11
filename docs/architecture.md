@@ -159,9 +159,8 @@ and the transition step before anything else is initialised.
   (`nails_teardown::whole_root`): the session plan on `/run`, the mount
   primitives and the pre-switch init check, the transition step, the one
   ending of every session (`whole_root::session_end`), the runtime units and
-  masks, the kill of all userspace and the emergency hot path. It still holds
-  code of the old way back (the `/run` scrub, the kmsg cursor), which nothing
-  calls now. It also holds the
+  masks, the kill of all userspace and the emergency hot path. It also holds
+  the
   mountinfo parser, the rule for opening a file without updating its access
   time, and the cgroup, pidfd and shell kills. It depends on
   `rustix`, `libc`, `serde` and `serde_json` only, so `main` can run the emergency and the

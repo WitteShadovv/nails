@@ -316,7 +316,7 @@ pub fn guard(
         return Ok(Guarded::AlreadyReadOnly);
     }
     // Recorded first: a device set read-only must never be missing from the
-    // record the way back reads.
+    // record.
     record(runtime_dir, dev, node)?;
     set_read_only(node, true)?;
     Ok(Guarded::SetReadOnly)

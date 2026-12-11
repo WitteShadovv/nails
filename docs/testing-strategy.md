@@ -51,11 +51,12 @@ What runs in this tier:
 
 | Tests | Covers |
 | --- | --- |
-| `nails-core/tests/whole_root_kernel.rs` | The session's own mechanics on real mounts: the root overlay and its upper, the SELinux labels copied from the decoy's directories onto an upper and along the way to the operator's home, never onto or through a link, and the entry that gives them to the roots of its uppers and to the way to the home or is refused and undone (on a host without SELinux), the read-only ESP, the fstab policy and the units outside the fstab, the skips the transition step writes, the transition step against a live mount table, the pieces of the old way back (which no session reaches now), the cgroup kill, rollback of a failed entry, the chrooted NixOS activation and the kept store closure |
+| `nails-core/tests/whole_root_kernel.rs` | The session's own mechanics on real mounts: the root overlay and its upper, the SELinux labels copied from the decoy's directories onto an upper and along the way to the operator's home, never onto or through a link, and the entry that gives them to the roots of its uppers and to the way to the home or is refused and undone (on a host without SELinux), the read-only ESP, the fstab policy and the units outside the fstab, the skips the transition step writes, the transition step against a live mount table, the cgroup kill, rollback of a failed entry, the chrooted NixOS activation and the kept store closure |
 | The `kernel_tests` modules of `nails-cli/tests/config_write.rs`, `nails-core/src/app/config_edit_tests.rs` and `nails-base/src/filesystem/pinned_dir_tests.rs` | The settings writer on a tmpfs hidden volume, through the real attach gate: `config set` and `config unset` from the binary bound into the volume as `<volume>/nails`, the template's comments kept, an invalid value, a link at the file and a `--config` file off the volume refused with the file elsewhere left as it was, and eight processes at once each landing their change; a volume with no NAILS layout refused; a tmpfs or a file bound inside the volume refused as another filesystem on the way |
 | `nails-cli/tests/early_dispatch.rs` and the `kernel_tests` module of `nails-cli/src/cli/early_tests.rs` | `emergency` detaching a leftover next root before it reads the configuration; in a PID namespace of its own, only a child of PID 1 counting as started by PID 1, which the check of the program's domain asks |
 | `nails-cli/tests/maintenance_cli.rs` and the `kernel_tests` modules of `rehearse_cli.rs`, `cli_contract.rs`, `activate_gate.rs`, `helper_stdio.rs`, `nails-cli/src/cli/helper/switch_tests.rs` and `maintain_tests.rs` (the window's helper, when the `gui` feature is on), `nails-cli/src/cli/logging/tests.rs` and `nails-cli/src/cli/commands/init/tests.rs` | The real binary's write paths (state, lock, rehearsal state, log file, the init layout) on a tmpfs hidden root, through the real attach gate: the binary they spawn inherits the namespace, so no test hook stands in for a mounted volume. `activate_gate.rs` also mounts a second tmpfs over the root and checks that neither receives a file, and that `activate --json` writes exactly one envelope of its schema to stdout. The helper's tests run a discard, an activation, init, a rehearsal plant and a configuration change through it and compare each answer with the CLI's envelope and exit code for the same command, and check that a window closing its pipe before the point of no return cancels the activation and that a configuration change writes only with its token and while the file is still what its plan read |
 | `nails-core/tests/kernel_semantics.rs` | Mountinfo round trips of awkward layer paths; `copy_tree` leaving source atimes untouched on a `strictatime` filesystem; a root's `/etc/fstab` read without touching its atime on a `relatime` filesystem; the mount queries answering for the mount a lookup reaches (a stacked one, none under a covering mount) |
+| `nails-core/tests/network_record_kernel.rs` | Entry's record of the decoy's network policy in a throwaway network namespace, over netlink: each address family's own policy-routing rules, and the firewall tables (made with the real `nft`) read back with their family, name and handle. A host without `nft` or nf_tables skips it, and `NAILS_REQUIRE_USERNS=1` fails it |
 | `nails-core/tests/filesystem_contract.rs` | One file contract and one mount-query contract, run against `MockFilesystem` and `RealFilesystem` (tier d) |
 | `nails-core/tests/privileged_mounts.rs` | Overlay behaviour through `nix::mount`, the `kernel-modules` check against what the kernel leaves in an upper, the whole upper-filesystem probe as `check` runs it, with the label copy the host asks for and with the SELinux label required, a child started with every mount `noatime`, a read under the quiet mounts of a reload and a lookup through a quiet copy of the tree leaving the access times of a file and of a link alone on btrfs mounted `relatime`, and the loop driver's record of the file behind a real loop device, on a tmpfs and on btrfs, which tells the session's own storage below the hidden root; all but the whiteout test, the kernel-modules test, the two probe tests, the two loop tests and the access-time test run rootless |
 | `nails-cli/tests/broken_pipe.rs` | The stderr helpers surviving a reader that has gone |
@@ -130,9 +131,7 @@ for it: `deactivate`, the emergency, the backend watcher, the sleep guard and
 each failure of the transition step, through a stand-in `systemctl` and a
 kernel power-off function that refuses. No test runs a real power action. The
 VM tests follow each ending to a real power-off and boot the decoy again where
-the test goes on. Some unit and real-kernel tests still cover code of the old
-way back (the network restore, the login- and boot-record pieces, the mounts
-made again), which no session reaches now. They stay until that code goes.
+the test goes on.
 
 A switch that hangs until `soft-reboot.target`'s job timeout powers the
 machine off instead of being forced through without the transition step. The
@@ -219,13 +218,11 @@ owes one.
 ## What to run
 
 - **Locally or in any sandbox:** `just kernel-tests` (fails rather than skips
-  without user namespaces, and without `ip`, `nft` with nf_tables or the `dummy`
-  link type for the network way-back tests; `ip` and `nft` count only in the
-  system locations, as the [development guide](development-guide.md#test-tiers)
-  says). Plain `just test` runs the same tests and skips them where these are
+  without user namespaces, and without `nft` with nf_tables for the network
+  record test; `nft` counts only in the system locations, as the
+  [development guide](development-guide.md#test-tiers) says). Plain `just test` runs the same tests and skips them where these are
   missing.
-- **CI:** the `rust` job installs `nftables`, loads the `dummy` and `nf_tables`
-  modules, clears `kernel.apparmor_restrict_unprivileged_userns` on the Ubuntu
+- **CI:** the `rust` job installs `nftables`, loads the `nf_tables` module, clears `kernel.apparmor_restrict_unprivileged_userns` on the Ubuntu
   runner and sets `NAILS_REQUIRE_USERNS=1`; the `privileged-mounts` job runs the
   whiteout test, the kernel-modules test, the upper-filesystem probe test and
   the two loop-device tests, on a tmpfs and on btrfs, as root.
@@ -335,7 +332,7 @@ and checks more than that nothing panics or hangs:
 | Target | Input | Checks |
 | --- | --- | --- |
 | `mountinfo` | a mount table and its overlay options | entries printed back as the kernel prints them parse the same; overlay layers survive NAILS's escaping and the kernel's; a lookup answers with a mount at the path asked for |
-| `utab` | libmount's `utab` and two mount tables | each line reads as libmount 2.42 reads it; across a switch and on the way back only whole input lines survive, changed at most in their ID |
+| `utab` | libmount's `utab` and two mount tables | each line reads as libmount 2.42 reads it; across a switch only whole input lines survive, changed at most in their ID |
 | `fstab_crypttab` | a decoy's fstab, crypttab and mount table | every swap and mount the session keeps off is masked or skipped under the unit name systemd generates, a skip waits for no device that is not there, and deciding the fstab twice keeps off what deciding it once does; a crypttab device is the node systemd opens |
 | `nixos_reference` | `configuration.nix` and udev's record of the hidden volume's partition | every reference lies in the file; ASCII case changes nothing; the scan reads forward only |
 | `udev_label` | udev's record of a block device, `/run/udev/data/b<major>:<minor>` | a label read is never empty and is what the record's first `ID_FS_LABEL_ENC` decodes to; a label written in front of the record as udev writes it reads back unchanged |

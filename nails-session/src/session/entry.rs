@@ -154,7 +154,7 @@ pub trait EntryHost: GuardHost {
         kernel_helpers::read(&kernel_helpers::HELPER_PATHS)
     }
     /// The decoy's process numbers now ([`fresh_pids::record`]), which the
-    /// way back numbers the decoy's units by again.
+    /// plan records.
     fn pid_record(&self) -> fresh_pids::Record {
         fresh_pids::record(Path::new("/proc"))
     }
