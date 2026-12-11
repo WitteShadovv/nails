@@ -128,6 +128,23 @@ impl Drop for Loop {
     }
 }
 
+/// udev's event queue, stopped until dropped: no new rule runs or probes.
+struct UdevHeld;
+
+impl UdevHeld {
+    fn new() -> Self {
+        ok("udevadm", &["control", "--stop-exec-queue"]);
+        Self
+    }
+}
+
+impl Drop for UdevHeld {
+    fn drop(&mut self) {
+        let (started, out) = run("udevadm", &["control", "--start-exec-queue"]);
+        assert!(started || std::thread::panicking(), "{out}");
+    }
+}
+
 /// Write the partition table `script` into the file `disk` with sfdisk.
 fn partition(disk: &Path, script: &str) {
     let mut child = Command::new("sfdisk")
@@ -370,8 +387,16 @@ fn a_rescan_shows_a_partition_written_after_the_first_scan() {
         disk.node.file_name().unwrap().to_str().unwrap()
     ));
     wait_for(&PathBuf::from(format!("{}p1", disk.path())));
+    // udev's probes of the new disk open it, and an open may read the table
+    // again; let them finish and hold new ones off, so that nothing but the
+    // test can make the kernel read the table written below.
+    ok("udevadm", &["settle"]);
+    let held = UdevHeld::new();
     partition(&disk.file, "label: dos\nstart=2048, size=16384\nstart=18432, size=8192\n");
     assert!(!second.exists(), "the control: the kernel has not read the new table");
+    std::thread::sleep(Duration::from_millis(500));
+    assert!(!second.exists(), "the control: nothing read the new table later on");
+    drop(held);
     // A rescan fails while any partition is open, as udev's probe of the
     // first one may still hold it.
     ok("udevadm", &["settle"]);
