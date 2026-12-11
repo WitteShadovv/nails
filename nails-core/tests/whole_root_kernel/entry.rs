@@ -15,11 +15,11 @@ use nails_core::{NailsError, nixos::NixOSBuilder};
 use nails_teardown::mountinfo::{MountEntry, parse_mountinfo, read_mountinfo, top_mount_at};
 use nails_teardown::whole_root::kernel_helpers::{self, KernelSetting};
 use nails_teardown::whole_root::plan::{
-    CarriedMount, DecoyRoot, Direction, MountSource, Plan, PolicyMountKind, SNAPSHOT_NAME,
-    UTAB_MOUNTS_NAME, unix_now,
+    DecoyRoot, Direction, MountSource, Plan, PolicyMountKind, SNAPSHOT_NAME, UTAB_MOUNTS_NAME,
+    unix_now,
 };
 use nails_teardown::whole_root::transition::{self, Env, Outcome, STEP_UNIT_DIR, STEP_UNIT_NAME};
-use nails_teardown::whole_root::{carry, fresh_pids, nextroot, runtime_units};
+use nails_teardown::whole_root::{fresh_pids, nextroot, runtime_units};
 use std::cell::Cell;
 use std::path::{Path, PathBuf};
 
@@ -388,23 +388,6 @@ fn the_decoy_filesystems_are_carried_through_the_session_and_put_back_on_the_way
             "decoy"
         );
 
-        // The way back: a bare decoy root gets its filesystems again,
-        // writable as the decoy had them.
-        let back = ScratchTmpfs::new("");
-        back.mkdir("home");
-        back.mkdir("boot");
-        carry::restore(&carried, back.path()).expect("restored");
-        assert_eq!(
-            std::fs::read_to_string(back.path().join("home/decoy-file")).unwrap(),
-            "decoy"
-        );
-        std::fs::write(back.path().join("boot/written-back"), "").unwrap();
-        assert!(world._esp.path().join("written-back").exists());
-
-        // A missing mount point is refused, never created on the decoy.
-        let bare = ScratchTmpfs::new("");
-        assert!(carry::restore(&carried, bare.path()).is_err());
-        assert!(!bare.path().join("home").exists());
         entry::rollback(&paths);
         assert!(!quiet.exists(), "the rollback removes it");
         assert!(!quiet.parent().unwrap().exists());
@@ -1481,48 +1464,6 @@ mod hidden_fstab;
 
 #[path = "entry_persona.rs"]
 mod persona;
-
-#[test]
-fn nothing_the_way_back_mounts_shows_below_the_hidden_volume() {
-    // In the hidden session the carried filesystems are shared binds on
-    // the hidden volume; the way back binds them into the decoy root at
-    // the next root, the ESP below /boot.
-    let _ = Rerun::new(test_path!(
-        nothing_the_way_back_mounts_shows_below_the_hidden_volume
-    ))
-    .in_user_mount_ns()
-    .run(|| {
-        let hidden = ScratchTmpfs::new("");
-        let boot = ScratchTmpfs::new("");
-        boot.mkdir("efi");
-        let esp = ScratchTmpfs::new("");
-        let mut carried = Vec::new();
-        for (target, source, name) in [
-            ("/boot", boot.path(), "boot"),
-            ("/boot/efi", esp.path(), "boot-efi"),
-        ] {
-            let at = hidden.mkdir(&format!("root/decoy/{name}"));
-            bind(source, &at);
-            carried.push(CarriedMount {
-                target: PathBuf::from(target),
-                at,
-                read_only: false,
-                dev: None,
-                root: None,
-            });
-        }
-        make_rshared(hidden.path());
-        let back = ScratchTmpfs::new("");
-        back.mkdir("boot");
-        let before = mounts_outside(back.path());
-
-        carry::restore(&carried, back.path()).expect("restored");
-
-        assert!(back.path().join("boot/efi").is_dir());
-        assert_eq!(mounts_outside(back.path()), before);
-        assert!(nextroot::detach_tree(back.path()).is_empty());
-    });
-}
 
 #[test]
 fn a_failed_entry_leaves_no_next_root_and_no_runtime_pieces() {

@@ -43,36 +43,6 @@ pub fn find(recorded: Option<&Path>, name: &str) -> Option<PathBuf> {
         .find(|p| p.is_file())
 }
 
-/// The link the first system directory goes through.
-const CURRENT_SYSTEM: &str = "/run/current-system";
-
-/// The system directories as they resolve once `/run/current-system` names
-/// `system`: its `sw/bin` stands in place of the link's. Without a system (a
-/// host that is not NixOS) they are as they are.
-fn system_dirs_for(system: Option<&Path>) -> Vec<PathBuf> {
-    SYSTEM_BIN_DIRS
-        .iter()
-        .map(
-            |dir| match (system, Path::new(dir).strip_prefix(CURRENT_SYSTEM)) {
-                (Some(system), Ok(rest)) => system.join(rest),
-                _ => PathBuf::from(dir),
-            },
-        )
-        .collect()
-}
-
-/// `name` where [`find`] will find it in the tree at `root` (`/`, but in
-/// tests) once `/run/current-system` names `system`: the last step of the way
-/// back repoints that link to the decoy's NixOS system before it runs a tool,
-/// so the hidden session can check before the switch that the step will find
-/// what it needs.
-pub fn find_for_system(root: &Path, system: Option<&Path>, name: &str) -> Option<PathBuf> {
-    system_dirs_for(system)
-        .into_iter()
-        .map(|dir| root.join(dir.strip_prefix("/").unwrap_or(&dir)).join(name))
-        .find(|p| p.is_file())
-}
-
 /// How a bounded tool call ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Outcome {
@@ -566,67 +536,5 @@ mod tests {
         std::fs::remove_file(&recorded).unwrap();
         assert_ne!(find(Some(&recorded), "sh"), Some(recorded));
         assert_eq!(find(None, "no-such-tool-anywhere"), None);
-    }
-
-    /// Once the link names a NixOS system, its `sw/bin` is searched in the
-    /// link's place, first; the other directories stay. Without a system
-    /// nothing is repointed.
-    #[test]
-    fn a_repointed_system_stands_in_for_the_current_system_link() {
-        let decoy = Path::new("/nix/store/aaa-nixos-system-decoy");
-        let dirs = system_dirs_for(Some(decoy));
-        assert_eq!(dirs[0], decoy.join("sw/bin"));
-        assert_eq!(
-            dirs[1..],
-            SYSTEM_BIN_DIRS[1..]
-                .iter()
-                .map(PathBuf::from)
-                .collect::<Vec<_>>()
-        );
-        assert_eq!(
-            system_dirs_for(None),
-            SYSTEM_BIN_DIRS
-                .iter()
-                .map(PathBuf::from)
-                .collect::<Vec<_>>()
-        );
-    }
-
-    /// Put an empty file at `path` below `root`.
-    fn put(root: &Path, path: &str) -> PathBuf {
-        let file = root.join(path);
-        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
-        std::fs::write(&file, "").unwrap();
-        file
-    }
-
-    /// The lookup reads the tree at its root: there, a tool is found in the
-    /// repointed system's `sw/bin` and in the other system directories, never
-    /// in the system the link names before the repoint.
-    #[test]
-    fn a_tool_in_the_repointed_system_is_found_there() {
-        let root = tempfile::tempdir().unwrap();
-        let root = root.path();
-        let decoy = Path::new("/nix/store/aaa-nixos-system-decoy");
-        assert_eq!(find_for_system(root, Some(decoy), "ip"), None);
-        put(root, "run/current-system/sw/bin/ip");
-        assert_eq!(find_for_system(root, Some(decoy), "ip"), None);
-        let in_decoy = put(root, "nix/store/aaa-nixos-system-decoy/sw/bin/ip");
-        assert_eq!(find_for_system(root, Some(decoy), "ip"), Some(in_decoy));
-    }
-
-    /// Without a system the directories are searched as they are, below the
-    /// root and in their order.
-    #[test]
-    fn a_tool_in_a_system_directory_below_the_root_is_found() {
-        let root = tempfile::tempdir().unwrap();
-        let root = root.path();
-        assert_eq!(find_for_system(root, None, "ip"), None);
-        let in_sbin = put(root, "sbin/ip");
-        assert_eq!(find_for_system(root, None, "ip"), Some(in_sbin));
-        let in_usr_bin = put(root, "usr/bin/ip");
-        assert_eq!(find_for_system(root, None, "ip"), Some(in_usr_bin));
-        let in_current = put(root, "run/current-system/sw/bin/ip");
-        assert_eq!(find_for_system(root, None, "ip"), Some(in_current));
     }
 }

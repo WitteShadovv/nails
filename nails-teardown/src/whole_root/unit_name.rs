@@ -74,12 +74,6 @@ pub fn unit_name(path: &Path, suffix: &str) -> String {
     hash_long(&name, suffix)
 }
 
-/// The name of the mount unit PID 1 makes for a mount at `path`
-/// (`/run/my-disk` is `run-my\x2ddisk.mount`), as [`unit_name`] makes it.
-pub fn mount_unit(path: &Path) -> String {
-    unit_name(path, ".mount")
-}
-
 /// Whether `name` may be one PID 1 shortened with a hash ([`unit_name`]):
 /// 255 characters, with `_` and 16 hex digits before its suffix. Such a
 /// name is also the plain name of the path it spells, so the path it stands

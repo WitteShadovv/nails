@@ -2,13 +2,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! libmount's userspace mount table, `/run/mount/utab`, across a switch:
-//! which lines still name a mount after PID 1 switches root, which ones the
-//! way back gives the decoy again, and which mounts they mark as the
-//! initrd's. Every program that mounts through libmount writes this file.
+//! which lines still name a mount after PID 1 switches root, and which mounts
+//! they mark as the initrd's. Every program that mounts through libmount
+//! writes this file.
 //!
-//! The input is the utab text, a NUL, the mount table when the copy is taken
-//! and, after another NUL, the one at the way back (the same table again when
-//! it is missing). The target checks that:
+//! The input is the utab text, a NUL, and the mount table when the copy is
+//! taken; anything after another NUL is ignored. The target checks that:
 //!
 //! - every line reads the way libmount 2.42 reads it (the model in
 //!   `nails_fuzz::libmount`), byte for byte, valid UTF-8 or not: the ID NAILS
@@ -16,8 +15,6 @@
 //!   fields exists;
 //! - the lines kept are input lines, in order, byte for byte, and keeping
 //!   them again keeps them all;
-//! - without a record of the mounts, the way back keeps what a switch keeps;
-//! - the way back changes a line only in its ID, to a number;
 //! - the initrd marks and the recorded lines name mounts of the tables.
 
 #![no_main]
@@ -25,9 +22,7 @@
 use libfuzzer_sys::fuzz_target;
 use nails_fuzz::libmount::{self, UtabLine};
 use nails_teardown::mountinfo::{MountEntry, parse_mountinfo};
-use nails_teardown::whole_root::utab::{
-    initrd_mounts, named_mounts, restored_lines, surviving_lines,
-};
+use nails_teardown::whole_root::utab::{initrd_mounts, named_mounts, surviving_lines};
 use std::ffi::OsStr;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
@@ -38,9 +33,7 @@ fuzz_target!(|data: &[u8]| {
     let parts = nails_fuzz::byte_parts(data, 3);
     let utab = parts[0];
     let entry_text = parts.get(1).copied().unwrap_or_default();
-    let back_text = parts.get(2).copied().unwrap_or(entry_text);
     let at_entry = parse_mountinfo(entry_text);
-    let at_back = parse_mountinfo(back_text);
     let nextroot = Path::new(NEXTROOT);
 
     for line in utab.split(|&b| b == b'\n') {
@@ -50,12 +43,6 @@ fuzz_target!(|data: &[u8]| {
     let kept = surviving_lines(utab, &at_entry, nextroot);
     assert_lines_of(&kept, utab);
     assert_eq!(surviving_lines(&kept, &at_entry, nextroot), kept);
-
-    // Without the record, the way back decides as a switch does.
-    assert_eq!(
-        restored_lines(utab, None, None, &at_back, nextroot),
-        surviving_lines(utab, &at_back, nextroot)
-    );
 
     let named = named_mounts(utab, entry_text);
     // Each kept line is a line of the table, byte for byte, with a newline.
@@ -68,19 +55,6 @@ fuzz_target!(|data: &[u8]| {
             "{line:?}"
         );
     }
-    let named = parse_mountinfo(&named);
-    // A record of the way back: each recorded mount was made again as the
-    // way-back mount at the same position.
-    let pairs: Vec<(i32, i32)> = named
-        .iter()
-        .zip(&at_back)
-        .map(|(then, now)| (then.mount_id, now.mount_id))
-        .collect();
-    for restored in [None, Some(pairs.as_slice())] {
-        let lines = restored_lines(utab, Some(named.as_slice()), restored, &at_back, nextroot);
-        assert_rekeyed(&lines, utab);
-    }
-
     for id in initrd_mounts(utab, &at_entry) {
         assert!(at_entry.iter().any(|mount| mount.mount_id == id), "{id}");
     }
@@ -210,31 +184,4 @@ fn assert_lines_of(kept: &[u8], utab: &[u8]) {
     for line in lines(kept) {
         assert!(source.any(|original| original == line), "{line:?}");
     }
-}
-
-/// Each line of `lines` is a line of `utab`, in order, with at most its ID
-/// changed to another number.
-fn assert_rekeyed(rekeyed: &[u8], utab: &[u8]) {
-    assert!(rekeyed.is_empty() || rekeyed.ends_with(b"\n"));
-    let mut source = utab.split(|&b| b == b'\n');
-    for line in lines(rekeyed) {
-        let found = source.any(|original| {
-            let prefix = common_prefix(original, line);
-            let suffix = common_prefix(&reversed(original), &reversed(line))
-                .min(original.len().min(line.len()) - prefix);
-            let changed = &line[prefix..line.len() - suffix];
-            original == line
-                || (original[..prefix].windows(3).any(|w| w == b"ID=")
-                    && changed.iter().all(|b| b.is_ascii_digit() || *b == b'-'))
-        });
-        assert!(found, "{line:?}");
-    }
-}
-
-fn common_prefix(a: &[u8], b: &[u8]) -> usize {
-    a.iter().zip(b).take_while(|(x, y)| x == y).count()
-}
-
-fn reversed(bytes: &[u8]) -> Vec<u8> {
-    bytes.iter().rev().copied().collect()
 }
