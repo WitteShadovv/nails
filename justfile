@@ -456,7 +456,6 @@ mutants_skipped := "nails-teardown/src/whole_root/carry.rs " + \
     "nails-teardown/src/whole_root/network.rs " + \
     "nails-teardown/src/whole_root/nextroot.rs " + \
     "nails-teardown/src/whole_root/ret.rs " + \
-    "nails-teardown/src/whole_root/run_records.rs " + \
     "nails-teardown/src/whole_root/run_scrub.rs " + \
     "nails-teardown/src/whole_root/runtime_units.rs " + \
     "nails-teardown/src/whole_root/switch_refusal.rs " + \

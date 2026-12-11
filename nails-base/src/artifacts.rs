@@ -238,7 +238,7 @@ pub const ARTIFACTS: &[Artifact] = &[
         kind: ArtifactKind::AbsolutePath,
         scope: ArtifactScope::Runtime,
         severity: ArtifactSeverity::Warn,
-        value: nails_teardown::whole_root::tail::TMPFILES_PATH,
+        value: "/run/tmpfiles.d/overlay-runtime-boot.conf",
         description: "Runtime systemd-tmpfiles line the way back leaves so that the decoy's start removes the empty /run/nextroot the switch leaves behind, and the line with it; a leftover means systemd-tmpfiles-setup.service did not run at that start, and /run/nextroot is likely still there.",
     },
     Artifact {
@@ -524,11 +524,7 @@ mod tests {
             ),
             (
                 "nextroot-removal",
-                format!(
-                    "/run/{}/{}",
-                    nails_teardown::whole_root::tail::TMPFILES_DIR,
-                    nails_teardown::whole_root::tail::TMPFILES_NAME
-                ),
+                "/run/tmpfiles.d/overlay-runtime-boot.conf".to_string(),
             ),
         ] {
             assert_eq!(artifact(id).unwrap().value, path, "{id}");
