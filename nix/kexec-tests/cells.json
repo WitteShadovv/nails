@@ -355,6 +355,24 @@
       "like": "kexec-fence-f1",
       "end": "end-poweroff-hung",
       "jobs": true
+    },
+    "kexec-fence-e11": {
+      "like": "kexec-fence-f1",
+      "end": "end-emergency",
+      "hung_mount": true,
+      "within": 6,
+      "kexec": true
+    },
+    "kexec-fence-e12": {
+      "like": "kexec-fence-f1",
+      "end": "end-reboot-hung-mount",
+      "hung_mount": true,
+      "within": 180
+    },
+    "kexec-fence-e13": {
+      "like": "kexec-fence-f1",
+      "end": "end-deactivate",
+      "kexec": true
     }
   },
   "flows": {

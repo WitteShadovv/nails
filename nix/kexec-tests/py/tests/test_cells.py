@@ -20,7 +20,7 @@ class TableTest(unittest.TestCase):
         kinds = sorted(c.kind for c in lane.cells.values())
         self.assertEqual(kinds.count("cell"), 7)
         self.assertEqual(kinds.count("stop"), 9)
-        self.assertEqual(kinds.count("end"), 10)
+        self.assertEqual(kinds.count("end"), 13)
 
     def test_every_end_row_has_its_cell(self) -> None:
         lane = cells.load(LAYOUT)
@@ -139,6 +139,27 @@ class NewCellsTest(unittest.TestCase):
         self.assertTrue(e10.jobs)
         self.assertEqual(e10.end_row, "end-poweroff-hung")
         self.assertFalse(lane.cells["kexec-fence-e1"].jobs)
+
+    def test_e11_to_e13_end_through_nails_kexec_and_a_hung_mount(self) -> None:
+        lane = cells.load(LAYOUT)
+        e11 = lane.cells["kexec-fence-e11"]
+        self.assertEqual(e11.end_row, "end-emergency")
+        self.assertTrue(e11.hung_mount)
+        self.assertEqual(e11.within, 6.0)
+        e12 = lane.cells["kexec-fence-e12"]
+        self.assertEqual(e12.end_row, "end-reboot-hung-mount")
+        self.assertTrue(e12.hung_mount)
+        self.assertEqual(e12.within, 180.0)
+        e13 = lane.cells["kexec-fence-e13"]
+        self.assertEqual(e13.end_row, "end-deactivate")
+        self.assertFalse(e13.hung_mount)
+        self.assertEqual(lane.cells["kexec-fence-e1"].within, 0.0)
+
+    def test_a_bound_below_zero_is_refused(self) -> None:
+        raw = copy.deepcopy(RAW)
+        raw["ends"]["kexec-fence-e11"]["within"] = -1
+        with self.assertRaisesRegex(ValueError, "within"):
+            cells.parse(raw, LAYOUT)
 
     def test_an_unknown_processor_is_refused(self) -> None:
         raw = copy.deepcopy(RAW)

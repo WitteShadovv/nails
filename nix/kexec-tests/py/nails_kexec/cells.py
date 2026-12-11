@@ -109,6 +109,12 @@ class Cell:
     #: Whether the session waits for the hidden system's planted jobs and
     #: timers, which must not run, before it ends.
     jobs: bool = False
+    #: Whether the session leaves a hard NFS mount with dirty pages whose
+    #: server is gone before it ends, so that no sync can return.
+    hung_mount: bool = False
+    #: The seconds from the end row's call within which QEMU must pause at
+    #: the power-off; 0 for the lane's own bound.
+    within: float = 0.0
 
     @property
     def hidden(self) -> Drive | None:
@@ -187,6 +193,8 @@ def parse(payload: dict[str, Any], layout: Layout) -> Lane:
             end_row=str(raw["end"]),
             cpu=like.cpu,
             jobs=bool(raw.get("jobs", False)),
+            hung_mount=bool(raw.get("hung_mount", False)),
+            within=float(raw.get("within", 0)),
         )
     lane = Lane(
         str(payload["cmdline"]),
@@ -244,6 +252,8 @@ def check(lane: Lane, layout: Layout) -> None:
             cell.hidden is None
         ):
             raise ValueError(f"{cell.name}: only no-hidden-disk lacks the hidden drive")
+        if cell.within < 0:
+            raise ValueError(f"{cell.name}: within must not be below zero")
         rows = {a.name: a for a in attacks.ATTACKS}
         for name in cell.required:
             if name not in rows or rows[name].kind == "end":

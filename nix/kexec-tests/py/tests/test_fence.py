@@ -251,3 +251,30 @@ class CommandsTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class EndTest(unittest.TestCase):
+    def test_the_bound_of_each_end(self) -> None:
+        self.assertEqual(
+            fence.power_off_bound(LANE.cells["kexec-fence-e1"]), fence.POWER_OFF
+        )
+        self.assertEqual(
+            fence.power_off_bound(LANE.cells["kexec-fence-e10"]), fence.HUNG_POWER_OFF
+        )
+        self.assertEqual(fence.power_off_bound(LANE.cells["kexec-fence-e11"]), 6.0)
+        self.assertEqual(fence.power_off_bound(LANE.cells["kexec-fence-e12"]), 180.0)
+
+    def test_the_hung_mount_is_hard_over_the_guest_s_own_export(self) -> None:
+        text = " ".join(fence.HUNG_MOUNT)
+        self.assertIn("hard", text)
+        self.assertIn("sleep infinity", text)
+        self.assertIn("localio_enabled", text)
+        self.assertIn("127.0.0.1:", text)
+        self.assertIn("tmpfs", text)
+        self.assertIn("dport 2049 drop", text)
+
+    def test_only_a_sync_that_did_not_return_proves_the_hang(self) -> None:
+        self.assertTrue(fence.hung("Dirty: 16384 kB\nWriteback: 0 kB\nhung\n"))
+        self.assertFalse(fence.hung("Dirty: 0 kB\nreturned\n"))
+        self.assertFalse(fence.hung("hung\nreturned"))
+        self.assertFalse(fence.hung(""))
