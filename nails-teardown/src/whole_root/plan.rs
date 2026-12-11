@@ -428,9 +428,8 @@ pub struct Plan {
     /// entry died before it could ([`crate::noatime::restore`]).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub quiet_mounts: Vec<crate::noatime::QuietRecord>,
-    /// What the session measures to set the kernel's process-number counter
-    /// back on the way back, so the process it measures by (the decoy's
-    /// getty, else logind) gets about the number its own boot gave it (see
+    /// The decoy's process numbers at entry: the lowest its userspace held
+    /// and those of its getty and logind (see
     /// [`crate::whole_root::fresh_pids`]). Absent from a plan written before
     /// it was recorded: the numbers then continue.
     #[serde(

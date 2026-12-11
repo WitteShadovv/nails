@@ -56,7 +56,7 @@ pub struct Anchor {
     pub pid: u32,
 }
 
-/// What the session measures to set the counter back on the way back.
+/// What the entry records of the decoy's process numbers.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Record {
     /// The lowest number the decoy's own userspace held at entry.
@@ -65,10 +65,12 @@ pub struct Record {
     /// The decoy's anchors at entry, in the order of [`ANCHORS`].
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub anchors: Vec<Anchor>,
-    /// The counter as the entry's switch handed over to the hidden root.
+    /// The counter as the entry's switch handed over to the hidden root,
+    /// which only the removed way back set: nothing sets it now.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub at_switch: Option<u32>,
-    /// The counter the way back sets, measured when it was armed.
+    /// The counter the removed way back set, measured when it was armed:
+    /// nothing sets it now, and a record from an older release still reads.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub counter: Option<u32>,
 }
@@ -201,7 +203,7 @@ fn is_storage_daemon(dir: &Path) -> bool {
 
 /// The entry's part of the record, read in the decoy under the procfs at
 /// `proc` and the cgroup hierarchy beside it (`/sys/fs/cgroup` for `/proc`):
-/// the floor ([`boot_floor`]) and, for each of [`ANCHORS`], the
+/// the floor (the lowest number among them) and, for each of [`ANCHORS`], the
 /// lowest-numbered such process that the floor's start ran
 /// ([`START_WINDOW`]), when it sits no more than [`ANCHOR_SPAN`] above the
 /// floor.

@@ -20,7 +20,7 @@ use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 
-/// Top-level `/run` entries the snapshot and the scrub never look into.
+/// Top-level `/run` entries the snapshot never looks into.
 const PRUNED: &[&str] = &[
     "nextroot",
     "udev",

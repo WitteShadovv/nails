@@ -15,7 +15,7 @@
 //! - **read-only** (opt-in): every disk the session does not itself use is
 //!   made read-only at the block layer for the session, the ones present at
 //!   entry and every one attached later, so a mount comes up read-only and a
-//!   write fails; the way back makes them writable again.
+//!   write fails, until the session ends in a power-off.
 //!
 //! Neither stops a root user who sets a disk writable again on purpose.
 
