@@ -45,8 +45,8 @@ pub const UTAB_NAME: &str = "mount-table";
 /// ([`crate::whole_root::utab::named_mounts`]).
 pub const UTAB_MOUNTS_NAME: &str = "mount-ids";
 
-/// The copy of the decoy's records ([`crate::whole_root::run_records`])
-/// inside [`RUNTIME_DIR`].
+/// The copy of the decoy's records an older release's way back kept inside
+/// [`RUNTIME_DIR`]. This release writes none.
 pub const RECORDS_NAME: &str = "run-records";
 
 /// The RAM copy of the binary inside [`RUNTIME_DIR`] (neutral name).

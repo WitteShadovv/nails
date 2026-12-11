@@ -97,8 +97,7 @@ pub fn kill_below(cgroup_root: &Path, subtree: &str, invocation: &Invocation) ->
 /// half-done mount for the way back; `systemd-*` services (journald, udevd,
 /// logind, oomd) and the bus hold no hidden application, and journald keeps
 /// recording the hidden service manager's messages into the hidden journal
-/// until the shutdown stops it (what is sent after that, the way back
-/// discards: [`crate::whole_root::tail`]). The shutdown stops them within
+/// until the shutdown stops it. The shutdown stops them within
 /// moments.
 fn left_to_the_shutdown(unit: &str) -> bool {
     [".mount", ".swap", ".automount", ".socket", ".device"]
