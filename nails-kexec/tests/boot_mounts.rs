@@ -4,8 +4,9 @@
 //! The decoy's `/boot` as the entry reads it under lockdown, on real mounts
 //! in a user and mount namespace (the kernel lane): on the root's file
 //! system, as a file system of its own, and as a link. An automount point
-//! is refused by its type (`kernel::is_automount`); a namespace of this kind
-//! cannot make one.
+//! needs real root, so that one test is `#[ignore]`d and runs in the
+//! privileged-mounts job: an idle direct autofs at `boot` must be refused
+//! without a single request reaching its daemon's pipe.
 
 use nails_core::test_path;
 use nails_core::test_support::{Rerun, ScratchTmpfs};
@@ -83,4 +84,55 @@ fn boot_as_a_link_is_not_followed() {
         let view = open_root(root.path()).expect("open");
         assert!(open_boot(view.as_fd(), NAME, OFlags::RDONLY).is_err());
     });
+}
+
+/// Root only (the privileged-mounts job, in a private mount namespace).
+#[test]
+#[ignore = "needs root: mounts a real autofs"]
+fn an_idle_automount_at_boot_is_refused_and_never_fired() {
+    use std::io::ErrorKind;
+    use std::os::fd::AsRawFd;
+    use std::os::unix::process::CommandExt;
+    let root = tempfile::tempdir().expect("a directory");
+    let boot = root.path().join("boot");
+    std::fs::create_dir(&boot).expect("mkdir");
+    // The automount daemon: a process group of its own, so that this test's
+    // lookups are not the daemon's and would post a request to its pipe.
+    let mut daemon = std::process::Command::new("sleep")
+        .arg("600")
+        .process_group(0)
+        .spawn()
+        .expect("start the stand-in daemon");
+    let (reader, writer) = std::io::pipe().expect("a pipe");
+    let options =
+        format!("fd={},pgrp={},minproto=5,maxproto=5,direct", writer.as_raw_fd(), daemon.id());
+    nix::mount::mount(
+        Some("nails-test"),
+        &boot,
+        Some("autofs"),
+        nix::mount::MsFlags::empty(),
+        Some(options.as_str()),
+    )
+    .expect("mount an autofs at boot");
+    let view = open_root(root.path()).expect("open");
+    let (done, answer) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let opened = open_boot(view.as_fd(), NAME, OFlags::RDONLY);
+        done.send(opened.err().map(|e| e.to_string())).expect("send");
+    });
+    // A lookup that fired the automount would wait for the daemon forever.
+    let refused = answer.recv_timeout(std::time::Duration::from_secs(10));
+    let empty = {
+        let flags = rustix::fs::fcntl_getfl(&reader).expect("flags");
+        rustix::fs::fcntl_setfl(&reader, flags | OFlags::NONBLOCK).expect("non-blocking");
+        let mut byte = [0u8; 1];
+        matches!((&reader).read(&mut byte), Err(e) if e.kind() == ErrorKind::WouldBlock)
+    };
+    let _ = nix::mount::umount2(&boot, nix::mount::MntFlags::MNT_DETACH);
+    let _ = daemon.kill();
+    let _ = daemon.wait();
+    drop(writer);
+    let refused = refused.expect("open_boot returned at once");
+    assert!(refused.as_deref().is_some_and(|text| text.contains("automount")), "{refused:?}");
+    assert!(empty, "no request reached the daemon's pipe");
 }
