@@ -69,7 +69,8 @@
 #
 # Needs root (loop mounts, and reading the decoy's root-only files), btrfs-progs,
 # rsync (to copy a btrfs carve),
-# git + the bulk_extractor build chain, jq (to read the verdict), and docker
+# git + the bulk_extractor build chain (or ORACLE_BE_BIN, a bulk_extractor that
+# `run-scan.sh --build-bulk-extractor <dir>` built, with its commit stamp), jq (to read the verdict), and docker
 # (for the pinned plaso container; without it the verdict fails on the missing
 # plaso channel; btrfs images need none); pre-built-image mode also needs sleuthkit (mmls) and
 # e2fsprogs (debugfs) plus util-linux (blkid, losetup), and an image that holds
@@ -88,6 +89,42 @@ BE_COMMIT="9af62917d73e0b631395064aba7ab4de7fbbf696" # pragma: allowlist secret
 
 LABELS=(before control after)
 
+# build_bulk_extractor <dir>: build the pinned bulk_extractor, with the loud
+# drift guard, into <dir>/bulk_extractor, and write the commit it was built
+# from to <dir>/bulk_extractor.commit, which ORACLE_BE_BIN's check reads.
+build_bulk_extractor() {
+  local dest=$1 src got
+  mkdir -p "$dest"
+  dest=$(cd "$dest" && pwd)
+  src="$dest/src"
+  echo "==> building pinned bulk_extractor $BE_TAG" >&2
+  git clone --quiet --depth 1 --branch "$BE_TAG" "$BE_REPO" "$src"
+  got=$(git -C "$src" rev-parse HEAD)
+  [ "$got" = "$BE_COMMIT" ] || { echo "bulk_extractor commit mismatch: $got != $BE_COMMIT" >&2; exit 1; }
+  if ! (
+    set -e
+    cd "$src"
+    bash bootstrap.sh
+    ./configure --disable-libewf --enable-silent-rules
+    make -j"$(nproc)"
+  ) >"$dest/be-build.log" 2>&1; then
+    echo "run-scan: bulk_extractor build failed; see $dest/be-build.log" >&2
+    tail -n 20 "$dest/be-build.log" >&2 || true
+    exit 1
+  fi
+  [ -x "$src/src/bulk_extractor" ] \
+    || { echo "run-scan: bulk_extractor binary missing at $src/src/bulk_extractor" >&2; exit 1; }
+  cp "$src/src/bulk_extractor" "$dest/bulk_extractor"
+  echo "$got" >"$dest/bulk_extractor.commit"
+}
+
+# run-scan.sh --build-bulk-extractor <dir> builds the tool alone, for jobs that
+# share one build through ORACLE_BE_BIN=<dir>/bulk_extractor. No root needed.
+if [ "${1:-}" = --build-bulk-extractor ]; then
+  build_bulk_extractor "${2:?usage: run-scan.sh --build-bulk-extractor <dir>}"
+  exit 0
+fi
+
 export PATH="/usr/sbin:/sbin:$PATH"
 export IMG_SIZE=${IMG_SIZE:-512M}
 
@@ -105,7 +142,12 @@ build="$work/build"
 mkdir -p "$images" "$outputs/restore" "$outputs/nix_db" "$outputs/bulk_extractor" "$outputs/plaso" "$build"
 
 [ "$(id -u)" -eq 0 ] || { echo "run-scan: must run as root (loop mounts)" >&2; exit 1; }
-for t in git make btrfs mkfs.btrfs rsync truncate find sort xargs sha256sum jq; do
+if [ -z "${ORACLE_BE_BIN:-}" ]; then
+  for t in git make; do
+    command -v "$t" >/dev/null || { echo "run-scan: missing required tool: $t" >&2; exit 1; }
+  done
+fi
+for t in btrfs mkfs.btrfs rsync truncate find sort xargs sha256sum jq; do
   command -v "$t" >/dev/null || { echo "run-scan: missing required tool: $t" >&2; exit 1; }
 done
 have_docker=1
@@ -196,25 +238,18 @@ else
 fi
 export ORACLE_CANARY="$canary"
 
-# --- Build the pinned bulk_extractor once, with the loud drift guard. -------
-echo "==> building pinned bulk_extractor $BE_TAG" >&2
-be_src="$build/bulk_extractor"
-git clone --quiet --depth 1 --branch "$BE_TAG" "$BE_REPO" "$be_src"
-got=$(git -C "$be_src" rev-parse HEAD)
-[ "$got" = "$BE_COMMIT" ] || { echo "bulk_extractor commit mismatch: $got != $BE_COMMIT" >&2; exit 1; }
-if ! (
-  set -e
-  cd "$be_src"
-  bash bootstrap.sh
-  ./configure --disable-libewf --enable-silent-rules
-  make -j"$(nproc)"
-) >"$build/be-build.log" 2>&1; then
-  echo "run-scan: bulk_extractor build failed; see $build/be-build.log" >&2
-  tail -n 20 "$build/be-build.log" >&2 || true
-  exit 1
+# --- The pinned bulk_extractor: built here, or one --build-bulk-extractor built.
+if [ -n "${ORACLE_BE_BIN:-}" ]; then
+  be_bin=$ORACLE_BE_BIN
+  [ -x "$be_bin" ] || { echo "run-scan: ORACLE_BE_BIN is not an executable: $be_bin" >&2; exit 2; }
+  stamp=$(cat "$be_bin.commit" 2>/dev/null || true)
+  [ "$stamp" = "$BE_COMMIT" ] \
+    || { echo "run-scan: $be_bin was built from '${stamp:-an unknown commit}', not the pinned $BE_COMMIT" >&2; exit 1; }
+  echo "==> using the pinned bulk_extractor $BE_TAG built at $be_bin" >&2
+else
+  build_bulk_extractor "$build/be"
+  be_bin="$build/be/bulk_extractor"
 fi
-be_bin="$be_src/src/bulk_extractor"
-[ -x "$be_bin" ] || { echo "run-scan: bulk_extractor binary missing at $be_bin" >&2; exit 1; }
 
 # plaso_label <image> <label>: timeline one image through a fixed in-container
 # path and export it to JSON lines. $N and the tool paths expand in the
