@@ -14,7 +14,7 @@ volume over the whole second disk, puts both programs on it and runs:
 3. ``activate`` in a scope of its own, answered ``yes``.
 
 The cell passes when the hidden system reaches ``running`` with no failed
-unit, its root on the device-mapper device of the second disk, the decoy's
+unit, its root on a device-mapper device (by its major), the decoy's
 password failing and the hidden one working for the operator's account,
 ``/opt`` empty (no ``--with``), the power-off hook executable at
 ``/usr/lib/systemd/system-shutdown/nails-power-off`` (where Debian's and
@@ -76,6 +76,12 @@ systemctl --failed --no-legend --plain |
 systemctl list-jobs --no-legend --plain |
   while read -r _ unit _; do out job=$unit; done
 out root=$(findmnt -no SOURCE /)
+# By the device's major, not its name: nails-init's node is
+# /run/nails/b<major>:<minor> where no udev rule named it again.
+major=$(mountpoint -d / | cut -d: -f1)
+dm=no
+grep -qx " *$major device-mapper" /proc/devices && dm=yes
+out root-dm=$dm
 out lockdown=$(cat /sys/kernel/security/lockdown)
 out tainted=$(cat /proc/sys/kernel/tainted)
 out signer=$(modinfo -F signer dm_crypt)
@@ -98,7 +104,8 @@ Description=kexec cell probe
 After=basic.target
 
 [Service]
-Type=oneshot
+# Started, not waited for: the probe waits for the boot to end.
+Type=exec
 ExecStart=/usr/local/sbin/cell-probe
 
 [Install]
@@ -341,19 +348,13 @@ def verdict(found: dict[str, list[str]]) -> list[str]:
         "decoy-password": "no",
         "hidden-password": "yes",
         "lockdown": "none [integrity] confidentiality",
+        "root-dm": "yes",
     }
     wrong = [
         f"{key}={found.get(key)} (want {value})"
         for key, value in want.items()
         if found.get(key) != [value]
     ]
-    roots = found.get("root", [])
-    if (
-        not roots
-        or not roots[0].startswith("/dev/mapper/")
-        and not roots[0].startswith("/dev/dm-")
-    ):
-        wrong.append(f"root={roots} (want a device-mapper device)")
     if "end" not in found:
         wrong.append("no PROBE end")
     wrong += [f"failed unit {unit}" for unit in found.get("failed-unit", [])]
