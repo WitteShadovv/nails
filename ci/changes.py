@@ -68,6 +68,13 @@ FILTERS: dict[str, re.Pattern[str]] = {
     # The dependency graphs and their cargo-deny policies, the root workspace's
     # and the gui/ workspace's; the advisory check gates on these.
     "deps": re.compile(r"^((gui/)?(Cargo\.lock|deny\.toml)|(.+/)?Cargo\.toml)$"),
+    # The locks and the cargo-deny policies alone, of the root and gui/
+    # workspaces: the advisory and yank check and the ignore expiry check gate
+    # a pull request only when one of these changed, so that a new advisory or
+    # an upstream yank blocks no unrelated change. A manifest change that
+    # alters the graph changes the lock too (--locked). Not even a change to
+    # ci.yml or this file sets it without such a change.
+    "lock": re.compile(r"^(gui/)?(Cargo\.lock|deny\.toml)$"),
     # The flake and what it evaluates besides the Rust sources.
     "nix": re.compile(r"^(flake\.(nix|lock)$|nix/|\.github/actions/setup-nix/)|\.nix$"),
     # The CI tooling: workflows, composite actions, the ci package, scripts,
@@ -98,7 +105,10 @@ def select(paths: Iterable[str]) -> dict[str, bool]:
     """Evaluate every filter over the changed ``paths``."""
     paths = list(paths)
     if RUN_EVERYTHING.intersection(paths):
-        return everything()
+        return {
+            **everything(),
+            "lock": any(FILTERS["lock"].search(path) for path in paths),
+        }
     return {
         name: any(pattern.search(path) for path in paths)
         for name, pattern in FILTERS.items()
