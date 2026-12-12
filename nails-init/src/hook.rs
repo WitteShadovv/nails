@@ -31,8 +31,37 @@ pub const NAILS_INIT: &str = "/usr/local/sbin/nails-init";
 /// The hook for `verb`: power off, unless systemd-shutdown powers off
 /// already.
 pub fn run(k: &impl Kernel, verb: Verb) {
+    clear_alarm(k);
     if verb != Verb::PowerOff {
         exit::halt(k)
+    }
+}
+
+/// The RTC's wake alarm.
+pub const WAKEALARM: &str = "/sys/class/rtc/rtc0/wakealarm";
+
+/// Where nails-init keeps the alarm the entry found, in the tmpfs `/run`.
+pub const KEPT_ALARM: &str = "/run/nails-wakealarm";
+
+/// Keep the RTC's wake alarm as the entry found it; a machine with no RTC
+/// keeps nothing.
+pub fn keep_alarm(k: &impl Kernel) -> Result<(), Why> {
+    match std::fs::read(at(k, WAKEALARM)) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        alarm => alarm.and_then(|a| std::fs::write(at(k, KEPT_ALARM), a)).map_err(|_| Why::Posture),
+    }
+}
+
+/// Clear a wake alarm the session set: one that differs from the kept one.
+/// The power-off goes on whatever this finds.
+pub fn clear_alarm(k: &impl Kernel) {
+    if let (Ok(now), Ok(kept)) = (std::fs::read(at(k, WAKEALARM)), std::fs::read(at(k, KEPT_ALARM)))
+        && now != kept
+    {
+        match std::fs::write(at(k, WAKEALARM), "0") {
+            // Nothing else could clear it; the power-off goes on.
+            Ok(()) | Err(_) => {}
+        }
     }
 }
 
