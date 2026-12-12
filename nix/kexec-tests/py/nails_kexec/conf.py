@@ -57,6 +57,21 @@ OPTIONS = (
 )
 
 
+#: The optional words of a table line the entry keeps, in the kernel's
+#: order, and those it drops (nails-enter's ``stack.rs``): any other word
+#: refuses.
+KEPT = ("sector_size:1024", "sector_size:2048", "sector_size:4096", "iv_large_sectors")
+DROPPED = (
+    "sector_size:512",
+    "allow_discards",
+    "same_cpu_crypt",
+    "high_priority",
+    "submit_from_crypt_cpus",
+    "no_read_workqueue",
+    "no_write_workqueue",
+)
+
+
 @dataclass(frozen=True)
 class Crypt:
     #: The layer's first sector and length, as its table line says them.
@@ -148,6 +163,49 @@ def crypt_from_table(line: str) -> Crypt:
     return Crypt(start, sectors, " ".join(params))
 
 
+def _entry_crypt(line: str, offset: int | None) -> tuple[Crypt, int]:
+    """The crypt layer the entry makes of a ``dmsetup table --showkeys``
+    line, with its offset replaced by ``offset`` when given, and the table's
+    own offset: the kept optional words with their count, the dropped ones
+    gone (nails-enter's ``stack.rs``)."""
+    words = line.split()
+    if len(words) < 8 or words[2] != "crypt":
+        raise ValueError("not a crypt table line")
+    start, sectors = int(words[0]), int(words[1])
+    cipher, key, iv, own = words[3], words[4], words[5], int(words[7])
+    options = words[9:] if len(words) > 8 else []
+    if len(words) > 8 and int(words[8]) != len(options):
+        raise ValueError("the optional words do not match their count")
+    if any(word not in KEPT + DROPPED for word in options):
+        raise ValueError("a crypt layer uses a word the entry does not map")
+    kept = [word for word in KEPT if word in options]
+    params = f"{cipher} {key} {iv} {own if offset is None else offset}"
+    if kept:
+        params += f" {len(kept)} {' '.join(kept)}"
+    return Crypt(start, sectors, params), own
+
+
+def place(
+    disk: list[int], tables: list[str]
+) -> tuple[tuple[int, int, int, int], tuple[Crypt, ...]]:
+    """The ``disk`` line and the crypt layers the entry writes for a volume
+    whose bottom layer lies on ``disk`` ([capacity, partition, start,
+    sectors]: the partition, or the whole disk with partition 0) with the
+    table lines ``tables``, bottom first: the hidden range starts at the
+    bottom layer's offset into the partition and is that layer's length, so
+    the bottom layer's offset becomes 0, and an upper layer keeps its own
+    (nails-enter's ``stack.rs``)."""
+    capacity, partition, start, sectors = disk
+    if not tables:
+        raise ValueError("no crypt layer")
+    bottom, offset = _entry_crypt(tables[0], 0)
+    first = start + offset
+    if first + bottom.sectors > start + sectors:
+        raise ValueError("the bottom layer ends past its partition")
+    upper = tuple(_entry_crypt(line, None)[0] for line in tables[1:])
+    return (capacity, partition, first, bottom.sectors), (bottom,) + upper
+
+
 def _hex_bytes(text: str, length: int) -> bytes:
     if not re.fullmatch(r"[0-9a-f]*", text):
         raise ValueError("not lower-case hex")
@@ -162,8 +220,10 @@ def _strings(value: Any) -> tuple[str, ...]:
 
 
 def from_spec(spec: dict[str, Any]) -> Conf:
-    """The configuration a JSON spec names: ``session`` in hex, ``disk`` as
-    [capacity, partition, start, sectors], the range's first bytes as
+    """The configuration the entry writes for a JSON spec: ``session`` in
+    hex, ``disk`` as [capacity, partition, start, sectors] of the partition
+    (or whole disk) the volume's bottom layer lies on, placed as the entry
+    places it (:func:`place`), the range's first bytes as
     ``first`` (hex) or ``first_file`` (a file of that hex), the crypt layers
     as ``crypt`` (dmsetup table lines) or ``crypt_file`` (a file of them),
     ``init``, ``hook``, and ``modules``, ``providers`` and ``noproviders`` or an
@@ -188,14 +248,17 @@ def from_spec(spec: dict[str, Any]) -> Conf:
         order = json.loads(Path(spec["order_file"]).read_text(encoding="utf-8"))
         lists = ("modules", "providers", "noproviders")
         spec = {**spec, **{key: order[key] for key in lists}}
+    (capacity, partition, start, sectors), crypt = place(
+        disk, [str(t) for t in tables if str(t).strip()]
+    )
     return Conf(
         session=_hex_bytes(str(spec["session"]), 16),
-        capacity=disk[0],
-        partition=disk[1],
-        start=disk[2],
-        sectors=disk[3],
+        capacity=capacity,
+        partition=partition,
+        start=start,
+        sectors=sectors,
         first=first,
-        crypt=tuple(crypt_from_table(str(t)) for t in tables if str(t).strip()),
+        crypt=crypt,
         init=str(spec["init"]),
         hook=str(spec["hook"]),
         modules=_strings(spec.get("modules")),

@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import re
 import tempfile
 import unittest
 from pathlib import Path
+from typing import Any
 
 from nails_kexec import conf
 
@@ -18,6 +20,12 @@ GOLDEN = Path(__file__).resolve().parents[4] / "nails-fence/tests/fixtures/nails
 #: line, which its own tests read too.
 CASES = GOLDEN.with_name("crypt-params.txt")
 TABLE = f"0 2064384 crypt aes-xts-plain64 {KEY} 0 252:0 32768 1 sector_size:4096"
+#: The entry's golden configuration, written by nails-kexec's composition
+#: and nails-fence's writer for the inputs beside it, which its own test
+#: reads too.
+ENTRY = Path(__file__).resolve().parents[4] / "nails-kexec/tests/fixtures/entry.conf"
+ENTRY_INPUTS = ENTRY.with_name("entry-inputs.txt")
+CELLS = Path(__file__).resolve().parents[2] / "cells.json"
 
 
 def example() -> conf.Conf:
@@ -202,6 +210,101 @@ class CryptParamsTest(unittest.TestCase):
             )
 
 
+def placed(conf_: conf.Conf) -> conf.Conf:
+    """``conf_`` as the entry places it: the range from the layer's offset
+    into the partition, for the layer's length, and the layer's offset 0."""
+    return dataclasses.replace(
+        conf_,
+        start=conf_.start + 32768,
+        sectors=2064384,
+        crypt=(
+            conf.Crypt(0, 2064384, f"aes-xts-plain64 {KEY} 0 0 1 sector_size:4096"),
+        ),
+    )
+
+
+def table(offset: int, sectors: int, *options: str) -> str:
+    words = f" {len(options)} {' '.join(options)}" if options else ""
+    return f"0 {sectors} crypt aes-xts-plain64 {KEY} 0 252:0 {offset}{words}"
+
+
+class PlaceTest(unittest.TestCase):
+    def test_the_range_starts_at_the_bottom_layer_s_offset(self) -> None:
+        disk, crypt = conf.place([4194304, 2, 1050624, 2097152], [TABLE])
+        self.assertEqual(disk, (4194304, 2, 1083392, 2064384))
+        self.assertEqual(crypt, placed(example()).crypt)
+        disk, crypt = conf.place([8388608, 0, 0, 8388608], [table(0, 8388608)])
+        self.assertEqual(disk, (8388608, 0, 0, 8388608))
+        self.assertEqual(crypt[0].params, f"aes-xts-plain64 {KEY} 0 0")
+
+    def test_an_upper_layer_keeps_its_offset(self) -> None:
+        upper = table(4096, 2060288)
+        _, crypt = conf.place([4194304, 2, 1050624, 2097152], [TABLE, upper])
+        self.assertEqual(
+            crypt[1], conf.Crypt(0, 2060288, f"aes-xts-plain64 {KEY} 0 4096")
+        )
+
+    def test_kept_words_stay_in_the_kernel_s_order_and_dropped_ones_go(self) -> None:
+        line = table(
+            32768,
+            2064384,
+            "allow_discards",
+            "same_cpu_crypt",
+            "iv_large_sectors",
+            "sector_size:4096",
+            "sector_size:512",
+        )
+        _, crypt = conf.place([4194304, 2, 1050624, 2097152], [line])
+        self.assertEqual(
+            crypt[0].params,
+            f"aes-xts-plain64 {KEY} 0 0 2 sector_size:4096 iv_large_sectors",
+        )
+
+    def test_refusals(self) -> None:
+        disk = [4194304, 2, 1050624, 2097152]
+        for tables in (
+            [],
+            [table(32768, 2064384, "integrity:28:aead")],
+            [f"0 2064384 crypt aes-xts-plain64 {KEY} 0 252:0 32768 2 sector_size:4096"],
+            [table(32768, 2064385)],
+            [TABLE.replace(" crypt ", " linear ")],
+        ):
+            with self.subTest(tables=tables), self.assertRaises(ValueError):
+                conf.place(disk, tables)
+
+
+class EntryGoldenTest(unittest.TestCase):
+    """The entry's configuration equals the harness's for the same inputs."""
+
+    def test_the_harness_writes_the_entry_s_golden_file(self) -> None:
+        lines = ENTRY_INPUTS.read_text(encoding="utf-8").splitlines()
+        lane = json.loads(CELLS.read_text(encoding="utf-8"))
+        lists: dict[str, list[str]] = {
+            "table": [],
+            "module": [],
+            "provider": [],
+            "noprovider": [],
+        }
+        spec: dict[str, Any] = {"init": lane["init"], "hook": lane["hook"]}
+        for line in lines:
+            if not line or line.startswith("#"):
+                continue
+            key, _, value = line.partition(" ")
+            if key == "disk":
+                spec["disk"] = [int(v) for v in value.split()]
+            elif key in ("session", "first"):
+                spec[key] = value
+            elif key in lists:
+                lists[key].append(value)
+            else:
+                self.fail(f"an unknown input line: {line[:40]!r}")
+        spec["crypt"] = lists["table"]
+        spec["modules"] = lists["module"]
+        spec["providers"] = lists["provider"]
+        spec["noproviders"] = lists["noprovider"]
+        self.assertEqual(conf.write(conf.from_spec(spec)), ENTRY.read_bytes())
+
+
 class ScriptTest(unittest.TestCase):
     def test_the_build_script_writes_the_spec_s_file(self) -> None:
         good = example()
@@ -221,6 +324,8 @@ class ScriptTest(unittest.TestCase):
             source.write_text(json.dumps(spec), encoding="utf-8")
             out = Path(tmp) / "nails.conf"
             self.assertEqual(conf.main(["conf.py", str(source), str(out)]), 0)
+            # The spec names the partition; the entry places the range in it.
+            good = placed(good)
             self.assertEqual(out.read_bytes(), conf.write(good))
             self.assertEqual(conf.main(["conf.py"]), 2)
             (Path(tmp) / "first.hex").write_text(good.first.hex() + "\n", "utf-8")

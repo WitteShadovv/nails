@@ -544,3 +544,107 @@ fn only_executable_copies_of_this_nails_init_pass_the_hook_check() {
 fn nails_init_is_checked_where_nails_init_reads_itself() {
     assert_eq!(NAILS_INIT, nails_init::hook::NAILS_INIT);
 }
+
+/// The fixture directory of the golden configuration.
+const FIXTURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures");
+
+/// The bytes a string of lower-case hex digits says.
+fn unhex(text: &str) -> Vec<u8> {
+    assert!(text.len().is_multiple_of(2) && text.bytes().all(|b| b.is_ascii_hexdigit()), "hex");
+    (0..text.len())
+        .step_by(2)
+        .map(|at| u8::from_str_radix(text.get(at..at + 2).expect("two digits"), 16).expect("hex"))
+        .collect()
+}
+
+/// A fake sysfs of the inputs' disk (8:0, hardware), its partition (8:3)
+/// and the volume's device-mapper device (252:0, `volume`) of `len` sectors.
+fn golden_sysfs(
+    capacity: u64,
+    number: u64,
+    start: u64,
+    sectors: u64,
+    len: u64,
+) -> tempfile::TempDir {
+    let dir = tempfile::tempdir().expect("a directory");
+    let root = dir.path();
+    let nodes = [
+        ("pci0/sda", "8:0", capacity, None, None),
+        ("pci0/sda/sda3", "8:3", sectors, Some((number, start)), None),
+        ("virtual/dm-0", "252:0", len, None, Some("volume")),
+    ];
+    for dir in ["dev/block", "class/block"] {
+        std::fs::create_dir_all(root.join(dir)).expect("mkdir");
+    }
+    for (path, dev, size, partition, dm) in nodes {
+        let at = root.join("devices").join(path);
+        std::fs::create_dir_all(&at).expect("mkdir");
+        std::fs::write(at.join("dev"), format!("{dev}\n")).expect("write");
+        std::fs::write(at.join("size"), format!("{size}\n")).expect("write");
+        if path == "pci0/sda" {
+            std::fs::create_dir_all(at.join("device")).expect("mkdir");
+        }
+        if let Some((number, start)) = partition {
+            std::fs::write(at.join("partition"), format!("{number}\n")).expect("write");
+            std::fs::write(at.join("start"), format!("{start}\n")).expect("write");
+        }
+        if let Some(name) = dm {
+            std::fs::create_dir_all(at.join("dm")).expect("mkdir");
+            std::fs::write(at.join("dm/name"), format!("{name}\n")).expect("write");
+        }
+        std::os::unix::fs::symlink(&at, root.join("dev/block").join(dev)).expect("symlink");
+        let name = Path::new(path).file_name().expect("a name");
+        std::os::unix::fs::symlink(&at, root.join("class/block").join(name)).expect("symlink");
+    }
+    dir
+}
+
+#[test]
+fn the_configuration_equals_the_harness_golden_file_for_the_same_inputs() {
+    // The fence lane's harness writes entry.conf from the same inputs
+    // (nix/kexec-tests/py/tests/test_conf.py): the two compositions meet in
+    // one file.
+    let inputs = std::fs::read_to_string(format!("{FIXTURES}/entry-inputs.txt")).expect("inputs");
+    let (mut session, mut disk, mut table, mut first) = ([0; 16], Vec::new(), "", Vec::new());
+    let mut lists: [Vec<String>; 3] = Default::default();
+    for line in inputs.lines().filter(|line| !line.is_empty() && !line.starts_with('#')) {
+        let (key, value) = line.split_once(' ').expect("a key and a value");
+        match key {
+            "session" => session = unhex(value).try_into().expect("16 bytes"),
+            "disk" => {
+                disk = value.split(' ').map(|n| n.parse::<u64>().expect("a number")).collect()
+            }
+            "table" => table = value,
+            "first" => first = unhex(value),
+            "module" => lists[0].push(value.into()),
+            "provider" => lists[1].push(value.into()),
+            "noprovider" => lists[2].push(value.into()),
+            _ => panic!("an unknown input line: {key}"),
+        }
+    }
+    let words: Vec<&str> = table.splitn(4, ' ').collect();
+    let [start, len, kind, params] = words[..] else { panic!("a table line") };
+    let len: u64 = len.parse().expect("a length");
+    let [capacity, number, part_start, sectors] = disk[..] else { panic!("a disk line") };
+    let dir = golden_sysfs(capacity, number, part_start, sectors, len);
+    let sys = Sysfs { root: dir.path().to_path_buf() };
+    let volume = nails_fence::sysfs::DevNum::parse("252:0").expect("a device number");
+    let read = |dev| {
+        assert_eq!(dev, volume, "only the volume is device-mapper");
+        Ok(vec![nails_fence::dm::DmTarget {
+            start: start.parse().expect("a start"),
+            len,
+            kind: kind.into(),
+            params: Secret::new(params.as_bytes().to_vec()),
+        }])
+    };
+    let stack = stack::read(&sys, read, volume).expect("the stack");
+    let start = (kernel::PROFILE_INIT.to_string(), HOOK);
+    let conf = configuration(session, stack, first, start, lists);
+    let written = conf::write(&conf).expect("the configuration");
+    let golden = std::fs::read(format!("{FIXTURES}/entry.conf")).expect("the golden file");
+    assert!(
+        written.expose() == golden.as_slice(),
+        "the entry's configuration differs from the harness's"
+    );
+}
