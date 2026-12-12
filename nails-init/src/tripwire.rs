@@ -333,7 +333,7 @@ pub fn sample(sys: &Sysfs, base: &Baseline, mut seen: Seen) -> Result<(Seen, Sam
 
 /// The hidden system's unit directories, where a drop-in directory of
 /// [`UNIT`] could change it.
-const UNIT_DIRS: [&str; 10] = [
+pub const UNIT_DIRS: [&str; 10] = [
     "/etc/systemd/system",
     "/run/systemd/system",
     "/run/systemd/transient",
