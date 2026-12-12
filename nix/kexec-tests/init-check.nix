@@ -177,6 +177,20 @@ let
         "end"
       ];
     };
+    # Timer units written as units, which no `systemd.timers` names.
+    raw-timers = {
+      config.systemd = {
+        units."leak.timer" = {
+          text = "[Timer]\nOnBootSec=5s\n";
+          wantedBy = [ "multi-user.target" ];
+        };
+        user.units."uleak.timer" = {
+          text = "[Timer]\nOnBootSec=5s\n";
+          wantedBy = [ "default.target" ];
+        };
+      };
+      expected = "systemd.units: leak.timer\nsystemd.user.units: uleak.timer\nend\n";
+    };
     # UPower's critical action or levels set back.
     upower-back = {
       config.services.upower = {
