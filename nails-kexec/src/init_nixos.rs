@@ -4,7 +4,8 @@
 //! `init <flake directory>#<configuration>`: install the system of a NixOS
 //! configuration onto the volume, once, before the first `activate`.
 //!
-//! The operator unlocks and mounts the empty volume, puts this program and
+//! The volume must be dm-crypt over a partition or a whole disk, as for
+//! `activate`. The operator unlocks and mounts the empty volume, puts this program and
 //! `nails-init` on it, and runs the program from there, as root, as for
 //! `activate` ([`crate::volume`]). In this order:
 //! 1. a wrapper flake in the volume ([`WRAPPER`]) takes the configuration
@@ -303,7 +304,19 @@ pub fn init(origin: &Path, arg: &str) -> Result<(), Refusal> {
         ));
     }
     let volume = crate::volume::of_program(origin)?;
+    crypt_only(volume.dev)?;
     init_on(&volume.root, origin, &source, std::env::var_os("PATH"))
+}
+
+/// Refuse unless the volume's device `dev` is dm-crypt over a partition or
+/// a whole disk, read as `activate` reads it: the system would otherwise go
+/// onto the disk in plain text.
+fn crypt_only(dev: nails_fence::sysfs::DevNum) -> Result<(), Refusal> {
+    let sys = nails_fence::sysfs::Sysfs { root: PathBuf::from("/sys") };
+    let ctl = nails_fence::sys::open_control().map_err(|e| {
+        Refusal::new("unreadable", format!("cannot read the device-mapper control: {e}"))
+    })?;
+    nails_enter::stack::read(&sys, |d| nails_fence::dm::table(&ctl, d), dev).map(drop)
 }
 
 /// `init`'s steps on the volume at `root`, with `nix` looked up in `path`.
