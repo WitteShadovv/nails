@@ -4,7 +4,11 @@ from __future__ import annotations
 
 import io
 import json
+import os
+import re
+import subprocess
 import tempfile
+import textwrap
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
@@ -92,3 +96,99 @@ class MainTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+WORKFLOW = kexec.REPO_ROOT / ".github" / "workflows" / "kexec.yml"
+
+
+def _select_script() -> str:
+    text = WORKFLOW.read_text(encoding="utf-8")
+    found = re.search(
+        r"^ {8}id: select\n(?: {8}.*\n)*? {8}run: \|\n((?: {10}.*\n|\n)+)",
+        text,
+        re.M,
+    )
+    if found is None:
+        raise AssertionError("kexec.yml has no select step script")
+    return textwrap.dedent(found[1])
+
+
+class PullRequestScopeTest(unittest.TestCase):
+    """A pull request that changes the lane runs every cell, label or not."""
+
+    def test_the_regex_is_the_push_filter(self) -> None:
+        text = WORKFLOW.read_text(encoding="utf-8")
+        paths = re.findall(
+            r'^      - "([^"]+)"$', text.partition("pull_request:")[0], re.M
+        )
+        self.assertTrue(paths)
+        parts = [
+            re.escape(p[:-3]) + "/" if p.endswith("/**") else re.escape(p) + "$"
+            for p in paths
+        ]
+        found = re.search(r"relevant='([^']+)'", _select_script())
+        assert found is not None
+        self.assertEqual(
+            found[1].replace("\\-", "-"),
+            ("^(" + "|".join(parts) + ")").replace("\\-", "-"),
+        )
+
+    def select(self, changed: str, labelled: str = "false") -> str:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+
+            def git(*args: str) -> None:
+                subprocess.run(
+                    ["git", "-c", "user.name=t", "-c", "user.email=t@t", *args],
+                    cwd=repo,
+                    check=True,
+                    capture_output=True,
+                )
+
+            git("init", "-q")
+            (repo / "README").write_text("a", encoding="utf-8")
+            git("add", ".")
+            git("commit", "-qm", "base")
+            target = repo / changed
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text("b", encoding="utf-8")
+            git("add", ".")
+            git("commit", "-qm", "change")
+            output = repo / "out"
+            result = subprocess.run(
+                [
+                    "bash",
+                    "--noprofile",
+                    "--norc",
+                    "-eo",
+                    "pipefail",
+                    "-c",
+                    _select_script(),
+                ],
+                cwd=repo,
+                env={
+                    **os.environ,
+                    "EVENT_NAME": "pull_request",
+                    "LABELLED": labelled,
+                    "CELLS_INPUT": "",
+                    "RUN_NUMBER": "1",
+                    "GITHUB_OUTPUT": str(output),
+                    "GITHUB_STEP_SUMMARY": str(repo / "summary"),
+                    "PYTHONPATH": str(kexec.REPO_ROOT),
+                },
+                capture_output=True,
+                text=True,
+                check=False,
+                timeout=60,
+            )
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            lines = output.read_text(encoding="utf-8").splitlines()
+            return dict(line.partition("=")[::2] for line in lines)["run"]
+
+    def test_a_change_to_the_lane_runs_every_cell(self) -> None:
+        self.assertEqual(self.select("nails-init/src/main.rs"), "true")
+        self.assertEqual(self.select("Cargo.lock"), "true")
+
+    def test_another_change_runs_none_without_the_label(self) -> None:
+        self.assertEqual(self.select("docs/ci.md"), "false")
+        self.assertEqual(self.select("docs/ci.md", labelled="true"), "true")

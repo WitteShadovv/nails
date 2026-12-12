@@ -12,9 +12,9 @@ name: Kexec lane
 #
 #   push of a branch     four cells in turn, when the push changes a file of
 #   but main             the push filter below: successive runs walk the lane
-#   pull request         every cell, with the 'kexec' label (the final head's
-#   to main or next      run); without it nothing, since its pushes ran their
-#                        cells in turn
+#   pull request         every cell, when the change touches a path of the
+#   to main or next      push filter or the pull request has the 'kexec'
+#                        label; otherwise nothing, and kexec-result says so
 #   dispatch             every cell, four in turn, or the cells named;
 #                        next-nightly.yml dispatches every cell on next
 #
@@ -48,7 +48,8 @@ on:
       - ".github/actions/setup-nix/**"
   pull_request:
     branches: [main, next]
-    # 'labeled' lets the kexec label take effect without a new push.
+    # 'labeled' lets the kexec label take effect without a new push. A run
+    # for any other label plans like a push to the pull request.
     types: [opened, synchronize, reopened, labeled]
   workflow_dispatch:
     inputs:
@@ -64,11 +65,10 @@ permissions:
 
 concurrency:
   # A new push supersedes the cells of the push before it, and a pull
-  # request's runs share a group. A run for a label other than 'kexec' tests
-  # nothing and gets a group of its own, so it cannot cancel one that tests.
-  # A dispatch, the nightly one included, waits instead; GitHub keeps one
+  # request's runs share a group: a new push or label cancels the run in
+  # progress, and the newest run reports kexec-result. A dispatch, the nightly one included, waits instead; GitHub keeps one
   # waiting run a group, so a third dispatch cancels the one that waits.
-  group: kexec-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}${{ github.event_name == 'pull_request' && github.event.action == 'labeled' && github.event.label.name != 'kexec' && format('-{0}', github.run_id) || '' }}
+  group: kexec-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' }}
 
 defaults:
@@ -88,14 +88,18 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
+          fetch-depth: 2 # the merge commit and both of its parents
           persist-credentials: false
 
+      # A pull request runs every cell when its change touches a path of the
+      # push filter above (the same list, as a regex; ci/tests checks they
+      # agree) or it has the 'kexec' label. It is compared with the first
+      # parent of its merge commit; an unknown base counts as a change. So
+      # kexec-result never passes a change to the lane that ran no cell.
       - name: Select the cells
         id: select
         env:
           EVENT_NAME: ${{ github.event_name }}
-          EVENT_ACTION: ${{ github.event.action }}
-          EVENT_LABEL: ${{ github.event.label.name }}
           LABELLED: ${{ contains(github.event.pull_request.labels.*.name, 'kexec') }}
           CELLS_INPUT: ${{ inputs.cells }}
           RUN_NUMBER: ${{ github.run_number }}
@@ -106,14 +110,25 @@ jobs:
             workflow_dispatch) cells=${CELLS_INPUT:-all} ;;
             push) cells=rotating ;;
             pull_request)
-              if [ "$LABELLED" = true ] && { [ "$EVENT_ACTION" != labeled ] || [ "$EVENT_LABEL" = kexec ]; }; then
+              relevant='^(nails-enter/|nails-fence/|nails-init/|nails-kexec/|nix/kexec-tests/|nix/e2e-tests/py/|ci/kexec\.py$|ci/e2e/run\.py$|flake\.nix$|flake\.lock$|Cargo\.lock$|rust-toolchain\.toml$|\.github/workflows/kexec\.yml$|\.github/actions/setup-nix/)'
+              base=HEAD^1
+              if [ "$LABELLED" = true ]; then
                 cells=all
+              elif ! git rev-parse -q --verify "$base^{commit}" > /dev/null; then
+                echo "Unknown base $base: every cell runs."
+                cells=all
+              else
+                # Read in full before grep looks at it (pipefail and grep -q).
+                changed=$(git diff --name-only --no-renames "$base" HEAD)
+                if grep -qE "$relevant" <<< "$changed"; then
+                  cells=all
+                fi
               fi
               ;;
           esac
           if [ -z "$cells" ]; then
             echo "run=false" >> "$GITHUB_OUTPUT"
-            echo "No 'kexec' label: the pushes of this pull request ran their cells in turn."
+            echo "No change under the kexec paths and no 'kexec' label: no cell has to run."
             exit 0
           fi
           read -ra spec <<< "$cells"
@@ -203,7 +218,7 @@ jobs:
             exit 1
           fi
           if [ "$RUN" != true ]; then
-            echo "No cell had to run."
+            echo "No cell had to run: the change touches no kexec path."
             exit 0
           fi
           if [ "$CELL_RESULT" != success ]; then
