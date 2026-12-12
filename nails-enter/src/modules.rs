@@ -297,7 +297,7 @@ impl Index {
         let (mut seen, mut out) = (BTreeSet::new(), Vec::new());
         for (name, required) in needs {
             self.need(name, *required, &mut seen, &mut out).map_err(|e| {
-                let text = format!("the volume's kernel has no module for {e}");
+                let text = format!("the kernel to boot has no module for {e}");
                 Refusal::new("module-missing", text)
             })?;
         }
