@@ -65,9 +65,21 @@ fn a_user_without_the_right_cannot_empty_the_kernel_log() {
 }
 
 #[test]
-fn a_wait_for_sigterm_with_none_coming_times_out() {
-    block_term().unwrap();
-    let start = std::time::Instant::now();
-    assert!(!wait_term(std::time::Duration::from_millis(20)).unwrap());
-    assert!(start.elapsed() >= std::time::Duration::from_millis(20));
+fn sigterm_blocked_on_its_thread_and_a_wait_with_none_coming_times_out() {
+    // On a thread of its own, so the test's thread keeps its mask.
+    std::thread::spawn(|| {
+        let blocked = || {
+            let status = std::fs::read_to_string("/proc/thread-self/status").unwrap();
+            let mask = status.lines().find_map(|l| l.strip_prefix("SigBlk:")).unwrap();
+            u64::from_str_radix(mask.trim(), 16).unwrap() & (1 << (libc::SIGTERM - 1)) != 0
+        };
+        assert!(!blocked());
+        block_term().unwrap();
+        assert!(blocked());
+        let start = std::time::Instant::now();
+        assert!(!wait_term(std::time::Duration::from_millis(20)).unwrap());
+        assert!(start.elapsed() >= std::time::Duration::from_millis(20));
+    })
+    .join()
+    .unwrap();
 }

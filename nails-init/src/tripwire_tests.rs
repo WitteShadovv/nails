@@ -21,11 +21,10 @@ fn base() -> Baseline {
     Baseline { disk: (DISK, c(1000)), d0: (D0, c(10)) }
 }
 
-/// A quiet sample at `tick` with `disk` and `d0` sectors written since the
+/// A quiet sample with `disk` and `d0` sectors written since the
 /// baseline.
-fn quiet(tick: u64, disk: u64, d0: u64) -> Sample {
+fn quiet(disk: u64, d0: u64) -> Sample {
     Sample {
-        tick,
         d0: [c(10 + d0); 2],
         in_flight: [0, 0],
         disk: c(1000 + disk),
@@ -35,8 +34,8 @@ fn quiet(tick: u64, disk: u64, d0: u64) -> Sample {
 }
 
 /// A sample under load: `in_flight` writes of `d0` at both reads.
-fn busy(tick: u64, disk: u64, d0: u64, in_flight: u64) -> Sample {
-    Sample { in_flight: [in_flight; 2], ..quiet(tick, disk, d0) }
+fn busy(disk: u64, d0: u64, in_flight: u64) -> Sample {
+    Sample { in_flight: [in_flight; 2], ..quiet(disk, d0) }
 }
 
 #[test]
@@ -78,22 +77,33 @@ fn the_baseline_is_the_disk_then_d0() {
 #[test]
 fn a_quiet_sample_needs_the_excess_exactly_zero() {
     let start = Seen::start(&base());
-    let seen = judge(&base(), &start, &quiet(1, 4096, 4096)).unwrap();
-    assert_eq!(seen, Seen { quiet: 1, disk: c(5096), d0: c(4106) });
-    assert_eq!(judge(&base(), &start, &quiet(1, 4097, 4096)), Err(Alarm::Excess));
-    assert_eq!(judge(&base(), &start, &quiet(1, 1, 0)), Err(Alarm::Excess));
+    let seen = judge(&base(), &start, &quiet(4096, 4096)).unwrap();
+    assert_eq!(seen, Seen { disk: c(5096), d0: c(4106) });
+    assert_eq!(judge(&base(), &start, &quiet(4097, 4096)), Err(Alarm::Excess));
+    assert_eq!(judge(&base(), &start, &quiet(1, 0)), Err(Alarm::Excess));
     // The disk behind d0 cannot be: the counters can no longer tell.
-    assert_eq!(judge(&base(), &start, &quiet(1, 0, 8)), Err(Alarm::Excess));
+    assert_eq!(judge(&base(), &start, &quiet(0, 8)), Err(Alarm::Excess));
 }
 
 #[test]
 fn under_load_the_excess_is_bounded_by_the_writes_in_flight() {
     let start = Seen::start(&base());
     // Two writes in flight of at most 128 KiB each: 512 sectors.
-    assert!(judge(&base(), &start, &busy(1, 512 + 64, 64, 2)).is_ok());
-    assert_eq!(judge(&base(), &start, &busy(1, 513 + 64, 64, 2)), Err(Alarm::Excess));
+    // Two writes in flight, each up to WRITE_FLOOR sectors: dm does not
+    // split a write to the queue's 128 KiB.
+    assert!(judge(&base(), &start, &busy(4096 + 64, 64, 2)).is_ok());
+    assert_eq!(judge(&base(), &start, &busy(4097 + 64, 64, 2)), Err(Alarm::Excess));
+    // The measured case: one 128 KiB write on a queue of 32 KiB requests
+    // put 192 sectors on the disk ahead of d0.
+    let small = Sample { max_sectors_kb: 32, ..busy(192, 0, 1) };
+    assert!(judge(&base(), &start, &small).is_ok());
+    // A queue whose requests pass the floor bounds by its own limit.
+    let large = Sample { max_sectors_kb: 4096, ..busy(8192, 0, 1) };
+    assert!(judge(&base(), &start, &large).is_ok());
+    let past = Sample { max_sectors_kb: 4096, ..busy(8193, 0, 1) };
+    assert_eq!(judge(&base(), &start, &past), Err(Alarm::Excess));
     // The larger of the two in-flight reads bounds it.
-    let mixed = Sample { in_flight: [0, 2], ..busy(1, 512, 0, 0) };
+    let mixed = Sample { in_flight: [0, 2], ..busy(512, 0, 0) };
     assert!(judge(&base(), &start, &mixed).is_ok());
 }
 
@@ -101,42 +111,39 @@ fn under_load_the_excess_is_bounded_by_the_writes_in_flight() {
 fn a_d0_write_between_the_two_reads_makes_the_sample_not_quiet() {
     // d0's write completed between the reads: its sectors are on the disk,
     // and on d0 only at the second read. Not quiet, so not an excess.
-    let s = Sample { d0: [c(10), c(18)], ..quiet(1, 8, 0) };
+    let s = Sample { d0: [c(10), c(18)], ..quiet(8, 0) };
     assert!(!s.quiet());
     let seen = judge(&base(), &Seen::start(&base()), &s).unwrap();
-    assert_eq!(seen.quiet, 0);
     assert_eq!(seen.d0, c(18));
     // More than it sent is an excess still.
-    let more = Sample { d0: [c(10), c(18)], ..quiet(1, 9, 0) };
+    let more = Sample { d0: [c(10), c(18)], ..quiet(9, 0) };
     assert_eq!(judge(&base(), &Seen::start(&base()), &more), Err(Alarm::Excess));
 }
 
 #[test]
 fn a_long_write_within_the_bound_never_alarms() {
     let mut seen = Seen::start(&base());
-    for tick in 1..3600 {
-        seen = judge(&base(), &seen, &busy(tick, 8 * tick, 8 * tick, 1)).unwrap();
+    for tick in 1..3600u64 {
+        seen = judge(&base(), &seen, &busy(8 * tick, 8 * tick, 1)).unwrap();
     }
-    assert_eq!(seen.quiet, 0);
     // The quiet sample after it must show every sector d0 sent, no more.
-    assert!(judge(&base(), &seen, &quiet(3600, 8 * 3600, 8 * 3600)).is_ok());
-    assert_eq!(judge(&base(), &seen, &quiet(3600, 8 * 3600 + 1, 8 * 3600)), Err(Alarm::Excess));
+    assert!(judge(&base(), &seen, &quiet(8 * 3600, 8 * 3600)).is_ok());
+    assert_eq!(judge(&base(), &seen, &quiet(8 * 3600 + 1, 8 * 3600)), Err(Alarm::Excess));
 }
 
 #[test]
 fn discards_counters_going_down_and_uncounted_io_alarm() {
     let start = Seen::start(&base());
-    let discard = Sample { disk: Counters { written: 1000, discarded: 8 }, ..quiet(1, 0, 0) };
+    let discard = Sample { disk: Counters { written: 1000, discarded: 8 }, ..quiet(0, 0) };
     assert_eq!(judge(&base(), &start, &discard), Err(Alarm::Discard));
-    let d0_discard =
-        Sample { d0: [c(10), Counters { written: 10, discarded: 1 }], ..quiet(1, 0, 0) };
+    let d0_discard = Sample { d0: [c(10), Counters { written: 10, discarded: 1 }], ..quiet(0, 0) };
     assert_eq!(judge(&base(), &start, &d0_discard), Err(Alarm::Discard));
-    let seen = judge(&base(), &start, &quiet(1, 64, 64)).unwrap();
-    assert_eq!(judge(&base(), &seen, &quiet(2, 8, 8)), Err(Alarm::Backwards));
-    assert_eq!(judge(&base(), &start, &quiet(1, 0, 0).with_disk(999)), Err(Alarm::Backwards));
-    let torn = Sample { d0: [c(20), c(18)], ..quiet(1, 10, 10) };
+    let seen = judge(&base(), &start, &quiet(64, 64)).unwrap();
+    assert_eq!(judge(&base(), &seen, &quiet(8, 8)), Err(Alarm::Backwards));
+    assert_eq!(judge(&base(), &start, &quiet(0, 0).with_disk(999)), Err(Alarm::Backwards));
+    let torn = Sample { d0: [c(20), c(18)], ..quiet(10, 10) };
     assert_eq!(judge(&base(), &start, &torn), Err(Alarm::Backwards));
-    let off = Sample { counted: false, ..quiet(1, 0, 0) };
+    let off = Sample { counted: false, ..quiet(0, 0) };
     assert_eq!(judge(&base(), &start, &off), Err(Alarm::Uncounted));
 }
 
@@ -172,6 +179,8 @@ struct World {
     /// Sectors written to the disk alone at this wait, a bypass.
     breach_at: Option<u64>,
     notes: RefCell<Vec<String>>,
+    /// Sectors the disk shows ahead of d0, as writes in flight leave it.
+    ahead: Cell<u64>,
 }
 
 impl World {
@@ -182,6 +191,7 @@ impl World {
             term_at,
             breach_at,
             notes: RefCell::default(),
+            ahead: Cell::new(0),
         };
         for (dev, name) in [(DISK, "vda"), (D0, "dm-0")] {
             let dir = w.sys_dir(dev);
@@ -221,7 +231,7 @@ impl Watch for World {
         let n = self.waits.get() + 1;
         self.waits.set(n);
         // Each second the hidden root writes 8 sectors through d0.
-        self.set(DISK, 1000 + 8 * n);
+        self.set(DISK, 1000 + 8 * n + self.ahead.get());
         self.set(D0, 10 + 8 * n);
         if let Some(at) = self.breach_at.filter(|at| n >= *at) {
             self.set(DISK, 1000 + 8 * n + 1);
@@ -289,10 +299,49 @@ fn the_unit_powers_off_on_every_end_and_runs_the_hidden_roots_copy() {
 }
 
 #[test]
-fn the_end_needs_a_quiet_sample() {
+fn the_end_needs_a_clean_read() {
     let w = World::new(3, None);
     std::fs::write(w.sys_dir(D0).join("inflight"), "       0        1\n").unwrap();
-    // Busy from the first sample on: every second passes the bound, the end
-    // does not.
+    // Busy, with the disk ahead of d0 within the bound, from the first
+    // sample on: every second passes, the end does not.
+    w.ahead.set(4);
     assert_eq!(watch(&w), Err(Alarm::Stalled));
+}
+
+#[test]
+fn a_read_is_clean_when_quiet_or_with_no_excess() {
+    assert!(quiet(8, 8).clean(&base()));
+    assert!(busy(8, 8, 3).clean(&base()));
+    assert!(!busy(9, 8, 3).clean(&base()));
+    assert!(!busy(7, 8, 3).clean(&base()));
+}
+
+#[test]
+fn the_end_takes_a_clean_read_that_comes_within_the_wait() {
+    let w = World::new(3, None);
+    let inflight = w.sys_dir(D0).join("inflight");
+    std::fs::write(&inflight, "       0        1\n").unwrap();
+    // The disk ahead of d0 within the bound: not clean until it settles.
+    w.ahead.set(4);
+    let (path, d0) = (inflight.clone(), w.sys_dir(D0).join("stat"));
+    let settle = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(300));
+        // The write in flight completes on d0: 10 + 24 + 4 sectors.
+        std::fs::write(d0, format!("{}\n", line(38, 0))).unwrap();
+        std::fs::write(path, "       0        0\n").unwrap();
+    });
+    assert_eq!(watch(&w), Ok(()));
+    settle.join().unwrap();
+}
+
+#[test]
+fn a_drop_in_directory_of_the_unit_alarms() {
+    for dir in ["etc/systemd/system", "usr/lib/systemd/system", "run/systemd/transient"] {
+        let w = World::new(3, None);
+        std::fs::create_dir_all(w.dir.path().join(dir).join("nails-tripwire.service.d")).unwrap();
+        assert_eq!(watch(&w), Err(Alarm::Overridden), "{dir}");
+    }
+    let w = World::new(3, None);
+    std::fs::create_dir_all(w.dir.path().join("etc/systemd/system/other.service.d")).unwrap();
+    assert_eq!(watch(&w), Ok(()));
 }

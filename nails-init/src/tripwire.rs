@@ -18,21 +18,35 @@
 //!   the order of [`read`], so a write of `d0` that completes or starts
 //!   between them makes the sample not quiet; it never shows as an excess.
 //! - Under load the excess may not pass what `d0` sent while it was read:
-//!   its sectors written between the two reads, and its writes in flight
-//!   times its queue's `max_sectors_kb`. Each second tries [`TRIES`]
-//!   times for a quiet sample. A long write is no alarm: a slow disk under
-//!   a large copy may not be quiet for minutes. A bypass smaller than that
-//!   slack, made while the writes never pause, shows at the next quiet
-//!   sample, and the end needs one.
+//!   its sectors written between the two reads, and for each write in
+//!   flight the larger of [`WRITE_FLOOR`] and its queue's request limit.
+//! - A read is clean when it is quiet or its excess is exactly 0, which
+//!   proves no bypass whatever is in flight. Each second judges up to
+//!   [`TRIES`] reads and stops at the first clean one. A long write is no
+//!   alarm: a slow disk under a large copy may not be quiet for minutes.
 //! - Discards on either device, a counter that goes down, and a device whose
 //!   I/O is not counted are alarms too.
 //!
-//! Every alarm and every error powers off: one console line with the
-//! alarm's number, then the one way out's sync and `reboot(RB_POWER_OFF)`.
-//! SIGTERM, which systemd-shutdown sends at the end, gets a last quiet
-//! sample, read again for up to [`LAST_WAIT`]; a clean one exits 0, and
-//! none at all is an alarm. The service manager's watchdog hears from it every
+//! Every alarm and every error powers off: one line with the alarm's number,
+//! on the console too (`StandardError=journal+console`), then the one way
+//! out's sync and `reboot(RB_POWER_OFF)`. SIGTERM, which systemd-shutdown
+//! sends at the end, needs a clean read within [`LAST_WAIT`]; one exits 0,
+//! none is an alarm. The service manager's watchdog hears from it every
 //! second, and the unit powers off when the tripwire fails, hangs or stops.
+//! A drop-in directory of the unit in any unit directory at its start is an
+//! alarm too. The counter rule needs Linux 6.3 or later, where `d0` counts a
+//! write at its completion; nails-init refuses an older kernel.
+//!
+//! ## Limits
+//!
+//! - A bypass smaller than the slack under load, made while no read is
+//!   clean, shows only at the next clean read, at the latest the end's.
+//! - Root in the session can blind it without a power-off: turn the service
+//!   watchdogs off (`systemctl service-watchdogs off`) and then stop the
+//!   process, add a drop-in after its start (`FailureAction=none`), or turn
+//!   a disk's `queue/iostats` off around a write and on again before the
+//!   next read. Writes by passthrough commands are not counted by the block
+//!   layer; the fence denies their nodes.
 
 use crate::disk;
 use nails_fence::sysfs::{DevNum, Sysfs};
@@ -58,21 +72,22 @@ ExecStart=/usr/local/sbin/nails-init tripwire
 WatchdogSec=5
 TimeoutStartSec=10s
 Restart=no
+StandardError=journal+console
 ";
 
 /// How long the tripwire waits between samples.
 pub const TICK: Duration = Duration::from_secs(1);
 
-/// How long the last sample at SIGTERM tries for a quiet one.
+/// How long the last sample at SIGTERM tries for a clean read.
 pub const LAST_WAIT: Duration = Duration::from_secs(2);
 
 /// The pause between the last sample's reads.
 const LAST_PAUSE: Duration = Duration::from_millis(10);
 
-/// How many reads each second makes, at most, to find a quiet sample.
+/// How many reads each second makes, at most, to find a clean one.
 pub const TRIES: usize = 64;
 
-/// The fields of a `stat` line on the kernels the entry boots (6.1 on).
+/// The fields of a `stat` line on the kernels the entry boots (6.3 on).
 const STAT_FIELDS: usize = 17;
 
 /// What the tripwire needs besides plain file reads.
@@ -99,8 +114,10 @@ pub enum Alarm {
     Discard,
     /// The hidden disk took writes that `d0` did not send.
     Excess,
-    /// No quiet sample came within [`LAST_WAIT`] at the end.
+    /// No clean sample came within [`LAST_WAIT`] at the end.
     Stalled,
+    /// A drop-in directory of [`UNIT`] exists at the start.
+    Overridden,
 }
 
 impl Alarm {
@@ -113,6 +130,7 @@ impl Alarm {
             Alarm::Discard => 4,
             Alarm::Excess => 5,
             Alarm::Stalled => 6,
+            Alarm::Overridden => 9,
         }
     }
 }
@@ -181,8 +199,6 @@ pub fn baseline(text: &str) -> io::Result<Baseline> {
 /// hidden disk's counters were read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Sample {
-    /// The second of the sample, counted from the tripwire's start.
-    pub tick: u64,
     /// `d0`'s counters, before and after.
     pub d0: [Counters; 2],
     /// `d0`'s writes in flight, before and after.
@@ -195,18 +211,37 @@ pub struct Sample {
     pub counted: bool,
 }
 
+/// The sectors one write of `d0` in flight may have put on the disk at
+/// least: dm does not split a write to the queue's `max_sectors_kb`, and
+/// dm-crypt sends up to 1 MiB in one before Linux 6.10.
+pub const WRITE_FLOOR: u64 = 2048;
+
 impl Sample {
     /// No write of `d0` was in flight or completed while it was read.
     pub fn quiet(&self) -> bool {
         self.in_flight == [0, 0] && self.d0[0] == self.d0[1]
+    }
+
+    /// The hidden disk's sectors written since the baseline beyond `d0`'s,
+    /// `d0` read first; `None` when the disk is behind.
+    pub fn excess(&self, base: &Baseline) -> Option<u64> {
+        let disk = self.disk.written.checked_sub(base.disk.1.written)?;
+        let d0 = self.d0[0].written.checked_sub(base.d0.1.written)?;
+        disk.checked_sub(d0)
+    }
+
+    /// Whether it proves no bypass: quiet, or an excess of exactly 0. From
+    /// Linux 6.3 on `d0` counts a write only after the disk did, and `d0` is
+    /// read first, so the excess is the bypass plus what the disk completed
+    /// ahead of `d0`, neither below 0.
+    pub fn clean(&self, base: &Baseline) -> bool {
+        self.quiet() || self.excess(base) == Some(0)
     }
 }
 
 /// What the samples so far left to judge the next by.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Seen {
-    /// The second of the last quiet sample.
-    pub quiet: u64,
     /// The hidden disk's counters at the last sample.
     pub disk: Counters,
     /// `d0`'s counters at the last sample.
@@ -214,9 +249,9 @@ pub struct Seen {
 }
 
 impl Seen {
-    /// Before the first sample: the baseline, quiet at second 0.
+    /// Before the first sample: the baseline.
     pub fn start(base: &Baseline) -> Self {
-        Self { quiet: 0, disk: base.disk.1, d0: base.d0.1 }
+        Self { disk: base.disk.1, d0: base.d0.1 }
     }
 }
 
@@ -228,7 +263,9 @@ pub fn judge(base: &Baseline, previous: &Seen, now: &Sample) -> Result<Seen, Ala
     let [before, after] = now.d0;
     let monotone = previous.d0.written <= before.written
         && before.written <= after.written
-        && previous.disk.written <= now.disk.written;
+        && previous.disk.written <= now.disk.written
+        && base.disk.1.written <= now.disk.written
+        && base.d0.1.written <= before.written;
     if !monotone {
         return Err(Alarm::Backwards);
     }
@@ -236,28 +273,23 @@ pub fn judge(base: &Baseline, previous: &Seen, now: &Sample) -> Result<Seen, Ala
     if now.disk.discarded != disk_base.discarded || after.discarded != d0_base.discarded {
         return Err(Alarm::Discard);
     }
-    let disk = now.disk.written.checked_sub(disk_base.written).ok_or(Alarm::Backwards)?;
-    let d0 = before.written.checked_sub(d0_base.written).ok_or(Alarm::Backwards)?;
-    let excess = disk.checked_sub(d0).ok_or(Alarm::Excess)?;
-    let mut quiet = previous.quiet;
-    if now.quiet() {
-        if excess != 0 {
-            return Err(Alarm::Excess);
-        }
-        quiet = now.tick;
+    let excess = now.excess(base).ok_or(Alarm::Excess)?;
+    let bound = if now.quiet() {
+        0
     } else {
         // A write of d0 that overlapped the reads either completed, and
         // shows in d0's counters between them, or is still in flight at the
-        // second read, at most `max_sectors_kb` each.
+        // second read: each at most the larger of [`WRITE_FLOOR`] and the
+        // queue's request limit.
         let in_flight = now.in_flight[0].max(now.in_flight[1]);
+        let per_write = now.max_sectors_kb.saturating_mul(2).max(WRITE_FLOOR);
         let sent = after.written.saturating_sub(before.written);
-        let bound =
-            in_flight.saturating_mul(now.max_sectors_kb).saturating_mul(2).saturating_add(sent);
-        if excess > bound {
-            return Err(Alarm::Excess);
-        }
+        in_flight.saturating_mul(per_write).saturating_add(sent)
+    };
+    if excess > bound {
+        return Err(Alarm::Excess);
     }
-    Ok(Seen { quiet, disk: now.disk, d0: after })
+    Ok(Seen { disk: now.disk, d0: after })
 }
 
 /// One read of the counters, in an order that makes a sample quiet only
@@ -266,7 +298,7 @@ pub fn judge(base: &Baseline, previous: &Seen, now: &Sample) -> Result<Seen, Ala
 /// counters. The kernel adds a write's sectors before it takes the write
 /// off the in-flight count, and a write of `d0` completes only after what
 /// it sent to the disk did.
-pub fn read(sys: &Sysfs, base: &Baseline, tick: u64) -> io::Result<Sample> {
+pub fn read(sys: &Sysfs, base: &Baseline) -> io::Result<Sample> {
     let (disk, d0) = (base.disk.0, base.d0.0);
     let in_flight_0 = writes_in_flight(&sys.attr(d0, "inflight")?)?;
     let d0_0 = stat(&sys.attr(d0, "stat")?)?;
@@ -275,7 +307,6 @@ pub fn read(sys: &Sysfs, base: &Baseline, tick: u64) -> io::Result<Sample> {
     let d0_1 = stat(&sys.attr(d0, "stat")?)?;
     let counted = sys.number(disk, "queue/iostats")? == 1 && sys.number(d0, "queue/iostats")? == 1;
     Ok(Sample {
-        tick,
         d0: [d0_0, d0_1],
         in_flight: [in_flight_0, in_flight_1],
         disk: disk_now,
@@ -284,58 +315,82 @@ pub fn read(sys: &Sysfs, base: &Baseline, tick: u64) -> io::Result<Sample> {
     })
 }
 
-/// The first quiet one of up to [`TRIES`] reads, else the last.
-pub fn sample(sys: &Sysfs, base: &Baseline, tick: u64) -> io::Result<Sample> {
-    let mut last = read(sys, base, tick)?;
+/// Up to [`TRIES`] reads, each judged: the first clean one, else the last.
+pub fn sample(sys: &Sysfs, base: &Baseline, mut seen: Seen) -> Result<(Seen, Sample), Alarm> {
+    let mut now = read(sys, base).map_err(|_| Alarm::Unread)?;
+    seen = judge(base, &seen, &now)?;
     for _ in 1..TRIES {
-        if last.quiet() {
+        if now.clean(base) {
             break;
         }
-        last = read(sys, base, tick)?;
+        now = read(sys, base).map_err(|_| Alarm::Unread)?;
+        seen = judge(base, &seen, &now)?;
     }
-    Ok(last)
+    Ok((seen, now))
+}
+
+/// The hidden system's unit directories, where a drop-in directory of
+/// [`UNIT`] could change it.
+const UNIT_DIRS: [&str; 10] = [
+    "/etc/systemd/system",
+    "/run/systemd/system",
+    "/run/systemd/transient",
+    "/run/systemd/generator",
+    "/run/systemd/generator.early",
+    "/run/systemd/generator.late",
+    "/usr/local/lib/systemd/system",
+    "/usr/lib/systemd/system",
+    "/lib/systemd/system",
+    "/etc/systemd/system.attached",
+];
+
+/// Whether a drop-in directory of [`UNIT`] exists in any unit directory.
+pub fn overridden(w: &impl Watch) -> io::Result<bool> {
+    for dir in UNIT_DIRS {
+        let path = w.root().join(dir.trim_start_matches('/')).join(format!("{UNIT}.d"));
+        match std::fs::symlink_metadata(path) {
+            Ok(_) => return Ok(true),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(false)
 }
 
 /// Watch until SIGTERM: `Ok` after a clean last sample, else the alarm.
 pub fn watch(w: &impl Watch) -> Result<(), Alarm> {
+    if !matches!(overridden(w), Ok(false)) {
+        return Err(Alarm::Overridden);
+    }
     let text = std::fs::read_to_string(w.root().join(disk::BASELINE.trim_start_matches('/')));
     let base = baseline(&text.map_err(|_| Alarm::Unread)?).map_err(|_| Alarm::Unread)?;
     let sys = Sysfs { root: w.root().join("sys") };
-    let mut seen =
-        judge(&base, &Seen::start(&base), &sample(&sys, &base, 0).map_err(|_| Alarm::Unread)?)?;
+    let (mut seen, _) = sample(&sys, &base, Seen::start(&base))?;
     w.notify("READY=1").map_err(|_| Alarm::Unread)?;
-    let mut tick = 0;
     loop {
-        tick += 1;
         let term = w.wait_term(TICK).map_err(|_| Alarm::Unread)?;
-        let now = sample(&sys, &base, tick).map_err(|_| Alarm::Unread)?;
-        seen = judge(&base, &seen, &now)?;
+        let (judged, now) = sample(&sys, &base, seen)?;
+        seen = judged;
         if term {
-            return last(&sys, &base, seen, now, tick);
+            return last(&sys, &base, seen, now);
         }
         w.notify("WATCHDOG=1").map_err(|_| Alarm::Unread)?;
     }
 }
 
-/// The end: `now` judged, and read again until a quiet one, for at most
-/// [`LAST_WAIT`]; every read is judged.
-fn last(
-    sys: &Sysfs,
-    base: &Baseline,
-    mut seen: Seen,
-    mut now: Sample,
-    tick: u64,
-) -> Result<(), Alarm> {
+/// The end: `now`, and reads after it, each judged, until a clean one, for
+/// at most [`LAST_WAIT`].
+fn last(sys: &Sysfs, base: &Baseline, mut seen: Seen, mut now: Sample) -> Result<(), Alarm> {
     let tries = LAST_WAIT.as_millis() / LAST_PAUSE.as_millis();
     for _ in 0..tries {
-        if now.quiet() {
+        if now.clean(base) {
             return Ok(());
         }
         std::thread::sleep(LAST_PAUSE);
-        now = read(sys, base, tick).map_err(|_| Alarm::Unread)?;
+        now = read(sys, base).map_err(|_| Alarm::Unread)?;
         seen = judge(base, &seen, &now)?;
     }
-    if now.quiet() { Ok(()) } else { Err(Alarm::Stalled) }
+    if now.clean(base) { Ok(()) } else { Err(Alarm::Stalled) }
 }
 
 /// The tripwire's console line for `alarm`.

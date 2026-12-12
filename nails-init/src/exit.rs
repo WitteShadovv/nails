@@ -88,6 +88,9 @@ pub enum Why {
     /// for good: another layout, or other first bytes. A disk that is
     /// slow to come is [`Why::NoDisk`].
     Mismatch,
+    /// The kernel is older than 6.3, where a device-mapper device counts a
+    /// write at its submission and the tripwire's rule does not hold.
+    Kernel,
 }
 
 impl Why {
@@ -115,6 +118,7 @@ impl Why {
             Why::Panic => 19,
             Why::Storage => 20,
             Why::Mismatch => 21,
+            Why::Kernel => 22,
         }
     }
 }

@@ -86,6 +86,9 @@ TRIPWIRE = "nails-tripwire.service"
 #: tripwire's one-second sample, its sync of at most one second, and slack
 #: for the backdoor's and QMP's round trips.
 BREACH_POWER_OFF = 3.0
+#: The tripwire's alarm line, and the alarm a breach must give (an excess).
+TRIPWIRE_LINE = re.compile(r"nails-init: tripwire (\d+(?:\.\d+)?)")
+BREACH_ALARM = "5"
 #: A hard NFS mount of the guest's own export, a tmpfs, holding dirty pages
 #: after its server became unreachable: nothing reaches a disk, and no sync
 #: returns. NFSv3 with no locks, so no grace period holds the writes. The
@@ -520,12 +523,21 @@ def _session(
             if out != f"{op} errno=0 at={step}":
                 run.fail(f"breach: {command} printed {out!r}")
         # Detached: the power-off may cut the shell.
-        machine.execute(f"(kill -CONT {shlex.quote(pid)}) </dev/null >/dev/null 2>&1 &", check_return=False)
+        machine.execute(
+            f"(kill -CONT {shlex.quote(pid)}) </dev/null >/dev/null 2>&1 &",
+            check_return=False,
+        )
         try:
             window.wait_for_power_off(qmp, timeout=BREACH_POWER_OFF)
-            return
         except TimeoutError:
-            run.fail(f"tripwire: no power-off within {BREACH_POWER_OFF} s of the breach")
+            run.fail(
+                f"tripwire: no power-off within {BREACH_POWER_OFF} s of the breach"
+            )
+        else:
+            alarms = tripwire_alarms(_console_after_power_off(machine))
+            if alarms != [BREACH_ALARM]:
+                run.fail(f"tripwire: the breach gave {alarms}, not [{BREACH_ALARM!r}]")
+            return
     if cell.hung_mount:
         for command in HUNG_MOUNT:
             machine.succeed(command)
@@ -540,6 +552,20 @@ def _session(
         check_return=False,
     )
     window.wait_for_power_off(qmp, timeout=power_off_bound(cell))
+    alarms = tripwire_alarms(_console_after_power_off(machine))
+    if alarms:
+        run.fail(f"tripwire: alarms {alarms} in a session with no breach")
+
+
+def _console_after_power_off(machine: Any) -> str:
+    """The console log once the guest's last lines reached the driver."""
+    machine.sleep(1)
+    return str(machine.get_console_log())
+
+
+def tripwire_alarms(console: str) -> list[str]:
+    """The tripwire's alarm numbers in the console log, in order."""
+    return TRIPWIRE_LINE.findall(console)
 
 
 def _overlays(qemu_img: str, images: dict[str, str], work: Path) -> dict[str, Path]:

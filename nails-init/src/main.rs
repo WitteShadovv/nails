@@ -224,6 +224,9 @@ fn facts() -> Facts {
     Facts {
         pid: raw(rustix::process::getpid()),
         ppid: rustix::process::getppid().map_or(0, raw),
+        unit: ["INVOCATION_ID", "NOTIFY_SOCKET"]
+            .iter()
+            .all(|name| std::env::var_os(name).is_some()),
         shutdown: matches!(comm, Ok(comm) if guard::is_shutdown(&comm)),
         root: rustix::fs::statfs("/").ok().map(|fs| fs.f_type),
         no_sysroot: matches!(no_sysroot, Err(e) if e.kind() == io::ErrorKind::NotFound),
