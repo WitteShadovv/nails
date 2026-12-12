@@ -3,9 +3,15 @@
 #
 # Coverage-guided fuzz targets (cargo-fuzz, libFuzzer) for the parsers that
 # read text and data NAILS does not control: the kernel's and libmount's mount
-# tables, a decoy's fstab, crypttab, os-release, systemd configuration and
-# NixOS configuration, udev's records, and raw disks. docs/testing-strategy.md
-# says how to run a target; .clusterfuzzlite/ builds them for CI.
+# tables, the kernel's compressed config, a decoy's fstab, crypttab, os-release,
+# package databases, the rows of its Nix store database the forensic oracle
+# reads, systemd units and configuration, display-manager and NixOS
+# configuration, apt's configuration, udev's records, raw disks, the
+# requests a window sends the engine's root helper, the time zone files and
+# timestamps NAILS reads, and the configuration the kexec entry hands to its
+# RAM disk.
+# docs/testing-strategy.md says how to run a target; .clusterfuzzlite/ builds
+# them for CI.
 #
 # This crate is its own workspace, outside the NAILS one: `just check` checks
 # its formatting only, and clippy, cargo-deny and the release build never see it
@@ -25,12 +31,21 @@ cargo-fuzz = true
 libfuzzer-sys = "0.4"
 # The anonymous in-memory file the raw-disk targets read from.
 rustix = { version = "1", features = ["fs"] }
+# The window protocol, whose request decoder the helper_request target reads.
+nails-api = { path = "../nails-api" }
 nails-base = { path = "../nails-base", features = ["test-support"] }
 nails-core = { path = "../nails-core" }
+# The kexec entry's configuration format, which the nails_conf target reads.
+nails-fence = { path = "../nails-fence" }
 nails-forensics = { path = "../nails-forensics" }
+nails-oracle = { path = "../nails-oracle" }
 nails-platform = { path = "../nails-platform" }
 nails-session = { path = "../nails-session" }
 nails-teardown = { path = "../nails-teardown" }
+# The model of a Nix store database row the nix_db target reads a dump with.
+serde_json = "1.0"
+# The strict reading of nails.toml the config_edit target compares an edit by.
+toml = "1.1"
 
 # The lint policy of the workspace (Cargo.toml's [workspace.lints]), which a
 # workspace of its own does not inherit: no unsafe code.
@@ -83,6 +98,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "config_edit"
+path = "fuzz_targets/config_edit.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "disk_layout"
 path = "fuzz_targets/disk_layout.rs"
 test = false
@@ -103,6 +125,125 @@ test = false
 doc = false
 bench = false
 
+[[bin]]
+name = "cryptsetup_version"
+path = "fuzz_targets/cryptsetup_version.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "kernel_config_gzip"
+path = "fuzz_targets/kernel_config_gzip.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "autologin"
+path = "fuzz_targets/autologin.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "nix_db"
+path = "fuzz_targets/nix_db.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "dpkg_status"
+path = "fuzz_targets/dpkg_status.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "apt_conf"
+path = "fuzz_targets/apt_conf.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "pacman_local"
+path = "fuzz_targets/pacman_local.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "package_drift"
+path = "fuzz_targets/package_drift.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "unit_file"
+path = "fuzz_targets/unit_file.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "unit_name"
+path = "fuzz_targets/unit_name.rs"
+test = false
+doc = false
+bench = false
+
 # Line numbers in a crash's stack trace.
 [profile.release]
 debug = 1
+
+[[bin]]
+name = "rpmdb"
+path = "fuzz_targets/rpmdb.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "helper_request"
+path = "fuzz_targets/helper_request.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "udev_label"
+path = "fuzz_targets/udev_label.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "udev_partition_entry"
+path = "fuzz_targets/udev_partition_entry.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "exec_command"
+path = "fuzz_targets/exec_command.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "time_text"
+path = "fuzz_targets/time_text.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "nails_conf"
+path = "fuzz_targets/nails_conf.rs"
+test = false
+doc = false
+bench = false

@@ -6,9 +6,10 @@
 //!
 //! The check reports the [`HostProfile`] that detection gathered once for the
 //! run, so `check` and activation name the same host. It passes with the
-//! host's name (`Ubuntu 24.04`), warns on a Debian or Ubuntu release NAILS
-//! admits but has not been tested on, and fails on a host NAILS refuses, with
-//! the reason activation refuses it with.
+//! host's name (`Ubuntu 24.04`, or `Fedora 44 Cloud` where the edition is
+//! gated too), warns on a host NAILS admits but has not been tested on (its
+//! release, its edition, or a derivative) or that carries a known issue, and
+//! fails on a host NAILS refuses, with the reason activation refuses it with.
 
 use super::super::{CheckResult, PreFlightCheck};
 use crate::platform::HostProfile;
@@ -74,7 +75,6 @@ mod tests {
         // passing clean; it is checked on its own below.
         for (os_release, name) in [
             ("ID=ubuntu\nVERSION_ID=\"24.04\"\n", "Ubuntu 24.04"),
-            ("ID=ubuntu\nVERSION_ID=\"26.10\"\n", "Ubuntu 26.10"),
             ("ID=debian\nVERSION_ID=\"13\"\n", "Debian 13"),
             ("ID=nixos\nVERSION_ID=\"26.05\"\n", "NixOS 26.05"),
         ] {
@@ -105,31 +105,63 @@ mod tests {
 
     #[test]
     fn an_untested_ubuntu_release_warns_and_does_not_fail() {
-        let result = run_on("ID=ubuntu\nID_LIKE=debian\nVERSION_ID=\"28.04\"\n");
-        assert!(result.is_warn(), "{result:?}");
-        assert!(
-            result.message().starts_with(
-                "Ubuntu 28.04 is not a release NAILS has been tested on \
-                 (tested: Ubuntu 24.04, 26.04 and 26.10)."
-            ),
-            "{result:?}"
-        );
+        // 26.10 among them: no run of NAILS on it has passed yet.
+        for release in ["26.10", "28.04"] {
+            let result = run_on(&format!(
+                "ID=ubuntu\nID_LIKE=debian\nVERSION_ID=\"{release}\"\n"
+            ));
+            assert!(result.is_warn(), "{result:?}");
+            assert!(
+                result.message().starts_with(&format!(
+                    "Ubuntu {release} is not a release NAILS has been tested on \
+                     (tested: Ubuntu 24.04 and 26.04)."
+                )),
+                "{result:?}"
+            );
+        }
     }
 
     #[test]
     fn a_refused_host_fails_with_the_reason_activation_gives() {
-        let result = run_on("ID=fedora\nVERSION_ID=44\n");
+        let result = run_on("ID=arch\nBUILD_ID=rolling\n");
         assert!(result.is_fail(), "{result:?}");
         assert!(
             result
                 .message()
-                .starts_with("Fedora is not yet a validated platform"),
+                .starts_with("Arch is not yet a validated platform"),
             "{result:?}"
         );
 
         let result = run_on("ID=ubuntu\nID_LIKE=debian\nVERSION_ID=\"22.04\"\n");
         assert!(result.is_fail(), "{result:?}");
         assert!(result.message().contains("(Ubuntu 24.04)"), "{result:?}");
+    }
+
+    #[test]
+    fn a_tested_edition_passes_naming_it() {
+        let mut profile = FakePlatform::fhs().host_profile();
+        profile.id = Some("fedora".to_string());
+        profile.version_id = Some("44".to_string());
+        profile.variant_id = Some("cloud".to_string());
+        let result = judge(&profile);
+        assert!(result.is_pass(), "{result:?}");
+        assert_eq!(result.message(), "Fedora 44 Cloud");
+
+        let result = run_on("ID=fedora\nVERSION_ID=45\nVARIANT_ID=cloud\n");
+        assert!(result.is_pass(), "{result:?}");
+        assert_eq!(result.message(), "Fedora 45 Cloud");
+    }
+
+    #[test]
+    fn a_desktop_edition_of_fedora_warns_naming_it() {
+        let result = run_on("ID=fedora\nVERSION_ID=44\nVARIANT_ID=workstation\n");
+        assert!(result.is_warn(), "{result:?}");
+        assert!(
+            result
+                .message()
+                .starts_with("Fedora 44 Workstation is not an edition NAILS has been tested on"),
+            "{result:?}"
+        );
     }
 
     #[test]

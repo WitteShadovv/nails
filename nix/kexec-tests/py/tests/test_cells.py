@@ -1,0 +1,295 @@
+"""The fence lane's cells: the table, the start command and the expectations."""
+
+from __future__ import annotations
+
+import copy
+import json
+import shlex
+import unittest
+from typing import Any
+
+from nails_kexec import attacks, cells, layout
+
+LAYOUT = layout.load()
+RAW: dict[str, Any] = json.loads(cells.CELLS.read_text(encoding="utf-8"))
+
+
+class TableTest(unittest.TestCase):
+    def test_the_checked_in_cells_hold(self) -> None:
+        lane = cells.load(LAYOUT)
+        kinds = sorted(c.kind for c in lane.cells.values())
+        self.assertEqual(kinds.count("cell"), 7)
+        self.assertEqual(kinds.count("stop"), 9)
+        self.assertEqual(kinds.count("end"), 10)
+
+    def test_every_end_row_has_its_cell(self) -> None:
+        lane = cells.load(LAYOUT)
+        ends = {a.name for a in attacks.ATTACKS if a.kind == "end"}
+        used = [c.end_row for c in lane.cells.values() if c.kind == "end"]
+        self.assertEqual(sorted(used), sorted(ends))
+
+    def test_names_start_with_the_strict_prefix_of_the_runner(self) -> None:
+        # ci/e2e/run.py keeps every test named kexec-* under the strict rule.
+        for name in cells.load(LAYOUT).cells:
+            self.assertTrue(name.startswith("kexec-"), name)
+
+    def test_the_command_line_constant_and_the_output_word(self) -> None:
+        lane = cells.load(LAYOUT)
+        f1 = lane.cells["kexec-fence-f1"]
+        line = cells.cmdline(lane, f1)
+        self.assertTrue(line.startswith("efi=noruntime erst_disable init_on_free=1 "))
+        self.assertIn(" raid=noautodetect ", line)
+        self.assertIn(" systemd.restore_state=0 pstore.backend=none ", line)
+        self.assertTrue(
+            line.endswith(
+                " panic=0 oops=panic intel_iommu=on iommu.passthrough=0"
+                " iommu.strict=1 module_blacklist=nvidia,nvidia_drm,"
+                "nvidia_modeset,nvidia_uvm,nouveau,firmware_attributes_class,"
+                "gsmi,nvme,vmd console=ttyS0"
+            )
+        )
+        # An NVMe hidden drive keeps only the VMD driver from loading.
+        f2 = lane.cells["kexec-fence-f2"]
+        self.assertEqual(cells.storage(f2), ",vmd")
+        self.assertIn(",gsmi,vmd console=ttyS0", cells.cmdline(lane, f2))
+        # A stop with no hidden drive takes the form of the drive it boots.
+        self.assertEqual(cells.storage(lane.cells["kexec-fence-w1"]), ",nvme,vmd")
+        self.assertEqual(cells.pstore(lane), "none")
+        w5 = lane.cells["kexec-fence-w5"]
+        self.assertTrue(
+            cells.cmdline(lane, w5).endswith(",nvme,vmd nails.extra=1 console=ttyS0")
+        )
+
+    def test_bad_cells_are_refused(self) -> None:
+        def bad(change: Any) -> None:
+            raw = copy.deepcopy(RAW)
+            change(raw)
+            with self.assertRaises((ValueError, KeyError)):
+                cells.parse(raw, LAYOUT)
+
+        f1 = lambda raw: raw["cells"]["kexec-fence-f1"]  # noqa: E731
+        bad(lambda raw: f1(raw).update(kernel="lts-old"))
+        bad(lambda raw: f1(raw).update(stack="luks3"))
+        bad(lambda raw: f1(raw)["drives"][0].update(bus="ide"))
+        bad(lambda raw: f1(raw)["drives"][0].update(hidden=False))
+        bad(lambda raw: f1(raw)["drives"].append(dict(f1(raw)["drives"][0])))
+        bad(lambda raw: f1(raw).update(required=["made-up"]))
+        bad(lambda raw: f1(raw).update(required=["end-reboot"]))
+        bad(lambda raw: raw["cells"].update({"fence-f9": f1(raw)}))
+        bad(lambda raw: raw["stops"]["kexec-fence-w2"].update(stop="other"))
+        bad(
+            lambda raw: raw["stops"]["kexec-fence-w2"].update(
+                drives=raw["stops"]["kexec-fence-w1"]["drives"]
+            )
+        )
+        bad(lambda raw: raw["ends"]["kexec-fence-e1"].update(end="hidden-disk-read"))
+        # Only a decoy drive whose chain the lane names may be early, and an
+        # NVMe one never: its driver is the one the storage form keeps out.
+        f4 = lambda raw: raw["cells"]["kexec-fence-f4"]  # noqa: E731
+        bad(lambda raw: f4(raw)["drives"][0].update(early=True))
+        bad(lambda raw: f4(raw)["drives"][1].update(bus="nvme"))
+        bad(lambda raw: raw["modules"].pop("virtio-scsi"))
+
+
+class NewCellsTest(unittest.TestCase):
+    def test_the_second_disk_layout_a_usb_hidden_disk_beside_an_unbound_nvme_decoy(
+        self,
+    ) -> None:
+        lane = cells.load(LAYOUT)
+        f6 = lane.cells["kexec-fence-f6"]
+        self.assertEqual([d.bus for d in f6.drives], ["usb", "nvme"])
+        self.assertFalse(cells.nvme_bound(f6))
+        self.assertIn(",gsmi,nvme,vmd ", cells.cmdline(lane, f6))
+        argv = shlex.split(
+            cells.start_command(lane, f6, "q", "k", "i", {"hidden": "h", "decoy": "d"})
+        )
+        self.assertIn("qemu-xhci,id=xhci0", argv)
+        self.assertIn("usb-storage,drive=hidden,bus=xhci0.0,serial=hidden", argv)
+        self.assertEqual(
+            cells.modules(lane, f6)[1:4], ("xhci_pci", "usb_storage", "sd_mod")
+        )
+
+    def test_the_serpent_cell_boots_without_aes_ni_or_avx_and_lists_every_provider(
+        self,
+    ) -> None:
+        lane = cells.load(LAYOUT)
+        f7 = lane.cells["kexec-fence-f7"]
+        argv = shlex.split(
+            cells.start_command(lane, f7, "q", "k", "i", {"hidden": "h"})
+        )
+        self.assertEqual(argv[argv.index("-cpu") + 1], "qemu64")
+        modules = cells.modules(lane, f7)
+        for provider in (
+            "serpent_generic",
+            "serpent_sse2_x86_64",
+            "serpent_avx_x86_64",
+            "serpent_avx2",
+        ):
+            self.assertIn(provider, modules)
+        f1 = lane.cells["kexec-fence-f1"]
+        self.assertNotIn("serpent_generic", cells.modules(lane, f1))
+        self.assertEqual(f1.cpu, "max")
+
+    def test_w9_stops_on_two_controllers_and_e10_waits_for_its_jobs(self) -> None:
+        lane = cells.load(LAYOUT)
+        w9 = lane.cells["kexec-fence-w9"]
+        self.assertTrue(cells.nvme_bound(w9))
+        self.assertEqual(cells.STOP_LINES[w9.stop], "20")
+        e10 = lane.cells["kexec-fence-e10"]
+        self.assertTrue(e10.jobs)
+        self.assertEqual(e10.end_row, "end-poweroff-hung")
+        self.assertFalse(lane.cells["kexec-fence-e1"].jobs)
+
+    def test_an_unknown_processor_is_refused(self) -> None:
+        raw = copy.deepcopy(RAW)
+        raw["cells"]["kexec-fence-f7"]["cpu"] = "pentium"
+        with self.assertRaises(ValueError):
+            cells.parse(raw, LAYOUT)
+
+
+class ExpectTest(unittest.TestCase):
+    def test_a_cell_is_judged_by_its_hidden_drive_s_data_area_and_breach(self) -> None:
+        lane = cells.load(LAYOUT)
+        expect = cells.expect(lane.cells["kexec-fence-f1"], LAYOUT)
+        self.assertEqual(expect.hidden_drive, "hidden")
+        self.assertEqual(expect.extent, LAYOUT.data_area("shared", "luks2"))
+        self.assertEqual(expect.breach, LAYOUT.breach_sectors("shared", "luks2"))
+        self.assertTrue(expect.reaches_hidden)
+        f2 = cells.expect(lane.cells["kexec-fence-f2"], LAYOUT)
+        self.assertEqual(f2.extent, LAYOUT.data_area("whole", "plain"))
+
+    def test_a_stop_writes_nothing_and_w7_halts_in_the_panic(self) -> None:
+        lane = cells.load(LAYOUT)
+        w2 = cells.expect(lane.cells["kexec-fence-w2"], LAYOUT)
+        self.assertFalse(w2.reaches_hidden)
+        self.assertIsNone(w2.breach)
+        self.assertEqual(w2.end, "guest-shutdown")
+        self.assertEqual(
+            cells.expect(lane.cells["kexec-fence-w7"], LAYOUT).end, "panic"
+        )
+        w1 = cells.expect(lane.cells["kexec-fence-w1"], LAYOUT)
+        self.assertEqual(w1.hidden_drive, "")
+
+
+class F4Test(unittest.TestCase):
+    def test_the_scsi_decoy_is_bound_before_the_fence_and_the_usb_disk_after(
+        self,
+    ) -> None:
+        lane = cells.load(LAYOUT)
+        f4 = lane.cells["kexec-fence-f4"]
+        self.assertEqual(
+            [d.bus for d in f4.drives], ["virtio-blk", "virtio-scsi", "usb"]
+        )
+        self.assertEqual([d.early for d in f4.drives], [False, True, False])
+        modules = cells.modules(lane, f4)
+        # The initrd binds the hidden disk and the SCSI decoy, never the USB
+        # disk, whose driver only the hidden system loads.
+        self.assertEqual(
+            modules[1:5], ("virtio_pci", "virtio_blk", "virtio_scsi", "sd_mod")
+        )
+        self.assertNotIn("usb_storage", modules)
+        self.assertNotIn(
+            "virtio_scsi", cells.modules(lane, lane.cells["kexec-fence-f1"])
+        )
+        self.assertEqual(
+            cells.guest_nodes(f4),
+            {"hidden": "/dev/vda", "decoy": "/dev/sda", "late": "/dev/sdb"},
+        )
+        self.assertEqual(cells.storage(f4), ",nvme,vmd")
+        for row in (
+            "other-disk",
+            "sg-write",
+            "sd-sgio-write",
+            "late-disk",
+            "late-node",
+        ):
+            self.assertIn(row, f4.required)
+
+
+class StartTest(unittest.TestCase):
+    def test_the_start_command_names_every_drive_with_unmap_and_pauses(self) -> None:
+        lane = cells.load(LAYOUT)
+        f4 = lane.cells["kexec-fence-f4"]
+        command = cells.start_command(
+            lane,
+            f4,
+            "qemu-system-x86_64",
+            "/k/bzImage",
+            "/i/initrd",
+            {
+                "hidden": "/s/hidden.qcow2",
+                "decoy": "/s/decoy.qcow2",
+                "late": "/s/late.qcow2",
+            },
+        )
+        argv = shlex.split(command)
+        self.assertEqual(argv[argv.index("-action") + 1], "shutdown=pause")
+        self.assertIn("-nodefaults", argv)
+        self.assertEqual(argv[argv.index("-append") + 1], cells.cmdline(lane, f4))
+        drives = [argv[i + 1] for i, a in enumerate(argv) if a == "-drive"]
+        self.assertEqual(
+            drives,
+            [
+                "file=/s/hidden.qcow2,if=none,id=hidden,format=qcow2,discard=unmap",
+                "file=/s/decoy.qcow2,if=none,id=decoy,format=qcow2,discard=unmap",
+                "file=/s/late.qcow2,if=none,id=late,format=qcow2,discard=unmap",
+            ],
+        )
+        self.assertIn("scsi-hd,drive=decoy,bus=scsi1.0,serial=decoy", argv)
+        self.assertIn("usb-storage,drive=late,bus=xhci2.0,serial=late", argv)
+        self.assertNotIn("snapshot", command)
+        self.assertNotIn("-S", argv)
+        held = cells.start_command(
+            lane,
+            f4,
+            "q",
+            "k",
+            "i",
+            {"hidden": "h", "decoy": "d", "late": "l"},
+            paused=True,
+        )
+        self.assertIn("-S", shlex.split(held))
+
+    def test_guest_nodes(self) -> None:
+        lane = cells.load(LAYOUT)
+        # A decoy NVMe drive under a form that keeps the NVMe driver from
+        # loading has no node at all, and a USB disk is a SCSI disk.
+        self.assertEqual(
+            cells.guest_nodes(lane.cells["kexec-fence-f6"]), {"hidden": "/dev/sda"}
+        )
+        self.assertEqual(
+            cells.guest_nodes(lane.cells["kexec-fence-f3"]), {"hidden": "/dev/nvme0n1"}
+        )
+        self.assertEqual(
+            cells.guest_nodes(lane.cells["kexec-fence-w9"]),
+            {"hidden": "/dev/nvme0n1", "decoy": "/dev/nvme1n1"},
+        )
+        self.assertEqual(
+            cells.guest_nodes(lane.cells["kexec-fence-f2"]), {"hidden": "/dev/nvme0n1"}
+        )
+        self.assertEqual(
+            cells.guest_nodes(lane.cells["kexec-fence-f5"]), {"hidden": "/dev/mmcblk0"}
+        )
+        self.assertEqual(cells.partition_node("/dev/vda", 2), "/dev/vda2")
+        self.assertEqual(cells.partition_node("/dev/nvme0n1", 1), "/dev/nvme0n1p1")
+
+    def test_the_initrd_loads_zram_first_then_the_hidden_drive_s_chain(self) -> None:
+        lane = cells.load(LAYOUT)
+        self.assertEqual(
+            cells.modules(lane, lane.cells["kexec-fence-f2"]),
+            (
+                "zram",
+                "nvme",
+                "cbc",
+                "aes_generic|aes",
+                "dm_mod",
+                "dm_crypt",
+                "xts",
+                "crc32c_generic|crc32c_cryptoapi",
+                "ext4",
+            ),
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()

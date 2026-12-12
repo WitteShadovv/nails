@@ -12,15 +12,33 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from collections.abc import Iterator
 from pathlib import Path
 from unittest import mock
 
-from ci.e2e import evaluate, run
+from ci.e2e import evaluate, plan, run
 from ci.e2e.metadata import Metadata
 
 DRV_TO_TEST = {"/nix/store/a.drv": "a", "/nix/store/b.drv": "b"}
+
+
+def _running(pid: int, wait: float = 5.0) -> bool:
+    """Whether a process is still alive (not gone, and not a zombie) after
+    up to ``wait`` seconds."""
+    deadline = time.monotonic() + wait
+    while True:
+        try:
+            stat = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8")
+        except OSError:
+            return False
+        # The state follows the command name, which is in parentheses.
+        if stat.rpartition(")")[2].split()[0] == "Z":
+            return False
+        if time.monotonic() > deadline:
+            return True
+        time.sleep(0.1)
 REPO_ROOT = Path(__file__).resolve().parents[2]
 E2E_ROOT = REPO_ROOT / "nix" / "e2e-tests"
 # A Nix identifier, such as a node name.
@@ -40,18 +58,18 @@ def e2e_sources() -> list[Path]:
 
 
 def node_names_in(text: str, shown: object) -> Iterator[str]:
-    """The VM node names one E2E source statically defines, in order.
+    """The VM node names one E2E source defines, in order.
 
     A node is named as ``nodes.<name>`` or as a key of a ``nodes = {`` block,
     one per line two spaces deeper than the block (nixfmt layout). The block
-    runs to its closing brace, dedented to the block's own indent, whether that
-    ends the statement (``};``), stands alone, or is merged onto with ``//``.
+    runs to its closing brace, dedented to the block's own indent, which must
+    end the statement (``};``).
 
-    An attrset merged on with ``//`` -- ``builtins.listToAttrs (map (name:
-    {...}) names)`` in the soak lane -- builds its nodes at eval time, so it has
-    no static key in the literal and is not scanned. Any other ``nodes =``, or
-    any unrecognised entry at a key's depth, raises rather than hide a node;
-    ``shown`` names the file in that error.
+    Every node must be named in the literal: a block merged with another
+    attrset (``} // builtins.listToAttrs ...``) builds nodes at eval time,
+    whose names no text scan can read, so it raises, as does any other
+    ``nodes =`` and any unrecognised entry at a key's depth, rather than let a
+    node past the socket budget unseen; ``shown`` names the file in the error.
     """
     for match in re.finditer(rf"\bnodes\.({NIX_NAME})", text):
         yield match[1]
@@ -61,6 +79,11 @@ def node_names_in(text: str, shown: object) -> Iterator[str]:
             raise AssertionError(f"{shown}: unrecognised {block[0].strip()!r}")
         for line in text[block.end() :].splitlines():
             if line.startswith(f"{indent}}}"):
+                if line.strip() != "};":
+                    raise AssertionError(
+                        f"{shown}: the nodes block ends in {line.strip()!r}, "
+                        "not '};': name every node in the literal"
+                    )
                 break
             if len(line) - len(line.lstrip()) != len(indent) + 2:
                 continue
@@ -101,10 +124,11 @@ class DurationParserTest(unittest.TestCase):
         lines = [
             '@nix {"action":"start","type":105,"id":1,"fields":["/nix/store/a.drv"]}',
         ]
+        # Timed up to the end of the stream.
         outcomes = run.durations_from_internal_json(
-            lines, DRV_TO_TEST, iter([0.0]).__next__
+            lines, DRV_TO_TEST, iter([0.0, 42.0]).__next__
         )
-        self.assertEqual(outcomes, {"a": run.TestOutcome("fail", 0)})
+        self.assertEqual(outcomes, {"a": run.TestOutcome("fail", 42)})
 
     def test_unknown_derivations_and_other_activities_are_ignored(self) -> None:
         lines = [
@@ -148,15 +172,26 @@ class LiveTimingTest(unittest.TestCase):
         ):
             # Ten seconds pass between two lines. Lines read to the end before
             # any was parsed would all carry the time of the last one.
-            status, outcomes = run._build_once(
+            attempt = run._build_once(
                 ["a", "b"], DRV_TO_TEST, None, lambda: arrived * 10.0
             )
-        self.assertEqual(status, 0)
+        self.assertEqual(attempt.status, 0)
         self.assertEqual(
-            outcomes,
+            attempt.outcomes,
             {"a": run.TestOutcome("pass", 20), "b": run.TestOutcome("pass", 30)},
         )
-        self.assertEqual(stderr.getvalue(), "error: a warning of b\n")
+        self.assertFalse(attempt.stopped)
+        # Each test's start and finish, and nix's own errors and warnings.
+        self.assertEqual(
+            stderr.getvalue().splitlines(),
+            [
+                "a: started",
+                "b: started",
+                "a: finished after 20s",
+                "error: a warning of b",
+                "b: finished after 30s",
+            ],
+        )
 
 
 class WriteDurationsTest(unittest.TestCase):
@@ -182,6 +217,21 @@ class WriteDurationsTest(unittest.TestCase):
             ],
         )
 
+    def test_a_test_out_of_time_or_never_run_says_so(self) -> None:
+        path = self.tmp / "e2e-durations.json"
+        outcomes = {
+            "h": run.TestOutcome("fail", 750, timed_out=True),
+            "q": run.TestOutcome("fail", 0, not_run=True),
+        }
+        run.write_durations(path, ["h", "q"], outcomes)
+        self.assertEqual(
+            [json.loads(line) for line in path.read_text().splitlines()],
+            [
+                {"test": "h", "result": "fail", "seconds": 750, "timed_out": True},
+                {"test": "q", "result": "fail", "seconds": 0, "not_run": True},
+            ],
+        )
+
 
 class RunBuildTest(unittest.TestCase):
     """run_build against a stand-in `nix` that serves drvPaths and build logs."""
@@ -198,7 +248,9 @@ class RunBuildTest(unittest.TestCase):
             # The interpreter running these tests, by its path: the hermetic Nix
             # build sandbox the ci-python check runs in has no /usr/bin/env.
             f"#!{sys.executable}\n"
-            "import json, os, sys\n"
+            "import json, os, sys, time\n"
+            "def emit(payload):\n"
+            "    print('@nix ' + json.dumps(payload), file=sys.stderr, flush=True)\n"
             "args = sys.argv[1:]\n"
             "if args[0] == 'eval':\n"
             "    expression = args[args.index('--apply') + 1]\n"
@@ -217,11 +269,23 @@ class RunBuildTest(unittest.TestCase):
             "            if name in served:\n"
             "                continue\n"
             "            ident += 1\n"
-            "            start = {'action': 'start', 'type': 105, 'id': ident,\n"
-            "                     'fields': [drv]}\n"
-            "            print('@nix ' + json.dumps(start), file=sys.stderr)\n"
-            "            stop = {'action': 'stop', 'id': ident}\n"
-            "            print('@nix ' + json.dumps(stop), file=sys.stderr)\n",
+            "            emit({'action': 'start', 'type': 105, 'id': ident,\n"
+            "                  'fields': [drv]})\n"
+            "            emit({'action': 'result', 'type': 101, 'id': ident,\n"
+            "                  'fields': [name + ' logged this']})\n"
+            # A test FAKE_NIX_ORACLE names logs a block-write oracle verdict.
+            "            if name in os.environ.get('FAKE_NIX_ORACLE', '').split():\n"
+            "                line = 'machine: block-write oracle verdict: x'\n"
+            "                emit({'action': 'result', 'type': 101, 'id': ident,\n"
+            "                      'fields': [line]})\n"
+            # The test FAKE_NIX_HANG names never finishes: the build waits
+            # until it is stopped, and the tests after it never start.
+            "            if name == os.environ.get('FAKE_NIX_HANG'):\n"
+            "                time.sleep(60)\n"
+            "            emit({'action': 'stop', 'id': ident})\n"
+            # FAKE_NIX_FAIL fails the build, as a failed test does.
+            "    if os.environ.get('FAKE_NIX_FAIL'):\n"
+            "        sys.exit(1)\n",
             encoding="utf-8",
         )
         fake.chmod(0o755)
@@ -295,6 +359,236 @@ class RunBuildTest(unittest.TestCase):
             self.assertEqual(records[0]["result"], "pass")
             self.assertEqual(records[1]["result"], "fail" if require_boot else "pass")
             self.assertEqual(records[1].get("not_booted", False), require_boot)
+
+
+    def environ(self, **extra: str) -> dict[str, str]:
+        return {
+            **os.environ,
+            "PATH": f"{self.bin_dir}{os.pathsep}{os.environ.get('PATH', '')}",
+            "FAKE_NIX_LOG": str(self.log),
+            **extra,
+        }
+
+    def test_the_log_of_a_failed_test_is_kept_as_it_was_built(self) -> None:
+        logs = self.tmp / "logs"
+        with (
+            mock.patch.dict(os.environ, self.environ(FAKE_NIX_FAIL="1"), clear=True),
+            mock.patch.object(run, "missing_outputs", return_value=["verify"]),
+            contextlib.redirect_stderr(io.StringIO()),
+        ):
+            status = run.run_build(["basic-workflow", "verify"], log_dir=logs)
+        self.assertEqual(status, 1)
+        self.assertEqual(
+            (logs / "verify.log").read_text(encoding="utf-8"), "verify logged this\n"
+        )
+        # Passing logs are removed; only failures are worth uploading.
+        self.assertFalse((logs / "basic-workflow.log").exists())
+
+    def test_the_strict_oracle_report_of_a_passing_test_is_kept(self) -> None:
+        log = self.tmp / "kexec-f1.log"
+        log.write_text(
+            "machine: kexec oracle: strict\n"
+            "machine: booting\n"
+            "machine: kexec oracle: hidden data area: 210763776 bytes\n"
+            "machine: kexec oracle: verdict: pass\n",
+            encoding="utf-8",
+        )
+        kept = run.keep_oracle_report(log)
+        assert kept is not None
+        self.assertEqual(
+            kept.read_text(encoding="utf-8").splitlines(),
+            [
+                "machine: kexec oracle: strict",
+                "machine: kexec oracle: hidden data area: 210763776 bytes",
+                "machine: kexec oracle: verdict: pass",
+            ],
+        )
+
+    def test_the_oracle_report_of_a_passing_test_is_kept(self) -> None:
+        log = self.tmp / "t.log"
+        log.write_text(
+            "boot\n"
+            "machine: block-write oracle: a: switch: decoy drive drive1: 1 bytes\n"
+            "    sectors 0: the whole disk, ext4 blocks 0-0: superblock of group 0\n"
+            "machine: other\n    indented but not the oracle's\n"
+            "machine: block-write oracle verdict: no finding\n",
+            encoding="utf-8",
+        )
+        kept = run.keep_oracle_report(log)
+        assert kept is not None
+        self.assertEqual(kept.name, "t.block-writes.txt")
+        self.assertEqual(
+            kept.read_text(encoding="utf-8").splitlines(),
+            [
+                "machine: block-write oracle: a: switch: decoy drive drive1: 1 bytes",
+                "    sectors 0: the whole disk, ext4 blocks 0-0: superblock of group 0",
+                "machine: block-write oracle verdict: no finding",
+            ],
+        )
+        (self.tmp / "u.log").write_text("nothing\n", encoding="utf-8")
+        self.assertIsNone(run.keep_oracle_report(self.tmp / "u.log"))
+        self.assertIsNone(run.keep_oracle_report(self.tmp / "missing.log"))
+
+    def test_a_passing_build_keeps_the_oracle_report_of_its_log(self) -> None:
+        logs = self.tmp / "logs"
+        with (
+            mock.patch.dict(
+                os.environ, self.environ(FAKE_NIX_ORACLE="verify"), clear=True
+            ),
+            contextlib.redirect_stderr(io.StringIO()),
+        ):
+            status = run.run_build(["basic-workflow", "verify"], log_dir=logs)
+        self.assertEqual(status, 0)
+        self.assertFalse((logs / "verify.log").exists())
+        self.assertEqual(
+            (logs / "verify.block-writes.txt").read_text(encoding="utf-8"),
+            "machine: block-write oracle verdict: x\n",
+        )
+        self.assertFalse((logs / "basic-workflow.block-writes.txt").exists())
+
+    def test_a_pass_on_retry_keeps_the_log_of_the_attempt_that_failed(self) -> None:
+        logs = self.tmp / "logs"
+        with (
+            mock.patch.dict(os.environ, self.environ(FAKE_NIX_FAIL="1"), clear=True),
+            mock.patch.object(run, "missing_outputs", side_effect=[["verify"], []]),
+            contextlib.redirect_stderr(io.StringIO()) as stderr,
+        ):
+            status = run.run_build(
+                ["basic-workflow", "verify"], log_dir=logs, retries=1
+            )
+        self.assertEqual(status, 0, stderr.getvalue())
+        self.assertIn("FLAKY", stderr.getvalue())
+        # The failed attempt's log stays for the upload, beside nothing else:
+        # the passing attempts' logs are removed.
+        self.assertEqual(
+            sorted(log.name for log in logs.glob("*.log")), ["verify.attempt-1.log"]
+        )
+        self.assertEqual(
+            (logs / "verify.attempt-1.log").read_text(encoding="utf-8"),
+            "verify logged this\n",
+        )
+        self.assertIn("verify: the log of attempt 1 is kept", stderr.getvalue())
+
+    def test_the_time_limit_stops_a_hung_test_and_keeps_its_log(self) -> None:
+        logs = self.tmp / "logs"
+        durations = self.tmp / "durations.jsonl"
+        limit = run.TimeLimit(time.monotonic() + 1.0, 600)
+        with (
+            mock.patch.dict(
+                os.environ, self.environ(FAKE_NIX_HANG="verify"), clear=True
+            ),
+            mock.patch.object(run, "STOP_GRACE_SECONDS", 5),
+            mock.patch.object(
+                run, "missing_outputs", return_value=["verify", "lifecycle"]
+            ),
+            contextlib.redirect_stderr(io.StringIO()) as stderr,
+        ):
+            status = run.run_build(
+                ["basic-workflow", "verify", "lifecycle"],
+                durations_out=durations,
+                log_dir=logs,
+                retries=1,
+                limit=limit,
+            )
+        self.assertEqual(status, 1)
+        records = {
+            record["test"]: record
+            for record in map(json.loads, durations.read_text().splitlines())
+        }
+        self.assertEqual(records["basic-workflow"]["result"], "pass")
+        self.assertEqual(records["verify"]["result"], "fail")
+        self.assertTrue(records["verify"]["timed_out"])
+        self.assertTrue(records["lifecycle"]["not_run"])
+        # The hung test's log up to the stop, and nothing for the others.
+        self.assertEqual(
+            (logs / "verify.log").read_text(encoding="utf-8"), "verify logged this\n"
+        )
+        self.assertFalse((logs / "basic-workflow.log").exists())
+        self.assertFalse((logs / "lifecycle.log").exists())
+        # nix was told the test's share, and nothing was retried: the run was
+        # out of time.
+        (call,) = self.log.read_text(encoding="utf-8").splitlines()
+        self.assertIn("--timeout", call.split())
+        text = stderr.getvalue()
+        self.assertIn("verify: started", text)
+        self.assertIn("the run reached its time limit: stopping the build", text)
+        self.assertIn("verify ran out of time after", text)
+        self.assertIn("verify logged this", text)
+        self.assertIn("no time left to retry 2 failed test(s)", text)
+
+
+class FailureTest(unittest.TestCase):
+    """How run_build tells a test that failed from one that ran out of time."""
+
+    def test_a_build_still_running_at_the_stop_timed_out(self) -> None:
+        attempt = run._Attempt(
+            1, {"a": run.TestOutcome("fail", 30)}, unfinished={"a"}, stopped=True
+        )
+        self.assertEqual(
+            run._failure("a", attempt, None),
+            run.TestOutcome("fail", 30, timed_out=True),
+        )
+
+    def test_a_test_the_stop_kept_from_starting_was_not_run(self) -> None:
+        attempt = run._Attempt(1, {}, stopped=True)
+        self.assertEqual(
+            run._failure("a", attempt, None), run.TestOutcome("fail", 0, not_run=True)
+        )
+
+    def test_a_test_that_never_started_otherwise_failed(self) -> None:
+        # A dependency failed, so its build never started.
+        self.assertEqual(
+            run._failure("a", run._Attempt(1, {}), None), run.TestOutcome("fail", 0)
+        )
+
+    def test_a_build_nix_stopped_at_its_timeout_timed_out(self) -> None:
+        attempt = run._Attempt(101, {"a": run.TestOutcome("pass", 750)}, timeout=750)
+        self.assertTrue(run._failure("a", attempt, {"a": 900}).timed_out)
+
+    def test_a_driver_stopped_by_its_own_timeout_timed_out(self) -> None:
+        attempt = run._Attempt(1, {"a": run.TestOutcome("pass", 902)}, timeout=1500)
+        self.assertTrue(run._failure("a", attempt, {"a": 900}).timed_out)
+
+    def test_a_failure_well_inside_its_time_is_a_plain_failure(self) -> None:
+        attempt = run._Attempt(1, {"a": run.TestOutcome("pass", 120)}, timeout=750)
+        self.assertEqual(
+            run._failure("a", attempt, {"a": 900}), run.TestOutcome("fail", 120)
+        )
+
+
+class TimeLimitTest(unittest.TestCase):
+    def test_a_job_keeps_its_reserve_and_shares_the_rest_per_attempt(self) -> None:
+        with mock.patch.object(run.time, "monotonic", return_value=1000.0):
+            limit = run.job_time_limit(30, retries=1)
+            self.assertEqual(limit.deadline, 1000.0 + 25 * 60)
+            self.assertEqual(limit.test_seconds, 750)
+            self.assertEqual(limit.for_test(), 750)
+        self.assertEqual(run.job_time_limit(30, retries=0).test_seconds, 1500)
+
+    def test_a_test_is_stopped_well_before_its_shard_job(self) -> None:
+        # The shortest shard job the planner gives, and longer ones: one
+        # attempt of a test, even with its retry after it, ends with time to
+        # spare for the reporting and the uploads.
+        for minutes in (plan.MIN_SHARD_TIMEOUT_MINUTES, 45, 120):
+            with self.subTest(minutes=minutes):
+                limit = run.job_time_limit(minutes, retries=1)
+                self.assertLessEqual(limit.test_seconds, minutes * 60 / 2)
+                self.assertLessEqual(
+                    2 * limit.test_seconds, (minutes - run.JOB_RESERVE_MINUTES) * 60
+                )
+
+    def test_a_test_never_runs_past_the_deadline(self) -> None:
+        limit = run.TimeLimit(deadline=1100.0, test_seconds=750)
+        with mock.patch.object(run.time, "monotonic", return_value=1000.0):
+            self.assertEqual(limit.left(), 100.0)
+            self.assertEqual(limit.for_test(), 100)
+        with mock.patch.object(run.time, "monotonic", return_value=1200.0):
+            self.assertEqual(limit.left(), 0.0)
+            self.assertEqual(limit.for_test(), 1)
+
+    def test_a_job_too_short_for_its_reserve_is_refused(self) -> None:
+        with self.assertRaisesRegex(run.RunError, "leaves no time to run a test"):
+            run.job_time_limit(run.JOB_RESERVE_MINUTES, retries=1)
 
 
 class EvalDrvsTest(unittest.TestCase):
@@ -444,26 +738,40 @@ class RetryTest(unittest.TestCase):
         missing: list[list[str]],
         retries: int,
         require_boot: bool = False,
+        tests: tuple[str, ...] = ("a", "b", "c"),
+        logs: dict[str, str] | None = None,
     ) -> tuple[int, list[dict[str, object]], list[list[str]]]:
+        """Run ``tests`` through stand-in builds, each failed test's log
+        holding what ``logs`` gives for it, as the build would have written
+        it."""
         built: list[list[str]] = []
+        log_dir = self.tmp / "logs"
 
         def fake_build(tests, *_args):
             built.append(list(tests))
-            return builds.pop(0)
+            status, outcomes = builds.pop(0)
+            for test in tests:
+                if test in (logs or {}):
+                    log_dir.mkdir(parents=True, exist_ok=True)
+                    (log_dir / f"{test}.log").write_text(
+                        (logs or {})[test], encoding="utf-8"
+                    )
+            return run._Attempt(status, outcomes)
 
         durations = self.tmp / "d.jsonl"
         with (
             mock.patch.object(run, "_build_once", side_effect=fake_build),
             mock.patch.object(run, "missing_outputs", side_effect=missing),
-            contextlib.redirect_stderr(io.StringIO()),
+            contextlib.redirect_stderr(io.StringIO()) as stderr,
         ):
             status = run.run_build(
-                ["a", "b", "c"],
+                list(tests),
                 durations_out=durations,
                 retries=retries,
-                log_dir=self.tmp / "logs",
+                log_dir=log_dir,
                 require_boot=require_boot,
             )
+        self.stderr = stderr.getvalue()
         records = [json.loads(line) for line in durations.read_text().splitlines()]
         return status, records, built
 
@@ -586,6 +894,112 @@ class RetryTest(unittest.TestCase):
         )
 
 
+    def test_a_strict_test_whose_oracle_window_opened_is_never_rebuilt(
+        self,
+    ) -> None:
+        window = "machine: kexec oracle: window opened on drive0\n"
+        status, records, built = self.run_with(
+            builds=[(1, {"b": run.TestOutcome("pass", 70)}), (0, {})],
+            missing=[["kexec-a", "b"], []],
+            retries=3,
+            tests=("kexec-a", "b"),
+            logs={"kexec-a": window, "b": "broken\n"},
+        )
+        self.assertEqual(status, 1)
+        # Only the soft-reboot test runs again.
+        self.assertEqual(built, [["kexec-a", "b"], ["b"]])
+        self.assertEqual(
+            records[0], {"test": "kexec-a", "result": "fail", "seconds": 0}
+        )
+        self.assertEqual(records[1]["flaky"], True)
+        self.assertIn(
+            "kexec-a: not retried: an oracle window opened (its log says "
+            "'kexec oracle: window opened')",
+            self.stderr,
+        )
+        self.assertEqual(self.stderr.count("kexec-a: not retried"), 1)
+
+    def test_a_strict_test_with_no_oracle_window_runs_again_once(self) -> None:
+        early = "machine: kexec oracle: strict\nQEMU never started\n"
+        status, records, built = self.run_with(
+            builds=[(1, {}), (1, {}), (1, {})],
+            missing=[["kexec-a"], ["kexec-a"], ["kexec-a"]],
+            retries=3,
+            tests=("kexec-a",),
+            logs={"kexec-a": early},
+        )
+        self.assertEqual(status, 1)
+        self.assertEqual(built, [["kexec-a"], ["kexec-a"]])
+        self.assertEqual(records, [{"test": "kexec-a", "result": "fail", "seconds": 0}])
+        self.assertIn("kexec-a: run again: no oracle window opened", self.stderr)
+        self.assertIn(
+            "kexec-a: not retried: it ran again 1 time(s) already", self.stderr
+        )
+
+    def test_a_strict_test_without_a_log_is_never_rebuilt(self) -> None:
+        status, _records, built = self.run_with(
+            builds=[(1, {})],
+            missing=[["kexec-a"]],
+            retries=1,
+            tests=("kexec-a",),
+        )
+        self.assertEqual(status, 1)
+        self.assertEqual(built, [["kexec-a"]])
+        self.assertIn("kexec-a: not retried: its log is missing", self.stderr)
+
+    def test_a_log_with_a_strict_finding_keeps_any_test_from_a_retry(self) -> None:
+        # The name does not say it, the log does.
+        finding = "machine: kexec oracle: finding: drive0: 512 bytes\n"
+        status, _records, built = self.run_with(
+            builds=[(1, {})],
+            missing=[["a"]],
+            retries=1,
+            tests=("a",),
+            logs={"a": finding},
+        )
+        self.assertEqual(status, 1)
+        self.assertEqual(built, [["a"]])
+        self.assertIn("a: not retried: an oracle window opened", self.stderr)
+
+
+class RetryRefusalTest(unittest.TestCase):
+    """The strict retry rule on a failed test's log."""
+
+    def test_a_test_outside_the_kexec_harness_keeps_the_run_s_retries(self) -> None:
+        for text in ("", "broken\n", "machine: block-write oracle verdict: x\n"):
+            for retry in (1, 2, 5):
+                with self.subTest(text=text, retry=retry):
+                    self.assertIsNone(run.retry_refusal("session-x", text, retry))
+
+    def test_only_a_run_in_which_no_window_opened_may_run_again(self) -> None:
+        early = "machine: kexec oracle: strict\nthe build of the disk failed\n"
+        self.assertIsNone(run.retry_refusal("kexec-f1", early, 1))
+        self.assertIsNone(run.retry_refusal("kexec-f1", "no harness line\n", 1))
+        for mark in run.KEXEC_WINDOW_MARKS:
+            with self.subTest(mark=mark):
+                why = run.retry_refusal("kexec-f1", f"{early}machine: {mark} x\n", 1)
+                assert why is not None
+                self.assertIn("an oracle window opened", why)
+
+    def test_a_strict_test_runs_again_once_at_most(self) -> None:
+        why = run.retry_refusal("kexec-f1", "no window\n", 2)
+        assert why is not None
+        self.assertIn("1 time(s) already", why)
+
+    def test_a_missing_or_empty_log_cannot_show_no_window_opened(self) -> None:
+        for text in ("", "  \n"):
+            with self.subTest(text=text):
+                why = run.retry_refusal("kexec-f1", text, 1)
+                assert why is not None
+                self.assertIn("its log is missing", why)
+
+    def test_the_oracle_s_lines_make_any_test_strict(self) -> None:
+        self.assertTrue(run.is_strict("kexec-w1", ""))
+        self.assertTrue(run.is_strict("smoke", "machine: kexec oracle: strict\n"))
+        self.assertFalse(run.is_strict("smoke", "machine: block-write oracle: x\n"))
+        self.assertFalse(run.is_strict("session-kexec-x", ""))
+
+
 class MissingOutputsTest(unittest.TestCase):
     def test_a_test_with_an_invalid_output_is_missing(self) -> None:
         def fake_run(command, **_kwargs):
@@ -646,6 +1060,30 @@ class ReportTest(unittest.TestCase):
             annotation.startswith("::error title=E2E test not booted::d did not boot"),
             annotation,
         )
+
+    def test_a_test_out_of_time_and_one_never_run_are_named_as_such(self) -> None:
+        outcomes = {
+            "h": run.TestOutcome("fail", 750, timed_out=True),
+            "q": run.TestOutcome("fail", 0, not_run=True),
+        }
+        summary = run.format_summary("E2E shard 1/1", ["h", "q"], outcomes)
+        self.assertIn("| `h` | FAIL (timed out) | 750 |", summary)
+        self.assertIn("| `q` | FAIL (not run) | 0 |", summary)
+        self.assertIn("2 test(s): 0 passed (0 FLAKY), 2 failed.", summary)
+        timed_out, not_run = run.format_annotations(["h", "q"], outcomes)
+        self.assertTrue(
+            timed_out.startswith(
+                "::error title=E2E test timed out::h ran out of time after 750s"
+            ),
+            timed_out,
+        )
+        self.assertTrue(
+            not_run.startswith("::error title=E2E test not run::q did not start"),
+            not_run,
+        )
+        console = run.format_console_summary(["h", "q"], outcomes, {"h": "/l/h.log"})
+        self.assertIn("FAIL (timed out)", console)
+        self.assertTrue(console.splitlines()[0].endswith("h  log: /l/h.log"))
 
 
 class ExecuteEnvironmentTest(unittest.TestCase):
@@ -745,10 +1183,11 @@ class NodeNameScanTest(unittest.TestCase):
         )
         self.assertEqual(list(node_names_in(text, "t.nix")), ["server", "client"])
 
-    def test_a_dynamic_merge_scans_the_static_keys_and_stops(self) -> None:
-        # The soak lane: a static attrset merged with a listToAttrs/map that
-        # builds its nodes at eval time. Only the static `soaker` is a key here;
-        # the mapped block must neither crash the scan nor be read as a node.
+    def test_a_dynamic_merge_fails(self) -> None:
+        # A static attrset merged with a listToAttrs/map builds its nodes at
+        # eval time: their names never reach the scan, so a name too long for
+        # the socket budget would pass unseen. The soak lane once did this
+        # with a 12-byte name.
         text = (
             "  nodes = {\n"
             "    soaker = _: decoyNode;\n"
@@ -760,7 +1199,15 @@ class NodeNameScanTest(unittest.TestCase):
             "    }) neighbours\n"
             "  );\n"
         )
-        self.assertEqual(list(node_names_in(text, "soak.nix")), ["soaker"])
+        with self.assertRaisesRegex(
+            AssertionError, r"soak\.nix: the nodes block ends in '}', not '};'"
+        ):
+            list(node_names_in(text, "soak.nix"))
+
+    def test_a_merge_on_the_closing_line_fails(self) -> None:
+        text = "  nodes = {\n    machine = _: { };\n  } // extraNodes;\n"
+        with self.assertRaisesRegex(AssertionError, r"ends in '} // extraNodes;'"):
+            list(node_names_in(text, "bad.nix"))
 
     def test_a_dynamic_entry_inside_the_literal_still_fails(self) -> None:
         # Inside the braces, at a key's depth, a construct with no node name is
@@ -801,6 +1248,8 @@ class RunDriversTest(unittest.TestCase):
         )
         for name, script in {
             "steady": "echo booted; exit 0\n",
+            # Passes with a block-write oracle verdict in its log.
+            "judged": "echo 'machine: block-write oracle verdict: x'; exit 0\n",
             # Fails on the first run and passes on the second.
             "wobbly": (
                 f'if [ -e "{self.tmp}/wobbly.seen" ]; then exit 0; fi\n'
@@ -809,6 +1258,27 @@ class RunDriversTest(unittest.TestCase):
             "broken": f'echo "scratch=$TMPDIR"\n{vm_state}exit 3\n',
             # Hangs until it is killed.
             "hung": f"{vm_state}echo started\nexec sleep 5\n",
+            # Starts a stand-in for its VM, then hangs.
+            "vm": (
+                f'sleep 300 &\necho $! > "{self.tmp}/vm.pid"\n'
+                "echo started\nexec sleep 300\n"
+            ),
+            # A strict test whose oracle window opened, then failed; it
+            # counts its runs.
+            "kexec-found": (
+                f'echo run >> "{self.tmp}/kexec-found.runs"\n'
+                "echo 'machine: kexec oracle: strict'\n"
+                "echo 'machine: kexec oracle: window opened on drive0'\n"
+                "echo 'machine: kexec oracle: finding: drive0: 512 bytes'\n"
+                "exit 1\n"
+            ),
+            # A strict test that fails before its window opens, then passes.
+            "kexec-early": (
+                f'echo run >> "{self.tmp}/kexec-early.runs"\n'
+                f'if [ -e "{self.tmp}/kexec-early.seen" ]; then exit 0; fi\n'
+                f'touch "{self.tmp}/kexec-early.seen"\n'
+                "echo 'machine: kexec oracle: strict'; echo 'no QEMU'; exit 1\n"
+            ),
             # Records its directories.
             "probe": (
                 'printf "%s\\n" "$TMPDIR" "$XDG_RUNTIME_DIR" '
@@ -829,6 +1299,7 @@ class RunDriversTest(unittest.TestCase):
         retries: int,
         environ: dict[str, str] | None = None,
         timeout: int = 900,
+        limit: run.TimeLimit | None = None,
     ) -> tuple[int, dict[str, run.TestOutcome], Path]:
         reported: dict[str, run.TestOutcome] = {}
         logs = self.tmp / "logs"
@@ -856,9 +1327,41 @@ class RunDriversTest(unittest.TestCase):
                 retries=retries,
                 log_dir=logs,
                 report=report,
+                limit=limit,
             )
         self.stderr = stderr.getvalue()
         return status, reported, logs
+
+    def test_a_passing_driver_keeps_the_oracle_report_of_its_log(self) -> None:
+        status, _, logs = self.execute(["judged", "steady"], retries=0)
+        self.assertEqual(status, 0)
+        self.assertEqual(list(logs.glob("*.log")), [])
+        self.assertEqual(
+            (logs / "judged.block-writes.txt").read_text(encoding="utf-8"),
+            "machine: block-write oracle verdict: x\n",
+        )
+        self.assertFalse((logs / "steady.block-writes.txt").exists())
+
+    def test_a_strict_driver_whose_window_opened_runs_once(self) -> None:
+        status, outcomes, logs = self.execute(["kexec-found", "wobbly"], retries=2)
+        self.assertEqual(status, 1)
+        self.assertEqual(outcomes["kexec-found"].result, "fail")
+        self.assertTrue(outcomes["wobbly"].flaky)
+        runs = (self.tmp / "kexec-found.runs").read_text(encoding="utf-8")
+        self.assertEqual(runs.splitlines(), ["run"])
+        self.assertIn("kexec-found: not retried: an oracle window opened", self.stderr)
+        # Its log stays whole for the upload: no retry moved it aside.
+        self.assertIn(
+            "kexec oracle: finding", (logs / "kexec-found.log").read_text("utf-8")
+        )
+
+    def test_a_strict_driver_with_no_window_runs_again_once(self) -> None:
+        status, outcomes, _logs = self.execute(["kexec-early"], retries=3)
+        self.assertEqual(status, 0)
+        self.assertTrue(outcomes["kexec-early"].flaky)
+        runs = (self.tmp / "kexec-early.runs").read_text(encoding="utf-8")
+        self.assertEqual(runs.splitlines(), ["run", "run"])
+        self.assertIn("kexec-early: run again: no oracle window opened", self.stderr)
 
     def test_a_driver_passing_on_retry_is_flaky(self) -> None:
         status, outcomes, logs = self.execute(["steady", "wobbly"], retries=1)
@@ -866,8 +1369,15 @@ class RunDriversTest(unittest.TestCase):
         self.assertFalse(outcomes["steady"].flaky)
         self.assertEqual(outcomes["wobbly"].result, "pass")
         self.assertTrue(outcomes["wobbly"].flaky)
-        # Passing logs are removed; only failures are worth uploading.
-        self.assertEqual(list(logs.glob("*.log")), [])
+        # Passing logs are removed; only failures are worth uploading, the
+        # attempt that failed before a pass on its retry among them.
+        self.assertEqual(
+            [log.name for log in logs.glob("*.log")], ["wobbly.attempt-1.log"]
+        )
+        self.assertEqual(
+            (logs / "wobbly.attempt-1.log").read_text(encoding="utf-8"), "broken\n"
+        )
+        self.assertIn("wobbly.attempt-1.log", self.stderr)
 
     def test_a_failing_driver_fails_the_run_and_keeps_its_log(self) -> None:
         status, outcomes, logs = self.execute(["steady", "broken"], retries=1)
@@ -886,6 +1396,8 @@ class RunDriversTest(unittest.TestCase):
             status, outcomes, logs = self.execute(["hung"], retries=0, timeout=1)
         self.assertEqual(status, 1)
         self.assertEqual(outcomes["hung"].result, "fail")
+        self.assertTrue(outcomes["hung"].timed_out)
+        self.assertIn("hung: timed out in", self.stderr)
         # It was killed after it had written its VM state, and that is gone.
         self.assertIn("started", (logs / "hung.log").read_text(encoding="utf-8"))
         self.assertEqual(list(self.runner_temp.iterdir()), [])
@@ -924,6 +1436,37 @@ class RunDriversTest(unittest.TestCase):
             status, _outcomes, _logs = self.execute(["steady"], retries=0)
         self.assertEqual(status, 0)
         self.assertNotIn("warning:", self.stderr)
+
+    def test_a_driver_out_of_time_is_stopped_with_its_vms(self) -> None:
+        with mock.patch.object(run, "DRIVER_GRACE_SECONDS", 0):
+            status, outcomes, logs = self.execute(["vm"], retries=0, timeout=1)
+        self.assertEqual(status, 1)
+        self.assertTrue(outcomes["vm"].timed_out)
+        self.assertIn("started", (logs / "vm.log").read_text(encoding="utf-8"))
+        # The stand-in VM went with the driver: none outlives its test.
+        pid = int((self.tmp / "vm.pid").read_text(encoding="utf-8"))
+        self.assertFalse(_running(pid), f"process {pid} outlived its driver")
+
+    def test_a_test_gets_no_more_than_its_share_of_the_run(self) -> None:
+        # Its own timeout is long; its share of the run's time is a second.
+        limit = run.TimeLimit(time.monotonic() + 600, 1)
+        status, outcomes, _logs = self.execute(
+            ["hung"], retries=0, timeout=900, limit=limit
+        )
+        self.assertEqual(status, 1)
+        self.assertTrue(outcomes["hung"].timed_out)
+        self.assertLess(outcomes["hung"].seconds, 30)
+
+    def test_no_test_starts_too_close_to_the_deadline(self) -> None:
+        limit = run.TimeLimit(time.monotonic() + run.MIN_TEST_SECONDS / 2, 600)
+        status, outcomes, _logs = self.execute(
+            ["steady", "wobbly"], retries=1, limit=limit
+        )
+        self.assertEqual(status, 1)
+        for test in ("steady", "wobbly"):
+            self.assertEqual(outcomes[test], run.TestOutcome("fail", 0, not_run=True))
+        self.assertIn("steady: not run, out of time", self.stderr)
+        self.assertFalse((self.tmp / "wobbly.seen").exists())
 
     def test_an_unusable_base_stops_the_run_before_any_build(self) -> None:
         too_long = "/" + "x" * (run.SOCKET_PATH_MAX - run.SOCKET_TAIL_BYTES)

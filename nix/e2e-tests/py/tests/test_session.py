@@ -32,6 +32,7 @@ class FakeMachine:
         self.pending = lines
         self.outputs = outputs or {}
         self.connects = 0
+        self.starts = 0
         self.logged: list[str] = []
         self.process: Any = None
         self.qmp_client: Any = None
@@ -69,6 +70,10 @@ class FakeMachine:
 
     def wait_for_shutdown(self) -> None:
         self.connected = False
+
+    def start(self) -> None:
+        self.starts += 1
+        self.full_console_log = ["boot"]
 
     def get_console_log(self) -> str:
         return "\n".join(self.full_console_log)
@@ -144,6 +149,36 @@ class NoPolling:
 
 
 class FollowSoftRebootTest(unittest.TestCase):
+    def test_the_hold_line_after_the_backdoor_s_is_still_cut(self) -> None:
+        # The test backdoor does not wait for the mark unit: on a forced
+        # soft-reboot its line comes first, and the hold line after it.
+        machine = FakeMachine(["Soft-rebooting.", "backdoor: connecting to host..."])
+        polls: list[float] = []
+
+        def poll(seconds: float) -> None:
+            polls.append(seconds)
+            if len(polls) == 1:
+                machine.full_console_log.append("blkstat-mark hold")
+
+        with (
+            mock.patch.object(session.blockwrites, "before_switch", return_value=True),
+            mock.patch.object(session.blockwrites, "watching", return_value=True),
+            mock.patch.object(
+                session.blockwrites, "paused_at_shutdown", return_value=False
+            ),
+            mock.patch.object(
+                session.blockwrites, "at_hold", return_value=9
+            ) as at_hold,
+            mock.patch.object(session.blockwrites, "after_switch") as after_switch,
+            mock.patch.object(session.time, "sleep", side_effect=poll),
+        ):
+            session.follow_soft_reboot(machine, "true", "forced", deadline_s=5)
+        at_hold.assert_called_once()
+        self.assertEqual(
+            after_switch.call_args.args[3], 9, "the cut reaches the oracle"
+        )
+        self.assertEqual(len(polls), 1, "the wait ends once the hold line is cut")
+
     def test_reconnects_once_the_new_backdoor_announces_itself(self) -> None:
         machine = FakeMachine(
             ["Soft-rebooting.", "backdoor: connecting to host..."],
@@ -212,6 +247,23 @@ class FollowSoftRebootTest(unittest.TestCase):
         self.assertEqual(machine.connects, 1)
 
 
+    def test_an_announcement_cut_by_a_kernel_message_still_reconnects(self) -> None:
+        # As a Fedora console showed it: an audit record in the middle of the
+        # announcement, and another kernel line before its rest.
+        machine = FakeMachine(
+            [
+                "Soft-rebooting.",
+                f"connecting to ho{KERNEL_LINE}",
+                "[   13.394700] audit: type=1334 audit(1795599944.300:1613): op=UNLOAD",
+                "st...",
+            ]
+        )
+        session.follow_soft_reboot(
+            machine, "nails deactivate -y", "leave", deadline_s=5
+        )
+        self.assertEqual(machine.connects, 1)
+
+
 class PowerOffTest(unittest.TestCase):
     def test_a_power_off_that_never_ends_says_what_pid1_waits_on(self) -> None:
         class Running:
@@ -223,6 +275,198 @@ class PowerOffTest(unittest.TestCase):
         with self.assertRaises(AssertionError) as raised:
             session.wait_for_power_off(machine, timeout=0)
         self.assertIn("did not power off within 0 s (", str(raised.exception))
+        self.assertIn("what PID 1 waits on", machine.logged[-1])
+
+
+class RealPowerOffTest(unittest.TestCase):
+    """What a VM's last console says about how QEMU came to exit."""
+
+    @staticmethod
+    def stopped(lines: list[str]) -> FakeMachine:
+        class Exited:
+            def wait(self, timeout: float) -> int:
+                return 0
+
+        machine = FakeMachine([])
+        machine.full_console_log.extend(lines)
+        machine.process = Exited()
+        return machine
+
+    def test_the_kernels_power_down_line_proves_a_power_off(self) -> None:
+        machine = self.stopped(
+            [
+                "[   41.2] systemd-shutdown[1]: Powering off.",
+                "[   41.3] reboot: Power down",
+            ]
+        )
+        session.wait_for_real_power_off(machine, timeout=5)
+        self.assertFalse(machine.connected)
+
+    def test_a_reboot_or_a_panic_is_no_power_off(self) -> None:
+        for lines, cause in (
+            (["[   12.0] reboot: Restarting system"], "the machine rebooted"),
+            (
+                ["[    9.1] Kernel panic - not syncing: Attempted to kill init!"],
+                "the kernel panicked",
+            ),
+            # A panic on the way down, after the power-off was asked for.
+            (
+                [
+                    "[   41.3] Kernel panic - not syncing: VFS",
+                    "[   41.4] reboot: Power down",
+                ],
+                "the kernel panicked",
+            ),
+            (["[   41.2] systemd-shutdown[1]: Powering off."], "never said"),
+        ):
+            with self.subTest(cause=cause):
+                machine = self.stopped(lines)
+                with self.assertRaises(AssertionError) as raised:
+                    session.wait_for_real_power_off(machine, timeout=5)
+                self.assertIn("not from a power-off", str(raised.exception))
+                self.assertIn(cause, str(raised.exception))
+
+    def test_the_reader_thread_is_waited_for_bounded(self) -> None:
+        machine = self.stopped(["[   41.3] reboot: Power down"])
+
+        class Reader:
+            def __init__(self) -> None:
+                self.joined: list[float] = []
+
+            def join(self, timeout: float) -> None:
+                self.joined.append(timeout)
+
+        reader = Reader()
+        machine.serial_thread = reader  # type: ignore[attr-defined]
+        session.wait_for_real_power_off(machine, timeout=5)
+        self.assertEqual(reader.joined, [30])
+
+
+class FollowPowerOffTest(unittest.TestCase):
+    """A switch that is to power the machine off instead of switching."""
+
+    class Exited:
+        def poll(self) -> int:
+            return 0
+
+        def wait(self, timeout: float) -> int:
+            return 0
+
+    class Running:
+        def poll(self) -> None:
+            return None
+
+        def wait(self, timeout: float) -> int:
+            raise subprocess.TimeoutExpired("qemu", timeout)
+
+    def test_a_switch_that_powers_off_is_followed_to_its_end(self) -> None:
+        machine = FakeMachine(
+            [
+                "  !!  Forcibly powering off: job timed out",
+                "[   71.3] reboot: Power down",
+            ]
+        )
+        machine.process = self.Exited()
+        with mock.patch.object(session, "time", NoPolling):
+            timings = session.follow_power_off(machine, "nails activate -y", "hang-in")
+        self.assertFalse(machine.connected)
+        self.assertEqual(machine.connects, 0)
+        self.assertEqual(timings["label"], "hang-in")
+        self.assertGreaterEqual(timings["trigger_to_off"], 0.0)
+
+    def test_an_ending_something_else_starts_is_followed_from_its_index(self) -> None:
+        machine = FakeMachine([])
+        # The watcher began the ending before the call: its lines are in the
+        # log already, and nothing is run.
+        index = len(machine.full_console_log)
+        machine.full_console_log.extend(
+            ["overlay-runtime-monitor: backend gone", "[   71.3] reboot: Power down"]
+        )
+        machine.process = self.Exited()
+        with (
+            mock.patch.object(session, "_start_trigger") as started,
+            mock.patch.object(session, "time", NoPolling),
+        ):
+            session.follow_power_off(machine, None, "watcher", console_index=index)
+        started.assert_not_called()
+        self.assertFalse(machine.connected)
+
+    def test_a_backdoor_before_the_index_is_not_a_switch(self) -> None:
+        machine = FakeMachine(["[   71.3] reboot: Power down"])
+        machine.full_console_log.append("backdoor: connecting to host...")
+        machine.process = self.Exited()
+        with mock.patch.object(session, "time", NoPolling):
+            session.follow_power_off(machine, "nails deactivate -y", "deactivate")
+
+    def test_a_switch_that_goes_through_fails_at_once(self) -> None:
+        machine = FakeMachine(
+            [
+                "  !!  Forcibly soft-rebooting: job timed out",
+                "backdoor: connecting to host...",
+            ]
+        )
+        machine.process = self.Running()
+        with (
+            mock.patch.object(session, "time", NoPolling),
+            self.assertRaises(AssertionError) as raised,
+        ):
+            session.follow_power_off(machine, "nails activate -y", "hang-in")
+        self.assertEqual(
+            str(raised.exception),
+            "hang-in: the machine did not power off: it switched",
+        )
+        self.assertEqual(machine.connects, 0)
+
+    def test_a_cut_announcement_fails_at_once(self) -> None:
+        machine = FakeMachine([f"connecting to h{KERNEL_LINE}", "ost..."])
+        machine.process = self.Running()
+        with (
+            mock.patch.object(session, "time", NoPolling),
+            self.assertRaises(AssertionError) as raised,
+        ):
+            session.follow_power_off(machine, "nails activate -y", "hang-in")
+        self.assertIn("it switched", str(raised.exception))
+
+    def test_a_stuck_userspace_fails_at_once(self) -> None:
+        machine = FakeMachine(["Reached target Emergency Mode"])
+        machine.process = self.Running()
+        with (
+            mock.patch.object(session, "time", NoPolling),
+            self.assertRaises(AssertionError) as raised,
+        ):
+            session.follow_power_off(machine, "true", "hang-back")
+        self.assertIn("the new userspace is stuck", str(raised.exception))
+
+    def test_a_failed_trigger_fails_at_once(self) -> None:
+        machine = FakeMachine(["activation failed", "nails-trigger-exit=4 running"])
+        machine.process = self.Running()
+        with (
+            mock.patch.object(session, "time", NoPolling),
+            self.assertRaises(AssertionError) as raised,
+        ):
+            session.follow_power_off(machine, "nails activate -y", "hang-in")
+        self.assertIn("the trigger failed (exit status 4", str(raised.exception))
+
+    def test_a_reboot_instead_is_no_power_off(self) -> None:
+        machine = FakeMachine(["[   12.0] reboot: Restarting system"])
+        machine.process = self.Exited()
+        with (
+            mock.patch.object(session, "time", NoPolling),
+            self.assertRaises(AssertionError) as raised,
+        ):
+            session.follow_power_off(machine, "true", "hang-in")
+        self.assertIn("the machine rebooted", str(raised.exception))
+
+    def test_a_switch_that_never_ends_says_what_pid1_waits_on(self) -> None:
+        machine = FakeMachine(["Stopping hold-switch.service..."])
+        machine.process = self.Running()
+        with self.assertRaises(AssertionError) as raised:
+            session.follow_power_off(machine, "true", "hang-in", deadline_s=0)
+        failure = str(raised.exception)
+        self.assertIn(
+            "hang-in: neither a power-off nor a switch 0 s after the trigger (", failure
+        )
+        self.assertIn("QMP is not connected", failure)
         self.assertIn("what PID 1 waits on", machine.logged[-1])
 
 
@@ -364,10 +608,74 @@ class TriggerReportTest(unittest.TestCase):
         )
 
 
+class BootDecoyTest(unittest.TestCase):
+    """The cold boot of the decoy after a session's power-off."""
+
+    class Booted(FakeMachine):
+        def __init__(self, mapper_open: bool, root: str = "ext4") -> None:
+            super().__init__([], {"findmnt -no FSTYPE /": root})
+            self.mapper_open = mapper_open
+            self.commands: list[str] = []
+
+        def succeed(self, *commands: str, timeout: int | None = None) -> str:
+            self.commands.append(commands[0])
+            return super().succeed(*commands, timeout=timeout)
+
+        def execute(
+            self,
+            command: str,
+            check_return: bool = True,
+            check_output: bool = True,
+            timeout: int | None = 900,
+        ) -> tuple[int, str]:
+            if command.startswith("test -e /dev/mapper/"):
+                return (0 if self.mapper_open else 1, "")
+            return super().execute(command, check_return, check_output, timeout)
+
+    def test_the_machine_starts_again_on_the_plain_decoy(self) -> None:
+        machine = self.Booted(mapper_open=False)
+        session.boot_decoy(machine)
+        self.assertEqual(machine.starts, 1)
+        self.assertIn("test ! -e /run/overlay-runtime", machine.commands)
+
+    def test_an_open_mapping_after_the_boot_fails(self) -> None:
+        machine = self.Booted(mapper_open=True)
+        with self.assertRaises(AssertionError) as raised:
+            session.boot_decoy(machine)
+        self.assertIn("hidden mapping is open", str(raised.exception))
+
+    def test_an_overlay_root_after_the_boot_fails(self) -> None:
+        machine = self.Booted(mapper_open=False, root="overlay")
+        with self.assertRaises(AssertionError):
+            session.boot_decoy(machine)
+
+
 class PureHelpersTest(unittest.TestCase):
     def test_pid1_timestamps_are_read_in_seconds(self) -> None:
         values = session.parse_pid1_timestamps("A=1500000\nB=\nC=x\n")
         self.assertEqual(values, {"A": 1.5})
+
+    def test_uncut_lines_put_a_cut_line_together_and_keep_the_kernels(self) -> None:
+        kernel = "[    7.5] audit: type=1130"
+        self.assertEqual(
+            session.uncut_lines(
+                [
+                    KERNEL_LINE,
+                    f"connecting{KERNEL_LINE}",
+                    f" to ho{kernel}",
+                    kernel,
+                    "st...",
+                ]
+            ),
+            [KERNEL_LINE, KERNEL_LINE, kernel, kernel, "connecting to host..."],
+        )
+        # A rest that has not arrived yet: the start stays a line of its own.
+        self.assertEqual(
+            session.uncut_lines([f"connecting to ho{KERNEL_LINE}"]),
+            [KERNEL_LINE, "connecting to ho"],
+        )
+        self.assertFalse(session.backdoor_announced([f"connecting to ho{KERNEL_LINE}"]))
+        self.assertEqual(session.uncut_lines(["a", "", "b"]), ["a", "", "b"])
 
     def test_stuck_lines_name_the_markers_only(self) -> None:
         self.assertEqual(
@@ -378,7 +686,8 @@ class PureHelpersTest(unittest.TestCase):
     def test_carried_residue_is_what_was_not_there_before(self) -> None:
         machine = FakeMachine([], {"find /run": "/run/a\n/run/b\n/run/nextroot\n"})
         residue = session.carried_run_residue(machine, {"/run/a"}, "100")
-        self.assertEqual(residue, ["/run/b"])
+        # The folder the switch left counts too: a boot never has one.
+        self.assertEqual(residue, ["/run/b", "/run/nextroot"])
 
     def test_the_store_mounted_from_the_initrd_is_no_leftover(self) -> None:
         store = (

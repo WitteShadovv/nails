@@ -5,21 +5,104 @@
 # nix-vm-test. The scenario proves the whole-root session end to end on a
 # non-NixOS host (systemd >= 254): activation soft-reboots the stock cloud image
 # into an overlay of its own root, every hidden write (including /usr) lands on
-# the hidden root, every mounted boot filesystem stays read-only, and
-# deactivation and emergency soft-reboot back to the plain decoy without a trace
-# on the decoy disk. The
-# decoy runs blk-availability.service as Debian's and Ubuntu's lvm2 ships it
-# (the image's own unit where lvm2 is installed, a copy where only dmsetup
-# is), and the second session, entered without /boot or the ESP mounted, keeps
-# its hidden volume through that unit's stop. A decoy service that keeps a PID
-# file in /run starts again after an emergency killed its hidden copy, and a
-# Ctrl+C during the pre-flight checks cancels an activation. The second
-# session is also a rehearsal, run the way `nails rehearse` guides it: plant in
-# the session (a scan there is refused), a plain deactivate, then on the decoy,
-# in the same boot, the hidden root opened again and a scan of the raw decoy
-# devices that runs and finds nothing. On systemd 255 (Ubuntu 24.04), which
-# reports no soft-reboot count, only the session's entry time tells the two
-# apart.
+# the hidden root, every mounted boot filesystem stays read-only, and the
+# emergency and deactivate each power the machine off (a hidden session never
+# goes back to the decoy), after which the decoy boots cold without a trace on
+# its disk. Before the first entry, check refuses a noauto line of the
+# decoy's fstab below the hidden root (fstab-policy, exit 4), and its
+# lsm-status row passes, naming the security modules the kernel runs: SELinux
+# does not run on these images but Fedora's, which boot enforcing with the
+# targeted policy (`enforcing` in images.json), and there the row passes for
+# SELinux that enforces. The decoy runs blk-availability.service as
+# Debian's and Ubuntu's lvm2 ships it (the image's own unit where lvm2 is
+# installed, a copy where only dmsetup is), and the second session, entered
+# without /boot or the ESP mounted, keeps its hidden volume through that unit's
+# stop. local-fs.target requires those boot filesystems, so the second session
+# skips their units rather than masking them: the target is reached, and their
+# fsck never runs on the decoy disk. A decoy service that keeps a PID file in
+# /run starts again at the cold boot after the emergency killed its hidden
+# copy, and a Ctrl+C during the pre-flight checks cancels an activation, whose
+# notice says it wrote nothing to the decoy disk. The second session plants a
+# rehearsal, run the way `nails rehearse` guides it (a scan in the planting
+# session is refused); its scan on the decoy needs the hidden root again,
+# which lives in RAM here and is gone with the power-off, so the leak check
+# below looks for the rehearsal's token instead. The scenario lists the failed
+# units on the decoy before the first switch, in each hidden session right
+# after its entry and again just before its end, and on the decoy after each
+# cold boot. Where the image table lists what the image is known to fail
+# (`knownFailedUnits`), each listing in a hidden session must hold exactly the
+# units listed for `hiddenSession`, each failed with its known line, every
+# listing on the decoy must hold none, and the `platform` row of `check` must
+# warn about every unit listed; without a list they are only printed. The
+# table's `afterReturn` phase is no longer read: no session returns to the
+# decoy, and a cold boot is the decoy's own boot. A listing sees only what is
+# failed at that moment: a unit that failed while a switch stopped the old
+# system and that the new system started again is not in it, nor is one that
+# fails and starts again between two listings, nor one that fails after the
+# last. The entry goes through logind: a program that blocks shutdown makes
+# the activation refuse, and a program that holds the shutdown back (a delay
+# inhibitor) keeps the first entry waiting, with status showing it activating
+# and recover leaving it alone. Each entry ends the decoy's
+# unattended-upgrades shutdown helper on logind's signal, as an ordinary
+# shutdown does: the unit does not fail at the switch, and its log on the
+# decoy disk gains no stop line. In each session the hidden PID 1 has the
+# session's timeout guard for soft-reboot.target (a switch that hangs until
+# its job timeout powers off), and after each cold boot the decoy's PID 1 has
+# its own unit again.
+#
+# A power-off would end QEMU, and nix-vm-test's -snapshot disk with it, so
+# QEMU pauses at each session's power-off instead, and is reset into a cold
+# boot of the same disk (py/power_off.py, which also proves the kernel said it
+# powered off): the whole lifecycle stays on one disk, which the clean image
+# at the end holds. A cold boot loses the hidden root (in RAM), /run and the
+# share's mount, which the scenario makes again.
+#
+# The decoy's disk swap is turned off before the first hidden root exists, as
+# the swap check asks: the hidden root lives in RAM, where a disk swap could
+# take it onto the decoy disk. It is off in both sessions, before each entry
+# and before the clean image; the baseline and positive-control images are
+# taken in boots of the pristine image, which turn it on, with no hidden root
+# there. With its fstab line kept, as most users keep it, the decoy turns the
+# swap on again at every boot: the first session sees that line's unit
+# skipped and swap.target reached, and after the cold boot that follows it the
+# scenario asserts the swap came on and turns it off at once. The second
+# session runs with the line made noauto, which no boot turns on: it sees the
+# unit masked, and the swap stays off through the cold boot after it. Every
+# unit NAILS masks in the hidden root is masked at runtime only
+# (masked-runtime), never as a file of the root. The residue report each
+# activation writes before the switch holds no warning: the loop device under
+# the hidden root's LUKS mapping counts as the hidden volume's. An ESP that
+# systemd's GPT auto-generator mounts on demand at /efi, as on arch-boxes, is
+# bound read-only at /efi in each hidden session, with its automount masked
+# there at runtime, and the decoy's automount is back after each cold boot.
+# The first entry finds the ESP mounted, the second idle, with only its
+# automount at /efi, as two minutes after the last access. Each session
+# writes canaries of its own, and the leak check looks for those of both
+# sessions, for the canary files' names and for the token the rehearsal
+# planted in the second, which its files carry in their
+# names. Before each image it also reads the decoy root's files through the
+# decoy's own kernel, from a read-only bind of / that moves no access time:
+# none of these may be in them, and the positive control's token must be. On a
+# btrfs root it also decompresses every zstd frame on the root's partition
+# (py/btrfs_scan.py): btrfs writes each compressed extent as one, so with the
+# raw scan this reads what each extent of the partition holds, plain or
+# compressed with zstd, of a file live or deleted, whatever tree still points
+# at it. The scenario fails on a root mounted to compress with another
+# algorithm, whose extents the carve does not read. No frame may hold a canary
+# or the token, nor a registry token the baseline's frames and raw bytes did
+# not hold. And it reads the older roots of the image's tree that
+# btrfs-find-root lists, the way btrfs-progs does, at the canary paths and the
+# rehearsal's files: none may keep a file at a canary's path or one of the
+# rehearsal's files named after its token, nor a canary or the token, and a
+# restore that could not read a file or a folder it was asked for fails the
+# check. Three planted controls show what each read sees there: a file kept
+# plain, which the raw scan finds; a compressed one, which the raw scan misses
+# and the read through the kernel and the carve find; and a compressed one
+# written and deleted, which the raw scan and the read through the kernel miss
+# and the carve and an older root find. btrfs restore reads the older roots
+# only: it cannot read about 11,000 inline zstd extents of the arch-boxes
+# image, which the kernel and the carve read. The positive control of the raw
+# scan carries its token in the file's contents only.
 #
 # The host-side disk-image forensic scanners are shared verbatim with the NixOS
 # suite (nix/e2e-tests/lib/disk_forensics.py): they run on the NixOS test driver,
@@ -30,25 +113,28 @@
 #   - The machine is `vm`.
 #   - The disk is the store image under QEMU `-snapshot`: guest writes vanish
 #     when QEMU exits. The lifecycle runs in one QEMU process (a soft-reboot
-#     keeps the kernel and QEMU), and each forensic image is taken by first
-#     mirroring the live disk into `<state_dir>/vm.qcow2` -- where
+#     keeps the kernel and QEMU, and a session's power-off pauses QEMU, whose
+#     reset then boots the same disk cold), and each forensic image is taken
+#     by first mirroring the live disk into `<state_dir>/vm.qcow2` -- where
 #     `disk_forensics.root_image` looks -- and then letting
 #     `disk_forensics.snapshot` shut down and convert it as usual.
 #   - The 9p share with the binary is mounted only once before the script runs.
 #     A soft-reboot carries /run (the config file survives) but not the mounts
-#     below it, so after every switch `prepare_boot()` mounts the share again.
+#     below it, and a cold boot keeps neither, so after every switch and boot
+#     `prepare_boot()` mounts the share again and writes the config.
 {
   self,
   pkgs,
   nix-vm-test,
+  # The binary the scenario runs: the canonical static musl binary, the exact
+  # artifact a user installs, or, for an image whose family is not admitted
+  # yet, a test-only build of it that admits the family (lib/admitted.nix).
+  nails ? self.packages.x86_64-linux.nails,
 }:
 let
   distroVm = import ../lib/distro-vm.nix { inherit pkgs nix-vm-test; };
   hiddenRoot = import ../lib/hidden-root.nix;
   diskForensics = import ../../e2e-tests/lib/disk-forensics.nix { inherit pkgs; };
-
-  # The canonical static musl binary, the exact artifact a user installs.
-  inherit (self.packages.x86_64-linux) nails;
 
   # The binary is shared read-only over 9p onto the /run tmpfs, so neither the
   # binary nor its mount point ever lands on the decoy disk the forensic check
@@ -60,8 +146,15 @@ let
     target = "/run/tools";
   };
 in
-# `entry` is one value from images.nix.
-entry:
+# `name` and `entry` are one name and value of images.nix.
+name: entry:
+let
+  # What the image is known to fail, or null, as a file the driver reads: a
+  # line in it passes through neither Nix nor a shell.
+  knownFailedUnits = pkgs.writeText "known-failed-units.json" (
+    builtins.toJSON (entry.knownFailedUnits or null)
+  );
+in
 distroVm.buildVmTest {
   inherit entry;
 
@@ -84,18 +177,64 @@ distroVm.buildVmTest {
     sys.path.insert(0, "${../../e2e-tests/py}")
     from nails_e2e import session  # noqa: E402
 
+    # The block-write oracle: QEMU counts the writes to the decoy disk from
+    # the trigger of a switch into the hidden root until the session's
+    # power-off (nails_e2e.blockwrites); the end of the script reports them
+    # with its verdicts (report mode: it fails no test). QEMU stays paused at
+    # that power-off once the oracle has read its window, which the script
+    # reads as soon as power_off saw the pause, before it touches the disk,
+    # for power_off to boot the same disk again.
+    from nails_e2e import blockwrites  # noqa: E402
+
+    blockwrites.install(
+        vm,
+        {
+            "qemu_img": "${pkgs.qemu_test}/bin/qemu-img",
+            "debugfs": "${pkgs.e2fsprogs}/bin/debugfs",
+            "sfdisk": "${pkgs.util-linux}/bin/sfdisk",
+            "mark_setup": """${hiddenRoot.installMark}""",
+        },
+        watch=False,
+        keep_paused=True,
+    )
+
     # The distribution-generic smoke helpers (nix/distro-tests/py), locked by
     # the `distro-checks` flake check: where a hidden write lands, which boot
-    # filesystems to check, and the overlay feature-option read-back.
+    # filesystems to check, the overlay feature-option read-back, and the
+    # logical scan of a btrfs decoy.
     sys.path.insert(0, "${../py}")
+    import btrfs_scan  # noqa: E402
     import distro_checks  # noqa: E402
+    import power_off  # noqa: E402
+    import shutil
     import subprocess
+    import tempfile
     import time
     from typing import Any
 
     # The decoy's /etc/os-release ID, from the image-table entry. The scenario
     # is otherwise distribution-agnostic; this names the decoy in the log.
     os_id = "${entry.osId}"
+    # The root filesystem the image table says the image ships.
+    rootfs = "${entry.rootfs}"
+    # Whether the image boots with SELinux enforcing (Fedora's), or runs no
+    # SELinux at all (every other image).
+    selinux_enforcing = ${if entry.osId == "fedora" && entry.enforcing then "True" else "False"}
+
+    # btrfs-progs and sfdisk on the driver, for the logical scan of a btrfs
+    # decoy's image.
+    BTRFS = "${pkgs.btrfs-progs}/bin/btrfs"
+    BTRFS_FIND_ROOT = "${pkgs.btrfs-progs}/bin/btrfs-find-root"
+    SFDISK = "${pkgs.util-linux}/bin/sfdisk"
+
+    # The entry's name in images.json, and the units its image is known to
+    # fail there (knownFailedUnits), or None to only print the failed units.
+    image_name = "${name}"
+    with open("${knownFailedUnits}") as handle:
+        known_failed = json.load(handle)
+    # Known failures that no longer happen, collected over the run and
+    # asserted at its end, so one run names every phase where one is gone.
+    gone_failures: list[str] = []
 
     ${diskForensics.pythonSetup}
 
@@ -135,12 +274,19 @@ distroVm.buildVmTest {
             "",
         )
     )
-    blkdeactivate = "argv[]=/usr/sbin/blkdeactivate -u -l wholevg -m disablequeueing -r wait"
+    # The unit's stop as systemd shows it. Fedora's lvm2 ships the unit with
+    # /usr/bin/blkdeactivate.
+    blkdeactivate_args = "/blkdeactivate -u -l wholevg -m disablequeueing -r wait"
+
+
+    def runs_blkdeactivate(stop):
+        return any(f"argv[]=/usr/{d}{blkdeactivate_args}" in stop for d in ("sbin", "bin"))
 
     # A decoy service that keeps a PID file in /run the way avahi-daemon does:
     # it removes the file when it stops, and refuses to start while one is
     # left. A copy killed by an emergency in the hidden session leaves its file
-    # behind, which the way back must remove. The stop signal goes to the
+    # behind, in the hidden session's /run, which the power-off clears: the
+    # decoy's copy must start at the next cold boot. The stop signal goes to the
     # shell alone (KillMode=mixed), as a daemon removes its file itself: sent
     # to every process, it can also reach the rm the trap starts.
     pidfile_probe_script = "\n".join(
@@ -173,13 +319,21 @@ distroVm.buildVmTest {
         )
     )
 
-    # Units that write to the boot filesystems at every start, masked in the
-    # hidden root where the decoy has them.
-    boot_writers = (
+    # Units whose job the hidden root does not need and which fail there or
+    # do nothing (writes to the read-only boot filesystems, a remount or resize
+    # of the root overlay), masked there where the decoy has them, as
+    # session::hidden_masks::UNITS lists them.
+    hidden_masked_units = (
         "systemd-boot-random-seed.service",
         "grub-common.service",
+        "grub2-common.service",
         "grub-initrd-fallback.service",
+        "systemd-remount-fs.service",
+        "systemd-growfs-root.service",
     )
+    # The generator every hidden root masks, so it never mounts a decoy
+    # partition the fstab does not list.
+    gpt_auto_mask = "/run/systemd/system-generators/systemd-gpt-auto-generator"
 
 
     def write_config():
@@ -194,7 +348,8 @@ distroVm.buildVmTest {
 
     def prepare_boot():
         # Everything a fresh boot loses: the 9p share (nix-vm-test mounts it
-        # only once, before this script) and the /run config.
+        # only once, before this script) and the /run config. The apt timers
+        # are stopped, so that no daily run refuses an activation.
         vm.wait_for_unit("multi-user.target")
         vm.succeed(
             "mkdir -p ${binShare.target} && "
@@ -204,6 +359,318 @@ distroVm.buildVmTest {
         )
         vm.succeed(f"test -x {nails}")
         write_config()
+        vm.succeed("""${hiddenRoot.stopAptTimers}""")
+        vm.wait_until_succeeds("""${hiddenRoot.aptRunsEnded}""", timeout=900)
+
+
+    def disk_swaps():
+        # The swaps on now that are on a disk: every one but zram.
+        return distro_checks.disk_swaps(vm.succeed("cat /proc/swaps"))
+
+
+    def assert_no_disk_swap(where):
+        swaps = disk_swaps()
+        assert not swaps, f"{where}: a disk swap is on: {swaps}"
+
+
+    def quiesce_disk_swap(where):
+        # Turn every disk swap off, as the swap check advises; zram, which
+        # keeps what it swaps in RAM, stays on. Returns the swaps that were on.
+        swaps = disk_swaps()
+        for name in swaps:
+            vm.succeed(f"swapoff {shlex.quote(name)}")
+        print(f"disk swaps on {where}: {swaps or 'none'}; now none")
+        assert_no_disk_swap(where)
+        return swaps
+
+
+    def unit_file_state(unit):
+        return vm.succeed(f"systemctl show -P UnitFileState {shlex.quote(unit)}").strip()
+
+
+    def generated_boot_automounts():
+        # The automounts systemd's GPT auto-generator made for a boot
+        # filesystem the fstab does not list (an ESP at /efi), each with its
+        # mount point and the device and type its first access mounts there.
+        found = {}
+        _, listing = vm.execute("ls /run/systemd/generator.late 2>/dev/null")
+        for unit in listing.split():
+            if not unit.endswith(".automount"):
+                continue
+            point = vm.succeed(f"systemctl show -P Where {shlex.quote(unit)}").strip()
+            if point not in distro_checks.BOOT_FILESYSTEMS:
+                continue
+            found[unit] = (point, *mount_on_access(point, unit))
+        print(f"boot filesystems mounted on demand: {found or 'none'}")
+        return found
+
+
+    def mount_on_access(point, unit):
+        # Access the automount point and read what it mounted there.
+        vm.succeed(f"ls {shlex.quote(point)} > /dev/null")
+        listing = f"findmnt -rn -o SOURCE,FSTYPE -M {shlex.quote(point)}"
+        vm.wait_until_succeeds(f"{listing} | grep -v ' autofs$'", timeout=60)
+        mounted = distro_checks.mounted_at(vm.succeed(listing))
+        assert mounted is not None, f"{unit} mounted nothing at {point}"
+        return mounted
+
+
+    def assert_generated_boot_mounts_read_only(where):
+        # A boot filesystem the GPT auto-generator mounts on demand on the
+        # decoy is bound read-only at its point in the hidden root: the
+        # decoy's automount is masked there at runtime (the hidden root masks
+        # the generator too), the filesystem is at its point, and every mount
+        # of its device is read-only and refuses a write.
+        for unit, (point, device, fstype) in boot_automounts.items():
+            props = unit_props(unit, "LoadState", "ActiveState", "UnitFileState")
+            assert props["LoadState"] == "masked", f"{where}: {unit}: {props}"
+            assert props["UnitFileState"] == "masked-runtime", f"{where}: {unit}: {props}"
+            assert props["ActiveState"] == "inactive", f"{where}: {unit}: {props}"
+            _, at_point = vm.execute(f"findmnt -rn -o SOURCE,FSTYPE -M {shlex.quote(point)}")
+            mounted = distro_checks.mounted_at(at_point)
+            assert mounted == (device, fstype), (
+                f"{where}: {point} holds {mounted}, not {device} ({fstype})"
+            )
+            _, out = vm.execute(f"findmnt -rn -o TARGET,OPTIONS -S {shlex.quote(device)}")
+            mounts = distro_checks.parse_findmnt_pairs(out)
+            print(f"{where}: {unit} {props}; {device} mounted at {mounts}")
+            assert mounts, f"{where}: {device} is mounted nowhere: {out!r}"
+            for target, options in mounts:
+                assert "ro" in options.split(","), f"{where}: {device} at {target}: {options}"
+                err = vm.fail(f"touch {shlex.quote(target)}/nails-should-fail 2>&1")
+                assert "read-only" in err.lower(), f"{target} took a hidden write: {err}"
+
+
+    def assert_generated_boot_mounts_back(where):
+        # After a cold boot the decoy's GPT auto-generator made each automount
+        # again, and an access mounts the same device there.
+        for unit, (point, device, fstype) in boot_automounts.items():
+            state = unit_props(unit, "LoadState", "ActiveState", "FragmentPath")
+            assert state["LoadState"] == "loaded" and state["ActiveState"] == "active", (
+                f"{where}: {unit}: {state}"
+            )
+            assert state["FragmentPath"].startswith("/run/systemd/generator.late/"), (
+                f"{where}: {unit}: {state}"
+            )
+            mounted = mount_on_access(point, unit)
+            assert mounted == (device, fstype), f"{where}: {point} mounts {mounted}"
+        print(f"{where}: the boot automounts are back ({sorted(boot_automounts)})")
+
+
+    # Whether the image's auditd ran at its boot, until the decoy was made
+    # amnesic (Fedora's does): its log in /var/log/audit is the decoy's own
+    # record from before any session, which the residue report names.
+    audit_log_kept = False
+    AUDIT_LOG_FINDING = "Warn catalog: Audit daemon log present: /var/log/audit, "
+
+
+    def assert_clean_baseline(where):
+        # The residue report the activation wrote on the hidden volume before
+        # the switch holds no warning and no critical finding, but the
+        # warning of the audit log an image whose auditd ran keeps.
+        names = vm.succeed("ls /mnt/data/reports").split()
+        reports = [name for name in names if name.startswith("activation-residue-")]
+        assert len(reports) == 1, f"{where}: residue reports {reports}"
+        report = vm.succeed(f"cat /mnt/data/reports/{shlex.quote(reports[0])}")
+        print(f"=== the residue baseline of {where} ===\n{report}")
+        residue = [
+            finding
+            for finding in distro_checks.baseline_residue(report)
+            if not (audit_log_kept and finding.startswith(AUDIT_LOG_FINDING))
+        ]
+        assert not residue, f"{where}: the residue baseline holds residue:\n" + "\n".join(
+            residue
+        )
+
+
+    def assert_swaps_kept_off(where, entered_after, masked):
+        # No disk swap in a hidden session. The unit of each swap line of the
+        # decoy's fstab is masked at runtime where the line is noauto (nothing
+        # requires it), and skipped where it is kept (swap.target requires it):
+        # loaded, its condition tested in this session and unmet. swap.target
+        # is reached either way.
+        assert_no_disk_swap(where)
+        for spec, _ in decoy_swaps:
+            unit = distro_checks.swap_unit(spec)
+            props = unit_props(
+                unit,
+                "LoadState",
+                "ActiveState",
+                "UnitFileState",
+                "ConditionResult",
+                "ConditionTimestampMonotonic",
+            )
+            print(f"{where}: {unit}: {props}")
+            if masked:
+                assert props["LoadState"] == "masked", f"{where}: {unit}: {props}"
+                assert props["UnitFileState"] == "masked-runtime", f"{where}: {unit}: {props}"
+            else:
+                assert props["LoadState"] == "loaded", f"{where}: {unit}: {props}"
+                assert props["ActiveState"] == "inactive", f"{where}: {unit}: {props}"
+                assert props["ConditionResult"] == "no", f"{where}: {unit}: {props}"
+                tested = int(props.get("ConditionTimestampMonotonic") or 0)
+                assert tested > entered_after, f"{where}: {unit}: {props}"
+        if decoy_swaps:
+            state = vm.succeed("systemctl is-active swap.target || true").strip()
+            assert state == "active", f"{where}: swap.target is {state}"
+
+
+    def assert_runtime_masks(where, units):
+        # A unit NAILS keeps off in the hidden root is masked at runtime, in
+        # /run: never as a file of the root, which would land in the upper.
+        for unit in units:
+            state = unit_file_state(unit)
+            assert state == "masked-runtime", f"{where}: {unit} is {state}"
+        print(
+            vm.succeed(
+                "systemctl list-unit-files --state=masked,masked-runtime "
+                + "--no-legend --no-pager"
+            )
+        )
+
+
+    def live_tokens(tokens):
+        # Which of `tokens` the files of the decoy root hold, read through the
+        # decoy's own kernel, which decompresses every extent the decoy reads,
+        # from read-only binds in /run of each mount of the root's
+        # filesystem: / and each btrfs subvolume the decoy mounts apart, as
+        # Fedora mounts /home and /var. A read through a read-only mount moves
+        # no access time, and each bind holds that mount's filesystem alone,
+        # with the btrfs subvolumes below it. A file grep cannot read fails
+        # the read, except one the running decoy deleted since grep listed it.
+        # Lines end at NUL bytes (-z), so a file of zeros, such as a swap file,
+        # is not held whole as one line.
+        view = "/run/live-view"
+        errors = "/run/live-view.err"
+        targets = vm.succeed(
+            "findmnt -rn -o TARGET,UUID | "
+            + "awk -v u=\"$(findmnt -rno UUID /)\" '$2 == u { print $1 }'"
+        ).split()
+        assert "/" in targets, f"the root's own mount is not among {targets}"
+        views = [f"{view}/{n}" for n in range(len(targets))]
+        for target, bound in zip(targets, views):
+            vm.succeed(
+                f"mkdir -p {bound} && mount --bind {shlex.quote(target)} {bound} "
+                + f"&& mount -o remount,bind,ro {bound}"
+            )
+        patterns = " ".join(f"-e {shlex.quote(token)}" for token in tokens)
+        rc, out = vm.execute(
+            "bash -c "
+            + shlex.quote(
+                f"set -o pipefail; grep -rhoazF -D skip {patterns} {' '.join(views)} "
+                + f"2>{errors} | tr '\\0' '\\n' | sort -u"
+            )
+        )
+        failed = vm.succeed(
+            f"cat {errors}; rm {errors}; "
+            + "".join(f"umount {bound} && rmdir {bound} && " for bound in views)
+            + f"rmdir {view}"
+        )
+        unread = [
+            line
+            for line in failed.splitlines()
+            if line.strip() and "No such file or directory" not in line
+        ]
+        assert rc in (0, 1) or (rc == 2 and not unread), (
+            f"grep could not read every file of the root ({rc}): {unread or failed}"
+        )
+        return {line for line in out.splitlines() if line in tokens}
+
+
+    # The reads of a btrfs decoy's image (py/btrfs_scan.py), on the driver,
+    # from a sparse copy of the root's partition in a whole-disk image.
+    btrfs_work = None
+
+
+    def btrfs_root_copy(image, label, device=None):
+        global btrfs_work
+        if btrfs_work is None:
+            btrfs_work = tempfile.mkdtemp(prefix="nails-btrfs-")
+        table = subprocess.run(
+            [SFDISK, "--json", str(image)], check=True, capture_output=True, text=True
+        ).stdout
+        number = btrfs_scan.partition_number(device or decoy_root_device)
+        start, size = btrfs_scan.partition_extent(table, number)
+        part = os.path.join(btrfs_work, f"{label}.btrfs")
+        btrfs_scan.extract_partition(image, start, size, part)
+        print(
+            f"{label}: partition {number}, {size} bytes from byte {start}, "
+            + f"generation {btrfs_scan.read_generation(part)}"
+        )
+        return part
+
+
+    def carve(part, label, tokens, compressed):
+        # Which of `tokens` the zstd frames on the root's partition hold once
+        # decompressed, each with where the first frame that holds it lies:
+        # what a compressed extent holds, of a live file or of one deleted
+        # whose blocks were not reused. A root that compresses with zstd keeps
+        # frames of its own: a carve that decoded none read nothing.
+        started = time.monotonic()
+        found, frames = btrfs_scan.frame_tokens(part, tokens)
+        print(
+            f"{label}: {frames} zstd frames decompressed in "
+            + f"{time.monotonic() - started:.1f} s, found {found or 'nothing'}"
+        )
+        assert frames or not compressed, f"{label}: the carve decoded no zstd frame"
+        return found
+
+
+    def history(part, label, tokens, regex, paths=()):
+        # What each older root of the tree btrfs-find-root lists, newest
+        # first, keeps at the paths `regex` takes: copy-on-write keeps a file
+        # since deleted or overwritten while its blocks are not reused.
+        # Returns the tokens in the files btrfs restore writes out, which of
+        # `paths` it writes (it writes a file it then cannot read as well),
+        # and each root whose restore exited with an error or could not read
+        # a file or a folder in that scope, with what it printed: btrfs
+        # restore -i goes on and exits 0 after such a file. A root whose own
+        # tree the disk no longer holds (btrfs_scan.root_gone), as a busy
+        # decoy writes over the blocks of older ones, is shown and passed
+        # over: nothing of it is left to read.
+        roots = btrfs_scan.find_roots(BTRFS_FIND_ROOT, part)
+        print(f"{label}: {len(roots)} roots, generations {[r.generation for r in roots]}")
+        found, present, unread = set(), set(), []
+        for root in roots:
+            dest = tempfile.mkdtemp(prefix=f"{label}-{root.generation}-", dir=btrfs_work)
+            done = btrfs_scan.restore(BTRFS, part, dest, root=root.bytenr, regex=regex)
+            here = btrfs_scan.tokens_in_tree(dest, tokens)
+            there = btrfs_scan.paths_in_tree(dest, paths)
+            shutil.rmtree(dest)
+            errors = btrfs_scan.restore_errors(done.stderr + "\n" + done.stdout)
+            print(
+                f"{label}-gen-{root.generation}: btrfs restore exited {done.returncode}, "
+                + f"found {sorted(here) or 'nothing'}, paths {sorted(there) or 'none'}, "
+                + f"errors {errors or 'none'}"
+            )
+            if errors and btrfs_scan.root_gone(errors) and not here and not there:
+                print(f"{label}-gen-{root.generation}: the disk no longer holds this root")
+            elif done.returncode != 0 or errors:
+                unread.append((root.generation, done.returncode, errors or done.stderr[-2000:]))
+            found |= here
+            present |= set(there)
+        return found, present, unread
+
+
+    def fs_path_on_root(path):
+        # Where `path` lies in the decoy root's filesystem, as btrfs restore
+        # writes it out, or None when it lies on another filesystem. The
+        # filesystem is that of the nearest folder of the path the decoy has:
+        # a file a session planted can name folders the decoy lacks.
+        directory = os.path.dirname(path)
+        while vm.execute(f"test -d {shlex.quote(directory)}")[0] != 0:
+            directory = os.path.dirname(directory)
+        fields = vm.succeed(
+            f"findmnt -rn -o TARGET,SOURCE,OPTIONS -T {shlex.quote(directory)}"
+        ).split()
+        target, source, options = fields[0], fields[1], fields[2]
+        if source.split("[", 1)[0] != decoy_root_device:
+            return None
+        subvol = next(
+            (o.split("=", 1)[1] for o in options.split(",") if o.startswith("subvol=")),
+            "/",
+        )
+        return btrfs_scan.filesystem_path(subvol, target, path)
 
 
     def qmp(command: str, arguments: dict[str, Any] | None = None) -> Any:
@@ -274,9 +741,72 @@ distroVm.buildVmTest {
         return disk_forensics.snapshot(vm, label, restart=False)
 
 
+    def image_paused(label):
+        # The decoy's disk whole, as a sparse raw image, copied with the guest
+        # paused, so that nothing the decoy writes afterwards, such as what a
+        # busy decoy writes at its shutdown, takes the blocks of a file it
+        # deleted right before. The guest goes on after the copy.
+        roots = [
+            block
+            for block in qmp("query-block")
+            if block.get("inserted") and not block.get("removable", False)
+        ]
+        assert len(roots) == 1, f"cannot identify the root drive: {roots}"
+        device = roots[0]["device"]
+        size = roots[0]["inserted"]["image"]["virtual-size"]
+        out_dir = tempfile.mkdtemp(prefix="nails-forensic-")
+        full = os.path.join(out_dir, f"{label}.full")
+        with open(full, "wb") as handle:
+            handle.truncate(size)
+        node = f"paused-{time.monotonic_ns()}"
+        qmp("stop")
+        try:
+            qmp(
+                "blockdev-add",
+                {"driver": "raw", "node-name": node, "file": {"driver": "file", "filename": full}},
+            )
+            qmp(
+                "blockdev-backup",
+                {
+                    "job-id": node,
+                    "device": device,
+                    "target": node,
+                    "sync": "full",
+                    "auto-dismiss": False,
+                },
+            )
+            deadline = time.monotonic() + 900
+            while True:
+                jobs = [job for job in qmp("query-jobs") if job["id"] == node]
+                assert jobs, "the backup job is gone"
+                if jobs[0]["status"] == "concluded":
+                    break
+                assert time.monotonic() < deadline, "the backup did not finish"
+                time.sleep(1)
+            assert "error" not in jobs[0], f"the backup failed: {jobs[0]}"
+            qmp("job-dismiss", {"id": node})
+            qmp("blockdev-del", {"node-name": node})
+        finally:
+            qmp("cont")
+        raw = os.path.join(out_dir, f"{label}.raw")
+        subprocess.run(["${pkgs.coreutils}/bin/cp", "--sparse=always", full, raw], check=True)
+        os.remove(full)
+        return raw
+
+
     def follow(trigger, label):
         timings = session.follow_soft_reboot(vm, trigger, label)
         print(f"{label}: {timings}")
+        prepare_boot()
+
+
+    def end_session(trigger, label):
+        # The session's end powers the machine off: QEMU pauses with the
+        # disk kept, the kernel said it powered off, and the reset boots the
+        # decoy cold from that disk.
+        power_off.follow_power_off(vm, trigger, label)
+        blockwrites.finish_power_off(vm)
+        power_off.boot_again(vm, label)
         prepare_boot()
 
 
@@ -290,9 +820,9 @@ distroVm.buildVmTest {
 
 
     def assert_guarded_blk_availability(where):
-        # Loaded and active, its stop cleared until the way back has switched:
-        # a guard that left the unit without a command would make systemd
-        # refuse to load it ("bad-setting").
+        # Loaded and active, its stop cleared for the session: a guard that
+        # left the unit without a command would make systemd refuse to load
+        # it ("bad-setting").
         state = unit_state("blk-availability.service")
         assert state == {"LoadState": "loaded", "ActiveState": "active"}, f"{where}: {state}"
         stop = blk_availability_stop()
@@ -301,6 +831,241 @@ distroVm.buildVmTest {
 
     def load_states(units):
         return {unit: unit_state(unit)["LoadState"] for unit in units}
+
+
+    def assert_nothing_requires(units):
+        # A masked unit gets no start job, and neither does a unit that
+        # requires it: such a unit would silently not start in the hidden root.
+        for unit in units:
+            out = vm.succeed(
+                f"systemctl show --property=RequiredBy,RequisiteOf,BoundBy {unit}"
+            )
+            needed = {
+                key: value
+                for key, value in (
+                    line.split("=", 1) for line in out.splitlines() if "=" in line
+                )
+                if value
+            }
+            assert not needed, f"{unit} is masked in the hidden root, but {needed} need it"
+
+
+    def unit_props(unit, *props):
+        out = vm.succeed(
+            "systemctl show "
+            + " ".join(f"--property={p}" for p in props)
+            + " "
+            + shlex.quote(unit)
+        )
+        return dict(line.split("=", 1) for line in out.splitlines() if "=" in line)
+
+
+    def assert_local_fs_reached(where):
+        # A masked unit that local-fs.target requires keeps the target from
+        # being reached, and nothing fails: assert it.
+        state = vm.succeed("systemctl is-active local-fs.target || true").strip()
+        assert state == "active", f"{where}: local-fs.target is {state}"
+
+
+    def monotonic_us():
+        # The clock of systemd's *Monotonic timestamps, in microseconds. The
+        # boot clock /proc/uptime reads runs with it in a machine that never
+        # suspends, as this one.
+        return int(float(vm.succeed("cut -d' ' -f1 /proc/uptime").strip()) * 1_000_000)
+
+
+    def assert_skipped_off_the_disk(where, targets, entered_after):
+        # The boot filesystems the decoy did not mount at the entry: their
+        # units are skipped, not masked, the filesystems stay unmounted, and
+        # the units they pull in that act on the disk never ran in the hidden
+        # session. systemd 255 keeps a unit's timestamps, and the userspace
+        # start time, across a soft-reboot, so both are held to the clock read
+        # on the decoy just before the entry (`entered_after`): the condition
+        # was tested after it, and the last run, if any, came before it.
+        for target in targets:
+            unit = distro_checks.escape_path(target) + ".mount"
+            state = unit_props(unit, "LoadState", "ActiveState", "ConditionResult")
+            assert state == {
+                "LoadState": "loaded",
+                "ActiveState": "inactive",
+                "ConditionResult": "no",
+            }, f"{where}: {unit}: {state}"
+            vm.fail(f"mountpoint -q {shlex.quote(target)}")
+            deps = vm.succeed(
+                f"systemctl show -P Requires {shlex.quote(unit)}; "
+                + f"systemctl show -P Wants {shlex.quote(unit)}"
+            )
+            checkers = distro_checks.device_units(deps)
+            print(f"{where}: {unit} pulls in {checkers}")
+            for checker in checkers:
+                # Pulled in, its condition tested and unmet in this root, and
+                # never run.
+                props = unit_props(
+                    checker,
+                    "ConditionResult",
+                    "ConditionTimestampMonotonic",
+                    "ExecMainStartTimestampMonotonic",
+                    "ActiveState",
+                )
+                assert props.get("ConditionResult") == "no", f"{where}: {checker}: {props}"
+                tested = int(props.get("ConditionTimestampMonotonic") or 0)
+                assert tested > entered_after, f"{where}: {checker}: {props}"
+                started = int(props.get("ExecMainStartTimestampMonotonic") or 0)
+                assert started < entered_after, (
+                    f"{where}: {checker} ran on the decoy disk: {props}"
+                )
+                assert props.get("ActiveState") != "failed", f"{where}: {checker}: {props}"
+
+
+    def assert_timeout_guard(where, loaded):
+        # In a session PID 1 has the session's timeout guard loaded: a switch
+        # that hangs until soft-reboot.target's job timeout powers off. It
+        # stays for the whole session. On the decoy's cold boot it is gone,
+        # and the decoy's own unit forces such a switch through. The activation itself refuses unless the decoy's PID 1
+        # reports the guard's action once it is loaded.
+        guard = "/run/systemd/system/soft-reboot.target.d/zz-overlay-runtime.conf"
+        action = vm.succeed(
+            "systemctl show -P JobTimeoutAction soft-reboot.target"
+        ).strip()
+        dropins = vm.succeed("systemctl show -P DropInPaths soft-reboot.target").split()
+        if loaded:
+            assert action == "poweroff-force", f"{where}: {action}"
+            assert guard in dropins, f"{where}: {dropins}"
+        else:
+            assert action == "soft-reboot-force", f"{where}: {action}"
+            assert guard not in dropins, f"{where}: {dropins}"
+            vm.fail(f"test -e {guard}")
+
+
+    def assert_gpt_auto_masked(where, masked):
+        # Masked in every hidden root; gone with the session's /run at the
+        # power-off.
+        rc, target = vm.execute(f"readlink {gpt_auto_mask}")
+        if masked:
+            assert rc == 0 and target.strip() == "/dev/null", (
+                f"{where}: {gpt_auto_mask} -> {target!r}"
+            )
+        else:
+            assert rc != 0, f"{where}: {gpt_auto_mask} is left: {target!r}"
+
+
+    def check_failed_units(where, phase=None):
+        # The units failed now. With a list, exactly the ones it names for
+        # `phase` (none before the first switch), each failed with its known
+        # line; a listed one that no longer fails is collected for the end.
+        # Without one, they are only printed.
+        failed = distro_checks.parse_failed_units(
+            vm.succeed(
+                "timeout 30 systemctl list-units --state=failed --all --plain "
+                + "--no-legend --no-pager"
+            )
+        )
+        print(f"=== failed units {where}: {', '.join(sorted(failed)) or 'none'} ===")
+        if known_failed is None:
+            return
+        expected = known_failed[phase] if phase else {}
+        unexpected, missing = distro_checks.failed_unit_mismatch(failed, expected)
+        for unit in unexpected:
+            _, out = vm.execute(
+                f"timeout 30 systemctl status --no-pager -l -n 30 {shlex.quote(unit)}",
+                check_return=False,
+            )
+            print(out.rstrip())
+        assert not unexpected, distro_checks.unexpected_failures(
+            where, image_name, unexpected
+        )
+        for unit in missing:
+            gone = distro_checks.known_failure_gone(
+                unit, where, image_name, phase, known_failed["notInImage"]
+            )
+            print(gone)
+            gone_failures.append(gone)
+        for unit in sorted(failed.intersection(expected)):
+            # What the unit logged since its latest start: the failed start
+            # must have logged the known line, so that another failure of the
+            # same unit does not pass for the known one.
+            quoted = shlex.quote(unit)
+            since = int(
+                vm.succeed(f"systemctl show -P InactiveExitTimestampMonotonic {quoted}")
+            )
+            assert since > 0, f"{unit} failed {where} without a start time"
+            messages = distro_checks.messages_since(
+                vm.succeed(f"timeout 30 journalctl -q -b -u {quoted} -o json --no-pager"),
+                since,
+            )
+            print(f"--- {unit} since its start {where}:\n" + "\n".join(messages))
+            problem = distro_checks.failure_not_known(
+                unit, where, image_name, expected[unit], messages
+            )
+            assert problem is None, problem
+
+
+    # unattended-upgrades' shutdown helper (Debian, Ubuntu) ends on logind's
+    # shutdown signal, which a switch sends as `systemctl soft-reboot` does.
+    # Stopped without it, the decoy's copy fails when the bus stops under it,
+    # or writes a stop line to its log on the decoy disk that an ordinary
+    # shutdown never writes.
+    uu_log = "/var/log/unattended-upgrades/unattended-upgrades-shutdown.log"
+    uu_stop_line = "SIGTERM or SIGHUP received"
+
+
+    def uu_stop_lines():
+        # The helper's stop lines in its log on the decoy disk; 0 without a log.
+        _, out = vm.execute(
+            f"grep -c -F {shlex.quote(uu_stop_line)} {uu_log} 2>/dev/null || true"
+        )
+        return int(out.strip() or "0")
+
+
+    def assert_uu_ended_on_logind(where):
+        # Right after an entry: the decoy's copy of the unit did not fail when
+        # the switch stopped it (the runtime journal still holds that stop).
+        out = vm.succeed(
+            "timeout 30 journalctl -b -u unattended-upgrades.service --no-pager -o cat"
+        )
+        assert "Failed with result" not in out, (
+            f"{where}: unattended-upgrades.service failed at the switch:\n{out}"
+        )
+
+
+    # A program that holds a shutdown delay inhibitor, as an updater or
+    # unattended-upgrades' helper does: once logind's shutdown signal comes, it
+    # writes the time to `seen` (the proof that the switch went through
+    # logind) and holds the switch back for `hold` seconds more.
+    delay_probe_script = "\n".join(
+        (
+            "#!/bin/sh",
+            "until busctl get-property org.freedesktop.login1 /org/freedesktop/login1 "
+            + "org.freedesktop.login1.Manager PreparingForShutdown | grep -q true; do",
+            "  sleep 0.2",
+            "done",
+            "cat /proc/uptime > \"$1\"",
+            "sleep \"$2\"",
+            "",
+        )
+    )
+
+
+    def hold_shutdown(unit, mode, command):
+        # `command` under a shutdown inhibitor of `mode`, as the unit `unit`.
+        vm.succeed(
+            f"systemd-run --unit={unit} --collect systemd-inhibit --what=shutdown "
+            + f"--mode={mode} --who={unit} --why=smoke {command}"
+        )
+        vm.wait_until_succeeds(
+            f"systemd-inhibit --list --no-pager | grep -q {unit}", timeout=30
+        )
+
+
+    def hold_shutdown_back(unit, seen, hold):
+        vm.succeed(
+            "printf %s "
+            + shlex.quote(delay_probe_script)
+            + " > /run/delay-probe"
+        )
+        vm.succeed(f"rm -f {seen}")
+        # Run by sh: /run is noexec on Debian and Ubuntu.
+        hold_shutdown(unit, "delay", f"sh /run/delay-probe {seen} {hold}")
 
 
     def assert_quiet_kernel_log(where):
@@ -404,32 +1169,117 @@ distroVm.buildVmTest {
         # such as "reports"), so the leak check below diffs against this set,
         # exactly as the NixOS forensic tests do. Imaging ends this QEMU process;
         # the lifecycle restarts in a fresh one, which boots the pristine image
-        # again: the same decoy. A soft-reboot never restarts QEMU.
+        # again: the same decoy. A soft-reboot never restarts QEMU. On a btrfs
+        # root the zstd frames of the root's partition are read for them as
+        # well: what the decoy as booted already holds compressed.
         registry_tokens = load_registry_tokens()
+        baseline_root, _, baseline_options = distro_checks.root_mount(
+            vm.succeed("findmnt -rn -o SOURCE,FSTYPE,OPTIONS /")
+        )
         baseline = image_decoy("baseline")
         baseline_registry_hits = disk_forensics.run_strings_scan(baseline, registry_tokens)
+        baseline_frame_hits: set[str] = set()
+        if rootfs == "btrfs":
+            part = btrfs_root_copy(baseline, "baseline", baseline_root)
+            baseline_frame_hits = set(
+                carve(
+                    part,
+                    "baseline",
+                    registry_tokens,
+                    btrfs_scan.compression(baseline_options) is not None,
+                )
+            )
+            os.remove(part)
         os.remove(baseline)
         vm.start()
         prepare_boot()
 
+    with subtest("the decoy's root, disk swap and boot automounts before any hidden root"):
+        decoy_root_device, decoy_root_fstype, decoy_root_options = distro_checks.root_mount(
+            vm.succeed("findmnt -rn -o SOURCE,FSTYPE,OPTIONS /")
+        )
+        print(f"the decoy root: {decoy_root_device} {decoy_root_fstype} {decoy_root_options}")
+        assert decoy_root_fstype == rootfs, (
+            f"the image table says the root is {rootfs}; it is {decoy_root_fstype}"
+        )
+        # What a btrfs root compresses with: the carve of the leak check reads
+        # zstd frames, and no other algorithm's.
+        decoy_compression = (
+            btrfs_scan.compression(decoy_root_options) if rootfs == "btrfs" else None
+        )
+        assert decoy_compression in (None, "zstd"), (
+            f"the decoy root compresses with {decoy_compression}, which the leak "
+            + "check's carve of zstd frames does not read"
+        )
+        # The hidden root is backed by a file in RAM, which a disk swap could
+        # take onto the decoy disk: the swap is off before it exists, and is
+        # turned off again after each cold boot that turns it on (below).
+        decoy_swaps = distro_checks.fstab_swaps(vm.succeed("cat /etc/fstab"))
+        print(f"swap lines of the decoy's fstab: {decoy_swaps or 'none'}")
+        quiesce_disk_swap("the decoy before the first hidden root")
+        boot_automounts = generated_boot_automounts()
+
     with subtest("decoy-persistence preflight refuses a persistent journal"):
         # Prepare everything else first, so the only finding left is the decoy
         # posture: the check gates on a mounted hidden root and reads the config.
-        vm.succeed("""${hiddenRoot.setupHiddenRoot}""")
+        vm.succeed("""${hiddenRoot.setupHiddenRootMarked}""")
         # The stock images keep a persistent journal (Storage=auto with an
         # on-disk /var/log/journal); create the directory in case an image ever
         # stops shipping it, so the refusal path is always exercised.
         vm.succeed("mkdir -p /var/log/journal")
-        # The check is read-only, so a refusal is a non-zero exit, not a side
-        # effect.
+        # check stages nothing, so its refusal is a non-zero exit with the
+        # reason and leaves nothing to undo.
         refusal = vm.fail(f"{nails_cmd} check --overlay-only 2>&1")
         assert "journal" in refusal.lower() or "persist" in refusal.lower(), (
             f"expected a decoy-persistence refusal, got: {refusal}"
         )
         # Accepting the risk explicitly, or making the decoy amnesic, both make
         # the check pass; the suite exercises the real fix.
+        audit_log_kept = vm.execute("pgrep -x auditd")[0] == 0
         vm.succeed("""${hiddenRoot.makeDecoyAmnesic}""")
         vm.succeed(f"{nails_cmd} check --overlay-only")
+
+    with subtest("check refuses a decoy fstab entry below the hidden root"):
+        # A noauto line below the hidden root: the hidden volume is bound at
+        # its own path in the hidden session, where any unit or a plain mount
+        # could mount that disk inside it. fstab-policy refuses the line, and
+        # check with it (exit 4), naming the root in what to do. The decoy's
+        # fstab is put back as it was.
+        vm.succeed("cp /etc/fstab /run/fstab.orig")
+        vm.succeed("echo 'LABEL=archive /mnt/data/archive ext4 noauto 0 0' >> /etc/fstab")
+        rc, out = vm.execute(f"{nails_cmd} check --overlay-only --json")
+        print(out)
+        assert rc == 4, f"check exited {rc}, not 4"
+        rows = json.loads(out)["data"]["checks"]
+        row = next((r for r in rows if r["name"] == "fstab-policy"), None)
+        assert row is not None and row["status"] == "fail", row
+        assert "/mnt/data/archive: refused" in row["message"], row
+        assert "out from below /mnt/data" in row["remediation"], row
+        failed = [r["name"] for r in rows if r["status"] == "fail"]
+        assert failed == ["fstab-policy"], failed
+        # The row names the kernel's security modules in their order.
+        lsms = [m for m in vm.succeed("cat /sys/kernel/security/lsm").strip().split(",") if m]
+        row = next((r for r in rows if r["name"] == "lsm-status"), None)
+        print(f"active LSMs: {lsms}; lsm-status row: {row}")
+        assert row is not None and row["status"] == "pass", row
+        if selinux_enforcing:
+            assert row["message"].startswith("SELinux enforces"), row
+        else:
+            assert row["message"].startswith("SELinux does not run"), row
+        assert row["message"].endswith(f"Active LSMs: {', '.join(lsms)}."), (lsms, row)
+        vm.succeed("cp /run/fstab.orig /etc/fstab && rm /run/fstab.orig")
+        vm.succeed(f"{nails_cmd} check --overlay-only")
+
+    with subtest("the platform row warns about every unit the image is known to fail"):
+        # One way only: while the list names a unit, the row warns and names
+        # it. The row never has to pass, so a warning broader than the list,
+        # or one given for another reason, is fine.
+        report = json.loads(vm.succeed(f"{nails_cmd} check --overlay-only --json"))
+        row = next((r for r in report["data"]["checks"] if r["name"] == "platform"), None)
+        print(f"platform row on {image_name}: {row}")
+        if known_failed is not None:
+            problem = distro_checks.platform_row_problem(row, known_failed, image_name)
+            assert problem is None, problem
 
     with subtest("blk-availability.service runs on the decoy as lvm2 ships it"):
         # The image's own unit where lvm2 is installed (Ubuntu). Debian's
@@ -449,7 +1299,7 @@ distroVm.buildVmTest {
             state = unit_state("blk-availability.service")
             assert state == {"LoadState": "loaded", "ActiveState": "active"}, state
             stop = blk_availability_stop()
-            assert blkdeactivate in stop, stop
+            assert runs_blkdeactivate(stop), stop
         else:
             print("this image has neither lvm2 nor dmsetup: no blk-availability.service")
 
@@ -467,52 +1317,156 @@ distroVm.buildVmTest {
         vm.succeed("systemctl daemon-reload && systemctl enable --now pidfile-probe.service")
         vm.wait_until_succeeds("test -s /run/pidfile-probe/pid", timeout=30)
         probe_report("the decoy")
-        decoy_boot_writers = load_states(boot_writers)
-        print(f"boot-loader units on the decoy: {decoy_boot_writers}")
+        decoy_masked_units = load_states(hidden_masked_units)
+        print(f"units the hidden root masks, on the decoy: {decoy_masked_units}")
+        assert_nothing_requires(
+            [unit for unit, state in decoy_masked_units.items() if state != "not-found"]
+        )
+        assert_gpt_auto_masked("the decoy", masked=False)
+
+    with subtest("the decoy's failed units before the first switch"):
+        # None where the image table lists what the image is known to fail.
+        # Read before the Ctrl+C below, whose cancelled activation fails a
+        # unit of its own.
+        check_failed_units("on the decoy before the first switch")
+        # The units the release's warning names that the image does not
+        # install are still not in it, so the warning still covers what this
+        # run cannot see.
+        for unit in (known_failed or {}).get("notInImage", []):
+            state = vm.succeed(f"systemctl show -P LoadState {shlex.quote(unit)}").strip()
+            print(f"{unit} on the decoy: {state}")
+            assert state == "not-found", distro_checks.now_in_image(unit, image_name)
 
     with subtest("Ctrl+C during the pre-flight checks cancels the activation"):
         # A CPU quota stretches the activation, so the interrupt reaches it
         # while it runs its checks; no child process of it dies with the
         # signal there, so only the activation's own checkpoints can stop it.
+        # The unit starts it through the decoy's shell, which then becomes it:
+        # on an enforcing Fedora PID 1 did not start the binary shared in over
+        # 9p itself (exit status 203).
         log = "/run/cancelled-activation.log"
         vm.succeed(
             "systemd-run --unit=cancelled-activation --remain-after-exit "
             + "--property=CPUQuota=5% "
             + f"--property=StandardOutput=file:{log} --property=StandardError=file:{log} "
-            + f"{nails_cmd} activate -y"
+            + "sh -c "
+            + shlex.quote(f"exec {nails_cmd} activate -y")
         )
-        # The residue baseline, the last step before the checks, is written.
-        vm.wait_until_succeeds("ls /mnt/data/reports/activation-residue-*.json", timeout=600)
+        # The residue baseline, the last step before the checks, is written,
+        # or the activation ended before it. Either way what it printed by
+        # then is shown when the baseline is not there.
+        written = "ls /mnt/data/reports/activation-residue-*.json"
+        printed = f"cat {log}; systemctl show -p ExecMainStatus cancelled-activation.service"
+        try:
+            vm.wait_until_succeeds(
+                f"{written} || test \"$(systemctl show "
+                + "-P ExecMainExitTimestampMonotonic cancelled-activation.service)\" != 0",
+                timeout=600,
+            )
+        except Exception:
+            print(vm.execute(printed)[1])
+            raise
+        if vm.execute(written)[0] != 0:
+            raise AssertionError(
+                "the activation ended before its residue baseline:\n" + vm.execute(printed)[1]
+            )
         vm.succeed("systemctl kill --signal=SIGINT cancelled-activation.service")
         vm.wait_until_succeeds(
             "test \"$(systemctl show -P ExecMainExitTimestampMonotonic "
             + "cancelled-activation.service)\" != 0",
             timeout=600,
         )
-        print(vm.succeed(f"cat {log}"))
+        cancel_log = vm.succeed(f"cat {log}")
+        print(cancel_log)
         status = vm.succeed("systemctl show -P ExecMainStatus cancelled-activation.service").strip()
         assert status == "130", f"the cancelled activation exited {status}"
+        # It builds no hidden NixOS system, so its notice says only that it
+        # wrote nothing to the decoy disk.
+        assert (
+            "Activation cancelled. It wrote nothing to this computer's disk." in cancel_log
+        ), cancel_log
+        assert "Anything already built" not in cancel_log, cancel_log
+        assert "nothing was changed" not in cancel_log, cancel_log
         vm.fail("mountpoint -q /run/nextroot")
         vm.fail("test -e /run/overlay-runtime")
-        vm.fail("test -e /run/systemd/system/systemd-soft-reboot.service.d")
+        vm.fail("test -e /run/systemd/system.control/systemd-soft-reboot.service")
         session.assert_decoy_root(vm)
         place = json.loads(vm.succeed(f"{nails_cmd} status --json"))["data"]["place"]
         assert place == "decoy", f"after the cancel: {place}"
         vm.succeed("systemctl reset-failed cancelled-activation.service || true")
         vm.succeed("rm -f /mnt/data/reports/activation-residue-*.json")
 
+    with subtest("a program that blocks shutdown makes activation refuse"):
+        # A shutdown block inhibitor means a program is in the middle of
+        # something it must not lose (a package or firmware update): the
+        # activation refuses, names it, and leaves nothing behind.
+        hold_shutdown("block-probe", "block", "sleep infinity")
+        rc, out = vm.execute(f"{nails_cmd} activate -y 2>&1")
+        print(out)
+        assert rc != 0 and "block-probe blocks shutdown" in out, (rc, out)
+        vm.fail("mountpoint -q /run/nextroot")
+        vm.fail("test -e /run/overlay-runtime")
+        vm.fail("test -e /run/systemd/system.control/systemd-soft-reboot.service")
+        session.assert_decoy_root(vm)
+        place = json.loads(vm.succeed(f"{nails_cmd} status --json"))["data"]["place"]
+        assert place == "decoy", f"after the refusal: {place}"
+        vm.succeed("systemctl stop block-probe.service")
+        vm.succeed("rm -f /mnt/data/reports/activation-residue-*.json")
+
     with subtest("activation soft-reboots into the whole-root overlay"):
+        decoy_uu_stops = uu_stop_lines()
+        # A program holds the shutdown back for a while, as an updater does.
+        # The activation waits for it through logind and stays the entry's
+        # owner meanwhile: status shows it activating, and recover leaves it.
+        seen = "/run/delay-probe.seen"
+        hold_shutdown_back("delay-probe", seen, 8)
+        # The activation kills every interactive shell, the driver's own among
+        # them, so a unit looks while the switch waits and keeps what it saw
+        # in /run, which the switch carries.
+        look = (
+            f"until [ -s {seen} ]; do sleep 0.1; done; "
+            + f"{nails_cmd} status --json > /run/waiting-status.json 2>&1; "
+            + f"{nails_cmd} recover > /run/waiting-recover.out 2>&1; "
+            + "echo $? > /run/waiting-recover.rc; "
+            + "if mountpoint -q /run/nextroot && test -e /run/overlay-runtime; "
+            + "then echo kept; else echo gone; fi > /run/waiting-entry"
+        )
+        vm.succeed(f"systemd-run --unit=switch-look --collect sh -c {shlex.quote(look)}")
+        entered_first = monotonic_us()
         follow(f"{nails_cmd} activate -y > /mnt/data/activate.log 2>&1", "activate")
+        print(vm.succeed("cat /run/waiting-status.json /run/waiting-recover.out"))
+        waiting = json.loads(vm.succeed("cat /run/waiting-status.json"))["data"]["place"]
+        assert waiting == "activating", f"while logind held the switch back: {waiting}"
+        recover_rc = vm.succeed("cat /run/waiting-recover.rc").strip()
+        assert recover_rc == "6", f"recover while the switch waited: {recover_rc}"
+        assert vm.succeed("cat /run/waiting-entry").strip() == "kept", (
+            "recover took the waiting entry down"
+        )
         print(vm.succeed("cat /mnt/data/activate.log || true"))
         pid1_health("after the first activation")
         session.assert_hidden_root(vm)
+        check_failed_units("in the first hidden session", "hiddenSession")
+        assert_uu_ended_on_logind("the first entry")
         if blk_availability:
             assert_guarded_blk_availability("the first session")
         assert_quiet_kernel_log("the first session")
-        # The boot-loader units the decoy has are masked in the hidden root.
-        for unit, state in load_states(boot_writers).items():
-            if decoy_boot_writers[unit] != "not-found":
+        assert_local_fs_reached("the first session")
+        # The units the hidden root does not need are masked there where the
+        # decoy has them, at runtime, and so is the GPT auto-generator.
+        masked_here = []
+        for unit, state in load_states(hidden_masked_units).items():
+            if decoy_masked_units[unit] != "not-found":
                 assert state == "masked", f"{unit} in the hidden root: {state}"
+            # A unit the decoy runs is masked by NAILS, at runtime; one the
+            # decoy masks itself stays masked as the decoy has it.
+            if decoy_masked_units[unit] == "loaded":
+                masked_here.append(unit)
+        assert_runtime_masks("the first session", masked_here)
+        assert_gpt_auto_masked("the first session", masked=True)
+        assert_generated_boot_mounts_read_only("the first session")
+        assert_swaps_kept_off("the first session", entered_first, masked=False)
+        assert_clean_baseline("the first activation")
+        assert_timeout_guard("the first session", loaded=True)
         vm.wait_until_succeeds("test -s /run/pidfile-probe/pid", timeout=30)
         probe_report("the first hidden session")
         # The hidden volume is still at its path, with the binary's log and
@@ -545,83 +1499,158 @@ distroVm.buildVmTest {
         boot_mounts = distro_checks.boot_mounts(
             distro_checks.parse_mount_targets(vm.succeed("findmnt -rn -o TARGET"))
         )
-        if boot_mounts:
-            for target in boot_mounts:
-                probe = f"{target}/nails-should-fail"
-                err = vm.fail(f"touch {shlex.quote(probe)} 2>&1")
-                assert "read-only" in err.lower(), (
-                    f"{target} took a hidden write: {err}"
-                )
-            print(f"boot filesystems read-only in the hidden root: {boot_mounts}")
-        else:
-            print("this image mounts no separate boot filesystem")
+        # Every image of the table has one, from its fstab or mounted on
+        # demand (bound here all the same): without one, nothing here would
+        # test that the hidden session cannot write to a boot filesystem.
+        assert boot_mounts, "the hidden root mounts no boot filesystem"
+        for target in boot_mounts:
+            probe = f"{target}/nails-should-fail"
+            err = vm.fail(f"touch {shlex.quote(probe)} 2>&1")
+            assert "read-only" in err.lower(), (
+                f"{target} took a hidden write: {err}"
+            )
+        print(f"boot filesystems read-only in the hidden root: {boot_mounts}")
 
     with subtest("the hidden overlays pin the forensic feature options"):
         # NAILS pins index=off,metacopy=off,redirect_dir=nofollow on every
         # overlay it mounts, so an overlay can never diverge from a plain
         # copy-up. The kernel echoes a feature option only when it differs from
-        # its own compiled default, so the portable, distribution-independent
-        # check is that none of the dangerous "on" states appears on any
-        # overlay, read back from the live mount table with findmnt. The
-        # kernel-tier twin is live_overlay_pins_the_feature_options_off.
-        overlays = distro_checks.parse_findmnt_pairs(
-            vm.succeed("findmnt -rn -t overlay -o TARGET,OPTIONS")
+        # its own compiled default, and no kernel of the image table defaults
+        # redirect_dir to nofollow (Debian's and Ubuntu's default to follow,
+        # Arch's to on): every overlay NAILS mounted, told apart by its upper
+        # on the hidden volume, must show redirect_dir=nofollow, and none may
+        # show a dangerous state (distro_checks.overlay_option_violations).
+        # The kernel-tier twin is live_overlay_pins_the_feature_options_off.
+        overlays = distro_checks.nails_overlays(
+            distro_checks.parse_findmnt_pairs(
+                vm.succeed("findmnt -rn -t overlay -o TARGET,OPTIONS")
+            ),
+            "/mnt/data",
         )
-        assert overlays, "no overlay is mounted in the hidden root"
+        # The root overlay was found and its options read back (not an empty
+        # field), so the check below tests real option strings.
+        assert "/" in dict(overlays), f"the root overlay is not NAILS's: {overlays}"
         violations = distro_checks.overlay_targets_with_violations(overlays)
         assert not violations, (
-            f"overlays with unpinned feature options: {violations}"
-        )
-        # The root overlay's options were actually read back (not an empty
-        # field), so the check above tested a real option string.
-        root_options = dict(overlays).get("/")
-        assert root_options and "upperdir" in root_options, (
-            f"the root overlay's options were not read back: {root_options}"
+            f"overlays without the feature-option pins: {violations}"
         )
         print(f"overlay feature options pinned on: {[t for t, _ in overlays]}")
 
-    with subtest("emergency soft-reboots back to the plain decoy"):
-        follow(f"{ram_nails_cmd} emergency --json > /dev/null", "emergency")
-        pid1_health("after emergency")
+    with subtest("the emergency powers the machine off, and the decoy boots cold"):
+        # The session's failed units once more, just before its end.
+        check_failed_units("in the first hidden session before the emergency", "hiddenSession")
+        end_session(f"{ram_nails_cmd} emergency --json > /dev/null", "emergency")
+        # The decoy's own boot turns the swap of each kept fstab line on
+        # again: off with it at once, as before every hidden root.
+        back_on = quiesce_disk_swap("the decoy after the emergency's cold boot")
+        kept = [spec for spec, options in decoy_swaps if "noauto" not in options]
+        assert sorted(back_on) == sorted(kept), (
+            f"the cold boot turned on {back_on}; the fstab keeps {kept}"
+        )
+        pid1_health("after the emergency's cold boot")
         session.assert_decoy_root(vm)
+        check_failed_units("on the decoy after the emergency's cold boot")
         vm.fail("mountpoint -q /mnt/data")
+        vm.fail("test -e /dev/mapper/data")
+        vm.fail("test -e /run/overlay-runtime")
         for tree in canary_trees:
             vm.fail(f"test -e /{tree}/nails-canary-{tree}")
         vm.succeed("touch /usr/rw-probe && rm -f /usr/rw-probe")
-        # The emergency killed the hidden copy of the PID-file service, which
-        # left its file; the way back removed it, so the decoy's copy starts.
-        probe_report("after the emergency")
+        # The emergency killed the hidden copy of the PID-file service; the
+        # decoy's own copy starts at the cold boot.
+        probe_report("after the emergency's cold boot")
         vm.wait_for_unit("pidfile-probe.service")
-        assert load_states(boot_writers) == decoy_boot_writers, "the decoy's own units again"
-        assert_quiet_kernel_log("after the emergency")
+        assert load_states(hidden_masked_units) == decoy_masked_units, (
+            "the decoy's own units again"
+        )
+        assert_gpt_auto_masked("after the emergency's cold boot", masked=False)
+        assert_generated_boot_mounts_back("after the emergency's cold boot")
+        assert_timeout_guard("after the emergency's cold boot", loaded=False)
+        assert_quiet_kernel_log("after the emergency's cold boot")
+        assert uu_stop_lines() == decoy_uu_stops, (
+            f"the first entry wrote a stop line to {uu_log} on the decoy disk"
+        )
 
-    with subtest("a second session ends with deactivate"):
-        vm.succeed("""${hiddenRoot.setupHiddenRoot}""")
+    with subtest("a second session ends with deactivate, which powers off"):
+        # The second session runs with every swap line of the decoy's fstab
+        # made noauto, which no boot turns on: NAILS masks its unit in the
+        # hidden root, and the cold boot after it leaves the swap off.
+        if decoy_swaps:
+            noauto = distro_checks.with_swaps_noauto(vm.succeed("cat /etc/fstab"))
+            vm.succeed(f"printf %s {shlex.quote(noauto)} > /etc/fstab && systemctl daemon-reload")
+            print(f"the decoy's fstab for the second session:\n{noauto}")
+        assert_no_disk_swap("the decoy before the second hidden root")
+        vm.succeed("""${hiddenRoot.setupHiddenRootMarked}""")
         boot_mounts: list[str] = []
         if blk_availability:
             # The first session carried /boot and the ESP below the hidden
             # volume, and those binds kept blkdeactivate from unmounting it.
             # With neither mounted, as on a BIOS server without a separate
             # /boot (where the stop did unmount it), the session carries
-            # nothing there. The decoy mounts both again from its fstab on the
-            # way back.
-            boot_mounts = [
+            # nothing there. The decoy's cold boot mounts both again from its
+            # fstab.
+            # The fstab's boot filesystems: one systemd mounts on demand is
+            # not carried below the hidden volume.
+            on_demand = {point for point, _, _ in boot_automounts.values()}
+            boot_mounts = distro_checks.unique(
                 target
                 for target in vm.succeed("findmnt -rn -o TARGET").split()
-                if target in ("/boot", "/boot/efi", "/efi")
-            ]
+                if target in ("/boot", "/boot/efi", "/efi") and target not in on_demand
+            )
             for target in reversed(boot_mounts):
                 vm.succeed(f"umount {target}")
+        # A boot filesystem systemd mounts on demand is idle at the second
+        # entry, as it is once its automount's idle time has passed since the
+        # last access: its mount stopped, the automount behind it still set
+        # up, and only that at the mount point. The first entry found it
+        # mounted.
+        for unit, (point, _, _) in boot_automounts.items():
+            mount_unit = unit.removesuffix(".automount") + ".mount"
+            vm.succeed(f"systemctl stop {shlex.quote(mount_unit)}")
+            vm.wait_until_succeeds(
+                f"test \"$(findmnt -rn -o FSTYPE -M {shlex.quote(point)})\" = autofs",
+                timeout=60,
+            )
+            state = unit_props(unit, "ActiveState")["ActiveState"]
+            assert state == "active", f"{unit} is {state} before the second entry"
+            print(f"{point} is idle before the second entry: only {unit} is there")
+        entered_after = monotonic_us()
         follow(f"{nails_cmd} activate -y > /mnt/data/activate-2.log 2>&1", "activate-2")
         session.assert_hidden_root(vm)
+        check_failed_units("in the second hidden session", "hiddenSession")
+        assert_uu_ended_on_logind("the second entry")
         vm.succeed("mountpoint -q /mnt/data && test -s /mnt/data/activate-2.log")
+        assert_clean_baseline("the second activation")
+        assert_swaps_kept_off("the second session", entered_after, masked=True)
+        assert_generated_boot_mounts_read_only("the second session")
+        assert_runtime_masks(
+            "the second session",
+            masked_here + [distro_checks.swap_unit(spec) for spec, _ in decoy_swaps],
+        )
         if blk_availability:
-            # The unit runs in the hidden session too; its stop stays cleared
-            # until the way back has switched.
+            # The unit runs in the hidden session too, its stop cleared for
+            # the session.
             assert_guarded_blk_availability("the second session")
         probe_report("the second hidden session")
+        assert_gpt_auto_masked("the second session", masked=True)
+        assert_timeout_guard("the second session", loaded=True)
+        assert_local_fs_reached("the second session")
+        assert_skipped_off_the_disk("the second session", boot_mounts, entered_after)
+        # Canaries of their own in the session that ends with deactivate, as
+        # the first session has for the emergency: the leak check reads both.
+        second_mounts = distro_checks.parse_mount_targets(
+            vm.succeed("findmnt -rn -o TARGET")
+        )
+        for tree in canary_trees:
+            name = distro_checks.canary_name(tree)
+            vm.succeed(f"echo NAILS_CANARY2_{tree} > /{tree}/{name}")
+            upper = distro_checks.canary_upper("/mnt/data", tree, second_mounts)
+            vm.succeed(f"test -s {shlex.quote(upper)}")
+        vm.succeed("sync")
         # The rehearsal's first step, and the refusal of a scan in the
-        # planting session.
+        # planting session. Its scan on the decoy needs this hidden root
+        # again, which the power-off takes with it (it lives in RAM here):
+        # the leak check looks for its token and files instead.
         rc, out, err = rehearse("plant --user root")
         assert rc == 0, (rc, out, err)
         planted = json.loads(out)["data"]
@@ -632,82 +1661,265 @@ distroVm.buildVmTest {
         rc, out, err = rehearse("scan")
         assert rc == 6, (rc, out, err)
         assert json.loads(out)["error"]["code"] == "same_boot", out
-        follow(f"{nails_cmd} deactivate -y", "deactivate")
+        token = json.loads(vm.succeed("cat /mnt/data/rehearse/state.json"))["token"]
+        # The files the plant wrote in the session, for the leak check: the
+        # ones named after the token, and the recent-files list, which holds
+        # it in its contents only. The plant shows each with the token hidden.
+        rehearsal_files = {
+            channel["kind"]: channel["location"].replace("<canary>", token)
+            for channel in planted["channels"]
+            if channel["kind"] in ("overlay-file", "home-file", "recent-files")
+            and "skipped" not in channel
+        }
+        assert set(rehearsal_files) == {"overlay-file", "home-file", "recent-files"}, (
+            f"the rehearsal planted no file of some kind: {sorted(rehearsal_files)}"
+        )
+        # The session's failed units once more, just before its end.
+        check_failed_units("in the second hidden session before deactivate", "hiddenSession")
+        end_session(f"{nails_cmd} deactivate -y", "deactivate")
         session.assert_decoy_root(vm)
+        # The noauto lines kept the swap off through the cold boot.
+        assert_no_disk_swap("the decoy after deactivate's cold boot")
+        check_failed_units("on the decoy after deactivate's cold boot")
+        assert uu_stop_lines() == decoy_uu_stops, (
+            f"the second entry wrote a stop line to {uu_log} on the decoy disk"
+        )
         vm.fail("mountpoint -q /mnt/data")
+        for tree in canary_trees:
+            vm.fail(f"test -e /{tree}/nails-canary-{tree}")
         vm.fail("test -e /run/overlay-runtime")
-        # A LUKS-backed hidden root's mapping closed itself (a loop-backed one
-        # has none).
-        vm.wait_until_succeeds("test ! -e /dev/mapper/data", timeout=60)
+        vm.fail("test -e /dev/mapper/data")
         if blk_availability:
-            # The decoy's own shutdown deactivates its block devices again.
+            # The decoy's own shutdown deactivates its block devices again,
+            # and its cold boot mounted the boot filesystems from the fstab.
             vm.fail("test -e /run/systemd/system/blk-availability.service.d")
             state = unit_state("blk-availability.service")
             assert state == {"LoadState": "loaded", "ActiveState": "active"}, state
             stop = blk_availability_stop()
-            assert blkdeactivate in stop, stop
+            assert runs_blkdeactivate(stop), stop
             for target in boot_mounts:
                 vm.succeed(f"mountpoint -q {target}")
-        probe_report("after deactivate")
+                unit = distro_checks.escape_path(target) + ".mount"
+                vm.fail(f"test -e /run/systemd/system/{shlex.quote(unit)}.d")
+        probe_report("after deactivate's cold boot")
+        assert_gpt_auto_masked("after deactivate's cold boot", masked=False)
+        assert_generated_boot_mounts_back("after deactivate's cold boot")
+        assert_timeout_guard("after deactivate's cold boot", loaded=False)
         vm.wait_for_unit("pidfile-probe.service")
-        assert_quiet_kernel_log("after deactivate")
-
-    with subtest("the rehearsal's scan runs on the decoy in the planting boot"):
-        # As the operator would: unlock and mount the hidden volume again.
-        vm.succeed("""${hiddenRoot.reopenHiddenRoot}""")
-        token = json.loads(vm.succeed("cat /mnt/data/rehearse/state.json"))["token"]
-        print(vm.succeed("cat /proc/sys/kernel/random/boot_id; systemctl --version | head -1"))
-        rc, out, err = rehearse("status")
-        assert rc == 0, (rc, out, err)
-        next_step = json.loads(out)["data"]["next_step"]
-        assert next_step.startswith("Step 3 of 3"), next_step
-        rc, out, err = rehearse("scan")
-        assert token not in out + err, "scan printed the token"
-        assert rc == 0, (rc, out, err)
-        result = json.loads(out)["data"]["scan"]
-        assert result["devices"], result
-        for device in result["devices"]:
-            assert "error" not in device, device
-            assert device["hits"] == [], device
-        assert any(d["bytes_scanned"] > 0 for d in result["devices"]), result
-        print(f"clean rehearsal scan of {[d['device'] for d in result['devices']]}")
-        # No `rehearse reset`: the root's image file sits on a tmpfs the
-        # soft-reboot detached, so the attach gate cannot tell where it lives
-        # and refuses writes there. The scan writes nothing to need it, and the
-        # rehearsal state goes with the RAM-backed volume.
-        vm.succeed("""${hiddenRoot.closeHiddenRoot}""")
+        assert_quiet_kernel_log("after deactivate's cold boot")
 
     with subtest("decoy disk-image leak check: no hidden canaries, positive control caught"):
-        canary_tokens = [f"NAILS_CANARY_{tree}" for tree in canary_trees]
+        # The canaries of the session that ended with the emergency and of the
+        # one that ended with deactivate, and the token the rehearsal planted
+        # in the second. A raw scan finds a file's name wherever the
+        # filesystem's metadata keeps it, of a file live or deleted, while its
+        # block is not reused. The canary files' names are only ever in a
+        # hidden root, and the rehearsal's files carry the token in theirs.
+        canary_tokens = [f"NAILS_CANARY_{tree}" for tree in canary_trees] + [
+            f"NAILS_CANARY2_{tree}" for tree in canary_trees
+        ] + [token]
+        canary_names = [distro_checks.canary_name(tree) for tree in canary_trees]
+        # Where each canary file, and each file of the rehearsal named after
+        # its token, would lie on the decoy root's filesystem, for the read of
+        # the older roots of a btrfs root's tree: none may be there. The
+        # rehearsal's recent-files list is read there for the token alone,
+        # since the decoy may keep a list of its own.
+        canary_paths = [
+            fs_path_on_root(f"/{tree}/{distro_checks.canary_name(tree)}")
+            for tree in canary_trees
+        ] + [
+            fs_path_on_root(rehearsal_files[kind])
+            for kind in ("overlay-file", "home-file")
+        ]
+        read_paths = canary_paths + [fs_path_on_root(rehearsal_files["recent-files"])]
+
+        # The files of the decoy root, read through its kernel, hold no canary.
+        live = live_tokens(canary_tokens)
+        assert not live, f"the decoy's files hold hidden canaries: {sorted(live)}"
 
         # Null control: image the decoy root after the whole lifecycle and prove
-        # no canary leaked onto it, and no registry token appeared that the
-        # baseline did not already carry.
+        # no canary leaked onto it, nor a canary file's name, and no registry
+        # token appeared that the baseline did not already carry.
+        assert_no_disk_swap("the decoy before its last image")
         clean = image_decoy("clean")
-        # One pass over the multi-GB image for both token sets.
-        clean_hits = disk_forensics.run_strings_scan(clean, canary_tokens + registry_tokens)
-        leaked = clean_hits & set(canary_tokens)
+        # One pass over the multi-GB image for every token set.
+        clean_hits = disk_forensics.run_strings_scan(
+            clean, canary_tokens + canary_names + registry_tokens
+        )
+        leaked = clean_hits & set(canary_tokens + canary_names)
         assert not leaked, f"decoy disk leaked hidden canaries: {sorted(leaked)}"
         new_registry = (clean_hits & set(registry_tokens)) - baseline_registry_hits
         assert not new_registry, (
             f"the lifecycle introduced registry tokens onto the decoy image: "
             f"{sorted(new_registry)}"
         )
-        os.remove(clean)
+        if rootfs == "btrfs":
+            # The raw scan cannot see what a compressed extent holds, and the
+            # read of the live tree no file deleted since. The zstd frames on
+            # the root's partition hold no canary and no registry token the
+            # baseline did not carry: with the raw scan, this reads what each
+            # extent of the partition holds, plain or compressed with zstd,
+            # whatever tree still points at it. No
+            # older root of the tree btrfs-find-root lists keeps a file at a
+            # canary's path, nor a canary there, and each of them restores
+            # every file and folder of that scope it was asked for.
+            part = btrfs_root_copy(clean, "clean")
+            os.remove(clean)
+            carved = carve(
+                part, "clean", canary_tokens + registry_tokens, decoy_compression is not None
+            )
+            leaked = {t: carved[t] for t in sorted(set(carved) & set(canary_tokens))}
+            assert not leaked, f"the zstd frames on the decoy root hold hidden canaries: {leaked}"
+            new_registry = {
+                t: carved[t]
+                for t in sorted(set(carved) & set(registry_tokens))
+                if t not in baseline_frame_hits and t not in baseline_registry_hits
+            }
+            assert not new_registry, (
+                "the lifecycle introduced registry tokens into zstd frames on the decoy "
+                + f"root: {new_registry}"
+            )
+            on_root = [path for path in canary_paths if path is not None]
+            read_on_root = [path for path in read_paths if path is not None]
+            older, kept, unread = history(
+                part, "clean", canary_tokens, btrfs_scan.path_filter(read_on_root), on_root
+            )
+            assert not unread, (
+                "btrfs restore did not read every file and folder of an older root it "
+                + f"was asked for: {unread}"
+            )
+            assert not kept, f"an older root keeps files at canary paths: {sorted(kept)}"
+            assert not older, f"an older root keeps hidden canaries: {sorted(older)}"
+            os.remove(part)
+        else:
+            os.remove(clean)
 
         # Positive control: a token written straight onto the decoy root (no
         # overlay) must be found, so a scanner that silently finds nothing fails.
-        # This boot starts from the pristine image, so /var/tmp is a plain
+        # The token is in the file's contents only, never in its name. This
+        # boot starts from the pristine image, so /var/tmp is a plain
         # decoy-disk directory.
         vm.start()
         vm.wait_for_unit("multi-user.target")
         poison = "NAILS_POSCTL_distro"
-        vm.succeed(f"printf '%s\\n' {poison} > /var/tmp/{poison}")
+        controls = "/var/tmp/scan-controls"
+        vm.succeed(f"mkdir -p {controls}/plain {controls}/compressed")
+        if rootfs == "btrfs":
+            # Files the plain directory gets are stored uncompressed, files
+            # the compressed one gets compressed: the btrfs compression
+            # property, or the file attribute, where the image has the tool
+            # to set one. The contents do the same on a root mounted to
+            # compress without them: random bytes do not compress, so btrfs
+            # stores a file that is mostly random plain, and a run of one
+            # short unit compresses well. The raw and logical reads below
+            # show which happened.
+            vm.execute(
+                f"btrfs property set {controls}/plain compression none "
+                + f"|| chattr +m {controls}/plain"
+            )
+            vm.execute(
+                f"btrfs property set {controls}/compressed compression zstd "
+                + f"|| chattr +c {controls}/compressed"
+            )
+
+
+        def write_plain(path, token):
+            # The token on a line of its own, then 64 KiB of random bytes.
+            vm.succeed(
+                f"{{ printf '%s\\n' {token}; head -c 65536 /dev/urandom; }} > {path}"
+            )
+
+
+        write_plain(f"{controls}/plain/positive", poison)
+        if rootfs == "btrfs":
+            # The three controls of the logical scan. Each poison is a unit of
+            # 15 bytes repeated, and its token is four units in a row: btrfs's
+            # zstd stores a run of the unit as one copy and a back-reference,
+            # so the token is on the disk in plain bytes only where the file
+            # is stored plain.
+            def poison_unit(name):
+                return f"NAILS-POISON-{name}-"
+
+            def poison_token(name):
+                return poison_unit(name) * 4
+
+            def write_poison(name, path):
+                # 17476 units, 262140 bytes: two compressed extents of
+                # 128 KiB.
+                vm.succeed(
+                    f"printf '{poison_unit(name)}%.0s' $(seq 17476) > {path}"
+                )
+
+            # (a) plain: on the disk as written.
+            write_plain(f"{controls}/plain/a", poison_token("A"))
+            # (b) compressed, kept.
+            write_poison("B", f"{controls}/compressed/b")
+            # (c) compressed, kept through a few commits, then deleted.
+            write_poison("C", f"{controls}/compressed/c")
+            for tick in range(3):
+                vm.succeed(f"echo {tick} > {controls}/tick && sync")
+            vm.succeed(f"rm {controls}/compressed/c && sync")
+            print(vm.succeed(f"ls -la {controls}/plain {controls}/compressed"))
         vm.succeed("sync")
-        positive = image_decoy("positive")
+        controls_path = fs_path_on_root(f"{controls}/plain") if rootfs == "btrfs" else None
+        # The read through the decoy's kernel finds what the live tree's files
+        # hold, decompressed, and nothing of a file deleted.
+        wanted = [poison]
+        if rootfs == "btrfs":
+            wanted += [poison_token("A"), poison_token("B"), poison_token("C")]
+        live = live_tokens(wanted)
+        print(f"the read through the kernel finds {sorted(live) or 'nothing'}")
+        assert poison in live, "the read through the kernel misses the positive control"
+        if rootfs == "btrfs":
+            assert {poison_token("A"), poison_token("B")} <= live, (
+                f"the read through the kernel misses controls: it found {sorted(live)}"
+            )
+            assert poison_token("C") not in live, "control (c): the deleted file is live"
+        # Imaged with the guest paused right after the deletion of control
+        # (c), as the admission gate's btrfs controls are.
+        positive = image_paused("positive")
         found = disk_forensics.run_strings_scan(positive, [poison])
         assert found == {poison}, (
             f"positive control failed: the scanner did not see the planted token ({found})"
         )
+        if rootfs == "btrfs":
+            a, b, c = poison_token("A"), poison_token("B"), poison_token("C")
+            raw = disk_forensics.run_strings_scan(positive, [a, b, c])
+            print(f"the raw scan finds {sorted(raw) or 'nothing'} of the btrfs controls")
+            assert a in raw, "control (a): the raw scan does not see a file btrfs keeps plain"
+            assert b not in raw, (
+                "control (b): the raw scan sees the compressed file, so btrfs stored "
+                + "it plain and the control proves nothing"
+            )
+            assert c not in raw, (
+                "control (c): the raw scan sees the deleted compressed file, so btrfs "
+                + "stored it plain and the control proves nothing"
+            )
+            part = btrfs_root_copy(positive, "positive")
+            os.remove(positive)
+            # The carve of zstd frames finds both compressed files, the one
+            # deleted as well.
+            carved = carve(part, "positive", [a, b, c], decoy_compression is not None)
+            assert b in carved, "control (b): the carve of zstd frames misses the compressed file"
+            assert c in carved, (
+                "control (c): the carve of zstd frames misses the deleted compressed file"
+            )
+            assert controls_path is not None, "the controls are not on the decoy root"
+            # The older roots are read as the clean image's are: at the
+            # deleted file's own path, nothing below or beside it.
+            deleted = os.path.join(os.path.dirname(controls_path), "compressed", "c")
+            older, kept, _ = history(
+                part, "positive", [c], btrfs_scan.path_filter([deleted]), [deleted]
+            )
+            assert c in older and deleted in kept, (
+                "control (c): no older root of the tree keeps the deleted file"
+            )
+            os.remove(part)
+            shutil.rmtree(btrfs_work)
+
+    with subtest("every failure the image is known to show still happens"):
+        assert not gone_failures, "\n\n".join(gone_failures)
+
+    blockwrites.finish([vm])
   '';
 }

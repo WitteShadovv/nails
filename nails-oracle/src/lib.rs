@@ -7,17 +7,32 @@
 //! pass/fail verdict on whether a torn-down hidden session left a trace.
 //!
 //! It compares three images of one host — `before` the session, a clean
-//! `control` boot cycle, and `after` the session — by what `btrfs restore`,
-//! `bulk_extractor` and `plaso` recover from each. A difference in `after` is a
-//! leak unless it also appears in the clean control cycle (scan noise) or a
-//! cited allowlist entry explains it. Two self-checks keep a clean verdict
-//! honest: planted positive controls must be detected (or the scan is blind),
-//! and a coverage canary must be detected (or the scan did not read the image).
+//! `control` boot cycle, and `after` the session — by what the restore carve
+//! (a read-only mount of btrfs, or `debugfs rdump`), `bulk_extractor` and
+//! `plaso` recover from each: the files with what they hold, the records in
+//! them, the rows of the Nix store database and the features carved from
+//! anywhere on the disk.
+//! A difference in `after`, a trace new in it, changed in it or gone from it,
+//! is a leak unless the clean control cycle shows the same change (scan noise)
+//! or a cited allowlist entry explains it. Three self-checks keep a clean
+//! verdict honest: planted positive controls must be detected (or the scan is
+//! blind), a coverage canary must be detected (or the scan did not read the
+//! image), and every analysis channel but the Nix store database's rows must
+//! report on every image (or the scan could not look through it). The one
+//! channel a scan may leave out by design is plaso on a btrfs image, which it
+//! cannot read; such a run is at best partial, never clean, and its verdict
+//! names the channel left out and why ([`NotRun`]). Only a Nix
+//! decoy has that database, so its rows are required instead wherever the
+//! restore carve holds it, and the scan stops without them. The verdict also
+//! names what it cannot see ([`unseen`]), so a clean one claims no more than
+//! its keys tell apart.
 //!
-//! The decision lives in [`verdict::verdict`], a pure function unit-tested over
-//! synthetic findings. The [`scan`] parsers that feed it are best-effort for
-//! the synthetic slice; the [`catalog`] a citation resolves against is the live
-//! residue catalog, linked out of `nails-forensics` so it cannot drift.
+//! The decision lives in [`verdict::scan_verdict`], a pure function unit-tested
+//! over synthetic findings. The [`scan`] parsers that feed it are lenient with
+//! output they cannot parse, but a channel they get nothing from fails the run
+//! and an entry they cannot read stops it; the [`catalog`] a citation resolves
+//! against is the live residue catalog, linked out of `nails-forensics` so it
+//! cannot drift.
 //!
 //! The actual CLI logic is in this library to allow for proper unit test
 //! coverage; `main.rs` only forwards the process arguments to [`run`].
@@ -26,20 +41,31 @@
 // may use it freely; production code opts in per site with a scoped allow.
 #![cfg_attr(test, allow(unsafe_code))]
 
+pub mod carved;
 pub mod catalog;
 pub mod model;
+pub mod nix_db;
+pub mod plaso;
+mod residue;
 pub mod scan;
+pub mod unseen;
 pub mod verdict;
 
 #[cfg(test)]
 mod tests;
 
+#[cfg(test)]
+mod verdict_prop_tests;
+
 pub use catalog::{Catalog, CatalogRow};
 pub use model::{
-    AllowEntry, Allowlist, Canary, Controls, Finding, ImageLabel, OraclePolicy, PositiveControl,
-    Scans, Tool,
+    AllowEntry, Allowlist, Canary, Change, Controls, Finding, ImageLabel, NotRun, OraclePolicy,
+    PositiveControl, Scans, Tool,
 };
-pub use verdict::{ControlResult, Counts, Explained, Failure, Status, Verdict, verdict as decide};
+pub use unseen::Unseen;
+pub use verdict::{
+    ControlResult, Counts, Explained, Failure, Status, Verdict, scan_verdict, verdict as decide,
+};
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -54,12 +80,19 @@ usage: nails-oracle <outputs-dir> [--allowlist FILE] [--controls FILE]
 
 Render a pass/fail forensic verdict over one scan's outputs/ tree.
 
-  <outputs-dir>     the scan's outputs/ directory (restore/, bulk_extractor/, plaso/)
+  <outputs-dir>     the scan's outputs/ directory (restore/, bulk_extractor/, plaso/,
+                    and nix_db/ when a restored tree holds the Nix store database;
+                    plaso/not-run holding \"btrfs\" instead of the timelines when
+                    plaso cannot read the images)
   --allowlist FILE  cited allowlist JSON (default: ci/oracle/allowlist.json)
   --controls FILE   positive-control + canary JSON (default: ci/oracle/controls.json)
 
-Prints the verdict as JSON to stdout and a one-line summary to stderr.
-Exit codes: 0 clean, 1 fail (residue / blind / canary / bad allowlist), 2 usage or I/O error.";
+Prints the verdict as JSON to stdout and a one-line summary to stderr. The JSON
+lists the classes of change the verdict cannot see (unseen), and a clean summary
+ends with them.
+Exit codes: 0 clean, 1 fail (residue / blind or missing channel / canary / bad allowlist),
+2 usage or I/O error (an entry of the outputs tree it cannot read included), 3 partial
+(clean in the channels that ran, but plaso did not run: never a full run).";
 
 /// Parsed command line.
 struct Options {
@@ -138,7 +171,7 @@ fn run_inner(args: &[String]) -> Result<u8, String> {
         allowlist,
         controls,
     };
-    let verdict = verdict::verdict(&scans, &policy, &catalog);
+    let verdict = verdict::scan_verdict(&scans, &policy, &catalog);
     let json = serde_json::to_string_pretty(&verdict).map_err(|e| e.to_string())?;
     println!("{json}");
     eprintln!("{}", verdict.summary);

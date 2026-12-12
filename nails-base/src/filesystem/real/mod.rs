@@ -32,9 +32,9 @@ pub use noatime::{EntryType, NoatimeEntry, OpenKind, open_noatime, read_dir_noat
 /// user-home write path.
 pub(crate) use file_ops::unique_temp_name;
 
-use super::{Filesystem, MountEntry, MountSource};
-use crate::Result;
+use super::{Filesystem, LoopRecord, MountEntry, MountRoot, MountSource};
 use crate::target_user::TargetUser;
+use crate::{NailsError, Result};
 use std::path::{Path, PathBuf};
 
 // ============================================================================
@@ -92,20 +92,64 @@ impl Filesystem for RealFilesystem {
         file_ops::is_directory(path)
     }
 
+    fn is_regular_file(&self, path: &Path) -> Result<bool> {
+        file_ops::is_regular_file(path)
+    }
+
     fn device_id(&self, path: &Path) -> Result<u64> {
         file_ops::device_id(path)
     }
 
-    fn loop_backing_device(&self, node: &Path) -> Result<u64> {
-        loop_ops::loop_backing_device(node)
+    fn inode(&self, path: &Path) -> Result<Option<u64>> {
+        file_ops::inode(path)
+    }
+
+    fn record_lock_holder(&self, path: &Path) -> Result<Option<i32>> {
+        file_ops::record_lock_holder(path)
+    }
+
+    fn loop_record(&self, node: &Path) -> Result<LoopRecord> {
+        loop_ops::loop_record(node)
     }
 
     fn is_symlink(&self, path: &Path) -> Result<bool> {
         file_ops::is_symlink(path)
     }
 
+    fn read_link(&self, path: &Path) -> Result<PathBuf> {
+        file_ops::read_link(path)
+    }
+
+    fn mount_root(&self, path: &Path) -> Result<MountRoot> {
+        file_ops::mount_root(path)
+    }
+
+    fn is_device_node(&self, path: &Path) -> Result<bool> {
+        file_ops::is_device_node(path)
+    }
+
+    fn is_overlay_whiteout(&self, path: &Path) -> Result<bool> {
+        file_ops::is_overlay_whiteout(path)
+    }
+
     fn canonicalize(&self, path: &Path) -> Result<PathBuf> {
         file_ops::canonicalize(path)
+    }
+
+    fn resolve_in_root(&self, root: &Path, path: &Path) -> Option<PathBuf> {
+        nails_teardown::whole_root::nextroot::resolve_in_root(root, path)
+    }
+
+    fn read_file_in_root(&self, root: &Path, path: &Path) -> Result<String> {
+        let shown = root.join(path.strip_prefix("/").unwrap_or(path));
+        let bytes = nails_teardown::whole_root::nextroot::read_in_root(root, path)
+            .map_err(|error| NailsError::io(&shown, error))?;
+        String::from_utf8(bytes).map_err(|error| {
+            NailsError::io(
+                &shown,
+                std::io::Error::new(std::io::ErrorKind::InvalidData, error),
+            )
+        })
     }
 
     fn supports_symlinks(&self, dir: &Path) -> Result<bool> {
@@ -155,6 +199,10 @@ impl Filesystem for RealFilesystem {
         file_ops::get_permissions(path)
     }
 
+    fn owner(&self, path: &Path) -> Result<u32> {
+        file_ops::owner(path)
+    }
+
     fn is_readable(&self, path: &Path) -> Result<bool> {
         file_ops::is_readable(path)
     }
@@ -169,6 +217,14 @@ impl Filesystem for RealFilesystem {
 
     fn read_file_content(&self, path: &Path) -> Result<String> {
         file_ops::read_file_content(path)
+    }
+
+    fn read_file_bytes(&self, path: &Path) -> Result<Vec<u8>> {
+        file_ops::read_file_bytes(path)
+    }
+
+    fn read_file_range(&self, path: &Path, offset: u64, len: usize) -> Result<Vec<u8>> {
+        file_ops::read_file_range(path, offset, len)
     }
 
     fn write_file_content(&self, path: &Path, content: &str) -> Result<()> {
@@ -234,10 +290,11 @@ impl Filesystem for RealFilesystem {
     }
 
     fn modified_time(&self, path: &Path) -> Result<std::time::SystemTime> {
-        // `dir_ops::modified_time` (owned by another chunk) still yields a
-        // `chrono` timestamp; convert at this boundary so the trait never
-        // exposes `chrono`.
-        Ok(std::time::SystemTime::from(dir_ops::modified_time(path)?))
+        dir_ops::modified_time(path)
+    }
+
+    fn change_time(&self, path: &Path) -> Result<std::time::SystemTime> {
+        file_ops::change_time(path)
     }
 
     fn copy_tree(&self, src: &Path, dst: &Path) -> Result<()> {

@@ -9,6 +9,7 @@
 //! default. [`LoadedConfig`] records where each effective value came from, and
 //! [`ConfigBuilder`] constructs a [`Config`] programmatically. Both reject an
 //! unsafe path (see [`Config::validate_paths`] and [`PathProblem`]).
+//! [`edit`] changes settings in the file without rewriting the rest of it.
 //!
 //! # Example
 //!
@@ -24,8 +25,10 @@
 //! ```
 
 pub mod backend_watch;
+pub mod edit;
 pub mod persona;
 pub mod session_mounts;
+pub mod window;
 
 // Sub-modules for config implementation
 mod builder;
@@ -46,6 +49,7 @@ mod testing;
 pub use backend_watch::BackendWatchConfig;
 pub use persona::{PersonaConfig, PersonaMode};
 pub use session_mounts::SessionMountsConfig;
+pub use window::{WindowConfig, WindowEmergency};
 
 // Re-exports for public API - core types
 pub use types::{

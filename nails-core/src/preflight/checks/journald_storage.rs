@@ -4,8 +4,9 @@
 //! journald persistent-storage detection
 //!
 //! Resolves the effective systemd-journald `Storage=` setting from
-//! `journald.conf` and all of its drop-ins (see [`super::systemd_conf`]) and
-//! decides whether the journal persists onto the decoy disk. The verdict is folded into
+//! `journald.conf` and all of its drop-ins (see [`super::systemd_conf`]), the
+//! `journal.storage` credential and the built-in default, and decides whether
+//! the journal persists onto the decoy disk. The verdict is folded into
 //! [`DecoyPersistenceCheck`](super::decoy_posture::DecoyPersistenceCheck), which
 //! fails activation closed on a persistent decoy journal unless the operator
 //! opts in.
@@ -25,7 +26,7 @@
 //! Nothing here vacuums or rotates the decoy journal: destroying the decoy's
 //! own log history is itself a deniability tell.
 
-use super::systemd_conf::{self, Assignment};
+use super::systemd_conf::{self, Assignment, Unread};
 use crate::{Filesystem, runtime_safety};
 use std::path::Path;
 
@@ -44,11 +45,17 @@ const VENDOR_CONF_DIR: &str = "usr/lib/systemd";
 /// The first systemd release whose built-in `Storage=` default is `persistent`
 /// rather than `auto` (systemd v259 NEWS).
 const PERSISTENT_DEFAULT_SINCE: u32 = 259;
-/// The system credential store directories, highest priority first, relative to
-/// the root. journald imports `journal.storage` from here (systemd >= 257).
-const CREDSTORE_DIRS: &[&str] = &["etc/credstore", "run/credstore", "usr/lib/credstore"];
-/// The credential journald reads to set `Storage=`.
-const STORAGE_CREDENTIAL: &str = "journal.storage";
+/// The first systemd release whose journald reads the `journal.storage`
+/// credential (systemd v256).
+const STORAGE_CREDENTIAL_SINCE: u32 = 256;
+/// The `journal.storage` credential journald was handed, relative to the root:
+/// its service's `$CREDENTIALS_DIRECTORY`, where journald reads it. The service
+/// manager copies there what `ImportCredential=journal.*` finds, in a
+/// credential store, encrypted or not, or among the credentials passed at boot,
+/// so this is what journald got rather than what a store holds. Only root can
+/// read it.
+const RECEIVED_STORAGE_CREDENTIAL: &str =
+    "run/credentials/systemd-journald.service/journal.storage";
 
 /// Effective `Storage=` setting of systemd-journald.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -77,25 +84,18 @@ fn storage_value(value: &str) -> Option<JournaldStorage> {
 
 /// Fold `Storage=` assignments, in application order, into the effective value.
 ///
-/// journald matches values exactly (case-sensitive, no unquoting), so an
-/// unrecognised value is ignored and leaves the previous setting in place
-/// rather than silently downgrading to the default. An empty `Storage=` is
-/// taken as a reset to the built-in default, the conservative reading. Returns
-/// `None` when no valid `Storage=` is in effect, which leaves journald's
-/// built-in default to the caller.
+/// journald matches values exactly (case-sensitive, no unquoting) and ignores
+/// a value it does not recognise, an empty one included, so that leaves the
+/// previous setting in place: an empty `Storage=` resets nothing, and does not
+/// hand the choice to the credential. Returns `None` when no valid `Storage=`
+/// is in effect, which leaves the credential and journald's built-in default
+/// to the caller.
 fn storage_from(assignments: &[Assignment]) -> Option<JournaldStorage> {
-    let mut storage = None;
-    for assignment in assignments.iter().filter(|a| a.key == "Storage") {
-        match assignment.value.as_str() {
-            "" => storage = None,
-            value => {
-                if let Some(parsed) = storage_value(value) {
-                    storage = Some(parsed);
-                }
-            }
-        }
-    }
-    storage
+    assignments
+        .iter()
+        .rev()
+        .filter(|a| a.key == "Storage")
+        .find_map(|a| storage_value(&a.value))
 }
 
 /// journald's built-in `Storage=` default when no configuration and no
@@ -119,7 +119,8 @@ pub fn built_in_default(
 
 /// The effective `Storage=` from the three sources, in journald's precedence:
 /// an explicit assignment in any configuration file wins; failing that the
-/// `journal.storage` credential; failing that the version's built-in default.
+/// `journal.storage` credential, if journald applied it ([`storage_credential`]);
+/// failing that the version's built-in default.
 fn resolve_storage(
     explicit: Option<JournaldStorage>,
     credential: Option<JournaldStorage>,
@@ -136,9 +137,11 @@ fn resolve_storage(
 /// hint: a distro that keeps journald's pre-259 `auto` default documents it
 /// there, while a stale `/etc` comment is never trusted. The last commented
 /// `Storage=` under `[Journal]` wins, as journald would fold real assignments.
+/// A vendor file that is no regular file, or a larger one than any real
+/// configuration, gives no hint ([`systemd_conf::read_hint_text`]).
 fn vendor_storage_hint<F: Filesystem>(fs: &F, root: &Path) -> Option<JournaldStorage> {
     let path = root.join(VENDOR_CONF_DIR).join(JOURNALD_CONF);
-    let text = systemd_conf::read_config_text(fs, &path)?;
+    let text = systemd_conf::read_hint_text(fs, &path)?;
     let mut in_section = false;
     let mut hint = None;
     for line in text.lines() {
@@ -163,24 +166,40 @@ fn vendor_storage_hint<F: Filesystem>(fs: &F, root: &Path) -> Option<JournaldSto
     hint
 }
 
-/// The `journal.storage` system credential's value, if a plaintext credstore
-/// holds it (systemd >= 257). Encrypted credstores and credentials passed at
-/// boot (kernel command line, SMBIOS, firmware) are not visible to a filesystem
-/// read, so this is best-effort; a credential only counts when no configuration
-/// file set `Storage=`.
-fn storage_credential<F: Filesystem>(fs: &F, root: &Path) -> Option<JournaldStorage> {
-    CREDSTORE_DIRS
-        .iter()
-        .map(|dir| root.join(dir).join(STORAGE_CREDENTIAL))
-        .find_map(|path| fs.read_file_content(&path).ok())
-        .and_then(|text| storage_value(text.trim()))
+/// The `Storage=` the `journal.storage` credential gives journald, read as
+/// journald reads it: only from systemd 256 (an unknown version counts as
+/// older), only the credential journald was handed, and only when its whole
+/// content is a value exactly. journald strips nothing, so `volatile` with a
+/// trailing newline, as `echo` writes it, is a value it ignores. It reads the
+/// credential without asking for its size, and such a read fails on a NUL
+/// anywhere in the content, so a credential holding a NUL counts for nothing
+/// either. A credential that cannot be read (only root can) counts for
+/// nothing. That misses a volatile one, which fails closed; a persistent one
+/// has had journald create the on-disk `/var/log/journal`, which `auto`
+/// persists to.
+fn storage_credential<F: Filesystem>(
+    fs: &F,
+    root: &Path,
+    systemd_major: Option<u32>,
+) -> Option<JournaldStorage> {
+    if systemd_major? < STORAGE_CREDENTIAL_SINCE {
+        return None;
+    }
+    let data = fs
+        .read_file_content(&root.join(RECEIVED_STORAGE_CREDENTIAL))
+        .ok()?;
+    // journald reads the credential without asking for its size, a read that
+    // fails on a NUL anywhere, so it ignores such a credential. No value holds
+    // a NUL, so matching the whole content ignores it here too.
+    storage_value(&data)
 }
 
 /// The running service manager's major version, or `None` when it cannot be
 /// read or host interaction is skipped (a unit-test binary). `None` makes the
 /// built-in default fail closed, so a decoy of an unknown systemd is treated as
-/// persistent rather than assumed amnesic.
-fn host_systemd_major() -> Option<u32> {
+/// persistent rather than assumed amnesic. The logind and systemd-coredump
+/// readers take it too, to find the main file where the release looks for it.
+pub(super) fn host_systemd_major() -> Option<u32> {
     if runtime_safety::should_skip_host_interaction() {
         return None;
     }
@@ -206,30 +225,80 @@ pub fn effective_journald_storage<F: Filesystem>(fs: &F) -> JournaldStorage {
 /// [`effective_journald_storage`] for the system tree rooted at `root`. When no
 /// configuration file sets a valid `Storage=`, the `journal.storage` credential
 /// decides, and failing that journald's version-dependent built-in default
-/// ([`built_in_default`]).
+/// ([`built_in_default`]). A configuration NAILS cannot read as journald does
+/// ([`Unread`]) counts as persistent.
 pub fn effective_journald_storage_at<F: Filesystem>(fs: &F, root: &Path) -> JournaldStorage {
-    let assignments = systemd_conf::section_assignments(fs, root, JOURNALD_CONF, JOURNAL_SECTION);
-    resolve_storage(
+    storage_under_version(fs, root, host_systemd_major())
+}
+
+/// [`effective_journald_storage_at`] under a service manager of major version
+/// `systemd_major`, `None` when it is not known.
+fn storage_under_version<F: Filesystem>(
+    fs: &F,
+    root: &Path,
+    systemd_major: Option<u32>,
+) -> JournaldStorage {
+    resolved_storage(fs, root, systemd_major).unwrap_or(JournaldStorage::Persistent)
+}
+
+/// [`storage_under_version`], or the reason NAILS cannot tell where journald
+/// keeps the journal.
+fn resolved_storage<F: Filesystem>(
+    fs: &F,
+    root: &Path,
+    systemd_major: Option<u32>,
+) -> Result<JournaldStorage, Unread> {
+    let assignments =
+        systemd_conf::section_assignments(fs, root, JOURNALD_CONF, JOURNAL_SECTION, systemd_major)?;
+    Ok(resolve_storage(
         storage_from(&assignments),
-        storage_credential(fs, root),
+        storage_credential(fs, root, systemd_major),
         vendor_storage_hint(fs, root),
-        host_systemd_major(),
-    )
+        systemd_major,
+    ))
+}
+
+/// Whether the journal of namespace `namespace` persists to the decoy disk
+/// under `root`, as the journald instance of that namespace reads it, or why
+/// NAILS cannot tell. That instance reads `journald@<namespace>.conf` and its
+/// drop-ins, never `journald.conf`, and its `Storage=` is `persistent`
+/// unless they set another (journald.conf(5)); it keeps the journal in
+/// `/var/log/journal/<machine-id>.<namespace>`. The `journal.storage`
+/// credential is not read for it, so one that sets `volatile` counts for
+/// nothing, which fails closed.
+pub fn namespace_persistence_at<F: Filesystem>(
+    fs: &F,
+    root: &Path,
+    namespace: &str,
+) -> Result<bool, Unread> {
+    let name = format!("journald@{namespace}.conf");
+    let assignments =
+        systemd_conf::section_assignments(fs, root, &name, JOURNAL_SECTION, host_systemd_major())?;
+    let storage = storage_from(&assignments).unwrap_or(JournaldStorage::Persistent);
+    let dir_present = match storage {
+        JournaldStorage::Auto => persistent_journal_dir_present(fs, root)?,
+        JournaldStorage::Persistent | JournaldStorage::Volatile | JournaldStorage::None => false,
+    };
+    Ok(journal_persists_to_disk(storage, dir_present))
 }
 
 /// Whether `/var/log/journal` is a real on-disk directory (not tmpfs, not
-/// absent), which is what makes `Storage=auto` behave persistently.
-pub fn persistent_journal_dir_present<F: Filesystem>(fs: &F, root: &Path) -> bool {
+/// absent), which is what makes `Storage=auto` behave persistently, or why
+/// NAILS cannot tell: its lookup failed for another reason than that nothing
+/// is there, or the automount guard did not make it ([`Unread::lookup`]).
+pub fn persistent_journal_dir_present<F: Filesystem>(fs: &F, root: &Path) -> Result<bool, Unread> {
     let dir = root.join(JOURNAL_DIR);
     let dir = dir.as_path();
-    if !fs.is_directory(dir).unwrap_or(false) {
-        return false;
+    match fs.is_directory(dir) {
+        Ok(true) => {}
+        Ok(false) => return Ok(false),
+        Err(error) => return Err(Unread::lookup(dir, &error)),
     }
     // A journal directory backed by tmpfs is volatile despite existing.
-    !matches!(
+    Ok(!matches!(
         fs.get_filesystem_type(dir),
         Ok(Some(ref fstype)) if fstype == "tmpfs"
-    )
+    ))
 }
 
 /// Decide whether the effective storage persists to the decoy disk.
@@ -248,12 +317,35 @@ pub fn journald_persists_to_decoy<F: Filesystem>(fs: &F) -> bool {
     journald_persists_to_decoy_at(fs, Path::new("/"))
 }
 
-/// [`journald_persists_to_decoy`] for the system tree rooted at `root`.
+/// [`journald_persists_to_decoy`] for the system tree rooted at `root`. A
+/// configuration NAILS cannot read as journald does persists.
 pub fn journald_persists_to_decoy_at<F: Filesystem>(fs: &F, root: &Path) -> bool {
-    journal_persists_to_disk(
-        effective_journald_storage_at(fs, root),
-        persistent_journal_dir_present(fs, root),
-    )
+    journald_persistence_at(fs, root).unwrap_or(true)
+}
+
+/// Whether the journal persists to the decoy disk under `root`, or why NAILS
+/// cannot tell: journald's configuration holds an entry that the systemd
+/// releases do not read alike, or a file NAILS cannot read ([`Unread`]), or
+/// under `Storage=auto` NAILS cannot tell whether `/var/log/journal` is a
+/// directory on the disk.
+pub fn journald_persistence_at<F: Filesystem>(fs: &F, root: &Path) -> Result<bool, Unread> {
+    persistence_under_version(fs, root, host_systemd_major())
+}
+
+/// [`journald_persistence_at`] under a service manager of major version
+/// `systemd_major`, `None` when it is not known. `/var/log/journal` is
+/// looked up only for `Storage=auto`, the one setting it decides.
+fn persistence_under_version<F: Filesystem>(
+    fs: &F,
+    root: &Path,
+    systemd_major: Option<u32>,
+) -> Result<bool, Unread> {
+    let storage = resolved_storage(fs, root, systemd_major)?;
+    let dir_present = match storage {
+        JournaldStorage::Auto => persistent_journal_dir_present(fs, root)?,
+        JournaldStorage::Persistent | JournaldStorage::Volatile | JournaldStorage::None => false,
+    };
+    Ok(journal_persists_to_disk(storage, dir_present))
 }
 
 #[cfg(test)]
@@ -264,11 +356,17 @@ mod tests {
 
     const MAIN: &str = "/etc/systemd/journald.conf";
     const DIR: &str = "/var/log/journal";
+    const CREDENTIAL: &str = "/run/credentials/systemd-journald.service/journal.storage";
 
-    fn write(root: &Path, rel: &str, content: &str) {
+    fn write(root: &Path, rel: &str, content: impl AsRef<[u8]>) {
         let path = root.join(rel);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(path, content).unwrap();
+    }
+
+    /// The effective storage of the mock system under systemd `version`.
+    fn storage(fs: &MockFilesystem, version: Option<u32>) -> JournaldStorage {
+        storage_under_version(fs, Path::new("/"), version)
     }
 
     #[test]
@@ -323,16 +421,18 @@ mod tests {
     }
 
     #[test]
-    fn unknown_value_keeps_the_previous_setting_and_empty_resets() {
+    fn an_unknown_or_empty_value_keeps_the_previous_setting() {
         assert_eq!(
             parse_journald_storage("[Journal]\nStorage=volatile\nStorage=bogus\n"),
             Some(JournaldStorage::Volatile)
         );
         assert_eq!(parse_journald_storage("[Journal]\nStorage=bogus\n"), None);
+        // journald ignores an empty value as it ignores any it does not know.
         assert_eq!(
             parse_journald_storage("[Journal]\nStorage=volatile\nStorage=\n"),
-            None
+            Some(JournaldStorage::Volatile)
         );
+        assert_eq!(parse_journald_storage("[Journal]\nStorage=\n"), None);
     }
 
     #[test]
@@ -410,15 +510,111 @@ mod tests {
 
     #[test]
     fn the_storage_credential_decides_when_no_conf_sets_storage() {
-        // A credstore holding journal.storage=volatile keeps the journal in RAM
-        // even though the unknown version would otherwise fail closed.
+        // From systemd 256 journald reads the credential it was handed, which
+        // keeps the journal in RAM over a persistent built-in default.
         let fs = MockFilesystem::new();
-        fs.mock_add_file("/run/credstore/journal.storage", "volatile\n");
-        assert_eq!(effective_journald_storage(&fs), JournaldStorage::Volatile);
-        assert!(!journald_persists_to_decoy(&fs));
+        fs.mock_add_file(CREDENTIAL, "volatile");
+        assert_eq!(storage(&fs, Some(256)), JournaldStorage::Volatile);
+        assert_eq!(storage(&fs, Some(259)), JournaldStorage::Volatile);
         // An explicit Storage= in a conf file still wins over the credential.
         fs.mock_add_file(MAIN, "[Journal]\nStorage=persistent\n");
-        assert_eq!(effective_journald_storage(&fs), JournaldStorage::Persistent);
+        assert_eq!(storage(&fs, Some(259)), JournaldStorage::Persistent);
+    }
+
+    /// journald below 256 has no `journal.storage` credential, and a version
+    /// that cannot be read counts as one of those, so the credential decides
+    /// nothing there. NAILS used to take it on any version, which judged an
+    /// Ubuntu 24.04 decoy (systemd 255) with a persistent journal volatile.
+    #[test]
+    fn the_storage_credential_counts_only_from_systemd_256() {
+        let fs = MockFilesystem::new();
+        fs.mock_add_file(CREDENTIAL, "volatile");
+        assert_eq!(storage(&fs, Some(255)), JournaldStorage::Auto);
+        assert_eq!(storage(&fs, None), JournaldStorage::Persistent);
+        // The live check runs with an unknown version under test.
+        assert!(journald_persists_to_decoy(&fs));
+    }
+
+    /// journald matches the credential's whole content exactly, fails to read
+    /// one that holds a NUL anywhere, and reads only the one it was handed: a
+    /// value it would have to trim, a value with a NUL before, after or inside
+    /// it, or a file in a credential store it was not given, counts for
+    /// nothing and the persistent default decides.
+    #[test]
+    fn the_storage_credential_is_matched_as_journald_matches_it() {
+        for (data, expected) in [
+            ("volatile\n", JournaldStorage::Persistent),
+            (" volatile", JournaldStorage::Persistent),
+            ("Volatile", JournaldStorage::Persistent),
+            ("", JournaldStorage::Persistent),
+            ("none", JournaldStorage::None),
+            ("volatile\0", JournaldStorage::Persistent),
+            ("volatile\0\n", JournaldStorage::Persistent),
+            ("\0volatile", JournaldStorage::Persistent),
+            ("vola\0tile", JournaldStorage::Persistent),
+        ] {
+            let fs = MockFilesystem::new();
+            fs.mock_add_file(CREDENTIAL, data);
+            assert_eq!(storage(&fs, Some(259)), expected, "{data:?}");
+        }
+        let fs = MockFilesystem::new();
+        fs.mock_add_file("/etc/credstore/journal.storage", "volatile");
+        fs.mock_add_file("/run/credentials/@system/journal.storage", "volatile");
+        assert_eq!(storage(&fs, Some(259)), JournaldStorage::Persistent);
+    }
+
+    /// An empty `Storage=` keeps the earlier file's setting, so the credential,
+    /// which ranks below every file, does not get to decide.
+    #[test]
+    fn an_empty_storage_keeps_a_files_setting_over_the_credential() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        write(
+            root,
+            "etc/systemd/journald.conf",
+            "[Journal]\nStorage=persistent\n",
+        );
+        write(
+            root,
+            "etc/systemd/journald.conf.d/50-reset.conf",
+            "[Journal]\nStorage=\n",
+        );
+        write(root, &CREDENTIAL[1..], "volatile");
+        assert_eq!(
+            storage_under_version(&RealFilesystem, root, Some(259)),
+            JournaldStorage::Persistent
+        );
+    }
+
+    /// journald stops reading at a line that is not valid UTF-8, unless it is
+    /// a comment, and skips every drop-in after it. A Latin-1 value in the
+    /// main file thus hides the drop-in's `Storage=volatile` from journald, and
+    /// the built-in default decides; NAILS used to read the drop-in and pass
+    /// the decoy.
+    #[test]
+    fn a_volatile_drop_in_behind_a_line_that_is_not_utf8_does_not_count() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        // 'ö' and 'ß' in Latin-1, in a value: systemd has no trailing comments.
+        write(
+            root,
+            "etc/systemd/journald.conf",
+            b"[Journal]\nSystemMaxUse=200M # Gr\xF6\xDFe\nStorage=volatile\n",
+        );
+        write(
+            root,
+            "etc/systemd/journald.conf.d/50-volatile.conf",
+            "[Journal]\nStorage=volatile\n",
+        );
+        assert_eq!(
+            storage_under_version(&RealFilesystem, root, Some(259)),
+            JournaldStorage::Persistent
+        );
+        assert_eq!(
+            storage_under_version(&RealFilesystem, root, Some(255)),
+            JournaldStorage::Auto
+        );
+        assert!(journald_persists_to_decoy_at(&RealFilesystem, root));
     }
 
     #[test]
@@ -454,6 +650,58 @@ mod tests {
             "usr/lib/systemd/journald.conf",
             "[Journal]\nStorage=persistent\n",
         );
+        assert_eq!(vendor_storage_hint(&RealFilesystem, root), None);
+    }
+
+    /// A vendor file that is no regular file gives no hint, and is not opened:
+    /// a FIFO there blocked `check` in the open for good. The read runs on a
+    /// thread with a deadline of its own; past it, the test opens the FIFO's
+    /// other end so the blocked read ends, and fails.
+    #[test]
+    fn a_vendor_fifo_gives_no_hint_and_does_not_block() {
+        use std::sync::mpsc;
+        use std::time::Duration;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().to_path_buf();
+        let fifo = root.join(VENDOR_CONF_DIR).join(JOURNALD_CONF);
+        std::fs::create_dir_all(fifo.parent().unwrap()).unwrap();
+        nix::unistd::mkfifo(&fifo, nix::sys::stat::Mode::S_IRWXU).unwrap();
+
+        let (sender, receiver) = mpsc::channel();
+        let reader_root = root.clone();
+        std::thread::spawn(move || {
+            let _ = sender.send(vendor_storage_hint(&RealFilesystem, &reader_root));
+        });
+        match receiver.recv_timeout(Duration::from_secs(30)) {
+            Ok(hint) => assert_eq!(hint, None),
+            Err(_) => {
+                use rustix::fs::{Mode, OFlags, open};
+                let _writer = open(&fifo, OFlags::WRONLY | OFlags::NONBLOCK, Mode::empty());
+                panic!("reading the vendor FIFO blocked for 30 s");
+            }
+        }
+    }
+
+    /// A vendor file of up to 1 MiB gives its hint. A larger one, more than
+    /// any real configuration holds, gives none: it is not read into memory,
+    /// and the default stays the fail-closed one.
+    #[test]
+    fn a_vendor_file_over_1_mib_gives_no_hint() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let mut text = String::from("[Journal]\n#Storage=auto\n#");
+        text.push_str(&"x".repeat((1 << 20) - text.len() - 1));
+        text.push('\n');
+        assert_eq!(text.len(), 1 << 20);
+        write(root, "usr/lib/systemd/journald.conf", &text);
+        assert_eq!(
+            vendor_storage_hint(&RealFilesystem, root),
+            Some(JournaldStorage::Auto)
+        );
+
+        text.insert(text.len() - 1, 'x');
+        write(root, "usr/lib/systemd/journald.conf", &text);
         assert_eq!(vendor_storage_hint(&RealFilesystem, root), None);
     }
 
@@ -559,12 +807,144 @@ mod tests {
             "run/systemd/journald.conf.d/10-auto.conf",
             "[Journal]\nStorage=auto\n",
         );
-        let storage = effective_journald_storage_at(&RealFilesystem, root);
+        // From 256 journald reads the vendor main file, which the drop-in
+        // overrides.
+        let storage = storage_under_version(&RealFilesystem, root, Some(256));
         assert_eq!(storage, JournaldStorage::Auto);
         // No journal directory in the tree: auto stays volatile.
-        assert!(!journald_persists_to_decoy_at(&RealFilesystem, root));
+        assert!(!journal_persists_to_disk(
+            storage,
+            persistent_journal_dir_present(&RealFilesystem, root).unwrap()
+        ));
         // With an on-disk journal directory, auto persists. (The tempdir itself
         // may sit on tmpfs, so the directory verdict is supplied directly.)
         assert!(journal_persists_to_disk(storage, true));
+    }
+
+    /// systemd 255, which Ubuntu 24.04 runs, reads journald's main file from
+    /// `/etc` alone. With that file gone, a `/run/systemd/journald.conf` that
+    /// sets `Storage=volatile` is not read: journald keeps its `auto` default
+    /// and persists to an on-disk `/var/log/journal`, where NAILS read the
+    /// `/run` file and passed. From 256 journald reads it; a release NAILS
+    /// cannot read counts as persistent.
+    #[test]
+    fn a_main_file_in_run_counts_only_from_256() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        write(
+            root,
+            "run/systemd/journald.conf",
+            "[Journal]\nStorage=volatile\n",
+        );
+        let on_255 = storage_under_version(&RealFilesystem, root, Some(255));
+        assert_eq!(on_255, JournaldStorage::Auto);
+        // The tempdir may sit on tmpfs, so the directory verdict is supplied.
+        assert!(journal_persists_to_disk(on_255, true));
+        assert_eq!(
+            storage_under_version(&RealFilesystem, root, Some(256)),
+            JournaldStorage::Volatile
+        );
+        assert_eq!(
+            storage_under_version(&RealFilesystem, root, None),
+            JournaldStorage::Persistent
+        );
+    }
+
+    /// A configuration NAILS cannot read as journald does persists, whatever
+    /// its files set: from systemd 260 journald reads none of it, and its
+    /// default is `persistent` from 259. The reason names the entry.
+    #[test]
+    fn an_unread_configuration_counts_as_persistent() {
+        let fs = MockFilesystem::new();
+        fs.mock_add_file(MAIN, "[Journal]\nStorage=volatile\n");
+        let entry = "/etc/systemd/journald.conf.d/50-x.conf";
+        fs.mock_set_directory_contents(
+            Path::new("/etc/systemd/journald.conf.d"),
+            vec![std::path::PathBuf::from(entry)],
+        );
+        fs.mock_set_path_type(entry, PathKind::Dir);
+        assert_eq!(effective_journald_storage(&fs), JournaldStorage::Persistent);
+        assert!(journald_persists_to_decoy(&fs));
+        assert_eq!(
+            journald_persistence_at(&fs, Path::new("/")),
+            Err(Unread {
+                path: std::path::PathBuf::from(entry),
+                cause: systemd_conf::UnreadCause::NotRegular,
+            })
+        );
+
+        fs.mock_set_path_type(entry, PathKind::Missing);
+        assert_eq!(journald_persistence_at(&fs, Path::new("/")), Ok(false));
+    }
+
+    /// Under `Storage=auto` the journal persists when `/var/log/journal` is a
+    /// directory on the disk, so a lookup of it that fails leaves NAILS unable
+    /// to tell, and the journal counts as persistent: an unreadable
+    /// directory used to count as none, and `auto` as volatile. A decoy set
+    /// to `volatile` or `none` persists nothing whatever the directory is, so
+    /// it is not looked up there.
+    #[test]
+    fn under_auto_a_journal_directory_that_cannot_be_looked_up_counts_as_persistent() {
+        use std::io::ErrorKind;
+        for kind in [ErrorKind::PermissionDenied, ErrorKind::Other] {
+            for (storage, told) in [
+                ("auto", None),
+                ("volatile", Some(false)),
+                ("none", Some(false)),
+                ("persistent", Some(true)),
+            ] {
+                let fs = MockFilesystem::new();
+                fs.mock_add_file(MAIN, &format!("[Journal]\nStorage={storage}\n"));
+                fs.mock_set_lookup_error(DIR, kind);
+                let read = persistence_under_version(&fs, Path::new("/"), Some(258));
+                match told {
+                    Some(persists) => assert_eq!(read, Ok(persists), "{storage} {kind:?}"),
+                    None => {
+                        let unread = read.expect_err("auto cannot be told");
+                        assert_eq!(unread.path, Path::new(DIR), "{kind:?}");
+                        let expected = match kind {
+                            ErrorKind::PermissionDenied => {
+                                "NAILS cannot read /var/log/journal; run the command again with \
+                                 sudo"
+                            }
+                            _ => {
+                                "NAILS cannot look up /var/log/journal (Mock: the lookup fails \
+                                 here); find out why it cannot be looked up, then run the command \
+                                 again"
+                            }
+                        };
+                        assert_eq!(unread.with_advice(), expected);
+                        assert!(journald_persists_to_decoy_at(&fs, Path::new("/")));
+                    }
+                }
+                // Only `auto` asks about the directory.
+                assert_eq!(
+                    fs.mock_lookups().iter().any(|path| path == Path::new(DIR)),
+                    storage == "auto",
+                    "{storage}"
+                );
+            }
+        }
+    }
+
+    /// A journal directory behind an automount point that nothing is mounted
+    /// on yet is not looked up through the guard, and NAILS cannot tell.
+    #[test]
+    fn a_journal_directory_the_guard_does_not_look_up_counts_as_persistent() {
+        use crate::filesystem::automount::{Guarded, Snapshot};
+        let fs = MockFilesystem::new();
+        crate::preflight::checks::automount_fixture::with_automounts(&fs, &[DIR]);
+        fs.mock_add_file(MAIN, "[Journal]\nStorage=auto\n");
+        let guarded = Guarded::new(fs.clone(), &Snapshot::read(&fs, Path::new("/")));
+        let unread = persistence_under_version(&guarded, Path::new("/"), Some(258))
+            .expect_err("the guard does not look it up");
+        assert_eq!(
+            unread.to_string(),
+            "NAILS does not look up /var/log/journal, since the lookup would mount the automount \
+             point /var/log/journal"
+        );
+        assert!(!crate::preflight::checks::automount_fixture::reached(
+            &fs, DIR
+        ));
     }
 }

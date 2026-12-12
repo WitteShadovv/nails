@@ -12,7 +12,9 @@
 //! [`ResidueClass::conclusion`](crate::residue_catalog::ResidueClass::conclusion)).
 //!
 //! It reports only. Every read is read-only and `O_NOATIME` (see
-//! [`crate::forensic`]); nothing is changed, removed or mounted. Its findings
+//! [`crate::forensic`]), and every path is looked up inside the root
+//! ([`in_root`]), so no link in the image leads to the files of the machine
+//! running verify; nothing is changed, removed or mounted. Its findings
 //! never change verify's status: a decoy with full-disk encryption always has
 //! a LUKS header, and only the operator can say which traces are explained.
 
@@ -21,8 +23,11 @@ mod files;
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod time_tests;
 
-use crate::residue_catalog::{self, Probe, ResidueKind};
+use crate::Filesystem;
+use crate::residue_catalog::{self, Probe, ProbeHit, ResidueKind};
 use crate::verify::Severity;
 use serde::Serialize;
 use std::path::{Path, PathBuf};
@@ -103,10 +108,14 @@ pub fn examine(root: &Path, options: &ExaminerOptions) -> ExaminerReport {
     let mut checks_run = Vec::new();
     let mut not_checked = Vec::new();
 
-    findings.extend(catalog_paths(root));
+    findings.extend(catalog_paths(
+        &crate::RealFilesystem,
+        root,
+        &mut not_checked,
+    ));
     checks_run.push("examiner-catalog-paths");
 
-    findings.extend(files::config_entries(root));
+    findings.extend(files::config_entries(root, &mut not_checked));
     checks_run.push("examiner-config");
 
     findings.extend(files::lvm_metadata(root));
@@ -114,13 +123,24 @@ pub fn examine(root: &Path, options: &ExaminerOptions) -> ExaminerReport {
 
     findings.extend(files::tooling(root));
     checks_run.push("examiner-tooling");
+    if files::store_unread(root) {
+        not_checked.push(
+            "encryption tooling in the decoy's Nix store (/nix/store is missing or empty under \
+             the root, so the tool check had nothing to read: mount the decoy's /nix there)"
+                .to_string(),
+        );
+    }
 
     let containers = files::containers(root, options);
     findings.extend(containers.findings);
     not_checked.extend(containers.not_checked);
     checks_run.push("examiner-containers");
 
-    findings.extend(files::history(root, &containers.candidates));
+    findings.extend(files::history(
+        root,
+        &containers.candidates,
+        &mut not_checked,
+    ));
     checks_run.push("examiner-history");
 
     if let Some(disk) = &options.disk {
@@ -143,9 +163,15 @@ pub fn examine(root: &Path, options: &ExaminerOptions) -> ExaminerReport {
     }
 }
 
-/// The setup rows' data-driven path probes, read under `root`.
-fn catalog_paths(root: &Path) -> Vec<ExaminerFinding> {
-    let fs = crate::RealFilesystem;
+/// The setup rows' data-driven path probes, read under `root` through `fs`.
+/// A path that does not resolve inside the root is not probed, and goes to
+/// `not_checked`, as does one whose lookup fails for another reason than
+/// that nothing is there, with the error.
+fn catalog_paths<F: Filesystem>(
+    fs: &F,
+    root: &Path,
+    not_checked: &mut Vec<String>,
+) -> Vec<ExaminerFinding> {
     let mut out = Vec::new();
     for row in residue_catalog::catalog() {
         if row.kind != ResidueKind::Setup {
@@ -155,9 +181,12 @@ fn catalog_paths(root: &Path) -> Vec<ExaminerFinding> {
             continue;
         };
         for path in paths {
-            let probe = rebase(root, path);
-            if residue_catalog::path_probe_hit(&fs, &probe) {
-                out.push(ExaminerFinding {
+            let Some(probe) = in_root_of(fs, root, Path::new(path)) else {
+                not_checked.push(format!("{path}, probed for {} ({NOT_RESOLVED})", row.title));
+                continue;
+            };
+            match residue_catalog::path_probe_hit(fs, &probe) {
+                ProbeHit::Hit => out.push(ExaminerFinding {
                     catalog_id: row.id,
                     severity: match severity {
                         crate::residue_catalog::ProbeSeverity::Info => Severity::Info,
@@ -166,7 +195,12 @@ fn catalog_paths(root: &Path) -> Vec<ExaminerFinding> {
                     },
                     location: (*path).to_string(),
                     evidence: format!("{} is present and not empty", row.title),
-                });
+                }),
+                ProbeHit::NoHit => {}
+                ProbeHit::CannotTell(error) => not_checked.push(format!(
+                    "{path}, probed for {} (it could not be looked up: {error})",
+                    row.title
+                )),
             }
         }
     }
@@ -199,7 +233,35 @@ fn group(findings: Vec<ExaminerFinding>) -> Vec<ExaminerGroup> {
     groups
 }
 
-/// `path` (absolute on the decoy) under the mounted image root.
-pub(crate) fn rebase(root: &Path, path: &str) -> PathBuf {
-    root.join(path.trim_start_matches('/'))
+/// Why the audit read nothing at a decoy path that does not resolve inside
+/// the root.
+pub(crate) const NOT_RESOLVED: &str = "it does not resolve inside the root";
+
+/// The decoy's `path` (absolute on the decoy) under the image root `root`,
+/// its links followed inside the root as the decoy itself follows them
+/// (`openat2` with `RESOLVE_IN_ROOT`): an absolute link in the image resolves
+/// in the image, never on the machine running verify. For the files the audit
+/// reads and the folders it lists or probes. `None` where `path` does not
+/// resolve inside the root, through a loop of links or where the kernel
+/// refuses the lookup: the root joined with `path` would follow the image's
+/// links out of it on this machine, so nothing is read there.
+pub(crate) fn in_root(root: &Path, path: impl AsRef<Path>) -> Option<PathBuf> {
+    in_root_of(&crate::RealFilesystem, root, path.as_ref())
+}
+
+/// [`in_root`], resolved through `fs`.
+fn in_root_of<F: Filesystem>(fs: &F, root: &Path, path: &Path) -> Option<PathBuf> {
+    let inside = fs.resolve_in_root(root, path)?;
+    Some(root.join(inside.strip_prefix("/").unwrap_or(&inside)))
+}
+
+/// The entry the decoy's `path` names under `root`: its folder resolved
+/// inside the root as [`in_root`] resolves it, its last part as it is, so a
+/// link there is seen, and counts, as a link.
+pub(crate) fn in_root_entry(root: &Path, path: impl AsRef<Path>) -> Option<PathBuf> {
+    let path = path.as_ref();
+    match (path.parent(), path.file_name()) {
+        (Some(parent), Some(name)) => Some(in_root(root, parent)?.join(name)),
+        _ => in_root(root, path),
+    }
 }

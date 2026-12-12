@@ -199,7 +199,47 @@ pub const ARTIFACTS: &[Artifact] = &[
         scope: ArtifactScope::Runtime,
         severity: ArtifactSeverity::Warn,
         value: "/run/udev/rules.d/60-overlay-runtime.rules",
-        description: "Runtime udev rule that keeps unused disks read-only in the hidden session ([session_mounts] read_only); removed on the way back, so a leftover on the decoy is a teardown failure.",
+        description: "Runtime udev rule that keeps unused disks read-only in the hidden session ([session_mounts] read_only); it lives in RAM and the power-off that ends the session removes it, so a leftover on the decoy is a teardown failure.",
+    },
+    Artifact {
+        id: "boot-records-copy",
+        kind: ArtifactKind::AbsolutePath,
+        scope: ArtifactScope::Runtime,
+        severity: ArtifactSeverity::Warn,
+        value: "/run/overlay-runtime-boot",
+        description: "RAM copy of the binary that the way back leaves on an FHS decoy for its first start, which runs it to make the login and boot records read as a power cycle and then removes it; a leftover means that step never ran, and /run may still be executable.",
+    },
+    Artifact {
+        id: "boot-records-unit",
+        kind: ArtifactKind::AbsolutePath,
+        scope: ArtifactScope::Runtime,
+        severity: ArtifactSeverity::Warn,
+        value: "/run/systemd/system/overlay-runtime-boot.service",
+        description: "Runtime one-shot unit the way back leaves on an FHS decoy to reconcile its login and boot records on the first start; it removes itself, so a leftover means it never ran.",
+    },
+    Artifact {
+        id: "boot-records-unit-link",
+        kind: ArtifactKind::AbsolutePath,
+        scope: ArtifactScope::Runtime,
+        severity: ArtifactSeverity::Warn,
+        value: "/run/systemd/system/multi-user.target.wants/overlay-runtime-boot.service",
+        description: "Runtime link that pulls the login- and boot-record one-shot into the decoy's first start after the way back; removed with the unit.",
+    },
+    Artifact {
+        id: "boot-writer-dropin",
+        kind: ArtifactKind::AbsolutePath,
+        scope: ArtifactScope::Runtime,
+        severity: ArtifactSeverity::Warn,
+        value: "/run/systemd/system/wtmpdb-update-boot.service.d/zz-overlay-runtime.conf",
+        description: "Runtime drop-in the way back leaves for a wtmpdb decoy's boot writer, so that it records the way back as a power cycle; removed when the writer starts, so a leftover means it never started.",
+    },
+    Artifact {
+        id: "nextroot-removal",
+        kind: ArtifactKind::AbsolutePath,
+        scope: ArtifactScope::Runtime,
+        severity: ArtifactSeverity::Warn,
+        value: "/run/tmpfiles.d/overlay-runtime-boot.conf",
+        description: "Runtime systemd-tmpfiles line the way back leaves so that the decoy's start removes the empty /run/nextroot the switch leaves behind, and the line with it; a leftover means systemd-tmpfiles-setup.service did not run at that start, and /run/nextroot is likely still there.",
     },
     Artifact {
         id: "pivot-staging-run-legacy",
@@ -460,6 +500,35 @@ mod tests {
             artifact("read-only-disks-rule").unwrap().value,
             format!("/run/{RULE_DIR}/{RULE_NAME}")
         );
+    }
+
+    #[test]
+    fn the_boot_record_artifacts_name_the_pieces_the_way_back_leaves() {
+        // The pieces an older release's way back left: this release writes
+        // none of them, and verify keeps finding them by these paths.
+        for (id, path) in [
+            ("boot-records-copy", "/run/overlay-runtime-boot".to_string()),
+            (
+                "boot-records-unit",
+                "/run/systemd/system/overlay-runtime-boot.service".to_string(),
+            ),
+            (
+                "boot-records-unit-link",
+                "/run/systemd/system/multi-user.target.wants/overlay-runtime-boot.service"
+                    .to_string(),
+            ),
+            (
+                "boot-writer-dropin",
+                "/run/systemd/system/wtmpdb-update-boot.service.d/zz-overlay-runtime.conf"
+                    .to_string(),
+            ),
+            (
+                "nextroot-removal",
+                "/run/tmpfiles.d/overlay-runtime-boot.conf".to_string(),
+            ),
+        ] {
+            assert_eq!(artifact(id).unwrap().value, path, "{id}");
+        }
     }
 
     #[test]

@@ -30,11 +30,16 @@ hidden volume, and nothing is installed on the decoy. systemd then stops all of
 userspace, switches root into the overlay and starts a fresh userspace there:
 every process of the hidden session starts inside the overlay, so there is
 nothing to find, restart or kill, and whatever it writes through the decoy's
-mounted filesystems lands in an upper on the hidden volume. The few writes that
-go around the mount layer (a disk the session mounts itself, EFI variables) are
-listed under the [residual channels](threat-model.md#residual-channels). The
+mounted filesystems lands in an upper on the hidden volume. Writes that go
+around the mount layer (a device node, SCSI or NVMe commands, a new mount of a
+decoy partition, EFI variables) meet the
+[write fence](threat-model.md#the-write-fence): for the whole session the
+decoy's disks are read-only in the kernel and closed to every process. What it
+does not cover is listed there and under the
+[residual channels](threat-model.md#residual-channels). The
 kernel, its modules, the device-mapper mappings and `/run` survive the switch.
-The way back is a second soft-reboot, again without firmware or bootloader.
+There is no way back into the decoy's kernel: every session ends in a
+power-off, and the decoy boots afresh at the next power-on.
 
 Each decoy filesystem below the overlay is also mounted read-only, a second layer
 under the overlay's copy-up. The overlay already writes nothing to a lower — every
@@ -48,15 +53,13 @@ hidden volume is writable.
 
 The price:
 
-- Both transitions log the user out, because the desktop itself runs inside the
-  overlay. For the same reason an emergency ends at the decoy's login screen (or
-  a freshly started desktop, where the display manager logs in automatically),
-  or with the machine off; it cannot leave a desktop running.
-- Kernel and service-manager state is not reset: the boot ID, the uptime, the
-  kernel ring buffer, on systemd 256 and newer its soft-reboot counter, and the
-  network state the hidden session set up (links, addresses, routes, VPN
-  tunnels, a MAC address it changed) carry over until the machine powers off
-  (see the [residual channels](threat-model.md#residual-channels)).
+- Activation logs the user out, because the desktop itself runs inside the
+  overlay, and every ending of the session is a power-off.
+- Kernel and service-manager state is not reset at the entry: the boot ID, the
+  uptime, the kernel ring buffer, the network state and, on systemd 256 and
+  newer, the soft-reboot counter carry over from the decoy into the hidden
+  session. The power-off that ends the session ends all of it, so none of it
+  reaches the decoy's next boot.
 - The hidden systemd would mount every other filesystem in the decoy's fstab
   directly and read-write, so the
   [fstab policy](configuration.md#what-the-session-covers) decides for each one
@@ -109,6 +112,13 @@ flowchart TD
     platform --> base
     base --> teardown
     base --> api
+    init[nails-init] --> fence[nails-fence]
+    enter[nails-enter] --> fence
+    enter --> teardown
+    kexec[nails-kexec] --> enter
+    kexec --> fence
+    kexec --> core
+    kexec --> teardown
 ```
 
 `nails-cli` reaches `nails-teardown` directly because `main` runs the emergency
@@ -118,8 +128,8 @@ and the transition step before anything else is initialised.
   turns results into the documented exit codes. It contains no activation logic:
   it builds a request, hands it to the library, and formats what comes back.
 - **`nails-core`** ties the areas together: the manager (enter, leave,
-  recover, reset-upper), the pre-flight registry and the checks that need
-  several areas, and `status`. It re-exports every module of the crates below
+  recover, discard), the settings writer behind `config set`, the pre-flight
+  registry and the checks that need several areas, and `status`. It re-exports every module of the crates below
   under its own name (`nails_core::config`, `nails_core::verify`, …), so the
   CLI talks to one library.
 - **`nails-forensics`** looks for traces and never makes or removes them:
@@ -127,7 +137,8 @@ and the transition step before anything else is initialised.
   read-only raw-device and tree readers, the residue catalog and its check, and
   `rehearse`.
 - **`nails-session`** is the configuration-aware half of the whole-root
-  session: the entry, the fstab policy, the hidden NixOS build, the way back,
+  session: the entry, the fstab policy, the hidden NixOS build, the end of a
+  session,
   the session's checks and the probes `status` uses, the persona, and the
   session's runtime units (the RAM copy reader, the backend watcher and the
   sleep guard).
@@ -136,18 +147,20 @@ and the transition step before anything else is initialised.
   builder and the backend chain resolver.
 - **`nails-base`** is the foundation every library crate reads: the error type,
   the `Filesystem` and process seams (with the host-command resolver),
-  configuration, state, the artifact registry, the attach gate (with the
+  configuration (with the edit of `nails.toml` that keeps its comments), state, the artifact registry, the attach gate (with the
   judge of whether the hidden root lives on the decoy's own storage), logging,
   output, notifications and the pre-flight framework. It also holds the
-  `/etc/fstab` and `/etc/crypttab` parsers, the walk of the block-device
-  stack under a filesystem (read from sysfs) and the list of words that give
-  hidden storage away in a name.
+  `/etc/fstab` and `/etc/crypttab` parsers, the readers of the dpkg, pacman
+  and rpm package databases, the walk of the block-device stack under a
+  filesystem (read from sysfs) and the list of words that give hidden storage
+  away in a name.
 - **`nails-teardown`** holds everything the panic path and the soft-reboot
   transition need, with no configuration and no logging
   (`nails_teardown::whole_root`): the session plan on `/run`, the mount
-  primitives and the pre-switch init check, the transition step, the `/run`
-  snapshot and scrub, the kmsg cursor, the way back, the runtime units and
-  masks, the kill of all userspace and the emergency hot path. It also holds the
+  primitives and the pre-switch init check, the transition step, the one
+  ending of every session (`whole_root::session_end`), the runtime units and
+  masks, the kill of all userspace and the emergency hot path. It also holds
+  the
   mountinfo parser, the rule for opening a file without updating its access
   time, and the cgroup, pidfd and shell kills. It depends on
   `rustix`, `libc`, `serde` and `serde_json` only, so `main` can run the emergency and the
@@ -158,6 +171,23 @@ and the transition step before anything else is initialised.
   no NAILS crate, so a window or another consumer can link the wire shapes
   without the tool. `nails-base` reaches it for the event types its progress
   reporter adapts into; `nails-core` and `nails-cli` reach it for the rest.
+- **`nails-fence`**, **`nails-init`**, **`nails-enter`** and **`nails-kexec`**
+  are an unreleased preview of a kexec entry: no release contains them and the
+  `nails` binary links none of them. `nails-fence` holds the kernel interfaces the
+  entry needs (device-mapper, block and bpf calls, the device program, the
+  hidden kernel's command line and the configuration format), with `rustix`
+  and `libc` as its only dependencies. `nails-init` is the PID 1 of the RAM
+  disk the entry boots; of the NAILS crates it depends on `nails-fence`
+  alone, and beside it only on `rustix` and `libc`. `nails-enter` is the
+  entry's decoy side: the copies in RAM, the kernel and its modules, the RAM
+  disk, the close and the load. It reaches `nails-fence` and the leaf modules
+  of `nails-teardown`, and beside them `rustix`, `libc` and `serde_json`.
+  `nails-core/tests/core_crate_rules.rs` keeps these three small: their
+  dependencies, their `unsafe` code, their code-line budgets and the shapes
+  their code may not use. `nails-kexec` is the development binary with the
+  verbs (`activate`, `deactivate`, `emergency`) and the order of `activate`;
+  it adds the checks of `nails-core` that it keeps, and the same test file
+  pins its refusal identifiers.
 
 The logic lives in the libraries rather than in the binary, so the whole
 threat-relevant surface can be tested without going through the binary or a
@@ -181,19 +211,28 @@ the code never branches on "is this NixOS?" directly.
    the `Platform` trait:
    - `NixOsPlatform` — the first-class backend, with a declarative config layer
      that builds the hidden system into the next root's store.
-   - `FhsPlatform` — the backend for Debian-family hosts: Debian 13 and newer,
-     Ubuntu 24.04 and newer, and provisionally derivatives whose `ID_LIKE`
-     names `debian` or `ubuntu`. The hidden configuration is whatever the
-     upper's `/etc` holds. (A Debian 12 host is refused by the support table;
-     its systemd could not soft-reboot either.) The support table also lists
-     the releases NAILS targets. Its automated VM tests cover Debian 13 and
-     Ubuntu 24.04; Ubuntu 26.04 is a supported target checked by hand, with an
-     automated image still to be added. Any other release it admits carries a
+   - `FhsPlatform` — the backend for Debian-family and Fedora hosts: Debian 13
+     and newer, Ubuntu 24.04 and newer, provisionally derivatives whose
+     `ID_LIKE` names `debian` or `ubuntu`, Fedora 44 and newer, and its
+     derivatives Nobara and Ultramarine from release 44 on. A host whose
+     `ID_LIKE` names `fedora`, `rhel`, `centos` or `arch`, anywhere in the
+     list, and that the support table does not name is refused instead. The
+     hidden configuration is whatever the upper's `/etc` holds.
+     (A Debian 12 host is refused by the support table; its systemd could not
+     soft-reboot either.) The support table also lists
+     the releases NAILS targets. Its automated VM tests cover Debian 13,
+     Ubuntu 24.04, Ubuntu 26.04 and the Cloud edition of Fedora 44 and 45, on
+     which a Fedora host is tested; any other Fedora edition, or none, warns.
+     Ubuntu 26.04 carries a warning for a known
+     upstream issue. The tests expect its chrony half, a failed chrony in the
+     hidden session; its printing (CUPS) half is checked
+     by hand, as their image has no CUPS. Any other release it admits carries a
      warning in its `HostProfile`, which `init` and the `platform` pre-flight
      check report.
    - `UnsupportedPlatform` — refuses every other host with a typed error:
-     ostree and image-based hosts, non-systemd init, Fedora, Arch and unknown
-     distributions. For those hosts the refusal *is* the behaviour.
+     ostree and image-based hosts, non-systemd init, Arch and unknown
+     distributions. For those hosts the refusal *is* the behaviour. Arch is a
+     row of the support table that is not admitted yet.
 3. **Policy.** The trait collects the host-specific decisions: where host tools
    live (`host_command_dirs`) and which declarative build target activation and
    `check` use (`discover_build_target`). `verify` picks its read-only drift
@@ -231,63 +270,69 @@ An activation moves through these layers; each names its modules and crates:
   fails closed.
 - **Entry** (`session::entry`, `session::policy`, `session::nixos`, in
   `nails-session`) snapshots `/run`, writes the session plan and the RAM copy of
-  the binary to `/run/overlay-runtime` with a copy of libmount's `utab` and the
-  mount table lines of the mounts it names, mounts the root overlay at
-  `/run/nextroot`, builds and activates the hidden NixOS system there, applies
-  the fstab policy, carries the decoy filesystems the way back needs onto the
-  hidden volume, records the decoy's mounts for the way back
-  (`session::way_back`), checks the init and installs the transition drop-in.
-  Any failure undoes all of it, so a populated `/run/nextroot` is never left
-  behind.
+  the binary to `/run/overlay-runtime` (where the kernel may run SELinux, with
+  the label of the system's programs, `session::program_label`, so that PID 1
+  starts NAILS's steps from it outside its own confined domain) with a copy of
+  libmount's `utab` and the mount table lines of the mounts it names, mounts
+  the root overlay at `/run/nextroot`, builds and activates the hidden NixOS
+  system there, applies the fstab policy, carries the decoy filesystems the way
+  back needs onto the hidden volume, records the decoy's mounts for the way
+  back (`session::way_back`), checks the init, and installs the transition's
+  unit, which it then checks PID 1 has loaded from that file with no drop-in
+  that changes how it runs (`session::guards`), along with the targets and
+  actions of the switch (`session::switch_units`). Any failure undoes all of
+  it, so a populated `/run/nextroot` is never left behind.
   How a path under the hidden root is resolved without following a planted link
   is described in `nails_base::filesystem::safe_path`; why the overlay covers
   the whole root and is entered with a soft-reboot is explained
   [above](#why-one-overlay-over-the-whole-root).
 - **Transition** (`nails-teardown`, `whole_root::transition`) is the
-  `ExecStart=` of `systemd-soft-reboot.service`, run by systemd from the RAM
-  copy as the last userspace step before each switch. It acts only on an armed
-  plan: entering, it repoints `/run/current-system` (NixOS), installs the
-  session's runtime units and masks, narrows the `/run` snapshot to what the
-  decoy's own shutdown left, drops the `utab` lines of the mounts the switch
-  leaves behind and copies the decoy's name-server records; leaving, it repoints
-  back, scrubs `/run`, puts those records back and, once the hidden units have
-  stopped, gives the decoy's `utab` lines back to the mounts the way back
-  restored and writes the kmsg cursor. libmount joins a `utab` line to the
+  `ExecStart=` of `systemd-soft-reboot.service`, which the entry writes whole
+  as a runtime unit in `/run/systemd/system.control`, run by systemd from the
+  RAM copy as the last userspace step before each switch. It ends the session
+  unless it runs in PID 1's mount namespace. It lets PID 1 switch in one
+  direction only, into the hidden root, on a plan armed for the entry: it
+  repoints `/run/current-system` (NixOS), checks the init the way PID 1 will,
+  installs the masks, skips and generator masks, the session's runtime units
+  and, opted in, the read-only rule for unused disks, sets a crash of the
+  hidden session's PID 1 to power off and a kernel panic to reboot at once
+  (`whole_root::crash`), masks the units the hidden root does not need (best
+  effort), drops the `utab` lines of the mounts the switch leaves behind and
+  records the entry. It fails closed: every other
+  outcome powers the machine off. In a hidden session every soft-reboot
+  powers off, whatever sits at `/run/nextroot`. On the decoy the exceptions
+  are no plan at all, a plan armed for nothing, and a `/run/nextroot` nobody
+  armed, which it detaches while nothing stays mounted there and its runtime
+  pieces can be removed. The unit's
+  `FailureAction=poweroff-force` powers off a step that fails, dies or whose
+  program cannot be run. libmount joins a
+  `utab` line to the
   mount with the line's kernel mount ID, or, for a line without one, to the
   mount at the line's path with its source and root, and the kernel hands the
   IDs of the mounts a switch leaves behind to the next mounts it makes: a stale
   line would lend its options to an unrelated mount. An initrd's
   `x-initrd.mount` takes a mount out of systemd's shutdown order; when that
   happens while systemd mounts or unmounts it, PID 1 never runs the job that
-  waited for that mount, and the switch or the power-off hangs. The decoy's
-  mounts come back as new mounts, and the way back records the ID of the
-  mount it made in place of each, so each of the decoy's lines that names an
-  ID takes the ID of the mount made where its mount was at entry, also where
-  mounts are stacked at one place; a line that names no mount the way back
-  restores is not given back. The transition writes `utab` as libmount does,
+  waited for that mount, and the switch or the power-off hangs. The transition
+  writes `utab` as libmount does,
   through a new file renamed over the old one, under libmount's lock where its
-  lock file exists. An unarmed populated `/run/nextroot` is detached instead.
-- **Way back and emergency** (`nails-session`'s `session::leave`, `nails-teardown`'s
-  `whole_root::ret` and `whole_root::emergency`) mount the decoy root at
-  `/run/nextroot`, make the decoy's other mounts again below it
-  (`whole_root::decoy_mounts`), mark the backend for deferred removal and
-  enqueue the soft-reboot; the emergency kills every hidden cgroup first. The
-  entry recorded every mount of the decoy's tree (all but the API filesystems,
-  what is below `/run` and the hidden volume) that the way back can take from
-  the decoy root or a filesystem the session carried: the fstab's filesystems,
-  the RAM filesystems an initrd mounted, binds such as NixOS's read-only store
-  and mounts stacked at one place. It reported the others, among them a bind
-  of a deleted file and a filesystem on an automount point, which the decoy's
-  start sets up again. The way back first looks up the directory of each
-  recorded mount inside that one mount, while nothing is mounted on it yet,
-  then makes each again in the decoy's order, a bind of that directory with
-  its per-mount options, before the decoy's userspace starts; a recorded mount
-  it cannot make that way (a carried filesystem the hidden session let go)
-  fails the way back rather than being left out or replaced. Propagation needs
-  no record: PID 1 makes every mount private before it switches root, and the
-  decoy's PID 1 marks the tree shared again. Emergency runs the hot path from
-  `main` before clap, the configuration and tracing, so a failed hidden volume
-  or an unreadable configuration cannot stop it.
+  lock file exists. A switch it refuses keeps its reason for `status`
+  (`whole_root::switch_refusal`) before it powers off. It runs after
+  `umount.target`, when the volume's own mount is gone: a refused entry's
+  reason goes onto the hidden volume through the volume's bind in the next
+  root, only while that bind is on the volume's recorded device and never onto
+  a hidden root accepted on the decoy's storage. In the hidden session the
+  reason goes into the runtime directory in RAM.
+- **Session end and emergency** (`nails-session`'s `session::leave`,
+  `nails-teardown`'s `whole_root::session_end` and `whole_root::emergency`).
+  Every ending of a hidden session goes through `session_end`, which powers
+  off. `deactivate` refuses while a program blocks shutdown, records the
+  session as ended and enqueues `poweroff.target`. The emergency kills every
+  interactive shell, enqueues the power-off with every other job replaced,
+  then kills every hidden cgroup. Where it cannot enqueue the power-off, it
+  asks the kernel. Emergency runs the hot path from `main` before clap, the
+  configuration and tracing, so a failed hidden volume or an unreadable
+  configuration cannot stop it.
 - **Verification** (`verify`, `nails-forensics`) scans for known residue, live or offline against
   a decoy image.
 

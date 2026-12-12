@@ -14,9 +14,9 @@
 
 use super::RealFilesystem;
 use crate::NailsError;
-use crate::filesystem::{Filesystem, MockFilesystem};
+use crate::filesystem::{Filesystem, MockFilesystem, MountRoot};
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 // ========================================================================
 // Tests for Tmpfs Operations for Extended Overlays
@@ -108,6 +108,47 @@ fn test_real_create_symlink_existing_non_symlink_errors() {
         }
         other => panic!("expected IoError, got {other:?}"),
     }
+}
+
+#[test]
+fn test_real_is_regular_file_follows_links_and_refuses_special_files() {
+    let fs = RealFilesystem;
+    let temp_dir = tempfile::tempdir().unwrap();
+    let dir = temp_dir.path();
+    fs::write(dir.join("file"), "data").unwrap();
+    fs::create_dir(dir.join("dir")).unwrap();
+    nix::unistd::mkfifo(
+        &dir.join("fifo"),
+        nix::sys::stat::Mode::from_bits_truncate(0o600),
+    )
+    .unwrap();
+    for (link, target) in [
+        ("to-file", "file"),
+        ("to-dir", "dir"),
+        ("to-fifo", "fifo"),
+        ("dangling", "missing"),
+    ] {
+        std::os::unix::fs::symlink(target, dir.join(link)).unwrap();
+    }
+
+    for (name, regular) in [
+        ("file", true),
+        ("to-file", true),
+        ("dir", false),
+        ("to-dir", false),
+        ("fifo", false),
+        ("to-fifo", false),
+        ("dangling", false),
+        ("missing", false),
+    ] {
+        assert_eq!(
+            fs.is_regular_file(&dir.join(name)).unwrap(),
+            regular,
+            "{name}"
+        );
+    }
+    // A device node is none either.
+    assert!(!fs.is_regular_file(Path::new("/dev/null")).unwrap());
 }
 
 #[test]
@@ -410,6 +451,46 @@ fn test_real_modified_time_returns_timestamp_for_existing_file() {
     assert!(modified <= std::time::SystemTime::now());
 }
 
+#[test]
+fn change_time_is_when_the_path_itself_last_changed() {
+    use std::os::unix::fs::MetadataExt;
+    use std::time::{Duration, UNIX_EPOCH};
+
+    let fs = RealFilesystem;
+    let temp_dir = tempfile::tempdir().unwrap();
+    let file = temp_dir.path().join("file");
+    fs::write(&file, "data").unwrap();
+    let link = temp_dir.path().join("link");
+    std::os::unix::fs::symlink(&file, &link).unwrap();
+    let ctime = |path: &Path| {
+        let meta = fs::symlink_metadata(path).unwrap();
+        UNIX_EPOCH
+            + Duration::new(
+                u64::try_from(meta.ctime()).unwrap(),
+                u32::try_from(meta.ctime_nsec()).unwrap(),
+            )
+    };
+    assert_eq!(fs.change_time(&file).unwrap(), ctime(&file));
+    // A link's own change, not its target's; a dangling one has one too.
+    assert_eq!(fs.change_time(&link).unwrap(), ctime(&link));
+    let dangling = temp_dir.path().join("dangling");
+    std::os::unix::fs::symlink("nowhere", &dangling).unwrap();
+    assert_eq!(fs.change_time(&dangling).unwrap(), ctime(&dangling));
+    assert!(fs.change_time(&temp_dir.path().join("missing")).is_err());
+
+    // A modification time set back, as `touch -d` and dpkg set it, leaves
+    // the change time where the kernel put it.
+    let past = UNIX_EPOCH + Duration::from_secs(1_000_000_000);
+    fs::File::options()
+        .write(true)
+        .open(&file)
+        .unwrap()
+        .set_modified(past)
+        .unwrap();
+    assert_eq!(fs.modified_time(&file).unwrap(), past);
+    assert!(fs.change_time(&file).unwrap() > past);
+}
+
 // ========================================================================
 // Tests for parse_submount_sources (extracted pure function)
 // ========================================================================
@@ -635,6 +716,103 @@ fn with_mode<T>(dir: &Path, mode: u32, body: impl FnOnce() -> T) -> Option<T> {
     Some(result)
 }
 
+// ========================================================================
+// Whether something is there: the four lookups that answer it
+// ========================================================================
+
+/// What `path_exists`, `is_directory`, `is_regular_file` and `is_symlink`
+/// answer for `path`, in that order.
+fn lookups(path: &Path) -> [crate::Result<bool>; 4] {
+    let fs = RealFilesystem;
+    [
+        fs.path_exists(path),
+        fs.is_directory(path),
+        fs.is_regular_file(path),
+        fs.is_symlink(path),
+    ]
+}
+
+/// A missing path, one below it, and one below a regular file (`ENOTDIR`)
+/// are not there: no from all four, no error.
+#[test]
+fn nothing_there_is_no_from_all_four_lookups() {
+    let temp_dir = tempfile::tempdir().unwrap();
+    let file = temp_dir.path().join("file");
+    fs::write(&file, "x").unwrap();
+    for path in [
+        temp_dir.path().join("missing"),
+        temp_dir.path().join("missing/below"),
+        file.join("below"),
+    ] {
+        for answer in lookups(&path) {
+            assert!(!answer.unwrap(), "{}", path.display());
+        }
+    }
+}
+
+/// A lookup through a directory that may not be searched fails, for all
+/// four, naming the path: it is no missing path. Skipped as root, who may
+/// search any directory.
+#[test]
+fn a_lookup_the_caller_may_not_make_is_an_error_naming_the_path() {
+    let temp_dir = tempfile::tempdir().unwrap();
+    let locked = temp_dir.path().join("locked");
+    fs::create_dir(&locked).unwrap();
+    let inside = locked.join("file");
+    fs::write(&inside, "x").unwrap();
+
+    let Some(answers) = with_mode(&locked, 0o000, || lookups(&inside)) else {
+        return;
+    };
+
+    for answer in answers {
+        let (path, err) = io_error(answer);
+        assert_eq!(path, inside);
+        assert_eq!(err.kind(), std::io::ErrorKind::PermissionDenied);
+    }
+}
+
+/// A link to itself cannot be followed: the three lookups that follow links
+/// fail with `ELOOP`, and `is_symlink`, which looks at the link itself, finds
+/// it; a lookup below it fails for all four. A link to nothing is no entry
+/// to the three, and a link to `is_symlink`.
+#[test]
+fn a_link_that_cannot_be_followed_fails_the_lookups_that_follow_it() {
+    let temp_dir = tempfile::tempdir().unwrap();
+    let looped = temp_dir.path().join("looped");
+    std::os::unix::fs::symlink(&looped, &looped).unwrap();
+
+    let [exists, directory, regular, link] = lookups(&looped);
+    for answer in [exists, directory, regular] {
+        let (path, err) = io_error(answer);
+        assert_eq!(path, looped);
+        assert_eq!(err.raw_os_error(), Some(nix::libc::ELOOP));
+    }
+    assert!(link.unwrap());
+    for answer in lookups(&looped.join("below")) {
+        assert_eq!(io_error(answer).1.raw_os_error(), Some(nix::libc::ELOOP));
+    }
+
+    let dangling = temp_dir.path().join("dangling");
+    std::os::unix::fs::symlink(temp_dir.path().join("missing"), &dangling).unwrap();
+    let [exists, directory, regular, link] = lookups(&dangling);
+    assert!(!exists.unwrap() && !directory.unwrap() && !regular.unwrap());
+    assert!(link.unwrap());
+}
+
+/// A name longer than a filesystem keeps fails all four: it is no missing
+/// path.
+#[test]
+fn a_name_too_long_is_an_error_naming_the_path() {
+    let temp_dir = tempfile::tempdir().unwrap();
+    let long = temp_dir.path().join("x".repeat(4096));
+    for answer in lookups(&long) {
+        let (path, err) = io_error(answer);
+        assert_eq!(path, long);
+        assert_eq!(err.raw_os_error(), Some(nix::libc::ENAMETOOLONG));
+    }
+}
+
 #[test]
 fn device_id_names_the_filesystem_of_the_resolved_path() {
     use std::os::unix::fs::MetadataExt;
@@ -655,6 +833,42 @@ fn device_id_names_the_filesystem_of_the_resolved_path() {
     let (path, err) = io_error(fs.device_id(&missing));
     assert_eq!(path, missing);
     assert_eq!(err.kind(), std::io::ErrorKind::NotFound);
+}
+
+#[test]
+fn inode_names_the_file_a_path_leads_to_and_none_where_nothing_is() {
+    use std::os::unix::fs::MetadataExt;
+
+    let fs = RealFilesystem;
+    let temp_dir = tempfile::tempdir().unwrap();
+    let file = temp_dir.path().join("probe");
+    fs::write(&file, "x").unwrap();
+    let link = temp_dir.path().join("link");
+    std::os::unix::fs::symlink(&file, &link).unwrap();
+    let hard = temp_dir.path().join("hard");
+    fs::hard_link(&file, &hard).unwrap();
+
+    let expected = fs::metadata(&file).unwrap().ino();
+    assert_eq!(fs.inode(&file).unwrap(), Some(expected));
+    // A symlink is followed, and a hard link is the same file.
+    assert_eq!(fs.inode(&link).unwrap(), Some(expected));
+    assert_eq!(fs.inode(&hard).unwrap(), Some(expected));
+    assert_eq!(fs.inode(&temp_dir.path().join("missing")).unwrap(), None);
+
+    // A namespace file names its namespace, which a thread shares with its
+    // process.
+    let mnt = fs.inode(Path::new("/proc/self/ns/mnt")).unwrap();
+    assert!(mnt.is_some());
+    assert_eq!(
+        fs.inode(Path::new("/proc/thread-self/ns/mnt")).unwrap(),
+        mnt
+    );
+
+    // A lookup through a file is an error, not a missing path.
+    let below_file = file.join("child");
+    let (path, err) = io_error(fs.inode(&below_file));
+    assert_eq!(path, below_file);
+    assert_eq!(err.kind(), std::io::ErrorKind::NotADirectory);
 }
 
 #[test]
@@ -994,4 +1208,292 @@ fn secure_delete_dir_all_wipes_the_contents_even_when_the_directory_stays() {
     );
     assert!(dir.is_dir());
     assert!(!dir.join("secret").exists());
+}
+
+#[test]
+fn a_range_of_a_file_is_read_without_its_access_time_or_a_link() {
+    use std::os::unix::fs::MetadataExt;
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("rpmdb.sqlite");
+    fs::write(&path, b"0123456789").unwrap();
+    let old = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000_000);
+    fs::File::open(&path)
+        .unwrap()
+        .set_times(fs::FileTimes::new().set_accessed(old))
+        .unwrap();
+    let atime = || {
+        let meta = fs::metadata(&path).unwrap();
+        (meta.atime(), meta.atime_nsec())
+    };
+    let before = atime();
+
+    let real = RealFilesystem;
+    assert_eq!(real.read_file_range(&path, 2, 3).unwrap(), b"234");
+    // A range past the end gives what the file holds of it.
+    assert_eq!(real.read_file_range(&path, 8, 10).unwrap(), b"89");
+    assert_eq!(real.read_file_range(&path, 20, 1).unwrap(), b"");
+    assert_eq!(atime(), before);
+
+    // A link is not followed.
+    let link = dir.path().join("link");
+    std::os::unix::fs::symlink(&path, &link).unwrap();
+    let error = real.read_file_range(&link, 0, 1).unwrap_err();
+    assert!(error.to_string().contains("Failed to read file"), "{error}");
+}
+
+#[test]
+fn the_kernel_says_a_plain_directory_is_no_mount_point() {
+    let dir = tempfile::tempdir().unwrap();
+    let real = RealFilesystem;
+    // A kernel without the attribute (before 5.8) does not say.
+    assert!(matches!(
+        real.mount_root(dir.path()).unwrap(),
+        MountRoot::Entry(Some(false) | None)
+    ));
+    assert!(matches!(
+        real.mount_root(Path::new("/")).unwrap(),
+        MountRoot::Entry(Some(true) | None)
+    ));
+    assert!(real.mount_root(&dir.path().join("missing")).is_err());
+}
+
+/// What a place is, from what `statx` said of it: a link is a link and an
+/// automount point by its attribute is one, whatever else; at the root of a
+/// mount an autofs on top is an automount point too, and the filesystem on
+/// top is asked only there. Its error is the place's.
+#[test]
+fn the_root_of_a_mount_is_an_automount_point_where_an_autofs_is_on_top() {
+    use super::file_ops::place;
+    const AUTOFS: i128 = 0x0187;
+    const TMPFS: i128 = 0x0102_1994;
+    let unasked = || -> crate::Result<i128> { panic!("the filesystem on top is not asked") };
+    assert_eq!(
+        place(true, Some(true), Some(true), unasked).unwrap(),
+        MountRoot::Link
+    );
+    assert_eq!(
+        place(false, Some(true), Some(true), unasked).unwrap(),
+        MountRoot::Automount
+    );
+    assert_eq!(
+        place(false, Some(false), Some(true), || Ok(AUTOFS)).unwrap(),
+        MountRoot::Automount
+    );
+    assert_eq!(
+        place(false, None, Some(true), || Ok(AUTOFS)).unwrap(),
+        MountRoot::Automount
+    );
+    assert_eq!(
+        place(false, Some(false), Some(true), || Ok(TMPFS)).unwrap(),
+        MountRoot::Entry(Some(true))
+    );
+    for root in [Some(false), None] {
+        assert_eq!(
+            place(false, Some(false), root, unasked).unwrap(),
+            MountRoot::Entry(root)
+        );
+    }
+    let error = place(false, Some(false), Some(true), || {
+        Err(NailsError::io(
+            "/srv/x",
+            std::io::Error::from(std::io::ErrorKind::NotFound),
+        ))
+    })
+    .unwrap_err();
+    assert_eq!(
+        error.io_kind(),
+        Some(std::io::ErrorKind::NotFound),
+        "{error}"
+    );
+}
+
+/// The filesystem on top at a place, as an `O_PATH` descriptor's `fstatfs`
+/// says, is the one `statfs` of the place names. The descriptor opens no
+/// file, so a folder its owner may not read is asked too, and follows no
+/// link: a link to `/proc` is told by the filesystem it lies on. A place
+/// that is not there is an error that names it.
+#[test]
+fn the_filesystem_on_top_is_the_one_statfs_names() {
+    use std::os::unix::fs::PermissionsExt;
+    for path in ["/", "/proc"] {
+        let expected = i128::from(rustix::fs::statfs(path).unwrap().f_type);
+        assert_eq!(
+            super::file_ops::on_top(Path::new(path)).unwrap(),
+            expected,
+            "{path}"
+        );
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let here = i128::from(rustix::fs::statfs(dir.path()).unwrap().f_type);
+    let closed = dir.path().join("closed");
+    fs::create_dir(&closed).unwrap();
+    fs::set_permissions(&closed, fs::Permissions::from_mode(0o000)).unwrap();
+    let on_closed = super::file_ops::on_top(&closed);
+    fs::set_permissions(&closed, fs::Permissions::from_mode(0o700)).unwrap();
+    assert_eq!(on_closed.unwrap(), here);
+    let link = dir.path().join("proc");
+    std::os::unix::fs::symlink("/proc", &link).unwrap();
+    assert_ne!(
+        here,
+        i128::from(rustix::fs::statfs("/proc").unwrap().f_type)
+    );
+    assert_eq!(super::file_ops::on_top(&link).unwrap(), here);
+    let missing = dir.path().join("missing");
+    let error = super::file_ops::on_top(&missing).unwrap_err();
+    assert_eq!(
+        error.io_kind(),
+        Some(std::io::ErrorKind::NotFound),
+        "{error}"
+    );
+    assert!(
+        error
+            .to_string()
+            .starts_with(&missing.display().to_string()),
+        "{error}"
+    );
+}
+
+#[test]
+fn read_link_gives_the_target_without_following_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let link = dir.path().join("home");
+    // A target that does not exist reads as well: nothing is looked up.
+    std::os::unix::fs::symlink("../net/missing/bob", &link).unwrap();
+    assert_eq!(
+        RealFilesystem.read_link(&link).unwrap(),
+        Path::new("../net/missing/bob")
+    );
+    let file = dir.path().join("file");
+    fs::write(&file, "text").unwrap();
+    let error = RealFilesystem.read_link(&file).unwrap_err();
+    assert_eq!(
+        error.io_kind(),
+        Some(std::io::ErrorKind::InvalidInput),
+        "{error}"
+    );
+    let error = RealFilesystem
+        .read_link(&dir.path().join("missing"))
+        .unwrap_err();
+    assert_eq!(
+        error.io_kind(),
+        Some(std::io::ErrorKind::NotFound),
+        "{error}"
+    );
+}
+
+/// Where the kernel has no `statx`, the legacy `fstatat` still tells a link
+/// from anything else, follows no link and mounts nothing, and says nothing
+/// of mount roots; a lookup that fails names the path.
+#[test]
+fn without_statx_a_link_is_still_told_and_nothing_else_is() {
+    let dir = tempfile::tempdir().unwrap();
+    let link = dir.path().join("link");
+    std::os::unix::fs::symlink("/", &link).unwrap();
+    let file = dir.path().join("file");
+    fs::write(&file, "text").unwrap();
+    assert_eq!(
+        super::file_ops::mount_root_without_statx(&link).unwrap(),
+        MountRoot::Link
+    );
+    for path in [dir.path(), file.as_path(), Path::new("/")] {
+        assert_eq!(
+            super::file_ops::mount_root_without_statx(path).unwrap(),
+            MountRoot::Entry(None),
+            "{}",
+            path.display()
+        );
+    }
+    for (path, kind) in [
+        (dir.path().join("missing"), std::io::ErrorKind::NotFound),
+        (file.join("below"), std::io::ErrorKind::NotADirectory),
+    ] {
+        let error = super::file_ops::mount_root_without_statx(&path).unwrap_err();
+        assert_eq!(error.io_kind(), Some(kind), "{error}");
+        assert!(
+            error.to_string().starts_with(&path.display().to_string()),
+            "{error}"
+        );
+    }
+}
+
+#[test]
+fn a_device_node_is_seen_as_lstat_reads_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let real = RealFilesystem;
+    // Every Linux system has /dev/null, a character device.
+    assert!(real.is_device_node(Path::new("/dev/null")).unwrap());
+    let file = dir.path().join("file");
+    fs::write(&file, "text").unwrap();
+    assert!(!real.is_device_node(&file).unwrap());
+    assert!(!real.is_device_node(dir.path()).unwrap());
+    // A link to a device node is none: it is not followed.
+    let link = dir.path().join("null");
+    std::os::unix::fs::symlink("/dev/null", &link).unwrap();
+    assert!(!real.is_device_node(&link).unwrap());
+    let error = real
+        .is_device_node(&dir.path().join("missing"))
+        .unwrap_err();
+    assert_eq!(error.io_kind(), Some(std::io::ErrorKind::NotFound));
+}
+
+#[test]
+fn a_link_to_a_mount_point_is_no_mount_point_itself() {
+    let dir = tempfile::tempdir().unwrap();
+    let link = dir.path().join("root");
+    std::os::unix::fs::symlink("/", &link).unwrap();
+    // A link is one, never the mount point it leads to.
+    assert_eq!(RealFilesystem.mount_root(&link).unwrap(), MountRoot::Link);
+}
+
+#[test]
+fn a_file_of_a_root_is_read_and_placed_with_its_links_followed_inside_it() {
+    // NixOS's /etc/fstab: a link to /etc/static/fstab, itself a link into the
+    // store. Inside the root both resolve in the root's own store.
+    let root = tempfile::tempdir().unwrap();
+    let r = root.path();
+    fs::create_dir_all(r.join("store/etc")).unwrap();
+    fs::create_dir(r.join("etc")).unwrap();
+    let text = "UUID=1 / ext4 defaults 0 1\n";
+    fs::write(r.join("store/etc/fstab"), text).unwrap();
+    std::os::unix::fs::symlink("/etc/static/fstab", r.join("etc/fstab")).unwrap();
+    std::os::unix::fs::symlink("/store/etc", r.join("etc/static")).unwrap();
+    let real = RealFilesystem;
+    assert_eq!(
+        real.read_file_in_root(r, Path::new("/etc/fstab")).unwrap(),
+        text
+    );
+    assert_eq!(
+        real.resolve_in_root(r, Path::new("/etc/fstab")),
+        Some(PathBuf::from("/store/etc/fstab"))
+    );
+    // A part that does not exist is appended to what resolves.
+    assert_eq!(
+        real.resolve_in_root(r, Path::new("/etc/static/absent")),
+        Some(PathBuf::from("/store/etc/absent"))
+    );
+
+    // A link to a file of the machine leads to nothing inside the root.
+    let outside = tempfile::tempdir().unwrap();
+    fs::write(outside.path().join("secret"), "the machine's own").unwrap();
+    std::os::unix::fs::symlink(outside.path().join("secret"), r.join("etc/secret")).unwrap();
+    assert!(real.read_file_in_root(r, Path::new("/etc/secret")).is_err());
+    assert_eq!(
+        real.resolve_in_root(r, Path::new("/etc/secret")),
+        Some(outside.path().join("secret"))
+    );
+    // A link that leads back through itself inside the root resolves to
+    // nothing, and nothing is read through it.
+    std::os::unix::fs::symlink("/etc/loop/x", r.join("etc/loop")).unwrap();
+    assert_eq!(real.resolve_in_root(r, Path::new("/etc/loop/fstab")), None);
+    assert!(
+        real.read_file_in_root(r, Path::new("/etc/loop/fstab"))
+            .is_err()
+    );
+    // Bytes that are no text are an error.
+    fs::write(r.join("store/etc/binary"), [0xff, 0xfe]).unwrap();
+    assert!(
+        real.read_file_in_root(r, Path::new("/etc/static/binary"))
+            .is_err()
+    );
 }

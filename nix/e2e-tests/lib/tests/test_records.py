@@ -25,6 +25,7 @@ def _utmp_record(
     host: str = "",
     pid: int = 0,
     tv_sec: int = 0,
+    tv_usec: int = 0,
 ) -> bytes:
     """Pack one 384-byte glibc ``struct utmpx`` the way wtmp/btmp store it."""
     return rec._UTMP_STRUCT.pack(
@@ -38,7 +39,7 @@ def _utmp_record(
         0,
         0,
         tv_sec,
-        0,
+        tv_usec,
         0,
         0,
         0,
@@ -139,30 +140,42 @@ class LastlogParserTest(unittest.TestCase):
 
 
 class WtmpdbReaderTest(unittest.TestCase):
+    # Rows are numbered as wtmpdb numbers them (``include/wtmpdb.h``), not as
+    # utmpx does: a boot is Type 1, a login Type 3. A boot's shutdown is no row
+    # of its own but the boot row's Logout.
     def test_reads_rows_and_detects_soft_reboot(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             db = Path(tmp) / "wtmp.db"
             _make_wtmpdb(
                 db,
                 [
-                    {"Type": 2, "User": "reboot", "Login": 1000, "Service": "0"},
-                    {"Type": 1, "User": "shutdown", "Login": 2000},
                     {
-                        "Type": 2,
+                        "Type": 1,
                         "User": "reboot",
-                        "Login": 3000,
-                        "Service": "soft-reboot",
+                        "Login": 1000,
+                        "Logout": 2500,
+                        "TTY": "~",
                     },
+                    {
+                        "Type": 3,
+                        "User": "user",
+                        "Login": 2000,
+                        "Logout": 2400,
+                        "TTY": "tty1",
+                        "Service": "login",
+                    },
+                    {"Type": 1, "User": "soft-reboot", "Login": 3000, "TTY": "~"},
                 ],
             )
             rows = rec.read_wtmpdb(db)
             self.assertEqual(len(rows), 3)
+            self.assertEqual([r["Type"] for r in rows], [1, 3, 1])
             self.assertTrue(rec.has_soft_reboot_boot_row(rows))
 
     def test_no_soft_reboot_in_normal_rows(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             db = Path(tmp) / "wtmp.db"
-            _make_wtmpdb(db, [{"Type": 2, "User": "reboot", "Login": 1000}])
+            _make_wtmpdb(db, [{"Type": 1, "User": "reboot", "Login": 1000, "TTY": "~"}])
             self.assertFalse(rec.has_soft_reboot_boot_row(rec.read_wtmpdb(db)))
 
     def test_absent_db_is_no_rows(self) -> None:
@@ -210,42 +223,28 @@ class DiffTest(unittest.TestCase):
         self.assertEqual(added[0]["type"], "BOOT_TIME")
 
     def test_sql_rows_added_ignores_id_and_timestamp(self) -> None:
-        control = [
-            {"ID": 1, "Type": 2, "User": "reboot", "Login": 1000, "Service": "0"}
-        ]
+        control = [{"ID": 1, "Type": 1, "User": "reboot", "Login": 1000, "TTY": "~"}]
         session = [
-            {"ID": 7, "Type": 2, "User": "reboot", "Login": 9999, "Service": "0"},
-            {
-                "ID": 8,
-                "Type": 2,
-                "User": "reboot",
-                "Login": 9998,
-                "Service": "soft-reboot",
-            },
+            {"ID": 7, "Type": 1, "User": "reboot", "Login": 9999, "TTY": "~"},
+            {"ID": 8, "Type": 1, "User": "soft-reboot", "Login": 9998, "TTY": "~"},
         ]
         added = rec.sql_rows_added(control, session)
         # The first row matches the control but for id/timestamp; only the
         # soft-reboot row is genuinely new.
         self.assertEqual(len(added), 1)
-        self.assertEqual(added[0]["Service"], "soft-reboot")
+        self.assertEqual(added[0]["User"], "soft-reboot")
 
     def test_diff_captures_flags_soft_reboot_and_seed(self) -> None:
         control = rec.RecordCapture(
             label="control",
-            wtmpdb=[{"ID": 1, "Type": 2, "User": "reboot", "Login": 1, "Service": "0"}],
+            wtmpdb=[{"ID": 1, "Type": 1, "User": "reboot", "Login": 1, "TTY": "~"}],
             seed={"length": 256, "sha256": "a"},
         )
         session = rec.RecordCapture(
             label="session",
             wtmpdb=[
-                {"ID": 1, "Type": 2, "User": "reboot", "Login": 1, "Service": "0"},
-                {
-                    "ID": 2,
-                    "Type": 2,
-                    "User": "reboot",
-                    "Login": 2,
-                    "Service": "soft-reboot",
-                },
+                {"ID": 1, "Type": 1, "User": "reboot", "Login": 1, "TTY": "~"},
+                {"ID": 2, "Type": 1, "User": "soft-reboot", "Login": 2, "TTY": "~"},
             ],
             seed={"length": 256, "sha256": "b"},
         )
@@ -255,6 +254,28 @@ class DiffTest(unittest.TestCase):
         assert isinstance(added, list)
         self.assertEqual(len(added), 1)
         self.assertTrue(diff["seed_changed"])
+
+    def test_soft_reboot_row_added_on_top_of_a_soft_reboot_control(self) -> None:
+        # The row as wtmpdb 0.73 writes it on Debian 13: a boot row whose User
+        # names the soft-reboot. A control that soft-reboots holds one already;
+        # the session's second one must still be flagged.
+        row = {"Type": 1, "User": "soft-reboot", "TTY": "~", "RemoteHost": "6.12"}
+        control = rec.RecordCapture(
+            label="control", wtmpdb=[{"ID": 1, "Login": 1, **row}]
+        )
+        session = rec.RecordCapture(
+            label="session",
+            wtmpdb=[{"ID": 1, "Login": 1, **row}, {"ID": 2, "Login": 2, **row}],
+        )
+        diff = rec.diff_captures(control, session)
+        added = diff["wtmpdb_added"]
+        assert isinstance(added, list)
+        self.assertEqual(len(added), 1)
+        self.assertTrue(diff["session_adds_soft_reboot_row"])
+        # And a session that adds nothing is not flagged.
+        self.assertFalse(
+            rec.diff_captures(control, control)["session_adds_soft_reboot_row"]
+        )
 
     def test_capture_from_tree_reads_present_files(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -323,6 +344,235 @@ class BackdatedBootTest(unittest.TestCase):
         self.assertIsNone(
             rec.last_boot_record(rec.parse_utmp(_utmp_record(7, user="root")))
         )
+
+
+# One session on a decoy, in microseconds: the power cycle the reference
+# captured, the activation's shutdown, and the way back.
+COLD = 1_700_000_000_000_000
+ACTIVATION = COLD + 600_000_000
+WAY_BACK = COLD + 4_200_000_000
+WINDOW = ((WAY_BACK - 30_000_000) / 1e6, (WAY_BACK + 20_000_000) / 1e6)
+
+
+def _boot(
+    row_id: int, login: int, user: str = "reboot", logout: int | None = None
+) -> dict[str, object]:
+    # A boot row as wtmpdb 0.73 writes it on Debian 13. Its BOOT_TIME is 1
+    # (``include/wtmpdb.h``), not utmpx's 2, which is wtmpdb's RUNLEVEL.
+    return {
+        "ID": row_id,
+        "Type": 1,
+        "User": user,
+        "Login": login,
+        "Logout": logout,
+        "TTY": "~",
+        "RemoteHost": "6.12.48+deb13-amd64",
+        "Service": None,
+    }
+
+
+class WtmpdbWayBackTest(unittest.TestCase):
+    reference = [_boot(1, COLD)]
+
+    def test_a_reboot_row_at_the_way_back_reads_as_a_power_cycle(self) -> None:
+        after = [_boot(1, COLD, logout=ACTIVATION), _boot(2, WAY_BACK)]
+        self.assertEqual(
+            rec.wtmpdb_way_back_problems(self.reference, after, WINDOW), []
+        )
+
+    def test_the_soft_reboot_row_is_reported(self) -> None:
+        # What wtmpdb writes on the way back when it reaches the bus, or when it
+        # cannot and the decoy has been up for more than five minutes.
+        after = [
+            _boot(1, COLD, logout=ACTIVATION),
+            _boot(2, WAY_BACK, user="soft-reboot"),
+        ]
+        problems = rec.wtmpdb_way_back_problems(self.reference, after, WINDOW)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("'soft-reboot'", problems[0])
+
+    def test_a_reboot_row_dated_to_the_cold_boot_is_reported(self) -> None:
+        # What wtmpdb writes kept from the bus within five minutes of uptime:
+        # the kernel's start, before the shutdown that precedes it.
+        after = [_boot(1, COLD, logout=ACTIVATION), _boot(2, COLD + 3)]
+        problems = rec.wtmpdb_way_back_problems(self.reference, after, WINDOW)
+        self.assertTrue(any("backdated" in p for p in problems), problems)
+        self.assertTrue(any("outside the way back" in p for p in problems), problems)
+
+    def test_a_boot_left_without_its_shutdown_reads_as_a_crash(self) -> None:
+        after = [_boot(1, COLD), _boot(2, WAY_BACK)]
+        problems = rec.wtmpdb_way_back_problems(self.reference, after, WINDOW)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("crash", problems[0])
+
+    def test_more_or_fewer_rows_than_one_boot_are_reported(self) -> None:
+        closed = _boot(1, COLD, logout=ACTIVATION)
+        for after in (
+            [closed],
+            [closed, _boot(2, WAY_BACK), _boot(3, WAY_BACK + 5)],
+        ):
+            problems = rec.wtmpdb_way_back_problems(self.reference, after, WINDOW)
+            self.assertEqual(len(problems), 1, problems)
+            self.assertIn("a power cycle adds one", problems[0])
+
+    def test_boot_logins_are_listed_in_insertion_order(self) -> None:
+        # A login is wtmpdb's USER_PROCESS, 3 (utmpx numbers it 7).
+        login_row = {"ID": 2, "Type": 3, "User": "user", "Login": COLD + 9}
+        rows = [_boot(3, WAY_BACK), login_row, _boot(1, COLD, logout=ACTIVATION)]
+        self.assertEqual(rec.wtmpdb_boot_logins(rows), [COLD, WAY_BACK])
+        self.assertEqual(rec.wtmpdb_boot_logins([]), [])
+
+    def test_a_row_stamped_long_after_the_way_back_is_reported(self) -> None:
+        late = WAY_BACK + 600_000_000
+        after = [_boot(1, COLD, logout=ACTIVATION), _boot(2, late)]
+        problems = rec.wtmpdb_way_back_problems(self.reference, after, WINDOW)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("outside the way back", problems[0])
+
+    def test_a_row_numbered_as_utmpx_numbers_a_boot_is_no_boot(self) -> None:
+        # utmpx's BOOT_TIME is 2, which wtmpdb uses for RUNLEVEL: a check that
+        # took utmpx's numbers would find no boot in what wtmpdb writes.
+        runlevel = {**_boot(2, WAY_BACK), "Type": 2}
+        after = [_boot(1, COLD, logout=ACTIVATION), runlevel]
+        problems = rec.wtmpdb_way_back_problems(self.reference, after, WINDOW)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("no boot row", problems[0])
+        self.assertEqual(rec.wtmpdb_boot_logins(after), [COLD])
+
+
+class WtmpdbWayBackDatabaseTest(unittest.TestCase):
+    """The way-back checks over rows read back from a wtmpdb database, as the
+    VM test reads them from the guest."""
+
+    @staticmethod
+    def _rows(rows: list[dict[str, object]]) -> list[dict[str, object]]:
+        with tempfile.TemporaryDirectory() as tmp:
+            db = Path(tmp) / "wtmp.db"
+            _make_wtmpdb(db, rows)
+            return rec.read_wtmpdb(db)
+
+    # A login and logout on tty1 before the session, a wtmpdb USER_PROCESS (3).
+    LOGIN = {
+        "Type": 3,
+        "User": "user",
+        "Login": COLD + 60_000_000,
+        "Logout": COLD + 120_000_000,
+        "TTY": "tty1",
+        "Service": "login",
+    }
+
+    def test_a_clean_way_back_over_a_power_cycle_reference(self) -> None:
+        reference = self._rows([_boot(1, COLD), self.LOGIN])
+        after = self._rows(
+            [_boot(1, COLD, logout=ACTIVATION), self.LOGIN, _boot(3, WAY_BACK)]
+        )
+        self.assertEqual([r["Type"] for r in after], [1, 3, 1])
+        self.assertEqual(rec.wtmpdb_way_back_problems(reference, after, WINDOW), [])
+        self.assertEqual(rec.wtmpdb_boot_logins(after), [COLD, WAY_BACK])
+
+    def test_the_rows_a_soft_reboot_leaves_are_reported(self) -> None:
+        # The row wtmpdb writes on a Debian 13 guest when it records the way
+        # back as it is: a boot (Type 1) named soft-reboot, stamped now.
+        reference = self._rows([_boot(1, COLD)])
+        after = self._rows(
+            [
+                _boot(1, COLD, logout=ACTIVATION),
+                _boot(2, WAY_BACK, user="soft-reboot"),
+            ]
+        )
+        problems = rec.wtmpdb_way_back_problems(reference, after, WINDOW)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("'soft-reboot'", problems[0])
+        self.assertEqual(rec.wtmpdb_boot_logins(after), [COLD, WAY_BACK])
+
+    def test_a_boot_left_open_before_the_way_back_reads_as_a_crash(self) -> None:
+        reference = self._rows([_boot(1, COLD)])
+        after = self._rows([_boot(1, COLD), _boot(2, WAY_BACK)])
+        problems = rec.wtmpdb_way_back_problems(reference, after, WINDOW)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("crash", problems[0])
+
+
+def _classic(*records: bytes) -> list[dict[str, object]]:
+    return rec.parse_utmp(b"".join(records))
+
+
+# The same session in classic-wtmp seconds.
+C_COLD, C_ACTIVATION, C_WAY_BACK = 1_700_000_000, 1_700_000_600, 1_700_004_200
+C_WINDOW = (C_WAY_BACK - 30.0, C_WAY_BACK + 20.0)
+REFERENCE = (
+    _utmp_record(2, user="reboot", line="~", tv_sec=C_COLD, tv_usec=11),
+    _utmp_record(1, user="runlevel", line="~", tv_sec=C_COLD + 4),
+    _utmp_record(6, user="LOGIN", line="tty1", pid=600, tv_sec=C_COLD + 5),
+)
+SHUTDOWN = _utmp_record(1, user="shutdown", line="~", tv_sec=C_ACTIVATION)
+
+
+class ClassicWayBackTest(unittest.TestCase):
+    reference = _classic(*REFERENCE)
+
+    def test_a_boot_at_the_way_back_reads_as_a_power_cycle(self) -> None:
+        after = _classic(
+            *REFERENCE,
+            SHUTDOWN,
+            _utmp_record(2, user="reboot", line="~", tv_sec=C_WAY_BACK, tv_usec=42),
+            _utmp_record(1, user="runlevel", line="~", tv_sec=C_WAY_BACK + 2),
+            _utmp_record(6, user="LOGIN", line="tty1", pid=1625, tv_sec=C_WAY_BACK + 3),
+        )
+        self.assertEqual(
+            rec.classic_way_back_problems(self.reference, after, C_WINDOW), []
+        )
+
+    def test_a_boot_carrying_the_cold_boot_time_is_reported(self) -> None:
+        after = _classic(
+            *REFERENCE,
+            SHUTDOWN,
+            _utmp_record(2, user="reboot", line="~", tv_sec=C_COLD, tv_usec=11),
+            _utmp_record(1, user="runlevel", line="~", tv_sec=C_WAY_BACK + 2),
+        )
+        problems = rec.classic_way_back_problems(self.reference, after, C_WINDOW)
+        self.assertTrue(any("before an earlier record" in p for p in problems))
+        self.assertTrue(any("outside the way back" in p for p in problems))
+
+    def test_a_cleared_microsecond_field_is_reported(self) -> None:
+        after = _classic(
+            *REFERENCE,
+            SHUTDOWN,
+            _utmp_record(2, user="reboot", line="~", tv_sec=C_WAY_BACK),
+            _utmp_record(1, user="runlevel", line="~", tv_sec=C_WAY_BACK + 2),
+        )
+        problems = rec.classic_way_back_problems(self.reference, after, C_WINDOW)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("microsecond", problems[0])
+
+    def test_a_record_of_the_start_before_its_boot_is_reported(self) -> None:
+        # A boot stamped later than the run level of its own start: the
+        # reconcile step's clock, rather than the switch, would do that.
+        after = _classic(
+            *REFERENCE,
+            SHUTDOWN,
+            _utmp_record(2, user="reboot", line="~", tv_sec=C_WAY_BACK + 5, tv_usec=1),
+            _utmp_record(1, user="runlevel", line="~", tv_sec=C_WAY_BACK + 2),
+        )
+        problems = rec.classic_way_back_problems(self.reference, after, C_WINDOW)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("dated before its boot", problems[0])
+
+    def test_a_start_without_a_run_level_record_is_reported(self) -> None:
+        after = _classic(
+            *REFERENCE,
+            SHUTDOWN,
+            _utmp_record(2, user="reboot", line="~", tv_sec=C_WAY_BACK, tv_usec=42),
+        )
+        problems = rec.classic_way_back_problems(self.reference, after, C_WINDOW)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("run-level", problems[0])
+
+    def test_no_boot_added_is_reported(self) -> None:
+        after = _classic(*REFERENCE, SHUTDOWN)
+        problems = rec.classic_way_back_problems(self.reference, after, C_WINDOW)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("a power cycle adds one", problems[0])
 
 
 if __name__ == "__main__":

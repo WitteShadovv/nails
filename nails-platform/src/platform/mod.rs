@@ -44,7 +44,7 @@ mod detect;
 mod discover;
 mod family;
 mod fhs;
-mod host_facts;
+pub mod host_facts;
 mod nixos;
 mod unsupported;
 
@@ -58,8 +58,9 @@ pub use crate::process::host_commands::{self, HostCommands};
 pub use config_layer::{ConfigLayer, NixOsConfigLayer};
 pub use detect::detect;
 pub use discover::{HostTarget, discover_host_target, discover_with_platform};
+pub use family::{Package, install_hint, upgrade_hint};
 pub use fhs::FhsPlatform;
-pub use host_facts::{SelinuxMode, SelinuxStatus};
+pub use host_facts::{SelinuxMode, SelinuxStatus, Selinuxfs};
 pub use nixos::{HiddenFlake, NixOsPlatform, hidden_flake};
 pub use unsupported::UnsupportedPlatform;
 
@@ -108,29 +109,69 @@ pub struct HostProfile {
     /// Whether PID 1 is systemd.
     pub is_systemd: bool,
     /// Whether `/run/ostree-booted` is present (ostree / image-based host).
+    /// False where it cannot be looked up, which refuses the host.
     pub is_ostree: bool,
     /// Whether `/run/current-system` is present (a live NixOS generation).
+    /// False where it cannot be looked up, which refuses a host that does not
+    /// say it is NixOS.
     pub has_current_system: bool,
     /// When [`kind`](Self::kind) is [`PlatformKind::Unsupported`], why.
     pub unsupported_reason: Option<String>,
-    /// When the host is admitted on a release NAILS has not been tested on (a
-    /// Debian or Ubuntu release at or above the minimum that the support table
-    /// does not list as tested), the warning that says so.
+    /// When the host is admitted with a warning, the warning: a release or an
+    /// edition the family table admits but does not list as tested, a
+    /// derivative NAILS has not tested, or a known issue of a tested release.
     pub support_warning: Option<String>,
 }
 
 impl HostProfile {
     /// The host as people name it, for messages: `NixOS 26.05`, `Ubuntu 24.04`,
-    /// or the os-release `ID` and `VERSION_ID` of another host (`linuxmint 22`).
+    /// with the edition for a distribution the family table lists by edition
+    /// (`Fedora 44 Cloud`), or the os-release `ID` and `VERSION_ID` of another
+    /// host (`linuxmint 22`).
     pub fn name(&self) -> String {
-        let distribution = match (self.kind, self.id.as_deref()) {
-            (PlatformKind::NixOs, _) => "NixOS",
-            (_, Some(id)) => family::label(id).unwrap_or(id),
+        let (distribution, edition) = match (self.kind, self.id.as_deref()) {
+            (PlatformKind::NixOs, _) => ("NixOS", None),
+            (_, Some(id)) => (
+                family::label(id).unwrap_or(id),
+                self.variant_id
+                    .as_deref()
+                    .and_then(|variant| family::edition_label(id, variant)),
+            ),
             (_, None) => return "this host".to_string(),
         };
-        match self.version_id.as_deref() {
+        let name = match self.version_id.as_deref() {
             Some(version) => format!("{distribution} {version}"),
             None => distribution.to_string(),
+        };
+        match edition {
+            Some(edition) => format!("{name} {edition}"),
+            None => name,
+        }
+    }
+
+    /// The profile of a host whose detection failed with `error`: one NAILS
+    /// refuses, since it cannot tell which platform it is, saying so. Nothing
+    /// rules SELinux out on it.
+    pub fn undetected(error: &dyn std::fmt::Display) -> Self {
+        Self {
+            kind: PlatformKind::Unsupported,
+            id: None,
+            id_like: Vec::new(),
+            version_id: None,
+            variant_id: None,
+            family: None,
+            lsms: Vec::new(),
+            selinux: Some(SelinuxStatus {
+                selinuxfs: Selinuxfs::Unknown,
+                enforce: None,
+                config_mode: None,
+                config_policy: None,
+            }),
+            is_systemd: false,
+            is_ostree: false,
+            has_current_system: false,
+            unsupported_reason: Some(format!("NAILS cannot tell which platform this is: {error}")),
+            support_warning: None,
         }
     }
 

@@ -8,7 +8,11 @@
     "enabled": true,
     "upstreamUntil": null,
     "prepare": "nix-vm-test",
-    "source": { "kind": "nix-vm-test", "distro": "debian", "image": "13" }
+    "source": {
+      "kind": "nix-vm-test",
+      "distro": "debian",
+      "image": "13"
+    }
   },
   "ubuntu-24.04": {
     "osId": "ubuntu",
@@ -19,7 +23,16 @@
     "enabled": true,
     "upstreamUntil": null,
     "prepare": "nix-vm-test",
-    "source": { "kind": "nix-vm-test", "distro": "ubuntu", "image": "24_04" }
+    "source": {
+      "kind": "nix-vm-test",
+      "distro": "ubuntu",
+      "image": "24_04"
+    },
+    "knownFailedUnits": {
+      "hiddenSession": {},
+      "afterReturn": {},
+      "notInImage": []
+    }
   },
   "ubuntu-26.04": {
     "osId": "ubuntu",
@@ -27,10 +40,25 @@
     "rootfs": "ext4",
     "enforcing": false,
     "memory": 2048,
-    "enabled": false,
+    "enabled": true,
     "upstreamUntil": null,
     "prepare": "nix-vm-test",
-    "source": { "kind": "nix-vm-test", "distro": "ubuntu", "image": "26_04" }
+    "source": {
+      "kind": "nix-vm-test",
+      "distro": "ubuntu",
+      "image": "26_04"
+    },
+    "knownFailedUnits": {
+      "hiddenSession": {
+        "chrony.service": "Could not send notification to $NOTIFY_SOCKET"
+      },
+      "afterReturn": {
+        "chrony.service": "Could not send notification to $NOTIFY_SOCKET"
+      },
+      "notInImage": [
+        "cups.service"
+      ]
+    }
   },
   "ubuntu-26.10": {
     "osId": "ubuntu",
@@ -41,16 +69,20 @@
     "enabled": false,
     "upstreamUntil": null,
     "prepare": "nix-vm-test",
-    "source": { "kind": "pending", "family": "ubuntu", "release": "26.10" }
+    "source": {
+      "kind": "pending",
+      "family": "ubuntu",
+      "release": "26.10"
+    }
   },
   "fedora-44": {
     "osId": "fedora",
     "release": "44",
     "rootfs": "btrfs",
-    "enforcing": false,
+    "enforcing": true,
     "memory": 2048,
-    "enabled": false,
-    "upstreamUntil": "2027-06-01",
+    "enabled": true,
+    "upstreamUntil": "2027-05-19",
     "prepare": "fedora",
     "source": {
       "kind": "upstream",
@@ -65,15 +97,18 @@
     "osId": "fedora",
     "release": "45",
     "rootfs": "btrfs",
-    "enforcing": false,
+    "enforcing": true,
     "memory": 2048,
-    "enabled": false,
-    "upstreamUntil": "2027-12-01",
+    "enabled": true,
+    "upstreamUntil": "2027-11-24",
     "prepare": "fedora",
     "source": {
-      "kind": "pending",
+      "kind": "upstream",
       "family": "fedora",
-      "release": "45"
+      "release": "45",
+      "url": "https://download.fedoraproject.org/pub/fedora/linux/releases/45/Cloud/x86_64/images/Fedora-Cloud-Base-Generic-45-1.4.x86_64.qcow2",
+      "name": "Fedora-Cloud-Base-Generic-45-1.4.x86_64.qcow2",
+      "sha256": "sha256-UL3F5w9qJPVAky0VQRwcaun8+kD7mQ2HbYPFzII7KtA="
     }
   },
   "arch-boxes": {
@@ -83,15 +118,20 @@
     "enforcing": false,
     "memory": 2048,
     "enabled": false,
-    "upstreamUntil": "2026-12-20",
+    "upstreamUntil": "2027-01-03",
     "prepare": "archlinux",
     "source": {
       "kind": "upstream",
       "family": "arch-boxes",
-      "release": "20261001",
-      "url": "https://geo.mirror.pkgbuild.com/images/v20261001.604814/Arch-Linux-x86_64-basic-20261001.604814.qcow2",
-      "name": "Arch-Linux-x86_64-basic-20261001.604814.qcow2",
-      "sha256": "sha256-+foWxA5qycA/0oqboS+mq1i1ZIrERKbSezHuW9mRMYY="
+      "release": "20261015",
+      "url": "https://geo.mirror.pkgbuild.com/images/v20261015.611680/Arch-Linux-x86_64-basic-20261015.611680.qcow2",
+      "name": "Arch-Linux-x86_64-basic-20261015.611680.qcow2",
+      "sha256": "sha256-u4iKCEVo9OaLEmD/phTr+AbHlmj6IPlGxpGXNTj00zw="
+    },
+    "knownFailedUnits": {
+      "hiddenSession": {},
+      "afterReturn": {},
+      "notInImage": []
     }
   },
   "arch-install": {
@@ -102,13 +142,14 @@
     "memory": 2048,
     "enabled": false,
     "upstreamUntil": null,
+    "firmware": "uefi",
     "prepare": "archlinux",
     "source": {
       "kind": "mirror",
       "family": "arch-install",
       "release": "rolling",
-      "asset": null,
-      "sha256": null
+      "asset": "arch-install-2026.11.01-20261125-45604987470.qcow2",
+      "sha256": "sha256-3CGFbdliAbfexsaY8XRETYrubAVMfH4dfnWL9aUmwLI="
     }
   }
 }

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 use super::super::{PatternScan, ProcessMatch};
+use super::state::MockLookup;
 use super::{MockFilesystem, MockOp};
 use crate::target_user::TargetUser;
 use crate::{NailsError, Result};
@@ -37,7 +38,46 @@ impl MockFilesystem {
         })
     }
 
+    pub(super) fn read_file_bytes_impl(&self, path: &Path) -> Result<Vec<u8>> {
+        if let Some(error) = self
+            .failure_only(path, MockLookup::Read)
+            .or_else(|| self.lookup_error(path))
+        {
+            return Err(error);
+        }
+        let bytes = self
+            .file_bytes
+            .lock()
+            .expect("MockFilesystem mutex poisoned")
+            .get(path)
+            .cloned();
+        match bytes {
+            Some(bytes) => Ok(bytes),
+            None => self.read_file_content_impl(path).map(String::into_bytes),
+        }
+    }
+
     pub(super) fn read_file_content_impl(&self, path: &Path) -> Result<String> {
+        if let Some(error) = self
+            .failure_only(path, MockLookup::Read)
+            .or_else(|| self.lookup_error(path))
+        {
+            return Err(error);
+        }
+        if self
+            .file_bytes
+            .lock()
+            .expect("MockFilesystem mutex poisoned")
+            .contains_key(path)
+        {
+            return Err(NailsError::io(
+                path,
+                std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    format!("{} holds bytes, not text", path.display()),
+                ),
+            ));
+        }
         let content = self
             .file_contents
             .lock()
@@ -331,6 +371,20 @@ impl MockFilesystem {
     }
 
     pub(super) fn list_directory_impl(&self, dir: &Path) -> Result<Vec<PathBuf>> {
+        if let Some(error) = self.lookup_error(dir) {
+            return Err(error);
+        }
+        if self
+            .unreadable_dirs
+            .lock()
+            .expect("MockFilesystem mutex poisoned")
+            .contains(dir)
+        {
+            return Err(NailsError::io(
+                dir,
+                std::io::Error::from(std::io::ErrorKind::PermissionDenied),
+            ));
+        }
         let contents = self
             .directory_contents
             .lock()

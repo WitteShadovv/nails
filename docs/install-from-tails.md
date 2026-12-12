@@ -20,9 +20,12 @@ hidden session instead (see [Updating NAILS](operator-guide.md#updating-nails)).
   wrong one. [VeraCrypt volumes made with Argon2id](backends.md#veracrypt-volumes-made-with-argon2id)
   has the versions and says how to change a volume you already made.
 - **A drive or partition of its own** for the hidden volume, as
-  [Where setup happens](operator-guide.md#where-setup-happens) recommends. Do not use Tails to reach
-  a container file on the decoy's own disk: Tails would have to mount the decoy's filesystem, and
-  mounting writes to the decoy disk (ext4, for one, records when and where it was last mounted).
+  [Where setup happens](operator-guide.md#where-setup-happens) recommends, not a container file:
+  activation refuses a hidden volume in a file on any disk. On a partition of the decoy's own disk
+  the volume needs LUKS or VeraCrypt around it, as activation refuses a filesystem straight on a
+  decoy disk. Do not use Tails to reach anything on the decoy's own filesystems: Tails would have
+  to mount them, and mounting writes to the decoy disk (ext4, for one, records when and where it
+  was last mounted).
 
 ## 1. Start Tails
 
@@ -39,20 +42,29 @@ application — as you do here, through the system's disk tools — gives no hid
 so a write to the outer volume could overwrite the hidden one; never unlock or write to the outer
 volume from Tails.
 The Tails guide to [VeraCrypt volumes](https://tails.net/doc/encryption_and_privacy/veracrypt/) has
-the steps for a file container and for a partition: give the hidden volume's password and choose to
-unlock the hidden volume. A LUKS2 volume on an external drive unlocks from the dialog that appears
-when you plug the drive in.
+the steps for a partition (NAILS does not activate a file container): give the hidden volume's
+password and choose to unlock the hidden volume. A LUKS2 volume on an external drive unlocks from
+the dialog that appears when you plug the drive in.
 
 Tails mounts the volume in a folder under `/media/amnesia/`, named after the filesystem's label, or
 its UUID when it has none. The commands below use `/media/amnesia/data`; put in your folder's name.
 
 ## 3. Download the release
 
+This page and the rest of the NAILS documentation describe NAILS 0.4.0. Until 0.4.0 is released, it
+exists only as release candidates, named `v0.4.0-rc.N` and marked *Pre-release* on the
+[Releases page](https://github.com/WitteShadovv/nails/releases); the newest one can lack changes
+the documentation already describes, which [CHANGELOG.md](../CHANGELOG.md) lists under
+*Unreleased*. Until then the release marked *Latest* is 0.2.0, the current stable release (see
+[SECURITY.md](../SECURITY.md#supported-versions)). It is the earlier per-directory live-overlay
+design for NixOS, which this documentation does not describe. Its own documentation, including how
+to check its provenance, is at the [v0.2.0 tag](https://github.com/WitteShadovv/nails/tree/v0.2.0);
+the provenance check in step 4 does not apply to it.
+
 Open Tor Browser and download `nails` and `checksums.txt` for the release you are installing from the
-[Releases page](https://github.com/WitteShadovv/nails/releases) into a folder in your Home folder. The
-release marked *Latest* there is the current stable one; release candidates are marked *Pre-release*.
-In Tails that folder is in memory and is gone at shutdown. Do not save the files in the Persistent
-Storage, if you have one: it would keep them on the Tails stick.
+Releases page into a folder in your Home folder. In Tails that folder is in memory and is gone at
+shutdown. Do not save the files in the Persistent Storage, if you have one: it would keep them on
+the Tails stick.
 
 ## 4. Check the download
 

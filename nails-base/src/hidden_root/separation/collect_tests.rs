@@ -8,12 +8,21 @@
 //! directory under `/sys/devices`, and `/sys/class/block/<name>` and every
 //! `slaves/` entry are symlinks to it.
 
-use super::super::{FileHolder, LoopFile, NodeKind, Verdict};
+use super::super::{FileHolder, FileId, LoopFile, NodeKind, Verdict};
 use super::collect;
 use crate::filesystem::mountinfo::parse_mountinfo;
 use crate::filesystem::{Filesystem, MockFilesystem};
 use crate::hidden_root::{Assessment, HiddenRoot, RefusalKind};
 use std::path::{Path, PathBuf};
+
+#[path = "collect_device_tests.rs"]
+mod devices;
+
+/// The drivers' major numbers, as `/proc/devices` lists them on a desktop
+/// with the nbd, zfs and zram modules loaded.
+const PROC_DEVICES: &str = "Character devices:\n  1 mem\n  4 tty\n 10 misc\n\n\
+                            Block devices:\n  7 loop\n  8 sd\n  9 md\n 11 sr\n 43 nbd\n 65 sd\n\
+                            230 zvol\n252 zram\n253 virtblk\n254 device-mapper\n259 blkext\n";
 
 /// A mock decoy, built one device and file at a time.
 struct Decoy {
@@ -28,6 +37,7 @@ impl Decoy {
         fs.mock_set_mount_table(mountinfo);
         fs.mock_set_path_exists("/mnt", true);
         fs.mock_set_path_exists("/sys/class/block", true);
+        fs.mock_set_file_content("/proc/devices", PROC_DEVICES);
         fs.mock_set_device_id(Path::new("/"), 1);
         fs.mock_set_device_id(Path::new("/mnt"), 2);
         let decoy = Self {
@@ -195,7 +205,8 @@ fn the_collector_reads_the_devices_and_the_names_the_files_use() {
     assert_eq!(
         devices.nodes["dm-0"].kind,
         NodeKind::Crypt {
-            name: "cryptroot".to_string()
+            name: "cryptroot".to_string(),
+            luks: true,
         }
     );
     assert_eq!(devices.nodes["dm-0"].below, vec!["nvme0n1p3".to_string()]);
@@ -215,6 +226,97 @@ fn the_collector_reads_the_devices_and_the_names_the_files_use() {
     assert_eq!(devices.node_of_spec("UUID=e1"), Some("nvme0n1p3"));
     assert_eq!(devices.node_of_spec("/dev/mapper/vault"), Some("dm-4"));
     assert_eq!(devices.by_dev["254:4"], "dm-4");
+}
+
+#[test]
+fn a_mapping_is_known_as_luks_by_its_device_mapper_uuid() {
+    // cryptsetup names a LUKS mapping CRYPT-LUKS1-… or CRYPT-LUKS2-…, a
+    // plain one CRYPT-PLAIN-…; the VeraCrypt application gives none.
+    let crypt = |dm: &str, uuid: &str| {
+        let decoy = Decoy::new("1 0 259:3 / / rw - ext4 /dev/nvme0n1p3 rw\n")
+            .device(NVME, "nvme0n1", "259:0", &[])
+            .partition(P3, "nvme0n1p3", "259:3")
+            .mapping(DM0, "dm-0", "254:0", (dm, uuid), &[("nvme0n1p3", P3)]);
+        let mounts = decoy.fs.mount_table().unwrap();
+        collect(&decoy.fs, &mounts, Path::new("/")).devices.nodes["dm-0"]
+            .kind
+            .clone()
+    };
+    for (dm, uuid, luks) in [
+        ("cryptroot", "CRYPT-LUKS2-0a-cryptroot", true),
+        ("old", "CRYPT-LUKS1-0a-old", true),
+        ("cryptswap", "CRYPT-PLAIN-cryptswap", false),
+        ("tc", "CRYPT-TCRYPT-tc", false),
+        ("veracrypt1", "", false),
+    ] {
+        assert_eq!(
+            crypt(dm, uuid),
+            NodeKind::Crypt {
+                name: dm.to_string(),
+                luks
+            },
+            "{dm}"
+        );
+    }
+}
+
+#[test]
+fn the_devices_an_fstab_option_names_are_resolved_as_a_source_is() {
+    // A udev link, a link in /dev/block, an LVM-style link and a path with
+    // `.` or a doubled `/` lead to the device they name, through links that
+    // stay in /dev; a path of a file is none of them.
+    let decoy = lv_in_the_decoys_group().file(
+        "/etc/fstab",
+        "/dev/mapper/vg-root / ext4 defaults 0 1\n\
+         /dev/sdc /a ext4 journal_path=/dev/disk/by-id/usb-vault 0 2\n\
+         /dev/sdc /b xfs logdev=/dev/block/254:4,rtdev=/dev/vg/vault 0 0\n\
+         /dev/sdc /c btrfs device=/dev/./dm-4,device=/dev//nvme0n1p3 0 0\n\
+         /dev/sdc /d ext4 x-systemd.requires-mounts-for=/srv/x 0 2\n",
+    );
+    decoy.link("/dev/disk/by-id/usb-vault", "../../dm-4");
+    decoy.link("/dev/block/254:4", "../dm-4");
+    decoy.link("/dev/vg/vault", "../dm-4");
+    let mounts = decoy.fs.mount_table().unwrap();
+    let devices = collect(&decoy.fs, &mounts, Path::new("/")).devices;
+    for (spec, node) in [
+        ("/dev/disk/by-id/usb-vault", "dm-4"),
+        ("/dev/block/254:4", "dm-4"),
+        ("/dev/vg/vault", "dm-4"),
+        ("/dev/./dm-4", "dm-4"),
+        ("/dev//nvme0n1p3", "nvme0n1p3"),
+    ] {
+        assert_eq!(devices.node_of_spec(spec), Some(node), "{spec}");
+    }
+    assert_eq!(devices.node_of_spec("/srv/x"), None);
+}
+
+#[test]
+fn a_name_the_files_use_that_cannot_be_resolved_is_listed_as_unreadable() {
+    // The link may lead to the hidden root's device: it is no name of no
+    // device. One that is not there names no device.
+    for kind in [
+        std::io::ErrorKind::PermissionDenied,
+        std::io::ErrorKind::Other,
+    ] {
+        let decoy = lv_in_the_decoys_group();
+        decoy.link("/dev/disk/by-uuid/e1", "/dev/nvme0n1p3");
+        decoy.fs.mock_set_lookup_error("/dev/disk/by-uuid/e1", kind);
+        let mounts = decoy.fs.mount_table().unwrap();
+        let collected = collect(&decoy.fs, &mounts, Path::new("/"));
+        assert_eq!(
+            collected.unreadable,
+            vec![PathBuf::from("/dev/disk/by-uuid/e1")],
+            "{kind:?}"
+        );
+        assert_eq!(collected.devices.node_of_spec("UUID=e1"), None);
+    }
+    let decoy = lv_in_the_decoys_group();
+    let mounts = decoy.fs.mount_table().unwrap();
+    assert!(
+        collect(&decoy.fs, &mounts, Path::new("/"))
+            .unreadable
+            .is_empty()
+    );
 }
 
 #[test]
@@ -261,13 +363,19 @@ fn the_collector_reads_btrfs_members_and_loop_files() {
     assert_eq!(devices.nodes["loop1"].kind, NodeKind::Loop { file: None });
     assert_eq!(devices.nodes["loop1"].below, vec!["sdb".to_string()]);
     // A loop over a file is held by the filesystem on the device the loop
-    // driver recorded.
+    // driver recorded, and names that file by the device and inode it
+    // recorded.
+    let record = decoy.fs.loop_record(Path::new("/dev/loop0")).unwrap();
     assert_eq!(
         devices.nodes["loop0"].kind,
         NodeKind::Loop {
             file: Some(LoopFile {
                 path: PathBuf::from("/home/op/vault.hc"),
                 holder: FileHolder::Mount("0:30".into()),
+                id: Some(FileId {
+                    device: rustix::fs::makedev(0, 30),
+                    inode: record.inode,
+                }),
             })
         }
     );
@@ -412,6 +520,90 @@ fn the_gate_warns_for_a_container_file_on_the_decoys_home() {
 }
 
 #[test]
+fn a_container_veracrypt_1_26_30_or_later_opened_counts_as_encrypted() {
+    // From 1.26.30 on, the application gives its mapping a uuid of its own.
+    let decoy = container_on_home("");
+    decoy.attr(
+        "/sys/devices/virtual/block/dm-8",
+        "dm/uuid",
+        "VERACRYPT-1762101445123456-veracrypt1",
+    );
+    decoy
+        .fs
+        .mock_set_loop_backing_device(Path::new(LOOP0_NODE), rustix::fs::makedev(259, 4));
+    assert_container_warning(&decoy);
+}
+
+/// The container root of [`container_on_home`], and loop1 over `file`, whose
+/// record names the inode `inode` on /home, with the mapping `vault2` (dm-10)
+/// over it mounted at /media/op/x when `mounted`. loop0's record names the
+/// inode 77 on /home.
+fn second_loop(file: &str, inode: u64, mounted: bool) -> Decoy {
+    let mount = if mounted {
+        "7 1 254:10 / /media/op/x rw,nosuid,nodev - ext4 /dev/mapper/vault2 rw\n"
+    } else {
+        ""
+    };
+    let loop1 = "/sys/devices/virtual/block/loop1";
+    let decoy = container_on_home(mount)
+        .device(loop1, "loop1", "7:1", &[])
+        .mapping(
+            "/sys/devices/virtual/block/dm-10",
+            "dm-10",
+            "254:10",
+            ("vault2", "CRYPT-TCRYPT-vault2"),
+            &[("loop1", loop1)],
+        );
+    decoy.attr(loop1, "loop/backing_file", file);
+    for (node, inode) in [(LOOP0_NODE, 77), ("/dev/loop1", inode)] {
+        decoy.fs.mock_set_loop_record(
+            Path::new(node),
+            crate::filesystem::LoopRecord {
+                device: rustix::fs::makedev(259, 4),
+                inode,
+                rdevice: 0,
+            },
+        );
+    }
+    decoy
+}
+
+#[test]
+fn a_mount_through_a_second_loop_device_over_the_container_is_a_second_mount() {
+    // A disk image mounter can set up another loop device over the container
+    // when the file is opened from a file manager, and mount what it unlocks
+    // there: the mount table shows that mount with another device number,
+    // though it is the volume's filesystem a second time. The second loop
+    // device names the file by its path, or by its device and inode, as
+    // through a bind of /home's folder.
+    let elsewhere = |decoy: &Decoy| {
+        HiddenRoot::mounted_elsewhere(&decoy.fs, Path::new("/mnt"))
+            .unwrap()
+            .map(|found| {
+                found
+                    .mounts
+                    .into_iter()
+                    .map(|mount| mount.mount_point)
+                    .collect::<Vec<_>>()
+            })
+    };
+    for (file, inode) in [("/home/op/vault.hc", 78), ("/srv/h/vault.hc", 77)] {
+        assert_eq!(
+            elsewhere(&second_loop(file, inode, true)),
+            Some(vec![PathBuf::from("/media/op/x")]),
+            "{file}"
+        );
+    }
+    // Another file mounted so, and the same file with nothing mounted from
+    // it, are no second mount.
+    assert_eq!(elsewhere(&second_loop("/home/op/other.hc", 78, true)), None);
+    assert_eq!(
+        elsewhere(&second_loop("/home/op/vault.hc", 77, false)),
+        None
+    );
+}
+
+#[test]
 fn a_mount_over_the_containers_folder_does_not_hide_where_it_lives() {
     // A tmpfs mounted over /home/op later leads the path elsewhere; the loop
     // driver's device still names /home's filesystem.
@@ -493,6 +685,199 @@ fn an_unreadable_loop_record_refuses_only_the_root_stored_on_it() {
         "/var/lib/snapd/snaps/core.snap",
     );
     assert_eq!(other.assess(), Assessment::Attached);
+}
+
+/// A disk image with a partition table on the decoy's `/home` (`259:4`),
+/// attached with `losetup -P` as `loop0`, and the hidden root the ext4 in its
+/// first partition, `loop0p1`, at `/mnt`.
+fn partitioned_image_on_home() -> Decoy {
+    let loop0 = "/sys/devices/virtual/block/loop0";
+    let decoy = Decoy::new(
+        "1 0 259:3 / / rw - ext4 /dev/nvme0n1p3 rw\n\
+         2 1 259:4 / /home rw - ext4 /dev/nvme0n1p4 rw\n\
+         5 1 259:8 / /mnt rw - ext4 /dev/loop0p1 rw\n",
+    )
+    .device(NVME, "nvme0n1", "259:0", &[])
+    .partition(P3, "nvme0n1p3", "259:3")
+    .partition(
+        "/sys/devices/pci0/nvme/nvme0n1/nvme0n1p4",
+        "nvme0n1p4",
+        "259:4",
+    )
+    .device(loop0, "loop0", "7:0", &[])
+    .partition(&format!("{loop0}/loop0p1"), "loop0p1", "259:8")
+    .file("/etc/fstab", "/dev/nvme0n1p3 / ext4 defaults 0 1\n");
+    decoy.attr(loop0, "loop/backing_file", "/home/op/disk.img");
+    decoy
+}
+
+#[test]
+fn a_partition_of_an_image_file_on_the_decoys_home_is_refused() {
+    // The partition has no slaves; the image file behind its loop device is
+    // what holds it, as for the loop device itself.
+    let decoy = partitioned_image_on_home();
+    decoy
+        .fs
+        .mock_set_loop_backing_device(Path::new(LOOP0_NODE), rustix::fs::makedev(259, 4));
+    match decoy.assess() {
+        Assessment::Refused(refusal) => {
+            assert_eq!(
+                refusal.kind,
+                RefusalKind::DecoyStorage {
+                    verdict: Verdict::ImageFileOnDecoy {
+                        file: PathBuf::from("/home/op/disk.img"),
+                        at: PathBuf::from("/home"),
+                    }
+                }
+            );
+            assert_eq!(
+                refusal.reason,
+                "/mnt is not a volume of its own: it is an unencrypted image file \
+                 (/home/op/disk.img) on /home"
+            );
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn a_partition_of_a_loop_device_whose_record_cannot_be_read_is_refused() {
+    // Unprivileged, the loop device's record of its file cannot be read.
+    match partitioned_image_on_home().assess() {
+        Assessment::Refused(refusal) => assert_eq!(
+            refusal.kind,
+            RefusalKind::StorageUnjudged {
+                unreadable: vec![PathBuf::from(LOOP0_NODE)]
+            }
+        ),
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn a_partition_whose_disk_is_not_found_is_refused_as_untraced() {
+    // The partition's parent directory carries no `dev`, as no disk's does
+    // in the sysfs of a host.
+    let decoy = Decoy::new(
+        "1 0 259:3 / / rw - ext4 /dev/nvme0n1p3 rw\n\
+         5 1 259:8 / /mnt rw - ext4 /dev/sdz1 rw\n",
+    )
+    .device(NVME, "nvme0n1", "259:0", &[])
+    .partition(P3, "nvme0n1p3", "259:3")
+    .partition("/sys/devices/odd/host9/sdz1", "sdz1", "259:8")
+    .file("/etc/fstab", "/dev/nvme0n1p3 / ext4 defaults 0 1\n");
+    for allow in [
+        crate::hidden_root::Allow::Nothing,
+        crate::hidden_root::Allow::DecoyStorage,
+    ] {
+        match HiddenRoot::assess_allowing(&decoy.fs, Path::new("/mnt"), allow).unwrap() {
+            Assessment::Refused(refusal) => {
+                assert_eq!(
+                    refusal.kind,
+                    RefusalKind::StorageUntraced {
+                        verdict: Verdict::DiskNotFound
+                    }
+                );
+                assert_eq!(refusal.code(), "storage_unjudged");
+                assert_eq!(
+                    refusal.reason,
+                    "/mnt is on a partition whose disk the kernel does not show, so where it \
+                     lives cannot be told"
+                );
+                assert_eq!(
+                    refusal.hint(None),
+                    [
+                        "Run the command again on the host rather than in a container, with /sys \
+                      mounted."
+                    ]
+                );
+            }
+            other => panic!("{allow:?}: {other:?}"),
+        }
+    }
+}
+
+/// An md array over two loop devices whose image files lie on the decoy's
+/// `/home` (`259:4`), partitioned, with `line` the hidden root's line of the
+/// mount table.
+fn array_of_images_on_home(line: &str) -> Decoy {
+    let loop1 = "/sys/devices/virtual/block/loop1";
+    let loop2 = "/sys/devices/virtual/block/loop2";
+    let md0 = "/sys/devices/virtual/block/md0";
+    let decoy = Decoy::new(&format!(
+        "1 0 259:3 / / rw - ext4 /dev/nvme0n1p3 rw\n\
+         2 1 259:4 / /home rw - ext4 /dev/nvme0n1p4 rw\n{line}"
+    ))
+    .device(NVME, "nvme0n1", "259:0", &[])
+    .partition(P3, "nvme0n1p3", "259:3")
+    .partition(
+        "/sys/devices/pci0/nvme/nvme0n1/nvme0n1p4",
+        "nvme0n1p4",
+        "259:4",
+    )
+    .device(loop1, "loop1", "7:1", &[])
+    .device(loop2, "loop2", "7:2", &[])
+    .device(md0, "md0", "9:0", &[("loop1", loop1), ("loop2", loop2)])
+    .partition(&format!("{md0}/md0p1"), "md0p1", "259:10")
+    .file("/etc/fstab", "/dev/nvme0n1p3 / ext4 defaults 0 1\n");
+    decoy.attr(loop1, "loop/backing_file", "/home/op/a.img");
+    decoy.attr(loop2, "loop/backing_file", "/home/op/b.img");
+    for node in ["/dev/loop1", "/dev/loop2"] {
+        decoy
+            .fs
+            .mock_set_loop_backing_device(Path::new(node), rustix::fs::makedev(259, 4));
+    }
+    decoy
+}
+
+#[test]
+fn the_gate_refuses_a_partition_of_an_md_array_of_images_on_the_decoys_home() {
+    for line in [
+        "5 1 9:0 / /mnt rw - ext4 /dev/md0 rw\n",
+        "5 1 259:10 / /mnt rw - ext4 /dev/md0p1 rw\n",
+    ] {
+        match array_of_images_on_home(line).assess() {
+            Assessment::Refused(refusal) => assert_eq!(
+                refusal.kind,
+                RefusalKind::DecoyStorage {
+                    verdict: Verdict::ImageFileOnDecoy {
+                        file: PathBuf::from("/home/op/a.img"),
+                        at: PathBuf::from("/home"),
+                    }
+                },
+                "{line}"
+            ),
+            other => panic!("{line}: {other:?}"),
+        }
+    }
+}
+
+/// A table whose lookup fails is one the gate cannot read either: a disk
+/// root is refused as storage it cannot judge, naming the table. A lookup
+/// that finds no table finds an empty one, and the root attaches.
+#[test]
+fn a_table_whose_lookup_fails_refuses_a_disk_root() {
+    for table in ["/etc/fstab", "/etc/crypttab"] {
+        let decoy = external_veracrypt();
+        decoy
+            .fs
+            .mock_set_lookup_error(table, std::io::ErrorKind::PermissionDenied);
+        match decoy.assess() {
+            Assessment::Refused(refusal) => assert_eq!(
+                refusal.kind,
+                RefusalKind::StorageUnjudged {
+                    unreadable: vec![PathBuf::from(table)]
+                },
+                "{table}"
+            ),
+            other => panic!("{table}: {other:?}"),
+        }
+        let decoy = external_veracrypt();
+        decoy
+            .fs
+            .mock_set_lookup_error(table, std::io::ErrorKind::NotFound);
+        assert_eq!(decoy.assess(), Assessment::Attached, "{table}");
+    }
 }
 
 #[test]

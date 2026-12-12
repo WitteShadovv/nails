@@ -9,30 +9,70 @@
 //! 1. snapshot `/run` and save `utab`, before NAILS adds anything to `/run`;
 //! 2. the runtime directory: the snapshot, the RAM copy of the binary and
 //!    configuration, the plan; `noexec` cleared on `/run` when it is set
-//!    (Debian, Ubuntu), recorded in the plan;
-//! 3. the transition drop-in installed and the service manager reloaded,
-//!    before anything is mounted at `/run/nextroot`: an activation killed
-//!    later leaves an unarmed next root that any soft-reboot disarms;
+//!    (Debian, Ubuntu), recorded in the plan. Where the host may run SELinux
+//!    the copy takes the label of the system's programs, from which the
+//!    loaded policy must start it in the unconfined service domain, or the
+//!    entry is refused before anything is written ([`super::program_label`]);
+//! 3. the transition's unit and the runtime guards installed and the service
+//!    manager reloaded, before anything is mounted at `/run/nextroot`: an
+//!    activation killed later leaves an unarmed next root that any soft-reboot
+//!    disarms. From here on a switch that hangs until its job timeout powers
+//!    the machine off ([`transition::SWITCH_TIMEOUT_ACTION`]); the entry is
+//!    refused when a guard does not hold once loaded, or where the copy takes
+//!    a label, when PID 1 starts `systemd-soft-reboot.service` in an
+//!    `SELinuxContext=` of its own. From the reload to the end of step 9 the
+//!    decoy's local disk mounts that keep access times are `noatime`
+//!    ([`quiet_mounts`]), so nothing PID 1 reads on them for the entry gets a
+//!    new access time;
 //! 4. the root overlay at `/run/nextroot`: the decoy root as a read-only lower,
-//!    the upper on the hidden volume;
+//!    the upper on the hidden volume. Before it is mounted the operator's home
+//!    is made in the fresh-home persona, and in either persona the directories
+//!    the upper holds on the way to that home take the SELinux labels of the
+//!    decoy's ([`super::labels`]); the root of the upper takes the decoy root's
+//!    mode, owner and label;
 //! 5. the fstab policy on the decoy's fstab ([`super::policy`]): the hidden
 //!    volume bound at its path, boot filesystems read-only, other decoy
-//!    filesystems overlaid, the rest masked at entry. This comes before the
-//!    hidden build, because a separate `/nix` (or a VM's store share) must be
-//!    in place before anything reads the next root's store;
-//! 6. on NixOS with a hidden configuration: the hidden toplevel built into the
-//!    next root's store, its closure copied onto the hidden volume so a decoy
+//!    filesystems overlaid (the root of each upper labelled as in step 4), the
+//!    rest masked at entry. This comes before the hidden build, because a
+//!    separate `/nix` (or a VM's store share) must be in place before anything
+//!    reads the next root's store. An entry without a build then decides the
+//!    next root's own `/etc/fstab` too, which the hidden systemd reads: on
+//!    NixOS the hidden `/etc` of the last activation of a hidden system, on
+//!    another host one a hidden session wrote, each line the decoy's fstab
+//!    does not hold decided by the same policy, but one at or below the
+//!    hidden root kept off with a warning rather than refused, and a file
+//!    with a line that the hidden systemd may read otherwise than NAILS
+//!    refused ([`hidden_fstab`]);
+//! 6. on NixOS with a hidden configuration ([`hidden_build`]): the hidden
+//!    toplevel built into the next root's store, the fstab it brings decided,
+//!    so that a line the policy refuses refuses the entry before anything runs
+//!    from the build, its closure copied onto the hidden volume so a decoy
 //!    garbage collection cannot break it ([`super::store`]), and activated
 //!    chrooted (see [`super::nixos`]), then the policy applied to the hidden
-//!    generation's own fstab for what the decoy's did not cover;
-//! 7. the decoy filesystems the way back needs carried onto the hidden volume,
+//!    generation's own fstab, as the activated root resolves it, for what the
+//!    decoy's did not cover; then the mount, swap and automount units outside
+//!    the fstabs that the targets of the next root and of `/run` pull in,
+//!    decided as fstab lines ([`super::mount_units`]);
+//! 7. the masks and skips the entry transition writes at the switch: the
+//!    fstab policy's (a skip for a unit a boot target requires, see
+//!    [`super::policy`]), the units the hidden root does not need and the
+//!    generators the hidden systemd must never run
+//!    ([`super::hidden_masks`]); then, through the next root so that they land
+//!    in an upper, the persona's masks ([`super::persona`]) and, from a build
+//!    with the window, the window's menu entry and polkit action
+//!    ([`super::window_launcher`]);
+//! 8. the decoy filesystems the way back needs carried onto the hidden volume,
 //!    and the decoy's mounts recorded for the way back to make again
 //!    ([`super::way_back`]); `/run` bound in and everything below the next
 //!    root made private (its own mount stays shared until the switch, so a
 //!    rollback reaches the copies other mount namespaces hold; see
 //!    [`nextroot`]); the init checked the way PID 1 will, and the soft-reboot
 //!    units the way back needs found in the next root;
-//! 8. the plan armed for the entry.
+//! 9. the service manager reloaded once more, so that it has loaded the units
+//!    of everything the entry mounted and wrote ([`settle`]), the mounts given
+//!    their own access-time mode back, and the plan armed for the entry, where
+//!    the copy takes a label once it has taken it again and the policy has
+//!    been asked again.
 //!
 //! Any failure undoes all of it ([`rollback`]): a populated `/run/nextroot`
 //! must never be left behind, or a later plain reboot would enter it. A
@@ -40,15 +80,22 @@
 //! store copy ask [`crate::cancel`], and the entry stops at the first one
 //! after the signal.
 
+use super::fstab::FstabEntry;
+use super::hidden_masks;
+use super::labels::{Labels, copy_label, copy_labels_along, copy_labels_along_existing};
 use super::layout::{Layout, Paths};
+use super::mount_units::{self, UnitDirs};
 use super::network_state;
 use super::nixos;
-use super::policy::{self, Decision};
+use super::policy::{self, Decision, Whose};
 use super::store;
 use crate::error::{NailsError, Result};
 use crate::nixos::NixOSBuilder;
 use crate::reporter::progress::{ActivationPhase, activation_step};
 use nails_teardown::mountinfo::{MountEntry, SELF_MOUNTINFO, read_mountinfo, top_mount_at};
+use nails_teardown::noatime::QuietMounts;
+use nails_teardown::whole_root::disk_guard::Sysfs;
+use nails_teardown::whole_root::fence::{self, FenceKernel, FenceSpec};
 use nails_teardown::whole_root::nextroot;
 use nails_teardown::whole_root::plan::{
     Arm, DecoyRoot, Direction, Owner, PLAN_VERSION, Plan, PolicyMount, PolicyMountKind, RootSide,
@@ -56,9 +103,15 @@ use nails_teardown::whole_root::plan::{
 };
 use nails_teardown::whole_root::run_scrub::Snapshot;
 use nails_teardown::whole_root::runtime_units::{self, RuntimeUnit};
-use nails_teardown::whole_root::{kernel_helpers, network, ret, transition, utab};
+use nails_teardown::whole_root::{
+    fresh_pids, kernel_helpers, logind, network, ret, skips, transition, utab,
+};
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
+
+use quiet::{give_modes_back, quiet_mounts, restore_recorded, settle};
+
+use super::guards::{GuardHost, check_stop_guards, check_switch_step, check_switch_timeout};
 
 /// The configuration copy's name in the runtime directory.
 pub const CONFIG_COPY_NAME: &str = "settings.toml";
@@ -66,8 +119,10 @@ pub const CONFIG_COPY_NAME: &str = "settings.toml";
 /// Inits an FHS root may run, in the order systemd's own build would pick.
 const FHS_INITS: &[&str] = &["/usr/lib/systemd/systemd", "/lib/systemd/systemd"];
 
-/// What the host does for the entry beyond mounts: tests replace it.
-pub trait EntryHost {
+/// What the host does for the entry beyond mounts: tests replace it. It asks
+/// the decoy's PID 1 whether the guards the entry checks hold as a
+/// [`GuardHost`].
+pub trait EntryHost: GuardHost {
     /// Reload the service manager after the drop-in is written.
     fn daemon_reload(&self) -> Result<()>;
     /// Build the hidden NixOS toplevel into the store under `store_root`.
@@ -88,10 +143,6 @@ pub trait EntryHost {
     ) -> Result<store::KeepReport>;
     /// Activate `system` chrooted into `root`.
     fn activate_hidden_system(&self, root: &Path, system: &Path) -> Result<()>;
-    /// The stop commands `unit` runs with every drop-in loaded, as
-    /// `systemctl show --property=ExecStop --value` prints them: empty when it
-    /// runs none, or when the unit does not exist.
-    fn unit_stop_commands(&self, unit: &str) -> Result<String>;
     /// The units PID 1 holds in the failed state now, recorded in the plan so
     /// the way back resets only the failures the session caused.
     fn failed_units(&self) -> Vec<String> {
@@ -102,6 +153,47 @@ pub trait EntryHost {
     fn kernel_settings(&self) -> Vec<kernel_helpers::KernelSetting> {
         kernel_helpers::read(&kernel_helpers::HELPER_PATHS)
     }
+    /// The decoy's process numbers now ([`fresh_pids::record`]), which the
+    /// plan records.
+    fn pid_record(&self) -> fresh_pids::Record {
+        fresh_pids::record(Path::new("/proc"))
+    }
+    /// Drop the soft-reboot logind still holds for an interrupted entry, before
+    /// its leftovers go: `false` when one may still come (PID 1 has started
+    /// it, logind holds it and cannot drop it, as on systemd 256 and older,
+    /// or logind does not answer), so they must stay for it
+    /// ([`logind::drop_soft_reboot`]).
+    fn drop_pending_switch(&self) -> bool {
+        true
+    }
+    /// Whether `device` is there now: the fstab policy skips a unit that
+    /// waits for a device only while the device is there, its node and its
+    /// active device unit ([`policy::device_present`]).
+    fn device_present(&self, device: &Path) -> bool {
+        policy::device_present(device)
+    }
+    /// What the write fence on the decoy disk covers ([`fence::spec`]), once
+    /// the entry has checked it can go up at the switch ([`fence::check`]),
+    /// from the decoy's mount table, its root and the hidden root. `None`
+    /// where no fence applies (a test without real disks); the entry
+    /// transition then puts none up. Every host says which: none has a
+    /// default.
+    fn fence_spec(
+        &self,
+        mounts: &[MountEntry],
+        root: &Path,
+        hidden_root: &Path,
+    ) -> Result<Option<FenceSpec>>;
+    /// Have PID 1 execute itself again, and udevd start again, where it
+    /// still maps or holds a deleted file (an `ld.so.cache` or library a
+    /// package update replaced; [`deleted_file_releases`]): a filesystem with
+    /// a deleted file in use cannot go read-only for the write fence at the
+    /// switch, and PID 1 and udevd outlive every other process there. Both
+    /// read their unit files, generators, libraries, rules and hwdb, so the
+    /// entry asks for it only with the window open that keeps the decoy's
+    /// mounts `noatime` (`window`, [`quiet_mounts`]), before its own
+    /// reloads.
+    fn release_deleted_files(&self, _window: &QuietMounts) {}
 }
 
 /// The real host.
@@ -109,21 +201,47 @@ pub trait EntryHost {
 pub struct RealEntryHost;
 
 impl EntryHost for RealEntryHost {
-    fn unit_stop_commands(&self, unit: &str) -> Result<String> {
-        let systemctl = nails_teardown::whole_root::tools::find(None, "systemctl")
-            .ok_or_else(|| NailsError::InvalidState("systemctl not found".to_string()))?;
-        nails_teardown::whole_root::tools::run_output(
-            &systemctl,
-            &["show", "--property=ExecStop", "--value", unit],
-            std::time::Duration::from_secs(30),
-        )
-        .ok_or_else(|| NailsError::InvalidState(format!("systemctl show {unit} failed")))
+    fn release_deleted_files(&self, _window: &QuietMounts) {
+        let calls = deleted_file_releases(Path::new("/proc"));
+        if calls.is_empty() {
+            return;
+        }
+        if let Some(systemctl) = nails_teardown::whole_root::tools::find(None, "systemctl") {
+            for args in calls {
+                let _ = nails_teardown::whole_root::tools::run_bounded(
+                    &systemctl,
+                    args,
+                    std::time::Duration::from_secs(90),
+                );
+            }
+        }
+    }
+
+    fn fence_spec(
+        &self,
+        mounts: &[MountEntry],
+        root: &Path,
+        at: &Path,
+    ) -> Result<Option<FenceSpec>> {
+        let kernel = &nails_teardown::whole_root::fence_kernel::KERNEL;
+        let spec = fence::spec(mounts, &kernel.swaps(), root, at, &Sysfs::system());
+        Ok(Some(
+            fence::check(spec, mounts, &Sysfs::system(), kernel)
+                .map_err(NailsError::InvalidState)?,
+        ))
     }
 
     fn failed_units(&self) -> Vec<String> {
         nails_teardown::whole_root::tools::find(None, "systemctl")
             .and_then(|systemctl| nails_teardown::whole_root::tools::failed_units(&systemctl))
             .unwrap_or_default()
+    }
+
+    fn drop_pending_switch(&self) -> bool {
+        let systemctl = nails_teardown::whole_root::tools::find(None, "systemctl");
+        let busctl = nails_teardown::whole_root::tools::find(None, logind::BUSCTL);
+        logind::drop_soft_reboot(systemctl.as_deref(), busctl.as_deref())
+            == logind::Pending::Nothing
     }
 
     fn daemon_reload(&self) -> Result<()> {
@@ -189,6 +307,14 @@ pub struct EntryInputs<'a> {
     /// The operator (from `SUDO_UID`/`SUDO_USER`), whose home the persona
     /// applies to.
     pub operator: Option<crate::target_user::TargetUser>,
+    /// Whether the roots of the uppers and the directories on the way to the
+    /// operator's home must take the SELinux labels of the decoy directories
+    /// they stand for: [`Labels::for_host`] of the detected host.
+    pub labels: Labels,
+    /// Why the RAM copies of the binary take the label of the system's
+    /// programs, `None` where they take none:
+    /// [`super::program_label::for_host`] of the detected host.
+    pub program_label: Option<super::program_label::Why>,
     /// The free space a hidden NixOS build needs on the hidden volume, in MB.
     pub rebuild_space_mb: u64,
     /// Keep the disks the session does not use read-only for the session
@@ -197,6 +323,10 @@ pub struct EntryInputs<'a> {
     /// Why the hidden root is not a volume of its own, when the operator
     /// overrode that (recorded in the plan as `accepted_decoy_storage`).
     pub accepted_decoy_storage: Option<String>,
+    /// The window's launcher to write into the hidden root
+    /// ([`super::window_launcher`]): given by a build with the window whose
+    /// program lies beside the engine, and `None` otherwise.
+    pub window_launcher: Option<&'a super::window_launcher::WindowLauncher>,
 }
 
 /// The prepared entry.
@@ -208,66 +338,6 @@ pub struct Entry {
     pub decisions: Vec<Decision>,
     /// Things the operator should know (a hidden kernel mismatch).
     pub warnings: Vec<String>,
-}
-
-/// The decoy root device from the mount table: what the way back mounts at
-/// `/run/nextroot`. Refuses a root that cannot be mounted again by device: a
-/// RAM root (an impermanent decoy), an overlay, a ZFS dataset, or a bind of a
-/// subdirectory other than a btrfs subvolume.
-pub fn decoy_root_of(entries: &[MountEntry], root: &Path) -> Result<DecoyRoot> {
-    let mount = top_mount_at(entries, root)
-        .ok_or_else(|| NailsError::InvalidState("the root is not a mount point".to_string()))?;
-    let refuse = |why: String| Err(NailsError::InvalidState(why));
-    if !mount.source.starts_with("/dev/") {
-        return refuse(format!(
-            "the decoy root ({} on {}) is not on a block device; a RAM or overlay root cannot be \
-             mounted again for the way back",
-            mount.fstype,
-            mount.source.display()
-        ));
-    }
-    if matches!(
-        mount.fstype.as_str(),
-        "zfs" | "overlay" | "tmpfs" | "squashfs" | "erofs"
-    ) {
-        return refuse(format!(
-            "a {} decoy root is not supported by the whole-root session",
-            mount.fstype
-        ));
-    }
-    let data = if mount.root == Path::new("/") {
-        None
-    } else if mount.fstype == "btrfs"
-        && mount_subvol(mount) == Some(mount.root.to_string_lossy().as_ref())
-    {
-        // A btrfs mount whose root is exactly its `subvol=` is a subvolume: the
-        // way back mounts it again with that `subvol=`. A mount root that is a
-        // deeper path (a bind of a plain folder inside the subvolume) has no
-        // `subvol=` of its own and cannot be mounted again that way, so it is
-        // refused like any other bind below.
-        Some(format!("subvol={}", mount.root.display()))
-    } else {
-        return refuse(format!(
-            "the decoy root is a bind of {} on {}",
-            mount.root.display(),
-            mount.source.display()
-        ));
-    };
-    Ok(DecoyRoot {
-        source: mount.source.clone(),
-        fstype: mount.fstype.clone(),
-        data,
-    })
-}
-
-/// The `subvol=` a btrfs mount's options name, if any. btrfs records it in both
-/// the per-superblock and the per-mount option fields of the mount table.
-fn mount_subvol(mount: &MountEntry) -> Option<&str> {
-    mount
-        .super_opts
-        .split(',')
-        .chain(mount.mount_opts.split(','))
-        .find_map(|opt| opt.strip_prefix("subvol="))
 }
 
 fn io(path: &Path, e: std::io::Error) -> NailsError {
@@ -283,12 +353,17 @@ fn match_attributes(dir: &Path, like: &Path) -> Result<()> {
     std::os::unix::fs::chown(dir, Some(meta.uid()), Some(meta.gid())).map_err(|e| io(dir, e))
 }
 
-fn make_layer(upper: &Path, work: &Path, like: &Path) -> Result<()> {
+/// The upper and work directories of an overlay over `like`, made before the
+/// overlay is mounted. The root of the upper becomes the overlay's root, so it
+/// takes the mode and owner of `like` and, by `labels`, its SELinux label
+/// ([`copy_label`]); a copy that fails refuses the entry.
+fn make_layer(upper: &Path, work: &Path, like: &Path, labels: Labels) -> Result<()> {
     std::fs::create_dir_all(upper).map_err(|e| io(upper, e))?;
     std::fs::create_dir_all(work).map_err(|e| io(work, e))?;
     std::fs::set_permissions(work, std::fs::Permissions::from_mode(0o700))
         .map_err(|e| io(work, e))?;
-    match_attributes(upper, like)
+    match_attributes(upper, like)?;
+    copy_label(like, upper, labels).map(drop)
 }
 
 /// The init PID 1 will execute in `root` on an FHS host.
@@ -301,17 +376,27 @@ fn fhs_init(root: &Path) -> PathBuf {
 }
 
 /// Undo a failed or abandoned entry: detach `/run/nextroot`, remove the
-/// drop-in, the masks the entry transition wrote (an entry whose switch
-/// failed) and the runtime directory, and give the kernel back the helper
-/// paths a hidden NixOS activation changed. Returns the mounts still left.
+/// drop-in, the masks and skips the entry transition wrote (an entry whose
+/// switch failed) and the runtime directory, give the kernel back the helper
+/// paths a hidden NixOS activation changed, and give the decoy's mounts an
+/// entry that died made `noatime` their own access-time mode back
+/// ([`quiet_mounts`]). Returns the mounts still left.
 pub fn rollback(paths: &Paths) -> Vec<PathBuf> {
     let plan = Plan::load(&paths.plan()).ok();
     let kept = Snapshot::load(&paths.runtime().join(SNAPSHOT_NAME)).unwrap_or_default();
     let remaining = nextroot::detach_tree(&paths.nextroot());
     transition::remove_dropin(&paths.run, &kept);
     if let Some(plan) = &plan {
-        runtime_units::remove_masks(&paths.run, &plan.masks, &plan.boot_masks, &kept);
+        runtime_units::remove_masks(
+            &paths.run,
+            &plan.masks,
+            &plan.boot_masks,
+            &plan.generator_masks,
+            &kept,
+        );
+        skips::remove_skips(&paths.run, &plan.skips, &kept);
         kernel_helpers::restore(&plan.kernel_settings);
+        restore_recorded(plan);
     }
     nextroot::remove_runtime_dir(&paths.runtime());
     if plan.is_some_and(|plan| plan.run_noexec) {
@@ -341,7 +426,13 @@ pub fn prepare(paths: &Paths, inputs: &EntryInputs<'_>, host: &dyn EntryHost) ->
     })
 }
 
-fn write_runtime(paths: &Paths, inputs: &EntryInputs<'_>, snapshot: &Snapshot) -> Result<()> {
+fn write_runtime(
+    paths: &Paths,
+    inputs: &EntryInputs<'_>,
+    snapshot: &Snapshot,
+    selinux: &dyn nails_teardown::whole_root::selinux::Selinux,
+    mountinfo: &Path,
+) -> Result<()> {
     let runtime = paths.runtime();
     std::fs::create_dir_all(&runtime).map_err(|e| io(&runtime, e))?;
     std::fs::set_permissions(&runtime, std::fs::Permissions::from_mode(0o700))
@@ -349,8 +440,10 @@ fn write_runtime(paths: &Paths, inputs: &EntryInputs<'_>, snapshot: &Snapshot) -
     let saved_utab = std::fs::read(paths.run.join(utab::UTAB)).unwrap_or_default();
     // Read after the copy, so every mount it names by ID is in it: the way
     // back finds each one again where it was (`utab::restored_lines`).
-    let mountinfo = std::fs::read_to_string(SELF_MOUNTINFO).unwrap_or_default();
-    let named = utab::named_mounts(&saved_utab, &mountinfo).into_bytes();
+    // Byte for byte, and never taken for empty: without these lines the way
+    // back could not give the decoy's utab lines back, so the entry stops.
+    let table = std::fs::read(mountinfo).map_err(|e| io(mountinfo, e))?;
+    let named = utab::named_mounts(&saved_utab, &table);
     for (name, bytes) in [
         (SNAPSHOT_NAME, snapshot.to_text()),
         (UTAB_NAME, saved_utab),
@@ -359,19 +452,18 @@ fn write_runtime(paths: &Paths, inputs: &EntryInputs<'_>, snapshot: &Snapshot) -
         nails_teardown::whole_root::plan::write_private_atomic(&runtime.join(name), &bytes)
             .map_err(|e| io(&runtime.join(name), e))?;
     }
-    // The decoy's network identity, for the way back. Best effort: a failure
-    // leaves no record, and the way back then leaves the network alone.
+    // The decoy's network state, for the way back. Best effort: a part that
+    // cannot be read is recorded as unknown and left alone by the way back, and
+    // a record that cannot be written leaves the network alone altogether.
     network_state::record(
-        Path::new(network::SYS_CLASS_NET),
-        Path::new(network::PROC_HOSTNAME),
-        Path::new("/etc/hostname"),
-        &paths.run,
+        &network::Places::system(&paths.run),
         &runtime.join(network::RECORD_NAME),
     );
     let copy = paths.binary_copy();
     std::fs::copy(inputs.binary, &copy).map_err(|e| io(&copy, e))?;
     std::fs::set_permissions(&copy, std::fs::Permissions::from_mode(0o700))
         .map_err(|e| io(&copy, e))?;
+    super::program_label::label_copy(inputs.program_label, selinux, &copy)?;
     if let Some(toml) = &inputs.config_toml {
         let path = runtime.join(CONFIG_COPY_NAME);
         nails_teardown::whole_root::plan::write_private_atomic(&path, toml.as_bytes())
@@ -411,6 +503,9 @@ fn skeleton(paths: &Paths, inputs: &EntryInputs<'_>, layout: &Layout) -> Plan {
         policy_mounts: Vec::new(),
         masks: Vec::new(),
         boot_masks: Vec::new(),
+        generator_masks: Vec::new(),
+        skips: Vec::new(),
+        required_masks: Vec::new(),
         session_units: inputs.session_units.clone(),
         backend: inputs.backend.clone(),
         tools: Tools {
@@ -418,15 +513,23 @@ fn skeleton(paths: &Paths, inputs: &EntryInputs<'_>, layout: &Layout) -> Plan {
                 .and_then(|p| std::fs::canonicalize(p).ok()),
             dmsetup: nails_teardown::whole_root::tools::find(None, "dmsetup")
                 .and_then(|p| std::fs::canonicalize(p).ok()),
+            busctl: nails_teardown::whole_root::tools::find(None, logind::BUSCTL)
+                .and_then(|p| std::fs::canonicalize(p).ok()),
         },
         armed: None,
         entered_at: None,
         run_noexec: false,
+        program_label: inputs
+            .program_label
+            .map(|_| super::program_label::PROGRAM_LABEL.to_string()),
         carried: Vec::new(),
         decoy_mounts: Vec::new(),
         read_only_disks: inputs.read_only_disks,
         failed_at_entry: Vec::new(),
         kernel_settings: Vec::new(),
+        quiet_mounts: Vec::new(),
+        pids: Default::default(),
+        fence: None,
     }
 }
 
@@ -455,17 +558,25 @@ fn build(
     }
     let building = inputs.builder.is_some();
     activation_step(ActivationPhase::Runtime, building);
+    super::program_label::require(inputs.program_label, host.selinux())?;
     let snapshot = Snapshot::take(&paths.run);
-    write_runtime(paths, inputs, &snapshot)?;
+    let mountinfo = Path::new(SELF_MOUNTINFO);
+    write_runtime(paths, inputs, &snapshot, host.selinux(), mountinfo)?;
     let layout = Layout::new(inputs.hidden_root);
     let mut plan = skeleton(paths, inputs, &layout);
     plan.hidden_dev = hidden_dev(&mounts, inputs.hidden_root);
+    // Taken from the decoy's whole mount table, before its shutdown unmounts
+    // what the fstab policy masks.
+    plan.fence = host.fence_spec(&mounts, &paths.root, inputs.hidden_root)?;
     plan.failed_at_entry = host.failed_units();
     // Recorded at every entry, before anything runs: a NixOS activation points
     // the kernel's module loader and firmware path at its own store, the
     // hidden build's as well as a `nixos-rebuild test` in a session entered
     // without one, and every way back writes the decoy's values back.
     plan.kernel_settings = host.kernel_settings();
+    // Read in the decoy, while its own processes run: the hidden session's
+    // processes, numbered on from the decoy's, say nothing about its boot.
+    plan.pids = host.pid_record();
     // Recorded before it is cleared, so a rollback always knows to set it again.
     plan.run_noexec = nextroot::is_mount_point(&mounts, &paths.run)
         && nextroot::is_noexec(&paths.run).unwrap_or(false);
@@ -474,15 +585,19 @@ fn build(
     if plan.run_noexec {
         nextroot::set_noexec(&paths.run, false).map_err(|e| io(&paths.run, e))?;
     }
-    install_transition(paths, host, dropin)?;
+    let quiet = quiet_mounts(paths, &mut plan)?;
+    // Inside the window, before the entry's own reloads: PID 1 executing
+    // itself again and udevd starting again read their unit files,
+    // generators, libraries, rules and hwdb with every decoy mount
+    // `noatime`, and the entry's reloads follow the reexec.
+    host.release_deleted_files(&quiet);
+    install_transition(paths, inputs, host, dropin)?;
     crate::cancel::checkpoint()?;
 
     activation_step(ActivationPhase::Overlay, building);
     let decoy_mounts = relative_mounts(&mounts, &paths.root);
-    if inputs.persona.mode == crate::config::PersonaMode::FreshHome {
-        fresh_home(paths, inputs, &layout, &decoy_mounts)?;
-    }
-    make_layer(&layout.upper(), &layout.work(), &paths.root)?;
+    persona_home(paths, inputs, &layout, &decoy_mounts)?;
+    make_layer(&layout.upper(), &layout.work(), &paths.root, inputs.labels)?;
     std::fs::create_dir_all(&nextroot).map_err(|e| io(&nextroot, e))?;
     nextroot::overlay_over(
         &paths.root,
@@ -494,98 +609,109 @@ fn build(
     .map_err(|e| io(&nextroot, e))?;
 
     activation_step(ActivationPhase::MountPolicy, building);
-    // The decoy's own fstab first, read the way the decoy resolves it: its
-    // filesystems (a separate /nix, the VM store) must be in place inside the
-    // next root before anything reads the next root's store.
-    let decoy_fstab = super::fstab::read_in_root(&paths.root)
+    // The decoy's own fstab first, read and resolved the way the decoy resolves
+    // it: its filesystems (a separate /nix, the VM store) must be in place
+    // inside the next root before anything reads the next root's store.
+    let decoy_text = super::fstab::read_in_root(&paths.root)
         .map_err(|e| io(&paths.root.join("etc/fstab"), e))?;
-    let mut decisions = decide_fstab(&decoy_fstab, &decoy_mounts, inputs.hidden_root, &paths.root)?;
-    let decoy_fstab = super::fstab::parse_fstab(&String::from_utf8_lossy(&decoy_fstab));
-    // Every entry the hidden systemd may read: the decoy's, and those of the
-    // hidden generation once it is built.
-    let mut fstab = decoy_fstab.clone();
-    plan.policy_mounts = apply_mounts(paths, &layout, &decisions, inputs.hidden_root, &[])?;
+    let decoy_fstab = super::fstab::parse_in_root(&decoy_text, &paths.root);
+    let present = |device: &Path| host.device_present(device);
+    let hidden_root = inputs.hidden_root;
+    let mut decided = Decided {
+        decisions: decide_fstab(
+            &decoy_fstab,
+            &decoy_mounts,
+            hidden_root,
+            &present,
+            Whose::Decoy,
+        )?,
+        fstab: decoy_fstab.clone(),
+    };
+    plan.policy_mounts = apply_mounts(paths, &layout, &decided.decisions, inputs, &[])?;
+    // The hidden systemd resolves the same entries in the next root, where the
+    // hidden session's own changes to a symlink on a mount point's path can
+    // lead elsewhere: an entry that resolves to another mount point there is
+    // decided at that one too, so what the hidden systemd would mount there is
+    // masked or put in place as well. One led into the hidden volume is
+    // masked: it still names a decoy filesystem.
+    let elsewhere = resolved_elsewhere(
+        &decoy_fstab,
+        super::fstab::parse_in_root(&decoy_text, &nextroot),
+    );
+    let more = decide_elsewhere(&elsewhere, &decoy_mounts, inputs.hidden_root, &present)?;
+    decided.add(paths, &layout, &mut plan, elsewhere, more, inputs)?;
+    // Without a build the hidden systemd reads the next root's own fstab, the
+    // hidden /etc's (a build's is decided with the build).
+    let mut warnings = if inputs.builder.is_none() {
+        let hidden = hidden_fstab::decide(
+            &nextroot,
+            &decoy_text,
+            &decided.fstab,
+            &decoy_mounts,
+            hidden_root,
+            &present,
+            inputs.nixos,
+        )?;
+        decided.add(
+            paths,
+            &layout,
+            &mut plan,
+            hidden.entries,
+            hidden.decisions,
+            inputs,
+        )?;
+        hidden.warnings
+    } else {
+        Vec::new()
+    };
     crate::cancel::checkpoint()?;
 
-    let mut warnings = Vec::new();
-    if let Some(builder) = inputs.builder {
-        activation_step(ActivationPhase::BuildSystem, building);
-        ensure_build_space(&layout.upper(), inputs.rebuild_space_mb)?;
-        let system = host.build_hidden_system(builder, &nextroot, &layout.cache())?;
-        crate::cancel::checkpoint()?;
-        activation_step(ActivationPhase::KeepClosure, building);
-        // Before anything runs from it: the decoy may garbage-collect its
-        // store before the next session, so the closure is kept on the
-        // hidden volume.
-        let kept = host.keep_hidden_closure(&nextroot, &system, &layout.store_kept())?;
-        tracing::debug!(
-            paths = kept.paths,
-            copied = kept.copied,
-            files = kept.files,
-            bytes = kept.bytes,
-            seconds = kept.elapsed.as_secs_f64(),
-            "hidden system kept on the hidden volume"
-        );
-        // The last stop before the activation, which runs to its end once it
-        // has begun.
-        crate::cancel::checkpoint()?;
-        activation_step(ActivationPhase::ActivateSystem, building);
-        host.activate_hidden_system(&nextroot, &system)?;
-        crate::cancel::checkpoint()?;
-        if let Some(decoy) = &plan.decoy.system
-            && nixos::kernel_of(&nextroot, &system) != nixos::kernel_of(&nextroot, decoy)
-        {
-            warnings.push(
-                "the hidden NixOS system was built for another kernel; kernel modules come \
-                 from the running (decoy) kernel"
-                    .to_string(),
-            );
-        }
-        plan.hidden = RootSide {
-            init: PathBuf::from(nixos::NIXOS_INIT),
-            system: Some(system),
-        };
-        // The hidden generation brings its own /etc/fstab: decide its entries
-        // too, and put in place what the decoy's fstab did not already cover.
-        let hidden_fstab = super::fstab::read_in_root(&nextroot)
-            .map_err(|e| io(&nextroot.join("etc/fstab"), e))?;
-        let hidden = decide_fstab(&hidden_fstab, &decoy_mounts, inputs.hidden_root, &nextroot)?;
-        fstab.extend(super::fstab::parse_fstab(&String::from_utf8_lossy(
-            &hidden_fstab,
-        )));
-        let done: Vec<PathBuf> = plan
-            .policy_mounts
-            .iter()
-            .map(|m| m.target.clone())
-            .collect();
-        let added = apply_mounts(paths, &layout, &hidden, inputs.hidden_root, &done)?;
-        plan.policy_mounts.extend(added);
-        for decision in hidden {
-            if !decisions.contains(&decision) {
-                decisions.push(decision);
-            }
-        }
-    } else if !inputs.nixos {
+    warnings.extend(hidden_build::build(
+        paths,
+        inputs,
+        host,
+        &layout,
+        &mut plan,
+        &mut decided,
+        &decoy_mounts,
+    )?);
+    if inputs.builder.is_none() && !inputs.nixos {
         plan.hidden.init = fhs_init(&nextroot);
     }
     activation_step(ActivationPhase::MaskUnits, building);
-    plan.masks = policy::masks(&fstab, &decisions);
-    plan.boot_masks = super::systemd::units_in_root(&nextroot, policy::BOOT_WRITER_UNITS)
-        .into_iter()
-        .filter(|unit| !plan.masks.contains(unit))
-        .collect();
-    if let Some(operator) = &inputs.operator {
-        super::persona::write_masks(&nextroot, &inputs.persona, operator);
-    }
-
-    activation_step(ActivationPhase::WayBack, building);
-    warnings.extend(super::way_back::keep(
+    warnings.extend(keep_units_off(
         paths,
         &layout,
         &mut plan,
-        &decoy_fstab,
+        &mut decided,
         &decoy_mounts,
+        inputs,
+        &present,
     )?);
+    plan.boot_masks = hidden_masks::units(&nextroot, &plan.masks);
+    plan.generator_masks = hidden_masks::generators();
+    if let Some(operator) = &inputs.operator {
+        // The masks only ever add to the hidden upper: a place the inventory
+        // cannot read is a warning, never a refusal.
+        warnings.extend(super::persona::write_masks(&nextroot, &inputs.persona, operator).warning);
+    }
+    // Best effort, like the masks: a launcher that cannot be written costs
+    // the menu entry, never the entry into the hidden root.
+    if let Some(launcher) = inputs.window_launcher {
+        super::window_launcher::put_in_place(
+            &nextroot,
+            inputs.nixos,
+            inputs.operator.as_ref(),
+            launcher,
+        );
+    }
+
+    activation_step(ActivationPhase::WayBack, building);
+    // What the way back could not mount again no longer reaches the decoy:
+    // every session ends in a power-off, and the decoy boots afresh. The
+    // carry still runs (a removal of its own needs a VM proof).
+    let _not_made_again =
+        super::way_back::keep(paths, &layout, &mut plan, &decoy_fstab, &decoy_mounts)?;
     nextroot::bind(&paths.run, &paths.in_nextroot(Path::new("/run")), false)
         .map_err(|e| io(&nextroot, e))?;
     nextroot::make_below_private(&nextroot).map_err(|e| io(&nextroot, e))?;
@@ -594,42 +720,127 @@ fn build(
     let missing = super::systemd::missing_soft_reboot_units(&nextroot);
     if !missing.is_empty() {
         return Err(NailsError::InvalidState(format!(
-            "the hidden root cannot leave again: it lacks {}. The hidden configuration needs \
-             the soft-reboot units; on NixOS add:\n{}",
+            "the hidden root lacks {}: NAILS requires the soft-reboot units in every hidden \
+             root, so that a soft-reboot there runs its last step, which powers off. On NixOS \
+             add:\n{}",
             missing.join(" and "),
             super::systemd::NIXOS_UNITS_SNIPPET
         )));
     }
 
     crate::cancel::checkpoint()?;
+    settle(host)?;
+    check_loaded(paths, inputs, host)?;
+    give_modes_back(quiet)?;
     activation_step(ActivationPhase::Arm, building);
+    super::program_label::ready_for_entry(
+        inputs.program_label,
+        host.selinux(),
+        &paths.binary_copy(),
+    )?;
+    plan.quiet_mounts.clear();
     plan.armed = Some(Arm::now(Direction::Enter));
     plan.write_atomic(&paths.plan())
         .map_err(|e| io(&paths.plan(), e))?;
     Ok(Entry {
         plan,
-        decisions,
+        decisions: decided.decisions,
         warnings,
     })
 }
 
-/// Refuse a hidden NixOS build when the hidden volume holding `upper` has less
-/// than `floor_mb` free: the store delta of a full build is often several GB.
-fn ensure_build_space(upper: &Path, floor_mb: u64) -> Result<()> {
-    let stat = rustix::fs::statvfs(upper).map_err(|e| io(upper, e.into()))?;
-    let available_mb = stat.f_bavail.saturating_mul(stat.f_frsize) / (1024 * 1024);
-    if available_mb < floor_mb {
-        return Err(NailsError::InvalidState(format!(
-            "the hidden volume has {available_mb} MB free; the hidden NixOS build needs \
-             {floor_mb} MB (rebuild_space_mb)"
-        )));
+/// Decide the mount, swap and automount units outside the fstabs, as the
+/// hidden systemd will find them in the next root (on NixOS the hidden
+/// generation's) and in `/run` ([`mount_units`]), put in place what those
+/// decisions call for, and record in `plan` what the hidden session keeps
+/// from starting ([`mount_units::kept_off`]), each skip with the units it
+/// pulls in that act on its device, and each unit a boot target requires
+/// that is masked with why, for `status`. A directory of unit links that cannot be
+/// listed refuses the entry, and so does a unit whose mount point lies at or
+/// below the hidden root ([`policy`]). Returns the warnings of every decision.
+///
+/// The filesystems of these units are put in place after the fstabs': one
+/// that is the parent of an fstab entry's mount point, both mounted now,
+/// covers that entry's filesystem in the next root, as a later fstab batch
+/// does an earlier one's. The hidden volume is bound again over one at its
+/// own parent ([`apply_mounts`]).
+fn keep_units_off(
+    paths: &Paths,
+    layout: &Layout,
+    plan: &mut Plan,
+    decided: &mut Decided,
+    decoy_mounts: &[MountEntry],
+    inputs: &EntryInputs<'_>,
+    present: policy::Present<'_>,
+) -> Result<Vec<String>> {
+    let nextroot = paths.nextroot();
+    // The next root is no tree of the running system's automount points.
+    let dirs = UnitDirs {
+        root: &nextroot,
+        run: &paths.run,
+        guard: None,
+    };
+    let refused = |decision: Decision| NailsError::InvalidState(decision.unit_refusal());
+    let native = mount_units::read(dirs).map_err(|unlisted| refused(unlisted.refusal()))?;
+    let more = mount_units::decide(
+        dirs,
+        &native,
+        &decided.decisions,
+        decoy_mounts,
+        inputs.hidden_root,
+        present,
+        Path::new("/sys"),
+    );
+    if let Some(refusal) = more
+        .iter()
+        .find(|decision| matches!(decision, Decision::Refuse { .. }))
+    {
+        return Err(refused(refusal.clone()));
     }
-    Ok(())
+    decided.add(paths, layout, plan, Vec::new(), more, inputs)?;
+    let (kept_off, unskipped) =
+        mount_units::kept_off(dirs, &decided.fstab, &decided.decisions, present);
+    let decisions = decided.decisions.iter();
+    let warnings = decisions
+        .filter_map(|d| kept_off.warning(d))
+        .chain(unskipped)
+        .collect();
+    plan.masks = kept_off.masks;
+    plan.skips = kept_off.skips;
+    plan.required_masks = kept_off.required_masks;
+    Ok(warnings)
+}
+
+/// The operator's home in the upper that covers it, before any overlay is
+/// mounted on that upper. The fresh-home persona makes the home there
+/// ([`fresh_home`]). In the shared-home persona the way to the home takes the
+/// decoy's SELinux labels as far as the upper holds it
+/// ([`copy_labels_along_existing`]): a fresh-home entry refused at its labels
+/// leaves the directories it made there, and the overlay shows them in the
+/// hidden root. An entry without an operator has no home to prepare.
+fn persona_home(
+    paths: &Paths,
+    inputs: &EntryInputs<'_>,
+    layout: &Layout,
+    decoy_mounts: &[MountEntry],
+) -> Result<()> {
+    if inputs.persona.mode == crate::config::PersonaMode::FreshHome {
+        return fresh_home(paths, inputs, layout, decoy_mounts);
+    }
+    let Some(operator) = &inputs.operator else {
+        return Ok(());
+    };
+    let way = HomeWay::of(paths, layout, decoy_mounts, operator);
+    copy_labels_along_existing(&way.decoy, &way.upper, &way.rest, inputs.labels)
 }
 
 /// Fresh-home: the operator's home becomes an opaque directory in the upper
 /// that covers it (the root upper, or the upper of the decoy filesystem it
-/// lives on), created at the first entry.
+/// lives on), created at the first entry. At every entry, whether it made the
+/// home now or found it in place, each directory below the root of that upper
+/// down to the home takes the SELinux label of the decoy's
+/// ([`copy_labels_along`]), so one an earlier entry left unlabelled takes it
+/// now.
 fn fresh_home(
     paths: &Paths,
     inputs: &EntryInputs<'_>,
@@ -641,71 +852,98 @@ fn fresh_home(
             "persona mode fresh-home needs the operator (run through sudo)".to_string(),
         )
     })?;
-    // Resolve the home inside the decoy root first, so a `/home` the decoy
-    // keeps at `var/home` places the fresh home at `var/home/<user>` and never
-    // creates a directory where the decoy has a symlink.
-    let home = nextroot::canonical_in_root(&paths.root, operator.passwd_home());
-    let home = home.as_path();
-    let mount = decoy_mounts
-        .iter()
-        .filter(|m| home.starts_with(&m.mount_point))
-        .max_by_key(|m| m.mount_point.components().count())
-        .map_or(Path::new("/"), |m| m.mount_point.as_path());
-    let upper_home = if mount == Path::new("/") {
-        layout.in_upper(home)
-    } else {
-        let rest = home.strip_prefix(mount).unwrap_or(home);
-        layout.mount_layers(mount).0.join(rest)
-    };
-    super::persona::prepare_fresh_home(&upper_home, &paths.decoy(home), operator)?;
-    Ok(())
+    let way = HomeWay::of(paths, layout, decoy_mounts, operator);
+    super::persona::prepare_fresh_home(
+        &way.upper.join(&way.rest),
+        &way.decoy.join(&way.rest),
+        operator,
+    )?;
+    copy_labels_along(&way.decoy, &way.upper, &way.rest, inputs.labels)
 }
 
-/// Install the transition drop-in and reload the service manager.
-fn install_transition(paths: &Paths, host: &dyn EntryHost, dropin: &mut bool) -> Result<()> {
-    let binary = if paths.is_system() {
-        paths.binary_copy()
-    } else {
-        // Tests: the drop-in names the copy where the real system would run it.
-        Path::new(nails_teardown::whole_root::plan::RUNTIME_DIR)
-            .join(nails_teardown::whole_root::plan::BINARY_NAME)
-    };
+/// Where the operator's home lies in the hidden root: below the root upper for
+/// a home on the decoy root, else below the upper of the decoy filesystem it
+/// lives on.
+struct HomeWay {
+    /// The root of the decoy filesystem the home lives on, as this system
+    /// reaches it: the directory the root of `upper` stands for.
+    decoy: PathBuf,
+    /// The upper that covers that filesystem.
+    upper: PathBuf,
+    /// The home below both.
+    rest: PathBuf,
+}
+
+impl HomeWay {
+    /// The way to `operator`'s home. The home is resolved inside the decoy root
+    /// first, so a `/home` the decoy keeps at `var/home` places it at
+    /// `var/home/<user>`, and nothing is made where the decoy has a symlink.
+    fn of(
+        paths: &Paths,
+        layout: &Layout,
+        decoy_mounts: &[MountEntry],
+        operator: &crate::target_user::TargetUser,
+    ) -> Self {
+        let home = nextroot::canonical_in_root(&paths.root, operator.passwd_home());
+        let mount = decoy_mounts
+            .iter()
+            .filter(|m| home.starts_with(&m.mount_point))
+            .max_by_key(|m| m.mount_point.components().count())
+            .map_or(Path::new("/"), |m| m.mount_point.as_path());
+        let upper = if mount == Path::new("/") {
+            layout.upper()
+        } else {
+            layout.mount_layers(mount).0
+        };
+        Self {
+            decoy: paths.decoy(mount),
+            upper,
+            rest: home.strip_prefix(mount).unwrap_or(&home).to_path_buf(),
+        }
+    }
+}
+
+/// Install the transition's unit, reload the service manager and ask it
+/// whether the guards hold, and refuse the entry when a guard does not hold
+/// once loaded, or PID 1 starts the transition's unit outside the domain the
+/// copy's label gives it ([`super::program_label::check_switch_unit`]). The
+/// caller holds the decoy's local disk mounts `noatime` ([`quiet_mounts`]).
+fn install_transition(
+    paths: &Paths,
+    inputs: &EntryInputs<'_>,
+    host: &dyn EntryHost,
+    dropin: &mut bool,
+) -> Result<()> {
+    let binary = transition_binary(paths);
     transition::install_dropin(&paths.run, &binary).map_err(|e| io(&paths.run, e))?;
     *dropin = true;
     host.daemon_reload()?;
-    check_stop_guards(host)
+    check_loaded(paths, inputs, host)
 }
 
-/// Refuse the entry when a guarded unit still runs stop commands once the
-/// drop-ins are loaded: a drop-in that sorts after the guard set `ExecStop=`
-/// again, and that stop would undo what the switch needs (see
-/// [`transition::STOP_GUARDED_UNITS`]). A prefix guard has no unit of its own
-/// to ask about; its units carry their stop in the unit file, which every
-/// drop-in follows.
-fn check_stop_guards(host: &dyn EntryHost) -> Result<()> {
-    for unit in transition::STOP_GUARDED_UNITS
-        .iter()
-        .filter(|unit| !transition::is_unit_prefix(unit))
-    {
-        let stop = host.unit_stop_commands(unit)?;
-        if !stop.trim().is_empty() {
-            return Err(NailsError::PreFlightCheckFailed(vec![(
-                "stop-guard".to_string(),
-                format!(
-                    "{unit} would still run a stop command during the switch ({}): a drop-in \
-                     that sorts after /run/systemd/system/{unit}.d/{} sets ExecStop= again, \
-                     and that stop undoes what the switch needs",
-                    stop.trim(),
-                    transition::STOP_GUARD_NAME
-                ),
-                Some(format!(
-                    "Remove the ExecStop= from that drop-in (`systemctl cat {unit}` shows \
-                     where it is) and activate again"
-                )),
-            )]));
-        }
+/// The program the transition's unit runs: the RAM copy of the binary. Tests
+/// name the copy where the real system would run it.
+fn transition_binary(paths: &Paths) -> PathBuf {
+    if paths.is_system() {
+        paths.binary_copy()
+    } else {
+        Path::new(nails_teardown::whole_root::plan::RUNTIME_DIR)
+            .join(nails_teardown::whole_root::plan::BINARY_NAME)
     }
-    Ok(())
+}
+
+/// Ask PID 1, with every unit and drop-in it has loaded, whether the guards
+/// hold and whether it starts the transition's unit as NAILS installed it,
+/// and refuse the entry where not. The entry asks once its reload has loaded
+/// the unit ([`install_transition`]), and again after its last reload
+/// ([`settle`]), which loads too what a decoy process wrote in between, while
+/// the hidden root was built.
+fn check_loaded(paths: &Paths, inputs: &EntryInputs<'_>, host: &dyn EntryHost) -> Result<()> {
+    check_stop_guards(host)?;
+    check_switch_timeout(host)?;
+    check_switch_step(host, &transition_binary(paths))?;
+    super::switch_units::check_switch_units(host)?;
+    super::program_label::check_switch_unit(inputs.program_label, host)
 }
 
 /// The mounts below `root`, with their mount points made relative to it (as
@@ -722,33 +960,97 @@ fn relative_mounts(mounts: &[MountEntry], root: &Path) -> Vec<MountEntry> {
         .collect()
 }
 
-/// Parse `fstab` and decide every entry; an entry with no safe decision
-/// refuses the entry. Each absolute mount point is resolved inside `root`
-/// first, so a `/home` that the decoy keeps at `var/home` is decided, mounted
-/// and masked as `var/home` (`var-home.mount`), the way systemd mounts it.
+/// Decide every entry; an entry with no safe decision refuses the entry. The
+/// entries come resolved ([`super::fstab::parse_in_root`]), so a `/home` that
+/// the decoy keeps at `var/home` is decided, mounted and masked as `var/home`
+/// (`var-home.mount`), the way systemd mounts it. `present` tells whether a
+/// device is there now. A refusal names `whose` fstab it is, and says what to
+/// do about it ([`Decision::fstab_refusal`]): an entry of a hidden NixOS
+/// generation's that lies below the hidden root is the hidden configuration's
+/// to remove.
 fn decide_fstab(
-    fstab: &[u8],
+    entries: &[FstabEntry],
     mounts: &[MountEntry],
     hidden_root: &Path,
-    root: &Path,
+    present: policy::Present<'_>,
+    whose: Whose,
 ) -> Result<Vec<Decision>> {
-    let mut entries = super::fstab::parse_fstab(&String::from_utf8_lossy(fstab));
-    for entry in &mut entries {
-        if entry.file.is_absolute() {
-            entry.file = nextroot::canonical_in_root(root, &entry.file);
+    refuse_undecided(
+        policy::decide_all(entries, mounts, hidden_root, present),
+        whose,
+    )
+}
+
+/// [`decide_fstab`] for the entries the next root resolves elsewhere
+/// ([`resolved_elsewhere`]), by [`policy::decide_redirected`]: one that a link
+/// leads into the hidden volume is kept unmounted, never left to the hidden
+/// systemd.
+fn decide_elsewhere(
+    entries: &[FstabEntry],
+    mounts: &[MountEntry],
+    hidden_root: &Path,
+    present: policy::Present<'_>,
+) -> Result<Vec<Decision>> {
+    let decisions = policy::decide_all_redirected(entries, mounts, hidden_root, present);
+    refuse_undecided(decisions, Whose::Decoy)
+}
+
+/// `decisions`, or the refusal of the first entry that has no safe decision
+/// (`whose` fstab entry), with what to do about it where the decision says.
+fn refuse_undecided(decisions: Vec<Decision>, whose: Whose) -> Result<Vec<Decision>> {
+    match decisions.iter().find_map(|d| d.fstab_refusal(whose)) {
+        Some(refusal) => Err(NailsError::InvalidState(refusal)),
+        None => Ok(decisions),
+    }
+}
+
+/// The entries of `in_nextroot`, the fstab `decoy` came from resolved in the
+/// next root, whose mount point resolves elsewhere than in the decoy root.
+fn resolved_elsewhere(decoy: &[FstabEntry], in_nextroot: Vec<FstabEntry>) -> Vec<FstabEntry> {
+    in_nextroot
+        .into_iter()
+        .zip(decoy)
+        .filter(|(there, here)| there.file != here.file)
+        .map(|(there, _)| there)
+        .collect()
+}
+
+/// The fstab decisions the entry made, and every entry the hidden systemd may
+/// read, resolved: the decoy's, those the next root resolves elsewhere, and
+/// those of the next root's own fstab, a hidden generation's or the hidden
+/// session's. The masks are named from these.
+struct Decided {
+    decisions: Vec<Decision>,
+    fstab: Vec<FstabEntry>,
+}
+
+impl Decided {
+    /// Add `entries` and `more`, the decisions made for them, and put in place
+    /// what those call for that is not in place yet, recording it in `plan`.
+    fn add(
+        &mut self,
+        paths: &Paths,
+        layout: &Layout,
+        plan: &mut Plan,
+        entries: Vec<FstabEntry>,
+        more: Vec<Decision>,
+        inputs: &EntryInputs<'_>,
+    ) -> Result<()> {
+        let done: Vec<PathBuf> = plan
+            .policy_mounts
+            .iter()
+            .map(|m| m.target.clone())
+            .collect();
+        let added = apply_mounts(paths, layout, &more, inputs, &done)?;
+        plan.policy_mounts.extend(added);
+        for decision in more {
+            if !self.decisions.contains(&decision) {
+                self.decisions.push(decision);
+            }
         }
+        self.fstab.extend(entries);
+        Ok(())
     }
-    let decisions = policy::decide_all(&entries, mounts, hidden_root);
-    if let Some(Decision::Refuse { target, reason }) = decisions
-        .iter()
-        .find(|d| matches!(d, Decision::Refuse { .. }))
-    {
-        return Err(NailsError::InvalidState(format!(
-            "fstab entry {}: {reason}",
-            target.display()
-        )));
-    }
-    Ok(decisions)
 }
 
 /// The mount point `target` (absolute, as the hidden root sees it) inside the
@@ -777,13 +1079,18 @@ pub(super) fn target_in_nextroot(paths: &Paths, target: &Path) -> Result<PathBuf
 }
 
 /// Put the mounts `decisions` call for in place inside the next root, parents
-/// first, skipping the targets in `done`. The hidden volume is bound unless it
-/// is in `done` already.
+/// first, skipping the targets in `done`, and return those put in place. The
+/// hidden volume (`inputs.hidden_root`) is bound unless it is in `done`
+/// already, and bound again when a mount put in place now is at one of its
+/// parents: it would cover the hidden volume's bind in the next root, as a
+/// later batch of decisions (the units outside the fstab) comes after the
+/// bind. The upper of each overlay is labelled by `inputs.labels`
+/// ([`make_layer`]).
 fn apply_mounts(
     paths: &Paths,
     layout: &Layout,
     decisions: &[Decision],
-    hidden_root: &Path,
+    inputs: &EntryInputs<'_>,
     done: &[PathBuf],
 ) -> Result<Vec<PolicyMount>> {
     let mut wanted: Vec<PolicyMount> = decisions
@@ -801,14 +1108,31 @@ fn apply_mounts(
         })
         .collect();
     wanted.push(PolicyMount {
-        target: hidden_root.to_path_buf(),
+        target: inputs.hidden_root.to_path_buf(),
         kind: PolicyMountKind::HiddenVolume,
     });
     wanted.retain(|m| !done.contains(&m.target));
     wanted.sort_by_key(|m| m.target.components().count());
-    let first = done.len();
+    let hidden_root = inputs.hidden_root;
+    let covered = done.iter().any(|target| target == hidden_root)
+        && wanted
+            .iter()
+            .any(|m| m.target != hidden_root && hidden_root.starts_with(&m.target));
+    let mut placing: Vec<(Option<usize>, &PolicyMount)> = Vec::new();
     for (offset, mount) in wanted.iter().enumerate() {
-        let index = first + offset;
+        placing.push((Some(done.len() + offset), mount));
+    }
+    let rebind = PolicyMount {
+        target: hidden_root.to_path_buf(),
+        kind: PolicyMountKind::HiddenVolume,
+    };
+    if covered {
+        // After every parent, before what is deeper: the order is stable.
+        placing.push((None, &rebind));
+        placing.sort_by_key(|(_, m)| m.target.components().count());
+    }
+    for (index, mount) in placing {
+        let index = index.unwrap_or_default();
         let source = if mount.kind == PolicyMountKind::HiddenVolume {
             mount.target.clone()
         } else {
@@ -820,7 +1144,7 @@ fn apply_mounts(
             PolicyMountKind::HiddenVolume => nextroot::bind(&source, &target, false),
             PolicyMountKind::Overlay => {
                 let (upper, work) = layout.mount_layers(&mount.target);
-                make_layer(&upper, &work, &source)?;
+                make_layer(&upper, &work, &source, inputs.labels)?;
                 nextroot::overlay_over(
                     &source,
                     &paths.runtime().join(format!("lower-{index}")),
@@ -836,248 +1160,15 @@ fn apply_mounts(
     Ok(wanted)
 }
 
+mod decoy_root;
+mod deleted_files;
+mod hidden_build;
+mod hidden_fstab;
+mod quiet;
+
+pub use decoy_root::decoy_root_of;
+pub use deleted_files::{deleted_file_releases, holds_deleted};
+
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use nails_teardown::mountinfo::parse_mountinfo;
-
-    #[test]
-    fn the_decoy_root_is_read_from_the_mount_table() {
-        let ext4 = parse_mountinfo("1 0 8:2 / / rw - ext4 /dev/vda2 rw\n");
-        let root = decoy_root_of(&ext4, Path::new("/")).unwrap();
-        assert_eq!(root.source, Path::new("/dev/vda2"));
-        assert_eq!(root.fstype, "ext4");
-        assert_eq!(root.data, None);
-        let btrfs = parse_mountinfo("1 0 0:30 /@ / rw - btrfs /dev/nvme0n1p2 rw,subvol=/@\n");
-        assert_eq!(
-            decoy_root_of(&btrfs, Path::new("/"))
-                .unwrap()
-                .data
-                .as_deref(),
-            Some("subvol=/@")
-        );
-    }
-
-    /// A host that only answers the stop-command query.
-    struct StopHost(&'static str);
-
-    impl EntryHost for StopHost {
-        fn daemon_reload(&self) -> Result<()> {
-            Ok(())
-        }
-        fn build_hidden_system(&self, _: &NixOSBuilder, _: &Path, _: &Path) -> Result<PathBuf> {
-            unreachable!("not used by the stop-guard check")
-        }
-        fn keep_hidden_closure(&self, _: &Path, _: &Path, _: &Path) -> Result<store::KeepReport> {
-            unreachable!("not used by the stop-guard check")
-        }
-        fn activate_hidden_system(&self, _: &Path, _: &Path) -> Result<()> {
-            unreachable!("not used by the stop-guard check")
-        }
-        fn unit_stop_commands(&self, _: &str) -> Result<String> {
-            Ok(self.0.to_string())
-        }
-    }
-
-    #[test]
-    fn a_prefix_guard_is_not_asked_about_by_name() {
-        /// Answers with a stop command for anything but blk-availability.
-        struct PrefixOnly;
-        impl EntryHost for PrefixOnly {
-            fn daemon_reload(&self) -> Result<()> {
-                Ok(())
-            }
-            fn build_hidden_system(&self, _: &NixOSBuilder, _: &Path, _: &Path) -> Result<PathBuf> {
-                unreachable!()
-            }
-            fn keep_hidden_closure(
-                &self,
-                _: &Path,
-                _: &Path,
-                _: &Path,
-            ) -> Result<store::KeepReport> {
-                unreachable!()
-            }
-            fn activate_hidden_system(&self, _: &Path, _: &Path) -> Result<()> {
-                unreachable!()
-            }
-            fn unit_stop_commands(&self, unit: &str) -> Result<String> {
-                assert!(
-                    !unit.ends_with("-.service"),
-                    "asked about the prefix {unit}"
-                );
-                Ok(if unit == "blk-availability.service" {
-                    String::new()
-                } else {
-                    "{ path=/bin/true }".to_string()
-                })
-            }
-        }
-        assert!(check_stop_guards(&PrefixOnly).is_ok());
-    }
-
-    #[test]
-    fn a_stop_command_left_after_the_guard_refuses_the_entry() {
-        assert!(check_stop_guards(&StopHost("\n")).is_ok());
-        let error = check_stop_guards(&StopHost(
-            "{ path=/usr/sbin/blkdeactivate ; argv[]=/usr/sbin/blkdeactivate -u ; }\n",
-        ))
-        .unwrap_err();
-        let text = error.to_string();
-        assert!(text.contains("blk-availability.service"), "{text}");
-        assert!(text.contains("zz-overlay-runtime.conf"), "{text}");
-        assert!(matches!(error, NailsError::PreFlightCheckFailed(_)));
-    }
-
-    #[test]
-    fn a_build_is_refused_below_the_space_floor() {
-        let dir = tempfile::tempdir().unwrap();
-        assert!(ensure_build_space(dir.path(), 0).is_ok());
-        let error = ensure_build_space(dir.path(), u64::MAX).unwrap_err();
-        assert!(error.to_string().contains("rebuild_space_mb"), "{error}");
-    }
-
-    #[test]
-    fn a_root_that_cannot_be_mounted_again_is_refused() {
-        for table in [
-            "1 0 0:20 / / rw - tmpfs none rw\n",
-            "1 0 0:21 / / rw - overlay overlay rw,lowerdir=/a\n",
-            "1 0 0:22 / / rw - zfs /dev/zd0 rw\n",
-            "1 0 8:2 /sub / rw - ext4 /dev/vda2 rw\n",
-            // A btrfs bind of a plain folder inside the subvolume /@: the mount
-            // root (/@/srv) is not the subvolume (subvol=/@), so the way back
-            // cannot mount it again by subvol.
-            "1 0 0:30 /@/srv / rw - btrfs /dev/nvme0n1p2 rw,subvolid=256,subvol=/@\n",
-        ] {
-            let entries = parse_mountinfo(table);
-            assert!(decoy_root_of(&entries, Path::new("/")).is_err(), "{table}");
-        }
-    }
-
-    #[test]
-    fn a_btrfs_bind_of_a_plain_folder_is_refused_by_path() {
-        // The refusal names the folder, never the device-mapper node or device.
-        let table = "1 0 0:30 /@/srv / rw - btrfs /dev/nvme0n1p2 rw,subvolid=256,subvol=/@\n";
-        let err = decoy_root_of(&parse_mountinfo(table), Path::new("/")).unwrap_err();
-        assert!(err.to_string().contains("/@/srv"), "{err}");
-
-        // A genuine subvolume mount, whose root equals its subvol=, is accepted
-        // even when the subvolume lives at a deeper path.
-        let table =
-            "1 0 0:30 /@/snapshots/root / rw - btrfs /dev/nvme0n1p2 rw,subvol=/@/snapshots/root\n";
-        assert_eq!(
-            decoy_root_of(&parse_mountinfo(table), Path::new("/"))
-                .unwrap()
-                .data
-                .as_deref(),
-            Some("subvol=/@/snapshots/root")
-        );
-    }
-
-    /// A minimal `EntryInputs` for the helpers that do not build a system:
-    /// no builder, no operator, the persona at its default.
-    fn minimal_inputs<'a>(
-        hidden_root: &'a Path,
-        binary: &'a Path,
-        config_toml: Option<String>,
-    ) -> EntryInputs<'a> {
-        EntryInputs {
-            hidden_root,
-            decoy_root: DecoyRoot {
-                source: PathBuf::from("/dev/vda2"),
-                fstype: "ext4".into(),
-                data: None,
-            },
-            nixos: false,
-            builder: None,
-            binary,
-            config_toml,
-            session_units: Vec::new(),
-            backend: Vec::new(),
-            persona: Default::default(),
-            operator: None,
-            rebuild_space_mb: 0,
-            read_only_disks: false,
-            accepted_decoy_storage: None,
-        }
-    }
-
-    #[test]
-    fn write_runtime_populates_the_runtime_directory() {
-        let run = tempfile::tempdir().unwrap();
-        let hidden = tempfile::tempdir().unwrap();
-        let binary = run.path().join("nails-running-binary");
-        std::fs::write(&binary, b"the running binary bytes").unwrap();
-        let paths = Paths {
-            root: PathBuf::from("/"),
-            run: run.path().to_path_buf(),
-        };
-        // A scratch tree, not the real system, so the runtime lands under it.
-        assert!(!paths.is_system());
-        let toml = "hidden_volume_root = \"/x\"\n".to_string();
-        let inputs = minimal_inputs(hidden.path(), &binary, Some(toml.clone()));
-        let snapshot = Snapshot::take(&paths.run);
-
-        write_runtime(&paths, &inputs, &snapshot).unwrap();
-
-        let runtime = paths.runtime();
-        // The RAM copy of the binary is the running binary, byte for byte: the
-        // whole point of write_runtime, skipped by a body replaced with Ok(()).
-        assert_eq!(
-            std::fs::read(paths.binary_copy()).unwrap(),
-            std::fs::read(&binary).unwrap()
-        );
-        // The `/run` snapshot and the saved utab the way back reads are written.
-        assert!(runtime.join(SNAPSHOT_NAME).exists());
-        assert!(runtime.join(UTAB_NAME).exists());
-        assert!(runtime.join(UTAB_MOUNTS_NAME).exists());
-        // The configuration copy carries the effective TOML verbatim.
-        assert_eq!(
-            std::fs::read_to_string(runtime.join(CONFIG_COPY_NAME)).unwrap(),
-            toml
-        );
-        // The runtime directory is private (0o700), as write_runtime sets it.
-        let mode = std::fs::metadata(&runtime).unwrap().permissions().mode() & 0o777;
-        assert_eq!(mode, 0o700);
-    }
-
-    #[test]
-    fn fresh_home_without_the_operator_is_refused() {
-        let run = tempfile::tempdir().unwrap();
-        let hidden = tempfile::tempdir().unwrap();
-        let binary = run.path().join("nails-running-binary");
-        std::fs::write(&binary, b"bin").unwrap();
-        let paths = Paths {
-            root: run.path().join("root"),
-            run: run.path().to_path_buf(),
-        };
-        let layout = Layout::new(hidden.path());
-        // Fresh-home needs the operator (the sudo user) whose home is reset; with
-        // none, the entry must refuse rather than silently do nothing. A body
-        // replaced with Ok(()) would accept it.
-        let inputs = minimal_inputs(hidden.path(), &binary, None);
-        assert!(inputs.operator.is_none());
-
-        let error = fresh_home(&paths, &inputs, &layout, &[]).unwrap_err();
-
-        let text = error.to_string();
-        assert!(text.contains("fresh-home"), "{text}");
-        assert!(text.contains("operator"), "{text}");
-        assert!(matches!(error, NailsError::InvalidState(_)));
-    }
-
-    #[test]
-    fn a_symlinked_fstab_mount_point_is_decided_at_its_real_path() {
-        // The decoy keeps /home at var/home (an ostree layout).
-        let root = tempfile::tempdir().unwrap();
-        std::fs::create_dir_all(root.path().join("var/home")).unwrap();
-        std::os::unix::fs::symlink("var/home", root.path().join("home")).unwrap();
-
-        // fstab names /home; nothing is mounted there now, so it is masked. The
-        // masked unit is the one systemd generates for the real mount point,
-        // var-home.mount, not home.mount, so the hidden session really masks it.
-        let fstab = b"/dev/sdb1 /home ext4 defaults 0 2\n";
-        let decisions = decide_fstab(fstab, &[], Path::new("/mnt/data"), root.path()).unwrap();
-        assert_eq!(policy::masked_units(&decisions), ["var-home.mount"]);
-    }
-}
+#[path = "entry_tests.rs"]
+mod tests;

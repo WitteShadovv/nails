@@ -49,7 +49,10 @@ pub use prepare::{
     ensure_hidden_configuration_module, ensure_hidden_hardware_configuration,
     prepare_nixos_config_overlay, stage_hidden_config_symlink, stage_hidden_nixos_config,
 };
-pub use verify::{BaseConfigReference, BaseConfigScan, ReferenceKind, verify_base_config_clean};
+pub use verify::{
+    BaseConfigReference, BaseConfigScan, PLACED_DEVICE_REMEDY, ReferenceKind,
+    verify_base_config_clean, verify_base_config_clean_placed,
+};
 
 use std::path::PathBuf;
 
@@ -96,7 +99,8 @@ pub(crate) const AUTO_GENERATED_HIDDEN_CONFIGURATION: &str = r#"{ config, lib, p
   '';
 
   # An emergency teardown unit you can trigger to leave the hidden session in a
-  # hurry. Point ExecStart at your own `nails emergency` wrapper.
+  # hurry. Point ExecStart at a wrapper that runs the NAILS binary on the hidden
+  # volume with `emergency`.
   # systemd.services.nails-panic = {
   #   description = "Emergency teardown of the hidden session";
   #   serviceConfig = {

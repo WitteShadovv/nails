@@ -37,6 +37,7 @@ use crate::filesystem::Filesystem;
 use crate::runtime_copy::RuntimeManifest;
 use nails_base::hidden_root::{covered_mount, holds_the_session_volume, shadowing_mount};
 use nails_teardown::mountinfo::{MountEntry, top_mount_at};
+use nails_teardown::whole_root::plan::Plan;
 
 /// What the watcher should do in response to one probe result.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -214,37 +215,72 @@ pub fn probe_backend<F: Filesystem>(filesystem: &F, manifest: &RuntimeManifest) 
 
 /// Whether a mount is a read-write mount of a disk that the session does not
 /// own: read-write, backed by a block device (`is_block` judges its source),
-/// and neither inside the hidden volume nor the decoy root mounted at
-/// `/run/nextroot` on the way back. The session's own mounts never qualify:
-/// the root and the decoy filesystems are overlays, the boot filesystems are
-/// read-only binds, and the carried decoy filesystems are inside the hidden
-/// volume.
+/// and neither the session's own storage below the hidden root
+/// ([`Plan::is_hidden_storage`]: the hidden volume and the carried decoy
+/// filesystems) nor the decoy root mounted at `/run/nextroot` on the way back.
+/// The session's other mounts never qualify: the root and the decoy
+/// filesystems are overlays, and the boot filesystems are read-only binds. A
+/// disk mounted below the hidden root, at `<root>/usb`, does.
 pub fn is_unguarded_mount(
     mount: &MountEntry,
-    hidden_root: &Path,
+    plan: &Plan,
     is_block: &dyn Fn(&MountEntry) -> bool,
 ) -> bool {
+    is_unguarded_outside(mount, is_block) && !plan.is_hidden_storage(mount)
+}
+
+/// Whether `mount` is a read-write mount of a disk that is neither the decoy
+/// root mounted at `/run/nextroot` on the way back nor, by what `is_block`
+/// judges, no disk at all: [`is_unguarded_mount`] before the session's own
+/// storage is told apart.
+fn is_unguarded_outside(mount: &MountEntry, is_block: &dyn Fn(&MountEntry) -> bool) -> bool {
     !mount.read_only()
-        && !mount.mount_point.starts_with(hidden_root)
         && !mount
             .mount_point
             .starts_with(nails_teardown::whole_root::nextroot::NEXTROOT)
         && is_block(mount)
 }
 
+/// What tells the session's own storage from a disk mounted during the
+/// session.
+#[derive(Debug)]
+enum Storage {
+    /// The session plan ([`Plan::is_hidden_storage`]).
+    Plan(Box<Plan>),
+    /// The hidden root alone, for a watcher that could not read the plan:
+    /// every mount at or below it counts as the session's own, as for a plan
+    /// that does not record the hidden root's device.
+    Root(PathBuf),
+}
+
 /// The watcher's view of disk mounts made during the session: each
 /// unguarded read-write mount is reported once, by mount id.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct MountWatch {
-    hidden_root: PathBuf,
+    storage: Storage,
     seen: BTreeSet<i32>,
 }
 
 impl MountWatch {
-    /// Watch for mounts outside `hidden_root`.
-    pub fn new(hidden_root: &Path) -> Self {
+    /// Watch for disk mounts that are not the session's own storage, as the
+    /// session `plan` tells them apart ([`Plan::is_hidden_storage`]). Its
+    /// hidden root is the one the mount table names, with its symlinks
+    /// resolved ([`resolved_root`]).
+    pub fn new(plan: Plan) -> Self {
         Self {
-            hidden_root: hidden_root.to_path_buf(),
+            storage: Storage::Plan(Box::new(plan)),
+            seen: BTreeSet::new(),
+        }
+    }
+
+    /// Watch for disk mounts outside `hidden_root`, for a watcher that could
+    /// not read the session plan: without it no device tells the session's
+    /// own storage apart, so every mount at or below the root counts as the
+    /// session's own. The root is the one the mount table names
+    /// ([`resolved_root`]).
+    pub fn outside(hidden_root: &Path) -> Self {
+        Self {
+            storage: Storage::Root(hidden_root.to_path_buf()),
             seen: BTreeSet::new(),
         }
     }
@@ -260,7 +296,12 @@ impl MountWatch {
         self.seen.retain(|id| current.contains(id));
         mounts
             .iter()
-            .filter(|m| is_unguarded_mount(m, &self.hidden_root, is_block))
+            .filter(|m| match &self.storage {
+                Storage::Plan(plan) => is_unguarded_mount(m, plan, is_block),
+                Storage::Root(root) => {
+                    is_unguarded_outside(m, is_block) && !m.mount_point.starts_with(root)
+                }
+            })
             .filter(|m| self.seen.insert(m.mount_id))
             .cloned()
             .collect()
@@ -282,7 +323,7 @@ pub fn in_background(send: impl FnOnce() + Send + 'static) {
     }
 }
 
-/// Run the watch loop around a real sleep until an automatic emergency fires.
+/// Run the watch loop around a real sleep until an automatic emergency acts.
 ///
 /// The probe, alert and emergency effects are injected so the loop itself stays
 /// free of the host: the CLI's hidden `watch` subcommand supplies a real
@@ -290,8 +331,9 @@ pub fn in_background(send: impl FnOnce() + Send + 'static) {
 /// The alert is sent [in the background](in_background), so a notification
 /// daemon that never answers delays no probe and no emergency. `tick` runs at
 /// the start of every round, before the sleep (the mount watch and the
-/// read-only sweep). The loop returns once an automatic emergency has run;
-/// with alert-only configuration it runs until the process is stopped
+/// read-only sweep). `emergency` says whether it acted: the loop returns once
+/// an automatic emergency has, and goes on watching after one that could not
+/// act. With alert-only configuration it runs until the process is stopped
 /// (deactivation and emergency stop the transient unit).
 pub fn run_loop<P, A, E, T>(
     config: &BackendWatchConfig,
@@ -302,7 +344,7 @@ pub fn run_loop<P, A, E, T>(
 ) where
     P: FnMut() -> bool,
     A: Fn() + Send + Sync + 'static,
-    E: FnMut(),
+    E: FnMut() -> bool,
     T: FnMut(),
 {
     let alert = std::sync::Arc::new(alert);
@@ -318,8 +360,9 @@ pub fn run_loop<P, A, E, T>(
                 in_background(move || alert());
             }
             WatchAction::Emergency => {
-                emergency();
-                return;
+                if emergency() {
+                    return;
+                }
             }
         }
     }

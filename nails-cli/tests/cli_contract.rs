@@ -22,9 +22,9 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-use chrono::{DateTime, TimeZone, Utc};
 use insta_cmd::assert_cmd_snapshot;
 use nails_core::test_support::ScratchTmpfs;
+use nails_core::time::Timestamp;
 use nails_core::{StateFile, SystemState};
 use serde_json::Value;
 
@@ -57,12 +57,14 @@ const HELP_INVOCATIONS: &[&[&str]] = &[
     &["verify", "--help"],
     &["check", "--help"],
     &["init", "--help"],
-    &["reset-upper", "--help"],
+    &["discard", "--help"],
     &["rehearse", "--help"],
     &["config", "--help"],
     &["config", "path", "--help"],
     &["config", "show", "--help"],
     &["config", "validate", "--help"],
+    &["config", "set", "--help"],
+    &["config", "unset", "--help"],
     &["completions", "--help"],
     &["transition", "--help"],
 ];
@@ -80,8 +82,8 @@ fn nails() -> Command {
 }
 
 /// A fixed activation instant so active-state output is deterministic.
-fn fixed_instant() -> DateTime<Utc> {
-    Utc.timestamp_opt(1_700_000_000, 0).unwrap()
+fn fixed_instant() -> Timestamp {
+    Timestamp::from_unix_seconds(1_700_000_000).unwrap()
 }
 
 /// An isolated hidden root plus a strict `nails.toml` pointing at it.
@@ -222,7 +224,8 @@ fn run(config: &Path, envs: &[(&str, &str)], args: &[&str]) -> Output {
     cmd.output().expect("run nails")
 }
 
-/// Run a `--json` command and return (exit code, the single parsed document).
+/// Run a `--json` command and return (exit code, the one parsed document): the
+/// contract is exactly one envelope line on stdout, so anything more fails.
 fn run_json(config: &Path, args: &[&str]) -> (i32, Value) {
     let output = run(config, &[], &{
         let mut v = args.to_vec();
@@ -230,8 +233,9 @@ fn run_json(config: &Path, args: &[&str]) -> (i32, Value) {
         v
     });
     let stdout = String::from_utf8_lossy(&output.stdout);
-    let last = stdout.trim().lines().next_back().unwrap_or("");
-    let value: Value = serde_json::from_str(last)
+    let lines: Vec<&str> = stdout.lines().filter(|l| !l.trim().is_empty()).collect();
+    assert_eq!(lines.len(), 1, "exactly one envelope line: {output:?}");
+    let value: Value = serde_json::from_str(lines[0])
         .unwrap_or_else(|e| panic!("stdout is not one JSON document ({e}): {stdout}"));
     (output.status.code().unwrap_or(-1), value)
 }
@@ -302,7 +306,6 @@ const PUBLIC_COMMANDS: &[&str] = &[
     "recover",
     "status",
     "verify",
-    "reset-upper",
     "config",
 ];
 
@@ -445,6 +448,16 @@ fn redact_status(mut value: Value) -> Value {
         if data.contains_key("decoy_persistent") {
             data["decoy_persistent"] = Value::String("[decoy_persistent]".to_string());
         }
+        // kdump is probed from the live host's /sys/kernel/kexec_crash_loaded.
+        if data.contains_key("decoy_kdump_armed") {
+            data["decoy_kdump_armed"] = Value::String("[decoy_kdump_armed]".to_string());
+        }
+        // So is unattended-upgrades' install at shutdown, from the host's apt
+        // configuration and its running helper.
+        if data.contains_key("decoy_installs_at_shutdown") {
+            data["decoy_installs_at_shutdown"] =
+                Value::String("[decoy_installs_at_shutdown]".to_string());
+        }
         if data.contains_key("uptime_seconds") {
             data["uptime_seconds"] = Value::String("[uptime_s]".to_string());
         }
@@ -516,6 +529,46 @@ fn status_json_active_matches_schema_and_snapshot() {
 }
 
 #[test]
+fn status_json_switch_refused_matches_schema_and_snapshot() {
+    // An entry the soft-reboot refused: recorded active before the switch, and
+    // the switch's reason kept on the hidden volume.
+    let why = "the next root has neither /etc/os-release nor /usr/lib/os-release";
+    let harness = write_active_harness();
+    std::fs::write(
+        harness.hidden_root.join("last-switch.json"),
+        serde_json::json!({ "reason": why, "at": 1_700_000_000 }).to_string(),
+    )
+    .unwrap();
+
+    let (code, value) = run_json(&harness.config, &["status"]);
+
+    assert_eq!(code, 0);
+    assert_matches_schema(&load_schema("status"), &value);
+    assert_eq!(value["data"]["place"], "decoy");
+    assert_eq!(value["data"]["attention"], "switch_refused");
+    assert_eq!(value["data"]["reason"], why);
+    assert_eq!(value["data"]["switch_refusal"]["reason"], why);
+    assert_eq!(
+        value["data"]["switch_refusal"]["at"],
+        "2023-11-14T22:13:20+00:00"
+    );
+    insta::assert_json_snapshot!("status_json_switch_refused", redact_status(value));
+
+    // The human report names it, with its time in the local zone.
+    let stdout =
+        String::from_utf8(run(&harness.config, &[("TZ", "UTC0")], &["status"]).stdout).unwrap();
+    assert!(
+        stdout.contains("Last switch:        refused at 2023-11-14 22:13:20 +00:00"),
+        "{stdout}"
+    );
+    assert!(stdout.contains(why), "{stdout}");
+    assert!(
+        stdout.contains("the switch into it was refused"),
+        "{stdout}"
+    );
+}
+
+#[test]
 fn status_json_tampered_state_is_unknown_and_matches_schema() {
     let harness = Harness::new();
     harness.write_tampered_state();
@@ -535,7 +588,7 @@ fn status_json_degraded_matches_schema_and_snapshot() {
     let harness = Harness::new();
     harness.write_state(SystemState::Degraded {
         since: fixed_instant(),
-        reason: "in the hidden root without a way back".to_string(),
+        reason: "in the hidden root without its session plan".to_string(),
     });
     let (code, value) = run_json(&harness.config, &["status"]);
     // The place comes from the live view (the plain decoy here); a degraded
@@ -649,12 +702,197 @@ fn verify_offline_examiner_json_matches_schema_and_groups_traces() {
     assert!(plain["data"].get("examiner").is_none(), "{plain:#}");
 }
 
+#[test]
+fn verify_offline_refuses_a_root_with_nothing_to_scan() {
+    // Each of these read as a secure image (exit 0), with no setup trace under
+    // --examiner. The empty folder is the mount point of an image that was
+    // never mounted, and a btrfs partition mounted whole shows its top level,
+    // whose system is in the subvolume @.
+    let harness = Harness::new();
+    let dir = tempfile::tempdir().unwrap();
+    let image = dir.path().join("decoy.img");
+    std::fs::write(&image, b"not a tree").unwrap();
+    let mount_point = dir.path().join("decoy");
+    std::fs::create_dir(&mount_point).unwrap();
+    let fresh = dir.path().join("fresh");
+    std::fs::create_dir_all(fresh.join("lost+found")).unwrap();
+    let kept = dir.path().join("kept");
+    std::fs::create_dir(&kept).unwrap();
+    std::fs::write(kept.join(".keep"), b"").unwrap();
+    let top = dir.path().join("top");
+    std::fs::create_dir_all(top.join("@/etc")).unwrap();
+    std::fs::create_dir(top.join("@home")).unwrap();
+    // Every next step starts with a mount that cannot write to the disk; a
+    // root with no etc adds the btrfs subvolumes.
+    let first = "Mount the decoy's root filesystem on a folder so that nothing can write to it";
+    let journal = "a plain `-o ro` can replay a journal onto the disk.";
+    let btrfs = "On btrfs the system is a subvolume: add `subvol=@` (Fedora: `subvol=root`) to its \
+                 mount, and mount each subvolume its /etc/fstab mounts, such as @home, on its \
+                 folder.";
+    let no_etc = "holds no etc folder, so it is not the root of a decoy system";
+    for (root, says, last) in [
+        (
+            dir.path().join("absent"),
+            "does not exist, so there is nothing to scan",
+            journal,
+        ),
+        (
+            image,
+            "is not a folder, so there is nothing to scan",
+            journal,
+        ),
+        (
+            mount_point.clone(),
+            "is empty, so there is nothing to scan",
+            journal,
+        ),
+        (fresh, no_etc, btrfs),
+        (kept, no_etc, btrfs),
+        (top.clone(), no_etc, btrfs),
+    ] {
+        let root = root.to_str().unwrap();
+        for examiner in [&[][..], &["--examiner"][..]] {
+            let args = [&["verify", "--offline", "--root", root][..], examiner].concat();
+            let (code, value) = run_json(&harness.config, &args);
+            assert_eq!(code, 1, "{args:?}: {value:#}");
+            assert_matches_schema(&load_schema("verify"), &value);
+            assert_eq!(value["ok"], false, "{value:#}");
+            assert!(value.get("data").is_none(), "{value:#}");
+            assert_eq!(value["error"]["code"], "nothing_to_scan", "{value:#}");
+            assert_eq!(value["error"]["next"], Value::Null, "{value:#}");
+            let message = value["error"]["message"].as_str().unwrap();
+            assert!(
+                message.starts_with(&format!("{root} {says}\n{first}")),
+                "{message}"
+            );
+            assert!(message.ends_with(last), "{message}");
+        }
+    }
+    // The subvolume that holds the system is scanned.
+    let subvolume = top.join("@");
+    let (code, value) = run_json(
+        &harness.config,
+        &["verify", "--offline", "--root", subvolume.to_str().unwrap()],
+    );
+    assert_eq!(code, 0, "{value:#}");
+    assert_eq!(value["data"]["status"], "secure", "{value:#}");
+
+    // A person reads the same, the next step indented under the error.
+    let shown = mount_point.to_str().unwrap();
+    let output = run(
+        &harness.config,
+        &[],
+        &["verify", "--offline", "--root", shown],
+    );
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    assert!(output.stdout.is_empty(), "{output:?}");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains(&format!(
+            "error: {shown} is empty, so there is nothing to scan\n  {first}"
+        )),
+        "{stderr}"
+    );
+
+    // Once the mount point holds the image's files, they are scanned.
+    std::fs::create_dir(mount_point.join("etc")).unwrap();
+    let (code, value) = run_json(&harness.config, &["verify", "--offline", "--root", shown]);
+    assert_eq!(code, 0, "{value:#}");
+    assert_matches_schema(&load_schema("verify"), &value);
+    assert_eq!(value["data"]["status"], "secure", "{value:#}");
+}
+
+#[test]
+fn verify_offline_lists_what_the_decoy_mounts_but_the_root_does_not_hold() {
+    // A btrfs decoy scanned by its system subvolume @ alone: its fstab mounts
+    // @home on /home, which is the empty folder in @, and the history that
+    // names the tool lies in @home beside it. This read as a clean, complete
+    // scan (exit 0, nothing not checked), with --deep and --examiner too.
+    let harness = Harness::new();
+    let top = tempfile::tempdir().unwrap();
+    let system = top.path().join("@");
+    std::fs::create_dir_all(system.join("etc")).unwrap();
+    std::fs::create_dir(system.join("home")).unwrap();
+    std::fs::write(
+        system.join("etc/passwd"),
+        "root:x:0:0::/root:/bin/bash\nalice:x:1000:1000::/home/alice:/bin/bash\n",
+    )
+    .unwrap();
+    std::fs::write(
+        system.join("etc/fstab"),
+        "UUID=1 / btrfs subvol=/@ 0 0\nUUID=1 /home btrfs subvol=/@home 0 0\n",
+    )
+    .unwrap();
+    let history = "sudo /mnt/data/nails activate\n";
+    std::fs::create_dir_all(top.path().join("@home/alice")).unwrap();
+    std::fs::write(top.path().join("@home/alice/.bash_history"), history).unwrap();
+    let root = system.to_str().unwrap();
+    // Its device is not on this machine: it is made read-only and mounted on
+    // the folder without a replay of the btrfs tree log.
+    let not_checked: &str = &format!(
+        "/home, which the decoy's /etc/fstab mounts (missing or empty under the root. Its device \
+         is not mounted here: make it read-only and mount it there without a journal replay \
+         before the scan, with `sudo blockdev --setro /dev/disk/by-uuid/1 && sudo mount -o \
+         ro,rescue=nologreplay,subvol=/@home /dev/disk/by-uuid/1 {root}/home`)"
+    );
+
+    for examiner in [&[][..], &["--examiner"][..]] {
+        let args = [
+            &["verify", "--offline", "--root", root, "--deep"][..],
+            examiner,
+        ]
+        .concat();
+        let (code, value) = run_json(&harness.config, &args);
+        assert_eq!(code, 0, "{args:?}: {value:#}");
+        assert_matches_schema(&load_schema("verify"), &value);
+        let areas: Vec<&str> = value["data"]["areas_not_checked"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(Value::as_str)
+            .collect();
+        assert_eq!(
+            areas.iter().filter(|area| **area == not_checked).count(),
+            1,
+            "{args:?}: {areas:#?}"
+        );
+        if !examiner.is_empty() {
+            let report = &value["data"]["examiner"]["not_checked"];
+            assert!(
+                report
+                    .as_array()
+                    .unwrap()
+                    .contains(&Value::from(not_checked)),
+                "{report:#}"
+            );
+        }
+    }
+
+    // With @home in place, its history is found and /home is not listed.
+    std::fs::create_dir(system.join("home/alice")).unwrap();
+    std::fs::write(system.join("home/alice/.bash_history"), history).unwrap();
+    let (code, value) = run_json(
+        &harness.config,
+        &["verify", "--offline", "--root", root, "--deep"],
+    );
+    assert_eq!(code, 10, "{value:#}");
+    assert!(
+        !value["data"]["areas_not_checked"]
+            .as_array()
+            .unwrap()
+            .contains(&Value::from(not_checked)),
+        "{value:#}"
+    );
+}
+
 // ---------------------------------------------------------------------------
-// activate / deactivate / emergency schemas: representative-document round-trip
+// activate: the schema refuses the version-1 shapes
 //
-// These commands need root and a live overlay to run for real (covered in the
-// VM tier), so here we only guard that the committed schemas compile and accept
-// the exact documents the renderers emit, and reject a malformed one.
+// The envelope `activate --json` prints is checked against this schema where it
+// is built (`activate_envelope_line`, for every kind of result) and, from the
+// real binary, by the kernel test in `activate_gate.rs`. Here the schema itself
+// is pinned: it accepts each documented shape and refuses the version-1 line
+// stream.
 // ---------------------------------------------------------------------------
 
 #[test]
@@ -688,7 +926,7 @@ fn activate_schema_accepts_one_result_or_error_envelope() {
     // The one cancel shape: an error, no data.
     let cancelled = serde_json::json!({
         "schema_version": 2, "command": "activate", "ok": false,
-        "error": {"code": "cancelled", "message": "Activation cancelled; nothing was changed.", "next": null}
+        "error": {"code": "cancelled", "message": "Activation cancelled. It wrote nothing to this computer's disk.", "next": null}
     });
     assert_matches_schema(&schema, &cancelled);
 
@@ -715,170 +953,89 @@ fn activate_schema_accepts_one_result_or_error_envelope() {
     );
 }
 
-#[test]
-fn deactivate_schema_accepts_the_success_and_error_envelopes() {
-    let schema = load_schema("deactivate");
-    for status in ["return_requested", "poweroff_requested"] {
-        let value = serde_json::json!({
-            "schema_version": 2, "command": "deactivate", "ok": true,
-            "data": {"status": status}
-        });
-        assert_matches_schema(&schema, &value);
-    }
-    // An error with a typed next step.
-    let error = serde_json::json!({
-        "schema_version": 2, "command": "deactivate", "ok": false,
-        "error": {"code": "invalid_state", "message": "not in a hidden session", "next": {"command": "recover"}}
-    });
-    assert_matches_schema(&schema, &error);
-    // The one cancel shape.
-    let cancelled = serde_json::json!({
-        "schema_version": 2, "command": "deactivate", "ok": false,
-        "error": {"code": "cancelled", "message": "Deactivation cancelled; nothing was changed.", "next": null}
-    });
-    assert_matches_schema(&schema, &cancelled);
-}
-
-#[test]
-fn emergency_schema_accepts_the_hot_path_report() {
-    let schema = load_schema("emergency");
-    let hidden = serde_json::json!({
-        "schema_version": 2, "command": "emergency", "ok": true,
-        "data": {
-            "side": "hidden",
-            "requested": "return_to_decoy",
-            "dispatched": "return_to_decoy",
-            "fallback": null,
-            "kernel_power_off": false,
-            "backend_closing": ["data"],
-            "cgroups_killed": 14,
-            "processes_killed": 2,
-            "remaining_mounts": [],
-            "phases": [
-                {"name": "prepare-return", "ms": 41},
-                {"name": "close-backend", "ms": 9},
-                {"name": "arm", "ms": 1},
-                {"name": "enqueue", "ms": 22},
-                {"name": "kill", "ms": 6}
-            ],
-            "elapsed_ms": 80
-        }
-    });
-    assert_matches_schema(&schema, &hidden);
-    let fallback = serde_json::json!({
-        "schema_version": 2, "command": "emergency", "ok": true,
-        "data": {
-            "side": "hidden", "requested": "return_to_decoy", "dispatched": "poweroff",
-            "fallback": "could not mount the decoy root: EBUSY; powering off instead",
-            "kernel_power_off": false, "backend_closing": [], "cgroups_killed": 3,
-            "processes_killed": 0, "remaining_mounts": [], "phases": [], "elapsed_ms": 5
-        }
-    });
-    assert_matches_schema(&schema, &fallback);
-}
-
 // ---------------------------------------------------------------------------
-// init / recover / reset-upper schemas: representative-document round-trip
+// deactivate / emergency / recover / init / discard: real output, against the
+// schema
 //
-// These commands write to the hidden volume, or act on a live next root, and
-// need a real target to run for real (covered in the VM tier). Here we only
-// guard that the committed schemas compile and accept the exact documents the
-// handlers emit — a success payload and a typed error — while the frame and the
-// error body stay strict. The data shape itself is deliberately frame-only in
-// these schemas (a follow-up may tighten it).
+// Each runs the real binary along a path that is safe without root and
+// validates what it printed. The paths that need a hidden session or root are
+// covered where their envelope is built: deactivate's success and failure in
+// `commands/deactivate/tests.rs`, from the real reporting code in a child
+// process.
 // ---------------------------------------------------------------------------
 
-#[test]
-fn init_schema_accepts_the_layout_report_and_an_error() {
-    let schema = load_schema("init");
-    // A completed layout: the report `init` renders (InitReport), with warnings
-    // and notes present as they are on a real untested-release run.
-    let report = serde_json::json!({
-        "schema_version": 2, "command": "init", "ok": true,
-        "data": {
-            "root": "/mnt/data",
-            "items": [
-                {"path": "/mnt/data/config", "status": "created"},
-                {"path": "/mnt/data/logs", "status": "already_present"}
-            ],
-            "warnings": ["Ubuntu 28.04 is not a release NAILS has been tested on"],
-            "notes": ["The hidden NixOS layout was skipped on a non-NixOS host"],
-            "next_steps": ["Review config/nails.toml", "Run activate to enter"]
-        }
-    });
-    assert_matches_schema(&schema, &report);
-
-    // A precondition refusal: one error body, no data.
-    let refused = serde_json::json!({
-        "schema_version": 2, "command": "init", "ok": false,
-        "error": {"code": "preconditions", "message": "the target is not empty", "next": null}
-    });
-    assert_matches_schema(&schema, &refused);
+/// Whether this test process runs as root, where `emergency` and `recover`
+/// would act on the host: their real-output cases run only without it.
+fn running_as_root() -> bool {
+    nix::unistd::geteuid().is_root()
 }
 
 #[test]
-fn recover_schema_accepts_the_clean_degraded_and_error_envelopes() {
-    let schema = load_schema("recover");
-    // Nothing to recover: a clean, ok outcome (RecoverData).
-    let clean = serde_json::json!({
-        "schema_version": 2, "command": "recover", "ok": true,
-        "data": {"outcome": "clean", "remaining_mounts": [], "backend": []}
-    });
-    assert_matches_schema(&schema, &clean);
-
-    // A rollback that left a mount below /run/nextroot is degraded (exit 7): ok
-    // is false, but the outcome still rides in data, not an error body.
-    let degraded = serde_json::json!({
-        "schema_version": 2, "command": "recover", "ok": false,
-        "data": {
-            "outcome": "rolled_back",
-            "remaining_mounts": ["/run/nextroot/home"],
-            "backend": [
-                {"name": "hidden-crypt", "state": "closed"},
-                {"name": "hidden-loop", "state": "in_use"}
-            ]
-        }
-    });
-    assert_matches_schema(&schema, &degraded);
-
-    // Run in the hidden session, recover refuses with a typed next step.
-    let error = serde_json::json!({
-        "schema_version": 2, "command": "recover", "ok": false,
-        "error": {
-            "code": "invalid_state",
-            "message": "recover runs on the decoy, not in the hidden session",
-            "next": {"command": "emergency"}
-        }
-    });
-    assert_matches_schema(&schema, &error);
+fn deactivate_json_off_the_hidden_root_is_its_schema() {
+    // Off the hidden root deactivate refuses before it asks or touches
+    // anything, root or not, and names `recover` as the next step.
+    let harness = Harness::new();
+    let (code, value) = run_json(&harness.config, &["deactivate", "-y"]);
+    assert_eq!(code, 6, "{value}");
+    assert_matches_schema(&load_schema("deactivate"), &value);
+    assert_eq!(value["ok"], false, "{value}");
+    assert_eq!(value["error"]["code"], "invalid_state", "{value}");
+    assert_eq!(value["error"]["next"]["command"], "recover", "{value}");
+    assert!(value.get("data").is_none(), "{value}");
 }
 
 #[test]
-fn reset_upper_schema_accepts_the_removal_and_cancel_envelopes() {
-    let schema = load_schema("reset-upper");
-    // A completed reset: the removed directories ride in data (DiscardData).
-    let removed = serde_json::json!({
-        "schema_version": 2, "command": "reset-upper", "ok": true,
-        "data": {
-            "target": "/home",
-            "removed": ["/mnt/data/root-upper/home", "/mnt/data/mounts/home"]
-        }
-    });
-    assert_matches_schema(&schema, &removed);
+fn emergency_json_without_a_session_is_its_schema() {
+    if running_as_root() {
+        eprintln!("skipped: as root emergency would act on this host");
+        return;
+    }
+    // Without root the hot path only reports what it would do: with no session
+    // plan on this host there is nothing to tear down, and a power action is
+    // reported as dispatched without being enqueued.
+    let harness = Harness::new();
+    let schema = load_schema("emergency");
+    for (args, requested) in [
+        (&["emergency"][..], "default"),
+        (&["emergency", "--poweroff"], "poweroff"),
+    ] {
+        let (code, value) = run_json(&harness.config, args);
+        assert_eq!(code, 0, "{args:?}: {value}");
+        assert_matches_schema(&schema, &value);
+        assert_eq!(value["ok"], true, "{value}");
+        assert_eq!(value["data"]["side"], "none", "{value}");
+        assert_eq!(value["data"]["requested"], requested, "{value}");
+    }
+}
 
-    // Nothing to reset: an ok envelope with an empty removal list.
-    let nothing = serde_json::json!({
-        "schema_version": 2, "command": "reset-upper", "ok": true,
-        "data": {"target": "/home", "removed": []}
-    });
-    assert_matches_schema(&schema, &nothing);
+#[test]
+fn recover_json_on_the_plain_decoy_is_its_schema() {
+    if running_as_root() {
+        eprintln!("skipped: as root recover would act on this host");
+        return;
+    }
+    // On the plain decoy, with no record to reset, there is nothing to
+    // recover: a clean, ok outcome.
+    let harness = Harness::new();
+    let (code, value) = run_json(&harness.config, &["recover"]);
+    assert_eq!(code, 0, "{value}");
+    assert_matches_schema(&load_schema("recover"), &value);
+    assert_eq!(value["ok"], true, "{value}");
+    assert_eq!(
+        value["data"],
+        serde_json::json!({"outcome": "clean", "remaining_mounts": [], "backend": []})
+    );
+}
 
-    // A declined confirmation is the one cancel shape: an error, no data.
-    let cancelled = serde_json::json!({
-        "schema_version": 2, "command": "reset-upper", "ok": false,
-        "error": {"code": "cancelled", "message": "Reset cancelled; nothing was deleted.", "next": null}
-    });
-    assert_matches_schema(&schema, &cancelled);
+#[test]
+fn discard_json_refusing_a_folder_root_is_its_schema() {
+    // The state lock refuses a hidden root that is a plain folder.
+    let harness = Harness::new();
+    let (code, value) = run_json(&harness.config, &["discard", CONTRACT_TARGET, "-y"]);
+    assert_eq!(code, 4, "{value}");
+    assert_matches_schema(&load_schema("discard"), &value);
+    assert_eq!(value["ok"], false, "{value}");
+    assert_eq!(value["error"]["code"], "not_separate_volume", "{value}");
 }
 
 // ---------------------------------------------------------------------------
@@ -899,6 +1056,61 @@ fn config_failure_is_one_error_envelope_on_stdout() {
     });
 }
 
+#[test]
+fn config_without_a_subcommand_is_the_usage_envelope_in_either_position() {
+    // Before `config`, --json is a flag of the top level, and clap would print
+    // the help of `config` on stderr; it is the usage envelope all the same.
+    let schema = load_schema("config");
+    for args in [&["--json", "config"][..], &["config", "--json"]] {
+        let output = nails().arg("--no-log-file").args(args).output().unwrap();
+        assert_eq!(output.status.code(), Some(2), "{args:?}: {output:?}");
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert_eq!(stdout.lines().count(), 1, "{args:?}: {output:?}");
+        let value: Value = serde_json::from_str(stdout.trim()).unwrap();
+        assert_matches_schema(&schema, &value);
+        assert_eq!(value["ok"], false, "{value}");
+        assert_eq!(value["error"]["code"], "usage", "{value}");
+    }
+    let output = nails()
+        .args(["--no-log-file", "--json", "config"])
+        .output()
+        .unwrap();
+    let value: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(
+        value["error"]["message"],
+        "config needs a subcommand: path, show, validate, set or unset"
+    );
+    assert!(output.stderr.is_empty(), "{output:?}");
+}
+
+#[test]
+fn status_json_with_a_record_it_may_not_read_claims_no_place() {
+    use std::os::unix::fs::PermissionsExt;
+    if nix::unistd::geteuid().is_root() {
+        eprintln!("skipped: root reads the state file whatever its mode");
+        return;
+    }
+    // The record is root's alone on a real volume; run without root, the read
+    // is refused. Nothing was established about where the machine is, so the
+    // place is unknown, never the decoy by default.
+    let harness = write_active_harness();
+    std::fs::set_permissions(&harness.state_path, std::fs::Permissions::from_mode(0o000)).unwrap();
+    let (code, value) = run_json(&harness.config, &["status"]);
+    assert_eq!(code, 6, "an unreadable record exits InvalidState: {value}");
+    assert_matches_schema(&load_schema("status"), &value);
+    assert_eq!(value["ok"], false, "{value}");
+    assert_eq!(value["data"]["place"], "unknown", "{value}");
+    assert_eq!(value["data"]["attention"], "record_unreadable", "{value}");
+    assert_eq!(value["error"]["code"], "record_unreadable", "{value}");
+    assert!(
+        value["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("\nrun it as root: sudo "),
+        "{value}"
+    );
+}
+
 // ---------------------------------------------------------------------------
 // Rendering matrix: human, ASCII, colour toggles, non-TTY
 // ---------------------------------------------------------------------------
@@ -908,6 +1120,15 @@ fn status_human_default_rendering_snapshot() {
     let harness = Harness::new();
     harness.write_state(SystemState::Inactive);
     let stdout = String::from_utf8(run(&harness.config, &[], &["status"]).stdout).unwrap();
+    // The line of unattended-upgrades' install at shutdown is probed from the
+    // live host's apt configuration and its running helper, which an
+    // unprivileged run cannot read: whichever of its lines the host gives is
+    // left out, as its JSON flag is redacted.
+    let stdout = stdout
+        .lines()
+        .filter(|line| !line.contains("unattended-upgrades"))
+        .collect::<Vec<_>>()
+        .join("\n");
     insta::assert_snapshot!("status_human_default", redact_volume_line(&stdout));
 }
 
@@ -1021,8 +1242,9 @@ fn exit_code_3_config_on_missing_config() {
 
 #[test]
 fn exit_code_4_preflight_refused_on_check() {
-    // `check` runs the activation pre-flights read-only; in this unprivileged,
-    // non-mounted sandbox they cannot all pass, so it refuses with code 4.
+    // `check` runs the activation pre-flights and stages nothing; in this
+    // unprivileged, non-mounted sandbox they cannot all pass, so it refuses
+    // with code 4.
     let harness = Harness::new();
     let code = run(&harness.config, &[], &["check"]).status.code();
     assert_eq!(code, Some(4));
@@ -1039,6 +1261,7 @@ fn init_refuses_a_folder_with_not_separate_volume_and_writes_nothing() {
         .expect("run nails");
     assert_eq!(output.status.code(), Some(4));
     let value: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_matches_schema(&load_schema("init"), &value);
     assert_eq!(value["error"]["code"], "not_separate_volume", "{value}");
     // "Nothing was written." ends the first line; the attach gate's guidance
     // folds in below it, so it is now in the message rather than at its end.
@@ -1059,6 +1282,12 @@ fn exit_code_5_needs_root_on_privileged_commands_run_unprivileged() {
     // unprivileged). `NAILS_TEST_ENFORCE_ROOT` turns it on for this case; the
     // sandbox runs as a non-root user, so each privileged command must refuse
     // with code 5 and a copy-pasteable sudo hint before touching anything.
+    if running_as_root() {
+        // As root the gate lets them run, and emergency's hot path would act
+        // on a session plan this host has.
+        eprintln!("skipped: as root emergency would act on this host");
+        return;
+    }
     for subcommand in ["activate", "deactivate", "emergency"] {
         let harness = Harness::new();
         let output = nails()
@@ -1128,12 +1357,8 @@ fn exit_code_11_verify_critical_on_active_state() {
 fn no_log_file_is_written_when_logging_is_off() {
     let harness = Harness::new();
     harness.write_state(SystemState::Inactive);
-    // reset-upper is a writing command; with --no-log-file it must leave no log.
-    let _ = run(
-        &harness.config,
-        &[],
-        &["reset-upper", CONTRACT_TARGET, "-y"],
-    );
+    // discard is a writing command; with --no-log-file it must leave no log.
+    let _ = run(&harness.config, &[], &["discard", CONTRACT_TARGET, "-y"]);
     let mut found = Vec::new();
     collect_logs(&harness.hidden_root, &mut found);
     collect_logs(&harness.log_path, &mut found);
@@ -1164,20 +1389,48 @@ mod kernel_tests {
     use nails_core::test_support::Rerun;
 
     #[test]
-    fn reset_upper_follows_the_live_view_not_an_active_record() {
+    fn discard_follows_the_live_view_not_an_active_record() {
         let _ = Rerun::new(test_path!(
-            reset_upper_follows_the_live_view_not_an_active_record
+            discard_follows_the_live_view_not_an_active_record
         ))
         .in_user_mount_ns()
         .run(|| {
-            // reset-upper is refused only inside the hidden root. On the decoy
+            // discard is refused only inside the hidden root. On the decoy
             // an active record left behind does not block it. The state lock
             // refuses an unmounted hidden root, so the root is a tmpfs.
             let harness = write_active(Harness::on_a_volume());
-            let (code, value) = run_json(&harness.config, &["reset-upper", CONTRACT_TARGET, "-y"]);
+            let (code, value) = run_json(&harness.config, &["discard", CONTRACT_TARGET, "-y"]);
             assert_eq!(code, 0, "{value:#}");
-            assert_eq!(value["command"], "reset-upper");
+            assert_matches_schema(&load_schema("discard"), &value);
+            assert_eq!(value["command"], "discard");
             assert_eq!(value["ok"], true);
+            assert_eq!(value["data"]["target"], CONTRACT_TARGET, "{value:#}");
         });
+    }
+
+    #[test]
+    fn init_json_on_a_volume_is_its_schema() {
+        let _ = Rerun::new(test_path!(init_json_on_a_volume_is_its_schema))
+            .in_user_mount_ns()
+            .run(|| {
+                let volume = nails_core::test_support::ScratchTmpfs::new("");
+                let output = nails()
+                    .args(["--no-log-file", "init", "--no-hardware-config", "--json"])
+                    .arg(volume.path())
+                    .output()
+                    .expect("run nails init");
+                let stdout = String::from_utf8_lossy(&output.stdout);
+                assert_eq!(stdout.lines().count(), 1, "one envelope: {output:?}");
+                let value: Value = serde_json::from_str(stdout.trim()).unwrap();
+                assert_eq!(output.status.code(), Some(0), "{value:#}");
+                assert_matches_schema(&load_schema("init"), &value);
+                assert_eq!(value["ok"], true, "{value:#}");
+                assert!(
+                    value["data"]["items"]
+                        .as_array()
+                        .is_some_and(|items| !items.is_empty()),
+                    "{value:#}"
+                );
+            });
     }
 }

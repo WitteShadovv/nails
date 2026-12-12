@@ -7,20 +7,228 @@
 //! copy as a runtime unit of the hidden session (installed in `/run` by the
 //! entry transition) for the life of the session, polling the hidden backend
 //! and alerting the operator the moment it fails, alerting on every disk
-//! mounted read-write outside the hidden volume (`[session_mounts] alert`) and
-//! on every mount stacked on the hidden root, and sweeping unused disks
+//! mounted read-write that is not the session's own storage, one below the
+//! hidden root included (`[session_mounts] alert`), and on every mount
+//! stacked on the hidden root, and sweeping unused disks
 //! read-only when that is opted into. It is marked
 //! `hide = true` so it never appears in help, and it keeps all of its state in the
 //! `/run` copy so it keeps working even after the hidden volume is gone.
+//!
+//! Where a copy in `/run` cannot be read it takes another copy of the same
+//! facts ([`start`]): the hidden volume's own configuration for the
+//! settings, the settings' hidden root for the session plan, below which
+//! every mount then counts as the session's own storage, as no device tells
+//! it apart. Where neither can be read it never tears the session down
+//! unasked: it watches alert-only, or not at all, and tells the operator so
+//! once. The automatic emergency the settings ask for powers the machine off,
+//! as every hidden session ends, with the plan or without
+//! ([`auto_emergency`]); without the plan the watcher says so once.
 
 use std::path::Path;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU8, Ordering};
 
+use nails_core::config::{CONFIG_DIR_NAME, CONFIG_FILE_NAME, Config};
 use nails_core::notification::{Notification, send_immediate};
+use nails_core::runtime_copy::RuntimeManifest;
 use nails_core::{RealFilesystem, runtime_copy, watcher};
 use nails_teardown::mountinfo::MountEntry;
 use nails_teardown::whole_root::disk_guard;
+use nails_teardown::whole_root::emergency::{Finish, HotReport};
+use nails_teardown::whole_root::plan::Plan;
 
 use crate::cli::output::{ExitStatus, OutputSettings};
+
+/// What the watcher starts with, each from the first copy it can read.
+#[derive(Debug)]
+enum Start {
+    /// There is no session plan: no session to watch.
+    Nothing,
+    /// Watch `manifest`'s hidden root by `config`, with the session `plan`
+    /// where it could be read, and with an automatic emergency, where
+    /// `config` asks for one, that ends in `finish`. `notice` is the alert to
+    /// deliver once: where the settings could not be read anywhere (`config`
+    /// is then alert-only), or where the plan could not be read and the
+    /// settings ask for an automatic emergency, which then powers off.
+    Watch {
+        manifest: RuntimeManifest,
+        plan: Option<Box<Plan>>,
+        config: Box<Config>,
+        finish: Finish,
+        notice: Option<Notification>,
+    },
+    /// Nothing tells what to watch: deliver `notice` once, then exit.
+    Without(Notification),
+}
+
+/// What the watcher starts with, from what reading the session plan
+/// (`plan`) and the settings copy (`copy`) in `/run` gave.
+///
+/// The settings are the copy's, else those of `file` (a configuration file
+/// that was found, `--config` or the one beside the binary), else those of
+/// the hidden volume's own configuration at the root the plan names, which
+/// `on_volume` reads. The hidden root is the plan's, else the settings'.
+/// Where no settings can be read, the watcher watches alert-only and says so
+/// once: it never runs the emergency itself then. Where the plan cannot be
+/// read, the automatic emergency powers the machine off all the same, and
+/// the watcher says so once where the settings ask for one. Where neither the plan nor the settings
+/// can be read, it says the session runs without it. A plan that is not there
+/// is no session.
+fn start(
+    plan: nails_core::Result<Option<Plan>>,
+    copy: nails_core::Result<Option<Config>>,
+    file: impl FnOnce() -> Option<Config>,
+    on_volume: impl FnOnce(&Path) -> nails_core::Result<Config>,
+) -> Start {
+    let plan = match plan {
+        Ok(Some(plan)) => Some(plan),
+        Ok(None) => return Start::Nothing,
+        Err(e) => {
+            tracing::warn!(error = %e, "Could not read the session plan; taking the hidden root from the settings");
+            None
+        }
+    };
+    let manifest = plan.as_ref().map(RuntimeManifest::from_plan);
+    let config = match copy {
+        Ok(Some(config)) => Some(config),
+        Ok(None) => file(),
+        Err(e) => {
+            tracing::warn!(error = %e, "Could not read the settings copy");
+            file()
+        }
+    }
+    .or_else(|| {
+        let path = manifest
+            .as_ref()?
+            .hidden_root
+            .join(CONFIG_DIR_NAME)
+            .join(CONFIG_FILE_NAME);
+        on_volume(&path)
+            .inspect_err(
+                |e| tracing::warn!(error = %e, "Could not read the hidden volume's configuration"),
+            )
+            .ok()
+    });
+    match (manifest, config) {
+        (Some(manifest), Some(config)) => Start::Watch {
+            manifest,
+            plan: plan.map(Box::new),
+            config: Box::new(config),
+            finish: Finish::session_end(),
+            notice: None,
+        },
+        (None, Some(config)) => {
+            let watch = &config.backend_watch;
+            let powers_off = watch.enabled && watch.auto_emergency;
+            if powers_off {
+                tracing::warn!("Without the session plan the automatic emergency powers off");
+            }
+            Start::Watch {
+                manifest: RuntimeManifest {
+                    hidden_root: config.hidden_volume_root.clone(),
+                    hidden_dev: None,
+                    overlay_targets: Vec::new(),
+                },
+                plan: None,
+                config: Box::new(config),
+                finish: Finish::session_end(),
+                notice: powers_off.then(power_off_notice),
+            }
+        }
+        (Some(manifest), None) => {
+            tracing::warn!("No copy of the settings can be read; watching alert-only");
+            Start::Watch {
+                manifest,
+                plan: plan.map(Box::new),
+                config: Box::new(alert_only()),
+                finish: Finish::session_end(),
+                notice: Some(alert_only_notice()),
+            }
+        }
+        (None, None) => Start::Without(unwatched_notice()),
+    }
+}
+
+/// The settings of a watcher that could not read its own: the defaults,
+/// which alert on a failed volume and on disks mounted read-write, and never
+/// run the emergency.
+fn alert_only() -> Config {
+    let mut config = Config::default();
+    config.backend_watch.enabled = true;
+    config.backend_watch.auto_emergency = false;
+    config
+}
+
+/// A configuration file that was found: `--config`, or the one beside the
+/// binary. `None` where there is none, or it cannot be read.
+fn found_file(config_override: Option<&Path>) -> Option<Config> {
+    match super::resolve_config(config_override) {
+        Ok(loaded) if config_override.is_some() || loaded.file_found => Some(loaded.into_config()),
+        Ok(_) => None,
+        Err(e) => {
+            tracing::warn!(error = %e, "Could not read the configuration file");
+            None
+        }
+    }
+}
+
+/// An alert delivered once: tried again at each round until one delivery
+/// succeeds. At the start of a session no one is logged in yet, so the
+/// first tries find no desktop to alert.
+#[derive(Debug, Clone)]
+struct Once {
+    alert: Notification,
+    /// [`PENDING`], [`SENDING`] or [`DELIVERED`].
+    state: Arc<AtomicU8>,
+}
+
+const PENDING: u8 = 0;
+const SENDING: u8 = 1;
+const DELIVERED: u8 = 2;
+
+impl Once {
+    fn new(alert: Notification) -> Self {
+        Self {
+            alert,
+            state: Arc::new(AtomicU8::new(PENDING)),
+        }
+    }
+
+    /// Try to deliver the alert through `send`, from a thread of its own
+    /// ([`watcher::in_background`]), unless it was delivered or a try is
+    /// still on its way.
+    fn try_deliver<S>(&self, send: S)
+    where
+        S: FnOnce(&Notification) -> nails_core::Result<()> + Send + 'static,
+    {
+        if self
+            .state
+            .compare_exchange(PENDING, SENDING, Ordering::AcqRel, Ordering::Acquire)
+            .is_err()
+        {
+            return;
+        }
+        let once = self.clone();
+        watcher::in_background(move || {
+            let delivered = send(&once.alert);
+            if let Err(e) = &delivered {
+                tracing::debug!(error = %e, "Could not deliver the alert yet; trying again");
+            }
+            once.state.store(
+                if delivered.is_ok() {
+                    DELIVERED
+                } else {
+                    PENDING
+                },
+                Ordering::Release,
+            );
+        });
+    }
+
+    fn delivered(&self) -> bool {
+        self.state.load(Ordering::Acquire) == DELIVERED
+    }
+}
 
 /// Execute the watcher.
 ///
@@ -28,10 +236,11 @@ use crate::cli::output::{ExitStatus, OutputSettings};
 /// then polls the backend on the configured interval. On a failed probe it alerts
 /// the operator; it tears the session down on its own only when the operator
 /// opted into `auto_emergency` and the failure outlasts the debounce window.
+/// Where a copy cannot be read it takes another ([`start`]).
 ///
 /// Always exits [`ExitStatus::Ok`]: the watcher is a best-effort safety net, so a
-/// missing manifest (no activation wrote one) or an unreadable copy is a quiet
-/// no-op rather than an error dialog.
+/// missing manifest (no activation wrote one) is a quiet no-op rather than an
+/// error dialog.
 pub fn execute(
     _settings: &OutputSettings,
     env: &nails_core::RuntimeEnv,
@@ -39,24 +248,27 @@ pub fn execute(
 ) -> ExitStatus {
     let filesystem = RealFilesystem;
 
-    let manifest = match runtime_copy::read_manifest(&filesystem) {
-        Ok(Some(manifest)) => manifest,
-        Ok(None) => {
-            tracing::debug!("No runtime manifest present; nothing to watch");
-            return ExitStatus::Ok;
-        }
-        Err(e) => {
-            tracing::warn!(error = %e, "Could not read the runtime manifest; watcher exiting");
-            return ExitStatus::Ok;
-        }
-    };
-
     // Prefer the configuration mirrored into the runtime copy, since the real
-    // config file lives on the hidden volume that may already be failing. Fall
-    // back to the binary-relative config only if the copy cannot be read.
-    let config = match runtime_copy::read_config_copy(&filesystem) {
-        Ok(Some(config)) => config,
-        _ => super::load_config_or_defaults(config_override).into_config(),
+    // config file lives on the hidden volume that may already be failing.
+    let started = start(
+        runtime_copy::read_plan(&filesystem),
+        runtime_copy::read_config_copy(&filesystem),
+        || found_file(config_override),
+        Config::load,
+    );
+    let interval = nails_core::config::BackendWatchConfig::default().poll_interval();
+    let Some(Watching {
+        manifest,
+        plan,
+        config,
+        finish,
+        notice,
+    }) = watching(started, |notice| {
+        let env = env.clone();
+        deliver_until_delivered(&notice, interval, move |alert| send_immediate(alert, &env));
+    })
+    else {
+        return ExitStatus::Ok;
     };
 
     let watch_config = config.backend_watch.clone();
@@ -75,21 +287,24 @@ pub fn execute(
         "Session watcher started"
     );
 
-    // The read-only sweep needs the whole plan; the udev rule is the first
-    // line, this the fallback.
-    let plan = nails_teardown::whole_root::plan::Plan::load(
-        &nails_teardown::whole_root::plan::default_plan_path(),
-    )
-    .ok()
-    .filter(|plan| mounts_config.read_only && plan.read_only_disks);
+    // The read-only sweep: the udev rule is the first line, this the fallback.
+    let sweep = plan
+        .as_deref()
+        .filter(|plan| mounts_config.read_only && plan.read_only_disks)
+        .cloned();
     let sysfs = disk_guard::Sysfs::system();
     // The mount table names the root with its symlinks resolved.
     let hidden_root = watcher::resolved_root(&filesystem, &manifest);
-    let mut mount_watch = watcher::MountWatch::new(&hidden_root);
+    // Without the plan no device tells the session's own storage apart.
+    let mut mount_watch = match plan {
+        Some(plan) => watcher::MountWatch::new(storage_plan(*plan, &hidden_root)),
+        None => watcher::MountWatch::outside(&hidden_root),
+    };
     let mut cover_watch = watcher::CoverWatch::new(&hidden_root, manifest.hidden_dev.as_deref());
     let is_block = |mount: &MountEntry| disk_guard::mount_device(mount).is_some();
 
     let alert_env = env.clone();
+    let mut table_watch = TableWatch::default();
     watcher::run_loop(
         &watch_config,
         // A probe of a covered hidden root writes nothing and is no failure of
@@ -102,16 +317,28 @@ pub fn execute(
         },
         || {
             tracing::warn!("Backend failure outlasted the debounce; running the emergency");
-            super::emergency::run_hot_path_with(
-                nails_teardown::whole_root::emergency::Finish::Return,
-            );
+            auto_emergency(finish, super::emergency::run_hot_path_with)
         },
         || {
-            let mounts = nails_teardown::mountinfo::read_mountinfo().unwrap_or_default();
-            if let Some(plan) = &plan {
+            if let Some(notice) = &notice {
+                let env = env.clone();
+                notice.try_deliver(move |alert| send_immediate(alert, &env));
+            }
+            // A mount table that cannot be read shows no mount: the sweep then
+            // keeps writable only what the plan names, the stricter end, and
+            // the watch sends one alert that it cannot see the disks instead
+            // of judging an empty table.
+            let (mounts, alert) = table_watch.read(nails_teardown::mountinfo::read_mountinfo());
+            if let Some(alert) = alert {
+                let env = env.clone();
+                send_all_in_background(vec![(alert, "mount-table")], move |alert| {
+                    send_immediate(alert, &env)
+                });
+            }
+            if let Some(plan) = &sweep {
                 let set = disk_guard::sweep(
                     plan,
-                    &mounts,
+                    mounts.as_deref().unwrap_or_default(),
                     &sysfs,
                     Path::new(nails_teardown::whole_root::plan::RUNTIME_DIR),
                 );
@@ -119,6 +346,9 @@ pub fn execute(
                     tracing::info!(devices = set.len(), "Unused disks set read-only");
                 }
             }
+            let Some(mounts) = mounts else {
+                return;
+            };
             let alerts = tick_alerts(
                 &mounts,
                 &mut cover_watch,
@@ -134,14 +364,94 @@ pub fn execute(
     ExitStatus::Ok
 }
 
+/// The session `plan` the mount watch tells the session's own storage by
+/// ([`Plan::is_hidden_storage`]), its hidden root `hidden_root` as the mount
+/// table names it.
+fn storage_plan(mut plan: Plan, hidden_root: &Path) -> Plan {
+    plan.hidden_root = hidden_root.to_path_buf();
+    plan
+}
+
+/// Run the automatic emergency through `run`, the hot path, to `finish`: the
+/// session's end, a power-off ([`Finish::session_end`]), with the session
+/// plan or without. Says whether the emergency acted, which ends the watch
+/// loop: where not even a power-off could be asked for, the watcher watches
+/// on.
+fn auto_emergency(finish: Finish, mut run: impl FnMut(Finish) -> HotReport) -> bool {
+    let report = run(finish);
+    let acted = !report.found_nothing() || report.dispatched.is_some() || report.kernel_power_off;
+    tracing::warn!(
+        acted,
+        "The automatic emergency ended; the watcher watches on where it did not act"
+    );
+    acted
+}
+
+/// What the watcher watches with ([`watching`]).
+#[derive(Debug)]
+struct Watching {
+    manifest: RuntimeManifest,
+    /// The session plan, where it could be read.
+    plan: Option<Box<Plan>>,
+    config: Config,
+    /// How its automatic emergency ends ([`auto_emergency`]).
+    finish: Finish,
+    /// The alert to deliver once while it watches.
+    notice: Option<Once>,
+}
+
+/// What the watcher watches with, from what it `started` with: `None` where
+/// there is nothing to watch, once `deliver_once` has delivered the alert of a
+/// watcher that cannot run; else the plan, the settings, how the automatic
+/// emergency ends and the alert to deliver once while it watches.
+fn watching(started: Start, deliver_once: impl FnOnce(Once)) -> Option<Watching> {
+    match started {
+        Start::Nothing => {
+            tracing::debug!("No runtime manifest present; nothing to watch");
+            None
+        }
+        Start::Without(alert) => {
+            tracing::warn!("Neither the session plan nor the settings can be read; not watching");
+            deliver_once(Once::new(alert));
+            None
+        }
+        Start::Watch {
+            manifest,
+            plan,
+            config,
+            finish,
+            notice,
+        } => Some(Watching {
+            manifest,
+            plan,
+            config: *config,
+            finish,
+            notice: notice.map(Once::new),
+        }),
+    }
+}
+
+/// Try to deliver `notice` through `send` every `interval` until one
+/// delivery succeeds, then return.
+fn deliver_until_delivered<S>(notice: &Once, interval: std::time::Duration, send: S)
+where
+    S: Fn(&Notification) -> nails_core::Result<()> + Clone + Send + 'static,
+{
+    while !notice.delivered() {
+        notice.try_deliver(send.clone());
+        std::thread::sleep(interval);
+    }
+}
+
 /// The alerts one round of the watch loop raises for the mount table
 /// `mounts`, each with the name the log gives it.
 ///
 /// A mount stacked on the hidden root takes every file saved there from now
 /// on: the gate refuses NAILS' own writes, and the operator is told once per
-/// mount. Then, with `alert_mounts`, each disk newly mounted read-write
-/// outside the session; a cover on a parent of the root lies outside it, and
-/// its own alert already names it.
+/// mount. Then, with `alert_mounts`, each disk newly mounted read-write that
+/// is not the session's own storage ([`Plan::is_hidden_storage`]); a cover on
+/// the root or on one of its parents is not the session's either, and its own
+/// alert already names it, so it raises no second one.
 fn tick_alerts(
     mounts: &[MountEntry],
     cover_watch: &mut watcher::CoverWatch,
@@ -203,7 +513,7 @@ fn mount_alert(mount: &MountEntry) -> Notification {
         ),
         urgency: "critical".to_string(),
         icon: Some("drive-removable-media".to_string()),
-        created_at: chrono::Utc::now().to_rfc3339(),
+        created_at: nails_core::time::Timestamp::now().to_rfc3339(),
     }
 }
 
@@ -213,15 +523,104 @@ fn mount_alert(mount: &MountEntry) -> Notification {
 fn cover_alert(cover: &MountEntry) -> Notification {
     let source = cover.source.display();
     let root = cover.mount_point.display();
+    let umount = nails_core::next_step::shell_word(cover.mount_point.as_os_str());
     Notification {
         title: "Disk mounted over a folder in use".to_string(),
         body: format!(
             "{source} is mounted over {root}, a folder in use. Files saved there now go to \
-             {source}. To undo it, run: sudo umount {root}"
+             {source}. To undo it, run: sudo umount {umount}"
         ),
         urgency: "critical".to_string(),
         icon: Some("drive-removable-media".to_string()),
-        created_at: chrono::Utc::now().to_rfc3339(),
+        created_at: nails_core::time::Timestamp::now().to_rfc3339(),
+    }
+}
+
+/// The watcher's reading of the mount table, round after round: one alert
+/// when it cannot be read, and another only after it could be read again.
+#[derive(Debug, Default)]
+struct TableWatch {
+    /// Whether the alert went out since the table was last read.
+    alerted: bool,
+}
+
+impl TableWatch {
+    /// The table of this round, `None` where `read` failed, and the alert to
+    /// send for it, if any.
+    fn read(
+        &mut self,
+        read: std::io::Result<Vec<MountEntry>>,
+    ) -> (Option<Vec<MountEntry>>, Option<Notification>) {
+        match read {
+            Ok(mounts) => {
+                self.alerted = false;
+                (Some(mounts), None)
+            }
+            Err(e) => {
+                tracing::warn!(error = %e, "Could not read the mount table");
+                let alert = (!self.alerted).then(unread_table_alert);
+                self.alerted = true;
+                (None, alert)
+            }
+        }
+    }
+}
+
+/// The neutral desktop alert of a watcher that could not read the mount
+/// table: it cannot see a disk mounted over the folder in use or read-write
+/// until it can read it again.
+fn unread_table_alert() -> Notification {
+    Notification {
+        title: "Storage monitor cannot see the disks".to_string(),
+        body: "The storage monitor could not read the list of mounted disks. Until it can, it \
+               cannot warn you when a disk is mounted over a folder in use or with write access."
+            .to_string(),
+        urgency: "critical".to_string(),
+        icon: Some("drive-harddisk".to_string()),
+        created_at: nails_core::time::Timestamp::now().to_rfc3339(),
+    }
+}
+
+/// The neutral desktop alert of a watcher that could not read its settings:
+/// it still warns, but takes no action on its own.
+fn alert_only_notice() -> Notification {
+    Notification {
+        title: "Storage monitor in alert-only mode".to_string(),
+        body: "The storage monitor could not read its settings. It still warns you when a \
+               mounted volume stops responding, but takes no action on its own."
+            .to_string(),
+        urgency: "critical".to_string(),
+        icon: Some("drive-harddisk".to_string()),
+        created_at: nails_core::time::Timestamp::now().to_rfc3339(),
+    }
+}
+
+/// The neutral desktop alert of a watcher that could not read the session
+/// plan a return needs, where the settings ask for the automatic emergency:
+/// a failure that outlasts the debounce powers the machine off.
+fn power_off_notice() -> Notification {
+    Notification {
+        title: "Storage monitor in power-off mode".to_string(),
+        body: "The storage monitor could not read everything it needs. If a mounted volume \
+               stops responding and does not recover, it turns the computer off."
+            .to_string(),
+        urgency: "critical".to_string(),
+        icon: Some("drive-harddisk".to_string()),
+        created_at: nails_core::time::Timestamp::now().to_rfc3339(),
+    }
+}
+
+/// The neutral desktop alert of a watcher that could read neither what to
+/// watch nor its settings: nothing is watched.
+fn unwatched_notice() -> Notification {
+    Notification {
+        title: "Storage monitor not running".to_string(),
+        body: "The storage monitor could not read what to watch, nor its settings, so mounted \
+               volumes are not watched."
+            .to_string(),
+        urgency: "critical".to_string(),
+        icon: Some("drive-harddisk".to_string()),
+        created_at: nails_core::time::Timestamp::now().to_rfc3339(),
     }
 }
 
@@ -235,157 +634,10 @@ fn backend_alert() -> Notification {
         body: "A mounted volume stopped responding. Save your work and reconnect it.".to_string(),
         urgency: "critical".to_string(),
         icon: Some("drive-harddisk".to_string()),
-        created_at: chrono::Utc::now().to_rfc3339(),
+        created_at: nails_core::time::Timestamp::now().to_rfc3339(),
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// Words that would tell a bystander reading the screen what this is.
-    const REVEALING: &[&str] = &["hidden", "nails", "decoy", "session", "overlay"];
-
-    fn assert_neutral(alert: &Notification) {
-        let text = format!("{} {}", alert.title, alert.body).to_lowercase();
-        for word in REVEALING {
-            assert!(!text.contains(word), "{word:?} in {text:?}");
-        }
-    }
-
-    fn mounts(table: &str) -> Vec<MountEntry> {
-        nails_teardown::mountinfo::parse_mountinfo(table)
-    }
-
-    fn block(mount: &MountEntry) -> bool {
-        mount.source.starts_with("/dev/")
-    }
-
-    const SESSION: &str = "1 0 0:30 / / rw - overlay overlay rw,upperdir=/u\n\
-                           2 1 253:0 / /mnt/data rw - ext4 /dev/mapper/data rw\n";
-
-    #[test]
-    fn a_round_alerts_a_cover_first_then_each_new_read_write_disk_once() {
-        let mut cover_watch = watcher::CoverWatch::new(Path::new("/mnt/data"), Some("253:0"));
-        let mut mount_watch = watcher::MountWatch::new(Path::new("/mnt/data"));
-        let mut round = |table: &str, alert_mounts: bool| {
-            tick_alerts(
-                &mounts(table),
-                &mut cover_watch,
-                &mut mount_watch,
-                alert_mounts,
-                &block,
-            )
-            .into_iter()
-            .map(|(alert, what)| (alert.title, what))
-            .collect::<Vec<_>>()
-        };
-        assert!(round(SESSION, true).is_empty());
-        let usb = format!("{SESSION}3 1 8:33 / /media/usb rw - vfat /dev/sdc1 rw\n");
-        assert_eq!(
-            round(&usb, true),
-            [("Disk mounted with write access".to_string(), "disk-mount")]
-        );
-        assert!(round(&usb, true).is_empty(), "once per mount");
-        let covered = format!("{usb}4 2 8:34 / /mnt/data rw - ext4 /dev/sdc2 rw\n");
-        assert_eq!(
-            round(&covered, false),
-            [("Disk mounted over a folder in use".to_string(), "cover")]
-        );
-    }
-
-    /// A notification daemon that never answers holds up neither the round
-    /// nor the other alerts.
-    #[test]
-    fn an_alert_that_never_returns_holds_up_no_round() {
-        let (sent, received) = std::sync::mpsc::channel();
-        let sent = std::sync::Arc::new(std::sync::Mutex::new(sent));
-        let (done, finished) = std::sync::mpsc::channel();
-        std::thread::spawn(move || {
-            send_all_in_background(
-                vec![(backend_alert(), "backend"), (backend_alert(), "backend")],
-                move |alert: &Notification| -> nails_core::Result<()> {
-                    let _ = sent.lock().map(|sent| sent.send(alert.title.clone()));
-                    loop {
-                        std::thread::park();
-                    }
-                },
-            );
-            let _ = done.send(());
-        });
-        let wait = std::time::Duration::from_secs(10);
-        assert!(
-            finished.recv_timeout(wait).is_ok(),
-            "the round waited for an alert"
-        );
-        for _ in 0..2 {
-            assert_eq!(
-                received.recv_timeout(wait).as_deref(),
-                Ok("Storage unavailable")
-            );
-        }
-    }
-
-    #[test]
-    fn the_backend_alert_reads_as_an_ordinary_storage_warning() {
-        let alert = backend_alert();
-        assert_eq!(alert.title, "Storage unavailable");
-        assert_eq!(
-            alert.body,
-            "A mounted volume stopped responding. Save your work and reconnect it."
-        );
-        assert_eq!(alert.urgency, "critical");
-        assert_eq!(alert.icon.as_deref(), Some("drive-harddisk"));
-        chrono::DateTime::parse_from_rfc3339(&alert.created_at)
-            .expect("the alert carries an RFC 3339 timestamp");
-        assert_neutral(&alert);
-    }
-
-    #[test]
-    fn the_cover_alert_names_the_disk_and_how_to_unmount_it() {
-        let cover = MountEntry {
-            mount_id: 91,
-            parent_id: 10,
-            dev: "8:33".to_string(),
-            root: "/".into(),
-            mount_point: "/mnt".into(),
-            mount_opts: "rw,relatime".to_string(),
-            fstype: "vfat".to_string(),
-            source: "/dev/sdc1".into(),
-            super_opts: "rw".to_string(),
-        };
-        let alert = cover_alert(&cover);
-        assert_eq!(alert.title, "Disk mounted over a folder in use");
-        assert_eq!(
-            alert.body,
-            "/dev/sdc1 is mounted over /mnt, a folder in use. Files saved there now go to \
-             /dev/sdc1. To undo it, run: sudo umount /mnt"
-        );
-        assert_eq!(alert.urgency, "critical");
-        assert_neutral(&alert);
-    }
-
-    #[test]
-    fn the_mount_alert_names_the_mount_point_and_its_device() {
-        let mount = MountEntry {
-            mount_id: 90,
-            parent_id: 1,
-            dev: "8:17".to_string(),
-            root: "/".into(),
-            mount_point: "/media/usb".into(),
-            mount_opts: "rw,relatime".to_string(),
-            fstype: "vfat".to_string(),
-            source: "/dev/sdb1".into(),
-            super_opts: "rw".to_string(),
-        };
-        let alert = mount_alert(&mount);
-        assert_eq!(alert.title, "Disk mounted with write access");
-        assert_eq!(
-            alert.body,
-            "/media/usb (/dev/sdb1) is mounted read-write. Files written there stay on that disk."
-        );
-        assert_eq!(alert.urgency, "critical");
-        assert_eq!(alert.icon.as_deref(), Some("drive-removable-media"));
-        assert_neutral(&alert);
-    }
-}
+#[path = "watch_tests.rs"]
+mod tests;

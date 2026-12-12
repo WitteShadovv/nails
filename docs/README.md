@@ -26,7 +26,7 @@ Read these before relying on NAILS, in roughly this order.
 |---|---|
 | [CLI reference](cli.md) | Every command, flag and exit code. Generated from the code; regenerate with `REGENERATE_CLI_DOCS=1 cargo test -p nails-cli --test cli_reference`. Also shipped as the `nails.1` man page. |
 | [Configuration reference](configuration.md) | Every `nails.toml` key with its default, what the session covers (the fstab policy), persona modes, the backend watcher, the sleep policy. Its key table is checked against the code. |
-| [JSON schemas](schemas/) | The schemas of the `--json` output of `activate`, `deactivate`, `emergency`, `status` and `verify`. |
+| [JSON schemas](schemas/) | The schemas of the `--json` output (contract version 2), one per command. |
 
 ## Design
 
@@ -40,9 +40,10 @@ Read these before relying on NAILS, in roughly this order.
 | Document | What it covers |
 |---|---|
 | [Contributing](../CONTRIBUTING.md) | Setup, the test tiers in brief, conventions, sign-off. |
-| [Development guide](development-guide.md) | The crate layering, the test tiers in detail, tests and the process environment, the root-only test. |
+| [Development guide](development-guide.md) | The crate layering, the test tiers in detail, tests and the process environment, the root-only tests. |
 | [Testing strategy](testing-strategy.md) | Which test tier covers what, and the mock policy. |
 | [VM test suite](../nix/e2e-tests/README.md) | The NixOS VM tests: running, writing and sharding them, and the Debian and Ubuntu tests. |
+| [The kexec preview](kexec-preview.md) | An unreleased preview with no safety claim, and the tests it has. |
 | [CI and release automation](ci.md) | Every workflow and job, the gate, the caches, the release workflow. |
 | [Security validation](security-validation.md) | SBOMs, the dependency policy, release verification in automation. |
 | [Release artifact reproducibility](release-artifact-reproducibility.md) | What the reproducible-build claim covers and how to rebuild a release. |

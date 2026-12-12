@@ -27,8 +27,9 @@ path = "src/lib.rs"
 test-hooks = []
 # Exposes the test fixtures (`Config::test_default`, `MockFilesystem`, the
 # real-kernel test support and the captured kernel fixtures) to the test code
-# of the crates above. Off by default.
-test-support = []
+# of the crates above, and with them nails-teardown's test helpers, which
+# `test_support` re-exports. Off by default.
+test-support = ["nails-teardown/test-support"]
 
 [dependencies]
 thiserror = { workspace = true }
@@ -40,7 +41,10 @@ rustix = { workspace = true, features = ["fs", "process", "mount", "thread"] }
 serde = { workspace = true }
 serde_json = { workspace = true }
 toml = { workspace = true }
-chrono = { workspace = true }
+# The settings writer edits nails.toml as a document (config::edit).
+toml_edit = { workspace = true }
+# The time zone rules behind the local times `status` shows (time::Zone).
+jiff = { workspace = true }
 tempfile = { workspace = true }
 colored = { workspace = true }
 sha2 = { workspace = true }

@@ -30,7 +30,7 @@ use nails_base::{Filesystem, NailsError, Result};
 use nails_base::{
     artifacts, cancel, config, error, filesystem, preflight, process, reporter, target_user,
 };
-use nails_platform::nixos;
+use nails_platform::{nixos, platform};
 
 // The whole-root session: entry, way back, fstab policy, probes.
 pub mod session;
@@ -49,8 +49,13 @@ pub mod sleep_guard;
 pub mod watcher;
 
 pub use persona::{
-    EntryStatus, InheritedSource, PersonaEntry, PersonaInventory, collect_inherited_persona,
+    EntryStatus, InheritedSource, NotRead, PersonaEntry, PersonaInventory,
+    collect_inherited_persona,
 };
+
+// For the tests of code that must never open a FIFO.
+#[cfg(test)]
+mod test_fifo;
 
 #[cfg(test)]
 mod tests {

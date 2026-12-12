@@ -2,7 +2,7 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "https://nails.local/schemas/status.schema.json",
   "title": "NAILS status --json",
-  "description": "Machine-readable status envelope (contract version 2): one document with schema_version, command, ok, and either data (a report) or error (the record could not be read). `place` is where the machine is; `attention` names the one thing, if any, that needs the operator. `ok` is true only when the exit code is 0 or 9.",
+  "description": "Machine-readable status envelope (contract version 2): one document with schema_version, command, ok, and data (a report), or error together with data when reading the record was refused, so no report could be built. `place` is where the machine is, `unknown` in that second case; `attention` names the one thing, if any, that needs the operator. `ok` is true only when the exit code is 0 or 9. A Ctrl+C or SIGTERM before the result is the shared cancel shape: the error `cancelled`, no data, exit 130. An internal error is the error `internal_error`, exit 1.",
   "type": "object",
   "additionalProperties": false,
   "required": ["schema_version", "command", "ok"],
@@ -16,12 +16,12 @@
       "required": ["place", "attention"],
       "properties": {
         "place": {
-          "description": "Where the machine is: the plain decoy, the hidden session, or an activation in flight.",
+          "description": "Where the machine is: the plain decoy, the hidden session, or an activation in flight. `unknown` only with an error: reading the record, or the mount table, failed, so nothing was established.",
           "type": "string",
-          "enum": ["decoy", "hidden", "activating"]
+          "enum": ["decoy", "hidden", "activating", "unknown"]
         },
         "attention": {
-          "description": "The one thing that needs the operator, or null when nothing does.",
+          "description": "The one thing that needs the operator, or null when nothing does. A hidden root without its session plan (`no_way_back`, the name kept from older releases) and an interrupted activation (`interrupted`) come first, each with its own remediation; then `record_unreadable` (the state file could not be read or trusted), in every place, ahead of the rest.",
           "type": ["string", "null"],
           "enum": [
             "interrupted",
@@ -35,7 +35,11 @@
             null
           ]
         },
-        "reason": { "type": "string", "minLength": 1 },
+        "reason": {
+          "description": "Why the place needs attention, when a reason is known. With the switch_refused attention, the reason the switch gave.",
+          "type": "string",
+          "minLength": 1
+        },
         "remediation": { "type": "string", "minLength": 1 },
         "entered_at": { "type": "string", "format": "date-time" },
         "uptime_seconds": { "type": "integer", "minimum": 0 },
@@ -68,16 +72,59 @@
           }
         },
         "masked_units": {
-          "description": "The decoy units masked in the hidden root: swap, decoy filesystems it does not mount, and the boot-loader units.",
+          "description": "The decoy units masked in the hidden root: the swap and the decoy filesystems it keeps off where no boot target requires them, or where it cannot skip them (those are in required_units too, with why), and the units that fail or do nothing there (the boot-loader units, systemd-remount-fs.service, systemd-growfs-root.service). A unit a boot target requires that is skipped is not masked and is listed in required_units alone. The generator masks are not listed.",
           "type": "array",
           "items": { "type": "string", "minLength": 1 }
         },
+        "required_units": {
+          "description": "The units a boot target (local-fs.target, remote-fs.target, swap.target) requires that the session keeps from starting, each with how and why. `skipped`: the unit gets a runtime drop-in whose start condition never holds, so the target is still reached (`required_at_boot`). `masked`: the unit never loads, and a target that still requires it is not reached; its device was not there at the entry or at the switch (`device_absent`, with `device`), NAILS could not tell what the unit is or what it pulls in (`undetermined`), the fstab lines or unit files the hidden systemd may read for it disagree (`conflicting_lines`), or a drop-in of the decoy's would undo its skip, one named like the skip's drop-in that systemd reads in its place or one that sorts after it and resets the start conditions (`skip_undone`), or its skip would pull in, through any chain of units, a mount, swap or automount the session neither keeps off nor puts in place, such as the mount of a parent directory or of a bind source, or one a Requires= or a service's RequiresMountsFor= names, which the hidden systemd would mount from the decoy's disk (`pulls_in_mount`). Read from the session plan in /run; empty when there is none.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["unit", "action", "reason"],
+            "properties": {
+              "unit": { "type": "string", "minLength": 1 },
+              "action": { "type": "string", "enum": ["skipped", "masked"] },
+              "reason": {
+                "type": "string",
+                "enum": [
+                  "required_at_boot",
+                  "device_absent",
+                  "undetermined",
+                  "conflicting_lines",
+                  "skip_undone",
+                  "pulls_in_mount"
+                ]
+              },
+              "device": { "type": "string", "minLength": 1 }
+            }
+          }
+        },
         "nextroot_mounted": { "type": "boolean" },
         "decoy_persistent": {
-          "description": "Whether the decoy keeps a persistent log/audit store (a persistent journald journal, or active rsyslog/syslog-ng/auditd).",
+          "description": "Whether the decoy keeps a persistent log/audit store (a persistent journald journal, or active rsyslog/syslog-ng/auditd), or may keep one where NAILS cannot tell: a configuration it cannot read, or a path it could not look up, or did not look up because the lookup would mount an automount point, or a mount table it cannot read, so that it looks up nothing.",
+          "type": "boolean"
+        },
+        "decoy_kdump_armed": {
+          "description": "Whether kdump is armed on the decoy (a loaded crash kernel, or an enabled or active kdump-tools.service or kdump.service), or NAILS cannot tell: /sys/kernel/kexec_crash_loaded cannot be read or holds neither 0 nor 1, or a path that would show a kdump unit enabled or running could not be looked up, or was not because the lookup would mount an automount point or the mount table cannot be read. Activation refuses it without --allow-persistent-decoy. False in a hidden session.",
+          "type": "boolean"
+        },
+        "decoy_installs_at_shutdown": {
+          "description": "Whether activation refuses what the decoy's unattended-upgrades would do at its shutdown helper's signal, which an activation sends: the helper runs with Unattended-Upgrade::InstallOnShutdown on, so that an activation would run its install of the pending updates on the decoy disk; apt refuses a file of its configuration, so that the helper installs nothing but writes two ERROR lines, on the decoy disk unless it started with the file already refused; or NAILS cannot tell that it does not install: an apt configuration it cannot read or follow, or one that changed since the helper started while no file sets the setting, or a path that would show whether the helper runs, what it reads or when it started could not be looked up or read, or was not looked up because the lookup would mount an automount point or the mount table cannot be read. A lookup not made for what activation only warns of, python3-gi's module or the hidden session's own copy of the helper, does not count. Activation refuses each without --allow-persistent-decoy; decoy_persistent does not count it. A status run without root cannot read the running helper's environment, where apt takes APT_CONFIG from, so it cannot tell and reports true where a run as root may report false: run it with sudo. False in a hidden session.",
           "type": "boolean"
         },
         "persona_mode": { "type": "string", "enum": ["shared-home", "fresh-home"] },
+        "switch_refusal": {
+          "description": "Why and when the last switch was refused, which powered the machine off. Kept on the hidden volume, and shown once the volume is open again, until the next activate.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["reason", "at"],
+          "properties": {
+            "reason": { "type": "string", "minLength": 1 },
+            "at": { "type": "string", "format": "date-time" }
+          }
+        },
         "last_activation": {
           "type": "object",
           "additionalProperties": false,

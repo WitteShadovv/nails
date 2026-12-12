@@ -1,26 +1,33 @@
 // SPDX-FileCopyrightText: 2025-2026 WitteShadovv
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! The `readiness` operation (the CLI's `check`/`doctor`): a strictly read-only
-//! check of whether activation would run.
+//! The `readiness` operation (the CLI's `check`): a check of whether
+//! activation would run that leaves nothing behind.
 //!
 //! It builds the same pre-flight registry activation would run, runs it without
-//! staging or mutating anything, and gathers the effective configuration, the
+//! staging anything (its only writes are the probes on the hidden volume, which
+//! remove what they write), and gathers the effective configuration, the
 //! overlay targets, how the decoy filesystems would be handled, which NixOS
 //! profile would be built and the decoy persona state the hidden session would
 //! inherit. The whole picture is one [`ReadinessReport`] a front end renders;
 //! `activate --dry-run` runs this same operation, so the two always agree.
+//!
+//! The operation is split like activation: [`prepare`] builds the manager and
+//! asks the attach gate about the hidden root, and [`Readiness::run`] runs the
+//! checks. A front end reports a refused root ([`Readiness::refusal`]) first,
+//! before any check runs and also when the checks cannot be assembled.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
-use nails_api::ErrorBody;
+use nails_api::{Allowable, ErrorBody};
+use nails_teardown::mountinfo::MountEntry;
 use serde::Serialize;
 
 use crate::config::{PersonaConfig, PersonaMode};
 use crate::hidden_root::{Allow, Assessment};
 use crate::{
-    CheckResult, Config, EntryStatus, Filesystem, HostTarget, PersonaInventory, PreflightOptions,
-    Result, RuntimeEnv, TargetUser, collect_inherited_persona,
+    CheckResult, Config, EntryStatus, Filesystem, HostTarget, NailsManager, PersonaInventory,
+    PreflightOptions, RealFilesystem, Result, RuntimeEnv, TargetUser, collect_inherited_persona,
 };
 
 /// One pre-flight check result as it appears in the report.
@@ -35,6 +42,10 @@ pub struct CheckRow {
     /// What to do about a failure, when the check says.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub remediation: Option<String>,
+    /// The override that accepts a failure for one run, when a CLI flag
+    /// covers what the check refused, so a front end can offer it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub allowable: Option<Allowable>,
 }
 
 impl CheckRow {
@@ -46,6 +57,7 @@ impl CheckRow {
             CheckResult::Fail {
                 message,
                 remediation,
+                ..
             } => ("fail", message.clone(), remediation.clone()),
             CheckResult::Skipped(reason) => ("skipped", reason.clone(), None),
         };
@@ -54,6 +66,7 @@ impl CheckRow {
             status,
             message,
             remediation,
+            allowable: result.allowable(),
         }
     }
 }
@@ -126,6 +139,19 @@ pub struct InheritedEntry {
     pub status: &'static str,
 }
 
+/// A place the inventory could not read: what lies there may be inherited
+/// too.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct NotReadEntry {
+    /// The path.
+    pub path: String,
+    /// Why it was not read, naming the path.
+    pub reason: String,
+    /// The automount point a lookup there would have mounted, where that is
+    /// why it was not made; `null` for a lookup that failed.
+    pub automount_point: Option<String>,
+}
+
 /// The decoy persona state the hidden session would inherit.
 #[derive(Debug, Serialize)]
 pub struct InheritedSummary {
@@ -138,6 +164,9 @@ pub struct InheritedSummary {
     /// The `[persona] mask_inherited` names that match no inherited autostart
     /// entry or user unit; activation masks them anyway.
     pub unmatched_masks: Vec<String>,
+    /// The places the inventory could not read, in the order it came to
+    /// them: a lookup that failed, or one the automount guard did not make.
+    pub not_read: Vec<NotReadEntry>,
 }
 
 impl InheritedSummary {
@@ -148,6 +177,25 @@ impl InheritedSummary {
             entries: Vec::new(),
             remote_linked: Vec::new(),
             unmatched_masks: Vec::new(),
+            not_read: Vec::new(),
+        }
+    }
+
+    /// The summary of an inventory that read nothing, since the mount table,
+    /// which shows where a lookup would mount an automount point, cannot be
+    /// read (`error`): the table is the one place listed as not read.
+    pub fn without_mount_table(error: &str) -> Self {
+        Self {
+            inspected: true,
+            not_read: vec![NotReadEntry {
+                path: nails_teardown::mountinfo::SELF_MOUNTINFO.to_string(),
+                reason: format!(
+                    "NAILS cannot read the mount table ({error}), which shows where a lookup \
+                     would mount an automount point, so it looks up nothing"
+                ),
+                automount_point: None,
+            }],
+            ..Self::not_inspected()
         }
     }
 
@@ -170,7 +218,38 @@ impl InheritedSummary {
             entries,
             remote_linked: inventory.remote_linked_names(),
             unmatched_masks: inventory.unmatched_masks(persona),
+            not_read: inventory
+                .not_read
+                .iter()
+                .map(|not_read| NotReadEntry {
+                    path: not_read.path.display().to_string(),
+                    reason: not_read.reason.clone(),
+                    automount_point: not_read
+                        .automount_point
+                        .as_ref()
+                        .map(|point| point.display().to_string()),
+                })
+                .collect(),
         }
+    }
+
+    /// Add each lookup of `skipped` the guard did not make whose path is not
+    /// listed as not read yet: the inventory names every place it could not
+    /// read, so this only keeps a lookup a reader took for nothing from
+    /// passing unseen.
+    pub fn with_skipped(mut self, skipped: &[crate::filesystem::automount::Skipped]) -> Self {
+        for skip in skipped {
+            let path = skip.path.display().to_string();
+            if self.not_read.iter().any(|not_read| not_read.path == path) {
+                continue;
+            }
+            self.not_read.push(NotReadEntry {
+                path,
+                reason: skip.reason.sentence(&skip.path),
+                automount_point: skip.reason.point().map(|point| point.display().to_string()),
+            });
+        }
+        self
     }
 
     /// How many entries end in `status`.
@@ -248,66 +327,117 @@ impl ReadinessReport {
     }
 }
 
-/// Run the readiness check for the resolved configuration and options.
+/// A readiness check whose manager is built and whose hidden root the attach
+/// gate has judged, ready to run the checks.
+pub struct Readiness {
+    manager: NailsManager<RealFilesystem>,
+    env: RuntimeEnv,
+    config_path: PathBuf,
+    options: PreflightOptions,
+    refusal: Option<ErrorBody>,
+}
+
+/// Prepare the readiness check for the resolved configuration and options:
+/// build the manager with the NixOS target activation would pick and ask the
+/// attach gate about the hidden root. Nothing runs or is written yet.
 ///
-/// Builds the manager with the NixOS target activation would pick, assembles the
-/// same pre-flight registry (read-only to run; no staging happens here), runs it
-/// and gathers the whole readiness picture. `config_path` is the configuration
-/// file that was consulted, named in the report when it exists. An error means
-/// the checks could not be assembled; everything else is reported in the result.
-pub fn readiness(
+/// `config_path` is the configuration file that was consulted, named in the
+/// report when it exists.
+pub fn prepare(
     env: &RuntimeEnv,
     config_path: &Path,
     config: Config,
     options: &PreflightOptions,
-) -> Result<ReadinessReport> {
-    let overlay_only = options.overlay_only;
+) -> Readiness {
     let state_path = config.state_file_path.clone();
-    let manager = super::engine::build_nixos_manager(config, state_path, overlay_only, env);
-    // Only a NixOS host carries a config layer; the rendered report shows the
-    // NixOS-profile section on NixOS and hides it elsewhere.
-    let nixos_host = manager
-        .host_profile()
-        .is_some_and(|profile| profile.has_config_layer());
-
+    let manager = super::engine::build_nixos_manager(config, state_path, options.overlay_only, env);
     let refusal = attach_refusal(
         manager.filesystem(),
         &manager.config().hidden_volume_root,
         options,
     );
+    Readiness {
+        manager,
+        env: env.clone(),
+        config_path: config_path.to_path_buf(),
+        options: options.clone(),
+        refusal,
+    }
+}
 
-    let registry = manager.preflight_registry(options)?;
-    let (results, _) = registry.run_all_detailed(manager.filesystem());
-    let checks: Vec<CheckRow> = results
-        .iter()
-        .map(|(name, result)| CheckRow::from_result(name.clone(), result))
-        .collect();
+impl Readiness {
+    /// Why the attach gate refused the hidden root, as `activate` would report
+    /// it: what a front end says first, before the checks run and also when
+    /// [`run`](Self::run) cannot assemble them. The report carries it too.
+    pub fn refusal(&self) -> Option<&ErrorBody> {
+        self.refusal.as_ref()
+    }
 
-    let config = manager.config();
-    let config_summary = ConfigSummary {
-        config_file: config_path
-            .exists()
-            .then(|| config_path.display().to_string()),
-        hidden_volume_root: config.hidden_volume_root.display().to_string(),
-        state_file: config.state_file_path.display().to_string(),
-        log_path: config.log_path.display().to_string(),
-        persona_mode: config.persona.mode.as_str(),
-        minimum_space_mb: config.minimum_space_mb,
-    };
+    /// Assemble the same pre-flight registry activation would run (no staging
+    /// happens here; see [`crate::build_registry`]), run it and gather the
+    /// whole readiness picture. An error means the checks could not be
+    /// assembled; everything else is reported in the result.
+    pub fn run(self) -> Result<ReadinessReport> {
+        let Self {
+            manager,
+            env,
+            config_path,
+            options,
+            refusal,
+        } = self;
+        // Only a NixOS host carries a config layer; the rendered report shows
+        // the NixOS-profile section on NixOS and hides it elsewhere.
+        let nixos_host = manager
+            .host_profile()
+            .is_some_and(|profile| profile.has_config_layer());
 
-    let filesystems = decoy_filesystems(&config.hidden_volume_root);
-    let profile = profile_summary(
-        manager
-            .discover_host_target(overlay_only)
-            .unwrap_or(HostTarget::None),
-    );
-    let inherited = inherited_summary(config, manager.filesystem(), env);
+        let registry = manager.preflight_registry(&options)?;
+        // A caller watching the typed event stream (a window) sees each check
+        // the moment it ends, as activation reports them; with no event
+        // reporter installed this is the plain run.
+        let (results, _) = registry.run_all_detailed_with(manager.filesystem(), |name, result| {
+            crate::reporter::progress::check(
+                name,
+                crate::manager::preflight_runner::check_outcome(result),
+                result.message(),
+            );
+        });
+        let checks: Vec<CheckRow> = results
+            .iter()
+            .map(|(name, result)| CheckRow::from_result(name.clone(), result))
+            .collect();
 
-    let mut report =
-        ReadinessReport::finalize(checks, config_summary, filesystems, profile, inherited);
-    report.refusal = refusal;
-    report.nixos_host = nixos_host;
-    Ok(report)
+        let config = manager.config();
+        let config_summary = ConfigSummary {
+            config_file: config_path
+                .exists()
+                .then(|| config_path.display().to_string()),
+            hidden_volume_root: config.hidden_volume_root.display().to_string(),
+            state_file: config.state_file_path.display().to_string(),
+            log_path: config.log_path.display().to_string(),
+            persona_mode: config.persona.mode.as_str(),
+            minimum_space_mb: config.minimum_space_mb,
+        };
+
+        let filesystems = decoy_filesystems_on(
+            manager.filesystem(),
+            nails_teardown::mountinfo::read_mountinfo(),
+            &config.hidden_volume_root,
+            &crate::session::policy::device_present,
+        );
+        let profile = profile_summary(
+            manager
+                .discover_host_target(options.overlay_only)
+                .unwrap_or(HostTarget::None),
+        );
+        let inherited = inherited_summary(config, manager.filesystem(), &env);
+
+        let mut report =
+            ReadinessReport::finalize(checks, config_summary, filesystems, profile, inherited);
+        report.refusal = refusal;
+        report.nixos_host = nixos_host;
+        Ok(report)
+    }
 }
 
 /// The attach gate's refusal of the hidden root, as `activate` would report it,
@@ -322,28 +452,133 @@ fn attach_refusal<F: Filesystem>(
     } else {
         Allow::Nothing
     };
-    match crate::HiddenRoot::assess_allowing(fs, root, allow) {
+    // The root is looked up through the automount guard, as the hidden-volume
+    // row looks it up, so a root behind an automount point that nothing is
+    // mounted on yet is refused naming the point, and not mounted.
+    let guarded = crate::filesystem::automount::Guarded::new(
+        fs.clone(),
+        &crate::filesystem::automount::Snapshot::read(fs, Path::new("/")),
+    );
+    match crate::HiddenRoot::assess_allowing(&guarded, root, allow) {
         Ok(Assessment::Refused(refusal)) => {
             let exe = std::env::current_exe().ok();
-            Some(super::refusal::refusal_body(&refusal, exe.as_deref()))
+            let body = super::refusal::refusal_body(&refusal, exe.as_deref());
+            // `check` takes `--allow-decoy-storage`: the refusal it covers
+            // names it, as the hidden-volume row does.
+            Some(if Allow::DecoyStorage.covers(&refusal.kind) {
+                body.accepted_by(Allowable::DecoyStorage)
+            } else {
+                body
+            })
         }
         _ => None,
     }
 }
 
-/// What the fstab policy would do with each decoy filesystem.
-fn decoy_filesystems(hidden_root: &Path) -> Vec<String> {
-    use crate::session::{fstab, policy};
-    let text =
-        nails_teardown::whole_root::nextroot::read_in_root(Path::new("/"), Path::new("/etc/fstab"))
-            .unwrap_or_default();
-    let entries = fstab::parse_fstab(&String::from_utf8_lossy(&text));
-    let mounts = nails_teardown::mountinfo::read_mountinfo().unwrap_or_default();
-    policy::decide_all(&entries, &mounts, hidden_root)
+/// [`decoy_filesystems`] of the live decoy root `/`, with `mounts` the mount
+/// table as it was read and `present` telling whether a device is there: a
+/// table that cannot be read is named, never judged as an empty one.
+fn decoy_filesystems_on<F: Filesystem>(
+    fs: &F,
+    mounts: std::io::Result<Vec<MountEntry>>,
+    hidden_root: &Path,
+    present: crate::session::policy::Present<'_>,
+) -> Vec<String> {
+    match mounts {
+        Ok(mounts) => decoy_filesystems(
+            fs,
+            &crate::filesystem::automount::Snapshot::read(fs, Path::new("/")),
+            Path::new("/"),
+            &mounts,
+            hidden_root,
+            present,
+        ),
+        Err(error) => filesystems_without_mount_table(&error.to_string()),
+    }
+}
+
+/// What the report says of the decoy filesystems where the mount table
+/// cannot be read (`error`).
+fn filesystems_without_mount_table(error: &str) -> Vec<String> {
+    vec![format!(
+        "NAILS cannot tell how each decoy filesystem would be handled: NAILS cannot read the \
+         mount table ({error}), which shows where a lookup would mount an automount point, so \
+         it looks up nothing"
+    )]
+}
+
+/// What the fstab policy would do with each filesystem in the fstab of the
+/// decoy root at `root` (`/`, but in tests), its mount points resolved in that
+/// root as activation resolves them, given the decoy's mount table `mounts`,
+/// and with the decoy's mount, swap and automount units outside its fstab.
+/// `present` tells whether a device is there now. An entry the policy leaves
+/// as it is, such as the root itself, is not listed, and each other is listed
+/// as the hidden session keeps it off: a `noauto` line whose mount it skips in
+/// place of its mask as skipped, one whose mask yields to a unit file as left
+/// to it, and a skip it masks after all as masked
+/// ([`crate::session::policy::Decision::describe_kept`]).
+///
+/// Each lookup is asked of the automount guard by `snapshot` first, as the
+/// `fstab-policy` row asks it: what lies behind an automount point that
+/// nothing is mounted on yet is not looked up, and a line names it; without
+/// the mount table nothing is looked up. An fstab that cannot be read, as
+/// `fstab-policy` refuses it, gets a line of its own.
+fn decoy_filesystems<F: Filesystem>(
+    fs: &F,
+    snapshot: &std::sync::Arc<crate::filesystem::automount::Snapshot>,
+    root: &Path,
+    mounts: &[MountEntry],
+    hidden_root: &Path,
+    present: crate::session::policy::Present<'_>,
+) -> Vec<String> {
+    use crate::filesystem::automount::{Guarded, Lookup, unnamed};
+    use crate::session::{checks, fstab, mount_units, policy};
+    if let Some(error) = snapshot.unreadable() {
+        return filesystems_without_mount_table(error);
+    }
+    let guarded = Guarded::new(fs.clone(), snapshot);
+    let ask = |path: &Path, lookup: Lookup| guarded.ask(path, lookup);
+    let guard = mount_units::Guard(&ask);
+    let fstab = Path::new("/etc/fstab");
+    let read = match guard.ask(root, fstab, Lookup::Enters { follow: true }) {
+        Ok(_) => {
+            fstab::read_in_root(root).map_err(|e| crate::NailsError::io(root.join("etc/fstab"), e))
+        }
+        Err(e) => Err(e),
+    };
+    let mut unread = None;
+    let text = match read {
+        Ok(text) => text,
+        // A lookup the guard did not make is named from its ledger below.
+        Err(e) if e.not_looked_up().is_some() => Vec::new(),
+        Err(e) => {
+            unread = Some(format!(
+                "NAILS cannot tell how the filesystems in /etc/fstab would be handled: it \
+                 cannot be read ({e})"
+            ));
+            Vec::new()
+        }
+    };
+    let entries = fstab::parse_in_root_guarded(&text, root, Some(guard));
+    let mut decisions = policy::decide_all(&entries, mounts, hidden_root, present);
+    let run = root.join("run");
+    let dirs = mount_units::UnitDirs {
+        root,
+        run: &run,
+        guard: Some(guard),
+    };
+    let native = checks::decoy_units(dirs, &decisions, mounts, hidden_root);
+    decisions.extend(native);
+    let (kept, _) = mount_units::kept_off(dirs, &entries, &decisions, present);
+    let mut lines: Vec<String> = decisions
         .iter()
         .filter(|d| !matches!(d, policy::Decision::Leave { .. }))
-        .map(policy::Decision::describe)
-        .collect()
+        .map(|d| d.describe_kept(&kept.masks, &kept.skips))
+        .collect();
+    lines.extend(unread);
+    let named = lines.join("\n");
+    lines.extend(unnamed(&named, &guarded.skipped()));
+    lines
 }
 
 /// The NixOS profile summary for a build target.
@@ -390,296 +625,25 @@ pub fn profile_summary(target: HostTarget) -> ProfileSummary {
 /// target user cannot be resolved the inventory is reported as "not inspected"
 /// rather than surfaced as an error. In fresh-home mode only system-level
 /// inherited state is listed, matching what that mode actually carries over.
+/// The decoy is read through the automount guard, as the
+/// `inherited-autostart` row reads it; without the mount table nothing is
+/// looked up.
 fn inherited_summary<F: Filesystem>(config: &Config, fs: &F, env: &RuntimeEnv) -> InheritedSummary {
+    use crate::filesystem::automount::{Guarded, Snapshot};
     let Ok(user) = TargetUser::resolve_with(env) else {
         return InheritedSummary::not_inspected();
     };
 
+    let snapshot = Snapshot::read(fs, Path::new("/"));
+    if let Some(error) = snapshot.unreadable() {
+        return InheritedSummary::without_mount_table(error);
+    }
+    let guarded = Guarded::new(fs.clone(), &snapshot);
     let fresh_home = config.persona.mode == PersonaMode::FreshHome;
-    let inventory = collect_inherited_persona(fs, user.home(), &user.name, fresh_home);
-    InheritedSummary::from_inventory(&inventory, &config.persona)
+    let inventory = collect_inherited_persona(&guarded, user.home(), &user.name, fresh_home);
+    InheritedSummary::from_inventory(&inventory, &config.persona).with_skipped(&guarded.skipped())
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::platform::FakePlatform;
-    use crate::{MockFilesystem, NailsManager};
-    use std::path::PathBuf;
-
-    fn rows() -> Vec<CheckRow> {
-        vec![
-            CheckRow::from_result("a".into(), &CheckResult::Pass("ok".into())),
-            CheckRow::from_result("b".into(), &CheckResult::Warn("careful".into())),
-        ]
-    }
-
-    fn report(rows: Vec<CheckRow>) -> ReadinessReport {
-        ReadinessReport::finalize(
-            rows,
-            ConfigSummary {
-                config_file: None,
-                hidden_volume_root: "/mnt/data".into(),
-                state_file: "/mnt/data/state.json".into(),
-                log_path: "/mnt/data/logs".into(),
-                persona_mode: "shared-home",
-                minimum_space_mb: 500,
-            },
-            Vec::new(),
-            ProfileSummary {
-                mode: "none",
-                detail: None,
-            },
-            InheritedSummary::not_inspected(),
-        )
-    }
-
-    #[test]
-    fn finalize_counts_outcomes_and_sets_ready() {
-        let report = report(rows());
-        assert!(report.ready);
-        assert_eq!(report.summary.passed, 1);
-        assert_eq!(report.summary.warnings, 1);
-        assert_eq!(report.summary.failed, 0);
-    }
-
-    #[test]
-    fn a_failing_check_marks_the_report_not_ready() {
-        let mut rows = rows();
-        rows.push(CheckRow::from_result(
-            "c".into(),
-            &CheckResult::Fail {
-                message: "boom".into(),
-                remediation: Some("fix it".into()),
-            },
-        ));
-        let report = report(rows);
-        assert!(!report.ready);
-        assert_eq!(report.summary.failed, 1);
-    }
-
-    #[test]
-    fn a_skipped_check_is_tallied_on_its_own() {
-        let mut rows = rows();
-        rows.push(CheckRow::from_result(
-            "c".into(),
-            &CheckResult::Skipped("no hidden volume".into()),
-        ));
-        let report = report(rows);
-        assert!(report.ready);
-        assert_eq!(report.summary.skipped, 1);
-    }
-
-    #[test]
-    fn profile_summary_reports_each_target_kind() {
-        assert_eq!(
-            profile_summary(HostTarget::OverlayOnly).mode,
-            "overlay-only"
-        );
-        assert_eq!(profile_summary(HostTarget::None).mode, "none");
-        assert!(profile_summary(HostTarget::None).detail.is_none());
-
-        let explicit = profile_summary(HostTarget::ExplicitFlake("/cfg#host".into()));
-        assert_eq!(explicit.mode, "flake");
-        assert!(explicit.detail.unwrap().contains("/cfg#host"));
-
-        let flake = profile_summary(HostTarget::Flake(PathBuf::from("/mnt/vault/nixos")));
-        assert_eq!(flake.mode, "flake");
-        assert!(flake.detail.unwrap().contains("/mnt/vault/nixos"));
-
-        let decoy = profile_summary(HostTarget::DecoyFlake {
-            dir: PathBuf::from("/etc/nixos"),
-            hidden_volume_root: PathBuf::from("/mnt/vault"),
-        });
-        assert_eq!(decoy.mode, "refused");
-        let detail = decoy.detail.unwrap();
-        assert!(detail.contains("/etc/nixos is not built"), "{detail}");
-        assert!(detail.contains("nixos-build-target"), "{detail}");
-
-        let legacy = profile_summary(HostTarget::Legacy(PathBuf::from("/cfg/configuration.nix")));
-        assert_eq!(legacy.mode, "legacy");
-        assert!(legacy.detail.unwrap().contains("/cfg/configuration.nix"));
-    }
-
-    fn manager_on(fake: FakePlatform, nixos_flake: Option<&str>) -> NailsManager<MockFilesystem> {
-        let config = Config {
-            hidden_volume_root: PathBuf::from("/mnt/vault"),
-            nixos_flake: nixos_flake.map(str::to_string),
-            ..Config::default()
-        };
-        let mut manager = NailsManager::new(
-            MockFilesystem::new(),
-            config,
-            PathBuf::from("/mnt/vault/state.json"),
-        );
-        manager.set_fake_platform(fake);
-        manager
-    }
-
-    /// The summary is derived from the manager's platform-driven discovery: the
-    /// target the (fake) NixOS backend reports is what `check`/`--dry-run` shows.
-    #[test]
-    fn summary_follows_the_platform_discovery() {
-        let manager = manager_on(
-            FakePlatform::nixos()
-                .with_build_target(HostTarget::Legacy(PathBuf::from("/cfg/configuration.nix"))),
-            None,
-        );
-        assert_eq!(
-            profile_summary(manager.discover_host_target(false).unwrap()).mode,
-            "legacy"
-        );
-
-        let overlay_only = profile_summary(manager.discover_host_target(true).unwrap());
-        assert_eq!(overlay_only.mode, "overlay-only");
-        // 0.3 switches no system profile: overlay-only builds no hidden system.
-        assert_eq!(
-            overlay_only.line(),
-            "overlay-only: no hidden NixOS system is built; the session runs the decoy's own system"
-        );
-    }
-
-    /// A host without a config layer auto-discovers no profile switch, matching
-    /// activation, which wires no builder there.
-    #[test]
-    fn summary_is_none_on_a_host_without_a_config_layer() {
-        let manager = manager_on(FakePlatform::fhs(), None);
-        let profile = profile_summary(manager.discover_host_target(false).unwrap());
-        assert_eq!(profile.mode, "none");
-        assert_eq!(profile.detail, None);
-        assert_eq!(profile.line(), "no hidden NixOS build target");
-    }
-
-    /// An explicit flake is the operator's own choice and is reported on every
-    /// host, exactly as before discovery moved behind the platform.
-    #[test]
-    fn summary_reports_an_explicit_flake_on_any_host() {
-        let manager = manager_on(FakePlatform::fhs(), Some("/cfg#host"));
-        let profile = profile_summary(manager.discover_host_target(false).unwrap());
-        assert_eq!(profile.mode, "flake");
-    }
-
-    #[test]
-    fn decoy_filesystems_never_list_the_left_alone_entries() {
-        for line in decoy_filesystems(Path::new("/mnt/data")) {
-            assert!(!line.contains("left as is"), "{line}");
-        }
-    }
-
-    /// `count` tallies exactly the entries whose status matches the one asked
-    /// for; the human `check` summary relies on it to report, for instance, how
-    /// many inherited components are ignored.
-    #[test]
-    fn count_tallies_entries_by_matching_status() {
-        // Two ignored, one for review, none masked.
-        let statuses = [
-            EntryStatus::Ignored,
-            EntryStatus::Ignored,
-            EntryStatus::Review,
-        ];
-        let entries: Vec<InheritedEntry> = statuses
-            .into_iter()
-            .enumerate()
-            .map(|(i, status)| InheritedEntry {
-                name: format!("entry-{i}"),
-                source: "user-autostart",
-                remote_linked: false,
-                maskable: true,
-                origin: "added",
-                status: status.as_str(),
-            })
-            .collect();
-        let summary = InheritedSummary {
-            inspected: true,
-            entries,
-            remote_linked: Vec::new(),
-            unmatched_masks: Vec::new(),
-        };
-
-        // The real matching count is returned (not a fixed 0 or 1), and it
-        // counts the entries that match the status, not those that differ.
-        assert_eq!(summary.count(EntryStatus::Ignored), 2);
-        assert_eq!(summary.count(EntryStatus::Review), 1);
-        assert_eq!(summary.count(EntryStatus::Masked), 0);
-    }
-
-    /// The attach gate's refusal is surfaced into the report's `refusal`: a root
-    /// the gate rejects (here, one that does not exist) yields the gate's own
-    /// error body, with its stable code and message, not `None`. Without
-    /// `--allow-decoy-storage`, a `Missing` refusal is never downgraded.
-    #[test]
-    fn attach_refusal_surfaces_a_refused_root() {
-        let fs = MockFilesystem::new();
-        let options = PreflightOptions::default();
-        assert!(!options.allow_decoy_storage);
-
-        let body = attach_refusal(&fs, Path::new("/mnt/vault"), &options)
-            .expect("the gate refuses a root that does not exist, so a body must be returned");
-        assert_eq!(body.code, "not_separate_volume");
-        assert!(
-            body.message.contains("does not exist"),
-            "message should name the missing-root reason: {}",
-            body.message
-        );
-    }
-
-    /// Every line `decoy_filesystems` reports is a real, structured decision
-    /// description of the `"<path>: <verb>"` shape `Decision::describe` produces:
-    /// never an empty string and never a bare token. This holds for whatever the
-    /// host's fstab and mounts yield, so it pins the contract without depending on
-    /// a particular host layout.
-    #[test]
-    fn decoy_filesystems_lines_are_structured_descriptions() {
-        for line in decoy_filesystems(Path::new("/mnt/data")) {
-            assert!(!line.is_empty(), "a decision description is never empty");
-            assert!(
-                line.contains(": "),
-                "every line is a `<path>: <verb>` describe() line, got {line:?}"
-            );
-        }
-    }
-
-    /// `inherited_summary` honours the persona mode: in shared-home the decoy's
-    /// enabled *user* units carry into the hidden session and are listed, while
-    /// fresh-home replaces the home and drops them. The `mode == FreshHome` test
-    /// is exactly what decides this, so flipping it empties the user-unit list.
-    #[test]
-    fn inherited_summary_lists_user_units_in_shared_home_mode() {
-        // Resolve the same operator `inherited_summary` will, through the real
-        // passwd database, by pointing resolution at uid 0 (root exists on every
-        // host). The mock filesystem supplies the inherited state under its home.
-        let env = RuntimeEnv::empty().with_target_uid("0");
-        let user = TargetUser::resolve_with(&env)
-            .expect("uid 0 resolves against the passwd database on any host");
-
-        let fs = MockFilesystem::new();
-        let user_dir = user.home().join(".config/systemd/user");
-        let wants = user_dir.join("default.target.wants");
-        fs.mock_set_directory_contents(&user_dir, vec![wants.clone()]);
-        fs.mock_set_directory_contents(&wants, vec![wants.join("syncthing.service")]);
-
-        let shared_home = Config {
-            persona: PersonaConfig {
-                mode: PersonaMode::SharedHome,
-                ..PersonaConfig::default()
-            },
-            ..Config::default()
-        };
-        let summary = inherited_summary(&shared_home, &fs, &env);
-        assert!(
-            summary.inspected,
-            "the operator resolved, so it is inspected"
-        );
-        let user_units: Vec<&str> = summary
-            .entries
-            .iter()
-            .filter(|entry| entry.source == "user-unit")
-            .map(|entry| entry.name.as_str())
-            .collect();
-        assert_eq!(
-            user_units,
-            vec!["syncthing.service"],
-            "shared-home inherits the decoy's enabled user units"
-        );
-    }
-}
+#[path = "readiness_tests.rs"]
+mod tests;

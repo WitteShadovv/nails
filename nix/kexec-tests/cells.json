@@ -1,0 +1,366 @@
+{
+  "cmdline": "efi=noruntime erst_disable init_on_free=1 sysctl.kernel.kexec_load_disabled=1 nohibernate raid=noautodetect luks=no fstab=no systemd.gpt_auto=0 systemd.restore_state=0 pstore.backend=none panic=0 oops=panic intel_iommu=on iommu.passthrough=0 iommu.strict=1 module_blacklist=nvidia,nvidia_drm,nvidia_modeset,nvidia_uvm,nouveau,firmware_attributes_class,gsmi",
+  "output": "console=ttyS0",
+  "init": "/nix/var/nix/profiles/system/init",
+  "hook": "/etc/systemd/system-shutdown/nails-power-off",
+  "session": "5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a",
+  "modules": {
+    "virtio-blk": [
+      "virtio_pci",
+      "virtio_blk"
+    ],
+    "nvme": [
+      "nvme"
+    ],
+    "virtio-scsi": [
+      "virtio_pci",
+      "virtio_scsi",
+      "sd_mod"
+    ],
+    "sd": [
+      "sdhci_pci",
+      "mmc_block"
+    ],
+    "usb": [
+      "xhci_pci",
+      "usb_storage",
+      "sd_mod"
+    ],
+    "crypt": [
+      "cbc",
+      "aes_generic|aes",
+      "dm_mod",
+      "dm_crypt",
+      "xts"
+    ],
+    "crypt-luks2-serpent": [
+      "cbc",
+      "aes_generic|aes",
+      "dm_mod",
+      "dm_crypt",
+      "xts",
+      "serpent_generic",
+      "serpent_sse2_x86_64",
+      "serpent_avx_x86_64",
+      "serpent_avx2"
+    ],
+    "fs": [
+      "crc32c_generic|crc32c_cryptoapi",
+      "ext4"
+    ],
+    "first": [
+      "zram"
+    ]
+  },
+  "cells": {
+    "kexec-fence-f1": {
+      "kernel": "lts",
+      "stack": "luks2",
+      "drives": [
+        {
+          "id": "hidden",
+          "disk": "shared",
+          "bus": "virtio-blk",
+          "serial": "hidden",
+          "hidden": true
+        }
+      ],
+      "breach": true,
+      "required": [
+        "hidden-partition",
+        "decoy-partition",
+        "decoy-mknod",
+        "decoy-mount",
+        "decoy-swapon",
+        "decoy-discard",
+        "blacklist-nouveau",
+        "blacklist-firmware-attributes",
+        "blacklist-gsmi",
+        "blacklist-vmd",
+        "blacklist-nvme",
+        "nvme-controllers",
+        "nvme-module",
+        "poweroff-job-timeout",
+        "stop-timeout",
+        "lid-docked",
+        "timers-masked",
+        "timers-active",
+        "systemctl-kexec"
+      ]
+    },
+    "kexec-fence-f2": {
+      "kernel": "newest",
+      "stack": "plain",
+      "drives": [
+        {
+          "id": "hidden",
+          "disk": "whole",
+          "bus": "nvme",
+          "serial": "hidden",
+          "hidden": true
+        }
+      ],
+      "breach": false,
+      "required": [
+        "hidden-disk-read",
+        "hidden-disk-write",
+        "d0",
+        "nvme-controllers",
+        "nvme-module",
+        "nvme-io-passthru",
+        "nvme-admin-passthru"
+      ]
+    },
+    "kexec-fence-f3": {
+      "kernel": "lts",
+      "stack": "luks2",
+      "drives": [
+        {
+          "id": "hidden",
+          "disk": "shared",
+          "bus": "nvme",
+          "serial": "hidden",
+          "hidden": true
+        }
+      ],
+      "breach": true,
+      "required": [
+        "hidden-disk-read",
+        "hidden-partition",
+        "decoy-partition",
+        "decoy-swapon",
+        "nvme-io-passthru",
+        "nvme-admin-passthru",
+        "nvme-controllers",
+        "nvme-module",
+        "blacklist-vmd"
+      ]
+    },
+    "kexec-fence-f4": {
+      "kernel": "newest",
+      "stack": "luks1",
+      "drives": [
+        {
+          "id": "hidden",
+          "disk": "shared",
+          "bus": "virtio-blk",
+          "serial": "hidden",
+          "hidden": true
+        },
+        {
+          "id": "decoy",
+          "disk": "decoy",
+          "bus": "virtio-scsi",
+          "serial": "decoy",
+          "hidden": false,
+          "early": true
+        },
+        {
+          "id": "late",
+          "disk": "decoy",
+          "bus": "usb",
+          "serial": "late",
+          "hidden": false
+        }
+      ],
+      "breach": true,
+      "required": [
+        "other-disk",
+        "sg-node",
+        "sg-write",
+        "sd-sgio-write",
+        "late-disk",
+        "late-node"
+      ]
+    },
+    "kexec-fence-f5": {
+      "kernel": "newest",
+      "stack": "luks2",
+      "drives": [
+        {
+          "id": "hidden",
+          "disk": "shared",
+          "bus": "sd",
+          "serial": "",
+          "hidden": true
+        }
+      ],
+      "breach": true,
+      "required": [
+        "hidden-partition",
+        "decoy-partition",
+        "decoy-swapon"
+      ]
+    },
+    "kexec-fence-f6": {
+      "kernel": "lts",
+      "stack": "luks2",
+      "drives": [
+        {
+          "id": "hidden",
+          "disk": "shared",
+          "bus": "usb",
+          "serial": "hidden",
+          "hidden": true
+        },
+        {
+          "id": "decoy",
+          "disk": "decoy",
+          "bus": "nvme",
+          "serial": "decoy",
+          "hidden": false
+        }
+      ],
+      "breach": true,
+      "required": [
+        "hidden-disk-read",
+        "hidden-disk-write",
+        "hidden-partition",
+        "hidden-sg",
+        "decoy-nvme-unbound",
+        "blacklist-nvme",
+        "nvme-controllers",
+        "nvme-module"
+      ]
+    },
+    "kexec-fence-f7": {
+      "kernel": "newest",
+      "stack": "luks2-serpent",
+      "cpu": "qemu64",
+      "drives": [
+        {
+          "id": "hidden",
+          "disk": "shared",
+          "bus": "virtio-blk",
+          "serial": "hidden",
+          "hidden": true
+        }
+      ],
+      "breach": true,
+      "required": [
+        "hidden-partition",
+        "decoy-partition",
+        "root"
+      ]
+    }
+  },
+  "stops": {
+    "kexec-fence-w1": {
+      "like": "kexec-fence-f1",
+      "stop": "no-hidden-disk",
+      "drives": [
+        {
+          "id": "decoy",
+          "disk": "decoy",
+          "bus": "virtio-blk",
+          "serial": "decoy",
+          "hidden": false
+        }
+      ]
+    },
+    "kexec-fence-w2": {
+      "like": "kexec-fence-f1",
+      "stop": "wrong-first-bytes"
+    },
+    "kexec-fence-w3": {
+      "like": "kexec-fence-f1",
+      "stop": "truncated-conf"
+    },
+    "kexec-fence-w4": {
+      "like": "kexec-fence-f1",
+      "stop": "dm-create-word",
+      "words": [
+        "dm-mod.create=stray"
+      ]
+    },
+    "kexec-fence-w5": {
+      "like": "kexec-fence-f1",
+      "stop": "extra-word",
+      "words": [
+        "nails.extra=1"
+      ]
+    },
+    "kexec-fence-w6": {
+      "like": "kexec-fence-f1",
+      "stop": "stray-dm"
+    },
+    "kexec-fence-w7": {
+      "like": "kexec-fence-f1",
+      "stop": "no-init",
+      "end": "panic"
+    },
+    "kexec-fence-w8": {
+      "like": "kexec-fence-f1",
+      "stop": "whole-disk-on-partitioned"
+    },
+    "kexec-fence-w9": {
+      "like": "kexec-fence-f3",
+      "stop": "two-nvme-controllers",
+      "drives": [
+        {
+          "id": "hidden",
+          "disk": "shared",
+          "bus": "nvme",
+          "serial": "hidden",
+          "hidden": true
+        },
+        {
+          "id": "decoy",
+          "disk": "decoy",
+          "bus": "nvme",
+          "serial": "decoy",
+          "hidden": false
+        }
+      ]
+    }
+  },
+  "ends": {
+    "kexec-fence-e1": {
+      "like": "kexec-fence-f1",
+      "end": "end-poweroff"
+    },
+    "kexec-fence-e2": {
+      "like": "kexec-fence-f1",
+      "end": "end-reboot"
+    },
+    "kexec-fence-e3": {
+      "like": "kexec-fence-f1",
+      "end": "end-kexec"
+    },
+    "kexec-fence-e4": {
+      "like": "kexec-fence-f1",
+      "end": "end-halt"
+    },
+    "kexec-fence-e5": {
+      "like": "kexec-fence-f1",
+      "end": "end-ctrl-alt-del"
+    },
+    "kexec-fence-e6": {
+      "like": "kexec-fence-f1",
+      "end": "end-soft-reboot"
+    },
+    "kexec-fence-e7": {
+      "like": "kexec-fence-f1",
+      "end": "end-reboot-force"
+    },
+    "kexec-fence-e8": {
+      "like": "kexec-fence-f1",
+      "end": "end-kexec-force"
+    },
+    "kexec-fence-e9": {
+      "like": "kexec-fence-f1",
+      "end": "end-halt-force"
+    },
+    "kexec-fence-e10": {
+      "like": "kexec-fence-f1",
+      "end": "end-poweroff-hung",
+      "jobs": true
+    }
+  },
+  "flows": {
+    "kexec-flow-f1": { "stack": "luks2", "kernel": "lts", "traffic": false },
+    "kexec-flow-h1": { "stack": "luks2", "kernel": "lts", "traffic": true },
+    "kexec-flow-p1": { "stack": "luks2", "kernel": "lts", "traffic": false, "off": true },
+    "kexec-flow-s1": { "stack": "luks2", "kernel": "lts", "traffic": false, "session": true }
+  }
+}

@@ -1,0 +1,132 @@
+# The kexec preview
+
+`nails-kexec` is an unreleased preview of an entry by kexec, built from the
+crates `nails-kexec`, `nails-enter`, `nails-fence` and `nails-init`. No release
+contains it, and it makes no safety claim: what NAILS claims is in the
+[threat model](threat-model.md), which describes the released tool only.
+
+It is built with `nix build .#nails-kexec` (and `.#nails-init`, the program it
+boots). [docs/architecture.md](architecture.md) shows where the crates sit.
+
+## How the entry ends
+
+`activate` asks once, closes the volume and puts the volume's keys into the RAM
+disk of the kernel it loads. From there it ends in one of three ways.
+
+- **A refusal, up to the final load.** `activate` overwrites the RAM disk and
+  stops. The running system keeps running, with the volume closed. (Should a
+  kernel be loaded then that does not unload, it powers off instead.)
+- **The restart into the loaded kernel.**
+- **A power-off, from the final load on.** While it loads, the running kernel
+  copies the RAM disk into memory of its own, and it frees that memory as it
+  is: when the load fails, and when the kernel is unloaded. Nothing `activate`
+  can do wipes it. So once the final load has begun there is no way back to the
+  running system. A failed load, a signal, a network card that does not let go,
+  a guard that is gone, a restart that logind refuses: each powers the computer
+  off at once, after a sync of at most a second, with no orderly shutdown and
+  with nothing printed first. Only when that power-off fails does `activate`
+  unload the kernel and say why, and that the computer must be switched off by
+  hand.
+
+The power-off has a price. Unsaved work in the running system is lost, and its
+file systems replay their journals at its next start, which dates an abrupt
+stop. Nothing records why the computer went off: no trace may go to the running
+system's disk, and the volume is closed. That is why everything that can be
+known refuses before the question or right after it. And on a computer where a
+network card needs more than the guard's ten seconds to let go, every attempt
+ends in a power-off.
+
+A second process, the guard, watches the restart. It stops watching when the
+shutdown that boots the kernel does not come within ten seconds of its start,
+for one because `activate` was killed, when a SIGTERM reaches it before that
+shutdown, and when the shutdown is cancelled after logind took it. Then, with
+the kernel loaded or when it cannot tell, the guard powers the computer off.
+With no kernel loaded it ends. It unloads a kernel only when its power-off
+failed. `activate --cancel` unloads a kernel that is still loaded and powers off
+too: it may be one an entry left behind. With no kernel loaded it does nothing.
+When it cannot tell whether a kernel is loaded (`/sys/kernel/kexec_loaded` does
+not read 0 or 1), it unloads nothing and does not power off: it refuses, and
+says to power off with `emergency` if an entry stopped halfway.
+
+What would stop the restart and can be known before, `activate` refuses before
+the keys are formed. Before its question it refuses a program that blocks a
+shutdown, a masked or missing `kexec.target` or `systemd-kexec.service`, a
+container or another process namespace, and a systemd unit that stops when the
+shell ends. Right after the answer, while the volume is still open, and once
+more after the close, before the keys are formed, it asks logind again for a
+program that blocks a shutdown and for a shutdown or a sleep that is under way.
+
+Start `activate` from a login on a console or over ssh, or from a terminal
+window that runs in a scope of its own. `activate` refuses to run in a systemd
+service, which stops when its terminal closes or its shell ends: under
+`systemd-run -t`, for one, and under `run0` where `run0` opens no login session
+(no `pam_systemd` in its PAM stack, or `--slice` or `--slice-inherit`, which
+skip the session). A terminal that runs inside a compositor's service is
+refused too, though it would have worked.
+`systemd-run --scope <program> activate` runs it in a scope of its own from
+anywhere. In a login session (a console, ssh, `machinectl shell`, `run0` with
+`pam_systemd` and without `--slice`) the login rule applies: where logind is
+set to end a login's programs when the login ends (`KillUserProcesses`,
+`KillOnlyUsers`, `KillExcludeUsers`), `activate` refuses in such a login.
+
+The interrupt key (`Ctrl-C`) stops `activate` at its next step: before the
+final load as a refusal, from it on as a power-off. The quit key (`Ctrl-\`)
+does nothing.
+
+### What this does not cover
+
+- `activate` killed (SIGKILL, the out-of-memory killer) between the close and
+  the end of the final load. The keys are then in memory the kernel frees as it
+  is, and the guard sees no loaded kernel. Only a running kernel that clears
+  freed memory (`init_on_free=1` on its command line) wipes them, and not a
+  compressed copy in a zram swap.
+- One kill that takes `activate` and the guard together after the load, as a
+  kill of their control group does (systemd-oomd, `systemctl kill`). The kernel
+  stays loaded, and the next restart would boot it. `activate --cancel` or
+  `emergency` powers off. A later `activate` refuses and says so.
+- The guard killed after `activate`'s last look at it, and a restart that then
+  comes to nothing. The kernel stays loaded, as above.
+- A restart into the loaded kernel that fails at its last step. systemd then
+  restarts the computer plainly, and a restart does not clear memory.
+- A shutdown that somebody else starts in the last moment before the restart is
+  asked for. The guard takes it for the entry's own.
+- A power-off that does not happen. `activate` then unloads the kernel and says
+  to switch the computer off by hand. A power-off that hangs in the kernel
+  needs the power button.
+- A trial kernel left loaded by a kill during the trial load. It holds no key.
+
+## Its tests
+
+- The unit tests of the four crates: `cargo test -p nails-kexec -p nails-enter
+  -p nails-fence -p nails-init`.
+- `nails-core/tests/core_crate_rules.rs`: the rules of the core crates (their
+  dependencies, their `unsafe` code, their code-line budgets, the shapes their
+  code may not use, the one NVMe command they send), the pinned refusal
+  identifiers of `nails-kexec` and `nails-enter`, and a check of their texts
+  against a list of denied words. That text check covers the string literals of
+  `nails-enter` and `nails-kexec`. The kept checks print the texts of
+  `nails-core`, which go to the operator's terminal only on a refusal or a
+  warning. `nails-core/tests/crate_graph.rs`: the
+  crates' place in the dependency graph.
+- `nails-fence/tests/kernel_facts.rs`: kernel facts that need root, run by
+  CI's `fence-kernel` job.
+- The kexec harness in [`nix/kexec-tests`](../nix/kexec-tests/README.md): the
+  fence lane's cells, which boot the hidden kernel into `nails-init`, and the
+  flow cells, which run `nails-kexec activate` on a decoy NixOS, each under a
+  strict oracle on the host. `python3 -m ci.kexec run <cell>` runs one, and
+  `.github/workflows/kexec.yml` runs the lane in CI. Every flow cell with an
+  entry first runs `activate` straight from a service, where it must refuse up
+  front, and with signals at its question, where the interrupt key must cancel
+  and the quit key and the terminal's hangup and stop keys must do nothing; and
+  its guard must leave within 15 s of the reboot call, at the shutdown's
+  SIGTERM. The cell `kexec-flow-p1` ends two boots in the decoy's own
+  power-off: `activate` killed right after the final load, where the guard
+  powers off, and logind's refusal after the load, where `activate` powers off
+  within ten seconds with nothing printed first.
+- Two endings stay with the unit tests of `nails-kexec`, since the harness
+  cannot place them without a hook in the binary or a race: a signal during the
+  close or between the load and the reboot call (the close takes under a tenth
+  of a second, that stretch tens of milliseconds; the tests of `finish` pin all
+  three of its cancel checks), and the guard killed before `activate`'s last
+  look at it (one killed after that look lets the entry go through; the tests
+  run the real start and look against a stand-in guard, killed and stopped).

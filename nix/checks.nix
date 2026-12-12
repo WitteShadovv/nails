@@ -7,6 +7,7 @@
   nails,
   e2eMetadata,
   distroImages,
+  kexecTests,
 }:
 let
   inherit (pkgs) lib;
@@ -52,11 +53,38 @@ let
   # with no VM built. The Debian and Ubuntu derivations are evaluated but not
   # rebuilt, which is what keeps them byte-identical across this change.
   distroImagesJson = pkgs.writeText "distro-images.json" (builtins.toJSON distroImages);
+
+  # The derivation path of every piece of the kexec harness: the hidden
+  # systems and their images, each cell's configuration, initrd and disks,
+  # and the driver of each fence-lane test. Writing them forces the
+  # evaluation of every piece, of each cell's test and of the smoke test, so
+  # a broken expression fails here with nothing built. The paths
+  # carry no context: no derivation is a dependency of the check.
+  kexecHarness =
+    let
+      drv = d: builtins.unsafeDiscardStringContext d.drvPath;
+      inherit (kexecTests) hidden cells;
+    in
+    {
+      hidden = lib.mapAttrs (_: h: {
+        toplevel = drv h.toplevel;
+        image = drv h.image;
+      }) hidden;
+      cells = lib.mapAttrs (_: cell: {
+        initrd = drv cell.initrd;
+        conf = drv cell.conf;
+        images = lib.mapAttrs (_: builtins.unsafeDiscardStringContext) cell.images;
+      }) cells;
+      fence = lib.mapAttrs (_: test: drv test.driver) kexecTests.fence;
+      smoke = drv kexecTests.smoke.driver;
+    };
 in
 {
   distro-images = pkgs.runCommandLocal "distro-images" { } ''
     cp ${distroImagesJson} "$out"
   '';
+
+  kexec-harness = pkgs.writeText "kexec-harness.json" (builtins.toJSON kexecHarness);
 
   nixfmt = lint "nixfmt" {
     files = nixFiles;
@@ -113,6 +141,31 @@ in
     '';
   };
 
+  # The copy of Slint's winit backend in gui/patches is the crate crates.io
+  # publishes plus the project's patch, byte for byte. The crate is a
+  # fixed-output fetch by the checksum gui/patches/i-slint-backend-winit.sha256
+  # records, so it is either that crate or no build at all, and the check
+  # needs no network once the store holds it. `just vet gui` builds this
+  # check, so the gui-vet job gates on it.
+  gui-patches =
+    let
+      published = lib.splitString "  " (
+        lib.removeSuffix "\n" (builtins.readFile (root + "/gui/patches/i-slint-backend-winit.sha256"))
+      );
+      crate = pkgs.fetchurl {
+        url = "https://static.crates.io/crates/i-slint-backend-winit/${lib.elemAt published 1}";
+        sha256 = lib.elemAt published 0;
+      };
+    in
+    lint "gui-patches" {
+      files = fs.unions [
+        (root + "/gui/patches")
+        (root + "/scripts/check-gui-patches.sh")
+      ];
+      tools = [ ];
+      script = "bash scripts/check-gui-patches.sh ${crate}";
+    };
+
   # Offline: the build sandbox has no network, and online audits would make
   # the result depend on the GitHub API. The audit policy and the findings
   # that predate this check live in .github/zizmor.yml.
@@ -127,7 +180,7 @@ in
   # unrelated edits.
   nails-source = pkgs.runCommandLocal "nails-source" { } ''
     actual=$(cd ${nails.src} && LC_ALL=C ls -A)
-    expected=$(printf '%s\n' .cargo Cargo.lock Cargo.toml nails-api nails-base nails-cli nails-core nails-forensics nails-oracle nails-platform nails-session nails-teardown rust-toolchain.toml)
+    expected=$(printf '%s\n' .cargo Cargo.lock Cargo.toml nails-api nails-base nails-cli nails-core nails-enter nails-fence nails-forensics nails-init nails-kexec nails-oracle nails-platform nails-session nails-teardown rust-toolchain.toml)
     if [ "$actual" != "$expected" ]; then
       printf 'nails source holds:\n%s\nexpected exactly:\n%s\n' "$actual" "$expected" >&2
       exit 1
@@ -135,13 +188,36 @@ in
     touch "$out"
   '';
 
-  # The released binary must carry none of the test-only hook strings: the
+  # The kexec preview's crates define no cargo feature: the nails-init that a
+  # test builds is the one the RAM disk runs, with nothing a feature could
+  # switch on in one build and off in the other.
+  kexec-hygiene =
+    let
+      crates = [
+        "nails-enter"
+        "nails-fence"
+        "nails-init"
+        "nails-kexec"
+      ];
+      featured = lib.filter (crate: (lib.importTOML (root + "/${crate}/Cargo.toml")) ? features) crates;
+    in
+    pkgs.runCommandLocal "kexec-hygiene" { } ''
+      featured='${lib.concatStringsSep " " featured}'
+      if [ -n "$featured" ]; then
+        echo "these kexec crates define cargo features: $featured" >&2
+        exit 1
+      fi
+      touch "$out"
+    '';
+
+  # The released binary must carry none of the test-only hook strings (the
   # test-detection env vars, the reboot/systemctl path overrides, the
   # unsafe-ops opt-in, the build-directory heuristic or the backdoor
-  # exemption. They compile only under the non-default `test-hooks` feature,
-  # which the release build never enables; this asserts it over the shipped
-  # artifact (the `nails-e2e` package carries them on purpose and is not
-  # checked here).
+  # exemption), which compile only under the non-default `test-hooks` feature,
+  # and no window helper or launcher, which compile only under the non-default
+  # `gui` feature. The release build enables neither; this asserts it over the
+  # shipped artifact (the `nails-e2e` package carries the hooks on purpose and
+  # is not checked here).
   nails-release-hygiene = pkgs.runCommandLocal "nails-release-hygiene" { } ''
     forbidden='NAILS_TEST_|NAILS_SYSTEMCTL_PATH|NAILS_REBOOT_PATH|NAILS_SYSTEMD_RUN_PATH|NAILS_UNSAFE_REAL_OPS|/target/debug|/target/release|llvm-cov-target|backdoor'
     if LC_ALL=C grep -a -E -q "$forbidden" ${nails}/bin/nails; then
@@ -149,6 +225,19 @@ in
       LC_ALL=C grep -a -E -o "$forbidden" ${nails}/bin/nails | sort -u >&2 || true
       exit 1
     fi
+    # The window's root helper and its launcher are built only with the `gui`
+    # feature, which the release build never enables: the shipped binary must
+    # refuse both commands as unknown ones (a usage error, exit 2) without
+    # reading its stdin.
+    for command in "helper --stdio" "gui"; do
+      status=0
+      # shellcheck disable=SC2086
+      ${nails}/bin/nails --no-log-file $command < /dev/null > /dev/null 2>&1 || status=$?
+      if [ "$status" != 2 ]; then
+        echo "release binary did not refuse '$command' (exit $status, expected 2)" >&2
+        exit 1
+      fi
+    done
     touch "$out"
   '';
 
@@ -158,31 +247,60 @@ in
   # once the forensics runners that still fail ruff are removed.
   #
   # The suite also reads the repository data its tooling validates, so the
-  # fileset carries those inputs: deny.toml (the advisory-ignore config),
-  # docs/ci.md plus .github/workflows (the workflow-documentation check), and
-  # the E2E metadata sources the shard planner's tests scan (default.nix, the
-  # tests tree and the checked-in weights) and the helper library and batched
-  # scenarios the E2E synchronisation lint scans. git is a tool because
-  # changes.py shells out to it and its tests build throwaway repositories.
+  # fileset carries those inputs: deny.toml and gui/deny.toml (the
+  # advisory-ignore configs), docs/ci.md plus .github/workflows (the
+  # workflow-documentation check), the root Cargo.toml (the workspace members
+  # the path filters must cover), the justfile (the in-diff mutation lane's
+  # plan must list with the cargo-mutants options its shards test with, its
+  # shards take their time box, and the kani recipe must judge what Kani
+  # reports as its docs say), and the E2E metadata sources the shard
+  # planner's tests scan (default.nix, the tests tree and the checked-in
+  # weights) and the helper library and batched scenarios the E2E
+  # synchronisation lint scans, the distribution tier, whose Nix files say
+  # what the path filter of distro-e2e.yml must cover, and the kexec lane's
+  # cells, which ci/kexec.py plans from. git is a tool because
+  # changes.py shells out to it and its tests (those of distro-e2e.yml's choice
+  # of suites too) build throwaway repositories, e2fsprogs and btrfs-progs
+  # because the oracle's free-space planting is tested on ext4 and btrfs images
+  # it makes and checks, util-linux, sleuthkit and dosfstools because the
+  # oracle's choice of how to compare each partition of a disk is tested on GPT
+  # disk images it builds, jq because the tests run the script of ci.yml's
+  # gate job, which reads the results of the jobs with it, and the oracle's
+  # merge of the controls a producer of images planted, and gawk because
+  # the row flip of the distribution tier's test-only build that admits a
+  # family (nix/distro-tests/lib/admit-row.awk) is tested on the family table
+  # itself, nails-platform's family.rs.
   ci-python = lint "ci-python" {
     files = fs.unions [
       ../ci
       ../pyproject.toml
       ../deny.toml
+      ../gui/deny.toml
+      ../Cargo.toml
+      ../justfile
       ../docs/ci.md
       ../.github/workflows
-      ./distro-tests/images.json
+      ./distro-tests
       ./e2e-tests/default.nix
       ./e2e-tests/lib
       ./e2e-tests/tests
       ./e2e-tests/scenarios
       ./e2e-tests/shard-durations.json
+      ./kexec-tests/cells.json
+      ../nails-platform/src/platform/family.rs
     ];
     tools = [
       python
       pkgs.ruff
       pkgs.mypy
+      pkgs.gawk
       pkgs.git
+      pkgs.e2fsprogs
+      pkgs.btrfs-progs
+      pkgs.util-linux
+      pkgs.sleuthkit
+      pkgs.dosfstools
+      pkgs.jq
     ];
     script = ''
       # ruff and mypy write their caches under HOME; the copied source is the
@@ -245,15 +363,57 @@ in
     '';
   };
 
-  # The portable smoke suite's host-side helpers (nix/distro-tests/py), lint
+  # The kexec harness's host-side package (nix/kexec-tests/py): the strict
+  # verdict, the window over a run's drives, the attack table, the sweep's
+  # judge, the cells and the build-time scripts, unit-tested, linted and
+  # typed with no VM. It imports the block-write oracle's core from
+  # nix/e2e-tests/py, so that package is an input too, read and never
+  # changed, and its configuration writer is checked against nails-fence's
+  # golden file and its table of crypt parameters taken and refused.
+  kexec-helpers = lint "kexec-helpers" {
+    files = fs.unions [
+      ./kexec-tests/py
+      ./kexec-tests/layout.json
+      ./kexec-tests/cells.json
+      ./e2e-tests/py
+      ../nails-fence/tests/fixtures/nails.conf
+      ../nails-fence/tests/fixtures/crypt-params.txt
+      ../pyproject.toml
+    ];
+    tools = [
+      python
+      pkgs.ruff
+      pkgs.mypy
+    ];
+    script = ''
+      export HOME="$PWD"
+      PYTHONPATH=nix/e2e-tests/py python3 -m unittest discover \
+        -s nix/kexec-tests/py/tests -t nix/kexec-tests/py
+      ruff check nix/kexec-tests/py
+      MYPYPATH=nix/e2e-tests/py:nix/kexec-tests/py mypy \
+        nix/kexec-tests/py/nails_kexec nix/kexec-tests/py/tests
+    '';
+  };
+
+  # The distribution scenarios' host-side helpers (nix/distro-tests/py), lint
   # and unit-tested without a VM, the same fast lane as e2e-helpers. The smoke
-  # scenario loads distro_checks on the driver; this proves the pure layout
-  # rules it depends on -- the mount-aware canary uppers, the boot-filesystem
-  # read-back and the overlay feature-option check -- stay correct, linted and
-  # typed on every `nix flake check`, not only when a distro VM test runs.
+  # and refusal scenarios load distro_checks on the driver; this proves the pure
+  # rules they depend on -- the smoke scenario's mount-aware canary uppers,
+  # boot-filesystem read-back and overlay feature-option check, its swap and
+  # residue-baseline expectations and the btrfs logical scan
+  # (btrfs_scan), and the refusal scenario's listings, change comparison and
+  # journal search -- stay correct,
+  # linted and typed on every `nix flake check`, not only when a distro VM test
+  # runs. The probes load probe_facts the same way, for their queries and for the
+  # reading of their output into the fixture record, and the committed probe
+  # fixtures are checked against that record. The access-time scenarios load
+  # access_times to judge the reads, and run atime_walk in the guest. The
+  # scenarios that end a hidden session load power_off to follow its power-off
+  # with QEMU paused and to boot the kept disk again.
   distro-checks = lint "distro-checks" {
     files = fs.unions [
       ./distro-tests/py
+      ./distro-tests/probe
       ../pyproject.toml
     ];
     tools = [
@@ -266,8 +426,27 @@ in
       python3 -m unittest discover -s nix/distro-tests/py/tests -t nix/distro-tests/py
       ruff check nix/distro-tests/py
       MYPYPATH=nix/distro-tests/py mypy \
+        nix/distro-tests/py/access_times.py \
+        nix/distro-tests/py/arch_gate.py \
+        nix/distro-tests/py/atime_walk.py \
+        nix/distro-tests/py/btrfs_controls.py \
+        nix/distro-tests/py/btrfs_scan.py \
         nix/distro-tests/py/distro_checks.py \
-        nix/distro-tests/py/tests/test_distro_checks.py
+        nix/distro-tests/py/fedora_gate.py \
+        nix/distro-tests/py/fedora_rpms.py \
+        nix/distro-tests/py/power_off.py \
+        nix/distro-tests/py/probe_facts.py \
+        nix/distro-tests/py/selinux_gate.py \
+        nix/distro-tests/py/tests/test_access_times.py \
+        nix/distro-tests/py/tests/test_arch_gate.py \
+        nix/distro-tests/py/tests/test_btrfs_controls.py \
+        nix/distro-tests/py/tests/test_btrfs_scan.py \
+        nix/distro-tests/py/tests/test_distro_checks.py \
+        nix/distro-tests/py/tests/test_fedora_gate.py \
+        nix/distro-tests/py/tests/test_fedora_rpms.py \
+        nix/distro-tests/py/tests/test_power_off.py \
+        nix/distro-tests/py/tests/test_probe_facts.py \
+        nix/distro-tests/py/tests/test_selinux_gate.py
     '';
   };
 

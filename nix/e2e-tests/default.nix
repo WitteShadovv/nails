@@ -160,8 +160,21 @@ let
   # restarts (nails_e2e.store_image): a useNixStoreImage VM otherwise packs its
   # whole closure again on every start, which cost the forensic tests about 80 s
   # per power cycle. Machines without a store image are left unchanged.
+  #
+  # It also installs the block-write oracle on every machine
+  # (nails_e2e.blockwrites): QEMU counts the writes to the decoy disk from the
+  # trigger of a switch into the hidden root until the session ends, and the
+  # closing step reports them with its verdicts (report mode: it fails no
+  # test).
   vmStartedPrelude = ''
+    from nails_e2e import blockwrites as _nails_blockwrites
     from nails_e2e.store_image import cache_store_image as _nails_cache_store_image
+
+    _NAILS_ORACLE_TOOLS = {
+        "qemu_img": "${pkgs.qemu_test}/bin/qemu-img",
+        "debugfs": "${pkgs.e2fsprogs}/bin/debugfs",
+        "sfdisk": "${pkgs.util-linux}/bin/sfdisk",
+    }
 
     _nails_vm_started = False
 
@@ -180,10 +193,12 @@ let
     for _nails_machine in machines:
         _nails_track_start(_nails_machine)
         _nails_cache_store_image(_nails_machine)
+        _nails_blockwrites.install(_nails_machine, _NAILS_ORACLE_TOOLS)
   '';
 
   vmStartedAssert = ''
     assert _nails_vm_started, "testScript never started a VM"
+    _nails_blockwrites.finish(machines)
   '';
 
   # The wrapper keeps the original's formal arguments: the test framework
@@ -284,7 +299,7 @@ let
         "preflight-checks" # preflight-nixos-build-target and three more
         "session-interrupted-entry"
         "session-fstab-policy"
-        "session-decoy-mount-table" # deactivate's way back with a store on the root disk
+        "session-decoy-mount-table" # a session and its power-off with a store on the root disk
       ]
     )
   );
@@ -297,6 +312,11 @@ let
     init = namesWithTag "init";
     security = namesWithTag "security";
     performance = namesWithTag "performance";
+    # Tests that record what software outside NAILS does. They are leaf
+    # tests like any other, in `all`, but the affected selection of a pull
+    # request leaves them out (see e2e.yml): they run on pushes, nightly and
+    # with the `full-e2e` label.
+    heavy = namesWithTag "heavy";
     preflight = namesWithTag "preflight";
     nixos = namesWithTag "nixos";
     session = namesWithTag "session";

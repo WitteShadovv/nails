@@ -18,7 +18,7 @@ Work in progress for the current release line.
   and runs the same whole-root session, with the hidden configuration in the upper's `/etc` instead
   of a NixOS build.
 - **Safer activation, deactivation and recovery.** Reduce partial-failure cases during activation
-  and the way back, tighten handling of a lost hidden volume, and improve recovery when an
+  and at the end of a session, tighten handling of a lost hidden volume, and improve recovery when an
   operation is interrupted or the operator falls back to `nails emergency` / `nails recover`.
 - **Stronger post-deactivation verification.** Widen `nails verify` coverage for common host-side
   artifacts and keep its output explicit about what was and was not checked, without implying broader
@@ -31,12 +31,12 @@ Work in progress for the current release line.
 
 Planned once the current line is stable.
 
-- **Fedora backend.** A validated backend for the Fedora family, covering its usr-merge layout
-  and dnf/rpm package-drift scanning. It ships only after the attach gate refuses a hidden root on
-  the decoy's own storage (a subvolume, a bind of a folder, a volume in its volume group): Fedora's
-  default btrfs layout makes a subvolume of the decoy an easy mistake.
+- **Fedora desktops and hardware.** Fedora 44 and 45 run in their Cloud edition, tested in virtual
+  machines. The Workstation and KDE Plasma Desktop editions warn until a test of a graphical
+  session on them passes and so do its first-run counters, the steps a first run takes held to
+  their budgets, and Fedora's support stays provisional until a run on real hardware has passed.
 - **Arch backend.** A validated backend for Arch and close derivatives, with pacman-based drift
-  scanning. Like Fedora, it ships after the attach gate's decoy-storage refusal. The platform
+  scanning, admitted once its own admission gate passes. The platform
   layer is built so a new distribution is a backend plus a detection-table entry, not a rewrite.
 - **aarch64 support.** Build, test and release the binary for 64-bit ARM alongside x86-64, and
   exercise it in the E2E suite.
@@ -46,7 +46,7 @@ Planned once the current line is stable.
 Longer-horizon work and open questions, not yet scheduled.
 
 - **Memory forensics.** Study and harden against RAM-resident traces of a hidden session. The
-  open items (RAM after the way back, crash-dump channels, swap enabled mid-session) are tracked
+  open items (RAM after the power-off, crash-dump channels, swap enabled mid-session) are tracked
   in [#5](https://github.com/WitteShadovv/nails/issues/5).
 - **Cross-backend evaluation.** Extend the disk-image leak checks and the VM/container smoke tiers so
   every supported distribution is exercised end-to-end, with adding a distribution being one

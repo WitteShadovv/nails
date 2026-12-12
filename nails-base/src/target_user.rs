@@ -15,8 +15,13 @@
 //! [`TargetUser`] centralises that decision so every subsystem agrees on who the
 //! operator is. Resolution order, highest priority first:
 //!
-//! 1. `NAILS_TARGET_UID` — forwarded across the detached `systemd-run` boundary.
-//! 2. `SUDO_UID`, `PKEXEC_UID`, `DOAS_UID` — set by the privilege-escalation tool.
+//! 1. `NAILS_TARGET_UID` — set by NAILS itself, as root, for a process it starts
+//!    on the operator's behalf: forwarded across the detached `systemd-run`
+//!    boundary, and given by `nails gui` to the window's helper.
+//! 2. `PKEXEC_UID`, `SUDO_UID`, `DOAS_UID` — set by the privilege-escalation tool.
+//!    `PKEXEC_UID` comes first because pkexec of polkit 127 and later sets
+//!    `SUDO_UID` and `SUDO_GID` too: where both are set, pkexec started this
+//!    process, and `PKEXEC_UID` names the account that asked it to.
 //! 3. `NAILS_TARGET_USER`, `SUDO_USER`, `DOAS_USER` — the name-based equivalents.
 //! 4. The owner of the active graphical session on seat0, via logind.
 //!
@@ -29,13 +34,16 @@
 //! not a per-user group, so the old `chown user:user` assumption was wrong.
 //! Callers now have the real gid to `chown` with.
 //!
-//! # musl / NSS limitation
+//! # Local accounts only
 //!
-//! The static musl build resolves only local `/etc/passwd` entries; it does not
-//! consult NSS, so network-directory (LDAP/SSSD) accounts will not resolve, and
-//! neither will the logind fallback for them. This is acceptable for the
-//! single-operator threat model but is noted at the call sites that run under
-//! the musl build.
+//! The passwd database is the local `/etc/passwd`, read with `O_NOATIME` so
+//! that a check or an activation leaves its access time alone, and nothing
+//! else. The static musl build's `getpwuid` and `getpwnam` consult no NSS
+//! either, but ask nscd (`/var/run/nscd/socket`) for an account the file
+//! lacks; this reader does not, so an account only nscd resolves, like other
+//! network-directory (LDAP/SSSD) accounts, will not resolve, and neither will
+//! the logind fallback for it. This is acceptable for the single-operator
+//! threat model, which requires the operator's account in `/etc/passwd`.
 
 use crate::constants::{ENV_TARGET_UID, ENV_TARGET_USER};
 use crate::{NailsError, Result};
@@ -45,13 +53,15 @@ use std::path::{Path, PathBuf};
 // — and nowhere else in the crate — is what lets every other module drop its
 // bespoke lookup and defer to this one resolver.
 const ENV_SUDO_UID: &str = "SUDO_UID";
-const ENV_PKEXEC_UID: &str = "PKEXEC_UID";
+/// The variable pkexec names the account that asked it with: the one a
+/// process takes as the sign that pkexec started it.
+pub const ENV_PKEXEC_UID: &str = "PKEXEC_UID";
 const ENV_DOAS_UID: &str = "DOAS_UID";
 const ENV_SUDO_USER: &str = "SUDO_USER";
 const ENV_DOAS_USER: &str = "DOAS_USER";
 
 /// UID environment sources, highest priority first.
-const UID_ENV_SOURCES: &[&str] = &[ENV_TARGET_UID, ENV_SUDO_UID, ENV_PKEXEC_UID, ENV_DOAS_UID];
+const UID_ENV_SOURCES: &[&str] = &[ENV_TARGET_UID, ENV_PKEXEC_UID, ENV_SUDO_UID, ENV_DOAS_UID];
 
 /// Username environment sources, highest priority first.
 const NAME_ENV_SOURCES: &[&str] = &[ENV_TARGET_USER, ENV_SUDO_USER, ENV_DOAS_USER];
@@ -192,7 +202,7 @@ where
     }
 
     Err(NailsError::InvalidState(
-        "Could not determine the target user: none of NAILS_TARGET_UID, SUDO_UID, PKEXEC_UID, \
+        "Could not determine the target user: none of NAILS_TARGET_UID, PKEXEC_UID, SUDO_UID, \
          DOAS_UID, NAILS_TARGET_USER, SUDO_USER or DOAS_USER resolved to a passwd entry, and no \
          active seat0 session was found. Set NAILS_TARGET_UID or NAILS_TARGET_USER to the \
          operator's account."
@@ -233,34 +243,75 @@ pub(crate) trait SessionOwnerSource {
     fn seat0_active_uid(&self) -> Option<u32>;
 }
 
+/// The passwd database NAILS reads: the local `/etc/passwd` and nothing else.
+const PASSWD_FILE: &str = "/etc/passwd";
+
+/// The local passwd database, read with `O_NOATIME`
+/// ([`open_noatime`](crate::filesystem::real::open_noatime)). musl's
+/// `getpwuid` and `getpwnam` read the same file, but with a plain open, which
+/// on a decoy root mounted `relatime` can set its access time to the moment
+/// of a check or an activation, and ask nscd for an account the file lacks,
+/// which this reader does not.
 struct SystemPasswd;
 
-impl PasswdSource for SystemPasswd {
-    fn by_uid(&self, uid: u32) -> Option<PasswdEntry> {
-        nix::unistd::User::from_uid(nix::unistd::Uid::from_raw(uid))
-            .ok()
-            .flatten()
-            .map(PasswdEntry::from)
-    }
-
-    fn by_name(&self, name: &str) -> Option<PasswdEntry> {
-        nix::unistd::User::from_name(name)
-            .ok()
-            .flatten()
-            .map(PasswdEntry::from)
+impl SystemPasswd {
+    /// Every entry of the file, in order; none when it cannot be read.
+    fn entries() -> Vec<PasswdEntry> {
+        use crate::filesystem::real::{OpenKind, open_noatime};
+        use std::io::Read;
+        let mut content = Vec::new();
+        let read = open_noatime(Path::new(PASSWD_FILE), OpenKind::File)
+            .map(std::fs::File::from)
+            .and_then(|mut file| file.read_to_end(&mut content));
+        if read.is_err() {
+            return Vec::new();
+        }
+        parse_passwd(&content)
     }
 }
 
-impl From<nix::unistd::User> for PasswdEntry {
-    fn from(user: nix::unistd::User) -> Self {
-        Self {
-            uid: user.uid.as_raw(),
-            gid: user.gid.as_raw(),
-            name: user.name,
-            dir: user.dir,
-            shell: user.shell,
-        }
+impl PasswdSource for SystemPasswd {
+    fn by_uid(&self, uid: u32) -> Option<PasswdEntry> {
+        Self::entries().into_iter().find(|entry| entry.uid == uid)
     }
+
+    fn by_name(&self, name: &str) -> Option<PasswdEntry> {
+        Self::entries().into_iter().find(|entry| entry.name == name)
+    }
+}
+
+/// The entries of a passwd file, in order, as musl reads them: seven fields
+/// split by `:`, a numeric uid and gid. A line that is not such an entry (a
+/// comment, a NIS `+` or `-` line, a broken one) is skipped.
+fn parse_passwd(content: &[u8]) -> Vec<PasswdEntry> {
+    use std::os::unix::ffi::OsStrExt;
+    content
+        .split(|&byte| byte == b'\n')
+        .filter_map(|line| {
+            let fields: Vec<&[u8]> = line.split(|&byte| byte == b':').collect();
+            let [name, _, uid, gid, _, dir, shell] = fields.as_slice() else {
+                return None;
+            };
+            let name = std::str::from_utf8(name).ok()?;
+            if name.is_empty() || name.starts_with(['+', '-', '#']) {
+                return None;
+            }
+            let number = |field: &[u8]| std::str::from_utf8(field).ok()?.parse::<u32>().ok();
+            Some(PasswdEntry {
+                uid: number(uid)?,
+                gid: number(gid)?,
+                name: name.to_string(),
+                dir: PathBuf::from(std::ffi::OsStr::from_bytes(dir)),
+                shell: PathBuf::from(std::ffi::OsStr::from_bytes(shell)),
+            })
+        })
+        .collect()
+}
+
+/// The home of the account `uid` in the local passwd database, read without
+/// updating its access time.
+pub fn home_of_uid(uid: u32) -> Option<PathBuf> {
+    SystemPasswd.by_uid(uid).map(|entry| entry.dir)
 }
 
 struct SystemSessionOwner;

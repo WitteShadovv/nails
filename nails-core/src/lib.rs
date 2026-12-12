@@ -8,7 +8,7 @@
 //! whole-root overlay.
 //!
 //! This crate holds the orchestration that needs every area at once: the
-//! manager (enter, leave, recover, reset-upper), the pre-flight registry and
+//! manager (enter, leave, recover, discard), the pre-flight registry and
 //! the checks that read several areas, and `status`. It re-exports every
 //! module of the library crates below it under its own name, so a front end
 //! talks to one library:
@@ -49,8 +49,8 @@ nails_base::unit_test_mode!();
 pub(crate) use nails_base::runtime_safety;
 pub use nails_base::{
     artifacts, blockdev, cancel, catalog, constants, crypttab, error, filesystem, fstab,
-    hidden_root, logging, naming, next_step, notification, output, process, reporter, runtime_env,
-    state, target_user, timing, verbosity,
+    hidden_root, logging, naming, next_step, notification, output, packages, process, reporter,
+    runtime_env, state, target_user, time, timing, verbosity,
 };
 
 // Configuration module: the base crate's, plus the manager-building test
@@ -126,7 +126,8 @@ pub use target_user::TargetUser;
 
 // Persona inventory exports
 pub use persona::{
-    EntryStatus, InheritedSource, PersonaEntry, PersonaInventory, collect_inherited_persona,
+    EntryStatus, InheritedSource, NotRead, PersonaEntry, PersonaInventory,
+    collect_inherited_persona,
 };
 
 // State management exports
@@ -193,6 +194,6 @@ mod tests {
     fn test_workspace_version_exists() {
         // Verify workspace version is accessible
         let version = env!("CARGO_PKG_VERSION");
-        assert_eq!(version, "0.3.0-rc.3");
+        assert_eq!(version, "0.4.0-rc.1");
     }
 }

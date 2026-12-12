@@ -1,0 +1,51 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://nails.local/schemas/discard.schema.json",
+  "title": "NAILS discard --json",
+  "description": "Machine-readable discard envelope (contract version 2): one document with schema_version, command, ok, and either data (the hidden upper removed for a path) or error. The envelope frame, the data and the error body are strict. ok is true only when the exit code is 0 or 9. A declined prompt, or Ctrl+C at it, is the shared cancel shape: the error `cancelled`, no data, exit 130. An internal error is the error `internal_error`, exit 1.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "command", "ok"],
+  "properties": {
+    "schema_version": { "const": 2 },
+    "command": { "const": "discard" },
+    "ok": { "type": "boolean" },
+    "data": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["target", "removed"],
+      "properties": {
+        "target": {
+          "description": "The path whose hidden copy was discarded.",
+          "type": "string",
+          "pattern": "^/"
+        },
+        "removed": {
+          "description": "The directories removed from the hidden volume; empty when there was nothing to discard.",
+          "type": "array",
+          "items": { "type": "string", "pattern": "^/" }
+        }
+      }
+    },
+    "error": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["code", "message", "next"],
+      "properties": {
+        "code": { "type": "string", "minLength": 1 },
+        "message": { "type": "string", "minLength": 1 },
+        "next": {
+          "type": ["object", "null"],
+          "additionalProperties": false,
+          "required": ["command"],
+          "properties": { "command": { "type": "string", "minLength": 1 } }
+        },
+        "allowable": {
+          "description": "The override that accepts this refusal for one run: decoy_storage for this command's --allow-decoy-storage, named when it refuses a hidden root on this computer's own storage or on a disk that a program serves (nbd, ublk); absent for every other refusal.",
+          "type": "string",
+          "enum": ["decoy_storage"]
+        }
+      }
+    }
+  }
+}

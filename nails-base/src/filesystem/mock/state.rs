@@ -2,12 +2,40 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 use super::super::{MountSource, ProcessMatch};
-use chrono::{DateTime, Utc};
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 pub(super) const DEFAULT_MOCK_FREE_SPACE_BYTES: u64 = 1 << 40;
+
+/// One kind of lookup of the mock that
+/// [`mock_fail_only`](MockFilesystem::mock_fail_only) makes fail alone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum MockLookup {
+    /// [`Filesystem::path_exists`](crate::Filesystem::path_exists).
+    PathExists,
+    /// [`Filesystem::is_directory`](crate::Filesystem::is_directory).
+    IsDirectory,
+    /// [`Filesystem::is_regular_file`](crate::Filesystem::is_regular_file).
+    IsRegularFile,
+    /// [`Filesystem::is_symlink`](crate::Filesystem::is_symlink).
+    IsSymlink,
+    /// [`Filesystem::canonicalize`](crate::Filesystem::canonicalize).
+    Canonicalize,
+    /// The reads of a file's text or bytes.
+    Read,
+}
+
+/// How a lookup that [`mock_fail_only`](MockFilesystem::mock_fail_only)
+/// makes fail fails.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MockFailure {
+    /// With an I/O error of this kind, naming the path.
+    Io(std::io::ErrorKind),
+    /// As a lookup the automount guard does not make, since it would mount
+    /// this automount point: one set up after the lookups made before it.
+    NotLookedUp(PathBuf),
+}
 
 /// Path metadata for MockFilesystem
 #[derive(Debug, Clone)]
@@ -15,6 +43,10 @@ pub(super) struct PathInfo {
     pub(super) exists: bool,
     pub(super) is_directory: bool,
     pub(super) is_symlink: bool,
+    /// An overlayfs whiteout (a 0:0 character device).
+    pub(super) is_whiteout: bool,
+    /// Another block or character device node.
+    pub(super) is_device: bool,
     pub(super) is_readable: bool,
     pub(super) is_writable: bool,
     pub(super) free_space: u64,
@@ -27,6 +59,8 @@ impl Default for PathInfo {
             exists: false,
             is_directory: false,
             is_symlink: false,
+            is_whiteout: false,
+            is_device: false,
             is_readable: true,
             is_writable: true,
             free_space: DEFAULT_MOCK_FREE_SPACE_BYTES,
@@ -73,6 +107,15 @@ pub enum MockOp {
     },
 }
 
+/// What `mount_root` says of each path set, or the kind of the error it
+/// gives there.
+type MountRoots =
+    HashMap<PathBuf, std::result::Result<crate::filesystem::MountRoot, std::io::ErrorKind>>;
+
+/// What `record_lock_holder` says of each path set: the holder of a
+/// conflicting lock, none, or the kind of the error it gives there.
+type RecordLocks = HashMap<PathBuf, std::result::Result<Option<i32>, std::io::ErrorKind>>;
+
 /// Mock filesystem for testing (no root privileges required)
 ///
 /// Uses in-memory state tracking to simulate filesystem operations.
@@ -109,10 +152,25 @@ pub struct MockFilesystem {
     /// Mounts [`Filesystem::is_mount_read_only`](crate::Filesystem::is_mount_read_only) reports read-only.
     pub(super) read_only_mounts: Arc<Mutex<HashSet<PathBuf>>>,
     pub(super) paths: Arc<Mutex<HashMap<PathBuf, PathInfo>>>,
+    /// Lookups that fail, set with
+    /// [`mock_set_lookup_error`](Self::mock_set_lookup_error): a read of one
+    /// of these paths, or of a path below one, fails with an error of its
+    /// kind.
+    pub(super) lookup_errors: Arc<Mutex<HashMap<PathBuf, std::io::ErrorKind>>>,
+    /// Every path a read looked up, in order
+    /// ([`mock_lookups`](Self::mock_lookups)), each with whether the read
+    /// follows a link at its end ([`mock_reached`](Self::mock_reached)).
+    pub(super) lookups: Arc<Mutex<Vec<(PathBuf, bool)>>>,
+    /// Lookups that fail alone, set with
+    /// [`mock_fail_only`](Self::mock_fail_only), each by its path and kind.
+    pub(super) failures_only: Arc<Mutex<HashMap<(PathBuf, MockLookup), MockFailure>>>,
     /// Paths whose `is_mounted` check fails, mapped to the error message to
     /// return. Lets tests exercise the status command's handling of an
     /// unreadable mount table without a bespoke fake filesystem.
     pub(super) is_mounted_errors: Arc<Mutex<HashMap<PathBuf, String>>>,
+    /// Mount points whose [`mount_source`](crate::Filesystem::mount_source)
+    /// fails, mapped to the error message to return.
+    pub(super) mount_source_errors: Arc<Mutex<HashMap<PathBuf, String>>>,
     /// Explicit classified process matches returned by
     /// [`Filesystem::nails_process_matches`](crate::Filesystem::nails_process_matches).
     /// Empty when unset.
@@ -121,6 +179,14 @@ pub struct MockFilesystem {
     /// reports as unreadable (permission denied) rather than walking.
     pub(super) unreadable_dirs: Arc<Mutex<HashSet<PathBuf>>>,
     pub(super) file_contents: Arc<Mutex<HashMap<PathBuf, String>>>,
+    /// Files that hold bytes rather than text, which
+    /// [`Filesystem::read_file_bytes`](crate::Filesystem::read_file_bytes)
+    /// gives and text reads refuse.
+    pub(super) file_bytes: Arc<Mutex<HashMap<PathBuf, Vec<u8>>>>,
+    /// What [`Filesystem::mount_root`](crate::Filesystem::mount_root)
+    /// says of a path that is no link, or the kind of the error it gives; a
+    /// path not here is one of which the kernel does not say.
+    pub(super) mount_roots: Arc<Mutex<MountRoots>>,
     #[allow(clippy::type_complexity)]
     pub(super) files_with_pattern: Arc<Mutex<HashMap<(PathBuf, String), Vec<PathBuf>>>>,
     /// Device, dm name and label backing a mount point, keyed by mount point.
@@ -132,17 +198,32 @@ pub struct MockFilesystem {
     /// and only reads as unattached when a test maps it onto `/`'s id with
     /// [`mock_set_device_id`](Self::mock_set_device_id).
     pub(super) device_ids: Arc<Mutex<HashMap<PathBuf, u64>>>,
-    /// Backing-file devices reported by
-    /// [`Filesystem::loop_backing_device`](crate::Filesystem::loop_backing_device),
-    /// keyed by loop device node. An unset node cannot be read.
-    pub(super) loop_backing_devices: Arc<Mutex<HashMap<PathBuf, u64>>>,
+    /// Answers of [`Filesystem::inode`](crate::Filesystem::inode) a test set,
+    /// keyed by path: an inode, or the kind of error the lookup fails with. An
+    /// unset path that exists gets a per-path distinct inode (see
+    /// [`MockFilesystem::inode_impl`]), and one that does not, none.
+    pub(super) inodes: Arc<Mutex<HashMap<PathBuf, std::result::Result<u64, std::io::ErrorKind>>>>,
+    /// Answers of
+    /// [`Filesystem::record_lock_holder`](crate::Filesystem::record_lock_holder)
+    /// a test set, keyed by path: the holder of a conflicting lock, none, or
+    /// the kind of error the query fails with. An unset regular file has no
+    /// holder, and any other unset path cannot be opened.
+    pub(super) record_locks: Arc<Mutex<RecordLocks>>,
+    /// The loop driver's records reported by
+    /// [`Filesystem::loop_record`](crate::Filesystem::loop_record), keyed by
+    /// loop device node. An unset node cannot be read.
+    pub(super) loop_records: Arc<Mutex<HashMap<PathBuf, crate::filesystem::LoopRecord>>>,
     pub(super) written_files: Arc<Mutex<HashMap<PathBuf, String>>>,
     pub(super) remove_should_fail: Arc<Mutex<HashSet<PathBuf>>>,
     pub(super) directory_contents: Arc<Mutex<HashMap<PathBuf, Vec<PathBuf>>>>,
     pub(super) write_should_fail: Arc<Mutex<HashSet<PathBuf>>>,
     pub(super) rename_should_fail: Arc<Mutex<HashSet<PathBuf>>>,
     pub(super) explicit_file_sizes: Arc<Mutex<HashSet<PathBuf>>>,
-    pub(super) modified_times: Arc<Mutex<HashMap<PathBuf, DateTime<Utc>>>>,
+    pub(super) modified_times: Arc<Mutex<HashMap<PathBuf, std::time::SystemTime>>>,
+    /// The status change times reported by
+    /// [`Filesystem::change_time`](crate::Filesystem::change_time), keyed
+    /// by path. An unset path reads as changed at the epoch.
+    pub(super) change_times: Arc<Mutex<HashMap<PathBuf, std::time::SystemTime>>>,
     pub(super) permissions: Arc<Mutex<HashMap<PathBuf, u32>>>,
     pub(super) permissions_should_fail: Arc<Mutex<HashSet<PathBuf>>>,
     /// Numeric `(uid, gid)` ownership recorded by `write_user_file`, so tests can
@@ -183,14 +264,22 @@ impl MockFilesystem {
             block_devices_hidden: Arc::new(Mutex::new(false)),
             read_only_mounts: Arc::new(Mutex::new(HashSet::new())),
             paths: Arc::new(Mutex::new(HashMap::new())),
+            lookup_errors: Arc::new(Mutex::new(HashMap::new())),
+            lookups: Arc::new(Mutex::new(Vec::new())),
+            failures_only: Arc::new(Mutex::new(HashMap::new())),
             is_mounted_errors: Arc::new(Mutex::new(HashMap::new())),
+            mount_source_errors: Arc::new(Mutex::new(HashMap::new())),
             nails_process_matches: Arc::new(Mutex::new(None)),
             unreadable_dirs: Arc::new(Mutex::new(HashSet::new())),
             file_contents: Arc::new(Mutex::new(HashMap::new())),
+            file_bytes: Arc::new(Mutex::new(HashMap::new())),
+            mount_roots: Arc::new(Mutex::new(HashMap::new())),
             files_with_pattern: Arc::new(Mutex::new(HashMap::new())),
             mount_sources: Arc::new(Mutex::new(HashMap::new())),
             device_ids: Arc::new(Mutex::new(HashMap::new())),
-            loop_backing_devices: Arc::new(Mutex::new(HashMap::new())),
+            inodes: Arc::new(Mutex::new(HashMap::new())),
+            record_locks: Arc::new(Mutex::new(HashMap::new())),
+            loop_records: Arc::new(Mutex::new(HashMap::new())),
             written_files: Arc::new(Mutex::new(HashMap::new())),
             remove_should_fail: Arc::new(Mutex::new(HashSet::new())),
             directory_contents: Arc::new(Mutex::new(HashMap::new())),
@@ -198,6 +287,7 @@ impl MockFilesystem {
             rename_should_fail: Arc::new(Mutex::new(HashSet::new())),
             explicit_file_sizes: Arc::new(Mutex::new(HashSet::new())),
             modified_times: Arc::new(Mutex::new(HashMap::new())),
+            change_times: Arc::new(Mutex::new(HashMap::new())),
             permissions: Arc::new(Mutex::new(HashMap::new())),
             permissions_should_fail: Arc::new(Mutex::new(HashSet::new())),
             owners: Arc::new(Mutex::new(HashMap::new())),
@@ -249,7 +339,23 @@ impl MockFilesystem {
             .lock()
             .expect("MockFilesystem mutex poisoned")
             .clear();
+        self.lookup_errors
+            .lock()
+            .expect("MockFilesystem mutex poisoned")
+            .clear();
+        self.lookups
+            .lock()
+            .expect("MockFilesystem mutex poisoned")
+            .clear();
+        self.failures_only
+            .lock()
+            .expect("MockFilesystem mutex poisoned")
+            .clear();
         self.is_mounted_errors
+            .lock()
+            .expect("MockFilesystem mutex poisoned")
+            .clear();
+        self.mount_source_errors
             .lock()
             .expect("MockFilesystem mutex poisoned")
             .clear();
@@ -261,7 +367,15 @@ impl MockFilesystem {
             .lock()
             .expect("MockFilesystem mutex poisoned")
             .clear();
-        self.loop_backing_devices
+        self.inodes
+            .lock()
+            .expect("MockFilesystem mutex poisoned")
+            .clear();
+        self.record_locks
+            .lock()
+            .expect("MockFilesystem mutex poisoned")
+            .clear();
+        self.loop_records
             .lock()
             .expect("MockFilesystem mutex poisoned")
             .clear();
@@ -290,6 +404,10 @@ impl MockFilesystem {
             .expect("MockFilesystem mutex poisoned")
             .clear();
         self.modified_times
+            .lock()
+            .expect("MockFilesystem mutex poisoned")
+            .clear();
+        self.change_times
             .lock()
             .expect("MockFilesystem mutex poisoned")
             .clear();

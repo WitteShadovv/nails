@@ -5,22 +5,55 @@
 
 use super::RealFilesystem;
 use super::noatime::EntryType;
-use crate::filesystem::{DiskUsage, Filesystem, PatternScan};
+use crate::filesystem::{DiskUsage, Filesystem, MountRoot, PatternScan};
 use crate::{IoResultExt, NailsError, Result};
 use std::path::{Path, PathBuf};
 
+mod record_lock;
 mod secure_delete;
 mod user_write;
 
+pub(super) use record_lock::record_lock_holder;
 pub(super) use secure_delete::{secure_delete, secure_delete_dir_all};
 pub(super) use user_write::write_user_file;
 
+/// Whether a lookup that failed with `error` says that nothing is there: no
+/// entry on the way (`ENOENT`), or a component on the way that is no
+/// directory (`ENOTDIR`), below which nothing can be.
+fn nothing_there(error: &std::io::Error) -> bool {
+    matches!(
+        error.kind(),
+        std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+    )
+}
+
+/// What a lookup of `path` that read `metadata` answers: `is` of what it
+/// found, no where nothing is there, and an error naming `path` for any other
+/// failure.
+fn looked_up(
+    path: &Path,
+    metadata: std::io::Result<std::fs::Metadata>,
+    is: impl FnOnce(&std::fs::Metadata) -> bool,
+) -> Result<bool> {
+    match metadata {
+        Ok(metadata) => Ok(is(&metadata)),
+        Err(error) if nothing_there(&error) => Ok(false),
+        Err(error) => Err(NailsError::io(path, error)),
+    }
+}
+
 pub(super) fn path_exists(path: &Path) -> Result<bool> {
-    Ok(path.exists())
+    looked_up(path, std::fs::metadata(path), |_| true)
 }
 
 pub(super) fn is_directory(path: &Path) -> Result<bool> {
-    Ok(path.is_dir())
+    looked_up(path, std::fs::metadata(path), std::fs::Metadata::is_dir)
+}
+
+pub(super) fn is_regular_file(path: &Path) -> Result<bool> {
+    // `stat` reads the type without opening the file: a FIFO cannot block
+    // it, and no device is opened.
+    looked_up(path, std::fs::metadata(path), std::fs::Metadata::is_file)
 }
 
 pub(super) fn device_id(path: &Path) -> Result<u64> {
@@ -30,8 +63,162 @@ pub(super) fn device_id(path: &Path) -> Result<u64> {
     std::fs::metadata(path).map(|meta| meta.dev()).at_path(path)
 }
 
+/// The `f_type` of an autofs in `statfs(2)` (`AUTOFS_SUPER_MAGIC`).
+const AUTOFS_SUPER_MAGIC: i128 = 0x0187;
+
+/// What `path` itself is, as one `statx` says that follows no link and
+/// triggers no automount there: whether it is the root of a mount is `None`
+/// when the kernel does not report the attribute. A kernel without `statx`
+/// (before Linux 4.11) is asked with [`mount_root_without_statx`].
+///
+/// `statx` tells the automount points of NFS, CIFS, AFS and FUSE submounts
+/// (`STATX_ATTR_AUTOMOUNT`). autofs, which systemd's automount units and the
+/// automounters use, marks its points where `statx` does not look, so at
+/// the root of a mount the filesystem on top is asked too ([`on_top`]): an
+/// autofs is an automount point nothing is mounted on yet, or the directory
+/// of an indirect map.
+pub(super) fn mount_root(path: &Path) -> Result<MountRoot> {
+    use rustix::fs::{AtFlags, CWD, FileType, StatxAttributes, StatxFlags, statx};
+
+    match statx(
+        CWD,
+        path,
+        AtFlags::NO_AUTOMOUNT.union(AtFlags::SYMLINK_NOFOLLOW),
+        StatxFlags::TYPE,
+    ) {
+        Ok(stat) => {
+            let says = |attribute| {
+                stat.stx_attributes_mask
+                    .contains(attribute)
+                    .then(|| stat.stx_attributes.contains(attribute))
+            };
+            place(
+                FileType::from_raw_mode(u32::from(stat.stx_mode)) == FileType::Symlink,
+                says(StatxAttributes::AUTOMOUNT),
+                says(StatxAttributes::MOUNT_ROOT),
+                || on_top(path),
+            )
+        }
+        Err(rustix::io::Errno::NOSYS) => mount_root_without_statx(path),
+        Err(e) => Err(NailsError::io(path, std::io::Error::from(e))),
+    }
+}
+
+/// What a place is, from what one `statx` said of it: whether it is a
+/// `link`, and its `automount` and `mount_root` attributes, `None` where the
+/// kernel does not report one. Only at the root of a mount is `on_top` asked
+/// for the type of the filesystem on top there (an `f_type` of `statfs(2)`).
+pub(super) fn place(
+    link: bool,
+    automount: Option<bool>,
+    mount_root: Option<bool>,
+    on_top: impl FnOnce() -> Result<i128>,
+) -> Result<MountRoot> {
+    if link {
+        Ok(MountRoot::Link)
+    } else if automount == Some(true) {
+        Ok(MountRoot::Automount)
+    } else {
+        match mount_root {
+            Some(true) if on_top()? == AUTOFS_SUPER_MAGIC => Ok(MountRoot::Automount),
+            root => Ok(MountRoot::Entry(root)),
+        }
+    }
+}
+
+/// The type of the filesystem on top at `path` (an `f_type` of
+/// `statfs(2)`), as `fstatfs` of an `O_PATH` descriptor says: opened so,
+/// without `O_DIRECTORY`, it neither follows a link there nor triggers an
+/// automount there, while `statfs` of the path would mount the point.
+pub(super) fn on_top(path: &Path) -> Result<i128> {
+    use rustix::fs::{CWD, Mode, OFlags, fstatfs, openat};
+
+    let at = |e: rustix::io::Errno| NailsError::io(path, std::io::Error::from(e));
+    let fd = openat(
+        CWD,
+        path,
+        OFlags::PATH | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+        Mode::empty(),
+    )
+    .map_err(at)?;
+    Ok(i128::from(fstatfs(&fd).map_err(at)?.f_type))
+}
+
+/// What `path` itself is where the kernel has no `statx`, as one `fstatat`
+/// says that follows no link and triggers no automount there: a link, or
+/// anything else, of which it does not say whether it is the root of a
+/// mount or an automount point.
+pub(super) fn mount_root_without_statx(path: &Path) -> Result<MountRoot> {
+    use rustix::fs::{AtFlags, CWD, FileType, statat};
+
+    match statat(
+        CWD,
+        path,
+        AtFlags::NO_AUTOMOUNT.union(AtFlags::SYMLINK_NOFOLLOW),
+    ) {
+        Ok(stat) if FileType::from_raw_mode(stat.st_mode) == FileType::Symlink => {
+            Ok(MountRoot::Link)
+        }
+        Ok(_) => Ok(MountRoot::Entry(None)),
+        Err(e) => Err(NailsError::io(path, std::io::Error::from(e))),
+    }
+}
+
+/// Whether `path` itself is a block or character device node, as one
+/// `fstatat` reads it that follows no link and triggers no automount there.
+pub(super) fn is_device_node(path: &Path) -> Result<bool> {
+    use rustix::fs::{AtFlags, CWD, FileType, statat};
+
+    let stat = statat(
+        CWD,
+        path,
+        AtFlags::NO_AUTOMOUNT.union(AtFlags::SYMLINK_NOFOLLOW),
+    )
+    .map_err(|e| NailsError::io(path, std::io::Error::from(e)))?;
+    Ok(matches!(
+        FileType::from_raw_mode(stat.st_mode),
+        FileType::BlockDevice | FileType::CharacterDevice
+    ))
+}
+
+pub(super) fn inode(path: &Path) -> Result<Option<u64>> {
+    use std::os::unix::fs::MetadataExt;
+    match std::fs::metadata(path) {
+        Ok(meta) => Ok(Some(meta.ino())),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error).at_path(path),
+    }
+}
+
 pub(super) fn is_symlink(path: &Path) -> Result<bool> {
-    Ok(path.is_symlink())
+    looked_up(path, std::fs::symlink_metadata(path), |metadata| {
+        metadata.file_type().is_symlink()
+    })
+}
+
+pub(super) fn change_time(path: &Path) -> Result<std::time::SystemTime> {
+    use std::os::unix::fs::MetadataExt;
+    use std::time::{Duration, UNIX_EPOCH};
+    let meta = std::fs::symlink_metadata(path).at_path(path)?;
+    // `st_ctim`: whole seconds from the epoch, which may be before it, and
+    // the nanoseconds past them.
+    let nanos = Duration::from_nanos(u64::try_from(meta.ctime_nsec()).unwrap_or(0));
+    let seconds = Duration::from_secs(meta.ctime().unsigned_abs());
+    Ok(if meta.ctime() < 0 {
+        UNIX_EPOCH - seconds + nanos
+    } else {
+        UNIX_EPOCH + seconds + nanos
+    })
+}
+
+pub(super) fn read_link(path: &Path) -> Result<PathBuf> {
+    std::fs::read_link(path).at_path(path)
+}
+
+pub(super) fn is_overlay_whiteout(path: &Path) -> Result<bool> {
+    use std::os::unix::fs::{FileTypeExt, MetadataExt};
+    Ok(std::fs::symlink_metadata(path)
+        .is_ok_and(|meta| meta.file_type().is_char_device() && meta.rdev() == 0))
 }
 
 pub(super) fn canonicalize(path: &Path) -> Result<PathBuf> {
@@ -111,6 +298,12 @@ pub(super) fn get_permissions(path: &Path) -> Result<u32> {
     Ok(mode & 0o7777)
 }
 
+/// The user id that owns `path` itself, as `lstat(2)` reads it.
+pub(super) fn owner(path: &Path) -> Result<u32> {
+    use std::os::unix::fs::MetadataExt;
+    Ok(std::fs::symlink_metadata(path).at_path(path)?.uid())
+}
+
 pub(super) fn is_readable(path: &Path) -> Result<bool> {
     Ok(std::fs::File::open(path).is_ok())
 }
@@ -135,6 +328,49 @@ pub(super) fn is_writable(path: &Path) -> Result<bool> {
 /// follows on the way are not covered; see the `noatime` module).
 pub(super) fn read_file_content(path: &Path) -> Result<String> {
     super::noatime::read_to_string_noatime(path).map_err(|e| {
+        NailsError::io(
+            path,
+            std::io::Error::new(
+                e.kind(),
+                format!("Failed to read file {}: {}", path.display(), e),
+            ),
+        )
+    })
+}
+
+/// Read a file's raw bytes without updating its access time, as
+/// [`read_file_content`] reads text.
+pub(super) fn read_file_bytes(path: &Path) -> Result<Vec<u8>> {
+    super::noatime::read_to_end_noatime(path).map_err(|e| {
+        NailsError::io(
+            path,
+            std::io::Error::new(
+                e.kind(),
+                format!("Failed to read file {}: {}", path.display(), e),
+            ),
+        )
+    })
+}
+
+/// Read `len` bytes from `offset` on of the file at `path`, which must not be
+/// a symbolic link (`O_NOFOLLOW`), without updating its access time: fewer
+/// where the file ends first.
+pub(super) fn read_file_range(path: &Path, offset: u64, len: usize) -> Result<Vec<u8>> {
+    use std::os::unix::fs::FileExt;
+
+    let read = || -> std::io::Result<Vec<u8>> {
+        let file = std::fs::File::from(super::noatime::open_noatime(
+            path,
+            super::noatime::OpenKind::FileNoFollow,
+        )?);
+        // What the file holds of the range; a file that shrinks before the
+        // read is an error.
+        let held = file.metadata()?.len().saturating_sub(offset);
+        let mut bytes = vec![0; usize::try_from(held).unwrap_or(usize::MAX).min(len)];
+        file.read_exact_at(&mut bytes, offset)?;
+        Ok(bytes)
+    };
+    read().map_err(|e| {
         NailsError::io(
             path,
             std::io::Error::new(

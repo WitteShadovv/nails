@@ -161,13 +161,43 @@ fn trait_metadata_is_stable() {
     );
 }
 
+/// Without a mount table the check cannot find the device the hidden root
+/// is on, so it cannot tell whether discards reach the hidden volume: it
+/// refuses as it refuses discards, where it used to pass as skipped, and
+/// says how to let it read the table. `--allow-discards` turns that into a
+/// warning, as it turns the discard refusal.
 #[test]
-fn run_without_mountinfo_passes() {
-    // An empty mock has no mount table: detection is skipped, never failed.
+fn a_mount_table_that_cannot_be_read_refuses_as_discards_do() {
     let fs = MockFilesystem::new();
-    let result = BackendDetectCheck::default().run(&fs).unwrap();
-    assert!(result.is_pass());
-    assert!(result.message().contains("skipped"));
+    for kind in [
+        std::io::ErrorKind::PermissionDenied,
+        std::io::ErrorKind::NotFound,
+    ] {
+        fs.mock_set_lookup_error(MOUNTINFO, kind);
+        let result = BackendDetectCheck::default().run(&fs).unwrap();
+        assert!(result.is_fail(), "{kind:?}: {result:?}");
+        assert!(
+            result.message().starts_with(
+                "NAILS cannot tell whether discards reach the hidden volume, or which storage \
+                 backend the hidden root is on: it cannot read the mount table ("
+            ),
+            "{result:?}"
+        );
+        assert_eq!(result.remediation(), Some(mountinfo::UNREADABLE_FIX));
+        assert_eq!(result.allowable(), Some(Allowable::Discards));
+
+        let accepted = BackendDetectCheck::default()
+            .allowing_discards(true)
+            .run(&fs)
+            .unwrap();
+        assert!(accepted.is_warn(), "{kind:?}: {accepted:?}");
+        assert!(
+            accepted
+                .message()
+                .contains("Discards over the hidden volume are accepted for this run."),
+            "{accepted:?}"
+        );
+    }
 }
 
 // ------------------------------------------------------------------------
@@ -254,7 +284,7 @@ fn detects_tcrypt_mapping_over_loop_container_from_fixtures() {
     let mount = mount_containing(&entries, Path::new(ROOT)).unwrap();
     let top = blockdev::device_of_mount(&fs, mount).unwrap();
     assert_eq!(top, PathBuf::from("/sys/dev/block/253:3"));
-    let layers = device_layers(&fs, &top);
+    let (layers, _) = device_layers(&fs, &top);
 
     assert_eq!(layers.len(), 2);
     assert_eq!(layers[0].name, "dm-3");
@@ -501,12 +531,182 @@ fn discard_enabled_tcrypt_mapping_refuses_unless_allowed() {
             .contains("Discards are enabled over the hidden volume")
     );
     assert_names_no_dm_node(&refused);
+    // The refusal names the override that accepts it.
+    assert_eq!(refused.allowable(), Some(nails_api::Allowable::Discards));
 
     // Accepted for the run, it warns and points at the backend guide.
     let allowed = assess_offline_allowing_discards(&fs, Path::new(ROOT));
     assert!(allowed.is_warn(), "{allowed:?}");
+    assert_eq!(allowed.allowable(), None);
     assert!(allowed.message().contains("accepted for this run"));
     assert!(allowed.message().contains(BACKENDS_DOC));
+}
+
+/// A device or an attribute below the hidden root that sysfs shows but
+/// NAILS cannot read may show a mapping that forwards discards: the check
+/// cannot tell, and refuses as for discards, naming no device-mapper node,
+/// where the read that failed showed none and the check passed or only
+/// warned. `--allow-discards` turns it into a warning. An attribute that is
+/// not there shows nothing.
+#[test]
+fn a_device_below_the_hidden_root_that_cannot_be_read_refuses_as_discards_do() {
+    for (path, says) in [
+        (
+            "/sys/dev/block/253:3/queue/discard_max_bytes",
+            "sysfs shows queue/discard_max_bytes of a device below the hidden root, but NAILS \
+             cannot read it",
+        ),
+        (
+            "/sys/dev/block/253:3/dm/uuid",
+            "sysfs shows dm/uuid of a device below the hidden root",
+        ),
+        (
+            "/sys/dev/block/253:3/slaves/loop0/loop/backing_file",
+            "sysfs shows loop/backing_file of a device below the hidden root",
+        ),
+        (
+            "/sys/dev/block/253:3/dev",
+            "sysfs shows the device the hidden root is mounted from, but NAILS cannot read it",
+        ),
+    ] {
+        let fs = tcrypt_container_fixture("ext4", "0");
+        fs.mock_set_lookup_error(path, std::io::ErrorKind::Other);
+        let refused = assess_offline(&fs, Path::new(ROOT));
+        assert!(refused.is_fail(), "{path}: {refused:?}");
+        assert!(
+            refused.message().starts_with(
+                "NAILS cannot tell whether discards reach the hidden volume: sysfs shows "
+            ) && refused.message().contains(says),
+            "{path}: {refused:?}"
+        );
+        assert_names_no_dm_node(&refused);
+        assert_eq!(refused.allowable(), Some(nails_api::Allowable::Discards));
+        let allowed = assess_offline_allowing_discards(&fs, Path::new(ROOT));
+        assert!(allowed.is_warn(), "{path}: {allowed:?}");
+        assert!(allowed.message().contains(says), "{allowed:?}");
+        assert!(
+            allowed.message().contains("accepted for this run"),
+            "{allowed:?}"
+        );
+    }
+
+    // A mapping with no uuid, as the VeraCrypt application made up to
+    // 1.26.29, is told by its name: one that cannot be read leaves its kind,
+    // and whether it forwards discards, untold.
+    let fs = tcrypt_container_fixture("ext4", "0");
+    fs.mock_set_file_content("/sys/dev/block/253:3/dm/uuid", "\n");
+    fs.mock_set_file_content("/sys/dev/block/253:3/dm/name", "veracrypt1\n");
+    fs.mock_set_lookup_error("/sys/dev/block/253:3/dm/name", std::io::ErrorKind::Other);
+    let refused = assess_offline(&fs, Path::new(ROOT));
+    assert!(
+        refused.is_fail()
+            && refused.message().contains(
+                "sysfs shows dm/name of a device below the hidden root, but NAILS cannot read it, \
+                 and it may show a device that forwards them"
+            ),
+        "{refused:?}"
+    );
+
+    // Two of them.
+    let fs = tcrypt_container_fixture("ext4", "0");
+    for path in [
+        "/sys/dev/block/253:3/dm/uuid",
+        "/sys/dev/block/253:3/queue/discard_max_bytes",
+    ] {
+        fs.mock_set_lookup_error(path, std::io::ErrorKind::PermissionDenied);
+    }
+    let refused = assess_offline(&fs, Path::new(ROOT));
+    assert!(
+        refused.message().contains(
+            "sysfs shows dm/uuid and queue/discard_max_bytes of a device below the hidden root, \
+             but NAILS cannot read them, and they may show a device that forwards them"
+        ),
+        "{refused:?}"
+    );
+
+    // The slaves of the mapping, which NAILS cannot list, may hold another.
+    let fs = tcrypt_container_fixture("ext4", "0");
+    fs.mock_set_unreadable_dir("/sys/dev/block/253:3/slaves");
+    let refused = assess_offline(&fs, Path::new(ROOT));
+    assert!(
+        refused.is_fail() && refused.message().contains("sysfs shows slaves of a device"),
+        "{refused:?}"
+    );
+
+    // Not there: a device without discard attributes shows none.
+    let fs = tcrypt_container_fixture("ext4", "0");
+    fs.mock_set_lookup_error(
+        "/sys/dev/block/253:3/queue/discard_max_bytes",
+        std::io::ErrorKind::NotFound,
+    );
+    let result = assess_offline(&fs, Path::new(ROOT));
+    assert!(!result.is_fail(), "{result:?}");
+}
+
+/// An attribute or listing below the hidden root that decides nothing of
+/// what the check finds, there in sysfs but unreadable, changes nothing: no
+/// refusal as for discards, where every unread attribute refused, and the
+/// same result as with it read.
+#[test]
+fn an_attribute_below_the_hidden_root_that_decides_nothing_refuses_nothing() {
+    let readable = assess_offline(&tcrypt_container_fixture("ext4", "0"), Path::new(ROOT));
+    assert!(readable.is_warn(), "{readable:?}");
+    for path in [
+        "/sys/dev/block/253:3/ro",
+        "/sys/dev/block/253:3/size",
+        "/sys/dev/block/253:3/holders",
+        "/sys/dev/block/253:3/partition",
+        "/sys/dev/block/253:3/slaves/loop0/loop/offset",
+        "/sys/dev/block/253:3/slaves/loop0/loop/sizelimit",
+        // The name of a mapping whose uuid already says it is a TCRYPT one.
+        "/sys/dev/block/253:3/dm/name",
+        // Whether a loop device, which is no mapping, forwards discards.
+        "/sys/dev/block/253:3/slaves/loop0/queue/discard_max_bytes",
+    ] {
+        let fs = tcrypt_container_fixture("ext4", "0");
+        fs.mock_set_lookup_error(path, std::io::ErrorKind::PermissionDenied);
+        assert_eq!(assess_offline(&fs, Path::new(ROOT)), readable, "{path}");
+    }
+
+    // A LUKS mapping's name, and whether the partition below it forwards
+    // discards, decide nothing either.
+    let readable = assess_offline(&luks_on_partition_fixture(), Path::new(ROOT));
+    assert!(readable.is_pass(), "{readable:?}");
+    for path in [
+        "/sys/dev/block/253:2/dm/name",
+        "/sys/dev/block/253:2/slaves/sdb2/queue/discard_max_bytes",
+    ] {
+        let fs = luks_on_partition_fixture();
+        fs.mock_set_lookup_error(path, std::io::ErrorKind::PermissionDenied);
+        assert_eq!(assess_offline(&fs, Path::new(ROOT)), readable, "{path}");
+    }
+}
+
+/// A loop device over a block device whose `loop/autoclear` sysfs shows but
+/// NAILS cannot read warns that it cannot tell, where it would say it was
+/// attached without autoclear: it does not claim what it did not read.
+#[test]
+fn a_loop_whose_autoclear_cannot_be_read_warns_that_it_cannot_tell() {
+    let host = luks_on_a_loop_over_a_partition(true);
+    host.fs.mock_set_lookup_error(
+        "/sys/devices/virtual/block/loop0/loop/autoclear",
+        std::io::ErrorKind::PermissionDenied,
+    );
+    let result = detect_on(&host);
+    assert!(result.is_warn(), "{result:?}");
+    assert!(
+        result.message().contains(
+            "NAILS cannot tell whether loop device loop0 over sdb2 was attached with autoclear: \
+             sysfs shows its loop/autoclear, but NAILS cannot read it. Without autoclear it stays \
+             bound after the hidden volume is closed, after a session too, until losetup -d \
+             detaches it."
+        ),
+        "{result:?}"
+    );
+    assert!(
+        !result.message().contains("was attached without autoclear"),
+        "{result:?}"
+    );
 }
 
 /// The refusal and its remediation name no device-mapper node (`dm-N` or
@@ -573,6 +773,8 @@ fn discards_over_a_ram_only_zram_device_are_excepted() {
                 is_dm: true,
                 crypt: Some(CryptType::Luks),
                 discard_max_bytes: 4096,
+                slaves: vec![leaf.into()],
+                below: vec![leaf.into()],
                 ..Layer::default()
             },
             Layer {
@@ -587,6 +789,131 @@ fn discards_over_a_ram_only_zram_device_are_excepted() {
     assert!(discards_over_hidden(&crypt_on("vdb")));
     // "zram" must be followed by a device number, not any suffix.
     assert!(discards_over_hidden(&crypt_on("zrama")));
+}
+
+#[test]
+fn a_zram_device_beside_a_disk_in_the_stack_excepts_nothing() {
+    // LUKS with discards on a logical volume cached with dm-cache, its cache
+    // on zram0 and its origin on an SSD partition: the walk lists every device
+    // of the stack, and dm-cache passes the discards down to the SSD.
+    let layer = |name: &str, slaves: &[&str]| Layer {
+        name: name.into(),
+        is_dm: name.starts_with("dm-"),
+        slaves: slaves.iter().map(|s| (*s).into()).collect(),
+        below: slaves.iter().map(|s| (*s).into()).collect(),
+        ..Layer::default()
+    };
+    let layers = [
+        Layer {
+            crypt: Some(CryptType::Luks),
+            discard_max_bytes: 4096,
+            ..layer("dm-4", &["dm-3"])
+        },
+        layer("dm-3", &["dm-1", "dm-2", "dm-0"]),
+        layer("dm-1", &["zram0"]),
+        layer("dm-2", &["zram0"]),
+        layer("dm-0", &["nvme0n1p3"]),
+        layer("zram0", &[]),
+        layer("nvme0n1p3", &[]),
+    ];
+    assert!(
+        discards_over_hidden(&layers),
+        "the SSD below the cache takes the discards"
+    );
+
+    // The same stack resting on zram alone reaches no persistent storage.
+    let mut on_ram = layers.clone();
+    on_ram[4] = layer("dm-0", &["zram1"]);
+    on_ram[6] = layer("zram1", &[]);
+    assert!(!discards_over_hidden(&on_ram));
+
+    // A forwarding mapping whose devices below could not be read is no
+    // proof of RAM: it fails closed.
+    let unread = [Layer {
+        crypt: Some(CryptType::Luks),
+        discard_max_bytes: 4096,
+        ..layer("dm-4", &[])
+    }];
+    assert!(discards_over_hidden(&unread));
+
+    // Nor is a walk that ended before any device at the bottom: with no
+    // bottom device seen, nothing shows the stack rests on RAM.
+    let cut_short = [Layer {
+        crypt: Some(CryptType::Luks),
+        discard_max_bytes: 4096,
+        ..layer("dm-4", &["dm-3"])
+    }];
+    assert!(discards_over_hidden(&cut_short));
+}
+
+/// LUKS with discards (dm-20) on a logical volume cached with dm-cache
+/// (dm-19): its origin (dm-16) is striped over ten physical volumes that are
+/// LUKS mappings opened with discards (dm-0 to dm-9, on sda to sdj), its data
+/// and metadata (dm-17, dm-18) sit on zram0. As in sysfs, each `slaves/` entry
+/// is a link to the device's own directory.
+#[test]
+fn a_walk_cut_short_after_a_zram_leaf_excepts_nothing() {
+    let fs = MockFilesystem::new();
+    fs.mock_set_file_content(
+        MOUNTINFO,
+        &mountinfo("254:20", "ext4", "/dev/mapper/hidden"),
+    );
+    // A device at `dir` named `name`, with discards on, and the devices
+    // below it.
+    let device = |dir: &str, name: &str, uuid: Option<&str>, below: &[&str]| {
+        add_device(&fs, dir, name, uuid, None, "4096");
+        let links = below
+            .iter()
+            .map(|slave| {
+                let link = PathBuf::from(format!("{dir}/slaves/{slave}"));
+                fs.create_symlink(&Path::new(SYS_BLOCK).join(slave), &link)
+                    .unwrap();
+                link
+            })
+            .collect();
+        fs.mock_set_directory_contents(&Path::new(dir).join("slaves"), links);
+    };
+    let block = |name: &str| format!("{SYS_BLOCK}/{name}");
+    let top = "/sys/dev/block/254:20";
+    device(top, "dm-20", Some("CRYPT-LUKS2-20-hidden"), &["dm-19"]);
+    device(
+        &block("dm-19"),
+        "dm-19",
+        Some("LVM-cache"),
+        &["dm-16", "dm-17", "dm-18"],
+    );
+    let pvs = [
+        "dm-0", "dm-1", "dm-2", "dm-3", "dm-4", "dm-5", "dm-6", "dm-7", "dm-8", "dm-9",
+    ];
+    device(&block("dm-16"), "dm-16", Some("LVM-corig"), &pvs);
+    device(&block("dm-17"), "dm-17", Some("LVM-cdata"), &["zram0"]);
+    device(&block("dm-18"), "dm-18", Some("LVM-cmeta"), &["zram0"]);
+    let disks = [
+        "sda", "sdb", "sdc", "sdd", "sde", "sdf", "sdg", "sdh", "sdi", "sdj",
+    ];
+    for (pv, disk) in pvs.into_iter().zip(disks) {
+        let uuid = format!("CRYPT-LUKS2-{pv}-pv");
+        device(&block(pv), pv, Some(uuid.as_str()), &[disk]);
+        device(&block(disk), disk, None, &[]);
+    }
+    device(&block("zram0"), "zram0", None, &[]);
+
+    // The walk reads sixteen devices, zram0 the last of them, and stops
+    // before the ten disks: the only bottom device it saw is zram0.
+    let (layers, _) = device_layers(&fs, Path::new(top));
+    assert_eq!(layers.len(), blockdev::MAX_STACK_DEVICES);
+    assert!(layers.iter().any(|layer| layer.name == "zram0"));
+    assert!(!layers.iter().any(|layer| layer.name.starts_with("sd")));
+
+    // The disks it did not reach take the discards: refused.
+    let result = assess_offline(&fs, Path::new(ROOT));
+    assert!(result.is_fail(), "{result:?}");
+    assert!(
+        result
+            .message()
+            .contains("Discards are enabled over the hidden volume"),
+        "{result:?}"
+    );
 }
 
 #[test]
@@ -748,26 +1075,401 @@ fn luks2_persistent_discards_refuse_and_the_tpm_token_warns_when_allowed() {
 }
 
 #[test]
-fn luks2_header_without_flags_or_tokens_passes() {
+fn the_mappings_own_luks_header_is_named_in_the_pass_line() {
     let fs = luks_on_partition_fixture();
     let dev = dev_dir_with_header(r#"{"tokens":{},"config":{"flags":[]}}"#);
     let result = assess_with_dev_dir(&fs, Path::new(ROOT), dev.path(), false);
-    assert!(result.is_pass(), "{result:?}");
-    assert!(
-        result.message().contains("LUKS mapping dm-2"),
-        "{}",
-        result.message()
+    assert_eq!(
+        result,
+        CheckResult::Pass(
+            "Hidden root backend: ext4 on LUKS mapping dm-2 on block device sdb2; no \
+             backend-specific hazards detected. The LUKS2 header at the start of sdb2 shows \
+             anyone who reads the disk that an encrypted volume is there (cryptsetup isLuks, \
+             blkid), though not what it holds."
+                .into()
+        )
     );
 }
 
 #[test]
-fn a_detached_luks2_header_is_skipped() {
-    // The device below the mapping starts with ciphertext, not a LUKS header.
+fn a_header_cryptsetup_wrote_is_the_mappings_own_by_the_uuid_the_mapping_names() {
+    // The start of an image cryptsetup formatted and gave a systemd-tpm2
+    // token, below a mapping whose device-mapper uuid names that image's
+    // uuid, as cryptsetup names it: its token is the mapping's, and warns.
+    let uuid = "c163aa97-37dc-45ab-a296-f1ed26db0fb0";
+    let fs = luks_on_partition_fixture();
+    fs.mock_set_file_content(
+        "/sys/dev/block/253:2/dm/uuid",
+        &format!("CRYPT-LUKS2-{}-data\n", uuid.replace('-', "")),
+    );
+    let dev = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dev.path().join("sdb2"),
+        include_bytes!("fixtures/luks2-tpm2-token.hdr"),
+    )
+    .unwrap();
+    let result = assess_with_dev_dir(&fs, Path::new(ROOT), dev.path(), false);
+    assert!(result.is_warn(), "{result:?}");
+    assert!(
+        result
+            .message()
+            .contains("The LUKS2 header of mapping dm-2 carries a systemd-tpm2 token"),
+        "{result:?}"
+    );
+    assert!(
+        !result.message().contains("of another volume"),
+        "{result:?}"
+    );
+}
+
+#[test]
+fn an_attached_luks1_header_is_named_by_its_version() {
     let fs = luks_on_partition_fixture();
     let dev = tempfile::tempdir().unwrap();
-    std::fs::write(dev.path().join("sdb2"), vec![0x5Au8; 32768]).unwrap();
+    let mut image = luks2::header_image("{}", 16384);
+    image[6..8].copy_from_slice(&1u16.to_be_bytes());
+    std::fs::write(dev.path().join("sdb2"), image).unwrap();
     let result = assess_with_dev_dir(&fs, Path::new(ROOT), dev.path(), false);
     assert!(result.is_pass(), "{result:?}");
+    assert!(
+        result
+            .message()
+            .contains("The LUKS1 header at the start of sdb2 shows anyone"),
+        "{result:?}"
+    );
+}
+
+#[test]
+fn ciphertext_at_the_start_is_described_as_a_detached_header() {
+    let fs = luks_on_partition_fixture();
+    let dev = tempfile::tempdir().unwrap();
+    std::fs::write(dev.path().join("sdb2"), vec![0x5Au8; 65536]).unwrap();
+    let result = assess_with_dev_dir(&fs, Path::new(ROOT), dev.path(), false);
+    assert_eq!(
+        result,
+        CheckResult::Pass(
+            "Hidden root backend: ext4 on LUKS mapping dm-2 (detached header) on block device \
+             sdb2; no backend-specific hazards detected. The flags and tokens of the detached \
+             LUKS header of dm-2 are in its file, which `cryptsetup luksDump <file>` shows."
+                .into()
+        )
+    );
+}
+
+#[test]
+fn discards_over_a_detached_header_mapping_fail_closed() {
+    let fs = luks_on_partition_fixture();
+    fs.mock_set_file_content("/sys/dev/block/253:2/queue/discard_max_bytes", "4096\n");
+    let dev = tempfile::tempdir().unwrap();
+    std::fs::write(dev.path().join("sdb2"), vec![0x5Au8; 65536]).unwrap();
+    let result = assess_with_dev_dir(&fs, Path::new(ROOT), dev.path(), false);
+    assert!(result.is_fail(), "{result:?}");
+}
+
+#[test]
+fn a_surviving_luks2_secondary_header_warns() {
+    let fs = luks_on_partition_fixture();
+    let dev = tempfile::tempdir().unwrap();
+    let mut image = vec![0x5Au8; 65536];
+    image[0x4000..0x4006].copy_from_slice(b"SKUL\xba\xbe");
+    std::fs::write(dev.path().join("sdb2"), image).unwrap();
+    let result = assess_with_dev_dir(&fs, Path::new(ROOT), dev.path(), false);
+    assert!(result.is_warn(), "{result:?}");
+    assert!(
+        result.message().contains(
+            "The device below LUKS mapping dm-2, sdb2, opened with a header kept apart from it, \
+             still holds a LUKS2 secondary header 16 KiB in, which blkid and an examiner \
+             identify as LUKS2. docs/backends.md says how to clear it."
+        ),
+        "{result:?}"
+    );
+    assert!(result.message().contains("(detached header)"), "{result:?}");
+}
+
+#[test]
+fn a_header_of_another_volume_warns_and_its_flags_are_not_the_mappings() {
+    // The mapping was opened with a header kept elsewhere; the device still
+    // starts with the header of a volume made on it before, which stores
+    // allow-discards.
+    let fs = luks_on_partition_fixture();
+    fs.mock_set_file_content(
+        "/sys/dev/block/253:2/dm/uuid",
+        "CRYPT-LUKS2-ffffffffffffffffffffffffffffffff-data\n",
+    );
+    let dev = dev_dir_with_header(r#"{"tokens":{},"config":{"flags":["allow-discards"]}}"#);
+    let result = assess_with_dev_dir(&fs, Path::new(ROOT), dev.path(), false);
+    assert!(result.is_warn(), "{result:?}");
+    assert!(
+        result.message().contains(&format!(
+            "The device below LUKS mapping dm-2, sdb2, starts with a LUKS2 header of another \
+             volume (uuid {}) than the one the mapping was opened with: a leftover that blkid \
+             and an examiner identify as LUKS. docs/backends.md says how to clear it.",
+            luks2::TEST_UUID
+        )),
+        "{result:?}"
+    );
+}
+
+#[test]
+fn a_luks2_volume_on_a_self_encrypting_drive_has_its_header_told_from_another() {
+    // cryptsetup gives a LUKS2 volume that uses the drive's own encryption
+    // the type LUKS2-OPAL, `CRYPT-LUKS2-OPAL-<hex>-<name>`.
+    let fs = luks_on_partition_fixture();
+    let dev = dev_dir_with_header(r#"{"tokens":{},"config":{"flags":[]}}"#);
+    fs.mock_set_file_content(
+        "/sys/dev/block/253:2/dm/uuid",
+        "CRYPT-LUKS2-OPAL-ffffffffffffffffffffffffffffffff-data\n",
+    );
+    let result = assess_with_dev_dir(&fs, Path::new(ROOT), dev.path(), false);
+    assert!(result.is_warn(), "{result:?}");
+    assert!(
+        result.message().contains(&format!(
+            "The device below LUKS mapping dm-2, sdb2, starts with a LUKS2 header of another \
+             volume (uuid {}) than the one the mapping was opened with",
+            luks2::TEST_UUID
+        )),
+        "{result:?}"
+    );
+    // Its own header is named in the pass line, as for any LUKS2 volume.
+    fs.mock_set_file_content(
+        "/sys/dev/block/253:2/dm/uuid",
+        &format!(
+            "CRYPT-LUKS2-OPAL-{}-data\n",
+            luks2::TEST_UUID.replace('-', "")
+        ),
+    );
+    let result = assess_with_dev_dir(&fs, Path::new(ROOT), dev.path(), false);
+    assert_eq!(
+        result,
+        CheckResult::Pass(
+            "Hidden root backend: ext4 on LUKS mapping dm-2 on block device sdb2; no \
+             backend-specific hazards detected. The LUKS2 header at the start of sdb2 shows \
+             anyone who reads the disk that an encrypted volume is there (cryptsetup isLuks, \
+             blkid), though not what it holds."
+                .into()
+        )
+    );
+}
+
+/// A mock host with the hidden root on a LUKS2 volume with authenticated
+/// encryption: the LUKS mapping `dm-9` on its integrity layer `dm-8`, whose
+/// device-mapper uuid has the type `integrity` (`SUBDEV` from cryptsetup 2.8
+/// on, `INTEGRITY` before), on `sdb2`. The integrity layer's start is
+/// ciphertext, written to `dev`.
+fn luks_with_integrity(integrity: &str, dev: &tempfile::TempDir) -> super::tests_host::Host {
+    let hex = luks2::TEST_UUID.replace('-', "");
+    std::fs::write(dev.path().join("dm-8"), vec![0x5Au8; 65536]).unwrap();
+    super::tests_host::Host::new("254:9", "ext4", "/dev/mapper/data")
+        .disk("sdb", "8:16")
+        .partition_at("sdb2", "8:18", "sdb", 2, 2048)
+        .mapping(
+            "dm-8",
+            "254:8",
+            "data_dif",
+            &format!("CRYPT-{integrity}-{hex}-data_dif"),
+            &["sdb2"],
+        )
+        .mapping(
+            "dm-9",
+            "254:9",
+            "data",
+            &format!("CRYPT-LUKS2-{hex}-data"),
+            &["dm-8"],
+        )
+}
+
+#[test]
+fn a_luks2_volume_with_integrity_has_its_header_read_below_its_integrity_layer() {
+    for integrity in ["SUBDEV", "INTEGRITY"] {
+        let dev = dev_dir_with_header(r#"{"tokens":{},"config":{"flags":[]}}"#);
+        let host = luks_with_integrity(integrity, &dev);
+        let root = Path::new(super::tests_host::ROOT);
+        assert_eq!(
+            assess_with_dev_dir(&host.fs, root, dev.path(), false),
+            CheckResult::Pass(
+                "Hidden root backend: ext4 on LUKS mapping dm-9 on dm-integrity mapping dm-8 \
+                 (encrypts nothing) on block device sdb2; no backend-specific hazards detected. \
+                 The LUKS2 header at the start of sdb2 shows anyone who reads the disk that an \
+                 encrypted volume is there (cryptsetup isLuks, blkid), though not what it holds."
+                    .into()
+            ),
+            "{integrity}"
+        );
+    }
+}
+
+#[test]
+fn the_stored_flags_of_a_luks2_volume_with_integrity_count() {
+    let dev = dev_dir_with_header(r#"{"tokens":{},"config":{"flags":["allow-discards"]}}"#);
+    let host = luks_with_integrity("SUBDEV", &dev);
+    let result = assess_with_dev_dir(
+        &host.fs,
+        Path::new(super::tests_host::ROOT),
+        dev.path(),
+        false,
+    );
+    assert!(result.is_fail(), "{result:?}");
+}
+
+/// A mock host with the hidden root on a LUKS2 volume that `cryptsetup
+/// reencrypt` re-encrypts while it is open, as cryptsetup 2.7 and 2.8 build
+/// it: the volume's mapping `dm-4` maps to the overlay `dm-6`, which holds
+/// the crypt segments, on `sdb2` and on the hotzone `dm-5`, a linear map of
+/// `sdb2`. Both carry the type `SUBDEV` and the volume's uuid, as the
+/// integrity layer does. The overlay's start is plaintext and the hotzone's
+/// ciphertext, written to `dev`.
+fn luks_under_reencryption(dev: &tempfile::TempDir) -> super::tests_host::Host {
+    let hex = luks2::TEST_UUID.replace('-', "");
+    std::fs::write(dev.path().join("dm-5"), vec![0x5Au8; 65536]).unwrap();
+    std::fs::write(dev.path().join("dm-6"), vec![0u8; 65536]).unwrap();
+    super::tests_host::Host::new("254:4", "ext4", "/dev/mapper/data")
+        .disk("sdb", "8:16")
+        .partition_at("sdb2", "8:18", "sdb", 2, 2048)
+        .mapping(
+            "dm-5",
+            "254:5",
+            "data-hotzone-forward",
+            &format!("CRYPT-SUBDEV-{hex}-data-hotzone-forward"),
+            &["sdb2"],
+        )
+        .mapping(
+            "dm-6",
+            "254:6",
+            "data-overlay",
+            &format!("CRYPT-SUBDEV-{hex}-data-overlay"),
+            &["dm-5", "sdb2"],
+        )
+        .mapping(
+            "dm-4",
+            "254:4",
+            "data",
+            &format!("CRYPT-LUKS2-{hex}-data"),
+            &["dm-6"],
+        )
+}
+
+#[test]
+fn a_luks2_volume_under_reencryption_has_its_header_read_below_its_sub_devices() {
+    // The overlay and the hotzone are no integrity layers, and the header is
+    // on sdb2, below both: not at the start of the hotzone, which sorts
+    // first below the overlay.
+    let dev = dev_dir_with_header(r#"{"tokens":{},"config":{"flags":[]}}"#);
+    let host = luks_under_reencryption(&dev);
+    let root = Path::new(super::tests_host::ROOT);
+    assert_eq!(
+        assess_with_dev_dir(&host.fs, root, dev.path(), false),
+        CheckResult::Pass(
+            "Hidden root backend: ext4 on LUKS mapping dm-4 on LUKS2 sub-device dm-6 (SUBDEV) on \
+             LUKS2 sub-device dm-5 (SUBDEV) on block device sdb2; no backend-specific hazards \
+             detected. The LUKS2 header at the start of sdb2 shows anyone who reads the disk \
+             that an encrypted volume is there (cryptsetup isLuks, blkid), though not what it \
+             holds."
+                .into()
+        )
+    );
+    // So its stored flags count.
+    let dev = dev_dir_with_header(r#"{"tokens":{},"config":{"flags":["allow-discards"]}}"#);
+    let host = luks_under_reencryption(&dev);
+    let result = assess_with_dev_dir(&host.fs, root, dev.path(), false);
+    assert!(result.is_fail(), "{result:?}");
+}
+
+#[test]
+fn a_luks_volume_on_a_sub_device_of_another_volume_has_its_header_read_there() {
+    // A LUKS volume made on the integrity layer of another LUKS2 volume: a
+    // sub-device that names another volume uuid than the mapping's is no
+    // sub-device of its volume, and its start holds the header.
+    let dev = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dev.path().join("dm-8"),
+        luks2::header_image(r#"{"tokens":{},"config":{"flags":[]}}"#, 16384),
+    )
+    .unwrap();
+    let host = super::tests_host::Host::new("254:9", "ext4", "/dev/mapper/data")
+        .disk("sdb", "8:16")
+        .partition_at("sdb2", "8:18", "sdb", 2, 2048)
+        .mapping(
+            "dm-8",
+            "254:8",
+            "outer_dif",
+            "CRYPT-SUBDEV-ffffffffffffffffffffffffffffffff-outer_dif",
+            &["sdb2"],
+        )
+        .mapping(
+            "dm-9",
+            "254:9",
+            "data",
+            "CRYPT-LUKS2-0123456789abcdef0123456789abcdef-data",
+            &["dm-8"],
+        );
+    let result = assess_with_dev_dir(
+        &host.fs,
+        Path::new(super::tests_host::ROOT),
+        dev.path(),
+        false,
+    );
+    assert_eq!(
+        result,
+        CheckResult::Pass(
+            "Hidden root backend: ext4 on LUKS mapping dm-9 on dm-integrity mapping dm-8 \
+             (encrypts nothing) on block device sdb2; no backend-specific hazards detected. The \
+             LUKS2 header at the start of dm-8 shows anyone who reads the disk that an encrypted \
+             volume is there (cryptsetup isLuks, blkid), though not what it holds."
+                .into()
+        )
+    );
+}
+
+#[test]
+fn a_luks_volume_on_an_integrity_device_of_its_own_has_its_header_read_there() {
+    // integritysetup's device, which names no volume uuid, with a LUKS
+    // volume made on it: the header is at the start of the integrity device.
+    let dev = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dev.path().join("dm-8"),
+        luks2::header_image(r#"{"tokens":{},"config":{"flags":[]}}"#, 16384),
+    )
+    .unwrap();
+    let host = super::tests_host::Host::new("254:9", "ext4", "/dev/mapper/data")
+        .disk("sdb", "8:16")
+        .partition_at("sdb2", "8:18", "sdb", 2, 2048)
+        .mapping("dm-8", "254:8", "integ", "CRYPT-INTEGRITY-integ", &["sdb2"])
+        .mapping(
+            "dm-9",
+            "254:9",
+            "data",
+            "CRYPT-LUKS2-0123456789abcdef0123456789abcdef-data",
+            &["dm-8"],
+        );
+    let result = assess_with_dev_dir(
+        &host.fs,
+        Path::new(super::tests_host::ROOT),
+        dev.path(),
+        false,
+    );
+    assert!(
+        result.message().contains(
+            "ext4 on LUKS mapping dm-9 on dm-integrity mapping dm-8 (encrypts nothing) on block \
+             device sdb2"
+        ) && result
+            .message()
+            .contains("The LUKS2 header at the start of dm-8 shows anyone"),
+        "{result:?}"
+    );
+}
+
+#[test]
+fn an_unreadable_device_leaves_the_description_as_it_is() {
+    let fs = luks_on_partition_fixture();
+    let result = assess_offline(&fs, Path::new(ROOT));
+    assert_eq!(
+        result,
+        CheckResult::Pass(
+            "Hidden root backend: ext4 on LUKS mapping dm-2 on block device sdb2; no \
+             backend-specific hazards detected"
+                .into()
+        )
+    );
 }
 
 #[test]
@@ -830,4 +1532,199 @@ fn shufflecake_naming_is_strict() {
     assert!(!named("sflc_x_3").is_shufflecake());
     assert!(!named("sflc_1").is_shufflecake());
     assert!(!named("data").is_shufflecake());
+}
+
+// ------------------------------------------------------------------------
+// Loops over block devices, VeraCrypt's own mappings, the decoy's storage
+// ------------------------------------------------------------------------
+
+/// backend-detect of the hidden root of the mock host `host`, with no LUKS
+/// header to read.
+fn detect_on(host: &super::tests_host::Host) -> CheckResult {
+    let dev = tempfile::tempdir().unwrap();
+    assess_with_dev_dir(
+        &host.fs,
+        Path::new(super::tests_host::ROOT),
+        dev.path(),
+        false,
+    )
+}
+
+/// A mock host with the hidden root on the LUKS mapping `dm-9` of a loop
+/// device over `sdb2`, bound with autoclear or not.
+fn luks_on_a_loop_over_a_partition(autoclear: bool) -> super::tests_host::Host {
+    let host = super::tests_host::Host::new("254:9", "ext4", "/dev/mapper/data")
+        .disk("sdb", "8:16")
+        .partition_at("sdb2", "8:18", "sdb", 2, 2048)
+        .loop_device("loop0", "7:0", "/dev/sdb2")
+        .luks("dm-9", "254:9", "data", &["loop0"]);
+    if autoclear {
+        host.fs
+            .mock_set_file_content("/sys/devices/virtual/block/loop0/loop/autoclear", "1\n");
+    }
+    host
+}
+
+#[test]
+fn a_loop_over_a_block_device_is_followed_and_is_no_file_container() {
+    let result = detect_on(&luks_on_a_loop_over_a_partition(true));
+    assert_eq!(
+        result,
+        CheckResult::Pass(
+            "Hidden root backend: ext4 on LUKS mapping dm-9 on loop device loop0 on block device \
+             sdb2; no backend-specific hazards detected"
+                .into()
+        )
+    );
+}
+
+#[test]
+fn a_loop_over_a_block_device_without_autoclear_warns() {
+    let result = detect_on(&luks_on_a_loop_over_a_partition(false));
+    assert!(result.is_warn(), "{result:?}");
+    assert!(
+        result.message().contains(
+            "Loop device loop0 over sdb2 was attached without autoclear, so it stays bound after \
+             the hidden volume is closed, after a session too, until losetup -d detaches it."
+        ),
+        "{result:?}"
+    );
+    assert!(!result.message().contains("mtime and ctime"), "{result:?}");
+}
+
+#[test]
+fn discards_over_a_loop_over_zram_alone_are_excepted() {
+    let host = super::tests_host::Host::new("254:9", "ext4", "/dev/mapper/data")
+        .disk("zram0", "252:0")
+        .loop_device("loop0", "7:0", "/dev/zram0")
+        .luks("dm-9", "254:9", "data", &["loop0"]);
+    host.fs.mock_set_file_content(
+        "/sys/devices/virtual/block/dm-9/queue/discard_max_bytes",
+        "4096\n",
+    );
+    // TRIM reaches no persistent storage: only the loop's missing autoclear
+    // warns.
+    let result = detect_on(&host);
+    assert!(result.is_warn(), "{result:?}");
+    assert!(
+        !result.message().contains("Discards are enabled"),
+        "{result:?}"
+    );
+    assert!(
+        result.message().contains("Loop device loop0 over zram0"),
+        "{result:?}"
+    );
+}
+
+#[test]
+fn a_mapping_the_veracrypt_application_made_is_named_and_its_discards_refused() {
+    // No uuid up to VeraCrypt 1.26.29, VERACRYPT-<serial>-<name> from 1.26.30
+    // on.
+    for (form, uuid) in [
+        ("no uuid", ""),
+        (
+            "the uuid of 1.26.30",
+            "VERACRYPT-1762101445123456-veracrypt1",
+        ),
+    ] {
+        let host = super::tests_host::Host::new("254:9", "ext4", "/dev/mapper/veracrypt1")
+            .disk("sdb", "8:16")
+            .mapping("dm-9", "254:9", "veracrypt1", uuid, &["sdb"]);
+        assert_eq!(
+            detect_on(&host),
+            CheckResult::Pass(
+                "Hidden root backend: ext4 on VeraCrypt application mapping dm-9 on block device \
+                 sdb; no backend-specific hazards detected"
+                    .into()
+            ),
+            "{form}"
+        );
+        host.fs.mock_set_file_content(
+            "/sys/devices/virtual/block/dm-9/queue/discard_max_bytes",
+            "4096\n",
+        );
+        assert!(detect_on(&host).is_fail(), "{form}");
+    }
+}
+
+#[test]
+fn cascade_integrity_and_verity_layers_are_named_for_what_they_are() {
+    let layer = |name: &str, kind: &str| Layer {
+        name: name.into(),
+        is_dm: true,
+        crypt: Some(CryptType::Other(kind.into())),
+        ..Layer::default()
+    };
+    assert_eq!(
+        describe(
+            "ext4",
+            &[
+                layer("dm-8", "SUBDEV"),
+                layer("dm-7", "INTEGRITY"),
+                layer("dm-6", "VERITY")
+            ]
+        ),
+        "ext4 on dm-crypt cascade layer dm-8 (SUBDEV) on dm-integrity mapping dm-7 (encrypts \
+         nothing) on dm-verity mapping dm-6 (encrypts nothing)"
+    );
+}
+
+#[test]
+fn a_root_on_a_filesystem_the_decoy_uses_is_left_to_the_hidden_volume_check() {
+    // A bind of a folder of the decoy's /home, which the attach gate refuses
+    // unless the run accepts the decoy's storage.
+    let host = super::tests_host::Host::with_mounts(
+        "40 1 254:1 /alice /mnt/data rw,relatime - ext4 /dev/mapper/home rw\n",
+    )
+    .file(
+        "/proc/devices",
+        "Block devices:\n  7 loop\n  8 sd\n254 device-mapper\n259 blkext\n",
+    );
+    assert_eq!(
+        detect_on(&host),
+        CheckResult::Pass(
+            "Backend detection skipped: the hidden root is on a filesystem the decoy uses, which \
+             the hidden-volume check reports"
+                .into()
+        )
+    );
+
+    // Discards over the decoy's stack, which keeps the root's data, are
+    // refused all the same, and accepted for a run they warn.
+    host.fs.mock_set_file_content(
+        "/sys/devices/virtual/block/dm-1/queue/discard_max_bytes",
+        "4096\n",
+    );
+    let refused = detect_on(&host);
+    assert!(refused.is_fail(), "{refused:?}");
+    assert!(
+        refused
+            .message()
+            .starts_with("Discards are enabled over the hidden volume."),
+        "{refused:?}"
+    );
+    let dev = tempfile::tempdir().unwrap();
+    let root = Path::new(super::tests_host::ROOT);
+    assert_eq!(
+        assess_with_dev_dir(&host.fs, root, dev.path(), true),
+        CheckResult::Warn(format!(
+            "Backend detection skipped: the hidden root is on a filesystem the decoy uses, which \
+             the hidden-volume check reports. {DISCARD_ACCEPTED} See docs/backends.md."
+        ))
+    );
+}
+
+/// A bcachefs source that is not valid UTF-8 names devices no lookup can
+/// read: it could not be read, never a filesystem on no device.
+#[test]
+fn a_bcachefs_source_that_is_not_utf8_could_not_be_read() {
+    let fs = MockFilesystem::new();
+    let mount = nails_teardown::mountinfo::parse_mountinfo(
+        b"40 1 8:16 / /mnt rw - bcachefs /dev/sdb:/dev/sd\\377 rw\n".as_slice(),
+    )
+    .remove(0);
+    assert_eq!(
+        graph::filesystem_devices(&fs, &mount),
+        Err(mount.source.clone())
+    );
 }

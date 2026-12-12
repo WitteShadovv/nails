@@ -100,51 +100,48 @@ fn sudo_uid_resolves_passwd_home_and_primary_gid_ignoring_home_env() {
 }
 
 #[test]
-fn uid_precedence_is_target_then_sudo_then_pkexec_then_doas() {
+fn uid_precedence_is_target_then_pkexec_then_sudo_then_doas() {
     let passwd = FakePasswd::default()
         .with_user(10, 10, "target", "/home/target", "/bin/sh")
         .with_user(20, 20, "sudo", "/home/sudo", "/bin/sh")
         .with_user(30, 30, "pkexec", "/home/pkexec", "/bin/sh")
         .with_user(40, 40, "doas", "/home/doas", "/bin/sh");
+    let name = |env: &FakeEnv| resolve_from(env, &passwd, &no_session()).unwrap().name;
 
     let all = FakeEnv::default()
         .with(ENV_TARGET_UID, "10")
         .with(ENV_SUDO_UID, "20")
         .with(ENV_PKEXEC_UID, "30")
         .with(ENV_DOAS_UID, "40");
-    assert_eq!(
-        resolve_from(&all, &passwd, &no_session()).unwrap().name,
-        "target"
-    );
+    assert_eq!(name(&all), "target");
 
     let no_target = FakeEnv::default()
         .with(ENV_SUDO_UID, "20")
         .with(ENV_PKEXEC_UID, "30")
         .with(ENV_DOAS_UID, "40");
-    assert_eq!(
-        resolve_from(&no_target, &passwd, &no_session())
-            .unwrap()
-            .name,
-        "sudo"
-    );
+    assert_eq!(name(&no_target), "pkexec");
 
-    let only_pkexec_doas = FakeEnv::default()
-        .with(ENV_PKEXEC_UID, "30")
+    let only_sudo_doas = FakeEnv::default()
+        .with(ENV_SUDO_UID, "20")
         .with(ENV_DOAS_UID, "40");
-    assert_eq!(
-        resolve_from(&only_pkexec_doas, &passwd, &no_session())
-            .unwrap()
-            .name,
-        "pkexec"
-    );
+    assert_eq!(name(&only_sudo_doas), "sudo");
 
     let only_doas = FakeEnv::default().with(ENV_DOAS_UID, "40");
-    assert_eq!(
-        resolve_from(&only_doas, &passwd, &no_session())
-            .unwrap()
-            .name,
-        "doas"
-    );
+    assert_eq!(name(&only_doas), "doas");
+}
+
+/// pkexec of polkit 127 and later sets `SUDO_UID` beside `PKEXEC_UID`. The
+/// account pkexec names is the operator, whatever `SUDO_UID` and `SUDO_USER`
+/// say (here a stale value that names root).
+#[test]
+fn pkexec_setting_sudo_uid_too_still_names_the_pkexec_caller() {
+    let passwd = operator_passwd().with_user(0, 0, "root", "/root", "/bin/sh");
+    let env = FakeEnv::default()
+        .with(ENV_PKEXEC_UID, "1000")
+        .with(ENV_SUDO_UID, "0")
+        .with(ENV_SUDO_USER, "root");
+    let user = resolve_from(&env, &passwd, &no_session()).unwrap();
+    assert_eq!((user.uid, user.name.as_str()), (1000, "operator"));
 }
 
 #[test]
@@ -279,4 +276,75 @@ fn resolve_from_is_reachable_through_the_public_wrapper() {
 
     let user = TargetUser::resolve_from(&env, &passwd, &no_session()).unwrap();
     assert_eq!(user.name, "operator");
+}
+
+#[test]
+fn the_passwd_file_reads_as_musl_reads_it() {
+    let content = b"root:x:0:0:root:/root:/bin/sh\n\
+# a comment\n\
++nisuser::::::\n\
+broken:x:1000\n\
+nonnumeric:x:abc:100::/home/n:/bin/sh\n\
+operator:x:1000:100:The Operator:/home/operator:/usr/bin/zsh\n\
+operator:x:1001:100::/home/second:/bin/sh\n\
+\n";
+    let entries = parse_passwd(content);
+    assert_eq!(
+        entries,
+        vec![
+            PasswdEntry {
+                uid: 0,
+                gid: 0,
+                name: "root".to_string(),
+                dir: PathBuf::from("/root"),
+                shell: PathBuf::from("/bin/sh"),
+            },
+            PasswdEntry {
+                uid: 1000,
+                gid: 100,
+                name: "operator".to_string(),
+                dir: PathBuf::from("/home/operator"),
+                shell: PathBuf::from("/usr/bin/zsh"),
+            },
+            PasswdEntry {
+                uid: 1001,
+                gid: 100,
+                name: "operator".to_string(),
+                dir: PathBuf::from("/home/second"),
+                shell: PathBuf::from("/bin/sh"),
+            },
+        ]
+    );
+}
+
+#[test]
+fn a_passwd_file_without_a_final_newline_keeps_its_last_entry() {
+    let entries = parse_passwd(b"root:x:0:0::/root:/bin/sh\nop:x:7:7::/home/op:/bin/sh");
+    assert_eq!(entries.len(), 2);
+    assert_eq!(entries[1].dir, PathBuf::from("/home/op"));
+}
+
+#[test]
+fn nis_lines_commented_out_entries_and_blank_names_are_no_accounts() {
+    // Every field is filled in and numeric: only the name keeps these lines
+    // from being accounts.
+    let content = b"+:x:0:0::/:/bin/sh\n\
+-alice:x:1000:100::/home/alice:/bin/sh\n\
+#bob:x:1001:100::/home/bob:/bin/sh\n\
+:x:1002:100::/home/blank:/bin/sh\n\
+op:x:7:7::/home/op:/bin/sh\n";
+    let names: Vec<String> = parse_passwd(content)
+        .into_iter()
+        .map(|entry| entry.name)
+        .collect();
+    assert_eq!(names, ["op"]);
+}
+
+#[test]
+fn the_local_passwd_database_finds_root_by_uid_and_by_name() {
+    // Every Linux passwd file, a Nix build sandbox's too, holds root at uid 0.
+    let root = SystemPasswd.by_uid(0).expect("root in /etc/passwd");
+    assert_eq!((root.uid, root.name.as_str()), (0, "root"));
+    assert_eq!(SystemPasswd.by_name("root"), Some(root.clone()));
+    assert_eq!(home_of_uid(0), Some(root.dir));
 }

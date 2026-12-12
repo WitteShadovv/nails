@@ -1,0 +1,175 @@
+// SPDX-FileCopyrightText: 2025-2026 WitteShadovv
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! # nails-kexec
+//!
+//! The development binary of the kexec entry, an unreleased preview: no
+//! release contains it, and nothing here is a claim about what a session
+//! keeps off the decoy's disks.
+//!
+//! - `activate` runs on the decoy, as root, from the volume it enters: the
+//!   operator unlocks and mounts the volume and runs this program from it.
+//!   The volume is the mount that holds the program, and `nails-init` is the
+//!   file beside it. In this order ([`activate`]):
+//!   1. it runs again from a sealed copy of itself in RAM, with its memory
+//!      locked, no core dump, SIGHUP, SIGQUIT and the terminal's stop
+//!      signals ignored and SIGINT or SIGTERM read as a cancel between the
+//!      steps;
+//!   2. the kept checks of the decoy, the kexec facts and where it runs
+//!      ([`checks`]): in the computer's first process namespace, and in a
+//!      systemd scope that does not stop when the operator's shell ends;
+//!   3. the decoy kernel's crash stores muted;
+//!   4. the volume's crypt stack and its range on the disk, and the drive's
+//!      event log (refused unless accepted for that drive);
+//!   5. the kernel of the volume's system, and the modules it needs;
+//!   6. the RAM disk with `nails-init` and the modules, in a memory file;
+//!   7. a trial load of the kernel, and every other refusal it can know, while
+//!      the volume is still open; the start settings it will not carry are
+//!      listed, the operator confirms, and logind is asked once more whether
+//!      anything stands in the way of the reboot;
+//!   8. the close: flush, unmount, the crypt layers removed, the range's first
+//!      bytes read past the cache; logind asked a last time; then the
+//!      configuration, with the keys, appended to the RAM disk, and the
+//!      kernel's ring buffer emptied;
+//!   9. the end ([`finish`]): the guard started and its report
+//!      awaited, the operator's shells killed, the guard looked at, the final
+//!      load, every network function let go, the shells killed again, the
+//!      guard looked at again, and logind asked for the reboot that kexecs.
+//!      Up to the final load a way out refuses and the decoy keeps running;
+//!      from the final load on every way out is the kexec or a power-off,
+//!      since the running kernel may hold the keys by then and an unload
+//!      wipes nothing.
+//! - `activate --cancel` powers the machine off when a kernel is loaded,
+//!   after unloading it: one left by an entry that stopped holds the keys.
+//! - `deactivate` asks systemd to power off; `emergency` powers off at once
+//!   after a sync bounded to about a second ([`power`]).
+//!
+//! The refusal identifiers of `activate` are pinned by
+//! `nails-core/tests/core_crate_rules.rs`, which also checks that no text
+//! this program or nails-enter prints names what the entry is for.
+
+#![cfg_attr(test, allow(unsafe_code))]
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        clippy::indexing_slicing,
+        clippy::todo
+    )
+)]
+
+pub mod activate;
+pub mod checks;
+pub mod cli;
+pub mod finish;
+pub mod guard;
+pub mod power;
+pub mod volume;
+pub mod words;
+
+#[cfg(test)]
+mod tests_child;
+
+pub use nails_enter::Refusal;
+
+use std::io;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+/// Ignore `signal` in this process from now on. Unlike a handler, which a
+/// child's `exec` sets back to the default (and `posix_spawn` already before
+/// it), an ignored signal stays ignored in every child started after this,
+/// from the child's first instruction on.
+#[allow(unsafe_code)]
+pub fn ignore(signal: i32) -> io::Result<()> {
+    // SAFETY: `signal(2)` with SIG_IGN installs no handler and touches no
+    // memory of this process; it only sets the disposition of `signal`,
+    // which no signal-hook handler of this program is registered for.
+    let previous = unsafe { libc::signal(signal, libc::SIG_IGN) };
+    if previous == libc::SIG_ERR {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+/// A flag that SIGINT and SIGTERM set, with SIGHUP, SIGQUIT and the
+/// terminal's stop signals ignored: the cancel the steps of `activate` read
+/// between them.
+#[derive(Debug, Clone, Default)]
+pub struct Cancel(Arc<AtomicBool>);
+
+/// The signals `activate` ignores ([`Cancel::install`]): the terminal's
+/// hangup, its quit key, and the three signals by which the terminal stops a
+/// process (the stop key, and a read or a write from the background).
+pub const IGNORED: [i32; 5] = {
+    use signal_hook::consts::{SIGHUP, SIGQUIT, SIGTSTP, SIGTTIN, SIGTTOU};
+    [SIGHUP, SIGQUIT, SIGTSTP, SIGTTIN, SIGTTOU]
+};
+
+impl Cancel {
+    /// Ignore [`IGNORED`] and read SIGINT and SIGTERM into a new flag.
+    /// Refused when a signal cannot be set: it would otherwise end or stop
+    /// the process between two steps.
+    ///
+    /// SIGHUP is ignored ([`ignore`]), not handled: nothing reads it, and
+    /// the guard, which `activate` starts while the terminal's
+    /// hangup may still reach its process group, inherits the ignore. A
+    /// handled SIGHUP is back to its default in a spawned child until that
+    /// child's own handling is in place, and the hangup would end it there
+    /// (the guard's report, [`guard::start`], is what proves it lives).
+    ///
+    /// SIGTSTP, SIGTTIN and SIGTTOU are ignored the same way, so that the
+    /// terminal cannot stop `activate` between two steps: stopped after the
+    /// guard's start (the operator's Ctrl-Z before the shells are killed,
+    /// then `fg` later), it could go on past the guard's ten seconds, when
+    /// an unarmed guard has stopped watching. Nothing in `activate` stops
+    /// itself or waits to be stopped. Its question to the operator then
+    /// reads no answer from the background, where it would have stopped,
+    /// and the entry refuses; the programs it starts (the guard, its tools)
+    /// inherit the ignore and use no job control.
+    ///
+    /// SIGQUIT is ignored too, not read as a cancel. The terminal's quit key
+    /// would end `activate` at once, as a SIGKILL does: between the close and
+    /// the end of the final load that leaves the keys in memory the kernel
+    /// frees as it is (the RAM disk's memory file, and the kernel's own copy
+    /// of a load the signal breaks off), with no kernel loaded for the guard
+    /// to see. Ignored, it stays ignored in the guard and in every tool
+    /// `activate` starts, from their first instruction. The key to stop with
+    /// is the interrupt key, read between the steps.
+    pub fn install() -> Result<Self, Refusal> {
+        use signal_hook::consts::{SIGINT, SIGTERM};
+        let cancel = Self::default();
+        let set = IGNORED.into_iter().try_for_each(ignore).and_then(|()| {
+            [SIGINT, SIGTERM].into_iter().try_for_each(|signal| {
+                signal_hook::flag::register(signal, Arc::clone(&cancel.0)).map(drop)
+            })
+        });
+        match set {
+            Ok(()) => Ok(cancel),
+            Err(e) => Err(Refusal::new("signals", format!("cannot handle signals: {e}"))),
+        }
+    }
+
+    /// Whether a SIGINT or SIGTERM arrived.
+    pub fn is_set(&self) -> bool {
+        self.0.load(Ordering::SeqCst)
+    }
+
+    /// Set the flag, as a signal would.
+    pub fn set(&self) {
+        self.0.store(true, Ordering::SeqCst);
+    }
+
+    /// Refuse once a signal arrived.
+    pub fn checkpoint(&self) -> Result<(), Refusal> {
+        if self.is_set() {
+            return Err(Refusal::new(
+                "cancelled",
+                "stopped by a signal while the volume was still open",
+            ));
+        }
+        Ok(())
+    }
+}

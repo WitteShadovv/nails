@@ -41,8 +41,22 @@ pub fn status(config: Config) -> StatusOutcome {
     }
 }
 
-/// The one-line reason a state file could not be read, named for the operator.
+/// Whether `error` is a failed read of the mount table, which leaves where
+/// the machine is untold, rather than of the state file.
+pub fn is_mount_table_error(error: &NailsError) -> bool {
+    matches!(error, NailsError::IoError { path, .. }
+        if path == Path::new(nails_teardown::mountinfo::SELF_MOUNTINFO))
+}
+
+/// The one-line reason a state file could not be read, named for the operator,
+/// or that the mount table could not be read.
 fn unknown_message(error: &NailsError, state_path: &Path) -> String {
+    if is_mount_table_error(error) {
+        return format!(
+            "The mount table could not be read, so whether a hidden session runs cannot be \
+             told: {error}"
+        );
+    }
     match error {
         NailsError::IoError { source, .. } => {
             if source.kind() == std::io::ErrorKind::NotFound {
@@ -83,6 +97,25 @@ mod tests {
 
     fn state_path() -> PathBuf {
         PathBuf::from("/var/lib/nails/state.json")
+    }
+
+    /// A mount table that cannot be read is named as such, never as a state
+    /// file that is missing: status cannot tell then where the machine is.
+    #[test]
+    fn a_mount_table_that_cannot_be_read_is_named() {
+        let error = NailsError::io(
+            nails_teardown::mountinfo::SELF_MOUNTINFO,
+            io::Error::new(io::ErrorKind::NotFound, "no such file"),
+        );
+        assert!(is_mount_table_error(&error));
+        let message = unknown_message(&error, &state_path());
+        assert!(
+            message.starts_with("The mount table could not be read"),
+            "{message}"
+        );
+        assert!(message.contains("/proc/self/mountinfo"), "{message}");
+        let state = NailsError::io(state_path(), io::Error::other("disk on fire"));
+        assert!(!is_mount_table_error(&state));
     }
 
     #[test]

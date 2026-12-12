@@ -64,6 +64,16 @@ fn entries(dir: &Path) -> Vec<PathBuf> {
     found
 }
 
+/// The row of the check `name` in the report of a `check --json` run.
+fn check_row(output: &Output, name: &str) -> Value {
+    let value = last_json(output);
+    value["data"]["checks"]
+        .as_array()
+        .and_then(|rows| rows.iter().find(|row| row["name"] == name))
+        .cloned()
+        .unwrap_or_else(|| panic!("no {name} row: {value}"))
+}
+
 /// A root that is a folder: the directory and its configuration.
 fn folder_root() -> (tempfile::TempDir, PathBuf, PathBuf) {
     let dir = tempfile::tempdir().unwrap();
@@ -75,16 +85,12 @@ fn folder_root() -> (tempfile::TempDir, PathBuf, PathBuf) {
 
 #[test]
 fn activate_refuses_a_folder_before_writing_anything() {
-    for extra in [&[][..], &["--no-preflight"][..]] {
-        let (_dir, root, config) = folder_root();
-        let mut args = vec!["activate", "-y", "--overlay-only", "--json"];
-        args.extend_from_slice(extra);
-        let output = nails(&config, &args);
-        assert_eq!(output.status.code(), Some(4), "{extra:?}: {output:?}");
-        let value = last_json(&output);
-        assert_eq!(value["error"]["code"], "not_separate_volume", "{value}");
-        assert!(entries(&root).is_empty(), "{extra:?}: {:?}", entries(&root));
-    }
+    let (_dir, root, config) = folder_root();
+    let output = nails(&config, &["activate", "-y", "--overlay-only", "--json"]);
+    assert_eq!(output.status.code(), Some(4), "{output:?}");
+    let value = last_json(&output);
+    assert_eq!(value["error"]["code"], "not_separate_volume", "{value}");
+    assert!(entries(&root).is_empty(), "{:?}", entries(&root));
 }
 
 #[test]
@@ -119,16 +125,49 @@ fn check_says_the_refusal_first_in_activates_words() {
         .find(|line| line.starts_with("error: "))
         .expect("activate names the refusal");
     let stderr = String::from_utf8_lossy(&check.stderr);
-    assert_eq!(
-        stderr.lines().find(|line| line.starts_with("error: ")),
-        Some(first),
-        "{stderr}"
-    );
+    // First on stderr, before anything a check logs while it runs.
+    assert_eq!(stderr.lines().next(), Some(first), "{stderr}");
     assert!(stderr.contains("Where setup happens"), "{stderr}");
     // The readiness report follows on stdout.
     let stdout = String::from_utf8_lossy(&check.stdout);
     assert!(stdout.contains("hidden-volume"), "{stdout}");
     assert!(entries(&root).is_empty(), "{:?}", entries(&root));
+}
+
+/// The refusal comes first on stderr, before anything the checks say, and
+/// stays there when the checks cannot be assembled at all: here a state file
+/// on the refused root that this user may not read.
+#[test]
+fn check_says_the_refusal_first_also_when_the_checks_cannot_be_assembled() {
+    use std::os::unix::fs::PermissionsExt;
+    if nix::unistd::geteuid().is_root() {
+        // root reads the state file whatever its mode.
+        return;
+    }
+    let (_dir, root, config) = folder_root();
+    let activate = nails(&config, &["activate", "-y", "--overlay-only"]);
+    let refusal = String::from_utf8_lossy(&activate.stderr);
+    let first = refusal
+        .lines()
+        .find(|line| line.starts_with("error: "))
+        .expect("activate names the refusal")
+        .to_string();
+
+    let state = root.join("state.json");
+    std::fs::write(&state, "{}").unwrap();
+    std::fs::set_permissions(&state, std::fs::Permissions::from_mode(0o000)).unwrap();
+    let check = nails(&config, &["check", "--overlay-only"]);
+    std::fs::set_permissions(&state, std::fs::Permissions::from_mode(0o600)).unwrap();
+
+    assert_eq!(check.status.code(), Some(1), "{check:?}");
+    let stderr = String::from_utf8_lossy(&check.stderr);
+    assert_eq!(stderr.lines().next(), Some(first.as_str()), "{stderr}");
+    assert!(stderr.contains("Where setup happens"), "{stderr}");
+    let assemble = stderr
+        .lines()
+        .position(|line| line.contains("could not assemble checks"))
+        .unwrap_or_else(|| panic!("no assembly error: {stderr}"));
+    assert!(assemble > 0, "{stderr}");
 }
 
 #[test]
@@ -151,6 +190,11 @@ fn a_dry_run_reports_the_refusal_and_opens_no_log() {
 #[test]
 fn the_override_never_covers_a_folder() {
     let (_dir, root, config) = folder_root();
+    // So the check names no override for it.
+    let output = nails(&config, &["check", "--json"]);
+    let row = check_row(&output, "hidden-volume");
+    assert_eq!(row["status"], "fail", "{row}");
+    assert!(row.get("allowable").is_none(), "{row}");
     let output = nails(&config, &["check", "--allow-decoy-storage", "--json"]);
     assert_eq!(output.status.code(), Some(4), "{output:?}");
     let value = last_json(&output);
@@ -158,18 +202,19 @@ fn the_override_never_covers_a_folder() {
         value["data"]["refusal"]["code"], "not_separate_volume",
         "{value}"
     );
-    for extra in [&[][..], &["--no-preflight"][..]] {
-        let mut args = vec!["activate", "-y", "--overlay-only", "--allow-decoy-storage"];
-        args.extend_from_slice(extra);
-        let output = nails(&config, &args);
-        assert_eq!(output.status.code(), Some(4), "{extra:?}: {output:?}");
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        assert!(
-            !stderr.contains("warning: --allow-decoy-storage"),
-            "{stderr}"
-        );
-        assert!(stderr.contains("Nothing was written."), "{stderr}");
-    }
+    let row = check_row(&output, "hidden-volume");
+    assert!(row.get("allowable").is_none(), "{row}");
+    let output = nails(
+        &config,
+        &["activate", "-y", "--overlay-only", "--allow-decoy-storage"],
+    );
+    assert_eq!(output.status.code(), Some(4), "{output:?}");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        !stderr.contains("warning: --allow-decoy-storage"),
+        "{stderr}"
+    );
+    assert!(stderr.contains("Nothing was written."), "{stderr}");
     assert!(entries(&root).is_empty(), "{:?}", entries(&root));
 }
 
@@ -181,7 +226,7 @@ fn the_override_never_covers_a_folder() {
 mod kernel_tests {
     use super::*;
     use nails_core::test_path;
-    use nails_core::test_support::{Rerun, ScratchTmpfs};
+    use nails_core::test_support::{Rerun, ScratchTmpfs, copy_executable};
 
     /// The gate's codes, none of which a root it accepts may produce.
     const GATE_CODES: &[&str] = &["not_separate_volume", "root_covered", "storage_unjudged"];
@@ -233,7 +278,12 @@ mod kernel_tests {
                 assert!(errors.is_empty(), "{errors:?}: {}\n{output:?}", lines[0]);
                 assert_eq!(value["schema_version"], 2, "{output:?}");
                 assert_eq!(value["command"], "activate", "{output:?}");
-                assert!(value["ok"].is_boolean(), "{output:?}");
+                // The pre-flight checks refuse, so the one envelope is a
+                // failure with the refusal's own code, and `ok` agrees with
+                // the exit code.
+                assert_eq!(value["ok"], false, "{output:?}");
+                assert_eq!(value["error"]["code"], "not_ready", "{output:?}");
+                assert!(!matches!(output.status.code(), Some(0 | 9)), "{output:?}");
                 // No line-stream tag survives the version-2 contract.
                 assert!(value.get("type").is_none(), "{output:?}");
             });
@@ -253,7 +303,7 @@ mod kernel_tests {
         .run(|| {
             let volume = ScratchTmpfs::new("");
             let binary = volume.path().join("nails");
-            std::fs::copy(assert_cmd::cargo::cargo_bin!("nails"), &binary).unwrap();
+            copy_executable(assert_cmd::cargo::cargo_bin!("nails"), &binary, 0o755);
             let notice = "config/nails.toml: activation uses the built-in defaults.";
             let progress = "Preparing the hidden session (pre-flight, next root)...";
             for quiet in [false, true] {
@@ -297,30 +347,22 @@ mod kernel_tests {
             let dir = tempfile::tempdir().unwrap();
             let config = config_for(dir.path(), volume.path());
 
-            for args in [
-                &["activate", "-y", "--overlay-only", "--json"][..],
-                &[
-                    "activate",
-                    "-y",
-                    "--overlay-only",
-                    "--no-preflight",
-                    "--json",
-                ][..],
-            ] {
-                let output = nails(&config, args);
-                assert_eq!(output.status.code(), Some(4), "{args:?}: {output:?}");
-                assert_eq!(last_json(&output)["error"]["code"], "root_covered");
-            }
+            let output = nails(&config, &["activate", "-y", "--overlay-only", "--json"]);
+            assert_eq!(output.status.code(), Some(4), "{output:?}");
+            assert_eq!(last_json(&output)["error"]["code"], "root_covered");
             let output = nails(&config, &["check", "--allow-decoy-storage", "--json"]);
             assert_eq!(output.status.code(), Some(4), "{output:?}");
             assert_eq!(
                 last_json(&output)["data"]["refusal"]["code"],
                 "root_covered"
             );
+            // No flag accepts it, so the check names none.
+            let row = check_row(&output, "hidden-volume");
+            assert!(row.get("allowable").is_none(), "{row}");
             // Every command that takes the state lock reports the same refusal.
             let output = nails(
                 &config,
-                &["reset-upper", "/opt/nails-gate-target", "-y", "--json"],
+                &["discard", "/opt/nails-gate-target", "-y", "--json"],
             );
             assert_eq!(output.status.code(), Some(4), "{output:?}");
             assert_eq!(last_json(&output)["error"]["code"], "root_covered");
@@ -328,6 +370,67 @@ mod kernel_tests {
             assert!(entries(volume.path()).is_empty(), "the cover was written");
             nix::mount::umount(volume.path()).expect("unmount the cover");
             assert!(entries(volume.path()).is_empty(), "the root was written");
+        });
+    }
+
+    /// A root that is a bind of a folder of this computer's own storage (the
+    /// build's scratch directory): the gate refuses it, and the hidden-volume
+    /// row names the override that accepts it, which turns the refusal into a
+    /// warning that names none. Where the scratch directory lies on a RAM
+    /// filesystem, the bind is a volume of its own and the gate refuses
+    /// nothing: the test then fails when the kernel tier is required, and
+    /// says so otherwise.
+    #[test]
+    fn a_root_on_this_computers_storage_names_the_override_that_accepts_it() {
+        let _ = Rerun::new(test_path!(
+            a_root_on_this_computers_storage_names_the_override_that_accepts_it
+        ))
+        .in_user_mount_ns()
+        .run(|| {
+            let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+            let folder = dir.path().join("folder");
+            let root = dir.path().join("volume");
+            std::fs::create_dir(&folder).unwrap();
+            std::fs::create_dir(&root).unwrap();
+            nix::mount::mount(
+                Some(&folder),
+                &root,
+                None::<&str>,
+                nix::mount::MsFlags::MS_BIND,
+                None::<&str>,
+            )
+            .expect("bind the folder over the root");
+            let config = config_for(dir.path(), &root);
+
+            let output = nails(&config, &["check", "--json"]);
+            let refused = check_row(&output, "hidden-volume");
+            let message = refused["message"].as_str().unwrap_or("");
+            if !message.contains("is not a volume of its own: it is a bind mount of a folder of") {
+                // Only where the kernel tier is not required may this pass
+                // without checking anything.
+                assert!(
+                    std::env::var_os(nails_core::test_support::REQUIRE_USERNS_ENV).is_none(),
+                    "the scratch directory is no storage of this computer: {refused}"
+                );
+                eprintln!("the scratch directory is no storage of this computer: {refused}");
+                nix::mount::umount(&root).expect("unmount the bind");
+                return;
+            }
+            assert_eq!(refused["status"], "fail", "{refused}");
+            assert_eq!(refused["allowable"], "decoy_storage", "{refused}");
+
+            let output = nails(&config, &["check", "--allow-decoy-storage", "--json"]);
+            let accepted = check_row(&output, "hidden-volume");
+            assert_eq!(accepted["status"], "warn", "{accepted}");
+            assert!(
+                accepted["message"]
+                    .as_str()
+                    .unwrap_or("")
+                    .starts_with("--allow-decoy-storage: using"),
+                "{accepted}"
+            );
+            assert!(accepted.get("allowable").is_none(), "{accepted}");
+            nix::mount::umount(&root).expect("unmount the bind");
         });
     }
 
@@ -377,14 +480,10 @@ mod kernel_tests {
                     .unwrap_or_else(|| panic!("no platform row: {output:?}"))
             };
 
-            for release in ["24.04", "26.10"] {
-                host(&format!(
-                    "ID=ubuntu\nID_LIKE=debian\nVERSION_ID=\"{release}\"\n"
-                ));
-                let row = platform_row();
-                assert_eq!(row["status"], "pass", "{row}");
-                assert_eq!(row["message"], format!("Ubuntu {release}"), "{row}");
-            }
+            host("ID=ubuntu\nID_LIKE=debian\nVERSION_ID=\"24.04\"\n");
+            let row = platform_row();
+            assert_eq!(row["status"], "pass", "{row}");
+            assert_eq!(row["message"], "Ubuntu 24.04", "{row}");
 
             // 26.04 is tested too, but a known upstream issue warns rather than
             // failing: the row is a warn naming the effect, not a plain pass.
@@ -399,9 +498,10 @@ mod kernel_tests {
                 "{row}"
             );
 
-            host("ID=ubuntu\nID_LIKE=debian\nVERSION_ID=\"28.04\"\n");
-            let warning = "Ubuntu 28.04 is not a release NAILS has been tested on \
-                           (tested: Ubuntu 24.04, 26.04 and 26.10).";
+            // 26.10 warns as untested: no run of NAILS on it has passed yet.
+            host("ID=ubuntu\nID_LIKE=debian\nVERSION_ID=\"26.10\"\n");
+            let warning = "Ubuntu 26.10 is not a release NAILS has been tested on \
+                           (tested: Ubuntu 24.04 and 26.04).";
             let row = platform_row();
             assert_eq!(row["status"], "warn", "{row}");
             assert!(
@@ -422,14 +522,14 @@ mod kernel_tests {
             let stderr = String::from_utf8_lossy(&output.stderr);
             assert!(stderr.contains(&format!("platform: {warning}")), "{stderr}");
 
-            host("ID=fedora\nVERSION_ID=44\n");
+            host("ID=arch\nBUILD_ID=rolling\n");
             let row = platform_row();
             assert_eq!(row["status"], "fail", "{row}");
             assert!(
                 row["message"]
                     .as_str()
                     .unwrap_or("")
-                    .starts_with("Fedora is not yet a validated platform"),
+                    .starts_with("Arch is not yet a validated platform"),
                 "{row}"
             );
             // Activation refuses a host it does not support with exit 8, and
@@ -446,6 +546,45 @@ mod kernel_tests {
                 "a refused host wrote to the hidden volume: {:?}",
                 entries(refused_volume.path())
             );
+
+            // init refuses the same host with exit 8 too, whichever flag picks
+            // where the hidden NixOS layout comes from, and before it probes
+            // or writes anything: the target keeps its timestamps.
+            let base_config = dir.path().join("hardware-configuration.nix");
+            std::fs::write(&base_config, "{ ... }: { }\n").unwrap();
+            let base_config = base_config.display().to_string();
+            for flags in [
+                vec![],
+                vec!["--no-hardware-config"],
+                vec!["--hardware-config", base_config.as_str()],
+            ] {
+                use std::os::unix::fs::MetadataExt;
+                let target = ScratchTmpfs::new("");
+                let stamp = |path: &Path| {
+                    let meta = std::fs::metadata(path).unwrap();
+                    (
+                        meta.mtime(),
+                        meta.mtime_nsec(),
+                        meta.ctime(),
+                        meta.ctime_nsec(),
+                    )
+                };
+                let before = stamp(target.path());
+                let init = Command::new(assert_cmd::cargo::cargo_bin!("nails"))
+                    .args(["--no-log-file", "init"])
+                    .args(&flags)
+                    .arg(target.path())
+                    .output()
+                    .expect("run nails init");
+                assert_eq!(init.status.code(), Some(8), "{flags:?}: {init:?}");
+                let stderr = String::from_utf8_lossy(&init.stderr);
+                assert!(
+                    stderr.contains("Arch is not yet a validated platform"),
+                    "{flags:?}: {stderr}"
+                );
+                assert!(entries(target.path()).is_empty(), "{flags:?}");
+                assert_eq!(stamp(target.path()), before, "{flags:?}: probed");
+            }
         });
     }
 }

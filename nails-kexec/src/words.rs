@@ -1,0 +1,82 @@
+// SPDX-FileCopyrightText: 2025-2026 WitteShadovv
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! What the entry does not carry over from the running system's start
+//! settings, listed before the operator confirms: every word of its kernel
+//! command line but those that only select output, and every `options`
+//! line of its modprobe settings for a module the RAM disk loads. The next
+//! kernel boots with its own constant command line and the modules'
+//! defaults, so a setting the disk or its drivers need there would be
+//! missing.
+
+use std::io;
+use std::path::{Path, PathBuf};
+
+/// Where modprobe reads its settings, and systemd and sysctl theirs.
+pub const MODPROBE_DIRS: [&str; 4] =
+    ["/etc/modprobe.d", "/run/modprobe.d", "/usr/local/lib/modprobe.d", "/usr/lib/modprobe.d"];
+pub const SYSTEM_CONF_DIRS: [&str; 4] = [
+    "/etc/systemd/system.conf.d",
+    "/run/systemd/system.conf.d",
+    "/usr/local/lib/systemd/system.conf.d",
+    "/usr/lib/systemd/system.conf.d",
+];
+pub const SYSCTL_DIRS: [&str; 4] =
+    ["/etc/sysctl.d", "/run/sysctl.d", "/usr/local/lib/sysctl.d", "/usr/lib/sysctl.d"];
+
+/// The words of the command line `cmdline` the next kernel does not get.
+pub fn dropped_words(cmdline: &str) -> Vec<String> {
+    let dropped = cmdline.split_ascii_whitespace().filter(|w| !nails_fence::cmdline::is_output(w));
+    dropped.map(String::from).collect()
+}
+
+/// The `options` lines of the modprobe settings `text` for a module named
+/// in `modules`, dashes and underscores alike.
+pub fn module_options(text: &str, modules: &[String]) -> Vec<String> {
+    let named = |name: &str| modules.iter().any(|m| m.replace('-', "_") == name.replace('-', "_"));
+    let lines = text.lines().map(str::trim);
+    let options = lines.filter(|line| {
+        let mut words = line.split_ascii_whitespace();
+        words.next() == Some("options") && words.next().is_some_and(named)
+    });
+    options.map(String::from).collect()
+}
+
+/// The files of `dirs` ending in `.conf`, with their text, by file name. A
+/// directory that does not exist has none; any other error is returned.
+pub fn conf_files(dirs: &[&str]) -> io::Result<Vec<(PathBuf, String)>> {
+    let mut files = Vec::new();
+    for dir in dirs {
+        let entries = match std::fs::read_dir(dir) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+            entries => entries?,
+        };
+        for entry in entries {
+            let path = entry?.path();
+            if path.extension().is_some_and(|ext| ext == "conf") {
+                files.push(path);
+            }
+        }
+    }
+    files.sort_by(|a, b| a.file_name().cmp(&b.file_name()));
+    files.into_iter().map(|path| Ok((path.clone(), std::fs::read_to_string(path)?))).collect()
+}
+
+/// The `options` lines for `modules` in every settings file of `dirs`.
+pub fn options_in(dirs: &[&str], modules: &[String]) -> io::Result<Vec<String>> {
+    let files = conf_files(dirs)?;
+    Ok(files.iter().flat_map(|(_, text)| module_options(text, modules)).collect())
+}
+
+/// The module names of the RAM disk's module paths.
+pub fn module_names(paths: &[String]) -> Vec<String> {
+    let name = |path: &String| {
+        let file = Path::new(path).file_name()?.to_str()?;
+        file.split_once(".ko").map(|(stem, _)| stem.to_string())
+    };
+    paths.iter().filter_map(name).collect()
+}
+
+#[cfg(test)]
+#[path = "words_tests.rs"]
+mod tests;

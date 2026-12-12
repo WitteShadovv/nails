@@ -5,6 +5,7 @@
 
 use super::*;
 use crate::NailsError;
+use crate::time::Timestamp;
 
 #[test]
 fn test_state_file_default() {
@@ -15,7 +16,7 @@ fn test_state_file_default() {
     assert_eq!(state_file.hidden_toplevel(), None);
     assert_eq!(state_file.integrity_sha256, None);
     // Just verify last_modified exists (can't test exact time)
-    assert!(state_file.last_modified <= Utc::now());
+    assert!(state_file.last_modified <= Timestamp::now());
 }
 
 #[test]
@@ -36,56 +37,43 @@ fn test_save_valid_path_in_hidden_volume() {
 
 #[test]
 fn test_hidden_volume_validation_valid_path() {
-    // Test that paths within hidden volume are accepted
-    use crate::config::DEFAULT_HIDDEN_VOLUME_ROOT;
-    assert!(is_on_hidden_volume(
-        Path::new("/mnt/data/state.json"),
-        DEFAULT_HIDDEN_VOLUME_ROOT
-    ));
-    assert!(is_on_hidden_volume(
-        Path::new("/mnt/data/subdir/state.json"),
-        DEFAULT_HIDDEN_VOLUME_ROOT
-    ));
-    assert!(is_on_hidden_volume(
-        Path::new("/mnt/data/a/b/c/state.json"),
-        DEFAULT_HIDDEN_VOLUME_ROOT
-    ));
+    // Paths within the hidden volume are accepted, also below directories
+    // that do not exist yet.
+    let (_dir, hv, _outside) = volume_with_outside();
+    let root = hv.to_str().unwrap();
+    assert!(is_on_hidden_volume(&hv.join("state.json"), root));
+    assert!(is_on_hidden_volume(&hv.join("subdir/state.json"), root));
+    assert!(is_on_hidden_volume(&hv.join("a/b/c/state.json"), root));
 }
 
 #[test]
 fn test_hidden_volume_validation_invalid_paths() {
-    // Test that paths outside hidden volume are rejected
-    use crate::config::DEFAULT_HIDDEN_VOLUME_ROOT;
+    // Paths outside the hidden volume are rejected, also one beside it whose
+    // name starts with the root's.
+    let (_dir, hv, outside) = volume_with_outside();
+    let root = hv.to_str().unwrap();
     assert!(!is_on_hidden_volume(
         Path::new("/etc/nails/state.json"),
-        DEFAULT_HIDDEN_VOLUME_ROOT
+        root
     ));
     assert!(!is_on_hidden_volume(
         Path::new("/home/user/state.json"),
-        DEFAULT_HIDDEN_VOLUME_ROOT
+        root
     ));
     assert!(!is_on_hidden_volume(
-        Path::new("/mnt/data-fake/state.json"),
-        DEFAULT_HIDDEN_VOLUME_ROOT
+        &hv.with_file_name("hv-fake/state.json"),
+        root
     ));
-    assert!(!is_on_hidden_volume(
-        Path::new("/tmp/test-hidden-volume/state.json"),
-        DEFAULT_HIDDEN_VOLUME_ROOT
-    ));
+    assert!(!is_on_hidden_volume(&outside.join("state.json"), root));
 }
 
 #[test]
 fn test_hidden_volume_validation_traversal_attack() {
     // Test that path traversal attacks are rejected
-    use crate::config::DEFAULT_HIDDEN_VOLUME_ROOT;
-    assert!(!is_on_hidden_volume(
-        Path::new("/mnt/data/../etc/state.json"),
-        DEFAULT_HIDDEN_VOLUME_ROOT
-    ));
-    assert!(!is_on_hidden_volume(
-        Path::new("/mnt/data/../../tmp/state.json"),
-        DEFAULT_HIDDEN_VOLUME_ROOT
-    ));
+    let (_dir, hv, _outside) = volume_with_outside();
+    let root = hv.to_str().unwrap();
+    assert!(!is_on_hidden_volume(&hv.join("../etc/state.json"), root));
+    assert!(!is_on_hidden_volume(&hv.join("../../tmp/state.json"), root));
 }
 
 #[test]
@@ -201,9 +189,7 @@ fn test_save_load_round_trip_with_inactive_state() {
         state: SystemState::Inactive,
         platform: None,
         last_activation: None,
-        last_modified: DateTime::parse_from_rfc3339("2025-01-27T10:30:00Z")
-            .unwrap()
-            .with_timezone(&Utc),
+        last_modified: Timestamp::parse_rfc3339("2025-01-27T10:30:00Z").unwrap(),
         boot_id: None,
         owner_pid: 0,
         owner_start_time: None,
@@ -262,52 +248,64 @@ fn test_checksum_field_present_when_set() {
 #[test]
 fn test_path_validation_with_relative_path() {
     // Test that relative paths are rejected (not on hidden volume)
-    use crate::config::DEFAULT_HIDDEN_VOLUME_ROOT;
-    assert!(!is_on_hidden_volume(
-        Path::new("relative/path/state.json"),
-        DEFAULT_HIDDEN_VOLUME_ROOT
+    let (_dir, hv, _outside) = volume_with_outside();
+    let root = hv.to_str().unwrap();
+    for relative in ["relative/path/state.json", "./state.json", "../state.json"] {
+        assert!(
+            !is_on_hidden_volume(Path::new(relative), root),
+            "{relative}"
+        );
+    }
+}
+
+#[test]
+fn a_relative_path_is_read_from_the_working_directory() {
+    // As the kernel reads it. Without its leading `/`, hv's path names hv's
+    // state file only when read from `/`. Read from the working directory, it
+    // does once it first climbs up to `/`.
+    let (_dir, hv, _outside) = volume_with_outside();
+    std::fs::write(hv.join("state.json"), b"x").unwrap();
+    let root = hv.to_str().unwrap();
+    let below_slash = hv.strip_prefix("/").unwrap().join("state.json");
+    let cwd = std::env::current_dir().unwrap();
+    let up = "../".repeat(cwd.components().count() - 1);
+
+    assert!(is_on_hidden_volume(
+        &Path::new(&up).join(&below_slash),
+        root
     ));
-    assert!(!is_on_hidden_volume(
-        Path::new("./state.json"),
-        DEFAULT_HIDDEN_VOLUME_ROOT
-    ));
-    assert!(!is_on_hidden_volume(
-        Path::new("../state.json"),
-        DEFAULT_HIDDEN_VOLUME_ROOT
-    ));
+    if cwd != Path::new("/") {
+        assert!(!is_on_hidden_volume(&below_slash, root));
+        assert!(!is_on_hidden_volume(
+            &below_slash.with_file_name("new/state.json"),
+            root
+        ));
+    }
 }
 
 #[test]
 fn test_path_validation_with_non_canonical_paths() {
-    // Test paths that need to be cleaned before checking
-    // These test the non-canonical path logic (line 70-111)
-    use crate::config::DEFAULT_HIDDEN_VOLUME_ROOT;
-    assert!(!is_on_hidden_volume(
-        Path::new("/mnt/data/../etc/state.json"),
-        DEFAULT_HIDDEN_VOLUME_ROOT
-    ));
+    // `.` and a `..` after a directory that exists resolve as the kernel
+    // resolves them.
+    let (_dir, hv, _outside) = volume_with_outside();
+    let root = hv.to_str().unwrap();
+    std::fs::create_dir(hv.join("nested")).unwrap();
+    std::fs::create_dir(hv.join("subdir")).unwrap();
+    assert!(!is_on_hidden_volume(&hv.join("../etc/state.json"), root));
     assert!(!is_on_hidden_volume(
         Path::new("/etc/../home/user/state.json"),
-        DEFAULT_HIDDEN_VOLUME_ROOT
+        root
     ));
-    assert!(!is_on_hidden_volume(
-        Path::new("/mnt/./other/state.json"),
-        DEFAULT_HIDDEN_VOLUME_ROOT
-    ));
+    let beside = format!("{}/./other/state.json", hv.parent().unwrap().display());
+    assert!(!is_on_hidden_volume(Path::new(&beside), root));
 
     // Valid path with redundant components should still work
+    assert!(is_on_hidden_volume(&hv.join("./subdir/state.json"), root));
     assert!(is_on_hidden_volume(
-        Path::new("/mnt/data/./subdir/state.json"),
-        DEFAULT_HIDDEN_VOLUME_ROOT
+        &hv.join("nested/../other/state.json"),
+        root
     ));
-    assert!(is_on_hidden_volume(
-        Path::new("/mnt/data/nested/../other/state.json"),
-        DEFAULT_HIDDEN_VOLUME_ROOT
-    ));
-    assert!(is_on_hidden_volume(
-        Path::new("/mnt/data/subdir/../state.json"),
-        DEFAULT_HIDDEN_VOLUME_ROOT
-    ));
+    assert!(is_on_hidden_volume(&hv.join("subdir/../state.json"), root));
 }
 
 #[test]
@@ -326,13 +324,7 @@ fn test_custom_hidden_volume_root_tmp_validation() {
         "/tmp"
     ));
 
-    // Test 3: Validate default behavior still works
-    assert!(is_on_hidden_volume(
-        Path::new("/mnt/data/state.json"),
-        DEFAULT_HIDDEN_VOLUME_ROOT
-    ));
-
-    // Test 4: /tmp should fail with default root
+    // Test 3: /tmp should fail with default root
     assert!(!is_on_hidden_volume(
         Path::new("/tmp/state.json"),
         DEFAULT_HIDDEN_VOLUME_ROOT
@@ -355,7 +347,7 @@ fn test_actual_atomic_write_to_temp_hidden_volume() {
         state: SystemState::Inactive,
         platform: Some(PlatformState::nixos(Some("test-gen".to_string()))),
         last_activation: None,
-        last_modified: Utc::now(),
+        last_modified: Timestamp::now(),
         boot_id: None,
         owner_pid: 0,
         owner_start_time: None,
@@ -430,7 +422,7 @@ fn test_state_file_permissions_are_0600() {
         state: SystemState::Inactive,
         platform: None,
         last_activation: None,
-        last_modified: Utc::now(),
+        last_modified: Timestamp::now(),
         boot_id: None,
         owner_pid: 0,
         owner_start_time: None,
@@ -463,9 +455,7 @@ fn test_checksum_round_trip_save_load() {
         state: SystemState::Inactive,
         platform: Some(PlatformState::nixos(Some("gen123".to_string()))),
         last_activation: None,
-        last_modified: DateTime::parse_from_rfc3339("2025-01-27T10:30:00Z")
-            .unwrap()
-            .with_timezone(&Utc),
+        last_modified: Timestamp::parse_rfc3339("2025-01-27T10:30:00Z").unwrap(),
         boot_id: None,
         owner_pid: 0,
         owner_start_time: None,
@@ -645,38 +635,431 @@ fn test_traversal_escape_rejected() {
 }
 
 #[test]
-fn test_nonexistent_root_rejected() {
-    // When root doesn't exist, string-based fallback is used.
-    // Paths that don't match the root prefix are rejected.
-    let nonexistent_root = "/tmp/nails-test-nonexistent-root-12345";
-    assert!(
-        !Path::new(nonexistent_root).exists(),
-        "Test precondition: root must not exist"
-    );
+#[cfg(unix)]
+fn a_root_that_does_not_exist_holds_no_path() {
+    // No volume is mounted at a root that does not exist, and what is made
+    // below it lands on the filesystem that holds the root's parent.
+    let (_dir, hv, outside) = volume_with_outside();
+    let base = hv.parent().unwrap();
+    let missing = base.join("missing-root");
+    let root = missing.to_str().unwrap();
 
-    // An existing path outside the non-existent root should be rejected
-    assert!(
-        !is_on_hidden_volume(Path::new("/tmp"), nonexistent_root),
-        "Existing path should be rejected when it doesn't match root prefix"
-    );
+    assert!(!is_on_hidden_volume(&missing.join("state.json"), root));
+    assert!(!is_on_hidden_volume(&missing, root));
+    assert!(!is_on_hidden_volume(base, root));
+    assert!(!is_on_hidden_volume(
+        &missing.join("../../../etc/shadow"),
+        root
+    ));
 
-    // Traversal escapes are still caught with non-existent roots
-    assert!(
-        !is_on_hidden_volume(
-            Path::new("/tmp/nails-test-nonexistent-root-12345/../../../etc/shadow"),
-            nonexistent_root
-        ),
-        "Traversal escape should be rejected even with non-existent root"
-    );
+    // Read as text, base/link/../missing-root/state.json lies below the root,
+    // but the kernel takes link/.. to `outside`, where it would land.
+    std::fs::create_dir_all(outside.join("inner")).unwrap();
+    std::fs::create_dir_all(outside.join("missing-root")).unwrap();
+    std::os::unix::fs::symlink(outside.join("inner"), base.join("link")).unwrap();
+    assert!(!is_on_hidden_volume(
+        &base.join("link/../missing-root/state.json"),
+        root
+    ));
+}
 
-    // Matching string prefix still passes (config validation scenario)
-    assert!(
-        is_on_hidden_volume(
-            Path::new("/tmp/nails-test-nonexistent-root-12345/state.json"),
-            nonexistent_root
-        ),
-        "Matching path should pass string-based check for config validation"
-    );
+#[test]
+fn a_root_that_is_no_directory_is_refused() {
+    let (_dir, hv, _outside) = volume_with_outside();
+    let file = hv.join("file");
+    std::fs::write(&file, b"x").unwrap();
+    let root = file.to_str().unwrap();
+
+    assert!(!is_on_hidden_volume(&file.join("state.json"), root));
+    assert!(!is_on_hidden_volume(&file, root));
+}
+
+#[test]
+fn a_root_that_is_or_resolves_to_slash_holds_no_path() {
+    // `/` holds every path, however the root spells it.
+    let (_dir, hv, _outside) = volume_with_outside();
+    let up = format!("{}{}", hv.display(), "/..".repeat(hv.components().count()));
+    for root in ["/", "//", "/.", up.as_str()] {
+        assert!(
+            !is_on_hidden_volume(Path::new("/etc/shadow"), root),
+            "root {root:?}"
+        );
+        assert!(
+            !is_on_hidden_volume(Path::new("/etc/new/state.json"), root),
+            "root {root:?}"
+        );
+    }
+}
+
+/// `body`'s result while `dir` may not be searched (mode 0), with its mode
+/// set back to 0o700 after. `None` when running as root, which searches any
+/// directory.
+#[cfg(unix)]
+fn while_unsearchable<T>(dir: &Path, body: impl FnOnce() -> T) -> Option<T> {
+    use std::os::unix::fs::PermissionsExt;
+    if nix::unistd::geteuid().is_root() {
+        return None;
+    }
+    std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o000)).unwrap();
+    let result = body();
+    std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+    Some(result)
+}
+
+#[test]
+#[cfg(unix)]
+fn what_the_check_cannot_look_at_is_refused() {
+    // hv/locked/out leads outside, where `sub` exists. Once hv/locked may not
+    // be searched, lstat cannot tell that `out` is a symlink, nor that `new`
+    // is not there: neither is taken for a directory still to be made.
+    let (_dir, hv, outside) = volume_with_outside();
+    std::fs::create_dir(outside.join("sub")).unwrap();
+    let locked = hv.join("locked");
+    std::fs::create_dir(&locked).unwrap();
+    std::os::unix::fs::symlink(&outside, locked.join("out")).unwrap();
+    let root = hv.to_str().unwrap();
+    assert!(!is_on_hidden_volume(
+        &locked.join("out/sub/state.json"),
+        root
+    ));
+    assert!(is_on_hidden_volume(&locked.join("new/state.json"), root));
+
+    let answers = while_unsearchable(&locked, || {
+        [
+            is_on_hidden_volume(&locked.join("out/sub/state.json"), root),
+            is_on_hidden_volume(&locked.join("new/state.json"), root),
+        ]
+    });
+    if let Some(answers) = answers {
+        assert_eq!(answers, [false, false]);
+    }
+}
+
+#[test]
+#[cfg(unix)]
+fn a_root_the_check_cannot_look_at_is_refused() {
+    // The root hv/locked/linked is a symlink. Once hv/locked may not be
+    // searched, lstat cannot tell, and the root is refused all the same.
+    let (_dir, hv, outside) = volume_with_outside();
+    let locked = hv.join("locked");
+    std::fs::create_dir(&locked).unwrap();
+    let linked = locked.join("linked");
+    std::os::unix::fs::symlink(&outside, &linked).unwrap();
+    let root = linked.to_str().unwrap();
+    assert!(!is_on_hidden_volume(&linked.join("state.json"), root));
+
+    let answer = while_unsearchable(&locked, || {
+        is_on_hidden_volume(&linked.join("state.json"), root)
+    });
+    assert_ne!(answer, Some(true));
+}
+
+#[test]
+fn a_path_through_a_file_is_refused() {
+    // The kernel refuses a component below a file, and a `..` after one.
+    let (_dir, hv, _outside) = volume_with_outside();
+    std::fs::write(hv.join("file"), b"x").unwrap();
+    let root = hv.to_str().unwrap();
+
+    assert!(!is_on_hidden_volume(&hv.join("file/state.json"), root));
+    assert!(!is_on_hidden_volume(&hv.join("file/../state.json"), root));
+    assert!(is_on_hidden_volume(&hv.join("file"), root));
+}
+
+/// A temporary hidden volume `hv` and a directory `outside` beside it, both
+/// canonical. The returned guard removes them.
+fn volume_with_outside() -> (tempfile::TempDir, PathBuf, PathBuf) {
+    let temp_dir = tempfile::tempdir().expect("Should create temp dir");
+    let base = temp_dir
+        .path()
+        .canonicalize()
+        .expect("Should resolve temp dir");
+    let hv = base.join("hv");
+    let outside = base.join("outside");
+    std::fs::create_dir(&hv).expect("Should create hv dir");
+    std::fs::create_dir(&outside).expect("Should create outside dir");
+    (temp_dir, hv, outside)
+}
+
+#[test]
+#[cfg(unix)]
+fn a_symlink_above_the_nearest_existing_directory_cannot_lead_out() {
+    // hv/link leads outside, where `sub` exists. The nearest existing
+    // directory of hv/link/sub/state.json is no symlink itself, but it lies
+    // outside the hidden volume, and so would the file.
+    let (_dir, hv, outside) = volume_with_outside();
+    std::fs::create_dir(outside.join("sub")).unwrap();
+    std::os::unix::fs::symlink(&outside, hv.join("link")).unwrap();
+    let root = hv.to_str().unwrap();
+
+    assert!(!is_on_hidden_volume(&hv.join("link/sub/state.json"), root));
+    assert!(!is_on_hidden_volume(
+        &hv.join("link/sub/new/state.json"),
+        root
+    ));
+}
+
+#[test]
+#[cfg(unix)]
+fn a_symlink_at_the_last_name_is_refused_wherever_it_leads() {
+    // The state file's write renames its file over the last name, which
+    // replaces a symlink there where it lies. hv/link leads outside, and
+    // outside/back back to hv/file: hv/link/back leads into the volume, but
+    // lies outside it, where the write would put the file.
+    let (_dir, hv, outside) = volume_with_outside();
+    std::fs::write(hv.join("file"), b"x").unwrap();
+    std::os::unix::fs::symlink(&outside, hv.join("link")).unwrap();
+    std::os::unix::fs::symlink(hv.join("file"), outside.join("back")).unwrap();
+    // Ones that lie on the volume and lead into it too: no state file is a
+    // symlink.
+    std::os::unix::fs::symlink(hv.join("file"), hv.join("state.json")).unwrap();
+    std::fs::create_dir(hv.join("dir")).unwrap();
+    std::os::unix::fs::symlink(hv.join("dir"), hv.join("dirlink")).unwrap();
+    let root = hv.to_str().unwrap();
+
+    assert!(!is_on_hidden_volume(&hv.join("link/back"), root));
+    assert!(!is_on_hidden_volume(&outside.join("back"), root));
+    assert!(!is_on_hidden_volume(&hv.join("state.json"), root));
+    assert!(!is_on_hidden_volume(&hv.join("dirlink"), root));
+    // Also with a trailing `/`, after which lstat would follow it.
+    let trailing = format!("{}/", hv.join("dirlink").display());
+    assert!(!is_on_hidden_volume(Path::new(&trailing), root));
+    // What they lead to is no symlink.
+    assert!(is_on_hidden_volume(&hv.join("file"), root));
+    assert!(is_on_hidden_volume(&hv.join("dir"), root));
+}
+
+#[test]
+#[cfg(unix)]
+fn a_dotdot_after_a_symlink_leaves_from_where_the_symlink_leads() {
+    // The kernel takes hv/link/.. to the parent of outside/inner, not to hv.
+    let (_dir, hv, outside) = volume_with_outside();
+    std::fs::create_dir(outside.join("inner")).unwrap();
+    std::os::unix::fs::symlink(outside.join("inner"), hv.join("link")).unwrap();
+    std::fs::create_dir(hv.join("dir")).unwrap();
+    let root = hv.to_str().unwrap();
+
+    assert!(!is_on_hidden_volume(&hv.join("link/../state.json"), root));
+    // After a real directory, `..` comes back to the root.
+    assert!(is_on_hidden_volume(&hv.join("dir/../state.json"), root));
+}
+
+#[test]
+#[cfg(unix)]
+fn a_symlink_that_leads_nowhere_is_refused() {
+    // A file created through a dangling symlink lands where the symlink
+    // points, here outside the hidden volume.
+    let (_dir, hv, outside) = volume_with_outside();
+    std::os::unix::fs::symlink(outside.join("missing"), hv.join("state.json")).unwrap();
+    // On the way to the file too, and even pointing inside: where it leads is
+    // not there to be checked.
+    std::os::unix::fs::symlink(hv.join("missing"), hv.join("logs")).unwrap();
+    // A symlink to itself never leads anywhere.
+    std::os::unix::fs::symlink(hv.join("loop"), hv.join("loop")).unwrap();
+    let root = hv.to_str().unwrap();
+
+    assert!(!is_on_hidden_volume(&hv.join("state.json"), root));
+    assert!(!is_on_hidden_volume(&hv.join("logs/state.json"), root));
+    assert!(!is_on_hidden_volume(&hv.join("loop/state.json"), root));
+}
+
+#[test]
+#[cfg(unix)]
+fn a_symlink_inside_the_volume_may_lead_inside_it() {
+    // hv/inner leads to hv/real, inside the volume, so the check passes the
+    // path; below the root the write itself follows no symlink
+    // (test_save_refuses_a_symlinked_path_component).
+    let (_dir, hv, _outside) = volume_with_outside();
+    std::fs::create_dir(hv.join("real")).unwrap();
+    std::os::unix::fs::symlink(hv.join("real"), hv.join("inner")).unwrap();
+
+    assert!(is_on_hidden_volume(
+        &hv.join("inner/state.json"),
+        hv.to_str().unwrap()
+    ));
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn a_magic_link_counts_where_it_leads_not_where_its_text_says() {
+    use std::os::fd::AsRawFd;
+    // /proc/self/fd/<n> leads to the directory the handle holds open, hv/gone.
+    // Once that is removed, the link's text names hv/gone with " (deleted)"
+    // added, where another directory is made: canonicalize, which reads the
+    // text, finds that one, and the kernel does not.
+    let (_dir, hv, _outside) = volume_with_outside();
+    let gone = hv.join("gone");
+    std::fs::create_dir(&gone).unwrap();
+    let handle = std::fs::File::open(&gone).unwrap();
+    std::fs::remove_dir(&gone).unwrap();
+    let magic = PathBuf::from(format!("/proc/self/fd/{}", handle.as_raw_fd()));
+    let namesake = std::fs::read_link(&magic).unwrap();
+    assert!(namesake.starts_with(&hv), "{}", namesake.display());
+    std::fs::create_dir(&namesake).unwrap();
+    std::fs::write(namesake.join("state.json"), b"x").unwrap();
+    let root = hv.to_str().unwrap();
+
+    assert!(!is_on_hidden_volume(&magic.join("state.json"), root));
+    assert!(!is_on_hidden_volume(&magic.join("new/state.json"), root));
+    assert!(is_on_hidden_volume(&namesake.join("state.json"), root));
+    assert!(is_on_hidden_volume(&namesake.join("new/state.json"), root));
+}
+
+/// The check on the real kernel, in an unprivileged user + mount namespace.
+mod kernel_tests {
+    use super::super::is_on_hidden_volume;
+    use crate::test_support::{Rerun, ScratchTmpfs};
+    use std::os::fd::AsRawFd;
+    use std::path::PathBuf;
+
+    #[test]
+    fn a_magic_link_into_the_directory_a_volume_covers_is_refused() {
+        let _ = Rerun::new(crate::test_path!(
+            a_magic_link_into_the_directory_a_volume_covers_is_refused
+        ))
+        .in_user_mount_ns()
+        .run(|| {
+            // A handle on `vol` taken before a volume is mounted over it. The
+            // text of its magic link names `vol`, where the volume now lies,
+            // but the link leads to the directory below the volume. Both are
+            // the root of a tmpfs, and their files are made in the same order:
+            // their inode numbers can be the same, and only the device tells
+            // them apart.
+            let below = ScratchTmpfs::new("");
+            let vol = below.path().canonicalize().unwrap();
+            let covered = std::fs::File::open(&vol).unwrap();
+            nix::mount::mount(
+                Some("volume"),
+                &vol,
+                Some("tmpfs"),
+                nix::mount::MsFlags::empty(),
+                Some("mode=0755"),
+            )
+            .expect("mount a volume over vol");
+            let magic = PathBuf::from(format!("/proc/self/fd/{}", covered.as_raw_fd()));
+            assert_eq!(std::fs::read_link(&magic).unwrap(), vol);
+            let root = vol.to_str().unwrap();
+
+            assert!(is_on_hidden_volume(&vol.join("state.json"), root));
+            assert!(!is_on_hidden_volume(&magic.join("state.json"), root));
+            assert!(!is_on_hidden_volume(&magic.join("new/state.json"), root));
+
+            // Also once each holds a state file, and with the root written
+            // through the link: it leads below the volume too.
+            for dir in [&vol, &magic] {
+                std::fs::write(dir.join("state.json"), b"x").unwrap();
+                std::fs::create_dir(dir.join("sub")).unwrap();
+            }
+            assert!(!is_on_hidden_volume(&magic.join("state.json"), root));
+            let linked_root = magic.join("sub");
+            let linked_root = linked_root.to_str().unwrap();
+            assert!(!is_on_hidden_volume(
+                &vol.join("sub/state.json"),
+                linked_root
+            ));
+            assert!(is_on_hidden_volume(&vol.join("sub/state.json"), root));
+        });
+    }
+}
+
+#[test]
+fn missing_directories_resolve_as_they_would_be_made() {
+    let (_dir, hv, _outside) = volume_with_outside();
+    let root = hv.to_str().unwrap();
+
+    assert!(is_on_hidden_volume(&hv.join("new/deeper/state.json"), root));
+    assert!(is_on_hidden_volume(
+        &hv.join("new/./deeper/state.json"),
+        root
+    ));
+}
+
+#[test]
+fn a_dotdot_after_a_missing_directory_is_refused() {
+    // `mkdir -p` makes the missing directory before the `..` leaves it again:
+    // hv/../new/../hv/state.json ends on the volume, but makes `new` beside it.
+    let (_dir, hv, _outside) = volume_with_outside();
+    std::fs::create_dir(hv.join("sub")).unwrap();
+    let root = hv.to_str().unwrap();
+
+    assert!(!is_on_hidden_volume(
+        &hv.join("../new/../hv/state.json"),
+        root
+    ));
+    // Also where the directory it makes would lie on the volume.
+    assert!(!is_on_hidden_volume(&hv.join("new/../state.json"), root));
+    assert!(!is_on_hidden_volume(
+        &hv.join("sub/new/../state.json"),
+        root
+    ));
+    assert!(!is_on_hidden_volume(&hv.join("new/../../state.json"), root));
+}
+
+#[test]
+#[cfg(unix)]
+fn below_a_missing_directory_every_component_is_new() {
+    // hv/missing/link/state.json makes hv/missing/link, a new directory: the
+    // symlink hv/link that leads outside plays no part.
+    let (_dir, hv, outside) = volume_with_outside();
+    std::os::unix::fs::symlink(&outside, hv.join("link")).unwrap();
+    let root = hv.to_str().unwrap();
+
+    assert!(is_on_hidden_volume(
+        &hv.join("missing/link/state.json"),
+        root
+    ));
+    // A `..` back up to hv would reach the symlink again, and is refused after
+    // a directory that does not exist yet.
+    assert!(!is_on_hidden_volume(
+        &hv.join("missing/../link/state.json"),
+        root
+    ));
+}
+
+#[test]
+#[cfg(unix)]
+fn a_symlinked_root_is_refused_with_a_trailing_slash_too() {
+    // With a trailing `/`, lstat follows a symlink: the root is checked as its
+    // components give it.
+    let (_dir, hv, _outside) = volume_with_outside();
+    let link = hv.with_file_name("linked-hv");
+    std::os::unix::fs::symlink(&hv, &link).unwrap();
+    let root = format!("{}/", link.display());
+
+    assert!(!is_on_hidden_volume(&link.join("state.json"), &root));
+    assert!(!is_on_hidden_volume(&hv.join("state.json"), &root));
+}
+
+#[test]
+#[cfg(unix)]
+fn a_root_below_a_symlink_holds_its_paths() {
+    // base/here leads to base, so the root base/here/hv is hv: no symlink
+    // itself, it is compared where it lies, as the path is.
+    let (_dir, hv, _outside) = volume_with_outside();
+    let base = hv.parent().unwrap();
+    std::os::unix::fs::symlink(base, base.join("here")).unwrap();
+    let root = base.join("here/hv");
+    let root = root.to_str().unwrap();
+
+    assert!(is_on_hidden_volume(&base.join("here/hv/state.json"), root));
+    assert!(is_on_hidden_volume(&hv.join("new/state.json"), root));
+    assert!(!is_on_hidden_volume(
+        &base.join("here/outside/state.json"),
+        root
+    ));
+}
+
+#[test]
+fn a_relative_or_empty_root_is_refused() {
+    // A relative root would be read from the working directory, whichever
+    // that is, and `.` would hold every path below it. Cleaned as text, the
+    // first two shrink to nothing, which every path starts with.
+    for root in ["", "missing/..", "relative-root", "."] {
+        assert!(
+            !is_on_hidden_volume(Path::new("/etc/shadow"), root),
+            "root {root:?}"
+        );
+    }
 }
 
 /// Helper: given a state file path, change the version string and recompute the checksum
@@ -710,9 +1093,7 @@ fn test_compatible_version_load_with_checksum() {
     let state = StateFile {
         platform: Some(PlatformState::nixos(Some("gen-abc".to_string()))),
         last_activation: None,
-        last_modified: DateTime::parse_from_rfc3339("2025-06-01T12:00:00Z")
-            .unwrap()
-            .with_timezone(&Utc),
+        last_modified: Timestamp::parse_rfc3339("2025-06-01T12:00:00Z").unwrap(),
         ..StateFile::default()
     };
 
@@ -890,15 +1271,43 @@ fn test_missing_file_is_missing_not_unknown() {
 }
 
 #[test]
+fn a_state_file_that_cannot_be_looked_up_is_never_missing() {
+    use std::os::unix::fs::PermissionsExt;
+    // A path below a regular file cannot be looked up at all: unknown.
+    let temp_dir = tempfile::tempdir().unwrap();
+    let file = temp_dir.path().join("a-file");
+    std::fs::write(&file, b"").unwrap();
+    let result = StateFile::load_with_outcome(&file.join("state.json")).unwrap();
+    assert_eq!(result.outcome, LoadOutcome::Unreadable);
+    assert!(result.outcome.is_unknown());
+
+    // A directory without search permission denies the lookup of the file in
+    // it, as a security policy can deny it: the denied read's permission
+    // error, never a missing file. Root searches it whatever its mode.
+    if nix::unistd::geteuid().is_root() {
+        return;
+    }
+    let dir = temp_dir.path().join("state");
+    std::fs::create_dir(&dir).unwrap();
+    let state_path = dir.join("state.json");
+    std::fs::write(&state_path, b"{}").unwrap();
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o600)).unwrap();
+    let result = StateFile::load_with_outcome(&state_path);
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+    assert!(
+        matches!(result, Err(NailsError::PermissionDenied(_))),
+        "{result:?}"
+    );
+}
+
+#[test]
 fn test_degraded_state_round_trips_through_save_load() {
     let temp_dir = tempfile::tempdir().unwrap();
     let mock_root = temp_dir.path().to_str().unwrap();
     let state_path = temp_dir.path().join("state.json");
 
     let degraded = SystemState::Degraded {
-        since: DateTime::parse_from_rfc3339("2025-06-01T12:00:00Z")
-            .unwrap()
-            .with_timezone(&Utc),
+        since: Timestamp::parse_rfc3339("2025-06-01T12:00:00Z").unwrap(),
         reason: "unmount of /home failed".to_string(),
     };
     let state = StateFile {
@@ -1115,17 +1524,23 @@ fn saved_state_is_stamped_with_the_current_boot_id() {
 // ---------------------------------------------------------------------------
 // Golden state files
 //
-// Real state files as the shipped binaries write them, committed under
-// `src/state/golden/`. They guard that the wire format — and therefore every
-// install's integrity digest — stays stable across the upgrade that added the
-// optional `family` to the Debian-family section.
+// `src/state/golden/released/` holds the state files shipped releases write,
+// captured verbatim. Each one was written by its release's own code, built
+// from its tag: the `StateFile` steps that release's activation takes, up to
+// the commit to Active, and the release's own save path, which stamps the
+// digest (and, from 0.3.0, the boot id and the writer's pid). They are never
+// regenerated, and their SHA-256 is pinned below so they cannot be rewritten
+// in passing. The current code must load each one as its release left it,
+// digest intact, and write it back byte for byte: a session that is running
+// when NAILS is upgraded is then never read as corrupt. A change that fails
+// here breaks real installs; change the code, not the file. A new release's
+// file is added the same way, from its tag, never from the current code.
 //
-// The current-format files are regenerated after a deliberate format change
-// with `REGENERATE_STATE_GOLDEN=1 cargo test -p nails-base regenerate_golden`,
-// reading every diff. `v0.2.0.json` is hand-written: it predates the typed
-// platform section entirely (it recorded `nixos_generation`, `overlay_status`
-// and a `checksum` field, not `integrity_sha256`), so the current serialiser
-// cannot produce it.
+// The current-format files at the top of `src/state/golden/` record what no
+// release has written yet (a Fedora or Arch family). They track the current
+// serialiser and are regenerated after a deliberate format change with
+// `REGENERATE_STATE_GOLDEN=1 cargo test -p nails-base regenerate_golden`,
+// reading every diff.
 // ---------------------------------------------------------------------------
 
 /// The directory the committed golden state files live in.
@@ -1133,23 +1548,56 @@ fn golden_dir() -> std::path::PathBuf {
     std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/state/golden")
 }
 
-/// The current-format golden files: `(file name, the state its binary recorded)`.
+/// The frozen state files of shipped releases, with the SHA-256 of the bytes
+/// the release wrote.
+const RELEASED: &[(&str, &str)] = &[
+    (
+        "v0.2.0.json",
+        "9744305551f0c55bb0a99c03d12a6df21270681e0a38bc95bf29e196b34c20a2", // pragma: allowlist secret
+    ),
+    (
+        "v0.3.0-rc.2.json",
+        "8dca2b4ee748cb46d8458cf28a002d6d234cb7a3538945df1e2e7e4893701d55", // pragma: allowlist secret
+    ),
+    (
+        "v0.3.0-rc.3.json",
+        "5fc4f74407a54396b8f9af642d257a9cab0cfa56834a6c47bc2e28b636625629", // pragma: allowlist secret
+    ),
+    (
+        "v0.3.0-rc.3-nixos.json",
+        "05b9b01aed5df6ae778123cc82e2cde34248f4e0ec0fbbf5e09e3b2f1775a66d", // pragma: allowlist secret
+    ),
+];
+
+/// The bytes of a frozen release file.
+fn released(name: &str) -> String {
+    std::fs::read_to_string(golden_dir().join("released").join(name))
+        .unwrap_or_else(|e| panic!("reading released {name}: {e}"))
+}
+
+/// Load `bytes` through the real load path, from a state file of their own.
+fn load_bytes(bytes: &str) -> LoadResult {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("state.json");
+    std::fs::write(&path, bytes).unwrap();
+    StateFile::load_with_outcome(&path).unwrap()
+}
+
+/// The current-format golden files: `(file name, the state they record)`.
 ///
-/// Debian-family installs carry no family (so their file is byte identical to
-/// every earlier release); the Fedora and Arch files carry one, ready for when
-/// those families are admitted.
+/// Only the Fedora and Arch records: no release has written a family yet, so
+/// they track the current serialiser. The Debian-family and NixOS records are
+/// the frozen release files.
 fn current_format_goldens() -> Vec<(&'static str, StateFile)> {
-    let activated_at = DateTime::parse_from_rfc3339("2026-05-10T08:15:30Z")
-        .unwrap()
-        .with_timezone(&Utc);
-    let finished_at = DateTime::parse_from_rfc3339("2026-05-10T08:15:33Z")
-        .unwrap()
-        .with_timezone(&Utc);
+    let activated_at = Timestamp::parse_rfc3339("2026-05-10T08:15:30Z").unwrap();
+    let finished_at = Timestamp::parse_rfc3339("2026-05-10T08:15:33Z").unwrap();
     let last_modified = finished_at;
-    let with_platform = move |version: &str, platform: PlatformState| StateFile {
-        version: version.to_string(),
+    let with_family = move |family: crate::Family| StateFile {
+        version: "0.3.0".to_string(),
         state: SystemState::Active { activated_at },
-        platform: Some(platform),
+        platform: Some(PlatformState::DebianFamily {
+            family: Some(family),
+        }),
         config_fingerprint: None,
         decoy_system: None,
         last_activation: Some(LastActivation {
@@ -1163,45 +1611,8 @@ fn current_format_goldens() -> Vec<(&'static str, StateFile)> {
         integrity_sha256: None,
     };
     vec![
-        (
-            "v0.3.0-rc.2.json",
-            with_platform("0.3.0-rc.2", PlatformState::DebianFamily { family: None }),
-        ),
-        (
-            "v0.3.0-rc.3.json",
-            with_platform("0.3.0-rc.3", PlatformState::DebianFamily { family: None }),
-        ),
-        (
-            "v0.3.0-rc.3-nixos.json",
-            with_platform(
-                "0.3.0-rc.3",
-                PlatformState::NixOs {
-                    generation: Some(
-                        "/nix/store/00000000000000000000000000000000-nixos-system-host-26.05"
-                            .to_string(),
-                    ),
-                    last_switch_warning: None,
-                },
-            ),
-        ),
-        (
-            "fedora.json",
-            with_platform(
-                "0.3.0",
-                PlatformState::DebianFamily {
-                    family: Some(crate::Family::Fedora),
-                },
-            ),
-        ),
-        (
-            "arch.json",
-            with_platform(
-                "0.3.0",
-                PlatformState::DebianFamily {
-                    family: Some(crate::Family::Arch),
-                },
-            ),
-        ),
+        ("fedora.json", with_family(crate::Family::Fedora)),
+        ("arch.json", with_family(crate::Family::Arch)),
     ]
 }
 
@@ -1218,7 +1629,7 @@ fn golden_bytes(state: &StateFile) -> String {
 
 /// Rewrite the current-format golden files in place. A no-op unless
 /// `REGENERATE_STATE_GOLDEN` is set, so the normal test run never touches the
-/// working tree.
+/// working tree. The released files are never written.
 #[test]
 fn regenerate_golden_state_files() {
     if std::env::var_os("REGENERATE_STATE_GOLDEN").is_none() {
@@ -1245,8 +1656,7 @@ fn current_format_golden_files_are_fresh() {
 }
 
 /// Every current-format golden loads clean (its integrity digest still
-/// verifies), re-serialises byte for byte, and keeps its recorded family — so
-/// an install on any of these versions never reads as corrupt after the upgrade.
+/// verifies), re-serialises byte for byte, and keeps its recorded family.
 #[test]
 fn every_current_format_golden_loads_and_re_serialises_byte_for_byte() {
     for (name, state) in current_format_goldens() {
@@ -1261,11 +1671,7 @@ fn every_current_format_golden_loads_and_re_serialises_byte_for_byte() {
             "re-serialising {name} changed its bytes"
         );
 
-        // Loading through the real path verifies the committed digest.
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("state.json");
-        std::fs::write(&path, &committed).unwrap();
-        let result = StateFile::load_with_outcome(&path).unwrap();
+        let result = load_bytes(&committed);
         assert_eq!(
             result.outcome,
             LoadOutcome::Loaded,
@@ -1275,21 +1681,101 @@ fn every_current_format_golden_loads_and_re_serialises_byte_for_byte() {
     }
 }
 
-/// A v0.2.0 state file predates the typed platform section, so the current
-/// reader cannot verify its digest. It must collapse to the safe inactive
-/// default and report the state as unknown — never trust a format it cannot
-/// read, never error, never panic. The live session probe is authoritative in
-/// that case, so an upgrade from v0.2.0 never mis-reads an active decoy as
-/// clean. (This safe degradation predates and is independent of the `family`
-/// change; the golden pins it so a later change cannot regress it.)
+/// The released files are the bytes their releases wrote, unchanged: no
+/// regeneration, formatter or hand edit has touched them since they were
+/// captured.
+#[test]
+fn the_released_state_files_are_frozen() {
+    use sha2::Digest;
+    let mut on_disk: Vec<String> = std::fs::read_dir(golden_dir().join("released"))
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    on_disk.sort();
+    let mut pinned: Vec<String> = RELEASED.iter().map(|(name, _)| name.to_string()).collect();
+    pinned.sort();
+    assert_eq!(
+        on_disk, pinned,
+        "every released file is pinned, and only those"
+    );
+    for (name, sha256) in RELEASED {
+        let digest = hex::encode(sha2::Sha256::digest(released(name).as_bytes()));
+        assert_eq!(
+            digest, *sha256,
+            "released {name} changed; it is a capture of a shipped release and must stay as \
+             written"
+        );
+    }
+}
+
+/// Every 0.3.0 pre-release file loads clean through the real load path, with
+/// its integrity digest intact, reads back as the active session its release
+/// recorded, and is written back byte for byte: an install upgraded during a
+/// session is never read as corrupt or as another session.
+#[test]
+fn every_released_state_file_loads_and_is_written_back_byte_for_byte() {
+    let nixos_generation = "/nix/store/00000000000000000000000000000000-nixos-system-hidden-26.05";
+    for (name, version, platform) in [
+        (
+            "v0.3.0-rc.2.json",
+            "0.3.0-rc.2",
+            PlatformState::DebianFamily { family: None },
+        ),
+        (
+            "v0.3.0-rc.3.json",
+            "0.3.0-rc.3",
+            PlatformState::DebianFamily { family: None },
+        ),
+        (
+            "v0.3.0-rc.3-nixos.json",
+            "0.3.0-rc.3",
+            PlatformState::nixos(Some(nixos_generation.to_string())),
+        ),
+    ] {
+        let committed = released(name);
+        let result = load_bytes(&committed);
+        assert_eq!(
+            result.outcome,
+            LoadOutcome::Loaded,
+            "{name} did not load clean"
+        );
+        let state = result.state_file;
+        assert_eq!(state.version, version, "{name}");
+        assert!(
+            matches!(state.state, SystemState::Active { .. }),
+            "{name}: {:?}",
+            state.state
+        );
+        assert_eq!(state.platform, Some(platform), "{name} platform");
+        assert_eq!(state.family(), None, "{name} family");
+        assert!(state.last_activation.is_some(), "{name} last activation");
+        assert!(state.boot_id.is_some(), "{name} boot id");
+
+        // Written back by the current serialiser, as `save` writes it: the
+        // same bytes, digest included.
+        assert_eq!(
+            serde_json::to_string_pretty(&state).unwrap(),
+            committed,
+            "writing {name} back changed its bytes"
+        );
+    }
+}
+
+/// A v0.2.0 state file predates the typed platform section and the integrity
+/// digest, so the current reader cannot verify it. Even though it records an
+/// active session, it must collapse to the safe inactive default and report the
+/// state as unknown — never trust a format it cannot read, never error, never
+/// panic. The live session probe is authoritative in that case, so an upgrade
+/// from v0.2.0 never mis-reads an active decoy as clean.
 #[test]
 fn a_v0_2_0_state_file_degrades_safely_to_the_inactive_default() {
-    let committed = std::fs::read_to_string(golden_dir().join("v0.2.0.json")).unwrap();
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("state.json");
-    std::fs::write(&path, &committed).unwrap();
+    let committed = released("v0.2.0.json");
+    assert!(
+        committed.contains("\"Active\""),
+        "the capture records a session"
+    );
 
-    let result = StateFile::load_with_outcome(&path).unwrap();
+    let result = load_bytes(&committed);
     assert!(
         result.outcome.is_unknown(),
         "v0.2.0 should read as unknown, got {:?}",

@@ -30,24 +30,12 @@
 //! [`surviving_lines`] keeps a line only while it names a mount the switch
 //! carries: by its ID, a mount at or below the next root with the line's source
 //! and root; without an ID, the mount at the line's target in the next root,
-//! with its source and root. The way back ([`restored_lines`]) gives the
-//! decoy's own lines back to the decoy: its root and its other mounts come back
-//! as new mounts with new IDs ([`crate::whole_root::decoy_mounts`]), so a line
-//! takes the ID of the mount the way back made in place of the one it named
-//! when the copy was taken ([`named_mounts`]), with the same source and root,
-//! also where mounts are stacked at one place. Without that, the decoy's
-//! initrd mounts would lose `x-initrd.mount` after a session, and its next
-//! shutdown would unmount them as units, which neither a fresh boot nor a plain
-//! soft-reboot does. A line without an ID joins the newest mount at its target
-//! with its source and root, as before the session. A line of the decoy's that
-//! names no mount the way back restores is not given back: one already stale
-//! when the copy was taken, one whose mount does not come back, one libmount
-//! skips.
+//! with its source and root.
 //!
 //! The transition writes `utab` the way libmount does ([`update`]): under
 //! libmount's lock, through a new file renamed over the old one.
 
-use crate::mountinfo::{MountEntry, unescape_octal};
+use crate::mountinfo::{MountEntry, escaped_text, unescape_octal_path};
 use std::borrow::Cow;
 use std::fs::{File, OpenOptions, TryLockError};
 use std::io::{self, Write};
@@ -150,23 +138,23 @@ pub fn surviving_lines(utab: &[u8], mounts: &[MountEntry], nextroot: &Path) -> V
 
 /// The lines of `mountinfo` (`/proc/self/mountinfo` read just after `utab`)
 /// for the mounts `utab` names by ID: what the way back needs to find each
-/// of them again ([`restored_lines`]).
-pub fn named_mounts(utab: &[u8], mountinfo: &str) -> String {
+/// of them. Each line is copied byte for byte.
+pub fn named_mounts(utab: &[u8], mountinfo: &[u8]) -> Vec<u8> {
     let ids: Vec<i32> = utab
         .split(|&b| b == b'\n')
         .filter_map(Line::parse)
         .map(|line| line.id)
         .filter(|&id| id > 0)
         .collect();
-    let mut named = String::new();
-    for line in mountinfo.lines() {
+    let mut named = Vec::new();
+    for line in mountinfo.split(|&b| b == b'\n') {
         let id = line
-            .split_whitespace()
-            .next()
-            .and_then(|id| id.parse().ok());
+            .split(u8::is_ascii_whitespace)
+            .find(|word| !word.is_empty())
+            .and_then(|id| std::str::from_utf8(id).ok()?.parse().ok());
         if id.is_some_and(|id| ids.contains(&id)) {
-            named.push_str(line);
-            named.push('\n');
+            named.extend_from_slice(line);
+            named.push(b'\n');
         }
     }
     named
@@ -183,51 +171,6 @@ pub fn initrd_mounts(utab: &[u8], mounts: &[MountEntry]) -> Vec<i32> {
         .filter_map(|line| line.carried(mounts, Path::new("/")))
         .map(|mount| mount.mount_id)
         .collect()
-}
-
-/// The lines of the decoy's `utab` copy to put back on the way back, once PID
-/// 1 switches to the decoy root at `nextroot`. `named` holds the mount table
-/// lines [`named_mounts`] recorded with the copy, and `restored` the ID each
-/// decoy mount the way back made again had at entry with the ID it has now
-/// ([`crate::whole_root::decoy_mounts`]). A line that names an ID takes the ID
-/// its mount has now, below `nextroot` at its mount's place with that mount's
-/// source and root; it is dropped when its mount did not come back, or when it
-/// did not fit the mount its ID named when the copy was taken. A plan written
-/// before the way back recorded the new IDs has no `restored`: the line then
-/// takes the ID of the newest mount at that place. Without `named`, and for a
-/// line without an ID, the rule of [`surviving_lines`] decides. Everything but
-/// the ID is copied byte for byte.
-pub fn restored_lines(
-    saved: &[u8],
-    named: Option<&[MountEntry]>,
-    restored: Option<&[(i32, i32)]>,
-    mounts: &[MountEntry],
-    nextroot: &Path,
-) -> Vec<u8> {
-    rewrite(saved, |bytes| {
-        let line = Line::parse(bytes)?;
-        let Some(named) = named.filter(|_| line.id > 0) else {
-            line.carried(mounts, nextroot)?;
-            return Some(Cow::Borrowed(bytes));
-        };
-        let then = named
-            .iter()
-            .find(|m| m.mount_id == line.id && line.fits(m))?;
-        let at = below(nextroot, &then.mount_point);
-        let in_place =
-            |m: &&MountEntry| m.mount_point == at && m.source == then.source && m.root == then.root;
-        let now = match restored {
-            Some(restored) => {
-                let (_, id) = restored.iter().find(|(old, _)| *old == line.id)?;
-                mounts.iter().find(|m| m.mount_id == *id).filter(in_place)?
-            }
-            None => mounts.iter().rev().find(in_place)?,
-        };
-        let mut rekeyed = bytes[..line.id_at.start].to_vec();
-        rekeyed.extend_from_slice(now.mount_id.to_string().as_bytes());
-        rekeyed.extend_from_slice(&bytes[line.id_at.end..]);
-        Some(Cow::Owned(rekeyed))
-    })
 }
 
 /// `utab` with each line replaced by what `keep` makes of it (`None` drops
@@ -276,7 +219,8 @@ struct Line {
     source: Option<PathBuf>,
     target: Option<PathBuf>,
     root: Option<PathBuf>,
-    /// The options (`OPTS=`), still escaped.
+    /// The options (`OPTS=`), still escaped, a byte that is not valid UTF-8
+    /// as an octal escape ([`escaped_text`]).
     options: Option<String>,
     /// Whether it has attributes (`ATTRS=`).
     attributes: bool,
@@ -331,13 +275,15 @@ impl Line {
                     return None;
                 }
                 set[key] = true;
-                let value = String::from_utf8_lossy(&bytes[start..end]);
-                let path = || Some(PathBuf::from(unescape_octal(&value)));
+                // Byte for byte: a path keeps every byte, and options hold a
+                // byte that is not valid UTF-8 as an octal escape.
+                let value = &bytes[start..end];
+                let path = || Some(unescape_octal_path(value));
                 match key {
                     0 => line.source = path(),
                     1 => line.target = path(),
                     2 => line.root = path(),
-                    4 => line.options = Some(value.into_owned()),
+                    4 => line.options = Some(escaped_text(value)),
                     5 => line.attributes = true,
                     _ => {}
                 }

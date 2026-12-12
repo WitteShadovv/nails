@@ -1,0 +1,10 @@
+alias crypto-serpent serpent_sse2_x86_64
+alias crypto-serpent serpent_avx_x86_64
+alias crypto-serpent serpent_avx2
+alias crypto-aes aesni_intel
+alias crypto-cbc cbc
+alias crypto-xts xts
+alias crypto-serpent serpent_generic
+alias crypto-aes aes
+alias crypto-essiv essiv
+alias crypto-aes padlock_aes

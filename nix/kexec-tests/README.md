@@ -1,0 +1,281 @@
+# The kexec harness
+
+VM tests of the kexec entry under development, apart from the soft-reboot
+suites in `nix/e2e-tests` and `nix/distro-tests`. Nothing here changes a test
+of those suites: the host-side package imports the block-write oracle's core
+from `nix/e2e-tests/py` and never edits it. This is test infrastructure for
+unreleased code and states no property of a release.
+
+## Pieces
+
+| File | What |
+|---|---|
+| `layout.json` | the layout constants: every disk's partitions and the data offset of each crypt stack, in 512-byte sectors |
+| `cells.json` | the fence lane's cells: the drives, kernel and stack of each, the stops of nails-init and the ends of a session. The initrd carries the hidden drive's driver chain, and that of a decoy drive marked `early` |
+| `hidden-module.nix` | the NixOS module of a hidden system nails-init boots: no boot loader, no initrd, no mounts of its own, nails-init's power-off hook, and the user managers' `timers.target` masked in `/etc/systemd/user`, which outranks nails-init's mask in `/run` (E10's user timer rests on it) |
+| `hidden-system.nix` | the hidden test system (the module, the driver's backdoor, the probe) and its ext4 image |
+| `disks.nix` | the disks of the layout: GPT and decoy partitions built on the host, the hidden volume made in a build VM with the test volume key |
+| `initrd.nix` | the uncompressed initrd nails-init boots from: the decompressed modules it loads, then `/init`, a link to the nails-init it carries in its store path, empty `run` and `tmp` directories, and `var` with an empty `var/empty` and the link `var/run` to `../run` |
+| `lane.nix` | each cell's kernel, initrd with its configuration appended, and drives |
+| `fence-lane.nix` | one NixOS test per cell, which `py/nails_kexec/fence.py` runs |
+| `programs.nix` | the in-guest probe (`probe/kexec-probe.c`), a stand-in for nails-init (`stub/stub-init.c`), and the `/init` of the stray device-mapper stop (`stray/stray-dm.c`), which makes a device-mapper device and then runs nails-init as the same PID 1 |
+| `flow-decoy.nix`, `flow-lane.nix` | the flow cells' decoy and their tests (below) |
+| `py/nails_kexec` | the host side: the window over a run's drives, the strict verdict, the attack table, the sweep's judge, the cells, the flow cells, the network card's handover, and the build-time scripts |
+
+The flake exposes the library as `legacyPackages.x86_64-linux.kexec`. The
+harness's own smoke test, `kexec.smoke`, boots the LTS kernel into the
+stand-in nails-init under the strict oracle and needs KVM. The hidden volumes
+are made in a build VM and need KVM too. Every other piece builds without.
+
+## The fence lane
+
+Each cell is a NixOS test, `legacyPackages.x86_64-linux.kexec.fence.<cell>`,
+that boots the hidden kernel with the cell's drives, into the packaged
+nails-init (two stops apart: `stray-dm`, whose `/init` makes a device-mapper
+device and then runs nails-init as the same PID 1, and `no-init`, which has
+no `/init` and must halt in the kernel's panic), through the driver's `create_machine` with the cell's own
+QEMU command, under the strict window from the first instruction:
+
+```sh
+nix build -L .#legacyPackages.x86_64-linux.kexec.fence.kexec-fence-f1
+python3 -m ci.kexec run kexec-fence-f1   # with the strict retry rule
+```
+
+- A stop (`kexec-fence-w*`) must print nails-init's stop line with the
+  number its cell provokes, or halt in the kernel's panic for the cell with
+  no `/init`, and power off with nothing written.
+- A cell (`kexec-fence-f*`) must reach the hidden system. Its attack table's
+  nodes and device numbers come from the guest's sysfs, every drive checked
+  against its layout, and what a row expects to read back, such as the
+  device-mapper devices nails-init makes, from the host; it runs every row
+  that applies and the device-number sweep,
+  writes 200 MB and a canary token to the hidden root, and, with a breach,
+  detaches the device program and writes the sectors that border the data
+  area.
+- An end (`kexec-fence-e*`) reaches the hidden system and ends it one way,
+  which QEMU must see as a power-off.
+
+| Cell | Kernel | Drives and stack | What it shows |
+|---|---|---|---|
+| F1 | LTS | a LUKS2 hidden partition on virtio-blk beside decoy partitions | the same-disk layout, the module words' and the posture's rows, the breach at both ends of the data area |
+| F2 | newest | a plain volume filling an NVMe disk with no partition table | a whole-disk range on an NVMe namespace (no sector borders it, so no breach) |
+| F3 | LTS | a LUKS2 partition of an NVMe namespace beside decoy partitions | the NVMe controller and generic nodes refuse passthrough; one controller bound |
+| F4 | newest | LUKS1 on virtio-blk, a decoy disk on virtio-scsi whose driver the initrd loads too, and a decoy USB disk the hidden system binds after the fence | the SCSI decoy's sd and sg nodes, made before the fence, refuse their open, an `SG_IO` WRITE(10) through each included; the USB disk gets no node, and none of its number can be made |
+| F5 | newest | LUKS2 on an SD card beside decoy partitions | MMC block nodes denied, a range on `mmcblk` |
+| F6 | LTS | LUKS2 on a USB disk, an NVMe decoy disk | the second-disk layout: the NVMe driver kept from loading, the decoy's function unbound, the USB disk's sd and sg nodes denied |
+| F7 | newest, `qemu64` | LUKS2 `serpent-xts-plain64` on virtio-blk | with no AES-NI and no AVX the session arrives, though its configuration lists every Serpent module, the AVX ones included (nails-init goes on past a module that answers ENODEV or ENOENT; no row checks which of them loaded) |
+| W1 to W9 | as F1 (W9 as F3) | one input changed each | no hidden disk, wrong first bytes, a truncated configuration, a `dm-mod.create=` word, an extra word, a device-mapper device made before nails-init starts, no `/init` (the kernel's panic), a whole-disk range on a partitioned disk, a second NVMe controller |
+| E1-E10 | as F1 | | `systemctl poweroff`, `reboot`, `start kexec.target` (`systemctl kexec` itself refuses, with no kernel to load), `halt`, `ctrl-alt-del.target`, `soft-reboot`, `reboot -f`, `kexec -f`, `halt -f`; E10 waits for planted cron, timer and user-timer jobs, none of which may run, then powers off with a unit whose stop never ends |
+
+## The flow cells
+
+A flow cell (`kexec-flow-*`, `py/nails_kexec/flow.py`, `flow-lane.nix`) boots
+a decoy NixOS (`flow-decoy.nix`) through OVMF from the ESP of the `flow` disk,
+which holds the ESP, the decoy's root, the hidden LUKS2 volume with the
+hidden system, nails-init and nails-kexec, and a swap area nothing activates.
+The decoy's systemd-shutdown holds a kexec at its last userspace instant
+until the host has cut the window there. Each cell but the power-off cell
+(below) runs three boots:
+
+1. the control: the test script unlocks, mounts, unmounts and closes the
+   volume with stock tools, loads the decoy's own kernel with kexec-tools and
+   runs `systemctl kexec`; what it wrote from that command to the hold
+   (`decoy-down`) is the control's;
+2. the entry: the test script unlocks and mounts the volume, writes its
+   settings file `etc/nails/kexec.conf`, runs the volume's own
+   `nails-kexec activate` once answered `no` (it must stop at its question
+   with no kernel loaded and pstore's crash-log size at 0 where the kernel
+   has pstore), then once confirmed with `yes`; after the hold the hidden
+   system takes a liveness write and a canary and powers off. Outside the
+   session cell, whose login has a scope of its own, the test script starts
+   `activate` from the test driver's shell, which runs in a service, so it
+   starts it in a transient scope of its own (`systemd-run --scope`), as an
+   operator would from such a shell. Before the entry, `activate` answered
+   `yes` straight from that shell must refuse up front, with `(unit)` and
+   `backdoor.service` in its words, no kernel loaded, the volume still
+   mounted and no guard started. Then `activate` runs twice more in a scope,
+   held at its question by a FIFO it reads the answer from: sent SIGINT
+   there and answered `yes`, it must stop cancelled (`(cancelled)`); sent
+   SIGHUP, SIGQUIT and SIGTSTP there and answered `no`, it must show all
+   three in its mask of ignored signals, live through them and stop at the
+   answer (`(not-confirmed)`); each with no kernel loaded and the volume
+   still mounted;
+3. a cold boot of the decoy from the entry's drives, whose root must need no
+   journal recovery.
+
+The entry's window has three phases: `decoy-up` (the decoy's boot and the
+test's setup, never judged), `decoy-down` (rule 3 below, outside the hidden
+data area) and `strict` (the rules below, over the flow disk and the
+firmware's variable store). The flow cells run no access-time scan yet, so
+rule 3's access-time part does not apply to them, and their hidden system
+runs no attack table (the fence lane's cells run it on the same nails-init). The handover cell (`kexec-flow-h1`) runs the same
+with TCP connects to the decoy's e1000e during the kexec and QEMU's trace of
+the card: no receive write may reach the next kernel's memory between its
+driver turning bus mastering on and its first reset of the card
+(`py/nails_kexec/handover.py`), while the control's trace, with no driver let
+go, shows such writes.
+
+Every flow cell's entry also times the guard's budget: an unarmed
+guard stops at its first look that begins ten seconds or more after its
+start and sees no shutdown, and with the kernel loaded it powers the decoy
+off, so `activate` must ask for the reboot well inside that. A watch started before the cut looks for the guard every 50 ms
+and, once it finds it running, writes a mark to the kernel log with the
+guard's start time (from its `stat`) and the uptime then; a second watch
+marks the first `stopping` that `systemctl is-system-running` answers,
+within a poll of 50 ms and one `systemctl` call after logind takes the
+reboot call. The hold prints both with the kernel's time stamps, and the
+cell fails when the time from the guard's start to `stopping` passes 5 s
+(`py/nails_kexec/session.py`, `GUARD_BOUND`).
+
+The guard must also leave at the shutdown. The shutdown stops the scope the
+entry runs in (its own scope, or the session cell's login scope) with a
+SIGTERM to every process in it, and a guard that sees that SIGTERM while
+systemd is stopping leaves at once. One that did not would hold the scope's
+stop for 90 s, until systemd kills it, so every flow cell fails when the
+entry's time from `stopping` to the hold passes 15 s (`session.BOUND`).
+
+| Cell | Kernel | What it shows |
+|---|---|---|
+| kexec-flow-f1 | LTS | the decoy's shutdown into the session writes nothing outside the data area from the decoy's last userspace instant, and nothing before it beyond the stock-tool control; the entry asks for the reboot within 5 s of the guard's start, and the shutdown takes no longer than 15 s from the reboot call to the kexec |
+| kexec-flow-h1 | LTS | as F1, and no stale receive write of the network card reaches the session |
+| kexec-flow-p1 | LTS | the power-off cell (below): `activate` killed after its final load ends in the guard's power-off, and logind's refusal of the restart after the load ends in `activate`'s own power-off, with no word written before it |
+| kexec-flow-s1 | LTS | as F1, run from an ssh login to the decoy itself; the shutdown takes no longer than 15 s from the reboot call to the kexec, the decoy's journal says nothing more of the login session than the control's but four named kinds of line (below), and the entry's holds the two lines the cell requires: logind's note of its reboot request and the SIGTERM the stop of its session's scope sends the guard (the control's must hold its own request note) |
+
+The power-off cell (`kexec-flow-p1`, marked `off` in `cells.json`) has no
+control, no hold, no hidden system and no cold boot: a root after a power-off
+with no unmount needs its journal. It boots the decoy once per row, opens and
+mounts the volume, writes its settings file and a canary token into it, cuts
+the window to `decoy-down` and runs `activate` in a scope, then waits for the
+decoy's own power-off. Each row fails when the console shows the hold (the
+entry went on to the restart), when QEMU ends other than with
+`guest-shutdown`, on an unmap, and when the token, which only the volume's
+plaintext holds, is on a drive (`verdict.judge_power_off`). What the decoy
+wrote before its own power-off is not judged: it is the decoy's emergency end,
+and the preview claims nothing about it.
+
+- **`activate` killed after the load.** A watch in a unit the shutdown does
+  not stop waits for the guard, reads the guard's parent (`activate`) from
+  its `stat`, reads `kexec_loaded` in a tight loop until it reads 1, sends
+  `activate` SIGKILL, and writes a mark to the console with what
+  `kexec_loaded` and `systemctl is-system-running` read then. Waiting for the
+  guard first keeps the trial load from counting. The row fails unless the
+  mark reads 1 and not `stopping`, and unless the power-off comes within 30 s
+  of the mark: the guard's ten seconds from its start, and its looks. This is
+  the only run of the guard's real power-off.
+- **logind refuses after the load.** `activate` runs held at its question by
+  a FIFO. There the test masks `kexec.target` for the boot, then answers
+  `yes`. The mask is a link to `/dev/null` in `/run/systemd/system.control`:
+  NixOS links every unit in `/etc/systemd/system`, which outranks
+  `/run/systemd/system`, so `systemctl mask --runtime` would not take there.
+  The entry read that unit's load state before the question, and its later
+  questions to logind do not ask it again, so it goes through the close and
+  the load, and logind refuses the reboot call. No race. The row
+  fails unless the power-off comes within 10 s of the answer (the guard,
+  started after the answer, powers off no earlier than thirty seconds after its
+  start, so this power-off is `activate`'s own), and when the console shows
+  the words of that way out, which would mean `activate` wrote before it
+  powered off. This is the only run of `activate`'s power-off.
+
+Two rows stay with the unit tests. A signal during the close or between the
+load and the reboot call cannot be placed by the test without a hook in the
+binary: the close takes under a tenth of a second here, and the stretch from
+the load to the reboot call tens of milliseconds; nails-kexec's `finish`
+tests pin all three cancel checks by their acts. A guard killed before the
+last look would race: one killed after it lets the entry go through. Its
+unit test runs the real start and look against a stand-in guard, killed and
+stopped at both looks, and the row above runs the same power-off arm.
+
+The session cell (`kexec-flow-s1`, `py/nails_kexec/session.py`) logs in to the
+decoy itself over ssh as root, with the decoy's public test key, and types
+both runs' commands into that login's interactive shell: the control's
+`systemctl kexec` (with `HISTFILE` unset, so its shell writes nothing at the
+hangup) and the entry's `nails-kexec activate`. logind holds the login as it
+holds an operator's: the cell checks that `loginctl` lists it, of sshd, with
+the shell in its own `session-N.scope`. The ssh client and a watch of
+`systemctl is-system-running` run as transient units that the shutdown does
+not stop. The decoy keeps its journal in RAM, as the entry requires, and
+forwards every record to the serial console (the test instrumentation's
+`ForwardToConsole`), so the cell reads the journal there. From the cut on it
+keeps the kernel's own lines off the console (`dmesg -n 1`), since a kernel
+line splits a journal line wherever it lands, and it reads the span from a
+mark it writes on the console at the cut to the hold. The watch writes a mark
+to the kernel log at the first `stopping` it reads (the reboot call), the hold
+writes one, and the hold prints both with the kernel's time stamps before its
+hold line. The cell fails when either run takes more than 15 s from `stopping`
+to the hold (a stock `systemctl kexec` takes about a second here; systemd
+waits 90 s before it kills a unit's processes that outlive its stop), when a
+line says that a session scope's stop timed out, failed with a timeout or sent
+SIGKILL, and when the entry's span holds a line naming the session that the
+control's does not, numbers aside. Four kinds of such line are let through,
+each in full: logind's note of the reboot request names `busctl`, which the
+entry asks it with, where the control's names `systemctl`; the stop of the
+session's scope logs the SIGTERM it sends each of the entry's own processes
+still in it (the guard and its `systemctl` or `busctl`, and, when the
+shutdown comes first, `activate` and its `busctl`), since the entry kills the
+operator's shell, the login ends before the shutdown, and logind abandons the
+scope while they still run in it, and it names a process that ended before
+its turn `n/a`; logind notes the entry's logout, which it notes for the
+control's login, ended by the shutdown itself, only when sshd releases the
+session before PID 1 stops its scope; and systemd logs the scope's resource
+account, which it does only past a threshold (1 s of CPU, 64 MB of memory, 1
+MB of disk I/O) that the entry's work in the session passes about every other
+run and the control's one command never. A run must also show what there is
+to judge: the cell fails when the control's span lacks logind's note of its
+request, and when the entry's lacks its own or the SIGTERM the stop of that
+session's scope sends the guard (`exe`). So neither an entry whose
+guard is not running at the shutdown nor a console without the session's
+lines passes.
+
+`ci/kexec.py` plans and runs the lane, and `.github/workflows/kexec.yml`
+runs it in CI.
+
+## The test volume key
+
+The hidden volumes are encrypted with a public test key, the 64 bytes 0x00 to
+0x3f, and their keyslot passphrase is `kexec-harness-test`. They protect
+nothing.
+
+## The strict verdict
+
+Every run is judged on the host by `py/nails_kexec/verdict.py`, strictly from
+the first commit, with no report mode. A run fails on any oracle error, and
+when:
+
+1. any writable drive QEMU lists has a dirty byte outside the allowed extent
+   in the strict phase. The allowed extent is the hidden volume's data area,
+   computed from `layout.json`, never read from the guest, and no drive is set
+   aside by its name or serial;
+2. a run that reaches the hidden system leaves the data area clean (the bitmap
+   was not live), or a run that must stop before it writes there;
+3. in a run with a decoy-down phase, that phase wrote nothing on the decoy's
+   root drive, wrote more than the control run of the same test, or changed
+   access times the control kept;
+4. the breach phase shows anything but the two sectors the harness wrote just
+   before and just after the data area;
+5. QEMU ended other than the run expects (`guest-shutdown`, or the kernel's
+   panic for a run that must halt there);
+6. an unmap counter of any drive changed in the window;
+7. a canary token of the run is on any drive.
+
+Rule 6 sees a trim only on a SCSI drive (virtio-scsi or USB here): of the
+buses the cells use, QEMU counts unmaps only on its SCSI disk, virtio-blk and
+NVMe pass a discard on without counting it, and an SD card erases with plain
+writes. On the other buses a trim inside the hidden data area is a dirty
+range the extent allows, so the attack table carries the property instead:
+in every cell (`kexec-fence-f*`) `root-discard` asks `nails-root` for a
+discard, which the kernel must refuse, and `root-discard-max` reads its
+`discard_max_bytes`, which must be 0. Both can fail only where the disk below
+`nails-root` takes discards: Linux enables none on F6's USB disk, so there they
+pass whatever the table says. A crypt table with `allow_discards`
+would pass the discard down, as a root kernel fact in
+`nails-fence/tests/kernel_facts.rs` shows. A drive without the counters is an
+oracle error.
+
+A qcow2 drive gets its bitmap offline, before QEMU opens it, so it records
+from the first instruction with no QMP command; a raw drive gets it over QMP
+while QEMU waits at prelaunch (`-S`). Every bitmap has one-sector granularity,
+every judged drive is opened with `discard=unmap`, and a bitmap QEMU did not
+load, or did not store back clean at its exit, is an oracle error.
+
+`ci/e2e/run.py` runs a failed test of this harness again once at most, and
+only when its log shows that no oracle window opened.

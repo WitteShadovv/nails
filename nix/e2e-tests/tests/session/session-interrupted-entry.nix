@@ -6,7 +6,7 @@
 # stale-active tests. The hidden "NixOS configuration" here is a flake whose
 # toplevel is a build that sleeps, so the activation can be stopped at a known
 # point: /run/nextroot is populated, the plan written but not armed, and the
-# transition drop-in installed.
+# transition's unit installed.
 #
 #   1. SIGKILL during the build. `status` reports the interrupted entry and
 #      `check` refuses. A plain `systemctl reboot` becomes a soft-reboot
@@ -14,11 +14,18 @@
 #      step refuses the unarmed tree and detaches it, so the machine stays on
 #      the plain decoy root.
 #   2. SIGKILL again, then `nails recover` removes the next root, the plan and
-#      the drop-in, and `check` passes its session-state check again.
+#      the transition's unit, and `check` passes its session-state check again.
 #   3. Ctrl+C (SIGINT to the process group) during the build rolls the entry
-#      back by itself.
+#      back by itself, and its notice says the build's work stays on the
+#      hidden volume while nothing was written to the decoy disk.
 #   4. `nails emergency` during the build detaches the next root, removes
 #      the runtime files and reloads PID 1, which forgets the drop-in.
+#
+# From the drop-in's reload on, PID 1 also has the session's timeout guard: a
+# switch that hangs until soft-reboot.target's job timeout powers off instead
+# of being forced through (session-switch-timeout). A killed activation leaves
+# it with the other leftovers, where a forced switch would enter the unarmed
+# next root; every path above removes it, and PID 1 forgets it.
 { self, pkgs, ... }:
 let
   hiddenVolume = import ./../../lib/hidden-volume.nix;
@@ -66,10 +73,13 @@ in
     def start_activation(label):
         """Start an activation that stops in its hidden build, as its own
         process group, and wait until the build runs."""
+        # TODO(KVM): confirm this VM's decoy passes full pre-flight now that
+        # --no-preflight is gone, so the activation still reaches its hidden
+        # build and the interruption point exists.
         machine.succeed(
             "setsid sh -c "
             + shlex.quote(
-                f"nails --config {CONFIG} activate -y --no-preflight "
+                f"nails --config {CONFIG} activate -y "
                 f"--nixos-flake {FLAKE}#slow > /mnt/data/{label}.log 2>&1"
             )
             + " </dev/null >/dev/null 2>&1 &"
@@ -90,8 +100,16 @@ in
         retry(building, timeout_seconds=180)
         machine.succeed("test -s /run/overlay-runtime/plan.json")
         machine.succeed(
-            "test -s /run/systemd/system/systemd-soft-reboot.service.d/50-overlay-runtime.conf"
+            "test -s /run/systemd/system.control/systemd-soft-reboot.service"
         )
+        assert timeout_action() == "poweroff-force", f"{label}: {timeout_action()}"
+
+
+    def timeout_action():
+        """What PID 1 does when soft-reboot.target's job times out."""
+        return machine.succeed(
+            "systemctl show -P JobTimeoutAction soft-reboot.target"
+        ).strip()
 
 
     def kill_activation():
@@ -105,7 +123,11 @@ in
             "nextroot": machine.execute("mountpoint -q /run/nextroot")[0] == 0,
             "plan": machine.execute("test -e /run/overlay-runtime")[0] == 0,
             "dropin": machine.execute(
-                "test -e /run/systemd/system/systemd-soft-reboot.service.d"
+                "test -e /run/systemd/system.control/systemd-soft-reboot.service"
+            )[0]
+            == 0,
+            "guard": machine.execute(
+                "test -e /run/systemd/system/soft-reboot.target.d"
             )[0]
             == 0,
         }
@@ -149,7 +171,15 @@ in
     with subtest("a killed activation leaves an interrupted entry that status reports"):
         start_activation("killed-1")
         kill_activation()
-        assert leftovers() == {"nextroot": True, "plan": True, "dropin": True}, leftovers()
+        assert leftovers() == {
+            "nextroot": True,
+            "plan": True,
+            "dropin": True,
+            "guard": True,
+        }, leftovers()
+        # Until the leftovers go, a hang of a switch still powers off: forced
+        # through, it would enter the unarmed next root.
+        assert timeout_action() == "poweroff-force", timeout_action()
         rc, out = machine.execute(f"nails --config {CONFIG} status --json")
         machine.log(out)
         assert rc == 7, f"status exit {rc} for an interrupted entry"
@@ -161,7 +191,13 @@ in
         timings = session.follow_soft_reboot(machine, "systemctl reboot", "stray-reboot")
         machine.log(f"stray reboot timings: {timings}")
         session.assert_decoy_root(machine)
-        assert leftovers() == {"nextroot": False, "plan": False, "dropin": False}, leftovers()
+        assert leftovers() == {
+            "nextroot": False,
+            "plan": False,
+            "dropin": False,
+            "guard": False,
+        }, leftovers()
+        assert timeout_action() == "soft-reboot-force", timeout_action()
         # The guard closes the hidden backend too, as a real reboot would.
         machine.wait_until_succeeds("test ! -e /dev/mapper/data", timeout=60)
 
@@ -174,7 +210,13 @@ in
         # The volume holding the configuration is mounted: recover leaves the
         # backend open and says so.
         assert "still open and in use" in out, out
-        assert leftovers() == {"nextroot": False, "plan": False, "dropin": False}, leftovers()
+        assert leftovers() == {
+            "nextroot": False,
+            "plan": False,
+            "dropin": False,
+            "guard": False,
+        }, leftovers()
+        assert timeout_action() == "soft-reboot-force", timeout_action()
         session.assert_decoy_root(machine)
         machine.succeed(f"nails --config {CONFIG} status")
 
@@ -184,8 +226,27 @@ in
         machine.succeed(f"kill -INT -- -{pgid}")
         machine.wait_until_fails("pgrep -x nails", timeout=60)
         machine.execute("pkill -9 -f 'sleep [6]000'")
-        assert leftovers() == {"nextroot": False, "plan": False, "dropin": False}, leftovers()
+        assert leftovers() == {
+            "nextroot": False,
+            "plan": False,
+            "dropin": False,
+            "guard": False,
+        }, leftovers()
+        assert timeout_action() == "soft-reboot-force", timeout_action()
         session.assert_decoy_root(machine)
+        # The notice says what the cancel left: nothing on the decoy disk, and
+        # what the hidden system's build had finished on the hidden volume.
+        # Not `log`: at the top level of the script that is the driver's logger.
+        cancel_log = machine.succeed("cat /mnt/data/interrupted.log")
+        machine.log(cancel_log)
+        assert (
+            "Activation cancelled. It wrote nothing to this computer's disk." in cancel_log
+        ), cancel_log
+        assert (
+            "Anything already built stays on the hidden volume for the next activation."
+            in cancel_log
+        ), cancel_log
+        assert "nothing was changed" not in cancel_log, cancel_log
 
     with subtest("emergency during an entry detaches it"):
         start_activation("emergency-during")
@@ -196,12 +257,16 @@ in
         machine.fail("test -e /run/overlay-runtime")
         kill_activation()
         # The emergency reloads PID 1, which would otherwise keep the removed
-        # transition drop-in loaded until its next reload.
-        unit = "systemd-soft-reboot.service"
-        need = machine.succeed(f"systemctl show -P NeedDaemonReload {unit}").strip()
-        dropins = machine.succeed(f"systemctl show -P DropInPaths {unit}").strip()
-        assert need == "no", need
-        assert "/run/systemd/system/" not in dropins, dropins
+        # transition's unit loaded until its next reload.
+        for unit in ("systemd-soft-reboot.service", "soft-reboot.target"):
+            need = machine.succeed(f"systemctl show -P NeedDaemonReload {unit}").strip()
+            dropins = machine.succeed(f"systemctl show -P DropInPaths {unit}").strip()
+            fragment = machine.succeed(f"systemctl show -P FragmentPath {unit}").strip()
+            assert need == "no", f"{unit}: {need}"
+            assert "/run/systemd/system/" not in dropins, f"{unit}: {dropins}"
+            assert not fragment.startswith("/run/systemd/system.control/"), f"{unit}: {fragment}"
+        machine.fail("test -e /run/systemd/system/soft-reboot.target.d")
+        assert timeout_action() == "soft-reboot-force", timeout_action()
         session.assert_decoy_root(machine)
   '';
 }

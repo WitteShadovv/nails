@@ -52,6 +52,9 @@ pub mod process;
 // Logging infrastructure module (Logging with Hidden Volume Validation)
 pub mod logging;
 
+// Instants as NAILS keeps, writes and shows them, and the local time zone.
+pub mod time;
+
 // Shared marks and per-stream styles for CLI output
 pub mod output;
 
@@ -87,8 +90,14 @@ pub mod catalog;
 pub mod crypttab;
 pub mod fstab;
 
+// The lines of a configuration file as systemd reads them.
+pub mod systemd_lines;
+
 // The stack of block devices under a filesystem, read from sysfs.
 pub mod blockdev;
+
+// What a system's package database (dpkg, pacman, rpm) says is installed.
+pub mod packages;
 
 // Test-runtime guards for host interaction. Public for the other NAILS crates
 // only; not part of any interface.

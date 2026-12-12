@@ -25,12 +25,14 @@ pub mod activate;
 pub mod check;
 pub mod completions;
 pub mod config;
+pub(crate) mod config_edit;
 pub mod deactivate;
+pub mod discard;
 pub mod emergency;
 pub mod init;
+mod prompt;
 pub mod recover;
 pub mod rehearse;
-pub mod reset_upper;
 pub mod sleep_guard;
 pub mod status;
 pub mod verify;
@@ -116,33 +118,80 @@ pub(crate) fn load_config_or_report(
     })
 }
 
-/// Take the exclusive state lock for an ordinary mutating command, or report.
+/// Report why an operation's lock step handed out no handle, and return the
+/// status to exit with.
 ///
-/// The gate and the acquisition live in [`nails_core::app::lock`]; this renders
-/// the two refusals. A root the attach gate refuses is reported with the gate's
-/// text and code (exit 4), as `activate` reports it; a lock held by another
-/// operation is a `state_locked` failure (exit 1). The returned guard must be
-/// kept alive for the whole operation; dropping it (on exit) releases the lock.
-#[must_use = "the returned guard releases the lock when dropped"]
-pub(crate) fn acquire_state_lock_or_report(
-    hidden_root: &Path,
-    allow: nails_core::hidden_root::Allow,
-    state_file_path: &Path,
+/// The gate, the acquisition and the trusted-state check live in the
+/// operation's lock step ([`nails_core::app::lock`]); this renders their
+/// refusals. A root the attach gate refuses is reported with the gate's text
+/// and code (exit 4), as `activate` reports it; a lock held by another
+/// operation is a `state_locked` failure (exit 1); a state file an activation
+/// cannot trust is `invalid_state` (exit 6).
+pub(crate) fn report_lock_error(
+    error: nails_core::app::lock::LockError,
     command: &'static str,
     json: bool,
-) -> Result<nails_core::StateLock, ExitStatus> {
-    use nails_core::app::lock::LockOutcome;
-    match nails_core::app::lock::acquire_mutating(hidden_root, allow, state_file_path) {
-        LockOutcome::Acquired(lock) => Ok(lock),
-        LockOutcome::Refused(refusal) => Err(crate::cli::output::refusal::report_refusal(
-            json, command, &refusal,
-        )),
-        LockOutcome::Error(error) => Err(report_error(
-            json,
-            command,
+) -> ExitStatus {
+    let (status, body) = lock_error_body(error, command);
+    report_error(json, command, status, body)
+}
+
+/// The exit status and error body of a lock step that handed out no handle
+/// ([`report_lock_error`] reports them; the window's helper answers with them).
+///
+/// A `deactivate` that takes no lock has not started the way back, and the
+/// session goes on: where the gate refused the root or no lock can be taken
+/// there, its body names the emergency, which needs no lock, as the next
+/// step, so no failure there strands the session. A lock another operation
+/// holds names no emergency: that operation may be a way back already under
+/// way, which an emergency would race.
+pub(crate) fn lock_error_body(
+    error: nails_core::app::lock::LockError,
+    command: &'static str,
+) -> (ExitStatus, ErrorBody) {
+    use nails_core::app::lock::LockError;
+    use nails_core::next_step::{NextStep, sudo_line};
+    let way_back = |body: ErrorBody| {
+        if command == "deactivate" {
+            body.with_hint(nails_core::app::deactivate::emergency_needs_no_lock())
+                .with_next(crate::cli::output::envelope::NextStep::new(
+                    NextStep::Emergency.command(),
+                ))
+        } else {
+            body
+        }
+    };
+    match error {
+        LockError::Refused(refusal) => {
+            let exe = std::env::current_exe().ok();
+            (
+                ExitStatus::PreflightRefused,
+                way_back(crate::cli::output::refusal::refusal_error_of(
+                    command,
+                    &refusal,
+                    exe.as_deref(),
+                )),
+            )
+        }
+        LockError::Unavailable(error @ nails_core::NailsError::OperationInProgress { .. }) => (
             ExitStatus::Failed,
             ErrorBody::new("state_locked", error.to_string()),
-        )),
+        ),
+        LockError::Unavailable(error) => (
+            ExitStatus::Failed,
+            way_back(ErrorBody::new("state_locked", error.to_string())),
+        ),
+        LockError::UntrustedState => (
+            ExitStatus::InvalidState,
+            ErrorBody::new(
+                "invalid_state",
+                format!(
+                    "refusing to {command}: the state file is corrupt or unreadable, so the \
+                     current state is unknown. Run `{}` and recover the hidden volume first.",
+                    sudo_line(NextStep::Verify)
+                ),
+            ),
+        ),
     }
 }
 
@@ -151,6 +200,112 @@ mod tests {
     use super::sudo_line;
     use nails_core::NailsError;
     use std::path::Path;
+
+    /// Each reason a lock step hands out no handle keeps the exit it had
+    /// when the front end took the lock and made the check itself.
+    #[test]
+    fn each_lock_error_keeps_its_exit() {
+        use super::report_lock_error;
+        use crate::cli::output::ExitStatus;
+        use nails_core::app::lock::LockError;
+        use nails_core::hidden_root::{Refusal, RefusalKind};
+        let refused = LockError::Refused(Box::new(Refusal::new(
+            RefusalKind::SameDeviceAsRoot,
+            Path::new("/mnt/data"),
+        )));
+        let held = LockError::Unavailable(NailsError::OperationInProgress { pid: 42 });
+        assert_eq!(
+            report_lock_error(refused, "discard", true),
+            ExitStatus::PreflightRefused
+        );
+        assert_eq!(report_lock_error(held, "discard", true), ExitStatus::Failed);
+        assert_eq!(
+            report_lock_error(LockError::UntrustedState, "activate", true),
+            ExitStatus::InvalidState
+        );
+        // A root that cannot be looked up is the gate's refusal, exit 4.
+        let unseen = LockError::Refused(Box::new(Refusal::new(
+            RefusalKind::LookupFailed {
+                error: "Permission denied (os error 13)".into(),
+                denied: true,
+            },
+            Path::new("/mnt/data"),
+        )));
+        assert_eq!(
+            report_lock_error(unseen, "deactivate", true),
+            ExitStatus::PreflightRefused
+        );
+    }
+
+    /// A deactivation that takes no lock started no way back: where the gate
+    /// refused the root, or no lock can be taken there, it names the
+    /// emergency, which needs no lock, as the next step. A lock another
+    /// operation holds names none, since that may be a way back already
+    /// under way. The other commands never name it.
+    #[test]
+    fn a_deactivation_without_its_lock_names_the_emergency() {
+        use super::lock_error_body;
+        use crate::cli::output::ExitStatus;
+        use nails_core::app::lock::LockError;
+        use nails_core::hidden_root::{Refusal, RefusalKind};
+        use nails_core::next_step::{NextStep, sudo_line};
+        let refused = || {
+            LockError::Refused(Box::new(Refusal::new(
+                RefusalKind::LookupFailed {
+                    error: "Input/output error (os error 5)".into(),
+                    denied: false,
+                },
+                Path::new("/mnt/data"),
+            )))
+        };
+        let held = || LockError::Unavailable(NailsError::OperationInProgress { pid: 42 });
+        // No lock file can be made on a volume mounted read-only.
+        let read_only = || {
+            LockError::Unavailable(NailsError::io(
+                "/mnt/data/.lock",
+                std::io::Error::from_raw_os_error(nix::libc::EROFS),
+            ))
+        };
+        let emergency = format!(
+            "`{}` ends the session without the lock: it powers off at once",
+            sudo_line(NextStep::Emergency)
+        );
+        for (error, status, code) in [
+            (
+                refused(),
+                ExitStatus::PreflightRefused,
+                "not_separate_volume",
+            ),
+            (read_only(), ExitStatus::Failed, "state_locked"),
+        ] {
+            let (exit, body) = lock_error_body(error, "deactivate");
+            assert_eq!((exit, body.code), (status, code));
+            assert_eq!(
+                body.message.lines().last(),
+                Some(emergency.as_str()),
+                "{}",
+                body.message
+            );
+            assert_eq!(
+                body.next.map(|next| next.command).as_deref(),
+                Some("emergency")
+            );
+        }
+        let (exit, body) = lock_error_body(held(), "deactivate");
+        assert_eq!((exit, body.code), (ExitStatus::Failed, "state_locked"));
+        assert_eq!(
+            body.message,
+            NailsError::OperationInProgress { pid: 42 }.to_string()
+        );
+        assert!(body.next.is_none(), "{body:?}");
+        for command in ["discard", "activate"] {
+            for error in [refused(), held(), read_only()] {
+                let (_, body) = lock_error_body(error, command);
+                assert!(!body.message.contains("emergency"), "{command}");
+                assert!(body.next.is_none(), "{command}");
+            }
+        }
+    }
 
     fn unreadable(kind: std::io::ErrorKind) -> NailsError {
         NailsError::io("/mnt/data/config/nails.toml", std::io::Error::from(kind))

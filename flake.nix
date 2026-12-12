@@ -68,25 +68,32 @@
       # it changed. checks.nails-source keeps it that way.
       sourceFiles = lib.fileset.toSource {
         root = ./.;
-        fileset = lib.fileset.unions [
-          ./Cargo.toml
-          ./Cargo.lock
-          (lib.fileset.maybeMissing ./.cargo)
-          (lib.fileset.maybeMissing ./nails-api)
-          ./nails-base
-          ./nails-cli
-          ./nails-core
-          ./nails-forensics
-          # nails-oracle is a leaf CI tool the binary never links, but cargo
-          # reads its manifest to resolve the workspace; only the manifest is
-          # here so editing its sources never rebuilds the binary.
-          ./nails-oracle/Cargo.toml
-          ./nails-platform
-          ./nails-session
-          ./nails-teardown
-          (lib.fileset.maybeMissing ./rust-toolchain.toml)
-        ];
+        fileset = sourceFileset;
       };
+      sourceFileset = lib.fileset.unions [
+        ./Cargo.toml
+        ./Cargo.lock
+        (lib.fileset.maybeMissing ./.cargo)
+        (lib.fileset.maybeMissing ./nails-api)
+        ./nails-base
+        ./nails-cli
+        ./nails-core
+        # nails-enter, nails-fence, nails-init and nails-kexec are the kexec
+        # preview, and nails-oracle is a leaf CI tool: the binary links none
+        # of them, but cargo reads their manifests to resolve the workspace.
+        # Only the manifests are here, so editing their sources never rebuilds
+        # the binary.
+        ./nails-enter/Cargo.toml
+        ./nails-fence/Cargo.toml
+        ./nails-forensics
+        ./nails-init/Cargo.toml
+        ./nails-kexec/Cargo.toml
+        ./nails-oracle/Cargo.toml
+        ./nails-platform
+        ./nails-session
+        ./nails-teardown
+        (lib.fileset.maybeMissing ./rust-toolchain.toml)
+      ];
 
       # rustc links a +crt-static musl binary against the musl that ships with
       # the Rust toolchain (1.2.5 in Rust 1.99), not the C toolchain's, unless
@@ -196,6 +203,69 @@
         };
       };
 
+      # The kexec preview's PID 1, the static build of nails-init, made as the
+      # release binary is. It builds from the release's source plus the two
+      # crates it links, so a change to their sources rebuilds this binary
+      # and never the release's. No release holds it.
+      nails-init = nails.overrideAttrs (old: {
+        pname = "nails-init";
+        src = lib.fileset.toSource {
+          root = ./.;
+          fileset = lib.fileset.unions [
+            sourceFileset
+            ./nails-fence
+            ./nails-init
+          ];
+        };
+        cargoBuildFlags = [
+          "--locked"
+          "--package"
+          "nails-init"
+          "--bin"
+          "nails-init"
+        ];
+        installPhase = ''
+          runHook preInstall
+          install -Dm755 target/${targetTriple}/release/nails-init $out/bin/nails-init
+          runHook postInstall
+        '';
+        meta = old.meta // {
+          description = "The PID 1 of the kexec preview's RAM disk, an unreleased preview";
+          mainProgram = "nails-init";
+        };
+      });
+
+      # The kexec preview's development binary, built the same way from the
+      # release's source plus the crates it links. No release holds it.
+      nails-kexec = nails.overrideAttrs (old: {
+        pname = "nails-kexec";
+        src = lib.fileset.toSource {
+          root = ./.;
+          fileset = lib.fileset.unions [
+            sourceFileset
+            ./nails-enter
+            ./nails-fence
+            ./nails-kexec
+          ];
+        };
+        cargoBuildFlags = [
+          "--locked"
+          "--package"
+          "nails-kexec"
+          "--bin"
+          "nails-kexec"
+        ];
+        installPhase = ''
+          runHook preInstall
+          install -Dm755 target/${targetTriple}/release/nails-kexec $out/bin/nails-kexec
+          runHook postInstall
+        '';
+        meta = old.meta // {
+          description = "The kexec preview's development binary, an unreleased preview";
+          mainProgram = "nails-kexec";
+        };
+      });
+
       # The same static binary with the test-only hooks compiled in, for the
       # E2E gate and override subtests only. The release `nails` above carries
       # none of them (checks.nails-release-hygiene asserts this), so the gate
@@ -211,6 +281,107 @@
           description = "nails built with the non-default test-hooks feature, for the E2E gate tests";
         };
       });
+
+      # The gui/ workspace is a Cargo workspace of its own and builds from its
+      # own manifest and lock. It links one crate of the main tree, nails-api
+      # (the wire contract), which takes its version, edition and lints from
+      # the root manifest, so both are in its source too, and the patched copy
+      # of a Slint crate in gui/patches. Only what cargo reads is, so a change
+      # to its cargo-deny policy, its supply-chain records or its coverage
+      # floor rebuilds nothing.
+      guiSourceFiles = lib.fileset.toSource {
+        root = ./.;
+        fileset = lib.fileset.unions [
+          ./Cargo.toml
+          ./nails-api
+          ./gui/Cargo.toml
+          ./gui/Cargo.lock
+          ./gui/nails-gui
+          ./gui/patches
+        ];
+      };
+      guiManifest = builtins.fromTOML (builtins.readFile ./gui/Cargo.toml);
+
+      # A graphical interface loads the desktop's windowing libraries at run
+      # time, and a static musl binary cannot load a shared library, so the GUI
+      # is built for the host's glibc target. The pinned compiler comes without
+      # rust-src, whose store path would end up in std's panic locations.
+      rustToolchainGui = pkgs.rust-bin.stable.${rustChannel}.minimal;
+      rustPlatformGui = pkgs.makeRustPlatform {
+        cargo = rustToolchainGui;
+        rustc = rustToolchainGui;
+      };
+
+      # The gui/ workspace's binary: the window, which drives the engine
+      # through its root helper. Its program is called `session`, the window's
+      # neutral app id. It is not part of the release yet.
+      nails-gui = rustPlatformGui.buildRustPackage {
+        pname = "nails-gui";
+        version = guiManifest.workspace.package.version;
+
+        src = guiSourceFiles;
+        cargoLock.lockFile = ./gui/Cargo.lock;
+        cargoRoot = "gui";
+        buildAndTestSubdir = "gui";
+
+        strictDeps = true;
+
+        # As for nails: a Cargo.lock that does not match the manifests fails
+        # the build instead of being rewritten silently.
+        cargoBuildFlags = [
+          "--locked"
+          "--package"
+          "nails-gui"
+          "--bin"
+          "session"
+        ];
+
+        # The binary must not name the toolchain that built it.
+        disallowedReferences = [ rustToolchainGui ];
+
+        # The tests run in CI's side-tests job, under coverage.
+        doCheck = false;
+
+        meta = {
+          description = "The window of nails, a front end that drives the engine through its root helper";
+          inherit (guiManifest.workspace.package) homepage;
+          license = lib.getLicenseFromSpdxId guiManifest.workspace.package.license;
+          mainProgram = "session";
+          platforms = [ system ];
+        };
+      };
+
+      # The fonts of the gui/ tests in the dev shell (NAILS_GUI_FONTS there).
+      # fontconfig's stock rules, less 50-user.conf and 51-local.conf: those
+      # two read the rules of the user's ~/.config/fontconfig and of the
+      # host's /etc/fonts/local.conf, which could pick another font or hide
+      # DejaVu. A fontconfig that drops or renames one of them fails this
+      # build.
+      guiTestFontRules = pkgs.runCommand "gui-test-font-rules" { } ''
+        mkdir $out
+        cp -L ${pkgs.fontconfig.out}/etc/fonts/conf.d/*.conf $out/
+        rm $out/50-user.conf $out/51-local.conf
+      '';
+      # A fonts.conf with those rules that knows DejaVu's fonts alone.
+      guiTestFontsConf = pkgs.writeText "fonts.conf" ''
+        <?xml version="1.0"?>
+        <!DOCTYPE fontconfig SYSTEM "urn:fontconfig:fonts.dtd">
+        <fontconfig>
+          <include>${guiTestFontRules}</include>
+          <dir>${pkgs.dejavu_fonts}/share/fonts</dir>
+          <cachedir prefix="xdg">fontconfig</cachedir>
+        </fontconfig>
+      '';
+      # Run a command with nixpkgs' fontconfig on the loader's path, ahead of
+      # what LD_LIBRARY_PATH held, with that fonts.conf, and without the
+      # toolkit's own font variables, whose fonts would replace DejaVu as the
+      # sans-serif.
+      guiTestFonts = pkgs.writeShellScript "gui-test-fonts" ''
+        export FONTCONFIG_FILE=${guiTestFontsConf}
+        export LD_LIBRARY_PATH=${lib.getLib pkgs.fontconfig}/lib''${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}
+        unset SLINT_DEFAULT_FONT SLINT_FONT_PATH
+        exec "$@"
+      '';
 
       nails-release =
         pkgs.runCommand "nails-release-${workspaceVersion}"
@@ -283,6 +454,15 @@
       distroTests = lib.filterAttrs (name: _: !(lib.hasPrefix "_" name)) rawDistroTests;
       distroMetadata = rawDistroTests._metadata;
       distroImages = rawDistroTests._images;
+
+      # The kexec harness: its own directory and Python package, beside the
+      # soft-reboot suites and sharing none of their test files. Its cells
+      # boot the packaged nails-init, the static build above.
+      kexecTests = import ./nix/kexec-tests {
+        inherit pkgs nixpkgs;
+        init = nails-init;
+        kexec = nails-kexec;
+      };
       e2eTestMetadata = {
         # Research spikes and soak tests build as `e2e.<name>` but are not
         # runner targets: they stay out of the nightly and `--affected`.
@@ -298,7 +478,14 @@
     in
     {
       packages.${system} = {
-        inherit nails nails-e2e nails-release;
+        inherit
+          nails
+          nails-e2e
+          nails-init
+          nails-kexec
+          nails-release
+          nails-gui
+          ;
         default = nails;
       };
 
@@ -310,10 +497,19 @@
         e2e-metadata = e2eTestMetadata;
         e2e-distro = distroTests;
         e2e-distro-metadata = distroMetadata;
+        kexec = kexecTests;
+        # The program that builds the archinstall test image, which the
+        # test-images workflow runs and publishes (needs KVM and the network).
+        arch-install-image-builder = import ./nix/distro-tests/arch-install { inherit pkgs; };
       };
 
       checks.${system} = import ./nix/checks.nix {
-        inherit pkgs nails distroImages;
+        inherit
+          pkgs
+          nails
+          distroImages
+          kexecTests
+          ;
         e2eMetadata = e2eTestMetadata;
       };
 
@@ -344,11 +540,28 @@
           python314
           ruff
           mypy
+          jq # the script of ci.yml's gate job, which ci/tests runs
           cargo-deny
+          cargo-vet # `just vet`: supply-chain audit of the dependency graph
           cargo-nextest
           cargo-llvm-cov
           cargo-fuzz # `just fuzz-run`: the fuzz targets in fuzz/
         ];
+
+        # The window lays its text out with the fonts fontconfig finds, and
+        # its toolkit opens fontconfig at run time, through the loader's
+        # search path. A test built in this shell has nixpkgs' loader, which
+        # searches no library folder of the host, so on its own it finds no
+        # fontconfig and lays its text out with no font at all, and a page
+        # that CI's runner wraps over many lines fits its window. The
+        # justfile therefore runs the gui/ tests through the wrapper named
+        # here (guiTestFonts), which gives them nixpkgs' fontconfig and
+        # DejaVu, the font that the fontconfig of CI's runner image gives for
+        # sans-serif, and no font setting of the user or the host. The shell
+        # itself sets no font or loader variable: what runs in it keeps the
+        # host's fonts and LD_LIBRARY_PATH. The golden test hands its child a
+        # fonts.conf of its own.
+        NAILS_GUI_FONTS = guiTestFonts;
 
         # A fresh clone has no git hooks. Install them on first shell entry so
         # the pre-commit, pre-push and commit-msg checks run without a manual

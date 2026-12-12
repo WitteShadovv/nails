@@ -12,27 +12,33 @@
 //! mounts read-only) and a write through the device node fails, and nothing
 //! the mount itself would write (a journal replay, a mount count) reaches the
 //! disk. The decision is the same for disks present at entry and disks
-//! attached later:
+//! attached later, but two different steps take it:
 //!
 //! - **a udev rule** in `/run/udev/rules.d`, installed by the entry transition
 //!   so only the hidden udevd loads it, runs the RAM copy (`guard-device
 //!   $devnode`) for every disk and partition the moment it appears, before
-//!   udev announces it to udisks; the hidden boot's coldplug runs it for the
-//!   disks present at entry;
-//! - the session watcher sweeps all block devices on every poll, as a
-//!   fallback.
+//!   udev announces it to udisks, and again when it changes;
+//! - **the session watcher** sweeps all block devices when it starts and on
+//!   every poll after. Its first sweep is what makes the disks present at
+//!   entry read-only: a soft-reboot runs no coldplug, since
+//!   `systemd-udev-trigger.service` (`DefaultDependencies=no`, no
+//!   `Conflicts=`) is never stopped and the hidden boot does not start it
+//!   again, so the rule reaches a disk present at entry only at a later change
+//!   event of it. The watcher is a unit of
+//!   `multi-user.target`: until it starts, such a disk is writable. The sweep
+//!   is also the fallback for a device the rule missed.
 //!
 //! **Never guarded** ([`protected`]): the decoy root's device (the way back
-//! mounts it read-write), the hidden backend, every device mounted inside the
-//! hidden volume or at a policy target (the carried decoy filesystems, the
-//! read-only ESP), all of their device-mapper and RAID members and the disks
-//! they sit on, and every device without hardware below it (loop, device
-//! mapper, md, zram).
+//! mounts it read-write), the hidden backend, every device of the session's
+//! own storage below the hidden root (the hidden volume, the carried decoy
+//! filesystems: [`Plan::is_hidden_storage`]) or mounted at a policy target
+//! (the read-only ESP), all of their device-mapper and RAID members and the
+//! disks they sit on, and every device without hardware below it (loop,
+//! device mapper, md, zram). A disk someone mounts below the hidden root,
+//! outside `<root>/root`, is guarded like any other.
 //!
-//! The devices set read-only are recorded in the runtime directory, and the
-//! way back (the leave transition) makes exactly those writable again before
-//! the switch, so the decoy finds its disks as it left them. A device that was
-//! already read-only is never recorded. A root user in the hidden session can
+//! The devices set read-only are recorded in the runtime directory; a device
+//! that was already read-only is never recorded. A root user in the hidden session can
 //! always set a disk writable again (`blockdev --setrw`): this guards against
 //! mistakes and automounts, not against intent.
 
@@ -53,7 +59,9 @@ pub const GUARD_ARG: &str = "guard-device";
 pub const RECORD_NAME: &str = "read-only-devices";
 
 /// A block device number.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
+)]
 pub struct DevNum {
     /// Major number.
     pub major: u32,
@@ -79,7 +87,8 @@ impl DevNum {
         }
     }
 
-    fn text(self) -> String {
+    /// `major:minor`.
+    pub fn text(self) -> String {
         format!("{}:{}", self.major, self.minor)
     }
 }
@@ -107,15 +116,8 @@ pub fn install_rule(run: &Path, binary: &Path) -> io::Result<PathBuf> {
     Ok(path)
 }
 
-/// Remove the rule under `run`, and its directory when that is left empty.
-pub fn remove_rule(run: &Path) {
-    let dir = run.join(RULE_DIR);
-    let _ = std::fs::remove_file(dir.join(RULE_NAME));
-    let _ = std::fs::remove_dir(&dir);
-}
-
 /// The block device a path names, if it is one.
-fn block_device(path: &Path) -> Option<DevNum> {
+pub(crate) fn block_device(path: &Path) -> Option<DevNum> {
     let meta = std::fs::metadata(path).ok()?;
     meta.file_type()
         .is_block_device()
@@ -149,16 +151,16 @@ impl Sysfs {
         }
     }
 
-    fn dir(&self, dev: DevNum) -> Option<PathBuf> {
+    pub(crate) fn dir(&self, dev: DevNum) -> Option<PathBuf> {
         std::fs::canonicalize(self.root.join("dev/block").join(dev.text())).ok()
     }
 
-    fn dev_in(dir: &Path) -> Option<DevNum> {
+    pub(crate) fn dev_in(dir: &Path) -> Option<DevNum> {
         DevNum::parse(&std::fs::read_to_string(dir.join("dev")).ok()?)
     }
 
     /// The disk a partition is on, or `None` for a whole disk.
-    fn parent(&self, dev: DevNum) -> Option<DevNum> {
+    pub(crate) fn parent(&self, dev: DevNum) -> Option<DevNum> {
         let dir = self.dir(dev)?;
         if !dir.join("partition").exists() {
             return None;
@@ -167,7 +169,7 @@ impl Sysfs {
     }
 
     /// The devices this one is stacked on (device-mapper, md).
-    fn slaves(&self, dev: DevNum) -> Vec<DevNum> {
+    pub(crate) fn slaves(&self, dev: DevNum) -> Vec<DevNum> {
         let Some(dir) = self.dir(dev) else {
             return Vec::new();
         };
@@ -208,8 +210,13 @@ impl Sysfs {
 }
 
 /// The devices the session must keep writable: what backs the decoy root, the
-/// hidden backend, and every mount inside the hidden volume or at a policy
-/// target, with everything they are stacked on and the disks below.
+/// hidden backend, the device the plan records for the hidden volume
+/// ([`Plan::hidden_dev`], when it is a block device's number and the root
+/// is a volume of its own), and every
+/// mount of the session's own storage below the hidden root
+/// ([`Plan::is_hidden_storage`]) or at a policy target, with everything they
+/// are stacked on and the disks below. The plan's own devices are kept so
+/// whatever `mounts` shows, an empty table too.
 pub fn protected(plan: &Plan, mounts: &[MountEntry], sys: &Sysfs) -> BTreeSet<DevNum> {
     let policy: Vec<&Path> = plan
         .policy_mounts
@@ -219,13 +226,19 @@ pub fn protected(plan: &Plan, mounts: &[MountEntry], sys: &Sysfs) -> BTreeSet<De
         .collect();
     let mut seeds: Vec<DevNum> = mounts
         .iter()
-        .filter(|m| {
-            m.mount_point.starts_with(&plan.hidden_root)
-                || policy.contains(&m.mount_point.as_path())
-        })
+        .filter(|m| plan.is_hidden_storage(m) || policy.contains(&m.mount_point.as_path()))
         .filter_map(mount_device)
         .collect();
     seeds.extend(block_device(&plan.decoy_root.source));
+    // The hidden volume's own device, which a root accepted on decoy storage
+    // does not have: the device it records is the decoy's.
+    seeds.extend(
+        plan.hidden_dev
+            .as_deref()
+            .filter(|_| plan.accepted_decoy_storage.is_none())
+            .and_then(DevNum::parse)
+            .filter(|dev| dev.major != 0),
+    );
     seeds.extend(
         plan.backend
             .iter()
@@ -256,7 +269,7 @@ pub enum Guarded {
 }
 
 #[allow(unsafe_code)]
-fn set_read_only(node: &Path, read_only: bool) -> io::Result<()> {
+pub(crate) fn set_read_only(node: &Path, read_only: bool) -> io::Result<()> {
     use rustix::ioctl::{Setter, ioctl, opcode};
     let file = std::fs::OpenOptions::new()
         .read(true)
@@ -303,14 +316,14 @@ pub fn guard(
         return Ok(Guarded::AlreadyReadOnly);
     }
     // Recorded first: a device set read-only must never be missing from the
-    // record the way back reads.
+    // record.
     record(runtime_dir, dev, node)?;
     set_read_only(node, true)?;
     Ok(Guarded::SetReadOnly)
 }
 
 /// The device node of `name` from its `uevent` (`DEVNAME=`), else `/dev/<name>`.
-fn node_of(sys: &Sysfs, name: &str) -> PathBuf {
+pub(crate) fn node_of(sys: &Sysfs, name: &str) -> PathBuf {
     std::fs::read_to_string(sys.root.join("class/block").join(name).join("uevent"))
         .ok()
         .and_then(|text| {
@@ -336,34 +349,6 @@ pub fn sweep(plan: &Plan, mounts: &[MountEntry], sys: &Sysfs, runtime_dir: &Path
         }
     }
     set
-}
-
-/// The devices the record lists, each with the node it was set through.
-pub fn recorded(runtime_dir: &Path) -> Vec<(DevNum, PathBuf)> {
-    let text = std::fs::read_to_string(runtime_dir.join(RECORD_NAME)).unwrap_or_default();
-    let mut seen = BTreeSet::new();
-    text.lines()
-        .filter_map(|line| {
-            let (dev, node) = line.split_once(' ')?;
-            let dev = DevNum::parse(dev)?;
-            seen.insert(dev).then(|| (dev, PathBuf::from(node)))
-        })
-        .collect()
-}
-
-/// Make every recorded device writable again (the way back). Returns how many
-/// were; a device that is gone is skipped.
-pub fn release(runtime_dir: &Path) -> usize {
-    recorded(runtime_dir)
-        .into_iter()
-        .filter(|(dev, node)| {
-            let by_number = Path::new("/dev/block").join(dev.text());
-            [node.as_path(), by_number.as_path()]
-                .into_iter()
-                .find(|n| block_device(n) == Some(*dev))
-                .is_some_and(|n| set_read_only(n, false).is_ok())
-        })
-        .count()
 }
 
 #[cfg(test)]
@@ -493,6 +478,81 @@ mod tests {
         assert!(!protected.contains(&dev("8:2")));
     }
 
+    /// The hidden volume the plan records is kept writable whatever the mount
+    /// table shows: where it cannot be read, an empty one would leave a plain
+    /// partition as the volume to be set read-only under the live session. A
+    /// device recorded for a root accepted on decoy storage is the decoy's.
+    #[test]
+    fn the_recorded_hidden_volume_is_protected_without_a_mount_table() {
+        let (_dir, sys) = sysfs();
+        let mut plan = sample();
+        plan.hidden_root = PathBuf::from("/mnt/data");
+        plan.hidden_dev = Some("8:17".to_string());
+        plan.decoy_root.source = PathBuf::from("/nonexistent/root");
+        plan.backend = Vec::new();
+        plan.policy_mounts = Vec::new();
+        let protected_now = protected(&plan, &[], &sys);
+        for want in ["8:17", "8:16"] {
+            assert!(
+                protected_now.contains(&dev(want)),
+                "{want}: {protected_now:?}"
+            );
+        }
+        assert!(!protected_now.contains(&dev("8:32")));
+        plan.accepted_decoy_storage = Some("the root is a folder of /".to_string());
+        assert!(protected(&plan, &[], &sys).is_empty());
+        plan.accepted_decoy_storage = None;
+        plan.hidden_dev = Some("0:45".to_string());
+        assert!(protected(&plan, &[], &sys).is_empty());
+    }
+
+    #[test]
+    fn a_disk_below_the_hidden_root_is_guarded_and_a_carried_filesystem_is_not() {
+        let (_dir, sys) = sysfs();
+        let mut plan = sample();
+        plan.hidden_root = PathBuf::from("/mnt");
+        plan.hidden_dev = Some("253:0".to_string());
+        plan.decoy_root.source = PathBuf::from("/nonexistent/root");
+        plan.backend = Vec::new();
+        // The hidden volume's bind at the root, as entry records it.
+        plan.policy_mounts = vec![PolicyMount {
+            target: PathBuf::from("/mnt"),
+            kind: PolicyMountKind::HiddenVolume,
+        }];
+        plan.carried = vec![crate::whole_root::plan::CarriedMount {
+            target: PathBuf::from("/boot"),
+            at: PathBuf::from("/mnt/root/decoy/boot"),
+            read_only: true,
+            dev: Some("8:1".to_string()),
+            root: Some(PathBuf::from("/")),
+        }];
+        // The hidden volume, the carried ESP, a USB disk at /mnt/usb, and a
+        // disk mounted over the root itself.
+        let mounts = parse_mountinfo(
+            "1 0 0:30 / / rw - overlay overlay rw,upperdir=/u,workdir=/w\n\
+             2 1 253:0 / /mnt rw - ext4 /nonexistent/mapper/data rw\n\
+             3 2 8:1 / /mnt/root/decoy/boot ro - vfat /nonexistent/vda1 ro\n\
+             4 2 8:32 / /mnt/usb rw - ext4 /nonexistent/sdc rw\n\
+             5 2 8:48 / /mnt rw - ext4 /nonexistent/sdd rw\n",
+        );
+        let kept = protected(&plan, &mounts, &sys);
+        for want in ["253:0", "8:17", "8:16", "8:1", "8:0"] {
+            assert!(kept.contains(&dev(want)), "{want}: {kept:?}");
+        }
+        // Neither the disk below the root nor the one over it is the
+        // session's: the guard may set both read-only.
+        for foreign in ["8:32", "8:48"] {
+            assert!(!kept.contains(&dev(foreign)), "{foreign}: {kept:?}");
+        }
+        // A plan written before the device was recorded keeps everything at or
+        // below the root writable, as before.
+        plan.hidden_dev = None;
+        let kept = protected(&plan, &mounts, &sys);
+        for path_only in ["8:32", "8:48"] {
+            assert!(kept.contains(&dev(path_only)), "{path_only}: {kept:?}");
+        }
+    }
+
     #[test]
     fn the_rule_runs_the_ram_copy_for_every_disk_and_partition() {
         let text = rule_text(Path::new("/run/overlay-runtime/control"));
@@ -506,27 +566,25 @@ mod tests {
         let run = tempfile::tempdir().unwrap();
         let path = install_rule(run.path(), Path::new("/x")).unwrap();
         assert_eq!(path, run.path().join(RULE_DIR).join(RULE_NAME));
-        remove_rule(run.path());
-        assert!(!path.exists());
-        assert!(!run.path().join(RULE_DIR).exists());
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            rule_text(Path::new("/x"))
+        );
     }
 
     #[test]
-    fn the_record_lists_each_device_once() {
+    fn the_record_lists_each_device_with_its_node() {
         let runtime = tempfile::tempdir().unwrap();
-        assert!(recorded(runtime.path()).is_empty());
         record(runtime.path(), dev("8:32"), Path::new("/dev/sdc")).unwrap();
         record(runtime.path(), dev("8:33"), Path::new("/dev/sdc1")).unwrap();
-        record(runtime.path(), dev("8:32"), Path::new("/dev/sdc")).unwrap();
+        let path = runtime.path().join(RECORD_NAME);
         assert_eq!(
-            recorded(runtime.path()),
-            vec![
-                (dev("8:32"), PathBuf::from("/dev/sdc")),
-                (dev("8:33"), PathBuf::from("/dev/sdc1")),
-            ]
+            std::fs::read_to_string(&path).unwrap(),
+            "8:32 /dev/sdc\n8:33 /dev/sdc1\n"
         );
-        // Nothing to release here: the nodes are not block devices.
-        assert_eq!(release(runtime.path()), 0);
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
     }
 
     #[test]
@@ -535,7 +593,7 @@ mod tests {
         let runtime = tempfile::tempdir().unwrap();
         let outcome = guard(Path::new("/dev/null"), &sample(), &[], &sys, runtime.path()).unwrap();
         assert_eq!(outcome, Guarded::Skipped);
-        assert!(recorded(runtime.path()).is_empty());
+        assert!(!runtime.path().join(RECORD_NAME).exists());
     }
 
     #[test]

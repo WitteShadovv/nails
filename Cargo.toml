@@ -4,7 +4,11 @@ members = [
     "nails-base",
     "nails-cli",
     "nails-core",
+    "nails-enter",
+    "nails-fence",
     "nails-forensics",
+    "nails-init",
+    "nails-kexec",
     "nails-oracle",
     "nails-platform",
     "nails-session",
@@ -13,7 +17,7 @@ members = [
 resolver = "3"
 
 [workspace.package]
-version = "0.3.0-rc.3"
+version = "0.4.0-rc.1"
 edition = "2024"
 rust-version = "1.93"
 authors = ["WitteShadovv"]
@@ -39,7 +43,7 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3.22", features = ["json"] }
 
 # Filesystem operations (AR9)
-nix = { version = "0.31.3", features = ["mount", "sched"] }
+nix = { version = "0.32.0", features = ["mount", "sched"] }
 
 # Async-signal-safe signal handling. Only the atomic-flag registration is used:
 # SIGINT/SIGTERM set a cancel flag the activation path polls between steps, and
@@ -48,7 +52,7 @@ signal-hook = { version = "0.4", default-features = false }
 
 # Direct syscalls for extended attributes (overlay opaque markers): rustix's
 # l*xattr functions give us no-follow semantics without spawning attr binaries.
-rustix = { version = "1", features = ["fs"] }
+rustix = { version = "1.1.6", features = ["fs"] }
 
 # Serialization (AR10)
 serde = { version = "1.0", features = ["derive"] }
@@ -56,12 +60,24 @@ serde_json = "1.0"
 
 # Configuration file format (strict nails.toml)
 toml = "1.1"
+# Edits of nails.toml that keep the operator's comments, order and every key the
+# edit does not touch (`nails config set` and `unset`). Already in the graph
+# through proc-macro-crate; parsing and writing only, no serde layer.
+toml_edit = { version = "0.25.17", default-features = false, features = ["parse", "display"] }
 
-# Date and time (for state timestamps). Only Utc::now, DateTime, Duration,
-# RFC 3339 parsing and the local time zone (`status` shows local times; chrono
-# reads TZ or /etc/localtime itself) are used, so the wasm bindings and other
-# default extras are left out.
-chrono = { version = "0.4", default-features = false, features = ["clock", "std", "serde"] }
+# Time zone rules for the local times `status` shows: a TZif file's
+# transitions and a POSIX TZ string, read by nails-base's time module, which
+# reads the files itself and keeps NAILS's own calendar and text forms. No
+# default feature: no zone database, no system zone lookup and no file access
+# of jiff's own, no serde. This builds jiff and jiff-core, jiff's own code
+# split into a crate in 0.2.33, from the same repository and owner. 0.2.29 to
+# 0.2.39 put defmt, defmt-macros, defmt-parser and bitflags 1 in Cargo.lock
+# for cargo vet to cover, which jiff stopped in 0.2.40. 0.2.28 and older
+# build without jiff-core but miss every fix since, the soundness fix of
+# 0.2.30 in jiff's printing code among them, and Dependabot would move the
+# lock to the newest release anyway, unless an exact pin held back every
+# later fix too.
+jiff = { version = "0.2.42", default-features = false, features = ["alloc"] }
 
 # Atomic file operations (NFR13)
 tempfile = "3.10"
@@ -90,7 +106,7 @@ insta-cmd = "0.7.0"
 # fixtures the E2E suite uses are enforced here against real command output.
 # `default-features = false` drops the HTTP/file `$ref` resolvers and the format
 # assertions the fixtures do not rely on.
-jsonschema = { version = "0.58.4", default-features = false }
+jsonschema = { version = "0.65.0", default-features = false }
 
 # Compile-time code policy shared by every crate and target. `unsafe_code` is
 # denied: each production unsafe site opts in with a scoped
@@ -99,6 +115,9 @@ jsonschema = { version = "0.58.4", default-features = false }
 # single screen of logic; their thresholds live in clippy.toml.
 [workspace.lints.rust]
 unsafe_code = "deny"
+# `cargo kani` sets `cfg(kani)` for the model-checking proofs (`just kani`);
+# declared, so the normal build knows the name it leaves out.
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(kani)"] }
 
 [workspace.lints.clippy]
 undocumented_unsafe_blocks = "warn"

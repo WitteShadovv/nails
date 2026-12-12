@@ -17,12 +17,6 @@ Options:
   -c, --config <PATH>
           Path to the configuration file (overrides binary-relative discovery)
 
-      --no-preflight
-          Skip pre-flight checks (DANGEROUS - expert use only)
-
-  -v, --verbose...
-          More diagnostics on stderr: -v for debug, -vv for trace
-
   -y, --yes
           Proceed without the confirmation prompt
 
@@ -32,6 +26,12 @@ Options:
           NixOS: the hidden configuration as a flake reference <path>#<host>
 
           The hidden system is built from it into the hidden root's store before the soft-reboot. Supports attribute selection after the `#`.
+
+  -v, --verbose...
+          More diagnostics on stderr: -v for debug, -vv for trace
+
+      --dry-run
+          Preview activation steps, leaving no file or mount behind but in rare cases
 
   -q, --quiet
           Print only errors and the final result
@@ -46,27 +46,29 @@ Options:
 
           [default: auto]
 
-      --dry-run
-          Preview activation steps without making changes
+      --overlay-only
+          NixOS: enter with the decoy's own system, without building the hidden configuration (the hidden /etc and home still apply)
+
+      --allow-persistent-decoy
+          Allow a persistent decoy posture instead of refusing activation
+
+          By default activation refuses a host that keeps forensic traces on the decoy disk: a persistent systemd-journald journal, an active rsyslog/syslog-ng/auditd or an enabled auditd, tuned or tuned-ppd logging to a file, an armed kdump, or unattended-upgrades set to install at shutdown. What the decoy logs while it shuts down for the soft-reboot, and while it starts again afterwards, would survive on the decoy disk, a kernel crash during the session would leave a dump of its memory in /var/crash there, and unattended-upgrades would install the pending updates there at the switch. This flag allows that risk for this activation only and cannot be stored.
 
       --ascii
           Use ASCII markers instead of Unicode symbols and box drawing
 
-      --overlay-only
-          NixOS: enter with the decoy's own system, without building the hidden configuration (the hidden /etc and home still apply)
+      --allow-decoy-storage
+          Use a hidden root that this computer's own storage seems to hold
 
-      --accept-persistent-decoy
-          Accept a persistent decoy posture instead of refusing activation
-
-          By default activation refuses a host that keeps forensic traces on the decoy disk: a persistent systemd-journald journal, or an active rsyslog/syslog-ng/auditd. What the decoy logs while it shuts down for the soft-reboot, and while it starts again afterwards, would survive on the decoy disk. This flag accepts that risk (and overrides `accept_persistent_decoy` in `nails.toml`).
+          By default activation refuses a root that this computer's own storage holds (a subvolume or a bind mount of one of its filesystems, a volume inside its storage, an image file on it): everything the session writes there lands on this computer's disk. It refuses a root on a network or userspace block device (nbd, ublk) too, since the program that serves it can keep the data on this computer's disk. With this flag or without it, activation refuses a root on a filesystem this computer has mounted (a subvolume or a bind mount of a folder of it, an image file on it), which the session would have to keep writable. The flag turns the other refusals into a warning: a volume of its own inside this computer's storage, such as a logical volume in its volume group, and an nbd or ublk device. Use it only for a volume you know this computer does not use, or a device you know is served from storage it does not use. It also adds a line to the logout confirmation and records the choice for `status`. A folder that is no mount point, a root with a second filesystem mounted over it, a root whose files another mount of its filesystem reaches too (one that neither / nor a line of its fstab makes), storage that cannot be judged (a ZFS volume among it), and a decoy entry that opens the volume are still refused.
 
       --json
           Print machine-readable JSON on stdout
 
-      --allow-decoy-storage
-          Use a hidden root that this computer's own storage seems to hold
+      --allow-discards
+          Accept discards over the hidden volume for this run (expert override)
 
-          By default activation refuses a root that this computer's own storage holds (a subvolume or a bind mount of one of its filesystems, a volume inside its storage, an image file on it): everything the session writes there lands on this computer's disk. Use this flag only for storage you know this computer does not use, such as a disk its fstab lists but never mounts. It turns those refusals into a warning, adds a line to the logout confirmation and records the choice for `status`. A folder that is no mount point, a root with a second filesystem mounted over it, storage that cannot be judged, and a decoy entry that opens the volume are still refused.
+          By default activation refuses when discards (TRIM) reach the hidden volume: forwarding TRIM to the physical device leaves a readable map of used and free blocks where a deniable volume should look like random data, and writing an outer volume with discards on can destroy a hidden volume inside it. This expert override turns that refusal into a warning for this activation only and cannot be stored. It is distinct from cryptsetup's open-time `--allow-discards`, which is what enables discards; prefer re-opening the volume with discards off instead.
 
       --no-log-file
           Do not write the log file on the hidden volume (diagnostics still go to stderr)
@@ -87,6 +89,6 @@ WHAT HAPPENS:
 EXAMPLES:
   nails activate                      Enter the hidden session
   nails activate --overlay-only       Enter with the decoy's own system (NixOS)
-  nails activate --dry-run            Preview without changing anything
+  nails activate --dry-run            Preview, as check does
 
 ----- stderr -----

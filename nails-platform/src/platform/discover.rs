@@ -3,7 +3,7 @@
 
 //! One build-target discovery, shared by every path that needs it.
 //!
-//! Historically the cascade was copied into `activate`, into the `check`/`doctor`
+//! Historically the cascade was copied into `activate`, into the `check`
 //! manager builder, and into the `nixos-build-target` pre-flight check, and the
 //! copies drifted. Auto-discovery is now a question put to the host's
 //! [`Platform`] backend ([`Platform::discover_build_target`]): the NixOS backend
@@ -17,6 +17,7 @@ use std::path::{Path, PathBuf};
 use super::{HostProfile, NixOsPlatform, Platform, platform_for};
 use crate::Result;
 use crate::filesystem::Filesystem;
+use crate::filesystem::automount::{Guarded, Snapshot};
 
 /// The declarative build target activation would select, resolved once.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -51,11 +52,20 @@ pub enum HostTarget {
 ///
 /// In order: `overlay_only` short-circuits to [`HostTarget::OverlayOnly`]; an
 /// explicit flake reference (the operator's own choice) is honoured on every
-/// host, unless it names the decoy's own `/etc/nixos` flake in a local
-/// spelling discovery resolves (a path, `path:`, `git+file:` or `file:`, with
-/// a query, a `dir` parameter or through a link), which is the refused
-/// [`HostTarget::DecoyFlake`]; otherwise the backend's auto-discovery
-/// answers. Tests pass a
+/// host, unless it names the decoy's own `/etc/nixos` flake or a directory
+/// below it, compared by device and inode, the links on the way followed,
+/// which is the refused [`HostTarget::DecoyFlake`]; otherwise the backend's
+/// auto-discovery answers. The readings checked: a local reference's path (a
+/// path, `path:`, or a URL that reads local files such as `git+file:`,
+/// `hg+file:` or `file:`, percent-encoded or not, with a query, a `dir`
+/// parameter or through the repository's `.git` directory), and the whole
+/// reference as a path relative to the working directory, as Nix reads one
+/// it cannot parse as a URL, where that path exists; each as written, its
+/// links and `..` resolved by the kernel, and with `.` and `..` applied by
+/// the text. A lookup that fails other than for a missing file is an error,
+/// except at the path reading of a plain remote reference, which Nix never
+/// reads as a path.
+/// Tests pass a
 /// [`FakePlatform`](super::FakePlatform) here to pin the discovered target
 /// without staging any host files.
 pub fn discover_with_platform<F: Filesystem>(
@@ -69,7 +79,12 @@ pub fn discover_with_platform<F: Filesystem>(
         return Ok(HostTarget::OverlayOnly);
     }
     if let Some(flake_ref) = explicit_flake {
-        if let Some(dir) = super::nixos::explicit_decoy_flake(fs, flake_ref) {
+        // An explicit flake can lie anywhere, behind an automount point too:
+        // its readings are looked up through the automount guard, so that
+        // finding the target mounts nothing. One the guard does not look up
+        // fails the discovery, naming the point.
+        let guarded = Guarded::new(fs.clone(), &Snapshot::read(fs, Path::new("/")));
+        if let Some(dir) = super::nixos::explicit_decoy_flake(&guarded, flake_ref)? {
             return Ok(HostTarget::DecoyFlake {
                 dir,
                 hidden_volume_root: hidden_volume_root.to_path_buf(),
@@ -169,6 +184,112 @@ mod tests {
             discover_with_platform(&fake, &fs, Path::new(HIDDEN_ROOT), Some("gh:me/cfg"), false)
                 .unwrap();
         assert_eq!(target, HostTarget::ExplicitFlake("gh:me/cfg".into()));
+    }
+
+    /// Where the decoy holds its own flake, an explicit flake is compared
+    /// with it by device and inode, which looks the explicit one up. One
+    /// behind an automount point that nothing is mounted on yet is not looked
+    /// up: the discovery fails naming the point, and nothing at or below the
+    /// point is looked up. Once something is mounted there it is the
+    /// explicit flake.
+    #[test]
+    fn an_explicit_flake_behind_an_automount_point_is_not_looked_up() {
+        let fs = crate::platform::nixos::tests_support::full_nixos_host();
+        fs.mock_set_path_type("/srv/flake/flake.nix", crate::filesystem::PathKind::File);
+        let root = "1 0 8:1 / / rw,relatime - ext4 /dev/vda1 rw\n";
+        fs.mock_set_mount_table(&format!(
+            "{root}30 1 0:50 / /srv rw,relatime - autofs systemd-1 \
+             rw,fd=50,pgrp=1,timeout=0,minproto=5,maxproto=5,direct,pipe_ino=100\n"
+        ));
+        let discover = || {
+            discover_with_platform(
+                &NixOsPlatform,
+                &fs,
+                Path::new(HIDDEN_ROOT),
+                Some("/srv/flake#host"),
+                false,
+            )
+        };
+        let error = discover().expect_err("the guard does not look it up");
+        assert_eq!(
+            error.to_string(),
+            "NAILS does not look up /srv/flake, since the lookup would mount the automount point \
+             /srv"
+        );
+        assert!(
+            fs.mock_lookups()
+                .iter()
+                .all(|path| !path.starts_with("/srv")),
+            "{:?}",
+            fs.mock_lookups()
+        );
+
+        fs.mock_set_mount_table(root);
+        assert_eq!(
+            discover().unwrap(),
+            HostTarget::ExplicitFlake("/srv/flake#host".into())
+        );
+    }
+
+    /// The cascade asks the automount guard before each lookup too: an
+    /// /etc/nixos that links into a home behind an automount point that
+    /// nothing is mounted on yet, and a hidden root behind one, are not
+    /// looked up. The discovery fails naming the point, nothing at or below
+    /// it is looked up, and once something is mounted there the cascade
+    /// answers.
+    #[test]
+    fn the_cascade_looks_up_nothing_behind_an_automount_point() {
+        use crate::filesystem::PathKind;
+        let root = "1 0 8:1 / / rw,relatime - ext4 /dev/vda1 rw\n";
+        let direct = |at: &str| {
+            format!(
+                "{root}30 1 0:50 / {at} rw,relatime - autofs systemd-1 \
+                 rw,fd=50,pgrp=1,timeout=0,minproto=5,maxproto=5,direct,pipe_ino=100\n"
+            )
+        };
+        let fs = MockFilesystem::new();
+        fs.create_symlink(Path::new("/home/alice/nixos"), Path::new("/etc/nixos"))
+            .unwrap();
+        fs.mock_set_path_type("/home/alice/nixos/flake.nix", PathKind::File);
+        fs.mock_set_mount_table(&direct("/home/alice"));
+        fs.mock_clear_lookups();
+        let discover =
+            || discover_with_platform(&NixOsPlatform, &fs, Path::new(HIDDEN_ROOT), None, false);
+        let error = discover().expect_err("the guard does not look it up");
+        assert_eq!(
+            error.to_string(),
+            "NAILS does not look up /etc/nixos/flake.nix, since the lookup would mount the \
+             automount point /home/alice"
+        );
+        assert!(
+            fs.mock_lookups()
+                .iter()
+                .all(|path| !path.starts_with("/home/alice")),
+            "{:?}",
+            fs.mock_lookups()
+        );
+        fs.mock_set_mount_table(root);
+        assert!(discover().is_ok(), "{:?}", discover());
+
+        let fs = MockFilesystem::new();
+        fs.mock_set_path_type("/mnt/hidden/nixos/flake.nix", PathKind::File);
+        fs.mock_set_mount_table(&direct(HIDDEN_ROOT));
+        fs.mock_clear_lookups();
+        let error =
+            discover_with_platform(&NixOsPlatform, &fs, Path::new(HIDDEN_ROOT), None, false)
+                .expect_err("the guard does not look it up");
+        assert_eq!(
+            error.to_string(),
+            "NAILS does not look up /mnt/hidden/nixos/flake.nix, since the lookup would mount the \
+             automount point /mnt/hidden"
+        );
+        assert!(
+            fs.mock_lookups()
+                .iter()
+                .all(|path| !path.starts_with(HIDDEN_ROOT)),
+            "{:?}",
+            fs.mock_lookups()
+        );
     }
 
     /// A host without a config layer auto-discovers nothing, even when NixOS

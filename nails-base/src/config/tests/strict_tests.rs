@@ -84,8 +84,8 @@ fn a_retired_key_says_it_was_removed() {
 
 #[test]
 fn keys_without_an_effect_are_rejected() {
-    // Nothing ever read these: preflight checks are skipped only by
-    // `activate --no-preflight`, and log rotation is not wired up.
+    // Nothing ever read these: there is no stored pre-flight switch, and log
+    // rotation is not wired up.
     for key in [
         "preflight_checks = false",
         "max_log_size_mb = 20",
@@ -107,6 +107,20 @@ fn unknown_sleep_policy_value_is_rejected_with_hint() {
 
     assert!(
         message.contains("unknown value `blok` (did you mean `block`?)"),
+        "{message}"
+    );
+}
+
+/// A setting the window reads is checked as strictly as the others: a value
+/// it does not take never reaches the window as a choice it cannot know.
+#[test]
+fn unknown_window_key_or_ending_is_rejected_with_hint() {
+    let message = load_error("[window]\nemergancy = \"return\"\n");
+    assert!(message.contains("did you mean `emergency`?"), "{message}");
+
+    let message = load_error("[window]\nemergency = \"rebot\"\n");
+    assert!(
+        message.contains("unknown value `rebot` (did you mean `reboot`?)"),
         "{message}"
     );
 }
@@ -277,6 +291,33 @@ fn json_rendering_carries_path_existence_config_and_sources() {
     assert_eq!(json["sources"]["hidden_volume_root"], "derived");
     assert_eq!(json["sources"]["show_opsec_reminders"], "default");
     assert!(json["config"].get("loaded_config_path").is_none());
+}
+
+/// A table the file holds is the file's, and each of its keys is the file's
+/// only where the file sets it: one key of [persona], and the empty header
+/// of [sleep_policy] that an unset leaves.
+#[test]
+fn json_sources_name_each_key_of_a_table() {
+    let file = write_config("[persona]\nmode = \"fresh-home\"\n\n[sleep_policy]\n");
+    let loaded = LoadedConfig::load(file.path()).unwrap();
+
+    let sources = &loaded.to_json().unwrap()["sources"];
+    assert_eq!(sources["persona"], "file");
+    assert_eq!(sources["persona.mode"], "file");
+    assert_eq!(sources["persona.mask_inherited"], "default");
+    assert_eq!(sources["sleep_policy"], "file");
+    assert_eq!(sources["sleep_policy.mode"], "default");
+    assert_eq!(sources["backend_watch"], "default");
+    assert_eq!(sources["backend_watch.debounce_secs"], "default");
+    // Every key of every table has one.
+    let config = &loaded.to_json().unwrap()["config"];
+    for (table, keys) in config.as_object().unwrap() {
+        for key in keys.as_object().into_iter().flat_map(serde_json::Map::keys) {
+            let key = format!("{table}.{key}");
+            assert!(sources[&key].is_string(), "{key}");
+        }
+    }
+    assert_eq!(loaded.source("persona.mode"), ValueSource::File);
 }
 
 #[test]

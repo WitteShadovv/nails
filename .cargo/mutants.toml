@@ -1,0 +1,344 @@
+# cargo-mutants configuration. Every run in this workspace reads it: the weekly
+# sweep (`just mutants`), the in-diff lane (`just mutants-in-diff` and its
+# plan) and a local `cargo mutants`. docs/testing-strategy.md says how a
+# surviving mutant is triaged.
+#
+# exclude_re lists the surviving mutants that no test can kill, each with the
+# reason above it: an equivalent mutant behaves like the code on every input,
+# and a near-equivalent one differs only where no test can reach. A mutant
+# that a test can kill is killed instead, and one that only a VM test kills
+# is not listed either: it is not equivalent. Each pattern is matched against
+# the name that `cargo mutants --list` prints (`<file>:<line>:<column>:
+# <mutation>`), and names the file, the mutation and the function it lies in
+# (a constant lies in none), so it excludes its own mutant and no other;
+# `cargo mutants --list --no-config` against `cargo mutants --list` shows what
+# this file excludes. When the code a pattern names changes, check that the
+# pattern still matches its mutant and that the mutant is still equivalent.
+#
+# The files that the weekly sweep leaves out for its time budget are another
+# list, `mutants_skipped` in the justfile.
+
+# Kani's proofs compile only under `cfg(kani)`: no test build holds them, so
+# no test can kill a mutant of theirs, and `just kani` checks them.
+exclude_globs = ["**/proofs.rs", "**/*_proofs.rs"]
+
+exclude_re = [
+    # --- Equivalent ---
+
+    # CryptsetupVersion::at_least compares the majors, and then the minors,
+    # with `>` only after `!=` has found them different, where `>=` answers
+    # the same.
+    'nails-core/src/preflight/checks/backend_detect/argon2\.rs:\d+:\d+: replace > with >= in CryptsetupVersion::at_least$',
+
+    # parse_iec_size reads a fraction only when digits follow the `.`. Under
+    # `>=` it also parses `0.` for no digits at all, which is 0.0, the value
+    # the fraction already has.
+    'nails-core/src/preflight/checks/decoy_posture/coredump\.rs:\d+:\d+: replace > with >= in parse_iec_size$',
+
+    # read_config_bytes_noatime opens with `RDONLY | CLOEXEC | noatime`.
+    # RDONLY is 0, and CLOEXEC and noatime (O_NOATIME, or nothing) share no
+    # bit, so `^` in place of either `|` opens with the same flags.
+    'nails-core/src/preflight/checks/systemd_conf\.rs:\d+:\d+: replace \| with \^ in read_config_bytes_noatime$',
+
+    # record_lock_holder opens the lock file with
+    # `RDONLY | NOFOLLOW | NONBLOCK | NOCTTY | CLOEXEC`, and `| noatime`
+    # (O_NOATIME, or nothing). RDONLY is 0 and the others share no bit, so
+    # `^` in place of any `|` opens with the same flags.
+    'nails-base/src/filesystem/real/file_ops/record_lock\.rs:\d+:\d+: replace \| with \^ in record_lock_holder$',
+
+    # The family bits that Platforms::FHS and Platforms::ALL join are
+    # distinct, so `^` in place of a `|` between them makes the same set.
+    'nails-forensics/src/residue_catalog/mod\.rs:\d+:\d+: replace \| with \^$',
+
+    # same_mount looks both paths up with `SYMLINK_NOFOLLOW | NO_AUTOMOUNT`,
+    # two distinct bits, so `^` in place of the `|` passes the same flags.
+    'nails-session/src/session/kernel_modules/read\.rs:\d+:\d+: replace \| with \^ in same_mount$',
+
+    # The `ExecStart=` splitter's unescape() joins the digits of a `\x`,
+    # `\u` or `\U` escape four bits at a time and those of an octal escape
+    # three at a time, each shifted clear of the next, so no two operands of
+    # a `|` share a bit and `^` in its place gives the same value.
+    'nails-core/src/preflight/checks/locate_database/exec\.rs:\d+:\d+: replace \| with \^ in unescape$',
+
+    # The apt configuration reader's skip_spaces() skips the spaces at the
+    # start of a word, as apt's word parsers do, but statement() never calls
+    # one at a space: a statement starts with none, and each word is read up
+    # to the white space after it, which is skipped with it. So the loop
+    # never runs, and `>` in place of its `<`, or `-=` or `*=` in place of
+    # its `+=`, changes nothing.
+    'nails-base/src/packages/apt_conf\.rs:\d+:\d+: replace < with > in skip_spaces$',
+    'nails-base/src/packages/apt_conf\.rs:\d+:\d+: replace \+= with -= in skip_spaces$',
+    'nails-base/src/packages/apt_conf\.rs:\d+:\d+: replace \+= with \*= in skip_spaces$',
+
+    # parse_quote_word() decodes `%xx` as the first digit shifted four bits
+    # up and the second below them, which share no bit, so `^` in place of
+    # the `|` between them gives the same byte.
+    'nails-base/src/packages/apt_conf\.rs:\d+:\d+: replace \| with \^ in parse_quote_word$',
+
+    # read_fragment() trims the white space before a statement up to the
+    # byte that ends it, a `{`, `;` or `}`, which is no white space, so `<=`
+    # in place of the `<` that keeps it before that byte stops at the same
+    # place.
+    'nails-base/src/packages/apt_conf\.rs:\d+:\d+: replace < with <= in Reader::read_fragment$',
+
+    # strtol_whole() reads `0x` as the start of a hexadecimal number only
+    # when a hex digit follows. When none does, the octal reading it falls
+    # back on stops at the `x`, and a hexadecimal one would read no digit:
+    # neither reads the whole text, so with the guard `true` the value is no
+    # number all the same.
+    'nails-base/src/packages/apt_conf\.rs:\d+:\d+: replace match guard digit\.is_ascii_hexdigit\(\) with true in strtol_whole$',
+
+    # enters_its_end reads a path that ends in `/` or `/.` as one whose end
+    # is entered, for paths of more than one byte. Under `>=` it reads `/`
+    # so too, which has no step to take: on_the_way walks no component of
+    # it and finds the way clear either way.
+    'nails-base/src/filesystem/automount/mod\.rs:\d+:\d+: replace > with >= in enters_its_end$',
+
+    # on_top opens the place with `PATH | NOFOLLOW | CLOEXEC`, three distinct
+    # bits, so `^` in place of either `|` passes the same flags.
+    'nails-base/src/filesystem/real/file_ops/mod\.rs:\d+:\d+: replace \| with \^ in on_top$',
+
+    # The kexec preview's fence joins bit fields that never overlap, where
+    # `^` gives what `|` gives: the parts of a device number in the kernel's
+    # 32-bit encoding (the minor's low byte, the major, the minor's rest),
+    # the two registers of an instruction (the source in the high nibble, the
+    # destination masked to the low one), device-mapper flags of different
+    # bits, and the two nibbles of a hex byte.
+    'nails-fence/src/sysfs\.rs:\d+:\d+: replace \| with \^ in DevNum::encode$',
+    'nails-fence/src/sysfs\.rs:\d+:\d+: replace \| with \^ in DevNum::decode$',
+    'nails-fence/src/program\.rs:\d+:\d+: replace \| with \^ in insn$',
+    'nails-fence/src/dm\.rs:\d+:\d+: replace \| with \^ in load$',
+    'nails-fence/src/dm\.rs:\d+:\d+: replace \| with \^ in table$',
+    'nails-fence/src/conf\.rs:\d+:\d+: replace \| with \^ in unhex$',
+
+    # nails-init joins mount and open flags of distinct bits, where `^` gives
+    # what `|` gives: the specials' MS_NOSUID, MS_NODEV and MS_NOEXEC, the
+    # self-test's read-only efivarfs mount, and the opens of the hidden root
+    # and the files in it (O_PATH, O_DIRECTORY, O_NOFOLLOW, O_RDONLY, which
+    # is 0, and O_CLOEXEC).
+    'nails-init/src/mounts\.rs:\d+:\d+: replace \| with \^ in specials$',
+    'nails-init/src/fence\.rs:\d+:\d+: replace \| with \^ in self_test$',
+    'nails-init/src/hook\.rs:\d+:\d+: replace \| with \^ in same_binary$',
+    'nails-init/src/posture\.rs:\d+:\d+: replace \| with \^ in refuse_masks$',
+
+    # The kexec entry's look at its guard calls waitid with `STOPPED |
+    # NOHANG | NOWAIT`, three distinct bits (WSTOPPED, WNOHANG, WNOWAIT), so
+    # `^` in place of either `|` passes the same options.
+    'nails-kexec/src/guard\.rs:\d+:\d+: replace \| with \^ in alive$',
+
+    # The NixOS scan's token_end takes a path where it is longer than every
+    # other token that starts at the same byte, or where `${` follows it. A
+    # path there is longer than any name, number, URI or operator, since it
+    # holds a `/` none of them reads past, except a lone `/` before `${`,
+    # which is as long as the operator `/` and has the `${` after it. So
+    # `>=` in place of the `>` of `as_path > len`, or `||` in place of the
+    # `&&` before the `${` test, takes a path in the same places. And `>=`
+    # in place of the `>` of `as_path > 0` tests for a `${` also where no
+    # path starts. Another token starts there, or the loop would have
+    # stopped, and no token starts with `$`.
+    'nails-platform/src/nixos/config/verify/scan/tokens\.rs:\d+:\d+: replace > with >= in token_end$',
+    'nails-platform/src/nixos/config/verify/scan/tokens\.rs:\d+:46: replace && with \|\| in token_end$',
+
+    # path_len and uri_end keep where the path or URI after a run ends, so a
+    # run that token_end reads at each of its bytes is read once. Under
+    # `false` the guard never reuses it and reads it again, with the same
+    # result. That read is short wherever it is repeated: a path or URI it
+    # finds is the longest token there and token_end takes it, so only a
+    # read that finds none, which stops at its first byte, comes again.
+    'nails-platform/src/nixos/config/verify/scan/tokens\.rs:\d+:\d+: replace match guard from == bytes_end with false in path_len$',
+    'nails-platform/src/nixos/config/verify/scan/tokens\.rs:\d+:\d+: replace match guard at == colon with false in uri_end$',
+
+    # run_end reuses the run it read last for a byte inside it. Under `<=`
+    # it does so for the byte right after the run too, which ended there
+    # because the run takes no such byte: read afresh, the run from there
+    # is empty and ends at the same byte.
+    'nails-platform/src/nixos/config/verify/scan/tokens\.rs:\d+:\d+: replace < with <= in run_end$',
+
+    # option_values reuses the value it read last for a key found inside it
+    # (`start < end`). Under `<=` it also does so for a key whose value
+    # starts right where the last one ended. That value is empty, since a
+    # terminator ended the last one there, and both ways give the empty
+    # range at its start with no interpolation in it.
+    'nails-platform/src/nixos/config/verify/nix_text\.rs:\d+:\d+: replace < with <= in option_values$',
+
+    # A definition returns where the scan reads on, past its `=`. Under `*`
+    # it reads on at the `=` itself: no token starts there, no comment ends
+    # before it, and as punctuation it changes no frame and leaves the line
+    # expecting no attribute, so the scan reads the same from the next byte.
+    "nails-platform/src/nixos/config/verify/scan/frames\\.rs:\\d+:20: replace \\+ with \\* in Frames<'_>::definition$",
+
+    # Frames::push numbers each frame from the bottom of the stack, the
+    # file's top level, and records no frame at 0 for a `}` to close, and
+    # Frames::last_mut copies a frame of the stack below only while there is
+    # one. Neither meets an empty stack: the code's stack starts with the
+    # top level, a comment's with the code's frames, and what closes frames
+    # closes only those above the top level. So `at` is never 0 in push, a
+    # layer with no frames of its own always has one below in last_mut, and
+    # `>=` in place of either `>` gives the same frames.
+    "nails-platform/src/nixos/config/verify/scan/frames\\.rs:\\d+:\\d+: replace > with >= in Frames<'_>::push$",
+    "nails-platform/src/nixos/config/verify/scan/frames\\.rs:\\d+:\\d+: replace > with >= in Frames<'_>::last_mut$",
+
+    # The NixOS scan reads the rest of a path after an interpolation in it
+    # right after the interpolation's `}`, which leaves no attribute
+    # expected. Where that rest is empty, `>=` in place of the `>` that
+    # skips the step expects no attribute again and reads on from the same
+    # byte, as the scan does without the step.
+    'nails-platform/src/nixos/config/verify/scan\.rs:\d+:24: replace > with >= in Scanner::line$',
+
+    # escapes::fstab's loop under `<=` runs once more only at the end of
+    # the text, where no backslash and three digits fit: it finds no
+    # escape, steps past the end and returns what it found before.
+    'nails-platform/src/nixos/config/verify/escapes\.rs:\d+:\d+: replace < with <= in fstab$',
+
+    # Shell::line reads a word whole and steps one byte past anything else,
+    # so it never stands inside a word: the byte before it is never part of
+    # one. With `<` in place of the `>` of `i > 0` the test that would skip
+    # such a byte is false, as it always is.
+    'nails-platform/src/nixos/config/verify/nix_text\.rs:\d+:\d+: replace > with < in Shell::line$',
+
+    # The write fence joins fields that share no bit, so `^` in place of a
+    # `|` between them gives the same value: DM_TABLE_STATUS's direction,
+    # size, type and number (a test pins the value), a device number's three
+    # fields in dm_encode (a Linux major has 12 bits, so it ends below the
+    # minor's upper bits at bit 20), a BPF instruction's
+    # source and destination registers in their own four bits each (BPF has
+    # registers 0 to 10), reconfigure_at's fspick flags and the flags of the
+    # scratch mount a reconfigure makes where no mount shows the filesystem.
+    'nails-teardown/src/whole_root/fence_kernel\.rs:\d+:\d+: replace \| with \^$',
+    'nails-teardown/src/whole_root/fence_kernel\.rs:\d+:\d+: replace \| with \^ in dm_encode$',
+    'nails-teardown/src/whole_root/fence_kernel\.rs:\d+:\d+: replace \| with \^ in reconfigure_at$',
+    'nails-teardown/src/whole_root/fence_kernel\.rs:\d+:\d+: replace \| with \^ in <impl FenceKernel for RealKernel>::reconfigure$',
+    'nails-teardown/src/whole_root/fence_bpf\.rs:\d+:\d+: replace \| with \^ in insn$',
+
+    # spec walks down from the hidden volume's own top device to the backing
+    # file of a loop device below it, skipping a device it saw before and a
+    # hardware device. `&&` in place of that `||` (column 38) skips neither
+    # alone: a hardware device has no backing file and no device below it,
+    # and a device walked twice adds what it added the first time. (The
+    # other `||` of spec, between ext3 and ext4, is caught.)
+    'nails-teardown/src/whole_root/fence\.rs:\d+:38: replace \|\| with && in spec$',
+
+    # deleted_file_releases looks for udevd among the processes after PID 1,
+    # which it checked on its own just before. PID 1 runs in /init.scope,
+    # never in udevd's unit, so `>=` in place of the `>` adds a process that
+    # cannot match.
+    'nails-session/src/session/entry/deleted_files\.rs:\d+:\d+: replace > with >= in deleted_file_releases$',
+
+    # --- Near-equivalent ---
+
+    # The byte compare of the hidden root's copies of nails-init opens the
+    # hidden root with O_PATH | O_DIRECTORY | O_CLOEXEC and each file in it
+    # with O_RDONLY | O_CLOEXEC, and refuse_masks opens the hidden root with
+    # O_PATH | O_NOFOLLOW | O_CLOEXEC and O_DIRECTORY. `&` in place of a `|`
+    # there drops O_CLOEXEC, O_PATH or O_DIRECTORY: the descriptor is dropped
+    # before nails-init executes anything, a directory opens read-only as it
+    # opens with O_PATH, and a hidden root that is no directory fails all the
+    # same at the openat2 that follows, where a file cannot stand as the
+    # directory. No test can tell them apart.
+    'nails-init/src/hook\.rs:\d+:\d+: replace \| with & in same_binary$',
+    'nails-init/src/posture\.rs:116:\d+: replace \| with & in refuse_masks$',
+
+    # walk(), which on_the_way and a remembering view run, reads a link with
+    # read_link right after mount_root said the place is one. That read
+    # finds nothing there only where the link was removed in between, which
+    # no mock can stage: both calls fail alike on every error the mock sets.
+    # Under `false` such a lookup is not made and fails with that error,
+    # which is closed too. (Column 35 is the guard of read_link's error;
+    # mount_root's, at a column of its own, is killed.)
+    'nails-base/src/filesystem/automount/mod\.rs:\d+:35: replace match guard nothing_there\(&error\) with false in walk$',
+
+    # `&` in place of the first `|` of read_config_bytes_noatime's flags
+    # drops CLOEXEC alone. The descriptor is closed before the function
+    # returns, and NAILS starts no program while a check reads a file, so no
+    # program can inherit it. (`&` in place of the second `|` drops O_NOATIME
+    # as well, which the atime test catches.)
+    'nails-core/src/preflight/checks/systemd_conf\.rs:\d+:28: replace \| with & in read_config_bytes_noatime$',
+
+    # The session's end enqueues the power-off with the plan's systemctl, and
+    # its check (may_leave) asks logind about the programs that block
+    # shutdown with the plan's busctl: the host that LockedDeactivation::host
+    # builds. Without the plan, tools::find takes them from the system
+    # directories (/run/current-system/sw/bin, /usr/bin and so on), where
+    # every supported host keeps them, and PID 1 and logind answer the same
+    # through either. Only a live hidden session takes this arm, and no Rust
+    # test has one.
+    'nails-core/src/app/deactivate\.rs:\d+:\d+: delete match arm Ok\(SessionView::Hidden\(plan\)\) in LockedDeactivation::host$',
+
+    # reconfigure_at fspicks a mount point the mount table lists and a lookup
+    # reaches, a directory the mount covers, or a scratch directory of its
+    # own below the runtime directory: FSPICK_NO_AUTOMOUNT and
+    # FSPICK_SYMLINK_NOFOLLOW have nothing to stop there, and FSPICK_CLOEXEC
+    # guards a descriptor that lives for one reconfigure while the step
+    # starts no program. `&` in place of either `|` drops some of them. The
+    # scratch mount lives for that one reconfigure and is detached right
+    # after, so NOSUID, NODEV and NOEXEC, which `&` drops in part, guard
+    # nothing that runs there.
+    'nails-teardown/src/whole_root/fence_kernel\.rs:\d+:\d+: replace \| with & in reconfigure_at$',
+    'nails-teardown/src/whole_root/fence_kernel\.rs:\d+:\d+: replace \| with & in <impl FenceKernel for RealKernel>::reconfigure$',
+
+    # hardware_nodes walks a disk's own device directory three levels deep:
+    # the sg and bsg nodes of a SCSI device sit two levels below it, an NVMe
+    # controller's generic nodes and an eMMC card's RPMB one level, and no
+    # disk's device directory holds a node further down. `*` in place of the
+    # `+` that counts the levels keeps the count at 0, so the walk goes on
+    # below level three, where it finds nothing more.
+    'nails-teardown/src/whole_root/fence\.rs:\d+:\d+: replace \+ with \* in Sysfs::hardware_nodes$',
+
+    # --- The kexec preview's decoy side ---
+
+    # The flags of these calls share no bit, and O_RDONLY is 0, so `^` in
+    # place of any `|` between them gives the same flags: read_first's
+    # (RDONLY, DIRECT, CLOEXEC, NOCTTY), open_in's resolve flags (IN_ROOT,
+    # NO_MAGICLINKS; column 41, while `^` in the other `|` of open_in clears
+    # a CLOEXEC the caller passed, which a test catches), names_in's
+    # (RDONLY, DIRECTORY), open_root's (PATH, DIRECTORY, CLOEXEC), the
+    # memory file's (CLOEXEC, ALLOW_SEALING), its seals (SEAL, SHRINK, GROW,
+    # WRITE) and mlockall's (CURRENT, FUTURE).
+    'nails-enter/src/close\.rs:\d+:\d+: replace \| with \^ in read_first$',
+    'nails-enter/src/kernel\.rs:\d+:41: replace \| with \^ in open_in$',
+    'nails-enter/src/kernel\.rs:\d+:\d+: replace \| with \^ in (names_in|open_root)$',
+    'nails-enter/src/memfd\.rs:\d+:\d+: replace \| with \^ in (create|seal|harden)$',
+
+    # `&` in place of the last `|` of read_first's flags binds tighter than
+    # the other two, so it drops CLOEXEC and NOCTTY alone and keeps DIRECT.
+    # The descriptor lives for one read and is closed before the function
+    # returns, while activate starts no program; the node is a disk, which
+    # never becomes a controlling terminal. (`&` in place of either other
+    # `|` drops DIRECT, which the procfs test catches.)
+    'nails-enter/src/close\.rs:\d+:67: replace \| with & in read_first$',
+
+    # A cpio entry's mode is the regular-file type bit `|` the permission
+    # bits masked with 0o7777, which never hold the type bit; the taint mask
+    # is bit 7 `|` bit 9. `^` gives the same number in both.
+    'nails-enter/src/cpio\.rs:\d+:\d+: replace \| with \^ in write$',
+    'nails-enter/src/crashlog\.rs:\d+:\d+: replace \| with \^$',
+
+    # HEAD, the bytes of a kernel image read for its version string, is
+    # 0x200 + 0x1_0000 + 256: past the furthest place the header's 16-bit
+    # pointer can name, at least 257 bytes of text remain. `*` in place of
+    # either `+` reads more of the image. The first word read there is
+    # compared with the name of the module tree's directory, at most 255
+    # bytes: a word that fits reads the same, and one that does not equals no
+    # such name under either size, with the same refusal.
+    'nails-enter/src/kernel\.rs:\d+:\d+: replace \+ with \*$',
+
+    # When glob backtracks to its last `*` at (at, from), `at * 1` in place
+    # of `at + 1` sets the pattern back on the `*`, whose next step records
+    # (at, from + 1) and moves past it: the state `at + 1` gives, a step
+    # later. `from * 1` in place of the first `from + 1` retries the text
+    # from `from`, which the last attempt did and failed the same way, then
+    # goes on from `from + 1` as the code does. Same answers (checked on
+    # every pattern of `a`, `b`, `*` and `?` up to five long against every
+    # text of `a` and `b` up to five long). The third `+`, column 92, never
+    # moves the star on, and the tests catch it.
+    'nails-enter/src/modules\.rs:\d+:(62|72): replace \+ with \* in glob$',
+
+    # nvme_identify_controller matches the ioctl's result 0 first, so the
+    # guard `n < 0` never sees 0 and `n <= 0` takes the same arms.
+    'nails-fence/src/sys\.rs:\d+:\d+: replace < with <= in nvme_identify_controller$',
+
+    # The entry's own kept checks have a description, as every check must,
+    # but nothing in nails-kexec reads one: report prints a check's name and
+    # result, and the registry's runs read only the name.
+    'nails-kexec/src/checks\.rs:\d+:\d+: replace <impl PreFlightCheck<F> for (Blockers|Tools)>::description -> &.static str with "(xyzzy)?"$',
+]

@@ -27,10 +27,12 @@ When you add a crate:
   line and `nails_base::unit_test_mode!();` in its `lib.rs`, `test-hooks` and
   `test-support` features that forward to the crates below, and a self
   dev-dependency that turns both on, as the other library crates do;
+- name its directory `nails-<name>/`: the `rust` filter in `ci/changes.py`,
+  the orphan module check and the file size check cover every such directory;
 - add its directory wherever the crate directories are listed: `sourceFiles` in
-  `flake.nix`, the `nails-source` check in `nix/checks.nix`, the `rust` filter
-  in `ci/changes.py`, the `relevant` filter in `.github/workflows/e2e.yml` and
-  `scripts/check-orphan-modules.sh`.
+  `flake.nix`, the `nails-source` check in `nix/checks.nix` and the `relevant`
+  filter in `.github/workflows/e2e.yml`. A `ci/tests` case fails when a member
+  of the workspace is missing from either path filter.
 
 `unit_test_mode!` keeps a crate's unit tests off the host: the base crate's
 switches (the host-interaction skip, the state attach gate, immediate alerts)
@@ -55,12 +57,25 @@ namespace (`nails_core::test_support::Rerun`). The mount-query contract
 `kernel_semantics.rs` and the `kernel_tests` modules run this way in the normal
 `cargo test`; `just kernel-tests` runs only them and fails, instead of
 skipping, on a host without user namespaces (see
-[testing-strategy.md](testing-strategy.md)).
+[testing-strategy.md](testing-strategy.md)). The `init` command's
+`kernel_tests` also need a host that runs systemd as PID 1 and is not
+image-based, since the platform gate they pass reads both from the host; on
+any other host they skip with a message, under `just kernel-tests` too.
 
-One test needs real root: the whiteout and opaque-directory test in
-`privileged_mounts.rs` needs `trusted.*` xattrs, which a user namespace cannot
-set. It is `#[ignore]`d and CI runs it in the dedicated `privileged-mounts` job
-of `ci.yml` on every PR, which `gate` aggregates.
+Six tests in `privileged_mounts.rs` need real root. Three need `trusted.*`
+xattrs, which a user namespace cannot set: the whiteout and opaque-directory
+test, the test of the `kernel-modules` check against the kernel's own whiteouts
+and opaque directories, and the test of the whole upper-filesystem probe. The
+other three bind loop devices, which only root of the initial namespace may.
+Two read the loop driver's record of the file behind one: on a tmpfs, and on a
+btrfs filesystem the test makes with `mkfs.btrfs` (btrfs-progs), which must be
+on `PATH`. Both also mount a FUSE filesystem through `/dev/fuse`, which no
+daemon serves. The third mounts such a btrfs filesystem `relatime` and checks
+that a child started with every mount `noatime`, a read under the quiet mounts
+of a reload and a lookup through a quiet copy of the tree change no access
+time, where a plain read and a plain lookup do. They are `#[ignore]`d and CI
+runs them in the dedicated `privileged-mounts` job of `ci.yml` on every PR,
+which `gate` aggregates.
 
 The whole-root session's mechanics have a rootless real-kernel tier of their
 own, `nails-core/tests/whole_root_kernel.rs`. Each test re-runs itself in a
@@ -69,7 +84,7 @@ hidden volume and a `/run` with a next root on scratch tmpfs, then drives the
 production mount primitives, the transition step and the cgroup kill against
 them. It runs in the normal `cargo test` and skips, with a message, where user
 namespaces or a delegated cgroup are not available. Only the soft-reboot itself
-and the device mount of the way back need a VM; those are the session tests
+and the power-off that ends a session need a VM. Those are the session tests
 under `nix/e2e-tests/tests/session/`.
 
 ## Tests and the process environment
@@ -113,10 +128,12 @@ stable toolchain; the seed it prints reproduces a failing order with
 RUSTC_BOOTSTRAP=1 cargo test --workspace -- -Z unstable-options --shuffle
 ```
 
-## Running the root-only mount test
+## Running the root-only mount tests
 
-The whiteout test mounts and unmounts real filesystems with `trusted.*` xattrs,
-so it needs `CAP_SYS_ADMIN` in the initial user namespace. It is run inside a
+The six root-only tests mount real filesystems and need `CAP_SYS_ADMIN` in
+the initial user namespace: four set `trusted.*` xattrs, and two bind loop
+devices and need `mkfs.btrfs` on `PATH` and `/dev/fuse` (see
+[Test tiers](#test-tiers)). They run inside a
 private mount namespace, which keeps every mount invisible to
 the host and discards all of them when the process exits — a failing test cannot
 leave a mount behind on your machine.
@@ -148,12 +165,12 @@ for line in sys.stdin:
         print(msg["executable"])
 ')
 
-# 2. Run the ignored test in a fresh private mount namespace.
+# 2. Run the ignored tests in a fresh private mount namespace.
 sudo unshare --mount --propagation private "$bin" --ignored --test-threads=1
 ```
 
-`--ignored` selects exactly the root-only test; the other tests of the binary
+`--ignored` selects exactly the root-only tests; the other tests of the binary
 run rootless in the normal test run.
 
 This is the same command the CI `privileged-mounts` job runs; it is part of the
-required `gate` check, so the test must pass before a PR can merge.
+required `gate` check, so the tests must pass before a PR can merge.

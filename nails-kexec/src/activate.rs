@@ -1,0 +1,556 @@
+// SPDX-FileCopyrightText: 2025-2026 WitteShadovv
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! `activate` from the copy in RAM, in the order of the crate's docs: every
+//! step that can refuse comes while the volume is still open, then the
+//! close, the configuration and the end ([`crate::finish`]).
+
+use crate::checks::{self, Facts};
+use crate::finish::{self, Ended, Machine};
+use crate::words::{self, MODPROBE_DIRS, SYSCTL_DIRS, SYSTEM_CONF_DIRS};
+use crate::{Cancel, Refusal, guard, volume};
+use nails_core::preflight::InspectedShell;
+use nails_core::{RealFilesystem, RuntimeEnv, TargetUser};
+use nails_enter::guard::Seen;
+use nails_enter::modules::{self, Found, Index};
+use nails_enter::{close, crashlog, drive, initrd, kernel, load, logind, memfd, netdma, stack};
+use nails_fence::conf::{self, Conf};
+use nails_fence::providers::{self, Provider};
+use nails_fence::sys::{self, Secret};
+use nails_fence::sysfs::Sysfs;
+use nails_teardown::whole_root::tools::{self, Outcome};
+use rustix::fd::AsFd;
+use std::fs::File;
+use std::io::{self, Read, Write};
+use std::path::{Path, PathBuf};
+use std::process::Child;
+
+/// The hidden system's init and its power-off hook, as a NixOS system
+/// installed for the entry has them.
+pub const INIT: &str = "/nix/var/nix/profiles/system/init";
+pub const HOOK: &str = "/etc/systemd/system-shutdown/nails-power-off";
+
+/// Write a line to standard error, which may be gone once the shells are.
+pub fn say(text: &str) {
+    match writeln!(io::stderr(), "{text}") {
+        Ok(()) | Err(_) => {}
+    }
+}
+
+/// A file's text, `None` when it does not exist.
+fn read_opt(path: &str) -> Result<Option<String>, Refusal> {
+    match std::fs::read_to_string(path) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(Refusal::new("unreadable", format!("cannot read {path}: {e}"))),
+        Ok(text) => Ok(Some(text)),
+    }
+}
+
+fn read(path: &str) -> Result<String, Refusal> {
+    let missing = || Refusal::new("unreadable", format!("cannot read {path}: it does not exist"));
+    read_opt(path)?.ok_or_else(missing)
+}
+
+fn unreadable(what: &str) -> impl Fn(io::Error) -> Refusal + '_ {
+    move |e| Refusal::new("unreadable", format!("cannot read {what}: {e}"))
+}
+
+/// The target of the link `path`, as text.
+fn read_link(path: &str) -> Result<String, Refusal> {
+    let link = std::fs::read_link(path).map_err(unreadable(path))?;
+    Ok(link.to_string_lossy().into_owned())
+}
+
+/// What logind (`busctl`) says of the login whose scope `cgroup` names,
+/// when it names one: `None` for any other unit, with no `busctl`, and when
+/// logind does not answer.
+fn login_of(cgroup: &str, busctl: Option<&Path>) -> Option<checks::Login> {
+    let id = checks::innermost_unit(cgroup).and_then(checks::session_of)?;
+    let busctl = busctl?;
+    let user = logind::session_user(busctl, id)?;
+    Some(checks::Login { user, kill: logind::kill(busctl)? })
+}
+
+/// The kept checks, the kexec facts and where the entry runs.
+fn check(root: &Path) -> Result<(), Refusal> {
+    let platform = nails_core::platform::detect_platform(&RealFilesystem);
+    let platform =
+        platform.map_err(|e| Refusal::new("platform", format!("cannot tell this system: {e}")))?;
+    let operator = TargetUser::resolve_with(&RuntimeEnv::from_process_env()).ok();
+    let shell = InspectedShell::typed(operator.as_ref())
+        .or_else(|| operator.as_ref().map(InspectedShell::login));
+    let registry = checks::registry(root, platform.config_layer().is_some(), shell);
+    checks::report(&registry.run_all_detailed(&RealFilesystem).0)?;
+    let cmdline = read("/proc/cmdline")?;
+    let load_disabled = read("/proc/sys/kernel/kexec_load_disabled")?;
+    let mut sysctl = Vec::new();
+    if load_disabled.trim() != "0" {
+        sysctl = words::conf_files(&SYSCTL_DIRS).map_err(unreadable("the sysctl settings"))?;
+    }
+    let mut system_conf: Vec<String> = read_opt("/etc/systemd/system.conf")?.into_iter().collect();
+    let drop_ins =
+        words::conf_files(&SYSTEM_CONF_DIRS).map_err(unreadable("systemd's settings"))?;
+    system_conf.extend(drop_ins.into_iter().map(|(_, text)| text));
+    let facts = Facts {
+        disabled_by: checks::disabled_source(&cmdline, &sysctl),
+        load_disabled,
+        loaded: read(load::KEXEC_LOADED)?,
+        crash_loaded: read_opt("/sys/kernel/kexec_crash_loaded")?,
+        limit_reboot: read_opt("/proc/sys/kernel/kexec_load_limit_reboot")?,
+        default_kexec: read_opt("/etc/default/kexec")?,
+        cmdline,
+        system_conf,
+        pid_ns: read_link("/proc/self/ns/pid")?,
+        kexec_units: checks::kexec_units(tools::find(None, "systemctl").as_deref()),
+        watchdogs: checks::watchdogs(Path::new(checks::WATCHDOG_CLASS)).ok(),
+    };
+    let mut refused = checks::judge(&facts);
+    let cgroup = read("/proc/self/cgroup")?;
+    let login = login_of(&cgroup, tools::find(None, "busctl").as_deref());
+    refused.extend(checks::judge_unit(&cgroup, login.as_ref()));
+    refused.iter().for_each(|refusal| say(&refusal.to_string()));
+    refused.into_iter().next().map_or(Ok(()), Err)
+}
+
+/// What stands in the way of logind's reboot that can be known before it
+/// is asked: a program that blocks a shutdown (`blockers`, `None` when
+/// logind did not answer), a shutdown already under way (`seen`, one look
+/// as the guard looks), or a sleep logind began (`sleep`). logind refuses
+/// the reboot for each, and that refusal would come after the load.
+pub fn ready_from(
+    blockers: Option<Vec<String>>,
+    seen: Seen,
+    sleep: Option<bool>,
+) -> Result<(), Refusal> {
+    match blockers {
+        Some(names) if names.is_empty() => {}
+        _ => {
+            return Err(Refusal::new(
+                "shutdown-blockers",
+                "a program blocks a shutdown now, or logind does not answer",
+            ));
+        }
+    }
+    if seen != Seen::Preparing(false) || sleep != Some(false) {
+        return Err(Refusal::new(
+            "shutdown-under-way",
+            "a shutdown or a sleep is under way already, or logind does not answer",
+        ));
+    }
+    Ok(())
+}
+
+/// [`ready_from`], asked of logind (`busctl`) and systemd (`systemctl`) now,
+/// with systemd's own state first, as the guard looks.
+fn ready(busctl: &Path, systemctl: Option<&Path>) -> Result<(), Refusal> {
+    let state = || {
+        let args = ["is-system-running"];
+        tools::run_output_any_status(systemctl?, &args, tools::TOOL_BUDGET)
+    };
+    let seen = guard::look(|| false, state, || logind::preparing_for_shutdown(busctl));
+    ready_from(logind::blockers(busctl), seen, logind::preparing_for_sleep(busctl))
+}
+
+/// The decoy kernel's crash stores muted, and its crash reporters stopped
+/// or refused.
+fn mute_crashes() -> Result<(), Refusal> {
+    let facts = crashlog::mute(Path::new("/sys"), Path::new("/proc")).map_err(|e| {
+        Refusal::new("crash-collector", format!("the crash store did not take the mute: {e}"))
+    })?;
+    crashlog::judge(&facts)?;
+    let systemctl = tools::find(None, "systemctl")
+        .ok_or_else(|| Refusal::new("crash-reporter", "no systemctl"))?;
+    reporters(&systemctl, "/proc/sys/kernel/dmesg_restrict")
+}
+
+/// The crash reporters, by `systemctl`: apport refuses, kerneloops refuses
+/// unless the file `dmesg_restrict` keeps the kernel log from other users,
+/// and abrt is stopped or refuses.
+fn reporters(systemctl: &Path, dmesg_restrict: &str) -> Result<(), Refusal> {
+    let refused = |text: &str| Refusal::new("crash-reporter", text);
+    if checks::active(systemctl, "apport.service") {
+        return Err(refused(
+            "apport keeps reports of kernel crashes on the disk; stop and disable it first",
+        ));
+    }
+    let restricted = read_opt(dmesg_restrict)?.is_some_and(|t| t.trim() == "1");
+    if !restricted && checks::active(systemctl, "kerneloops.service") {
+        return Err(refused("kerneloops reads kernel crashes from a log every user may read here"));
+    }
+    for unit in ["abrtd.service", "abrt-oops.service"] {
+        if checks::active(systemctl, unit) {
+            let stopped =
+                tools::run(systemctl, &["stop", unit], tools::TOOL_BUDGET) == Outcome::Done;
+            if !stopped || checks::active(systemctl, unit) {
+                return Err(refused("abrt keeps crash reports on the disk, and did not stop"));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Refuse a drive that keeps the event log unless the volume's settings
+/// accept it, and an NVMe drive beside another.
+fn check_drive(sys: &Sysfs, disk: nails_fence::sysfs::DevNum, root: &File) -> Result<(), Refusal> {
+    let refused = |text: String| Refusal::new("drive", text);
+    let controller = drive::controller(sys, disk)
+        .map_err(|e| refused(format!("cannot tell the disk's drive: {e}")))?;
+    let Some((node, _)) = controller else { return Ok(()) };
+    let count = match std::fs::read_dir("/sys/class/nvme") {
+        Ok(entries) => entries.count(),
+        Err(e) => return Err(refused(format!("cannot list the NVMe drives: {e}"))),
+    };
+    if count != 1 {
+        return Err(Refusal::new(
+            "nvme-other",
+            "the volume's disk is an NVMe drive beside another one, which this version cannot keep unused",
+        ));
+    }
+    let open = File::open(&node).map_err(|e| refused(format!("cannot open the drive: {e}")))?;
+    let page = sys::nvme_identify_controller(open.as_fd())
+        .map_err(|e| refused(format!("the drive did not answer: {e}")))?;
+    let found = drive::parse_identify(&page)
+        .ok_or_else(|| refused("the drive's answer does not read".into()))?;
+    let accepted = drive::accepted(&volume::settings(root.as_fd())?)?;
+    drive::check(Some(&found), &accepted)
+}
+
+/// The storage form the modules `names` need (nails-fence's `STORAGE`).
+pub fn storage(names: &[String]) -> &'static str {
+    let loads = |name: &str| names.iter().any(|module| module == name);
+    match (loads("nvme"), loads("vmd")) {
+        (true, true) => "",
+        (true, false) => ",vmd",
+        (false, _) => ",nvme,vmd",
+    }
+}
+
+/// The modules: the configuration's `module` and `provider` paths in the RAM
+/// disk, the denied names without a provider, and the files with their
+/// places in the RAM disk.
+struct Modules {
+    modules: Vec<String>,
+    providers: Vec<String>,
+    noproviders: Vec<String>,
+    files: Vec<(String, Vec<u8>)>,
+}
+
+/// Resolve the modules the session needs in the kernel's tree.
+fn resolve(
+    root: &File,
+    sys: &Sysfs,
+    k: &kernel::Kernel,
+    layers: &[stack::Layer],
+    disk: nails_fence::sysfs::DevNum,
+) -> Result<Modules, Refusal> {
+    let read_tree = |name: &str| -> Result<Vec<u8>, Refusal> {
+        let path = format!("{}/{name}", k.modules);
+        let file = kernel::open_in(root.as_fd(), &path, rustix::fs::OFlags::RDONLY)
+            .map_err(unreadable(name))?;
+        let mut bytes = Vec::new();
+        File::from(file).read_to_end(&mut bytes).map_err(unreadable(name))?;
+        Ok(bytes)
+    };
+    let text = |name: &str| {
+        String::from_utf8(read_tree(name)?)
+            .map_err(|_| Refusal::new("unreadable", format!("{name} is not text")))
+    };
+    let (dep, builtin) = (text("modules.dep")?, text("modules.builtin")?);
+    let index = Index::parse(
+        &dep,
+        &text("modules.alias")?,
+        &text("modules.softdep")?,
+        &builtin,
+        &read_tree("modules.builtin.modinfo")?,
+    )
+    .map_err(unreadable("the kernel's module index"))?;
+    if [index.lookup("nvme"), index.lookup("vmd")].contains(&Some(Found::Builtin)) {
+        return Err(Refusal::new(
+            "kernel-storage",
+            "the volume's kernel has the NVMe or VMD driver built in, which this version cannot keep unused",
+        ));
+    }
+    let dir = sys.dir(disk).map_err(unreadable("the disk's devices"))?;
+    let chain = modules::disk_chain(Path::new("/sys/devices"), &dir)
+        .map_err(unreadable("the disk's drivers"))?;
+    let mut needs: Vec<(String, bool)> = chain.into_iter().map(|name| (name, true)).collect();
+    needs.push(("zram".into(), false));
+    for layer in layers {
+        needs.extend(modules::crypto_needs(&layer.cipher)?);
+    }
+    needs.extend(["dm_mod", "dm_crypt", "ext4"].map(|name| (name.to_string(), true)));
+    let paths = index.closure(&needs)?;
+    let resolved = providers::resolve(&builtin, &dep);
+    let (provider_paths, noproviders) =
+        provider_lines(resolved.map_err(unreadable("the kernel's module index"))?);
+    let names = words::module_names(&paths);
+    if vmd_bound(Path::new(VMD_DRIVER))? && !names.iter().any(|name| name == "vmd") {
+        return Err(Refusal::new(
+            "vmd",
+            "a VMD controller drives disks here, and the volume's disk is not behind it",
+        ));
+    }
+    let mut all = paths.clone();
+    all.extend(provider_paths.iter().filter(|path| !paths.contains(path)).cloned());
+    let ram = |list: &[String]| {
+        list.iter()
+            .map(|path| initrd::ram_path(path).map_err(unreadable(path)))
+            .collect::<Result<Vec<_>, _>>()
+    };
+    Ok(Modules {
+        modules: ram(&paths)?,
+        providers: ram(&provider_paths)?,
+        noproviders,
+        files: initrd::read_modules(root.as_fd(), &k.modules, &all)?,
+    })
+}
+
+/// The `provider` paths of `resolved`, each once in its first place (two
+/// denied names can share a module, as `nvme` and `nvme-generic` share
+/// `nvme_core`), and the denied names this kernel has no provider of.
+pub fn provider_lines(resolved: Vec<Provider>) -> (Vec<String>, Vec<String>) {
+    let (mut paths, mut none) = (Vec::new(), Vec::new());
+    for provider in resolved {
+        match provider {
+            Provider::Module(_, load) => {
+                for path in load {
+                    if !paths.contains(&path) {
+                        paths.push(path);
+                    }
+                }
+            }
+            Provider::None(name) => none.push(name.to_string()),
+            Provider::Builtin(_) => {}
+        }
+    }
+    (paths, none)
+}
+
+/// Where sysfs shows the VMD driver.
+const VMD_DRIVER: &str = "/sys/bus/pci/drivers/vmd";
+
+/// Whether the VMD driver, whose sysfs directory is `driver`, holds a PCI
+/// function.
+fn vmd_bound(driver: &Path) -> Result<bool, Refusal> {
+    let entries = match std::fs::read_dir(driver) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(false),
+        entries => entries.map_err(unreadable("the VMD driver"))?,
+    };
+    for entry in entries {
+        if entry.map_err(unreadable("the VMD driver"))?.file_name().to_string_lossy().contains(':')
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// List what the next start does not carry, and ask the operator.
+fn confirm(cmdline: &str, modules: &[String]) -> Result<(), Refusal> {
+    let options = words::options_in(&MODPROBE_DIRS, &words::module_names(modules))
+        .map_err(unreadable("the modprobe settings"))?;
+    let dropped = words::dropped_words(cmdline);
+    if !dropped.is_empty() || !options.is_empty() {
+        say("The next start does not carry these start settings of this system:");
+        dropped.iter().chain(&options).for_each(|setting| say(&format!("  {setting}")));
+    }
+    say("This system shuts down now and the volume closes. Type yes to go on:");
+    let mut answer = String::new();
+    io::stdin()
+        .read_line(&mut answer)
+        .map_err(|e| Refusal::new("not-confirmed", format!("no answer: {e}")))?;
+    if answer.trim() != "yes" {
+        return Err(Refusal::new("not-confirmed", "not confirmed; the volume is still open"));
+    }
+    Ok(())
+}
+
+/// The refusal of a step after the close, which failed with an error.
+fn closed(what: &'static str) -> impl Fn(io::Error) -> Refusal {
+    move |e| {
+        let text = format!("{what}: {e}; the volume is closed, so mount it again to try again");
+        Refusal::new("end", text)
+    }
+}
+
+/// A session identifier.
+fn session_id() -> io::Result<[u8; 16]> {
+    let mut id = [0u8; 16];
+    File::open("/dev/urandom")?.read_exact(&mut id)?;
+    Ok(id)
+}
+
+/// The RAM disk's memory file, overwritten with zeros when it goes out of
+/// scope, since the configuration appended to it holds the keys. The end
+/// ([`finish`]) and the steps between the close and the end zero it on each
+/// of their ways out already; this covers any way out of `enter` they do not
+/// reach, the unwinding of a panic among them (the binary unwinds). A second
+/// overwrite of an emptied file writes nothing.
+struct Wiped(File);
+
+impl Drop for Wiped {
+    fn drop(&mut self) {
+        match initrd::zero(&self.0) {
+            Ok(()) | Err(_) => {}
+        }
+    }
+}
+
+impl std::ops::Deref for Wiped {
+    type Target = File;
+    fn deref(&self) -> &File {
+        &self.0
+    }
+}
+
+impl std::ops::DerefMut for Wiped {
+    fn deref_mut(&mut self) -> &mut File {
+        &mut self.0
+    }
+}
+
+/// The running system's side of the end, with the guard once it started.
+struct Real<'a> {
+    cancel: &'a Cancel,
+    kernel: &'a File,
+    initrd: &'a File,
+    cmdline: &'a str,
+    busctl: &'a Path,
+    guard: Option<Child>,
+}
+
+impl Machine for Real<'_> {
+    fn cancelled(&self) -> bool {
+        self.cancel.is_set()
+    }
+    fn kill_shells(&mut self) {
+        drop(nails_teardown::shells::kill_interactive_shells_newest_first());
+    }
+    fn start_guard(&mut self) -> io::Result<()> {
+        self.guard = Some(guard::spawn()?);
+        Ok(())
+    }
+    fn guard_alive(&mut self) -> bool {
+        self.guard.as_mut().is_some_and(guard::alive)
+    }
+    fn load(&mut self) -> io::Result<()> {
+        load::load(self.kernel, self.initrd, self.cmdline)
+    }
+    fn zero_ram_disk(&mut self) {
+        match initrd::zero(self.initrd) {
+            Ok(()) | Err(_) => {}
+        }
+    }
+    fn unbind_network(&mut self) -> io::Result<()> {
+        netdma::unbind_all(Path::new(netdma::PCI_DEVICES)).map(drop)
+    }
+    fn reboot(&mut self) -> Outcome {
+        logind::reboot_via_kexec(self.busctl)
+    }
+    fn unload(&mut self) -> io::Result<bool> {
+        load::unload().and_then(|()| load::loaded(Path::new(load::KEXEC_LOADED)))
+    }
+}
+
+/// `activate` from the copy in RAM made from the file `origin`, with the
+/// kernel release `wanted`.
+pub fn activate(origin: &Path, wanted: Option<&str>) -> Ended {
+    match enter(origin, wanted) {
+        Ok(ended) => ended,
+        Err(refusal) => Ended::Refused(refusal),
+    }
+}
+
+fn enter(origin: &Path, wanted: Option<&str>) -> Result<Ended, Refusal> {
+    let cancel = Cancel::install()?;
+    // A working directory on the volume would keep it from unmounting.
+    std::env::set_current_dir("/").map_err(unreadable("/"))?;
+    memfd::harden()
+        .map_err(|e| Refusal::new("memory", format!("cannot lock this program's memory: {e}")))?;
+    let volume = volume::of_program(origin)?;
+    let init = volume::init_beside(origin)?;
+    initrd::check_init(&init)?;
+    check(&volume.root)?;
+    cancel.checkpoint()?;
+    mute_crashes()?;
+    cancel.checkpoint()?;
+    let sys = Sysfs { root: PathBuf::from("/sys") };
+    let ctl = sys::open_control().map_err(unreadable("the device-mapper control"))?;
+    let stack = stack::read(&sys, |dev| nails_fence::dm::table(&ctl, dev), volume.dev)?;
+    let root = File::from(kernel::open_root(&volume.root).map_err(unreadable("the volume"))?);
+    check_drive(&sys, stack.disk, &root)?;
+    kernel::check_lockdown(read_opt("/sys/kernel/security/lockdown")?.as_deref())?;
+    let k = kernel::profile_kernel(root.as_fd(), wanted)?;
+    let found = resolve(&root, &sys, &k, &stack.layers, stack.disk)?;
+    let mut ram_disk =
+        Wiped(initrd::first(&init, &found.files).map_err(unreadable("the RAM disk"))?);
+    drop(found.files);
+    let cmdline = nails_fence::cmdline::compose(
+        &read("/proc/cmdline")?,
+        storage(&words::module_names(&found.modules)),
+    );
+    cancel.checkpoint()?;
+    load::dry_run(&k.image, &ram_disk, &cmdline)?;
+    let busctl = tools::find(None, "busctl").ok_or_else(|| Refusal::new("tools", "no busctl"))?;
+    let systemctl = tools::find(None, "systemctl");
+    close::check_alignment(&sys, stack.disk, stack.range.start)?;
+    let node = sys
+        .devices()
+        .map_err(unreadable("the disks"))?
+        .into_iter()
+        .find(|(dev, _)| *dev == stack.disk);
+    let node = Path::new("/dev")
+        .join(node.ok_or_else(|| Refusal::new("unreadable", "the disk has no name"))?.1);
+    confirm(&cmdline, &found.modules)?;
+    cancel.checkpoint()?;
+    // The operator may have taken a while to answer: ask logind again while
+    // the volume is still open.
+    ready(&busctl, systemctl.as_deref())?;
+    let names: Vec<String> = stack.layers.iter().rev().map(|layer| layer.name.clone()).collect();
+    drop(root);
+    close::close(&ctl, &volume.root, &names)?;
+    let handed = (|| -> Result<(), Refusal> {
+        let first = close::read_first(&node, stack.range.start)
+            .map_err(closed("the volume's first bytes did not read"))?;
+        // The last refusal before the keys leave this process's own memory.
+        ready(&busctl, systemctl.as_deref()).map_err(|refusal| {
+            let text =
+                format!("{}; the volume is closed, so mount it again to try again", refusal.text);
+            Refusal::new(refusal.id, text)
+        })?;
+        let conf = Conf {
+            session: session_id().map_err(closed("no random session id"))?,
+            disk: stack.range,
+            first,
+            crypt: stack.layers.into_iter().map(|layer| layer.crypt).collect(),
+            init: INIT.into(),
+            hook: HOOK.into(),
+            modules: found.modules,
+            providers: found.providers,
+            noproviders: found.noproviders,
+        };
+        let bytes: Secret = conf::write(&conf).map_err(closed("the configuration did not form"))?;
+        initrd::append_conf(&mut ram_disk, bytes.expose())
+            .map_err(closed("the RAM disk did not take the configuration"))?;
+        sys::clear_kernel_log().map_err(closed("the kernel log did not empty"))
+    })();
+    if let Err(refusal) = handed {
+        match initrd::zero(&ram_disk) {
+            Ok(()) | Err(_) => {}
+        }
+        return Err(refusal);
+    }
+    let mut machine = Real {
+        cancel: &cancel,
+        kernel: &k.image,
+        initrd: &ram_disk,
+        cmdline: &cmdline,
+        busctl: &busctl,
+        guard: None,
+    };
+    Ok(finish::finish(&mut machine))
+}
+
+#[cfg(test)]
+#[path = "activate_tests.rs"]
+mod tests;

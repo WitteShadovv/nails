@@ -39,11 +39,13 @@
 //! ```
 
 use crate::{Filesystem, NailsError, Result};
+use nails_api::Allowable;
 use std::fmt;
 
-/// The reason reported for every check short-circuited because the hidden volume
-/// is not mounted.
-pub const SKIPPED_NO_HIDDEN_VOLUME: &str = "requires mounted hidden volume";
+/// The reason reported for every check short-circuited because the
+/// hidden-volume check failed: the volume is not mounted, say, or it is
+/// mounted a second time.
+pub const SKIPPED_HIDDEN_VOLUME_FAILED: &str = "requires the hidden-volume check to pass";
 
 // ============================================================================
 // CheckResult Enum
@@ -78,16 +80,20 @@ pub enum CheckResult {
         message: String,
         /// The one action that fixes it, if there is a specific one.
         remediation: Option<String>,
+        /// The override that accepts this failure for one run, when a CLI
+        /// flag covers what the check refused.
+        allowable: Option<Allowable>,
     },
     /// Check was not run because a prerequisite failed.
     ///
-    /// When the hidden volume is not mounted, the checks that inspect it (storage
-    /// readiness, overlay compatibility, the NixOS config layer, free space)
-    /// would all fail with cascaded, misleading errors. Instead they are reported
-    /// as `Skipped` with the reason, so the operator sees one real root failure
-    /// and a list of what it short-circuited. A skip is neither a pass nor a
-    /// failure: it never blocks activation on its own, never contributes a
-    /// remediation step, and never counts toward the exit code.
+    /// When the hidden-volume check fails (the volume is not mounted, say), the
+    /// checks that inspect it (storage readiness, overlay compatibility, the
+    /// NixOS config layer, free space) would all fail with cascaded, misleading
+    /// errors. Instead they are reported as `Skipped` with the reason, so the
+    /// operator sees one real root failure and a list of what it
+    /// short-circuited. A skip is neither a pass nor a failure: it never blocks
+    /// activation on its own, never contributes a remediation step, and never
+    /// counts toward the exit code.
     Skipped(String),
 }
 
@@ -99,6 +105,7 @@ impl CheckResult {
         CheckResult::Fail {
             message: message.into(),
             remediation: None,
+            allowable: None,
         }
     }
 
@@ -107,6 +114,26 @@ impl CheckResult {
         CheckResult::Fail {
             message: message.into(),
             remediation: Some(remediation.into()),
+            allowable: None,
+        }
+    }
+
+    /// This failure, which `allowable` accepts for one run: the check refused
+    /// for a reason that override turns into a warning. Any other result is
+    /// returned as it is.
+    #[must_use]
+    pub fn accepted_by(self, allowable: Allowable) -> Self {
+        match self {
+            CheckResult::Fail {
+                message,
+                remediation,
+                ..
+            } => CheckResult::Fail {
+                message,
+                remediation,
+                allowable: Some(allowable),
+            },
+            other => other,
         }
     }
 
@@ -159,6 +186,14 @@ impl CheckResult {
     pub fn remediation(&self) -> Option<&str> {
         match self {
             CheckResult::Fail { remediation, .. } => remediation.as_deref(),
+            _ => None,
+        }
+    }
+
+    /// The override that accepts this failure for one run, if one does.
+    pub fn allowable(&self) -> Option<Allowable> {
+        match self {
+            CheckResult::Fail { allowable, .. } => *allowable,
             _ => None,
         }
     }
@@ -369,7 +404,7 @@ impl<F: Filesystem> PreFlightRegistry<F> {
             // failed: running them would only cascade misleading errors, and a
             // skip never fails or contributes a remediation step.
             if hidden_volume_failed && check.requires_hidden_volume() {
-                results.push((name, CheckResult::skipped(SKIPPED_NO_HIDDEN_VOLUME)));
+                results.push((name, CheckResult::skipped(SKIPPED_HIDDEN_VOLUME_FAILED)));
                 continue;
             }
 
@@ -421,6 +456,18 @@ impl<F: Filesystem> PreFlightRegistry<F> {
     /// * `Vec<(String, CheckResult)>` - All check results in execution order
     /// * `bool` - True if all checks passed (no Fail results)
     pub fn run_all_detailed(&self, fs: &F) -> (Vec<(String, CheckResult)>, bool) {
+        self.run_all_detailed_with(fs, |_, _| {})
+    }
+
+    /// [`run_all_detailed`](Self::run_all_detailed), handing each result to
+    /// `on_result` the moment its check has run or been skipped, in execution
+    /// order: a caller that shows the checks live sees each one as it ends,
+    /// not all of them once the last has run.
+    pub fn run_all_detailed_with(
+        &self,
+        fs: &F,
+        mut on_result: impl FnMut(&str, &CheckResult),
+    ) -> (Vec<(String, CheckResult)>, bool) {
         let mut results: Vec<(String, CheckResult)> = Vec::new();
         let mut all_passed = true;
         let mut hidden_volume_failed = false;
@@ -431,32 +478,22 @@ impl<F: Filesystem> PreFlightRegistry<F> {
             // Once the hidden-volume gate has failed, report its dependents as
             // skipped instead of running them: a skip is not a failure, so it
             // does not flip `all_passed` and keeps the cascade out of the report.
-            if hidden_volume_failed && check.requires_hidden_volume() {
-                results.push((name, CheckResult::skipped(SKIPPED_NO_HIDDEN_VOLUME)));
-                continue;
-            }
-
-            match check.run(fs) {
-                Ok(result) => {
-                    if result.is_fail() {
-                        all_passed = false;
-                        if check.is_hidden_volume_gate() {
-                            hidden_volume_failed = true;
-                        }
-                    }
-                    results.push((name, result));
-                }
-                Err(e) => {
+            let result = if hidden_volume_failed && check.requires_hidden_volume() {
+                CheckResult::skipped(SKIPPED_HIDDEN_VOLUME_FAILED)
+            } else {
+                let result = check
+                    .run(fs)
+                    .unwrap_or_else(|e| CheckResult::fail(format!("Check execution error: {}", e)));
+                if result.is_fail() {
                     all_passed = false;
                     if check.is_hidden_volume_gate() {
                         hidden_volume_failed = true;
                     }
-                    results.push((
-                        name,
-                        CheckResult::fail(format!("Check execution error: {}", e)),
-                    ));
                 }
-            }
+                result
+            };
+            on_result(&name, &result);
+            results.push((name, result));
         }
 
         (results, all_passed)
@@ -566,11 +603,87 @@ mod tests {
 
         let storage = results.iter().find(|(n, _)| n == "storage").unwrap();
         assert!(storage.1.is_skipped(), "{:?}", storage.1);
-        assert_eq!(storage.1.message(), SKIPPED_NO_HIDDEN_VOLUME);
+        assert_eq!(
+            storage.1.message(),
+            "requires the hidden-volume check to pass"
+        );
 
         // An independent check still runs after the gate fails.
         let swap = results.iter().find(|(n, _)| n == "swap").unwrap();
         assert!(swap.1.is_pass(), "{:?}", swap.1);
+    }
+
+    /// A passing check that notes in a shared log when it runs.
+    struct Noting(&'static str, Arc<std::sync::Mutex<Vec<String>>>);
+    impl<F: Filesystem> PreFlightCheck<F> for Noting {
+        fn name(&self) -> &'static str {
+            self.0
+        }
+        fn description(&self) -> &'static str {
+            "noting"
+        }
+        fn run(&self, _fs: &F) -> Result<CheckResult> {
+            self.1.lock().unwrap().push(format!("run {}", self.0));
+            Ok(CheckResult::Pass("ok".into()))
+        }
+    }
+
+    /// A check that cannot run at all.
+    struct Broken;
+    impl<F: Filesystem> PreFlightCheck<F> for Broken {
+        fn name(&self) -> &'static str {
+            "broken"
+        }
+        fn description(&self) -> &'static str {
+            "broken"
+        }
+        fn run(&self, _fs: &F) -> Result<CheckResult> {
+            Err(NailsError::InvalidState("unreadable".into()))
+        }
+    }
+
+    #[test]
+    fn each_result_is_handed_on_as_soon_as_its_check_has_run() {
+        let log = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let mut registry: PreFlightRegistry<MockFilesystem> = PreFlightRegistry::new();
+        registry.add_check(Box::new(Noting("first", log.clone())));
+        registry.add_check(Box::new(Broken));
+        registry.add_check(Box::new(FailingGate));
+        registry.add_check(Box::new(Dependent(Arc::new(AtomicBool::new(false)))));
+        registry.add_check(Box::new(Noting("last", log.clone())));
+
+        let (results, all_passed) =
+            registry.run_all_detailed_with(&MockFilesystem::new(), |name, result| {
+                let outcome = if result.is_skipped() {
+                    "skipped"
+                } else if result.is_fail() {
+                    "fail"
+                } else {
+                    "pass"
+                };
+                log.lock().unwrap().push(format!("{name}: {outcome}"));
+            });
+
+        // Each result is handed on right after its own check ran, before the
+        // next one runs.
+        assert_eq!(
+            *log.lock().unwrap(),
+            [
+                "run first",
+                "first: pass",
+                "broken: fail",
+                "hidden-volume: fail",
+                "storage: skipped",
+                "run last",
+                "last: pass",
+            ]
+        );
+        assert!(!all_passed);
+        assert_eq!(results.len(), 5);
+        assert_eq!(
+            results[1].1.message(),
+            "Check execution error: Invalid state: unreadable"
+        );
     }
 
     #[test]
@@ -627,6 +740,26 @@ mod tests {
             CheckResult::fail("fail msg".to_string()).message(),
             "fail msg"
         );
+    }
+
+    #[test]
+    fn only_a_failure_names_the_override_that_accepts_it() {
+        let refused = CheckResult::fail_with("refused", "fix it");
+        assert_eq!(refused.allowable(), None);
+        let accepted = refused.accepted_by(Allowable::Discards);
+        assert_eq!(accepted.allowable(), Some(Allowable::Discards));
+        assert_eq!(accepted.message(), "refused");
+        assert_eq!(accepted.remediation(), Some("fix it"));
+        // A result that refuses nothing has nothing to accept.
+        for result in [
+            CheckResult::Pass("ok".into()),
+            CheckResult::Warn("w".into()),
+            CheckResult::skipped("s"),
+        ] {
+            let kept = result.clone().accepted_by(Allowable::DecoyStorage);
+            assert_eq!(kept, result);
+            assert_eq!(kept.allowable(), None);
+        }
     }
 
     #[test]

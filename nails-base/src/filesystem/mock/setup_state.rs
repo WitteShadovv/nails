@@ -3,7 +3,7 @@
 
 use super::super::{MountSource, ProcessMatch};
 use super::MockFilesystem;
-use chrono::{DateTime, Utc};
+use super::state::{MockFailure, MockLookup};
 use std::path::{Path, PathBuf};
 
 /// The kind of entry a mock path represents.
@@ -95,6 +95,54 @@ impl MockFilesystem {
         self.mock_add_file("/proc/swaps", content);
     }
 
+    /// Make every lookup of `path`, and of each path below it, fail with an
+    /// error of `kind`, as a real lookup fails where a directory on the way
+    /// may not be searched (`PermissionDenied`), a device fails (an I/O
+    /// error) or an automount cannot mount what it should.
+    ///
+    /// Every read that looks such a path up gives the error, which names the
+    /// path asked: [`path_exists`](crate::Filesystem::path_exists),
+    /// [`is_directory`](crate::Filesystem::is_directory),
+    /// [`is_regular_file`](crate::Filesystem::is_regular_file),
+    /// [`is_symlink`](crate::Filesystem::is_symlink),
+    /// [`inode`](crate::Filesystem::inode),
+    /// [`mount_root`](crate::Filesystem::mount_root),
+    /// [`canonicalize`](crate::Filesystem::canonicalize),
+    /// [`read_link`](crate::Filesystem::read_link), the file reads, the
+    /// listing, [`file_size`](crate::Filesystem::file_size),
+    /// [`modified_time`](crate::Filesystem::modified_time),
+    /// [`device_id`](crate::Filesystem::device_id),
+    /// [`get_permissions`](crate::Filesystem::get_permissions) and
+    /// [`disk_usage`](crate::Filesystem::disk_usage). A lookup the mock
+    /// follows through its links (`is_regular_file`, `canonicalize`) fails
+    /// where a link leads it there too. `NotFound` and `NotADirectory` say
+    /// that nothing is there: the four lookups that answer whether something
+    /// is there answer no, as the real ones do, and `inode` answers none for
+    /// `NotFound`. `is_overlay_whiteout`, `is_readable` and `is_writable`
+    /// answer no, as the real ones do on any error. Writes are not affected.
+    pub fn mock_set_lookup_error(&self, path: &str, kind: std::io::ErrorKind) {
+        self.lookup_errors
+            .lock()
+            .expect("MockFilesystem mutex poisoned")
+            .insert(PathBuf::from(path), kind);
+    }
+
+    /// Make the lookup `lookup` of `path`, and it alone, fail as `failure`
+    /// says, while every other lookup of `path` answers as set: a reader's
+    /// lookup after one that succeeded fails, as where the path changed in
+    /// between, a file that is there cannot be read, or the automount guard
+    /// does not make a read since a point was set up after the lookups
+    /// before it. Only `path` itself is affected, not a path below it. A
+    /// failing `is_symlink` or `is_regular_file` fails only where it is
+    /// asked, not where another query asks the same of the path on its own,
+    /// as `mount_root` asks whether it is a link.
+    pub fn mock_fail_only(&self, path: &Path, lookup: MockLookup, failure: MockFailure) {
+        self.failures_only
+            .lock()
+            .expect("MockFilesystem mutex poisoned")
+            .insert((path.to_path_buf(), lookup), failure);
+    }
+
     /// Set whether a path exists
     pub fn mock_set_path_exists(&self, path: &str, exists: bool) {
         let mut paths = self.paths.lock().expect("MockFilesystem mutex poisoned");
@@ -172,6 +220,28 @@ impl MockFilesystem {
         entry.is_symlink = is_symlink;
     }
 
+    /// Make `path` an overlayfs whiteout: present, as the 0:0 character device
+    /// an overlay's upper holds where the merged view deleted a lower file.
+    pub fn mock_set_whiteout(&self, path: &str) {
+        let mut paths = self.paths.lock().expect("MockFilesystem mutex poisoned");
+        let entry = paths.entry(PathBuf::from(path)).or_default();
+        entry.exists = true;
+        entry.is_directory = false;
+        entry.is_symlink = false;
+        entry.is_whiteout = true;
+    }
+
+    /// Make `path` a block or character device node, as `is_device_node`
+    /// gives it.
+    pub fn mock_set_device_node(&self, path: &str) {
+        let mut paths = self.paths.lock().expect("MockFilesystem mutex poisoned");
+        let entry = paths.entry(PathBuf::from(path)).or_default();
+        entry.exists = true;
+        entry.is_directory = false;
+        entry.is_symlink = false;
+        entry.is_device = true;
+    }
+
     /// Set whether a directory's filesystem supports symbolic links
     pub fn mock_set_supports_symlinks(&self, path: &Path, supports: bool) {
         self.symlink_support
@@ -213,14 +283,72 @@ impl MockFilesystem {
             .insert(path.to_path_buf(), device_id);
     }
 
-    /// Set the device of the file the loop device `node` is bound to, as
-    /// [`Filesystem::loop_backing_device`](crate::Filesystem::loop_backing_device)
-    /// reports it. Unset, the node cannot be read, as without root.
-    pub fn mock_set_loop_backing_device(&self, node: &Path, device_id: u64) {
-        self.loop_backing_devices
+    /// Set the inode [`Filesystem::inode`](crate::Filesystem::inode) reports
+    /// for `path`, as for the namespace files of two processes that share one.
+    pub fn mock_set_inode(&self, path: &Path, inode: u64) {
+        self.inodes
             .lock()
             .expect("MockFilesystem mutex poisoned")
-            .insert(node.to_path_buf(), device_id);
+            .insert(path.to_path_buf(), Ok(inode));
+    }
+
+    /// Make [`Filesystem::inode`](crate::Filesystem::inode) fail for `path`
+    /// with an error of `kind`, as a lookup the caller may not make does.
+    pub fn mock_set_inode_error(&self, path: &Path, kind: std::io::ErrorKind) {
+        self.inodes
+            .lock()
+            .expect("MockFilesystem mutex poisoned")
+            .insert(path.to_path_buf(), Err(kind));
+    }
+
+    /// Set who holds a lock on `path` that
+    /// [`Filesystem::record_lock_holder`](crate::Filesystem::record_lock_holder)
+    /// reports: a PID as the kernel gives it, or `None` for no holder.
+    pub fn mock_set_record_lock_holder(&self, path: &Path, holder: Option<i32>) {
+        self.record_locks
+            .lock()
+            .expect("MockFilesystem mutex poisoned")
+            .insert(path.to_path_buf(), Ok(holder));
+    }
+
+    /// Make [`Filesystem::record_lock_holder`](crate::Filesystem::record_lock_holder)
+    /// fail for `path` with an error of `kind`, as an open the caller may not
+    /// make does.
+    pub fn mock_set_record_lock_error(&self, path: &Path, kind: std::io::ErrorKind) {
+        self.record_locks
+            .lock()
+            .expect("MockFilesystem mutex poisoned")
+            .insert(path.to_path_buf(), Err(kind));
+    }
+
+    /// Set the device of the regular file the loop device `node` is bound
+    /// to, as [`Filesystem::loop_record`](crate::Filesystem::loop_record)
+    /// reports it, with an inode of `node`'s own, which no other loop device
+    /// and no file the mock reports has. Unset, the node cannot be read, as
+    /// without root.
+    pub fn mock_set_loop_backing_device(&self, node: &Path, device_id: u64) {
+        use std::collections::hash_map::DefaultHasher;
+        use std::hash::{Hash, Hasher};
+        let mut hasher = DefaultHasher::new();
+        ("loop record", node).hash(&mut hasher);
+        self.mock_set_loop_record(
+            node,
+            crate::filesystem::LoopRecord {
+                device: device_id,
+                inode: hasher.finish() | 1,
+                rdevice: 0,
+            },
+        );
+    }
+
+    /// Set the record of what the loop device `node` is bound to, as
+    /// [`Filesystem::loop_record`](crate::Filesystem::loop_record) reports
+    /// it: a block device node among them.
+    pub fn mock_set_loop_record(&self, node: &Path, record: crate::filesystem::LoopRecord) {
+        self.loop_records
+            .lock()
+            .expect("MockFilesystem mutex poisoned")
+            .insert(node.to_path_buf(), record);
     }
 
     /// Set whether copy_tree should fail for a source path
@@ -273,6 +401,16 @@ impl MockFilesystem {
             .insert(path.to_path_buf(), message.to_string());
     }
 
+    /// Configure [`mount_source`](crate::Filesystem::mount_source) to fail
+    /// for `mount_point` with `message`, as the real one fails where the
+    /// mount table cannot be read, while the other mount queries answer.
+    pub fn mock_set_mount_source_error(&self, mount_point: &Path, message: &str) {
+        self.mount_source_errors
+            .lock()
+            .expect("MockFilesystem mutex poisoned")
+            .insert(mount_point.to_path_buf(), message.to_string());
+    }
+
     /// Set the classified process matches returned by
     /// [`Filesystem::nails_process_matches`](crate::Filesystem::nails_process_matches).
     ///
@@ -289,7 +427,9 @@ impl MockFilesystem {
     /// Mark a directory as unreadable, so
     /// [`Filesystem::scan_files_with_pattern`](crate::Filesystem::scan_files_with_pattern)
     /// reports it under [`PatternScan::unreadable`](crate::filesystem::PatternScan::unreadable)
-    /// rather than walking it. Models an `EACCES` on `/tmp/systemd-private-*`.
+    /// rather than walking it, and
+    /// [`Filesystem::list_directory`](crate::Filesystem::list_directory) fails
+    /// on it with `EACCES`. Models an `EACCES` on `/tmp/systemd-private-*`.
     pub fn mock_set_unreadable_dir(&self, dir: &str) {
         self.unreadable_dirs
             .lock()
@@ -334,6 +474,62 @@ impl MockFilesystem {
             .lock()
             .expect("MockFilesystem mutex poisoned");
         contents.insert(path_buf, content.to_string());
+    }
+
+    /// Say whether `path` is the root of a mount, as `mount_root` gives it;
+    /// of a path not set it says nothing, as a kernel before 5.8, and a path
+    /// set as a link is one.
+    pub fn mock_set_mount_root(&self, path: &str, mount_root: bool) {
+        self.mount_roots
+            .lock()
+            .expect("MockFilesystem mutex poisoned")
+            .insert(
+                PathBuf::from(path),
+                Ok(crate::filesystem::MountRoot::Entry(Some(mount_root))),
+            );
+    }
+
+    /// Make `path` an automount point nothing is mounted on, as `mount_root`
+    /// gives it.
+    pub fn mock_set_automount(&self, path: &str) {
+        self.mount_roots
+            .lock()
+            .expect("MockFilesystem mutex poisoned")
+            .insert(
+                PathBuf::from(path),
+                Ok(crate::filesystem::MountRoot::Automount),
+            );
+    }
+
+    /// Make `mount_root` of `path` fail with an error of `kind`, as the
+    /// kernel's `statx` fails with `NotFound` for a path that does not exist.
+    pub fn mock_set_mount_root_error(&self, path: &str, kind: std::io::ErrorKind) {
+        self.mount_roots
+            .lock()
+            .expect("MockFilesystem mutex poisoned")
+            .insert(PathBuf::from(path), Err(kind));
+    }
+
+    /// Set a file that holds `bytes`, which need not be text: what
+    /// `read_file_bytes` and `read_file_range` read, and its size what
+    /// `file_size` gives. A text read of it fails as one of a file that is not
+    /// UTF-8 does.
+    pub fn mock_set_file_bytes(&self, path: &str, bytes: &[u8]) {
+        let path_buf = PathBuf::from(path);
+        {
+            let mut paths = self.paths.lock().expect("MockFilesystem mutex poisoned");
+            let entry = paths.entry(path_buf.clone()).or_default();
+            entry.exists = true;
+            entry.is_directory = false;
+        }
+        self.file_contents
+            .lock()
+            .expect("MockFilesystem mutex poisoned")
+            .remove(&path_buf);
+        self.file_bytes
+            .lock()
+            .expect("MockFilesystem mutex poisoned")
+            .insert(path_buf, bytes.to_vec());
     }
 
     /// Set mock file size for file_size() tests
@@ -438,21 +634,31 @@ impl MockFilesystem {
     /// ```rust
     /// use nails_base::filesystem::{Filesystem, MockFilesystem};
     /// use std::path::Path;
-    /// use chrono::{Duration, Utc};
+    /// use std::time::{Duration, SystemTime};
     ///
     /// let fs = MockFilesystem::new();
-    /// let old_time = Utc::now() - Duration::days(10);
+    /// let old_time = SystemTime::now() - Duration::from_secs(10 * 86_400);
     /// fs.mock_set_modified_time(Path::new("/mnt/hidden/logs/nails.log.8"), old_time);
     ///
     /// // This file will now be considered 10 days old
     /// let modified = fs.modified_time(Path::new("/mnt/hidden/logs/nails.log.8")).unwrap();
     /// ```
-    pub fn mock_set_modified_time(&self, path: &Path, modified_time: DateTime<Utc>) {
+    pub fn mock_set_modified_time(&self, path: &Path, modified_time: std::time::SystemTime) {
         let mut times = self
             .modified_times
             .lock()
             .expect("MockFilesystem mutex poisoned");
         times.insert(path.to_path_buf(), modified_time);
+    }
+
+    /// Set the status change time
+    /// [`Filesystem::change_time`](crate::Filesystem::change_time) reports
+    /// for `path`.
+    pub fn mock_set_change_time(&self, path: &str, changed: std::time::SystemTime) {
+        self.change_times
+            .lock()
+            .expect("MockFilesystem mutex poisoned")
+            .insert(PathBuf::from(path), changed);
     }
 }
 

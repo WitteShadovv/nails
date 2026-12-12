@@ -12,8 +12,8 @@
 //! Every test here runs unprivileged and performs no destructive operation.
 //! `activate`, `deactivate` and `emergency` are only exercised along paths
 //! that refuse before any mount, switch or teardown: the confirmation gate off
-//! a terminal, a config error, or the read-only `--dry-run` alias. A case that
-//! would need root is marked `#[ignore]`, never silently skipped on an
+//! a terminal, a config error, or `--dry-run`, the alias of `check`. A case
+//! that would need root is marked `#[ignore]`, never silently skipped on an
 //! environment variable.
 
 use assert_cmd::prelude::*;
@@ -33,7 +33,7 @@ fn test_version_from_cargo_toml() {
     cmd.arg("--version")
         .assert()
         .success()
-        .stdout(predicates::str::contains("nails 0.3.0-rc.3"));
+        .stdout(predicates::str::contains("nails 0.4.0-rc.1"));
 }
 
 /// Test that --help flag works
@@ -48,17 +48,6 @@ fn test_help_flag() {
         ));
 }
 
-/// Test that activate command accepts --no-preflight flag
-#[test]
-fn test_activate_command_force_flag() {
-    let mut cmd = std::process::Command::new(assert_cmd::cargo::cargo_bin!("nails"));
-    cmd.args(["activate", "--help"])
-        .assert()
-        .success()
-        .stdout(predicates::str::contains("--no-preflight"))
-        .stdout(predicates::str::contains("Skip pre-flight checks"));
-}
-
 /// Test that deactivate command accepts new flags
 #[test]
 fn test_deactivate_command_flags_help() {
@@ -66,11 +55,21 @@ fn test_deactivate_command_flags_help() {
     cmd.args(["deactivate", "--help"])
         .assert()
         .success()
-        .stdout(predicates::str::contains("--poweroff"))
+        // Kept for scripts, hidden: deactivate always powers off.
+        .stdout(predicates::str::contains("--poweroff").not())
         .stdout(predicates::str::contains("--quiet"))
         .stdout(predicates::str::contains("--verbose"))
         .stdout(predicates::str::contains("--json"))
         .stdout(predicates::str::contains("--color <WHEN>"));
+}
+
+/// `deactivate --poweroff` is still accepted, for scripts.
+#[test]
+fn test_deactivate_still_takes_the_hidden_poweroff_flag() {
+    let mut cmd = std::process::Command::new(assert_cmd::cargo::cargo_bin!("nails"));
+    cmd.args(["deactivate", "--poweroff", "--help"])
+        .assert()
+        .success();
 }
 
 /// Test that emergency command accepts new flags
@@ -652,6 +651,77 @@ fn test_verify_command_json_output_reports_present_state_file_status() {
     assert_eq!(state_file_status["state"], "inactive", "{parsed}");
 }
 
+/// `verify --offline` reports on a decoy image: the state file on the hidden
+/// volume, the record of this computer's own session, is no part of it, so
+/// neither the report nor the envelope shows it, even while it says active.
+#[test]
+fn test_verify_offline_leaves_the_hidden_volume_state_file_out() {
+    use std::io::Write;
+
+    let temp_dir = tempfile::tempdir().unwrap();
+    let hidden_root = temp_dir.path().join("hidden-volume");
+    std::fs::create_dir_all(&hidden_root).unwrap();
+    let image_root = temp_dir.path().join("decoy");
+    std::fs::create_dir_all(image_root.join("etc")).unwrap();
+
+    let state_path = hidden_root.join("state.json");
+    std::fs::write(
+        &state_path,
+        r#"{
+  "version": "0.2.0",
+  "state": {"Active": {"activated_at": "2026-01-01T00:00:00Z"}},
+  "config_fingerprint": null,
+  "last_modified": "2026-01-01T00:00:00Z"
+}"#,
+    )
+    .unwrap();
+    let config_path = temp_dir.path().join("nails.toml");
+    let mut config_file = std::fs::File::create(&config_path).unwrap();
+    writeln!(
+        config_file,
+        "hidden_volume_root = \"{}\"\nstate_file_path = \"{}\"",
+        hidden_root.display(),
+        state_path.display(),
+    )
+    .unwrap();
+
+    let run = |json: bool| {
+        let mut command = std::process::Command::new(assert_cmd::cargo::cargo_bin!("nails"));
+        command.args(["--config", config_path.to_str().unwrap()]);
+        if json {
+            command.arg("--json");
+        }
+        let output = command
+            .args([
+                "verify",
+                "--offline",
+                "--root",
+                image_root.to_str().unwrap(),
+            ])
+            .output()
+            .expect("failed to run verify command");
+        let code = output.status.code();
+        let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
+        assert!(
+            code == Some(0) || code == Some(10) || code == Some(11),
+            "unexpected exit code: {code:?}\nstdout={stdout}\nstderr={}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        stdout
+    };
+
+    let human = run(false);
+    assert!(!human.contains("State file status"), "{human}");
+    assert!(!human.contains(state_path.to_str().unwrap()), "{human}");
+
+    let parsed: serde_json::Value = serde_json::from_str(run(true).trim()).unwrap();
+    assert_eq!(
+        parsed["data"]["state_file_status"],
+        serde_json::json!({"kind": "not_checked"}),
+        "{parsed}"
+    );
+}
+
 #[test]
 fn test_activate_off_tty_without_yes_refuses_before_real_ops() {
     use std::io::Write;
@@ -862,50 +932,15 @@ fn test_activate_dry_run_is_a_thin_alias_for_check() {
 }
 
 #[test]
-fn test_doctor_alias_runs_the_check_command() {
-    use std::io::Write;
-
-    let temp_dir = tempfile::tempdir().unwrap();
-    let hidden_root = temp_dir.path().join("hidden-volume");
-    std::fs::create_dir_all(&hidden_root).unwrap();
-
-    let mut config_file = tempfile::NamedTempFile::new().unwrap();
-    writeln!(
-        config_file,
-        "hidden_volume_root = \"{}\"",
-        hidden_root.display()
-    )
-    .unwrap();
-
-    std::process::Command::new(assert_cmd::cargo::cargo_bin!("nails"))
-        .args([
-            "--config",
-            config_file.path().to_str().unwrap(),
-            "doctor",
-            "--overlay-only",
-            "--ascii",
-        ])
-        .assert()
-        .failure()
-        .code(4)
-        .stdout(predicates::str::contains("NAILS Readiness Check"));
-}
-
-#[test]
 fn test_activate_fails_closed_on_invalid_config() {
     let config_file = create_invalid_config_file();
 
     let mut cmd = std::process::Command::new(assert_cmd::cargo::cargo_bin!("nails"));
-    cmd.args([
-        "--config",
-        config_file.path().to_str().unwrap(),
-        "activate",
-        "--no-preflight",
-    ])
-    .assert()
-    .failure()
-    .code(3)
-    .stderr(predicates::str::contains("invalid config"));
+    cmd.args(["--config", config_file.path().to_str().unwrap(), "activate"])
+        .assert()
+        .failure()
+        .code(3)
+        .stderr(predicates::str::contains("invalid config"));
 }
 
 /// `activate --help` explains the soft-reboot and the logout.
@@ -920,14 +955,16 @@ fn test_activate_help_explains_the_soft_reboot() {
         .stdout(predicates::str::contains("--yes"));
 }
 
-/// `deactivate --help` states that it soft-reboots back to the decoy.
+/// `deactivate --help` states that it powers off, and promises no return.
 #[test]
-fn test_deactivate_help_mentions_the_soft_reboot() {
+fn test_deactivate_help_says_it_powers_off() {
     let mut cmd = std::process::Command::new(assert_cmd::cargo::cargo_bin!("nails"));
     cmd.args(["deactivate", "--help"])
         .assert()
         .success()
-        .stdout(predicates::str::contains("soft-reboots"));
+        .stdout(predicates::str::contains("powers the machine off"))
+        .stdout(predicates::str::contains("never goes"))
+        .stdout(predicates::str::contains("login screen").not());
 }
 
 /// Test that --config flag is accepted globally
@@ -1001,8 +1038,8 @@ fn test_activate_flags_parse_and_still_refuse_off_terminal() {
         .code(2);
 }
 
-/// `activate --dry-run --json` is a read-only alias for `check`: it emits one
-/// parseable JSON document and never touches the system.
+/// `activate --dry-run --json` is an alias for `check`: it emits one parseable
+/// JSON document, the envelope of `check`.
 #[test]
 fn test_activate_dry_run_json_is_parseable() {
     let config = create_test_config_file("/tmp/nails-contract-volume");
@@ -1017,7 +1054,7 @@ fn test_activate_dry_run_json_is_parseable() {
         .output()
         .expect("run nails activate --dry-run --json");
     let value = parse_json_tail(&output);
-    // --dry-run defers to the read-only `check` command, so the envelope is its.
+    // --dry-run defers to the `check` command, so the envelope is its.
     assert_eq!(value["command"], "check");
     assert!(
         value.get("ok").is_some(),
@@ -1216,10 +1253,14 @@ fn test_explicit_config_missing_fails() {
 
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert_eq!(output.status.code(), Some(3), "stderr={stderr}");
+    let binary = std::fs::canonicalize(assert_cmd::cargo::cargo_bin!("nails")).unwrap();
     assert_eq!(
         stderr.trim(),
-        "error: config file not found: /nonexistent/path/nails.toml \
-         (run `nails init <root>` or pass --config)",
+        format!(
+            "error: config file not found: /nonexistent/path/nails.toml (run `{}` or pass \
+             --config)",
+            nails_core::next_step::sudo_line_with(&binary, nails_core::next_step::NextStep::Init)
+        ),
         "exactly one error line"
     );
 }

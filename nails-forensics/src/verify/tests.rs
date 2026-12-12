@@ -31,6 +31,14 @@ fn overlay_verifier(mountinfo: &str) -> (MockFilesystem, Verifier<MockFilesystem
     (fs, verifier)
 }
 
+/// Make `root` in `fs` the mount point of a decoy image: a folder that holds
+/// the image's `/etc`. An offline scan refuses a root without one.
+#[cfg(test)]
+fn decoy_image(fs: &MockFilesystem, root: &str) {
+    fs.mock_set_path_type(root, PathKind::Dir);
+    fs.mock_set_path_type(&format!("{root}/etc"), PathKind::Dir);
+}
+
 /// The captured scene's hidden root (`/fixture/mnt/hidden root`, printed with
 /// `\040`) is backed by `/dev/mapper/vault`: that open mapper is the hidden
 /// volume's own, reported at Info, not as a foreign second volume.
@@ -188,6 +196,10 @@ fn test_comprehensive_scan_with_all_check_types() {
 #[test]
 fn test_clean_system_returns_secure() {
     let fs = MockFilesystem::new();
+    fs.mock_add_file(
+        "/proc/self/mountinfo",
+        "1 0 8:1 / / rw,relatime - ext4 /dev/vda1 rw\n",
+    );
     let verifier = Verifier::new(fs);
 
     let result = verifier.run(false).unwrap();
@@ -332,6 +344,7 @@ fn test_offline_scan_finds_planted_indicator_and_skips_live_checks() {
 
     // A read-only decoy image mounted at /mnt/decoy with a leftover /run/nails.
     let fs = MockFilesystem::new();
+    decoy_image(&fs, "/mnt/decoy");
     fs.mock_set_path_exists("/mnt/decoy/run/nails", true);
     // A live NAILS process and a hidden-volume overlay that an offline scan must
     // ignore: they describe the machine running verify, not the image.
@@ -530,6 +543,10 @@ fn test_ac9_clean_system_secure_message_exit_0() {
     // When no overlays mounted, no artifacts found
     // Then output "SECURE", exit code 0
     let fs = MockFilesystem::new();
+    fs.mock_add_file(
+        "/proc/self/mountinfo",
+        "1 0 8:1 / / rw,relatime - ext4 /dev/vda1 rw\n",
+    );
     let verifier = Verifier::new(fs);
 
     let result = verifier.run(false).unwrap();
@@ -1112,6 +1129,185 @@ fn test_block_device_scan_flags_foreign_crypt_and_reports_own_as_info() {
     assert!(foreign_loop.message.contains("other.img"));
 }
 
+/// A hidden volume in a LUKS file container, as `cryptsetup open` attaches
+/// one: the mapping `data` (dm-0) reads from the loop device loop0 over the
+/// container file, which sysfs shows in dm-0's `slaves/`. loop1 is a second
+/// loop device over another file. Each device's directory is under
+/// `/sys/block`, and each `slaves/` entry is a link to one of them.
+fn luks_file_container_fs(
+    slave: &str,
+    slave_target: &str,
+) -> (MockFilesystem, crate::config::Config) {
+    use crate::Filesystem;
+    use crate::config::Config;
+    use std::path::{Path, PathBuf};
+
+    let fs = MockFilesystem::new();
+    let config = Config {
+        hidden_volume_root: PathBuf::from("/mnt/data"),
+        ..Config::default()
+    };
+    fs.mock_set_file_content(
+        "/proc/self/mountinfo",
+        "36 35 254:0 / /mnt/data rw,relatime shared:1 - ext4 /dev/mapper/data rw\n",
+    );
+    fs.mock_set_directory_contents(
+        Path::new("/sys/block"),
+        vec![
+            PathBuf::from("/sys/block/dm-0"),
+            PathBuf::from("/sys/block/loop0"),
+            PathBuf::from("/sys/block/loop1"),
+        ],
+    );
+    fs.mock_set_file_content("/sys/block/dm-0/dev", "254:0\n");
+    fs.mock_set_file_content("/sys/block/dm-0/dm/uuid", "CRYPT-LUKS2-abc-data\n");
+    fs.mock_set_file_content("/sys/block/dm-0/dm/name", "data\n");
+    let link = format!("/sys/block/dm-0/slaves/{slave}");
+    fs.create_symlink(Path::new(slave_target), Path::new(&link))
+        .unwrap();
+    fs.mock_set_directory_contents(
+        Path::new("/sys/block/dm-0/slaves"),
+        vec![PathBuf::from(link)],
+    );
+    fs.mock_set_file_content("/sys/block/loop0/dev", "7:0\n");
+    fs.mock_set_file_content("/sys/block/loop0/loop/backing_file", "/run/blk/data.img\n");
+    fs.mock_set_file_content("/sys/block/loop1/dev", "7:1\n");
+    fs.mock_set_file_content("/sys/block/loop1/loop/backing_file", "/data.img\n");
+    (fs, config)
+}
+
+fn block_device_findings(result: &VerifyResult) -> Vec<&Finding> {
+    result
+        .findings
+        .iter()
+        .filter(|f| f.category == "block-device")
+        .collect()
+}
+
+#[test]
+fn test_block_device_scan_counts_the_loop_under_the_own_mapper_as_own() {
+    let (fs, config) = luks_file_container_fs("loop0", "/sys/block/loop0");
+    let verifier = Verifier::with_config(fs, config, None, StateFileStatus::NotChecked);
+    let result = verifier.run(false).unwrap();
+    let block = block_device_findings(&result);
+    assert_eq!(block.len(), 3, "{block:?}");
+
+    // The loop device the mapping reads from backs the hidden volume as the
+    // mapping does: Info, with the same advice to close it.
+    let own_loop = block
+        .iter()
+        .find(|f| f.message.contains("/dev/loop0"))
+        .expect("the container's loop device is reported");
+    assert_eq!(own_loop.severity, Severity::Info, "{own_loop:?}");
+    assert_eq!(
+        own_loop.message,
+        "Open loop device backing the hidden volume: /run/blk/data.img (/dev/loop0)"
+    );
+    let own_mapper = block
+        .iter()
+        .find(|f| f.message.contains("/dev/mapper/data"))
+        .expect("the mapping is reported");
+    assert_eq!(own_mapper.severity, Severity::Info, "{own_mapper:?}");
+
+    // A loop device no device of the hidden volume reads from still warns.
+    let other = block
+        .iter()
+        .find(|f| f.message.contains("/dev/loop1"))
+        .expect("the other loop device is reported");
+    assert_eq!(other.severity, Severity::Warn, "{other:?}");
+    assert_eq!(
+        other.message,
+        "Open loop device not backing the hidden volume: /data.img (/dev/loop1)"
+    );
+}
+
+#[test]
+fn test_decoy_scoped_baseline_leaves_out_the_loop_under_the_own_mapper() {
+    let (fs, config) = luks_file_container_fs("loop0", "/sys/block/loop0");
+    let verifier =
+        Verifier::with_config(fs, config, None, StateFileStatus::NotChecked).scoped_to_decoy();
+    let result = verifier.run(false).unwrap();
+    let block = block_device_findings(&result);
+    // Only the other loop device is left: the mapping and the loop device it
+    // reads from are attached on purpose for the activation.
+    assert_eq!(block.len(), 1, "{block:?}");
+    assert!(block[0].message.contains("/dev/loop1"), "{block:?}");
+    assert_eq!(block[0].severity, Severity::Warn);
+}
+
+#[test]
+fn test_block_device_scan_counts_the_disk_of_a_partition_under_the_own_mapper() {
+    // The mapping reads from the first partition of loop0 (`losetup -P`), and
+    // `/sys/block` lists the loop device, not its partition.
+    let (fs, config) = luks_file_container_fs("loop0p1", "/sys/block/loop0/loop0p1");
+    fs.mock_set_file_content("/sys/block/loop0/loop0p1/dev", "259:0\n");
+    fs.mock_set_file_content("/sys/block/loop0/loop0p1/partition", "1\n");
+    let verifier = Verifier::with_config(fs, config, None, StateFileStatus::NotChecked);
+    let result = verifier.run(false).unwrap();
+    let block = block_device_findings(&result);
+    let own_loop = block
+        .iter()
+        .find(|f| f.message.contains("/dev/loop0"))
+        .expect("the partitioned loop device is reported");
+    assert_eq!(own_loop.severity, Severity::Info, "{own_loop:?}");
+    let other = block
+        .iter()
+        .find(|f| f.message.contains("/dev/loop1"))
+        .expect("the other loop device is reported");
+    assert_eq!(other.severity, Severity::Warn, "{other:?}");
+}
+
+#[test]
+fn test_block_device_scan_counts_a_mapper_below_the_mounted_one_as_own() {
+    use crate::Filesystem;
+    use std::path::{Path, PathBuf};
+
+    // An LVM volume (dm-1) on the container's mapping (dm-0), mounted at the
+    // hidden root: the crypt mapping is below the mounted device, named by no
+    // mount, and still the hidden volume's.
+    let (fs, config) = luks_file_container_fs("loop0", "/sys/block/loop0");
+    fs.mock_set_file_content(
+        "/proc/self/mountinfo",
+        "36 35 254:1 / /mnt/data rw,relatime shared:1 - ext4 /dev/mapper/vg-hidden rw\n",
+    );
+    fs.mock_set_directory_contents(
+        Path::new("/sys/block"),
+        vec![
+            PathBuf::from("/sys/block/dm-0"),
+            PathBuf::from("/sys/block/dm-1"),
+            PathBuf::from("/sys/block/loop0"),
+            PathBuf::from("/sys/block/loop1"),
+        ],
+    );
+    fs.mock_set_file_content("/sys/block/dm-1/dev", "254:1\n");
+    fs.mock_set_file_content("/sys/block/dm-1/dm/uuid", "LVM-abcdef\n");
+    fs.mock_set_file_content("/sys/block/dm-1/dm/name", "vg-hidden\n");
+    fs.create_symlink(
+        Path::new("/sys/block/dm-0"),
+        Path::new("/sys/block/dm-1/slaves/dm-0"),
+    )
+    .unwrap();
+    fs.mock_set_directory_contents(
+        Path::new("/sys/block/dm-1/slaves"),
+        vec![PathBuf::from("/sys/block/dm-1/slaves/dm-0")],
+    );
+    let verifier = Verifier::with_config(fs, config, None, StateFileStatus::NotChecked);
+    let result = verifier.run(false).unwrap();
+    let block = block_device_findings(&result);
+    for own in ["/dev/mapper/data", "/dev/loop0"] {
+        let finding = block
+            .iter()
+            .find(|f| f.message.contains(own))
+            .unwrap_or_else(|| panic!("{own} is reported: {block:?}"));
+        assert_eq!(finding.severity, Severity::Info, "{finding:?}");
+    }
+    let other = block
+        .iter()
+        .find(|f| f.message.contains("/dev/loop1"))
+        .expect("the other loop device is reported");
+    assert_eq!(other.severity, Severity::Warn, "{other:?}");
+}
+
 // ========================================================================
 // Config-Aware and State-Aware Verification Tests
 // ========================================================================
@@ -1591,7 +1787,15 @@ fn deep_scan_unreadable_journal_is_reported_as_not_checked() {
 fn offline_scan_never_searches_the_journal() {
     // An offline image scan has no live journald; the reader must be untouched.
     let reader = FakeJournalReader::unreadable("must not be called offline");
-    let verifier = journal_verifier(reader).offline_under(std::path::PathBuf::from("/mnt/image"));
+    let fs = MockFilesystem::new();
+    decoy_image(&fs, "/mnt/image");
+    let config = crate::config::Config {
+        hidden_volume_root: std::path::PathBuf::from("/mnt/hidden"),
+        ..crate::config::Config::default()
+    };
+    let verifier = Verifier::with_config(fs, config, None, StateFileStatus::NotChecked)
+        .with_journal_reader(Box::new(reader))
+        .offline_under(std::path::PathBuf::from("/mnt/image"));
     let result = verifier.run(true).unwrap();
 
     assert!(result.findings.iter().all(|f| f.category != "journal"));
@@ -1602,16 +1806,28 @@ fn session_leftovers_are_critical_on_the_decoy() {
     let (fs, verifier) = overlay_verifier(&nextroot_line());
     fs.mock_set_path_exists("/run/overlay-runtime/plan.json", true);
     fs.mock_set_path_exists(
-        "/run/systemd/system/systemd-soft-reboot.service.d/50-overlay-runtime.conf",
+        "/run/systemd/system.control/systemd-soft-reboot.service",
         true,
     );
     fs.mock_set_path_exists("/run/systemd/system", true);
     fs.mock_set_path_type("/run/systemd/system", PathKind::Dir);
     fs.mock_set_directory_contents(
         std::path::Path::new("/run/systemd/system"),
-        vec![std::path::PathBuf::from(
-            "/run/systemd/system/overlay-runtime-monitor.service",
-        )],
+        vec![
+            std::path::PathBuf::from("/run/systemd/system/overlay-runtime-monitor.service"),
+            std::path::PathBuf::from("/run/systemd/system/mnt-data-root-decoy-.mount.d"),
+            std::path::PathBuf::from("/run/systemd/system/home-.mount.d"),
+        ],
+    );
+    // The drop-in that quieted the carried filesystems' mount units, and one
+    // of the same name with other content, which is not the session's.
+    fs.mock_add_file(
+        "/run/systemd/system/mnt-data-root-decoy-.mount.d/zz-overlay-runtime.conf",
+        "[Mount]\nLogLevelMax=notice\n",
+    );
+    fs.mock_add_file(
+        "/run/systemd/system/home-.mount.d/zz-overlay-runtime.conf",
+        "[Mount]\nLogLevelMax=debug\n",
     );
     let result = verifier.run(false).unwrap();
     let session: Vec<_> = result
@@ -1619,10 +1835,76 @@ fn session_leftovers_are_critical_on_the_decoy() {
         .iter()
         .filter(|f| f.category == "session")
         .collect();
-    assert_eq!(session.len(), 4, "{session:?}");
+    assert_eq!(session.len(), 5, "{session:?}");
+    assert!(
+        session.iter().any(|f| f.message.starts_with(
+            "the session's runtime guard \
+             /run/systemd/system/mnt-data-root-decoy-.mount.d/zz-overlay-runtime.conf is left"
+        )),
+        "{session:?}"
+    );
     assert!(session.iter().all(|f| f.severity == Severity::Critical));
     assert!(session.iter().all(|f| f.fix_guidance.is_some()));
     assert_eq!(result.status, VerifyStatus::Critical);
+}
+
+/// The timeout guard left on the decoy makes its next hung soft-reboot power
+/// off instead of switching by force: a session leftover like the others.
+#[test]
+fn a_timeout_guard_left_on_the_decoy_is_critical() {
+    let (fs, verifier) = overlay_verifier("");
+    let guard = "/run/systemd/system/soft-reboot.target.d/zz-overlay-runtime.conf";
+    fs.mock_set_path_exists(guard, true);
+    let result = verifier.run(false).unwrap();
+    let session: Vec<_> = result
+        .findings
+        .iter()
+        .filter(|f| f.category == "session")
+        .collect();
+    assert_eq!(session.len(), 1, "{session:?}");
+    assert_eq!(
+        session[0].message,
+        format!(
+            "the session's runtime guard {guard} is left: soft-reboot.target runs changed \
+             until the next boot"
+        )
+    );
+    assert_eq!(session[0].severity, Severity::Critical);
+    assert!(session[0].fix_guidance.is_some());
+}
+
+#[test]
+fn a_skip_drop_in_left_on_the_decoy_is_critical() {
+    use nails_teardown::whole_root::skips::{SKIP_DROPIN_NAME, SKIP_TEXT};
+    let (fs, verifier) = overlay_verifier("");
+    // The skip of a decoy disk's mount, and the administrator's own drop-in
+    // of that name for another unit, which is no skip.
+    let dir = std::path::Path::new("/run/systemd/system");
+    fs.mock_set_path_exists(dir.to_str().unwrap(), true);
+    fs.mock_set_path_type(dir.to_str().unwrap(), PathKind::Dir);
+    let skipped = dir.join("srv-data.mount.d");
+    let own = dir.join("nginx.service.d");
+    fs.mock_set_directory_contents(dir, vec![skipped.clone(), own.clone()]);
+    fs.mock_set_file_content(skipped.join(SKIP_DROPIN_NAME).to_str().unwrap(), SKIP_TEXT);
+    fs.mock_set_file_content(
+        own.join(SKIP_DROPIN_NAME).to_str().unwrap(),
+        "[Service]\nRestart=always\n",
+    );
+    let result = verifier.run(false).unwrap();
+    let findings: Vec<_> = result
+        .findings
+        .iter()
+        .filter(|f| f.category == "session")
+        .collect();
+    assert_eq!(findings.len(), 1, "{findings:?}");
+    assert_eq!(findings[0].severity, Severity::Critical);
+    assert!(
+        findings[0]
+            .message
+            .contains("srv-data.mount is skipped whenever it starts"),
+        "{findings:?}"
+    );
+    assert!(findings[0].fix_guidance.is_some());
 }
 
 #[test]
@@ -1657,5 +1939,101 @@ fn a_runtime_mask_left_on_the_decoy_only_warns() {
             .message
             .contains("systemd-boot-random-seed.service is masked at runtime"),
         "{findings:?}"
+    );
+}
+
+#[test]
+fn a_generator_mask_left_on_the_decoy_only_warns() {
+    let (fs, verifier) = overlay_verifier("");
+    // The GPT auto-generator's mask in the runtime generator directory, where
+    // the entry writes it, beside a generator of the administrator's own,
+    // which is no mask.
+    let dir = std::path::Path::new("/run/systemd/system-generators");
+    fs.mock_set_path_exists(dir.to_str().unwrap(), true);
+    fs.mock_set_path_type(dir.to_str().unwrap(), PathKind::Dir);
+    let mask = dir.join("systemd-gpt-auto-generator");
+    let own = dir.join("local-generator");
+    fs.mock_set_directory_contents(dir, vec![mask.clone(), own.clone()]);
+    crate::Filesystem::create_symlink(&fs, std::path::Path::new("/dev/null"), &mask).unwrap();
+    fs.mock_set_is_symlink(mask.to_str().unwrap(), true);
+    fs.mock_set_path_exists(own.to_str().unwrap(), true);
+    let result = verifier.run(false).unwrap();
+    let findings: Vec<_> = result
+        .findings
+        .iter()
+        .filter(|f| f.category == "session")
+        .collect();
+    assert_eq!(findings.len(), 1, "{findings:?}");
+    assert_eq!(findings[0].severity, Severity::Warn);
+    assert!(
+        findings[0].message.contains(
+            "systemd-gpt-auto-generator is masked at runtime \
+             (/run/systemd/system-generators/systemd-gpt-auto-generator)"
+        ),
+        "{findings:?}"
+    );
+    assert!(findings[0].fix_guidance.is_some());
+}
+
+/// A Debian 13 host as detection reads it.
+fn debian_host() -> MockFilesystem {
+    let fs = MockFilesystem::new();
+    fs.mock_add_file("/etc/os-release", "ID=debian\nVERSION_ID=\"13\"\n");
+    fs.mock_add_file("/proc/1/comm", "systemd");
+    fs
+}
+
+/// A host detection refuses runs no drift scanner, a host whose markers
+/// cannot be looked up among them, and the run says so with why: a clean
+/// result never hides a drift scan that did not run.
+#[test]
+fn drift_scanners_that_do_not_run_are_named_as_not_checked() {
+    let fs = debian_host();
+    fs.mock_set_lookup_error("/run/ostree-booted", std::io::ErrorKind::PermissionDenied);
+    let result = Verifier::new(fs).run(false).unwrap();
+    assert!(
+        result.areas_not_checked.iter().any(|area| area
+            == "platform drift scanners (not run on a host NAILS refuses: NAILS cannot tell \
+                whether this host boots an ostree image: /run/ostree-booted: Mock: the lookup \
+                fails here)"),
+        "{:?}",
+        result.areas_not_checked
+    );
+}
+
+/// A package database the drift scanner cannot look up made the scanner
+/// fail, and its whole scan was dropped. It is a warning that verify cannot
+/// tell whether the database drifted, never dropped, and the run warns.
+#[test]
+fn a_drift_database_verify_cannot_look_up_is_a_warning() {
+    let fs = debian_host();
+    fs.mock_set_lookup_error("/var/lib/dpkg/status", std::io::ErrorKind::PermissionDenied);
+    let config = crate::config::Config {
+        hidden_volume_root: std::path::PathBuf::from("/mnt/hidden"),
+        ..crate::config::Config::default()
+    };
+    let result = Verifier::with_config(fs, config, None, StateFileStatus::NotChecked)
+        .run(false)
+        .unwrap();
+    let drift: Vec<&Finding> = result
+        .findings
+        .iter()
+        .filter(|f| f.category == "package-drift")
+        .collect();
+    assert_eq!(drift.len(), 1, "{:#?}", result.findings);
+    assert_eq!(drift[0].severity, Severity::Warn);
+    assert_eq!(
+        drift[0].message,
+        "Could not tell whether the dpkg installed-package database changed since activation \
+         (/var/lib/dpkg/status): Mock: the lookup fails here"
+    );
+    assert_eq!(result.status, VerifyStatus::Warning);
+    assert!(
+        !result
+            .areas_not_checked
+            .iter()
+            .any(|area| area.starts_with("platform drift scanners")),
+        "{:?}",
+        result.areas_not_checked
     );
 }

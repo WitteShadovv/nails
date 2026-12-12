@@ -9,6 +9,7 @@
 use super::super::{CheckResult, PreFlightCheck};
 use crate::{Filesystem, Result};
 use std::os::unix::fs::MetadataExt;
+use std::path::Path;
 
 /// Identity of a mount namespace: the `(st_dev, st_ino)` of its `nsfs` node.
 ///
@@ -85,11 +86,16 @@ fn namespaces_match(self_ns: NamespaceId, init_ns: NamespaceId) -> bool {
 /// ```
 ///
 /// Any mount whose mount point is `/` and whose optional fields include a token
-/// starting with `shared:` means the root is shared-propagation.
-pub(crate) fn root_has_shared_propagation(mountinfo: &str) -> bool {
-    for line in mountinfo.lines() {
-        let tokens: Vec<&str> = line.split(' ').filter(|t| !t.is_empty()).collect();
-        let Some(sep) = tokens.iter().position(|&t| t == "-") else {
+/// starting with `shared:` means the root is shared-propagation. The table is
+/// read as bytes, so a line whose fields are not valid UTF-8 is read as any
+/// other.
+pub(crate) fn root_has_shared_propagation(mountinfo: &(impl AsRef<[u8]> + ?Sized)) -> bool {
+    for line in mountinfo.as_ref().split(|&b| b == b'\n') {
+        let tokens: Vec<&[u8]> = line
+            .split(|&b| b == b' ')
+            .filter(|t| !t.is_empty())
+            .collect();
+        let Some(sep) = tokens.iter().position(|&t| t == b"-") else {
             continue;
         };
         // Below the separator there must be at least id..opts (indices 0..=5).
@@ -97,10 +103,10 @@ pub(crate) fn root_has_shared_propagation(mountinfo: &str) -> bool {
             continue;
         }
         // The mount point is a fixed position; `/` is never octal-escaped.
-        if tokens[4] != "/" {
+        if tokens[4] != b"/" {
             continue;
         }
-        if tokens[6..sep].iter().any(|t| t.starts_with("shared:")) {
+        if tokens[6..sep].iter().any(|t| t.starts_with(b"shared:")) {
             return true;
         }
     }
@@ -163,31 +169,37 @@ impl<F: Filesystem> PreFlightCheck<F> for MountNamespaceCheck {
             ));
         }
 
-        // Fail-closed: without the mount table we cannot confirm propagation.
-        let mountinfo = match std::fs::read_to_string(MOUNTINFO) {
-            Ok(content) => content,
-            Err(e) => {
-                return Ok(CheckResult::fail(format!(
-                    "Cannot read {MOUNTINFO} to verify root mount propagation ({e}). \
-                     Run activation as root from a host shell."
-                )));
-            }
-        };
+        Ok(propagation_at(Path::new(MOUNTINFO)))
+    }
+}
 
-        if !root_has_shared_propagation(&mountinfo) {
-            return Ok(CheckResult::fail(
-                "The root mount `/` does not have shared propagation, so overlay mounts would \
-                 not reach the rest of the system. Make `/` shared (`mount --make-rshared /`) \
-                 and run activation from a host root shell - not under `unshare -m` or a service \
-                 with MountFlags=private."
-                    .to_string(),
+/// Whether the mount table at `path` (`/proc/self/mountinfo`) shows the root
+/// mount with shared propagation, read byte for byte: a mount whose fields
+/// are not valid UTF-8 is read as any other. Fail-closed: without the mount
+/// table propagation cannot be confirmed.
+fn propagation_at(path: &Path) -> CheckResult {
+    let mountinfo = match std::fs::read(path) {
+        Ok(content) => content,
+        Err(e) => {
+            return CheckResult::fail(format!(
+                "Cannot read {} to verify root mount propagation ({e}). \
+                 Run activation as root from a host shell.",
+                path.display()
             ));
         }
+    };
 
-        Ok(CheckResult::Pass(
-            "Running in PID 1's mount namespace with shared root propagation".into(),
-        ))
+    if !root_has_shared_propagation(&mountinfo) {
+        return CheckResult::fail(
+            "The root mount `/` does not have shared propagation, so overlay mounts would \
+             not reach the rest of the system. Make `/` shared (`mount --make-rshared /`) \
+             and run activation from a host root shell - not under `unshare -m` or a service \
+             with MountFlags=private."
+                .to_string(),
+        );
     }
+
+    CheckResult::Pass("Running in PID 1's mount namespace with shared root propagation".into())
 }
 
 #[cfg(test)]
@@ -271,6 +283,37 @@ mod tests {
         );
         // The one well-formed shared `/` line still decides the result.
         assert!(root_has_shared_propagation(mountinfo));
+    }
+
+    /// A mount whose fields are not valid UTF-8 failed the read before, and
+    /// the check refused: the table is read as bytes now.
+    #[test]
+    fn a_line_that_is_not_utf8_does_not_hide_the_root() {
+        let mountinfo: &[u8] = b"23 28 0:21 / / rw,relatime shared:2 - ext4 /dev/sda1 rw\n\
+            30 23 0:30 / /run/a\xff rw shared:3 - tmpfs t\xfe rw,size=1\xfd\n";
+        assert!(root_has_shared_propagation(mountinfo));
+        assert!(!root_has_shared_propagation(
+            b"23 28 0:21 / / rw - ext4 /dev/\xff rw\n"
+        ));
+    }
+
+    /// The check reads the table byte for byte: a mount whose path is not
+    /// valid UTF-8 failed a read as text before, and the check refused. A
+    /// table that cannot be read still fails it.
+    #[test]
+    fn the_check_reads_a_table_with_a_byte_that_is_not_utf8() {
+        let dir = tempfile::tempdir().unwrap();
+        let table = dir.path().join("mountinfo");
+        std::fs::write(
+            &table,
+            b"23 28 0:21 / / rw shared:2 - ext4 /dev/sda1 rw\n30 23 0:30 / /run/a\xff rw - tmpfs t rw\n",
+        )
+        .unwrap();
+        assert!(matches!(propagation_at(&table), CheckResult::Pass(_)));
+        assert!(matches!(
+            propagation_at(&dir.path().join("none")),
+            CheckResult::Fail { .. }
+        ));
     }
 
     #[test]

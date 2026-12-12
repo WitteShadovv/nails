@@ -39,6 +39,7 @@ from pathlib import Path
 QEMU_IMG = os.environ.get("NAILS_QEMU_IMG", "qemu-img")
 FLS = os.environ.get("NAILS_FLS", "fls")
 MMLS = os.environ.get("NAILS_MMLS", "mmls")
+BLKID = os.environ.get("NAILS_BLKID", "blkid")
 ICAT = os.environ.get("NAILS_ICAT", "icat")
 DEBUGFS = os.environ.get("NAILS_DEBUGFS", "debugfs")
 JOURNALCTL = os.environ.get("NAILS_JOURNALCTL", "journalctl")
@@ -305,36 +306,131 @@ def snapshot(
     return raw
 
 
-_MMLS_LINUX = re.compile(
-    r"^\s*\d+:\s+\S+\s+(?P<start>\d+)\s+\d+\s+\d+\s+(?P<desc>.+?)\s*$"
+# A partition row of ``mmls`` output: its slot column holds a partition number
+# (``000`` in a GPT, ``000:001`` in an MBR), where a meta entry or an
+# unallocated gap holds a word or dashes.
+_MMLS_PARTITION = re.compile(
+    r"^\s*\d+:\s+\d+(?::\d+)?\s+(?P<start>\d+)\s+\d+\s+(?P<length>\d+)(?:\s|$)"
 )
+_MMLS_UNITS = re.compile(r"^Units are in (?P<unit>\d+)-byte sectors")
+# The filesystems the scans can carve (``debugfs``).
+_EXT_TYPES = frozenset({"ext2", "ext3", "ext4"})
+# What ``blkid`` finds in a partition that never holds the root filesystem: an
+# EFI system partition and swap. Any other filesystem or volume it finds
+# (btrfs, xfs, f2fs, bcachefs, an encrypted or LVM volume) can be the root.
+_NOT_ROOT_TYPES = frozenset({"vfat", "swap"})
+# blkid(8)'s exit statuses: 2 when it finds nothing, 8 when its low-level probe
+# is ambivalent, finding more than one filesystem or volume signature.
+_BLKID_NOTHING_FOUND = 2
+_BLKID_AMBIVALENT = 8
+
+
+def _fs_type(
+    image: str | os.PathLike[str], window: tuple[int, int] | None = None
+) -> str:
+    """The filesystem or volume type ``blkid`` finds in the image, or in the
+    ``(start, size)`` byte window of one of its partitions; ``""`` when it finds
+    none.
+
+    ``blkid`` honours an offset and a size only in its low-level mode (``-p``),
+    which probes the superblock itself rather than a cache. It exits 2 when it
+    finds nothing there. Any other failure raises rather than reading as
+    nothing found: above all an ambivalent probe (exit 8), which finds more
+    than one signature where it looks and cannot tell which one is in use, so
+    that place may hold the root.
+    """
+    cmd = [BLKID, "-p", "-o", "value", "-s", "TYPE"]
+    where = "in the image"
+    if window is not None:
+        start, size = window
+        cmd += ["-O", str(start), "-S", str(size)]
+        where = f"in the partition at byte {start}"
+    cmd.append(str(image))
+    try:
+        return _run(cmd).stdout.strip()
+    except subprocess.CalledProcessError as failed:
+        if failed.returncode == _BLKID_NOTHING_FOUND:
+            return ""
+        if failed.returncode == _BLKID_AMBIVALENT:
+            raise RuntimeError(
+                f"{image}: blkid finds more than one filesystem or volume "
+                f"signature {where} and cannot tell which one is in use (an "
+                "ambivalent probe), so it may hold the root; scan the root "
+                "filesystem's own image instead"
+            ) from None
+        raise RuntimeError(
+            f"{image}: blkid could not probe {where} (exit "
+            f"{failed.returncode}): {(failed.stderr or '').strip()}"
+        ) from None
 
 
 def partition_offset(image: str | os.PathLike[str]) -> int:
-    """Sector offset of the largest Linux filesystem partition, or 0.
+    """Offset of the image's ext{2,3,4} root filesystem in 512-byte sectors.
 
-    The root image is a whole GPT disk (ESP plus root), so ``fls`` needs the
-    partition start in sectors. ``mmls`` lists them; the Linux data partition is
-    the one to carve. A single-filesystem image with no partition table yields 0.
+    The scans carve the root with ``debugfs``, which reads ext{2,3,4} only and
+    exits 0 both when it cannot open a filesystem and when a path is missing,
+    so a carve of the wrong filesystem finds nothing and the scan passes. This
+    returns an offset only when it is sure of the root, and raises otherwise.
+
+    A bare filesystem image, in which ``mmls`` finds no partition table, is read
+    whole when ``blkid`` finds ext{2,3,4} in it. A whole-disk image must hold
+    exactly one partition that can be the root, and that one ext{2,3,4}.
+    ``mmls`` lists the partitions, but its descriptions are only their GPT names
+    or MBR types, so ``blkid`` probes each one, and every partition it finds a
+    filesystem or volume in counts, except an EFI system partition (``vfat``)
+    and swap. A separate ``/boot`` next to a btrfs, xfs or encrypted root, or a
+    ``/home`` next to the root, cannot be told apart from the root safely, so
+    such a disk raises. A partition in which ``blkid`` finds nothing (a BIOS
+    boot partition, or one encrypted without a header) is not counted; one
+    whose probe fails otherwise raises, an ambivalent one (more than one
+    signature in it) included, since it may hold the root.
     """
     try:
         proc = _run([MMLS, str(image)])
     except (subprocess.CalledProcessError, FileNotFoundError):
-        return 0
-    best_offset = 0
-    best_start = -1
+        bare = _fs_type(image)
+        if bare in _EXT_TYPES:
+            return 0
+        found = (
+            f"a bare {bare} filesystem" if bare else "no filesystem blkid recognises"
+        )
+        raise RuntimeError(
+            f"{image}: no partition table and {found}; the scans carve only an "
+            "ext2/3/4 root (debugfs)"
+        ) from None
+    unit = 512
+    found_types: list[tuple[str, int]] = []
     for line in proc.stdout.splitlines():
-        match = _MMLS_LINUX.match(line)
+        units = _MMLS_UNITS.match(line)
+        if units:
+            unit = int(units.group("unit"))
+            continue
+        match = _MMLS_PARTITION.match(line)
         if not match:
             continue
-        desc = match.group("desc").lower()
-        if "linux" not in desc and "ext" not in desc:
-            continue
-        start = int(match.group("start"))
-        if start > best_start:
-            best_start = start
-            best_offset = start
-    return best_offset
+        start = int(match.group("start")) * unit
+        fs_type = _fs_type(image, (start, int(match.group("length")) * unit))
+        if fs_type:
+            found_types.append((fs_type, start))
+    roots = [(t, start) for t, start in found_types if t not in _NOT_ROOT_TYPES]
+    if len(roots) == 1 and roots[0][0] in _EXT_TYPES:
+        return roots[0][1] // 512
+    listing = ", ".join(f"{t} at byte {start}" for t, start in found_types)
+    listing = listing or "no filesystem in any partition"
+    if not roots:
+        reason = f"no partition can hold the root ({listing})"
+    elif len(roots) > 1:
+        reason = (
+            f"more than one partition can hold the root ({listing}), and a /boot "
+            "or /home cannot be told apart from it safely; scan the root "
+            "filesystem's own image instead"
+        )
+    else:
+        reason = (
+            f"the root partition holds {roots[0][0]} ({listing}), and the scans "
+            "carve only an ext2/3/4 root (debugfs)"
+        )
+    raise RuntimeError(f"{image}: {reason}")
 
 
 def run_fls(image: str | os.PathLike[str], offset: int | None = None) -> list[FlsEntry]:
@@ -469,14 +565,21 @@ def run_strings_scan(image: str | os.PathLike[str], tokens: Iterable[str]) -> se
     return found
 
 
+def _debugfs_quote(arg: str | os.PathLike[str]) -> str:
+    """One argument of a debugfs request, which debugfs splits on blanks.
+
+    Double quotes keep a path with a space whole; a quote inside is doubled.
+    """
+    return '"' + str(arg).replace('"', '""') + '"'
+
+
 def _rdump(image: str, offset: int, src: str, dest: Path) -> None:
     dest.mkdir(parents=True, exist_ok=True)
-    args = [DEBUGFS]
-    if offset:
-        # debugfs wants a byte offset into the whole-disk image.
-        args += ["-o", str(offset * 512)]
-    args += ["-R", f"rdump {src} {dest}", str(image)]
-    _run(args)
+    # debugfs has no offset option: e2fsprogs opens a filesystem at a byte
+    # offset into a whole-disk image through the "<image>?offset=<bytes>" form.
+    device = f"{image}?offset={offset * 512}" if offset else image
+    request = f"rdump {_debugfs_quote(src)} {_debugfs_quote(dest)}"
+    _run([DEBUGFS, "-R", request, device])
 
 
 def run_journal_scan(
@@ -872,7 +975,10 @@ def run_content_hashes(
 # Paths on an image (fls-relative, no leading slash) that change on their own
 # across a reboot: runtime state under /var, /run and /tmp, the per-boot machine
 # id, resolver config and SSH host keys, and NixOS's /etc activation stamps.
-# Every distribution gets these; a test may pass a wider pattern.
+# Every distribution gets these; a test may pass a wider pattern. Each is
+# anchored at the image root: a var/, run/ or tmp/ further down (a home's own
+# tmp/, a project's var/) is a decoy file like any other, and the Nix store's
+# nix/var/ is reached only through the NixOS entries below.
 _GENERIC_IMAGE_VOLATILE = (
     r"var/|run/|tmp/|etc/machine-id|etc/resolv\.conf|etc/ssh/ssh_host_|"
     r"etc/\.(updated|clean)"
@@ -881,32 +987,30 @@ _GENERIC_IMAGE_VOLATILE = (
 # Extra entries only a NixOS decoy legitimately churns at every boot: the Nix
 # store's own bookkeeping, and the ``bin/sh`` and ``usr/bin/env`` links the
 # NixOS activation replaces (a new inode each time) whenever the decoy's
-# userspace starts -- at a boot and at the soft-reboot back from a hidden
-# session alike, since the way back starts the decoy once more, the same as a
-# reboot would. On an FHS distribution none of these is activation noise: a
-# changed ``/bin/sh`` or a store path that appeared there is a real finding, so
-# they are allowlisted only when the decoy's os-id is NixOS.
+# userspace starts, at every boot (the cold boot after a hidden session's
+# power-off among them). On an FHS distribution none of these is activation noise: a
+# changed ``/bin/sh`` or a Nix database that appeared there is a real finding,
+# so they are allowlisted only when the decoy's os-id is NixOS.
 _NIXOS_IMAGE_VOLATILE = r"nix/var/|nix/store/\.links|bin/sh$|usr/bin/env$"
 
 
-def image_volatile(os_id: str = "nixos") -> re.Pattern[str]:
+def image_volatile(os_id: str) -> re.Pattern[str]:
     """The image-volatile allowlist for a decoy of the given os-id.
 
     Every distribution gets the generic boot-noise paths; a NixOS decoy also
     gets the activation-churn entries, which on any other distribution would
     mask a real change. ``os_id`` is the ``/etc/os-release`` ID (``"nixos"``,
-    ``"debian"``, ``"ubuntu"``, …); the default keeps the historical NixOS
-    behaviour for callers that pass nothing.
+    ``"debian"``, ``"ubuntu"``, …). It has no default: the NixOS list is the
+    widest, and a caller that forgot the argument would get it.
     """
     alternatives = _GENERIC_IMAGE_VOLATILE
     if os_id == "nixos":
         alternatives = f"{alternatives}|{_NIXOS_IMAGE_VOLATILE}"
-    return re.compile(rf"(^|/)({alternatives})")
+    return re.compile(rf"^({alternatives})")
 
 
 #: The NixOS decoy's allowlist, kept as a module constant for the NixOS forensic
-#: tests that reference it directly. Equal to ``image_volatile("nixos")`` and
-#: byte-identical to the pattern these tests have always used.
+#: tests that reference it directly. Equal to ``image_volatile("nixos")``.
 DEFAULT_IMAGE_VOLATILE = image_volatile("nixos")
 
 
@@ -954,14 +1058,14 @@ def mac_diff(
     baseline: ImageState,
     control: ImageState,
     post: ImageState,
-    volatile: re.Pattern[str] = DEFAULT_IMAGE_VOLATILE,
+    volatile: re.Pattern[str],
 ) -> MacDiff:
     """Compare ``control -> post`` (the hidden session's span) with
     ``baseline -> control`` (the same number of plain boots, no session).
 
     A ``(path, field)`` that the control span also changed is boot noise; a
-    path matching ``volatile`` is allowlisted. Whatever is left changed only
-    because of the hidden session.
+    path matching ``volatile`` (the decoy's :func:`image_volatile`) is
+    allowlisted. Whatever is left changed only because of the hidden session.
     """
     control_changes = image_changes(baseline, control)
     control_atime = image_changes(baseline, control, MAC_FIELDS_OBSERVED)
@@ -1000,7 +1104,7 @@ def assert_mac_unchanged(
     baseline: ImageState,
     control: ImageState,
     post: ImageState,
-    volatile: re.Pattern[str] = DEFAULT_IMAGE_VOLATILE,
+    volatile: re.Pattern[str],
     *,
     artifact: str = "mac-diff.txt",
 ) -> MacDiff:

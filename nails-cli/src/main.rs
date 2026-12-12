@@ -11,9 +11,10 @@ use nails::cli::{Cli, Commands, OutputSettings, execute_command};
 
 /// Whether a command may write a log file onto the hidden volume.
 ///
-/// Only the commands that act on an attached hidden volume do. Read-only
-/// commands (`status`, `verify`, `check` and its alias `activate --dry-run`,
-/// `config`, `transition`) and `init` — which
+/// Only the commands that act on an attached hidden volume do. The commands
+/// that keep nothing they write (`status`, `verify`, `check` and its alias
+/// `activate --dry-run`, the `config` views, `transition`), `config set` and
+/// `config unset`, which write the configuration file alone, and `init` — which
 /// runs before the volume holds any NAILS structure — never create a log
 /// directory or file, so running them from the decoy or a download directory
 /// leaves nothing behind there. The attach gate is still the backstop: even a
@@ -21,7 +22,7 @@ use nails::cli::{Cli, Commands, OutputSettings, execute_command};
 fn command_writes_logs(command: &Commands) -> bool {
     match command {
         Commands::Activate(args) => !args.dry_run,
-        Commands::Deactivate(_) | Commands::Emergency(_) | Commands::ResetUpper(_) => true,
+        Commands::Deactivate(_) | Commands::Emergency(_) | Commands::Discard(_) => true,
         // The rehearsal steps act on the attached hidden volume; the status view
         // only reads.
         Commands::Rehearse(args) => !matches!(
@@ -36,6 +37,14 @@ fn main() -> std::process::ExitCode {
     // First, before parsing: no crash from here on may dump core onto the decoy.
     let core_dump_error = nails::cli::disable_core_dumps();
 
+    // A panic exits 1, a code of the exit table, with the one error envelope
+    // under --json, instead of the runtime's 101 with nothing on stdout.
+    nails::cli::exit_code_catching_panics(|| run(core_dump_error))
+}
+
+/// Everything after the core-dump guard: the early paths, parsing, the root
+/// gate, logging and the command itself.
+fn run(core_dump_error: Option<std::io::Error>) -> std::process::ExitCode {
     // The emergency hot path and the soft-reboot transition step run here,
     // before clap, the environment snapshot, the configuration and tracing exist,
     // so a failed hidden volume or an unreadable configuration cannot stop them.
@@ -43,14 +52,28 @@ fn main() -> std::process::ExitCode {
     // step ends the process itself. Any other command line is left untouched.
     nails::cli::early::dispatch();
 
-    let cli = Cli::parse_checked();
-
     // Read the environment exactly once. Every handler receives this snapshot,
     // and it is installed for the leaf helpers (the process runner, the
     // runtime-safety switch) that sit below every handler; nothing else reads
     // the process environment.
     let runtime_env = nails_core::RuntimeEnv::from_process_env();
+
+    // A helper line that pkexec started is held to `helper --stdio` before
+    // clap, whose help and version answers would exit 0.
+    if let Some(status) = nails::cli::main_guard::refuse_helper_line_under_pkexec(&runtime_env) {
+        return status.to_exit_code();
+    }
+
+    let cli = Cli::parse_checked();
     nails_core::runtime_env::install(runtime_env.clone());
+
+    // The window's helper started by pkexec takes no argument but `--stdio`,
+    // refused before anything reads a configuration it could name.
+    if let Some(status) =
+        nails::cli::main_guard::refuse_helper_options_under_pkexec(&cli.command, &runtime_env)
+    {
+        return status.to_exit_code();
+    }
 
     // Resolve verbosity, colour and ASCII once, before anything prints.
     let settings = OutputSettings::detect(&cli.global, &runtime_env);
@@ -89,7 +112,7 @@ mod tests {
 
     #[test]
     fn writing_commands_enable_the_log_file() {
-        use nails::cli::args::ResetUpperArgs;
+        use nails::cli::args::DiscardArgs;
         use std::path::PathBuf;
 
         assert!(command_writes_logs(&Commands::Activate(
@@ -98,9 +121,10 @@ mod tests {
         assert!(command_writes_logs(&Commands::Deactivate(
             Default::default()
         )));
-        assert!(command_writes_logs(&Commands::ResetUpper(ResetUpperArgs {
+        assert!(command_writes_logs(&Commands::Discard(DiscardArgs {
             target: PathBuf::from("/home"),
             yes: true,
+            allow_decoy_storage: false,
         })));
     }
 

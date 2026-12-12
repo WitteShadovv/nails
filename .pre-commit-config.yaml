@@ -9,12 +9,15 @@ repos:
     hooks:
       # Kernel fixtures are verbatim /proc captures (the kernel writes trailing
       # tabs and spaces), the screenshots are generated CLI output, checked
-      # against a fresh generation, and fuzz seeds are inputs byte for byte:
-      # none may be normalised.
+      # against a fresh generation, fuzz seeds are inputs byte for byte, the
+      # released state files are what shipped releases wrote (no final
+      # newline), pinned by their SHA-256, and the apt configuration files
+      # are copied unchanged from the packages that ship them: none may be
+      # normalised.
       - id: trailing-whitespace
-        exclude: ^(nails-base/tests/fixtures/kernel/|docs/assets/screenshots/|fuzz/seeds/)
+        exclude: ^(nails-base/tests/fixtures/kernel/|docs/assets/screenshots/|fuzz/seeds/|nails-base/src/state/golden/released/|nails-base/src/packages/fixtures/apt/)
       - id: end-of-file-fixer
-        exclude: ^(nails-base/tests/fixtures/kernel/|docs/assets/screenshots/|fuzz/seeds/)
+        exclude: ^(nails-base/tests/fixtures/kernel/|docs/assets/screenshots/|fuzz/seeds/|nails-base/src/state/golden/released/|nails-base/src/packages/fixtures/apt/)
       - id: check-yaml
       - id: check-json
       - id: check-toml
@@ -25,12 +28,14 @@ repos:
       - id: check-symlinks
 
   # Secret detection. Fuzz seeds are raw inputs, random tokens among them,
-  # where no allowlist pragma can go.
+  # the status capture is test output copied unedited, with Nix store
+  # hashes in it, and the image table and the package locks are SHA-256
+  # pins in the form fetchurl takes: no allowlist pragma can go in either.
   - repo: https://github.com/Yelp/detect-secrets
     rev: v1.5.0
     hooks:
       - id: detect-secrets
-        exclude: (.*\.lock|^fuzz/seeds/.*|^nails-base/src/state/golden/.*|^nix/distro-tests/images\.json$|^ci/tests/test_distro_images\.py$)$
+        exclude: (.*\.lock|^fuzz/seeds/.*|^nails-base/src/state/golden/.*|^nix/distro-tests/images\.json$|^nix/distro-tests/arch-install/inputs\.json$|^nix/distro-tests/rpms/[^/]+\.json$|^ci/tests/test_distro_images\.py$|^docs/assets/screenshots/status-json\.txt$)$
         additional_dependencies: ["pyyaml", "gibberish-detector"]
 
   # Local hooks for Nix, shell and project-specific checks
@@ -143,28 +148,31 @@ repos:
         types: [rust]
         pass_filenames: false
 
-      # Every fuzz target is wired into fuzz/Cargo.toml and has a seed corpus;
-      # the same check `just check` runs, offline and well under a second, only
-      # when a fuzz target, a seed corpus or the manifest changes.
+      # Every fuzz target is wired into fuzz/Cargo.toml, is more than the
+      # scaffold's stub and has a seed that is not empty; the same check that
+      # `just check` runs, offline and well under a second, only when a fuzz
+      # target, a seed corpus or the manifest changes.
       - id: check-fuzz-targets
-        name: Fuzz targets wired and seeded
+        name: Fuzz targets wired, implemented and seeded
         entry: scripts/check-fuzz-targets.sh
         language: system
         pass_filenames: false
         files: ^(fuzz/|scripts/check-fuzz-targets\.sh$)
 
-      # Every deny.toml advisory ignore needs a current "# expires:" date;
-      # this is offline and only runs when deny.toml changes.
+      # Every advisory ignore of deny.toml and gui/deny.toml needs a current
+      # "# expires:" date; this is offline and only runs when either changes.
+      # Without arguments the check reads both.
       - id: deny-ignores
         name: deny.toml ignore expiry
         entry: python3 ci/deny_ignores.py
         language: system
         pass_filenames: false
-        files: ^deny\.toml$
+        files: ^(gui/)?deny\.toml$
 
-      # Push gate: formatting, clippy, file sizes and the full test suite.
+      # Push gate: formatting, clippy, file sizes, the fuzz targets, the full
+      # test suite and a three-seed shuffle sweep.
       - id: just-check
-        name: just check (fmt, lint, line-count, test)
+        name: just check (fmt, lint, line-count, fuzz-targets, test, shuffle)
         entry: just check
         language: system
         pass_filenames: false

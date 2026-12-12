@@ -18,8 +18,9 @@
 #   - the decoy filesystem (mounted read-only at a scratch dir) still holds the
 #     original files byte for byte.
 #
-# After `nails deactivate` the decoy home is byte-for-byte what it was before
-# activation: the masks never existed outside the upper. The activation is run
+# `nails deactivate` powers the machine off; after the cold boot the decoy
+# home is byte-for-byte what it was before activation: the masks never existed
+# outside the upper. The activation is run
 # through sudo by the decoy user, the way an operator runs it, so the masks are
 # written for that user's home.
 { self, pkgs, ... }:
@@ -31,7 +32,7 @@ in
   name = "inherited-autostart";
   meta.tags = [ "session" ];
 
-  # A graphical boot and two soft-reboots.
+  # Two graphical boots, a soft-reboot and a power-off.
   globalTimeout = 1500;
 
   nodes.machine =
@@ -131,20 +132,6 @@ in
         ).strip()
 
 
-    def peek_decoy(decoy_dev, command):
-        """Run `command` against a read-only mount of the decoy root at PEEK.
-
-        The decoy superblock is still mounted read-write (it is the overlay's
-        lower), so mount it, then make this mount read-only."""
-        machine.succeed(
-            f"mkdir -p {PEEK} && mount {decoy_dev} {PEEK} && mount -o remount,bind,ro {PEEK}"
-        )
-        try:
-            return machine.succeed(command)
-        finally:
-            machine.succeed(f"umount {PEEK} && rmdir {PEEK}")
-
-
     machine.start()
     machine.wait_for_unit("display-manager.service")
     machine.wait_until_succeeds("systemctl is-active user@1000.service")
@@ -223,19 +210,13 @@ in
         for unit in (user_timer_unit, unknown_unit):
             upper_link = machine.succeed("readlink " + UPPER + unit).strip()
             assert upper_link == "/dev/null", (unit, upper_link)
-        decoy_hashes = peek_decoy(
-            decoy_dev,
-            f"sha256sum {PEEK}{autostart_entry} {PEEK}{user_timer_unit} | cut -d' ' -f1",
-        ).split()
-        assert decoy_hashes == [autostart_hash_before, timer_unit_hash_before], (
-            f"the decoy filesystem changed under the hidden session: {decoy_hashes}"
-        )
-        peek_decoy(
-            decoy_dev,
-            f"test ! -e {PEEK}{package_entry} && test ! -L {PEEK}{unknown_unit}",
-        )
+        # The write fence keeps the decoy's filesystem read-only for the whole
+        # session: a read-write mount of it is refused (a read-only one reuses
+        # the live superblock), and the next boot shows the decoy without the
+        # session's files.
+        machine.fail(f"mkdir -p {PEEK} && mount -w -t ext4 -o rw {decoy_dev} {PEEK}")
 
-    with subtest("deactivate: the decoy home is byte-for-byte unchanged"):
+    with subtest("after deactivate's power-off the decoy home is byte-for-byte unchanged"):
         canonical_deactivate(CONFIG, "deactivate")
         # The decoy autostart entry and the decoy user unit are what they were
         # before activation (the unit file is a real file, not the /dev/null

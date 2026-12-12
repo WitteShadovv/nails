@@ -1,8 +1,8 @@
 # Test 80: UEFI ESP / EFI NVRAM invariant
 #
 # Enforces the bootloader/ESP/NVRAM invariant from docs/threat-model.md: a
-# hidden session (a soft-reboot into the whole-root overlay and a soft-reboot
-# back) must not change any boot entry, ESP file or EFI NVRAM variable beyond
+# hidden session (a soft-reboot into the whole-root overlay, then deactivate's
+# power-off and a cold boot of the decoy through the firmware) must not change any boot entry, ESP file or EFI NVRAM variable beyond
 # what a plain reboot already does. A boot entry, bootloader config file or
 # NVRAM variable that enables the hidden mode is itself evidence, and none of it
 # is captured by the root overlay. In the hidden session the ESP is a read-only
@@ -26,7 +26,8 @@ let
 in
 {
   name = "uefi-esp-nvram-invariant";
-  # OVMF boot plus a full reboot (control), two soft-reboots and a LUKS setup
+  # OVMF boot plus a full reboot (control), a soft-reboot in, a power-off and
+  # a cold OVMF boot out, and a LUKS setup
   # run well over a direct-boot test; this is a nightly-only forensic check.
   # Twice the estimated shard weight (300 s) until the nightly run refreshes it.
   globalTimeout = 1200;
@@ -210,8 +211,20 @@ in
     machine.fail("touch /boot/hidden-write")
     print("✓ The ESP is read-only in the hidden session")
 
+    # The write fence: efivarfs is read-only for the whole session, so a
+    # program that writes an EFI variable gets an error.
+    efivars_opts = machine.succeed(
+        "findmnt -no FS-OPTIONS /sys/firmware/efi/efivars"
+    ).strip().split(",")
+    assert efivars_opts[0] == "ro", efivars_opts
+    machine.fail(
+        "printf '\\007\\000\\000\\000\\001' > "
+        "/sys/firmware/efi/efivars/HiddenWrite-8be4df61-93ca-11d2-aa0d-00e098032b8c"
+    )
+    print("✓ efivarfs is read-only in the hidden session")
+
     canonical_deactivate(headless_config, "deactivate")
-    print("✓ Deactivated: soft-rebooted back to the decoy")
+    print("✓ Deactivated: powered off, and the decoy booted cold")
 
     status = json.loads(machine.succeed(f"nails --config {headless_config} status --json"))["data"]
     assert status["place"] == "decoy", f"Expected the plain decoy, got: {status}"

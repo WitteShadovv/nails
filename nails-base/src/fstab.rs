@@ -25,6 +25,11 @@ pub struct FstabEntry {
     pub options: Vec<String>,
 }
 
+/// Whether `vfstype` is the type of a RAM or kernel filesystem.
+pub fn is_virtual_type(vfstype: &str) -> bool {
+    VIRTUAL_TYPES.contains(&vfstype)
+}
+
 /// Filesystem types that live in RAM or the kernel, never on a decoy disk.
 const VIRTUAL_TYPES: &[&str] = &[
     "tmpfs",
@@ -55,6 +60,11 @@ const VIRTUAL_TYPES: &[&str] = &[
 /// Host shares of a virtual machine: they never reach a disk of the guest.
 const HOST_SHARE_TYPES: &[&str] = &["9p", "virtiofs"];
 
+/// Whether `vfstype` is the type of a virtual machine's host share.
+pub fn is_host_share_type(vfstype: &str) -> bool {
+    HOST_SHARE_TYPES.contains(&vfstype)
+}
+
 /// Filesystems backed by a server.
 const NETWORK_TYPES: &[&str] = &[
     "nfs",
@@ -68,10 +78,76 @@ const NETWORK_TYPES: &[&str] = &[
     "davfs",
 ];
 
+/// Whether `vfstype` is the type of a filesystem backed by a server
+/// (including FUSE network types), whatever the options of a line say.
+pub fn is_network_type(vfstype: &str) -> bool {
+    NETWORK_TYPES.contains(&vfstype) || vfstype.starts_with("fuse.sshfs")
+}
+
+/// What the mount option `option` gives when its name is `name`, as systemd's
+/// `fstab_test_option()` and `libmount` match an option by its name, the
+/// part before a `=`: `Some(None)` for the name alone, `Some(Some(value))` for
+/// `name=value`, an empty value too, and `None` for an option of another
+/// name (`noauto=1` is named `noauto`, and neither `noautox` nor `auto` is).
+pub fn option_named<'a>(option: &'a str, name: &str) -> Option<Option<&'a str>> {
+    match option.strip_prefix(name)? {
+        "" => Some(None),
+        rest => rest.strip_prefix('=').map(Some),
+    }
+}
+
+/// Whether an option of `options` has one of `names`, alone or with a value,
+/// as systemd's `fstab_test_option()` matches an option by its name
+/// ([`option_named`]): `x-systemd.makefs=1` and `usrjquota=aquota.user` are
+/// `x-systemd.makefs` and `usrjquota` to it.
+pub fn any_named<S: AsRef<str>>(options: &[S], names: &[&str]) -> bool {
+    options.iter().any(|option| {
+        names
+            .iter()
+            .any(|name| option_named(option.as_ref(), name).is_some())
+    })
+}
+
+/// Whether the last of `options` named `yes` or `no`, alone or with a value,
+/// is named `yes`, as systemd's `fstab_test_yes_no_option()` reads such a
+/// pair, whatever the value: neither is `no`. systemd 260.5's fstab
+/// generator mounts a line with `noauto,auto=1` or `noauto,auto=0` at boot,
+/// and takes `nofail=0` for `nofail`.
+pub fn last_named(options: &[String], yes: &str, no: &str) -> bool {
+    options
+        .iter()
+        .rev()
+        .find_map(|option| {
+            if option_named(option, yes).is_some() {
+                Some(true)
+            } else {
+                option_named(option, no).map(|_| false)
+            }
+        })
+        .unwrap_or(false)
+}
+
+/// Whether the mount option `option` makes a bind mount: its name, the part
+/// before a `=`, is `bind` or `rbind`. `libmount` and systemd's
+/// `fstab_test_option()` match an option by that name, so `bind=x` and
+/// `rbind=` bind as `bind` and `rbind` do, whatever the type of the line.
+pub fn is_bind_option(option: &str) -> bool {
+    let name = option.split_once('=').map_or(option, |(name, _)| name);
+    matches!(name, "bind" | "rbind")
+}
+
 impl FstabEntry {
-    /// Whether an option is present (`noauto`, `bind`, `ro`, …).
+    /// Whether an option is present as `name` exactly, with no value. The
+    /// generators and `libmount` read an option by its name, with a value
+    /// too, as [`has_named`](Self::has_named) does.
     pub fn has_option(&self, name: &str) -> bool {
         self.options.iter().any(|o| o == name)
+    }
+
+    /// Whether an option is named `name`, alone or with a value, as systemd
+    /// reads it ([`any_named`]).
+    pub fn has_named(&self, name: &str) -> bool {
+        any_named(&self.options, &[name])
     }
 
     /// The value of a `key=value` option.
@@ -88,34 +164,101 @@ impl FstabEntry {
 
     /// A RAM or kernel filesystem.
     pub fn is_virtual(&self) -> bool {
-        VIRTUAL_TYPES.contains(&self.vfstype.as_str())
+        is_virtual_type(&self.vfstype)
     }
 
     /// A virtual machine's host share.
     pub fn is_host_share(&self) -> bool {
-        HOST_SHARE_TYPES.contains(&self.vfstype.as_str())
+        is_host_share_type(&self.vfstype)
     }
 
-    /// A network filesystem (including FUSE network types).
+    /// A network filesystem (including FUSE network types), or a line
+    /// marked `_netdev`, by its name: the fstab generator links a line with
+    /// `_netdev=1` into `remote-fs.target`.
     pub fn is_network(&self) -> bool {
-        NETWORK_TYPES.contains(&self.vfstype.as_str())
-            || self.vfstype.starts_with("fuse.sshfs")
-            || self.has_option("_netdev")
+        is_network_type(&self.vfstype) || self.has_named("_netdev")
     }
 
-    /// A bind mount.
+    /// A bind mount: an option `bind` or `rbind`, with a value too
+    /// ([`is_bind_option`]).
     pub fn is_bind(&self) -> bool {
-        self.has_option("bind") || self.has_option("rbind")
+        self.options.iter().any(|option| is_bind_option(option))
     }
 
-    /// Mounted only on demand by an automount unit.
+    /// Whether the last of the options named `yes` and `no` the entry gives,
+    /// alone or with a value, is `yes`, the way systemd's fstab generator
+    /// reads a pair such as `noauto` and `auto` ([`last_named`]):
+    /// `noauto,auto` and `noauto,auto=1` are `auto`, and an entry with
+    /// neither is `no`.
+    pub fn yes_no_option(&self, yes: &str, no: &str) -> bool {
+        last_named(&self.options, yes, no)
+    }
+
+    /// Mounted only on demand by an automount unit: an option named
+    /// `x-systemd.automount`, or its older spelling
+    /// `comment=systemd.automount`, alone or with a value, which the fstab
+    /// generator reads by its name (`x-systemd.automount=0` too). systemd
+    /// makes no automount for a swap entry, nor for a mount of `/` or `/usr`
+    /// ([`is_mandatory`](Self::is_mandatory)).
     pub fn is_automount(&self) -> bool {
-        self.has_option("x-systemd.automount")
+        !self.is_swap()
+            && !self.is_mandatory()
+            && any_named(
+                &self.options,
+                &["x-systemd.automount", "comment=systemd.automount"],
+            )
     }
 
-    /// Never mounted at boot (and not on demand).
+    /// Whether systemd's fstab generator mounts the entry whatever its
+    /// options say: a mount of `/` or `/usr`, as written with no `.` or `..`,
+    /// which it takes for mandatory and mounts, `noauto`, `nofail` and an
+    /// automount ignored.
+    pub fn is_mandatory(&self) -> bool {
+        !self.is_swap()
+            && crate::hidden_root::separation::as_written(&self.file)
+                .is_some_and(|at| at == Path::new("/") || at == Path::new("/usr"))
+    }
+
+    /// Never mounted at boot (and not on demand), as systemd's fstab
+    /// generator reads its options, by their names: the last of `noauto` and
+    /// `auto` is `noauto` ([`yes_no_option`](Self::yes_no_option)), and the
+    /// entry has no automount, which the boot sets up whatever `noauto` says,
+    /// names no unit that pulls it in
+    /// ([`names_units_that_pull_it_in`](Self::names_units_that_pull_it_in))
+    /// and is no mount of `/` or `/usr` ([`is_mandatory`](Self::is_mandatory)).
+    /// It says nothing of the options NAILS does not read: a reader that acts
+    /// on it asks that too
+    /// ([`unread_fstab_options`](crate::hidden_root::separation::unread_fstab_options)).
     pub fn is_noauto(&self) -> bool {
-        self.has_option("noauto") && !self.is_automount()
+        self.yes_no_option("noauto", "auto")
+            && !self.is_automount()
+            && !self.names_units_that_pull_it_in()
+            && !self.is_mandatory()
+    }
+
+    /// A mount entry that names units to pull it in: `x-systemd.wanted-by=`
+    /// or `x-systemd.required-by=` with a unit. systemd's fstab generator
+    /// links its unit into those units' `.wants` or `.requires` directory
+    /// whatever `noauto` and `nofail` say. It reads no such option for swap.
+    pub fn names_units_that_pull_it_in(&self) -> bool {
+        !self.is_swap()
+            && self.options.iter().any(|option| {
+                ["x-systemd.wanted-by=", "x-systemd.required-by="]
+                    .iter()
+                    .any(|key| {
+                        option
+                            .strip_prefix(key)
+                            .is_some_and(|unit| !unit.is_empty())
+                    })
+            })
+    }
+
+    /// `nofail`, unless a later `fail` takes it back, each by its name
+    /// ([`yes_no_option`](Self::yes_no_option)): the boot then only wants
+    /// the entry's unit, and goes on without it. A mount of `/` or `/usr`
+    /// is never `nofail` ([`is_mandatory`](Self::is_mandatory)).
+    pub fn is_nofail(&self) -> bool {
+        self.yes_no_option("nofail", "fail") && !self.is_mandatory()
     }
 
     /// The block device the spec names, as a `/dev` path.
@@ -124,20 +267,31 @@ impl FstabEntry {
     }
 }
 
-/// Decode fstab's octal escapes (`\040` for a space).
+/// Decode fstab's octal escapes (`\040` for a space) in a field read as
+/// text: a byte that is not valid UTF-8 stays written as its escape.
 fn unescape(field: &str) -> String {
     crate::filesystem::mountinfo::unescape_octal(field)
 }
 
 /// Parse fstab text. Comments, blank lines and short lines are skipped.
 pub fn parse_fstab(text: &str) -> Vec<FstabEntry> {
-    text.lines()
-        .map(str::trim)
+    parse_fstab_lines(text)
+        .into_iter()
+        .map(|(entry, _)| entry)
+        .collect()
+}
+
+/// [`parse_fstab`], each entry with the line it is read from as that line is
+/// written, without the spaces and tabs around it: its fields still hold
+/// their escapes. The lines are read as `libmount` reads them ([`lines`]).
+pub fn parse_fstab_lines(text: &str) -> Vec<(FstabEntry, &str)> {
+    lines(text)
         .filter(|l| !l.is_empty() && !l.starts_with('#'))
         .filter_map(|line| {
             let mut fields = line.split_whitespace();
             let spec = unescape(fields.next()?);
-            let file = PathBuf::from(unescape(fields.next()?));
+            // The mount point is a path: its escapes are undone byte for byte.
+            let file = crate::filesystem::mountinfo::unescape_octal_path(fields.next()?);
             let vfstype = fields.next().unwrap_or("auto").to_string();
             let options = fields
                 .next()
@@ -145,14 +299,29 @@ pub fn parse_fstab(text: &str) -> Vec<FstabEntry> {
                 .split(',')
                 .map(str::to_string)
                 .collect();
-            Some(FstabEntry {
+            let entry = FstabEntry {
                 spec,
                 file,
                 vfstype,
                 options,
-            })
+            };
+            Some((entry, line))
         })
         .collect()
+}
+
+/// The lines of the text of an fstab, as `libmount` reads them: the text
+/// split at each newline, one carriage return before it dropped, and only
+/// the spaces and tabs at either end of a line trimmed, as its `skip_blank()`
+/// skips them. Any other white space stays, so a line that starts with a
+/// vertical tab or a no-break space before a `#` is no comment, as it is
+/// none to `libmount` and systemd either. The crypttab parser splits its
+/// text the same way, though systemd also ends a crypttab line at a lone
+/// carriage return or a NUL, which then stay inside a line here.
+pub fn lines(text: &str) -> impl Iterator<Item = &str> {
+    text.split('\n')
+        .map(|line| line.strip_suffix('\r').unwrap_or(line))
+        .map(|line| line.trim_matches([' ', '\t']))
 }
 
 /// The `/dev` path a spec names, as systemd's `fstab_node_to_udev_node()`
@@ -215,140 +384,11 @@ fn encode_devnode_name(value: &str) -> String {
     out
 }
 
-/// systemd's path escaping (`systemd-escape --path`): the name a unit for
-/// `path` carries (`/mnt/my-disk` is `mnt-my\x2ddisk`). The path is first
-/// simplified as systemd's `path_simplify()` does: repeated slashes and `.`
-/// components go, and so does `..` at the start of an absolute path, which
-/// cannot climb above `/` (`/mnt/./data/` is `mnt-data`). A single file name
-/// escapes as an instance name does (`vg-root` is `vg\x2droot`).
-pub fn escape_path(path: &Path) -> String {
-    let text = path.to_string_lossy();
-    let absolute = text.starts_with('/');
-    let mut kept: Vec<&str> = Vec::new();
-    for component in text.split('/').filter(|c| !c.is_empty() && *c != ".") {
-        if absolute && kept.is_empty() && component == ".." {
-            continue;
-        }
-        kept.push(component);
-    }
-    if kept.is_empty() {
-        return "-".to_string();
-    }
-    let joined = kept.join("/");
-    let mut out = String::new();
-    for (i, byte) in joined.bytes().enumerate() {
-        match byte {
-            b'/' => out.push('-'),
-            b'.' if i == 0 => out.push_str("\\x2e"),
-            b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b':' | b'_' | b'.' => out.push(byte as char),
-            other => out.push_str(&format!("\\x{other:02x}")),
-        }
-    }
-    out
-}
+/// systemd's path escaping (`systemd-escape --path`), byte for byte, and the
+/// unit name PID 1 makes from it, a long one shortened with a hash as PID 1
+/// shortens it: one namer for the teardown's wait and the session policy.
+pub use nails_teardown::whole_root::unit_name::{escape_path, unit_name};
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_typical_fstab_is_parsed_with_escapes_and_defaults() {
-        let entries = parse_fstab(
-            "# comment\n\
-             UUID=1234-ABCD /boot vfat umask=0077 0 2\n\
-             /dev/mapper/root / ext4 errors=remount-ro 0 1\n\
-             LABEL=home /home ext4 defaults,noatime 0 2\n\
-             /dev/sdb1 /mnt/My\\040Disk ntfs-3g noauto 0 0\n\
-             /swapfile none swap sw 0 0\n\
-             tmpfs /tmp tmpfs\n\
-             \n",
-        );
-        assert_eq!(entries.len(), 6);
-        assert_eq!(entries[0].file, Path::new("/boot"));
-        assert_eq!(
-            entries[0].device(),
-            Some(PathBuf::from("/dev/disk/by-uuid/1234-ABCD"))
-        );
-        assert_eq!(entries[3].file, Path::new("/mnt/My Disk"));
-        assert!(entries[3].is_noauto());
-        assert!(entries[4].is_swap());
-        assert!(entries[5].is_virtual());
-        assert_eq!(entries[5].options, vec!["defaults"]);
-        assert_eq!(entries[1].option_value("errors"), Some("remount-ro"));
-    }
-
-    #[test]
-    fn filesystem_classes_are_told_apart() {
-        let entry = |t: &str, o: &str| FstabEntry {
-            spec: "x".into(),
-            file: "/x".into(),
-            vfstype: t.into(),
-            options: o.split(',').map(str::to_string).collect(),
-        };
-        assert!(entry("9p", "trans=virtio").is_host_share());
-        assert!(entry("nfs4", "defaults").is_network());
-        assert!(entry("ext4", "_netdev").is_network());
-        assert!(entry("none", "bind").is_bind());
-        assert!(!entry("ext4", "noauto,x-systemd.automount").is_noauto());
-        assert!(entry("ext4", "noauto,x-systemd.automount").is_automount());
-    }
-
-    #[test]
-    fn specs_name_their_dev_paths() {
-        assert_eq!(
-            spec_device("PARTUUID=0a1b-02"),
-            Some(PathBuf::from("/dev/disk/by-partuuid/0a1b-02"))
-        );
-        assert_eq!(
-            spec_device("PARTLABEL=\"data\""),
-            Some(PathBuf::from("/dev/disk/by-partlabel/data"))
-        );
-        assert_eq!(spec_device("/dev/vdb"), Some(PathBuf::from("/dev/vdb")));
-        assert_eq!(spec_device("tmpfs"), None);
-        assert_eq!(spec_device("ID=1"), None);
-    }
-
-    /// A path is simplified as systemd simplifies it before it is escaped.
-    /// Found by the `fstab_crypttab` fuzz target: the swap on
-    /// `/dev/disk/by-/./label/swap` kept its `.` in the unit the session
-    /// masked, so the unit systemd generates stayed free.
-    #[test]
-    fn a_path_is_simplified_as_systemd_simplifies_it() {
-        for (path, name) in [
-            ("/mnt/./data/.", "mnt-data"),
-            ("/./x", "x"),
-            ("//mnt//data//", "mnt-data"),
-            ("/../../mnt/data", "mnt-data"),
-            ("/.", "-"),
-            ("/./.hidden", "\\x2ehidden"),
-            ("./vg-root", "vg\\x2droot"),
-        ] {
-            assert_eq!(escape_path(Path::new(path)), name, "{path}");
-        }
-    }
-
-    /// A tag names the link udev makes for it, in udev's encoding. Found by
-    /// the `fstab_crypttab` fuzz target: `LABEL=swap space` named
-    /// `/dev/disk/by-label/swap space`, which no link is, so the session
-    /// masked a swap unit systemd never generates and left the real one free.
-    #[test]
-    fn a_tag_names_the_link_udev_makes() {
-        for (spec, device) in [
-            ("LABEL=My Data", "/dev/disk/by-label/My\\x20Data"),
-            ("LABEL=\"My Data\"", "/dev/disk/by-label/My\\x20Data"),
-            (
-                "PARTLABEL='EFI system'",
-                "/dev/disk/by-partlabel/EFI\\x20system",
-            ),
-            ("LABEL=\"\"half\"", "/dev/disk/by-label/\\x22half"),
-            ("LABEL=a/b", "/dev/disk/by-label/a\\x2fb"),
-            // Not the absolute path /etc, which Path::join made of it.
-            ("LABEL=/etc", "/dev/disk/by-label/\\x2fetc"),
-            ("LABEL=back\\slash", "/dev/disk/by-label/back\\x5cslash"),
-            ("LABEL=Données#2", "/dev/disk/by-label/Données#2"),
-            ("UUID=0a1b-2c3d", "/dev/disk/by-uuid/0a1b-2c3d"),
-        ] {
-            assert_eq!(spec_device(spec), Some(PathBuf::from(device)), "{spec}");
-        }
-    }
-}
+#[path = "fstab_tests.rs"]
+mod tests;

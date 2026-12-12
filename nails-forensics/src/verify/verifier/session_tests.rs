@@ -84,7 +84,7 @@ fn config() -> Config {
 fn verifier_with(fs: &MockFilesystem, config: Config) -> Verifier<MockFilesystem> {
     let state = StateFile {
         state: SystemState::Active {
-            activated_at: chrono::Utc::now(),
+            activated_at: nails_base::time::Timestamp::now(),
         },
         ..StateFile::default()
     };
@@ -142,6 +142,13 @@ fn an_init_seeded_session_reports_its_own_files_as_notes_and_nothing_critical() 
         "{guidance}"
     );
     assert!(guidance.contains("verify --offline --root"), "{guidance}");
+    // The decoy root is mounted already in the session: a read-only mount of
+    // its device would make its filesystem read-only, which ext4, XFS and
+    // f2fs refuse as busy, so the mount is made read-only after it is made.
+    assert!(
+        guidance.contains("`sudo mount <device> <mount> && sudo mount -o remount,bind,ro <mount>`"),
+        "{guidance}"
+    );
     assert!(!guidance.contains("rm -rf"), "{guidance}");
     // The registry's entry for the staged module source names the same link
     // on the hidden root.
@@ -399,4 +406,29 @@ fn an_offline_scan_finds_a_dangling_link_at_a_decoy_path() {
     let finding = artifact(&result, STAGED_LINK).expect("the dangling link is reported");
     assert_eq!(finding.severity, Severity::Critical);
     assert_eq!(result.status, VerifyStatus::Critical);
+}
+
+/// A decoy path seen in the session whose copy in the upper cannot be
+/// looked up is taken for the decoy's: it keeps the registry's severity,
+/// and the guidance says verify could not tell which layer holds it.
+#[test]
+fn a_decoy_path_whose_upper_copy_cannot_be_looked_up_is_taken_for_a_decoy_trace() {
+    let fs = session_fs(Some(false));
+    stage_link(&fs, false);
+    let upper = format!("{UPPER}{STAGED_LINK}");
+    fs.mock_set_lookup_error(&upper, std::io::ErrorKind::PermissionDenied);
+    let result = session_verifier(&fs).run(false).unwrap();
+
+    let link = artifact(&result, STAGED_LINK).expect("the link is reported");
+    assert_eq!(link.severity, Severity::Critical);
+    let guidance = link.fix_guidance.as_deref().unwrap();
+    assert!(
+        guidance.starts_with(&format!(
+            "Taken for a trace on the decoy filesystem, seen through the hidden session: verify \
+             could not tell whether the hidden layer holds it, since {upper}: Mock: the lookup \
+             fails here. Deleting it here only hides it in the hidden layer"
+        )),
+        "{guidance}"
+    );
+    assert!(!guidance.contains("rm -rf"), "{guidance}");
 }

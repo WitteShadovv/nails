@@ -77,8 +77,9 @@ pub fn discover_config_path(config_override: Option<&Path>) -> PathBuf {
     }
 }
 
-/// A strictly parsed config file: the resolved config and the top-level keys
-/// the file set explicitly.
+/// A strictly parsed config file: the resolved config and the keys the file
+/// set explicitly, each top-level key and each key of a table, written
+/// `table.key`.
 pub(super) struct ParsedFile {
     pub(super) config: Config,
     pub(super) keys: BTreeSet<String>,
@@ -96,7 +97,14 @@ pub(super) fn parse_config_file(path: &Path, contents: &str) -> Result<ParsedFil
         toml::from_str(contents).map_err(|e| invalid_config(path, contents, &e))?;
     let table: toml::Table =
         toml::from_str(contents).map_err(|e| invalid_config(path, contents, &e))?;
-    let keys: BTreeSet<String> = table.keys().cloned().collect();
+    let mut keys: BTreeSet<String> = table.keys().cloned().collect();
+    // A table the file holds may set some of its keys and leave the others
+    // at their defaults, or be an empty header that an unset left.
+    for (name, value) in &table {
+        if let toml::Value::Table(inner) = value {
+            keys.extend(inner.keys().map(|key| format!("{name}.{key}")));
+        }
+    }
 
     if config.hidden_volume_root.as_os_str().is_empty() {
         return Err(NailsError::ConfigError(format!(
@@ -255,13 +263,6 @@ fn render_template(root: &Path, title: &str) -> String {
 # never on the decoy.
 # nixos_flake = {flake_value}
 
-# Accept a persistent decoy posture instead of refusing activation. Activation
-# fails closed when the decoy keeps forensic traces: a persistent journald
-# journal on the decoy disk, or an active rsyslog/syslog-ng/auditd. Set true (or
-# pass --accept-persistent-decoy) to accept that risk. See
-# docs/decoy-requirements.md.
-# accept_persistent_decoy = false
-
 # How the hidden session relates to the decoy account.
 #   "shared-home" (default): the hidden session starts from the decoy home (the
 #     root overlay's lower). The decoy's accounts, keys and app profiles are live
@@ -290,12 +291,13 @@ fn render_template(root: &Path, title: &str) -> String {
 # manual mount of a decoy partition). They are real disks: a read-write mount
 # takes hidden writes.
 #   alert: the session watcher alerts you about every read-write mount of a disk
-#     outside the hidden volume (the watcher runs for this even when
-#     [backend_watch] is disabled).
+#     the session does not own, one below the hidden root included, outside
+#     its root/ folder, which holds the session's layers (the watcher runs
+#     for this even when [backend_watch] is disabled).
 #   read_only: opt-in: every disk the session does not use, and every disk
 #     attached during it, is read-only for the session (mounts come up read-only,
-#     writes fail); the way back makes them writable again. A root user can still
-#     set a disk writable on purpose.
+#     writes fail) until the power-off that ends the session. A root user can
+#     still set a disk writable on purpose.
 # [session_mounts]
 # alert = true
 # read_only = false
@@ -317,6 +319,17 @@ fn render_template(root: &Path, title: &str) -> String {
 # docs/decoy-requirements.md.
 # [sleep_policy]
 # mode = "warn"
+
+# How the window's Emergency control ends a hidden session. It acts on one
+# gesture and asks nothing then, so its ending is chosen here, in advance.
+# A hidden session never goes back to the decoy.
+#   "poweroff" (default): power off, as `nails emergency`. RAM decays.
+#   "reboot": a full reboot, as `nails emergency --reboot`. RAM is not cleared.
+# An older file that says "return" powers off.
+# Where the window cannot reach NAILS in time or read this setting, it powers
+# off. `nails emergency` does not read it: its flags choose its ending.
+# [window]
+# emergency = "poweroff"
 "##
     )
 }

@@ -8,11 +8,15 @@
 //! in a decoy `PATH` directory. A binary (or a pointer to it) sitting in a
 //! forensically visible location defeats the point of hiding the environment it
 //! manages, so this is surfaced as a warning the operator can act on — most
-//! visibly through `nails check`.
+//! visibly through `nails check`. It reads through the automount guard
+//! ([`crate::filesystem::automount`]): a `PATH` directory behind an
+//! automount point that nothing is mounted on yet is not looked in, and the
+//! warning says it cannot tell, naming the point.
 
 use super::super::{CheckResult, PreFlightCheck};
+use crate::filesystem::automount::{Guarded, OnSkip, Snapshot, describe, settle};
 use crate::{Filesystem, Result};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// Warns when the running binary, or a `PATH` symlink to it, is not on the
 /// hidden volume.
@@ -101,7 +105,27 @@ impl<F: Filesystem> PreFlightCheck<F> for BinaryLocationCheck {
                 "Binary-location check skipped in the test harness".into(),
             ));
         };
+        // Without the table a lookup could mount an automount point, so none
+        // is made.
+        let snapshot = Snapshot::read(fs, Path::new("/"));
+        if let Some(error) = snapshot.unreadable() {
+            return Ok(CheckResult::Warn(format!(
+                "NAILS cannot tell whether the running binary, or a link to it in a PATH \
+                 directory, lies on the decoy disk: NAILS cannot read the mount table ({error}), \
+                 which shows where a lookup would mount an automount point, so it looks up \
+                 nothing"
+            )));
+        }
+        let guarded = Guarded::new(fs.clone(), &snapshot);
+        let result = self.judge(&guarded, &binary);
+        Ok(settle(result, &guarded.skipped(), OnSkip::Warn))
+    }
+}
 
+impl BinaryLocationCheck {
+    /// The result for the running `binary`, read through `fs`.
+    fn judge<F: Filesystem>(&self, fs: &F, binary: &Path) -> CheckResult {
+        let binary = binary.to_path_buf();
         // Resolve symlinks where possible so the comparison holds against the
         // real on-disk location, not an intermediate symlink.
         let root = fs
@@ -127,27 +151,38 @@ impl<F: Filesystem> PreFlightCheck<F> for BinaryLocationCheck {
                     continue;
                 }
                 let candidate = dir.join(name);
-                if fs.is_symlink(&candidate).unwrap_or(false) {
-                    let target = fs
-                        .canonicalize(&candidate)
-                        .unwrap_or_else(|_| candidate.clone());
-                    if target == resolved {
-                        warnings.push(format!(
-                            "{} is a decoy PATH symlink pointing at the hidden binary",
-                            candidate.display()
-                        ));
-                    }
+                let shown = candidate.display().to_string();
+                let untold = |error: &crate::NailsError| {
+                    format!(
+                        "NAILS cannot tell whether {shown} is a link to the hidden binary: {}",
+                        describe(&shown, error).sentence
+                    )
+                };
+                match fs.is_symlink(&candidate) {
+                    Ok(false) => {}
+                    Ok(true) => match fs.canonicalize(&candidate) {
+                        Ok(target) if target == resolved => warnings.push(format!(
+                            "{shown} is a decoy PATH symlink pointing at the hidden binary"
+                        )),
+                        Ok(_) => {}
+                        // A link that leads to nothing points at no binary.
+                        Err(error) if error.nothing_there() => {}
+                        // Where it leads may be the hidden binary.
+                        Err(error) => warnings.push(untold(&error)),
+                    },
+                    // A link there would be a pointer to the hidden tool.
+                    Err(error) => warnings.push(untold(&error)),
                 }
             }
         }
 
         if warnings.is_empty() {
-            Ok(CheckResult::Pass(format!(
+            CheckResult::Pass(format!(
                 "Running binary lives under the hidden volume root ({})",
                 root.display()
-            )))
+            ))
         } else {
-            Ok(CheckResult::Warn(warnings.join("; ")))
+            CheckResult::Warn(warnings.join("; "))
         }
     }
 }
@@ -184,6 +219,41 @@ mod tests {
         assert!(result.message().contains("decoy disk"), "{result:?}");
     }
 
+    /// A link in a PATH directory that NAILS cannot resolve, for another
+    /// reason than that it leads to nothing, may point at the hidden binary:
+    /// a warning, where the resolution that failed passed. One that leads to
+    /// nothing points at no binary.
+    #[test]
+    fn warns_when_a_decoy_path_symlink_cannot_be_resolved() {
+        use crate::filesystem::{MockFailure, MockLookup};
+        let link = std::path::Path::new("/usr/local/bin/nails");
+        let check = BinaryLocationCheck::with_probes(
+            PathBuf::from("/mnt/vault"),
+            PathBuf::from("/mnt/vault/nails"),
+            vec![PathBuf::from("/usr/local/bin")],
+        );
+        let linked = |failure: std::io::ErrorKind| {
+            let fs = MockFilesystem::new();
+            fs.create_symlink(std::path::Path::new("/mnt/vault/nails"), link)
+                .unwrap();
+            fs.mock_fail_only(link, MockLookup::Canonicalize, MockFailure::Io(failure));
+            fs
+        };
+        let result = check
+            .run(&linked(std::io::ErrorKind::PermissionDenied))
+            .unwrap();
+        assert_eq!(
+            result,
+            CheckResult::Warn(
+                "NAILS cannot tell whether /usr/local/bin/nails is a link to the hidden binary: \
+                 NAILS cannot look up /usr/local/bin/nails; run the command again with sudo"
+                    .to_string()
+            )
+        );
+        let result = check.run(&linked(std::io::ErrorKind::NotFound)).unwrap();
+        assert!(result.is_pass(), "{result:?}");
+    }
+
     #[test]
     fn warns_when_a_decoy_path_symlink_points_at_the_hidden_binary() {
         let fs = MockFilesystem::new();
@@ -206,6 +276,66 @@ mod tests {
         assert!(result.is_warn(), "{result:?}");
         assert!(
             result.message().contains("decoy PATH symlink"),
+            "{result:?}"
+        );
+    }
+
+    /// A PATH directory whose lookup fails may hold a link to the hidden
+    /// binary: the check warns that it cannot tell, where it passed.
+    #[test]
+    fn a_path_entry_nails_cannot_look_up_warns() {
+        let fs = MockFilesystem::new();
+        fs.mock_set_lookup_error("/usr/local/bin", std::io::ErrorKind::PermissionDenied);
+        let check = BinaryLocationCheck::with_probes(
+            PathBuf::from("/mnt/vault"),
+            PathBuf::from("/mnt/vault/nails"),
+            vec![PathBuf::from("/usr/bin"), PathBuf::from("/usr/local/bin")],
+        );
+        let result = check.run(&fs).unwrap();
+        assert_eq!(
+            result,
+            CheckResult::Warn(
+                "NAILS cannot tell whether /usr/local/bin/nails is a link to the hidden binary: \
+                 NAILS cannot look up /usr/local/bin/nails; run the command again with sudo"
+                    .to_string()
+            )
+        );
+    }
+
+    /// A PATH directory behind an automount point that nothing is mounted
+    /// on yet is not looked in: the warning names the point and says once
+    /// how to mount it. Without a mount table nothing is looked up.
+    #[test]
+    fn a_path_entry_behind_an_automount_point_warns_without_a_lookup() {
+        use crate::filesystem::automount::mount_fix;
+        use crate::preflight::checks::automount_fixture::{reached, with_automounts};
+        let fs = MockFilesystem::new();
+        with_automounts(&fs, &["/usr/local"]);
+        let check = BinaryLocationCheck::with_probes(
+            PathBuf::from("/mnt/vault"),
+            PathBuf::from("/mnt/vault/nails"),
+            vec![PathBuf::from("/usr/local/bin")],
+        );
+        let result = check.run(&fs).unwrap();
+        assert!(result.is_warn(), "{result:?}");
+        let message = result.message();
+        assert!(
+            message.starts_with(
+                "NAILS cannot tell whether /usr/local/bin/nails is a link to the hidden binary: \
+                 NAILS does not look up /usr/local/bin/nails, since the lookup would mount the \
+                 automount point /usr/local"
+            ),
+            "{message}"
+        );
+        let fix = mount_fix(&[std::path::Path::new("/usr/local")]);
+        assert_eq!(message.matches(fix.as_str()).count(), 1, "{message}");
+        assert!(!reached(&fs, "/usr/local"), "{:?}", fs.mock_lookups());
+
+        fs.mock_set_mount_table_error("no mountinfo");
+        let result = check.run(&fs).unwrap();
+        assert!(result.is_warn(), "{result:?}");
+        assert!(
+            result.message().contains("so it looks up nothing"),
             "{result:?}"
         );
     }

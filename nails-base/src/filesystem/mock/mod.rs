@@ -20,7 +20,9 @@ mod sysfs;
 #[cfg(test)]
 mod tests_basic;
 #[cfg(test)]
+mod tests_lookup;
+#[cfg(test)]
 mod tests_mounts;
 
 pub use setup_state::PathKind;
-pub use state::{MockFilesystem, MockOp};
+pub use state::{MockFailure, MockFilesystem, MockLookup, MockOp};

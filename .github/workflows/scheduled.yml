@@ -36,6 +36,7 @@ on:
           - stress
           - benchmarks
           - mutants
+          - kani
           - distro-images
           - lockfile
 
@@ -75,7 +76,7 @@ jobs:
             # The Cargo.lock refresh is opt-in: it runs only on its monthly
             # schedule or when dispatched by name, because it opens a pull
             # request.
-            run='["advisories","fetcher-canary","reproducibility","cache-warm","stress","benchmarks","mutants","distro-images"]'
+            run='["advisories","fetcher-canary","reproducibility","cache-warm","stress","benchmarks","mutants","kani","distro-images"]'
           else
             run=$(jq -cn --arg task "$TASK" '[$task]')
           fi
@@ -103,7 +104,7 @@ jobs:
         run: rustup toolchain install
 
       - name: Install policy tools
-        uses: taiki-e/install-action@ab6895351a88b908e96a4697860d4ffea5e57dbe
+        uses: taiki-e/install-action@b581dad4aab2de49d9f6c9a8dfadeeef765c8960
         with:
           tool: cargo-deny@0.20.2,just@1.58.0
           fallback: none
@@ -203,7 +204,7 @@ jobs:
 
       - name: Restore the cache
         id: restore
-        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
         with:
           # The one shared-key of ci.yml
           shared-key: ci
@@ -240,7 +241,7 @@ jobs:
           sudo apt-get install -y zsh fish
 
       - name: Install test tools
-        uses: taiki-e/install-action@ab6895351a88b908e96a4697860d4ffea5e57dbe
+        uses: taiki-e/install-action@b581dad4aab2de49d9f6c9a8dfadeeef765c8960
         with:
           tool: cargo-nextest@0.9.146,just@1.58.0
           fallback: none
@@ -385,19 +386,24 @@ jobs:
         run: rustup toolchain install
 
       - name: Install test tools
-        uses: taiki-e/install-action@ab6895351a88b908e96a4697860d4ffea5e57dbe
+        uses: taiki-e/install-action@b581dad4aab2de49d9f6c9a8dfadeeef765c8960
         with:
           tool: cargo-mutants@27.1.0,cargo-nextest@0.9.146,just@1.58.0
           fallback: none
 
       # `just mutants` scopes the run to the state machine and the decision
-      # cores and splits it into four shards. It fails when cargo-mutants itself
-      # does, for example when the tests already fail without a mutation; a
-      # single shard may catch no mutant, so the "proves nothing" guard applies
-      # only to a whole, unsharded sweep.
+      # cores and splits it into four shards. A shard fails when cargo-mutants
+      # itself does, for example when the tests already fail without a
+      # mutation, and when it proves nothing or less than its counts say: when
+      # a directory of the sweep holds no mutant, when the shard caught none,
+      # and when a mutant's build failed for want of disk, memory or I/O, which
+      # cargo-mutants counts as unviable. The tree copy cargo-mutants builds in
+      # goes to the runner's disk: /tmp on ubuntu-26.04 is too small for it
+      # ("Disk quota exceeded").
       - name: Mutate the decision cores
         env:
           SHARD: ${{ matrix.shard }}
+          TMPDIR: ${{ runner.temp }}
         run: just mutants "$SHARD" 4
 
       - name: Upload the mutants report
@@ -409,10 +415,66 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
+  # Kani's proofs of a few pure invariants, each for every input within the
+  # bounds it states (docs/testing-strategy.md#model-checking). They run weekly
+  # and on dispatch, never on a pull request. A red run is a proof that no
+  # longer holds, sources that hold no proof, fewer proofs verified or cover
+  # properties satisfied than the sources hold, or a Kani install or build that
+  # failed.
+  kani:
+    name: Kani proofs
+    needs: tasks
+    if: contains(fromJSON(needs.tasks.outputs.run), 'kani')
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      - name: Install Rust toolchain
+        run: rustup toolchain install
+
+      - name: Install just
+        uses: taiki-e/install-action@b581dad4aab2de49d9f6c9a8dfadeeef765c8960
+        with:
+          tool: just@1.58.0
+          fallback: none
+
+      # The Kani release the proofs are checked with, and the SHA-256 that its
+      # release page gives for the x86_64 Linux bundle: `cargo kani setup`
+      # checks no hash of what it downloads, so the bundle is fetched and
+      # checked here and handed to it. cargo install builds only the front
+      # end, the cargo-kani and kani commands, and --locked builds it with the
+      # dependency versions it was released with. The driver and the compiler
+      # come in the bundle. Setup unpacks the bundle and installs, with rustup,
+      # the nightly toolchain the release was built against.
+      - name: Install Kani
+        env:
+          KANI_VERSION: 0.68.0
+          KANI_BUNDLE_SHA256: 32e2b484d73ede0bbf64a2cf0879c4259422497d8aec4ee67d448de9ae7843d3 # pragma: allowlist secret
+        run: |
+          set -euo pipefail
+          cargo install --locked kani-verifier --version "=$KANI_VERSION"
+          bundle="$RUNNER_TEMP/kani-$KANI_VERSION-x86_64-unknown-linux-gnu.tar.gz"
+          curl -sSfL -o "$bundle" "https://github.com/model-checking/kani/releases/download/kani-$KANI_VERSION/kani-$KANI_VERSION-x86_64-unknown-linux-gnu.tar.gz"
+          echo "$KANI_BUNDLE_SHA256  $bundle" | sha256sum --check --strict -
+          cargo kani setup --use-local-bundle "$bundle"
+
+      - name: Run the proofs
+        run: just kani
+
   # Watches the pinned upstream cloud images the distro tests boot. It fails
-  # before an enabled entry's pin is due to lapse from its download mirror, so
-  # there is time to repin, and when an enabled entry's image URL stops
-  # resolving. The staged (disabled) Fedora and Arch entries are not a failure.
+  # before an entry's pin is due to lapse from its download mirror, so there
+  # is time to repin, and when an entry's image URL stops resolving: an
+  # upstream entry's own URL, or the dated Debian and Ubuntu URLs nix-vm-test
+  # pins at the revision flake.lock locks. The staged (disabled) entries are
+  # checked as well: they wait outside the smoke matrix (the probes boot the
+  # Fedora and Arch ones), but their pins lapse all the same. It also fails
+  # when it could check no enabled entry, rather than pass having checked
+  # nothing that CI boots.
   distro-images-link-check:
     name: Distro image links
     needs: tasks
@@ -463,7 +525,7 @@ jobs:
         run: rustup toolchain install
 
       - name: Install policy tools
-        uses: taiki-e/install-action@ab6895351a88b908e96a4697860d4ffea5e57dbe
+        uses: taiki-e/install-action@b581dad4aab2de49d9f6c9a8dfadeeef765c8960
         with:
           tool: cargo-deny@0.20.2
           fallback: none
@@ -490,7 +552,7 @@ jobs:
 
       - name: Open a pull request
         if: steps.token.outputs.present == 'true'
-        uses: peter-evans/create-pull-request@5f6978faf089d4d20b00c7766989d076bb2fc7f1 # v8.1.1
+        uses: peter-evans/create-pull-request@3ffccacd46053766916f087ce41d627c0b8cf2d1 # v8.1.3
         with:
           token: ${{ secrets.DEPENDENCY_UPDATE_TOKEN }}
           add-paths: Cargo.lock
@@ -558,7 +620,7 @@ jobs:
   # broken build or a missing result.
   report-ci:
     name: Report CI status
-    needs: [tasks, fetcher-canary, reproducibility, cache-warm, stress, benchmarks, mutants, distro-images-link-check]
+    needs: [tasks, fetcher-canary, reproducibility, cache-warm, stress, benchmarks, mutants, kani, distro-images-link-check]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-26.04
     timeout-minutes: 5

@@ -4,7 +4,7 @@
 //! The `recover` operation: remove what an interrupted entry left behind.
 //!
 //! An activation that dies after building `/run/nextroot` leaves a populated
-//! next root, its runtime directory and the transition drop-in behind. Recovery
+//! next root, its runtime directory and the transition's unit behind. Recovery
 //! detaches the next root, removes the runtime pieces, reloads the service
 //! manager, resets the state and closes the hidden backend's device-mapper
 //! devices where nothing uses them. It never reboots and refuses in the hidden
@@ -16,14 +16,16 @@ use nails_api::ExitStatus;
 use nails_teardown::whole_root::ret::BackendClose;
 use serde::Serialize;
 
+pub use crate::manager::RecoverError;
 use crate::manager::SessionRecovery;
 use crate::session::RealEntryHost;
-use crate::{NailsError, NailsManager, RealFilesystem, RuntimeEnv};
+use crate::{NailsManager, RealFilesystem, RuntimeEnv};
 
 /// The machine-readable payload of a recovery.
 #[derive(Debug, Serialize)]
 pub struct RecoverData {
-    /// `clean` (nothing to do) or `rolled_back`.
+    /// `clean` (nothing to do), `rolled_back`, or `record_reset` (on the
+    /// plain decoy, a record that could not be read or trusted was reset).
     pub outcome: &'static str,
     /// Mounts still below `/run/nextroot`.
     pub remaining_mounts: Vec<String>,
@@ -53,12 +55,12 @@ pub struct RecoverOutcome {
 ///
 /// Loads the teardown configuration (never refusing, falling back off a failed
 /// hidden volume), takes the emergency state lock for the duration, and runs the
-/// recovery. An error (the hidden session, or an entry under way) is returned
-/// for the front end to report as an invalid state.
+/// recovery. A refusal says why ([`RecoverError`]: the hidden session, or an
+/// entry under way), so the front end names the next step that fits it.
 pub fn recover(
     env: &RuntimeEnv,
     config_override: Option<&Path>,
-) -> Result<RecoverOutcome, NailsError> {
+) -> Result<RecoverOutcome, RecoverError> {
     let (config, source) = super::config::load_config_for_teardown(config_override);
     tracing::info!("Recovery using the {}", source.describe());
     let state_path = config.state_file_path.clone();
@@ -82,6 +84,7 @@ pub fn recover_data(recovery: &SessionRecovery) -> RecoverData {
     let (name, remaining, backend): (_, &[std::path::PathBuf], &[(String, BackendClose)]) =
         match recovery {
             SessionRecovery::Clean => ("clean", &[], &[]),
+            SessionRecovery::RecordReset => ("record_reset", &[], &[]),
             SessionRecovery::RolledBack { remaining, backend } => {
                 ("rolled_back", remaining, backend)
             }
@@ -112,6 +115,15 @@ mod tests {
         assert_eq!(
             serde_json::to_value(&data).unwrap(),
             serde_json::json!({"outcome": "clean", "remaining_mounts": [], "backend": []})
+        );
+    }
+
+    #[test]
+    fn a_reset_record_is_its_own_outcome_with_nothing_else_to_report() {
+        let data = recover_data(&SessionRecovery::RecordReset);
+        assert_eq!(
+            serde_json::to_value(&data).unwrap(),
+            serde_json::json!({"outcome": "record_reset", "remaining_mounts": [], "backend": []})
         );
     }
 

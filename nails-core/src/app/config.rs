@@ -36,8 +36,9 @@ pub fn resolve_config(config_override: Option<&Path>) -> Result<LoadedConfig, Na
 pub fn config_error_line(error: &NailsError) -> String {
     match error {
         NailsError::ConfigNotFound { path } => format!(
-            "config file not found: {} (run `nails init <root>` or pass --config)",
-            path.display()
+            "config file not found: {} (run `{}` or pass --config)",
+            path.display(),
+            crate::next_step::sudo_line(crate::next_step::NextStep::Init)
         ),
         NailsError::ConfigError(message) => message.clone(),
         NailsError::IoError { path, source } => {
@@ -123,17 +124,26 @@ pub fn load_config_for_teardown(config_override: Option<&Path>) -> (Config, Conf
     let runtime_copy_config = if file_config.is_some() {
         None
     } else {
-        match crate::runtime_copy::read_config_copy(&crate::RealFilesystem) {
-            Ok(copy) => copy,
-            Err(e) => {
-                tracing::warn!(error = %e, "could not read the runtime config copy; using defaults");
-                None
-            }
-        }
+        usable_copy(crate::runtime_copy::read_config_copy(
+            &crate::RealFilesystem,
+        ))
     };
 
     let defaults = || load_config_or_defaults(config_override).into_config();
     pick_teardown_config(file_config, runtime_copy_config, defaults)
+}
+
+/// The runtime copy a teardown may act on, from what reading it gave: a copy
+/// that is there but cannot be read is a warning naming it, and the teardown
+/// goes on without it, so nothing on `/run` can block an emergency.
+fn usable_copy(read: crate::Result<Option<Config>>) -> Option<Config> {
+    match read {
+        Ok(copy) => copy,
+        Err(e) => {
+            tracing::warn!(error = %e, "could not read the runtime config copy; using defaults");
+            None
+        }
+    }
 }
 
 /// Choose the teardown configuration and record where it came from.
@@ -160,7 +170,10 @@ fn pick_teardown_config(
 
 #[cfg(test)]
 mod tests {
-    use super::{ConfigSource, config_error_line, load_config_for_teardown, pick_teardown_config};
+    use super::{
+        ConfigSource, config_error_line, load_config_for_teardown, pick_teardown_config,
+        usable_copy,
+    };
     use crate::{Config, NailsError};
     use std::io::Write;
     use std::path::PathBuf;
@@ -192,6 +205,85 @@ mod tests {
         assert_eq!(
             config.hidden_volume_root,
             PathBuf::from("/mnt/explicit-root")
+        );
+    }
+
+    /// The libtest name of [`teardown_beside_the_binary_entrypoint`].
+    const BESIDE_THE_BINARY: &str = "app::config::tests::teardown_beside_the_binary_entrypoint";
+    /// Set only for the run that has a configuration beside the binary.
+    const BESIDE_THE_BINARY_ENV: &str = "NAILS_TEST_TEARDOWN_BESIDE_THE_BINARY";
+
+    /// In a default deployment there is no `--config`: the configuration is
+    /// the file beside the binary, and the teardown takes it as authoritative,
+    /// so recover names the file as its source. The entrypoint runs in a link
+    /// of this test binary with a configuration beside it, where no other test
+    /// looks for one.
+    #[test]
+    fn teardown_takes_the_file_beside_the_binary_as_authoritative() {
+        use std::process::{Command, Stdio};
+        use std::time::{Duration, Instant};
+
+        let exe = std::env::current_exe().unwrap();
+        // Beside the test binary, on its filesystem, so a hard link does.
+        let dir = tempfile::Builder::new()
+            .prefix(".nails-teardown-config-")
+            .tempdir_in(exe.parent().unwrap())
+            .unwrap();
+        let linked = dir.path().join(exe.file_name().unwrap());
+        if std::fs::hard_link(&exe, &linked).is_err() {
+            // cp writes the copy, so this process holds no descriptor of it
+            // that a fork of another test could keep open (ETXTBSY).
+            let copied = Command::new("cp").arg(&exe).arg(&linked).status().unwrap();
+            assert!(copied.success(), "cp {}: {copied}", exe.display());
+        }
+        std::fs::create_dir(dir.path().join("config")).unwrap();
+        std::fs::write(
+            dir.path().join("config/nails.toml"),
+            "hidden_volume_root = \"/mnt/beside-the-binary\"\n",
+        )
+        .unwrap();
+
+        let out = dir.path().join("out");
+        let mut child = Command::new(&linked)
+            .args(["--exact", BESIDE_THE_BINARY, "--nocapture"])
+            .args(["--test-threads", "1"])
+            .env(BESIDE_THE_BINARY_ENV, "1")
+            .stdin(Stdio::null())
+            .stdout(std::fs::File::create(&out).unwrap())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(120);
+        let status = loop {
+            if let Some(status) = child.try_wait().unwrap() {
+                break status;
+            }
+            if Instant::now() > deadline {
+                let _ = child.kill();
+                let _ = child.wait();
+                panic!("the run beside the configuration did not end within 120 s");
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        let output = std::fs::read_to_string(&out).unwrap();
+        assert!(status.success(), "{status}: {output}");
+        // A filter that matches no test passes as well.
+        assert!(output.contains("1 passed"), "{output}");
+    }
+
+    /// Run with a configuration beside the binary by
+    /// [`teardown_takes_the_file_beside_the_binary_as_authoritative`]; any
+    /// other run returns at once.
+    #[test]
+    fn teardown_beside_the_binary_entrypoint() {
+        if std::env::var_os(BESIDE_THE_BINARY_ENV).is_none() {
+            return;
+        }
+        let (config, source) = load_config_for_teardown(None);
+        assert_eq!(source, ConfigSource::File);
+        assert_eq!(
+            config.hidden_volume_root,
+            PathBuf::from("/mnt/beside-the-binary")
         );
     }
 
@@ -268,5 +360,30 @@ mod tests {
             config.hidden_volume_root,
             PathBuf::from("/derived/from/binary")
         );
+    }
+
+    /// A runtime copy that is there but cannot be read never blocks a
+    /// teardown: it goes on with the defaults, as without a copy.
+    #[test]
+    fn an_unreadable_runtime_copy_leaves_the_teardown_its_defaults() {
+        let unreadable = Err(NailsError::io(
+            crate::runtime_copy::config_copy_path(),
+            std::io::Error::from_raw_os_error(nix::libc::EIO),
+        ));
+        let copy = usable_copy(unreadable);
+        assert!(copy.is_none());
+        let defaults = config_rooted_at("/derived/from/binary");
+        let (config, source) = pick_teardown_config(None, copy, || defaults.clone());
+        assert_eq!(source, ConfigSource::Defaults);
+        assert_eq!(
+            config.hidden_volume_root,
+            PathBuf::from("/derived/from/binary")
+        );
+        let copy = config_rooted_at("/mnt/data/copy");
+        assert_eq!(
+            usable_copy(Ok(Some(copy.clone()))).map(|config| config.hidden_volume_root),
+            Some(copy.hidden_volume_root)
+        );
+        assert!(usable_copy(Ok(None)).is_none());
     }
 }

@@ -5,7 +5,7 @@
 //! a run could not cover, derived from the catalog rows instead of a fixed list.
 
 use super::*;
-use crate::residue_catalog::{self, Platforms, Probe, ProbeSeverity, ResidueKind};
+use crate::residue_catalog::{self, Platforms, Probe, ProbeHit, ProbeSeverity, ResidueKind};
 use std::time::SystemTime;
 
 /// Every check id a verify run can execute. Catalog rows name these in
@@ -52,7 +52,8 @@ impl<F: Filesystem> Verifier<F> {
     /// listed path that exists on the inspected root (a directory only when it
     /// has entries), with the row's mitigation and doc section as guidance. A
     /// file's modification time is included, because for the session-time
-    /// classes the time is the evidence.
+    /// classes the time is the evidence. A listed path verify cannot look up
+    /// is reported as one it cannot tell about ([`untold`]).
     pub(super) fn check_catalog_paths(&self, kind: ResidueKind) -> Vec<Finding> {
         let platform = self.catalog_platform();
         let mut findings = Vec::new();
@@ -64,9 +65,35 @@ impl<F: Filesystem> Verifier<F> {
                 continue;
             };
             for path in paths {
-                let probe = self.rebase(Path::new(path));
-                if !residue_catalog::path_probe_hit(&self.filesystem, &probe) {
+                // Inside the root, as the decoy sees the path. One that does
+                // not resolve there is not looked up on this machine.
+                let Some(probe) = self.place(Path::new(path)) else {
+                    findings.push(Finding::new(
+                        Severity::Info,
+                        "catalog",
+                        format!(
+                            "{} not checked: {path} does not resolve inside the root [{}]",
+                            row.title, row.id
+                        ),
+                    ));
                     continue;
+                };
+                match residue_catalog::path_probe_hit(&self.filesystem, &probe) {
+                    ProbeHit::Hit => {}
+                    ProbeHit::NoHit => continue,
+                    ProbeHit::CannotTell(error) => {
+                        findings.push(untold(
+                            map_probe_severity(severity),
+                            "catalog",
+                            &format!(
+                                "{} not checked: could not tell whether {path} is live [{}]",
+                                row.title, row.id
+                            ),
+                            &probe,
+                            &error,
+                        ));
+                        continue;
+                    }
                 }
                 let when = std::fs::symlink_metadata(&probe)
                     .and_then(|meta| meta.modified())
@@ -179,18 +206,35 @@ fn map_probe_severity(severity: ProbeSeverity) -> Severity {
     }
 }
 
-/// An RFC 3339 UTC timestamp for a file time.
+/// An RFC 3339 UTC timestamp for a file time, to the second it falls in. A
+/// time outside the years -262143 to 262142 is given as its seconds since
+/// 1970, as the examiner gives such an access time.
 pub(crate) fn format_time(time: SystemTime) -> String {
-    chrono::DateTime::<chrono::Utc>::from(time)
-        .format("%Y-%m-%dT%H:%M:%SZ")
-        .to_string()
+    nails_base::time::Timestamp::from_system_time(time).map_or_else(
+        || unix_seconds(time).to_string(),
+        nails_base::time::Timestamp::to_utc_seconds,
+    )
+}
+
+/// The whole seconds of `time` since 1970, rounded down.
+fn unix_seconds(time: SystemTime) -> i128 {
+    match time.duration_since(SystemTime::UNIX_EPOCH) {
+        Ok(after) => i128::from(after.as_secs()),
+        Err(before) => {
+            let before = before.duration();
+            -i128::from(before.as_secs()) - i128::from(before.subsec_nanos() > 0)
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use crate::{RealFilesystem, Verifier};
 
+    /// An offline scan of the image at `root`, which gets the `etc` folder of
+    /// a decoy root: a scan refuses a root without one.
     fn offline_scan(root: &std::path::Path) -> crate::VerifyResult {
+        std::fs::create_dir_all(root.join("etc")).unwrap();
         Verifier::new(RealFilesystem)
             .offline_under(root.to_path_buf())
             .run(false)
@@ -220,6 +264,68 @@ mod tests {
             "{finding:?}"
         );
         assert_eq!(result.status, crate::VerifyStatus::Warning);
+    }
+
+    #[test]
+    fn a_catalog_path_behind_a_link_out_of_the_image_is_not_probed() {
+        // The image's /var/log is an absolute link: on the machine running
+        // verify it leads to a sudo I/O log, which was reported as the decoy's.
+        let outside = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(outside.path().join("sudo-io/00/00")).unwrap();
+        std::fs::write(outside.path().join("sudo-io/00/00/log"), "session").unwrap();
+        let root = tempfile::tempdir().unwrap();
+        std::fs::create_dir(root.path().join("var")).unwrap();
+        std::os::unix::fs::symlink(outside.path(), root.path().join("var/log")).unwrap();
+
+        let result = offline_scan(root.path());
+
+        assert!(
+            result
+                .findings
+                .iter()
+                .all(|f| !f.message.contains("[sudo-io-log]")),
+            "{:?}",
+            result.findings
+        );
+    }
+
+    #[test]
+    fn a_catalog_path_that_does_not_resolve_inside_the_root_is_not_probed() {
+        // /var/log links to ../../var/log: inside the image it comes back
+        // through itself, as an absolute link to a folder below one of the
+        // link's own name does, while on the machine running verify it leads
+        // beside the image to a sudo I/O log. Nothing is probed through it,
+        // and the scan says what it did not check.
+        let tree = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(tree.path().join("var/log/sudo-io/00/00")).unwrap();
+        std::fs::write(tree.path().join("var/log/sudo-io/00/00/log"), "session").unwrap();
+        let root = tree.path().join("root");
+        std::fs::create_dir_all(root.join("etc")).unwrap();
+        std::fs::create_dir(root.join("var")).unwrap();
+        std::os::unix::fs::symlink("../../var/log", root.join("var/log")).unwrap();
+
+        let result = offline_scan(&root);
+
+        let sudo_io: Vec<_> = result
+            .findings
+            .iter()
+            .filter(|f| f.message.contains("[sudo-io-log]"))
+            .collect();
+        assert!(!sudo_io.is_empty(), "{:?}", result.findings);
+        for finding in sudo_io {
+            assert_eq!(
+                finding.severity,
+                crate::Severity::Info,
+                "{}",
+                finding.message
+            );
+            assert!(
+                finding.message.contains("not checked: /var/log/")
+                    && finding.message.contains("does not resolve inside the root"),
+                "{}",
+                finding.message
+            );
+        }
     }
 
     #[test]
@@ -286,29 +392,37 @@ mod tests {
         let fs = MockFilesystem::new();
         fs.mock_add_file("/etc/os-release", "ID=nixos\nVERSION_ID=\"24.11\"\n");
         fs.mock_add_file("/proc/1/comm", "systemd");
-        // An all-platform session class present on disk...
+        // All-platform session classes present on disk: one every host writes,
+        // and Plymouth's boot log, which a NixOS decoy booting with Plymouth
+        // writes as the other families do...
         fs.mock_add_file("/var/log/sudo.log", "activation command line");
-        // ...and an FHS-only session class present on disk (Plymouth's boot log
-        // belongs to the Debian/Fedora/Arch families, never to NixOS).
         fs.mock_add_file("/var/log/boot.log", "boot messages");
+        // ...and a Fedora-only session class present on disk (Fedora's GRUB
+        // environment block, which no NixOS decoy keeps).
+        fs.mock_add_file("/boot/grub2/grubenv", "boot_success=1");
 
         let verifier = Verifier::new(fs);
         let findings = verifier.check_catalog_paths(ResidueKind::Session);
         let messages: Vec<&str> = findings.iter().map(|f| f.message.as_str()).collect();
 
-        // The all-platform row applies to a NixOS host, so the probe fires and
-        // the present path is reported: this proves the probe machinery ran.
+        // The all-platform rows apply to a NixOS host, so their probes fire and
+        // the present paths are reported: this proves the probe machinery ran.
+        for id in ["[sudo-logfile]", "[plymouth-boot-log]"] {
+            assert!(
+                messages.iter().any(|m| m.contains(id)),
+                "an all-platform catalog row must apply to a detected NixOS host ({id}): \
+                 {messages:?}"
+            );
+        }
+        // The Fedora-only row does NOT apply to a NixOS host, so its present
+        // path is filtered out. If `catalog_platform` returned `None` (every
+        // row applies), this Fedora-only class would be reported — so this
+        // assertion fails the moment the host platform is not consulted.
         assert!(
-            messages.iter().any(|m| m.contains("[sudo-logfile]")),
-            "an all-platform catalog row must apply to a detected NixOS host: {messages:?}"
-        );
-        // The FHS-only row does NOT apply to a NixOS host, so its present path
-        // is filtered out. If `catalog_platform` returned `None` (every row
-        // applies), this FHS-only class would be reported — so this assertion
-        // fails the moment the host platform is not consulted.
-        assert!(
-            !messages.iter().any(|m| m.contains("[plymouth-boot-log]")),
-            "an FHS-only catalog row must be filtered out on a detected NixOS host: {messages:?}"
+            !messages
+                .iter()
+                .any(|m| m.contains("[grubenv-boot-success]")),
+            "a Fedora-only catalog row must be filtered out on a detected NixOS host: {messages:?}"
         );
     }
 
@@ -319,5 +433,16 @@ mod tests {
         let before = ids.len();
         ids.dedup();
         assert_eq!(before, ids.len());
+    }
+
+    #[test]
+    fn a_file_time_past_the_years_a_timestamp_covers_is_given_in_seconds() {
+        use std::time::{Duration, SystemTime};
+        let after = SystemTime::UNIX_EPOCH + Duration::from_secs(9_000_000_000_000);
+        assert_eq!(super::format_time(after), "9000000000000");
+        let before = SystemTime::UNIX_EPOCH - Duration::from_secs(9_000_000_000_000);
+        assert_eq!(super::format_time(before), "-9000000000000");
+        let before = SystemTime::UNIX_EPOCH - Duration::new(9_000_000_000_000, 1);
+        assert_eq!(super::format_time(before), "-9000000000001");
     }
 }

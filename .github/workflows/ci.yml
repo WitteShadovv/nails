@@ -2,11 +2,12 @@ name: CI
 
 # The pull request gate. The work jobs run in parallel, each gated only on the
 # path filter in `changes`, and `gate` is the one status to require: it fails
-# when a job failed or was cancelled and passes when the filter skipped one.
+# when a job failed or was cancelled, or when `changes` set no filters, and
+# passes when the filter skipped a job.
 # Pushes to main run every job and report a red run through report-status.
 # Pull requests into and pushes to `next`, the integration branch, run the
 # same way.
-# The commands live in the justfile, so `just ci-rust` reproduces the Rust
+# The commands live in the justfile, and `just ci-rust` runs most of the Rust
 # jobs locally; the E2E suite has its own workflow and required check.
 
 on:
@@ -44,7 +45,9 @@ jobs:
     timeout-minutes: 5
     outputs:
       rust: ${{ steps.filter.outputs.rust }}
+      testdata: ${{ steps.filter.outputs.testdata }}
       fuzz: ${{ steps.filter.outputs.fuzz }}
+      side: ${{ steps.filter.outputs.side }}
       deps: ${{ steps.filter.outputs.deps }}
       nix: ${{ steps.filter.outputs.nix }}
       workflows: ${{ steps.filter.outputs.workflows }}
@@ -64,10 +67,14 @@ jobs:
           BASE: ${{ github.event_name == 'pull_request' && 'HEAD^1' || '' }}
         run: python3 -m ci.changes ${BASE:+--base "$BASE"} >> "$GITHUB_OUTPUT"
 
+  # `just fmt-check` also checks the fuzz crate and the side workspaces, `just
+  # lint` runs clippy over the side workspaces, and the file size and orphan
+  # module checks cover them as well, so a change to the fuzz crate or to a
+  # side workspace runs this job too.
   lint:
     name: lint
     needs: changes
-    if: needs.changes.outputs.rust == 'true' || needs.changes.outputs.fuzz == 'true'
+    if: needs.changes.outputs.rust == 'true' || needs.changes.outputs.fuzz == 'true' || needs.changes.outputs.side == 'true'
     runs-on: ubuntu-26.04
     timeout-minutes: 10
 
@@ -85,27 +92,23 @@ jobs:
       # One cache for the whole workflow, saved only by the rust job on main and
       # next.
       - name: Restore Rust cache
-        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
         with:
           shared-key: ci
           save-if: false
 
       - name: Install just
-        uses: taiki-e/install-action@ab6895351a88b908e96a4697860d4ffea5e57dbe
+        uses: taiki-e/install-action@b581dad4aab2de49d9f6c9a8dfadeeef765c8960
         with:
           tool: just@1.58.0
           fallback: none
 
       # A manifest change (a version bump, a new dependency) without the
-      # matching Cargo.lock update fails here, before anything is built.
-      - name: Check that Cargo.lock is current
-        run: cargo metadata --locked --format-version 1 > /dev/null
-
-      # The fuzz crate is a workspace of its own, whose lock a version bump
-      # or a new dependency of a crate makes stale too; `just fuzz-lock`
-      # rewrites it from Cargo.lock.
-      - name: Check that fuzz/Cargo.lock is current
-        run: cargo metadata --locked --manifest-path fuzz/Cargo.toml --format-version 1 > /dev/null
+      # matching Cargo.lock update fails here, before anything is built. So
+      # does a fuzz/Cargo.lock that such a change leaves stale: the fuzz crate
+      # is a workspace of its own, and `just fuzz-lock` rewrites its lock.
+      - name: Check that Cargo.lock and fuzz/Cargo.lock are current
+        run: just lock-check
 
       - name: Check formatting
         run: just fmt-check
@@ -116,13 +119,21 @@ jobs:
       - name: Check Rust file sizes
         run: just line-count
 
-      - name: Check for orphan (undeclared) modules
-        run: ./scripts/check-orphan-modules.sh
+      # Every fuzz target is wired into fuzz/Cargo.toml, is more than the
+      # scaffold's stub and has a seed that is not empty.
+      - name: Check the fuzz targets
+        run: just fuzz-targets
 
+      - name: Check for orphan (undeclared) modules
+        run: just orphan-modules
+
+  # The tests of the workspace under coverage, and its doctests. It is the one
+  # job the testdata filter runs: the files outside the crates that the tests
+  # read, such as the JSON schemas and the docs they check.
   rust:
     name: rust
     needs: changes
-    if: needs.changes.outputs.rust == 'true'
+    if: needs.changes.outputs.rust == 'true' || needs.changes.outputs.testdata == 'true'
     runs-on: ubuntu-26.04
     timeout-minutes: 15
     env:
@@ -140,24 +151,32 @@ jobs:
         run: rustup toolchain install
 
       - name: Set up Rust cache
-        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
         with:
           shared-key: ci
           save-if: ${{ github.ref == 'refs/heads/main' || github.ref == 'refs/heads/next' }}
 
       - name: Install test tools
-        uses: taiki-e/install-action@ab6895351a88b908e96a4697860d4ffea5e57dbe
+        uses: taiki-e/install-action@b581dad4aab2de49d9f6c9a8dfadeeef765c8960
         with:
           tool: cargo-llvm-cov@0.9.1,cargo-nextest@0.9.146,just@1.58.0
           fallback: none
 
       # The prompt syntax tests skip a shell that is not installed. The
       # chrooted-activation kernel test runs a statically linked busybox when
-      # the host has no Nix store to bind.
-      - name: Install shells for the shell tests
+      # the host has no Nix store to bind, and the network record kernel test
+      # runs nft.
+      - name: Install the tools the tests run
         run: |
           sudo apt-get update
-          sudo apt-get install -y zsh fish busybox-static
+          sudo apt-get install -y zsh fish busybox-static nftables
+
+      # The network record kernel test adds firewall tables in a network
+      # namespace of its own, and NAILS_REQUIRE_USERNS fails it on a kernel
+      # without nf_tables; a runner kernel that lacks the module fails this
+      # step instead.
+      - name: Load the module of the network kernel test
+        run: sudo modprobe nf_tables
 
       # The tests run against an empty private TMPDIR that must still be empty
       # afterwards: a test that leaks temp files makes the suite order-dependent.
@@ -212,17 +231,27 @@ jobs:
 
   # Order-independence gate for the Rust unit tests. The `rust` job runs the
   # suite through nextest, which isolates each test in its own process and so
-  # cannot see a leak through the shared process environment; this job runs both
-  # crates' unit tests threaded over a sweep of shuffled seeds, where such a
-  # leak fails. The libtest shuffle flag is unstable, so RUSTC_BOOTSTRAP lets the
-  # pinned stable compiler accept it (see the `shuffle` justfile recipe); no
-  # nightly toolchain is added.
+  # cannot see a leak through the shared process environment; this job runs the
+  # unit tests of every workspace crate threaded over a sweep of shuffled seeds,
+  # where such a leak fails. The libtest shuffle flag is unstable, so the test
+  # binaries run with RUSTC_BOOTSTRAP, which lets the stable test harness accept
+  # it (see the `shuffle` justfile recipe); no nightly toolchain is added. The
+  # twenty seeds run as two jobs of ten: one job of all twenty grew to its
+  # 15-minute limit.
   shuffle:
-    name: shuffle
+    name: shuffle (seeds ${{ matrix.first }} to ${{ matrix.last }})
     needs: changes
     if: needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-26.04
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - first: 1
+            last: 10
+          - first: 11
+            last: 20
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -233,13 +262,13 @@ jobs:
         run: rustup toolchain install
 
       - name: Set up Rust cache
-        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
         with:
           shared-key: ci
           save-if: false
 
       - name: Install just
-        uses: taiki-e/install-action@ab6895351a88b908e96a4697860d4ffea5e57dbe
+        uses: taiki-e/install-action@b581dad4aab2de49d9f6c9a8dfadeeef765c8960
         with:
           tool: just@1.58.0
           fallback: none
@@ -249,12 +278,58 @@ jobs:
         run: echo "TMPDIR=$(mktemp -d "$RUNNER_TEMP/tests.XXXXXX")" >> "$GITHUB_ENV"
 
       - name: Run the shuffled-seed sweep
-        run: just shuffle
+        env:
+          FIRST_SEED: ${{ matrix.first }}
+        run: just shuffle 10 "$FIRST_SEED"
 
-  # Dependency policy over the shipped graph. Advisory results follow the
-  # RustSec database rather than this repository, so they only gate a change
-  # to the dependencies or their policy; scheduled.yml scans the full graph
-  # weekly and never gates a merge.
+  # The tests of the side workspaces (setup/ and gui/), each a Cargo workspace
+  # of its own that the rust job does not reach; lint checks their formatting
+  # and clippy. The gui/ tests run under coverage, which fails the job below the
+  # floor in gui/.config/coverage.toml. The rust filter holds the toolchain pin,
+  # the cargo config and the justfile, which decide how these tests run too. No
+  # Rust cache: the shared one holds the root workspace's target/, and each side
+  # workspace builds into a target/ of its own.
+  side-tests:
+    name: side-tests
+    needs: changes
+    if: needs.changes.outputs.rust == 'true' || needs.changes.outputs.side == 'true'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      - name: Install Rust toolchain
+        run: rustup toolchain install
+
+      - name: Install test tools
+        uses: taiki-e/install-action@b581dad4aab2de49d9f6c9a8dfadeeef765c8960
+        with:
+          tool: cargo-llvm-cov@0.9.1,cargo-nextest@0.9.146,just@1.58.0
+          fallback: none
+
+      # nextest's default profile: the side workspaces have no
+      # .config/nextest.toml, so the ci profile of the rust job does not exist
+      # for them. The gui/ figure goes to the job summary.
+      - name: Run the side workspaces' tests
+        run: just side-tests
+
+      - name: Upload the gui/ coverage report
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: gui-coverage-report
+          path: gui/target/coverage/
+          retention-days: 30
+
+  # Dependency policy over the shipped graph: `just deny` checks the root
+  # workspace against deny.toml and the gui/ workspace against gui/deny.toml,
+  # and the expiry check reads both files. Advisory results follow the RustSec
+  # database rather than this repository, so they only gate a change to the
+  # dependencies or their policy; scheduled.yml scans the full graph weekly and
+  # never gates a merge.
   deps:
     name: deps
     needs: changes
@@ -273,7 +348,7 @@ jobs:
         run: rustup toolchain install
 
       - name: Install policy tools
-        uses: taiki-e/install-action@ab6895351a88b908e96a4697860d4ffea5e57dbe
+        uses: taiki-e/install-action@b581dad4aab2de49d9f6c9a8dfadeeef765c8960
         with:
           tool: cargo-deny@0.20.2,just@1.58.0
           fallback: none
@@ -289,10 +364,48 @@ jobs:
         if: needs.changes.outputs.deps == 'true'
         run: python3 ci/deny_ignores.py
 
-  # Real overlayfs as real root in a private mount namespace, for the one
-  # #[ignore]'d privileged_mounts test a user namespace cannot run (directory
-  # whiteouts need trusted.* xattrs); the rust job runs the rest rootless. It
-  # is built unprivileged and run as root.
+  # The supply-chain gate of the gui/ workspace, whose graph is the window's
+  # toolkit: cargo-vet fails on a third-party crate of it that no audit or
+  # exemption under gui/supply-chain/ covers, the audits imported from the
+  # public sets its config.toml names among them. The root workspace's own
+  # vet.yml lane only reports. --locked reads the committed
+  # gui/supply-chain/imports.lock. The rust filter holds the justfile, and the
+  # nix filter the flake lock that pins cargo-vet, which decide how it runs too.
+  gui-vet:
+    name: gui-vet
+    needs: changes
+    if: needs.changes.outputs.rust == 'true' || needs.changes.outputs.side == 'true' || needs.changes.outputs.nix == 'true'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      # cargo-vet reads the graph through `cargo metadata`.
+      - name: Install Rust toolchain
+        run: rustup toolchain install
+
+      # cargo-vet comes from the flake's pinned nixpkgs, the same build the dev
+      # shell and vet.yml use; the install-action manifest stops at a release
+      # that cannot parse the trusted-publisher entries newer ones record.
+      - name: Set up Nix
+        uses: ./.github/actions/setup-nix
+
+      - name: Audit the gui/ dependency graph
+        run: nix shell --inputs-from . nixpkgs#cargo-vet nixpkgs#just --command just vet gui
+
+  # Real mounts as real root in a private mount namespace, for the seven
+  # #[ignore]'d privileged_mounts tests a user namespace cannot run (directory
+  # whiteouts, the opaque directories the kernel-modules check reads and the
+  # whole upper-filesystem probe, tested twice, need trusted.* xattrs, and the
+  # loop driver's record of the file behind a loop device, on a tmpfs and on
+  # btrfs, and the reads that change no access time on btrfs mounted relatime
+  # need one bound; the btrfs tests run the runner's mkfs.btrfs, and both loop
+  # driver tests mount a FUSE filesystem through /dev/fuse); the rust job runs
+  # the rest rootless. It is built unprivileged and run as root.
   privileged-mounts:
     name: privileged-mounts
     needs: changes
@@ -310,7 +423,7 @@ jobs:
         run: rustup toolchain install
 
       - name: Restore Rust cache
-        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
         with:
           shared-key: ci
           save-if: false
@@ -332,11 +445,63 @@ jobs:
           BIN: ${{ steps.build.outputs.bin }}
         run: sudo unshare --mount --propagation private "$BIN" --ignored --test-threads=1
 
-  # The canonical release derivation and a smoke test of its archive.
+  # The kernel facts the kexec preview's fence rests on, in
+  # nails-fence/tests/kernel_facts.rs, each beside a control: claims
+  # and read-only nodes, a device-mapper write past a read-only disk, the
+  # device program of a child cgroup against tables, reloads, the control
+  # node, mounts, swap, loop and zram's backing device, SG_IO through sg and
+  # device-mapper, discards through dm-crypt, and kexec_load_disabled, which
+  # stays set: the runner is thrown away after the job. Built unprivileged
+  # and run as root in a private mount namespace, one test at a time, since a
+  # fact moves the test process into its cgroup.
+  fence-kernel:
+    name: fence-kernel
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      - name: Install Rust toolchain
+        run: rustup toolchain install
+
+      - name: Restore Rust cache
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          shared-key: ci
+          save-if: false
+
+      - name: Build the kernel facts' test binary
+        id: build
+        run: |
+          bin=$(cargo test -p nails-fence --test kernel_facts --no-run --locked --message-format=json |
+            jq -r 'select(.reason == "compiler-artifact" and .target.name == "kernel_facts") | .executable // empty')
+          test -n "$bin" || { echo "::error::No kernel_facts test binary was built"; exit 1; }
+          echo "bin=$bin" >> "$GITHUB_OUTPUT"
+
+      # The facts hold for this kernel; the log names it.
+      - name: Name the kernel
+        run: |
+          uname -r
+          echo "runner image ${ImageVersion:-unknown}"
+
+      - name: Run the kernel facts as root
+        env:
+          BIN: ${{ steps.build.outputs.bin }}
+        run: sudo env NAILS_ROOT_KERNEL_TESTS=1 unshare --mount --propagation private "$BIN" --ignored --test-threads=1
+
+  # The canonical release derivation and a smoke test of its archive, then the
+  # flake package of the gui/ workspace and a run of its binary. The side filter
+  # holds gui/, which the release does not build from.
   nix-build:
     name: nix-build
     needs: changes
-    if: needs.changes.outputs.rust == 'true' || needs.changes.outputs.nix == 'true'
+    if: needs.changes.outputs.rust == 'true' || needs.changes.outputs.nix == 'true' || needs.changes.outputs.side == 'true'
     runs-on: ubuntu-26.04
     timeout-minutes: 15
 
@@ -366,15 +531,38 @@ jobs:
           "$dir/nails" --version
           cd result && sha256sum --check --strict checksums.txt
 
+      # The kexec preview's PID 1, built as the release binary is. Started as
+      # an ordinary process its guard reads its facts (its PID, PID 1's name,
+      # the type of / and /sysroot) and refuses with one line and status 2,
+      # before it changes anything.
+      - name: Build the kexec preview's PID 1
+        run: nix build -L .#nails-init -o result-init --option accept-flake-config false
+
+      - name: Smoke-test nails-init's guard
+        run: |
+          status=0
+          result-init/bin/nails-init < /dev/null > /dev/null 2>&1 || status=$?
+          test "$status" = 2
+
+      - name: Build the gui/ package
+        run: nix build -L .#nails-gui -o result-gui --option accept-flake-config false
+
+      # The window names its version, the engine release it was built for
+      # and its protocol, and exits; started any other way here it would
+      # refuse to open, as it does outside the launcher and a hidden session.
+      - name: Smoke-test the gui/ binary
+        run: result-gui/bin/session --version
+
   # The CI tooling tests and the cheap flake checks: nixfmt, statix, deadnix,
   # shellcheck, actionlint, zizmor, the ci/ Python lints and the E2E shard
-  # weights.
+  # weights. A warm run takes 2 to 5 minutes, but with a cold cache the GUI's
+  # flake checks alone can take more than 10.
   lint-misc:
     name: lint-misc
     needs: changes
     if: needs.changes.outputs.nix == 'true' || needs.changes.outputs.workflows == 'true'
     runs-on: ubuntu-26.04
-    timeout-minutes: 10
+    timeout-minutes: 20
 
     steps:
       - name: Checkout code
@@ -432,10 +620,12 @@ jobs:
     if: needs.changes.outputs.sbom == 'true'
     uses: ./.github/workflows/sbom.yml
 
-  # The one required status. A job the path filter skipped counts as passed.
+  # The one required status. A job the path filter skipped counts as passed,
+  # but only once changes has set the filters: a changes job that was skipped
+  # or set none skips every work job, and nothing would be left to fail.
   gate:
     name: gate
-    needs: [changes, lint, rust, shuffle, deps, privileged-mounts, nix-build, lint-misc, docs-check, sbom]
+    needs: [changes, lint, rust, shuffle, side-tests, deps, gui-vet, privileged-mounts, fence-kernel, nix-build, lint-misc, docs-check, sbom]
     if: always()
     runs-on: ubuntu-26.04
     timeout-minutes: 5
@@ -452,6 +642,10 @@ jobs:
           red=$(jq -r '[to_entries[] | select(.value.result == "failure" or .value.result == "cancelled") | .key] | join(", ")' <<< "$NEEDS")
           if [ -n "$red" ]; then
             echo "::error::Failed or cancelled: $red"
+            exit 1
+          fi
+          if ! jq -e '.changes.outputs | length > 0 and all(. == "true" or . == "false")' <<< "$NEEDS" > /dev/null; then
+            echo "::error::changes did not set the path filters the work jobs run on"
             exit 1
           fi
 

@@ -160,6 +160,26 @@ fn probe_fails_when_the_hidden_root_is_gone() {
     );
 }
 
+/// A hidden root that cannot be looked up is a failed backend, never a
+/// healthy one: the probe gives no answer the backend did not give.
+#[test]
+fn probe_fails_when_the_hidden_root_cannot_be_looked_up() {
+    for kind in [
+        std::io::ErrorKind::PermissionDenied,
+        std::io::ErrorKind::Other,
+    ] {
+        let fs = MockFilesystem::new();
+        root_lists(&fs);
+        mounted(&fs, "/home", true);
+        fs.mock_set_lookup_error("/mnt/data", kind);
+        assert_eq!(
+            probe_backend(&fs, &manifest(&["/home"])),
+            BackendProbe::Failed,
+            "{kind:?}"
+        );
+    }
+}
+
 #[test]
 fn probe_fails_when_the_backend_errors_in_place() {
     // A dm error target (or yanked disk) leaves the mount point and inode
@@ -391,7 +411,10 @@ fn run_loop_stops_after_an_automatic_emergency() {
         move || {
             let _ = alert.lock().map(|alert| alert.send(()));
         },
-        || emergencies += 1,
+        || {
+            emergencies += 1;
+            true
+        },
         || ticks += 1,
     );
     // The alert went out on a thread of its own.
@@ -412,31 +435,104 @@ fn block_sources(mount: &MountEntry) -> bool {
     mount.source.starts_with("/dev/")
 }
 
+/// A session plan with the hidden volume at `root`, its device `dev` (none
+/// for a plan written before it was recorded), and the decoy's `/home`
+/// carried at `<root>/root/decoy/home`.
+fn session_plan(root: &str, dev: Option<&str>) -> Plan {
+    let mut plan = Plan::from_json(&format!(
+        r#"{{"version":2,"hidden_root":"{root}","upper":"{root}/root/upper",
+            "work":"{root}/root/work","decoy_root":{{"source":"/dev/vda2","fstype":"ext4"}},
+            "decoy":{{"init":"/sbin/init"}},"hidden":{{"init":"/sbin/init"}}}}"#
+    ))
+    .unwrap();
+    plan.hidden_dev = dev.map(str::to_string);
+    plan.carried = vec![nails_teardown::whole_root::plan::CarriedMount {
+        target: PathBuf::from("/home"),
+        at: PathBuf::from(format!("{root}/root/decoy/home")),
+        read_only: false,
+        dev: Some("8:3".to_string()),
+        root: Some(PathBuf::from("/")),
+    }];
+    plan
+}
+
+/// The session's mount table with the hidden volume at `/mnt/data`, and
+/// `extra` lines.
+fn watched_table(extra: &str) -> Vec<MountEntry> {
+    nails_teardown::mountinfo::parse_mountinfo(&format!(
+        "1 0 0:30 / / rw - overlay overlay rw,upperdir=/u\n\
+         2 1 253:0 / /mnt/data rw - ext4 /dev/mapper/data rw\n\
+         3 2 8:3 / /mnt/data/root/decoy/home rw - ext4 /dev/vda3 rw\n\
+         4 1 8:1 / /boot ro - vfat /dev/vda1 ro\n\
+         5 1 0:31 / /home rw - overlay overlay rw\n\
+         6 1 0:32 / /tmp rw - tmpfs tmpfs rw\n\
+         7 1 8:2 / /run/nextroot rw - ext4 /dev/vda2 rw\n{extra}"
+    ))
+}
+
 #[test]
 fn only_read_write_disk_mounts_outside_the_session_alert_once() {
-    let table = |extra: &str| {
-        nails_teardown::mountinfo::parse_mountinfo(&format!(
-            "1 0 0:30 / / rw - overlay overlay rw,upperdir=/u\n\
-             2 1 253:0 / /mnt/data rw - ext4 /dev/mapper/data rw\n\
-             3 2 8:2 / /mnt/data/root/decoy/home rw - ext4 /dev/vda3 rw\n\
-             4 1 8:1 / /boot ro - vfat /dev/vda1 ro\n\
-             5 1 0:31 / /home rw - overlay overlay rw\n\
-             6 1 0:32 / /tmp rw - tmpfs tmpfs rw\n\
-             7 1 8:2 / /run/nextroot rw - ext4 /dev/vda2 rw\n{extra}"
-        ))
-    };
-    let mut watch = MountWatch::new(Path::new("/mnt/data"));
-    assert!(watch.observe(&table(""), &block_sources).is_empty());
+    let mut watch = MountWatch::new(session_plan("/mnt/data", Some("253:0")));
+    assert!(watch.observe(&watched_table(""), &block_sources).is_empty());
     let usb = "8 1 8:33 / /run/media/user/USB rw - vfat /dev/sdc1 rw\n\
                9 1 8:34 / /mnt/ro ro - ext4 /dev/sdc2 ro\n";
-    let found = watch.observe(&table(usb), &block_sources);
+    let found = watch.observe(&watched_table(usb), &block_sources);
     assert_eq!(found.len(), 1, "{found:?}");
     assert_eq!(found[0].mount_point, Path::new("/run/media/user/USB"));
     // Reported once while it stays.
-    assert!(watch.observe(&table(usb), &block_sources).is_empty());
+    assert!(
+        watch
+            .observe(&watched_table(usb), &block_sources)
+            .is_empty()
+    );
     // Unmounted and mounted again under the same id: reported again.
-    assert!(watch.observe(&table(""), &block_sources).is_empty());
-    assert_eq!(watch.observe(&table(usb), &block_sources).len(), 1);
+    assert!(watch.observe(&watched_table(""), &block_sources).is_empty());
+    assert_eq!(watch.observe(&watched_table(usb), &block_sources).len(), 1);
+}
+
+#[test]
+fn a_disk_mounted_below_the_hidden_root_alerts_and_the_volume_and_carried_mounts_do_not() {
+    // A USB disk at /mnt/data/usb is a disk of its own: below the root, but
+    // not the hidden volume, nor a filesystem the session carries.
+    let usb = "8 2 8:33 / /mnt/data/usb rw - vfat /dev/sdc1 rw\n\
+               9 2 253:0 /photos /mnt/data/photos rw - ext4 /dev/mapper/data rw\n";
+    let mut watch = MountWatch::new(session_plan("/mnt/data", Some("253:0")));
+    let found = watch.observe(&watched_table(usb), &block_sources);
+    assert_eq!(
+        found.iter().map(|m| &m.mount_point).collect::<Vec<_>>(),
+        [Path::new("/mnt/data/usb")],
+        "{found:?}"
+    );
+    // A plan written before the device was recorded goes by the path, as
+    // before: nothing below the root alerts.
+    let mut legacy = MountWatch::new(session_plan("/mnt/data", None));
+    assert!(
+        legacy
+            .observe(&watched_table(usb), &block_sources)
+            .is_empty()
+    );
+}
+
+/// A watcher that could not read the session plan goes by the hidden root
+/// alone: a disk outside it alerts, and nothing at or below it does, as no
+/// device tells the session's own storage apart.
+#[test]
+fn without_the_plan_only_a_disk_outside_the_hidden_root_alerts() {
+    let extra = "8 2 8:33 / /mnt/data/usb rw - vfat /dev/sdc1 rw\n\
+                 9 1 8:34 / /run/media/user/USB rw - vfat /dev/sdd1 rw\n";
+    let mut watch = MountWatch::outside(Path::new("/mnt/data"));
+    let found = watch.observe(&watched_table(extra), &block_sources);
+    assert_eq!(
+        found.iter().map(|m| &m.mount_point).collect::<Vec<_>>(),
+        [Path::new("/run/media/user/USB")],
+        "{found:?}"
+    );
+    assert!(
+        watch
+            .observe(&watched_table(extra), &block_sources)
+            .is_empty(),
+        "once"
+    );
 }
 
 /// A notification daemon that never answers holds up neither the probes nor
@@ -459,6 +555,7 @@ fn an_alert_that_never_returns_delays_no_emergency() {
             },
             move || {
                 let _ = fired.send(());
+                true
             },
             || {},
         );
@@ -467,4 +564,42 @@ fn an_alert_that_never_returns_delays_no_emergency() {
         emergency.recv_timeout(Duration::from_secs(10)).is_ok(),
         "the emergency waited for the alert"
     );
+}
+
+/// An automatic emergency that could not act leaves the loop watching: the
+/// next failure, after a recovery, alerts and fires again.
+#[test]
+fn run_loop_watches_on_after_an_emergency_that_did_not_act() {
+    let config = BackendWatchConfig {
+        auto_emergency: true,
+        debounce_secs: 0,
+        poll_interval_secs: 0,
+        enabled: true,
+    };
+    // Fail, fire (does not act), recover, fail, fire (acts).
+    let mut probes = vec![false, false, true, false, false].into_iter();
+    let (alert, alerts) = std::sync::mpsc::channel();
+    let alert = std::sync::Mutex::new(alert);
+    let mut emergencies = 0;
+    let mut ticks = 0;
+    run_loop(
+        &config,
+        || probes.next().unwrap_or(false),
+        move || {
+            let _ = alert.lock().map(|alert| alert.send(()));
+        },
+        || {
+            emergencies += 1;
+            emergencies == 2
+        },
+        || ticks += 1,
+    );
+    for failure in ["first", "second"] {
+        assert!(
+            alerts.recv_timeout(Duration::from_secs(10)).is_ok(),
+            "the {failure} failure alerts"
+        );
+    }
+    assert_eq!(emergencies, 2);
+    assert_eq!(ticks, 5, "the loop watched on after the first emergency");
 }

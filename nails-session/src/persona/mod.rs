@@ -12,12 +12,14 @@
 //! ([`classify`], [`review`]), and provides the data the inherited-autostart
 //! pre-flight check, `nails check` and the activation-time masking all consume.
 
+mod autologin;
 mod autostart;
 pub mod classify;
 pub mod inventory;
 pub mod review;
 
 pub use inventory::{
-    InheritedSource, PersonaEntry, PersonaInventory, PersonaSource, collect_inherited_persona,
+    InheritedSource, NotRead, PersonaEntry, PersonaInventory, PersonaSource,
+    collect_inherited_persona,
 };
 pub use review::{EntryStatus, MaskKind, MaskTarget};

@@ -13,7 +13,7 @@
 //!    process command line, a `recently-used.xbel` entry and a desktop
 //!    notification. Every file write is checked first to land in an overlay
 //!    upper or on the hidden volume; nothing is written to the decoy.
-//! 2. **Deactivate** as usual: it soft-reboots back to the decoy.
+//! 2. **Deactivate** as usual: it powers off. Start the decoy again.
 //! 3. **Scan** ([`scan`]), back on the decoy or in a later session, or offline
 //!    against an image: the raw, decrypted decoy block devices are read
 //!    `O_RDONLY | O_NOATIME`, never mounted, and searched for the token in
@@ -25,16 +25,22 @@
 //! volume. The token is never printed or logged whole (only a short
 //! fingerprint), so the rehearsal's own output cannot plant it in a log.
 
+mod ecryptfs;
+mod identify;
 mod plant;
 mod scan;
 mod storage;
 
 #[cfg(test)]
+mod ecryptfs_tests;
+#[cfg(test)]
+mod lookup_tests;
+#[cfg(test)]
 mod tests;
 
 pub use plant::{PlantContext, plant};
 pub use scan::{DeviceScan, NOT_VISIBLE, ScanReport, ScanTarget, default_scan_targets, scan};
-pub use storage::{ScanBlindSpot, scan_blind_spot};
+pub use storage::{ScanBlindSpot, f2fs_image_blind_spot, scan_blind_spot};
 
 use crate::{Filesystem, NailsError, Result};
 use serde::{Deserialize, Serialize};
@@ -374,7 +380,7 @@ pub fn reset<F: Filesystem>(
 
 /// The current UTC time, RFC 3339.
 pub(crate) fn now() -> String {
-    chrono::Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string()
+    nails_base::time::Timestamp::now().to_utc_seconds()
 }
 
 /// The running boot's id. A soft-reboot keeps it.

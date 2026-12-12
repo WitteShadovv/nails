@@ -1,0 +1,481 @@
+// SPDX-FileCopyrightText: 2025-2026 WitteShadovv
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+use super::*;
+use crate::tests_child::{child, is_child, tool};
+
+#[test]
+fn the_storage_form_is_the_one_nails_init_reads() {
+    for names in [&[][..], &["nvme_core"], &["nvme-core", "nvme"], &["nvme", "vmd"], &["vmd"]] {
+        let names: Vec<String> = names.iter().map(|name| name.to_string()).collect();
+        let conf = Conf {
+            session: [0; 16],
+            disk: nails_fence::conf::Disk { capacity: 8, partition: 1, start: 0, len: 8 },
+            first: Vec::new(),
+            crypt: Vec::new(),
+            init: INIT.into(),
+            hook: HOOK.into(),
+            modules: names.iter().map(|name| format!("/lib/modules/{name}.ko.xz")).collect(),
+            providers: Vec::new(),
+            noproviders: Vec::new(),
+        };
+        assert_eq!(storage(&names), nails_init::modules::storage(&conf), "{names:?}");
+    }
+}
+
+#[test]
+fn a_provider_module_two_names_share_is_listed_once_in_its_first_place() {
+    let core = |name| {
+        let load = ["kernel/nvme-auth.ko.xz", "kernel/nvme-core.ko.xz"].map(String::from).to_vec();
+        Provider::Module(name, load)
+    };
+    let resolved = vec![
+        Provider::Builtin("sg"),
+        core("nvme"),
+        core("nvme-generic"),
+        Provider::None("rpmb"),
+        Provider::Module("tpm", vec!["kernel/tpm.ko.xz".into()]),
+    ];
+    let (paths, none) = provider_lines(resolved);
+    assert_eq!(paths, ["kernel/nvme-auth.ko.xz", "kernel/nvme-core.ko.xz", "kernel/tpm.ko.xz"]);
+    assert_eq!(none, ["rpmb"]);
+}
+
+#[test]
+fn a_set_cancel_stops_at_the_next_checkpoint() {
+    let cancel = Cancel::default();
+    assert!(!cancel.is_set());
+    assert_eq!(cancel.checkpoint(), Ok(()));
+    // A clone shares the flag, as the signal handlers do.
+    cancel.clone().set();
+    assert!(cancel.is_set());
+    assert_eq!(cancel.checkpoint().expect_err("cancelled").id, "cancelled");
+}
+
+#[test]
+fn sigint_and_sigterm_cancel_and_a_hangup_or_a_quit_does_not() {
+    for name in ["child_cancels_on_sigint", "child_cancels_on_sigterm"] {
+        let output = child(&format!("activate::tests::{name}"), "");
+        assert!(output.status.success(), "{name}: {output:?}");
+    }
+}
+
+/// Install the cancel, take a SIGHUP and a SIGQUIT, then `signal`, which
+/// must cancel. The SIGHUP and the SIGQUIT are ignored, not handled: a
+/// program started after the install, such as the guard, ignores them
+/// from its start on, and the terminal's stop signals too, as its mask of
+/// ignored signals shows.
+fn cancels_on(signal: i32) {
+    use signal_hook::consts::{SIGHUP, SIGQUIT, SIGTSTP, SIGTTIN, SIGTTOU};
+    let cancel = Cancel::install().expect("the handlers");
+    signal_hook::low_level::raise(SIGHUP).expect("a hangup");
+    assert!(!cancel.is_set(), "a hangup is ignored");
+    // The terminal's quit key neither ends this process nor cancels.
+    signal_hook::low_level::raise(SIGQUIT).expect("a quit");
+    assert!(!cancel.is_set(), "a quit is ignored");
+    let shell = std::process::Command::new("/bin/sh")
+        .args([
+            "-c",
+            "kill -HUP $$; echo alive\n\
+             while read -r key value; do [ \"$key\" = SigIgn: ] && echo \"$value\"; done \
+             < /proc/$$/status",
+        ])
+        .output()
+        .expect("the shell ran");
+    let said = String::from_utf8_lossy(&shell.stdout);
+    let mut lines = said.lines();
+    assert_eq!(lines.next(), Some("alive"), "a child inherits the ignored hangup: {shell:?}");
+    let mask = lines.next().map(|mask| u64::from_str_radix(mask, 16));
+    let mask = mask.expect("the child's SigIgn").expect("a mask");
+    // Named here, not read from the list the code ignores: a signal taken
+    // out of that list fails this test.
+    for (name, ignored) in [
+        ("SIGHUP", SIGHUP),
+        ("SIGQUIT", SIGQUIT),
+        ("SIGTSTP", SIGTSTP),
+        ("SIGTTIN", SIGTTIN),
+        ("SIGTTOU", SIGTTOU),
+    ] {
+        assert_ne!(mask & (1 << (ignored - 1)), 0, "{name} ignored in a child: {shell:?}");
+    }
+    signal_hook::low_level::raise(signal).expect("the signal");
+    assert!(cancel.is_set());
+}
+
+#[test]
+#[ignore = "sigint_and_sigterm_cancel_and_a_hangup_or_a_quit_does_not runs it in a child"]
+fn child_cancels_on_sigint() {
+    if is_child() {
+        cancels_on(signal_hook::consts::SIGINT);
+    }
+}
+
+#[test]
+#[ignore = "sigint_and_sigterm_cancel_and_a_hangup_or_a_quit_does_not runs it in a child"]
+fn child_cancels_on_sigterm() {
+    if is_child() {
+        cancels_on(signal_hook::consts::SIGTERM);
+    }
+}
+
+#[test]
+fn a_line_for_the_operator_goes_to_standard_error() {
+    let output = child("activate::tests::child_says", "");
+    assert!(output.status.success(), "{output:?}");
+    assert!(String::from_utf8_lossy(&output.stderr).contains("a line for the operator\n"));
+}
+
+#[test]
+#[ignore = "a_line_for_the_operator_goes_to_standard_error runs it in a child"]
+fn child_says() {
+    if is_child() {
+        say("a line for the operator");
+    }
+}
+
+#[test]
+fn only_yes_goes_on() {
+    for (answer, goes_on) in
+        [("yes\n", true), ("  yes \n", true), ("no\n", false), ("YES\n", false), ("", false)]
+    {
+        let output = child("activate::tests::child_confirms", answer);
+        assert_eq!(output.status.success(), goes_on, "{answer:?}: {output:?}");
+        let said = String::from_utf8_lossy(&output.stderr);
+        assert!(said.contains("Type yes to go on"), "{said}");
+        assert!(!said.contains("does not carry"), "nothing is dropped: {said}");
+    }
+}
+
+#[test]
+#[ignore = "only_yes_goes_on runs it in a child"]
+fn child_confirms() {
+    if is_child() {
+        confirm("quiet", &[]).expect("confirmed");
+    }
+}
+
+#[test]
+fn what_the_next_start_does_not_carry_is_listed_before_the_question() {
+    let output = child("activate::tests::child_lists_what_is_dropped", "no\n");
+    assert!(output.status.success(), "{output:?}");
+    let said = String::from_utf8_lossy(&output.stderr);
+    let listed = "does not carry these start settings of this system:\n  mitigations=off\n";
+    assert!(said.contains(listed), "{said}");
+}
+
+#[test]
+#[ignore = "what_the_next_start_does_not_carry_is_listed_before_the_question runs it in a child"]
+fn child_lists_what_is_dropped() {
+    if is_child() {
+        let refused = confirm("quiet mitigations=off", &[]).expect_err("not confirmed");
+        assert_eq!(refused.id, "not-confirmed");
+    }
+}
+
+#[test]
+fn a_missing_file_reads_as_none_and_an_unreadable_one_refuses() {
+    let dir = tempfile::tempdir().expect("a directory");
+    std::fs::write(dir.path().join("set"), "1\n").expect("write");
+    let path = |name: &str| dir.path().join(name).to_str().expect("a path").to_string();
+    assert_eq!(read_opt(&path("set")), Ok(Some("1\n".to_string())));
+    assert_eq!(read_opt(&path("missing")), Ok(None));
+    assert_eq!(read(&path("set")), Ok("1\n".to_string()));
+    assert_eq!(read(&path("missing")).expect_err("missing").id, "unreadable");
+    // A directory is there, but does not read.
+    assert_eq!(read_opt(&path("")).expect_err("a directory").id, "unreadable");
+}
+
+#[test]
+fn a_link_reads_as_its_target_and_a_missing_one_refuses() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let link = dir.path().join("ns");
+    std::os::unix::fs::symlink("pid:[4026531836]", &link).expect("a link");
+    let path = |name: &std::path::Path| name.to_str().expect("a path").to_string();
+    assert_eq!(read_link(&path(&link)), Ok("pid:[4026531836]".to_string()));
+    let missing = dir.path().join("missing");
+    assert_eq!(read_link(&path(&missing)).expect_err("missing").id, "unreadable");
+    let file = dir.path().join("file");
+    std::fs::write(&file, "").expect("write");
+    assert_eq!(read_link(&path(&file)).expect_err("no link").id, "unreadable");
+}
+
+/// A busctl in `dir` that notes its arguments in `dir/calls` and answers
+/// the list of sessions and the kill settings, or fails with `fails`.
+fn fake_logind(dir: &Path, fails: bool) -> PathBuf {
+    let sessions = r#"{"type":"a(susso)","data":[[["3",0,"root","","/s/3"],["7",1000,"ada","seat0","/s/7"]]]}"#;
+    let kill = "{\"type\":\"b\",\"data\":true}\n{\"type\":\"as\",\"data\":[]}\n{\"type\":\"as\",\"data\":[\"root\"]}";
+    let body = format!(
+        "echo \"$*\" >> '{}'\n[ {fails} = false ] || exit 1\n\
+         case \"$*\" in\n*ListSessions*) printf '%s\\n' '{sessions}';;\n\
+         *KillUserProcesses*) printf '%s\\n' '{kill}';;\n*) exit 1;;\nesac",
+        dir.join("calls").display()
+    );
+    tool(dir, "busctl", &body)
+}
+
+/// logind is asked of a login's scope only: its user, and its kill
+/// settings. Another unit asks nothing, and no answer is none.
+#[test]
+fn the_login_is_asked_of_logind_for_a_logins_scope_only() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let busctl = fake_logind(dir.path(), false);
+    let calls = || std::fs::read_to_string(dir.path().join("calls")).unwrap_or_default();
+    let kill =
+        logind::Kill { user_processes: true, only: Vec::new(), exclude: vec!["root".into()] };
+    let ada = login_of("0::/user.slice/user-1000.slice/session-7.scope\n", Some(&busctl));
+    assert_eq!(ada, Some(checks::Login { user: "ada".into(), kill }));
+    assert_eq!(calls().lines().count(), 2, "{}", calls());
+    let root = login_of("0::/user.slice/user-0.slice/session-3.scope\n", Some(&busctl));
+    assert_eq!(root.map(|login| login.user).as_deref(), Some("root"));
+    assert_eq!(login_of("0::/user.slice/user-0.slice/session-9.scope\n", Some(&busctl)), None);
+    let asked = calls();
+    for other in ["0::/system.slice/run-r6f2.scope\n", "0::/system.slice/run-u37.service\n", ""] {
+        assert_eq!(login_of(other, Some(&busctl)), None, "{other:?}");
+    }
+    assert_eq!(calls(), asked, "another unit asks logind nothing");
+    assert_eq!(login_of("0::/user.slice/user-0.slice/session-3.scope\n", None), None);
+    let silent = tempfile::tempdir().expect("a directory");
+    let failing = fake_logind(silent.path(), true);
+    assert_eq!(login_of("0::/user.slice/user-0.slice/session-3.scope\n", Some(&failing)), None);
+}
+
+/// The questions to logind before the keys are formed: each thing it
+/// would refuse the reboot for refuses here, and so does no answer.
+#[test]
+fn what_logind_would_refuse_the_reboot_for_refuses_before_the_keys() {
+    let quiet = || Some(Vec::<String>::new());
+    assert_eq!(ready_from(quiet(), Seen::Preparing(false), Some(false)), Ok(()));
+    let blocked = ready_from(Some(vec!["apt".into()]), Seen::Preparing(false), Some(false));
+    assert_eq!(blocked.expect_err("a blocker").id, "shutdown-blockers");
+    let unanswered = ready_from(None, Seen::Preparing(false), Some(false));
+    assert_eq!(unanswered.expect_err("no list").id, "shutdown-blockers");
+    for (seen, sleep) in [
+        // A shutdown under way, by systemd's state or by logind's flag.
+        (Seen::Preparing(true), Some(false)),
+        // logind did not answer for the shutdown, or for the sleep.
+        (Seen::NoAnswer, Some(false)),
+        (Seen::Preparing(false), None),
+        // A sleep logind began.
+        (Seen::Preparing(false), Some(true)),
+        // What the look never returns without a SIGTERM refuses all the same.
+        (Seen::Term, Some(false)),
+        (Seen::TermWhileStopping, Some(false)),
+    ] {
+        let refused = ready_from(quiet(), seen, sleep).expect_err("refused");
+        assert_eq!(refused.id, "shutdown-under-way", "{seen:?} {sleep:?}");
+    }
+}
+
+/// A busctl in `dir` that answers the blockers call with no inhibitor and
+/// the two flags with `shutdown` and `sleep`, and a systemctl that says
+/// `state`.
+fn asked(dir: &Path, shutdown: bool, sleep: bool, state: &str) -> (PathBuf, PathBuf) {
+    let flag = |value: bool| format!("{{\"type\":\"b\",\"data\":{value}}}");
+    let script = format!(
+        "case \"$*\" in\n\
+         *ListInhibitors*) printf '%s\\n' '{{\"type\":\"a(ssssuu)\",\"data\":[[]]}}';;\n\
+         *PreparingForSleep*) printf '%s\\n' '{}';;\n\
+         *PreparingForShutdown*) printf '%s\\n' '{}';;\n\
+         *) exit 1;;\nesac",
+        flag(sleep),
+        flag(shutdown)
+    );
+    let busctl = tool(dir, "busctl", &script);
+    let systemctl =
+        tool(dir, "systemctl", &format!("[ \"$1\" = is-system-running ] && echo {state}"));
+    (busctl, systemctl)
+}
+
+/// The questions as asked of the two tools: nothing in the way passes; a
+/// stopping system, logind's shutdown flag, its sleep flag, and a logind
+/// that does not answer each refuse. Without systemctl, logind's flags
+/// decide.
+#[test]
+fn the_questions_are_asked_of_logind_and_systemd() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let (busctl, systemctl) = asked(dir.path(), false, false, "running");
+    assert_eq!(ready(&busctl, Some(&systemctl)), Ok(()));
+    assert_eq!(ready(&busctl, None), Ok(()));
+    let (busctl, systemctl) = asked(dir.path(), false, false, "stopping");
+    assert_eq!(ready(&busctl, Some(&systemctl)).expect_err("stopping").id, "shutdown-under-way");
+    let (busctl, systemctl) = asked(dir.path(), true, false, "running");
+    assert_eq!(ready(&busctl, Some(&systemctl)).expect_err("a shutdown").id, "shutdown-under-way");
+    let (busctl, _) = asked(dir.path(), true, false, "running");
+    assert_eq!(ready(&busctl, None).expect_err("a shutdown").id, "shutdown-under-way");
+    let (busctl, systemctl) = asked(dir.path(), false, true, "degraded");
+    assert_eq!(ready(&busctl, Some(&systemctl)).expect_err("a sleep").id, "shutdown-under-way");
+    let silent = tool(dir.path(), "busctl", "exit 1");
+    assert_eq!(ready(&silent, Some(&systemctl)).expect_err("no answer").id, "shutdown-blockers");
+}
+
+#[test]
+fn each_session_gets_its_own_random_id() {
+    let (one, other) = (session_id().expect("an id"), session_id().expect("an id"));
+    assert_ne!(one, other);
+}
+
+#[test]
+fn only_a_function_the_vmd_driver_holds_counts() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let driver = dir.path().join("vmd");
+    assert_eq!(vmd_bound(&driver), Ok(false), "no driver");
+    std::fs::create_dir(&driver).expect("mkdir");
+    for name in ["bind", "unbind", "module", "new_id"] {
+        std::fs::write(driver.join(name), "").expect("write");
+    }
+    assert_eq!(vmd_bound(&driver), Ok(false), "the driver holds nothing");
+    std::fs::create_dir(driver.join("0000:00:0e.0")).expect("mkdir");
+    assert_eq!(vmd_bound(&driver), Ok(true));
+    let file = dir.path().join("file");
+    std::fs::write(&file, "").expect("write");
+    assert_eq!(vmd_bound(&file).expect_err("not a directory").id, "unreadable");
+}
+
+/// What a fake `systemctl stop` does: whether it says it stopped the unit,
+/// and whether the unit then is inactive.
+#[derive(Clone, Copy)]
+struct Stop {
+    says: bool,
+    does: bool,
+}
+
+const STOPS: Stop = Stop { says: true, does: true };
+
+/// A systemctl in `dir` for which the units of `active` are active, whose
+/// `stop` notes the unit in `dir/stopped` and acts as `stop` says.
+fn systemctl(dir: &Path, active: &[&str], stop: Stop) -> PathBuf {
+    let (units, stopped) = (dir.join("active"), dir.join("stopped"));
+    std::fs::write(&units, active.iter().map(|unit| format!("{unit}\n")).collect::<String>())
+        .expect("write");
+    let body = format!(
+        "units='{}'; stopped='{}'\n\
+         is_active() {{ while read -r u; do [ \"$u\" = \"$1\" ] && return 0; done < \"$units\"; return 1; }}\n\
+         case \"$1\" in\n\
+         is-active) is_active \"$3\" ;;\n\
+         stop) echo \"$2\" >> \"$stopped\"\n\
+           if [ {} = true ]; then\n\
+             rest=$(while read -r u; do [ \"$u\" = \"$2\" ] || echo \"$u\"; done < \"$units\")\n\
+             printf '%s\\n' \"$rest\" > \"$units\"\n\
+           fi\n\
+           [ {} = true ] ;;\n\
+         *) exit 2 ;;\n\
+         esac",
+        units.display(),
+        stopped.display(),
+        stop.does,
+        stop.says
+    );
+    tool(dir, "systemctl", &body)
+}
+
+/// What `reporters` answers with a systemctl that `active` and `stop`
+/// describe, and the units it stopped.
+fn reporters_with(
+    active: &[&str],
+    stop: Stop,
+    restrict: &str,
+) -> (Result<(), &'static str>, String) {
+    let dir = tempfile::tempdir().expect("a directory");
+    let tool = systemctl(dir.path(), active, stop);
+    let answer = reporters(&tool, restrict).map_err(|refusal| refusal.id);
+    let stopped = std::fs::read_to_string(dir.path().join("stopped")).unwrap_or_default();
+    (answer, stopped)
+}
+
+#[test]
+fn no_crash_reporter_keeps_a_crash_on_the_disk() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let (open, closed) = (dir.path().join("open"), dir.path().join("closed"));
+    std::fs::write(&open, "0\n").expect("write");
+    std::fs::write(&closed, "1\n").expect("write");
+    let missing = dir.path().join("missing");
+    let [open, closed, missing] =
+        [&open, &closed, &missing].map(|path| path.to_str().expect("a path").to_string());
+    let answer = |active: &[&str], restrict: &str| reporters_with(active, STOPS, restrict).0;
+    assert_eq!(reporters_with(&[], STOPS, &open), (Ok(()), String::new()), "nothing runs");
+    assert_eq!(answer(&["apport.service"], &closed), Err("crash-reporter"));
+    assert_eq!(answer(&["kerneloops.service"], &open), Err("crash-reporter"));
+    assert_eq!(answer(&["kerneloops.service"], &missing), Err("crash-reporter"));
+    assert_eq!(answer(&["kerneloops.service"], &closed), Ok(()), "a log for root alone");
+}
+
+#[test]
+fn abrt_is_stopped_or_refuses() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let restrict = dir.path().join("dmesg_restrict");
+    std::fs::write(&restrict, "1\n").expect("write");
+    let restrict = restrict.to_str().expect("a path");
+    let abrt = ["abrtd.service", "abrt-oops.service"];
+    let stopped = "abrtd.service\nabrt-oops.service\n".to_string();
+    assert_eq!(reporters_with(&abrt, STOPS, restrict), (Ok(()), stopped));
+    for stop in [Stop { says: false, does: false }, Stop { says: true, does: false }] {
+        let (answer, stopped) = reporters_with(&abrt, stop, restrict);
+        assert_eq!((answer, stopped.as_str()), (Err("crash-reporter"), "abrtd.service\n"));
+    }
+}
+
+#[test]
+fn the_real_machine_reads_the_cancel_and_zeroes_the_ram_disk() {
+    let cancel = Cancel::default();
+    let kernel = nails_enter::memfd::create().expect("a memory file");
+    let initrd = nails_enter::memfd::create().expect("a memory file");
+    (&initrd).write_all(b"the configuration").expect("write");
+    let busctl = Path::new("/nonexistent/busctl");
+    let mut machine = Real {
+        cancel: &cancel,
+        kernel: &kernel,
+        initrd: &initrd,
+        cmdline: "",
+        busctl,
+        guard: None,
+    };
+    assert!(!machine.cancelled());
+    cancel.set();
+    assert!(machine.cancelled());
+    machine.zero_ram_disk();
+    assert_eq!(initrd.metadata().expect("metadata").len(), 0);
+}
+
+/// The real machine looks at the guard it started, and with none started
+/// the guard counts as gone.
+#[test]
+fn the_real_machine_looks_at_the_guard_it_started() {
+    let (cancel, null) = (Cancel::default(), File::open("/dev/null").expect("/dev/null"));
+    let busctl = Path::new("/nonexistent/busctl");
+    let mut machine =
+        Real { cancel: &cancel, kernel: &null, initrd: &null, cmdline: "", busctl, guard: None };
+    assert!(!machine.guard_alive(), "no guard started");
+    let started = std::process::Command::new("/bin/sh")
+        .args(["-c", "exec sleep 30"])
+        .spawn()
+        .expect("a stand-in guard");
+    machine.guard = Some(started);
+    assert!(machine.guard_alive(), "it runs");
+    let started = machine.guard.as_mut().expect("the stand-in");
+    started.kill().expect("killed");
+    started.wait().expect("reaped");
+    assert!(!machine.guard_alive(), "it ended");
+}
+
+/// The RAM disk is overwritten with zeros when it goes out of scope, on a
+/// plain way out and while a panic unwinds.
+#[test]
+fn the_ram_disk_is_zeroed_on_every_way_out_a_panic_included() {
+    for unwinds in [false, true] {
+        let file = nails_enter::memfd::create().expect("a memory file");
+        (&file).write_all(b"nails.conf: crypt THE-VOLUME-KEY").expect("write");
+        let seen = file.try_clone().expect("a second descriptor");
+        let held = Wiped(file);
+        assert_eq!(held.metadata().expect("its size").len(), 32, "it reads through");
+        if unwinds {
+            let unwound = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
+                let _held = held;
+                panic!("a panic in the end");
+            }));
+            assert!(unwound.is_err());
+        } else {
+            drop(held);
+        }
+        assert_eq!(seen.metadata().expect("its size").len(), 0, "unwinds: {unwinds}");
+    }
+}

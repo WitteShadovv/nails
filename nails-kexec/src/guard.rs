@@ -1,0 +1,312 @@
+// SPDX-FileCopyrightText: 2025-2026 WitteShadovv
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! The guard as a process: `activate` starts it from its own copy in
+//! RAM ([`spawn`]), with the verb `guard`, in a process group of its own, so
+//! that no hangup of the terminal reaches it, and with no descriptor of
+//! `activate`'s but the write end of a pipe made for its report alone, so it
+//! holds no key. It watches logind as nails-enter's `guard` decides, with
+//! SIGTERM read and SIGHUP and SIGINT ignored, and powers off when it stops
+//! with a kernel loaded: the shutdown that would boot the image is not
+//! under way, and an unload would leave the image's keys in free memory.
+//! It unloads only when the power-off returned ([`ended`]).
+//!
+//! `activate` loads nothing until the guard has reported in ([`start`]):
+//! once its signal handling is in place ([`signals`]) and it leads a process
+//! group of its own, the guard writes [`READY`] into that pipe, its
+//! standard output, and puts `/dev/null` in the pipe's place at once
+//! ([`report_in`]). `activate` waits for that byte for [`REPORT_WITHIN`];
+//! the pipe's end without it (the guard died first), the wait running out,
+//! another byte or an error, each refuses the entry with nothing loaded. A
+//! guard that failed silently would leave the three cases only it covers
+//! uncovered: `activate` killed after the load, a reboot call whose outcome
+//! is unknown, and a shutdown cancelled or failed after logind took it.
+//! Such a failure is real: the guard is a `posix_spawn` child, in
+//! `activate`'s process group until its `setpgid`, where every signal
+//! `activate` handles is back to its default, so a hangup of the terminal
+//! that reached the group in that instant ended it before its `exec`, and
+//! the spawn still reported success. `activate` ignores SIGHUP for this
+//! ([`crate::Cancel`]), which the child inherits; the report is the proof.
+//!
+//! The report proves that the guard ran then. `activate` keeps the started
+//! guard and looks at it twice more ([`alive`]): right before the load,
+//! where a guard that has ended or that a signal stopped refuses the entry
+//! with nothing loaded, and right before the reboot call, after the load,
+//! where it powers off, and unloads first, since no guard is left to see the
+//! image. A guard killed (by root or the OOM killer) or stopped by a signal
+//! after its report is caught at the next of those looks; after the last
+//! one nothing looks at it again. A guard that root holds without a signal
+//! (under a tracer, or in a frozen cgroup) reads as running. nails-enter's
+//! `guard` names what each leaves.
+//!
+//! The guard's ten seconds are a budget for `activate`. An unarmed guard
+//! stops at its first look that begins
+//! [`ARM_WITHIN`](nails_enter::guard::ARM_WITHIN) or more after its start
+//! and sees no shutdown; a look that sees the shutdown arms it, early or
+//! late. So everything from the guard's start to the reboot call (the
+//! report, the shell kills, the load, the network functions let go) must
+//! fit well inside the ten seconds, for the shutdown that call begins to be
+//! under way when such a look comes. The flow cells fail when the time from
+//! the guard's start to the reboot call passes five seconds
+//! (`nix/kexec-tests`), and `activate` ignores the terminal's stop signals
+//! so that the terminal cannot hold it up between two steps
+//! ([`crate::Cancel`]). A step that overran the budget would meet a guard
+//! that stops on its own, and the entry ends in one of two ways, neither of
+//! them a session. A guard that stops with no kernel loaded ends, and
+//! `activate` sees that at its next look: before the load it refuses with
+//! nothing loaded, and after it it powers off. A guard that stops with the
+//! kernel loaded powers off itself. There is no plain reboot with the keys
+//! in free memory any more: the guard sends no unload under a live image.
+//!
+//! What it sees ([`seen`]) starts from systemd's own state: a system that is
+//! stopping is shutting down, whatever logind still answers. logind is
+//! stopped early in the shutdown, often before the guard's next look after
+//! the reboot call, and the operator's session, the guard's among it, gets
+//! SIGTERM about then; read alone, either would stop the guard and power
+//! off the machine the shutdown is about to take into the image. So a
+//! stopping system arms the guard, and a SIGTERM while systemd reports
+//! stopping is the shutdown stopping the session: the guard leaves in that
+//! look, armed before or not, so the session's stop need not wait out its
+//! timeout. Only while systemd does not report stopping does a SIGTERM
+//! count as one before the shutdown (it stops the guard unless the guard is
+//! armed), and logind's `PreparingForShutdown` decide.
+//!
+//! Each look ([`look`]) reads the SIGTERM flag before it asks systemd for
+//! its state. The shutdown's own stop of the session sends its SIGTERM only
+//! once systemd reports stopping, and a stopping system goes back to running
+//! only when its shutdown is cancelled, so for that SIGTERM a flag read set
+//! means the state read after it says `stopping`, and one that comes after
+//! the flag read is seen in the next look, again with `stopping`. Read the
+//! other way round, a SIGTERM that came while `systemctl` was still
+//! answering would meet the `running` it answered before the shutdown
+//! began, and power off the machine the shutdown is about to take into the
+//! image.
+//!
+//! That order rests on the shutdown's own SIGTERM. A SIGTERM can come from
+//! elsewhere too: from logind stopping the session (with
+//! `KillUserProcesses=yes` once the operator's shells are killed, or on
+//! `loginctl terminate-session`), or from `systemctl stop` or `kill` of its
+//! scope; and a state query that fails or overruns its budget reports no
+//! state at all. For such a SIGTERM the state need not say `stopping`, and
+//! when it does not, the SIGTERM reads as [`Seen::Term`]: an unarmed guard
+//! stops, and an armed one, which saw the shutdown under way before, leaves
+//! (nails-enter's `guard` names where that falls short). `activate`
+//! refuses up front to run where such a SIGTERM is sure to come: in a unit
+//! that stops once the shell it was started from ends, and in a login whose
+//! programs logind ends ([`crate::checks`]).
+
+use crate::power::{self, Power, Real};
+use nails_enter::guard::{self, End, Seen};
+use nails_enter::{load, logind, memfd};
+use nails_teardown::whole_root::tools;
+use rustix::event::{PollFd, PollFlags, Timespec};
+use rustix::process::{Pid, WaitId, WaitIdOptions, waitid};
+use std::fs::File;
+use std::io::{self, PipeReader, Read};
+use std::os::unix::process::CommandExt;
+use std::path::Path;
+use std::process::{Child, Command, Stdio};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
+
+/// The byte the guard writes to report in.
+pub const READY: u8 = b'+';
+
+/// How long `activate` waits for the guard to report in: its start takes
+/// milliseconds, and the guard's own time to see the shutdown runs from its
+/// report on.
+pub const REPORT_WITHIN: Duration = Duration::from_secs(5);
+
+/// Start the guard from this process's own file and wait for its report
+/// ([`start`]). Returns the started guard, which `activate` keeps to look
+/// at again ([`alive`]).
+pub fn spawn() -> io::Result<Child> {
+    let mut guard = Command::new(memfd::SELF_EXE);
+    guard.arg0("copy").arg("guard");
+    start(guard, REPORT_WITHIN)
+}
+
+/// Whether the started `guard` still runs, as far as its parent sees: it
+/// has not ended, and no signal has stopped it. A guard that ended is
+/// reaped here if it was not before, and reads as ended from then on; one a
+/// signal stopped (SIGSTOP, from root) cannot power off, so it counts as
+/// gone too. An error reads as gone. The stop is looked at without taking it
+/// (`WNOWAIT`), and only while the guard is unreaped, so its pid is still
+/// the guard's. What a parent does not see reads as running: a stop under a
+/// tracer, a zombie its tracer has not reaped, a guard in a frozen cgroup;
+/// each needs root.
+pub fn alive(guard: &mut Child) -> bool {
+    match guard.try_wait() {
+        Ok(None) => {}
+        Ok(Some(_)) | Err(_) => return false,
+    }
+    unstopped(waitid(
+        WaitId::Pid(Pid::from_child(guard)),
+        WaitIdOptions::STOPPED | WaitIdOptions::NOHANG | WaitIdOptions::NOWAIT,
+    ))
+}
+
+/// Whether a look for a stop that does not wait found none. A stop found,
+/// or an error, reads as gone.
+fn unstopped<T, E>(answer: Result<Option<T>, E>) -> bool {
+    matches!(answer, Ok(None))
+}
+
+/// Start `guard` in a process group of its own, with `/dev/null` for its
+/// standard input and error and a new pipe for its standard output, and
+/// wait up to `within` for it to report in: [`READY`] on that pipe. The
+/// pipe's end without it, the wait running out, another byte or an error
+/// is an error. Returns the started guard.
+pub fn start(mut guard: Command, within: Duration) -> io::Result<Child> {
+    let (report, writer) = io::pipe()?;
+    guard.stdin(Stdio::null()).stdout(writer).stderr(Stdio::null());
+    guard.current_dir("/").process_group(0);
+    let started = guard.spawn();
+    // The command holds this process's copy of the write end: kept, the pipe
+    // would not end when the guard does, and a dead guard would read as a
+    // slow one.
+    drop(guard);
+    let started = started?;
+    reported(report, within)?;
+    Ok(started)
+}
+
+/// Wait up to `within` for the report on `report`.
+fn reported(mut report: PipeReader, within: Duration) -> io::Result<()> {
+    let deadline = Instant::now() + within;
+    loop {
+        let left = deadline.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            let text = format!("it did not report in within {within:?}");
+            return Err(io::Error::new(io::ErrorKind::TimedOut, text));
+        }
+        let timeout = Timespec::try_from(left).map_err(io::Error::other)?;
+        match rustix::event::poll(&mut [PollFd::new(&report, PollFlags::IN)], Some(&timeout)) {
+            Ok(0) | Err(rustix::io::Errno::INTR) => {}
+            Ok(_) => break,
+            Err(e) => return Err(e.into()),
+        }
+    }
+    let mut byte = [0u8; 1];
+    match report.read_exact(&mut byte) {
+        Ok(()) if byte == [READY] => Ok(()),
+        Ok(()) => Err(io::Error::new(io::ErrorKind::InvalidData, "it wrote another byte")),
+        Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => {
+            Err(io::Error::new(e.kind(), "it ended before it reported in"))
+        }
+        Err(e) => Err(e),
+    }
+}
+
+/// The guard's signal handling: SIGHUP and SIGINT ignored, so that a
+/// hangup or an interrupt cannot end it, and SIGTERM read into the flag it
+/// returns.
+pub fn signals() -> io::Result<Arc<AtomicBool>> {
+    use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM};
+    crate::ignore(SIGHUP)?;
+    crate::ignore(SIGINT)?;
+    let term = Arc::new(AtomicBool::new(false));
+    signal_hook::flag::register(SIGTERM, Arc::clone(&term))?;
+    Ok(term)
+}
+
+/// Report in to `activate`: [`READY`] on the standard output, the pipe
+/// `activate` made for this alone, when this process leads its own process
+/// group; then `/dev/null` in the pipe's place, reported or not, so that
+/// the guard keeps no descriptor of `activate`'s and `activate` reads the
+/// pipe's end at once when there was no report.
+pub fn report_in() -> io::Result<()> {
+    let reported = if rustix::process::getpgrp() == rustix::process::getpid() {
+        rustix::io::write(rustix::stdio::stdout(), &[READY]).map(drop).map_err(io::Error::from)
+    } else {
+        Err(io::Error::other("not in a process group of its own"))
+    };
+    let replaced = File::options()
+        .write(true)
+        .open("/dev/null")
+        .and_then(|null| rustix::stdio::dup2_stdout(&null).map_err(io::Error::from));
+    reported.and(replaced)
+}
+
+/// Whether a kernel is loaded now.
+fn image() -> io::Result<bool> {
+    load::loaded(Path::new(load::KEXEC_LOADED))
+}
+
+/// The guard's run, from its start: how it ended.
+pub fn run() -> End {
+    // Without its signal handling a signal could end it with the image
+    // loaded. It reports nothing then, so `activate` loads none.
+    let Ok(term) = signals() else {
+        return ended(guard::stop(image), &Real, load::unload);
+    };
+    let start = Instant::now();
+    // Unreported, `activate` refuses with nothing loaded, and the watch
+    // ends with nothing loaded unless a shutdown comes: watching is safe
+    // either way.
+    match report_in() {
+        Ok(()) | Err(_) => {}
+    }
+    let (busctl, systemctl) = (tools::find(None, "busctl"), tools::find(None, "systemctl"));
+    let each = || {
+        look(
+            || term.load(Ordering::SeqCst),
+            || {
+                let systemctl = systemctl.as_deref()?;
+                tools::run_output_any_status(systemctl, &["is-system-running"], tools::TOOL_BUDGET)
+            },
+            || busctl.as_deref().and_then(logind::preparing_for_shutdown),
+        )
+    };
+    let end = guard::watch(each, image, || start.elapsed(), || std::thread::sleep(guard::POLL));
+    ended(end, &Real, load::unload)
+}
+
+/// What the guard does once its watch ended with `end`: for
+/// [`End::PowerOff`] it powers off, and unloads only when the power-off
+/// returned ([`power::off_then_unload`]); for the other ends, nothing.
+pub fn ended<P: Power + Clone + Send + 'static>(
+    end: End,
+    power: &P,
+    unload: impl FnOnce() -> io::Result<()>,
+) -> End {
+    if end == End::PowerOff {
+        power::off_then_unload(power, unload);
+    }
+    end
+}
+
+/// One look: the SIGTERM flag (`term`) first, then systemd's state
+/// (`state`), then what [`seen`] makes of them, asking `logind` only when it
+/// needs to.
+pub fn look(
+    term: impl FnOnce() -> bool,
+    state: impl FnOnce() -> Option<String>,
+    logind: impl FnOnce() -> Option<bool>,
+) -> Seen {
+    let term = term();
+    let state = state();
+    seen(term, state.as_deref(), logind)
+}
+
+/// What the guard sees: the shutdown under way when systemd's state
+/// (`systemctl is-system-running`) is `stopping`, and with a SIGTERM the
+/// shutdown stopping the guard's session; else a SIGTERM; else what logind
+/// answers for `PreparingForShutdown`, which it asks only then.
+pub fn seen(term: bool, state: Option<&str>, logind: impl FnOnce() -> Option<bool>) -> Seen {
+    if state.map(str::trim) == Some("stopping") {
+        return if term { Seen::TermWhileStopping } else { Seen::Preparing(true) };
+    }
+    if term {
+        return Seen::Term;
+    }
+    match logind() {
+        Some(preparing) => Seen::Preparing(preparing),
+        None => Seen::NoAnswer,
+    }
+}
+
+#[cfg(test)]
+#[path = "guard_tests.rs"]
+mod tests;

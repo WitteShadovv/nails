@@ -44,6 +44,43 @@ fn test_explicit_flake_with_attr_all_paths_exist() {
     assert!(result.message().contains("/srv/flake#amnesia-virtualbox"));
 }
 
+/// An explicit flake behind an automount point that nothing is mounted on
+/// yet is not looked up: the check refuses, naming the point, and says once
+/// how to mount it. One whose lookup fails refuses naming the error, where
+/// it read as a flake that is not there.
+#[test]
+fn an_explicit_flake_nails_cannot_look_up_is_refused() {
+    use crate::filesystem::automount::mount_fix;
+    use crate::preflight::checks::automount_fixture::{reached, with_automounts};
+    let check = NixOSBuildTargetCheck::new(Some("/srv/flake#host".to_string()), HostTarget::None);
+    let fs = MockFilesystem::new();
+    fs.mock_set_path_exists("/srv/flake", true);
+    fs.mock_set_path_exists("/srv/flake/flake.nix", true);
+    with_automounts(&fs, &["/srv"]);
+    let result = check.run(&fs).unwrap();
+    assert_eq!(
+        result,
+        CheckResult::fail_with(
+            "NAILS cannot tell whether the flake build target resolves: NAILS does not look up \
+             /srv/flake, since the lookup would mount the automount point /srv.",
+            mount_fix(&[Path::new("/srv")]),
+        )
+    );
+    assert!(!reached(&fs, "/srv"), "{:?}", fs.mock_lookups());
+
+    let fs = MockFilesystem::new();
+    fs.mock_set_path_exists("/srv/flake", true);
+    fs.mock_set_path_exists("/srv/flake/flake.nix", true);
+    fs.mock_set_lookup_error("/srv/flake/flake.nix", std::io::ErrorKind::PermissionDenied);
+    assert_eq!(
+        check.run(&fs).unwrap(),
+        CheckResult::fail(
+            "NAILS cannot tell whether the flake build target resolves: NAILS cannot look up \
+             /srv/flake/flake.nix; run the command again with sudo."
+        )
+    );
+}
+
 #[test]
 fn test_explicit_flake_without_attr() {
     let fs = MockFilesystem::new();
@@ -263,6 +300,7 @@ fn test_auto_discovery_refuses_the_decoy_flake_with_instructions() {
 #[test]
 fn a_hidden_flake_linked_to_the_decoy_flake_is_refused_with_instructions() {
     let fs = MockFilesystem::new();
+    fs.mock_set_path_exists("/etc/nixos", true);
     fs.mock_set_path_exists("/etc/nixos/flake.nix", true);
     fs.mock_set_path_exists("/mnt/data/nixos/flake.nix", true);
     fs.create_symlink(Path::new("/etc/nixos"), Path::new("/mnt/data/nixos"))
@@ -277,14 +315,15 @@ fn a_hidden_flake_linked_to_the_decoy_flake_is_refused_with_instructions() {
     .run(&fs)
     .unwrap();
     assert!(
-        result
-            .message()
-            .starts_with("/mnt/data/nixos is a link to /etc/nixos, the decoy's own flake"),
+        result.message().starts_with(
+            "/mnt/data/nixos is /etc/nixos or a directory below it, the decoy's own flake"
+        ),
         "{result:?}"
     );
     assert!(
         result.remediation().is_some_and(|fix| fix.starts_with(
-            "Remove the link /mnt/data/nixos. Write a self-contained flake in /mnt/data/nixos"
+            "Remove the link or the bind mount /mnt/data/nixos. Write a self-contained flake in \
+             /mnt/data/nixos"
         )),
         "{result:?}"
     );
@@ -307,4 +346,29 @@ fn test_auto_discovery_does_not_probe_the_filesystem() {
         .run(&fs)
         .unwrap();
     assert!(result.is_fail());
+}
+
+/// The flake directory discovery selected lies on the hidden volume. One
+/// whose lookup fails, or whose flake.nix does, stops the check with an error
+/// that names the path, where it read as a directory that is not there.
+#[test]
+fn a_selected_flake_directory_that_cannot_be_looked_up_stops_the_check() {
+    for failed in ["/mnt/data/nixos", "/mnt/data/nixos/flake.nix"] {
+        let fs = MockFilesystem::new();
+        fs.mock_set_path_exists("/mnt/data/nixos", true);
+        fs.mock_set_path_exists("/mnt/data/nixos/flake.nix", true);
+        fs.mock_set_lookup_error(failed, std::io::ErrorKind::Other);
+        let check = NixOSBuildTargetCheck::with_selected_flake_dir(
+            None,
+            Some(PathBuf::from("/mnt/data/nixos")),
+            HostTarget::Flake(PathBuf::from("/mnt/data/nixos")),
+        );
+        let error = check
+            .run(&fs)
+            .expect_err("a lookup that fails stops the check");
+        assert_eq!(
+            error.to_string(),
+            format!("{failed}: Mock: the lookup fails here")
+        );
+    }
 }

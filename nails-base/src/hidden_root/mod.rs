@@ -26,6 +26,7 @@ mod tests;
 
 use crate::filesystem::mountinfo::{MountEntry, root_is_hidden_overlay, top_mount_at};
 use crate::{Filesystem, Result};
+use nails_teardown::whole_root::nextroot::NEXTROOT;
 use std::path::{Path, PathBuf};
 
 // The marker names come from the artifact registry, the single source of what
@@ -73,6 +74,24 @@ pub enum RefusalKind {
     NotConfigured,
     /// The path does not exist.
     Missing,
+    /// A lookup of the path failed for another reason than that nothing is
+    /// there (no permission to look, an I/O error, a loop of links), so
+    /// nothing shows what is at it ([`RefusalKind::lookup_failed`]).
+    LookupFailed {
+        /// Why the lookup failed.
+        error: String,
+        /// Whether it failed for lack of permission, which running the
+        /// command again with sudo lifts.
+        denied: bool,
+    },
+    /// The path was not looked up, since the lookup would mount the
+    /// automount point `point`, which nothing is mounted on yet, so nothing
+    /// shows what is at it ([`RefusalKind::lookup_failed`] of a lookup the
+    /// automount guard did not make).
+    NotLookedUp {
+        /// The automount point.
+        point: PathBuf,
+    },
     /// The mount table could not be read, so nothing shows what is mounted.
     MountTableUnreadable {
         /// Why it could not be read.
@@ -99,7 +118,8 @@ pub enum RefusalKind {
         /// The type of the filesystem a lookup reaches.
         fstype: String,
     },
-    /// The root lives on storage the decoy uses (see [`separation`]).
+    /// The root lives on storage the decoy uses, or on a disk that a program
+    /// serves, which can keep it there (see [`separation`]).
     DecoyStorage {
         /// Where it lives.
         verdict: separation::Verdict,
@@ -111,8 +131,11 @@ pub enum RefusalKind {
         unreadable: Vec<PathBuf>,
     },
     /// Nothing shows on which disk the root's storage lies (see
-    /// [`separation::Verdict::UntracedStorage`] and
-    /// [`separation::Verdict::UnplacedImageFile`]).
+    /// [`separation::Verdict::UntracedStorage`],
+    /// [`separation::Verdict::DiskNotFound`],
+    /// [`separation::Verdict::UnplacedImageFile`],
+    /// [`separation::Verdict::UntracedDevice`] and
+    /// [`separation::Verdict::ClaimedDeviceNotFound`]).
     StorageUntraced {
         /// Why it cannot be followed.
         verdict: separation::Verdict,
@@ -159,9 +182,15 @@ pub enum Allow {
     #[default]
     Nothing,
     /// A root the [`separation`] judge places on the decoy's storage attaches
-    /// with a warning. Everything else still refuses: a missing root, a
-    /// folder that is no mount point, a covered one, storage that cannot be
-    /// judged and a root on `/`'s own device.
+    /// with a warning: a bind of a folder of `/` too, which the judge places
+    /// there before the gate's own test of `/`'s device, and a root on a disk
+    /// that a program serves (a network or userspace block device), for an
+    /// operator who knows the program keeps the data elsewhere. Everything
+    /// else still refuses: a missing root, a folder that is no mount point, a
+    /// covered one, storage that cannot be judged or followed, and a root on
+    /// `/`'s own device the judge does not place. A root whose data reaches a
+    /// ZFS volume, or anything else the judge cannot follow to its disks, is
+    /// refused so even when it is one of the decoy's own filesystems.
     DecoyStorage,
 }
 
@@ -172,8 +201,9 @@ impl Allow {
     }
 }
 
-fn refuse(kind: RefusalKind, root: &Path) -> Result<Assessment> {
-    Ok(Assessment::Refused(Refusal::new(kind, root)))
+/// The gate's refusal of `root` for `kind`, with no place of the root.
+fn refuse(kind: RefusalKind, root: &Path) -> Result<(Assessment, Option<separation::RootPlace>)> {
+    Ok((Assessment::Refused(Refusal::new(kind, root)), None))
 }
 
 /// The attach gate.
@@ -184,7 +214,9 @@ impl HiddenRoot {
     ///
     /// The checks, in order; the first that fails decides:
     ///
-    /// 1. **Present** — a root is configured and the path exists.
+    /// 1. **Present** — a root is configured and the path exists. A lookup of
+    ///    it that fails for another reason than that nothing is there refuses
+    ///    the root too, naming the error ([`RefusalKind::LookupFailed`]).
     /// 2. **A mount point** — the mount table is readable, and a lookup of the
     ///    resolved path ends in a mount whose mount point is that path. A folder
     ///    on a filesystem mounted elsewhere (`/`, a separate `/home`) fails,
@@ -201,21 +233,34 @@ impl HiddenRoot {
     /// 5. **Not the decoy's storage** — outside the session, the
     ///    [`separation`] judge: not a subvolume, bind or image file on a
     ///    filesystem the decoy uses, no device shared with it, a block device
-    ///    the judge can follow, and every input it needs readable (a tmpfs or
-    ///    ramfs root needs none). A verdict that only warns attaches with
-    ///    [`Assessment::Warned`].
+    ///    the judge can follow to its disks, none that a program serves, and
+    ///    every input it needs readable (a tmpfs or ramfs root needs none). A
+    ///    verdict that only warns attaches with [`Assessment::Warned`].
     /// 6. **Not `/`'s device** — a backstop for a bind of `/`'s own filesystem
     ///    at the root.
     ///
     /// No subprocess, no write, no cache: it reads the mount table, `fstab`,
-    /// `crypttab` and sysfs on the decoy, and the plan in the session, through
+    /// `crypttab`, sysfs, `/proc/devices` and the ext3 and ext4 journals jbd2
+    /// lists in `/proc` on the decoy, and the plan in the session, through
     /// `fs`.
     pub fn assess<F: Filesystem>(fs: &F, root: &Path) -> Result<Assessment> {
+        Ok(Self::assess_placing(fs, root)?.0)
+    }
+
+    /// [`assess`](Self::assess), and the root's place in a filesystem the
+    /// decoy uses that its judge made it a folder or a subvolume of
+    /// ([`separation::judge_storage_placing`]), whatever the verdict became.
+    fn assess_placing<F: Filesystem>(
+        fs: &F,
+        root: &Path,
+    ) -> Result<(Assessment, Option<separation::RootPlace>)> {
         if root.as_os_str().is_empty() {
             return refuse(RefusalKind::NotConfigured, root);
         }
-        if !fs.path_exists(root)? {
-            return refuse(RefusalKind::Missing, root);
+        match fs.path_exists(root) {
+            Ok(true) => {}
+            Ok(false) => return refuse(RefusalKind::Missing, root),
+            Err(error) => return refuse(RefusalKind::lookup_failed(&error), root),
         }
         let table = match fs.mount_table() {
             Ok(table) => table,
@@ -269,16 +314,22 @@ impl HiddenRoot {
         }
 
         let mut warning = None;
+        let mut place = None;
         if !in_session {
-            let verdict = separation::judge_storage(fs, &table, visible, Path::new("/")).verdict;
-            match (verdict.severity(), verdict) {
+            let (judgement, placed) =
+                separation::judge_storage_placing(fs, &table, visible, Path::new("/"));
+            place = placed;
+            match (judgement.verdict.severity(), judgement.verdict) {
                 (_, separation::Verdict::CouldNotJudge { unreadable }) => {
                     return refuse(RefusalKind::StorageUnjudged { unreadable }, root);
                 }
                 (
                     _,
                     verdict @ (separation::Verdict::UntracedStorage { .. }
-                    | separation::Verdict::UnplacedImageFile { .. }),
+                    | separation::Verdict::DiskNotFound
+                    | separation::Verdict::UnplacedImageFile { .. }
+                    | separation::Verdict::UntracedDevice { .. }
+                    | separation::Verdict::ClaimedDeviceNotFound),
                 ) => {
                     return refuse(RefusalKind::StorageUntraced { verdict }, root);
                 }
@@ -286,7 +337,7 @@ impl HiddenRoot {
                 (severity, verdict) => {
                     let refusal = Refusal::new(RefusalKind::DecoyStorage { verdict }, root);
                     if severity == separation::Severity::Refuse {
-                        return Ok(Assessment::Refused(refusal));
+                        return Ok((Assessment::Refused(refusal), place));
                     }
                     warning = Some(refusal);
                 }
@@ -297,7 +348,10 @@ impl HiddenRoot {
             return refuse(RefusalKind::SameDeviceAsRoot, root);
         }
 
-        Ok(warning.map_or(Assessment::Attached, Assessment::Warned))
+        Ok((
+            warning.map_or(Assessment::Attached, Assessment::Warned),
+            place,
+        ))
     }
 
     /// [`assess`](Self::assess), with the refusals `allow` covers turned into
@@ -320,6 +374,9 @@ impl HiddenRoot {
     ///
     /// Returns [`AttachState::Attached`] only when every applicable check passes;
     /// otherwise [`AttachState::Unattached`] carrying the first failing reason.
+    /// An error when no marker is found and a lookup of one failed: that
+    /// marker may be there, so the root is neither taken for one without it
+    /// nor said to need `init`.
     pub fn verify_attached<F: Filesystem>(
         fs: &F,
         root: &Path,
@@ -342,13 +399,185 @@ impl HiddenRoot {
         Ok(AttachState::Attached)
     }
 
-    /// Whether `root` carries a NAILS marker: the state file or the config file.
-    fn has_marker<F: Filesystem>(fs: &F, root: &Path) -> Result<bool> {
-        if fs.path_exists(&root.join(MARKER_STATE_FILE))? {
-            return Ok(true);
+    /// Whether `root` carries a NAILS marker: the state file or the config
+    /// file. Either one found counts; with neither found, the error of a
+    /// lookup that failed, since that marker may be there.
+    ///
+    /// # Errors
+    ///
+    /// The error of a lookup of a marker that failed, with neither found.
+    pub fn has_marker<F: Filesystem>(fs: &F, root: &Path) -> Result<bool> {
+        let config = || fs.path_exists(&root.join(MARKER_CONFIG_DIR).join(MARKER_CONFIG_FILE));
+        match fs.path_exists(&root.join(MARKER_STATE_FILE)) {
+            Ok(true) => Ok(true),
+            Ok(false) => config(),
+            Err(error) => match config() {
+                Ok(true) => Ok(true),
+                Ok(false) | Err(_) => Err(error),
+            },
         }
-        fs.path_exists(&root.join(MARKER_CONFIG_DIR).join(MARKER_CONFIG_FILE))
     }
+
+    /// Where else the filesystem at `root` is mounted on the decoy: its
+    /// [`second_mounts`] in this process's mount table, in the order the table
+    /// lists them, then each mount of it through another loop device over the
+    /// container file it is opened from or the image it is in, which the table
+    /// shows with another device number
+    /// ([`separation::mounts_through_another_loop`]), with what the mount at
+    /// `root` shows of it. `None` when it is mounted nowhere else, when
+    /// nothing is mounted at `root`, which [`assess`] refuses by itself, and in
+    /// the hidden session, which enters with the volume bound at its own path
+    /// and where the decoy's desktop does not run. Reads the mount table and
+    /// the block devices through `fs` ([`separation::collect`]).
+    ///
+    /// [`assess`]: Self::assess
+    pub fn mounted_elsewhere<F: Filesystem>(
+        fs: &F,
+        root: &Path,
+    ) -> Result<Option<MountedElsewhere>> {
+        found_elsewhere(fs, root, false)
+    }
+
+    /// [`mounted_elsewhere`](Self::mounted_elsewhere) for a root that
+    /// [`assess`](Self::assess) placed on a filesystem the decoy uses
+    /// ([`separation::Verdict::OnDecoyFilesystem`]), which the operator
+    /// accepted with `--allow-decoy-storage`. Two kinds of other mounts of
+    /// that filesystem do not count. One is the decoy's own mounts of it,
+    /// which the gate's warning is about: the one at `/`, and one that a line
+    /// of the decoy's fstab makes ([`separation::decoys_own_mount`]). The
+    /// other is a mount that shows none of the root's folder, neither that
+    /// folder nor one above or inside it: NixOS's read-only bind of
+    /// `/nix/store` beside a bind of a folder of `/`, say, or another
+    /// subvolume of a btrfs filesystem. Every other mount counts, as for a
+    /// volume of its own: a separate drive mounted at `/srv` by hand as well,
+    /// which made the gate place the root on the decoy's storage, a copy that
+    /// mount propagation made of the root's mount at a bind line's mount
+    /// point, and a mount the decoy makes with no fstab line, such as the
+    /// `/home` or `/srv` partition that systemd-gpt-auto-generator mounts, or
+    /// ostree's `/sysroot`.
+    ///
+    /// It reads the judge's inputs again through `fs`, as the gate does
+    /// ([`separation::collect`]), and fails when one that exists cannot be
+    /// read now.
+    pub fn mounted_elsewhere_on_a_decoy_filesystem<F: Filesystem>(
+        fs: &F,
+        root: &Path,
+    ) -> Result<Option<MountedElsewhere>> {
+        found_elsewhere(fs, root, true)
+    }
+
+    /// The hidden root's place in a filesystem the decoy uses, where the
+    /// attach gate's judge makes the root at `root` a folder or a btrfs
+    /// subvolume of it ([`separation::root_place`]), with
+    /// `--allow-decoy-storage` or without it: the gate's own assessment
+    /// decides, in one reading of the mount table and the judge's inputs.
+    /// `None` in every other case: for a root on storage of its own, for a
+    /// whole-filesystem root, for a root the gate refuses for another reason
+    /// than the decoy's storage (storage it cannot judge among them), and in
+    /// the hidden session.
+    ///
+    /// # Errors
+    ///
+    /// As [`assess`](Self::assess).
+    pub fn root_place<F: Filesystem>(fs: &F, root: &Path) -> Result<Option<separation::RootPlace>> {
+        Ok(Self::assess_placing(fs, root)?.1)
+    }
+}
+
+/// [`HiddenRoot::mounted_elsewhere`], and with `decoy_filesystem`
+/// [`HiddenRoot::mounted_elsewhere_on_a_decoy_filesystem`].
+fn found_elsewhere<F: Filesystem>(
+    fs: &F,
+    root: &Path,
+    decoy_filesystem: bool,
+) -> Result<Option<MountedElsewhere>> {
+    let table = fs.mount_table()?;
+    let canonical = fs.canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+    if root_is_hidden_overlay(&table, &canonical).is_some() {
+        return Ok(None);
+    }
+    let Some(visible) = top_mount_at(&table, &canonical) else {
+        return Ok(None);
+    };
+    let mut second = second_mounts(&table, visible);
+    let collected = separation::collect(fs, &table, Path::new("/"));
+    if decoy_filesystem {
+        if !collected.unreadable.is_empty() {
+            let unreadable: Vec<String> = collected
+                .unreadable
+                .iter()
+                .map(|path| path.display().to_string())
+                .collect();
+            return Err(crate::NailsError::InvalidState(format!(
+                "{} could not be read, so where this computer mounts the filesystem at {} \
+                 cannot be told",
+                unreadable.join(", "),
+                root.display()
+            )));
+        }
+        let scene = collected.scene(&table);
+        second.retain(|mount| {
+            shows_some_of(mount, visible) && !separation::decoys_own_mount(&scene, mount, visible)
+        });
+    }
+    // A second loop device over the container file the volume is opened from,
+    // or over the image it is in, as a disk image mounter can set up when that
+    // file is opened from a file manager, shows the filesystem a second time
+    // under another device number.
+    let nextroot = Path::new(NEXTROOT);
+    let next_root_mounted = table.iter().any(|m| m.mount_point == nextroot);
+    second.extend(
+        separation::mounts_through_another_loop(&collected.devices, &table, visible)
+            .into_iter()
+            .filter(|m| !(next_root_mounted && m.mount_point.starts_with(nextroot))),
+    );
+    let mounts: Vec<SecondMount> = second
+        .into_iter()
+        .map(|mount| SecondMount {
+            mount_point: mount.mount_point.clone(),
+            hidden_under: hidden_under(&table, mount),
+        })
+        .collect();
+    Ok((!mounts.is_empty()).then(|| MountedElsewhere {
+        mounts,
+        root_shows: separation::sharing(visible),
+        root_folder: visible.root.clone(),
+    }))
+}
+
+/// Whether `mount`, a mount of the filesystem that `visible` shows at a
+/// hidden root, shows some of the folder of it that `visible` shows: that
+/// folder, a folder above it, or one inside it. A bind of a folder beside it,
+/// or another btrfs subvolume, shows none of it: its files cannot be reached
+/// there.
+fn shows_some_of(mount: &MountEntry, visible: &MountEntry) -> bool {
+    visible.root.starts_with(&mount.root) || mount.root.starts_with(&visible.root)
+}
+
+/// The volume at a hidden root, mounted at other places too (see
+/// [`HiddenRoot::mounted_elsewhere`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MountedElsewhere {
+    /// The other mounts, in the order the mount table lists them; never empty.
+    pub mounts: Vec<SecondMount>,
+    /// What of the filesystem the mount at the root shows: all of it, a
+    /// folder of it bound there, or a btrfs subvolume of it.
+    pub root_shows: separation::Sharing,
+    /// The folder or subvolume of the filesystem that the mount at the root
+    /// shows, as the mount table names it: `/` for all of it.
+    pub root_folder: PathBuf,
+}
+
+/// Another mount of the volume at a hidden root (see [`second_mounts`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SecondMount {
+    /// Where it is mounted.
+    pub mount_point: PathBuf,
+    /// Where the mount that hides it is mounted, when a lookup of
+    /// `mount_point` ends in another mount: one stacked on it at the same
+    /// place, or one on a folder above it, the root's own mount included.
+    /// `umount` given `mount_point` then reaches that mount, or none.
+    pub hidden_under: Option<PathBuf>,
 }
 
 /// The mount a lookup of `path` ends in: the visible mount at the deepest
@@ -404,6 +633,43 @@ fn covering_parent<'a>(
         .iter()
         .find(|m| m.mount_point == root && recorded.is_none_or(|dev| m.dev == dev))?;
     mount_holding(table, root).filter(|holder| holder.dev != volume.dev)
+}
+
+/// The other mounts of the filesystem mounted at `visible`, the visible mount
+/// at the hidden root: the same superblock (`major:minor`) mounted at another
+/// place in `table` as well, in the order the table lists them.
+///
+/// A desktop that mounts a drive by itself (gnome-shell through gvfs and
+/// udisks2, KDE Plasma's Device Auto-Mount, udiskie) can mount the filesystem
+/// of a volume unlocked from a terminal a second time, under `/media/<user>` or
+/// `/run/media/<user>`, where the decoy's desktop reaches its files. Every
+/// mount of the superblock in the table counts, wherever it lies and whether a
+/// later mount hides it or not: a bind of a folder of it, and on btrfs another
+/// subvolume of it, which the table shows with the same device. A mount in
+/// another mount namespace, which this table does not list, is not seen. Two
+/// kinds do not count: a mount at the root's own mount point, so a bind of the
+/// volume stacked at the root is the root, and one in the tree of the next
+/// root while one is mounted at [`NEXTROOT`], where an entry binds the volume
+/// at its own path (the session-state check refuses that tree by itself). For
+/// a root on a filesystem the decoy uses, which the operator accepted,
+/// [`HiddenRoot::mounted_elsewhere_on_a_decoy_filesystem`] leaves out the
+/// decoy's own mounts of it and those that show none of the root's folder.
+pub fn second_mounts<'a>(table: &'a [MountEntry], visible: &MountEntry) -> Vec<&'a MountEntry> {
+    let nextroot = Path::new(NEXTROOT);
+    let next_root_mounted = table.iter().any(|m| m.mount_point == nextroot);
+    table
+        .iter()
+        .filter(|m| m.dev == visible.dev && m.mount_point != visible.mount_point)
+        .filter(|m| !(next_root_mounted && m.mount_point.starts_with(nextroot)))
+        .collect()
+}
+
+/// Where the mount that hides `mount` is mounted, when a lookup of its mount
+/// point ends in another mount (see [`SecondMount::hidden_under`]).
+fn hidden_under(table: &[MountEntry], mount: &MountEntry) -> Option<PathBuf> {
+    mount_holding(table, &mount.mount_point)
+        .filter(|reached| reached.mount_id != mount.mount_id)
+        .map(|reached| reached.mount_point.clone())
 }
 
 /// The mounts stacked under `top` at its own mount point, nearest first.

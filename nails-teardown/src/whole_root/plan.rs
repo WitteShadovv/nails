@@ -16,6 +16,7 @@
 //! field guards the format: a plan of another version is refused, never guessed
 //! at.
 
+use crate::mountinfo::MountEntry;
 use crate::whole_root::runtime_units::RuntimeUnit;
 use serde::{Deserialize, Serialize};
 use std::io::Write;
@@ -44,8 +45,8 @@ pub const UTAB_NAME: &str = "mount-table";
 /// ([`crate::whole_root::utab::named_mounts`]).
 pub const UTAB_MOUNTS_NAME: &str = "mount-ids";
 
-/// The copy of the decoy's records ([`crate::whole_root::run_records`])
-/// inside [`RUNTIME_DIR`].
+/// The copy of the decoy's records an older release's way back kept inside
+/// [`RUNTIME_DIR`]. This release writes none.
 pub const RECORDS_NAME: &str = "run-records";
 
 /// The RAM copy of the binary inside [`RUNTIME_DIR`] (neutral name).
@@ -118,6 +119,74 @@ pub enum PolicyMountKind {
     HiddenVolume,
 }
 
+/// Units of a decoy filesystem or swap that the hidden systemd skips.
+///
+/// A boot target (`local-fs.target`, `remote-fs.target`, `swap.target`)
+/// requires them, so a mask would keep the target from being reached: PID 1
+/// drops the target's start job when it cannot pull in a masked unit, and
+/// with the target every unit only it pulls in. A skipped unit gets its job
+/// and ends it at once, its start condition unmet, and the target is reached.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Skip {
+    /// The units the target requires: a mount, its automount or a swap.
+    pub units: Vec<String>,
+    /// The units they pull in that act on their device or file (its fsck,
+    /// makefs or mkswap, which PID 1 starts before it tests the condition of
+    /// the unit that pulls them in, and its growfs, pcrfs, validatefs and
+    /// quota units, which are bound to the mount), skipped with it.
+    /// Never masked: a masked unit that a unit requires keeps that unit, and
+    /// the target with it, from starting.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pulled: Vec<String>,
+    /// The device the units wait for, if any. A skipped unit still waits for
+    /// its device, and one that is not there holds the hidden session up
+    /// until the device timeout and then starts emergency mode: the switch
+    /// masks the units instead when the device is gone by then.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub device: Option<PathBuf>,
+}
+
+/// Why the entry masked a unit a boot target requires instead of skipping
+/// it ([`Skip`]): the mask keeps that target from being reached.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MaskCause {
+    /// The device the unit waits for was not there: a skipped unit would
+    /// have waited for it until the device timeout.
+    DeviceAbsent,
+    /// NAILS could not tell what the unit is or what it pulls in, so it
+    /// keeps the unit from starting whatever it is.
+    Undetermined,
+    /// The fstab lines or unit files the hidden systemd may read for the unit
+    /// disagree (one does not require it, or they name two devices), and a
+    /// mask holds for all of them.
+    ConflictingLines,
+    /// A drop-in of the decoy's would undo the skip of the unit or of one it
+    /// pulls in: one named like the skip's drop-in that systemd reads in its
+    /// place, or one that sorts after it and resets the start conditions.
+    SkipUndone,
+    /// What the skipped unit pulls in, followed unit by unit as far as it
+    /// leads, would pull in a mount, swap or automount the session neither
+    /// keeps off nor puts in place (the mount of a parent directory or of a
+    /// bind source, one a `Requires=` or a service's `RequiresMountsFor=`
+    /// names), which the hidden systemd would start before it tests the
+    /// skip's condition.
+    PullsInMount,
+}
+
+/// A unit a boot target requires that the entry masked rather than skipped,
+/// and why. `status` lists these with the skips.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RequiredMask {
+    /// The unit.
+    pub unit: String,
+    /// Why it is masked.
+    pub cause: MaskCause,
+    /// The device that was not there, for [`MaskCause::DeviceAbsent`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub device: Option<PathBuf>,
+}
+
 /// A decoy filesystem carried into the hidden session.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CarriedMount {
@@ -181,6 +250,9 @@ pub struct Tools {
     /// `dmsetup`, to mark the hidden backend for deferred removal.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dmsetup: Option<PathBuf>,
+    /// `busctl`, to ask logind what it holds of the soft-reboot.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub busctl: Option<PathBuf>,
 }
 
 /// Which way the armed transition goes.
@@ -265,12 +337,33 @@ pub struct Plan {
     /// (decoy swap, decoy filesystems that would be mounted read-write).
     #[serde(default)]
     pub masks: Vec<String>,
-    /// Boot-loader units masked in the hidden root, best effort: they write
-    /// to the boot filesystems at every start, which the hidden root has
-    /// read-only, so they would only fail there. Kept apart from
+    /// Units masked in the hidden root alone, best effort: units of the decoy
+    /// whose job the hidden root does not need and which fail there or do
+    /// nothing, the boot-loader units that write to the read-only boot
+    /// filesystems at every start among them. Kept apart from
     /// [`masks`](Self::masks), without which the entry must not happen.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub boot_masks: Vec<String>,
+    /// Generators masked in `/run` at entry, so the hidden systemd never runs
+    /// them: they would mount what the fstab policy never decided on. Like
+    /// [`masks`](Self::masks), the entry must not happen without them. Absent
+    /// from a plan written before they were recorded.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub generator_masks: Vec<String>,
+    /// Units the hidden systemd skips instead of never loading them: a boot
+    /// target requires them, and a mask would keep that target from being
+    /// reached. Each gets a runtime drop-in whose start condition never holds
+    /// ([`crate::whole_root::runtime_units::skip_units`]). Like
+    /// [`masks`](Self::masks), the entry must not happen without them. Absent
+    /// from a plan written before they were recorded.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub skips: Vec<Skip>,
+    /// The units among [`masks`](Self::masks) that a boot target requires,
+    /// each with why it is masked rather than skipped: what `status` lists
+    /// next to the skips. Only a record for the operator; nothing reads it to
+    /// keep a unit off. Absent from a plan written before it was recorded.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub required_masks: Vec<RequiredMask>,
     /// Runtime units installed in `/run` at entry, for the hidden session.
     #[serde(default)]
     pub session_units: Vec<RuntimeUnit>,
@@ -291,6 +384,14 @@ pub struct Plan {
     /// it so) to run the binary copy there; the way back sets it again.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub run_noexec: bool,
+    /// The SELinux label every RAM copy of the binary gets right after it is
+    /// written, and the session's copy again before each switch, so that PID 1
+    /// starts NAILS's own steps from it in the domain the loaded policy gives
+    /// a program of that label ([`crate::whole_root::program_label`]). The
+    /// entry records it where the host facts say the kernel runs or may run
+    /// SELinux; elsewhere it is absent, and no copy gets a label.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub program_label: Option<String>,
     /// Decoy filesystems carried into the hidden session, so the way back can
     /// put them in place in the decoy root again (see
     /// [`crate::whole_root::carry`]).
@@ -320,6 +421,27 @@ pub struct Plan {
     /// (see [`crate::whole_root::kernel_helpers`]).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub kernel_settings: Vec<crate::whole_root::kernel_helpers::KernelSetting>,
+    /// The decoy's mounts the entry made `noatime` while it runs, with the
+    /// access-time mode each had, written before any is changed and cleared
+    /// when the entry gave each its mode back. A rollback, `nails recover` and
+    /// the decoy side of an emergency give them their modes back where an
+    /// entry died before it could ([`crate::noatime::restore`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub quiet_mounts: Vec<crate::noatime::QuietRecord>,
+    /// The decoy's process numbers at entry: the lowest its userspace held
+    /// and those of its getty and logind (see
+    /// [`crate::whole_root::fresh_pids`]). Absent from a plan written before
+    /// it was recorded: the numbers then continue.
+    #[serde(
+        default,
+        skip_serializing_if = "crate::whole_root::fresh_pids::Record::is_empty"
+    )]
+    pub pids: crate::whole_root::fresh_pids::Record,
+    /// What the write fence covers ([`crate::whole_root::fence`]): the
+    /// decoy's disks and the hidden storage's own devices, recorded at entry.
+    /// The entry transition refuses a switch without it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fence: Option<crate::whole_root::fence::FenceSpec>,
 }
 
 /// Why a plan could not be used.
@@ -393,6 +515,63 @@ impl Plan {
         self.armed
             .is_some_and(|arm| arm.direction == direction && arm.valid_at(now))
     }
+
+    /// Whether `mount` is the session's own storage at or below the hidden
+    /// root, rather than a disk mounted during the session, which the session
+    /// watcher alerts on, the read-only guard sets read-only and the way back
+    /// unmounts. The hidden volume is told by device, not by path: a disk
+    /// someone mounts at `<root>/usb` lies below the root but is a real disk
+    /// of its own. NAILS's own mounts in the volume are told by path.
+    ///
+    /// The session's own storage is the hidden volume, a mount of the device
+    /// [`hidden_dev`](Self::hidden_dev) records (the volume, a bind of a
+    /// folder of it) or of a loop device whose backing file lies on it
+    /// ([`shows_hidden_volume`]), and, whatever their device, NAILS's own
+    /// mounts in the volume: a mount at a carried decoy filesystem's place
+    /// ([`CarriedMount::at`]) and anything below `<root>/root`, where NAILS
+    /// keeps its layers and carries the decoy's filesystems. A mount outside
+    /// the hidden root is never counted, a bind of the volume or a loop on it
+    /// there included: the device a root accepted with `--allow-decoy-storage`
+    /// records can be one the decoy's own filesystems share. A plan written
+    /// before the device was recorded has only the path to go by: every mount
+    /// at or below the root counts.
+    pub fn is_hidden_storage(&self, mount: &MountEntry) -> bool {
+        self.is_hidden_storage_with(mount, crate::loop_device::backing_filesystem)
+    }
+
+    /// [`is_hidden_storage`](Self::is_hidden_storage), with `loop_file`
+    /// telling the filesystem that holds a loop device's backing file.
+    pub fn is_hidden_storage_with(&self, mount: &MountEntry, loop_file: LoopFile) -> bool {
+        let point = &mount.mount_point;
+        if !point.starts_with(&self.hidden_root) {
+            return false;
+        }
+        let Some(dev) = self.hidden_dev.as_deref() else {
+            return true;
+        };
+        let layers = self.hidden_root.join(LAYERS_DIR);
+        shows_hidden_volume(mount, dev, loop_file)
+            || self.carried.iter().any(|carried| &carried.at == point)
+            || (point.starts_with(&layers) && point != &layers)
+    }
+}
+
+/// The directory below the hidden root that holds NAILS's own layers: the
+/// root overlay's upper and work directories, the uppers of the other
+/// overlays and the carried decoy filesystems (`<root>/root`).
+const LAYERS_DIR: &str = "root";
+
+/// What tells the filesystem (`major:minor`) that holds the backing file of
+/// the loop device a mount's filesystem is on, `None` for a mount on any
+/// other device: [`crate::loop_device::backing_filesystem`], or a stand-in.
+pub type LoopFile = fn(&MountEntry) -> Option<String>;
+
+/// Whether `mount` shows the hidden volume whose filesystem is `dev`
+/// (`major:minor`): a mount of that filesystem, wherever it is mounted (the
+/// volume itself, a bind of a folder of it), or of a loop device whose
+/// backing file lies on it, as `loop_file` tells.
+pub fn shows_hidden_volume(mount: &MountEntry, dev: &str, loop_file: LoopFile) -> bool {
+    mount.dev == dev || loop_file(mount).is_some_and(|holder| holder == dev)
 }
 
 /// The mode of the files the session writes for the service manager and udev
@@ -469,6 +648,9 @@ pub(crate) fn sample() -> Plan {
         }],
         masks: vec!["dev-vda3.swap".to_string()],
         boot_masks: Vec::new(),
+        generator_masks: Vec::new(),
+        skips: Vec::new(),
+        required_masks: Vec::new(),
         session_units: Vec::new(),
         backend: vec!["sample-backend-unmapped".to_string()],
         tools: Tools::default(),
@@ -478,13 +660,21 @@ pub(crate) fn sample() -> Plan {
         }),
         entered_at: None,
         run_noexec: false,
+        program_label: None,
         carried: Vec::new(),
         decoy_mounts: Vec::new(),
         read_only_disks: false,
         failed_at_entry: Vec::new(),
         kernel_settings: Vec::new(),
+        quiet_mounts: Vec::new(),
+        pids: Default::default(),
+        fence: None,
     }
 }
+
+#[cfg(test)]
+#[path = "hidden_storage_tests.rs"]
+mod hidden_storage_tests;
 
 #[cfg(test)]
 mod tests {
@@ -528,6 +718,91 @@ mod tests {
             Plan::from_json(&plain).unwrap().accepted_decoy_storage,
             None
         );
+    }
+
+    #[test]
+    fn the_generator_masks_are_kept_and_a_plan_without_them_still_loads() {
+        let masked = Plan {
+            generator_masks: vec!["systemd-gpt-auto-generator".to_string()],
+            ..sample()
+        };
+        let text = masked.to_json();
+        assert!(
+            text.contains("\"generator_masks\":[\"systemd-gpt-auto-generator\"]"),
+            "{text}"
+        );
+        assert_eq!(Plan::from_json(&text).unwrap(), masked);
+
+        // A plan written before the field existed has no key at all.
+        let older = sample().to_json();
+        assert!(!older.contains("generator_masks"), "{older}");
+        assert!(Plan::from_json(&older).unwrap().generator_masks.is_empty());
+    }
+
+    #[test]
+    fn the_skips_are_kept_and_a_plan_without_them_still_loads() {
+        let skipping = Plan {
+            skips: vec![
+                Skip {
+                    units: vec!["srv-data.mount".to_string()],
+                    pulled: vec!["systemd-fsck@dev-vdb1.service".to_string()],
+                    device: Some(PathBuf::from("/dev/vdb1")),
+                },
+                Skip {
+                    units: vec!["boot.automount".to_string()],
+                    pulled: Vec::new(),
+                    device: None,
+                },
+            ],
+            ..sample()
+        };
+        let text = skipping.to_json();
+        assert!(
+            text.contains(
+                "\"skips\":[{\"units\":[\"srv-data.mount\"],\
+                 \"pulled\":[\"systemd-fsck@dev-vdb1.service\"],\"device\":\"/dev/vdb1\"},\
+                 {\"units\":[\"boot.automount\"]}]"
+            ),
+            "{text}"
+        );
+        assert_eq!(Plan::from_json(&text).unwrap(), skipping);
+
+        // A plan written before the field existed has no key at all.
+        let older = sample().to_json();
+        assert!(!older.contains("skips"), "{older}");
+        assert!(Plan::from_json(&older).unwrap().skips.is_empty());
+    }
+
+    #[test]
+    fn the_required_masks_are_kept_and_a_plan_without_them_still_loads() {
+        let masking = Plan {
+            required_masks: vec![
+                RequiredMask {
+                    unit: "srv-data.mount".to_string(),
+                    cause: MaskCause::DeviceAbsent,
+                    device: Some(PathBuf::from("/dev/vdb1")),
+                },
+                RequiredMask {
+                    unit: "net.mount".to_string(),
+                    cause: MaskCause::ConflictingLines,
+                    device: None,
+                },
+            ],
+            ..sample()
+        };
+        let text = masking.to_json();
+        assert!(
+            text.contains(
+                "\"required_masks\":[{\"unit\":\"srv-data.mount\",\"cause\":\"device_absent\",\
+                 \"device\":\"/dev/vdb1\"},{\"unit\":\"net.mount\",\"cause\":\"conflicting_lines\"}]"
+            ),
+            "{text}"
+        );
+        assert_eq!(Plan::from_json(&text).unwrap(), masking);
+
+        let older = sample().to_json();
+        assert!(!older.contains("required_masks"), "{older}");
+        assert!(Plan::from_json(&older).unwrap().required_masks.is_empty());
     }
 
     #[test]

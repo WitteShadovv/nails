@@ -4,7 +4,8 @@ name: E2E
 # serves every lane; only the selection and the runner differ:
 #
 #   pull request to main  affected: the ci group plus every test whose
-#   or next               derivation changed ('full-e2e' label: all)
+#   or next               derivation changed, but the heavy group
+#                         ('full-e2e' label: all)
 #   push to main or next  all; tests unchanged since a passed run are
 #                         substituted from the binary cache
 #   nightly schedule      execute: every test driver runs, cache or not,
@@ -23,7 +24,10 @@ name: E2E
 # fails the shard.
 #
 # Only the nightly (or a dispatched 'execute') run times anything: every other
-# lane leaves the performance group out, unless `tests` names it.
+# lane leaves the performance group out, unless `tests` names it. The heavy
+# group, tests that record what software outside NAILS does, stays out of a
+# pull request's affected selection; the runs of the whole suite (pushes, the
+# nightly run, the full-e2e label) include it.
 #
 # No secret reaches code that nobody vetted: fork and Dependabot pull requests
 # run like any other, with a read-only cache. `e2e-result` is the one status
@@ -143,7 +147,11 @@ jobs:
       # It filters this workflow's own pull request and push runs only: a
       # dispatch or a call (which sets MODE_INPUT) asked for its tests.
       # CACHE_INPUT is empty for the events that have no inputs, which use
-      # the cache.
+      # the cache. The Rust paths are what flake.nix builds the binary from
+      # (sourceFiles): the crates it links, the manifests alone of
+      # nails-enter, nails-fence, nails-init, nails-kexec and nails-oracle,
+      # .cargo/, the workspace manifest and lock and the toolchain pin;
+      # ci/tests checks every crate of the workspace against them.
       - name: Select mode, runner, tests, cache and base revision
         id: select
         env:
@@ -182,7 +190,7 @@ jobs:
           fi
 
           if [ -z "$MODE_INPUT" ] && { [ "$EVENT_NAME" = pull_request ] || [ "$EVENT_NAME" = push ]; }; then
-            relevant='^(nails-base/|nails-core/|nails-cli/|nails-forensics/|nails-platform/|nails-session/|nails-teardown/|nix/|ci/e2e/|\.github/actions/setup-nix/|\.github/workflows/e2e\.yml$|scripts/run-e2e-tests\.sh$|flake\.(nix|lock)$|Cargo\.(toml|lock)$|rust-toolchain\.toml$)'
+            relevant='^(nails-api/|nails-base/|nails-core/|nails-cli/|nails-enter/Cargo\.toml$|nails-fence/Cargo\.toml$|nails-forensics/|nails-init/Cargo\.toml$|nails-kexec/Cargo\.toml$|nails-oracle/Cargo\.toml$|nails-platform/|nails-session/|nails-teardown/|\.cargo/|nix/|ci/e2e/|\.github/actions/setup-nix/|\.github/workflows/e2e\.yml$|scripts/run-e2e-tests\.sh$|flake\.(nix|lock)$|Cargo\.(toml|lock)$|rust-toolchain\.toml$)'
             # An unknown base (new branch, force push) counts as a change.
             if [ -n "$base" ] && ! git diff --name-only "$base" HEAD | grep -qE "$relevant"; then
               echo "No change under the E2E paths since $base; nothing to test."
@@ -270,7 +278,10 @@ jobs:
             read -ra targets <<< "$TESTS"
           else
             case "$MODE" in
-              affected) targets=(--affected "$BASE") ;;
+              # The heavy group would lengthen the pipeline of every pull
+              # request that changes nails; pushes, the nightly run and the
+              # full-e2e label (mode all) run it.
+              affected) targets=(--affected "$BASE" --exclude heavy) ;;
               ci) targets=(ci) ;;
               all | execute) targets=(all) ;;
             esac
@@ -344,6 +355,12 @@ jobs:
       # runner keeps its own substituters and its store, which may hold a
       # pass from an earlier run; --require-boot fails such a test instead of
       # counting it.
+      #
+      # --job-timeout is this job's timeout-minutes. ci.e2e ends the run five
+      # minutes before it and stops a test after half of the rest (the other
+      # half is for its retry), so a test that hangs fails by name, its driver
+      # and VMs stopped and its log kept for the upload below, instead of the
+      # job being cancelled with nothing recorded.
       - name: Run tests
         env:
           MODE: ${{ needs.plan.outputs.mode }}
@@ -351,6 +368,7 @@ jobs:
           TESTS: ${{ join(matrix.tests, ' ') }}
           INDEX: ${{ matrix.index }}
           COUNT: ${{ matrix.count }}
+          JOB_TIMEOUT: ${{ matrix.timeout }}
         run: |
           set -euo pipefail
           if [ "$MODE" = execute ]; then
@@ -371,6 +389,7 @@ jobs:
           args=(
             run "${tests[@]}"
             --retries 1
+            --job-timeout "$JOB_TIMEOUT"
             --durations-out "$RUNNER_TEMP/e2e-durations/shard-$INDEX.jsonl"
             --log-dir "$RUNNER_TEMP/e2e-logs"
             --summary "$GITHUB_STEP_SUMMARY"
@@ -412,9 +431,12 @@ jobs:
           if-no-files-found: ignore
           retention-days: 90
 
-      # Only the logs of failed tests; the rest of the runner stays private.
+      # Only the logs of failed tests, and of the failed attempt of a test
+      # that passed on its retry, which a green shard keeps too, and the
+      # block-write oracle's report of every test (<test>.block-writes.txt);
+      # the rest of the runner stays private.
       - name: Upload failure logs
-        if: failure()
+        if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: e2e-logs-shard-${{ matrix.index }}
@@ -444,8 +466,9 @@ jobs:
         with:
           cache: ${{ needs.plan.outputs.cache }}
 
-      # The same open-file limit and record as an execute shard's (see the
-      # shard's Run tests step).
+      # The same open-file limit and record as an execute shard's, and the
+      # same time limit, from this job's timeout-minutes (see the shard's Run
+      # tests step).
       - name: Run the performance tests
         run: |
           if ! sudo -n prlimit --pid $$ --nofile=1048576:1048576; then
@@ -456,7 +479,7 @@ jobs:
           free -m || true
           echo "Open files: soft $(ulimit -Sn), hard $(ulimit -Hn)"
           echo "::endgroup::"
-          python3 -m ci.e2e run performance --execute \
+          python3 -m ci.e2e run performance --execute --job-timeout 60 \
             --durations-out "$RUNNER_TEMP/e2e-durations/performance.jsonl" \
             --log-dir "$RUNNER_TEMP/e2e-logs" \
             --summary "$GITHUB_STEP_SUMMARY" \

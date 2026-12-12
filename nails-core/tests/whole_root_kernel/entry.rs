@@ -6,49 +6,128 @@
 //! policy, the drop-in, and the transition that consumes it.
 
 use nails_core::session::entry::{self, EntryHost, EntryInputs};
+use nails_core::session::labels::Labels;
 use nails_core::session::layout::Paths;
+use nails_core::session::{GuardHost, WindowLauncher};
 use nails_core::test_path;
-use nails_core::test_support::{Rerun, ScratchTmpfs, skip_host};
+use nails_core::test_support::{Rerun, ScratchTmpfs, skip_host, write_executable};
 use nails_core::{NailsError, nixos::NixOSBuilder};
 use nails_teardown::mountinfo::{MountEntry, parse_mountinfo, read_mountinfo, top_mount_at};
 use nails_teardown::whole_root::kernel_helpers::{self, KernelSetting};
 use nails_teardown::whole_root::plan::{
-    CarriedMount, DecoyRoot, Direction, MountSource, Plan, PolicyMountKind, SNAPSHOT_NAME,
-    UTAB_MOUNTS_NAME, unix_now,
+    DecoyRoot, Direction, MountSource, Plan, PolicyMountKind, SNAPSHOT_NAME, UTAB_MOUNTS_NAME,
+    unix_now,
 };
-use nails_teardown::whole_root::transition::{self, DROPIN_DIR, DROPIN_NAME, Env, Outcome};
-use nails_teardown::whole_root::{carry, nextroot, runtime_units};
+use nails_teardown::whole_root::transition::{self, Env, Outcome, STEP_UNIT_DIR, STEP_UNIT_NAME};
+use nails_teardown::whole_root::{fresh_pids, nextroot, runtime_units};
 use std::cell::Cell;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
 #[derive(Default)]
-struct FakeHost {
+pub(crate) struct FakeHost {
     reloads: Cell<u32>,
-    /// The next root to look at on the first reload.
+    /// How often the entry asked PID 1 to let go of deleted files.
+    released: Cell<u32>,
+    /// The next root to look at on each reload.
     nextroot: Option<PathBuf>,
-    /// Whether it was a mount point then.
+    /// Whether it was a mount point at the first reload.
     populated_at_first_reload: Cell<Option<bool>>,
+    /// Whether it was a mount point at the last reload.
+    populated_at_last_reload: Cell<Option<bool>>,
     /// Request a cancel during the first reload, as a Ctrl+C would.
     cancel_at_reload: bool,
     /// The files that stand for the kernel's helper paths.
     helpers: Vec<PathBuf>,
+    /// The decoy's process numbers, as the entry reads them.
+    pids: fresh_pids::Record,
+    /// The devices that are there; no other is, whatever the test host has.
+    pub(crate) devices: Vec<PathBuf>,
+    /// What the switch's job timeout does once the drop-ins are loaded, when
+    /// a later drop-in sets it again; else the timeout guard's action.
+    timeout_action: Option<&'static str>,
+    /// Whether PID 1 acts on a job timeout, when it says otherwise than
+    /// `yes`.
+    watchdogs: Option<&'static str>,
+    /// The switch's job timeout, when it is not the unit's own 30 minutes.
+    timeout: Option<&'static str>,
+    /// The switch step's start commands once the drop-ins are loaded, when a
+    /// later drop-in sets them again; else NAILS's own.
+    exec_start: Option<&'static str>,
+    /// Why the write fence cannot go up, when the test says it cannot.
+    fence_refusal: Option<&'static str>,
+}
+
+impl FakeHost {
+    /// A host on which `devices`, and no other device, are there.
+    pub(crate) fn with_devices(devices: Vec<PathBuf>) -> Self {
+        Self {
+            devices,
+            ..Self::default()
+        }
+    }
+}
+
+impl GuardHost for FakeHost {
+    fn unit_stop_commands(&self, _: &str) -> nails_core::Result<String> {
+        Ok(String::new())
+    }
+    fn job_timeout_action(&self, unit: &str) -> nails_core::Result<String> {
+        assert_eq!(unit, transition::SWITCH_TIMEOUT_UNIT);
+        Ok(self
+            .timeout_action
+            .unwrap_or(transition::SWITCH_TIMEOUT_ACTION)
+            .to_string())
+    }
+    fn job_timeout(&self, unit: &str) -> nails_core::Result<String> {
+        assert_eq!(unit, transition::SWITCH_TIMEOUT_UNIT);
+        Ok(self.timeout.unwrap_or("30min").to_string())
+    }
+    fn service_watchdogs(&self) -> nails_core::Result<String> {
+        Ok(self.watchdogs.unwrap_or("yes").to_string())
+    }
+    fn unit_property(&self, unit: &str, property: &str) -> nails_core::Result<String> {
+        // The step's unit as NAILS installs it, the drop-in naming the RAM
+        // copy where the real system runs it, but where the test sets the
+        // start command a later drop-in leaves.
+        let binary = std::path::Path::new(nails_teardown::whole_root::plan::RUNTIME_DIR)
+            .join(nails_teardown::whole_root::plan::BINARY_NAME);
+        assert_eq!(unit, nails_core::session::guards::SWITCH_STEP_UNIT);
+        Ok(match (property, self.exec_start) {
+            ("ExecStart", Some(exec_start)) => exec_start.to_string(),
+            _ => nails_core::session::guards::loaded_switch_step(&binary, property),
+        })
+    }
+    fn switch_units(&self) -> nails_core::Result<String> {
+        Ok(nails_core::session::switch_units::stock_listing())
+    }
 }
 
 impl EntryHost for FakeHost {
-    fn unit_stop_commands(&self, _: &str) -> nails_core::Result<String> {
-        Ok(String::new())
+    fn release_deleted_files(&self, _: &nails_teardown::noatime::QuietMounts) {
+        self.released.set(self.released.get() + 1);
+    }
+    fn fence_spec(
+        &self,
+        _: &[MountEntry],
+        _: &Path,
+        _: &Path,
+    ) -> nails_core::Result<Option<nails_teardown::whole_root::fence::FenceSpec>> {
+        match self.fence_refusal {
+            Some(why) => Err(NailsError::InvalidState(why.to_string())),
+            None => Ok(None),
+        }
     }
     fn daemon_reload(&self) -> nails_core::Result<()> {
         if self.cancel_at_reload && self.reloads.get() == 0 {
             nails_core::cancel::testing::request();
         }
-        if self.reloads.get() == 0
-            && let Some(nextroot) = &self.nextroot
-        {
+        if let Some(nextroot) = &self.nextroot {
             let entries = read_mountinfo().unwrap();
-            self.populated_at_first_reload
-                .set(Some(entries.iter().any(|e| e.mount_point == *nextroot)));
+            let populated = Some(entries.iter().any(|e| e.mount_point == *nextroot));
+            if self.reloads.get() == 0 {
+                self.populated_at_first_reload.set(populated);
+            }
+            self.populated_at_last_reload.set(populated);
         }
         self.reloads.set(self.reloads.get() + 1);
         Ok(())
@@ -76,10 +155,16 @@ impl EntryHost for FakeHost {
         let paths: Vec<&str> = self.helpers.iter().filter_map(|p| p.to_str()).collect();
         kernel_helpers::read(&paths)
     }
+    fn pid_record(&self) -> fresh_pids::Record {
+        self.pids.clone()
+    }
+    fn device_present(&self, device: &Path) -> bool {
+        self.devices.iter().any(|known| known == device)
+    }
 }
 
-struct World {
-    decoy: ScratchTmpfs,
+pub(crate) struct World {
+    pub(crate) decoy: ScratchTmpfs,
     _esp: ScratchTmpfs,
     _home: ScratchTmpfs,
     hidden: ScratchTmpfs,
@@ -88,8 +173,10 @@ struct World {
 
 impl World {
     /// A decoy root with its ESP at /boot and a separate /home, both
-    /// listed in its fstab with a swap partition and an unmounted disk.
-    fn new() -> Self {
+    /// listed in its fstab with a swap partition and an unmounted disk, which
+    /// no boot target requires (`nofail`): the mask of their units warns of
+    /// no target left unreached, whichever devices are there.
+    pub(crate) fn new() -> Self {
         let decoy = ScratchTmpfs::new("");
         for dir in [
             "etc",
@@ -110,13 +197,15 @@ impl World {
             "/dev/vda2 / ext4 defaults 0 1\n\
              /dev/vda1 /boot vfat umask=0077 0 2\n\
              /dev/vda3 /home ext4 defaults 0 2\n\
-             /dev/vda4 none swap sw 0 0\n\
-             /dev/vdc1 /srv/data ext4 defaults 0 2\n",
+             /dev/vda4 none swap sw,nofail 0 0\n\
+             /dev/vdc1 /srv/data ext4 defaults,nofail 0 2\n",
         )
         .unwrap();
-        let init = decoy.path().join("usr/lib/systemd/systemd");
-        std::fs::write(&init, "#!/bin/sh\n").unwrap();
-        std::fs::set_permissions(&init, std::fs::Permissions::from_mode(0o755)).unwrap();
+        write_executable(
+            &decoy.path().join("usr/lib/systemd/systemd"),
+            "#!/bin/sh\n",
+            0o755,
+        );
         let esp = ScratchTmpfs::new("");
         nix::mount::mount(
             Some(esp.path()),
@@ -154,13 +243,16 @@ impl World {
             run,
         }
     }
-    fn paths(&self) -> Paths {
+    pub(crate) fn hidden_path(&self) -> &Path {
+        self.hidden.path()
+    }
+    pub(crate) fn paths(&self) -> Paths {
         Paths {
             root: self.decoy.path().to_path_buf(),
             run: self.run.path().to_path_buf(),
         }
     }
-    fn inputs(&self) -> EntryInputs<'_> {
+    pub(crate) fn inputs(&self) -> EntryInputs<'_> {
         EntryInputs {
             hidden_root: self.hidden.path(),
             decoy_root: DecoyRoot {
@@ -176,9 +268,12 @@ impl World {
             backend: vec!["data".into()],
             persona: Default::default(),
             operator: None,
+            labels: Labels::BestEffort,
+            program_label: None,
             rebuild_space_mb: 0,
             read_only_disks: false,
             accepted_decoy_storage: None,
+            window_launcher: None,
         }
     }
 }
@@ -257,6 +352,23 @@ fn the_decoy_filesystems_are_carried_through_the_session_and_put_back_on_the_way
         assert!(targets.contains(&PathBuf::from("/home")), "{targets:?}");
         assert!(targets.contains(&PathBuf::from("/boot")), "{targets:?}");
         assert!(carried.iter().all(|c| !c.read_only));
+        // One drop-in keeps the hidden PID 1 from naming them as it unmounts
+        // them at the way back: their units share the prefix of their
+        // directory as the hidden root resolves it.
+        let dir = carried[0].at.parent().unwrap();
+        assert!(carried.iter().all(|c| c.at.parent() == Some(dir)));
+        let prefix = nails_core::session::way_back::carried_units_prefix(dir);
+        let quiet = world
+            .run
+            .path()
+            .join(transition::stop_guard_dir(&prefix))
+            .join(transition::STOP_GUARD_NAME);
+        assert_eq!(
+            std::fs::read_to_string(&quiet).unwrap(),
+            transition::QUIET_MOUNTS_TEXT,
+            "{}",
+            quiet.display()
+        );
         for mount in &mut carried {
             // The hidden session sees the hidden volume at its own path;
             // from the decoy it is reached through the next root.
@@ -276,24 +388,9 @@ fn the_decoy_filesystems_are_carried_through_the_session_and_put_back_on_the_way
             "decoy"
         );
 
-        // The way back: a bare decoy root gets its filesystems again,
-        // writable as the decoy had them.
-        let back = ScratchTmpfs::new("");
-        back.mkdir("home");
-        back.mkdir("boot");
-        carry::restore(&carried, back.path()).expect("restored");
-        assert_eq!(
-            std::fs::read_to_string(back.path().join("home/decoy-file")).unwrap(),
-            "decoy"
-        );
-        std::fs::write(back.path().join("boot/written-back"), "").unwrap();
-        assert!(world._esp.path().join("written-back").exists());
-
-        // A missing mount point is refused, never created on the decoy.
-        let bare = ScratchTmpfs::new("");
-        assert!(carry::restore(&carried, bare.path()).is_err());
-        assert!(!bare.path().join("home").exists());
         entry::rollback(&paths);
+        assert!(!quiet.exists(), "the rollback removes it");
+        assert!(!quiet.parent().unwrap().exists());
     });
 }
 
@@ -377,12 +474,12 @@ fn the_entry_records_every_decoy_mount_the_way_back_makes_again() {
 }
 
 #[test]
-fn a_decoy_mount_lost_under_a_carried_filesystem_is_reported() {
+fn a_decoy_mount_lost_under_a_carried_filesystem_is_no_warning() {
     // A tmpfs mounted by hand over the decoy's /home covers it: the session
     // carries what the decoy shows at /home, and nothing it holds reaches the
     // filesystem below.
     let _ = Rerun::new(test_path!(
-        a_decoy_mount_lost_under_a_carried_filesystem_is_reported
+        a_decoy_mount_lost_under_a_carried_filesystem_is_no_warning
     ))
     .in_user_mount_ns()
     .run(|| {
@@ -394,8 +491,9 @@ fn a_decoy_mount_lost_under_a_carried_filesystem_is_reported() {
         let entry =
             entry::prepare(&paths, &world.inputs(), &FakeHost::default()).expect("the entry");
 
-        assert_eq!(entry.warnings.len(), 1, "{:?}", entry.warnings);
-        assert!(entry.warnings[0].contains("/home"), "{}", entry.warnings[0]);
+        // What the way back could not make again is no warning any more: the
+        // session ends in a power-off.
+        assert!(entry.warnings.is_empty(), "{:?}", entry.warnings);
         let homes = entry
             .plan
             .decoy_mounts
@@ -408,13 +506,13 @@ fn a_decoy_mount_lost_under_a_carried_filesystem_is_reported() {
 }
 
 #[test]
-fn a_lost_decoy_mount_that_systemd_keeps_at_a_soft_reboot_is_reported() {
+fn a_lost_decoy_mount_that_systemd_keeps_at_a_soft_reboot_is_no_warning() {
     // An initrd's tmpfs that the decoy's fstab does not list, marked
     // x-initrd.mount in utab: a plain soft-reboot keeps it, the way back has
     // nothing to make it from. A tmpfs mounted by hand is gone after a plain
     // soft-reboot as well, and goes to the debug log alone.
     let _ = Rerun::new(test_path!(
-        a_lost_decoy_mount_that_systemd_keeps_at_a_soft_reboot_is_reported
+        a_lost_decoy_mount_that_systemd_keeps_at_a_soft_reboot_is_no_warning
     ))
     .in_user_mount_ns()
     .run(|| {
@@ -437,24 +535,21 @@ fn a_lost_decoy_mount_that_systemd_keeps_at_a_soft_reboot_is_reported() {
         let entry =
             entry::prepare(&paths, &world.inputs(), &FakeHost::default()).expect("the entry");
 
-        assert_eq!(entry.warnings.len(), 1, "{:?}", entry.warnings);
-        let warning = &entry.warnings[0];
-        assert!(warning.contains("mount /srv/keys (tmpfs"), "{warning}");
-        assert!(
-            warning.contains("a plain soft-reboot keeps it"),
-            "{warning}"
-        );
+        // What the way back could not make again is no warning any more: the
+        // session ends in a power-off.
+        assert!(entry.warnings.is_empty(), "{:?}", entry.warnings);
         entry::rollback(&paths);
     });
 }
 
 #[test]
-fn the_automount_of_a_filesystem_the_entry_binds_read_only_is_masked() {
+fn the_automount_of_a_filesystem_the_entry_binds_read_only_is_skipped() {
     // The ESP behind an automount: the session binds it read-only at /boot,
     // where the hidden systemd's automount would fail and take
-    // local-fs.target down with it.
+    // local-fs.target down with it. The target requires the automount, so it
+    // is skipped rather than masked, which would leave the target unreached.
     let _ = Rerun::new(test_path!(
-        the_automount_of_a_filesystem_the_entry_binds_read_only_is_masked
+        the_automount_of_a_filesystem_the_entry_binds_read_only_is_skipped
     ))
     .in_user_mount_ns()
     .run(|| {
@@ -470,8 +565,11 @@ fn the_automount_of_a_filesystem_the_entry_binds_read_only_is_masked() {
         let entry =
             entry::prepare(&paths, &world.inputs(), &FakeHost::default()).expect("the entry");
 
+        let skipped: Vec<&String> = entry.plan.skips.iter().flat_map(|s| &s.units).collect();
+        assert_eq!(skipped, ["boot.automount"], "{:?}", entry.plan.skips);
+        assert!(entry.plan.skips[0].device.is_none() && entry.plan.skips[0].pulled.is_empty());
         assert!(
-            entry.plan.masks.contains(&"boot.automount".to_string()),
+            !entry.plan.masks.contains(&"boot.automount".to_string()),
             "{:?}",
             entry.plan.masks
         );
@@ -483,6 +581,122 @@ fn the_automount_of_a_filesystem_the_entry_binds_read_only_is_masked() {
                 .iter()
                 .any(|m| m.target == Path::new("/boot") && m.kind == PolicyMountKind::ReadOnlyBind)
         );
+        entry::rollback(&paths);
+    });
+}
+
+#[test]
+fn the_automount_of_a_symlinked_mount_point_is_skipped_at_its_real_path() {
+    // The decoy keeps /data at var/data and mounts the filesystem there; its
+    // fstab names /data behind an automount. The session overlays /var/data,
+    // so the automount the hidden systemd generates for that path, the one
+    // that would fail on the taken mount point, must be the one skipped.
+    let _ = Rerun::new(test_path!(
+        the_automount_of_a_symlinked_mount_point_is_skipped_at_its_real_path
+    ))
+    .in_user_mount_ns()
+    .run(|| {
+        let world = World::new();
+        let decoy = world.decoy.path();
+        let data = ScratchTmpfs::new("");
+        bind(data.path(), &world.decoy.mkdir("var/data"));
+        std::os::unix::fs::symlink("var/data", decoy.join("data")).unwrap();
+        let fstab = decoy.join("etc/fstab");
+        let text = std::fs::read_to_string(&fstab).unwrap();
+        std::fs::write(
+            &fstab,
+            text + "/dev/vdd1 /data ext4 defaults,x-systemd.automount 0 2\n",
+        )
+        .unwrap();
+        let paths = world.paths();
+
+        let entry =
+            entry::prepare(&paths, &world.inputs(), &FakeHost::default()).expect("the entry");
+
+        assert!(
+            entry
+                .plan
+                .policy_mounts
+                .iter()
+                .any(|m| m.target == Path::new("/var/data") && m.kind == PolicyMountKind::Overlay),
+            "{:?}",
+            entry.plan.policy_mounts
+        );
+        let skipped: Vec<&String> = entry.plan.skips.iter().flat_map(|s| &s.units).collect();
+        assert!(
+            skipped.contains(&&"var-data.automount".to_string()),
+            "{skipped:?}"
+        );
+        assert!(
+            !skipped.contains(&&"data.automount".to_string()),
+            "{skipped:?}"
+        );
+        assert!(!entry.plan.masks.iter().any(|m| m.ends_with(".automount")));
+        entry::rollback(&paths);
+    });
+}
+
+#[test]
+fn an_entry_the_next_root_resolves_elsewhere_is_masked_there_too() {
+    // The decoy links /opt to var/opt, where its fstab entry is not mounted
+    // now: masked as var-opt.mount. An earlier session replaced the link with
+    // a directory of its own, so the hidden systemd reads the same entry as
+    // /opt; left free, opt.mount would mount the decoy's disk read-write.
+    let _ = Rerun::new(test_path!(
+        an_entry_the_next_root_resolves_elsewhere_is_masked_there_too
+    ))
+    .in_user_mount_ns()
+    .run(|| {
+        let world = World::new();
+        let decoy = world.decoy.path();
+        world.decoy.mkdir("var/opt");
+        std::os::unix::fs::symlink("var/opt", decoy.join("opt")).unwrap();
+        let fstab = decoy.join("etc/fstab");
+        let text = std::fs::read_to_string(&fstab).unwrap();
+        std::fs::write(&fstab, text + "/dev/vde1 /opt ext4 defaults 0 2\n").unwrap();
+        world.hidden.mkdir("root/upper/opt");
+        let paths = world.paths();
+
+        let entry =
+            entry::prepare(&paths, &world.inputs(), &FakeHost::default()).expect("the entry");
+
+        let masks = &entry.plan.masks;
+        assert!(masks.contains(&"var-opt.mount".to_string()), "{masks:?}");
+        assert!(masks.contains(&"opt.mount".to_string()), "{masks:?}");
+        entry::rollback(&paths);
+    });
+}
+
+#[test]
+fn an_entry_a_link_leads_into_the_hidden_volume_is_masked_there() {
+    // The decoy's fstab names /data, an empty directory whose disk is not
+    // mounted now: masked as data.mount. An earlier session moved /data onto
+    // the hidden volume, replacing the directory with a link into it. The
+    // hidden systemd follows the link; left free, the unit it generates there
+    // would mount the decoy's disk read-write inside the hidden volume.
+    let _ = Rerun::new(test_path!(
+        an_entry_a_link_leads_into_the_hidden_volume_is_masked_there
+    ))
+    .in_user_mount_ns()
+    .run(|| {
+        let world = World::new();
+        let decoy = world.decoy.path();
+        world.decoy.mkdir("data");
+        let fstab = decoy.join("etc/fstab");
+        let text = std::fs::read_to_string(&fstab).unwrap();
+        std::fs::write(&fstab, text + "/dev/vdf1 /data ext4 defaults,nofail 0 2\n").unwrap();
+        let moved = world.hidden.mkdir("data");
+        world.hidden.mkdir("root/upper");
+        std::os::unix::fs::symlink(&moved, world.hidden.path().join("root/upper/data")).unwrap();
+        let paths = world.paths();
+
+        let entry =
+            entry::prepare(&paths, &world.inputs(), &FakeHost::default()).expect("the entry");
+
+        let masks = &entry.plan.masks;
+        assert!(masks.contains(&"data.mount".to_string()), "{masks:?}");
+        let inside = nails_core::session::fstab::mount_unit(&moved);
+        assert!(masks.contains(&inside), "{inside} is not in {masks:?}");
         entry::rollback(&paths);
     });
 }
@@ -612,11 +826,26 @@ fn the_entry_builds_the_next_root_by_the_fstab_policy_and_arms_the_plan() {
         assert!(kinds.contains(&PolicyMountKind::Overlay));
         assert!(kinds.contains(&PolicyMountKind::HiddenVolume));
 
-        // The runtime directory, the drop-in and the armed plan.
+        // The runtime directory, the drop-in, the timeout guard and the armed
+        // plan.
         assert!(paths.runtime().join(SNAPSHOT_NAME).exists());
         assert!(paths.binary_copy().is_file());
-        assert!(world.run.path().join(DROPIN_DIR).join(DROPIN_NAME).exists());
-        assert_eq!(host.reloads.get(), 1);
+        assert!(
+            world
+                .run
+                .path()
+                .join(STEP_UNIT_DIR)
+                .join(STEP_UNIT_NAME)
+                .exists()
+        );
+        assert_timeout_guard(&world, true);
+        // One reload loads the drop-in before anything is mounted, and one at
+        // the end, with the next root in place, has PID 1 take in what the
+        // entry mounted while the decoy's mounts are still noatime.
+        assert_eq!(
+            (host.reloads.get(), host.populated_at_last_reload.get()),
+            (2, Some(true))
+        );
         let plan = Plan::load(&paths.plan()).unwrap();
         assert!(plan.armed_for(Direction::Enter, unix_now()));
         assert_eq!(plan.hidden.init, Path::new("/usr/lib/systemd/systemd"));
@@ -637,10 +866,19 @@ fn the_entry_builds_the_next_root_by_the_fstab_policy_and_arms_the_plan() {
             run: paths.run.clone(),
             nextroot: nextroot.clone(),
             runtime_dir: paths.runtime(),
-            kmsg: paths.run.join("no-kmsg"),
             systemctl: None,
             now: unix_now(),
-            mounts: read_mountinfo().unwrap(),
+            mounts: Some(read_mountinfo().unwrap()),
+            power_off: transition::PowerOff {
+                grace: std::time::Duration::ZERO,
+                kernel: || false,
+            },
+            detach: nails_teardown::whole_root::nextroot::detach_tree,
+            selinux: &nails_teardown::whole_root::selinux::KERNEL,
+            start: nails_teardown::whole_root::program_label::Started::by_hand(),
+            namespaces: nails_teardown::whole_root::transition::Namespaces::as_pid1_starts_it(),
+            kernel_panic: paths.run.join("kernel-panic"),
+            fence: None,
         };
         assert_eq!(transition::run(&env), Outcome::Entered);
         assert!(
@@ -652,7 +890,11 @@ fn the_entry_builds_the_next_root_by_the_fstab_policy_and_arms_the_plan() {
         );
         assert!(Plan::load(&paths.plan()).unwrap().entered_at.is_some());
         assert_utab(&world, &carried);
+        // The timeout guard stays for the hidden PID 1, whose way back it
+        // covers too.
+        assert_timeout_guard(&world, true);
         entry::rollback(&paths);
+        assert_timeout_guard(&world, false);
     });
 }
 
@@ -1045,6 +1287,105 @@ fn a_rollback_gives_the_decoy_back_its_kernel_paths_and_unit_masks() {
     });
 }
 
+#[test]
+fn the_hidden_root_masks_are_written_at_the_switch_only() {
+    // A root with the two units that failed on Debian 13's root overlay and
+    // Ubuntu 26.04's GRUB unit. The entry picks the masks, the entry
+    // transition writes them at the switch, never before (the decoy's PID 1
+    // must not reload with them), and a rollback after a failed switch gives
+    // the decoy its units and generators back.
+    let _ = Rerun::new(test_path!(
+        the_hidden_root_masks_are_written_at_the_switch_only
+    ))
+    .in_user_mount_ns()
+    .run(|| {
+        let world = World::new();
+        let units = world.decoy.path().join("usr/lib/systemd/system");
+        for unit in [
+            "systemd-remount-fs.service",
+            "systemd-growfs-root.service",
+            "grub2-common.service",
+        ] {
+            std::fs::write(units.join(unit), "").unwrap();
+        }
+        let paths = world.paths();
+        let entry =
+            entry::prepare(&paths, &world.inputs(), &FakeHost::default()).expect("the entry");
+        let plan = &entry.plan;
+        assert_eq!(
+            plan.boot_masks,
+            [
+                "grub2-common.service",
+                "systemd-remount-fs.service",
+                "systemd-growfs-root.service"
+            ]
+        );
+        assert_eq!(
+            plan.generator_masks,
+            ["systemd-gpt-auto-generator", "zram-generator"]
+        );
+        let control = paths.run.join(runtime_units::RUNTIME_CONTROL_DIR);
+        let generators = paths.run.join(runtime_units::GENERATOR_DIR);
+        // The control directory holds the transition's unit from the entry
+        // on, and no mask before the switch.
+        let in_control: Vec<_> = std::fs::read_dir(&control)
+            .map(|entries| {
+                entries
+                    .map(|entry| entry.unwrap().file_name())
+                    .filter(|name| name != transition::STEP_UNIT_NAME)
+                    .collect()
+            })
+            .unwrap_or_default();
+        assert!(
+            in_control.is_empty(),
+            "masked before the switch: {in_control:?}"
+        );
+        assert!(
+            !generators.exists(),
+            "a generator is masked before the switch"
+        );
+
+        let env = Env {
+            run: paths.run.clone(),
+            nextroot: paths.nextroot(),
+            runtime_dir: paths.runtime(),
+            systemctl: None,
+            now: unix_now(),
+            mounts: Some(read_mountinfo().unwrap()),
+            power_off: transition::PowerOff {
+                grace: std::time::Duration::ZERO,
+                kernel: || false,
+            },
+            detach: nails_teardown::whole_root::nextroot::detach_tree,
+            selinux: &nails_teardown::whole_root::selinux::KERNEL,
+            start: nails_teardown::whole_root::program_label::Started::by_hand(),
+            namespaces: nails_teardown::whole_root::transition::Namespaces::as_pid1_starts_it(),
+            kernel_panic: paths.run.join("kernel-panic"),
+            fence: None,
+        };
+        assert_eq!(transition::run(&env), Outcome::Entered);
+        for unit in &plan.boot_masks {
+            assert_eq!(
+                std::fs::read_link(control.join(unit)).unwrap(),
+                Path::new("/dev/null"),
+                "{unit}"
+            );
+        }
+        for generator in &plan.generator_masks {
+            assert_eq!(
+                std::fs::read_link(generators.join(generator)).unwrap(),
+                Path::new("/dev/null"),
+                "{generator}"
+            );
+        }
+
+        // The switch failed: the decoy runs again over the same /run.
+        entry::rollback(&paths);
+        assert!(!control.exists(), "the decoy's units stay masked");
+        assert!(!generators.exists(), "the decoy's generators stay masked");
+    });
+}
+
 /// Every path below `dir` with its kind: what a test compares to see that a
 /// tree did not change.
 fn listing(dir: &Path) -> Vec<(PathBuf, &'static str)> {
@@ -1112,47 +1453,17 @@ fn a_mount_point_behind_an_absolute_link_is_made_inside_the_next_root() {
     });
 }
 
-#[test]
-fn nothing_the_way_back_mounts_shows_below_the_hidden_volume() {
-    // In the hidden session the carried filesystems are shared binds on
-    // the hidden volume; the way back binds them into the decoy root at
-    // the next root, the ESP below /boot.
-    let _ = Rerun::new(test_path!(
-        nothing_the_way_back_mounts_shows_below_the_hidden_volume
-    ))
-    .in_user_mount_ns()
-    .run(|| {
-        let hidden = ScratchTmpfs::new("");
-        let boot = ScratchTmpfs::new("");
-        boot.mkdir("efi");
-        let esp = ScratchTmpfs::new("");
-        let mut carried = Vec::new();
-        for (target, source, name) in [
-            ("/boot", boot.path(), "boot"),
-            ("/boot/efi", esp.path(), "boot-efi"),
-        ] {
-            let at = hidden.mkdir(&format!("root/decoy/{name}"));
-            bind(source, &at);
-            carried.push(CarriedMount {
-                target: PathBuf::from(target),
-                at,
-                read_only: false,
-                dev: None,
-                root: None,
-            });
-        }
-        make_rshared(hidden.path());
-        let back = ScratchTmpfs::new("");
-        back.mkdir("boot");
-        let before = mounts_outside(back.path());
+#[path = "entry_fresh_home.rs"]
+mod fresh_home;
 
-        carry::restore(&carried, back.path()).expect("restored");
+#[path = "entry_hidden_build.rs"]
+mod hidden_build;
 
-        assert!(back.path().join("boot/efi").is_dir());
-        assert_eq!(mounts_outside(back.path()), before);
-        assert!(nextroot::detach_tree(back.path()).is_empty());
-    });
-}
+#[path = "entry_hidden_fstab.rs"]
+mod hidden_fstab;
+
+#[path = "entry_persona.rs"]
+mod persona;
 
 #[test]
 fn a_failed_entry_leaves_no_next_root_and_no_runtime_pieces() {
@@ -1168,6 +1479,10 @@ fn a_failed_entry_leaves_no_next_root_and_no_runtime_pieces() {
         let host = FakeHost::default();
         let error = entry::prepare(&paths, &world.inputs(), &host).unwrap_err();
         assert!(error.to_string().contains("does not resolve"), "{error}");
+        // Inside the noatime window, the entry has PID 1 and udevd let go of
+        // deleted files, which would keep the decoy root from going
+        // read-only at the switch.
+        assert_eq!(host.released.get(), 1);
         let entries = read_mountinfo().unwrap();
         assert!(
             !entries
@@ -1176,9 +1491,175 @@ fn a_failed_entry_leaves_no_next_root_and_no_runtime_pieces() {
             "the next root is detached"
         );
         assert!(!paths.runtime().exists());
-        assert!(!world.run.path().join(DROPIN_DIR).join(DROPIN_NAME).exists());
+        assert!(
+            !world
+                .run
+                .path()
+                .join(STEP_UNIT_DIR)
+                .join(STEP_UNIT_NAME)
+                .exists()
+        );
+        assert_timeout_guard(&world, false);
         // One reload installs the drop-in, one removes it again.
         assert_eq!(host.reloads.get(), 2);
+    });
+}
+
+#[test]
+fn an_entry_the_write_fence_cannot_cover_is_refused_and_leaves_nothing() {
+    let _ = Rerun::new(test_path!(
+        an_entry_the_write_fence_cannot_cover_is_refused_and_leaves_nothing
+    ))
+    .in_user_mount_ns()
+    .run(|| {
+        let world = World::new();
+        let paths = world.paths();
+        let host = FakeHost {
+            fence_refusal: Some(
+                "the decoy disk cannot be made read-only for the session: md0 (md)",
+            ),
+            ..FakeHost::default()
+        };
+        let error = entry::prepare(&paths, &world.inputs(), &host).unwrap_err();
+        assert!(error.to_string().contains("md0 (md)"), "{error}");
+        assert!(!paths.runtime().exists(), "the runtime pieces are left");
+        assert!(
+            !world
+                .run
+                .path()
+                .join(STEP_UNIT_DIR)
+                .join(STEP_UNIT_NAME)
+                .exists()
+        );
+        let entries = read_mountinfo().unwrap();
+        assert!(
+            !entries
+                .iter()
+                .any(|e| e.mount_point.starts_with(paths.nextroot())),
+            "the next root is left"
+        );
+        // Refused before the noatime window: nothing was reloaded or released.
+        assert_eq!(host.reloads.get(), 0);
+        assert_eq!(host.released.get(), 0);
+    });
+}
+
+/// Whether the timeout guard lies below the world's `/run` with its text, or
+/// is gone with its directory.
+fn assert_timeout_guard(world: &World, present: bool) {
+    let dir = world
+        .run
+        .path()
+        .join(transition::stop_guard_dir(transition::SWITCH_TIMEOUT_UNIT));
+    if present {
+        assert_eq!(
+            std::fs::read_to_string(dir.join(transition::STOP_GUARD_NAME)).unwrap(),
+            "[Unit]\nJobTimeoutAction=poweroff-force\n"
+        );
+    } else {
+        assert!(!dir.exists(), "{} is left", dir.display());
+    }
+}
+
+#[test]
+fn an_entry_whose_switch_would_not_power_off_at_its_timeout_is_refused() {
+    let _ = Rerun::new(test_path!(
+        an_entry_whose_switch_would_not_power_off_at_its_timeout_is_refused
+    ))
+    .in_user_mount_ns()
+    .run(|| {
+        // A drop-in of the decoy's that sorts after the guard sets the
+        // action again; service watchdogs are off, so PID 1 takes no action
+        // at the timeout; a drop-in turns the timeout off.
+        let hosts = [
+            (
+                FakeHost {
+                    timeout_action: Some("soft-reboot-force\n"),
+                    ..FakeHost::default()
+                },
+                "JobTimeoutAction=soft-reboot-force",
+            ),
+            (
+                FakeHost {
+                    watchdogs: Some("no\n"),
+                    ..FakeHost::default()
+                },
+                "ServiceWatchdogs=no",
+            ),
+            (
+                FakeHost {
+                    timeout: Some("infinity\n"),
+                    ..FakeHost::default()
+                },
+                "JobTimeoutUSec=infinity",
+            ),
+        ];
+        for (host, said) in hosts {
+            let world = World::new();
+            let paths = world.paths();
+            let error = entry::prepare(&paths, &world.inputs(), &host).unwrap_err();
+            assert!(
+                matches!(error, NailsError::PreFlightCheckFailed(_)),
+                "{error}"
+            );
+            assert!(error.to_string().contains(said), "{error}");
+            let entries = read_mountinfo().unwrap();
+            assert!(
+                !entries
+                    .iter()
+                    .any(|e| e.mount_point.starts_with(paths.nextroot())),
+                "{said}: nothing was mounted at the next root"
+            );
+            assert!(!paths.runtime().exists(), "{said}");
+            assert!(!world.run.path().join(STEP_UNIT_DIR).exists(), "{said}");
+            assert_timeout_guard(&world, false);
+            // One reload loads the guards, one forgets them again.
+            assert_eq!(host.reloads.get(), 2, "{said}");
+        }
+    });
+}
+
+/// A drop-in of the decoy's that sorts after NAILS's and starts another
+/// program in the step's place, its arguments left as NAILS's (an `@`
+/// prefix), refuses the entry once the reload has loaded it, and the entry is
+/// undone: PID 1 would run that program and switch without the step.
+#[test]
+fn an_entry_whose_switch_step_another_drop_in_changes_is_refused() {
+    let _ = Rerun::new(test_path!(
+        an_entry_whose_switch_step_another_drop_in_changes_is_refused
+    ))
+    .in_user_mount_ns()
+    .run(|| {
+        let host = FakeHost {
+            exec_start: Some(
+                "{ path=/run/current-system/sw/bin/true ; argv[]=/run/overlay-runtime/control \
+                 transition ; ignore_errors=no ; start_time=[n/a] ; stop_time=[n/a] ; pid=0 ; \
+                 code=(null) ; status=0/0 }",
+            ),
+            ..FakeHost::default()
+        };
+        let world = World::new();
+        let paths = world.paths();
+        let error = entry::prepare(&paths, &world.inputs(), &host).unwrap_err();
+        let NailsError::PreFlightCheckFailed(failures) = &error else {
+            panic!("{error}");
+        };
+        assert_eq!(failures[0].0, "switch-step", "{error}");
+        assert!(
+            failures[0]
+                .1
+                .contains("path=/run/current-system/sw/bin/true"),
+            "{error}"
+        );
+        assert!(
+            !read_mountinfo()
+                .unwrap()
+                .iter()
+                .any(|e| e.mount_point.starts_with(paths.nextroot())),
+            "nothing was mounted at the next root"
+        );
+        assert!(!paths.runtime().exists());
+        assert!(!world.run.path().join(STEP_UNIT_DIR).exists());
     });
 }
 
@@ -1207,7 +1688,8 @@ fn a_cancel_stops_the_entry_at_its_next_step_and_undoes_it() {
             "nothing was mounted at the next root"
         );
         assert!(!paths.runtime().exists());
-        assert!(!world.run.path().join(DROPIN_DIR).exists());
+        assert!(!world.run.path().join(STEP_UNIT_DIR).exists());
+        assert_timeout_guard(&world, false);
         assert_eq!(host.reloads.get(), 2);
     });
 }
@@ -1338,14 +1820,18 @@ fn a_shadowed_mount_below_the_next_root_does_not_fail_the_backstop() {
 }
 
 /// An emergency on the decoy, after an entry that cleared `noexec` on `/run`,
-/// sets it again as a rollback does, and detaches the next root.
+/// sets it again as a rollback does, and detaches the next root. The hot path
+/// acts for real here, so it runs as PID 1 of a PID namespace of its own. Were
+/// the entry's soft-reboot still to come, its escape would kill every
+/// interactive shell it sees and power off: it sees no process but the test's,
+/// and the kernel's power-off ends only the namespace.
 #[test]
 fn an_emergency_on_the_decoy_sets_noexec_on_run_again() {
     use nails_teardown::whole_root::emergency::{self, Finish, Side};
     let _ = Rerun::new(test_path!(
         an_emergency_on_the_decoy_sets_noexec_on_run_again
     ))
-    .in_user_mount_ns()
+    .in_pid_ns()
     .run(|| {
         let world = World::new();
         let paths = world.paths();
@@ -1364,7 +1850,19 @@ fn an_emergency_on_the_decoy_sets_noexec_on_run_again() {
         assert!(!nextroot::is_noexec(&paths.run).unwrap());
         let mut plan = entry.plan.clone();
         plan.backend = Vec::new();
-        plan.tools = Default::default();
+        // A PID 1 that says logind does not run, so nothing can hold the
+        // entry's soft-reboot and the decoy keeps running.
+        let tools = ScratchTmpfs::new("");
+        let systemctl = tools.path().join("systemctl");
+        write_executable(
+            &systemctl,
+            "#!/bin/sh\ncase \"$*\" in show*) echo inactive ;; esac\n",
+            0o755,
+        );
+        plan.tools = nails_teardown::whole_root::plan::Tools {
+            systemctl: Some(systemctl),
+            ..Default::default()
+        };
         let cgroup = ScratchTmpfs::new("");
         let host = emergency::Host {
             run: paths.run.clone(),
@@ -1372,13 +1870,114 @@ fn an_emergency_on_the_decoy_sets_noexec_on_run_again() {
             runtime_dir: paths.runtime(),
             cgroup_root: cgroup.path().to_path_buf(),
             protected_pids: Vec::new(),
+            mountinfo: std::path::PathBuf::from(nails_teardown::mountinfo::SELF_MOUNTINFO),
             act: true,
+            selinux: &nails_teardown::whole_root::selinux::KERNEL,
         };
 
-        let report = emergency::run(Some(plan), &host, Finish::Return);
+        let report = emergency::run(Some(plan), &host, Finish::Default);
 
         assert_eq!(report.side, Side::Decoy);
         assert!(report.remaining.is_empty(), "{:?}", report.remaining);
         assert!(nextroot::is_noexec(&paths.run).unwrap());
     });
 }
+
+/// The window's launcher of the hidden session, as the entry writes it:
+/// for a build with the window, `WindowLauncher` names the engine and the
+/// window's program on the hidden volume.
+fn launcher_on(world: &World) -> WindowLauncher {
+    WindowLauncher {
+        engine: world.hidden.path().join("nails"),
+        window: world.hidden.path().join("gui/bin/session"),
+    }
+}
+
+#[test]
+fn the_window_s_launcher_lands_in_the_root_upper_and_nowhere_on_the_decoy() {
+    let _ = Rerun::new(test_path!(
+        the_window_s_launcher_lands_in_the_root_upper_and_nowhere_on_the_decoy
+    ))
+    .in_user_mount_ns()
+    .run(|| {
+        let world = World::new();
+        // A decoy with a desktop: its menu directory exists, polkit's not.
+        world.decoy.mkdir("usr/share/applications");
+        let paths = world.paths();
+        let launcher = launcher_on(&world);
+        let mut inputs = world.inputs();
+        inputs.window_launcher = Some(&launcher);
+
+        let entry = entry::prepare(&paths, &inputs, &FakeHost::default()).expect("the entry");
+
+        let upper = world.hidden.path().join("root/upper");
+        let menu = std::fs::read_to_string(upper.join("usr/share/applications/session.desktop"))
+            .expect("the menu entry in the root upper");
+        let engine = launcher.engine.display().to_string();
+        let window = launcher.window.display().to_string();
+        assert!(
+            menu.contains(&format!("Exec=\"{window}\" --engine \"{engine}\"\n")),
+            "{menu}"
+        );
+        let action =
+            std::fs::read_to_string(upper.join("usr/share/polkit-1/actions/session.open.policy"))
+                .expect("the action in the root upper");
+        assert!(
+            action.contains(&format!(
+                "<annotate key=\"org.freedesktop.policykit.exec.path\">{engine}</annotate>"
+            )),
+            "{action}"
+        );
+        // The hidden session reads both where it reads any other.
+        assert!(
+            paths
+                .nextroot()
+                .join("usr/share/polkit-1/actions/session.open.policy")
+                .is_file()
+        );
+        // The decoy has neither.
+        let decoy = world.decoy.path();
+        assert_eq!(
+            std::fs::read_dir(decoy.join("usr/share/applications"))
+                .unwrap()
+                .count(),
+            0
+        );
+        assert!(decoy.join("usr/share/polkit-1").symlink_metadata().is_err());
+        assert!(entry.plan.armed.is_some());
+        entry::rollback(&paths);
+    });
+}
+
+#[test]
+fn a_launcher_that_cannot_be_written_never_fails_the_entry() {
+    let _ = Rerun::new(test_path!(
+        a_launcher_that_cannot_be_written_never_fails_the_entry
+    ))
+    .in_user_mount_ns()
+    .run(|| {
+        let world = World::new();
+        // No directory can be made below a file.
+        std::fs::write(world.decoy.path().join("usr/share"), "").unwrap();
+        let paths = world.paths();
+        let launcher = launcher_on(&world);
+        let mut inputs = world.inputs();
+        inputs.window_launcher = Some(&launcher);
+
+        let entry = entry::prepare(&paths, &inputs, &FakeHost::default())
+            .expect("the entry, with the launcher left out");
+
+        assert!(entry.plan.armed.is_some());
+        let upper = world.hidden.path().join("root/upper");
+        assert!(!upper.join("usr/share/applications").exists());
+        assert!(!upper.join("usr/share/polkit-1").exists());
+        assert_eq!(
+            std::fs::read_to_string(world.decoy.path().join("usr/share")).unwrap(),
+            ""
+        );
+        entry::rollback(&paths);
+    });
+}
+
+#[path = "entry_labels.rs"]
+mod labels;

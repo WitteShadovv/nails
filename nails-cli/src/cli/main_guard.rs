@@ -24,9 +24,9 @@ use crate::cli::output::{ExitStatus, OutputSettings};
 
 /// Whether `command` must run as root.
 ///
-/// `activate --dry-run` is read-only (it is an alias for `check`), so it is
-/// exempt; every other activation, and deactivation and emergency teardown,
-/// require root.
+/// `activate --dry-run` is an alias for `check`, which keeps nothing it
+/// writes, so it is exempt; every other activation, and deactivation and
+/// emergency teardown, require root.
 pub fn requires_root(command: &Commands) -> bool {
     match command {
         Commands::Activate(args) => !args.dry_run,
@@ -34,8 +34,15 @@ pub fn requires_root(command: &Commands) -> bool {
         | Commands::Emergency(_)
         | Commands::Recover(_)
         | Commands::Transition
-        | Commands::GuardDevice { .. }
-        | Commands::ReconcileRecords => true,
+        | Commands::GuardDevice { .. } => true,
+        // The window's helper reads the root-only configuration and runs the
+        // mutating operations for a window that runs as the operator.
+        #[cfg(feature = "gui")]
+        Commands::Helper(_) => true,
+        // The launcher reads the root-only configuration, starts the helper as
+        // root and drops the window to the operator.
+        #[cfg(feature = "gui")]
+        Commands::Gui => true,
         // Planting writes into the overlays, a live scan reads raw block devices
         // and reset deletes from the hidden volume. An offline scan of image
         // files and the status view are not gated here: they still read the
@@ -62,14 +69,17 @@ fn subcommand_name(command: &Commands) -> &'static str {
         Commands::Rehearse(_) => "rehearse",
         Commands::Check(_) => "check",
         Commands::Init(_) => "init",
-        Commands::ResetUpper(_) => "reset-upper",
+        Commands::Discard(_) => "discard",
         Commands::Config(_) => "config",
         Commands::Completions(_) => "completions",
         Commands::Watch => "watch",
         Commands::SleepGuard => "sleep-guard",
         Commands::Transition => "transition",
         Commands::GuardDevice { .. } => "guard-device",
-        Commands::ReconcileRecords => "reconcile-records",
+        #[cfg(feature = "gui")]
+        Commands::Helper(_) => "helper",
+        #[cfg(feature = "gui")]
+        Commands::Gui => "gui",
     }
 }
 
@@ -88,6 +98,7 @@ pub(crate) fn sudo_command(
     subcommand: &str,
     args: &[std::ffi::OsString],
 ) -> String {
+    use nails_core::next_step::shell_word;
     let binary = argv0
         .map(|path| shell_word(path.as_os_str()))
         .unwrap_or_else(|| "nails".to_string());
@@ -100,21 +111,6 @@ pub(crate) fn sudo_command(
             .join(" ")
     };
     format!("sudo {binary} {args}")
-}
-
-/// `text` as one word for a POSIX shell: as it is when no shell treats any of
-/// its characters specially, otherwise in single quotes (a `'` as `'\''`).
-fn shell_word(text: &std::ffi::OsStr) -> String {
-    let text = text.to_string_lossy();
-    let plain = !text.is_empty()
-        && text
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b"_-./:=@%+,".contains(&b));
-    if plain {
-        text.into_owned()
-    } else {
-        format!("'{}'", text.replace('\'', "'\\''"))
-    }
 }
 
 /// The arguments this process was started with, without the program name.
@@ -178,6 +174,97 @@ pub fn enforce_root(
     Some(ExitStatus::NeedsRoot)
 }
 
+/// The one command line pkexec may start the window's helper with, after the
+/// program: the polkit action the window asks pkexec for matches the program
+/// and this first argument only, so its dialog, which names neither, would
+/// never show a further argument either.
+#[cfg(feature = "gui")]
+const PKEXEC_HELPER_ARGS: [&str; 2] = ["helper", "--stdio"];
+
+/// Refuse the helper when pkexec started it (`PKEXEC_UID` is set) with any
+/// argument but `helper --stdio`: the dialog of its action shows none, so a
+/// window could otherwise hand the root helper a configuration, a log setting
+/// or an output mode of its own choosing behind the dialog the person trusts.
+/// Prints the reason on stderr and returns [`ExitStatus::Usage`], before the
+/// configuration is read, logging set up or the helper started. Every other
+/// command, and the helper started without pkexec, goes on.
+pub fn refuse_helper_options_under_pkexec(
+    command: &Commands,
+    env: &nails_core::RuntimeEnv,
+) -> Option<ExitStatus> {
+    let refusal = pkexec_helper_refusal(command, env.pkexec_uid.is_some(), &invocation_args())?;
+    eprintln!("error: {refusal}");
+    Some(ExitStatus::Usage)
+}
+
+/// Why the helper `command`, started with `args` (`under_pkexec` when pkexec
+/// started it), does not run: `None` unless pkexec started it with an argument
+/// beyond `helper --stdio`.
+#[cfg(feature = "gui")]
+fn pkexec_helper_refusal(
+    command: &Commands,
+    under_pkexec: bool,
+    args: &[std::ffi::OsString],
+) -> Option<String> {
+    let helper = matches!(command, Commands::Helper(_));
+    (under_pkexec && helper && !is_pkexec_helper_line(args)).then(pkexec_helper_message)
+}
+
+/// Without the window's helper there is nothing to refuse.
+#[cfg(not(feature = "gui"))]
+fn pkexec_helper_refusal(
+    _command: &Commands,
+    _under_pkexec: bool,
+    _args: &[std::ffi::OsString],
+) -> Option<String> {
+    None
+}
+
+/// [`refuse_helper_options_under_pkexec`] for the command line as it was
+/// given, before clap reads it: clap answers `--help`, `-h` and the like on
+/// its own, prints and exits 0, which a helper that pkexec started must not
+/// do either. A line whose first argument is `helper`, the one the polkit
+/// action matches, runs only as `helper --stdio`.
+pub fn refuse_helper_line_under_pkexec(env: &nails_core::RuntimeEnv) -> Option<ExitStatus> {
+    let refusal = pkexec_helper_line_refusal(env.pkexec_uid.is_some(), &invocation_args())?;
+    eprintln!("error: {refusal}");
+    Some(ExitStatus::Usage)
+}
+
+/// Why the command line `args` does not run (`under_pkexec` when pkexec
+/// started it): `None` unless pkexec started it, its first argument is
+/// `helper`, and it is not exactly `helper --stdio`.
+#[cfg(feature = "gui")]
+fn pkexec_helper_line_refusal(under_pkexec: bool, args: &[std::ffi::OsString]) -> Option<String> {
+    let names_helper = args
+        .first()
+        .is_some_and(|first| first.as_os_str() == PKEXEC_HELPER_ARGS[0]);
+    (under_pkexec && names_helper && !is_pkexec_helper_line(args)).then(pkexec_helper_message)
+}
+
+/// Without the window's helper there is nothing to refuse.
+#[cfg(not(feature = "gui"))]
+fn pkexec_helper_line_refusal(_under_pkexec: bool, _args: &[std::ffi::OsString]) -> Option<String> {
+    None
+}
+
+/// Whether `args` are exactly `helper --stdio`.
+#[cfg(feature = "gui")]
+fn is_pkexec_helper_line(args: &[std::ffi::OsString]) -> bool {
+    args.iter()
+        .map(std::ffi::OsString::as_os_str)
+        .eq(PKEXEC_HELPER_ARGS.iter().map(std::ffi::OsStr::new))
+}
+
+/// What a helper that pkexec started with another argument says.
+#[cfg(feature = "gui")]
+fn pkexec_helper_message() -> String {
+    "pkexec starts the window's helper only as `helper --stdio`, with no other argument: \
+     its polkit action matches the program and its first argument alone, so the password \
+     dialog would not show the rest"
+        .to_string()
+}
+
 /// Report the refused privileged command: one error envelope on stdout under
 /// `--json` (the code is `needs_root`, exit 5 now carries JSON too), otherwise
 /// the remediation message on stderr using the resolved stderr style.
@@ -205,23 +292,21 @@ const SUBCOMMAND_NAMES: &[&str] = &[
     "verify",
     "rehearse",
     "check",
-    "doctor",
     "init",
-    "reset-upper",
+    "discard",
     "config",
     "completions",
 ];
 
-/// The subcommand a raw argument list names, for the usage-error envelope's
-/// `command` field. `doctor` is reported as its real name `check`. When no
-/// subcommand is present (a bad global option on its own), the envelope names
-/// the tool itself.
-fn command_from_argv(argv: &[std::ffi::OsString]) -> &'static str {
+/// The subcommand a raw argument list names, for the `command` field of the
+/// envelope of a usage error or a panic. When no subcommand is present (a bad
+/// global option on its own), the envelope names the tool itself.
+pub(crate) fn command_from_argv(argv: &[std::ffi::OsString]) -> &'static str {
     for arg in argv {
         if let Some(word) = arg.to_str()
             && let Some(name) = SUBCOMMAND_NAMES.iter().find(|n| **n == word)
         {
-            return if *name == "doctor" { "check" } else { name };
+            return name;
         }
     }
     "nails"
@@ -233,21 +318,45 @@ fn command_from_argv(argv: &[std::ffi::OsString]) -> &'static str {
 /// own exit handles them. A real usage error exits 2; under `--json` it prints
 /// one error envelope on stdout (code `usage`) naming the command it was about,
 /// so a script sees the same one-document contract every other command gives.
+/// A command that needs a subcommand of its own and got none (`nails --json
+/// config`) is one of them: clap shows its help for it, but on stderr and with
+/// exit 2, so under `--json` it is the usage envelope too.
 pub fn exit_on_clap_error(error: clap::Error) -> ! {
     use clap::error::ErrorKind;
-    let is_usage = !matches!(
-        error.kind(),
-        ErrorKind::DisplayHelp
-            | ErrorKind::DisplayVersion
-            | ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand
-    );
     let json = std::env::args_os().any(|arg| arg == "--json");
-    if is_usage && json {
-        let command = command_from_argv(&invocation_args());
-        error_envelope(command, ErrorBody::new("usage", error.to_string())).print();
-        crate::cli::chokepoint::exit_process(2);
+    if !json
+        || matches!(
+            error.kind(),
+            ErrorKind::DisplayHelp | ErrorKind::DisplayVersion
+        )
+    {
+        error.exit()
     }
-    error.exit()
+    let command = command_from_argv(&invocation_args());
+    let message = match error.kind() {
+        ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand => missing_subcommand(command),
+        _ => error.to_string(),
+    };
+    error_envelope(command, ErrorBody::new("usage", message)).print();
+    crate::cli::chokepoint::exit_process(ExitStatus::Usage.code())
+}
+
+/// The usage message for `command` run without the subcommand it needs, naming
+/// the ones it takes: `config needs a subcommand: path, show, validate, set or unset`.
+fn missing_subcommand(command: &str) -> String {
+    let cli = <crate::cli::Cli as clap::CommandFactory>::command();
+    let parent = cli.find_subcommand(command).unwrap_or(&cli);
+    let names: Vec<&str> = parent
+        .get_subcommands()
+        .filter(|sub| !sub.is_hide_set() && sub.get_name() != "help")
+        .map(clap::Command::get_name)
+        .collect();
+    let list = match names.split_last() {
+        Some((last, [])) => (*last).to_string(),
+        Some((last, rest)) => format!("{} or {last}", rest.join(", ")),
+        None => String::new(),
+    };
+    format!("{command} needs a subcommand: {list}")
 }
 
 #[cfg(test)]
@@ -312,6 +421,26 @@ mod tests {
         assert!(msg.contains("sudo nails deactivate"));
     }
 
+    /// `nails --json config` names the subcommands `config` takes, as the
+    /// usage envelope's message, instead of clap's help on stderr.
+    #[test]
+    fn a_missing_subcommand_names_the_ones_the_command_takes() {
+        assert_eq!(
+            missing_subcommand("config"),
+            "config needs a subcommand: path, show, validate, set or unset"
+        );
+        let top = missing_subcommand("nails");
+        assert!(
+            top.starts_with("nails needs a subcommand: activate, deactivate, "),
+            "{top}"
+        );
+        assert!(top.ends_with(" or completions"), "{top}");
+        assert!(
+            !top.contains("watch"),
+            "a hidden command is not named: {top}"
+        );
+    }
+
     #[test]
     fn an_argument_a_shell_would_split_or_expand_is_quoted() {
         assert_eq!(
@@ -323,5 +452,107 @@ mod tests {
             "sudo '/mnt/my data/nails' --config '/mnt/my data/it'\\''s.toml' status --details"
         );
         assert_eq!(sudo_command(None, "x", &args(&[""])), "sudo nails ''");
+    }
+
+    /// pkexec runs the helper only on the one command line its action covers:
+    /// every other argument (a configuration above all, but also a log or an
+    /// output setting) is refused, and so is any order but `helper --stdio`.
+    #[cfg(feature = "gui")]
+    #[test]
+    fn pkexec_runs_the_helper_only_as_helper_stdio() {
+        use crate::cli::Cli;
+        let refused = |argv: &[&str], under_pkexec: bool| {
+            let cli =
+                Cli::try_parse_checked_from(std::iter::once("nails").chain(argv.iter().copied()))
+                    .unwrap_or_else(|e| panic!("{argv:?}: {e}"));
+            pkexec_helper_refusal(&cli.command, under_pkexec, &args(argv))
+        };
+        assert_eq!(refused(&["helper", "--stdio"], true), None);
+        for argv in [
+            &["helper", "--stdio", "--config", "/home/op/x.toml"][..],
+            &["--config", "/home/op/x.toml", "helper", "--stdio"],
+            &["helper", "--stdio", "-c", "/tmp/x.toml"],
+            &["helper", "--stdio", "--no-log-file"],
+            &["helper", "--stdio", "--json"],
+            &["helper", "--stdio", "-vv"],
+            &["helper", "--stdio", "-q"],
+            &["helper", "--stdio", "--ascii"],
+            &["helper", "--stdio", "--color", "never"],
+            &["-q", "helper", "--stdio"],
+        ] {
+            let why = refused(argv, true).unwrap_or_else(|| panic!("{argv:?} was let through"));
+            assert!(why.contains("`helper --stdio`"), "{why}");
+            // Without pkexec the same line is the launcher's or an operator's,
+            // whose own dialog or terminal showed it.
+            assert_eq!(refused(argv, false), None, "{argv:?}");
+        }
+        // Any other command under pkexec is pkexec's own action, whose dialog
+        // names the whole command line.
+        assert_eq!(refused(&["--config", "/x.toml", "status"], true), None);
+    }
+
+    /// Before clap reads the line, a first argument `helper` under pkexec is
+    /// held to `helper --stdio`, so clap's own help and version answers, which
+    /// exit 0, never come from a helper that pkexec started either.
+    #[cfg(feature = "gui")]
+    #[test]
+    fn under_pkexec_a_helper_line_is_held_before_clap_reads_it() {
+        assert_eq!(
+            pkexec_helper_line_refusal(true, &args(&["helper", "--stdio"])),
+            None
+        );
+        for argv in [
+            &["helper", "--help"][..],
+            &["helper", "-h"],
+            &["helper", "--stdio", "--help"],
+            &["helper", "--version"],
+            &["helper"],
+            &["helper", "--stdio", "--stdio"],
+        ] {
+            let why = pkexec_helper_line_refusal(true, &args(argv))
+                .unwrap_or_else(|| panic!("{argv:?} was let through"));
+            assert!(why.contains("`helper --stdio`"), "{why}");
+            assert_eq!(
+                pkexec_helper_line_refusal(false, &args(argv)),
+                None,
+                "{argv:?}"
+            );
+        }
+        // Only a first argument `helper` is the action's line; the rest is
+        // for clap and the guard after it.
+        for argv in [
+            &["--help"][..],
+            &["status", "--help"],
+            &["--config", "helper"],
+        ] {
+            assert_eq!(
+                pkexec_helper_line_refusal(true, &args(argv)),
+                None,
+                "{argv:?}"
+            );
+        }
+    }
+
+    /// The guard reads `PKEXEC_UID` from the startup snapshot, and the
+    /// arguments from the process: this test binary's own, which are not
+    /// `helper --stdio`.
+    #[cfg(feature = "gui")]
+    #[test]
+    fn the_guard_follows_pkexec_uid_in_the_snapshot() {
+        use crate::cli::Cli;
+        let helper = Cli::try_parse_checked_from(["nails", "helper", "--stdio"]).unwrap();
+        let pkexec = nails_core::RuntimeEnv {
+            pkexec_uid: Some("1000".to_string()),
+            ..nails_core::RuntimeEnv::default()
+        };
+        assert_eq!(
+            refuse_helper_options_under_pkexec(&helper.command, &pkexec),
+            Some(ExitStatus::Usage)
+        );
+        let sudo = nails_core::RuntimeEnv::default();
+        assert_eq!(
+            refuse_helper_options_under_pkexec(&helper.command, &sudo),
+            None
+        );
     }
 }

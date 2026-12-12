@@ -16,6 +16,15 @@ fn random(len: usize) -> Vec<u8> {
     bytes
 }
 
+/// What a container file holds: random bytes behind a start that no format
+/// the examiner knows begins with. A random start is gzip's two-byte magic in
+/// one file of 65536, and the audit then rightly takes it for no container.
+fn container(len: usize) -> Vec<u8> {
+    let mut bytes = random(len);
+    bytes[..8].copy_from_slice(b"\x01\x02\x03\x04\x05\x06\x07\x08");
+    bytes
+}
+
 fn write(root: &Path, rel: &str, bytes: &[u8]) {
     let path = root.join(rel.trim_start_matches('/'));
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -89,7 +98,7 @@ fn every_seeded_setup_trace_is_reported_under_its_conclusion() {
     );
     write(r, "/var/lib/udisks2/drive.conf", b"[Drive]\n");
     write(r, "/usr/bin/veracrypt", b"#!/bin/sh\n");
-    write(r, "/home/alice/vault.hc", &random(2 << 20));
+    write(r, "/home/alice/vault.hc", &container(2 << 20));
     write(
         r,
         "/home/alice/.local/share/recently-used.xbel",
@@ -242,7 +251,7 @@ fn a_file_whose_size_is_not_a_multiple_of_512_is_no_candidate() {
 fn the_audit_changes_nothing_and_keeps_access_times() {
     let root = clean_root();
     let vault = root.path().join("home/alice/vault.hc");
-    std::fs::write(&vault, random(2 << 20)).unwrap();
+    std::fs::write(&vault, container(2 << 20)).unwrap();
     let old = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000_000);
     std::fs::File::open(&vault)
         .unwrap()
@@ -320,6 +329,225 @@ fn a_clean_disk_reports_nothing() {
 }
 
 #[test]
+fn a_home_that_leads_out_of_the_image_is_not_read() {
+    // On the machine running verify each link leads beside the image, to a
+    // history that opens a VeraCrypt volume, which was reported as the
+    // decoy's. Inside the image alice's home as an absolute link and /home
+    // climbing out of it lead to nothing. /home linked to ../home comes back
+    // through itself inside the image, as an absolute link to a folder below
+    // the machine's own /home does: it does not resolve there, nothing is read
+    // through it, and the home is named as not checked.
+    let unresolved = "/home/alice, read for history naming a container or unlock (it does not resolve inside \
+         the root)";
+    for (link, absolute, target, named) in [
+        ("home/alice", true, "outside/alice", false),
+        ("home", false, "../outside", false),
+        ("home", false, "../home", true),
+    ] {
+        let tree = tempfile::tempdir().unwrap();
+        // The absolute target must not lead back through alice's home.
+        assert!(!tree.path().starts_with("/home/alice"));
+        for home in ["outside/alice", "home/alice"] {
+            write(
+                tree.path(),
+                &format!("/{home}/.bash_history"),
+                b"veracrypt --mount /home/alice/vault.hc /mnt/v\n",
+            );
+        }
+        let root = tree.path().join("root");
+        write(
+            &root,
+            "/etc/passwd",
+            b"alice:x:1000:100::/home/alice:/bin/bash\n",
+        );
+        let target = if absolute {
+            tree.path().join(target)
+        } else {
+            Path::new(target).to_path_buf()
+        };
+        std::fs::create_dir_all(root.join(link).parent().unwrap()).unwrap();
+        std::os::unix::fs::symlink(&target, root.join(link)).unwrap();
+        let shown = format!("{link} -> {}", target.display());
+
+        let report = examine(&root, &ExaminerOptions::default());
+        assert!(
+            !ids(&report).contains("container-history"),
+            "{shown}: {:#?}",
+            report.groups
+        );
+        assert_eq!(
+            report.not_checked.iter().any(|area| area == unresolved),
+            named,
+            "{shown}: {:#?}",
+            report.not_checked
+        );
+    }
+}
+
+#[test]
+fn a_file_that_comes_back_through_itself_inside_the_root_is_not_read() {
+    // /etc/fstab linked to ../etc/fstab loops inside the image: nothing is
+    // read through it, and it is named.
+    let root = tempfile::tempdir().unwrap();
+    write(root.path(), "/etc/passwd", b"");
+    std::os::unix::fs::symlink("../etc/fstab", root.path().join("etc/fstab")).unwrap();
+    let report = examine(root.path(), &ExaminerOptions::default());
+    let area = "/etc/fstab, read for the crypttab and fstab entries (it does not resolve inside \
+                the root)";
+    assert!(
+        report.not_checked.iter().any(|line| line == area),
+        "{:#?}",
+        report.not_checked
+    );
+}
+
+#[test]
+fn the_decoys_config_is_read_through_its_links_inside_the_root() {
+    // NixOS links /etc/fstab and /etc/crypttab into /etc/static, itself a
+    // link into the store: O_NOFOLLOW refused both, and an encrypted mount
+    // there gave no group.
+    let root = tempfile::tempdir().unwrap();
+    write(
+        root.path(),
+        "/nix/store/abc-etc/etc/fstab",
+        b"/dev/mapper/vault /data ext4 defaults 0 0\n",
+    );
+    write(
+        root.path(),
+        "/nix/store/abc-etc/etc/crypttab",
+        b"secret /dev/sdb2 none tcrypt\n",
+    );
+    std::fs::create_dir(root.path().join("etc")).unwrap();
+    for name in ["fstab", "crypttab"] {
+        std::os::unix::fs::symlink(
+            format!("/etc/static/{name}"),
+            root.path().join("etc").join(name),
+        )
+        .unwrap();
+    }
+    std::os::unix::fs::symlink("/nix/store/abc-etc/etc", root.path().join("etc/static")).unwrap();
+    let report = examine(root.path(), &ExaminerOptions::default());
+    let config: Vec<(&str, &str)> = report
+        .findings()
+        .filter(|finding| finding.catalog_id == "crypttab-fstab")
+        .map(|finding| (finding.location.as_str(), finding.evidence.as_str()))
+        .collect();
+    assert_eq!(
+        config,
+        [
+            (
+                "/etc/crypttab",
+                "encrypted mapping secret from /dev/sdb2 (tcrypt)"
+            ),
+            (
+                "/etc/fstab",
+                "/dev/mapper/vault mounted on /data (defaults)"
+            ),
+        ]
+    );
+}
+
+#[test]
+fn a_file_that_does_not_resolve_inside_the_root_is_not_checked() {
+    // The store the links point into is not mounted under the root, and
+    // alice's history is a link out of the image.
+    let root = tempfile::tempdir().unwrap();
+    write(
+        root.path(),
+        "/etc/passwd",
+        b"alice:x:1000:100::/home/alice:/bin/bash\n",
+    );
+    std::os::unix::fs::symlink("/etc/static/fstab", root.path().join("etc/fstab")).unwrap();
+    std::fs::create_dir_all(root.path().join("home/alice")).unwrap();
+    let outside = tempfile::tempdir().unwrap();
+    write(outside.path(), "/history", b"ls\n");
+    std::os::unix::fs::symlink(
+        outside.path().join("history"),
+        root.path().join("home/alice/.bash_history"),
+    )
+    .unwrap();
+    let report = examine(root.path(), &ExaminerOptions::default());
+    let unread = |rel: &str, purpose: &str, target: &Path| {
+        format!(
+            "{rel}, read for {purpose} (a link that leads to {} inside the root, where no file \
+             can be read)",
+            target.display()
+        )
+    };
+    for area in [
+        unread(
+            "/etc/fstab",
+            "the crypttab and fstab entries",
+            Path::new("/etc/static/fstab"),
+        ),
+        unread(
+            "/home/alice/.bash_history",
+            "history naming a container or unlock",
+            &outside.path().join("history"),
+        ),
+    ] {
+        assert!(
+            report.not_checked.contains(&area),
+            "{area}: {:#?}",
+            report.not_checked
+        );
+    }
+}
+
+#[test]
+fn a_history_linked_to_dev_null_holds_nothing_and_is_passed_over() {
+    // A history kept from being written, by an absolute or a relative link,
+    // has nothing to read, whether the image holds a /dev of its own or not:
+    // it is no file that was not checked.
+    let root = tempfile::tempdir().unwrap();
+    write(
+        root.path(),
+        "/etc/passwd",
+        b"alice:x:1000:100::/home/alice:/bin/bash\nbob:x:1001:100::/home/bob:/bin/zsh\n",
+    );
+    std::fs::create_dir_all(root.path().join("home/alice")).unwrap();
+    std::fs::create_dir_all(root.path().join("home/bob")).unwrap();
+    std::os::unix::fs::symlink("/dev/null", root.path().join("home/alice/.bash_history")).unwrap();
+    std::os::unix::fs::symlink("../../dev/null", root.path().join("home/bob/.zsh_history"))
+        .unwrap();
+    for image_dev in [false, true] {
+        if image_dev {
+            std::fs::create_dir(root.path().join("dev")).unwrap();
+        }
+        let report = examine(root.path(), &ExaminerOptions::default());
+        let homes: Vec<_> = report
+            .not_checked
+            .iter()
+            .filter(|area| area.starts_with("/home/"))
+            .collect();
+        assert!(homes.is_empty(), "{homes:#?}");
+        assert!(!ids(&report).contains("container-history"));
+    }
+}
+
+#[test]
+fn a_store_with_nothing_to_read_is_said_so() {
+    // A NixOS decoy whose /nix is a filesystem of its own that is not
+    // mounted under the root: its store is missing or empty there, and the
+    // tool check found nothing because it read nothing.
+    let note = |root: &Path| {
+        examine(root, &ExaminerOptions::default())
+            .not_checked
+            .into_iter()
+            .filter(|area| area.starts_with("encryption tooling in the decoy's Nix store"))
+            .count()
+    };
+    let root = clean_root();
+    assert_eq!(note(root.path()), 0, "no /nix: no store is kept");
+    std::fs::create_dir(root.path().join("nix")).unwrap();
+    assert_eq!(note(root.path()), 1, "/nix without its store");
+    std::fs::create_dir(root.path().join("nix/store")).unwrap();
+    assert_eq!(note(root.path()), 1, "an empty store");
+    write(root.path(), "/nix/store/abc-hello-1.0/bin/hello", b"");
+    assert_eq!(note(root.path()), 0, "a store with paths in it was read");
+}
+
+#[test]
 fn an_unreadable_disk_is_reported_as_not_checked() {
     let root = clean_root();
     let options = ExaminerOptions {
@@ -340,7 +568,7 @@ fn an_unreadable_disk_is_reported_as_not_checked() {
 fn verify_carries_the_audit_without_changing_its_status() {
     let root = clean_root();
     write(root.path(), "/var/lib/udisks2/drive.conf", b"[Drive]\n");
-    write(root.path(), "/home/alice/vault.hc", &random(2 << 20));
+    write(root.path(), "/home/alice/vault.hc", &container(2 << 20));
 
     let result = crate::Verifier::new(crate::RealFilesystem)
         .offline_under(root.path().to_path_buf())
@@ -385,4 +613,28 @@ fn a_live_scan_ignores_the_examiner_option() {
         .run(false)
         .unwrap();
     assert!(result.examiner.is_none());
+}
+
+/// A setup row's probe path whose lookup fails for another reason than that
+/// nothing is there was taken for one that holds nothing, so the audit read
+/// as clean there. It is listed as not checked, with the error, and gives no
+/// trace.
+#[test]
+fn a_probe_path_that_cannot_be_looked_up_is_not_checked() {
+    let fs = crate::MockFilesystem::new();
+    fs.mock_set_lookup_error(
+        "/image/var/lib/udisks2",
+        std::io::ErrorKind::PermissionDenied,
+    );
+    let mut not_checked = Vec::new();
+    let findings = catalog_paths(&fs, Path::new("/image"), &mut not_checked);
+    assert!(findings.is_empty(), "{findings:?}");
+    assert_eq!(
+        not_checked,
+        vec![
+            "/var/lib/udisks2, probed for udisks2 state (it could not be looked up: \
+             /image/var/lib/udisks2: Mock: the lookup fails here)"
+                .to_string()
+        ]
+    );
 }

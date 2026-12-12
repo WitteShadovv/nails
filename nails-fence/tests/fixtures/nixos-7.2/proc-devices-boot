@@ -1,0 +1,39 @@
+Character devices:
+  1 mem
+  4 /dev/vc/0
+  4 tty
+  4 ttyS
+  5 /dev/tty
+  5 /dev/console
+  5 /dev/ptmx
+  7 vcs
+ 10 misc
+ 13 input
+ 29 fb
+ 99 ppdev
+128 ptm
+136 pts
+180 usb
+188 ttyUSB
+189 usb_device
+226 drm
+229 hvc
+244 watchdog
+245 hidraw
+246 virtio-portsdev
+247 binder
+248 bsg
+249 lirc
+250 rtc
+251 dax
+252 tpm
+253 pwm
+254 gpiochip
+261 accel
+
+Block devices:
+  7 loop
+ 11 sr
+253 virtblk
+254 device-mapper
+259 blkext

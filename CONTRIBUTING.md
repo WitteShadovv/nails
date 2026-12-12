@@ -50,7 +50,7 @@ nix develop
 pre-commit install
 
 # Baseline validation (the justfile is the single source of these commands)
-just check        # formatting, clippy, Rust file sizes and the tests
+just check        # formatting, clippy, Rust file sizes, the fuzz targets, the tests and a short shuffle sweep
 nix flake check   # Nix, shell and workflow linters; builds no VM test
 ```
 
@@ -75,9 +75,10 @@ The suite runs in tiers, each with its own command, runtime and prerequisites. E
 
 | Tier | Command | Runtime | Prerequisites |
 |---|---|---|---|
-| Format, lint and unit tests (pre-push gate) | `just check` | about 90 s | dev shell |
-| CI parity, with coverage | `just ci-rust` | a few minutes | dev shell |
+| Format, lint, the tests and a three-seed shuffle sweep (pre-push gate) | `just check` | about 2 min | dev shell |
+| CI's `lint`, `rust` (with coverage), `shuffle` (three seeds) and `side-tests` jobs | `just ci-rust` | a few minutes | dev shell |
 | One fuzz target (see [docs/testing-strategy.md](docs/testing-strategy.md#fuzzing)) | `just fuzz-run mountinfo` | a minute of fuzzing, after a first build of several minutes | dev shell |
+| Kani's proofs (see [docs/testing-strategy.md](docs/testing-strategy.md#model-checking)) | `just kani` | under a minute | Kani and rustup, installed apart from the dev shell |
 | Real-kernel tests (rootless) | `just kernel-tests` | seconds | dev shell, unprivileged user namespaces |
 | The one root-only overlay test | see `docs/development-guide.md` | seconds | root, an overlayfs-capable kernel |
 | One E2E test | `just e2e session-lifecycle` | minutes | KVM (`/dev/kvm`), Nix |
@@ -85,7 +86,7 @@ The suite runs in tiers, each with its own command, runtime and prerequisites. E
 | Full E2E suite | `just e2e all` | long (nightly in CI) | KVM, Nix |
 
 - **Unprivileged by default.** `just test` (and `just check`) need no root. Most tests drive the logic through `MockFilesystem` and temporary directories; the real-kernel tests re-run themselves in an unprivileged user and mount namespace and skip, with a message, where user namespaces are unavailable (`just kernel-tests` fails instead).
-- **Ignored tests.** Only one real-overlay test needs root: the whiteout and opaque-directory test in `nails-core/tests/privileged_mounts.rs`. It is `#[ignore]`d and runs in a private mount namespace in the `privileged-mounts` CI job (part of `gate`); `docs/development-guide.md` has the exact build-and-run commands. The other `#[ignore]`d tests regenerate a committed file or need a host state they cannot set up; each says why in its `#[ignore = "..."]` reason.
+- **Ignored tests.** Only five real-kernel tests need root, all in `nails-core/tests/privileged_mounts.rs`: the whiteout and opaque-directory test, the test of the `kernel-modules` check against the kernel's own whiteouts and opaque directories, the test of the whole upper-filesystem probe, and the two tests of the loop driver's record of the file behind a loop device, on a tmpfs and on btrfs (which needs `mkfs.btrfs`, from btrfs-progs). They are `#[ignore]`d and run in a private mount namespace in the `privileged-mounts` CI job (part of `gate`); `docs/development-guide.md` has the exact build-and-run commands. The other `#[ignore]`d tests regenerate a committed file or need a host state they cannot set up; each says why in its `#[ignore = "..."]` reason.
 - **`NAILS_UNSAFE_REAL_OPS`.** CLI integration tests that would perform real host actions refuse to run unless `NAILS_UNSAFE_REAL_OPS=1` is set, so a normal `cargo test` skips them rather than touching the host. Set it only inside a disposable VM or container.
 - **Environment-sensitive tests.** All tests in a binary share one process environment, so tests never mutate it: product code reads the environment once, in `main`, into a `RuntimeEnv`, and a test builds the `RuntimeEnv` it needs and injects it (see `docs/development-guide.md`). Never call `std::env::set_var`/`remove_var`.
 - **Shared fixtures.** Build managers for a test through `nails_core::TestWorld` rather than re-deriving a `Config` and `NailsManager` by hand; it stages the mock filesystem, roots the config in a temporary directory and (via `.with_nixos`, `.with_state`/`.inactive`, `.with_filesystem`) covers the specialised cases. `Config::test_default()` gives a deterministic config on its own. Both live behind the `test-support` feature, so `nails-cli` and the integration tests share them.
@@ -175,6 +176,14 @@ New source files carry the two SPDX header lines
 
 and the whole tree is kept REUSE-compliant; `reuse lint` runs in the
 development shell, as a pre-commit hook and in CI.
+
+The graphical interface in `gui/` is licensed GPL-3.0-only, so new files there
+carry `GPL-3.0-only` in the licence line instead. It may use the
+GPL-3.0-or-later crates, but no crate outside `gui/` may depend on it. A
+third-party crate added there must pass the workspace's own cargo-deny policy,
+`gui/deny.toml`, and its cargo-vet gate, `just vet gui`, so the change that
+brings it in also records the licence and the audit or exemption it needs (see
+[security-validation.md](docs/security-validation.md#audits)).
 
 ## Licensing
 

@@ -32,8 +32,8 @@ impl Config {
             backend_watch: super::backend_watch::BackendWatchConfig::default(),
             session_mounts: super::session_mounts::SessionMountsConfig::default(),
             nixos_flake: None,
-            accept_persistent_decoy: false,
             sleep_policy: super::types::SleepPolicyConfig::default(),
+            window: super::window::WindowConfig::default(),
         }
     }
 }

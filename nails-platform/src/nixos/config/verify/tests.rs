@@ -453,6 +453,98 @@ fn commented_out_blocks_as_tools_write_them_are_refused() {
     }
 }
 
+/// A keyword in a commented-out block is read in any case, as it was when
+/// the scan read lowercased text: `INHERIT`, `Inherit`, `WITH` and `LET …
+/// IN` still lead to the mapping's name, on one line and over several, and
+/// so do the keywords in lower case and an attribute path in upper case.
+#[test]
+fn a_keyword_in_a_comment_is_read_in_any_case() {
+    for (content, line, text) in [
+        (
+            "{ }\n# boot.initrd.luks.devices = { inherit data; };\n",
+            2,
+            "data",
+        ),
+        (
+            "{ }\n# boot.initrd.luks.devices = { INHERIT data; };\n",
+            2,
+            "data",
+        ),
+        (
+            "{ }\n# boot.initrd.luks.devices = { Inherit data; };\n",
+            2,
+            "data",
+        ),
+        (
+            "{ }\n# boot.initrd.luks.devices = {\n#   INHERIT data;\n# };\n",
+            3,
+            "data",
+        ),
+        (
+            "{ }\n# boot.initrd.luks.devices = with lib; mkForce { data = { }; };\n",
+            2,
+            "data",
+        ),
+        (
+            "{ }\n# boot.initrd.luks.devices = WITH lib; mkForce { data = { }; };\n",
+            2,
+            "data",
+        ),
+        (
+            "{ }\n# boot.initrd.luks.devices = WITH lib;\n#   mkForce {\n#     data = { };\n#   };\n",
+            4,
+            "data",
+        ),
+        (
+            "{ }\n# boot.initrd.luks.devices = LET x = 1; IN { data = { }; };\n",
+            2,
+            "data",
+        ),
+        (
+            "{ }\n# boot.initrd.luks.devices = let x = 1; in { data = { }; };\n",
+            2,
+            "data",
+        ),
+        (
+            "{ }\n# BOOT.INITRD.LUKS.DEVICES.DATA.DEVICE = \"/dev/x\";\n",
+            2,
+            "DATA",
+        ),
+        (
+            "{ }\n# boot.initrd.luks.devices = [ { NAME = \"data\"; } ];\n",
+            2,
+            "data",
+        ),
+        (
+            "{ }\n# fileSystems.\"/x\".ENCRYPTED.LABEL = \"data\";\n",
+            2,
+            "data",
+        ),
+        (
+            "let\n  In = 1;\n  x = In;\n  luks.devices.data = { };\nin { }\n",
+            4,
+            "data",
+        ),
+        (
+            "{\n  x = With;\n  boot.initrd.luks.devices.data = { };\n}\n",
+            3,
+            "data",
+        ),
+        (
+            "{\n  x = Let;\n  boot.initrd.luks.devices.data = { };\n}\n",
+            3,
+            "data",
+        ),
+    ] {
+        let scan = scan_configuration(content);
+        assert_eq!(
+            only_reference(&scan),
+            (line, text, ReferenceKind::MapperName),
+            "{content}"
+        );
+    }
+}
+
 /// cryptsetup's other names for an open and a close: `create`, the obsolete
 /// plain open that takes the name first, and the `…Close` forms. Each is
 /// refused as `open` and `close` are, in a script and in a comment.
@@ -551,6 +643,842 @@ fn ordinary_uses_of_the_mapper_name_pass() {
         let scan = scan_configuration(content);
         assert!(scan.is_clean(), "{content}: {scan:#?}");
     }
+}
+
+/// A path written with doubled slashes is the same path: the mount point,
+/// the device and its links are refused however many slashes part them,
+/// with the text as the file writes it. Another path that only has doubled
+/// slashes too passes, and so does one that holds the mount point after a
+/// doubled slash (`/srv//mnt/data` is `/srv/mnt/data`).
+#[test]
+fn a_path_with_doubled_slashes_is_refused() {
+    use ReferenceKind::{Device, MountPoint};
+    for (content, expected) in [
+        (
+            "{ fileSystems.\"/mnt//data\".device = \"/dev/sdb1\"; }",
+            (1, "/mnt//data", MountPoint),
+        ),
+        (
+            "{ imports = [ /mnt///data/nixos/extra.nix ]; }",
+            (1, "/mnt///data", MountPoint),
+        ),
+        ("{ x = \"//mnt/data\"; }", (1, "/mnt/data", MountPoint)),
+        (
+            "{ }\n# mount /dev/mapper//data before work\n",
+            (2, "/dev/mapper//data", Device),
+        ),
+        (
+            "{ fileSystems.\"/srv\".device = \"/dev/disk/by-id//dm-name-data\"; }",
+            (1, "/dev/disk/by-id//dm-name-data", Device),
+        ),
+        (
+            "{ }\n# device = \"/dev//disk/by-id/dm-uuid-CRYPT-LUKS2-7d2c9e14e8a14b3c9f6b0e1a2d3c4b5a-data\";\n",
+            (
+                2,
+                "/dev//disk/by-id/dm-uuid-CRYPT-LUKS2-7d2c9e14e8a14b3c9f6b0e1a2d3c4b5a-data",
+                Device,
+            ),
+        ),
+    ] {
+        let scan = scan_configuration(content);
+        assert_eq!(only_reference(&scan), expected, "{content}");
+    }
+    for content in [
+        "{ fileSystems.\"/mnt//data2\".device = \"/dev/sdb1\"; }",
+        "{ swapDevices = [ { device = \"/dev/mapper//data-swap\"; } ]; }",
+        "{ fileSystems.\"/srv//mnt/data\".device = \"/dev/sdb1\"; }",
+        "{ services.postgresql.dataDir = \"/var/lib/postgresql//data\"; }",
+    ] {
+        let scan = scan_configuration(content);
+        assert!(scan.is_clean(), "{content}: {scan:#?}");
+    }
+}
+
+/// A path with a `.` or `..` part right after its leading slash is the path
+/// without it, as the kernel reads it and as Nix reads a path literal, and
+/// is refused as the plain path is.
+#[test]
+fn a_path_with_a_dot_part_after_its_leading_slash_is_refused() {
+    use ReferenceKind::{Device, MountPoint};
+    for (content, expected) in [
+        ("{ x = \"/./mnt/data\"; }", (1, "/./mnt/data", MountPoint)),
+        ("{ x = /./mnt/data; }", (1, "/./mnt/data", MountPoint)),
+        (
+            "{ imports = [ /../mnt/data/extra.nix ]; }",
+            (1, "/../mnt/data", MountPoint),
+        ),
+        (
+            "{ fileSystems.\"/srv\".device = \"/./dev/mapper/data\"; }",
+            (1, "/./dev/mapper/data", Device),
+        ),
+    ] {
+        let scan = scan_configuration(content);
+        assert_eq!(only_reference(&scan), expected, "{content}");
+    }
+    let scan = scan_configuration("{ x = \"/.../mnt/data\"; }");
+    assert!(scan.is_clean(), "{scan:#?}");
+}
+
+/// NixOS writes a `fileSystems` entry's device, mount point and options
+/// into `/etc/fstab` as Nix reads them, and libmount decodes fstab's octal
+/// escapes there (`\141` is `a`). A name written with them is refused as
+/// the plain name is, in a `"…"` string that writes the backslash as `\\`,
+/// in a `''…''` string and in a comment. `\\\\141`, which libmount reads as
+/// a backslash and `a`, names nothing.
+#[test]
+fn a_name_written_with_fstab_s_octal_escapes_is_refused() {
+    use ReferenceKind::{Device, MountPoint};
+    for (content, expected) in [
+        (
+            "{ fileSystems.\"/x\".device = \"/dev/mapper/d\\\\141ta\"; }",
+            (1, "/dev/mapper/d\\\\141ta", Device),
+        ),
+        (
+            "{ fileSystems.\"/mnt/d\\\\141ta\".device = \"/dev/sdc1\"; }",
+            (1, "/mnt/d\\\\141ta", MountPoint),
+        ),
+        (
+            "{ fileSystems.\"/x\".device = ''/dev/mapper/\\144\\141\\164\\141''; }",
+            (1, "/dev/mapper/\\144\\141\\164\\141", Device),
+        ),
+        (
+            "{ fileSystems.\"/x\".device = \"/DEV/MAPPER/D\\\\101TA\"; }",
+            (1, "/DEV/MAPPER/D\\\\101TA", Device),
+        ),
+        (
+            "{ }\n# device = /dev/mapper/d\\141ta\n",
+            (2, "/dev/mapper/d\\141ta", Device),
+        ),
+    ] {
+        let scan = scan_configuration(content);
+        assert_eq!(only_reference(&scan), expected, "{content}");
+    }
+    for content in [
+        "{ fileSystems.\"/x\".device = \"/dev/mapper/d\\\\\\\\141ta\"; }",
+        "{ fileSystems.\"/x\".device = \"/dev/mapper/d\\\\14ta\"; }",
+        "{ fileSystems.\"/x\".device = \"/dev/mapper/d\\\\141ta2\"; }",
+    ] {
+        let scan = scan_configuration(content);
+        assert!(scan.is_clean(), "{content}: {scan:#?}");
+    }
+}
+
+/// The mapping name counts in a `luks.devices` block after a place where
+/// Nix's lexer ends a comment or a token otherwise than a scan that knows
+/// only strings and brackets would: an odd quote in a block comment, a block
+/// comment right after a word, a `#` comment a carriage return ends, and
+/// `''` in a name or a URI.
+#[test]
+fn a_mapping_after_a_comment_or_a_token_nix_ends_is_refused() {
+    for before in [
+        "x = 1; /* a 5\" disk */",
+        "y = true/* a 5\" disk */;",
+        "x = 1; # a note\r",
+        "y = let a'' = 1; in a'';",
+        "y = http://example.org/a'';",
+    ] {
+        let content = format!(
+            "{{ {before} boot.initrd.luks.devices = {{ data = {{ device = \"/dev/sdc1\"; }}; }}; }}"
+        );
+        let scan = scan_configuration(&content);
+        assert_eq!(
+            only_reference(&scan),
+            (1, "data", ReferenceKind::MapperName),
+            "{content:?}"
+        );
+    }
+}
+
+/// A name right after an operator, with no blank between them, is a name to
+/// Nix, `''` in it too: the mapping counts in a `luks.devices` block after
+/// `2 +a''`, `[ ] ++a''`, `{ } //a''`, `{ b ? 1 }@a''` and `{ b ? 1 }:a''`,
+/// which Nix 2.36 reads as the mapping `data`.
+#[test]
+fn a_mapping_after_a_name_right_after_an_operator_is_refused() {
+    let entry = "boot.initrd.luks.devices = { data = { device = \"/dev/sdc1\"; }; };";
+    for (before, entry) in [
+        ("y = let a'' = 1; in 2 +a'';", entry),
+        ("y = let a'' = [ ]; in [ ] ++a'';", entry),
+        ("y = let a'' = { }; in { } //a'';", entry),
+        ("f = { b ? 1 }@a'': 1;", entry),
+        ("f = let a'' = 1; in { b ? 1 }:a'';", entry),
+        (
+            "y = let a'' = 1; in 2 +a'';",
+            "boot.initrd.luks.devices = { inherit data; };",
+        ),
+    ] {
+        for content in [
+            format!("{{\n  {before}\n  {entry}\n}}\n"),
+            format!("{{ {before} {entry} }}"),
+        ] {
+            let scan = scan_configuration(&content);
+            assert_eq!(
+                shown_lines(&scan),
+                [ReferenceKind::MapperName],
+                "{content:?}"
+            );
+        }
+    }
+}
+
+/// Nix reads a carriage return in code as a blank, so a `luks.devices`
+/// block after one names its mapping: after `x = 1;` or a comment that a
+/// carriage return ends, and in a file whose lines end in a carriage return
+/// alone.
+#[test]
+fn a_mapping_after_a_carriage_return_in_code_is_refused() {
+    let entry = "boot.initrd.luks.devices = { data = { device = \"/dev/sdc1\"; }; };";
+    for content in [
+        format!("{{\n  x = 1;\r{entry}\n}}\n"),
+        format!("{{\n  x = 1; # note\r\r{entry}\n}}\n"),
+        format!("{{\n  x = 1; /* a */\r{entry}\n}}\n"),
+        "{\r  boot.initrd.luks.devices = {\r    data = { device = \"/dev/sdc1\"; };\r  };\r}\r"
+            .to_string(),
+    ] {
+        let scan = scan_configuration(&content);
+        assert_eq!(
+            shown_lines(&scan),
+            [ReferenceKind::MapperName],
+            "{content:?}"
+        );
+    }
+}
+
+/// Nix reads a float only as `[1-9][0-9]*.[0-9]*` or `0?.[0-9]+` with an
+/// exponent after it, so `0.e5''` is the integer 0, a `.` and the name
+/// `e5''`, and no string starts there: the mapping counts in a
+/// `luks.devices` block after it, as Nix 2.36 reads it.
+#[test]
+fn a_mapping_after_a_name_nix_reads_after_a_number_is_refused() {
+    for number in [
+        "0.e5''", "00.e5''", "01.e5''", "0.E5''", "0.e5-''", "0.e-5''", "09.e1''",
+    ] {
+        for content in [
+            format!(
+                "let y = {number}; in {{ boot.initrd.luks.devices = {{ data = {{ device = \"/dev/sdc1\"; }}; }}; }}"
+            ),
+            format!(
+                "{{ config, ... }}:\nlet\n  y = {number};\nin\n{{\n  boot.initrd.luks.devices = {{ data = {{ device = \"/dev/sdc1\"; }}; }};\n}}\n"
+            ),
+        ] {
+            let scan = scan_configuration(&content);
+            assert_eq!(
+                shown_lines(&scan),
+                [ReferenceKind::MapperName],
+                "{content:?}"
+            );
+        }
+    }
+}
+
+/// A carriage return in code is a blank also where an attribute path is
+/// read: between its names and around its `=`. A URI inside a run of tokens
+/// is read whole (`1a:1''` is the number 1 and the URI `a:1''`), so no
+/// string starts in it.
+#[test]
+fn a_mapping_after_a_carriage_return_in_an_attribute_path_or_a_uri_in_a_run_is_refused() {
+    for content in [
+        "{ boot.initrd.luks.devices = {\r data\r=\r{ device = \"/dev/sdc1\"; }; }; }",
+        "{ boot.initrd.luks.devices = { data\r.device = \"/dev/sdc1\"; }; }",
+        "{ boot.initrd.luks.devices = { data.\rdevice = \"/dev/sdc1\"; }; }",
+        "{ boot\r.initrd.luks\r.devices\r=\r{ data = { device = \"/dev/sdc1\"; }; }; }",
+        "{ y = 1a:1''; boot.initrd.luks.devices = { data = { device = \"/dev/sdc1\"; }; }; }",
+    ] {
+        let scan = scan_configuration(content);
+        assert_eq!(
+            shown_lines(&scan),
+            [ReferenceKind::MapperName],
+            "{content:?}"
+        );
+    }
+}
+
+/// Nix reads `0.e5''` as the integer 0, a `.` and the name `e5''`, so the
+/// mapping counts in the `luks.devices` block after it, here where only that
+/// reading of the number finds it: the reading by quotes opens a string at
+/// the `''`, and the entry follows a carriage return, which only the Nix
+/// reading takes for a blank. Nix 2.36 reads this file as the mapping `data`.
+#[test]
+fn a_mapping_only_the_number_rule_reads_is_refused() {
+    let scan = scan_configuration(
+        "{ y = 0.e5''; boot.initrd.luks.devices = {\rdata = { device = \"/dev/sdc1\"; }; }; }",
+    );
+    assert_eq!(
+        only_reference(&scan),
+        (1, "data", ReferenceKind::MapperName)
+    );
+}
+
+/// A token starts right after a block comment, so `''` in a name or a URI
+/// there starts no string, as in Nix, and the mapping counts in the block
+/// after it.
+#[test]
+fn a_mapping_after_a_name_right_after_a_block_comment_is_refused() {
+    let entry = "boot.initrd.luks.devices = { data = { device = \"/dev/sdc1\"; }; };";
+    for before in [
+        "let a'' = 1; in { y = [ /* x */a'' ];",
+        "{ y = true/**/http://x/a'';",
+        "let s = { a'' = 1; }; in { y = s./* x */a'';",
+    ] {
+        let content = format!("{before} {entry} }}");
+        let scan = scan_configuration(&content);
+        assert_eq!(
+            shown_lines(&scan),
+            [ReferenceKind::MapperName],
+            "{content:?}"
+        );
+    }
+}
+
+/// Nix reads the rest of a path after an interpolation in it as path bytes,
+/// which a `'` ends, so `./a${x}b''` is a path and a string, and the string
+/// ends at the `''` after it. So it reads a path that starts with an
+/// interpolation (`/${x}b''`), and slashes in a row next to one
+/// (`./a${x}//b''`, `./a//${x}b''`). The mapping counts in the block after
+/// that, here after a comment whose quote the reading by quotes takes for a
+/// string. Nix 2.35 parses each of these files and sees the mapping.
+#[test]
+fn a_mapping_after_the_rest_of_a_path_after_an_interpolation_is_refused() {
+    let entry = "boot.initrd.luks.devices = { data = { device = \"/dev/sdc1\"; }; };";
+    for path in [
+        "./a${x}b",
+        "./a/${x}b",
+        "~/${x}b",
+        "./a${x}-b",
+        "./a${x}1a",
+        "./a${x}b.c",
+        "./a${x}.b",
+        "./a${x}b${x}c",
+        "./a${x}1e5",
+        "./a${x}b/c",
+        "/${x}b",
+        "/${x}${x}b",
+        "/${./a${x}b}c",
+        "./a${x}//b",
+        "./a${x}b//${x}c",
+        "./a${x}//${x}b",
+        "./a//${x}b",
+        "./a/b//${x}c",
+        "./a//b${x}c",
+        "~/${x}//b",
+        // What ends the rest starts a token of its own, here a second path.
+        "./a${x}b~/${x}c",
+        "./a${x}b~/c${x}d",
+        "./a${x}b~/${x}${x}c",
+        "./a${x}//b~/c${x}//d",
+        "./a${x}b/c~/c~/${x}d",
+        "./a${x}-~/${x}d",
+        "/a${x}b~/${x}c",
+        "~/a${x}b~/${x}b",
+        "a/${x}b~/c/${x}d",
+    ] {
+        let content = format!("let x = \"s\"; p = {path}''; q = ''; /* \" */ in {{ {entry} }}");
+        let scan = scan_configuration(&content);
+        assert_eq!(
+            shown_lines(&scan),
+            [ReferenceKind::MapperName],
+            "{content:?}"
+        );
+    }
+}
+
+/// Each step of the scan that follows a block counts: an entry commented out
+/// in a live block, a set commented out in a list, a comment that closes
+/// what an earlier comment line opened, a string after an escape that ends
+/// none, `$$` in a string, and a comment line indented less than its block.
+#[test]
+fn a_mapping_in_a_block_the_scan_follows_step_by_step_is_refused() {
+    for (content, line) in [
+        (
+            "{\n  boot.initrd.luks.devices = {\n    # data = { device = \"/dev/sdc1\"; };\n  };\n}\n",
+            3,
+        ),
+        (
+            "{\n  boot.initrd.luks.devices = lib.mkMerge [\n    # {\n    #   data = { device = \"/dev/sdc1\"; };\n    # }\n  ];\n}\n",
+            4,
+        ),
+        (
+            "{\n  # boot.initrd.luks.devices = { # a 5\" disk\n  #   data = { device = \"/dev/sdc1\"; };\n  # };\n}\n",
+            3,
+        ),
+        (
+            "{\n# boot.initrd.luks.devices = {\n#   foo = [ { ];\n#   data = { device = \"/dev/sdc1\"; };\n# };\n}\n",
+            4,
+        ),
+        (
+            "{\n# boot.initrd.luks.devices = {\n#   foo = { a = [ };\n#   data = { device = \"/dev/sdc1\"; };\n# };\n}\n",
+            4,
+        ),
+        (
+            "{ fileSystems.\"/x\".label = ''x'''y''; boot.initrd.luks.devices.data = { }; }",
+            1,
+        ),
+        (
+            "{\n  # see /* here\n  boot.initrd.luks.devices = { data = { device = \"/dev/sdc1\"; }; };\n}\n",
+            3,
+        ),
+        (
+            "{\n  boot.initrd.luks.devices = {\n    other = {\n      # x = {\n      a = 1;\n    };\n    # data = { device = \"/dev/sdc1\"; };\n  };\n}\n",
+            7,
+        ),
+        (
+            "{\n    boot.initrd.luks.devices = {\n# data = { device = \"/dev/sdc1\"; };\n    };\n}\n",
+            3,
+        ),
+        (
+            "{ x = \"$$\"; boot.initrd.luks.devices = { data = { device = \"/dev/sdc1\"; }; }; }",
+            1,
+        ),
+        (
+            "{\n  boot.initrd.luks.devices = {\n    # a = 1; data = { device = \"/dev/sdc1\"; };\n  };\n}\n",
+            3,
+        ),
+    ] {
+        let scan = scan_configuration(content);
+        assert_eq!(
+            only_reference(&scan),
+            (line, "data", ReferenceKind::MapperName),
+            "{content:?}"
+        );
+    }
+    let scan = scan_configuration(
+        "{ x.devices.data = { device = \"/dev/sdc1\"; }; boot.initrd.luks.other.data = 1; }",
+    );
+    assert!(scan.is_clean(), "{scan:?}");
+}
+
+/// The same paths count wherever the scan reads code: inside the
+/// interpolation of a string, in a set, in the set after `in`, and right
+/// after a block comment.
+#[test]
+fn a_mapping_after_a_path_tail_inside_an_interpolation_or_a_set_is_refused() {
+    let entry = "boot.initrd.luks.devices = { data = { device = \"/dev/sdc1\"; }; };";
+    for path in ["/${x}b", "./a${x}//b", "./a//${x}b", "~/${x}//b"] {
+        for content in [
+            format!(
+                "let x = \"s\"; f = a: b: b; p = \"${{f {path}''; q = ''}}\"; /* \" */ in {{ {entry} }}"
+            ),
+            format!(
+                "let x = \"s\"; f = a: b: b; p = {{ y = f {path}''; q = ''; }}; /* \" */ in {{ {entry} }}"
+            ),
+            format!(
+                "let x = \"s\"; f = a: b: b; in {{ p = f {path}''; q = ''; /* \" */ {entry} }}"
+            ),
+            format!("let x = \"s\"; p = /* x */{path}''; q = ''; /* \" */ in {{ {entry} }}"),
+        ] {
+            let scan = scan_configuration(&content);
+            assert_eq!(
+                shown_lines(&scan),
+                [ReferenceKind::MapperName],
+                "{content:?}"
+            );
+        }
+    }
+}
+
+/// The forms the linear-time guards repeat, each a name and a text of `n`
+/// units: the prefix, each unit `n` times in turn, and the suffix. Each is
+/// one that a reading of the scan once read again from each of its bytes:
+/// slashes and `.` parts in a path, dots, words with dots, `+`, a ruler of
+/// dashes in a comment, numbers such as `0.e5`, an ellipsis, dashes, quotes
+/// and indented quotes in code, the escape of `''` in an indented string,
+/// braces, comment lines and block comments. The last ones nest: each set
+/// once kept the whole path of the sets around it, so a definition took
+/// time that grew with the length of that path, and a `]` or a `}` looked
+/// through every frame below it for the one it closes.
+pub(super) const LINEAR_FORMS: &[(&str, &str, &[&str], &str)] = &[
+    ("slashes", "{ x = \"", &["/"], "\"; }"),
+    ("slash dots", "{ x = \"", &["/."], "\"; }"),
+    ("dot slashes", "{ x = \"", &["./"], "\"; }"),
+    ("mount slashes", "{ x = \"/mnt", &["/"], "x\"; }"),
+    ("dots", "{ x = ", &["."], "; }"),
+    ("word dots", "{ x = ", &["a."], "a; }"),
+    ("plus", "{ x = ", &["+"], "; }"),
+    ("ruler", "{ }\n# ", &["-"], "\n"),
+    ("numbers", "{ x = ", &["0.e5"], "; }"),
+    ("ellipsis", "{ x = ", &["..."], "; }"),
+    ("dashes", "{ x = ", &["-"], "; }"),
+    ("quotes", "{ x = ", &["\""], "; }"),
+    ("indented quotes", "{ x = ", &["''"], "; }"),
+    ("escaped indented quotes", "{ x = ''", &["'''"], "''; }"),
+    ("braces", "", &["{"], ""),
+    ("comment lines", "{\n", &["# a = 1; b = [ ];\n"], "}\n"),
+    ("block comments", "{ ", &["/* \" */ "], "}"),
+    (
+        "definitions in a long path",
+        "{ ",
+        &["a.", "b = { c = 1; "],
+        "",
+    ),
+    ("brackets after sets", "", &["{ ", "] "], ""),
+    ("braces after lists", "x = ", &["[ ", "} "], ""),
+];
+
+/// Asserts that `scan` reads each of `forms` ([`LINEAR_FORMS`]) in time
+/// linear in its size: four times `short` units take at most about eight
+/// times as long as `short` units, where a reading in time that grows with
+/// the square of the size takes about sixteen times as long. The time is
+/// the processor time the thread spends on a reading, which a busy machine
+/// that holds the thread back does not add to, and the two sizes are read
+/// in turn three times, and up to nine times while the bound fails: the
+/// fastest reading of each size counts.
+pub(super) fn assert_linear(
+    forms: &[(&str, &str, &[&str], &str)],
+    short: usize,
+    scan: impl Fn(&str),
+) {
+    use std::time::Duration;
+    let linear = |[short_time, long_time]: [Duration; 2]| {
+        long_time < Duration::from_millis(50) || long_time < short_time * 8
+    };
+    for (name, prefix, units, suffix) in forms {
+        let text = |n: usize| {
+            let mut text = prefix.to_string();
+            for unit in *units {
+                text.push_str(&unit.repeat(n));
+            }
+            text.push_str(suffix);
+            text
+        };
+        let texts = [text(short), text(4 * short)];
+        let mut fastest = [Duration::MAX; 2];
+        for round in 1..=9 {
+            for (text, fastest) in texts.iter().zip(&mut fastest) {
+                *fastest = (*fastest).min(thread_time(|| scan(text)));
+            }
+            if round >= 3 && linear(fastest) {
+                break;
+            }
+        }
+        let [short_time, long_time] = fastest;
+        assert!(
+            linear(fastest),
+            "{name}: {short_time:?} for {short}, {long_time:?} for {}",
+            4 * short
+        );
+    }
+}
+
+/// The processor time the calling thread spends running `run`.
+fn thread_time(run: impl FnOnce()) -> std::time::Duration {
+    use nix::time::ClockId;
+    let now = || {
+        let time = ClockId::CLOCK_THREAD_CPUTIME_ID.now();
+        std::time::Duration::from(time.expect("the thread's processor time"))
+    };
+    let start = now();
+    run();
+    now().saturating_sub(start)
+}
+
+/// The scan reads each line in time linear in its length.
+#[test]
+fn the_scan_reads_a_line_in_linear_time() {
+    assert_linear(LINEAR_FORMS, 2000, |text| {
+        scan_configuration(text);
+    });
+}
+
+/// Values on one line whose indented strings hold each other: each value's
+/// `''${` opens an interpolation that holds the next value, and a reading
+/// of the scan once read on from each value's string to the same end. As
+/// labels, `encrypted.label` and the `name` of a `luks.devices` entry, after
+/// `'''` too, and in a `#` and a `/* … */` comment.
+const NESTED_VALUE_FORMS: &[(&str, &str, &[&str], &str)] = &[
+    (
+        "nested labels",
+        "",
+        &[
+            "{ fileSystems.x.label = ''${ builtins.typeOf ",
+            "{ } }''; }",
+        ],
+        "",
+    ),
+    (
+        "nested encrypted labels",
+        "",
+        &[
+            "{ fileSystems.x.encrypted.label = ''${ builtins.typeOf ",
+            "{ } }''; }",
+        ],
+        "",
+    ),
+    (
+        "nested mapping names",
+        "",
+        &[
+            "{ boot.initrd.luks.devices.a.name = ''${ builtins.typeOf ",
+            "{ } }''; }",
+        ],
+        "",
+    ),
+    (
+        "nested labels after a quote",
+        "",
+        &[
+            "{ fileSystems.x.label = '''${ builtins.typeOf ",
+            "{ } }''; }",
+        ],
+        "",
+    ),
+    (
+        "nested labels in a comment",
+        "# ",
+        &["{ fileSystems.x.label = ''${ "],
+        "",
+    ),
+    (
+        "nested mapping names in a comment",
+        "# ",
+        &["{ boot.initrd.luks.devices.a.name = ''${ "],
+        "",
+    ),
+    (
+        "nested labels in a block comment",
+        "{ /* ",
+        &["{ fileSystems.x.label = ''${ "],
+        " */ }",
+    ),
+    (
+        "nested encrypted labels in a block comment",
+        "{ /* ",
+        &["{ fileSystems.x.encrypted.label = ''${ "],
+        " */ }",
+    ),
+];
+
+/// The scan reads a line of values whose indented strings hold each other
+/// in time linear in its length.
+#[test]
+fn the_scan_reads_nested_indented_values_in_linear_time() {
+    assert_linear(NESTED_VALUE_FORMS, NESTED_UNITS, |text| {
+        scan_configuration(text);
+    });
+}
+
+/// How many units the nested forms read first: a reading in time that grows
+/// with the square of the line takes well over the guard's 50 ms for four
+/// times as many, also in a release build.
+const NESTED_UNITS: usize = 200;
+
+/// The nested forms with a value before each nested one whose reading ends
+/// at once: the empty string `''''`, `''\''` and `'''''''`, which the
+/// reading of the value around it takes for escapes. A reading of the scan
+/// once kept such a reading in place of the long one before it, so each
+/// nested value read on by itself again. As labels, `encrypted.label`, a
+/// mapping's `name`, both labels in turn, labels in a list, the short value
+/// inside the nested set, unclosed, and in a `#` comment, a `/* … */`
+/// comment and a block comment for each pair.
+const SHORT_VALUE_FORMS: &[(&str, &str, &[&str], &str)] = &[
+    (
+        "an empty label before each nested label",
+        "",
+        &[
+            "{ fileSystems.x.label = ''''; fileSystems.y.label = ''${ builtins.typeOf ",
+            "{ } }''; }",
+        ],
+        "",
+    ),
+    (
+        "a backslash label before each nested label",
+        "",
+        &[
+            "{ fileSystems.x.label = ''\\''; fileSystems.y.label = ''${ builtins.typeOf ",
+            "{ } }''; }",
+        ],
+        "",
+    ),
+    (
+        "a quoted label before each nested label",
+        "",
+        &[
+            "{ fileSystems.x.label = '''''''; fileSystems.y.label = ''${ builtins.typeOf ",
+            "{ } }''; }",
+        ],
+        "",
+    ),
+    (
+        "an empty encrypted label before each nested one",
+        "",
+        &[
+            concat!(
+                "{ fileSystems.x.encrypted.label = ''''; ",
+                "fileSystems.y.encrypted.label = ''${ builtins.typeOf "
+            ),
+            "{ } }''; }",
+        ],
+        "",
+    ),
+    (
+        "an empty mapping name before each nested one",
+        "",
+        &[
+            concat!(
+                "{ boot.initrd.luks.devices.a.name = ''''; ",
+                "boot.initrd.luks.devices.b.name = ''${ builtins.typeOf "
+            ),
+            "{ } }''; }",
+        ],
+        "",
+    ),
+    (
+        "an empty encrypted label before each nested label",
+        "",
+        &[
+            concat!(
+                "{ fileSystems.x.encrypted.label = ''''; ",
+                "fileSystems.y.label = ''${ builtins.typeOf "
+            ),
+            "{ } }''; }",
+        ],
+        "",
+    ),
+    (
+        "an empty label before each nested label in a list",
+        "",
+        &[
+            "{ swapDevices = [ { label = ''''; } { label = ''${ builtins.typeOf ",
+            "{ } }''; } ]; }",
+        ],
+        "",
+    ),
+    (
+        "an empty label inside each nested set",
+        "",
+        &[
+            "{ fileSystems.y.label = ''${ builtins.typeOf { fileSystems.x.label = ''''; z = ",
+            "1; } }''; }",
+        ],
+        "",
+    ),
+    (
+        "an empty label before each nested label, unclosed",
+        "",
+        &["{ fileSystems.x.label = ''''; fileSystems.y.label = ''${ "],
+        "",
+    ),
+    (
+        "an empty label before each nested label in a comment",
+        "# ",
+        &["{ fileSystems.x.label = ''''; fileSystems.y.label = ''${ "],
+        "",
+    ),
+    (
+        "an empty label before each nested label in a block comment",
+        "{ /* ",
+        &["{ fileSystems.x.label = ''''; fileSystems.y.label = ''${ "],
+        " */ }",
+    ),
+    (
+        "an empty label before each nested label in a block comment each",
+        "{ ",
+        &["/* { fileSystems.x.label = ''''; fileSystems.y.label = ''${ */ "],
+        "}",
+    ),
+];
+
+/// The scan reads a line of nested values in time linear in its length
+/// also where a value whose reading ends at once comes before each.
+#[test]
+fn the_scan_reads_nested_values_after_short_ones_in_linear_time() {
+    assert_linear(SHORT_VALUE_FORMS, NESTED_UNITS, |text| {
+        scan_configuration(text);
+    });
+}
+
+/// Values in code and in comments in turn on one line, each of whose
+/// indented strings holds the rest of the line: the code first, the comment
+/// first, and a `#` comment that a carriage return ends before each value
+/// in code. With readings kept for code and comments both, a comment's
+/// reading, which ends with the comment, would take the place of the
+/// code's, and each value would read on by itself to the end of the line.
+const CODE_AND_COMMENT_FORMS: &[(&str, &str, &[&str], &str)] = &[
+    (
+        "labels in code and in block comments in turn",
+        "",
+        &["{ fileSystems.x.label = ''${ /* { fileSystems.x.label = ''${ */ "],
+        "",
+    ),
+    (
+        "labels in block comments and in code in turn",
+        "{ ",
+        &["/* { fileSystems.x.label = ''${ */ fileSystems.x.label = ''${ { "],
+        "",
+    ),
+    (
+        "labels in code after comments a carriage return ends",
+        "",
+        &["# { fileSystems.x.label = ''${ \r{ fileSystems.x.label = ''${ "],
+        "",
+    ),
+];
+
+/// The scan reads a line of values in code and in comments in turn in time
+/// linear in its length.
+#[test]
+fn the_scan_reads_values_in_code_and_comments_in_turn_in_linear_time() {
+    assert_linear(CODE_AND_COMMENT_FORMS, NESTED_UNITS, |text| {
+        scan_configuration(text);
+    });
+}
+
+/// The kinds of the references `scan` holds, in order.
+fn shown_lines(scan: &BaseConfigScan) -> Vec<ReferenceKind> {
+    scan.references.iter().map(|found| found.kind).collect()
+}
+
+/// Where a reading by quotes and brackets alone parts from Nix's lexer, what
+/// it finds counts too: here it takes the quote in the block comment for a
+/// string, which runs on to hold `/mnt/d\ata`, and Nix reads the second
+/// block comment as a comment with no string in it.
+#[test]
+fn a_name_that_only_the_reading_by_quotes_finds_still_counts() {
+    let scan = scan_configuration("{ x = [ true/* 5\" */ \"a\" ]; /* /mnt/d\\ata */ }");
+    assert_eq!(
+        only_reference(&scan),
+        (1, "/mnt/d\\ata", ReferenceKind::MountPoint)
+    );
+}
+
+/// A unit's setting that names a file on the hidden volume behind one of
+/// systemd's prefixes (`-` for a file that may be missing) names the mount
+/// point, and is refused as the bare path is.
+#[test]
+fn a_path_behind_a_systemd_prefix_is_refused() {
+    for content in [
+        "{ systemd.services.app.serviceConfig.EnvironmentFile = \"-/mnt/data/app.env\"; }",
+        "{ systemd.services.app.serviceConfig.ExecStart = \"+/mnt/data/bin/app\"; }",
+        "{ systemd.services.app.serviceConfig.ReadWritePaths = [ \"-/mnt/data\" ]; }",
+    ] {
+        let scan = scan_configuration(content);
+        assert_eq!(
+            only_reference(&scan),
+            (1, "/mnt/data", ReferenceKind::MountPoint),
+            "{content}"
+        );
+    }
+    let scan = scan_configuration(
+        "{ systemd.services.app.serviceConfig.EnvironmentFile = \"-/srv/-/mnt/data/app.env\"; }",
+    );
+    assert!(scan.is_clean(), "{scan:#?}");
+}
+
+/// A mount table that writes the device with a doubled slash still names
+/// it: the marker counts a run of slashes once, as the text does.
+#[test]
+fn a_device_the_mount_table_writes_with_a_doubled_slash_is_refused() {
+    let fs = host(
+        &[(
+            "/etc/nixos/configuration.nix",
+            "{ swapDevices = [ { device = \"/dev/mapper/data\"; } ]; }",
+        )],
+        "36 35 254:0 / /mnt/data rw - ext4 /dev//mapper/data rw\n",
+    );
+    let scan = scan_at(&fs, ROOT);
+    assert_eq!(
+        only_reference(&scan),
+        (1, "/dev/mapper/data", ReferenceKind::Device)
+    );
 }
 
 /// `nixos-generate-config` run while the hidden volume was mounted names its
@@ -704,6 +1632,7 @@ fn a_short_root_matches_only_its_own_path() {
         only_reference(&scan),
         (1, "/data", ReferenceKind::MountPoint)
     );
+    assert!(!scan.is_clean());
 }
 
 /// A pseudo source such as `tmpfs` names no device.
@@ -717,6 +1646,29 @@ fn a_root_without_a_device_has_no_device_marker() {
         "36 35 0:42 / /mnt/data rw - tmpfs tmpfs rw\n",
     );
     assert!(scan_at(&fs, ROOT).is_clean());
+}
+
+/// A source of `/dev/mapper/` alone names no mapping, and a root of `/` no
+/// mount point: an empty name would match the decoy's own `luks.devices`
+/// entries, and `/` its own root.
+#[test]
+fn a_mapping_without_a_name_and_a_root_of_slash_name_nothing() {
+    let fs = host(
+        &[(
+            "/etc/nixos/configuration.nix",
+            "{ boot.initrd.luks.devices.${name}.device = \"/dev/sda2\"; }",
+        )],
+        "36 35 254:0 / /mnt/data rw - ext4 /dev/mapper/ rw\n",
+    );
+    assert!(scan_at(&fs, ROOT).is_clean());
+    let fs = host(
+        &[(
+            "/etc/nixos/configuration.nix",
+            "{ fileSystems.\"/\".device = \"/dev/sda1\"; }",
+        )],
+        "",
+    );
+    assert!(scan_at(&fs, "/").is_clean());
 }
 
 #[test]
@@ -808,4 +1760,6 @@ fn every_kind_says_what_it_is_and_what_to_do() {
     assert!(ReferenceKind::MapperName.remedy().contains("under a name"));
     assert!(ReferenceKind::MountPoint.remedy().contains("at a path"));
     assert!(ReferenceKind::MountUnit.remedy().contains("at a path"));
+    assert!(ReferenceKind::Storage.reason().contains("kernel name"));
+    assert!(ReferenceKind::Storage.remedy().contains("by its uuid"));
 }

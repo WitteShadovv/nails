@@ -1,0 +1,165 @@
+"""Plan and run the fence lane of the kexec harness (nix/kexec-tests).
+
+Each built cell of ``nix/kexec-tests/cells.json`` is one NixOS test,
+``legacyPackages.x86_64-linux.kexec.fence.<cell>``, judged by the harness's
+strict oracle. The kexec workflow runs every cell on a pull request's final
+head (the ``kexec`` label) and nightly on next, and four rotating cells on
+other pushes:
+
+    python3 -m ci.kexec plan all|rotating|CELL... [--key N] [--format FORMAT]
+    python3 -m ci.kexec run CELL... [--retries N] [--job-timeout MIN]
+        [--log-dir DIR] [--summary FILE] [--heading TEXT] [--github]
+
+``rotating`` takes :data:`ROTATING` cells in a row of the sorted lane,
+starting where the key (the workflow's run number) puts it, so successive
+runs walk the whole lane. ``run`` builds the cells as ``python3 -m ci.e2e
+run`` builds the E2E tests, with the strict rule of ``ci/e2e/run.py``: a
+cell runs again at most once, and only when its log shows that no oracle
+window opened.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from collections.abc import Callable, Mapping, Sequence
+from pathlib import Path
+
+from ci.e2e import run
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+#: The lane's cells.
+CELLS_JSON = REPO_ROOT / "nix" / "kexec-tests" / "cells.json"
+#: The flake attribute set of the cells' tests.
+ATTR_PREFIX = ".#legacyPackages.x86_64-linux.kexec.fence"
+#: How many cells a rotating run takes.
+ROTATING = 4
+#: Each cell's own timeout (fence-lane.nix's globalTimeout), in seconds, and
+#: a flow cell's (flow-lane.nix's: two boots of the decoy and a cold one).
+TIMEOUT = 1200
+FLOW_TIMEOUT = 2400
+
+
+class PlanError(Exception):
+    """The cells asked for are not the lane's."""
+
+
+def cells(path: Path = CELLS_JSON) -> list[str]:
+    """The names of the lane's built cells, sorted: every cell, stop, end and
+    flow of ``cells.json`` but a stop marked pending."""
+    lane = json.loads(path.read_text(encoding="utf-8"))
+    names = (
+        list(lane["cells"]) + list(lane.get("ends", {})) + list(lane.get("flows", {}))
+    )
+    names += [n for n, raw in lane.get("stops", {}).items() if not raw.get("pending")]
+    return sorted(names)
+
+
+def rotating(names: Sequence[str], key: int, count: int = ROTATING) -> list[str]:
+    """``count`` cells of ``names`` in a row, from the ``key``-th group of
+    ``count``, wrapping round: run ``key`` + 1 takes the next ``count``."""
+    if not names:
+        return []
+    start = (key * count) % len(names)
+    return [names[(start + i) % len(names)] for i in range(min(count, len(names)))]
+
+
+def select(spec: Sequence[str], names: Sequence[str], key: int) -> list[str]:
+    """The cells ``spec`` asks for: ``all``, ``rotating`` or cell names."""
+    words = [w for item in spec for w in item.replace(",", " ").split()]
+    if words == ["all"]:
+        return list(names)
+    if words == ["rotating"]:
+        return rotating(names, key)
+    unknown = sorted(set(words) - set(names))
+    if not words or unknown:
+        raise PlanError(
+            "name all, rotating or cells of the lane"
+            + (f"; no such cell: {', '.join(unknown)}" if unknown else "")
+        )
+    return list(dict.fromkeys(words))
+
+
+def matrix(selected: Sequence[str]) -> dict[str, list[dict[str, str]]]:
+    """A GitHub matrix of one job per cell."""
+    return {"include": [{"cell": cell} for cell in selected]}
+
+
+def _plan(args: argparse.Namespace) -> int:
+    selected = select(args.cells, cells(), args.key)
+    if args.format == "github-matrix":
+        print(json.dumps(matrix(selected), separators=(",", ":")))
+    else:
+        print("\n".join(selected))
+    return 0
+
+
+def _reporter(
+    args: argparse.Namespace,
+) -> Callable[[Sequence[str], Mapping[str, run.TestOutcome]], None]:
+    def report(tests: Sequence[str], outcomes: Mapping[str, run.TestOutcome]) -> None:
+        if args.summary is not None:
+            with args.summary.open("a", encoding="utf-8") as summary:
+                summary.write(run.format_summary(args.heading, tests, outcomes))
+        if args.github:
+            for annotation in run.format_annotations(tests, outcomes):
+                print(annotation)
+
+    return report
+
+
+def _run(args: argparse.Namespace) -> int:
+    limit = None
+    if args.job_timeout is not None:
+        limit = run.job_time_limit(args.job_timeout, args.retries)
+    selected = select(args.cells, cells(), 0)
+    return run.run_build(
+        selected,
+        attr_prefix=ATTR_PREFIX,
+        jobs=args.jobs,
+        retries=args.retries,
+        log_dir=args.log_dir,
+        report=_reporter(args),
+        timeouts={
+            cell: FLOW_TIMEOUT if cell.startswith("kexec-flow-") else TIMEOUT
+            for cell in selected
+        },
+        limit=limit,
+    )
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="python3 -m ci.kexec", description="Plan and run the kexec fence lane."
+    )
+    commands = parser.add_subparsers(dest="command", required=True)
+    plan = commands.add_parser("plan", help="the cells to run")
+    plan.add_argument("cells", nargs="+", help="all, rotating or cell names")
+    plan.add_argument("--key", type=int, default=0, help="the rotation's run number")
+    plan.add_argument("--format", choices=("lines", "github-matrix"), default="lines")
+    plan.set_defaults(handler=_plan)
+    build = commands.add_parser("run", help="build the cells' tests")
+    build.add_argument("cells", nargs="+", help="all, rotating or cell names")
+    build.add_argument("--jobs", type=int, help="cells built at once")
+    build.add_argument("--retries", type=int, default=1)
+    build.add_argument("--job-timeout", type=int, metavar="MINUTES")
+    build.add_argument("--log-dir", type=Path)
+    build.add_argument("--summary", type=Path)
+    build.add_argument("--heading", default="Kexec fence lane")
+    build.add_argument("--github", action="store_true")
+    build.set_defaults(handler=_run)
+    return parser
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+    try:
+        return int(args.handler(args))
+    except PlanError as e:
+        print(f"ci.kexec: {e}", file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

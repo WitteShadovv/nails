@@ -68,9 +68,12 @@ const REQUIRED_DIRS: &[&str] = &[
 pub struct StorageReadinessCheck {
     hidden_volume_root: PathBuf,
     overlays: Vec<OverlayDirs>,
-    /// When set, the check only inspects the layout: it never creates a missing
-    /// directory or changes permissions, and reports what activation would create
-    /// as a warning instead. Used by the read-only `nails check` command.
+    /// When set, the check leaves the layout as it is: it never creates a
+    /// missing directory or changes permissions, and reports what activation
+    /// would create as a warning instead. Its write probe still makes and
+    /// removes `.nails_write_test` in the upper and work directories that
+    /// exist. `nails check` and activation both set it; the entry creates the
+    /// layout itself once every check passed.
     read_only: bool,
 }
 
@@ -89,9 +92,11 @@ impl StorageReadinessCheck {
         }
     }
 
-    /// Make the check read-only: it validates the layout without creating any
-    /// missing directory or changing permissions. Missing directories activation
-    /// would auto-create are reported as a warning rather than a failure.
+    /// Make the check leave the layout as it is: it validates the layout
+    /// without creating any missing directory or changing permissions, and its
+    /// write probe still makes and removes `.nails_write_test`. Missing
+    /// directories activation would auto-create are reported as a warning
+    /// rather than a failure.
     pub fn read_only(mut self) -> Self {
         self.read_only = true;
         self

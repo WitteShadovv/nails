@@ -12,6 +12,10 @@
 //! - from sysfs, the layers: the LUKS mapping, the partition (`/dev/sdb2`) and
 //!   its partition uuid, a mapping below a logical volume, the image file
 //!   behind a loop device, and each mapping's `dm-uuid` link and LUKS uuid;
+//! - from sysfs too, the kernel's name of each layer (`dm-0`, `sdb2`,
+//!   `loop0`), which a udev rule writes without `/dev/` (`KERNEL=="sdb2"`),
+//!   its device node (`/dev/dm-0`) and the `/dev/block/<major>:<minor>` link
+//!   udev makes for it;
 //! - from udev's database (`/run/udev/data/b<major>:<minor>`), every link
 //!   udev made for a layer: each `/dev/disk/by-*` name (`by-id`, `by-path`,
 //!   `by-partlabel`, `by-partuuid`, `by-diskseq`, the `by-uuid` and
@@ -25,7 +29,7 @@
 
 use super::nix_text::Pattern;
 use crate::filesystem::Filesystem;
-use nails_base::blockdev::{self, DeviceMapper, DmKind, Layer, LoopBacking, LoopFollow};
+use nails_base::blockdev::{self, Attribute, DeviceMapper, DmKind, Layer, LoopBacking, LoopFollow};
 use nails_base::filesystem::MountEntry;
 use std::path::{Path, PathBuf};
 
@@ -33,6 +37,24 @@ use std::path::{Path, PathBuf};
 const UDEV_DATA: &str = "/run/udev/data";
 /// The directories of links udev makes for block devices.
 const DEV_DISK: &str = "/dev/disk";
+
+/// The attributes and listings of a layer in sysfs that give a name the
+/// scan looks for, or the layers it looks at: the kernel name and the
+/// partition's uuid (`uevent`), the device number that names the udev
+/// record and the `/dev/block` link (`dev`), the device-mapper name and
+/// uuid, whether it is a partition, the file a loop device reads, and the
+/// devices built on it and below it (`holders/`, `slaves/`). The others give
+/// no name.
+const NAMES: &[Attribute] = &[
+    Attribute::Uevent,
+    Attribute::Dev,
+    Attribute::DmName,
+    Attribute::DmUuid,
+    Attribute::Partition,
+    Attribute::LoopBackingFile,
+    Attribute::Holders,
+    Attribute::Slaves,
+];
 
 /// The storage below the hidden volume's mount, lowercased like the text it
 /// is matched against.
@@ -43,6 +65,15 @@ pub(super) struct Storage {
     /// The paths and identifiers of the layers: their links and device
     /// nodes, LUKS, filesystem and partition uuids, labels, image files.
     pub(super) markers: Vec<Pattern>,
+    /// The kernel's name of every layer, top first (`dm-0`, `sdb2`): a udev
+    /// rule matches a device by it (`KERNEL=="sdb2"`).
+    pub(super) kernel_names: Vec<String>,
+    /// The places that are there but could not be read, for another reason
+    /// than that they are not there, each of which may give a name above:
+    /// the device the volume is mounted from, an attribute or listing of a
+    /// layer in sysfs that gives a name ([`NAMES`]), a layer's udev record,
+    /// a `/dev/disk` directory or a link in it.
+    pub(super) unread: Vec<String>,
 }
 
 /// The storage below the top mount at `root` in `mounts`. A device below the
@@ -55,10 +86,24 @@ pub(super) fn below<F: Filesystem>(fs: &F, mounts: &[MountEntry], root: &Path) -
     let Some(mount) = mounts.iter().rev().find(|m| m.mount_point == root) else {
         return storage;
     };
-    let Some(top) = blockdev::device_of_mount(fs, mount) else {
-        return storage;
+    let top = match blockdev::device_of_mount_or_unread(fs, mount) {
+        Ok(Some(top)) => top,
+        Ok(None) => return storage,
+        Err(place) => {
+            storage.keep_unread(&place);
+            return storage;
+        }
     };
-    let layers = blockdev::stack(fs, &top, LoopFollow::BlockDevices);
+    let layers = blockdev::walk(
+        fs,
+        &top,
+        LoopFollow::BlockDevices,
+        blockdev::MAX_STACK_DEVICES,
+    )
+    .layers;
+    for unread in layers.iter().flat_map(|layer| layer.unread_among(NAMES)) {
+        storage.keep_unread(&unread.path);
+    }
     let mut own: Vec<&str> = Vec::new();
     for (index, layer) in layers.iter().enumerate() {
         let alone = index == 0
@@ -70,6 +115,7 @@ pub(super) fn below<F: Filesystem>(fs: &F, mounts: &[MountEntry], root: &Path) -
         if alone {
             own.push(&layer.name);
             storage.add(layer);
+            storage.add_kernel_names(layer);
             storage.add_udev_names(fs, layer);
         }
     }
@@ -77,6 +123,31 @@ pub(super) fn below<F: Filesystem>(fs: &F, mounts: &[MountEntry], root: &Path) -
 }
 
 impl Storage {
+    /// The entries of `dir`, sorted; none when it is not there or cannot be
+    /// listed, which keeps it in [`Self::unread`].
+    fn listing<F: Filesystem>(&mut self, fs: &F, dir: &Path) -> Vec<PathBuf> {
+        match fs.list_directory(dir) {
+            Ok(mut entries) => {
+                entries.sort();
+                entries
+            }
+            Err(error) => {
+                if !error.nothing_there() {
+                    self.keep_unread(dir);
+                }
+                Vec::new()
+            }
+        }
+    }
+
+    /// Keep `place`, which could not be read, once.
+    fn keep_unread(&mut self, place: &Path) {
+        let shown = place.display().to_string();
+        if !self.unread.contains(&shown) {
+            self.unread.push(shown);
+        }
+    }
+
     fn push(&mut self, pattern: Pattern) {
         if !self.markers.contains(&pattern) {
             self.markers.push(pattern);
@@ -139,14 +210,36 @@ impl Storage {
         }
     }
 
+    /// The names the kernel gives `layer`: its device node (`/dev/dm-0`),
+    /// the `/dev/block/<major>:<minor>` link udev makes for every block
+    /// device, and its kernel name alone (`dm-0`), as a udev rule writes it.
+    fn add_kernel_names(&mut self, layer: &Layer) {
+        let name = layer.name.trim().to_ascii_lowercase();
+        if !name.is_empty() {
+            self.path(&format!("/dev/{name}"));
+            if !name.contains('/') && !self.kernel_names.contains(&name) {
+                self.kernel_names.push(name);
+            }
+        }
+        if let Some(dev) = &layer.dev {
+            self.path(&format!("/dev/block/{}", dev.trim()));
+        }
+    }
+
     /// The names udev gives `layer`: every link it made below `/dev`, from
     /// its database and from the `/dev/disk/by-*` directories, and the
     /// identifiers its database records.
     fn add_udev_names<F: Filesystem>(&mut self, fs: &F, layer: &Layer) {
         if let Some(dev) = &layer.dev {
-            let record = fs
-                .read_file_content(&Path::new(UDEV_DATA).join(format!("b{dev}")))
-                .unwrap_or_default();
+            let path = Path::new(UDEV_DATA).join(format!("b{dev}"));
+            let record = match fs.read_file_content(&path) {
+                Ok(record) => record,
+                Err(error) if error.nothing_there() => String::new(),
+                Err(_) => {
+                    self.keep_unread(&path);
+                    String::new()
+                }
+            };
             let property = |key: &str| {
                 record.lines().find_map(|line| {
                     line.strip_prefix("E:")?
@@ -175,15 +268,24 @@ impl Storage {
             return;
         }
         let node = Path::new("/dev").join(&layer.name);
-        for dir in listing(fs, Path::new(DEV_DISK)) {
+        for dir in self.listing(fs, Path::new(DEV_DISK)) {
             let kind = match dir.file_name().and_then(|name| name.to_str()) {
                 Some("by-uuid" | "by-partuuid") => Some(Identifier::Uuid),
                 Some("by-label") => Some(Identifier::Label),
                 Some("by-partlabel") => Some(Identifier::PartLabel),
                 _ => None,
             };
-            for link in listing(fs, &dir) {
-                if fs.canonicalize(&link).ok().map(lexical) != Some(node.clone()) {
+            for link in self.listing(fs, &dir) {
+                let target = match fs.canonicalize(&link) {
+                    Ok(target) => lexical(target),
+                    // A link that leads to nothing names no device.
+                    Err(error) if error.nothing_there() => continue,
+                    Err(_) => {
+                        self.keep_unread(&link);
+                        continue;
+                    }
+                };
+                if target != node {
                     continue;
                 }
                 self.path(&link.to_string_lossy());
@@ -220,13 +322,6 @@ fn lexical(path: PathBuf) -> PathBuf {
         }
     }
     out
-}
-
-/// The entries of `dir`; none when it cannot be listed.
-fn listing<F: Filesystem>(fs: &F, dir: &Path) -> Vec<PathBuf> {
-    let mut entries = fs.list_directory(dir).unwrap_or_default();
-    entries.sort();
-    entries
 }
 
 /// `text` with udev's `\xNN` escapes decoded (`My\x20Data` is `My Data`).

@@ -14,14 +14,12 @@
 
 mod kernel_tests {
     use nails_core::test_path;
-    use nails_core::test_support::{Rerun, ScratchTmpfs};
-    use nails_teardown::mountinfo::{MountEntry, parse_overlay_opts, read_mountinfo, top_mount_at};
+    use nails_core::test_support::{Rerun, ScratchTmpfs, write_executable};
+    use nails_teardown::mountinfo::{parse_overlay_opts, read_mountinfo, top_mount_at};
     use nails_teardown::whole_root::nextroot;
     use nails_teardown::whole_root::plan::{
-        Arm, DecoyRoot, Direction, PLAN_NAME, PLAN_VERSION, Plan, RootSide, SNAPSHOT_NAME, Tools,
-        UTAB_MOUNTS_NAME, UTAB_NAME,
+        Arm, DecoyRoot, Direction, PLAN_NAME, PLAN_VERSION, Plan, RootSide, Tools,
     };
-    use nails_teardown::whole_root::run_scrub::Snapshot;
     use nails_teardown::whole_root::transition::{self, Env, Outcome};
     use std::os::unix::fs::{MetadataExt, PermissionsExt};
     use std::path::{Path, PathBuf};
@@ -41,9 +39,11 @@ mod kernel_tests {
                 decoy.mkdir(dir);
             }
             std::fs::write(decoy.path().join("etc/os-release"), "ID=decoy\n").unwrap();
-            let init = decoy.path().join("usr/lib/systemd/systemd");
-            std::fs::write(&init, "#!/bin/sh\n").unwrap();
-            std::fs::set_permissions(&init, std::fs::Permissions::from_mode(0o755)).unwrap();
+            write_executable(
+                &decoy.path().join("usr/lib/systemd/systemd"),
+                "#!/bin/sh\n",
+                0o755,
+            );
             let esp = ScratchTmpfs::new("");
             std::fs::write(esp.path().join("random-seed"), "seed").unwrap();
             let hidden = ScratchTmpfs::new("");
@@ -113,17 +113,24 @@ mod kernel_tests {
                 // Decoy swap, and an automount the policy masks.
                 masks: vec!["dev-vdb1.swap".to_string(), "boot.automount".to_string()],
                 boot_masks: Vec::new(),
+                generator_masks: Vec::new(),
+                skips: Vec::new(),
+                required_masks: Vec::new(),
                 session_units: Vec::new(),
                 backend: Vec::new(),
                 tools: Tools::default(),
                 armed: Some(Arm::now(direction)),
                 entered_at: None,
                 run_noexec: false,
+                program_label: None,
                 carried: Vec::new(),
                 decoy_mounts: Vec::new(),
                 read_only_disks: false,
                 failed_at_entry: Vec::new(),
                 kernel_settings: Vec::new(),
+                quiet_mounts: Vec::new(),
+                pids: Default::default(),
+                fence: None,
             }
         }
 
@@ -132,10 +139,19 @@ mod kernel_tests {
                 run: self.run.path().to_path_buf(),
                 nextroot: self.nextroot(),
                 runtime_dir: self.run.path().join("overlay-runtime"),
-                kmsg: self.run.path().join("no-kmsg"),
                 systemctl: None,
                 now: nails_teardown::whole_root::plan::unix_now(),
-                mounts: read_mountinfo().unwrap(),
+                mounts: Some(read_mountinfo().unwrap()),
+                power_off: transition::PowerOff {
+                    grace: std::time::Duration::ZERO,
+                    kernel: || false,
+                },
+                detach: nails_teardown::whole_root::nextroot::detach_tree,
+                selinux: &nails_teardown::whole_root::selinux::KERNEL,
+                start: nails_teardown::whole_root::program_label::Started::by_hand(),
+                namespaces: nails_teardown::whole_root::transition::Namespaces::as_pid1_starts_it(),
+                kernel_panic: self.run.path().join("kernel-panic"),
+                fence: None,
             }
         }
     }
@@ -219,6 +235,8 @@ mod kernel_tests {
             let run = tempfile::tempdir().unwrap();
             let binary = Path::new("/run/overlay-runtime/control");
             let dropin = transition::install_dropin(run.path(), binary).unwrap();
+            let quiet =
+                transition::install_quiet_mounts(run.path(), "mnt-data-root-decoy-.mount").unwrap();
             let rule = disk_guard::install_rule(run.path(), binary).unwrap();
             let units = runtime_units::install_units(
                 run.path(),
@@ -234,7 +252,7 @@ mod kernel_tests {
                     .join(transition::stop_guard_dir(unit))
                     .join(transition::STOP_GUARD_NAME)
             });
-            for file in guards.chain([dropin, rule]).chain(units) {
+            for file in guards.chain([dropin, quiet, rule]).chain(units) {
                 let mode = std::fs::metadata(&file).unwrap().permissions().mode() & 0o7777;
                 assert_eq!(mode, 0o644, "{}: {mode:o}", file.display());
             }
@@ -282,6 +300,42 @@ mod kernel_tests {
     }
 
     #[test]
+    fn a_generator_mask_is_never_written_onto_a_filesystem_the_scrub_skips() {
+        // The way back's scrub stays on the filesystem of /run: a generator
+        // directory that is a mount of its own would keep the mask past the
+        // session, so the entry transition refuses to write it there.
+        let _ = Rerun::new(test_path!(
+            a_generator_mask_is_never_written_onto_a_filesystem_the_scrub_skips
+        ))
+        .in_user_mount_ns()
+        .run(|| {
+            use nails_teardown::whole_root::runtime_units;
+            let run = ScratchTmpfs::new("");
+            let generators = run.path().join(runtime_units::GENERATOR_DIR);
+            std::fs::create_dir_all(&generators).unwrap();
+            let other = ScratchTmpfs::new("");
+            nix::mount::mount(
+                Some(other.path()),
+                &generators,
+                None::<&str>,
+                nix::mount::MsFlags::MS_BIND,
+                None::<&str>,
+            )
+            .unwrap();
+            let gpt = ["systemd-gpt-auto-generator".to_string()];
+            assert!(runtime_units::mask_generators(run.path(), &gpt).is_err());
+            assert!(std::fs::read_dir(other.path()).unwrap().next().is_none());
+
+            // On the filesystem of /run the mask is written.
+            nix::mount::umount(&generators).unwrap();
+            assert_eq!(
+                runtime_units::mask_generators(run.path(), &gpt).unwrap(),
+                [generators.join("systemd-gpt-auto-generator")]
+            );
+        });
+    }
+
+    #[test]
     fn a_killed_entry_s_writable_lower_bind_is_detached_before_the_runtime_dir_goes() {
         // An activation killed between its lower bind and the read-only
         // remount leaves a writable bind of the decoy root in the runtime
@@ -307,165 +361,100 @@ mod kernel_tests {
         });
     }
 
+    /// The step's own check of PID 1's mount namespace, on the running kernel:
+    /// in a user and mount namespace of its own, as a unit setting such as
+    /// `PrivateMounts=` gives the step, its namespace is not PID 1's, or PID
+    /// 1's cannot be read from there, and the step ends the session either
+    /// way.
     #[test]
-    fn the_way_back_detaches_mounts_the_hidden_shutdown_made_under_run() {
-        // The spike's third run: NixOS mounts a tmpfs at /run/initramfs during
-        // every shutdown. The scrub must unmount it before removing its
-        // mountpoint, and keep everything the decoy had before entering.
+    fn a_step_outside_pid_1_s_mount_namespace_is_told_on_the_running_kernel() {
         let _ = Rerun::new(test_path!(
-            the_way_back_detaches_mounts_the_hidden_shutdown_made_under_run
+            a_step_outside_pid_1_s_mount_namespace_is_told_on_the_running_kernel
         ))
         .in_user_mount_ns()
         .run(|| {
-            let world = World::new();
-            let run = world.run.path();
-            let runtime = run.join("overlay-runtime");
-            std::fs::write(run.join("decoy-lock"), "").unwrap();
-            std::fs::create_dir_all(run.join("mount")).unwrap();
-            std::fs::write(run.join("mount/utab"), "ID=1 decoy\n").unwrap();
-            std::fs::write(runtime.join(SNAPSHOT_NAME), Snapshot::take(run).to_text()).unwrap();
+            let why = transition::Namespaces::system().outside_pid1();
+            assert!(why.is_some(), "taken for PID 1's namespace");
+        });
+    }
 
-            // The hidden session and its shutdown.
-            let initramfs = run.join("initramfs");
-            std::fs::create_dir_all(&initramfs).unwrap();
+    /// As PID 1 of a PID namespace of its own, `/proc/1` is the step itself,
+    /// which the check does not take for PID 1's.
+    #[test]
+    fn a_step_that_is_pid_1_of_its_own_pid_namespace_is_told_on_the_running_kernel() {
+        let _ = Rerun::new(test_path!(
+            a_step_that_is_pid_1_of_its_own_pid_namespace_is_told_on_the_running_kernel
+        ))
+        .in_pid_ns()
+        .run(|| {
+            let namespaces = transition::Namespaces::system();
+            assert_eq!(namespaces.pid, 1);
+            let why = namespaces
+                .outside_pid1()
+                .expect("taken for PID 1's namespace");
+            assert!(why.contains("PID 1 of a PID namespace"), "{why}");
+        });
+    }
+
+    /// A tmpfs at a folder of `/run` whose name ends in byte 0xff: read as
+    /// text, the mount table failed on that byte, and the step took
+    /// `/run/nextroot` for unmounted. Read byte for byte, it works as on a
+    /// plain table: the leftover guard detaches an unarmed tree, and an armed
+    /// entry is prepared.
+    #[test]
+    fn a_mount_point_that_is_not_utf8_leaves_the_step_as_on_a_plain_table() {
+        let _ = Rerun::new(test_path!(
+            a_mount_point_that_is_not_utf8_leaves_the_step_as_on_a_plain_table
+        ))
+        .in_user_mount_ns()
+        .run(|| {
+            use std::os::unix::ffi::OsStrExt;
+            let world = World::new();
+            let runtime = world.run.path().join("overlay-runtime");
+            let odd = world.run.path().join(std::ffi::OsStr::from_bytes(b"a\xff"));
+            std::fs::create_dir(&odd).unwrap();
             nix::mount::mount(
                 Some("tmpfs"),
-                &initramfs,
+                &odd,
                 Some("tmpfs"),
                 nix::mount::MsFlags::empty(),
                 Some("mode=0755"),
             )
             .unwrap();
-            std::fs::write(initramfs.join("shutdown"), "hidden exitrd").unwrap();
-            std::fs::write(run.join("mount/utab"), "ID=1 decoy\nID=9 /hidden\n").unwrap();
-            std::fs::write(run.join("nologin"), "").unwrap();
-
-            // The decoy root at the next root, with /run bound in.
-            nextroot::bind(world.decoy.path(), &world.nextroot(), false).unwrap();
-            nextroot::bind(run, &world.nextroot().join("run"), false).unwrap();
-            // The decoy's copy taken at entry: a line for the decoy root,
-            // which is the next root's mount now, and one whose mount the
-            // entry's switch left behind (here the scratch /run's own ID,
-            // which is not below the next root).
-            let table = read_mountinfo().unwrap();
-            let decoy_root = top_mount_at(&table, &world.nextroot()).unwrap();
-            let left_behind = top_mount_at(&table, run).unwrap();
-            let kept = format!(
-                "ID={} SRC={} TARGET=/sysroot ROOT={} OPTS=x-initrd.mount\n",
-                decoy_root.mount_id,
-                decoy_root.source.display(),
-                decoy_root.root.display()
-            );
-            std::fs::write(
-                runtime.join(UTAB_NAME),
-                format!(
-                    "{kept}ID={} SRC={} TARGET=/sysroot/run ROOT=/ OPTS=x-initrd.mount\n",
-                    left_behind.mount_id,
-                    left_behind.source.display()
-                ),
-            )
-            .unwrap();
-            let mut plan = world.plan(Direction::Leave);
-            plan.entered_at = Some(1);
-            // The entry cleared noexec on this /run; the way back sets it again.
-            plan.run_noexec = true;
-            plan.write_atomic(&runtime.join(PLAN_NAME)).unwrap();
-            assert!(!nextroot::is_noexec(run).unwrap());
-
-            let outcome = transition::run(&world.env());
             assert!(
-                matches!(outcome, Outcome::Returned { failed: 0, .. }),
-                "{outcome:?}"
+                std::fs::read("/proc/self/mountinfo")
+                    .unwrap()
+                    .windows(3)
+                    .any(|w| w == b"a\xff "),
+                "the table holds the byte"
             );
+            let env = world.env();
             assert!(
-                !initramfs.exists(),
-                "the shutdown's mount and mountpoint are gone"
+                env.mounts
+                    .as_ref()
+                    .is_some_and(|mounts| mounts.iter().any(|m| m.mount_point == odd)),
+                "the table is read"
             );
-            assert!(mounted_below(&initramfs).is_empty());
-            assert!(!run.join("nologin").exists());
-            assert!(!runtime.exists());
-            assert!(nextroot::is_noexec(run).unwrap(), "noexec is back");
-            assert!(run.join("decoy-lock").exists());
-            assert_eq!(
-                std::fs::read_to_string(run.join("mount/utab")).unwrap(),
-                kept,
-                "only the decoy's line for a mount of the next root is back"
-            );
-            nextroot::detach_tree(&world.nextroot());
-        });
-    }
 
-    #[test]
-    fn the_way_back_gives_the_decoys_utab_lines_to_its_restored_mounts() {
-        // The decoy's copy of utab names its root and its ESP by the IDs they
-        // had at entry. The way back binds both below the next root again,
-        // where the kernel gives them IDs of their own; the mount table lines
-        // the entry kept beside the copy (as the decoy saw them) lead each
-        // line to its mount.
-        let _ = Rerun::new(test_path!(
-            the_way_back_gives_the_decoys_utab_lines_to_its_restored_mounts
-        ))
-        .in_user_mount_ns()
-        .run(|| {
-            let world = World::new();
-            let run = world.run.path();
-            let runtime = run.join("overlay-runtime");
-            let table = read_mountinfo().unwrap();
-            let root_then = top_mount_at(&table, world.decoy.path()).unwrap().clone();
-            let esp_then = top_mount_at(&table, world.esp.path()).unwrap().clone();
-            let seen_at = |m: &MountEntry, at: &str| {
-                format!(
-                    "{} 1 {} {} {at} rw - {} {} rw\n",
-                    m.mount_id,
-                    m.dev,
-                    m.root.display(),
-                    m.fstype,
-                    m.source.display()
-                )
-            };
-            std::fs::write(
-                runtime.join(UTAB_MOUNTS_NAME),
-                seen_at(&root_then, "/") + &seen_at(&esp_then, "/boot"),
-            )
-            .unwrap();
-            let line = |id: i32, m: &MountEntry, target: &str| {
-                format!(
-                    "ID={id} SRC={} TARGET={target} ROOT={} OPTS=x-initrd.mount\n",
-                    m.source.display(),
-                    m.root.display()
-                )
-            };
-            std::fs::write(
-                runtime.join(UTAB_NAME),
-                line(root_then.mount_id, &root_then, "/sysroot")
-                    + &line(esp_then.mount_id, &esp_then, "/sysroot/boot"),
-            )
-            .unwrap();
-            std::fs::create_dir_all(run.join("mount")).unwrap();
-            std::fs::write(run.join("mount/utab"), "ID=1 hidden\n").unwrap();
-
-            // The way back: the decoy root and its ESP below the next root.
-            nextroot::bind(world.decoy.path(), &world.nextroot(), false).unwrap();
-            nextroot::bind(world.esp.path(), &world.nextroot().join("boot"), false).unwrap();
-            nextroot::bind(run, &world.nextroot().join("run"), false).unwrap();
-            let table = read_mountinfo().unwrap();
-            let root_now = top_mount_at(&table, &world.nextroot()).unwrap().mount_id;
-            let esp_now = top_mount_at(&table, &world.nextroot().join("boot"))
-                .unwrap()
-                .mount_id;
-            assert_ne!(root_now, root_then.mount_id);
-            assert_ne!(esp_now, esp_then.mount_id);
-            let mut plan = world.plan(Direction::Leave);
-            plan.entered_at = Some(1);
+            world.build();
+            let mut plan = world.plan(Direction::Enter);
+            plan.armed = None;
             plan.write_atomic(&runtime.join(PLAN_NAME)).unwrap();
-
-            let outcome = transition::run(&world.env());
-            assert!(matches!(outcome, Outcome::Returned { .. }), "{outcome:?}");
-            assert_eq!(
-                std::fs::read_to_string(run.join("mount/utab")).unwrap(),
-                line(root_now, &root_then, "/sysroot") + &line(esp_now, &esp_then, "/sysroot/boot")
-            );
+            assert!(matches!(
+                transition::run(&world.env()),
+                Outcome::Disarmed(_)
+            ));
+            assert!(mounted_below(&world.nextroot()).is_empty());
+            std::fs::create_dir_all(&runtime).unwrap();
+            world.build();
+            world
+                .plan(Direction::Enter)
+                .write_atomic(&runtime.join(PLAN_NAME))
+                .unwrap();
+            assert_eq!(transition::run(&world.env()), Outcome::Entered);
+            assert!(!mounted_below(&world.nextroot()).is_empty());
             nextroot::detach_tree(&world.nextroot());
+            nix::mount::umount2(&odd, nix::mount::MntFlags::MNT_DETACH).unwrap();
         });
     }
 
@@ -572,8 +561,26 @@ mod kernel_tests {
 #[path = "whole_root_kernel/entry.rs"]
 mod entry_kernel_tests;
 
-#[path = "whole_root_kernel/way_back.rs"]
-mod way_back_kernel_tests;
+#[path = "whole_root_kernel/labels.rs"]
+mod labels_kernel_tests;
+
+#[path = "whole_root_kernel/kernel_modules.rs"]
+mod kernel_modules_kernel_tests;
+
+#[path = "whole_root_kernel/package_drift.rs"]
+mod package_drift_kernel_tests;
+
+#[path = "whole_root_kernel/spare.rs"]
+mod spare_kernel_tests;
+
+#[path = "whole_root_kernel/skips.rs"]
+mod skips_kernel_tests;
+
+#[path = "whole_root_kernel/mount_units.rs"]
+mod mount_units_kernel_tests;
+
+#[path = "whole_root_kernel/fence.rs"]
+mod fence_kernel_tests;
 
 mod nixos_kernel_tests {
     //! The chrooted activation of a hidden toplevel:
@@ -582,8 +589,9 @@ mod nixos_kernel_tests {
 
     use nails_core::session::nixos::activate_in;
     use nails_core::test_path;
-    use nails_core::test_support::{Rerun, ScratchTmpfs, skip_host};
-    use std::os::unix::fs::PermissionsExt;
+    use nails_core::test_support::{
+        Rerun, ScratchTmpfs, copy_executable, skip_host, write_executable,
+    };
     use std::path::{Path, PathBuf};
 
     /// A shell that lives in the host's `/nix/store`, usable inside a root
@@ -653,10 +661,7 @@ mod nixos_kernel_tests {
                     .unwrap();
                     shell
                 } else if let Some(busybox) = static_busybox() {
-                    let sh = root.path().join("bin/sh");
-                    std::fs::copy(&busybox, &sh).unwrap();
-                    std::fs::set_permissions(&sh, std::fs::Permissions::from_mode(0o755))
-                        .unwrap();
+                    copy_executable(&busybox, &root.path().join("bin/sh"), 0o755);
                     PathBuf::from("/bin/sh")
                 } else {
                     skip_host("no /nix/store shell and no static busybox on this host");
@@ -676,9 +681,8 @@ mod nixos_kernel_tests {
                 // ignores: a Ctrl+C on the terminal reaches the whole
                 // foreground group, and an activation killed halfway would
                 // leave the hidden /etc half written.
-                let activate = root.path().join("system/activate");
-                std::fs::write(
-                    &activate,
+                write_executable(
+                    &root.path().join("system/activate"),
                     format!(
                         "#!{}\nset -e\n\
                          test -r /proc/self/mountinfo\n\
@@ -693,10 +697,8 @@ mod nixos_kernel_tests {
                          done < /proc/$$/status\n",
                         shell.display()
                     ),
-                )
-                .unwrap();
-                std::fs::set_permissions(&activate, std::fs::Permissions::from_mode(0o755))
-                    .unwrap();
+                    0o755,
+                );
 
                 activate_in(root.path(), Path::new("/system")).unwrap();
 

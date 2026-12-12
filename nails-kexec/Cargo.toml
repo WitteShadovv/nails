@@ -1,0 +1,46 @@
+[package]
+name = "nails-kexec"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+description = "The kexec entry's development binary: activate, deactivate and emergency, an unreleased preview"
+homepage.workspace = true
+repository.workspace = true
+readme = "../README.md"
+# Never publish to a registry; see nails-cli/Cargo.toml.
+publish = false
+
+[lints]
+workspace = true
+
+# Explicit target paths: flake.nix builds the release binary from this
+# manifest alone (sourceFiles), and cargo resolves the workspace from it
+# without the sources.
+[lib]
+name = "nails_kexec"
+path = "src/lib.rs"
+
+[[bin]]
+name = "nails-kexec"
+path = "src/main.rs"
+
+# The entry's decoy side (nails-enter, with nails-fence's kernel interfaces
+# and nails-teardown's leaf modules) and the kept checks of nails-core. libc
+# only to ignore a signal, which neither rustix nor signal-hook offers.
+[dependencies]
+libc = "0.2"
+nails-core = { path = "../nails-core" }
+nails-enter = { path = "../nails-enter" }
+nails-fence = { path = "../nails-fence" }
+nails-teardown = { path = "../nails-teardown" }
+rustix = { workspace = true, features = ["event", "fs", "process", "stdio", "system"] }
+signal-hook = { workspace = true }
+
+[dev-dependencies]
+# Only to check that both read the storage form of one module list alike.
+nails-init = { path = "../nails-init" }
+# Its test-support feature writes the fake tools the tests run.
+nails-teardown = { path = "../nails-teardown", features = ["test-support"] }
+tempfile = { workspace = true }

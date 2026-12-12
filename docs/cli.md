@@ -18,11 +18,12 @@ This document contains the help content for the `nails` command-line program.
 * [`nails rehearse reset`↴](#nails-rehearse-reset)
 * [`nails check`↴](#nails-check)
 * [`nails init`↴](#nails-init)
-* [`nails reset-upper`↴](#nails-reset-upper)
 * [`nails config`↴](#nails-config)
 * [`nails config path`↴](#nails-config-path)
 * [`nails config show`↴](#nails-config-show)
 * [`nails config validate`↴](#nails-config-validate)
+* [`nails config set`↴](#nails-config-set)
+* [`nails config unset`↴](#nails-config-unset)
 * [`nails completions`↴](#nails-completions)
 
 ## `nails`
@@ -30,8 +31,9 @@ This document contains the help content for the `nails` command-line program.
 Run a hidden session on a decoy Linux system.
 
 NAILS runs a hidden session on a decoy system: one OverlayFS over the whole
-decoy root, with every change kept on the hidden volume, entered and left with
-`systemctl soft-reboot` (systemd 254 or newer). The binary and its
+decoy root, with every change kept on the hidden volume, entered with
+`systemctl soft-reboot` (systemd 254 or newer). A hidden session never goes
+back to the decoy: it ends in a power-off. The binary and its
 configuration live on the hidden volume, so you run it by its
 full path from the mounted volume (e.g. `sudo /mnt/data/nails status`),
 never from a copy on the decoy disk.
@@ -42,9 +44,9 @@ The workflow has four steps:
   3. `activate` to soft-reboot into the hidden session. You are logged out;
      the hidden session starts at its own login screen (a display manager set
      to log an account in automatically logs it in again, as at boot).
-  4. `deactivate` to soft-reboot back to the plain decoy, or `emergency` to
-     kill the hidden session at once and return (or power off). If an
-     activation was interrupted, `recover` removes what it left behind.
+  4. `deactivate` to end the session and power off, or `emergency` to kill
+     the hidden session at once and power off (or reboot). If an activation
+     was interrupted, `recover` removes what it left behind.
 
 **Usage:** `nails [OPTIONS] <COMMAND>`
 
@@ -53,8 +55,8 @@ EXAMPLES:
   sudo /mnt/data/nails init /mnt/data   Lay out the hidden volume (once)
   sudo /mnt/data/nails activate         Soft-reboot into the hidden session
   sudo /mnt/data/nails status --json    Machine-readable state and uptime
-  sudo /mnt/data/nails deactivate       Soft-reboot back to the decoy
-  sudo /mnt/data/nails emergency        Kill the hidden session and return now
+  sudo /mnt/data/nails deactivate       End the hidden session and power off
+  sudo /mnt/data/nails emergency        Kill the hidden session and power off now
   source <(/mnt/data/nails completions bash)   Load completions in the session
 
 EXIT STATUS:
@@ -75,15 +77,14 @@ EXIT STATUS:
 ###### **Subcommands:**
 
 * `activate` — Soft-reboot into the hidden session (whole-root overlay on the hidden volume)
-* `deactivate` — Soft-reboot from the hidden session back to the plain decoy
-* `emergency` — Kill the hidden session at once and soft-reboot back to the decoy (or power off)
+* `deactivate` — End the hidden session and power off
+* `emergency` — Kill the hidden session at once and power off (or reboot)
 * `recover` — Remove what an interrupted activation left in /run
 * `status` — Show the session, security posture and hidden volume
 * `verify` — Check for known NAILS traces (evidence, not proof)
 * `rehearse` — Rehearse: plant a canary in a hidden session, then scan the raw decoy for it
-* `check` — Check readiness to activate without making any changes (alias: doctor)
+* `check` — Check readiness to activate, leaving no file or mount behind but in rare cases
 * `init` — Initialize NAILS directory structure on a hidden volume
-* `reset-upper` — Delete a path's hidden copy from the hidden root's upper
 * `config` — Inspect and check the configuration file (nails.toml)
 * `completions` — Print a shell completion script on stdout (for `source <(...)`)
 
@@ -129,48 +130,45 @@ WHAT HAPPENS:
 EXAMPLES:
   nails activate                      Enter the hidden session
   nails activate --overlay-only       Enter with the decoy's own system (NixOS)
-  nails activate --dry-run            Preview without changing anything
+  nails activate --dry-run            Preview, as check does
 
 ###### **Options:**
 
-* `--no-preflight` — Skip pre-flight checks (DANGEROUS - expert use only)
 * `-y`, `--yes` — Proceed without the confirmation prompt
 
    Without this flag activation prompts on a terminal and refuses to run without one, because it logs you out.
 * `--nixos-flake <FLAKE_REF>` — NixOS: the hidden configuration as a flake reference <path>#<host>
 
    The hidden system is built from it into the hidden root's store before the soft-reboot. Supports attribute selection after the `#`.
-* `--dry-run` — Preview activation steps without making changes
+* `--dry-run` — Preview activation steps, leaving no file or mount behind but in rare cases
 * `--overlay-only` — NixOS: enter with the decoy's own system, without building the hidden configuration (the hidden /etc and home still apply)
-* `--accept-persistent-decoy` — Accept a persistent decoy posture instead of refusing activation
+* `--allow-persistent-decoy` — Allow a persistent decoy posture instead of refusing activation
 
-   By default activation refuses a host that keeps forensic traces on the decoy disk: a persistent systemd-journald journal, or an active rsyslog/syslog-ng/auditd. What the decoy logs while it shuts down for the soft-reboot, and while it starts again afterwards, would survive on the decoy disk. This flag accepts that risk (and overrides `accept_persistent_decoy` in `nails.toml`).
+   By default activation refuses a host that keeps forensic traces on the decoy disk: a persistent systemd-journald journal, an active rsyslog/syslog-ng/auditd or an enabled auditd, tuned or tuned-ppd logging to a file, an armed kdump, or unattended-upgrades set to install at shutdown. What the decoy logs while it shuts down for the soft-reboot, and while it starts again afterwards, would survive on the decoy disk, a kernel crash during the session would leave a dump of its memory in /var/crash there, and unattended-upgrades would install the pending updates there at the switch. This flag allows that risk for this activation only and cannot be stored.
 * `--allow-decoy-storage` — Use a hidden root that this computer's own storage seems to hold
 
-   By default activation refuses a root that this computer's own storage holds (a subvolume or a bind mount of one of its filesystems, a volume inside its storage, an image file on it): everything the session writes there lands on this computer's disk. Use this flag only for storage you know this computer does not use, such as a disk its fstab lists but never mounts. It turns those refusals into a warning, adds a line to the logout confirmation and records the choice for `status`. A folder that is no mount point, a root with a second filesystem mounted over it, storage that cannot be judged, and a decoy entry that opens the volume are still refused.
+   By default activation refuses a root that this computer's own storage holds (a subvolume or a bind mount of one of its filesystems, a volume inside its storage, an image file on it): everything the session writes there lands on this computer's disk. It refuses a root on a network or userspace block device (nbd, ublk) too, since the program that serves it can keep the data on this computer's disk. With this flag or without it, activation refuses a root on a filesystem this computer has mounted (a subvolume or a bind mount of a folder of it, an image file on it), which the session would have to keep writable. The flag turns the other refusals into a warning: a volume of its own inside this computer's storage, such as a logical volume in its volume group, and an nbd or ublk device. Use it only for a volume you know this computer does not use, or a device you know is served from storage it does not use. It also adds a line to the logout confirmation and records the choice for `status`. A folder that is no mount point, a root with a second filesystem mounted over it, a root whose files another mount of its filesystem reaches too (one that neither / nor a line of its fstab makes), storage that cannot be judged (a ZFS volume among it), and a decoy entry that opens the volume are still refused.
+* `--allow-discards` — Accept discards over the hidden volume for this run (expert override)
+
+   By default activation refuses when discards (TRIM) reach the hidden volume: forwarding TRIM to the physical device leaves a readable map of used and free blocks where a deniable volume should look like random data, and writing an outer volume with discards on can destroy a hidden volume inside it. This expert override turns that refusal into a warning for this activation only and cannot be stored. It is distinct from cryptsetup's open-time `--allow-discards`, which is what enables discards; prefer re-opening the volume with discards off instead.
 
 
 
 ## `nails deactivate`
 
-Soft-reboot from the hidden session back to the plain decoy
+End the hidden session and power off
 
 **Usage:** `nails deactivate [OPTIONS]`
 
 WHAT HAPPENS:
-  In the hidden session, deactivation mounts the decoy root at /run/nextroot,
-  marks the hidden volume for closing and soft-reboots: every hidden program
-  is stopped in order, the top of /run is scrubbed of the hidden session
-  (network links it set up stay), and the decoy starts again at its own login
-  screen (a display manager set to log an account in automatically logs it in
-  again, as at boot). The scrub also deletes the runtime journal, which the
-  decoy shares with the hidden session, so a volatile decoy's journal starts
-  again at the return. The hidden volume is unmounted and its encryption
-  mapping closed by the switch itself.
+  In the hidden session, deactivation stops every hidden program in order and
+  powers the machine off. A hidden session never goes back to the decoy: the
+  kernel that ran it ends with it. Leave the machine off for a few minutes
+  before you hand it over. Deactivation refuses while a program blocks
+  shutdown; `emergency` does not wait for it.
 
 EXAMPLES:
-  nails deactivate                    Soft-reboot back to the decoy
-  nails deactivate --poweroff         Power off instead
+  nails deactivate                    End the session and power off
   nails deactivate -y                 Skip the confirmation prompt
 
 ###### **Options:**
@@ -178,31 +176,24 @@ EXAMPLES:
 * `-y`, `--yes` — Proceed without the confirmation prompt
 
    Deactivation ends the hidden session. Without this flag it prompts on a terminal and refuses to run without one.
-* `--poweroff` — Power the machine off instead of returning to the decoy.
-
-   Powering off lets RAM decay; leave the machine off for a few minutes before handing it over.
 
 
 
 ## `nails emergency`
 
-Kill the hidden session at once and soft-reboot back to the decoy (or power off)
+Kill the hidden session at once and power off (or reboot)
 
 **Usage:** `nails emergency [OPTIONS]`
 
 WHAT HAPPENS:
-  In the hidden session: the decoy root is mounted at /run/nextroot, the
-  hidden volume is marked for closing, the soft-reboot is enqueued and every
-  hidden program is killed at once. The machine returns to the plain decoy,
-  which shows its normal login screen; log in with the decoy password (a
-  display manager set to log an account in automatically logs it in again, as
-  at boot). With --poweroff the machine powers off instead. On the decoy,
-  emergency removes what an interrupted activation left in /run.
+  In the hidden session: every interactive shell is killed, the power-off is
+  enqueued and every hidden program is killed at once. A hidden session never
+  goes back to the decoy. With --reboot the machine reboots fully instead. On
+  the decoy, emergency removes what an interrupted activation left in /run.
 
 EXAMPLES:
-  nails emergency                     Kill the hidden session and return now
+  nails emergency                     Kill the hidden session and power off now
   nails emergency --countdown 5       Wait 5s (Ctrl+C to abort), then act
-  nails emergency --poweroff          Kill the hidden session and power off
   nails emergency --reboot            Kill the hidden session and reboot fully
 
 ###### **Options:**
@@ -210,10 +201,10 @@ EXAMPLES:
 * `--countdown <SECS>` — Wait this many seconds before acting, printing a Ctrl+C abort hint.
 
    Omitted (the default) acts immediately. The wait is never affected by `--quiet` or `--json`, so output flags never change the timing.
-* `--poweroff` — Power the machine off instead of returning to the decoy, whatever the outcome. RAM decays: the strongest answer to a seizure. Leave the machine off for a few minutes. Mutually exclusive with `--reboot`
-* `--reboot` — Reboot fully (firmware and bootloader) instead of the soft-reboot back.
+* `--poweroff` — Power off, also on the decoy side, where the emergency otherwise only cleans up. In the hidden session it powers off without the flag too. RAM decays: leave the machine off for a few minutes. Mutually exclusive with `--reboot`
+* `--reboot` — Reboot fully (firmware and bootloader) instead of powering off.
 
-   A warm reboot does not clear RAM. Prefer `--poweroff` when RAM residue matters. Mutually exclusive with `--poweroff`.
+   A warm reboot does not clear RAM. Prefer the power-off when RAM residue matters. Mutually exclusive with `--poweroff`.
 
 
 
@@ -265,8 +256,10 @@ EXAMPLES:
 ###### **Options:**
 
 * `--deep` — Perform deep scan (slower, more thorough)
-* `--offline` — Scan a read-only mounted decoy image or partition instead of the live host. Requires `--root`; live checks (processes, mounts, block devices) are skipped and every path is read from under the image root
-* `--root <MOUNT>` — Root of the mounted decoy image to scan in `--offline` mode
+* `--offline` — Scan a decoy image or partition, mounted so that nothing can write to it (see `--root`), instead of the live host. Requires `--root`; live checks (processes, mounts, block devices) are skipped and every path is read from under the image root
+* `--root <MOUNT>` — Root of the mounted decoy image to scan in `--offline` mode: the decoy's root filesystem, with what its /etc/fstab mounts on the folders below it
+
+   Mount them so that nothing can write to the disk: a plain `ro` mount can replay a journal onto it. A device that findmnt shows mounted already, as the decoy root is in a hidden session, is mounted again and that mount made read-only (`mount -o remount,bind,ro <mount>`), or mounted with `ro` where its filesystem is read-only already. Any other device is made read-only first (`blockdev --setro`), then mounted with `ro,noload` for ext4, `ro,rescue=nologreplay` and the `subvol=` of the system for btrfs, or `ro,norecovery` for XFS and f2fs. A path that does not exist, is not a folder or holds no etc folder is refused, since nothing would be scanned, and a place the decoy's fstab mounts or a login account's home that holds nothing under the root is listed as not checked, with how to mount it.
 * `--examiner` — Also report setup traces an examiner looks for (encryption headers, containers, crypttab, LVM archives, tooling and history), grouped by what they suggest. Reports only; changes nothing. Needs `--offline`
 * `--disk <DEVICE>` — The raw disk or disk image behind `--root`, read-only, for the partition-level examiner checks (LUKS headers, random-looking space)
 
@@ -281,7 +274,7 @@ Rehearse: plant a canary in a hidden session, then scan the raw decoy for it
 STEPS:
   1. In an active hidden session:     nails rehearse plant
   2. Deactivate as usual, then on the decoy unlock and mount the hidden volume
-  3. From the decoy, or a later session: nails rehearse scan
+  3. From the decoy, after the power-off: nails rehearse scan
   Then `nails rehearse reset` removes the rehearsal from the hidden volume.
 
 EXAMPLES:
@@ -289,10 +282,11 @@ EXAMPLES:
   nails rehearse plant --user alice   Plant the canary for alice's session
   nails rehearse scan                 Scan the mounted decoy devices
   nails rehearse scan --offline --image decoy.raw
-                                      Scan a disk image instead
+                                      Scan an image of the unlocked decoy
 
 The scan exits 0 when no canary is found, 11 when one is, and 9 when a device
-could not be scanned completely.
+could not be scanned completely or its storage can hide the canary from a raw
+scan (reported not checked).
 
 ###### **Subcommands:**
 
@@ -324,8 +318,12 @@ Step 3, after deactivating: scan the raw decoy devices for the canary
 ###### **Options:**
 
 * `--device <DEVICE>` — Scan this block device instead of the mounted decoy devices (repeatable)
+
+   Name the unlocked decoy filesystem. A mounted device is classified by its mount, and an ext4 or f2fs also by its superblock, which shows the encrypt feature no mount option does. One that is not mounted is identified from its raw superblock, a whole disk partition by partition. An encrypted container (scan its unlocked mapping instead), a compressing, copy-on-write or NTFS filesystem, an ext4 or f2fs with the encrypt feature, a device that holds the folder of an eCryptfs mount (the filesystem the folder lies on, a disk with that filesystem in a partition, a device below or above it), or storage the scan does not identify is reported not checked rather than clean.
 * `--offline` — Scan disk images or devices given with --image, not this machine's mounts
 * `--image <IMAGE>` — An image or device to scan in --offline mode (repeatable)
+
+   An image of the unlocked decoy filesystem, or of a whole disk, whose partitions are then classified one by one from their raw superblocks. An encrypted container (scan its unlocked mapping instead), a compressing, copy-on-write or NTFS filesystem, an ext4 or f2fs with the encrypt feature, or storage the scan does not identify is reported not checked rather than clean. So is an image cut short: an ext4, xfs, f2fs, vfat, exFAT or swap image that ends before its filesystem or swap area does, or a whole-disk image that ends before a partition its table lists or before the disk its GPT was written for. An empty image is not scanned. The targets of an offline scan never use the mount table, so it does not see an eCryptfs folder: scan a live device with --device instead.
 * `--token-file <FILE>` — Read the canary token from this file instead of the hidden volume's rehearsal state (--offline only)
 * `--allow-same-boot` — Scan even in the session the canary was planted in (proves little: the session's writes may not have reached the disk yet)
 * `--max-bytes <BYTES>` — Stop each device after this many bytes
@@ -350,25 +348,27 @@ Remove the rehearsal state and its planted files from the hidden volume
 
 ## `nails check`
 
-Check readiness to activate without making any changes (alias: doctor)
+Check readiness to activate, leaving no file or mount behind but in rare cases
 
 **Usage:** `nails check [OPTIONS]`
 
 EXAMPLES:
   nails check                         Report readiness to activate
-  nails doctor                        Same, via the alias
   nails check --overlay-only          Skip the hidden NixOS build checks
 
 ###### **Options:**
 
 * `--overlay-only` — Check as for `activate --overlay-only` (skip the hidden NixOS build checks)
 * `--nixos-flake <FLAKE_REF>` — NixOS layer: check a specific flake reference as <path>#<host> (e.g. /mnt/data/nixos#my-host)
-* `--accept-persistent-decoy` — Report a persistent decoy posture as a warning instead of a failure
+* `--allow-persistent-decoy` — Report a persistent decoy posture as a warning instead of a failure
 
-   Mirrors `activate --accept-persistent-decoy` so `check`/`--dry-run` reflects what activation would do.
+   Mirrors `activate --allow-persistent-decoy` so `check`/`--dry-run` reflects what activation would do.
 * `--allow-decoy-storage` — Report a hidden root on this computer's own storage as a warning
 
-   Mirrors `activate --allow-decoy-storage`: a root this computer's own storage seems to hold then warns instead of failing. A folder that is no mount point, a covered root and storage that cannot be judged still fail.
+   Mirrors `activate --allow-decoy-storage`: a root this computer's own storage seems to hold, or one on a network or userspace block device (nbd, ublk), then warns instead of failing. A folder that is no mount point, a covered root, a root whose files another mount of its filesystem reaches too (one that neither / nor a line of the fstab makes) and storage that cannot be judged (a ZFS volume among it) still fail. Activation refuses a root on a filesystem this computer has mounted (a subvolume or a bind mount of a folder of it, an image file on it) all the same, with the flag or without it, which `check` only warns about.
+* `--allow-discards` — Report discards over the hidden volume as a warning instead of a failure (expert override)
+
+   Mirrors `activate --allow-discards` so `check`/`--dry-run` reflects what activation would do. A per-run expert override that is never stored and is distinct from cryptsetup's open-time `--allow-discards`.
 
 
 
@@ -390,7 +390,7 @@ EXAMPLES:
 
 * `--allow-decoy-storage` — Initialize a volume that this computer's own storage seems to hold
 
-   By default `init` refuses a target that this computer's own storage holds (a subvolume or a bind mount of one of its filesystems, a volume inside its storage, an image file on it), because writing the NAILS layout there leaves an identifying tree on this computer's disk. Use this flag only for storage you know this computer does not use; it turns those refusals into a warning. A folder that is no mount point, a target with a second filesystem mounted over it, and one whose storage cannot be judged are still refused.
+   By default `init` refuses a target that this computer's own storage holds (a subvolume or a bind mount of one of its filesystems, a volume inside its storage, an image file on it), because writing the NAILS layout there leaves an identifying tree on this computer's disk, and one on a network or userspace block device (nbd, ublk), whose server can keep the data there. Use this flag only for storage you know this computer does not use, or a device you know is served from such storage; it turns those refusals into a warning. A folder that is no mount point, a target with a second filesystem mounted over it, and one whose storage cannot be judged (a ZFS volume among it) are still refused.
 * `--hardware-config <PATH>` — Base hardware configuration to seed the hidden NixOS layout from
 
    Overrides the default `/etc/nixos/hardware-configuration.nix`. On a non-NixOS host the layout is skipped unless this is given.
@@ -398,45 +398,27 @@ EXAMPLES:
 
 
 
-## `nails reset-upper`
-
-Delete a path's hidden copy from the hidden root's upper
-
-**Usage:** `nails reset-upper [OPTIONS] <TARGET>`
-
-EXAMPLES:
-  nails reset-upper /home             Delete the hidden copy of /home
-  nails reset-upper /nix -y           Delete the hidden /nix without prompting
-
-###### **Arguments:**
-
-* `<TARGET>` — Path whose hidden copy to delete (e.g. /home, /etc, /nix); the decoy's own files show through again
-
-###### **Options:**
-
-* `-y`, `--yes` — Proceed without the confirmation prompt
-
-   Without this flag reset-upper lists what it would delete and confirms on a terminal, refusing to run without one.
-
-
-
 ## `nails config`
 
-Inspect and check the configuration file (nails.toml)
+Inspect, check and change the configuration file (nails.toml)
 
 **Usage:** `nails config <COMMAND>`
 
 EXAMPLES:
-  nails config path                   Print the resolved config file path
-  nails config show                   Print the effective configuration
-  nails config show --example         Print a commented example config
-  nails config validate ./nails.toml  Strictly check a config file
+  nails config path                         Print the resolved config file path
+  nails config show                         Print the effective configuration
+  nails config show --example               Print a commented example config
+  nails config validate ./nails.toml        Strictly check a config file
+  nails config set persona.mode fresh-home  Change a key, keeping the comments
+  nails config unset nixos_flake            Remove a key, so its default applies
 
 ###### **Subcommands:**
 
 * `path` — Print the resolved configuration file path and whether it exists
 * `show` — Print the effective configuration and where each value comes from
 * `validate` — Check a configuration file strictly (syntax, types, unknown keys)
+* `set` — Set a key in the configuration file, keeping its comments and other keys
+* `unset` — Remove keys from the configuration file, so their defaults apply
 
 
 
@@ -470,6 +452,67 @@ Check a configuration file strictly (syntax, types, unknown keys)
 ###### **Arguments:**
 
 * `<PATH>` — File to check (default: the resolved configuration file)
+
+
+
+## `nails config set`
+
+Set a key in the configuration file, keeping its comments and other keys
+
+**Usage:** `nails config set <KEY> <VALUE>...`
+
+WHAT IT CHANGES:
+  The configuration beside the running nails on its hidden volume, or the
+  file --config names there. Only the keys named change: the comments, the
+  order and every other key stay as they were. The new file is checked as
+  `config validate` checks one, and replaces the old one at once. Nothing is
+  written when it is not valid, when the file lies on another volume, or when
+  a link or another filesystem is on the way to it. Change settings inside a
+  hidden session: the watcher and the sleep guard of a running session keep
+  the settings it started with until the next activation. While a session
+  runs or an activation enters one, the hidden volume root and the state
+  file stay where the session recorded them.
+
+EXAMPLES:
+  nails config set persona.mode fresh-home
+  nails config set minimum_space_mb 2000
+  nails config set persona.mask_inherited dropbox syncthing.service
+  nails config unset persona.mode nixos_flake
+
+###### **Arguments:**
+
+* `<KEY>` — The key, as docs/configuration.md lists it (`persona.mode`)
+* `<VALUE>` — The value; a list such as `persona.mask_inherited` takes one per entry
+
+
+
+## `nails config unset`
+
+Remove keys from the configuration file, so their defaults apply
+
+**Usage:** `nails config unset <KEY>...`
+
+WHAT IT CHANGES:
+  The configuration beside the running nails on its hidden volume, or the
+  file --config names there. Only the keys named change: the comments, the
+  order and every other key stay as they were. The new file is checked as
+  `config validate` checks one, and replaces the old one at once. Nothing is
+  written when it is not valid, when the file lies on another volume, or when
+  a link or another filesystem is on the way to it. Change settings inside a
+  hidden session: the watcher and the sleep guard of a running session keep
+  the settings it started with until the next activation. While a session
+  runs or an activation enters one, the hidden volume root and the state
+  file stay where the session recorded them.
+
+EXAMPLES:
+  nails config set persona.mode fresh-home
+  nails config set minimum_space_mb 2000
+  nails config set persona.mask_inherited dropbox syncthing.service
+  nails config unset persona.mode nixos_flake
+
+###### **Arguments:**
+
+* `<KEY>` — The keys, as docs/configuration.md lists them
 
 
 
@@ -524,6 +567,7 @@ Every command shares one set of exit codes.
 
 Notable per-command codes: `verify` returns 0/10/11 for secure/warning/critical;
 `rehearse scan` returns 0 when the canary is not found, 11 when it is, and 9
-when a device could not be scanned completely;
+when a device could not be scanned completely or its storage can hide the
+canary from a raw scan (reported not checked);
 `status` returns 7 on a degraded posture and 6 on an untrusted state file; every
 mutating command returns 5 when run without root.

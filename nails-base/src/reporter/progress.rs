@@ -74,6 +74,13 @@ pub trait Reporter: Send {
     /// checks to the log, and only a surface that watches every check (the
     /// event adapter a window installs) overrides this.
     fn check(&mut self, _name: &str, _outcome: CheckOutcome, _message: &str) {}
+    /// An advisory the operator should read before confirming, with what to
+    /// do about it when there is one thing to do.
+    ///
+    /// The default does nothing, as for [`check`](Self::check): the CLI shows
+    /// the advisories at its own prompt, and only a surface that watches for
+    /// them (the event adapter a window installs) overrides this.
+    fn advisory(&mut self, _name: &str, _message: &str, _fix: Option<&str>) {}
     /// The activation ended: the current step succeeded or failed.
     fn finish(&mut self, success: bool);
 }
@@ -172,6 +179,14 @@ pub fn check(name: &str, outcome: CheckOutcome, message: &str) {
     }
 }
 
+/// Report an advisory to the active reporter. A no-op when none is installed:
+/// the front end that asked for the advisories shows them itself.
+pub fn advisory(name: &str, message: &str, fix: Option<&str>) {
+    if let Some(reporter) = active() {
+        lock(&reporter).advisory(name, message, fix);
+    }
+}
+
 /// Report that the operation finished to the active reporter. A no-op when none
 /// is installed: the completion is already on the log, and this only drives an
 /// installed surface.
@@ -189,8 +204,9 @@ pub fn finish(success: bool) {
 /// a hidden NixOS system, so [`activation_step`] takes whether a build will run
 /// and numbers the steps that will actually happen.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(kani, derive(kani::Arbitrary))]
 pub enum ActivationPhase {
-    /// Stage the runtime directory, the plan and the transition drop-in.
+    /// Stage the runtime directory, the plan and the transition's unit.
     Runtime,
     /// Mount the root overlay at `/run/nextroot`.
     Overlay,
@@ -252,7 +268,7 @@ impl ActivationPhase {
             Self::KeepClosure => "Copying the hidden system",
             Self::ActivateSystem => "Activating the hidden system",
             Self::MaskUnits => "Masking decoy units",
-            Self::WayBack => "Preparing the way back",
+            Self::WayBack => "Carrying the decoy's filesystems",
             Self::Arm => "Arming the switch",
         }
     }
@@ -271,6 +287,20 @@ impl ActivationPhase {
 /// the three build phases are counted only then, so a decoy-only activation is
 /// numbered out of its own, smaller total.
 pub fn activation_step(phase: ActivationPhase, building: bool) {
+    let (index, total) = numbering(phase, building);
+    step(Step {
+        index,
+        total,
+        phase: phase.id(),
+        label: phase.label(),
+    });
+}
+
+/// The number [`activation_step`] shows for `phase` and the number of phases
+/// the activation runs, as `(index, total)`: the phases in run order, less the
+/// build phases when no build runs, counted from 1. A build phase of an
+/// activation that builds nothing is not among them and gets 0.
+fn numbering(phase: ActivationPhase, building: bool) -> (u32, u32) {
     let mut index = 0;
     let mut total = 0;
     for candidate in ACTIVATION_PHASES {
@@ -282,12 +312,7 @@ pub fn activation_step(phase: ActivationPhase, building: bool) {
             index = total;
         }
     }
-    step(Step {
-        index,
-        total,
-        phase: phase.id(),
-        label: phase.label(),
-    });
+    (index, total)
 }
 
 // ---------------------------------------------------------------------------
@@ -904,3 +929,8 @@ impl Drop for TtyReporter {
 
 #[cfg(test)]
 mod tests;
+
+// Kani's proofs of the numbering and the run order; only `cargo kani` (`just
+// kani`) compiles them.
+#[cfg(kani)]
+mod proofs;

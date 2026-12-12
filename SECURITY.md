@@ -17,15 +17,16 @@ If you are unsure whether something is in scope, report it anyway. We would rath
 
 ## Supported Versions
 
-NAILS is currently released as **alpha** software. The current supported stable line is `0.2.x`, and only its most recent release carries security fixes; there are no backports to earlier lines. `0.3.0` is in release-candidate testing — its candidates are published as pre-releases — and becomes the supported line once `0.3.0` is released.
+NAILS is currently released as **alpha** software. The current supported stable line is `0.2.x`, and only its most recent release carries security fixes; there are no backports to earlier lines. `0.4.0` is in release-candidate testing. Its candidates are published as pre-releases, and it becomes the supported line once `0.4.0` is released. `0.3.0` was never released: its candidates stopped at `0.3.0-rc.3`, and its changes ship with `0.4.0`.
 
 | Version | Status | Security support |
 | --- | --- | --- |
 | `0.2.x` | Current supported stable line | Supported |
-| `0.3.0` release candidates | In testing, published as pre-releases | Testing only; not yet the supported line |
+| `0.4.0` release candidates | In testing, published as pre-releases | Testing only, not yet the supported line |
+| `0.3.0` release candidates | Skipped, never released as final | Not supported, use the `0.4.0` candidates |
 | `0.1.x` and earlier alpha builds | Superseded | Not supported |
 
-Run the latest release and verify its artifacts before use; how releases are produced and numbered is described in [RELEASING.md](RELEASING.md).
+Run the latest release and verify its artifacts before use; how releases are produced and numbered is described in [RELEASING.md](RELEASING.md). The README and the documents under `docs/`, [Verify a release](docs/verify-release.md) included, describe `0.4.0`. `0.2.x` is the earlier per-directory live-overlay design for NixOS: its documentation, including how to verify its artifacts, is at the [`v0.2.0` tag](https://github.com/WitteShadovv/nails/tree/v0.2.0).
 
 ## Reporting a Vulnerability
 
@@ -115,7 +116,8 @@ We prioritize issues based on impact to user safety, data exposure, isolation fa
 Examples of potentially high-priority reports include:
 
 - exposure of hidden-environment artifacts after documented cleanup
-- bypasses of the session's isolation, the way back or the rollback of an interrupted entry
+- bypasses of the session's isolation, the power-off that ends a session or the rollback of an
+  interrupted entry
 - privilege escalation through NAILS-managed operations
 - release artifact integrity problems
 
@@ -218,4 +220,4 @@ For non-sensitive questions about hardening, threat model, or secure use:
 
 This policy is maintained with the repository. Material updates will be reflected in this file.
 
-**Last updated:** 2026-10-20
+**Last updated:** 2026-10-23

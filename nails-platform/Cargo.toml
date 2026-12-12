@@ -34,6 +34,9 @@ tracing = { workspace = true }
 [dev-dependencies]
 proptest = { workspace = true }
 tempfile = { workspace = true }
+# clock_gettime(2): the linear-time tests of the NixOS reference check time a
+# reading on the processor time of its thread.
+nix = { workspace = true, features = ["time"] }
 # Self dev-dependency, as in nails-core: the test-only hooks and fixtures for
 # this crate's own tests.
 nails-platform = { path = ".", features = ["test-hooks", "test-support"] }

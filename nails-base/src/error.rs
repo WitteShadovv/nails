@@ -4,6 +4,9 @@
 use nix::errno::Errno;
 use thiserror::Error;
 
+mod offline_root;
+pub use offline_root::OfflineRootProblem;
+
 /// One failed pre-flight check: its name, the problem, and the concrete action
 /// that clears it (when the check named one).
 ///
@@ -213,6 +216,22 @@ pub enum NailsError {
     #[error("Refused to unmount unmanaged mount: {path}")]
     RefusedUnmanagedUnmount { path: std::path::PathBuf },
 
+    /// An offline scan was given a root that holds nothing to scan.
+    ///
+    /// Every check of an offline scan reads below its root, which must be the
+    /// root of the decoy system. A root that does not exist, is not a folder
+    /// or holds no `etc` folder (an empty mount point, the image never
+    /// mounted on it, or the top level of a btrfs filesystem, whose system
+    /// lies in a subvolume) finds none of the decoy's files and would read as
+    /// a clean image. `verify` refuses it before any check runs.
+    #[error("{} {problem}", .root.display())]
+    RefusedOfflineRoot {
+        /// The root, as the caller named it.
+        root: std::path::PathBuf,
+        /// What is wrong with it.
+        problem: OfflineRootProblem,
+    },
+
     /// Deactivation teardown left one or more NAILS mounts live.
     ///
     /// After attempting to unmount every tracked overlay, some targets are still
@@ -223,9 +242,11 @@ pub enum NailsError {
     /// writes cannot land on the decoy disk. The operator finishes the job with
     /// `nails emergency` or `nails recover`.
     #[error(
-        "Deactivation incomplete: {} still live: {}\nRun `nails emergency` or `nails recover` to finish the teardown.",
+        "Deactivation incomplete: {} still live: {}\nRun `{}` or `{}` to finish the teardown.",
         crate::output::count_noun(.remaining_mounts.len(), "NAILS mount", "NAILS mounts"),
-        format_remaining_mounts(.remaining_mounts)
+        format_remaining_mounts(.remaining_mounts),
+        crate::next_step::sudo_line(crate::next_step::NextStep::Emergency),
+        crate::next_step::sudo_line(crate::next_step::NextStep::Recover)
     )]
     DeactivationIncomplete {
         remaining_mounts: Vec<std::path::PathBuf>,
@@ -342,6 +363,74 @@ pub enum NailsError {
         #[source]
         source: std::io::Error,
     },
+
+    /// A lookup of `path` NAILS did not make, for `reason`: it would mount an
+    /// automount point that nothing is mounted on yet, or the mount table
+    /// that shows where one would cannot be read.
+    ///
+    /// A check reads the decoy through
+    /// [`Guarded`](crate::filesystem::automount::Guarded), which asks before
+    /// each lookup and answers so where it makes none, from the same call
+    /// that would have made it. It is no I/O error:
+    /// [`io_kind`](NailsError::io_kind) is `None`, so a reader that sorts
+    /// errors by their kind takes it for one it cannot tell about.
+    #[error("{}", .reason.sentence(.path))]
+    NotLookedUp {
+        /// The path the lookup would have looked up.
+        path: std::path::PathBuf,
+        /// Why it was not made.
+        reason: Skip,
+    },
+}
+
+/// Why NAILS did not make a lookup ([`NailsError::NotLookedUp`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Skip {
+    /// The lookup would mount the automount point `point`, which nothing is
+    /// mounted on yet: a direct or offset one it would pass, or the name in
+    /// the directory of an indirect map it would look up.
+    Automount {
+        /// The automount point.
+        point: std::path::PathBuf,
+    },
+    /// The mount table, which shows where a lookup would mount an automount
+    /// point, cannot be read, for this reason.
+    NoMountTable {
+        /// Why it cannot be read.
+        error: String,
+    },
+}
+
+impl Skip {
+    /// Why `path` was not looked up, as a sentence without its full stop.
+    pub fn sentence(&self, path: &std::path::Path) -> String {
+        self.sentence_for(&path.display())
+    }
+
+    /// Why the path a check names `shown` was not looked up, as
+    /// [`sentence`](Self::sentence) says it.
+    pub fn sentence_for(&self, shown: &dyn std::fmt::Display) -> String {
+        match self {
+            Skip::Automount { point } => format!(
+                "NAILS does not look up {shown}, since the lookup would mount the automount \
+                 point {}",
+                point.display()
+            ),
+            Skip::NoMountTable { error } => format!(
+                "NAILS does not look up {shown}, since it cannot read the mount table ({error}), \
+                 which shows where a lookup would mount an automount point"
+            ),
+        }
+    }
+
+    /// The automount point the lookup would mount, when that is why it was
+    /// not made.
+    pub fn point(&self) -> Option<&std::path::Path> {
+        match self {
+            Skip::Automount { point } => Some(point),
+            Skip::NoMountTable { .. } => None,
+        }
+    }
 }
 
 /// The message of an [`NailsError::IoError`]: the error's own text when it
@@ -387,44 +476,73 @@ impl NailsError {
         }
     }
 
+    /// Whether this error says nothing is at the path it was asked about: no
+    /// entry on the way (`ENOENT`), or a component on the way that is no
+    /// directory (`ENOTDIR`), below which nothing can be. Any other failure,
+    /// a lookup NAILS did not make among them, leaves what is there untold.
+    pub fn nothing_there(&self) -> bool {
+        matches!(
+            self.io_kind(),
+            Some(std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory)
+        )
+    }
+
+    /// The path and the reason of a lookup NAILS did not make, when this is
+    /// one ([`NotLookedUp`](NailsError::NotLookedUp)).
+    pub fn not_looked_up(&self) -> Option<(&std::path::Path, &Skip)> {
+        match self {
+            NailsError::NotLookedUp { path, reason } => Some((path, reason)),
+            _ => None,
+        }
+    }
+
     /// A single, concrete next step for this error, when one exists.
     ///
     /// The CLI shows this below the error line so a failure names not just what
     /// went wrong but what to do about it. Errors whose message is already fully
     /// actionable, or for which no general advice applies, return `None` and are
     /// shown without a hint rather than with filler guidance.
-    pub fn hint(&self) -> Option<&'static str> {
-        match self {
-            NailsError::PermissionDenied(_) => Some("Re-run the command as root (sudo)."),
-            NailsError::OperationInProgress { .. } => Some(
-                "Wait for the running operation to finish, or clear a stale lock if none is running.",
-            ),
-            NailsError::LockPoisoned(_) => Some(
-                "A previous run crashed while holding the lock; re-run once no nails process is active.",
-            ),
-            NailsError::SwapDisableFailed => Some("Disable swap manually: sudo swapoff -a"),
+    pub fn hint(&self) -> Option<String> {
+        let hint = match self {
+            NailsError::PermissionDenied(_) => "Re-run the command as root (sudo).",
+            NailsError::OperationInProgress { .. } => {
+                "Wait for the running operation to finish, or clear a stale lock if none is running."
+            }
+            NailsError::LockPoisoned(_) => {
+                "A previous run crashed while holding the lock; re-run once no nails process is active."
+            }
+            NailsError::SwapDisableFailed => "Disable swap manually: sudo swapoff -a",
             NailsError::ConfigNotFound { .. } => {
-                Some("Create nails.toml or pass its path with --config.")
+                "Create nails.toml or pass its path with --config."
             }
-            NailsError::UnsafeConfigPath { .. } => Some(
-                "Point the configuration paths at the hidden volume, not a decoy or world-writable location.",
-            ),
+            NailsError::UnsafeConfigPath { .. } => {
+                "Point the configuration paths at the hidden volume, not a decoy or world-writable location."
+            }
             NailsError::UnsupportedPlatform { .. } => {
-                Some("This host is not a supported platform; see the platform requirements.")
+                "This host is not a supported platform; see the platform requirements."
             }
-            NailsError::UnsupportedFilesystem { .. } => Some(
-                "Format the hidden volume with a Linux filesystem such as ext4; FAT32 and exFAT cannot hold the required symlinks.",
-            ),
+            NailsError::UnsupportedFilesystem { .. } => {
+                "Format the hidden volume with a Linux filesystem such as ext4; FAT32 and exFAT cannot hold the required symlinks."
+            }
             NailsError::DeactivationIncomplete { .. } => {
-                Some("Reboot to clear the remaining mounts, then verify with `nails status`.")
+                return Some(format!(
+                    "Reboot to clear the remaining mounts, then check with `{}`.",
+                    crate::next_step::sudo_line(crate::next_step::NextStep::Status)
+                ));
             }
-            NailsError::RefusedUnmanagedUnmount { .. } => Some(
-                "Unmount the path yourself if it is safe to do so; nails will not touch a mount it did not create.",
-            ),
+            NailsError::RefusedUnmanagedUnmount { .. } => {
+                "Unmount the path yourself if it is safe to do so; nails will not touch a mount it did not create."
+            }
+            NailsError::RefusedOfflineRoot { problem, .. } => return Some(problem.hint()),
+            NailsError::NotLookedUp {
+                reason: Skip::Automount { point },
+                ..
+            } => return Some(crate::filesystem::automount::mount_fix(&[point.as_path()])),
             // Pre-flight failures carry their own per-check remediation list, and
             // the remaining variants are already specific about the fault.
-            _ => None,
-        }
+            _ => return None,
+        };
+        Some(hint.to_string())
     }
 }
 
@@ -464,6 +582,32 @@ mod tests {
         );
         assert_eq!(err.io_kind(), Some(std::io::ErrorKind::NotFound));
         assert!(std::error::Error::source(&err).is_some(), "keeps the cause");
+    }
+
+    /// Only a missing entry, or a file on the way, says nothing is there:
+    /// every other failure, and a lookup NAILS did not make, cannot tell.
+    #[test]
+    fn only_a_missing_entry_or_a_file_on_the_way_says_nothing_is_there() {
+        use std::io::ErrorKind;
+        let failed = |kind| NailsError::io("/etc/systemd/system", std::io::Error::from(kind));
+        assert!(failed(ErrorKind::NotFound).nothing_there());
+        assert!(failed(ErrorKind::NotADirectory).nothing_there());
+        for kind in [
+            ErrorKind::PermissionDenied,
+            ErrorKind::Other,
+            ErrorKind::InvalidData,
+            ErrorKind::Unsupported,
+        ] {
+            assert!(!failed(kind).nothing_there(), "{kind:?}");
+        }
+        let skipped = NailsError::NotLookedUp {
+            path: "/usr/local".into(),
+            reason: Skip::Automount {
+                point: "/usr/local".into(),
+            },
+        };
+        assert!(!skipped.nothing_there());
+        assert!(!NailsError::InvalidState("x".into()).nothing_there());
     }
 
     #[test]

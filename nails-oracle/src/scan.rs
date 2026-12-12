@@ -7,26 +7,61 @@
 //! per tool:
 //!
 //! ```text
-//! outputs/restore/<label>/...            btrfs restore file tree
+//! outputs/restore/<label>/...            restored file tree (btrfs read-only mount, debugfs rdump)
+//! outputs/restore/<label>.sha256         a SHA-256 of every restored file
+//! outputs/nix_db/<label>.jsonl           every row of the restored Nix store database, one a line
 //! outputs/bulk_extractor/<label>/*.txt   bulk_extractor feature files
+//! outputs/bulk_extractor/<label>/*_carved/...  the objects its carvers saved
 //! outputs/plaso/<label>.jsonl            plaso timeline, one JSON event a line
+//! outputs/plaso/not-run                  instead of the timelines: why none ran
 //! ```
 //!
-//! These parsers are deliberately lenient — a missing subtree or an
-//! unparseable line is skipped, not fatal — because the synthetic slice firms
-//! up the exact tool output later. Rigor lives in [`crate::verdict`], which is
-//! tested over synthetic findings, not over these files. The pure per-format
-//! helpers here ([`bulk_extractor_findings`], [`plaso_finding`],
-//! [`restore_abs_path`]) are unit-tested without touching the filesystem.
+//! On a btrfs image, which plaso cannot open, `run-scan.sh` runs no timeline
+//! and writes `plaso/not-run` (holding `btrfs`) instead. [`scan_all`] records
+//! that channel as left out by design ([`NotRun`]), which the verdict names and
+//! never calls clean, and the restore channel then keeps the rotating journal
+//! files it otherwise leaves to plaso. A marker that says anything else, or one
+//! next to a timeline, stops the run.
+//!
+//! `run-scan.sh` hashes each restored file before it empties it to save disk,
+//! into `<label>.sha256` (`sha256sum --zero`: `<hex>  ./<path>`, each record
+//! ending in a NUL), so the restore channel compares what a file holds, not
+//! only that it exists. Before it empties a restored Nix store database, it
+//! dumps every row of the database, its schema included, into
+//! `nix_db/<label>.jsonl` (see [`crate::nix_db`]), since the oracle's decoy VMs
+//! rewrite that file at every start. It keeps the login record files whole
+//! (`wtmp`, `btmp` and their rotations, see
+//! [`crate::carved::is_login_record_file`]), and the control image's are read
+//! for the records the control cycle wrote ([`Scans::control_login_records`]).
+//!
+//! These parsers are lenient with output they cannot parse (an unparseable
+//! line is skipped) and with a tool that did not run (a missing subtree yields
+//! no findings), because the exact tool output varies. Neither reads as clean:
+//! a channel that yields no finding for an image fails the run in
+//! [`crate::verdict::scan_verdict`]. What they never pass over is output they
+//! cannot read, a directory or an entry they lack the rights to, a restored
+//! file without its digest, a carved record that is not one, or a restored Nix
+//! store database without its rows or with a row that is not one: any of those
+//! is an I/O error and stops the run, since skipping it would hide whatever it
+//! held. Rigor lives in [`crate::verdict`], which is tested over synthetic
+//! findings, not over these files. The pure per-format helpers
+//! ([`bulk_extractor_findings`], [`parse_digest_manifest`],
+//! [`crate::plaso::plaso_finding`], [`crate::carved::utmp_record_key`],
+//! [`crate::nix_db::nix_db_findings`]) are unit-tested without touching the
+//! filesystem.
 
-use crate::model::{Finding, ImageLabel, Scans, Tool};
-use std::collections::BTreeSet;
+use crate::carved::{self, Recorder};
+use crate::model::{Finding, ImageLabel, NotRun, Scans, Tool};
+use crate::nix_db::{NIX_DB_PATH, nix_db_findings};
+use crate::plaso::{is_journal_file, plaso_finding};
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io;
 use std::path::Path;
 
-/// Normalize a whole `outputs/` tree. Errors only when `outputs` itself cannot
-/// be read; a missing per-tool subtree yields no findings for that tool.
+/// Normalize a whole `outputs/` tree. Errors when `outputs` itself cannot be
+/// read, or when an entry of it cannot (see the module docs); a missing
+/// per-tool subtree yields no findings for that tool.
 pub fn scan_all(outputs: &Path) -> io::Result<Scans> {
     if !outputs.is_dir() {
         return Err(io::Error::new(
@@ -34,51 +69,282 @@ pub fn scan_all(outputs: &Path) -> io::Result<Scans> {
             format!("outputs directory not found: {}", outputs.display()),
         ));
     }
+    let not_run = scan_not_run(&outputs.join("plaso"))?;
+    // Without a timeline nothing compares the rotating journal files by their
+    // messages, so the restore channel keeps them as files.
+    let journal_files = if not_run.iter().any(|n| n.tool() == Tool::Plaso) {
+        JournalFiles::Keep
+    } else {
+        JournalFiles::LeaveToPlaso
+    };
+    let restore = outputs.join("restore");
+    let control = ImageLabel::Control.dir_name();
     Ok(Scans {
-        before: scan_image(outputs, ImageLabel::Before),
-        control: scan_image(outputs, ImageLabel::Control),
-        after: scan_image(outputs, ImageLabel::After),
+        before: scan_image(outputs, ImageLabel::Before, journal_files)?,
+        control: scan_image(outputs, ImageLabel::Control, journal_files)?,
+        after: scan_image(outputs, ImageLabel::After, journal_files)?,
+        not_run,
+        control_login_records: scan_login_records(
+            &restore.join(control),
+            &restore.join(format!("{control}.sha256")),
+        )?,
     })
 }
 
-/// Normalize one image's findings across all three tools.
-fn scan_image(outputs: &Path, label: ImageLabel) -> BTreeSet<Finding> {
+/// The SHA-256 of no bytes: what a digest manifest records for an empty file.
+const EMPTY_SHA256: &str = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"; // pragma: allowlist secret
+
+/// The keys of the login records the login record files of the restored tree
+/// at `root` hold ([`carved::is_login_record_file`], [`carved::login_record_keys`]),
+/// read from the files themselves, which `run-scan.sh` keeps whole. A file
+/// found empty that `manifest` recorded as holding something was emptied
+/// after the carve, and its records would be lost: that is an error. A missing
+/// tree, a carve that did not run, yields none.
+fn scan_login_records(root: &Path, manifest: &Path) -> io::Result<BTreeSet<String>> {
+    let mut keys = BTreeSet::new();
+    if !present(root)? {
+        return Ok(keys);
+    }
+    let digests = parse_digest_manifest(&fs::read(manifest).map_err(|e| at(manifest, e))?)
+        .map_err(|message| invalid(format!("{}: {message}", manifest.display())))?;
+    for (abs, digest) in digests {
+        if !carved::is_login_record_file(&abs) {
+            continue;
+        }
+        let file = root.join(abs.trim_start_matches('/'));
+        let data = fs::read(&file).map_err(|e| at(&file, e))?;
+        if data.is_empty() && digest != EMPTY_SHA256 {
+            return Err(invalid(format!(
+                "{}: empty, but {} records it as holding data; the login record files must be kept whole",
+                file.display(),
+                manifest.display()
+            )));
+        }
+        keys.extend(carved::login_record_keys(&data));
+    }
+    Ok(keys)
+}
+
+/// The marker `run-scan.sh` writes into `outputs/plaso/` when it leaves the
+/// timeline out by design, on a btrfs image (see [`NotRun`]).
+pub const NOT_RUN_MARKER: &str = "not-run";
+
+/// The channels the scan left out by design, read from the marker in the
+/// plaso output directory `plaso`: none without one. A marker that names no
+/// such channel, one the scan cannot read, and a marker next to a timeline
+/// are errors, so that a channel is never left out by a stray file and a
+/// timeline is never both run and not run.
+fn scan_not_run(plaso: &Path) -> io::Result<BTreeSet<NotRun>> {
+    let marker = plaso.join(NOT_RUN_MARKER);
+    if !present(&marker)? {
+        return Ok(BTreeSet::new());
+    }
+    let bytes = fs::read(&marker).map_err(|e| at(&marker, e))?;
+    let not_run = NotRun::from_marker(&bytes)
+        .map_err(|message| invalid(format!("{}: {message}", marker.display())))?;
+    for label in ImageLabel::ALL {
+        let timeline = plaso.join(format!("{}.jsonl", label.dir_name()));
+        if present(&timeline)? {
+            return Err(invalid(format!(
+                "{}: says the timeline did not run, but {} is there",
+                marker.display(),
+                timeline.display()
+            )));
+        }
+    }
+    Ok(BTreeSet::from([not_run]))
+}
+
+/// What the restore channel does with a rotating journal file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum JournalFiles {
+    /// Leave it out: plaso compares it by its messages (a full run).
+    LeaveToPlaso,
+    /// Report it like any file: no timeline ran to compare it.
+    Keep,
+}
+
+/// Normalize one image's findings across every tool.
+fn scan_image(
+    outputs: &Path,
+    label: ImageLabel,
+    journal_files: JournalFiles,
+) -> io::Result<BTreeSet<Finding>> {
     let mut findings = BTreeSet::new();
     let name = label.dir_name();
-    scan_restore(&outputs.join("restore").join(name), &mut findings);
-    scan_bulk_extractor(&outputs.join("bulk_extractor").join(name), &mut findings);
+    let restore = outputs.join("restore");
+    scan_restore(
+        &restore.join(name),
+        &restore.join(format!("{name}.sha256")),
+        journal_files,
+        &mut findings,
+    )?;
+    scan_nix_db(
+        &restore.join(name),
+        &outputs.join("nix_db").join(format!("{name}.jsonl")),
+        &mut findings,
+    )?;
+    scan_bulk_extractor(&outputs.join("bulk_extractor").join(name), &mut findings)?;
     scan_plaso(
         &outputs.join("plaso").join(format!("{name}.jsonl")),
         &mut findings,
-    );
-    findings
+    )?;
+    Ok(findings)
 }
 
-/// Walk a btrfs-restore tree, emitting one finding per recovered regular file.
-fn scan_restore(root: &Path, out: &mut BTreeSet<Finding>) {
+/// `err` with the path it is about in its message, keeping its kind.
+fn at(path: &Path, err: io::Error) -> io::Error {
+    io::Error::new(err.kind(), format!("{}: {err}", path.display()))
+}
+
+/// An error for output that is there but is not what the scan wrote.
+fn invalid(message: String) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, message)
+}
+
+/// Whether `path` exists (as anything, a dangling link included). A path that
+/// is missing is a tool that did not run; one that cannot be looked up is an
+/// error.
+fn present(path: &Path) -> io::Result<bool> {
+    match fs::symlink_metadata(path) {
+        Ok(_) => Ok(true),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(at(path, e)),
+    }
+}
+
+/// Read a tool's text output, keeping a byte that is not UTF-8 as a
+/// replacement character rather than failing on it.
+fn read_text(path: &Path) -> io::Result<String> {
+    let bytes = fs::read(path).map_err(|e| at(path, e))?;
+    Ok(String::from_utf8_lossy(&bytes).into_owned())
+}
+
+/// Walk a restored file tree, emitting one finding per recovered entry: its
+/// absolute on-image path, with the entry's kind and content as the field:
+/// `sha256:<digest>` for a file (its digest from `manifest`), `dir` for a
+/// directory, `symlink:<target>` for a symbolic link and `other` for any other
+/// entry a carver recovers. A directory and a symbolic link are traces in
+/// their own right, an empty staging directory or a unit's enablement link, so
+/// each is reported as a finding like a file, and never only walked through or
+/// skipped. A missing tree is a carve that did not run, which yields nothing;
+/// a tree without its manifest, a file the manifest has no digest for, a
+/// digest for a file the tree lacks, or a directory or entry that cannot be
+/// read, is an error.
+fn scan_restore(
+    root: &Path,
+    manifest: &Path,
+    journal_files: JournalFiles,
+    out: &mut BTreeSet<Finding>,
+) -> io::Result<()> {
+    if !present(root)? {
+        return Ok(());
+    }
+    let mut digests = parse_digest_manifest(&fs::read(manifest).map_err(|e| at(manifest, e))?)
+        .map_err(|message| invalid(format!("{}: {message}", manifest.display())))?;
     let mut stack = vec![root.to_path_buf()];
     while let Some(dir) = stack.pop() {
-        let Ok(entries) = fs::read_dir(&dir) else {
-            continue;
-        };
-        for entry in entries.flatten() {
+        for entry in fs::read_dir(&dir).map_err(|e| at(&dir, e))? {
+            let entry = entry.map_err(|e| at(&dir, e))?;
             let path = entry.path();
-            match entry.file_type() {
-                Ok(ft) if ft.is_dir() => stack.push(path),
-                Ok(ft) if ft.is_file() => {
-                    if let Some(abs) = restore_abs_path(root, &path) {
-                        // A rotating journal file is compared by its parsed
-                        // message content (see plaso_finding), not by its
-                        // per-boot unique filename, so it is not a restore-path
-                        // finding -- otherwise every new rotation would be false
-                        // residue.
-                        if !is_journal_file(&abs) {
-                            out.insert(Finding::new(Tool::BtrfsRestore, abs, ""));
-                        }
-                    }
-                }
-                _ => {}
+            // `file_type` does not follow a symlink, so a link to a directory
+            // is reported as a link and never walked: it may point anywhere,
+            // out of the restored tree included.
+            let kind = entry.file_type().map_err(|e| at(&path, e))?;
+            let Some(abs) = restore_abs_path(root, &path) else {
+                continue;
+            };
+            let field = if kind.is_dir() {
+                stack.push(path);
+                "dir".to_string()
+            } else if kind.is_symlink() {
+                let target = fs::read_link(&path).map_err(|e| at(&path, e))?;
+                format!("symlink:{}", target.to_string_lossy())
+            } else if kind.is_file() {
+                let digest = digests.remove(&abs).ok_or_else(|| {
+                    invalid(format!("{}: no digest for {abs}", manifest.display()))
+                })?;
+                format!("sha256:{digest}")
+            } else {
+                "other".to_string()
+            };
+            // A rotating journal file is compared by its parsed message
+            // content (see crate::plaso), not by its per-boot unique filename
+            // and content, so it is not a restore finding -- otherwise every
+            // new rotation would be false residue. The directories that hold
+            // it are still reported. Without a timeline nothing reads its
+            // messages, so it is reported like any file: a journal the session
+            // left reads as residue rather than going unseen.
+            if journal_files == JournalFiles::Keep || !is_journal_file(&abs) {
+                out.insert(Finding::new(Tool::BtrfsRestore, abs, field));
             }
+        }
+    }
+    match digests.keys().next() {
+        Some(extra) => Err(invalid(format!(
+            "{}: a digest for {extra}, which the restored tree does not hold",
+            manifest.display()
+        ))),
+        None => Ok(()),
+    }
+}
+
+/// Parse a digest manifest, `sha256sum --zero` run over the files of a
+/// restored tree from inside it: each record is `<64 hex>  ./<path>` (or
+/// `<hex> *./<path>`) ending in a NUL, with the name unescaped. Returns each
+/// file's lowercase digest by its absolute on-image path, or why the manifest
+/// is not one. Pure, so it is unit-tested directly.
+pub fn parse_digest_manifest(contents: &[u8]) -> Result<BTreeMap<String, String>, String> {
+    let mut digests = BTreeMap::new();
+    for record in contents.split(|&b| b == 0).filter(|r| !r.is_empty()) {
+        let line = String::from_utf8_lossy(record);
+        let Some((hex, name)) = line.split_at_checked(64) else {
+            return Err(format!("a record too short for a digest: {line:?}"));
+        };
+        if !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Err(format!("a record with no SHA-256 digest: {line:?}"));
+        }
+        let Some(relative) = name
+            .strip_prefix("  ./")
+            .or_else(|| name.strip_prefix(" *./"))
+        else {
+            return Err(format!("a record for a path outside the tree: {line:?}"));
+        };
+        let path = format!("/{relative}");
+        if relative.is_empty() || digests.insert(path, hex.to_ascii_lowercase()).is_some() {
+            return Err(format!("an empty or repeated path: {line:?}"));
+        }
+    }
+    Ok(digests)
+}
+
+/// Read the rows of the Nix store database the restored tree at `root` holds,
+/// from the dump `run-scan.sh` wrote of it (see [`crate::nix_db`]). The dump is
+/// there exactly when the tree holds the database as a file: a database
+/// without its rows would leave the file unread, its digest being noise on
+/// the oracle's decoys, and rows of a database the tree lacks are not this
+/// carve's, so either is an error. A tree with no database, a decoy that is
+/// not a Nix system or a carve that did not run, yields nothing.
+fn scan_nix_db(root: &Path, dump: &Path, out: &mut BTreeSet<Finding>) -> io::Result<()> {
+    let db = root.join(NIX_DB_PATH.trim_start_matches('/'));
+    let holds_db = present(&db)? && fs::symlink_metadata(&db).map_err(|e| at(&db, e))?.is_file();
+    match (holds_db, present(dump)?) {
+        (false, false) => Ok(()),
+        (true, false) => Err(invalid(format!(
+            "{} holds the Nix store database {NIX_DB_PATH}, but its rows, {}, are missing",
+            root.display(),
+            dump.display()
+        ))),
+        (false, true) => Err(invalid(format!(
+            "{}: rows of a Nix store database {} does not hold",
+            dump.display(),
+            root.display()
+        ))),
+        (true, true) => {
+            let rows = nix_db_findings(&read_text(dump)?)
+                .map_err(|message| invalid(format!("{}: {message}", dump.display())))?;
+            out.extend(rows);
+            Ok(())
         }
     }
 }
@@ -98,13 +364,16 @@ fn restore_abs_path(root: &Path, file: &Path) -> Option<String> {
 }
 
 /// Read every bulk_extractor feature file in `dir` (each `*.txt` that is not a
-/// `*_histogram.txt`), using the file stem as the feature type.
-fn scan_bulk_extractor(dir: &Path, out: &mut BTreeSet<Finding>) {
-    let Ok(entries) = fs::read_dir(dir) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        let path = entry.path();
+/// `*_histogram.txt`), using the file stem as the feature type, the way
+/// [`carved::recorder`] says to read it. A missing directory is a
+/// bulk_extractor that did not run, which yields nothing; one that cannot be
+/// read is an error.
+fn scan_bulk_extractor(dir: &Path, out: &mut BTreeSet<Finding>) -> io::Result<()> {
+    if !present(dir)? {
+        return Ok(());
+    }
+    for entry in fs::read_dir(dir).map_err(|e| at(dir, e))? {
+        let path = entry.map_err(|e| at(dir, e))?.path();
         let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
             continue;
         };
@@ -112,172 +381,133 @@ fn scan_bulk_extractor(dir: &Path, out: &mut BTreeSet<Finding>) {
             continue;
         }
         let feature_type = name.trim_end_matches(".txt");
-        if is_carved_object_recorder(feature_type) {
+        let recorder = carved::recorder(feature_type);
+        if recorder == Recorder::Skipped {
             continue;
         }
-        if let Ok(contents) = fs::read_to_string(&path) {
+        let contents = read_text(&path)?;
+        if recorder == Recorder::Values {
             out.extend(bulk_extractor_findings(feature_type, &contents));
-        }
-    }
-}
-
-/// bulk_extractor's carving scanners -- the `*_carved` recorders (`utmp_carved`,
-/// `sqlite_carved`, `evtx_carved`, the `ntfsindx`/`ntfslogfile`/`ntfsmft`/
-/// `ntfsusn_carved` set, `winpe_carved`, `unrar_carved`, `kml_carved`) -- do not
-/// record stable feature *values*. Each line's "value" is the path of a binary
-/// object bulk_extractor reconstructed and named by its byte *offset* in the
-/// image (`utmp_carved/000/2288002688utmp`). That offset shifts with every
-/// image -- even byte-identical content lands at a different offset across
-/// before/control/after -- so a carved-object finding can never survive the
-/// after - before - control set difference, and the channel contributes only
-/// unsubtractable noise (confirmed on the real decoy images: reboot/login utmp
-/// records and Nix-store sqlite pages from ordinary boot activity).
-///
-/// Dropping it loses no detection, because its content is already covered twice:
-/// the restore channel recovers every real file by its on-image *path* (a
-/// genuinely new file is caught there), and the value recorders (email, domain,
-/// url, ...) scan the same raw bytes -- unallocated space included -- so any
-/// leaked *string* is caught whatever object it sat in. Only the value recorders
-/// feed the verdict. The match is on bulk_extractor's own `_carved` suffix, so a
-/// carving scanner added upstream is skipped on the same principle.
-fn is_carved_object_recorder(feature_type: &str) -> bool {
-    feature_type.ends_with("_carved")
-}
-
-/// Parse one bulk_extractor feature file's contents into findings. A feature
-/// line is `offset \t feature \t context`; comment lines (`#...`) and blanks
-/// are skipped. Pure, so it is unit-tested directly.
-pub fn bulk_extractor_findings(feature_type: &str, contents: &str) -> Vec<Finding> {
-    let mut findings = Vec::new();
-    for line in contents.lines() {
-        if line.is_empty() || line.starts_with('#') {
             continue;
         }
-        let value = line.split('\t').nth(1).unwrap_or(line);
-        if !value.is_empty() {
-            findings.push(Finding::new(Tool::BulkExtractor, feature_type, value));
+        let lines: Vec<_> = feature_records(&contents).collect();
+        // The zip carver writes two lines for each member it saves: one that
+        // describes the member (`<zipinfo>`, no hash) at the member's place,
+        // and one for the saved file, keyed by its hash and named
+        // `<place>-ZIP-<n>`. A description is passed over only when the saved
+        // file of the member at its place is in the same file: that line keys
+        // its content.
+        let saved_members: BTreeSet<&str> = lines
+            .iter()
+            .filter(|(_, _, context)| carved::carved_hash(context).is_some())
+            .filter_map(|(offset, _, _)| carved::zip_member_offset(offset))
+            .collect();
+        // The carver saves a record once: a later one with the same bytes is
+        // named `<CACHED>`, with the hash of the one it saved. It is read
+        // from that saved record, which must be in the same file.
+        let saved_by_hash: BTreeMap<String, &str> = lines
+            .iter()
+            .filter(|(_, feature, _)| *feature != carved::CACHED)
+            .filter_map(|(_, feature, context)| Some((carved::carved_hash(context)?, *feature)))
+            .collect();
+        for (offset, feature, context) in lines {
+            let field = if recorder == Recorder::LoginRecords {
+                let saved = if feature == carved::CACHED {
+                    carved::carved_hash(context)
+                        .and_then(|hash| saved_by_hash.get(&hash).copied())
+                        .ok_or_else(|| {
+                            invalid(format!(
+                                "{}: a {} record at {offset} whose saved record is not in it",
+                                path.display(),
+                                carved::CACHED
+                            ))
+                        })?
+                } else {
+                    feature
+                };
+                login_record_field(dir, saved)?
+            } else if let Some(hash) = carved::carved_hash(context) {
+                hash
+            } else if carved::is_zip_member_info(context) && saved_members.contains(offset) {
+                continue;
+            } else {
+                return Err(invalid(format!(
+                    "{}: no content hash for {feature}",
+                    path.display()
+                )));
+            };
+            out.insert(Finding::new(Tool::BulkExtractor, feature_type, field));
         }
     }
-    findings
+    Ok(())
+}
+
+/// The key of the carved login record a `utmp_carved` line names: read from
+/// the file the carver saved it to under `dir` (see
+/// [`carved::utmp_record_key`]). A name that leaves `dir`, a file that cannot
+/// be read and a file that is not one record are errors.
+fn login_record_field(dir: &Path, feature: &str) -> io::Result<String> {
+    let file = carved::carved_object_path(dir, feature).ok_or_else(|| {
+        invalid(format!(
+            "{}: a carved record outside it: {feature}",
+            dir.display()
+        ))
+    })?;
+    let record = fs::read(&file).map_err(|e| at(&file, e))?;
+    carved::utmp_record_key(&record).ok_or_else(|| {
+        invalid(format!(
+            "{}: {} bytes, not one {}-byte login record",
+            file.display(),
+            record.len(),
+            carved::UTMP_RECORD_SIZE
+        ))
+    })
+}
+
+/// The `(feature, context)` columns of each feature line of a bulk_extractor
+/// feature file (`offset \t feature \t context`), skipping comments (`#...`)
+/// and blanks. A line with a single column is its own feature.
+fn feature_lines(contents: &str) -> impl Iterator<Item = (&str, &str)> {
+    feature_records(contents).map(|(_, feature, context)| (feature, context))
+}
+
+/// The `offset \t feature \t context` columns of each feature line, with
+/// comments and blanks skipped; a line of one column is its feature, with no
+/// offset.
+fn feature_records(contents: &str) -> impl Iterator<Item = (&str, &str, &str)> {
+    contents
+        .lines()
+        .filter(|line| !line.is_empty() && !line.starts_with('#'))
+        .map(|line| {
+            let mut columns = line.split('\t');
+            let first = columns.next().unwrap_or(line);
+            match columns.next() {
+                Some(feature) => (first, feature, columns.next().unwrap_or("")),
+                None => ("", first, ""),
+            }
+        })
+}
+
+/// Parse one bulk_extractor value recorder's feature file into findings. A
+/// feature line is `offset \t feature \t context`; comment lines (`#...`) and
+/// blanks are skipped. Pure, so it is unit-tested directly.
+pub fn bulk_extractor_findings(feature_type: &str, contents: &str) -> Vec<Finding> {
+    feature_lines(contents)
+        .filter(|(value, _)| !value.is_empty())
+        .map(|(value, _)| Finding::new(Tool::BulkExtractor, feature_type, value))
+        .collect()
 }
 
 /// Read a plaso timeline exported as JSON lines (`psort -o json_line`), one
-/// event an object a line.
-fn scan_plaso(file: &Path, out: &mut BTreeSet<Finding>) {
-    let Ok(contents) = fs::read_to_string(file) else {
-        return;
-    };
-    for line in contents.lines() {
-        if let Some(finding) = plaso_finding(line) {
-            out.insert(finding);
-        }
+/// event an object a line. A missing timeline is a plaso that did not run (or
+/// a channel `run-scan.sh` dropped), which yields nothing; one that cannot be
+/// read is an error.
+fn scan_plaso(file: &Path, out: &mut BTreeSet<Finding>) -> io::Result<()> {
+    if !present(file)? {
+        return Ok(());
     }
-}
-
-/// Parse one plaso JSON-line event into a finding: its source path and an event
-/// descriptor. Returns `None` when no source path can be found. Pure, so it is
-/// unit-tested directly.
-pub fn plaso_finding(line: &str) -> Option<Finding> {
-    let value: serde_json::Value = serde_json::from_str(line).ok()?;
-    let data_type = first_string(&value, &["data_type"]).unwrap_or_default();
-
-    // A systemd-journal event is keyed on its content, not on the journal file:
-    // journald rotates files named by a per-boot sequence and realtime stamp
-    // (`system@<seq>-<first>-<time>.journal`), so the path is unique on every
-    // image and could never subtract across before/control/after. The leak
-    // signal in a journal is the log line, so a benign boot/shutdown line
-    // (logged on every boot) subtracts and a genuinely new line surfaces.
-    if data_type == "systemd:journal" {
-        return journal_finding(&value);
-    }
-
-    let path = first_string(&value, &["path", "filename", "display_name", "pathspec"])?;
-    // A non-journal event that still points at a rotating journal file (plaso's
-    // own `fs:stat` for the file, say) is dropped for the same reason: the
-    // file's identity is volatile; its content is compared above.
-    if is_journal_file(&path) {
-        return None;
-    }
-    let descriptor = first_string(
-        &value,
-        &["data_type", "timestamp_desc", "message", "parser"],
-    )
-    .unwrap_or_default();
-    Some(Finding::new(Tool::Plaso, path, descriptor))
-}
-
-/// A systemd-journal file, `/var/log/journal/<machine-id>/<...>.journal`. plaso
-/// prefixes the location with a type indicator (`EXT:`), which `contains`
-/// tolerates. These rotate under per-boot unique names, so they are compared by
-/// message content, never by path.
-fn is_journal_file(path: &str) -> bool {
-    path.contains("/var/log/journal/") && path.ends_with(".journal")
-}
-
-/// Key a systemd-journal event on its content: the reporting unit and the
-/// normalized message body. The event's timestamp, PID, hostname and source
-/// file are deliberately excluded -- they vary every boot and would stop any
-/// line from ever subtracting. The locus is the fixed pseudo-path `journal`, so
-/// a residual line is allowlistable by its exact content like any feature.
-fn journal_finding(value: &serde_json::Value) -> Option<Finding> {
-    let reporter = first_string(value, &["reporter", "_COMM", "parser"]).unwrap_or_default();
-    let body = first_string(value, &["message_body", "message"])?;
-    let normalized = normalize_journal_body(&body);
-    let field = if reporter.is_empty() {
-        normalized
-    } else {
-        format!("{reporter}: {normalized}")
-    };
-    Some(Finding::new(Tool::Plaso, "journal", field))
-}
-
-/// Mask the volatile tokens in a journal message body so the same line
-/// subtracts across boots while a line carrying a new identifier still stands
-/// out. Only two clearly-volatile token classes are masked, conservatively, to
-/// avoid collapsing a real leak onto a benign line: a long hex id (>= 8 chars,
-/// with both a digit and a hex letter -- boot/machine ids, UUIDs, hashes) ->
-/// `X`, and a pure decimal run (PIDs, sizes, durations, session numbers) ->
-/// `N`. Letters, words, paths, usernames and punctuation are left verbatim, so
-/// a leaked string survives normalization and shows up as residue.
-fn normalize_journal_body(body: &str) -> String {
-    let mut out = String::with_capacity(body.len());
-    let mut rest = body;
-    while !rest.is_empty() {
-        // Take a maximal run of ASCII hex digits.
-        let run_len = rest
-            .char_indices()
-            .find(|(_, c)| !c.is_ascii_hexdigit())
-            .map_or(rest.len(), |(i, _)| i);
-        if run_len == 0 {
-            // Not a hex digit: copy one whole character.
-            let ch = rest.chars().next().expect("rest is non-empty");
-            out.push(ch);
-            rest = &rest[ch.len_utf8()..];
-            continue;
-        }
-        let run = &rest[..run_len];
-        let has_digit = run.bytes().any(|b| b.is_ascii_digit());
-        let has_hex_letter = run.bytes().any(|b| matches!(b, b'a'..=b'f' | b'A'..=b'F'));
-        if run_len >= 8 && has_digit && has_hex_letter {
-            out.push('X'); // a hex id (boot/machine id, UUID, hash)
-        } else if has_digit && !has_hex_letter {
-            out.push('N'); // a pure decimal run
-        } else {
-            out.push_str(run); // a hex-ish word like "cafe" or "sha": keep it
-        }
-        rest = &rest[run_len..];
-    }
-    out
-}
-
-/// The first of `keys` that `value` (a JSON object) carries as a string.
-fn first_string(value: &serde_json::Value, keys: &[&str]) -> Option<String> {
-    for key in keys {
-        if let Some(found) = value.get(*key).and_then(serde_json::Value::as_str) {
-            return Some(found.to_string());
-        }
-    }
-    None
+    out.extend(read_text(file)?.lines().filter_map(plaso_finding));
+    Ok(())
 }
 
 /// Load an [`Allowlist`](crate::model::Allowlist) from a JSON file.
@@ -309,429 +539,5 @@ fn load_json<T: serde::de::DeserializeOwned>(path: &Path, what: &str) -> io::Res
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use std::path::PathBuf;
-
-    #[test]
-    fn bulk_extractor_skips_comments_and_keeps_the_feature_column() {
-        let contents = "# banner\n4096\ta@b.example\tctx\n8192\tc@d.example\tmore\n\n";
-        let findings = bulk_extractor_findings("email", contents);
-        assert_eq!(findings.len(), 2);
-        assert_eq!(
-            findings[0],
-            Finding::new(Tool::BulkExtractor, "email", "a@b.example")
-        );
-        assert_eq!(findings[1].field, "c@d.example");
-    }
-
-    #[test]
-    fn carved_object_recorders_are_skipped_but_value_recorders_kept() {
-        // The `*_carved` recorders are offset-keyed binary carvings, redundant
-        // with the restore and value channels; the value recorders are kept.
-        for carved in [
-            "utmp_carved",
-            "sqlite_carved",
-            "ntfsmft_carved",
-            "winpe_carved",
-        ] {
-            assert!(
-                is_carved_object_recorder(carved),
-                "{carved} must be skipped"
-            );
-        }
-        for value in ["email", "domain", "url", "json", "ip"] {
-            assert!(
-                !is_carved_object_recorder(value),
-                "{value} is a value recorder and must be kept"
-            );
-        }
-    }
-
-    #[test]
-    fn bulk_extractor_tolerates_a_single_column_line() {
-        let findings = bulk_extractor_findings("note", "lonevalue\n");
-        assert_eq!(
-            findings,
-            [Finding::new(Tool::BulkExtractor, "note", "lonevalue")]
-        );
-    }
-
-    #[test]
-    fn plaso_pulls_the_source_path_and_descriptor() {
-        let line = r#"{"path":"/var/log/wtmp.db","data_type":"linux:wtmp:event","message":"boot"}"#;
-        let finding = plaso_finding(line).expect("a path is present");
-        assert_eq!(
-            finding,
-            Finding::new(Tool::Plaso, "/var/log/wtmp.db", "linux:wtmp:event")
-        );
-    }
-
-    #[test]
-    fn plaso_without_a_path_is_skipped_and_bad_json_too() {
-        assert!(plaso_finding(r#"{"message":"no path here"}"#).is_none());
-        assert!(plaso_finding("not json at all").is_none());
-    }
-
-    #[test]
-    fn journal_events_key_on_content_not_the_rotating_file() {
-        // Two different journal files (rotation) carrying the same line collapse
-        // to one content-keyed finding, so a benign line subtracts across images
-        // instead of resurfacing under every new per-boot filename.
-        let a = r#"{"data_type":"systemd:journal","display_name":"EXT:/var/log/journal/m/system@aaaa-0001-1111.journal","reporter":"systemd","message_body":"Stopped target System Shutdown."}"#;
-        let b = r#"{"data_type":"systemd:journal","display_name":"EXT:/var/log/journal/m/system@bbbb-0002-2222.journal","reporter":"systemd","message_body":"Stopped target System Shutdown."}"#;
-        let fa = plaso_finding(a).expect("a journal finding");
-        let fb = plaso_finding(b).expect("a journal finding");
-        assert_eq!(fa, fb, "same content must give the same finding");
-        assert_eq!(
-            fa,
-            Finding::new(
-                Tool::Plaso,
-                "journal",
-                "systemd: Stopped target System Shutdown."
-            )
-        );
-    }
-
-    #[test]
-    fn journal_file_stat_events_are_dropped() {
-        // plaso's fs:stat for the rotating journal file itself is volatile by
-        // path and is dropped; the journal's content is compared separately.
-        let line = r#"{"data_type":"fs:stat","display_name":"/var/log/journal/m/system@cccc-0003-3333.journal"}"#;
-        assert!(plaso_finding(line).is_none());
-        // A non-journal file's stat is still a finding.
-        let other = r#"{"data_type":"fs:stat","display_name":"/home/user/secret.txt"}"#;
-        assert_eq!(
-            plaso_finding(other),
-            Some(Finding::new(
-                Tool::Plaso,
-                "/home/user/secret.txt",
-                "fs:stat"
-            ))
-        );
-    }
-
-    #[test]
-    fn normalize_journal_body_masks_volatile_tokens_but_keeps_identifiers() {
-        // Decimal runs -> N, long hex ids -> X; a leaked username/path survives.
-        assert_eq!(
-            normalize_journal_body("Sending SIGKILL to PID 1234"),
-            "Sending SIGKILL to PID N"
-        );
-        // A 32-char boot/machine id (digits + hex letters, >= 8) is masked.
-        assert_eq!(
-            normalize_journal_body("boot 3333f264b48240fc8d4c8635a75023a5 done"),
-            "boot X done"
-        );
-        // A hex-ish word (only letters) is kept, and so is a real identifier.
-        assert_eq!(
-            normalize_journal_body("session opened for user testuser"),
-            "session opened for user testuser"
-        );
-        assert_eq!(normalize_journal_body("cafe deed"), "cafe deed");
-    }
-
-    #[test]
-    fn is_journal_file_matches_only_journal_files() {
-        assert!(is_journal_file("/var/log/journal/m/system@x-1-2.journal"));
-        assert!(is_journal_file(
-            "EXT:/var/log/journal/m/user-1000@x.journal"
-        ));
-        assert!(!is_journal_file("/var/log/journal/m/secret.txt"));
-        assert!(!is_journal_file("/var/log/wtmp.db"));
-    }
-
-    #[test]
-    fn restore_paths_become_absolute_on_image_paths() {
-        let root = PathBuf::from("/tmp/outputs/restore/after");
-        let file = root.join("var/log/wtmp.db");
-        assert_eq!(
-            restore_abs_path(&root, &file).as_deref(),
-            Some("/var/log/wtmp.db")
-        );
-        // The root itself maps to nothing.
-        assert_eq!(restore_abs_path(&root, &root), None);
-    }
-
-    // --- normalization boundaries (pure, no filesystem) ---------------------
-
-    #[test]
-    fn normalize_masks_a_pure_decimal_run_to_n() {
-        // Exercises the `run_len == 0` discriminator (scan.rs:251) with an
-        // all-hex input so the masker terminates: a pure decimal run is a
-        // volatile token and must collapse to `N`. If the `== 0` test were
-        // flipped to `!= 0`, each hex char would be copied verbatim and "1234"
-        // would survive as "1234" instead of masking to "N".
-        assert_eq!(normalize_journal_body("1234"), "N");
-    }
-
-    #[test]
-    fn normalize_keeps_a_long_all_letter_hex_word() {
-        // The hex-id rule is `run_len >= 8 && has_digit && has_hex_letter`
-        // (scan.rs:261). A run of eight hex *letters* with no digit is a
-        // hex-ish word, not an identifier, so it is kept verbatim. If the first
-        // `&&` were an `||`, the >= 8 length alone would mask it to "X".
-        assert_eq!(normalize_journal_body("deadbeef"), "deadbeef");
-    }
-
-    #[test]
-    fn normalize_keeps_a_short_mixed_hex_run() {
-        // The decimal rule is `has_digit && !has_hex_letter` (scan.rs:263). A
-        // short run that has both a digit and a hex letter ("a1") is neither a
-        // long hex id nor a pure decimal, so it is kept verbatim. If that `&&`
-        // were an `||`, the digit alone would mask it to "N".
-        assert_eq!(normalize_journal_body("a1"), "a1");
-    }
-
-    // --- filesystem-facing scanners (real tmp tree, no root needed) ---------
-
-    /// A self-cleaning unique temp directory built with the standard library
-    /// only (nails-oracle carries no `tempfile` dev-dependency).
-    struct TmpDir {
-        path: PathBuf,
-    }
-
-    impl TmpDir {
-        fn new() -> Self {
-            use std::sync::atomic::{AtomicU32, Ordering};
-            static COUNTER: AtomicU32 = AtomicU32::new(0);
-            let n = COUNTER.fetch_add(1, Ordering::Relaxed);
-            let nanos = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|d| d.as_nanos())
-                .unwrap_or(0);
-            let path = std::env::temp_dir().join(format!(
-                "nails-oracle-scan-{}-{}-{}",
-                std::process::id(),
-                nanos,
-                n
-            ));
-            fs::create_dir_all(&path).expect("create temp dir");
-            Self { path }
-        }
-
-        fn path(&self) -> &Path {
-            &self.path
-        }
-    }
-
-    impl Drop for TmpDir {
-        fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.path);
-        }
-    }
-
-    /// Write a populated `outputs/` tree for the `before` image: one restored
-    /// file, one bulk_extractor feature file, one plaso event line.
-    fn build_before_outputs(outputs: &Path) {
-        let restore = outputs.join("restore").join("before").join("etc");
-        fs::create_dir_all(&restore).expect("restore dir");
-        fs::write(restore.join("hostname"), b"host").expect("restore file");
-
-        let be = outputs.join("bulk_extractor").join("before");
-        fs::create_dir_all(&be).expect("bulk_extractor dir");
-        fs::write(be.join("email.txt"), "4096\ta@b.example\tctx\n").expect("feature file");
-
-        let plaso = outputs.join("plaso");
-        fs::create_dir_all(&plaso).expect("plaso dir");
-        fs::write(
-            plaso.join("before.jsonl"),
-            "{\"path\":\"/var/log/wtmp.db\",\"data_type\":\"linux:wtmp:event\"}\n",
-        )
-        .expect("plaso file");
-    }
-
-    #[test]
-    fn scan_all_errors_when_the_outputs_directory_is_missing() {
-        // scan_all must surface a NotFound error when `outputs` is absent (the
-        // `!outputs.is_dir()` guard, scan.rs:31). Dropping the `!`, or stubbing
-        // the body to `Ok(Default::default())`, would return an empty success
-        // instead of the error.
-        let dir = TmpDir::new();
-        let missing = dir.path().join("does-not-exist");
-        let err = scan_all(&missing).expect_err("a missing outputs dir is an error");
-        assert_eq!(err.kind(), io::ErrorKind::NotFound);
-    }
-
-    #[test]
-    fn scan_all_reads_findings_from_every_tool_subtree() {
-        // A populated tree yields the restore, bulk_extractor and plaso findings
-        // for the scanned image. A stubbed scan_all (`Ok(Default::default())`),
-        // a stubbed scan_image (`BTreeSet::new()`), or the `is_dir` guard
-        // flipped (which would error on this valid directory) all lose these.
-        let dir = TmpDir::new();
-        let outputs = dir.path().join("outputs");
-        build_before_outputs(&outputs);
-
-        let scans = scan_all(&outputs).expect("a populated outputs dir scans cleanly");
-        assert!(
-            scans
-                .before
-                .contains(&Finding::new(Tool::BtrfsRestore, "/etc/hostname", "")),
-            "restore finding missing: {:?}",
-            scans.before
-        );
-        assert!(
-            scans
-                .before
-                .contains(&Finding::new(Tool::BulkExtractor, "email", "a@b.example")),
-            "bulk_extractor finding missing: {:?}",
-            scans.before
-        );
-        assert!(
-            scans.before.contains(&Finding::new(
-                Tool::Plaso,
-                "/var/log/wtmp.db",
-                "linux:wtmp:event"
-            )),
-            "plaso finding missing: {:?}",
-            scans.before
-        );
-    }
-
-    #[test]
-    fn scan_image_collects_the_restore_findings() {
-        // scan_image returns the per-image findings; a stub returning an empty
-        // set would drop them.
-        let dir = TmpDir::new();
-        let outputs = dir.path().join("outputs");
-        build_before_outputs(&outputs);
-
-        let out = scan_image(&outputs, ImageLabel::Before);
-        assert!(
-            out.contains(&Finding::new(Tool::BtrfsRestore, "/etc/hostname", "")),
-            "{out:?}"
-        );
-        assert!(
-            out.contains(&Finding::new(Tool::BulkExtractor, "email", "a@b.example")),
-            "{out:?}"
-        );
-    }
-
-    #[test]
-    fn scan_restore_walks_subdirs_files_and_excludes_journals() {
-        // Builds a restore tree with a nested regular file, a top-level regular
-        // file, a journal file, and (on unix) a symlink, then asserts exactly
-        // what walking it must yield. This pins the recursion and the file/dir
-        // match guards (scan.rs:67-68), the journal exclusion (`!is_journal_file`,
-        // scan.rs:75), and that the walker populates `out` at all (scan.rs:59):
-        //   - a stubbed body, or `is_dir`/`is_file` set false, drops the nested
-        //     file /etc/hostname;
-        //   - `is_dir` forced true treats every entry as a dir, dropping all
-        //     file findings;
-        //   - dropping the `!` on the journal guard would keep the journal file
-        //     and drop the ordinary files;
-        //   - `is_file` forced true would turn the symlink into a finding.
-        let dir = TmpDir::new();
-        let root = dir.path().join("restore_root");
-        let nested = root.join("etc");
-        fs::create_dir_all(&nested).expect("nested dir");
-        fs::write(nested.join("hostname"), b"host").expect("nested file");
-        fs::write(root.join("topfile.txt"), b"top").expect("top file");
-
-        let journal = root.join("var").join("log").join("journal").join("m");
-        fs::create_dir_all(&journal).expect("journal dir");
-        fs::write(journal.join("system@x-1-2.journal"), b"j").expect("journal file");
-
-        #[cfg(unix)]
-        std::os::unix::fs::symlink("dangling-target", root.join("link")).expect("symlink");
-
-        let mut out = BTreeSet::new();
-        scan_restore(&root, &mut out);
-
-        assert!(
-            out.contains(&Finding::new(Tool::BtrfsRestore, "/etc/hostname", "")),
-            "nested file must be recovered: {out:?}"
-        );
-        assert!(
-            out.contains(&Finding::new(Tool::BtrfsRestore, "/topfile.txt", "")),
-            "top-level file must be recovered: {out:?}"
-        );
-        assert!(
-            !out.iter().any(|f| f.path.ends_with(".journal")),
-            "a journal file must be excluded by content-keying: {out:?}"
-        );
-        #[cfg(unix)]
-        assert!(
-            !out.iter().any(|f| f.path == "/link"),
-            "a symlink is neither a dir nor a regular file and is not a finding: {out:?}"
-        );
-    }
-
-    #[test]
-    fn scan_bulk_extractor_reads_features_and_skips_histograms() {
-        // A `*.txt` feature file yields findings; a `*_histogram.txt` file is
-        // skipped. This pins the directory read (a stub does nothing), the
-        // `.txt` suffix test (dropping its `!` would skip the feature file), and
-        // the histogram exclusion (turning its `||` into `&&` would process the
-        // histogram).
-        let dir = TmpDir::new();
-        fs::write(dir.path().join("email.txt"), "4096\ta@b.example\tctx\n").expect("feature file");
-        fs::write(
-            dir.path().join("foo_histogram.txt"),
-            "4096\tHIST_VALUE\tctx\n",
-        )
-        .expect("histogram file");
-
-        let mut out = BTreeSet::new();
-        scan_bulk_extractor(dir.path(), &mut out);
-
-        assert!(
-            out.contains(&Finding::new(Tool::BulkExtractor, "email", "a@b.example")),
-            "feature file must be read: {out:?}"
-        );
-        assert!(
-            !out.iter().any(|f| f.field == "HIST_VALUE"),
-            "a histogram file must be skipped: {out:?}"
-        );
-    }
-
-    #[test]
-    fn scan_plaso_reads_event_lines_from_the_timeline_file() {
-        // scan_plaso parses each JSON line into a finding; a stub does nothing.
-        let dir = TmpDir::new();
-        let file = dir.path().join("after.jsonl");
-        fs::write(
-            &file,
-            "{\"path\":\"/var/log/wtmp.db\",\"data_type\":\"linux:wtmp:event\"}\n",
-        )
-        .expect("plaso file");
-
-        let mut out = BTreeSet::new();
-        scan_plaso(&file, &mut out);
-        assert!(
-            out.contains(&Finding::new(
-                Tool::Plaso,
-                "/var/log/wtmp.db",
-                "linux:wtmp:event"
-            )),
-            "{out:?}"
-        );
-    }
-
-    #[test]
-    fn load_allowlist_parses_a_file_and_errors_on_a_missing_one() {
-        // load_allowlist must actually read and deserialize the file, and must
-        // surface a read error for a missing path. A stub returning
-        // `Ok(Default::default())` would yield an empty allowlist and never
-        // error.
-        let dir = TmpDir::new();
-        let file = dir.path().join("allow.json");
-        fs::write(
-            &file,
-            r#"{"entries":[{"path":"/var/lib/nixos","cite":"var-lib-nixos"}]}"#,
-        )
-        .expect("allowlist file");
-
-        let allowlist = load_allowlist(&file).expect("a valid allowlist parses");
-        assert_eq!(allowlist.entries.len(), 1);
-        assert_eq!(allowlist.entries[0].path, "/var/lib/nixos");
-        assert_eq!(allowlist.entries[0].cite, "var-lib-nixos");
-
-        let missing = dir.path().join("nope.json");
-        assert!(
-            load_allowlist(&missing).is_err(),
-            "a missing allowlist file is an error"
-        );
-    }
-}
+#[path = "scan_tests.rs"]
+mod tests;

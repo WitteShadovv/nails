@@ -7,6 +7,9 @@ use std::path::Path;
 
 impl MockFilesystem {
     pub(super) fn file_size_impl(&self, path: &Path) -> Result<u64> {
+        if let Some(error) = self.lookup_error(path) {
+            return Err(error);
+        }
         let paths = self.paths.lock().expect("MockFilesystem mutex poisoned");
         if let Some(info) = paths.get(path) {
             if !info.exists {
@@ -31,6 +34,14 @@ impl MockFilesystem {
             }
             drop(explicit_sizes);
 
+            if let Some(bytes) = self
+                .file_bytes
+                .lock()
+                .expect("MockFilesystem mutex poisoned")
+                .get(path)
+            {
+                return Ok(bytes.len() as u64);
+            }
             let contents = self
                 .file_contents
                 .lock()
@@ -246,15 +257,31 @@ impl MockFilesystem {
     }
 
     pub(super) fn modified_time_impl(&self, path: &Path) -> Result<std::time::SystemTime> {
+        if let Some(error) = self.lookup_error(path) {
+            return Err(error);
+        }
         let times = self
             .modified_times
             .lock()
             .expect("MockFilesystem mutex poisoned");
         if let Some(modified) = times.get(&path.to_path_buf()) {
-            return Ok(std::time::SystemTime::from(*modified));
+            return Ok(*modified);
         }
 
         Ok(std::time::SystemTime::now())
+    }
+
+    pub(super) fn change_time_impl(&self, path: &Path) -> Result<std::time::SystemTime> {
+        if let Some(error) = self.lookup_error(path) {
+            return Err(error);
+        }
+        Ok(self
+            .change_times
+            .lock()
+            .expect("MockFilesystem mutex poisoned")
+            .get(path)
+            .copied()
+            .unwrap_or(std::time::UNIX_EPOCH))
     }
 
     pub(super) fn copy_tree_impl(&self, src: &Path, dst: &Path) -> Result<()> {

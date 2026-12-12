@@ -16,32 +16,35 @@
 # silently lose to the decoy's definition.
 #
 # This is a template: set `networking.hostName` to a plausible, decoy-unrelated
-# value. The file cannot be evaluated in the development sandbox (the Nix daemon
-# is unavailable); evaluate it with the rest of the hidden configuration on a Nix
-# host.
+# value. The `session-nixos-hidden-system` VM test builds a hidden system with it
+# as it stands.
 #
 # NetworkManager has no global switch for VPN autoconnect, so it is not set
 # here. Disable it per profile from the hidden session instead (see "Shared
 # network identifiers" in docs/operator-guide.md); in the hidden session the
 # change lands only in the hidden upper.
 #
-# The way back to the decoy does not undo what this changes on the running
-# system: the random MAC address can stay on the decoy's own device (a device
-# keeps its current MAC address when the decoy's profile sets none), and on a
-# decoy without /etc/hostname the hostname stays too. End a session that used
-# this module with `nails deactivate --poweroff` (or
-# `nails emergency --poweroff`).
+# Every hidden session ends in a power-off, so what this changes on the running
+# system (the random MAC addresses and the hostname) never reaches the decoy:
+# it boots afresh with each device's own address and its own hostname.
 
-{ lib, ... }:
+{ config, lib, ... }:
 {
-  # A distinct hostname for the hidden session. Choose something unremarkable and
-  # unrelated to the decoy; the value below is a placeholder.
-  networking.hostName = lib.mkForce "localhost";
+  networking = {
+    # A distinct hostname for the hidden session. Choose something unremarkable
+    # and unrelated to the decoy; the value below is a placeholder.
+    hostName = lib.mkForce "localhost";
 
-  # Randomise the Wi-Fi and Ethernet MAC addresses so the hidden session does
-  # not reuse the decoy's hardware addresses on the network.
-  networking.networkmanager = {
-    wifi.macAddress = lib.mkForce "random";
-    ethernet.macAddress = lib.mkForce "random";
+    # NixOS maps the hostname to 127.0.0.2 in /etc/hosts and refuses a system
+    # that maps `localhost` anywhere but 127.0.0.1 and ::1, where it resolves
+    # already: while the hostname is `localhost`, leave that mapping out.
+    hosts."127.0.0.2" = lib.mkIf (config.networking.hostName == "localhost") (lib.mkForce [ ]);
+
+    # Randomise the Wi-Fi and Ethernet MAC addresses so the hidden session does
+    # not reuse the decoy's hardware addresses on the network.
+    networkmanager = {
+      wifi.macAddress = lib.mkForce "random";
+      ethernet.macAddress = lib.mkForce "random";
+    };
   };
 }

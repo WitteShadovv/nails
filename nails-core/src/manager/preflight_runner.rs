@@ -10,7 +10,7 @@
 use super::NailsManager;
 use crate::preflight::PreFlightRegistry;
 use crate::{Config, Filesystem, NailsError, Result, StateFile, SystemState};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// What the caller asks of a pre-flight run: the choices that shape the
 /// registry, as `nails check` and activation take them from their flags.
@@ -22,32 +22,60 @@ use std::path::PathBuf;
 pub struct PreflightOptions {
     /// Skip the config-layer and build-target checks (overlay-only activation).
     pub overlay_only: bool,
-    /// Assemble a registry that only inspects the system: no check creates a
-    /// directory or changes permissions. On by default, and both `nails check`
+    /// Assemble a registry that leaves the hidden volume's layout as it is: no
+    /// check creates a directory that stays (the probes remove theirs) or
+    /// changes permissions. On by default, and both `nails check`
     /// and activation keep it on: a refused activation leaves nothing on the
     /// hidden volume, and the entry creates the layout itself once every check
     /// passed. Activation's [`NailsManager::run_preflight_checks`] turns it on
     /// whatever it is given.
     pub read_only: bool,
-    /// Accept a persistent decoy posture (the `--accept-persistent-decoy` flag):
-    /// the decoy-persistence check then warns instead of failing. The effective
-    /// value is this flag OR the `accept_persistent_decoy` config key.
-    pub accept_persistent_decoy: bool,
+    /// Allow a persistent decoy posture (the `--allow-persistent-decoy` flag):
+    /// the decoy-persistence check then warns instead of failing. Per run only;
+    /// there is no stored equivalent.
+    pub allow_persistent_decoy: bool,
     /// Accept a hidden root on storage the attach gate takes for the decoy's
     /// (the `--allow-decoy-storage` flag): the hidden-volume check warns
-    /// instead of failing. It never covers a folder, a covered root, storage
-    /// that cannot be judged, or `backend-entries`.
+    /// instead of failing, and for a root that is a folder or a btrfs subvolume
+    /// of a filesystem the decoy uses, `backend-entries` lets be the decoy's
+    /// own fstab lines whose mounts at `/` or at a system folder (a folder
+    /// below `/var` or `/.snapshots` among them) show another part of that
+    /// filesystem, and the crypttab lines that unlock the LUKS device it lies
+    /// on as LUKS, with neither `swap` nor `tmp`, while the decoy mounts it so.
+    /// It never covers a folder, a covered root, a root whose files another
+    /// mount of its filesystem reaches too (one that neither `/` nor a line of
+    /// the fstab makes), storage that cannot be judged, or any other decoy
+    /// entry for the volume.
     pub allow_decoy_storage: bool,
+    /// Accept discards over the hidden volume for this run (the buried
+    /// `--allow-discards` expert flag): the backend-detect check then warns
+    /// instead of failing closed. Per run only; there is no stored equivalent.
+    /// Distinct from cryptsetup's open-time `--allow-discards`, which is what
+    /// turns discards on in the first place.
+    pub allow_discards: bool,
 }
 
 impl Default for PreflightOptions {
-    /// No flag given: the full registry, read-only.
+    /// No flag given: the full registry, with `read_only` on.
     fn default() -> Self {
         Self {
             overlay_only: false,
             read_only: true,
-            accept_persistent_decoy: false,
+            allow_persistent_decoy: false,
             allow_decoy_storage: false,
+            allow_discards: false,
+        }
+    }
+}
+
+impl PreflightOptions {
+    /// The attach-gate override these options ask for: the refusals
+    /// `--allow-decoy-storage` covers, or none.
+    pub fn allow(&self) -> crate::hidden_root::Allow {
+        if self.allow_decoy_storage {
+            crate::hidden_root::Allow::DecoyStorage
+        } else {
+            crate::hidden_root::Allow::Nothing
         }
     }
 }
@@ -55,9 +83,9 @@ impl Default for PreflightOptions {
 /// The runtime facts the shared pre-flight registry is assembled from.
 ///
 /// Both activation (through [`NailsManager::preflight_registry`]) and the
-/// read-only `nails check` command build their registry from a value of this
-/// type, so the two can never drift: the set of checks is a pure function of
-/// these inputs and the configuration.
+/// `nails check` command build their registry from a value of this type, so
+/// the two can never drift: the set of checks is a pure function of these
+/// inputs and the configuration.
 #[derive(Debug, Clone)]
 pub struct RegistryInputs {
     /// The caller's choices.
@@ -86,11 +114,35 @@ pub struct RegistryInputs {
     /// binary-location check probes for decoy symlinks. `None` (the default
     /// used by unit tests that build inputs directly) probes nothing.
     pub caller_path: Option<std::ffi::OsString>,
-    /// The host detection found (see [`NailsManager::host_profile`]), which the
-    /// platform check reports. `None` (no detection ran or it failed, and the
-    /// default used by unit tests that build inputs directly) leaves that check
-    /// out, as activation then refuses no host either.
+    /// The shell the running command was typed into
+    /// ([`InspectedShell::typed`](crate::preflight::InspectedShell::typed)),
+    /// whose history settings the incremental-history-flush check reads.
+    /// `None` (the command was not typed into a shell, and the default used by
+    /// unit tests that build inputs directly) makes that check read the
+    /// operator's login shell's instead.
+    pub typed_shell: Option<crate::preflight::InspectedShell>,
+    /// The host detection found (see [`NailsManager::host_profile`]). The
+    /// platform check reports it, and the systemd-version check tells a
+    /// systemd too old how this host's distribution upgrades. `None` (no
+    /// detection ran or it failed, and the default used by unit tests that
+    /// build inputs directly) leaves the platform check out, as activation then
+    /// refuses no host either, and points a systemd too old at the platforms
+    /// NAILS runs on.
     pub host_profile: Option<crate::platform::HostProfile>,
+    /// The running systemd's version (see
+    /// [`running_version`](crate::session::systemd::running_version)), which
+    /// the systemd-version check judges. `None` (it could not be read, and the
+    /// default used by unit tests that build inputs directly) fails that check.
+    pub systemd_version: Option<u32>,
+    /// The SELinux domains of the processes systemd and udev start from
+    /// NAILS's copy in `/run`, which the lsm-status check judges: what the
+    /// loaded policy makes of them where the copies take the label of the
+    /// system's programs, as [`NailsManager::preflight_registry`] asks it
+    /// ([`UnitDomains::of_host`](crate::preflight::UnitDomains::of_host)).
+    /// [`UnitDomains::UNKNOWN`](crate::preflight::UnitDomains::UNKNOWN), the
+    /// default used by unit tests that build inputs directly, fails that
+    /// check wherever SELinux runs.
+    pub unit_domains: crate::preflight::UnitDomains,
 }
 
 /// Assemble the pre-flight check registry for a set of [`RegistryInputs`].
@@ -102,11 +154,22 @@ pub struct RegistryInputs {
 /// without a layer (FHS / Debian) never runs config checks that would fail with
 /// NixOS-specific guidance.
 ///
-/// This is the one place the activation set of checks is defined. The registry
-/// it returns is read-only to run: every check only inspects the filesystem, so
-/// the same registry backs both activation and the `nails check`/`doctor`
-/// command. Staging of the hidden NixOS layout happens in the activation path
-/// (see [`crate::stage_hidden_nixos_config`]) before these checks run, never
+/// This is the one place the activation set of checks is defined. Running the
+/// registry it returns leaves no file behind, and no mount but in two rare
+/// cases: every check only inspects the system, except four whose probes
+/// write on the hidden volume and remove what they wrote (`hidden-volume`,
+/// `symlink-support`, `upper-fs-capability`, whose trial overlay is mounted
+/// detached, outside every mount table, and which loads the overlay module
+/// where it is not loaded yet, unless a directory the load makes modprobe or
+/// udevd read lies behind an automount point nothing is mounted on, where it
+/// refuses without a trial, and `storage-readiness`), so the same registry
+/// backs both activation and the `nails check` command. The two cases: a
+/// settings file in those directories that links behind such a point, or a
+/// program a setting runs, can make the module's load mount it, and the
+/// automount guard's own reading of the way to a name of an indirect map
+/// whose mount expired since the check read the mount table mounts it again.
+/// Staging of the hidden NixOS layout happens in the activation path (see
+/// [`crate::stage_hidden_nixos_config`]) before these checks run, never
 /// inside a check.
 ///
 /// # Errors
@@ -120,36 +183,38 @@ pub fn build_registry<F: Filesystem>(
     config_layer: Option<&dyn crate::platform::ConfigLayer<F>>,
 ) -> Result<PreFlightRegistry<F>> {
     use crate::preflight::{
-        BackendDetectCheck, BackendEntriesCheck, BinaryLocationCheck, DecoyPersistenceCheck,
-        DmaProtectionCheck, HiddenVolumeCheck, HostToolsCheck, IncrementalHistoryFlushCheck,
-        InheritedAutostartCheck, MemoryWipeCheck, MountNamespaceCheck, NixOSBuildTargetCheck,
-        OfflineUpdateCheck, PlatformCheck, ResidueCatalogCheck, SleepPolicyCheck, SpaceCheck,
-        StateCheck, StorageReadinessCheck, SwapCheck, SymlinkSupportCheck, UpperFsCapabilityCheck,
+        BackendDetectCheck, BackendEncryptionCheck, BackendEntriesCheck, BackendPartitionTypeCheck,
+        BinaryLocationCheck, DecoyNixTraceCheck, DecoyPersistenceCheck, DmaProtectionCheck,
+        HiddenVolumeCheck, HostToolsCheck, IncrementalHistoryFlushCheck, InheritedAutostartCheck,
+        InspectedShell, LocateDatabaseCheck, LsmStatusCheck, MemoryWipeCheck, MountNamespaceCheck,
+        NixOSBuildTargetCheck, OfflineUpdateCheck, OuterVolumeCheck, PlatformCheck,
+        ResidueCatalogCheck, SleepPolicyCheck, SpaceCheck, StateCheck, StorageReadinessCheck,
+        SwapCheck, SymlinkSupportCheck, UpgradeRunCheck, UpperFsCapabilityCheck,
     };
     use crate::session::checks::{
-        DecoyRootCheck, FstabPolicyCheck, SessionStateCheck, SoftRebootUnitsCheck,
-        SystemdVersionCheck,
+        DecoyRootCheck, FstabPolicyCheck, KernelVersionCheck, SessionStateCheck,
+        ShutdownInhibitorsCheck, SoftRebootUnitsCheck, SystemdVersionCheck,
     };
 
     let _ = fs;
     let mut registry = PreFlightRegistry::new();
     let hidden_root = config.hidden_volume_root.clone();
     let paths = crate::session::Paths::system();
+    let layered = config_layer.is_some();
 
+    let allow = inputs.options.allow();
     registry.add_check(Box::new(
-        HiddenVolumeCheck::new(hidden_root.clone()).allowing(
-            if inputs.options.allow_decoy_storage {
-                crate::hidden_root::Allow::DecoyStorage
-            } else {
-                crate::hidden_root::Allow::Nothing
-            },
-        ),
+        HiddenVolumeCheck::new(hidden_root.clone()).allowing(allow),
     ));
 
     // No decoy fstab or crypttab entry opens or mounts the hidden volume: such
-    // an entry is an enabler stored on the decoy. --allow-decoy-storage never
-    // covers it.
-    registry.add_check(Box::new(BackendEntriesCheck::new(hidden_root.clone())));
+    // an entry is an enabler stored on the decoy. --allow-decoy-storage covers
+    // only the decoy's own lines for / and its system folders that mount
+    // another part of the filesystem a root it accepted is part of, and the
+    // crypttab lines that unlock that filesystem's LUKS device as LUKS.
+    registry.add_check(Box::new(
+        BackendEntriesCheck::new(hidden_root.clone()).allowing(allow),
+    ));
 
     // Neither already in the hidden root nor with the leftovers of an
     // interrupted entry (a populated /run/nextroot must never be entered by a
@@ -167,12 +232,35 @@ pub fn build_registry<F: Filesystem>(
     }
 
     // The hidden root is entered with `systemctl soft-reboot` (systemd 254),
-    // through the two units that implement it.
-    registry.add_check(Box::new(SystemdVersionCheck));
+    // through the two units that implement it. A systemd too old is told how
+    // the detected host's distribution upgrades.
+    registry.add_check(Box::new(SystemdVersionCheck::new(
+        inputs.systemd_version,
+        inputs.host_profile.clone(),
+    )));
+    // NAILS starts the programs it runs as root, and keeps PID 1's reads on
+    // the decoy's local disk mounts during the entry, without access times
+    // through mount_setattr (Linux 5.12): a kernel before Linux 6.1, the
+    // oldest NAILS supports, is refused, as is one whose release cannot be
+    // read or told.
+    registry.add_check(Box::new(KernelVersionCheck::new()));
     registry.add_check(Box::new(SoftRebootUnitsCheck::new(
         paths.root.clone(),
-        config_layer.is_some(),
+        layered,
     )));
+    // The switch goes through logind, which a program that blocks shutdown
+    // outright stops; such a program is in the middle of something the switch
+    // would cut short, so the entry is refused before anything is prepared.
+    registry.add_check(Box::new(ShutdownInhibitorsCheck::new(
+        nails_teardown::whole_root::tools::find(None, nails_teardown::whole_root::logind::BUSCTL),
+        nails_teardown::whole_root::tools::find(None, "systemctl"),
+    )));
+    // A daily unattended-upgrade run takes no shutdown block outside its dpkg
+    // runs, but at the switch unattended-upgrades' shutdown helper stops it
+    // and logs that on the decoy disk: refused until the run ends, and while
+    // apt-daily.service runs, whose download takes the same lock, with no
+    // flag to lift it. The entry looks again right before the switch.
+    registry.add_check(Box::new(UpgradeRunCheck::new()));
 
     // The way back mounts the decoy root again by device.
     registry.add_check(Box::new(DecoyRootCheck::new(paths.root.clone())));
@@ -187,21 +275,74 @@ pub fn build_registry<F: Filesystem>(
     // PID 1 must see /run/nextroot: activation must run in its mount namespace.
     registry.add_check(Box::new(MountNamespaceCheck::new()));
 
+    // The active LSMs. Where SELinux runs, it must run the targeted policy
+    // (permissive warns) and NAILS must run unconfined: this process, the
+    // processes systemd starts from its copy in /run, and the disk guard udev
+    // runs from its rule where [session_mounts] read_only is on, each judged
+    // by itself, since what NAILS sets on systemd's side does not reach what
+    // udev runs. The inputs give the domains of the last two as the loaded
+    // policy gives them to the label of the copy, the guard's in a confined
+    // domain that counts only where the policy grants it every operation the
+    // check asks about: not the policy's rules for single ioctl numbers, nor
+    // the labels a relabel of /run gives the guard's files, so a denial that
+    // comes only from those does not fail it. Where it does not run, the row
+    // passes. Read-only.
+    registry.add_check(Box::new(LsmStatusCheck::new(inputs.unit_domains.clone())));
+
     // Resolves every host tool nails spawns from the detected platform's search
-    // list before anything is built.
-    registry.add_check(Box::new(HostToolsCheck::new()));
+    // list before anything is built: the way back's `dmsetup` among them when
+    // the hidden volume is (or may be) on device-mapper.
+    registry.add_check(Box::new(HostToolsCheck::new(hidden_root.clone())));
 
     registry.add_check(Box::new(SymlinkSupportCheck::new(hidden_root.clone())));
 
-    // The hidden filesystem must host the root overlay's upper.
-    registry.add_check(Box::new(UpperFsCapabilityCheck::new(hidden_root.clone())));
+    // The hidden filesystem must host the root overlay's upper, and keep the
+    // SELinux label the entry copies onto it where the activation requires
+    // one: the same rule, from the same host facts.
+    registry.add_check(Box::new(
+        UpperFsCapabilityCheck::new(hidden_root.clone())
+            .labels(crate::session::labels::Labels::for_host(
+                inputs.host_profile.as_ref(),
+            ))
+            .labelled_like(paths.root.clone()),
+    ));
 
-    // Warns, never fails: deniability hazards of the detected backend.
-    registry.add_check(Box::new(BackendDetectCheck::new(hidden_root.clone())));
+    // Refuses discards reaching the hidden volume (fail-closed); the other
+    // deniability hazards of the detected backend only warn. The operator can
+    // accept the discard risk for this run with the buried `--allow-discards`
+    // flag, which turns that one refusal into a warning.
+    registry.add_check(Box::new(
+        BackendDetectCheck::new(hidden_root.clone())
+            .allowing_discards(inputs.options.allow_discards),
+    ));
+
+    // Warns (never fails) when the hidden root's storage has no encryption of
+    // its own: nothing encrypts it, only the decoy's own encryption does, the
+    // stack cannot be judged, or the root is in RAM. Read-only.
+    registry.add_check(Box::new(BackendEncryptionCheck::new(hidden_root.clone())));
+
+    // Warns (never fails) when another VeraCrypt or TrueCrypt mapping of the
+    // device the hidden root's volume is opened from, its outer volume most
+    // of all, is open read-write: cryptsetup has no hidden-volume protection,
+    // so a write to it can overwrite the hidden root. Read-only.
+    registry.add_check(Box::new(OuterVolumeCheck::new(hidden_root.clone())));
+
+    // Refuses a hidden root stored on a partition of a disk the decoy boots
+    // from whose GPT type systemd mounts or uses as swap at boot (/home, /srv,
+    // /var, /var/tmp, swap), also where a mask keeps systemd-gpt-auto-generator
+    // from running, as it reads no mask; the no-auto flag on the four mount
+    // types, and the root and boot types systemd rarely acts on, only warn,
+    // and a swap type is refused with the flag too. Reads the disk's
+    // partition table, or udev's record of the partition. Read-only.
+    registry.add_check(Box::new(BackendPartitionTypeCheck::new(
+        hidden_root.clone(),
+    )));
 
     // Check-time advice, keyed on the installed cryptsetup version: it cannot
-    // open a VeraCrypt volume made with Argon2id, so one must use PBKDF2.
-    registry.add_check(Box::new(crate::preflight::CryptsetupArgon2idCheck));
+    // open a VeraCrypt volume made with Argon2id, so one must use PBKDF2. The
+    // version is read from package metadata, never by running cryptsetup,
+    // whose access time is a catalogued tell.
+    registry.add_check(Box::new(crate::preflight::CryptsetupArgon2idCheck::new()));
 
     let layout = crate::session::Layout::new(&hidden_root);
     let storage_check = StorageReadinessCheck::new(
@@ -273,25 +414,84 @@ pub fn build_registry<F: Filesystem>(
 
     // Refuses a persistent decoy posture (a persistent journald journal or an
     // active rsyslog/syslog-ng/auditd, where hidden-session records logged before
-    // the overlays are mounted would survive on the decoy disk) unless the
-    // operator accepts the risk with --accept-persistent-decoy or the config key.
-    // Lower-severity findings (atime, crash-dump channels, sudo logging,
-    // maintenance timers) are always warnings. The check performs no writes, and
-    // its maintenance-timer sub-check applies only on a NixOS host.
-    let accept_persistent_decoy =
-        inputs.options.accept_persistent_decoy || config.accept_persistent_decoy;
-    registry.add_check(Box::new(DecoyPersistenceCheck::new(
-        accept_persistent_decoy,
-        config_layer.is_some(),
+    // the overlays are mounted would survive on the decoy disk, an enabled
+    // auditd, which the decoy starts again after the way back, tuned or
+    // tuned-ppd logging to a file, which they do around each switch, an armed
+    // kdump, whose crash kernel writes the memory of a session that crashed to
+    // the decoy disk, or unattended-upgrades set to install at shutdown, which
+    // activation is to it) unless the operator allows the risk for this run with
+    // --allow-persistent-decoy. Lower-severity findings (atime, a disk
+    // core_pattern or one to a handler other than systemd-coredump, a
+    // systemd-coredump that keeps cores or starts a unit for each crash,
+    // pstore records, firewalld logging to a file, ABRT in use, sudo logging,
+    // sssd in use, maintenance timers, unattended-upgrades installing only in
+    // a hidden session) are always warnings. The check performs no writes,
+    // and its maintenance-timer sub-check applies only on a NixOS host. It
+    // reads what hidden sessions see through the root overlay's upper, and
+    // follows no link onto the hidden volume when it reads the decoy's units.
+    registry.add_check(Box::new(
+        DecoyPersistenceCheck::new(inputs.options.allow_persistent_decoy, layered)
+            .with_upper(layout.upper())
+            .with_hidden_root(hidden_root.clone()),
+    ));
+
+    // Refuses while anything on the decoy may run updatedb (plocate, mlocate,
+    // findutils, NixOS's update-locatedb) without a person typing it: a unit
+    // that names it and is not masked, a cron or at job, a run now, or what
+    // NAILS cannot read. A run while the volume is mounted on the decoy
+    // writes the name of every file on it into the locate database on the
+    // decoy disk. No flag lifts this refusal. Read-only.
+    registry.add_check(Box::new(LocateDatabaseCheck::new(
+        hidden_root.clone(),
+        layered,
+    )));
+
+    // Warns (never fails) when a decoy that is not NixOS holds what a Nix
+    // install leaves behind: /nix, the daemon's units, the build users and
+    // group, the shell hooks, Nix's files in a home. There Nix belongs inside
+    // the hidden session, where everything it writes lands on the hidden
+    // volume. Skipped inside a hidden session, whose `/` shows its own files.
+    // Read-only.
+    registry.add_check(Box::new(DecoyNixTraceCheck::new(
+        hidden_root.clone(),
+        layered,
     )));
 
     // Refuses a decoy with a pending offline (offline-update) system update
     // staged: once the overlays are mounted the decoy's updater would apply it
-    // inside the hidden session and reboot into it. Read-only.
-    registry.add_check(Box::new(OfflineUpdateCheck::new(
-        paths.root.clone(),
-        layout.upper(),
-    )));
+    // inside the hidden session and reboot into it. Read-only. The `discard`
+    // it names for a marker in the upper takes --allow-decoy-storage when the
+    // run does.
+    registry.add_check(Box::new(
+        OfflineUpdateCheck::new(paths.root.clone(), layout.upper())
+            .allowing_decoy_storage(inputs.options.allow_decoy_storage),
+    ));
+
+    // Warns (never fails) when a hidden session deleted or replaced the running
+    // kernel's module tree or its index in the upper (a kernel update in a
+    // hidden session does), or the decoy itself lacks the tree. The `discard`
+    // its fix names takes --allow-decoy-storage when the run does. Read-only.
+    registry.add_check(Box::new(
+        crate::session::checks::KernelModulesCheck::new(
+            paths.root.clone(),
+            layout.upper(),
+            crate::session::kernel_modules::running_release(),
+        )
+        .allowing_decoy_storage(inputs.options.allow_decoy_storage),
+    ));
+
+    // Warns (never fails) when hidden sessions' package database no longer
+    // follows the decoy's: the decoy installed, updated or removed packages
+    // their own copy of dpkg's or rpm's record does not know, or pacman would
+    // list a package twice there. It reads the decoy's database only as root,
+    // without changing its access time. Read-only.
+    registry.add_check(Box::new(
+        crate::session::package_drift::PackageDriftCheck::new(
+            paths.root.clone(),
+            hidden_root.clone(),
+        )
+        .allowing_decoy_storage(inputs.options.allow_decoy_storage),
+    ));
 
     // Warns (never fails) about the residue channels the catalog probes by path
     // (LVM metadata archives, udisks2 state, session-time stamps): each finding
@@ -324,13 +524,18 @@ pub fn build_registry<F: Filesystem>(
         None => InheritedAutostartCheck::disabled(),
     }));
 
-    // Warns (never fails) when the operator's shell flushes command history to
-    // disk after every command (zsh INC_APPEND_HISTORY/SHARE_HISTORY, bash
-    // `history -a` in PROMPT_COMMAND): such a shell has already written the
-    // activation commands to disk before the pre-teardown shell kill can prevent
-    // it. Degrades to a skipped Pass when no operator could be resolved.
-    registry.add_check(Box::new(match inputs.operator.as_ref() {
-        Some(operator) => IncrementalHistoryFlushCheck::new(operator.home().to_path_buf()),
+    // Warns (never fails) when the shell the command was typed into, else the
+    // operator's login shell, writes each command line to its history file as
+    // it runs (bash `history -a` or `history -w` in PROMPT_COMMAND, fish
+    // outside private mode), or is a zsh, whose startup files it does not
+    // read: it has written the decoy commands before activation kills it.
+    // Degrades to a skipped Pass when no shell could be found.
+    let shell = inputs
+        .typed_shell
+        .clone()
+        .or_else(|| inputs.operator.as_ref().map(InspectedShell::login));
+    registry.add_check(Box::new(match shell {
+        Some(shell) => IncrementalHistoryFlushCheck::new(shell),
         None => IncrementalHistoryFlushCheck::disabled(),
     }));
 
@@ -340,7 +545,7 @@ pub fn build_registry<F: Filesystem>(
 }
 
 /// The typed event outcome of a check result, for the progress event stream.
-fn check_outcome(result: &crate::preflight::CheckResult) -> nails_api::CheckOutcome {
+pub(crate) fn check_outcome(result: &crate::preflight::CheckResult) -> nails_api::CheckOutcome {
     use crate::preflight::CheckResult;
     use nails_api::CheckOutcome;
     match result {
@@ -354,14 +559,24 @@ fn check_outcome(result: &crate::preflight::CheckResult) -> nails_api::CheckOutc
 impl<F: Filesystem> NailsManager<F> {
     /// Build the pre-flight registry for this manager's current inputs.
     ///
-    /// Assembles the [`RegistryInputs`] from `options` and the manager's
-    /// configuration, builder and current state, then delegates to
-    /// [`build_registry`]. Activation runs the result through
+    /// Assembles the [`RegistryInputs`] from `options`, the manager's
+    /// configuration, builder and current state, the running systemd's version,
+    /// and what the loaded SELinux policy makes of the processes systemd and
+    /// udev start from NAILS's copy in `/run` where the copies take the label
+    /// of the system's programs, then delegates to [`build_registry`].
+    /// Activation runs the result through
     /// [`run_preflight_checks`](Self::run_preflight_checks); the `nails check`
-    /// command builds the same registry and runs it itself. Routing both through
-    /// this one function, with the options their flags give, is what keeps
-    /// their check lists identical.
+    /// command builds the same registry and runs it itself. Routing both
+    /// through this one function, with the options their flags give, is what
+    /// keeps their check lists identical.
     pub fn preflight_registry(&self, options: &PreflightOptions) -> Result<PreFlightRegistry<F>> {
+        // The state file, the discovery and most checks look the hidden root
+        // up. Where that would mount an automount point that nothing is
+        // mounted on yet, none of them runs, so that nothing mounts the
+        // point: the attach gate refuses the root, naming the point, and the
+        // error says to mount it.
+        self.hidden_root_looked_up()?;
+
         // The build-target check only reads the flake layout; nothing validates
         // a flake out of band any more.
         let flake_target_already_validated = false;
@@ -370,6 +585,9 @@ impl<F: Filesystem> NailsManager<F> {
             .as_ref()
             .and_then(|builder| builder.flake_dir().map(|path| path.to_path_buf()));
 
+        // Resolve the operator best-effort so the inherited-autostart check can
+        // inspect the decoy state; an unresolved operator simply skips it.
+        let operator = crate::TargetUser::resolve_with(self.runtime_env()).ok();
         let inputs = RegistryInputs {
             options: options.clone(),
             current_state: self.current_state()?,
@@ -378,11 +596,23 @@ impl<F: Filesystem> NailsManager<F> {
             // The same platform-driven discovery activation used to pick the
             // builder, so the build-target check reports that very target.
             discovered_target: self.discover_host_target(options.overlay_only)?,
-            // Resolve the operator best-effort so the inherited-autostart check
-            // can inspect the decoy state; an unresolved operator simply skips it.
-            operator: crate::TargetUser::resolve_with(self.runtime_env()).ok(),
+            typed_shell: crate::preflight::InspectedShell::typed(operator.as_ref()),
+            operator,
             caller_path: self.runtime_env().path.clone(),
             host_profile: self.host_profile().cloned(),
+            // An unreadable version fails the systemd-version check.
+            systemd_version: crate::session::systemd::running_version(
+                &crate::process::RealProcessRunner,
+            ),
+            // What the loaded policy makes of the processes systemd and udev
+            // start from the copy in /run, where the copies take the label of
+            // the system's programs: asked of the running kernel's selinuxfs,
+            // nothing where no policy is loaded or SELinux does not run.
+            unit_domains: crate::preflight::UnitDomains::of_host(
+                crate::session::program_label::for_host(self.host_profile()).is_some(),
+                self.config.session_mounts.read_only,
+                self.selinux,
+            ),
         };
 
         // The host's config layer contributes its own checks; it is `Some` only
@@ -392,22 +622,56 @@ impl<F: Filesystem> NailsManager<F> {
         build_registry(&self.filesystem, &self.config, &inputs, layer.as_deref())
     }
 
+    /// Whether the hidden root and the state file may be looked up, as the
+    /// automount guard tells by the running system's mount table.
+    ///
+    /// # Errors
+    ///
+    /// [`NailsError::NotLookedUp`] where a lookup of either would mount an
+    /// automount point that nothing is mounted on yet. Without the mount
+    /// table the checks run, and those that read through the guard say
+    /// they cannot tell; a lookup on the way that fails is left to the
+    /// readers of the root and the state file, which name it.
+    fn hidden_root_looked_up(&self) -> Result<()> {
+        use crate::error::Skip;
+        use crate::filesystem::automount::{Lookup, Snapshot};
+        let snapshot = Snapshot::read(&self.filesystem, Path::new("/"));
+        for path in [&self.config.hidden_volume_root, &self.state_file_path] {
+            match snapshot.check(&self.filesystem, path, Lookup::Enters { follow: true }) {
+                Err(error)
+                    if matches!(error.not_looked_up(), Some((_, Skip::Automount { .. }))) =>
+                {
+                    return Err(error);
+                }
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+
     /// Run every pre-flight check of the registry `options` give, logging each
     /// result, and refuse with [`NailsError::PreFlightCheckFailed`] when any
     /// fails. Creates an empty state file when all pass.
     ///
     /// Activation passes [`EnterOptions::preflight`](super::EnterOptions::preflight).
-    /// The registry is read-only whatever `options.read_only` says: a refused
-    /// activation must leave nothing on the hidden volume, and the entry
-    /// creates the root overlay's directories itself once every check passed.
+    /// The registry keeps `read_only` on whatever `options.read_only` says: a
+    /// refused activation must leave nothing on the hidden volume, and the
+    /// entry creates the root overlay's directories itself once every check
+    /// passed.
     pub fn run_preflight_checks(&self, options: &PreflightOptions) -> Result<()> {
         let registry = self.preflight_registry(&PreflightOptions {
             read_only: true,
             ..options.clone()
         })?;
 
-        // Run all checks (always get full results for display)
-        let (results, all_passed) = registry.run_all_detailed(&self.filesystem);
+        // Run all checks (always get full results for display). A caller
+        // watching the typed event stream sees each check the moment it ends,
+        // in execution order; with no event reporter installed this is a no-op
+        // and the tracing lines below are the only record.
+        let (results, all_passed) =
+            registry.run_all_detailed_with(&self.filesystem, |name, result| {
+                crate::reporter::progress::check(name, check_outcome(result), result.message());
+            });
 
         // Report each check and collect failures, as tracing events only: the
         // core never prints check results itself. A warning is the one result
@@ -418,10 +682,6 @@ impl<F: Filesystem> NailsManager<F> {
         let mut failed_checks: crate::error::PreFlightFailures = Vec::new();
 
         for (name, result) in &results {
-            // A caller watching the typed event stream sees each check as it is
-            // reported, in execution order; with no event reporter installed
-            // this is a no-op and the tracing lines below are the only record.
-            crate::reporter::progress::check(name, check_outcome(result), result.message());
             match result {
                 crate::preflight::CheckResult::Pass(msg) => {
                     tracing::debug!(check = %name, result = "pass", msg = %msg, "Preflight check passed");
@@ -432,6 +692,7 @@ impl<F: Filesystem> NailsManager<F> {
                 crate::preflight::CheckResult::Fail {
                     message,
                     remediation,
+                    ..
                 } => {
                     tracing::debug!(check = %name, result = "fail", msg = %message, "Preflight check failed");
                     failed_checks.push((name.clone(), message.clone(), remediation.clone()));
@@ -450,66 +711,6 @@ impl<F: Filesystem> NailsManager<F> {
             Ok(())
         } else {
             Err(crate::NailsError::PreFlightCheckFailed(failed_checks))
-        }
-    }
-
-    /// Refuse the decoy's own `/etc/nixos` flake as the build target, as the
-    /// `nixos-build-target` check does, also under `--no-preflight`: a hidden
-    /// system built from it would lack the hidden module, and an entry
-    /// without a build would quietly run the decoy's own system.
-    pub fn refuse_decoy_flake(&self, overlay_only: bool) -> Result<()> {
-        use crate::preflight::CheckResult;
-        let Ok(crate::platform::HostTarget::DecoyFlake {
-            dir,
-            hidden_volume_root,
-        }) = self.discover_host_target(overlay_only)
-        else {
-            return Ok(());
-        };
-        use crate::preflight::checks::nixos_build_target::decoy_flake_refusal;
-        let hidden = crate::platform::hidden_flake(&self.filesystem, &hidden_volume_root);
-        match decoy_flake_refusal(&dir, &hidden_volume_root, hidden) {
-            CheckResult::Fail {
-                message,
-                remediation,
-            } => Err(NailsError::PreFlightCheckFailed(vec![(
-                "nixos-build-target".to_string(),
-                message,
-                remediation,
-            )])),
-            _ => Ok(()),
-        }
-    }
-
-    /// Run `backend-entries` alone, as activation does under `--no-preflight`:
-    /// a decoy fstab or crypttab entry that opens the hidden volume refuses
-    /// activation whatever the flags say. A result is reported as the
-    /// pre-flight run reports one: a warning once, as a tracing event that the
-    /// CLI's subscriber shows, without changing the activation's exit status,
-    /// and a failure in the returned error alone.
-    pub fn run_backend_entries_check(&self) -> Result<()> {
-        use crate::preflight::{CheckResult, PreFlightCheck};
-        let check = crate::preflight::checks::BackendEntriesCheck::new(
-            self.config.hidden_volume_root.clone(),
-        );
-        let name = PreFlightCheck::<F>::name(&check).to_string();
-        match check.run(&self.filesystem)? {
-            CheckResult::Fail {
-                message,
-                remediation,
-            } => {
-                tracing::debug!(check = %name, result = "fail", msg = %message, "Preflight check failed");
-                Err(NailsError::PreFlightCheckFailed(vec![(
-                    name,
-                    message,
-                    remediation,
-                )]))
-            }
-            CheckResult::Warn(message) => {
-                tracing::warn!("{name}: {message}");
-                Ok(())
-            }
-            CheckResult::Pass(_) | CheckResult::Skipped(_) => Ok(()),
         }
     }
 

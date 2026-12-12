@@ -28,20 +28,53 @@ from pathlib import Path
 
 FILTERS: dict[str, re.Pattern[str]] = {
     # Everything cargo reads, plus the files that decide how the Rust jobs run.
+    # Every crate of the root workspace lives in a nails-*/ directory, so a new
+    # crate runs the Rust jobs without an edit here; ci/tests checks each member
+    # of the root Cargo.toml against this pattern.
     "rust": re.compile(
-        r"^(nails-base/|nails-cli/|nails-core/|nails-forensics/|nails-platform/|nails-session/|nails-teardown/|benches/|\.cargo/|\.config/nextest\.toml$"
+        r"^(nails-[^/]+/|benches/|\.cargo/|\.config/(nextest|coverage)\.toml$"
         r"|Cargo\.(toml|lock)$|rust-toolchain\.toml$|(clippy|rustfmt)\.toml$"
         r"|justfile$|scripts/check-[^/]+\.sh$)"
+    ),
+    # The files outside the crates that the Rust tests read: the copy-lint
+    # rules, the README's configuration examples, the JSON schemas of the
+    # machine interface, the files the tests keep in step with the code (the
+    # man page, the CLI and configuration references, the help capture and the
+    # residue tables), the docs whose headings the residue catalog links to,
+    # the VM tests and fixtures under nix/e2e-tests/ that they read, and the
+    # facts the distribution probes recorded, which the lsm-status tests
+    # judge, the kexec harness's attack table, which names the invariant ids
+    # nails-init's tests check against it, its cells, whose command line
+    # nails-fence's tests check against its own, and its configuration
+    # writer, whose optional dm-crypt words nails-fence's tests check against
+    # its own. A change to one runs the rust job, which runs every test of the
+    # workspace. A test that reads another file from outside the crates adds
+    # its path here.
+    "testdata": re.compile(
+        r"^(copy-lint\.toml|README\.md|nails\.1"
+        r"|docs/(cli|configuration|decoy-requirements|operator-guide|threat-model)\.md"
+        r"|docs/assets/screenshots/help\.txt|nix/e2e-tests/fixtures/indicators\.json"
+        r"|nix/distro-tests/probe/[^/]+\.json"
+        r"|nix/kexec-tests/py/nails_kexec/(attacks|conf)\.py|nix/kexec-tests/cells\.json)$"
+        r"|^(docs/schemas|nix/e2e-tests/tests|nix/e2e-tests/fixtures/configs)/"
     ),
     # The fuzz crate, a workspace of its own: the lint job checks its lock and
     # its formatting.
     "fuzz": re.compile(r"^fuzz/"),
-    # The dependency graph and its policy; the advisory check gates on these.
-    "deps": re.compile(r"^(Cargo\.lock|deny\.toml|(.+/)?Cargo\.toml)$"),
+    # The side workspaces, setup/ and gui/, each a Cargo workspace of its own
+    # outside the root one: the lint job checks their formatting and clippy,
+    # and the side-tests job runs their tests.
+    "side": re.compile(r"^(setup|gui)/"),
+    # The dependency graphs and their cargo-deny policies, the root workspace's
+    # and the gui/ workspace's; the advisory check gates on these.
+    "deps": re.compile(r"^((gui/)?(Cargo\.lock|deny\.toml)|(.+/)?Cargo\.toml)$"),
     # The flake and what it evaluates besides the Rust sources.
     "nix": re.compile(r"^(flake\.(nix|lock)$|nix/|\.github/actions/setup-nix/)|\.nix$"),
-    # The CI tooling: workflows, composite actions, the ci package, scripts.
-    "workflows": re.compile(r"^(\.github/|ci/|scripts/|pyproject\.toml$)|\.sh$"),
+    # The CI tooling: workflows, composite actions, the ci package, scripts,
+    # and the justfile, whose fuzz-target stub scripts/tests checks.
+    "workflows": re.compile(
+        r"^(\.github/|ci/|scripts/|pyproject\.toml$|justfile$)|\.sh$"
+    ),
     # The Markdown docs and the checker that lints them.
     "docs": re.compile(r"\.md$|^scripts/docs-check\.sh$"),
     # What the release SBOM is made from and what makes it: the manifests and

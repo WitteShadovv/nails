@@ -8,7 +8,8 @@ This guide documents the security validation mechanisms that are actually in use
 
 The primary CI workflow performs:
 
-- the dependency policy over the shipped dependency graph (`just deny`): bans, licenses and sources on every run; RustSec advisories and the `deny.toml` ignore expiry check when `Cargo.toml`, `Cargo.lock` or `deny.toml` change
+- the dependency policy over the shipped dependency graph (`just deny`), and over the graph of the `gui/` workspace against its own `gui/deny.toml`: bans, licenses and sources on every run; RustSec advisories and the ignore expiry check of both policies when a `Cargo.toml`, a `Cargo.lock` or a `deny.toml` of either workspace changes
+- the cargo-vet audit gate over the `gui/` workspace (`just vet gui`): every third-party crate of its graph needs an audit or a recorded exemption
 - the test suite with an enforced line-coverage threshold, the doctests and the privileged real-overlayfs tests, which support security-sensitive change control
 - the canonical Nix build of `.#nails-release` with an archive smoke test
 - the release SBOM and the VEX document, written and checked by `sbom.yml` as a release writes and checks them, on every push to `main` and on pull requests that change what they are made from; nothing is attested there
@@ -18,7 +19,7 @@ The primary CI workflow performs:
 The scheduled workflow never gates a merge. It runs:
 
 - the dependency policy over every target and dev-dependency (`just deny-full`)
-- the `deny.toml` ignore expiry check
+- the ignore expiry check of `deny.toml` and `gui/deny.toml`
 - two from-source builds of `.#nails-release` on fresh runners, compared byte for byte (`reproducibility.yml`)
 
 ### Weekly and on every push to main (`.github/workflows/scorecard.yml`)
@@ -89,7 +90,9 @@ grype sbom:sbom.cdx.json --vex musl.openvex.json
 
 Both recipes take the checks to run, for example `just deny advisories`.
 
-In CI, bans, licenses and sources are checked on every run. Advisories are checked when `Cargo.toml`, `Cargo.lock` or `deny.toml` change, and on manual runs. Advisory results follow the RustSec database rather than the change under review, so a newly published advisory does not turn unrelated pull requests or `main` red; the weekly full-graph scan reports it instead. Crates that never ship, such as wasm-only crates or benchmark dependencies, are outside the merge gate and covered only by that scan.
+The `gui/` workspace, where the graphical interface will be built, is a Cargo workspace of its own with a policy of its own, `gui/deny.toml`: the rules of `deny.toml` applied to its graph. Both recipes check it after `deny.toml`, at the same scope. The workspace has no third-party crate yet, so the policy allows no licence and ignores no advisory; a licence, an exception or an ignore that a crate of the interface needs goes into `gui/deny.toml`, with its reason, in the change that brings the crate in.
+
+In CI, bans, licenses and sources are checked on every run. Advisories are checked when a `Cargo.toml`, `Cargo.lock`, `gui/Cargo.lock`, `deny.toml` or `gui/deny.toml` changes, and on manual runs. Advisory results follow the RustSec database rather than the change under review, so a newly published advisory does not turn unrelated pull requests or `main` red; the weekly full-graph scan reports it instead. Crates that never ship, such as wasm-only crates or benchmark dependencies, are outside the merge gate and covered only by that scan.
 
 ### Ignoring an advisory
 
@@ -103,7 +106,17 @@ ignore = [
 ]
 ```
 
-`ci/deny_ignores.py` fails when an ignore has no expiry, a malformed one, one that has passed, or one more than 180 days ahead. It runs in CI next to the advisory check, weekly in `scheduled.yml`, and as a pre-commit hook whenever `deny.toml` changes.
+`ci/deny_ignores.py` fails when an ignore has no expiry, a malformed one, one that has passed, or one more than 180 days ahead. It checks `deny.toml` and `gui/deny.toml`, or the files named with `--config`, and runs in CI next to the advisory check, weekly in `scheduled.yml`, and as a pre-commit hook whenever either file changes.
+
+### Audits
+
+cargo-vet records, under `supply-chain/`, why each third-party crate in the main workspace is trusted: an audit imported from a public audit set (the Bytecode Alliance, Mozilla, Google, Embark, ISRG and Zcash sets named in `supply-chain/config.toml`) or an exemption for a version that nobody has audited yet. `just vet` runs `cargo vet --locked`, which checks against the committed `supply-chain/imports.lock` and so never changes with an upstream audit update. The `vet.yml` lane runs it on pull requests that change the dependency graph; it reports and never blocks a merge.
+
+A new or updated dependency that no audit covers turns that lane red. Run `cargo vet` to see what is missing, then either review the crate and record it with `cargo vet certify`, or record an exemption with `cargo vet add-exemption`.
+
+The `gui/` workspace keeps a store of its own, `gui/supply-chain/`, which imports the same public audit sets, and `just vet gui` checks its graph against it. There the check is a gate: the `gui-vet` job of `ci.yml` fails a pull request that brings in a crate that no audit or exemption covers, so the dependency graph of the window's toolkit cannot land unvetted. One crate of it is a copy, vetted as the published version plus a checked patch: `gui/patches/i-slint-backend-winit` is Slint's winit backend 1.18.1 with the project's patch (see `gui/Cargo.toml`). cargo-vet audits it as 1.18.1, which only says what it is called, so `just vet gui` also builds the `gui-patches` flake check: it fetches the crate crates.io publishes by the checksum in `gui/patches/i-slint-backend-winit.sha256`, applies `gui/patches/i-slint-backend-winit.patch` and fails unless the result is the copy byte for byte. Most of that graph, the Slint toolkit and the crates it brings, is covered by no imported audit; each such crate has an exemption, at its locked version or at the version an imported delta audit starts from, with a note that says it is not audited and where a build of the window compiles it: in the window, at build time only, or in the tests only, through which of the window's dependencies, or for no Linux build at all (a crate built only for another system, or one in the lock only as an optional dependency that no feature the window uses turns on). cargo-vet checks the graph of every target, so those need an exemption too. A new version of one needs an audit or a new exemption. Record what a new crate needs as above, with `--manifest-path gui/Cargo.toml`. The `setup/` workspace is not vetted yet.
+
+Importing another audit set, a new `[imports]` entry in `supply-chain/config.toml` or `gui/supply-chain/config.toml`, also needs that repository's license and copyright holder added to the `imports.lock` annotation in `REUSE.toml`, which covers both stores. cargo-vet copies audit records from the set into `imports.lock`, and they stay under the license of the repository that publishes them.
 
 ### Run locally
 
@@ -112,6 +125,8 @@ The tools come from the flake dev shell:
 ```bash
 nix develop -c just deny        # the merge gate
 nix develop -c just deny-full   # the weekly full-graph scan
+nix develop -c just vet         # the cargo-vet audit check
+nix develop -c just vet gui     # the cargo-vet gate over gui/
 python3 ci/deny_ignores.py
 ```
 
@@ -153,10 +168,12 @@ cargo nextest run --no-fail-fast --status-level all
 cargo llvm-cov --all-features --workspace --all-targets --cobertura --output-path ./coverage/cobertura.xml
 ```
 
-CI enforces a single line-coverage floor over production code, defined once in
-`.config/coverage.toml` and read by `just coverage`. The in-memory filesystem
-mock, the shared test fixtures and every test file are excluded, so the figure
-measures only code that ships.
+CI enforces a line-coverage floor over production code, defined once in
+`.config/coverage.toml` and read by `just coverage`; the `gui/` workspace has a
+floor of its own in `gui/.config/coverage.toml`, read by `just coverage gui`.
+Every test file is excluded, and in the main workspace the in-memory filesystem
+mock and the shared test fixtures too, so the figure measures only code that
+ships.
 
 ## Public release behavior
 

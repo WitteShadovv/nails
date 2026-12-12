@@ -55,7 +55,7 @@ Options:
 STEPS:
   1. In an active hidden session:     nails rehearse plant
   2. Deactivate as usual, then on the decoy unlock and mount the hidden volume
-  3. From the decoy, or a later session: nails rehearse scan
+  3. From the decoy, after the power-off: nails rehearse scan
   Then `nails rehearse reset` removes the rehearsal from the hidden volume.
 
 EXAMPLES:
@@ -63,9 +63,10 @@ EXAMPLES:
   nails rehearse plant --user alice   Plant the canary for alice's session
   nails rehearse scan                 Scan the mounted decoy devices
   nails rehearse scan --offline --image decoy.raw
-                                      Scan a disk image instead
+                                      Scan an image of the unlocked decoy
 
 The scan exits 0 when no canary is found, 11 when one is, and 9 when a device
-could not be scanned completely.
+could not be scanned completely or its storage can hide the canary from a raw
+scan (reported not checked).
 
 ----- stderr -----

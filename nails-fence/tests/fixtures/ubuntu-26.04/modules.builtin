@@ -1,0 +1,13 @@
+kernel/arch/x86/events/intel/intel-uncore.ko
+kernel/arch/x86/platform/intel/iosf_mbi.ko
+kernel/kernel/trace/rv/wwnr.ko
+kernel/mm/zsmalloc.ko
+kernel/fs/binfmt_script.ko
+kernel/fs/mbcache.ko
+kernel/fs/configfs/configfs.ko
+kernel/fs/ext4/ext4.ko
+kernel/fs/jbd2/jbd2.ko
+kernel/fs/squashfs/squashfs.ko
+kernel/block/bsg.ko
+kernel/drivers/char/tpm/tpm.ko
+kernel/drivers/scsi/sg.ko

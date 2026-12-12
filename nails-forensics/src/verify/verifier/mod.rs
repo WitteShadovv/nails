@@ -8,7 +8,7 @@ use crate::artifacts::{self, ArtifactKind, ArtifactScope, ArtifactSeverity};
 use crate::config::Config;
 use crate::filesystem::ProcessMatch;
 use crate::state::StateFile;
-use crate::{Filesystem, Result};
+use crate::{Filesystem, NailsError, Result};
 use nails_base::preflight::SwapSeverity;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -153,6 +153,10 @@ impl<F: Filesystem> Verifier<F> {
     /// the live-only checks (running processes, the kernel mount table, open
     /// block devices and the host platform scanners) are skipped, because they
     /// describe the machine running `verify`, not the image under inspection.
+    /// `root` is the root of the decoy system: one that does not exist, is not
+    /// a folder or holds no `etc` folder holds nothing to scan, and
+    /// [`run`](Self::run) refuses it with
+    /// [`NailsError::RefusedOfflineRoot`](crate::NailsError::RefusedOfflineRoot).
     pub fn offline_under(mut self, root: PathBuf) -> Self {
         self.context = VerifyContext::Offline { root };
         self
@@ -195,6 +199,36 @@ impl<F: Filesystem> Verifier<F> {
         }
     }
 
+    /// Where the decoy's `path` lies under the offline root, its links followed
+    /// inside the root as the decoy itself follows them: an absolute link in
+    /// the image resolves in the image, never on the machine that runs
+    /// verify ([`Filesystem::resolve_in_root`]). `None` where `path` does not
+    /// resolve inside the root, through a loop of links or where the kernel
+    /// refuses the lookup: the root joined with `path` would follow the
+    /// image's links out of it on this machine, so nothing is read there. On
+    /// the live host, `path` itself. Following a link updates the link's own
+    /// access time on a read-write mount, which the advised read-only mounts
+    /// are not.
+    fn place(&self, path: &Path) -> Option<PathBuf> {
+        match &self.context {
+            VerifyContext::Host => Some(path.to_path_buf()),
+            VerifyContext::Offline { root } => {
+                let inside = self.filesystem.resolve_in_root(root, path)?;
+                Some(root.join(inside.strip_prefix("/").unwrap_or(&inside)))
+            }
+        }
+    }
+
+    /// The text of the decoy's file `path`: under the offline root its links
+    /// followed inside the root, as [`place`](Self::place) follows them, and
+    /// read without updating its access time; on the live host `path` itself.
+    fn read_in_image(&self, path: &Path) -> Result<String> {
+        match &self.context {
+            VerifyContext::Host => self.filesystem.read_file_content(path),
+            VerifyContext::Offline { root } => self.filesystem.read_file_in_root(root, path),
+        }
+    }
+
     /// The hidden volume root from config, when configured and non-empty.
     fn hidden_root(&self) -> Option<&Path> {
         self.config
@@ -212,7 +246,17 @@ impl<F: Filesystem> Verifier<F> {
     /// # Returns
     ///
     /// `VerifyResult` containing all findings and overall status
+    ///
+    /// # Errors
+    ///
+    /// Fails when the offline root holds nothing to scan, which is refused
+    /// before any check runs ([`offline_under`](Self::offline_under)), and
+    /// when a check returns an error.
     pub fn run(&self, deep: bool) -> Result<VerifyResult> {
+        if let VerifyContext::Offline { root } = &self.context {
+            self.refuse_a_root_with_nothing_to_scan(root)?;
+        }
+
         let mut findings = Vec::new();
         let mut config_paths_checked: usize = 0;
         let mut ran: BTreeSet<&'static str> = BTreeSet::new();
@@ -229,12 +273,12 @@ impl<F: Filesystem> Verifier<F> {
         // Live-only checks: these describe the running machine, not an image.
         if !offline {
             // 1. What an entry or a hidden session leaves in /run on the decoy.
-            findings.extend(self.check_session_leftovers(session.as_ref())?);
+            findings.extend(self.check_session_leftovers(session.as_ref()));
             ran.insert("session-leftovers");
         }
 
         // 2. Check for artifact files from the shared registry.
-        findings.extend(self.check_artifact_files(session.as_ref())?);
+        findings.extend(self.check_artifact_files(session.as_ref()));
         ran.insert("artifact-files");
 
         // 2b. The residue catalog's path probes for session residue.
@@ -315,12 +359,21 @@ impl<F: Filesystem> Verifier<F> {
             ScanDepth::Standard
         };
 
+        // What the decoy mounts at a place that holds nothing under the image
+        // root was not read, by this scan nor by the examiner's view.
+        let unmounted = if offline {
+            self.unmounted_areas()
+        } else {
+            Vec::new()
+        };
+
         // 8. The examiner audit of setup traces, offline only. Its findings are
         //    reported apart and never change the status computed above.
         let examiner = match (&self.context, &self.examiner) {
             (VerifyContext::Offline { root }, Some(options)) => {
-                let report = super::examiner::examine(root, options);
+                let mut report = super::examiner::examine(root, options);
                 ran.extend(report.checks_run.iter().copied());
+                report.not_checked.extend(unmounted.iter().cloned());
                 Some(report)
             }
             _ => None,
@@ -329,8 +382,9 @@ impl<F: Filesystem> Verifier<F> {
         let mut areas_not_checked = self.areas_not_checked(deep, journal_searched);
         areas_not_checked.extend(scanner_not_checked);
         areas_not_checked.extend(self.catalog_areas_not_checked(&ran, examiner.is_some()));
-        if let Some(report) = &examiner {
-            areas_not_checked.extend(report.not_checked.iter().cloned());
+        match &examiner {
+            Some(report) => areas_not_checked.extend(report.not_checked.iter().cloned()),
+            None => areas_not_checked.extend(unmounted),
         }
 
         let mut result = if self.config.is_some() {
@@ -385,17 +439,23 @@ impl<F: Filesystem> Verifier<F> {
     /// Run the detected platform's read-only drift scanners, returning their
     /// findings and the areas they could not inspect.
     ///
-    /// The host is detected from the live filesystem; a detection failure (an
-    /// unreadable `/etc/os-release`, say) is not fatal — it simply means no
-    /// platform scanner runs. Scanners are dispatched by platform kind rather
-    /// than through a boxed trait object so this stays free of a `'static` bound
-    /// on the verifier.
+    /// The host is detected from the live filesystem. A detection that fails,
+    /// a host detection refuses (one whose markers NAILS cannot look up among
+    /// them) and a scanner that fails run no scanner, or none to its end, and
+    /// each says so in the areas not checked, so a clean result never hides
+    /// a drift scan that did not run. Scanners are dispatched by platform kind
+    /// rather than through a boxed trait object so this stays free of a
+    /// `'static` bound on the verifier.
     fn run_platform_scanners(&self) -> (Vec<Finding>, Vec<String>) {
         use super::scanners::{ArtifactScanner, DebianPackageDriftScanner, NixOsStateNoteScanner};
         use crate::platform::PlatformKind;
 
-        let Ok(profile) = crate::platform::detect(&self.filesystem) else {
-            return (Vec::new(), Vec::new());
+        let not_run = |why: String| (Vec::new(), vec![format!("platform drift scanners ({why})")]);
+        let profile = match crate::platform::detect(&self.filesystem) {
+            Ok(profile) => profile,
+            Err(error) => {
+                return not_run(format!("not run: the host could not be detected: {error}"));
+            }
         };
 
         let rebase = |path: &Path| self.rebase(path);
@@ -408,25 +468,86 @@ impl<F: Filesystem> Verifier<F> {
         let result = match profile.kind {
             PlatformKind::NixOs => scan(&NixOsStateNoteScanner),
             PlatformKind::Fhs => scan(&DebianPackageDriftScanner),
-            PlatformKind::Unsupported => return (findings, not_checked),
+            PlatformKind::Unsupported => {
+                let why = profile
+                    .unsupported_reason
+                    .unwrap_or_else(|| "the host is not one NAILS supports".to_string());
+                return not_run(format!("not run on a host NAILS refuses: {why}"));
+            }
         };
-        if let Ok(outcome) = result {
-            findings.extend(outcome.findings);
-            not_checked.extend(outcome.not_checked);
+        match result {
+            Ok(outcome) => {
+                findings.extend(outcome.findings);
+                not_checked.extend(outcome.not_checked);
+            }
+            Err(error) => not_checked.push(format!("platform drift scanners (failed: {error})")),
         }
 
         (findings, not_checked)
     }
 }
 
+/// What verify reports where the lookup of `looked_up` failed with `error`,
+/// for another reason than that nothing is there, so that it cannot tell
+/// what `subject` asks (a sentence without its full stop, such as "Could not
+/// tell whether a session plan is left at ..."). The finding has `severity`,
+/// what a hit would have, but at most a warning: nothing was found, and the
+/// critical status keeps meaning that something was. The error follows the
+/// subject, without its path where the subject names that path already. A
+/// lookup the system did not permit asks for sudo, as `check` does: verify
+/// needs no root, and without it root's home and other users' files are
+/// closed to it.
+pub(super) fn untold(
+    severity: Severity,
+    category: &str,
+    subject: &str,
+    looked_up: &Path,
+    error: &NailsError,
+) -> Finding {
+    let severity = match severity {
+        Severity::Critical => Severity::Warn,
+        other => other,
+    };
+    let cause = match error {
+        NailsError::IoError { path, source } if subject.contains(&*path.to_string_lossy()) => {
+            source.to_string()
+        }
+        other => other.to_string(),
+    };
+    let refused = matches!(error, NailsError::PermissionDenied(_))
+        || error.io_kind() == Some(std::io::ErrorKind::PermissionDenied);
+    let guidance = if refused {
+        "Run verify again with sudo".to_string()
+    } else {
+        format!(
+            "Find out why {} cannot be looked up, then run verify again",
+            looked_up.display()
+        )
+    };
+    Finding::new(severity, category, format!("{subject}: {cause}")).with_fix_guidance(guidance)
+}
+
 mod catalog;
 pub use catalog::VERIFY_CHECK_IDS;
 mod config_state;
+mod crypt_open;
+#[cfg(test)]
+mod crypt_open_tests;
 mod deep_scan;
 mod journal_scan;
 #[cfg(test)]
 mod journal_scan_tests;
+#[cfg(test)]
+mod lookup_tests;
+mod offline_root;
+#[cfg(test)]
+mod offline_root_tests;
 mod session;
 #[cfg(test)]
 mod session_tests;
 mod system;
+#[cfg(test)]
+mod time_tests;
+mod unmounted;
+#[cfg(test)]
+mod unmounted_tests;

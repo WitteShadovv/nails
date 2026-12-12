@@ -206,6 +206,18 @@ fn verify_probes_name_verify_checks() {
 }
 
 #[test]
+fn no_reason_verify_lists_as_unchecked_asks_for_the_raw_disk() {
+    // verify lists a row it has no probe for among the areas it did not
+    // check, even after reading the raw disk, so a reason that names
+    // --disk would read as a hint to pass a flag already given.
+    for row in catalog() {
+        if let Probe::None(reason) = row.verify {
+            assert!(!reason.contains("--disk"), "{}: {reason}", row.id);
+        }
+    }
+}
+
+#[test]
 fn doc_anchors_resolve_to_headings() {
     for row in catalog() {
         let (doc, anchor) = row
@@ -257,6 +269,169 @@ fn the_new_research_classes_are_catalogued() {
     ] {
         assert!(class(id).is_some(), "catalog row {id} is missing");
     }
+}
+
+#[test]
+fn the_offline_update_and_domain_rows_say_how_they_are_caught() {
+    // A staged offline update refuses activation through its own check; what
+    // the update would write lands in the upper, so it is no residual channel.
+    let update = class("pending-offline-update").expect("the offline-update row");
+    assert_eq!(update.preflight, Probe::Check("pending-offline-update"));
+    assert!(update.preflight_blocks);
+    assert!(!update.residual);
+    // sssd in use on the decoy only warns, through the decoy-posture check;
+    // the domain controller's records are out of reach, a residual channel.
+    let sssd = class("sssd-domain-records").expect("the sssd row");
+    assert_eq!(sssd.preflight, Probe::Check("decoy-persistence"));
+    assert!(!sssd.preflight_blocks);
+    assert!(sssd.residual);
+    for row in [update, sssd] {
+        assert_eq!(row.kind, ResidueKind::Session, "{}", row.id);
+        assert_eq!(row.platforms, Platforms::ALL, "{}", row.id);
+        assert!(!row.verify.detects(), "{}", row.id);
+    }
+    // They follow the other session rows, ahead of the setup traces.
+    let ids: Vec<&str> = catalog().iter().map(|row| row.id).collect();
+    let first_setup = catalog()
+        .iter()
+        .position(|row| row.kind == ResidueKind::Setup)
+        .expect("setup traces are catalogued");
+    assert_eq!(
+        ids[first_setup - 2..first_setup],
+        ["pending-offline-update", "sssd-domain-records"]
+    );
+    assert!(
+        catalog()[first_setup..]
+            .iter()
+            .all(|row| row.kind == ResidueKind::Setup)
+    );
+}
+
+#[test]
+fn the_unattended_upgrades_rows_say_how_they_are_caught() {
+    // Both are records the decoy's own unattended-upgrades writes at a
+    // switch, each refused by a check of its own: the install at shutdown
+    // by decoy-persistence, which lists it among its fail-closed findings,
+    // and a daily run in progress by unattended-upgrade-run.
+    let install = class("unattended-upgrades-install-on-shutdown").expect("the install row");
+    assert_eq!(install.preflight, Probe::Check("decoy-persistence"));
+    let run = class("unattended-upgrades-run-at-the-switch").expect("the daily-run row");
+    assert_eq!(run.preflight, Probe::Check("unattended-upgrade-run"));
+    for row in [install, run] {
+        assert!(row.preflight_blocks, "{}", row.id);
+        assert!(!row.residual, "{}", row.id);
+        assert_eq!(row.kind, ResidueKind::Session, "{}", row.id);
+        assert_eq!(row.platforms, Platforms::DEBIAN, "{}", row.id);
+        assert_eq!(row.doc_anchor, "decoy-requirements.md#unattended-upgrades");
+        assert!(!row.verify.detects(), "{}", row.id);
+    }
+    let table = super::docs::render_block("fail-closed", "decoy-requirements.md").unwrap();
+    assert!(table.contains(install.title), "{table}");
+    assert!(!table.contains(run.title), "{table}");
+    // Without python3-gi the helper's own lines are only warned of.
+    let polling =
+        class("unattended-upgrades-polling-without-python3-gi").expect("the python3-gi row");
+    assert_eq!(polling.preflight, Probe::Check("decoy-persistence"));
+    assert!(!polling.preflight_blocks);
+    assert!(!polling.residual);
+    assert_eq!(polling.platforms, Platforms::DEBIAN);
+    assert_eq!(
+        polling.doc_anchor,
+        "decoy-requirements.md#unattended-upgrades"
+    );
+    assert!(polling.mitigation.contains("apt install python3-gi"));
+    assert!(!table.contains(polling.title), "{table}");
+}
+
+#[test]
+fn the_tuned_firewalld_and_abrt_rows_say_how_they_are_caught() {
+    // decoy-persistence judges all three on any family: tuned's log file
+    // refuses activation, as a syslog daemon's does, firewalld's and ABRT's
+    // files only warn. verify probes where each writes.
+    let table = super::docs::render_block("fail-closed", "decoy-requirements.md").unwrap();
+    for (id, path, blocks, severity) in [
+        ("tuned-log", "/var/log/tuned", true, ProbeSeverity::Warn),
+        (
+            "firewalld-log",
+            "/var/log/firewalld",
+            false,
+            ProbeSeverity::Info,
+        ),
+        ("abrt-spool", "/var/spool/abrt", false, ProbeSeverity::Warn),
+    ] {
+        let row = class(id).unwrap_or_else(|| panic!("catalog row {id} is missing"));
+        assert_eq!(row.kind, ResidueKind::Session, "{id}");
+        assert_eq!(row.platforms, Platforms::ALL, "{id}");
+        assert_eq!(row.preflight, Probe::Check("decoy-persistence"), "{id}");
+        assert_eq!(row.preflight_blocks, blocks, "{id}");
+        assert!(
+            matches!(row.channel, Channel::Paths(paths) if paths == [path]),
+            "{id}"
+        );
+        assert!(
+            matches!(
+                row.verify,
+                Probe::Paths { paths, severity: found } if paths == [path] && found == severity
+            ),
+            "{id}"
+        );
+        assert_eq!(
+            row.doc_anchor, "decoy-requirements.md#tuned-firewalld-and-abrt",
+            "{id}"
+        );
+        assert!(!row.residual, "{id}");
+        assert_eq!(table.contains(row.title), blocks, "{id}: {table}");
+    }
+}
+
+#[test]
+fn the_journal_socket_row_is_a_residual_channel_no_session_opens() {
+    // What the hidden root sends journald after its journald stopped would
+    // reach a decoy started again on that kernel through the sockets a
+    // soft-reboot keeps open: no check sees it, so it stays listed. Every
+    // session ends in a power-off, so no session opens it.
+    let row = class("journal-socket-carry").expect("the journal-socket-carry row");
+    assert_eq!(row.kind, ResidueKind::Session);
+    assert!(row.residual);
+    assert!(!row.preflight.detects() && !row.verify.detects());
+    assert_eq!(
+        row.doc_anchor,
+        "decoy-requirements.md#what-the-decoy-journal-keeps"
+    );
+    assert!(
+        matches!(row.e2e, E2e::Test("decoy-journal-leak")),
+        "{:?}",
+        row.e2e
+    );
+    assert!(row.mitigation.contains("power-off"), "{}", row.mitigation);
+    assert!(!row.mitigation.contains("way back"), "{}", row.mitigation);
+}
+
+#[test]
+fn the_locate_database_row_says_how_it_is_caught() {
+    // An updatedb that would list the hidden volume refuses activation
+    // through its own check, which no flag lifts; verify notes a database it
+    // finds, which may predate the fix.
+    let row = class("locate-database").expect("the locate-database row");
+    assert_eq!(row.kind, ResidueKind::Session);
+    assert_eq!(row.platforms, Platforms::ALL);
+    assert_eq!(row.preflight, Probe::Check("locate-database"));
+    assert!(row.preflight_blocks);
+    let databases: &[&str] = &[
+        "/var/lib/plocate/plocate.db",
+        "/var/lib/mlocate/mlocate.db",
+        "/var/cache/locatedb",
+    ];
+    assert_eq!(row.channel, Channel::Paths(databases));
+    assert_eq!(
+        row.verify,
+        Probe::Paths {
+            paths: databases,
+            severity: ProbeSeverity::Info,
+        }
+    );
+    assert_eq!(row.doc_anchor, "decoy-requirements.md#the-locate-database");
+    assert!(!row.residual);
 }
 
 #[test]
@@ -413,17 +588,17 @@ mod platforms {
             assert!(!reaches("grubenv-boot-success", other), "{other:?}");
         }
 
-        // chrony, Plymouth's boot log and snapper belong to the FHS families,
-        // not to NixOS.
-        for id in ["chrony-drift", "plymouth-boot-log", "snapper-timeline"] {
-            for fhs in [debian, fedora, arch] {
-                assert!(reaches(id, fhs), "{id} on {fhs:?}");
-            }
-            assert!(!reaches(id, nixos), "{id} on NixOS");
-        }
-
-        // The copy-on-write and NetworkManager classes span every family.
-        for id in ["btrfs-cow-history", "networkmanager-connection-records"] {
+        // chrony, Plymouth and snapper run on any family, NixOS included
+        // (services.chrony, boot.plymouth, services.snapper), and a path probe
+        // finds nothing where they never ran, so they span every family, as do
+        // the copy-on-write and NetworkManager classes.
+        for id in [
+            "chrony-drift",
+            "plymouth-boot-log",
+            "snapper-timeline",
+            "btrfs-cow-history",
+            "networkmanager-connection-records",
+        ] {
             for h in [nixos, debian, fedora, arch] {
                 assert!(reaches(id, h), "{id} on {h:?}");
             }
@@ -465,5 +640,79 @@ fn generated_doc_tables_match_the_catalog() {
             "docs/{doc} has drifted from the residue catalog. Regenerate it with \
              `REGENERATE_CATALOG_DOCS=1 cargo test -p nails-forensics residue_catalog`"
         );
+    }
+}
+
+/// Only `Probe::None` detects nothing, so the detector invariant above sees a
+/// row whose both probes are `None` and no other.
+#[test]
+fn only_a_none_probe_detects_nothing() {
+    assert!(!Probe::None("no probe point sees it").detects());
+    assert!(Probe::Check("examiner-disk").detects());
+    assert!(
+        Probe::Paths {
+            paths: &["/var/log/x"],
+            severity: ProbeSeverity::Warn,
+        }
+        .detects()
+    );
+}
+
+/// `covered_by_verify_check` yields every row whose verify probe is the named
+/// check, in catalog order, and nothing for a name no row uses.
+#[test]
+fn covered_by_verify_check_yields_the_rows_of_that_check() {
+    let ids: Vec<&str> = covered_by_verify_check("examiner-disk")
+        .map(|row| row.id)
+        .collect();
+    let expected: Vec<&str> = CATALOG
+        .iter()
+        .filter(|row| row.verify == Probe::Check("examiner-disk"))
+        .map(|row| row.id)
+        .collect();
+    assert!(expected.len() >= 2, "{expected:?}");
+    assert_eq!(ids, expected);
+    assert_eq!(covered_by_verify_check("no-such-check").count(), 0);
+}
+
+/// A path probe tells what is there, nothing, and a path it cannot look up:
+/// a lookup that fails for another reason than that nothing is there was
+/// taken for no hit, so a probe could report nothing about a path it never
+/// saw. A directory it cannot list still counts as one without entries.
+#[test]
+fn a_path_probe_tells_a_path_it_cannot_look_up_from_one_that_holds_nothing() {
+    use crate::MockFilesystem;
+    use crate::filesystem::PathKind;
+    let fs = MockFilesystem::new();
+    fs.mock_add_file("/probe/file", "x");
+    fs.mock_set_path_type("/probe/empty", PathKind::Dir);
+    fs.mock_set_path_type("/probe/full", PathKind::Dir);
+    fs.mock_set_directory_contents(
+        Path::new("/probe/full"),
+        vec![PathBuf::from("/probe/full/a")],
+    );
+    fs.mock_set_path_type("/probe/unlistable", PathKind::Dir);
+    fs.mock_set_unreadable_dir("/probe/unlistable");
+    fs.mock_set_lookup_error("/probe/denied", std::io::ErrorKind::PermissionDenied);
+
+    let probe = |path: &str| path_probe_hit(&fs, Path::new(path));
+    for path in ["/probe/file", "/probe/full"] {
+        assert!(matches!(probe(path), ProbeHit::Hit), "{path}");
+    }
+    for path in ["/probe/missing", "/probe/empty", "/probe/unlistable"] {
+        assert!(matches!(probe(path), ProbeHit::NoHit), "{path}");
+    }
+    for path in ["/probe/denied", "/probe/denied/below"] {
+        match probe(path) {
+            ProbeHit::CannotTell(error) => {
+                assert_eq!(
+                    error.io_kind(),
+                    Some(std::io::ErrorKind::PermissionDenied),
+                    "{path}"
+                );
+                assert!(error.to_string().starts_with(path), "{error}");
+            }
+            other => panic!("{path}: {other:?}"),
+        }
     }
 }

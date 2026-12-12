@@ -6,12 +6,32 @@
 //! them on the distributions and layouts named in each test.
 
 use super::*;
-use crate::crypttab::parse_crypttab;
 use crate::filesystem::mountinfo::{parse_mountinfo, top_mount_at};
-use crate::fstab::parse_fstab;
+use crate::filesystem::{Filesystem, MockFilesystem};
 use std::path::Path;
 
-/// One scene: the inputs of the judge, built up in the test.
+#[path = "extra_tests.rs"]
+mod extra;
+#[path = "member_lines_tests.rs"]
+mod member_lines;
+#[path = "own_lines_tests.rs"]
+mod own_lines;
+#[path = "path_lines_tests.rs"]
+mod path_lines;
+#[path = "plain_lines_tests.rs"]
+mod plain_lines;
+#[path = "reach_tests.rs"]
+mod reach;
+#[path = "root_place_tests.rs"]
+mod root_place;
+#[path = "stored_in_tests.rs"]
+mod stored_in;
+#[path = "write_options_tests.rs"]
+mod write_options;
+
+/// One scene: the inputs of the judge, built up in the test. The paths the
+/// fstab names are read on `files`, which holds no link and no device node
+/// unless the test makes one.
 #[derive(Default)]
 struct World {
     mountinfo: String,
@@ -19,6 +39,7 @@ struct World {
     crypttab: String,
     devices: DeviceMap,
     unreadable: Vec<PathBuf>,
+    files: MockFilesystem,
 }
 
 impl World {
@@ -44,10 +65,31 @@ impl World {
         self
     }
 
+    /// A symbolic link at `link` to `target`, as it is written.
+    fn link(self, link: &str, target: &str) -> Self {
+        self.files
+            .create_symlink(Path::new(target), Path::new(link))
+            .expect("a new link");
+        self
+    }
+
+    /// Nothing is at `path`.
+    fn missing(self, path: &str) -> Self {
+        self.files
+            .mock_set_mount_root_error(path, std::io::ErrorKind::NotFound);
+        self
+    }
+
+    /// A device node at `path`.
+    fn device_node(self, path: &str) -> Self {
+        self.files.mock_set_device_node(path);
+        self
+    }
+
     /// A device `name` with `major:minor` `dev`, found as `/dev/<name>` and,
     /// for a mapping, as `/dev/mapper/<dm name>`.
     fn node(mut self, name: &str, dev: &str, kind: NodeKind, below: &[&str]) -> Self {
-        if let NodeKind::Crypt { name: dm } | NodeKind::Mapper { name: dm } = &kind {
+        if let NodeKind::Crypt { name: dm, .. } | NodeKind::Mapper { name: dm } = &kind {
             self.devices
                 .by_spec
                 .insert(format!("/dev/mapper/{dm}"), name.to_string());
@@ -79,9 +121,17 @@ impl World {
         self.node(name, dev, kind, &[])
     }
 
+    /// A LUKS mapping `dm`, as cryptsetup opens one.
     fn crypt(self, name: &str, dev: &str, dm: &str, below: &[&str]) -> Self {
+        self.crypt_as(name, dev, dm, true, below)
+    }
+
+    /// An encrypting mapping `dm`, a LUKS one when `luks`, and otherwise a
+    /// plain, TrueCrypt or VeraCrypt one.
+    fn crypt_as(self, name: &str, dev: &str, dm: &str, luks: bool, below: &[&str]) -> Self {
         let kind = NodeKind::Crypt {
             name: dm.to_string(),
+            luks,
         };
         self.node(name, dev, kind, below)
     }
@@ -102,12 +152,32 @@ impl World {
         self.loop_file_held(name, dev, file, holder)
     }
 
-    /// A loop device over `file`, held as `holder` says.
+    /// A loop device over `file`, held as `holder` says, whose record names
+    /// a file of its own, which no other loop device and nothing in `files`
+    /// is.
     fn loop_file_held(self, name: &str, dev: &str, file: &str, holder: FileHolder) -> Self {
+        let inode = name.bytes().fold(1_u64, |inode, byte| {
+            inode.wrapping_mul(257).wrapping_add(u64::from(byte))
+        });
+        let id = Some(FileId { device: 0, inode });
+        self.loop_file_as(name, dev, file, holder, id)
+    }
+
+    /// A loop device over `file`, held as `holder` says, whose record names
+    /// the file `id`: `None` where it could not be read.
+    fn loop_file_as(
+        self,
+        name: &str,
+        dev: &str,
+        file: &str,
+        holder: FileHolder,
+        id: Option<FileId>,
+    ) -> Self {
         let kind = NodeKind::Loop {
             file: Some(LoopFile {
                 path: PathBuf::from(file),
                 holder,
+                id,
             }),
         };
         self.node(name, dev, kind, &[])
@@ -121,6 +191,12 @@ impl World {
         self
     }
 
+    /// `spec` leads to no device here, as a missing udev link does.
+    fn forget(mut self, spec: &str) -> Self {
+        self.devices.by_spec.remove(spec);
+        self
+    }
+
     fn btrfs(mut self, members: &[&str]) -> Self {
         self.devices
             .btrfs
@@ -128,21 +204,56 @@ impl World {
         self
     }
 
-    fn judge(&self, root: &str) -> Judgement {
+    /// The filesystem whose mounts show `dev` keeps data on `extra` too.
+    fn extra(mut self, dev: &str, extra: Extra) -> Self {
+        self.devices.extra.insert(dev.to_string(), extra);
+        self
+    }
+
+    /// `ask` of the scene and the mount at `root`.
+    fn ask<T>(&self, root: &str, ask: impl FnOnce(&Scene<'_>, &MountEntry) -> T) -> T {
         let mounts = parse_mountinfo(&self.mountinfo);
-        let fstab = parse_fstab(&self.fstab);
-        let crypttab = parse_crypttab(&self.crypttab);
+        let (fstab, unplain) = read_fstab(&self.fstab);
+        let (crypttab, unplain_crypttab) = read_crypttab(&self.crypttab);
+        let mut paths = paths::read_all(
+            &self.files,
+            &mounts,
+            Path::new("/"),
+            &fstab,
+            &crypttab,
+            &self.devices,
+        );
+        let files = paths::identify(&self.files, Path::new("/"), &mut paths);
         let hidden = top_mount_at(&mounts, Path::new(root)).expect("a mount at the root");
-        judge(
+        ask(
             &Scene {
                 mounts: &mounts,
                 fstab: &fstab,
                 crypttab: &crypttab,
                 devices: &self.devices,
                 unreadable: &self.unreadable,
+                paths: &paths,
+                files: &files,
+                unplain: &unplain,
+                unplain_crypttab: &unplain_crypttab,
             },
             hidden,
         )
+    }
+
+    fn judge(&self, root: &str) -> Judgement {
+        self.ask(root, judge)
+    }
+
+    /// The root's place in a filesystem the decoy uses ([`root_place`]).
+    fn place(&self, root: &str) -> Option<RootPlace> {
+        self.ask(root, |scene, hidden| {
+            root_place(scene, hidden, &judge(scene, hidden))
+        })
+    }
+
+    fn claimed(&self, root: &str) -> BTreeMap<String, Claimed> {
+        self.ask(root, claimed_devices)
     }
 
     fn verdict(&self, root: &str) -> Verdict {
@@ -167,7 +278,7 @@ fn plain_decoy(extra: &str) -> World {
 fn external_veracrypt() -> World {
     plain_decoy("5 1 254:9 / /mnt rw - ext4 /dev/mapper/veracrypt1 rw\n")
         .disk("sdb", "8:16")
-        .crypt("dm-9", "254:9", "veracrypt1", &["sdb"])
+        .crypt_as("dm-9", "254:9", "veracrypt1", false, &["sdb"])
 }
 
 // ---------------------------------------------------------------------------
@@ -191,6 +302,7 @@ fn a_subvolume_of_the_decoy_root_is_refused() {
         Verdict::OnDecoyFilesystem {
             how: Sharing::Subvolume,
             at: PathBuf::from("/"),
+            in_fstab: true,
         }
     );
     assert_eq!(verdict.severity(), Severity::Refuse);
@@ -273,6 +385,7 @@ fn a_debian_bind_of_a_home_folder_on_lvm_is_refused() {
         Verdict::OnDecoyFilesystem {
             how: Sharing::Bind,
             at: PathBuf::from("/home"),
+            in_fstab: true,
         }
     );
 }
@@ -291,6 +404,7 @@ fn the_filesystem_the_decoy_mounts_elsewhere_is_refused_at_the_root() {
         Verdict::OnDecoyFilesystem {
             how: Sharing::Filesystem,
             at: PathBuf::from("/data"),
+            in_fstab: true,
         }
     );
     assert_eq!(
@@ -300,6 +414,85 @@ fn the_filesystem_the_decoy_mounts_elsewhere_is_refused_at_the_root() {
     // The fstab line mounts the volume at the root at every boot: a claim, and
     // an entry for that drive as well.
     assert_eq!(entry_kinds(&judgement), vec![(EntryKind::Blocking, FSTAB)]);
+}
+
+#[test]
+fn a_drive_mounted_at_a_system_folder_that_no_line_names_is_not_mounted_per_fstab() {
+    // A separate drive mounted at /srv as well, by hand: the decoy's own
+    // storage by the rule for system folders, but no line mounts it there.
+    let world = |fstab: &str| {
+        plain_decoy(
+            "4 1 8:17 / /srv rw - ext4 /dev/sdb1 rw\n\
+             5 1 8:17 / /mnt rw - ext4 /dev/sdb1 rw\n",
+        )
+        .disk("sdb", "8:16")
+        .part("sdb1", "8:17", "sdb")
+        .disk("sdc", "8:32")
+        .part("sdc1", "8:33", "sdc")
+        .fstab(fstab)
+    };
+    let by_hand = world("/dev/sda1 / ext4 defaults 0 1\n").verdict("/mnt");
+    assert_eq!(
+        by_hand,
+        Verdict::OnDecoyFilesystem {
+            how: Sharing::Filesystem,
+            at: PathBuf::from("/srv"),
+            in_fstab: false,
+        }
+    );
+    assert_eq!(
+        by_hand.reason(),
+        "it is the filesystem this computer has mounted at /srv"
+    );
+    // Neither does a line for another device at /srv, the drive mounted by
+    // hand over that device's mount, nor a bind line from /srv; a line that
+    // names the drive does.
+    for (fstab, in_fstab) in [
+        ("/dev/sdc1 /srv ext4 defaults 0 2\n", false),
+        ("/srv/a /media/a none bind 0 0\n", false),
+        ("/dev/sdb1 /srv ext4 defaults 0 2\n", true),
+    ] {
+        assert_eq!(
+            world(fstab).verdict("/mnt"),
+            Verdict::OnDecoyFilesystem {
+                how: Sharing::Filesystem,
+                at: PathBuf::from("/srv"),
+                in_fstab,
+            },
+            "{fstab}"
+        );
+    }
+}
+
+#[test]
+fn a_zfs_dataset_is_mounted_per_fstab_where_a_line_names_it() {
+    // A dataset with a legacy mount point, which NixOS mounts at /home by an
+    // fstab line that names the dataset, mounted at the root as well.
+    let world = |fstab: &str| {
+        World::new(
+            "1 0 8:1 / / rw - ext4 /dev/sda1 rw\n\
+             2 1 0:51 / /home rw - zfs rpool/home rw,xattr\n\
+             5 1 0:51 / /mnt rw - zfs rpool/home rw,xattr\n",
+        )
+        .disk("sda", "8:0")
+        .part("sda1", "8:1", "sda")
+        .fstab(fstab)
+    };
+    for (fstab, in_fstab) in [
+        ("rpool/home /home zfs defaults 0 0\n", true),
+        ("rpool/srv /home zfs defaults 0 0\n", false),
+        ("", false),
+    ] {
+        assert_eq!(
+            world(fstab).verdict("/mnt"),
+            Verdict::OnDecoyFilesystem {
+                how: Sharing::Filesystem,
+                at: PathBuf::from("/home"),
+                in_fstab,
+            },
+            "{fstab}"
+        );
+    }
 }
 
 #[test]
@@ -466,7 +659,7 @@ fn an_image_whose_loop_record_cannot_be_read_cannot_be_judged() {
 fn an_encrypted_container_on_home_follows_the_container_setting() {
     let world = plain_decoy("5 1 254:8 / /mnt rw - ext4 /dev/mapper/veracrypt1 rw\n")
         .loop_file("loop0", "7:0", "/home/op/vault.hc")
-        .crypt("dm-8", "254:8", "veracrypt1", &["loop0"]);
+        .crypt_as("dm-8", "254:8", "veracrypt1", false, &["loop0"]);
     let verdict = world.verdict("/mnt");
     assert_eq!(
         verdict,
@@ -502,6 +695,7 @@ fn a_bind_entry_claims_the_filesystem_holding_its_source() {
         Verdict::OnDecoyFilesystem {
             how: Sharing::Bind,
             at: PathBuf::from("/media/disk"),
+            in_fstab: false,
         }
     );
 }
@@ -578,6 +772,7 @@ fn another_member_of_a_btrfs_filesystem_the_decoy_mounts_by_hand_is_refused() {
         Verdict::OnDecoyFilesystem {
             how: Sharing::Filesystem,
             at: PathBuf::from("/pool"),
+            in_fstab: true,
         }
     );
 }
@@ -591,6 +786,158 @@ fn a_device_reached_twice_is_walked_once() {
         .part("sda1", "8:1", "sda")
         .devices;
     assert_eq!(devices.stack("dm-2"), vec!["dm-2", "dm-0", "sda1", "dm-1"]);
+}
+
+#[test]
+fn only_the_full_stack_goes_on_from_a_partition_into_its_md_array() {
+    let devices = World::default()
+        .disk("sda", "8:0")
+        .part("sda1", "8:1", "sda")
+        .disk("sdb", "8:16")
+        .part("sdb1", "8:17", "sdb")
+        .node("md0", "9:0", NodeKind::Disk, &["sda1", "sdb1"])
+        .part("md0p1", "259:11", "md0")
+        .devices;
+    assert_eq!(
+        devices.full_stack("md0p1"),
+        vec!["md0p1", "md0", "sda1", "sdb1"]
+    );
+    assert_eq!(devices.stack("md0p1"), vec!["md0p1"]);
+    // A partition of a disk built on nothing leads into it for neither.
+    assert_eq!(devices.full_stack("sda1"), vec!["sda1"]);
+}
+
+#[test]
+fn a_partition_of_an_image_file_on_the_decoys_disk_is_refused() {
+    // `losetup -P` over an image file on /home: the partition's data lies in
+    // the file, as the loop device's does.
+    let world = plain_decoy("5 1 259:8 / /mnt rw - ext4 /dev/loop0p1 rw\n")
+        .loop_file("loop0", "7:0", "/home/alice/disk.img")
+        .part("loop0p1", "259:8", "loop0");
+    assert_eq!(
+        world.verdict("/mnt"),
+        Verdict::ImageFileOnDecoy {
+            file: PathBuf::from("/home/alice/disk.img"),
+            at: PathBuf::from("/home"),
+        }
+    );
+}
+
+#[test]
+fn luks_in_a_partition_of_a_container_file_on_the_decoys_disk_only_warns() {
+    let world = plain_decoy("5 1 254:9 / /mnt rw - ext4 /dev/mapper/box rw\n")
+        .loop_file("loop0", "7:0", "/home/alice/box.img")
+        .part("loop0p1", "259:8", "loop0")
+        .crypt("dm-9", "254:9", "box", &["loop0p1"]);
+    let verdict = world.verdict("/mnt");
+    assert_eq!(
+        verdict,
+        Verdict::ContainerOnDecoy {
+            file: PathBuf::from("/home/alice/box.img"),
+            at: PathBuf::from("/home"),
+        }
+    );
+    assert_eq!(verdict.severity(), Severity::Warn);
+}
+
+#[test]
+fn a_partition_of_a_loop_over_a_device_of_the_decoys_shares_that_device() {
+    // A loop device over the decoy's /home partition, partitioned: the
+    // partition's data lies on sda2.
+    let world = plain_decoy("5 1 259:8 / /mnt rw - ext4 /dev/loop1p1 rw\n")
+        .node("loop1", "7:1", NodeKind::Loop { file: None }, &["sda2"])
+        .part("loop1p1", "259:8", "loop1");
+    assert!(
+        matches!(
+            world.verdict("/mnt"),
+            Verdict::InsideDecoyStorage { ref device, .. } if device == "sda2"
+        ),
+        "{:?}",
+        world.verdict("/mnt")
+    );
+}
+
+#[test]
+fn a_partition_whose_disk_is_not_found_cannot_be_traced() {
+    // Nothing shows whether the disk keeps the partition's data in a file.
+    let world =
+        plain_decoy("5 1 259:8 / /mnt rw - ext4 /dev/sdz1 rw\n").part("sdz1", "259:8", "sdz");
+    let verdict = world.verdict("/mnt");
+    assert_eq!(verdict, Verdict::DiskNotFound);
+    assert_eq!(verdict.severity(), Severity::Refuse);
+}
+
+/// The plain decoy and an md array over two loop devices whose image files
+/// lie on its `/home`, partitioned, with the hidden root on `root`, numbered
+/// `dev`.
+fn array_of_images_on_home(root: &str, dev: &str) -> World {
+    plain_decoy(&format!("5 1 {dev} / /mnt rw - ext4 {root} rw\n"))
+        .loop_file("loop1", "7:1", "/home/alice/a.img")
+        .loop_file("loop2", "7:2", "/home/alice/b.img")
+        .node("md0", "9:0", NodeKind::Disk, &["loop1", "loop2"])
+        .part("md0p1", "259:10", "md0")
+}
+
+#[test]
+fn a_partition_of_an_md_array_of_images_on_the_decoys_disk_is_refused_as_the_array_is() {
+    // The partition shows no device below it. The array's devices hold its
+    // data, as they hold the array's.
+    for (root, dev) in [("/dev/md0", "9:0"), ("/dev/md0p1", "259:10")] {
+        assert_eq!(
+            array_of_images_on_home(root, dev).verdict("/mnt"),
+            Verdict::ImageFileOnDecoy {
+                file: PathBuf::from("/home/alice/a.img"),
+                at: PathBuf::from("/home"),
+            },
+            "{root}"
+        );
+    }
+}
+
+#[test]
+fn luks_in_a_partition_of_an_md_array_of_images_on_the_decoys_disk_only_warns() {
+    let world = array_of_images_on_home("/dev/mapper/box", "254:9").crypt(
+        "dm-9",
+        "254:9",
+        "box",
+        &["md0p1"],
+    );
+    assert_eq!(
+        world.verdict("/mnt"),
+        Verdict::ContainerOnDecoy {
+            file: PathBuf::from("/home/alice/a.img"),
+            at: PathBuf::from("/home"),
+        }
+    );
+}
+
+#[test]
+fn a_partition_of_an_md_array_on_a_spare_lv_of_the_decoys_group_is_refused_as_the_array_is() {
+    // Debian's LVM on LUKS, and an md array over a logical volume of the
+    // decoy's group that it does not mount.
+    for (root, dev) in [("/dev/md0", "9:0"), ("/dev/md0p1", "259:10")] {
+        let world = World::new(&format!(
+            "1 0 254:1 / / rw - ext4 /dev/mapper/vg-root rw\n\
+             5 1 {dev} / /mnt rw - ext4 {root} rw\n"
+        ))
+        .disk("nvme0n1", "259:0")
+        .part("nvme0n1p3", "259:3", "nvme0n1")
+        .crypt("dm-0", "254:0", "cryptroot", &["nvme0n1p3"])
+        .lv("dm-1", "254:1", "vg-root", &["dm-0"])
+        .lv("dm-3", "254:3", "vg-spare", &["dm-0"])
+        .node("md0", "9:0", NodeKind::Disk, &["dm-3"])
+        .part("md0p1", "259:10", "md0")
+        .fstab("/dev/mapper/vg-root / ext4 defaults 0 1\n");
+        assert_eq!(
+            world.verdict("/mnt"),
+            Verdict::InsideDecoyStorage {
+                device: "dm-0".to_string(),
+                holds: Claimed::Mount(PathBuf::from("/")),
+                noauto_only: false,
+            },
+            "{root}"
+        );
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -620,6 +967,27 @@ fn a_spare_partition_beside_the_decoys_is_separate() {
     .fstab("/dev/mapper/vg-root / ext4 defaults 0 1\n")
     .crypttab("cryptroot /dev/nvme0n1p3 none luks\n");
     assert_eq!(world.verdict("/mnt"), Verdict::Separate);
+}
+
+#[test]
+fn two_partitions_of_one_md_array_share_nothing() {
+    // The decoy's root on md0p2 of an md mirror of sda1 and sdb1, and the
+    // hidden root on md0p1, as two partitions of one disk.
+    let world = World::new(
+        "1 0 259:12 / / rw - ext4 /dev/md0p2 rw\n\
+         5 1 259:11 / /mnt rw - ext4 /dev/md0p1 rw\n",
+    )
+    .disk("sda", "8:0")
+    .part("sda1", "8:1", "sda")
+    .disk("sdb", "8:16")
+    .part("sdb1", "8:17", "sdb")
+    .node("md0", "9:0", NodeKind::Disk, &["sda1", "sdb1"])
+    .part("md0p1", "259:11", "md0")
+    .part("md0p2", "259:12", "md0")
+    .fstab("/dev/md0p2 / ext4 defaults 0 1\n");
+    let judgement = world.judge("/mnt");
+    assert_eq!(judgement.verdict, Verdict::Separate);
+    assert!(judgement.entries.is_empty(), "{:?}", judgement.entries);
 }
 
 #[test]
@@ -719,7 +1087,7 @@ fn a_tcrypt_hidden_line_for_another_partition_of_the_hidden_drive_blocks() {
         .disk("sdb", "8:16")
         .part("sdb1", "8:17", "sdb")
         .part("sdb2", "8:18", "sdb")
-        .crypt("dm-9", "254:9", "veracrypt1", &["sdb2"])
+        .crypt_as("dm-9", "254:9", "veracrypt1", false, &["sdb2"])
         .crypttab("other /dev/sdb1 none tcrypt-hidden,noauto\n")
         .judge("/mnt");
     assert_eq!(
@@ -787,7 +1155,7 @@ fn a_tcrypt_line_for_another_volume_on_the_same_drive_warns() {
         .disk("sdb", "8:16")
         .part("sdb1", "8:17", "sdb")
         .part("sdb2", "8:18", "sdb")
-        .crypt("dm-9", "254:9", "veracrypt1", &["sdb2"])
+        .crypt_as("dm-9", "254:9", "veracrypt1", false, &["sdb2"])
         .crypttab("outer /dev/sdb1 none tcrypt-veracrypt\n");
     let judgement = world.judge("/mnt");
     assert_eq!(judgement.verdict, Verdict::Separate);
@@ -838,7 +1206,187 @@ fn a_bind_of_a_data_mount_whose_fstab_spec_does_not_resolve_is_refused() {
         Verdict::OnDecoyFilesystem {
             how: Sharing::Bind,
             at: PathBuf::from("/data"),
+            in_fstab: false,
         }
+    );
+}
+
+#[test]
+fn the_crypttab_lines_of_an_md_arrays_devices_name_the_hidden_drive_from_a_partition_too() {
+    // An md mirror of two LUKS volumes the decoy's crypttab opens, which hold
+    // the hidden root whether it is on the array or on a partition of it.
+    for (root, dev) in [("/dev/md0", "9:0"), ("/dev/md0p1", "259:10")] {
+        let judgement = plain_decoy(&format!("5 1 {dev} / /mnt rw - ext4 {root} rw\n"))
+            .disk("sdb", "8:16")
+            .part("sdb1", "8:17", "sdb")
+            .disk("sdc", "8:32")
+            .part("sdc1", "8:33", "sdc")
+            .crypt("dm-20", "254:20", "leg0", &["sdb1"])
+            .crypt("dm-21", "254:21", "leg1", &["sdc1"])
+            .node("md0", "9:0", NodeKind::Disk, &["dm-20", "dm-21"])
+            .part("md0p1", "259:10", "md0")
+            .crypttab("leg0 /dev/sdb1 none luks\nleg1 /dev/sdc1 none luks\n")
+            .judge("/mnt");
+        assert_eq!(judgement.verdict, Verdict::Separate, "{root}");
+        // Only the hidden drive needs them: the decoy's boot does not.
+        assert_eq!(
+            entry_needs(&judgement),
+            [
+                (EntryKind::Blocking, "leg0 /dev/sdb1", false),
+                (EntryKind::Blocking, "leg1 /dev/sdc1", false),
+            ],
+            "{root}"
+        );
+    }
+}
+
+/// Each entry's kind and line, and whether the decoy's own boot needs it.
+fn entry_needs(judgement: &Judgement) -> Vec<(EntryKind, &str, bool)> {
+    judgement
+        .entries
+        .iter()
+        .map(|entry| (entry.kind, entry.line.as_str(), entry.boot_needs))
+        .collect()
+}
+
+#[test]
+fn the_crypttab_lines_of_the_array_the_decoys_root_is_on_are_lines_its_boot_needs() {
+    // The decoy's root on md0p2 of an md mirror of two LUKS volumes its
+    // crypttab opens, and the hidden root on md0p1: the hidden root lies in
+    // volumes the decoy opens at every boot.
+    let judgement = World::new(
+        "1 0 259:12 / / rw - ext4 /dev/md0p2 rw\n\
+         5 1 259:11 / /mnt rw - ext4 /dev/md0p1 rw\n",
+    )
+    .disk("sda", "8:0")
+    .part("sda1", "8:1", "sda")
+    .disk("sdb", "8:16")
+    .part("sdb1", "8:17", "sdb")
+    .crypt("dm-20", "254:20", "leg0", &["sda1"])
+    .crypt("dm-21", "254:21", "leg1", &["sdb1"])
+    .node("md0", "9:0", NodeKind::Disk, &["dm-20", "dm-21"])
+    .part("md0p1", "259:11", "md0")
+    .part("md0p2", "259:12", "md0")
+    .fstab("/dev/md0p2 / ext4 defaults 0 1\n")
+    .crypttab("leg0 /dev/sda1 none luks\nleg1 /dev/sdb1 none luks\n")
+    .judge("/mnt");
+    assert_eq!(judgement.verdict, Verdict::Separate);
+    assert_eq!(
+        entry_needs(&judgement),
+        [
+            (EntryKind::Blocking, "leg0 /dev/sda1", true),
+            (EntryKind::Blocking, "leg1 /dev/sdb1", true),
+        ]
+    );
+}
+
+#[test]
+fn an_fstab_line_for_a_filesystem_of_the_decoys_below_the_volume_is_one_its_boot_needs() {
+    // A loop device over the decoy's /home partition, partitioned, holds the
+    // hidden root: the decoy's line for /home mounts a device the volume is
+    // stored on.
+    let judgement = plain_decoy("5 1 259:8 / /mnt rw - ext4 /dev/loop1p1 rw\n")
+        .node("loop1", "7:1", NodeKind::Loop { file: None }, &["sda2"])
+        .part("loop1p1", "259:8", "loop1")
+        .judge("/mnt");
+    assert_eq!(
+        entry_needs(&judgement),
+        [(EntryKind::Blocking, "/dev/sda2 /home ext4", true)]
+    );
+}
+
+#[test]
+fn the_line_for_the_filesystem_a_root_is_part_of_is_one_the_decoys_boot_needs() {
+    // A bind of a folder of /, and a subvolume of the btrfs the decoy mounts
+    // at /home: the decoy's line names the root's own device, but it mounts
+    // the whole filesystem, which removing it would take from the decoy.
+    let bind = plain_decoy("5 1 8:1 /srv/x /mnt rw - ext4 /dev/sda1 rw\n").judge("/mnt");
+    assert_eq!(
+        entry_needs(&bind),
+        [(EntryKind::Blocking, "/dev/sda1 / ext4", true)]
+    );
+    assert_eq!(
+        bind.entries[0].why,
+        "it mounts the filesystem the volume at /mnt is part of"
+    );
+    let subvolume = World::new(
+        "1 0 8:1 / / rw - ext4 /dev/sda1 rw\n\
+         2 1 0:40 /home /home rw - btrfs /dev/sda2 rw,subvol=/home\n\
+         5 1 0:40 /vault /mnt rw - btrfs /dev/sda2 rw,subvol=/vault\n",
+    )
+    .disk("sda", "8:0")
+    .part("sda1", "8:1", "sda")
+    .part("sda2", "8:2", "sda")
+    .btrfs(&["sda2"])
+    .fstab("/dev/sda1 / ext4 defaults 0 1\n/dev/sda2 /home btrfs subvol=/home 0 0\n")
+    .judge("/mnt");
+    assert_eq!(
+        entry_needs(&subvolume),
+        [(EntryKind::Blocking, "/dev/sda2 /home btrfs", true)]
+    );
+    // One the boot does not mount is no line it needs, and one for the root
+    // itself mounts the volume.
+    let noauto = plain_decoy("5 1 8:1 /srv/x /mnt rw - ext4 /dev/sda1 rw\n")
+        .fstab("/dev/sda1 /srv ext4 noauto 0 0\n")
+        .judge("/mnt");
+    assert_eq!(
+        entry_needs(&noauto),
+        [(EntryKind::Blocking, "/dev/sda1 /srv ext4", false)]
+    );
+    let at_the_root = World::new(
+        "1 0 8:1 / / rw - ext4 /dev/sda1 rw\n\
+         5 1 0:40 /vault /mnt rw - btrfs /dev/sdb1 rw,subvol=/vault\n",
+    )
+    .disk("sda", "8:0")
+    .part("sda1", "8:1", "sda")
+    .disk("sdb", "8:16")
+    .part("sdb1", "8:17", "sdb")
+    .btrfs(&["sdb1"])
+    .fstab("/dev/sdb1 /mnt btrfs subvol=/vault 0 0\n")
+    .judge("/mnt");
+    assert_eq!(
+        entry_needs(&at_the_root),
+        [(EntryKind::Blocking, "/dev/sdb1 /mnt btrfs", false)]
+    );
+    assert_eq!(at_the_root.entries[0].why, "it mounts the volume at /mnt");
+    // A line for a device below the root's own, under a bind of a folder of
+    // a partition of a loop device over the decoy's /home partition, mounts
+    // that device.
+    let below = plain_decoy("5 1 259:8 /x /mnt rw - ext4 /dev/loop1p1 rw\n")
+        .node("loop1", "7:1", NodeKind::Loop { file: None }, &["sda2"])
+        .part("loop1p1", "259:8", "loop1")
+        .judge("/mnt");
+    assert_eq!(
+        entry_needs(&below),
+        [(EntryKind::Blocking, "/dev/sda2 /home ext4", true)]
+    );
+    assert_eq!(
+        below.entries[0].why,
+        "it mounts a device the volume at /mnt is stored on"
+    );
+}
+
+#[test]
+fn lines_that_open_and_mount_the_volume_at_boot_are_none_the_decoy_needs() {
+    // The decoy's boot opens the hidden volume and mounts it at the hidden
+    // root: both lines serve the hidden drive alone.
+    let judgement = external_veracrypt()
+        .fstab(
+            "/dev/sda1 / ext4 defaults 0 1\n/dev/sda2 /home ext4 defaults 0 2\n\
+             /dev/mapper/veracrypt1 /mnt ext4 defaults 0 2\n",
+        )
+        .crypttab("veracrypt1 /dev/sdb none tcrypt\n")
+        .judge("/mnt");
+    assert_eq!(
+        entry_needs(&judgement),
+        [
+            (
+                EntryKind::Blocking,
+                "/dev/mapper/veracrypt1 /mnt ext4",
+                false
+            ),
+            (EntryKind::Blocking, "veracrypt1 /dev/sdb", false),
+        ]
     );
 }
 
@@ -979,7 +1527,7 @@ fn a_container_on_a_zfs_dataset_outside_the_system_mounts_is_refused() {
          5 1 254:8 / /mnt rw - ext4 /dev/mapper/veracrypt1 rw\n",
     )
     .loop_file("loop0", "7:0", "/data/vault.hc")
-    .crypt("dm-8", "254:8", "veracrypt1", &["loop0"]);
+    .crypt_as("dm-8", "254:8", "veracrypt1", false, &["loop0"]);
     assert_eq!(
         world.verdict("/mnt"),
         Verdict::UntracedStorage {
@@ -1000,7 +1548,7 @@ fn a_container_on_a_zfs_home_follows_the_container_setting() {
     .part("sda1", "8:1", "sda")
     .fstab("/dev/sda1 / ext4 defaults 0 1\n")
     .loop_file("loop0", "7:0", "/home/op/vault.hc")
-    .crypt("dm-8", "254:8", "veracrypt1", &["loop0"]);
+    .crypt_as("dm-8", "254:8", "veracrypt1", false, &["loop0"]);
     assert_eq!(
         world.verdict("/mnt"),
         Verdict::ContainerOnDecoy {
@@ -1019,7 +1567,7 @@ fn a_container_on_a_zfs_dataset_the_fstab_lists_follows_the_container_setting() 
     )
     .fstab("/dev/sda1 / ext4 defaults 0 1\ntank/data /data zfs defaults 0 0\n")
     .loop_file("loop0", "7:0", "/data/vault.hc")
-    .crypt("dm-8", "254:8", "veracrypt1", &["loop0"]);
+    .crypt_as("dm-8", "254:8", "veracrypt1", false, &["loop0"]);
     assert_eq!(
         world.verdict("/mnt"),
         Verdict::ContainerOnDecoy {
@@ -1027,6 +1575,113 @@ fn a_container_on_a_zfs_dataset_the_fstab_lists_follows_the_container_setting() 
             at: PathBuf::from("/data"),
         }
     );
+}
+
+// ---------------------------------------------------------------------------
+// The devices the decoy claims
+// ---------------------------------------------------------------------------
+
+#[test]
+fn the_decoys_devices_are_claimed_and_an_external_volume_is_not() {
+    let claimed = external_veracrypt().claimed("/mnt");
+    assert_eq!(
+        claimed.get("sda1"),
+        Some(&Claimed::Mount(PathBuf::from("/")))
+    );
+    assert_eq!(
+        claimed.get("sda2"),
+        Some(&Claimed::Mount(PathBuf::from("/home")))
+    );
+    for own in ["dm-9", "sdb"] {
+        assert!(!claimed.contains_key(own), "{own}: {claimed:?}");
+    }
+}
+
+#[test]
+fn every_device_below_a_claim_is_claimed_by_the_first_claim_that_reaches_it() {
+    // The decoy's root on LVM on LUKS, and the hidden root a LUKS volume on
+    // another logical volume of the same group.
+    let world = World::new(
+        "1 0 254:1 / / rw - ext4 /dev/mapper/vg-root rw\n\
+         5 1 254:4 / /mnt rw - ext4 /dev/mapper/vault rw\n",
+    )
+    .disk("nvme0n1", "259:0")
+    .part("nvme0n1p3", "259:3", "nvme0n1")
+    .crypt("dm-0", "254:0", "cryptroot", &["nvme0n1p3"])
+    .lv("dm-1", "254:1", "vg-root", &["dm-0"])
+    .lv("dm-3", "254:3", "vg-vault", &["dm-0"])
+    .crypt("dm-4", "254:4", "vault", &["dm-3"])
+    .fstab("/dev/mapper/vg-root / ext4 defaults 0 1\n")
+    .crypttab("cryptroot UUID=e1 none luks,discard\n")
+    .spec("UUID=e1", "nvme0n1p3");
+    let claimed = world.claimed("/mnt");
+    let root = Claimed::Mount(PathBuf::from("/"));
+    for device in ["dm-1", "dm-0", "nvme0n1p3"] {
+        assert_eq!(claimed.get(device), Some(&root), "{device}");
+    }
+    for own in ["dm-4", "dm-3"] {
+        assert!(!claimed.contains_key(own), "{own}: {claimed:?}");
+    }
+}
+
+#[test]
+fn a_crypttab_line_claims_its_device_and_its_mapping() {
+    // A backup drive the decoy opens by hand under the name `backup`.
+    let claimed = external_veracrypt()
+        .disk("sdc", "8:32")
+        .crypt("dm-5", "254:5", "backup", &["sdc"])
+        .crypttab("backup /dev/sdc none luks,noauto\n")
+        .claimed("/mnt");
+    let backup = Claimed::Encrypted("backup".to_string());
+    assert_eq!(claimed.get("dm-5"), Some(&backup));
+    assert_eq!(claimed.get("sdc"), Some(&backup));
+}
+
+#[test]
+fn the_decoys_entry_for_the_hidden_volume_claims_nothing() {
+    let world = external_veracrypt().crypttab("veracrypt1 /dev/sdb none tcrypt,noauto\n");
+    assert_eq!(
+        entry_kinds(&world.judge("/mnt")),
+        vec![(EntryKind::Blocking, CRYPTTAB)]
+    );
+    let claimed = world.claimed("/mnt");
+    for own in ["dm-9", "sdb"] {
+        assert!(!claimed.contains_key(own), "{own}: {claimed:?}");
+    }
+}
+
+#[test]
+fn the_claims_are_built_from_the_stack_the_judge_walks() {
+    // An md mirror of two LUKS volumes the decoy's crypttab opens, and the
+    // hidden root on the array or on a partition of it: either way those
+    // lines open the hidden drive, so they claim nothing.
+    for (root, dev) in [("/dev/md0", "9:0"), ("/dev/md0p1", "259:10")] {
+        let world = plain_decoy(&format!("5 1 {dev} / /mnt rw - ext4 {root} rw\n"))
+            .disk("sdb", "8:16")
+            .part("sdb1", "8:17", "sdb")
+            .disk("sdc", "8:32")
+            .part("sdc1", "8:33", "sdc")
+            .crypt("dm-20", "254:20", "leg0", &["sdb1"])
+            .crypt("dm-21", "254:21", "leg1", &["sdc1"])
+            .node("md0", "9:0", NodeKind::Disk, &["dm-20", "dm-21"])
+            .part("md0p1", "259:10", "md0")
+            .crypttab("leg0 /dev/sdb1 none luks\nleg1 /dev/sdc1 none luks\n");
+        assert_eq!(
+            entry_kinds(&world.judge("/mnt")),
+            vec![(EntryKind::Blocking, CRYPTTAB); 2],
+            "{root}"
+        );
+        let claimed = world.claimed("/mnt");
+        for leg in ["dm-20", "sdb1", "dm-21", "sdc1"] {
+            assert!(!claimed.contains_key(leg), "{root} {leg}: {claimed:?}");
+        }
+    }
+}
+
+#[test]
+fn nothing_is_claimed_for_a_ram_root() {
+    let world = plain_decoy("5 1 0:40 / /mnt rw - tmpfs tmpfs rw\n");
+    assert!(world.claimed("/mnt").is_empty());
 }
 
 // ---------------------------------------------------------------------------
@@ -1098,4 +1753,27 @@ mod properties {
             prop_assert_eq!(world.verdict("/mnt"), Verdict::Separate);
         }
     }
+}
+
+/// A btrfs subvolume is told from a bind by its `subvol=`, decoded byte for
+/// byte as its mount root is: a name with a space or with a byte that is not
+/// valid UTF-8 is a subvolume, and one whose `subvol=` differs from its root
+/// in one byte is a bind.
+#[test]
+fn a_subvolume_is_told_by_its_decoded_subvol_option() {
+    let table: &[u8] = b"1 0 0:35 /a\\040b /m1 rw - btrfs /dev/vdb rw,subvol=/a\\040b\n\
+2 0 0:35 /c\xff /m2 rw - btrfs /dev/vdb rw,subvol=/c\xff\n\
+3 0 0:35 /c\xff /m3 rw - btrfs /dev/vdb rw,subvol=/c\xfe\n\
+4 0 0:35 / /m4 rw - btrfs /dev/vdb rw,subvol=/\n";
+    let mounts = parse_mountinfo(table);
+    let how: Vec<Sharing> = mounts.iter().map(sharing).collect();
+    assert_eq!(
+        how,
+        [
+            Sharing::Subvolume,
+            Sharing::Subvolume,
+            Sharing::Bind,
+            Sharing::Filesystem
+        ]
+    );
 }

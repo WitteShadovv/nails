@@ -14,8 +14,29 @@ impl<F: Filesystem> Verifier<F> {
         //    files, tolerating directories we cannot enter.
         let deep_scan_paths = ["/tmp", "/var/tmp", "/var/log"];
         for base_path in deep_scan_paths {
-            let path_buf = self.rebase(Path::new(base_path));
-            if self.filesystem.path_exists(&path_buf)? && self.filesystem.is_directory(&path_buf)? {
+            // Inside the root, so a link in the image never leads to the
+            // folders of the machine running verify.
+            let Some(path_buf) = self.place(Path::new(base_path)) else {
+                findings.push(not_resolved("Directory", Path::new(base_path)));
+                continue;
+            };
+            let directory = self.filesystem.path_exists(&path_buf).and_then(|exists| {
+                if exists {
+                    self.filesystem.is_directory(&path_buf)
+                } else {
+                    Ok(false)
+                }
+            });
+            if let Err(error) = &directory {
+                findings.push(untold(
+                    Severity::Warn,
+                    "file",
+                    &format!("Could not tell whether NAILS-related files are left in {base_path}"),
+                    &path_buf,
+                    error,
+                ));
+            }
+            if matches!(directory, Ok(true)) {
                 let scan = self
                     .filesystem
                     .scan_files_with_pattern(&path_buf, "nails")?;
@@ -44,22 +65,46 @@ impl<F: Filesystem> Verifier<F> {
 
         // 2. Per-home history and desktop recency files.
         for home in self.user_homes() {
-            findings.extend(self.scan_home(&home)?);
+            findings.extend(self.scan_home(&home));
         }
 
         Ok(findings)
     }
 
     /// Scan one user's home for shell history containing nails commands and for
-    /// desktop recency files that name the configured hidden root.
-    fn scan_home(&self, home: &Path) -> Result<Vec<Finding>> {
+    /// desktop recency files that name the configured hidden root. A file
+    /// verify cannot look up is a warning that it cannot tell what the file
+    /// holds ([`untold`]), and one that does not resolve inside the root of an
+    /// offline scan, as a link that leads back through itself, is listed as
+    /// not checked, as such a home is.
+    fn scan_home(&self, home: &Path) -> Vec<Finding> {
         let mut findings = Vec::new();
+        if self.place(home).is_none() {
+            return vec![not_resolved("Home", home)];
+        }
 
         for history in HISTORY_FILES {
             let path = home.join(history);
-            let probe = self.rebase(&path);
-            if !self.filesystem.path_exists(&probe)? {
+            let Some(probe) = self.place(&path) else {
+                findings.push(not_resolved("Shell history", &path));
                 continue;
+            };
+            match self.filesystem.path_exists(&probe) {
+                Ok(true) => {}
+                Ok(false) => continue,
+                Err(error) => {
+                    findings.push(untold(
+                        Severity::Warn,
+                        "file",
+                        &format!(
+                            "Could not tell whether the shell history {} contains nails commands",
+                            path.display()
+                        ),
+                        &probe,
+                        &error,
+                    ));
+                    continue;
+                }
             }
             match self.filesystem.read_file_content(&probe) {
                 Ok(content) if content.to_lowercase().contains("nails") => {
@@ -98,9 +143,27 @@ impl<F: Filesystem> Verifier<F> {
             let needle = hidden_root.to_string_lossy().to_string();
             for recent in DESKTOP_RECENT_FILES {
                 let path = home.join(recent);
-                let probe = self.rebase(&path);
-                if !self.filesystem.path_exists(&probe)? {
+                let Some(probe) = self.place(&path) else {
+                    findings.push(not_resolved("Desktop recency file", &path));
                     continue;
+                };
+                match self.filesystem.path_exists(&probe) {
+                    Ok(true) => {}
+                    Ok(false) => continue,
+                    Err(error) => {
+                        findings.push(untold(
+                            Severity::Warn,
+                            "file",
+                            &format!(
+                                "Could not tell whether the desktop recency file {} references \
+                                 the hidden volume root",
+                                path.display()
+                            ),
+                            &probe,
+                            &error,
+                        ));
+                        continue;
+                    }
                 }
                 if let Ok(content) = self.filesystem.read_file_content(&probe)
                     && content.contains(&needle)
@@ -124,7 +187,7 @@ impl<F: Filesystem> Verifier<F> {
             }
         }
 
-        Ok(findings)
+        findings
     }
 
     /// The home directories to scan: root, every real login account from
@@ -139,8 +202,7 @@ impl<F: Filesystem> Verifier<F> {
         // Root's home is always present and always worth scanning.
         homes.insert(PathBuf::from("/root"));
 
-        let passwd_path = self.rebase(Path::new(PASSWD_FILE));
-        if let Ok(content) = self.filesystem.read_file_content(&passwd_path) {
+        if let Ok(content) = self.read_in_image(Path::new(PASSWD_FILE)) {
             for line in content.lines() {
                 let fields: Vec<&str> = line.split(':').collect();
                 if fields.len() < 7 {
@@ -151,10 +213,8 @@ impl<F: Filesystem> Verifier<F> {
                     Err(_) => continue,
                 };
                 let home = fields[5];
-                let shell = fields[6];
-                let has_login_shell =
-                    !shell.is_empty() && !shell.ends_with("/nologin") && !shell.ends_with("/false");
-                let is_real_user = uid == 0 || (uid >= FIRST_LOGIN_UID && has_login_shell);
+                let is_real_user =
+                    uid == 0 || (uid >= FIRST_LOGIN_UID && is_login_shell(fields[6]));
                 if is_real_user && !home.is_empty() {
                     homes.insert(PathBuf::from(home));
                 }
@@ -178,4 +238,23 @@ impl<F: Filesystem> Verifier<F> {
 
         homes.into_iter().collect()
     }
+}
+
+/// What the deep scan says of the decoy's `path`, a `what` (a directory or a
+/// home) that does not resolve inside the root: it read nothing there.
+fn not_resolved(what: &str, path: &Path) -> Finding {
+    Finding::new(
+        Severity::Info,
+        "file",
+        format!(
+            "{what} not checked (it does not resolve inside the root): {}",
+            path.display()
+        ),
+    )
+}
+
+/// Whether `shell`, the last field of an `/etc/passwd` line, lets its account
+/// log in: set, and neither `nologin` nor `false`.
+pub(super) fn is_login_shell(shell: &str) -> bool {
+    !shell.is_empty() && !shell.ends_with("/nologin") && !shell.ends_with("/false")
 }

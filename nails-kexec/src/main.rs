@@ -1,0 +1,96 @@
+// SPDX-FileCopyrightText: 2025-2026 WitteShadovv
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! The development binary of the kexec entry (see the crate's docs).
+
+use nails_enter::{guard::End, load, memfd};
+use nails_kexec::activate::{self, say};
+use nails_kexec::cli::{self, Verb};
+use nails_kexec::finish::Ended;
+use nails_kexec::power::{self, Real};
+use nails_kexec::{Refusal, checks, volume};
+use std::ffi::OsString;
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+
+fn main() -> ExitCode {
+    let mut args = std::env::args_os();
+    let arg0 = args.next().unwrap_or_default();
+    let rest: Vec<OsString> = args.collect();
+    let Some(verb) = cli::parse(&rest) else {
+        say(cli::USAGE);
+        return ExitCode::from(2);
+    };
+    let done = match verb {
+        Verb::Activate { kernel } => return activate(&arg0, &rest, kernel.as_deref()),
+        Verb::Cancel => root().and_then(|()| {
+            let loaded = || load::loaded(Path::new(load::KEXEC_LOADED));
+            power::cancel(&Real, loaded, load::unload)
+        }),
+        Verb::Deactivate => power::deactivate(),
+        Verb::Emergency => Err(Refusal::new("emergency", power::panic_off(&Real).to_string())),
+        Verb::Guard => match nails_kexec::guard::run() {
+            End::Left | End::Clean => Ok(()),
+            End::PowerOff => Err(Refusal::new("guard", "the power-off did not happen")),
+        },
+    };
+    match done {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(refusal) => {
+            say(&refusal.to_string());
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// Refuse unless the process runs as root.
+fn root() -> Result<(), Refusal> {
+    if !rustix::process::geteuid().is_root() {
+        return Err(Refusal::new("root", "run this as root"));
+    }
+    Ok(())
+}
+
+/// `activate`: run again from a copy in RAM, then enter from there.
+fn activate(arg0: &OsString, rest: &[OsString], kernel: Option<&str>) -> ExitCode {
+    let ended = match memfd::running_from_memfd() {
+        Ok(false) => before_copy(arg0, rest),
+        Ok(true) => match memfd::origin(Path::new(arg0), Path::new(memfd::SELF_EXE)) {
+            Ok(origin) => activate::activate(&origin, kernel),
+            Err(e) => Ended::Refused(Refusal::new("copy", format!("not started as a copy: {e}"))),
+        },
+        Err(e) => {
+            Ended::Refused(Refusal::new("copy", format!("cannot read this program's file: {e}")))
+        }
+    };
+    match ended {
+        Ended::Handed => ExitCode::SUCCESS,
+        Ended::Refused(refusal) => {
+            say(&refusal.to_string());
+            ExitCode::FAILURE
+        }
+        Ended::PowerOff(refusal) => {
+            // The power-off first, the words only when it returned.
+            power::off_first(&Real, load::unload, say, &refusal);
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// Before the copy: root, the volume, the location check, the copy.
+fn before_copy(arg0: &OsString, rest: &[OsString]) -> Ended {
+    let checked = root().and_then(|()| {
+        let origin: PathBuf = std::fs::canonicalize(memfd::SELF_EXE)
+            .map_err(|e| Refusal::new("copy", format!("cannot read this program's file: {e}")))?;
+        let volume = volume::of_program(&origin)?;
+        let result = checks::before_copy(&volume.root, Some(arg0.as_os_str()));
+        checks::report(&[(checks::BEFORE_COPY.to_string(), result)])
+    });
+    match checked {
+        Err(refusal) => Ended::Refused(refusal),
+        Ok(()) => {
+            let error = memfd::reexec(rest.iter().cloned());
+            Ended::Refused(Refusal::new("copy", format!("cannot run from a copy in RAM: {error}")))
+        }
+    }
+}

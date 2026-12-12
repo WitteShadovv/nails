@@ -2,17 +2,18 @@
 #
 # A decoy that keeps a persistent journal, or runs rsyslog or auditd,
 # records on its own disk what it logs while it shuts down for the soft-reboot
-# into the hidden session and while it starts again on the way back, so
-# activation must fail closed unless the operator explicitly accepts the risk.
+# into the hidden session, so activation must fail closed unless the operator explicitly accepts the risk.
 # This node forces journald back to persistent storage (the standard decoy
 # models an amnesic one) and runs rsyslogd (as syslog.service, the NixOS unit
-# name) and auditd.
+# name) and auditd. The refusal names the daemon, rsyslog, whatever unit it
+# runs under.
 #
 #   1. `nails check` and `nails activate` both refuse, naming each persistent
 #      sink and the override; the refused activation leaves the plain decoy
 #      root, no next root and no root upper on the hidden volume.
-#   2. With --accept-persistent-decoy the activation soft-reboots into the
-#      hidden root, and deactivation returns to the plain decoy.
+#   2. With --allow-persistent-decoy the activation soft-reboots into the
+#      hidden root, and deactivation powers the machine off; the cold boot is
+#      the plain decoy.
 { self, pkgs, ... }:
 let
   inherit (pkgs) lib;
@@ -54,9 +55,9 @@ in
     REFUSAL = [
         "persistent",
         "Storage=volatile",
-        "syslog.service",
+        "rsyslog is active",
         "auditd",
-        "--accept-persistent-decoy",
+        "--allow-persistent-decoy",
     ]
 
     machine.start()
@@ -94,9 +95,9 @@ in
             f"nails --config {CONFIG} activate -y --overlay-only",
         )
 
-    with subtest("--accept-persistent-decoy overrides the refusal"):
+    with subtest("--allow-persistent-decoy overrides the refusal"):
         canonical_activate(
-            CONFIG, "--overlay-only --accept-persistent-decoy", "activate-accepted"
+            CONFIG, "--overlay-only --allow-persistent-decoy", "activate-accepted"
         )
         status = read_status_json(config_path=CONFIG)
         assert status["place"] == "hidden", status

@@ -1,0 +1,601 @@
+// SPDX-FileCopyrightText: 2025-2026 WitteShadovv
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! The rules of the kexec preview's core crates, `nails-fence`, `nails-init`
+//! and the entry's decoy side `nails-enter`, as tests: one mechanism for every
+//! rule, so a change to a rule is a change to this file.
+//!
+//! - Each crate depends on its allowlist only, and defines no cargo feature
+//!   and no build script: the binary that is tested is the one that runs.
+//! - `unsafe` appears only in the files pinned below, as often as pinned.
+//! - Production code holds none of the shapes that turn an error into a
+//!   default and go on (`unwrap_or(`, `.ok()?`, `let _ =` and the rest).
+//! - Production code names no distribution: it branches on facts.
+//! - Each crate stays within its code-line budget. A budget only goes down,
+//!   unless the commit that raises it says why.
+//!
+//! Two rules cover the entry's decoy side, `nails-enter` and the development
+//! binary `nails-kexec`: the identifiers of the refusals `activate` can give
+//! are pinned, and no text either crate holds names what the entry is for.
+//!
+//! A code line is a line that is neither blank nor a `//` comment, as
+//! `scripts/check-line-count.sh` counts them. Production code is what a
+//! release would build: not a test file (`tests.rs`, `tests_*.rs`,
+//! `*_tests.rs`), not a Kani proof file (`*_proofs.rs`), and not the lines
+//! that declare a test or proof module (`#[cfg(test)]` or `#[cfg(kani)]`,
+//! its attributes and its `mod name;`).
+
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
+
+/// A core crate.
+struct Core {
+    /// Its directory in the workspace.
+    name: &'static str,
+    /// The crates its `[dependencies]` may name, exactly.
+    dependencies: &'static [&'static str],
+    /// The most code lines its production files may hold.
+    budget: usize,
+}
+
+const CORES: &[Core] = &[
+    // Raised from 1,000 for the entry's decoy side: the NVMe Identify read
+    // and its pinned `unsafe` (whether the hidden disk's drive keeps a
+    // persistent event log), the version marker nails-init carries, the
+    // command line's DMA translation and oops words, and, later, the lines
+    // that keep named PCI functions unbound and the carried command-line
+    // words' grammar.
+    Core {
+        name: "nails-fence",
+        dependencies: &["libc", "rustix"],
+        budget: 1_100,
+    },
+    Core {
+        name: "nails-init",
+        dependencies: &["libc", "nails-fence", "rustix"],
+        budget: 1_500,
+    },
+    // The entry's decoy side reads nails-teardown's leaf modules (the
+    // mountinfo parser, the process and shell readers, the bounded tool
+    // runner and the access-time rule) until they move, and serde_json for
+    // busctl's JSON output.
+    Core {
+        name: "nails-enter",
+        dependencies: &[
+            "libc",
+            "nails-fence",
+            "nails-teardown",
+            "rustix",
+            "serde_json",
+        ],
+        budget: 1_900,
+    },
+];
+
+/// The files of the core crates that hold `unsafe`, and how many of each
+/// one's code lines hold the word. No other file holds it.
+const UNSAFE: &[(&str, usize)] = &[("nails-fence/src/sys.rs", 12)];
+
+/// Shapes that turn an error into a default and go on.
+const FAIL_OPEN: &[&str] = &[
+    "unwrap_or(",
+    "unwrap_or_default(",
+    ".ok()?",
+    ".ok();",
+    "let _ =",
+    "is_ok_and",
+    "ExecStart=-",
+];
+
+/// Distribution names, matched as whole words in any case.
+const DISTRIBUTIONS: &[&str] = &["os-release", "debian", "ubuntu", "fedora", "arch", "nixos"];
+
+fn workspace_root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .expect("nails-core sits in the workspace directory")
+        .to_path_buf()
+}
+
+fn manifest(core: &Core) -> toml::Table {
+    let path = workspace_root().join(core.name).join("Cargo.toml");
+    let text =
+        std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
+    text.parse()
+        .unwrap_or_else(|e| panic!("parse {}: {e}", path.display()))
+}
+
+/// Every `.rs` file below `dir`, sorted.
+fn rust_files(dir: &Path) -> Vec<PathBuf> {
+    let mut found = Vec::new();
+    let mut queue = vec![dir.to_path_buf()];
+    while let Some(dir) = queue.pop() {
+        let entries =
+            std::fs::read_dir(&dir).unwrap_or_else(|e| panic!("read {}: {e}", dir.display()));
+        for entry in entries {
+            let path = entry.expect("a directory entry").path();
+            if path.is_dir() {
+                queue.push(path);
+            } else if path.extension().is_some_and(|ext| ext == "rs") {
+                found.push(path);
+            }
+        }
+    }
+    found.sort();
+    found
+}
+
+/// Every `.rs` file of the crate: its sources, tests and benchmarks.
+fn all_files(core: &Core) -> Vec<PathBuf> {
+    let root = workspace_root().join(core.name);
+    ["src", "tests", "benches"]
+        .iter()
+        .map(|dir| root.join(dir))
+        .filter(|dir| dir.is_dir())
+        .flat_map(|dir| rust_files(&dir))
+        .collect()
+}
+
+/// Whether the file holds tests or Kani proofs only.
+fn is_test_file(path: &Path) -> bool {
+    let name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .expect("a file name");
+    name == "tests.rs"
+        || name.starts_with("tests_")
+        || name.ends_with("_tests.rs")
+        || name.ends_with("_proofs.rs")
+}
+
+/// The production files of the crate: its sources but the test files.
+fn production_files(core: &Core) -> Vec<PathBuf> {
+    rust_files(&workspace_root().join(core.name).join("src"))
+        .into_iter()
+        .filter(|path| !is_test_file(path))
+        .collect()
+}
+
+/// The code lines of a file: neither blank nor a `//` comment.
+fn code_lines(path: &Path) -> Vec<(usize, String)> {
+    let text =
+        std::fs::read_to_string(path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
+    text.lines()
+        .enumerate()
+        .filter(|(_, line)| {
+            let line = line.trim_start();
+            !line.is_empty() && !line.starts_with("//")
+        })
+        .map(|(at, line)| (at + 1, line.to_string()))
+        .collect()
+}
+
+/// The code lines of a production file that a release builds: without the
+/// declarations of its test and proof modules.
+fn shipped_lines(path: &Path) -> Vec<(usize, String)> {
+    let mut shipped = Vec::new();
+    let mut declaring = false;
+    for (at, line) in code_lines(path) {
+        let code = line.trim_start();
+        if code.starts_with("#[cfg(test)]") || code.starts_with("#[cfg(kani)]") {
+            declaring = true;
+            continue;
+        }
+        if declaring && code.starts_with("#[") {
+            continue;
+        }
+        let module = code.starts_with("mod ") && code.ends_with(';');
+        if std::mem::take(&mut declaring) && module {
+            continue;
+        }
+        shipped.push((at, line));
+    }
+    shipped
+}
+
+fn relative(path: &Path) -> String {
+    path.strip_prefix(workspace_root())
+        .expect("a path in the workspace")
+        .to_string_lossy()
+        .into_owned()
+}
+
+/// Whether `word` appears in `line` with no letter, digit or underscore
+/// right before or after it (for `unsafe`), or no letter or digit (for a
+/// distribution name, so `debian_release` matches too).
+fn has_word(line: &str, word: &str, underscore_joins: bool) -> bool {
+    let joins = |c: char| c.is_ascii_alphanumeric() || (underscore_joins && c == '_');
+    line.match_indices(word).any(|(at, _)| {
+        let before = line[..at].chars().next_back();
+        let after = line[at + word.len()..].chars().next();
+        !before.is_some_and(joins) && !after.is_some_and(joins)
+    })
+}
+
+#[test]
+fn each_core_crate_depends_on_its_allowlist_only() {
+    for core in CORES {
+        let manifest = manifest(core);
+        let dependencies: BTreeSet<&str> = manifest
+            .get("dependencies")
+            .and_then(toml::Value::as_table)
+            .map(|deps| deps.keys().map(String::as_str).collect())
+            .unwrap_or_default();
+        let allowed: BTreeSet<&str> = core.dependencies.iter().copied().collect();
+        assert_eq!(dependencies, allowed, "{}", core.name);
+        for table in ["build-dependencies", "features", "target"] {
+            assert!(
+                !manifest.contains_key(table),
+                "{} has a [{table}] table",
+                core.name
+            );
+        }
+        let package = manifest["package"].as_table().expect("[package]");
+        assert!(
+            !package.contains_key("build"),
+            "{} has a build script",
+            core.name
+        );
+    }
+}
+
+#[test]
+fn unsafe_code_sits_only_in_the_pinned_files() {
+    let mut seen = BTreeSet::new();
+    for core in CORES {
+        for path in all_files(core) {
+            let name = relative(&path);
+            let count = code_lines(&path)
+                .iter()
+                .filter(|(_, line)| has_word(line, "unsafe", true))
+                .count();
+            let pinned = UNSAFE
+                .iter()
+                .find(|(file, _)| *file == name)
+                .map_or(0, |(_, count)| *count);
+            assert_eq!(count, pinned, "lines with `unsafe` in {name}");
+            seen.insert(name);
+        }
+    }
+    for (file, _) in UNSAFE {
+        assert!(seen.contains(*file), "{file} is pinned but missing");
+    }
+}
+
+#[test]
+fn production_code_holds_no_fail_open_shape() {
+    for core in CORES {
+        for path in production_files(core) {
+            for (at, line) in code_lines(&path) {
+                for shape in FAIL_OPEN {
+                    assert!(
+                        !line.contains(shape),
+                        "{}:{at} holds `{shape}`: {line}",
+                        relative(&path)
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn production_code_names_no_distribution() {
+    for core in CORES {
+        for path in production_files(core) {
+            for (at, line) in code_lines(&path) {
+                let lower = line.to_ascii_lowercase();
+                for name in DISTRIBUTIONS {
+                    assert!(
+                        !has_word(&lower, name, false),
+                        "{}:{at} names `{name}`: {line}",
+                        relative(&path)
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn each_core_crate_fits_its_budget() {
+    for core in CORES {
+        let lines: usize = production_files(core)
+            .iter()
+            .map(|path| shipped_lines(path).len())
+            .sum();
+        assert!(
+            lines <= core.budget,
+            "{} holds {lines} code lines, over its budget of {}",
+            core.name,
+            core.budget
+        );
+    }
+}
+
+#[test]
+fn the_word_matchers_see_whole_words_only() {
+    assert!(has_word("unsafe {", "unsafe", true));
+    assert!(has_word("pub unsafe fn f()", "unsafe", true));
+    assert!(!has_word("#[allow(unsafe_code)]", "unsafe", true));
+    assert!(!has_word("deny(unsafe_op)", "unsafe", true));
+    assert!(has_word("is_debian_like()", "debian", false));
+    assert!(has_word("\"/etc/os-release\"", "os-release", false));
+    assert!(!has_word("search", "arch", false));
+    assert!(!has_word("architecture", "arch", false));
+}
+
+#[test]
+fn test_files_are_told_apart_from_production_files() {
+    for (name, test) in [
+        ("src/tests.rs", true),
+        ("src/tests_dm.rs", true),
+        ("src/dm_tests.rs", true),
+        ("src/dm.rs", false),
+        ("src/contests.rs", false),
+        ("src/range_proofs.rs", true),
+    ] {
+        assert_eq!(is_test_file(Path::new(name)), test, "{name}");
+    }
+}
+
+#[test]
+fn a_test_or_proof_module_declaration_is_not_shipped() {
+    let dir = tempfile::tempdir().expect("a temporary directory");
+    let file = dir.path().join("lib.rs");
+    let text = "fn a() {}\n#[cfg(test)]\n#[path = \"a_tests.rs\"]\nmod tests;\n\
+                #[cfg(kani)]\nmod proofs;\n#[cfg(test)]\nfn helper() {}\nmod real;\n";
+    std::fs::write(&file, text).expect("write");
+    let shipped: Vec<String> = shipped_lines(&file).into_iter().map(|(_, l)| l).collect();
+    assert_eq!(shipped, ["fn a() {}", "fn helper() {}", "mod real;"]);
+}
+
+/// The NVMe admin commands the core crates may send: Identify (06h) only.
+/// Get Log Page (02h) would carry the SMART log and the persistent event
+/// log (0Dh) alike, and reading the event log opens a reporting context the
+/// drive counts, so no other opcode may be built, and every command is
+/// built in one place.
+#[test]
+fn the_only_nvme_admin_command_is_identify() {
+    let mut builds = Vec::new();
+    for core in CORES {
+        for path in production_files(core) {
+            for (at, line) in code_lines(&path) {
+                let name = relative(&path);
+                assert!(!line.contains("nvme_passthru"), "{name}:{at}: {line}");
+                if line.contains("NvmeAdmin {") && !line.contains("struct NvmeAdmin") {
+                    builds.push(format!("{name}:{at}"));
+                }
+                let field = line.trim_start().starts_with("opcode: ");
+                if field && !line.contains("opcode: u8") {
+                    assert!(
+                        line.contains("opcode: NVME_IDENTIFY"),
+                        "{name}:{at}: {line}"
+                    );
+                }
+                if line.contains("pub const NVME_IDENTIFY") {
+                    assert!(line.ends_with("= 0x06;"), "{name}:{at}: {line}");
+                }
+            }
+        }
+    }
+    assert_eq!(
+        builds.len(),
+        1,
+        "one NVMe admin command is built: {builds:?}"
+    );
+}
+
+/// The decoy side of the entry: the crates whose texts `activate` prints.
+const DECOY_SIDE: &[&str] = &["nails-enter", "nails-kexec"];
+
+/// Every refusal identifier `activate` and the other verbs can give. A new
+/// refusal adds its identifier here, and a removed one takes it out.
+const REFUSAL_IDS: &[&str] = &[
+    "cancel",
+    "cancelled",
+    "close",
+    "close-align",
+    "copy",
+    "crash-collector",
+    "crash-kernel",
+    "crash-reporter",
+    "crypt-cipher",
+    "crypt-feature",
+    "crypt-iv",
+    "crypt-keyring",
+    "deactivate",
+    "drive",
+    "drive-log",
+    "emergency",
+    "end",
+    "guard",
+    "hardware-watchdog",
+    "init-missing",
+    "init-version",
+    "kept-check",
+    "kernel-header",
+    "kernel-lockdown",
+    "kernel-modules",
+    "kernel-release",
+    "kernel-storage",
+    "kernel-unreadable",
+    "kexec-disabled",
+    "kexec-limit",
+    "kexec-load",
+    "kexec-loaded",
+    "kexec-target",
+    "kexec-unload",
+    "load-kexec",
+    "memory",
+    "module-missing",
+    "module-name",
+    "module-unreadable",
+    "not-confirmed",
+    "nvme-other",
+    "pid-namespace",
+    "platform",
+    "root",
+    "settings-line",
+    "settings-unreadable",
+    "shutdown-blockers",
+    "shutdown-under-way",
+    "signals",
+    "stack-disk",
+    "stack-not-crypt",
+    "stack-unreadable",
+    "tools",
+    "unit",
+    "unreadable",
+    "vmd",
+    "volume-mount",
+    "watchdog",
+];
+
+/// Words no text of the decoy side may hold, in any case: what the entry is
+/// for, and the tool's name.
+const DENIED: &[&str] = &["other system", "hidden", "protected", "written", "nails"];
+
+/// The decoy side's string literals that are no text it prints, each with
+/// why.
+const NOT_PRINTED: &[&str] = &[
+    // The configuration's file name inside the RAM disk.
+    "nails.conf",
+    // The settings file's path in the volume, read and never named.
+    "etc/nails/kexec.conf",
+    // The power-off hook's path in the volume's system, written into the
+    // configuration.
+    "/etc/systemd/system-shutdown/nails-power-off",
+    // The file name of the init program beside this one, which is read.
+    "nails-init",
+    // A kept check's identifier, pinned against nails-core's registry, whose
+    // checks and texts are the soft-reboot entry's.
+    "hidden-volume",
+];
+
+/// The production files of the decoy side.
+fn decoy_side_files() -> Vec<PathBuf> {
+    let mut files = Vec::new();
+    for crate_dir in DECOY_SIDE {
+        let dir = workspace_root().join(crate_dir).join("src");
+        files.extend(
+            rust_files(&dir)
+                .into_iter()
+                .filter(|path| !is_test_file(path)),
+        );
+    }
+    files
+}
+
+/// The string literals of `text`, outside comments and character literals.
+fn string_literals(text: &str) -> Vec<String> {
+    let mut found = Vec::new();
+    for line in text.lines() {
+        let mut chars = line.chars().peekable();
+        while let Some(c) = chars.next() {
+            match c {
+                '/' if chars.peek() == Some(&'/') => break,
+                '\'' => {
+                    let rest: String = chars.clone().take(3).collect();
+                    let skip = if rest.starts_with('\\') {
+                        rest.find('\'').map_or(0, |end| end + 1).max(3)
+                    } else if rest.chars().nth(1) == Some('\'') {
+                        2
+                    } else {
+                        0
+                    };
+                    for _ in 0..skip {
+                        chars.next();
+                    }
+                }
+                '"' => {
+                    let mut literal = String::new();
+                    while let Some(c) = chars.next() {
+                        match c {
+                            '\\' => literal.extend(chars.next()),
+                            '"' => break,
+                            c => literal.push(c),
+                        }
+                    }
+                    found.push(literal);
+                }
+                _ => {}
+            }
+        }
+    }
+    found
+}
+
+/// The identifiers passed to `Refusal::new` in `text`.
+fn refusal_ids(text: &str) -> Vec<String> {
+    text.split("Refusal::new(")
+        .skip(1)
+        .filter_map(|after| {
+            string_literals(after.trim_start().lines().next()?)
+                .into_iter()
+                .next()
+        })
+        .collect()
+}
+
+/// `activate`'s refusals keep their identifiers, which tests, the harness
+/// and the operator's notes match on, and each is listed once.
+#[test]
+fn kexec_refusal_ids_are_pinned() {
+    let mut found = BTreeSet::new();
+    for path in decoy_side_files() {
+        let text = std::fs::read_to_string(&path).expect("a source file");
+        found.extend(refusal_ids(&text));
+    }
+    let pinned: BTreeSet<String> = REFUSAL_IDS.iter().map(|id| id.to_string()).collect();
+    assert_eq!(
+        pinned.len(),
+        REFUSAL_IDS.len(),
+        "an identifier is pinned twice"
+    );
+    assert_eq!(found, pinned, "the refusal identifiers changed");
+}
+
+/// No text the decoy side holds names what the entry is for: the decoy's
+/// terminal, logs and process list are the decoy's. The test covers the string
+/// literals of `nails-enter` and `nails-kexec`. The kept checks print the texts
+/// of `nails-core`, which go to the operator's terminal only on a refusal or
+/// a warning.
+#[test]
+fn decoy_visible_strings_name_nothing_denied() {
+    let mut named = Vec::new();
+    for path in decoy_side_files() {
+        let text = std::fs::read_to_string(&path).expect("a source file");
+        for literal in string_literals(&text) {
+            let lower = literal.to_lowercase();
+            if NOT_PRINTED.contains(&literal.as_str()) {
+                continue;
+            }
+            if let Some(word) = DENIED.iter().find(|word| lower.contains(*word)) {
+                named.push(format!("{}: {literal:?} holds {word:?}", relative(&path)));
+            }
+        }
+    }
+    assert!(named.is_empty(), "{named:#?}");
+}
+
+#[test]
+fn the_string_scanner_sees_literals_and_skips_comments_and_characters() {
+    let text = "let a = \"one \\\"two\\\"\"; // \"comment\"\n\
+                let b = '\"'; let c = '\\''; let d: &'a str = \"three\";\n\
+                Refusal::new(\n    \"an-id\", \"a text\");\n";
+    assert_eq!(
+        string_literals(text),
+        ["one \"two\"", "three", "an-id", "a text"]
+    );
+    assert_eq!(refusal_ids(text), ["an-id"]);
+    let denied = string_literals("say(\"the Hidden one\")")
+        .into_iter()
+        .next()
+        .expect("one");
+    assert!(
+        DENIED
+            .iter()
+            .any(|word| denied.to_lowercase().contains(word))
+    );
+}

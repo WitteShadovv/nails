@@ -237,6 +237,16 @@ class ChangelogTest(unittest.TestCase):
         )
         self.assertIn("not on the decoy", notes)
 
+    def test_notes_at_the_limit_fail(self) -> None:
+        pointer = len(release.release_notes("", "v1.0.0", "owner/nails"))
+        fits = "- " + "a" * (release.NOTES_LIMIT - 1 - pointer - 2)
+        self.assertEqual(
+            len(release.release_notes(fits, "v1.0.0", "owner/nails")),
+            release.NOTES_LIMIT - 1,
+        )
+        with self.assertRaisesRegex(ReleaseError, "must stay under 100,000"):
+            release.release_notes(fits + "a", "v1.0.0", "owner/nails")
+
     def test_wrapped_list_items_become_one_line(self) -> None:
         section = (
             "### Fixed\n"

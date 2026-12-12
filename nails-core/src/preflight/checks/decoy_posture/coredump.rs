@@ -20,7 +20,7 @@
 //! else. The advice never says to turn systemd-coredump off: without it the
 //! kernel writes a `core` file into the crashing program's working directory.
 
-use super::super::systemd_conf::{self, Assignment};
+use super::super::systemd_conf::{self, Assignment, Unread};
 use crate::Filesystem;
 use std::path::Path;
 
@@ -56,6 +56,9 @@ pub(super) struct CoredumpSettings {
     pub(super) storage: Option<Storage>,
     /// The last valid `ProcessSizeMax=` as written, with its value in bytes.
     pub(super) process_size_max: Option<(String, u64)>,
+    /// Why NAILS cannot read the configuration as systemd-coredump does, when
+    /// it cannot: what it applies is then not known.
+    pub(super) unread: Option<Unread>,
 }
 
 impl CoredumpSettings {
@@ -88,14 +91,36 @@ impl CoredumpSettings {
 
     /// The effective settings under `root`, with every drop-in. When no file
     /// exists at all, the defaults apply: the kernel's pipe to systemd-coredump
-    /// shows it is installed.
+    /// shows it is installed. A configuration NAILS cannot read as
+    /// systemd-coredump does is [`Unread`], which keeps no core off the disk.
     pub(super) fn read<F: Filesystem>(fs: &F, root: &Path) -> Self {
-        Self::from_assignments(&systemd_conf::section_assignments(
+        Self::read_under(
+            fs,
+            root,
+            super::super::journald_storage::host_systemd_major(),
+        )
+    }
+
+    /// [`Self::read`] under a service manager of major version
+    /// `systemd_major`, `None` when it is not known.
+    pub(super) fn read_under<F: Filesystem>(
+        fs: &F,
+        root: &Path,
+        systemd_major: Option<u32>,
+    ) -> Self {
+        match systemd_conf::section_assignments(
             fs,
             root,
             COREDUMP_CONF,
             COREDUMP_SECTION,
-        ))
+            systemd_major,
+        ) {
+            Ok(assignments) => Self::from_assignments(&assignments),
+            Err(unread) => Self {
+                unread: Some(unread),
+                ..Self::default()
+            },
+        }
     }
 
     fn effective_storage(&self) -> Storage {
@@ -103,9 +128,10 @@ impl CoredumpSettings {
     }
 
     /// Whether every core stays off the disk: only `Storage=none` with
-    /// `ProcessSizeMax=0` does that.
+    /// `ProcessSizeMax=0` does that, in a configuration NAILS can read.
     pub(super) fn keeps_cores_off_disk(&self) -> bool {
-        self.effective_storage() == Storage::None
+        self.unread.is_none()
+            && self.effective_storage() == Storage::None
             && self
                 .process_size_max
                 .as_ref()
@@ -115,6 +141,13 @@ impl CoredumpSettings {
     /// The warning for these settings, naming the fix for the platform, or
     /// `None` when no core reaches the disk.
     pub(super) fn finding(&self, is_nixos: bool) -> Option<String> {
+        if let Some(unread) = &self.unread {
+            return Some(format!(
+                "NAILS cannot tell whether systemd-coredump keeps core dumps on the decoy disk: \
+                 {}",
+                unread.with_advice()
+            ));
+        }
         if self.keeps_cores_off_disk() {
             return None;
         }
@@ -166,8 +199,8 @@ impl CoredumpSettings {
 ///
 /// When it does, `coredump.conf` decides what reaches the disk
 /// ([`CoredumpSettings`]). A pattern that pipes or sockets to any other handler
-/// is that handler's business, so it is left alone, as is the plain-file form,
-/// which [`super`] reports directly.
+/// warns ([`foreign_handler_finding`]), and [`super`] reports the plain-file
+/// form directly.
 pub(super) fn pattern_targets_systemd_coredump(pattern: &str) -> bool {
     if let Some(helper) = pattern.strip_prefix('|') {
         return helper.contains("systemd-coredump");
@@ -177,6 +210,48 @@ pub(super) fn pattern_targets_systemd_coredump(pattern: &str) -> bool {
         return socket.contains("systemd") && socket.contains("coredump");
     }
     false
+}
+
+/// The programs a pipe pattern may hand core dumps to that only discard
+/// them: each exits without reading, so the kernel drops the dump.
+const DISCARDING_HELPERS: &[&str] = &["/bin/false", "/usr/bin/false", "/bin/true", "/usr/bin/true"];
+
+/// Whether `pattern` pipes core dumps to a program that only discards them
+/// ([`DISCARDING_HELPERS`]), as `|/bin/false`, which Kicksecure sets: no core
+/// and no record of the crash is kept.
+pub(super) fn pattern_discards(pattern: &str) -> bool {
+    pattern
+        .strip_prefix('|')
+        .and_then(|helper| helper.split_whitespace().next())
+        .is_some_and(|program| DISCARDING_HELPERS.contains(&program))
+}
+
+/// The warning for a `kernel.core_pattern` that hands core dumps to a
+/// handler other than systemd-coredump, by a pipe (`|program ...`) or the
+/// kernel coredump socket (`@socket`), or `None` for a pattern that does not,
+/// or that pipes them to a program that only discards them
+/// ([`pattern_discards`]).
+///
+/// NAILS does not judge what such a handler keeps, and a crash on the decoy
+/// around a switch, of a NAILS program among others, reaches it. Ubuntu's
+/// apport is one: it logs the program's path and command line of each crash
+/// to `/var/log/apport.log`, and stopping `apport.service` sets the pattern
+/// back to the kernel default, `core`.
+pub(super) fn foreign_handler_finding(pattern: &str) -> Option<String> {
+    if !pattern.starts_with(['|', '@'])
+        || pattern_targets_systemd_coredump(pattern)
+        || pattern_discards(pattern)
+    {
+        return None;
+    }
+    Some(format!(
+        "kernel.core_pattern hands core dumps to a handler other than systemd-coredump \
+         ({pattern}), which NAILS does not judge: it may keep them, or a record of each crash \
+         with the program's path and command line, on the decoy disk; send core dumps to \
+         systemd-coredump with Storage=none and ProcessSizeMax=0, or discard them with \
+         kernel.core_pattern=|/bin/false (for Ubuntu's apport, first systemctl disable --now \
+         apport.service, which sets the pattern back to core)"
+    ))
 }
 
 /// A size as systemd's `parse_size()` reads it with base 1024, the way
@@ -259,6 +334,9 @@ mod tests {
             ("0K", Some(0)),
             ("0.0G", Some(0)),
             ("+0", Some(0)),
+            ("1E", Some(1 << 60)),
+            ("2P", Some(2 << 50)),
+            ("3T", Some(3 << 40)),
             ("32G", Some(32 << 30)),
             ("1.5K", Some(1536)),
             ("1G 512M", Some((1 << 30) + (512 << 20))),

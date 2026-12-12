@@ -82,6 +82,23 @@ let
       (vmPkgs.callPackage (nix-vm-test + "/archlinux") { inherit generic system; }).prepareArchlinuxImage;
   };
 
+  # Whether an entry's image can be had today: a release nix-vm-test pins, a
+  # hash-pinned upstream image, or a mirrored asset once the mirror is set and
+  # the entry names its asset. A pending entry has none. `fetchImage` fetches
+  # exactly these, and the probe metadata lists only the probes they boot.
+  imageAvailable =
+    entry:
+    let
+      inherit (entry) source;
+      kind = source.kind or "nix-vm-test";
+    in
+    if kind == "nix-vm-test" || kind == "upstream" then
+      true
+    else if kind == "mirror" then
+      mirrors.urlFor { inherit (source) family asset; } != null && source.sha256 != null
+    else
+      false;
+
   # The upstream (or mirrored) cloud image, by hash, or null when the entry is
   # not pinned or hosted yet (so the caller can stage a buildable-later entry).
   fetchImage =
@@ -89,23 +106,19 @@ let
     let
       inherit (entry) source;
     in
-    if source.kind == "upstream" then
+    if !(imageAvailable entry) then
+      null
+    else if source.kind == "upstream" then
       vmPkgs.fetchurl {
         inherit (source) url name;
         hash = source.sha256;
       }
     else if source.kind == "mirror" then
-      let
+      vmPkgs.fetchurl {
         url = mirrors.urlFor { inherit (source) family asset; };
-      in
-      if url != null && source.sha256 != null then
-        vmPkgs.fetchurl {
-          inherit url;
-          hash = source.sha256;
-          name = source.asset;
-        }
-      else
-        null
+        hash = source.sha256;
+        name = source.asset;
+      }
     else
       null;
 
@@ -130,6 +143,46 @@ let
     else
       throw "distro image ${entry.osId} ${entry.release}: no prepare function for '${entry.prepare}'";
 
+  # The QEMU options an entry's firmware needs, or null for QEMU's default
+  # SeaBIOS. nix-vm-test starts QEMU with no firmware or machine option and
+  # appends $QEMU_OPTS to its command line, so an image whose only boot loader
+  # is a UEFI one (the archinstall image's systemd-boot) gets OVMF through it.
+  # The combined OVMF image keeps no boot entries from one boot to the next, so
+  # the firmware starts the ESP's fallback loader, EFI/BOOT/BOOTX64.EFI, every
+  # time. The machine is q35, where nix-vm-test's root drive is a SATA disk:
+  # under OVMF on the default i440fx machine, Linux finds no drive on its IDE
+  # controller. The archinstall image is built on the same machine
+  # (arch-install/build.sh), so its initramfs holds the AHCI driver.
+  firmwareOpts =
+    entry:
+    if (entry.firmware or "bios") == "uefi" then
+      "-machine q35 -bios ${vmPkgs.OVMF.fd}/FV/OVMF.fd"
+    else
+      null;
+
+  # Hand a built test its firmware: the sandboxed derivation gets QEMU_OPTS in
+  # its build environment, and a host driver a wrapper that sets it (before
+  # whatever QEMU_OPTS the caller set) and runs the driver.
+  withFirmware =
+    entry: target: test:
+    let
+      opts = firmwareOpts entry;
+    in
+    if opts == null then
+      test
+    else if target == "sandboxed" then
+      test.overrideAttrs (_: {
+        QEMU_OPTS = opts;
+      })
+    else
+      (vmPkgs.writeShellScriptBin "test-driver" ''
+        export QEMU_OPTS="${opts}''${QEMU_OPTS:+ $QEMU_OPTS}"
+        exec ${test}/bin/test-driver "$@"
+      '').overrideAttrs
+        (_: {
+          passthru = test.passthru or { };
+        });
+
   # Evaluates, but refuses to build, so `nix eval` of every entry still succeeds
   # while an unpinned or unhosted image cannot be booted by accident.
   unavailable =
@@ -140,6 +193,8 @@ let
     '';
 in
 {
+  inherit imageAvailable;
+
   # Build one distribution VM test.
   #
   #   entry      one value from images.nix.
@@ -203,14 +258,15 @@ in
       if originalImage == null then
         unavailable entry "source kind '${kind}' is not pinned or hosted yet"
       else
-        (generic.makeVmTest {
-          name = "vm-test-${entry.osId}-${entry.release}";
-          inherit
-            system
-            testScript
-            sharedDirs
-            memorySize
-            ;
-          image = prepareImage entry originalImage;
-        }).${target};
+        withFirmware entry target
+          (generic.makeVmTest {
+            name = "vm-test-${entry.osId}-${entry.release}";
+            inherit
+              system
+              testScript
+              sharedDirs
+              memorySize
+              ;
+            image = prepareImage entry originalImage;
+          }).${target};
 }

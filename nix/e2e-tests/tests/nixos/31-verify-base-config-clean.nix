@@ -115,7 +115,7 @@ in
     with subtest("refusal leaves the plain decoy untouched"):
         session.assert_decoy_root(machine)
         machine.fail("test -e /run/nextroot/etc")
-        machine.fail("test -e /run/systemd/system/systemd-soft-reboot.service.d")
+        machine.fail("test -e /run/systemd/system.control/systemd-soft-reboot.service")
         assert machine.succeed("systemctl show -p SoftRebootsCount --value").strip() == "0"
         status = read_status_json(config_path=headless_config)
         assert status["place"] == "decoy", status

@@ -4,10 +4,17 @@
 //! The strict recogniser never runs the hot path for a command line clap would
 //! refuse or parse as something else.
 
-use super::{EarlyArgs, guarded_device, is_transition, recognise};
+use super::{
+    CopyUnit, EarlyArgs, UnitEnd, again_command, end_of, guarded_device, is_transition, recognise,
+    session_copy, session_unit,
+};
 use crate::cli::args::{Cli, Commands};
+use nails_teardown::test_support::FakeSelinux;
 use nails_teardown::whole_root::emergency::Finish;
+use nails_teardown::whole_root::program_label::{PROGRAM_LABEL, Started};
+use std::cell::RefCell;
 use std::ffi::OsString;
+use std::path::{Path, PathBuf};
 
 fn argv(words: &[&str]) -> Vec<OsString> {
     std::iter::once("nails")
@@ -81,9 +88,14 @@ fn whatever_the_recogniser_accepts_clap_parses_as_the_same_emergency() {
                 } else if args.reboot {
                     Finish::Reboot
                 } else {
-                    Finish::Return
+                    Finish::Default
                 };
                 assert_eq!(finish, early.finish, "finish differs for {words:?}");
+                assert_eq!(cli.global.json, early.json, "--json differs for {words:?}");
+                assert_eq!(
+                    cli.global.ascii, early.ascii,
+                    "--ascii differs for {words:?}"
+                );
             }
             other => panic!("{words:?} parsed as {other:?}"),
         }
@@ -96,30 +108,40 @@ fn whatever_the_recogniser_accepts_clap_parses_as_the_same_emergency() {
 
 #[test]
 fn the_common_emergency_command_lines_are_recognised() {
-    for (words, countdown, finish) in [
-        (vec!["emergency"], None, Finish::Return),
+    let plain = EarlyArgs::default();
+    for (words, expected) in [
+        (vec!["emergency"], plain.clone()),
         (
             vec!["--config", "/c.toml", "emergency", "--json"],
-            None,
-            Finish::Return,
+            EarlyArgs {
+                json: true,
+                ..plain.clone()
+            },
         ),
         (
-            vec!["emergency", "--countdown", "3"],
-            Some(3),
-            Finish::Return,
+            vec!["emergency", "--countdown", "3", "--ascii"],
+            EarlyArgs {
+                countdown: Some(3),
+                ascii: true,
+                ..plain.clone()
+            },
         ),
         (
             vec!["emergency", "--poweroff", "-vv"],
-            None,
-            Finish::Poweroff,
+            EarlyArgs {
+                finish: Finish::Poweroff,
+                ..plain.clone()
+            },
         ),
-        (vec!["emergency", "--reboot"], None, Finish::Reboot),
+        (
+            vec!["emergency", "--reboot"],
+            EarlyArgs {
+                finish: Finish::Reboot,
+                ..plain.clone()
+            },
+        ),
     ] {
-        assert_eq!(
-            recognise(&argv(&words)),
-            Some(EarlyArgs { countdown, finish }),
-            "{words:?}"
-        );
+        assert_eq!(recognise(&argv(&words)), Some(expected), "{words:?}");
     }
 }
 
@@ -173,6 +195,224 @@ fn only_a_device_node_after_the_bare_guard_word_is_the_device_guard() {
     assert!(matches!(cli.command, Commands::GuardDevice { .. }));
 }
 
+/// The command line of each of the hidden session's own units, as its unit
+/// file gives it: the copy, then the words.
+fn unit_command_lines() -> Vec<Vec<OsString>> {
+    let mut config = nails_core::Config::test_default();
+    config.backend_watch.enabled = true;
+    config.sleep_policy.mode = nails_core::config::SleepPolicyMode::Block;
+    let units = nails_core::session::units::session_units(&config);
+    assert_eq!(units.len(), 2, "the watcher and the sleep guard");
+    units
+        .iter()
+        .map(|unit| {
+            let line = unit
+                .content
+                .lines()
+                .find_map(|line| line.strip_prefix("ExecStart="))
+                .expect("a start command");
+            line.split(' ').map(OsString::from).collect()
+        })
+        .collect()
+}
+
+/// The domain check of the hidden session's own units knows them by exactly
+/// the command lines their unit files give, and nothing else: clap still
+/// parses each, once the check lets it go on.
+#[test]
+fn the_session_units_are_recognised_exactly_as_their_units_start_them() {
+    for line in unit_command_lines() {
+        assert_eq!(line[0], session_copy().into_os_string(), "{line:?}");
+        assert!(session_unit(&line), "{line:?}");
+        let cli = Cli::try_parse_checked_from(line.clone()).unwrap();
+        assert!(
+            matches!(cli.command, Commands::Watch | Commands::SleepGuard),
+            "{line:?}"
+        );
+    }
+    for words in [
+        vec![],
+        vec!["watch", "-v"],
+        vec!["-v", "watch"],
+        vec!["sleep-guard", "x"],
+        vec!["watcher"],
+        vec!["transition"],
+    ] {
+        assert!(!session_unit(&argv(&words)), "{words:?}");
+    }
+}
+
+/// A unit starts itself again from its copy with the same arguments and the
+/// variable that keeps the start again from starting itself once more.
+#[test]
+fn the_start_again_takes_the_copy_the_same_arguments_and_the_variable() {
+    use nails_teardown::whole_root::program_label::STARTED_AGAIN;
+    let copy = session_copy();
+    let line = argv(&["watch"]);
+    let command = again_command(&copy, &line);
+    assert_eq!(command.get_program(), copy.as_os_str());
+    assert_eq!(command.get_args().collect::<Vec<_>>(), ["watch"]);
+    assert_eq!(
+        command.get_envs().collect::<Vec<_>>(),
+        [(
+            std::ffi::OsStr::new(STARTED_AGAIN),
+            Some(std::ffi::OsStr::new("1"))
+        )]
+    );
+    assert!(again_command(&copy, &[]).get_args().next().is_none());
+}
+
+/// Each unit PID 1 starts from a RAM copy is told by exactly the command line
+/// its unit file gives, and checks its domain against the copy it starts
+/// from: the session's for the watcher and the sleep guard.
+#[test]
+fn each_unit_started_from_a_copy_is_told_by_its_command_line_and_checks_its_copy() {
+    for line in unit_command_lines() {
+        assert_eq!(CopyUnit::of(&line), Some(CopyUnit::Session), "{line:?}");
+    }
+    for words in [
+        vec![],
+        vec!["emergency"],
+        vec!["transition"],
+        vec!["guard-device", "/dev/sdb1"],
+        vec!["watch", "-v"],
+        vec!["status"],
+    ] {
+        assert_eq!(CopyUnit::of(&argv(&words)), None, "{words:?}");
+    }
+
+    assert_eq!(CopyUnit::Session.copy(), session_copy());
+    assert_eq!(
+        session_copy(),
+        Path::new("/run/overlay-runtime").join(nails_teardown::whole_root::plan::BINARY_NAME)
+    );
+}
+
+const INIT: &str = "system_u:system_r:init_t:s0";
+
+thread_local! {
+    /// The copies the units of this test thread started themselves again
+    /// from.
+    static STARTED_AGAIN_FROM: RefCell<Vec<PathBuf>> = const { RefCell::new(Vec::new()) };
+}
+
+/// A start again that fails, once it noted the copy it was to start from.
+fn refused_start_again(copy: &Path) -> std::io::Error {
+    STARTED_AGAIN_FROM.with(|from| from.borrow_mut().push(copy.to_path_buf()));
+    std::io::Error::from(std::io::ErrorKind::PermissionDenied)
+}
+
+/// The copies this thread's units started themselves again from so far.
+fn started_again_from() -> Vec<PathBuf> {
+    STARTED_AGAIN_FROM.with(|from| from.borrow().clone())
+}
+
+/// A unit PID 1 started, not again.
+const BY_PID1: Started = Started {
+    by_pid1: true,
+    again: false,
+    start_again: refused_start_again,
+};
+
+/// A copy to label, in `dir`.
+fn copy_in(dir: &tempfile::TempDir) -> PathBuf {
+    let copy = dir.path().join("control");
+    std::fs::write(&copy, b"\x7fELF").unwrap();
+    copy
+}
+
+/// Every unit started from a copy, each with the end it takes where it
+/// cannot run in its domain: the watcher and the sleep guard power off.
+fn units_and_their_fail_closed_ends() -> Vec<(CopyUnit, UnitEnd)> {
+    vec![(CopyUnit::Session, UnitEnd::Emergency(Finish::Poweroff))]
+}
+
+/// A unit PID 1 started in its own domain gives its copy the label again and
+/// starts itself again from it; where that start fails, where its start
+/// again still runs there, and where the copy does not take the label, it
+/// takes its fail-closed end.
+#[test]
+fn a_unit_that_cannot_run_in_its_domain_takes_its_fail_closed_end() {
+    let dir = tempfile::tempdir().unwrap();
+    let copy = copy_in(&dir);
+    let in_init = || FakeSelinux {
+        current: INIT.to_string(),
+        ..FakeSelinux::targeted()
+    };
+    for (unit, end) in units_and_their_fail_closed_ends() {
+        STARTED_AGAIN_FROM.with(|from| from.borrow_mut().clear());
+
+        let selinux = in_init();
+        assert_eq!(end_of(unit, &copy, &selinux, &BY_PID1), end, "{unit:?}");
+        assert_eq!(
+            selinux.labels_written(),
+            [format!("{PROGRAM_LABEL}\0").into_bytes()],
+            "{unit:?}"
+        );
+        assert_eq!(
+            started_again_from(),
+            std::slice::from_ref(&copy),
+            "{unit:?}"
+        );
+
+        let selinux = in_init();
+        let again = Started {
+            again: true,
+            ..BY_PID1
+        };
+        assert_eq!(end_of(unit, &copy, &selinux, &again), end, "{unit:?}");
+        assert!(selinux.labels_written().is_empty(), "{unit:?}");
+
+        let refused = FakeSelinux {
+            write_error: Some(nix::libc::EOPNOTSUPP),
+            ..in_init()
+        };
+        assert_eq!(end_of(unit, &copy, &refused, &BY_PID1), end, "{unit:?}");
+        assert_eq!(
+            started_again_from(),
+            std::slice::from_ref(&copy),
+            "neither starts itself again: {unit:?}"
+        );
+    }
+}
+
+/// A unit does its work where it runs in its domain and where no policy is
+/// loaded, and one PID 1 did not start is asked nothing at all: none of them
+/// writes a label or starts itself again.
+#[test]
+fn a_unit_in_its_domain_without_a_policy_or_run_by_hand_does_its_work() {
+    let dir = tempfile::tempdir().unwrap();
+    let copy = copy_in(&dir);
+    STARTED_AGAIN_FROM.with(|from| from.borrow_mut().clear());
+    for (unit, _) in units_and_their_fail_closed_ends() {
+        let in_domain = FakeSelinux::targeted();
+        assert_eq!(
+            end_of(unit, &copy, &in_domain, &BY_PID1),
+            UnitEnd::Work(unit)
+        );
+        assert_eq!(in_domain.questions(), ["pid1", "current"], "{unit:?}");
+
+        let without = FakeSelinux::without_policy();
+        assert_eq!(end_of(unit, &copy, &without, &BY_PID1), UnitEnd::Work(unit));
+        assert_eq!(without.questions(), ["pid1"], "{unit:?}");
+
+        let in_init = FakeSelinux {
+            current: INIT.to_string(),
+            ..FakeSelinux::targeted()
+        };
+        let by_hand = Started {
+            by_pid1: false,
+            ..BY_PID1
+        };
+        assert_eq!(end_of(unit, &copy, &in_init, &by_hand), UnitEnd::Work(unit));
+        assert!(in_init.questions().is_empty(), "{unit:?}");
+        for selinux in [&in_domain, &without, &in_init] {
+            assert!(selinux.labels_written().is_empty(), "{unit:?}");
+        }
+    }
+    assert!(started_again_from().is_empty());
+}
+
 #[test]
 fn main_runs_the_early_dispatch_before_clap_the_environment_and_tracing() {
     let main = include_str!("../main.rs");
@@ -215,4 +455,113 @@ fn the_early_module_reaches_for_no_cli_config_or_tracing() {
     ] {
         assert!(!code.contains(forbidden), "early.rs uses {forbidden}");
     }
+}
+
+/// Who started a process, on a real kernel: in a PID namespace of its own the
+/// test runs as PID 1.
+mod kernel_tests {
+    use super::super::by_pid1;
+    use nails_core::test_path;
+    use nails_core::test_support::Rerun;
+
+    /// Run `body` in a child forked from this process and give its answer,
+    /// `None` where the child did not end with one.
+    fn in_child(body: fn() -> bool) -> Option<bool> {
+        use nix::sys::wait::{WaitStatus, waitpid};
+        use nix::unistd::{ForkResult, fork};
+
+        // SAFETY: the child makes only system calls (getppid, fork, waitpid)
+        // and leaves with `_exit`, never touching a lock another thread of
+        // this process may hold.
+        match unsafe { fork() }.expect("fork") {
+            ForkResult::Child => {
+                let code = i32::from(!body());
+                // SAFETY: `_exit` skips the atexit handlers and is
+                // async-signal-safe.
+                unsafe { nix::libc::_exit(code) }
+            }
+            ForkResult::Parent { child } => match waitpid(child, None) {
+                Ok(WaitStatus::Exited(_, code @ (0 | 1))) => Some(code == 0),
+                _ => None,
+            },
+        }
+    }
+
+    /// PID 1 of the namespace was not started by PID 1, whose parent is
+    /// outside it; a child it forks was; and that child's own child was not.
+    #[test]
+    fn only_a_child_of_pid_1_counts_as_started_by_pid_1() {
+        let _ = Rerun::new(test_path!(only_a_child_of_pid_1_counts_as_started_by_pid_1))
+            .in_pid_ns()
+            .run(|| {
+                assert_eq!(std::process::id(), 1);
+                assert!(!by_pid1(), "the namespace's PID 1");
+                assert_eq!(in_child(by_pid1), Some(true), "a child of PID 1");
+                assert_eq!(
+                    in_child(|| in_child(by_pid1) == Some(false)),
+                    Some(true),
+                    "a child of a child of PID 1"
+                );
+            });
+    }
+}
+
+/// The process ends with the step's exit code: 1 where the step ended the
+/// session (here a plan that cannot be read), so the service fails and PID 1
+/// powers off instead of switching; 0 where the soft-reboot may go on (no
+/// plan). The step's power-off goes to a logging stand-in for `systemctl`
+/// and a kernel that refuses.
+#[test]
+fn the_process_ends_with_the_transition_step_s_exit_code() {
+    use nails_teardown::whole_root::transition::{Env, PowerOff};
+    let dir = tempfile::tempdir().unwrap();
+    let run = dir.path().join("run");
+    let runtime = run.join("overlay-runtime");
+    std::fs::create_dir_all(&runtime).unwrap();
+    let systemctl = dir.path().join("systemctl");
+    nails_core::test_support::write_executable(
+        &systemctl,
+        format!(
+            "#!/bin/sh\necho \"$*\" >> '{}'\nexit 0\n",
+            dir.path().join("calls").display()
+        ),
+        0o755,
+    );
+    let env = Env {
+        run: run.clone(),
+        nextroot: dir.path().join("nextroot"),
+        runtime_dir: runtime.clone(),
+        systemctl: Some(systemctl),
+        now: 1_000,
+        mounts: Some(Vec::new()),
+        power_off: PowerOff {
+            grace: std::time::Duration::ZERO,
+            kernel: || false,
+        },
+        detach: |_| Vec::new(),
+        selinux: &nails_teardown::whole_root::selinux::KERNEL,
+        start: nails_teardown::whole_root::program_label::Started::by_hand(),
+        namespaces: nails_teardown::whole_root::transition::Namespaces::as_pid1_starts_it(),
+        kernel_panic: run.join("kernel-panic"),
+        fence: None,
+    };
+    assert_eq!(
+        super::transition_exit(&env),
+        0,
+        "no plan: a plain soft-reboot"
+    );
+    std::fs::write(
+        runtime.join(nails_teardown::whole_root::plan::PLAN_NAME),
+        "{not json",
+    )
+    .unwrap();
+    assert_eq!(
+        super::transition_exit(&env),
+        1,
+        "an unreadable plan ends the session"
+    );
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join("calls")).unwrap(),
+        "--force poweroff\n"
+    );
 }

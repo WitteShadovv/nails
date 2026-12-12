@@ -17,7 +17,9 @@ files:
 The three `.sigstore.json` files are Sigstore bundles. Each holds one attestation, the signature
 over it, the certificate of the release run that signed it and the proof that the signature is in
 Sigstore's public transparency log. With them, checking a release needs no GitHub account.
-Releases 0.2.0 and older have no bundles, so step 3 does not apply to them.
+Releases 0.2.0 and older have none of these three: their provenance is `nails.intoto.jsonl`, made
+by the SLSA GitHub generator in an older format, so step 3 does not apply to them. The
+documentation at their tag says how to check it.
 
 This page is the only place that describes how to check them. Other documents link here.
 
@@ -36,7 +38,7 @@ files the tools below keep in the home directory: cosign's copy of Sigstore's pu
 - **Updates:** download from inside an active hidden session, into the hidden volume.
 
 The examples assume the hidden volume is mounted at `/mnt/data` and the release is
-`v0.3.0`.
+`v0.4.0`.
 
 ## 1. Download
 
@@ -45,7 +47,7 @@ Download them from the release page with the browser of the live environment, or
 
 ```bash
 cd /mnt/data
-tag=v0.3.0
+tag=v0.4.0
 for file in nails checksums.txt provenance.sigstore.json; do
   curl -fsSLO "https://github.com/WitteShadovv/nails/releases/download/$tag/$file"
 done

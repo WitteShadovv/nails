@@ -8,6 +8,34 @@ use crate::filesystem::MountEntry;
 use crate::target_user::TargetUser;
 use std::path::{Path, PathBuf};
 
+/// What a path itself is, as [`Filesystem::mount_root`] gives it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MountRoot {
+    /// A symbolic link.
+    Link,
+    /// An automount point nothing is mounted on yet: looking at anything
+    /// below it mounts it. The root of an autofs, which systemd's automount
+    /// units and the automounters mount, is one, or the directory of an
+    /// indirect map, whose names are its points.
+    Automount,
+    /// Anything else: the root of a mount or not, or `None` where the kernel
+    /// does not say (before Linux 5.8).
+    Entry(Option<bool>),
+}
+
+/// What the loop driver recorded of the file a loop device is bound to, as
+/// [`Filesystem::loop_record`] gives it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LoopRecord {
+    /// The device the file is on (its `st_dev`, `lo_device`).
+    pub device: u64,
+    /// The file's inode number on that device (its `st_ino`, `lo_inode`).
+    pub inode: u64,
+    /// The device the file is, when it is a block device node (its
+    /// `st_rdev`, `lo_rdevice`); 0 for a regular file.
+    pub rdevice: u64,
+}
+
 /// Total and available space for a filesystem, taken from a single `statvfs`
 /// call so the status path never has to walk directories to report usage.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -44,8 +72,8 @@ pub struct MountSource {
     /// (`/dev/mapper/<name>`, or `/dev/dm-N` resolved via
     /// `/sys/block/dm-N/dm/name`).
     pub dm_name: Option<String>,
-    /// The filesystem label, when `/dev/disk/by-label` holds a symlink that
-    /// resolves to the source device.
+    /// The filesystem label, from udev's record of the source device, or,
+    /// without one, from the `/dev/disk/by-label` symlink that resolves to it.
     pub label: Option<String>,
 }
 
@@ -101,6 +129,18 @@ pub struct ProcessMatch {
 /// - **'static:** Implementations own their state (no borrowed filesystems), so
 ///   platform backends, config layers and progress reporters can be handed out
 ///   as trait objects that outlive a borrow of the manager
+///
+/// # Whether something is there
+///
+/// [`path_exists`](Self::path_exists), [`is_directory`](Self::is_directory),
+/// [`is_regular_file`](Self::is_regular_file) and
+/// [`is_symlink`](Self::is_symlink) answer `Ok(false)` only where nothing is
+/// there: no entry on the way (`ENOENT`), or a component on the way that is no
+/// directory (`ENOTDIR`), below which nothing can be. Any other failure, such
+/// as no permission to search a directory on the way, an I/O error, a loop of
+/// links or a name too long, is an error that names the path, so a caller can
+/// tell "not there" from "cannot tell". The first three follow links, so a
+/// link to nothing is no entry to them; `is_symlink` looks at the link itself.
 pub trait Filesystem: Send + Sync + Clone + 'static {
     // ------------------------------------------------------------------------
     // Mount Queries
@@ -156,11 +196,23 @@ pub trait Filesystem: Send + Sync + Clone + 'static {
     // File System Operations
     // ------------------------------------------------------------------------
 
-    /// Check if a path exists.
+    /// Whether anything is at `path` once its symlinks are followed, as
+    /// `stat(2)` sees it. `Ok(false)` only where nothing is there; any other
+    /// failed lookup is an error that names the path (see
+    /// [whether something is there](Filesystem#whether-something-is-there)).
     fn path_exists(&self, path: &Path) -> Result<bool>;
 
-    /// Check if a path is a directory.
+    /// Whether `path` is a directory once its symlinks are followed, as
+    /// `stat(2)` sees it, with the errors of
+    /// [`path_exists`](Self::path_exists).
     fn is_directory(&self, path: &Path) -> Result<bool>;
+
+    /// Whether `path` is a regular file once its symlinks are followed, as
+    /// `stat(2)` sees it, with the errors of
+    /// [`path_exists`](Self::path_exists). A directory, a FIFO, a socket or a
+    /// device node is not one: reading a FIFO can block, and reading a device
+    /// can go on without end.
+    fn is_regular_file(&self, path: &Path) -> Result<bool>;
 
     /// The id of the device that holds `path` (the `st_dev` of its inode).
     ///
@@ -170,18 +222,93 @@ pub trait Filesystem: Send + Sync + Clone + 'static {
     /// table has shown a volume mounted there.
     fn device_id(&self, path: &Path) -> Result<u64>;
 
-    /// The device (`st_dev`) of the file the loop device `node` is bound to,
-    /// as the loop driver recorded it when the file was attached
-    /// (`LOOP_GET_STATUS64`'s `lo_device`).
+    /// The inode number of the file `path` names, its symlinks followed as
+    /// `stat` follows them, or `None` when nothing is there.
+    ///
+    /// A lookup that fails for any reason but a missing path is an error, one
+    /// through a file among them, so a caller that must fail closed can tell
+    /// "not there" from "cannot tell". The namespace files of two processes,
+    /// such as `/proc/<pid>/ns/mnt`, give one inode exactly when the two
+    /// share that namespace.
+    fn inode(&self, path: &Path) -> Result<Option<u64>>;
+
+    /// Who holds a record lock (`fcntl(2)`, a POSIX or an open file
+    /// description lock) on the file `path` names that a write lock over the
+    /// whole file would conflict with, as the kernel answers `F_GETLK`:
+    /// `None` when no lock would, else the PID of the holder of one such
+    /// lock in the caller's PID namespace, -1 for an open file description
+    /// lock and 0 for a holder that namespace does not show. The kernel
+    /// answers from its locks at that moment, which the caller's own POSIX
+    /// locks are not among.
+    ///
+    /// The file is opened read-only, without following a link at `path`,
+    /// without blocking and without updating its access time, and closed
+    /// again, which, as closing any descriptor of the file does, releases
+    /// any POSIX lock the caller holds on it: no lock is taken, and nothing
+    /// is read or written. An error when it cannot be opened (a link, a
+    /// missing path, a file the caller may not read) or is no regular file.
+    fn record_lock_holder(&self, path: &Path) -> Result<Option<i32>>;
+
+    /// What the loop driver recorded of the file the loop device `node` is
+    /// bound to when the file was attached (`LOOP_GET_STATUS64`).
     ///
     /// The path in `loop/backing_file` is only a name: a filesystem mounted
-    /// over a folder on that path later leads a lookup elsewhere. The device
-    /// is what the file is really on. Reading it opens the device node, which
-    /// most systems let only root and the `disk` group do.
-    fn loop_backing_device(&self, node: &Path) -> Result<u64>;
+    /// over a folder on that path later leads a lookup elsewhere, and a block
+    /// device node outside `/dev` reads as a file by its path. The record is
+    /// what the file really is and is on. Reading it opens the device node,
+    /// which most systems let only root and the `disk` group do.
+    fn loop_record(&self, node: &Path) -> Result<LoopRecord>;
 
-    /// Check if a path is a symbolic link.
+    /// What `path` itself is, as one `statx` says that neither follows a
+    /// symbolic link there nor triggers an automount: a link, an automount
+    /// point nothing is mounted on yet, or anything else, with whether it is
+    /// the root of a mount (`STATX_ATTR_MOUNT_ROOT`, Linux 5.8; a bind mount
+    /// counts, as it does in the mount table). `statx` tells the automount
+    /// points of NFS, CIFS, AFS and FUSE submounts; autofs marks its own
+    /// where `statx` does not look, so at the root of a mount the filesystem
+    /// on top is asked as well, in a way that triggers no automount either,
+    /// and an autofs there is an automount point. An error when the path
+    /// cannot be looked up, one that does not exist among them. Looking it
+    /// up changes no access time of the path itself, but a link on the way
+    /// to it is followed, and its access time changes, and an automount
+    /// point on the way is mounted: a caller that must do neither looks at
+    /// each directory on the way first.
+    fn mount_root(&self, path: &Path) -> Result<MountRoot>;
+
+    /// Whether `path` itself is a block or character device node, as
+    /// `lstat(2)` reads it: a symbolic link there is not followed, so a link
+    /// is none, and an automount point there is not mounted. An error when
+    /// the path cannot be looked up, one that does not exist among them. As
+    /// with [`mount_root`](Self::mount_root), a link or an automount point on
+    /// the way to it is not spared: a caller that must spare them looks at
+    /// each directory on the way first.
+    fn is_device_node(&self, path: &Path) -> Result<bool>;
+
+    /// Whether `path` itself is a symbolic link, as `lstat(2)` sees it: a link
+    /// on the way is followed, the last one is not. `Ok(false)` only where
+    /// nothing is there; any other failed lookup is an error that names the
+    /// path (see [whether something is there](Filesystem#whether-something-is-there)).
     fn is_symlink(&self, path: &Path) -> Result<bool>;
+
+    /// Whether anything is at `path` itself, a link to nothing included.
+    /// [`is_symlink`](Self::is_symlink) is asked first, so a link counts
+    /// whatever it leads to: one whose target is missing, or cannot be looked
+    /// up (a loop of links), counts without an error.
+    fn entry_exists(&self, path: &Path) -> Result<bool> {
+        Ok(self.is_symlink(path)? || self.path_exists(path)?)
+    }
+
+    /// What the symbolic link `path` names, as `readlink(2)` reads it: the
+    /// link is not followed, so nothing it leads to is looked up. As in any
+    /// lookup, a link on the way to it is followed. An error when `path` is
+    /// no link or cannot be looked up.
+    fn read_link(&self, path: &Path) -> Result<PathBuf>;
+
+    /// Whether `path` itself (never a symlink's target) is an overlayfs
+    /// whiteout: a character device with device number 0:0, which an overlay's
+    /// upper holds where the merged view deleted a file of a lower layer. A path
+    /// that is missing or cannot be inspected is not one.
+    fn is_overlay_whiteout(&self, path: &Path) -> Result<bool>;
 
     /// Resolve every symlink in `path` and return the absolute result, like
     /// `realpath(3)`.
@@ -190,6 +317,30 @@ pub trait Filesystem: Send + Sync + Clone + 'static {
     /// exist, so callers that resolve paths created later can walk up to the
     /// deepest existing ancestor.
     fn canonicalize(&self, path: &Path) -> Result<PathBuf>;
+
+    /// `path`, an absolute path of the system whose root is the folder
+    /// `root`, as it resolves inside `root`: each symlink on the way is
+    /// followed inside it, an absolute one and `..` included, so no link
+    /// leads out of `root` (`openat2` with `RESOLVE_IN_ROOT`), and a trailing
+    /// part that does not exist is appended to as much as does. The result is
+    /// absolute, as seen from `root`. `None` where `path` does not resolve
+    /// inside `root`, through a loop of links or where the kernel refuses the
+    /// lookup: `root` joined with `path` would follow the links of `root` on
+    /// this machine, out of it, so a caller reads nothing through it. The
+    /// default, for a filesystem that records no links, is `path` itself.
+    fn resolve_in_root(&self, root: &Path, path: &Path) -> Option<PathBuf> {
+        let _ = root;
+        Some(path.to_path_buf())
+    }
+
+    /// The text of the file `path` of the system whose root is `root`, its
+    /// links followed inside `root` as
+    /// [`resolve_in_root`](Self::resolve_in_root) follows them, read
+    /// without updating its access time. The default reads `path` below
+    /// `root` with [`read_file_content`](Self::read_file_content).
+    fn read_file_in_root(&self, root: &Path, path: &Path) -> Result<String> {
+        self.read_file_content(&root.join(path.strip_prefix("/").unwrap_or(path)))
+    }
 
     /// Create a symbolic link at `link` pointing to `target` (idempotent).
     fn create_symlink(&self, target: &Path, link: &Path) -> Result<()>;
@@ -250,6 +401,12 @@ pub trait Filesystem: Send + Sync + Clone + 'static {
     /// Get Unix permissions on a path (masked to 0o7777).
     fn get_permissions(&self, path: &Path) -> Result<u32>;
 
+    /// The user id that owns `path` itself (`st_uid`), as `lstat(2)` reads
+    /// it: a link at `path` is not followed; a link on the way to it is. It
+    /// changes no access time. An error when `path` cannot be looked up, a
+    /// missing one included.
+    fn owner(&self, path: &Path) -> Result<u32>;
+
     /// Check if a path is readable.
     fn is_readable(&self, path: &Path) -> Result<bool>;
 
@@ -268,6 +425,32 @@ pub trait Filesystem: Send + Sync + Clone + 'static {
 
     /// Read the contents of a text file.
     fn read_file_content(&self, path: &Path) -> Result<String>;
+
+    /// Read the contents of a file that need not be text, such as the
+    /// kernel's gzip-compressed `/proc/config.gz`, as raw bytes.
+    ///
+    /// The default reads the file as text, so an implementation that holds
+    /// only text answers as [`read_file_content`](Self::read_file_content)
+    /// does.
+    fn read_file_bytes(&self, path: &Path) -> Result<Vec<u8>> {
+        self.read_file_content(path).map(String::into_bytes)
+    }
+
+    /// Read `len` bytes from `offset` on of the file at `path`, which must
+    /// not be a symbolic link, without updating its access time where the
+    /// implementation reads a disk. Fewer bytes come back only where the file
+    /// ends first.
+    ///
+    /// The default reads the whole file with
+    /// [`read_file_bytes`](Self::read_file_bytes) and takes the range.
+    fn read_file_range(&self, path: &Path, offset: u64, len: usize) -> Result<Vec<u8>> {
+        let bytes = self.read_file_bytes(path)?;
+        let start = usize::try_from(offset)
+            .unwrap_or(usize::MAX)
+            .min(bytes.len());
+        let end = start.saturating_add(len).min(bytes.len());
+        Ok(bytes[start..end].to_vec())
+    }
 
     /// Find files matching a pattern in a directory (recursive).
     fn find_files_with_pattern(&self, dir: &Path, pattern: &str) -> Result<Vec<PathBuf>>;
@@ -391,6 +574,15 @@ pub trait Filesystem: Send + Sync + Clone + 'static {
 
     /// Get the modification time of a file.
     fn modified_time(&self, path: &Path) -> Result<std::time::SystemTime>;
+
+    /// The status change time (`st_ctime`) of `path` itself, as `lstat(2)`
+    /// reads it: when its inode last changed, by a write, a rename, a link
+    /// made or removed, or a change of its owner or mode. A link at `path` is
+    /// not followed; a link on the way to it is. Unlike the modification
+    /// time, which `touch -d` sets and dpkg sets to a file's time in its
+    /// package, nothing but a change of the system clock sets it back. An
+    /// error when `path` cannot be looked up, a missing one included.
+    fn change_time(&self, path: &Path) -> Result<std::time::SystemTime>;
 
     // ------------------------------------------------------------------------
     // Copy Operations

@@ -29,6 +29,9 @@
 //! ```
 
 // Submodules
+// The automount guard: a check's view of the filesystem that makes no lookup
+// that would mount an automount point nothing is mounted on yet.
+pub mod automount;
 // The in-memory mock is test-only infrastructure: it exists so downstream tests
 // can drive the filesystem seam without real syscalls. Gating it behind the same
 // switch as the other test fixtures keeps it out of release builds and out of the
@@ -36,17 +39,20 @@
 #[cfg(any(test, feature = "test-support"))]
 pub mod mock;
 pub mod mountinfo;
+pub mod pinned_dir;
 pub mod real;
 pub mod safe_path;
 mod traits;
+pub mod udev;
 
 // Re-exports
 #[cfg(any(test, feature = "test-support"))]
-pub use mock::{MockFilesystem, MockOp, PathKind};
+pub use mock::{MockFailure, MockFilesystem, MockLookup, MockOp, PathKind};
 pub use mountinfo::{
     MountEntry, OverlayOpts, escape_overlay_path, parse_mountinfo, parse_overlay_opts,
     read_mountinfo,
 };
+pub use pinned_dir::PinnedDir;
 pub use real::RealFilesystem;
 pub use safe_path::SafeRoot;
 pub use traits::*;

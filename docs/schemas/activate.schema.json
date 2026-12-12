@@ -2,7 +2,7 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "https://nails.local/schemas/activate.schema.json",
   "title": "NAILS activate --json",
-  "description": "Machine-readable activate envelope (contract version 2): exactly one document on stdout, printed before the soft-reboot (which ends the process). The version-1 progress line stream is gone; a window watches progress on its own channel. A success or a success with warnings carries data and is ok; a cancel is the shared cancel shape (an error with the code `cancelled`, no data); every other failure keeps its data with ok false.",
+  "description": "Machine-readable activate envelope (contract version 2): exactly one document on stdout. It reports the outcome: a success is printed only once the soft-reboot is enqueued, so a failure to enqueue it is the one document (the error `soft_reboot`, no data, ok false, exit 1) and never follows a success. The soft-reboot then stops every program of the decoy, the reader included, so a reader stopped first may not read the success. The version-1 progress line stream is gone; a window watches progress on its own channel, where activation also reports each advisory (an `advisory` event) before it asks to log the operator out. A success or a success with warnings carries data and is ok; a cancel is the shared cancel shape (an error with the code `cancelled`, no data); a failed entry keeps its data with ok false. ok is true only when the exit code is 0 or 9. An internal error is the error `internal_error`, exit 1.",
   "type": "object",
   "additionalProperties": false,
   "required": ["schema_version", "command", "ok"],
@@ -26,16 +26,17 @@
           "minLength": 1
         },
         "filesystems": {
-          "description": "What happens to each decoy filesystem in the hidden root (read-only, overlaid, masked).",
+          "description": "What happens to each decoy filesystem and swap in the hidden root (read-only, overlaid, masked, skipped), each with why where it is kept off.",
           "type": "array",
           "items": { "type": "string", "minLength": 1 }
         },
         "masked_units": {
-          "description": "The decoy units masked in the hidden root: swap, decoy filesystems it does not mount, and the boot-loader units.",
+          "description": "The decoy units masked in the hidden root: the swap and the decoy filesystems it keeps off where no boot target requires them, or where it cannot skip them, and the units that fail or do nothing there (the boot-loader units, systemd-remount-fs.service, systemd-growfs-root.service). A unit a boot target requires that is skipped is not masked and is not listed here: filesystems names it as skipped, and status --json lists it in required_units. The generator masks are not listed.",
           "type": "array",
           "items": { "type": "string", "minLength": 1 }
         },
         "warnings": {
+          "description": "What the operator should know before using the session: a hidden NixOS system built for another kernel, a line of the hidden session's fstab at or below the hidden root whose units activation keeps off (what to do about it in that session follows on a line of its own), and the advisories activation reads before it asks to log the operator out, such as hidden sessions' package database no longer following the decoy's (the `package-drift` check), each with its fix on a line of its own. Any warning makes the status `entering_with_warnings` and the exit code 9.",
           "type": "array",
           "items": { "type": "string", "minLength": 1 }
         },
@@ -69,8 +70,30 @@
           "properties": {
             "command": { "type": "string", "minLength": 1 }
           }
+        },
+        "allowable": {
+          "description": "The override that accepts this refusal for one run: decoy_storage for this command's --allow-decoy-storage, named when it refuses a hidden root on this computer's own storage or on a disk that a program serves (nbd, ublk); absent for every other refusal.",
+          "type": "string",
+          "enum": ["decoy_storage"]
         }
       }
     }
-  }
+  },
+  "allOf": [
+    {
+      "description": "A document that is not ok carries its error: a failure its own code, a cancel the code `cancelled`.",
+      "if": { "required": ["ok"], "properties": { "ok": { "const": false } } },
+      "then": { "required": ["error"] }
+    },
+    {
+      "description": "A failed activation is never ok.",
+      "if": {
+        "required": ["data"],
+        "properties": {
+          "data": { "required": ["status"], "properties": { "status": { "const": "failed" } } }
+        }
+      },
+      "then": { "properties": { "ok": { "const": false } } }
+    }
+  ]
 }

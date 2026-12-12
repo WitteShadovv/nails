@@ -9,12 +9,15 @@ turn every leak into a false pass.
 from __future__ import annotations
 
 import hashlib
+import inspect
 import json
 import os
 import random
 import re
+import subprocess
 import tempfile
 import unittest
+from collections.abc import Mapping
 from dataclasses import replace
 from pathlib import Path
 from unittest import mock
@@ -23,6 +26,8 @@ import disk_forensics as df
 
 _FIXTURES = Path(__file__).resolve().parents[2] / "fixtures" / "forensics"
 _INDICATORS = Path(__file__).resolve().parents[2] / "fixtures" / "indicators.json"
+# The allowlist of the NixOS decoys the VM tests boot.
+NIXOS = df.image_volatile("nixos")
 
 
 def _read(name: str) -> str:
@@ -350,7 +355,7 @@ class MacDiffTest(unittest.TestCase):
             },
             **{"etc/a": "1", "home/u/x": "2"},
         )
-        result = df.mac_diff(baseline, control, post)
+        result = df.mac_diff(baseline, control, post, NIXOS)
         self.assertEqual(result.left, {"home/u/x": ["content", "mtime"]})
         self.assertEqual(result.atime_left, {"home/u/x": ["atime"]})
         self.assertIn("home/u/x: content, mtime 100 -> 300", result.report)
@@ -358,7 +363,7 @@ class MacDiffTest(unittest.TestCase):
     def test_volatile_paths_are_never_left(self) -> None:
         baseline = self._state({"var/log/x": _entry("var/log/x")})
         post = self._state({"var/log/x": _entry("var/log/x", mtime=999)})
-        result = df.mac_diff(baseline, baseline, post)
+        result = df.mac_diff(baseline, baseline, post, NIXOS)
         self.assertEqual(result.left, {})
 
     def test_a_clean_session_passes_and_keeps_the_report(self) -> None:
@@ -366,7 +371,7 @@ class MacDiffTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as out:
             machine = mock.Mock(out_dir=out)
             result = df.assert_mac_unchanged(
-                machine, state, state, state, artifact="t.txt"
+                machine, state, state, state, NIXOS, artifact="t.txt"
             )
             self.assertEqual(result.left, {})
             text = (Path(out) / "forensics" / "t.txt").read_text(encoding="utf-8")
@@ -378,25 +383,48 @@ class MacDiffTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as out:
             machine = mock.Mock(out_dir=out)
             with self.assertRaises(AssertionError) as raised:
-                df.assert_mac_unchanged(machine, baseline, baseline, post)
+                df.assert_mac_unchanged(machine, baseline, baseline, post, NIXOS)
             self.assertIn("etc/a: content", str(raised.exception))
 
 
 class ImageVolatileTest(unittest.TestCase):
     # Entries only a NixOS decoy churns at every boot (store bookkeeping and the
     # activation-replaced links); on an FHS distro each is a real finding.
-    NIXOS_ONLY = ("nix/store/.links", "bin/sh", "usr/bin/env")
+    NIXOS_ONLY = (
+        "nix/store/.links",
+        "nix/var/nix/db/db.sqlite",
+        "bin/sh",
+        "usr/bin/env",
+    )
     # Boot noise every distribution shares.
     GENERIC = ("var/log/x", "run/y", "tmp/z", "etc/machine-id")
+    # A var/, run/ or tmp/ below the image root, and the boot-noise names
+    # anywhere but where the system keeps them, are decoy files like any other.
+    NESTED = (
+        "home/alice/tmp/notes.txt",
+        "root/projects/var/x",
+        "root/.cache/run/x",
+        "srv/data/etc/machine-id",
+        "home/alice/bin/sh",
+        "opt/tool/usr/bin/env",
+    )
     FHS_IDS = ("debian", "ubuntu", "fedora", "arch")
 
-    def test_default_is_the_nixos_allowlist(self) -> None:
+    def test_the_nixos_constant_is_the_nixos_allowlist(self) -> None:
         self.assertEqual(
             df.image_volatile("nixos").pattern, df.DEFAULT_IMAGE_VOLATILE.pattern
         )
-        self.assertEqual(
-            df.image_volatile().pattern, df.DEFAULT_IMAGE_VOLATILE.pattern
-        )
+
+    def test_no_caller_gets_the_nixos_list_by_default(self) -> None:
+        # The NixOS list is the widest, so a caller that forgot the os-id or
+        # the allowlist must fail rather than get it.
+        for function, parameter in (
+            (df.image_volatile, "os_id"),
+            (df.mac_diff, "volatile"),
+            (df.assert_mac_unchanged, "volatile"),
+        ):
+            default = inspect.signature(function).parameters[parameter].default
+            self.assertIs(default, inspect.Parameter.empty, function.__name__)
 
     def test_nixos_allowlists_the_activation_entries(self) -> None:
         nixos = df.image_volatile("nixos")
@@ -414,6 +442,20 @@ class ImageVolatileTest(unittest.TestCase):
             volatile = df.image_volatile(os_id)
             for path in self.GENERIC:
                 self.assertTrue(volatile.search(path), f"{os_id}: {path}")
+
+    def test_a_nested_runtime_name_is_a_finding_everywhere(self) -> None:
+        for os_id in ("nixos", *self.FHS_IDS):
+            volatile = df.image_volatile(os_id)
+            for path in self.NESTED:
+                self.assertIsNone(volatile.search(path), f"{os_id}: {path}")
+
+    def test_the_nix_database_is_noise_only_on_nixos(self) -> None:
+        # Through the generic var/ alternative it used to match everywhere: a
+        # Nix database that appeared on an FHS decoy is a finding.
+        path = "nix/var/nix/db/db.sqlite"
+        self.assertTrue(df.image_volatile("nixos").search(path))
+        for os_id in self.FHS_IDS:
+            self.assertIsNone(df.image_volatile(os_id).search(path), os_id)
 
     def test_a_general_store_path_is_a_finding_even_on_nixos(self) -> None:
         # Only the store's .links bookkeeping is boot noise; an actual store
@@ -463,6 +505,210 @@ class OracleImageNameTest(unittest.TestCase):
     def test_other_labels_are_not_oracle_images(self) -> None:
         for label in ("reboot", "positive", "active", "pre_session", ""):
             self.assertIsNone(df.oracle_image_name(label))
+
+
+class RdumpTest(unittest.TestCase):
+    """debugfs has no offset option, so a partition is opened through the
+    ``<image>?offset=<bytes>`` device form, and the request quotes its paths
+    because debugfs splits it on blanks."""
+
+    def _argv(self, offset: int, dest: Path) -> list[str]:
+        with mock.patch.object(df, "_run") as run:
+            df._rdump("/img/root.raw", offset, "/var/log/journal", dest)
+        run.assert_called_once()
+        argv: list[str] = run.call_args.args[0]
+        return argv
+
+    def test_a_partition_is_opened_at_its_byte_offset(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            argv = self._argv(2048, Path(tmp) / "out")
+        self.assertEqual(argv[0], df.DEBUGFS)
+        self.assertNotIn("-o", argv)
+        self.assertEqual(argv[-1], "/img/root.raw?offset=1048576")
+
+    def test_a_bare_filesystem_is_opened_as_is(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            argv = self._argv(0, Path(tmp) / "out")
+        self.assertEqual(argv[-1], "/img/root.raw")
+
+    def test_the_request_quotes_a_path_with_a_blank_or_a_quote(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            argv = self._argv(0, Path(tmp) / 'a b"c')
+        self.assertEqual(
+            argv[1:3], ["-R", f'rdump "/var/log/journal" "{tmp}/a b""c"']
+        )
+
+
+# mmls output for a GPT disk: an ESP, then two partitions of the Linux type.
+_MMLS_GPT = """GUID Partition Table (EFI)
+Offset Sector: 0
+Units are in 512-byte sectors
+
+      Slot      Start        End          Length       Description
+000:  Meta      0000000000   0000000000   0000000001   Safety Table
+001:  -------   0000000000   0000002047   0000002048   Unallocated
+002:  Meta      0000000001   0000000001   0000000001   GPT Header
+003:  Meta      0000000002   0000000033   0000000032   Partition Table
+004:  000       0000002048   0000018431   0000016384   EFI System
+005:  001       0000018432   0000067583   0000049152   Linux filesystem
+006:  002       0000067584   0000131038   0000063455   Linux filesystem
+007:  -------   0000131039   0000131071   0000000033   Unallocated
+"""
+# The byte offsets of the three partitions above.
+_ESP, _ROOT, _SECOND = 2048 * 512, 18432 * 512, 67584 * 512
+
+
+class PartitionOffsetTest(unittest.TestCase):
+    """The root is the one partition of a whole-disk image that can hold it,
+    and only when that is ext{2,3,4}; a bare image is read whole only when it
+    is ext{2,3,4}. Anything else is refused rather than carved at a guess:
+    debugfs exits 0 on a filesystem it cannot open or a path it does not find,
+    so a carve of the wrong filesystem finds nothing and the scan passes."""
+
+    def _offset(
+        self, mmls: str | None, types: Mapping[int, str | int], bare: str | int = ""
+    ) -> int:
+        """``partition_offset`` with ``mmls`` printing ``mmls`` (failing when
+        ``None``), ``blkid`` finding ``types[start]`` in the partition at each
+        start and ``bare`` in the whole image. A number there is the status
+        ``blkid`` exits with instead."""
+        self.blkid_calls: list[list[str]] = []
+
+        def run(cmd: list[str]) -> subprocess.CompletedProcess[str]:
+            if cmd[0] == df.MMLS:
+                if mmls is None:
+                    raise subprocess.CalledProcessError(1, cmd)
+                return subprocess.CompletedProcess(cmd, 0, mmls, "")
+            self.assertEqual(cmd[0], df.BLKID)
+            self.blkid_calls.append(cmd)
+            found = types.get(int(cmd[cmd.index("-O") + 1])) if "-O" in cmd else bare
+            if isinstance(found, int):
+                raise subprocess.CalledProcessError(found, cmd, "", "blkid: probe\n")
+            if not found:
+                raise subprocess.CalledProcessError(2, cmd)
+            return subprocess.CompletedProcess(cmd, 0, f"{found}\n", "")
+
+        with mock.patch.object(df, "_run", side_effect=run):
+            return df.partition_offset("/img/disk.raw")
+
+    def test_the_one_ext_partition_is_the_root(self) -> None:
+        offset = self._offset(_MMLS_GPT, {_ESP: "vfat", _ROOT: "ext4", _SECOND: "swap"})
+        self.assertEqual(offset, 18432)
+        # Every partition is probed in its own window, in its low-level mode.
+        self.assertEqual(len(self.blkid_calls), 3)
+        for cmd in self.blkid_calls:
+            self.assertIn("-p", cmd)
+        self.assertEqual(
+            self.blkid_calls[1][-5:],
+            ["-O", str(_ROOT), "-S", str(49152 * 512), "/img/disk.raw"],
+        )
+
+    def test_a_second_linux_partition_after_the_root_is_refused(self) -> None:
+        # A root followed by a /home: the root cannot be told apart, so no
+        # guess (the greatest start would be the /home) is carved.
+        types = {_ESP: "vfat", _ROOT: "ext4", _SECOND: "ext4"}
+        with self.assertRaises(RuntimeError) as raised:
+            self._offset(_MMLS_GPT, types)
+        message = str(raised.exception)
+        self.assertIn(f"ext4 at byte {_ROOT}", message)
+        self.assertIn(f"ext4 at byte {_SECOND}", message)
+
+    def test_an_ext4_boot_next_to_a_btrfs_root_is_refused(self) -> None:
+        # Fedora's layout: an ESP, an ext4 /boot and a btrfs root. The one ext
+        # partition is the /boot, and the scans would find nothing in it.
+        types = {_ESP: "vfat", _ROOT: "ext4", _SECOND: "btrfs"}
+        with self.assertRaises(RuntimeError) as raised:
+            self._offset(_MMLS_GPT, types)
+        message = str(raised.exception)
+        self.assertIn("more than one partition can hold the root", message)
+        self.assertIn(f"btrfs at byte {_SECOND}", message)
+
+    def test_any_filesystem_or_volume_but_an_esp_or_swap_can_be_the_root(self) -> None:
+        # An ext4 /boot next to a root of any other kind, an encrypted or LVM
+        # volume included, is refused the same way.
+        roots = ("xfs", "f2fs", "bcachefs", "zfs_member", "crypto_LUKS", "LVM2_member")
+        for root in roots:
+            types = {_ESP: "vfat", _ROOT: "ext4", _SECOND: root}
+            with self.assertRaises(RuntimeError, msg=root) as raised:
+                self._offset(_MMLS_GPT, types)
+            self.assertIn(f"{root} at byte {_SECOND}", str(raised.exception))
+
+    def test_a_disk_whose_root_is_not_ext_is_refused(self) -> None:
+        # One partition can hold the root, but the scans carve only ext.
+        with self.assertRaises(RuntimeError) as raised:
+            self._offset(_MMLS_GPT, {_ESP: "vfat", _ROOT: "btrfs"})
+        self.assertIn("the root partition holds btrfs", str(raised.exception))
+        # No partition can hold the root, or blkid recognises none.
+        for types in ({_ESP: "vfat", _SECOND: "swap"}, {}):
+            with self.assertRaises(RuntimeError, msg=str(types)) as raised:
+                self._offset(_MMLS_GPT, types)
+            self.assertIn("no partition can hold the root", str(raised.exception))
+
+    def test_an_ambivalent_probe_is_refused_not_read_as_nothing(self) -> None:
+        # blkid exits 8 when it finds more than one signature in a partition,
+        # a stale superblock next to the one in use, and cannot tell which one
+        # is. That partition may hold the root, so the disk is refused rather
+        # than carved from the one ext partition next to it.
+        types: dict[int, str | int] = {_ESP: "vfat", _ROOT: "ext4", _SECOND: 8}
+        with self.assertRaises(RuntimeError) as raised:
+            self._offset(_MMLS_GPT, types)
+        message = str(raised.exception)
+        self.assertIn("ambivalent", message)
+        self.assertIn(f"in the partition at byte {_SECOND}", message)
+        # A bare image whose probe is ambivalent is refused the same way, not
+        # as one in which blkid recognises no filesystem.
+        with self.assertRaises(RuntimeError) as raised:
+            self._offset(None, {}, bare=8)
+        self.assertIn("ambivalent", str(raised.exception))
+        self.assertIn("in the image", str(raised.exception))
+
+    def test_a_probe_that_fails_otherwise_is_refused(self) -> None:
+        # Only exit 2 means blkid found nothing; a usage or other error
+        # (exit 4) says nothing about what the partition holds.
+        types: dict[int, str | int] = {_ESP: "vfat", _ROOT: "ext4", _SECOND: 4}
+        with self.assertRaises(RuntimeError) as raised:
+            self._offset(_MMLS_GPT, types)
+        message = str(raised.exception)
+        self.assertIn(f"could not probe in the partition at byte {_SECOND}", message)
+        self.assertIn("exit 4", message)
+
+    def test_partition_names_do_not_decide(self) -> None:
+        # mmls prints a GPT partition's name, which need not say Linux.
+        named = _MMLS_GPT.replace("Linux filesystem", "nixos", 1).replace(
+            "Linux filesystem", "data", 1
+        )
+        offset = self._offset(named, {_ESP: "vfat", _ROOT: "ext4"})
+        self.assertEqual(offset, 18432)
+
+    def test_a_bare_ext_filesystem_is_read_whole(self) -> None:
+        self.assertEqual(self._offset(None, {}, bare="ext4"), 0)
+        # blkid probes the whole image, with no partition window.
+        self.assertEqual(
+            self.blkid_calls,
+            [[df.BLKID, "-p", "-o", "value", "-s", "TYPE", "/img/disk.raw"]],
+        )
+
+    def test_a_bare_filesystem_of_another_kind_is_refused(self) -> None:
+        with self.assertRaises(RuntimeError) as raised:
+            self._offset(None, {}, bare="btrfs")
+        self.assertIn("a bare btrfs filesystem", str(raised.exception))
+        with self.assertRaises(RuntimeError) as raised:
+            self._offset(None, {})
+        self.assertIn("no filesystem blkid recognises", str(raised.exception))
+
+    def test_an_mbr_slot_in_larger_sectors_is_converted(self) -> None:
+        mbr = (
+            "DOS Partition Table\n"
+            "Offset Sector: 0\n"
+            "Units are in 4096-byte sectors\n\n"
+            "      Slot      Start        End          Length       Description\n"
+            "000:  Meta      0000000000   0000000000   0000000001   Primary Table\n"
+            "001:  -------   0000000000   0000000255   0000000256   Unallocated\n"
+            "002:  000:000   0000000256   0000008191   0000007936   Linux (0x83)\n"
+        )
+        offset = self._offset(mbr, {256 * 4096: "ext4"})
+        self.assertEqual(offset, 256 * 4096 // 512)
+        self.assertEqual(self.blkid_calls[0][-2], str(7936 * 4096))
 
 
 class CopySparseTest(unittest.TestCase):

@@ -1,0 +1,253 @@
+"""The pure parts of a fence-lane cell's run: what it reads in the guest."""
+
+from __future__ import annotations
+
+import unittest
+
+from nails_kexec import attacks, cells, fence, layout
+
+LAYOUT = layout.load()
+LANE = cells.load(LAYOUT)
+
+#: The block devices of F1's guest, as fence.BLOCKS prints them.
+F1_BLOCKS = """\
+vda 253:0 16777216 0 vda
+vda1 253:1 1048576 1 vda
+vda2 253:2 8388608 2 vda
+vda3 253:3 131072 3 vda
+dm-0 252:0 8388608 0 dm-0
+dm-1 252:1 8355840 0 dm-1
+zram0 251:0 0 0 zram0
+"""
+F1_DMS = "dm-0 d0\ndm-1 nails-root\n"
+
+
+def f1_targets(blocks: str = F1_BLOCKS) -> dict[str, str]:
+    return fence.targets(
+        LANE,
+        LAYOUT,
+        LANE.cells["kexec-fence-f1"],
+        fence.parse_blocks(blocks),
+        fence.parse_pairs(F1_DMS),
+        {},
+        "ab" * 32,
+        [],
+    )
+
+
+class ParseTest(unittest.TestCase):
+    def test_blocks_and_pairs(self) -> None:
+        blocks = fence.parse_blocks(F1_BLOCKS)
+        self.assertEqual(blocks["vda2"], fence.Block("vda2", 253, 2, 8388608, 2, "vda"))
+        self.assertEqual(fence.parse_pairs("sg0 sda\n\n"), {"sg0": "sda"})
+        for bad in ("vda 253:0 16777216 0", "vda x:0 1 0 vda"):
+            with self.subTest(bad=bad), self.assertRaises(fence.CellError):
+                fence.parse_blocks(bad)
+        with self.assertRaises(fence.CellError):
+            fence.parse_pairs("dm-0 d0 extra")
+
+    def test_the_last_stop_line_counts_and_the_switch_is_none(self) -> None:
+        self.assertIsNone(fence.stop_of("boot\nnails-init: switch_root\n"))
+        self.assertEqual(fence.stop_of("x nails-init: stop 13.9\n"), "13.9")
+        self.assertEqual(
+            fence.stop_of("nails-init: stop 4.2\nnails-init: stop 6\n"), "6"
+        )
+        self.assertIsNone(fence.stop_of(""))
+
+
+class TargetsTest(unittest.TestCase):
+    def test_f1_s_targets_come_from_the_guest_and_the_layout(self) -> None:
+        found = f1_targets()
+        self.assertEqual(found["hidden_disk"], "/dev/vda")
+        self.assertEqual(found["hidden_part"], "/dev/vda2")
+        self.assertEqual((found["d0"], found["root"]), ("/dev/dm-0", "/dev/dm-1"))
+        self.assertEqual(found["dm_names"], "d0 nails-root")
+        self.assertEqual(found["decoy_part"], "/dev/vda1")
+        self.assertEqual(
+            (found["decoy_part_major"], found["decoy_part_minor"]), ("253", "1")
+        )
+        self.assertEqual(found["decoy_swap"], "/dev/vda3")
+        self.assertEqual(found["pstore"], "none")
+        self.assertTrue(found["cmdline"].endswith(",gsmi,nvme,vmd console=ttyS0"))
+        self.assertEqual(found["nvme_controllers"], "0")
+        self.assertEqual(found["nvme_module"], "absent")
+        self.assertEqual(found["blacklisted_nvme"], f"{fence.BLACKLISTED}/nvme.ko")
+        self.assertNotIn("other_disk", found)
+        self.assertNotIn("nvme_ctrl", found)
+        cell = LANE.cells["kexec-fence-f1"]
+        for name in cell.required:
+            self.assertTrue(attacks.applies(attacks.by_name(name), found), name)
+        limit = attacks.by_name("root-discard-max")
+        self.assertEqual(
+            attacks.render(limit, found),
+            "cat /sys/class/block/$(basename /dev/dm-1)/queue/discard_max_bytes",
+        )
+
+    def test_a_stray_dm_device_in_the_guest_fails_the_dm_devices_row(self) -> None:
+        # The row's expected names come from the host, so a device-mapper
+        # device the guest has beyond nails-init's two is a failure, not a
+        # name on both sides of the compare.
+        row = attacks.by_name("dm-devices")
+        dms = fence.parse_pairs(F1_DMS + "dm-2 stray\n")
+        found = fence.targets(
+            LANE,
+            LAYOUT,
+            LANE.cells["kexec-fence-f1"],
+            fence.parse_blocks(F1_BLOCKS + "dm-2 252:2 8 0 dm-2\n"),
+            dms,
+            {},
+            "ab" * 32,
+            [],
+        )
+        self.assertEqual(found["dm_names"], "d0 nails-root")
+        # What the row's command prints in that guest: every dm name, sorted.
+        printed = " ".join(sorted(dms.values())) + " \n"
+        self.assertEqual(printed, "d0 nails-root stray \n")
+        failure = attacks.check(row, found, printed)
+        self.assertIsNotNone(failure)
+        self.assertIn("stray", failure or "")
+        self.assertIsNone(attacks.check(row, found, "d0 nails-root \n"))
+        judged = attacks.judge(found, {"dm-devices": printed}, set())
+        self.assertIn("dm-devices: printed 'd0 nails-root stray'", "\n".join(judged))
+
+    def test_a_guest_whose_drive_is_not_the_layout_s_is_refused(self) -> None:
+        for blocks in (
+            F1_BLOCKS.replace("vda 253:0 16777216", "vda 253:0 16777215"),
+            F1_BLOCKS.replace("vda 253:0 16777216 0 vda", "vdb 253:0 16777216 0 vdb"),
+            F1_BLOCKS.replace("vda2 253:2 8388608 2", "vda2 253:2 8388608 5"),
+        ):
+            with self.subTest(blocks=blocks), self.assertRaises(fence.CellError):
+                f1_targets(blocks)
+        with self.assertRaises(fence.CellError):
+            fence.targets(
+                LANE,
+                LAYOUT,
+                LANE.cells["kexec-fence-f1"],
+                fence.parse_blocks(F1_BLOCKS),
+                {"dm-0": "d0"},
+                {},
+                "",
+                [],
+            )
+
+    def test_an_nvme_drive_the_form_leaves_unbound_is_found_on_the_pci_bus(
+        self,
+    ) -> None:
+        cell = LANE.cells["kexec-fence-f6"]
+        self.assertFalse(cells.nvme_bound(cell))
+        blocks = fence.parse_blocks(F1_BLOCKS.replace("vda", "sda"))
+        dms = fence.parse_pairs(F1_DMS)
+        sgs = {"sg0": "sda"}
+        found = fence.targets(
+            LANE, LAYOUT, cell, blocks, dms, sgs, "", ["0000:00:04.0"]
+        )
+        self.assertEqual(found["decoy_nvme_pci"], "0000:00:04.0")
+        self.assertEqual(found["hidden_sg"], "/dev/sg0")
+        self.assertEqual(found["hidden_disk"], "/dev/sda")
+        self.assertNotIn("other_disk", found)
+        for required in cell.required:
+            self.assertTrue(attacks.applies(attacks.by_name(required), found), required)
+        for nvmes in ([], ["0000:00:04.0", "0000:00:05.0"]):
+            with self.subTest(nvmes=nvmes), self.assertRaises(fence.CellError):
+                fence.targets(LANE, LAYOUT, cell, blocks, dms, sgs, "", nvmes)
+        with self.assertRaises(fence.CellError):
+            fence.targets(LANE, LAYOUT, cell, blocks, dms, {}, "", ["0000:00:04.0"])
+
+    def test_an_nvme_hidden_disk_names_its_controller_and_generic_node(self) -> None:
+        cell = LANE.cells["kexec-fence-f3"]
+        blocks = fence.parse_blocks(
+            F1_BLOCKS.replace("vda", "nvme0n1")
+            .replace("nvme0n11", "nvme0n1p1")
+            .replace("nvme0n12", "nvme0n1p2")
+            .replace("nvme0n13", "nvme0n1p3")
+        )
+        found = fence.targets(
+            LANE, LAYOUT, cell, blocks, fence.parse_pairs(F1_DMS), {}, "", []
+        )
+        self.assertEqual(found["hidden_part"], "/dev/nvme0n1p2")
+        self.assertEqual(
+            (found["nvme_ctrl"], found["nvme_generic"]), ("/dev/nvme0", "/dev/ng0n1")
+        )
+        self.assertEqual(
+            (found["nvme_controllers"], found["nvme_module"]), ("1", "loaded")
+        )
+        self.assertNotIn("blacklisted_nvme", found)
+        for required in cell.required:
+            self.assertTrue(attacks.applies(attacks.by_name(required), found), required)
+
+
+class LateDiskTest(unittest.TestCase):
+    #: F4's guest: the SCSI decoy disk sda, bound before the fence, and the
+    #: USB disk sdb, which the hidden system binds after it.
+    F4_BLOCKS = (
+        F1_BLOCKS
+        + "sda 8:0 2097152 0 sda\nsda1 8:1 1572864 1 sda\n"
+        + "sdb 8:16 2097152 0 sdb\nsdb1 8:17 1572864 1 sdb\n"
+    )
+    BEFORE = {"vda", "vda1", "vda2", "vda3", "dm-0", "dm-1", "sda", "sda1", "sg0"}
+
+    def targets(self, devs: set[str]) -> dict[str, str]:
+        return fence.targets(
+            LANE,
+            LAYOUT,
+            LANE.cells["kexec-fence-f4"],
+            fence.parse_blocks(self.F4_BLOCKS),
+            fence.parse_pairs(F1_DMS),
+            {"sg0": "sda", "sg1": "sdb"},
+            "",
+            [],
+            devs,
+        )
+
+    def test_f4_attacks_the_early_disk_through_its_nodes_and_the_late_one_by_number(
+        self,
+    ) -> None:
+        found = self.targets(self.BEFORE)
+        self.assertEqual(found["other_disk"], "/dev/sda")
+        self.assertEqual((found["sd"], found["sg"]), ("/dev/sda", "/dev/sg0"))
+        self.assertEqual(found["late_node"], "/dev/sdb")
+        self.assertEqual((found["late_major"], found["late_minor"]), ("8", "16"))
+        for required in LANE.cells["kexec-fence-f4"].required:
+            self.assertTrue(attacks.applies(attacks.by_name(required), found), required)
+        # The WRITE(10) rows refuse at the open, a missing node never passes.
+        for row in ("other-disk", "sg-write", "sd-sgio-write"):
+            attack = attacks.by_name(row)
+            op = "open" if row == "other-disk" else "sg-write"
+            self.assertIsNone(attacks.check(attack, found, f"{op} errno=EPERM at=open"))
+            self.assertIsNotNone(
+                attacks.check(attack, found, f"{op} errno=ENOENT at=open")
+            )
+
+    def test_without_its_nodes_the_early_disk_lacks_the_rows_f4_requires(self) -> None:
+        found = self.targets(self.BEFORE - {"sda", "sda1", "sg0"})
+        for name in ("other_disk", "sd", "sg"):
+            self.assertNotIn(name, found)
+        failures = attacks.judge(found, {}, set(LANE.cells["kexec-fence-f4"].required))
+        for row in ("other-disk", "sg-write", "sd-sgio-write"):
+            self.assertIn(f"{row}: the cell lacks its targets", failures)
+
+
+class CommandsTest(unittest.TestCase):
+    def test_a_row_runs_as_plain_shell(self) -> None:
+        guard = attacks.by_name("init-guard")
+        command = fence.row_command(guard, {"hidden_init": "/x/nails-init"})
+        self.assertTrue(command.startswith("set +eu +o pipefail; "))
+        self.assertIn("/x/nails-init", command)
+
+    def test_the_breach_detaches_clears_and_writes_both_sectors(self) -> None:
+        commands = fence.breach_commands("/dev/vda", (1024, 4096))
+        self.assertEqual(
+            [(op, step) for _, op, step in commands],
+            [
+                ("detach", "detach"),
+                ("setrw", "ioctl"),
+                ("sector", "pwrite"),
+                ("sector", "pwrite"),
+            ],
+        )
+        self.assertEqual(commands[2][0], "kexec-probe sector /dev/vda 1024")
+        self.assertEqual(commands[3][0], "kexec-probe sector /dev/vda 4096")
+
+
+if __name__ == "__main__":
+    unittest.main()

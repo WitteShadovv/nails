@@ -19,15 +19,15 @@ fn the_state_record_follows_forced_states() {
 
     manager
         .force_state(SystemState::Active {
-            activated_at: chrono::Utc::now(),
+            activated_at: nails_core::time::Timestamp::now(),
         })
         .unwrap();
     assert!(manager.current_state().unwrap().is_active());
 
     manager
         .force_state(SystemState::Degraded {
-            since: chrono::Utc::now(),
-            reason: "in the hidden root without a way back".into(),
+            since: nails_core::time::Timestamp::now(),
+            reason: "in the hidden root without its session plan".into(),
         })
         .unwrap();
     assert!(manager.current_state().unwrap().is_degraded());
@@ -76,7 +76,7 @@ fn status_on_the_decoy_reports_the_record_next_to_the_live_view() {
     let (mut manager, _tmp) = TestWorld::new().manager();
     manager
         .force_state(SystemState::Active {
-            activated_at: chrono::Utc::now(),
+            activated_at: nails_core::time::Timestamp::now(),
         })
         .unwrap();
     let fs = manager.filesystem().clone();
@@ -86,7 +86,7 @@ fn status_on_the_decoy_reports_the_record_next_to_the_live_view() {
         .report(
             &nails_core::session::SessionView::Decoy,
             &[],
-            chrono::Utc::now(),
+            nails_core::time::Timestamp::now(),
         )
         .unwrap();
     assert_eq!(status.posture, Posture::Decoy);
@@ -96,7 +96,12 @@ fn status_on_the_decoy_reports_the_record_next_to_the_live_view() {
 
 #[test]
 fn verify_of_a_fresh_world_is_secure() {
-    let (manager, _tmp) = TestWorld::new().manager();
+    let (manager, _tmp) = TestWorld::new()
+        .with_file(
+            "/proc/self/mountinfo",
+            "1 0 8:1 / / rw,relatime - ext4 /dev/vda1 rw\n",
+        )
+        .manager();
     let fs = manager.filesystem().clone();
     let config = manager.config().clone();
     let state_path = config.state_file_path.clone();
