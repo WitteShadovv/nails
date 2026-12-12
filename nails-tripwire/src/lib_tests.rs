@@ -302,8 +302,8 @@ fn a_clean_session_ends_at_sigterm_after_a_last_sample() {
     std::fs::create_dir_all(journal.parent().unwrap()).unwrap();
     std::fs::write(&journal, "attempted running=a entered=b firmware=c\n").unwrap();
     assert_eq!(watch(&w), Ok(()));
-    // The arrival is recorded once.
-    let text = std::fs::read_to_string(&journal).unwrap();
+    // The arrival is recorded once, by a thread of its own.
+    let text = settled(&journal, "arrived");
     assert_eq!(text.matches("arrived display=0 wifi=0").count(), 1, "{text}");
     let notes = w.notes.borrow().clone();
     let states: Vec<&String> = notes.iter().filter(|n| !n.starts_with("open ")).collect();
@@ -519,4 +519,36 @@ fn a_session_that_ends_before_the_arrival_bound_is_clean() {
     std::fs::write(&status, text.replace("1000", "0")).unwrap();
     std::fs::write(w.dir.path().join("proc/self"), "").unwrap();
     assert_eq!(watch(&w), Ok(()));
+}
+
+/// The text of `path` once it holds `word`, within two seconds.
+fn settled(path: &std::path::Path, word: &str) -> String {
+    for _ in 0..200 {
+        let text = std::fs::read_to_string(path).unwrap();
+        if text.contains(word) {
+            return text;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    std::fs::read_to_string(path).unwrap()
+}
+
+#[test]
+fn a_journal_that_never_takes_the_arrival_holds_no_ping() {
+    // A FIFO with no reader: opening it to write blocks, as a write to a
+    // disk that is busy for many seconds does.
+    let w = World::new(5, None);
+    let journal = w.dir.path().join("var/lib/entry/journal");
+    std::fs::create_dir_all(journal.parent().unwrap()).unwrap();
+    rustix::fs::mknodat(
+        rustix::fs::CWD,
+        &journal,
+        rustix::fs::FileType::Fifo,
+        rustix::fs::Mode::RUSR | rustix::fs::Mode::WUSR,
+        0,
+    )
+    .unwrap();
+    assert_eq!(watch(&w), Ok(()));
+    let pings = w.notes.borrow().iter().filter(|n| *n == "WATCHDOG=1").count();
+    assert_eq!(pings, 4);
 }

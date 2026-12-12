@@ -33,6 +33,7 @@ use nails_fence::sysfs::{DevNum, Sysfs};
 use std::io::{self, Write};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
+use std::sync::mpsc;
 
 /// The seconds a session has to arrive.
 pub const ARRIVAL: u64 = 600;
@@ -170,17 +171,28 @@ pub fn arrived(w: &impl Watch) -> io::Result<bool> {
 /// `journal.rs`).
 pub const JOURNAL: &str = "/var/lib/entry/journal";
 
-/// Append `line` to the journal and sync it. A journal that does not take
-/// it is no alarm: the line is a record for the next entry, not a check.
-pub fn record(w: &impl Watch, line: &str) {
-    let write = || -> io::Result<()> {
-        let mut file = std::fs::OpenOptions::new().append(true).open(at(w, JOURNAL))?;
-        file.write_all(format!("{line}\n").as_bytes())?;
+/// Append `line` to the journal and sync it, on a thread of its own, so a
+/// slow disk never holds the tripwire's loop past its watchdog; the
+/// receiver hears when it is done. The line starts on a line of its own,
+/// after a last line a crash cut short. A journal that does not take it is
+/// no alarm: the line is a record for the next entry, not a check.
+pub fn record(w: &impl Watch, line: &str) -> mpsc::Receiver<()> {
+    let (path, text, (done, finished)) = (at(w, JOURNAL), format!("\n{line}\n"), mpsc::channel());
+    let write = move || -> io::Result<()> {
+        let mut file = std::fs::OpenOptions::new().append(true).open(path)?;
+        file.write_all(text.as_bytes())?;
         file.sync_data()
     };
-    match write() {
-        Ok(()) | Err(_) => {}
+    match std::thread::Builder::new().spawn(move || {
+        match write() {
+            Ok(()) | Err(_) => {}
+        }
+        done.send(())
+    }) {
+        // No thread, no record.
+        Ok(_) | Err(_) => {}
     }
+    finished
 }
 
 /// The arrival's line: whether a display and a Wi-Fi device have a driver.

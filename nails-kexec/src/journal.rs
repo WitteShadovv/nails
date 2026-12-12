@@ -17,9 +17,16 @@
 //! The next `activate` reads the journal and says, in one sentence each,
 //! what the last entry did and, after one that did not arrive, which
 //! `--kernel` arrived last. `status` shows the last entry.
+//!
+//! Every name is looked up through the volume's root with `RESOLVE_IN_ROOT`,
+//! so no link on the volume leads a read or the write onto another disk.
+//! A volume mounted read-only cannot take the attempt, and the entry is
+//! refused there.
 
-use std::io::{self, Write};
-use std::path::Path;
+use rustix::fd::{BorrowedFd, OwnedFd};
+use rustix::fs::{Mode, OFlags, ResolveFlags};
+use std::fs::File;
+use std::io::{self, Read, Write};
 
 /// The journal, relative to the volume's root.
 pub const PATH: &str = "var/lib/entry/journal";
@@ -147,22 +154,57 @@ pub fn status(text: &str, loaded: bool) -> Vec<String> {
     vec![entry, kernel.to_string()]
 }
 
-/// The journal's text under `root`; empty when there is none.
-pub fn read(root: &Path) -> io::Result<String> {
-    match std::fs::read_to_string(root.join(PATH)) {
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(String::new()),
-        text => text,
-    }
+/// Open `path` below the directory `root` as if `root` were `/`, so a link
+/// on the volume, absolute or not, never leads out of it, and never through
+/// a link at the last component.
+fn open(root: BorrowedFd<'_>, path: &str, flags: OFlags) -> io::Result<OwnedFd> {
+    let resolve = ResolveFlags::IN_ROOT | ResolveFlags::NO_MAGICLINKS | ResolveFlags::NO_XDEV;
+    let flags = flags | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+    // A mode goes with O_CREAT only; openat2 refuses one otherwise.
+    let mode = if flags.contains(OFlags::CREATE) { 0o600 } else { 0 };
+    Ok(rustix::fs::openat2(root, path, flags, Mode::from_raw_mode(mode), resolve)?)
 }
 
-/// Append `attempted` with `key` under `root`, and sync it.
-pub fn attempt(root: &Path, key: &Key) -> io::Result<()> {
-    let path = root.join(PATH);
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir)?;
+/// `file`, when it is a regular file.
+fn regular(file: OwnedFd) -> io::Result<File> {
+    let file = File::from(file);
+    if !file.metadata()?.is_file() {
+        return Err(io::Error::other("the entry journal is not a regular file"));
     }
-    let mut file = std::fs::OpenOptions::new().append(true).create(true).open(&path)?;
-    file.write_all(format!("attempted {}\n", key.words()).as_bytes())?;
+    Ok(file)
+}
+
+/// The journal's text under the volume's root `root`; empty when there is
+/// none.
+pub fn read(root: BorrowedFd<'_>) -> io::Result<String> {
+    let file = match open(root, PATH, OFlags::RDONLY) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(String::new()),
+        file => regular(file?)?,
+    };
+    let mut text = String::new();
+    (&file).read_to_string(&mut text)?;
+    Ok(text)
+}
+
+/// Append `attempted` with `key` to the journal under `root`, whose text
+/// is `past`, and sync it. A last line a crash cut short is ended first, so
+/// the attempt stands on a line of its own.
+pub fn attempt(root: BorrowedFd<'_>, past: &str, key: &Key) -> io::Result<()> {
+    let (dirs, _) = PATH.rsplit_once('/').ok_or_else(|| io::Error::other("no directory"))?;
+    let mut made = String::new();
+    for dir in dirs.split('/') {
+        made = if made.is_empty() { dir.to_string() } else { format!("{made}/{dir}") };
+        let (parent, name) = made.rsplit_once('/').unwrap_or((".", &made));
+        let parent = open(root, parent, OFlags::PATH | OFlags::DIRECTORY)?;
+        match rustix::fs::mkdirat(&parent, name, Mode::from_raw_mode(0o700)) {
+            Ok(()) | Err(rustix::io::Errno::EXIST) => {}
+            Err(errno) => return Err(errno.into()),
+        }
+    }
+    let flags = OFlags::WRONLY | OFlags::APPEND | OFlags::CREATE;
+    let mut file = regular(open(root, PATH, flags)?)?;
+    let start = if past.is_empty() || past.ends_with('\n') { "" } else { "\n" };
+    file.write_all(format!("{start}attempted {}\n", key.words()).as_bytes())?;
     file.sync_all()
 }
 
