@@ -101,6 +101,12 @@ on:
           informational jobs of a run that run at once
         type: number
         default: 8
+      boot:
+        description: >-
+          Boot every smoke scenario, even one whose pass the binary cache
+          holds (the nightly runs do)
+        type: boolean
+        default: false
   workflow_call:
     inputs:
       suite:
@@ -115,6 +121,9 @@ on:
       max-jobs:
         type: number
         default: 8
+      boot:
+        type: boolean
+        default: false
     secrets:
       CACHIX_AUTH_TOKEN:
         required: false
@@ -344,11 +353,17 @@ jobs:
           cachix-auth-token: ${{ secrets.CACHIX_AUTH_TOKEN }} # zizmor: ignore[secrets-outside-env]
 
       # A staged scenario of an image staged for admission builds the same
-      # way, one per job.
+      # way, one per job. A passed scenario is pushed to the project cache
+      # (vm-test-*), so a later run on the same inputs substitutes it instead
+      # of booting. A scheduled run, or one dispatched with boot (the nightly
+      # of next), boots every scenario: it realises the scenarios' inputs with
+      # every substituter, then builds the scenarios with cache.nixos.org
+      # alone, which holds no pass of them.
       - name: Run the distro smoke scenarios
         if: matrix.suite == 'smoke' || (matrix.suite == 'staged' && !matrix.host)
         env:
           TESTS: ${{ join(matrix.tests, ' ') }}
+          BOOT: ${{ github.event_name == 'schedule' || inputs.boot == true }}
         run: |
           set -euo pipefail
           read -ra tests <<< "$TESTS"
@@ -361,7 +376,15 @@ jobs:
             # Quote the attribute: names such as ubuntu-24.04-smoke contain a dot.
             attrs+=(".#legacyPackages.x86_64-linux.e2e-distro.\"$test\"")
           done
-          nix build -L --no-link "${attrs[@]}"
+          if [ "$BOOT" != true ]; then
+            nix build -L --no-link "${attrs[@]}"
+            exit 0
+          fi
+          mapfile -t drvs < <(nix path-info --derivation "${attrs[@]}")
+          mapfile -t inputs < <(nix-store --query --references "${drvs[@]}" | grep '\.drv$')
+          nix-store --realise "${inputs[@]}" > /dev/null
+          nix build -L --no-link --option substituters https://cache.nixos.org \
+            "${drvs[@]/%/^*}"
 
       # A probe is a host driver, so its job builds the driver and runs it here,
       # as the oracle nightly runs its test, and every run boots the image

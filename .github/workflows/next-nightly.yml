@@ -70,7 +70,7 @@ jobs:
         run: |
           set -euo pipefail
           gh workflow run e2e.yml --ref next -f mode=execute -f report-status=true
-          gh workflow run distro-e2e.yml --ref next
+          gh workflow run distro-e2e.yml --ref next -f boot=true
           gh workflow run kexec.yml --ref next -f cells=all
           {
             echo "## Nightly runs of next"
