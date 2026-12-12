@@ -68,6 +68,27 @@ pub fn check_hook(
     Ok(())
 }
 
+/// The decoy's running kernel, for a decoy in lockdown, read through a
+/// detached `noatime` copy of its mounts (no access time changes, a
+/// separate `/boot` included, no automount triggered), and that copy, which
+/// its modules are read through too. `--kernel` must name its release.
+fn running_kernel(wanted: Option<&str>) -> Result<(kernel::Kernel, File), Refusal> {
+    let view = nails_teardown::noatime::quiet_copy(Path::new("/")).ok_or_else(|| {
+        Refusal::new(
+            "kernel-lockdown",
+            "the running kernel is in lockdown and its image cannot be read without changing access times",
+        )
+    })?;
+    let uname = rustix::system::uname();
+    let release = uname.release().to_string_lossy();
+    if wanted.is_some_and(|wanted| wanted != release) {
+        let text = "the running kernel is in lockdown, so only its own release can boot";
+        return Err(Refusal::new("kernel-release", text));
+    }
+    let k = kernel::decoy_kernel(view.as_fd(), &release, &read("/proc/version")?)?;
+    Ok((k, File::from(view)))
+}
+
 /// A file's text, `None` when it does not exist.
 fn read_opt(path: &str) -> Result<Option<String>, Refusal> {
     match std::fs::read_to_string(path) {
@@ -510,11 +531,20 @@ fn enter(origin: &Path, wanted: Option<&str>) -> Result<Ended, Refusal> {
     let stack = stack::read(&sys, |dev| nails_fence::dm::table(&ctl, dev), volume.dev)?;
     let root = File::from(kernel::open_root(&volume.root).map_err(unreadable("the volume"))?);
     check_drive(&sys, stack.disk, &root)?;
-    kernel::check_lockdown(read_opt("/sys/kernel/security/lockdown")?.as_deref())?;
-    let (k, start) = kernel::volume_kernel(root.as_fd(), wanted)?;
+    let locked = kernel::lockdown_on(read_opt("/sys/kernel/security/lockdown")?.as_deref())?;
+    let (k, start, view) = if locked {
+        let (k, view) = running_kernel(wanted)?;
+        (k, kernel::volume_init(root.as_fd())?, Some(view))
+    } else {
+        let (k, start) = kernel::volume_kernel(root.as_fd(), wanted)?;
+        (k, start, None)
+    };
     let hook = kernel::hook_of(&start);
     check_hook(root.as_fd(), &init, hook)?;
-    let found = resolve(&root, &sys, &k, &stack.layers, stack.disk)?;
+    let found = resolve(view.as_ref().unwrap_or(&root), &sys, &k, &stack.layers, stack.disk)?;
+    // The view holds every mount of the decoy, the volume's too: closed
+    // here, or the volume's file system could not go away at the close.
+    drop(view);
     let mut ram_disk =
         Wiped(initrd::first(&init, &found.files).map_err(unreadable("the RAM disk"))?);
     drop(found.files);
