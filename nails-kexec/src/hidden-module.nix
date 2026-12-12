@@ -33,14 +33,16 @@
   };
 
   # nails-init mounts it before stage 2 starts; NixOS needs to know of it.
-  fileSystems = lib.mkForce {
+  # The highest priority there is: a configuration's own mkForce or
+  # mkVMOverride cannot replace or add to it. `init` also checks the result.
+  fileSystems = lib.mkOverride 0 {
     "/" = {
       device = "/dev/mapper/nails-root";
       fsType = "ext4";
       options = [ "nodiscard" ];
     };
   };
-  swapDevices = lib.mkForce [ ];
+  swapDevices = lib.mkOverride 0 [ ];
 
   systemd.shutdown.nails-power-off = lib.mkForce "/usr/local/sbin/nails-init";
 

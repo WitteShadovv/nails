@@ -112,7 +112,10 @@ pub fn options_on(output: &str) -> Result<(), Refusal> {
     if !lines.is_empty() {
         return Err(Refusal::new(
             "init-option",
-            format!("the configuration keeps these on, turn them off: {}", lines.join(", ")),
+            format!(
+                "the configuration sets these against the volume's system, change them: {}",
+                lines.join(", ")
+            ),
         ));
     }
     Ok(())
