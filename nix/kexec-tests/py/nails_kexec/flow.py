@@ -508,7 +508,8 @@ def _no_iommu(machine: Any) -> list[str]:
     machine.log(f"kexec flow: the entry without an IOMMU said: {out.strip()}")
     failures = []
     if status == 0 or "(iommu-off)" not in out:
-        failures.append(f"the entry without an IOMMU ended {status}: {out.strip()[-400:]}")
+        said = out.strip()[-400:]
+        failures.append(f"the entry without an IOMMU ended {status}: {said}")
     loaded = machine.succeed("cat /sys/kernel/kexec_loaded").strip()
     if loaded != "0":
         failures.append(f"the entry without an IOMMU left kexec_loaded at {loaded}")
@@ -726,7 +727,10 @@ def run(
             f"printf '# written by the harness\\n' > {MNT}/etc/nails/kexec.conf",
         )
         declined = (
-            _declined(machine) + _unscoped(machine) + _no_iommu(machine) + _signalled(machine)
+            _declined(machine)
+            + _unscoped(machine)
+            + _no_iommu(machine)
+            + _signalled(machine)
         )
         if declined:
             failures += declined
