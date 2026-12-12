@@ -89,6 +89,11 @@ class PushFilterTest(unittest.TestCase):
             "nails-nix-daemon-overlay-lifecycle-test": True,
             "vm-test-run-basic-workflow": True,
             "rust-default-1.93.0": True,
+            "libguestfs-1.56.2": True,
+            "libguestfs-appliance-1.56.0": True,
+            "guestfs-tools-1.52.3": True,
+            "guestfs-tools": False,
+            "libguestfs": False,
             "nails-release-0.2.0-git.abc1234": False,
             "nails": False,
             "nail": False,
@@ -253,7 +258,7 @@ class MainTest(unittest.TestCase):
             f"push-filter={cache_plan.push_filter()}\n",
         )
         self.assertIn(
-            f"pushing nails-*, rust-default-*, vm-test-run-* to {NAME}", result.stdout
+            f"pushing nails-*, rust-default-*, vm-test-run-*, libguestfs-*, guestfs-tools-* to {NAME}", result.stdout
         )
 
     def test_read_only_job_gets_no_push_settings(self) -> None:

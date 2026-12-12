@@ -285,10 +285,11 @@ The action also connects the project's public Cachix cache, [`nails`](https://na
 
 - **Reads.** The cache is added as an extra substituter next to cache.nixos.org. Its signing key is pinned in `action.yml`, so no substitute is trusted on first use. Every job reads it unless it sets `cache: 'false'`, including fork pull requests.
 - **Pushes.** A job pushes only when it runs for a trusted event and receives `CACHIX_AUTH_TOKEN`. The trusted events are pushes to `main` and `next`, scheduled runs, manual dispatches and pull requests from a branch of this repository. Fork pull requests and every other event stay read-only. The decision lives in `.github/actions/setup-nix/cache_plan.py` and is tested in `scripts/tests/test_setup_nix_cache_plan.py`.
-- **What is pushed.** The cachix daemon uploads each path as soon as Nix builds it, so a cancelled run keeps its finished work. A push filter limits uploads to three name prefixes:
+- **What is pushed.** The cachix daemon uploads each path as soon as Nix builds it, so a cancelled run keeps its finished work. A push filter limits uploads to five name prefixes:
   - `nails-*`: the binary that every VM test embeds;
   - `rust-default-*`: the Rust toolchain, whose closure holds its components;
-  - `vm-test-run-*`: passed VM tests, which later runs fetch instead of booting the test again.
+  - `vm-test-run-*`: passed VM tests, which later runs fetch instead of booting the test again;
+  - `libguestfs-*` and `guestfs-tools-*`: the image tools of nix-vm-test, which cache.nixos.org does not build with the appliance, so each distro job would compile them.
 
   `nails-release-*` is never pushed. Each path goes up with its closure, except what cache.nixos.org already serves. To push more, add a prefix to `PUSH_ALLOW` in `cache_plan.py`.
 - **Who gets the token.** Only `e2e.yml` (not when `release.yml` calls it), the `plan`, `distro` and `gating` jobs of `distro-e2e.yml`, the `produce` and `produce-btrfs` jobs of `oracle-real-nightly.yml` and the `nix-build` job of `ci.yml` pass it. GitHub withholds secrets from fork pull requests and from the runs Dependabot starts itself, so those stay read-only too. A run that a person starts on a Dependabot pull request, by adding a label or pushing to it, does get the token and may push, because the branch is in this repository; review the bumped versions before doing either.
