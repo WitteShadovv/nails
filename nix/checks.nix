@@ -280,6 +280,9 @@ in
       ../deny.toml
       ../gui/deny.toml
       ../Cargo.toml
+      ../setup/Cargo.toml
+      ../gui/Cargo.toml
+      ../rust-toolchain.toml
       ../justfile
       ../docs/ci.md
       ../.github/workflows
