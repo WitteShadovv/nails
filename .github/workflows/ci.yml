@@ -168,6 +168,8 @@ jobs:
       # runs nft.
       - name: Install the tools the tests run
         run: |
+          # The runner's Microsoft source answers 403 at times and nothing here needs it.
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.*
           sudo apt-get update
           sudo apt-get install -y zsh fish busybox-static nftables
 

@@ -96,6 +96,8 @@ jobs:
       - name: Explain the difference
         if: steps.compare.outcome == 'failure'
         run: |
+          # The runner's Microsoft source answers 403 at times and nothing here needs it.
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.*
           sudo apt-get update -q
           sudo apt-get install -y -q diffoscope
           mkdir diffoscope

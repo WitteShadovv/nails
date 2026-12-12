@@ -194,6 +194,8 @@ jobs:
       # preinstalled for the pinned plaso container.
       - name: Install analysis tools
         run: |
+          # The runner's Microsoft source answers 403 at times and nothing here needs it.
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.*
           sudo apt-get update -q
           sudo apt-get install -y -q --no-install-recommends \
             btrfs-progs rsync sleuthkit e2fsprogs jq sqlite3 \
@@ -286,6 +288,8 @@ jobs:
       # bulk_extractor build chain. No docker: no timeline runs on btrfs.
       - name: Install analysis tools
         run: |
+          # The runner's Microsoft source answers 403 at times and nothing here needs it.
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.*
           sudo apt-get update -q
           sudo apt-get install -y -q --no-install-recommends \
             btrfs-progs rsync jq \
@@ -479,6 +483,8 @@ jobs:
       # bulk_extractor build chain. No docker: no timeline runs on btrfs.
       - name: Install analysis tools
         run: |
+          # The runner's Microsoft source answers 403 at times and nothing here needs it.
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.*
           sudo apt-get update -q
           sudo apt-get install -y -q --no-install-recommends \
             btrfs-progs rsync sleuthkit e2fsprogs jq sqlite3 \
@@ -623,6 +629,8 @@ jobs:
 
       - name: Install btrfs-progs
         run: |
+          # The runner's Microsoft source answers 403 at times and nothing here needs it.
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.*
           sudo apt-get update -q
           sudo apt-get install -y -q --no-install-recommends btrfs-progs e2fsprogs
 
