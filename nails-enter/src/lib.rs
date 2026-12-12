@@ -37,6 +37,7 @@
 //! | `mlockall(2)`, `PR_SET_DUMPABLE`, `RLIMIT_CORE` | [`memfd`] | stable ABI |
 //! | `openat2(2)` with `RESOLVE_IN_ROOT`: absolute links resolved inside the volume | [`kernel`] | stable ABI since Linux 5.6 |
 //! | a Nix system profile: `nix/var/nix/profiles/system/kernel` and `kernel-modules/lib/modules/<release>` | [`kernel`] | the layout `nixos-rebuild` has kept for a decade |
+//! | a volume without a Nix profile: `usr/lib/modules/<release>/modules.dep`, the image at `usr/lib/modules/<release>/vmlinuz` or `boot/vmlinuz-<release>`, the init `/usr/lib/systemd/systemd` (only systemd-shutdown runs the power-off hook) | [`kernel`] | the FHS layout Debian, Ubuntu, Fedora and Arch install (kernel-install(8), Debian's `linux-image` packages); `openat2(2)`'s `RESOLVE_NO_XDEV` keeps every read on the volume's own mount |
 //! | the x86 boot protocol's header: `HdrS` at 0x202, `kernel_version` at 0x20E | [`kernel`] | `Documentation/arch/x86/boot.rst`, unchanged since protocol 2.00 |
 //! | `/sys/kernel/security/lockdown`: the active mode in brackets | [`kernel`] | `Documentation/ABI/testing/sysfs-kernel-security`-style text since Linux 5.4 |
 //! | depmod's `modules.dep`, `modules.alias`, `modules.softdep`, `modules.builtin` and `modules.builtin.modinfo` | [`modules`] | depmod(8) and modules.dep(5); resolved as kmod's modprobe resolves them, checked against kmod 31 on the harness's two kernels |

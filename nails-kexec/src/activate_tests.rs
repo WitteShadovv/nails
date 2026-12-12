@@ -13,7 +13,7 @@ fn the_storage_form_is_the_one_nails_init_reads() {
             disk: nails_fence::conf::Disk { capacity: 8, partition: 1, start: 0, len: 8 },
             first: Vec::new(),
             crypt: Vec::new(),
-            init: INIT.into(),
+            init: nails_enter::kernel::PROFILE_INIT.into(),
             hook: HOOK.into(),
             modules: names.iter().map(|name| format!("/lib/modules/{name}.ko.xz")).collect(),
             providers: Vec::new(),
@@ -478,4 +478,45 @@ fn the_ram_disk_is_zeroed_on_every_way_out_a_panic_included() {
         }
         assert_eq!(seen.metadata().expect("its size").len(), 0, "unwinds: {unwinds}");
     }
+}
+
+/// A volume holding `nails_init` and `hook` (bytes, mode) where nails-init
+/// and the power-off hook belong.
+fn hooked(nails_init: Option<(&[u8], u32)>, hook: Option<(&[u8], u32)>) -> tempfile::TempDir {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().expect("a directory");
+    for (path, file) in [(NAILS_INIT, nails_init), (HOOK, hook)] {
+        let at = dir.path().join(path.trim_start_matches('/'));
+        std::fs::create_dir_all(at.parent().expect("a parent")).expect("mkdir");
+        if let Some((bytes, mode)) = file {
+            std::fs::write(&at, bytes).expect("write");
+            std::fs::set_permissions(&at, std::fs::Permissions::from_mode(mode)).expect("chmod");
+        }
+    }
+    dir
+}
+
+fn hook_check(dir: &tempfile::TempDir) -> Option<&'static str> {
+    let root = kernel::open_root(dir.path()).expect("open the volume");
+    check_hook(root.as_fd(), b"init").err().map(|refusal| refusal.id)
+}
+
+#[test]
+fn only_executable_copies_of_this_nails_init_pass_the_hook_check() {
+    let good: (&[u8], u32) = (b"init", 0o755);
+    assert_eq!(hook_check(&hooked(Some(good), Some(good))), None);
+    for hook in
+        [None, Some((&b""[..], 0o755)), Some((&b"init"[..], 0o644)), Some((&b"other"[..], 0o755))]
+    {
+        assert_eq!(hook_check(&hooked(Some(good), hook)), Some("kernel-hook"), "{hook:?}");
+        assert_eq!(hook_check(&hooked(hook, Some(good))), Some("kernel-hook"), "{hook:?}");
+    }
+    let dir = hooked(Some(good), None);
+    std::fs::create_dir(dir.path().join(HOOK.trim_start_matches('/'))).expect("mkdir");
+    assert_eq!(hook_check(&dir), Some("kernel-hook"), "a directory");
+}
+
+#[test]
+fn nails_init_is_checked_where_nails_init_reads_itself() {
+    assert_eq!(NAILS_INIT, nails_init::hook::NAILS_INIT);
 }
