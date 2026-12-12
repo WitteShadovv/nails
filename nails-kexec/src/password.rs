@@ -63,15 +63,23 @@ pub fn decoy_hashes(shadow: &str) -> Vec<(&str, &str)> {
 }
 
 /// Whether `password` opens `hash`; `None` for a scheme this program cannot
-/// check (yescrypt, SHA-512 and SHA-256 crypt only).
+/// check (yescrypt, SHA-512 and SHA-256 crypt only), and for a hash of those
+/// schemes its verifier does not read. libxcrypt takes forms the verifiers
+/// refuse (an empty salt, salt characters outside their alphabet), so only
+/// the verifier's "wrong password" means the password does not open it.
 pub fn opens(password: &[u8], hash: &str) -> Option<bool> {
     use yescrypt::PasswordVerifier;
-    if hash.starts_with("$y$") {
-        Some(yescrypt::Yescrypt::default().verify_password(password, hash).is_ok())
+    let verified = if hash.starts_with("$y$") {
+        yescrypt::Yescrypt::default().verify_password(password, hash)
     } else if hash.starts_with("$6$") || hash.starts_with("$5$") {
-        Some(sha_crypt::ShaCrypt::default().verify_password(password, hash).is_ok())
+        sha_crypt::ShaCrypt::default().verify_password(password, hash)
     } else {
-        None
+        return None;
+    };
+    match verified {
+        Ok(()) => Some(true),
+        Err(yescrypt::password_hash::Error::PasswordInvalid) => Some(false),
+        Err(_) => None,
     }
 }
 

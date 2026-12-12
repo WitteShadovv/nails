@@ -34,6 +34,24 @@ fn libxcrypt_hashes_are_checked() {
     assert_eq!(opens(b"decoy-pass", "abcdefghijklm"), None);
 }
 
+// libxcrypt's crypt(3) of "decoy-pass" with salts the Rust verifiers do not
+// parse: an empty SHA-512 salt, a salt with `_`, an empty yescrypt salt.
+const ODD: [&str; 3] = [
+    "$6$$ZXiiLMKANnE3ynX6.bZ6QebLPZwUF7XoKLSKgH2bzVAqf8p8np1oUdfnqMCyCaRlruw/RXQ0ba0ispUAW21Zs/",
+    "$6$my_salt$FkLmmk6fudWrbxsTjWrta8cd7SAh0K92i6iruF5LaXH1d7Q.1jDXNreYf8VE/jd5dFuP5hsy7L1IjyYLEGCYK.",
+    "$y$j9T$$q26ONBHWGo263jXpD29Bjd7BJzRvJ7otTRwvN3QbG53",
+];
+
+#[test]
+fn a_hash_the_verifier_cannot_read_is_not_taken_as_one_that_does_not_open() {
+    for hash in ODD {
+        assert_eq!(opens(b"decoy-pass", hash), None, "{hash}");
+        assert_eq!(opens(b"other", hash), None, "{hash}");
+        let refusal = accept("root", &secret("decoy-pass"), &secret("decoy-pass"), &shadow(hash));
+        assert_eq!(refusal.unwrap_err().id, "init-password", "{hash}");
+    }
+}
+
 #[test]
 fn a_password_is_taken_only_twice_the_same_not_empty_and_not_the_decoys() {
     for hash in [YESCRYPT, SHA512] {
