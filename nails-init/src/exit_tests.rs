@@ -64,7 +64,10 @@ fn place(why: Why) -> usize {
 fn every_reason_is_listed_once_in_the_order_of_its_number() {
     for (at, why) in ALL.iter().enumerate() {
         assert_eq!(place(*why), at, "{why:?}");
-        assert_eq!(usize::from(why.number()), at + 1, "{why:?}");
+        // 22 and 23 are the image clock's stops, which land beside this
+        // list (Clock and Stale); 25 is the clock step's.
+        let number = if at < 21 { at + 1 } else { at + 3 };
+        assert_eq!(usize::from(why.number()), number, "{why:?}");
     }
 }
 

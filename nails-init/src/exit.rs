@@ -118,7 +118,7 @@ impl Why {
             Why::Panic => 19,
             Why::Storage => 20,
             Why::Mismatch => 21,
-            Why::Kernel => 22,
+            Why::Kernel => 24,
         }
     }
 }
