@@ -396,6 +396,7 @@ const REFUSAL_IDS: &[&str] = &[
     "cancelled",
     "clone-busy",
     "clone-not-empty",
+    "clone-source",
     "clone-password",
     "close",
     "close-align",
