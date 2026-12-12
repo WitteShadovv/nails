@@ -11,7 +11,8 @@
 //! order:
 //! 1. refusals: no access-time-free namespace, a volume that is not
 //!    dm-crypt or not empty, a package manager at work (a lock of dpkg's or
-//!    rpm's held, asked of the kernel with `F_OFD_GETLK`), an automount
+//!    rpm's held, asked of the kernel; pacman's lock file there) or a pending
+//!    offline update (`/system-update`, `/etc/system-update`), an automount
 //!    point anywhere the copy would read;
 //! 2. the copy: a walk lists every entry ([`walk`]: no automount point is
 //!    entered, another file system is not), and the decoy's GNU tar reads
@@ -91,11 +92,27 @@ pub const EXCLUDED: [&str; 7] = [
 pub const TAR_FLAGS: [&str; 5] =
     ["--xattrs", "--xattrs-include=*", "--acls", "--one-file-system", "--numeric-owner"];
 
-/// The lock files of a package manager at work: dpkg's (apt takes the
-/// frontend lock) and rpm's. Each is asked for a conflicting lock
-/// (`F_OFD_GETLK`), which sees the fcntl locks these tools take.
-pub const LOCKS: [&str; 3] =
-    ["/var/lib/dpkg/lock-frontend", "/var/lib/dpkg/lock", "/var/lib/rpm/.rpm.lock"];
+/// The lock files of a package manager at work, each with what the refusal
+/// says: dpkg's (apt takes the frontend lock) and rpm's, at both of its
+/// places (Fedora 44 has only `/usr/lib/sysimage/rpm`). Each is asked for a
+/// lock another open file holds ([`lock_held`]).
+pub const LOCKS: [(&str, &str); 4] = [
+    ("/var/lib/dpkg/lock-frontend", BUSY),
+    ("/var/lib/dpkg/lock", BUSY),
+    ("/var/lib/rpm/.rpm.lock", BUSY),
+    ("/usr/lib/sysimage/rpm/.rpm.lock", BUSY),
+];
+
+/// Files whose existence (a dangling link included) refuses, with what the
+/// refusal says: pacman's database lock, and the links that start the next
+/// boot into an offline update (systemd 259 takes either), which the copy
+/// would start into too.
+pub const MARKERS: [(&str, &str); 3] =
+    [("/var/lib/pacman/db.lck", BUSY), ("/system-update", UPDATE), ("/etc/system-update", UPDATE)];
+
+const BUSY: &str = "a package manager is at work: wait until it is done";
+const UPDATE: &str =
+    "an offline update is pending: let it run at a boot of this system, then copy it";
 
 /// The volume's entries a clone writes, which must not exist yet.
 const WRITTEN: [&str; 14] = [
@@ -608,18 +625,29 @@ fn set_passwords(root: &Path, names: &[String], password: &Clear) -> io::Result<
     }
 }
 
-/// Refuse unless no lock file of [`LOCKS`] is locked.
-fn check_idle() -> Result<(), Refusal> {
-    check_idle_in(&LOCKS.map(PathBuf::from))
+/// Refuse while a package manager is at work or an update is pending on
+/// the system at `root` (`/`): no file of [`LOCKS`] locked, none of
+/// [`MARKERS`] there.
+fn check_idle(root: &Path) -> Result<(), Refusal> {
+    let at = |path: &str| root.join(path.trim_start_matches('/'));
+    check_idle_in(&LOCKS.map(|(path, text)| (at(path), text)))?;
+    for (path, text) in MARKERS {
+        match std::fs::symlink_metadata(at(path)) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+            Ok(_) => return Err(Refusal::new("clone-busy", text)),
+            Err(e) => return Err(refused("clone-busy")(e)),
+        }
+    }
+    Ok(())
 }
 
-/// Refuse unless no file of `paths` is locked for writing by another open
-/// file: each is opened read-only (without changing its access time) and
-/// the kernel asked whether a write lock would conflict. A missing file is
-/// no lock; any other error refuses.
-fn check_idle_in(paths: &[PathBuf]) -> Result<(), Refusal> {
+/// Refuse unless no file of `paths` is locked by another open file, saying
+/// the text paired with a held one: each is opened read-only (without
+/// changing its access time) and the kernel asked. A missing file is no
+/// lock; any other error refuses.
+fn check_idle_in(paths: &[(PathBuf, &str)]) -> Result<(), Refusal> {
     use rustix::fs::{Mode, OFlags};
-    for path in paths {
+    for (path, busy) in paths {
         let flags = OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
         let opened = nails_teardown::noatime::with_noatime(|extra| {
             rustix::fs::open(path, flags | extra, Mode::empty())
@@ -629,21 +657,19 @@ fn check_idle_in(paths: &[PathBuf]) -> Result<(), Refusal> {
             Err(rustix::io::Errno::NOENT) => continue,
             Err(e) => return Err(refused("clone-busy")(e.into())),
         };
-        if write_lock_held(&fd).map_err(refused("clone-busy"))? {
-            return Err(Refusal::new(
-                "clone-busy",
-                "a package manager is at work: wait until it is done",
-            ));
+        if lock_held(&fd).map_err(refused("clone-busy"))? {
+            return Err(Refusal::new("clone-busy", *busy));
         }
     }
     Ok(())
 }
 
-/// Whether a write lock on all of the file open as `fd` would conflict with
-/// a lock another open file holds (`F_OFD_GETLK`, which also reports the
-/// fcntl locks of other processes).
+/// Whether another open file holds a lock on the file open as `fd`: an
+/// fcntl lock (`F_OFD_GETLK` for a write lock on all of it, which also
+/// reports other processes' locks; dpkg's and rpm's) or a flock (a
+/// non-blocking try, given back at once; snapd's).
 #[allow(unsafe_code)]
-pub fn write_lock_held(fd: &rustix::fd::OwnedFd) -> io::Result<bool> {
+pub fn lock_held(fd: &rustix::fd::OwnedFd) -> io::Result<bool> {
     use std::os::fd::AsRawFd;
     // SAFETY: `flock` is plain data; zero is a valid value of every field.
     let mut lock: libc::flock = unsafe { std::mem::zeroed() };
@@ -654,7 +680,18 @@ pub fn write_lock_held(fd: &rustix::fd::OwnedFd) -> io::Result<bool> {
     if done < 0 {
         return Err(io::Error::last_os_error());
     }
-    Ok(lock.l_type != libc::F_UNLCK as libc::c_short)
+    if lock.l_type != libc::F_UNLCK as libc::c_short {
+        return Ok(true);
+    }
+    use rustix::fs::{FlockOperation, flock};
+    match flock(fd, FlockOperation::NonBlockingLockExclusive) {
+        Ok(()) => {
+            flock(fd, FlockOperation::Unlock)?;
+            Ok(false)
+        }
+        Err(rustix::io::Errno::WOULDBLOCK) => Ok(true),
+        Err(e) => Err(e.into()),
+    }
 }
 
 /// `init --clone` for this program at `origin`, with the `--with`
@@ -678,7 +715,7 @@ pub fn init(origin: &Path, with: &[String]) -> Result<(), Refusal> {
     crate::init_nixos::crypt_only(volume.dev)?;
     let root = volume.root.clone();
     check_empty(&root)?;
-    check_idle()?;
+    check_idle(Path::new("/"))?;
     let init = crate::volume::init_beside(origin)?;
     let tar = TAR;
     let list = |path: &str| listing(path).map_err(refused("clone-copy"));

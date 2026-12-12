@@ -76,8 +76,10 @@ hidden system. Prepare the volume as above, with an empty ext4 file system, and
 run `<mount>/nails-kexec init --clone` as root.
 
 It refuses without changing anything when the volume is not dm-crypt or not
-empty, when a lock of dpkg or rpm is held (a package manager at work; the kernel
-is asked, so it works on btrfs too), when any directory the copy would read is
+empty, when a lock of dpkg or rpm (at `/var/lib/rpm` or `/usr/lib/sysimage/rpm`) is
+held or pacman's `db.lck` exists (a package manager at work; the kernel is asked
+for the locks, so it works on btrfs too), when an offline update is pending
+(`/system-update` or `/etc/system-update`, a dangling link included), when any directory the copy would read is
 an automount point, idle or not (mount it first, or remove it), and when the
 system has no systemd at `/usr/lib/systemd/systemd` or no image and module index
 of its running kernel.
