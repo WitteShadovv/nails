@@ -7,6 +7,11 @@
       "note": "timesyncd creates this file at its first sync and stamps its time at every sync and at shutdown. The oracle compares the file's presence and content, which stays empty, not its time, so this covers only the file first appearing in 'after'."
     },
     {
+      "path": "/var/lib/chrony/drift",
+      "cite": "chrony-drift",
+      "note": "chronyd on a Fedora decoy rewrites its drift file at its stop once it has gathered enough samples, which within a boot's few seconds depends on the network's timing. The decoy's own stop at the soft reboot into the session can write it while no control boot did (run 48908295663: the file landed in the decoy's shutdown transaction with wtmp and random-seed). A plain reboot rewrites it too when chronyd got its samples; this covers the file's content changing or first appearing."
+    },
+    {
       "path": "/var/lib/systemd/timers/stamp-fstrim.timer",
       "cite": "timer-stamps",
       "note": "The stamp of the decoy's own weekly fstrim.timer (Persistent=true), which a catch-up run at the decoy's next boot can create. A stamp of any other timer under /var/lib/systemd/timers, one only the hidden system runs, is a leak and is not covered."
