@@ -88,8 +88,19 @@ pub const EXCLUDED: [&str; 7] = [
 pub const TAR_FLAGS: [&str; 5] =
     ["--xattrs", "--xattrs-include=*", "--acls", "--one-file-system", "--numeric-owner"];
 
-/// The lock files of a package manager at work.
-pub const LOCKS: [&str; 2] = ["/var/lib/dpkg/lock-frontend", "/var/lib/dpkg/lock"];
+/// The lock files a package manager at work holds: dpkg's, and rpm's
+/// transaction lock under both of its places (`/var/lib/rpm` is a link to
+/// `/usr/lib/sysimage/rpm` on Fedora).
+pub const LOCKS: [&str; 4] = [
+    "/var/lib/dpkg/lock-frontend",
+    "/var/lib/dpkg/lock",
+    "/usr/lib/sysimage/rpm/.rpm.lock",
+    "/var/lib/rpm/.rpm.lock",
+];
+
+/// Files whose mere presence says the system is busy: pacman's lock (a file
+/// it creates, not a held lock) and a pending offline update.
+pub const MARKERS: [&str; 2] = ["/var/lib/pacman/db.lck", "/system-update"];
 
 /// The volume's directories a clone writes, which must not exist yet.
 const WRITTEN: [&str; 4] = ["etc", "usr/lib", "var", "boot"];
@@ -456,7 +467,29 @@ fn check_idle() -> Result<(), Refusal> {
     std::fs::File::open("/proc/locks")
         .and_then(|mut file| file.read_to_string(&mut text))
         .map_err(refused("clone-busy"))?;
-    check_idle_in(&text, &LOCKS.map(PathBuf::from))
+    check_idle_in(&text, &LOCKS.map(PathBuf::from))?;
+    check_no_markers_in(&MARKERS.map(PathBuf::from))
+}
+
+/// Refuse when any file of `paths` exists, even as a dangling link.
+fn check_no_markers_in(paths: &[PathBuf]) -> Result<(), Refusal> {
+    for path in paths {
+        match std::fs::symlink_metadata(path) {
+            Ok(_) => {
+                return Err(Refusal::new(
+                    "clone-busy",
+                    format!(
+                        "{} exists: a package manager is at work or an offline update is \
+                         pending; wait until it is done",
+                        path.display()
+                    ),
+                ));
+            }
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+            Err(e) => return Err(refused("clone-busy")(e)),
+        }
+    }
+    Ok(())
 }
 
 /// Refuse unless no file of `paths` is locked by `/proc/locks`' `text`.

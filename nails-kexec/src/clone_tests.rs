@@ -437,6 +437,34 @@ fn a_held_dpkg_lock_refuses() {
 }
 
 #[test]
+fn a_pacman_lock_or_a_pending_offline_update_refuses() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let lock = dir.path().join("db.lck");
+    let update = dir.path().join("system-update");
+    let missing = dir.path().join("missing");
+    assert!(check_no_markers_in(&[lock.clone(), update.clone(), missing.clone()]).is_ok());
+    std::fs::write(&lock, "").expect("write");
+    assert_eq!(
+        check_no_markers_in(&[lock, missing.clone()]).err().map(|r| r.id),
+        Some("clone-busy")
+    );
+    std::os::unix::fs::symlink(dir.path().join("nowhere"), &update).expect("link");
+    assert_eq!(
+        check_no_markers_in(&[update, missing]).err().map(|r| r.id),
+        Some("clone-busy"),
+        "a dangling link counts"
+    );
+}
+
+#[test]
+fn the_busy_checks_cover_dpkg_rpm_pacman_and_offline_updates() {
+    assert!(LOCKS.contains(&"/usr/lib/sysimage/rpm/.rpm.lock"));
+    assert!(LOCKS.contains(&"/var/lib/rpm/.rpm.lock"));
+    assert!(MARKERS.contains(&"/var/lib/pacman/db.lck"));
+    assert!(MARKERS.contains(&"/system-update"));
+}
+
+#[test]
 fn only_an_empty_volume_takes_a_clone() {
     let dir = tempfile::tempdir().expect("a directory");
     std::fs::create_dir_all(dir.path().join("usr/local/sbin")).expect("mkdir");
