@@ -279,7 +279,8 @@ impl Fake {
             harden: Box::new(|| Ok(())),
             may_isolate: Box::new(|| true),
             volume: Box::new(volume),
-            crypt_only: Box::new(|_| Ok(())),
+            crypt_only: Box::new(Ok),
+            drive: Box::new(|_, _| Ok(())),
             isolate: mark,
             path: Some(OsString::from(format!(
                 "{}:{}",
@@ -386,6 +387,22 @@ fn init_refuses_a_volume_that_is_not_dm_crypt_before_any_nix_run() {
     let mut sys = f.system();
     sys.crypt_only = Box::new(|_| Err(Refusal::new("stack-not-crypt", "plain")));
     assert_eq!(f.run_on(&sys).unwrap_err().id, "stack-not-crypt");
+    assert_eq!(f.log(), "");
+    assert!(!f.root.join(WRAPPER).exists());
+}
+
+#[test]
+fn init_checks_the_volumes_drive_as_activate_does_before_any_nix_run() {
+    let f = fake("end\\n", true);
+    let mut sys = f.system();
+    let disk = nails_fence::sysfs::DevNum::from_raw(0x0103);
+    sys.crypt_only = Box::new(move |_| Ok(disk));
+    let root = f.root.clone();
+    sys.drive = Box::new(move |seen, at| {
+        assert_eq!((seen, at), (disk, root.as_path()), "the stack's disk, in the volume");
+        Err(Refusal::new("drive-log", "keeps the log"))
+    });
+    assert_eq!(f.run_on(&sys).unwrap_err().id, "drive-log");
     assert_eq!(f.log(), "");
     assert!(!f.root.join(WRAPPER).exists());
 }

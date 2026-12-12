@@ -78,8 +78,11 @@ add to `/root/.ssh/known_hosts`. When Nix crashes, systemd-coredump writes
 ignores that limit still stores the core on the decoy's disk. Each run adds a profile generation, and Nix's
 caches and the wrapper flake stay in the volume.
 
-Not yet covered by `init`: the drive check that `activate` makes, the rule for
-timers and cron jobs, and UPower's critical battery action. The kexec lane's
+`init` makes the drive check `activate` makes, before it writes anything: a
+drive that keeps the persistent event log needs its `accept-drive-log` line in
+the volume's settings file (`etc/nails/kexec.conf`) already at setup.
+
+Not yet covered by `init`: the rule for timers and cron jobs, and UPower's critical battery action. The kexec lane's
 init cell (`kexec-init-n1`) runs `init` as root in a test decoy and boots what
 it installed.
 

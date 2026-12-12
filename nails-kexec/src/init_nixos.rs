@@ -7,7 +7,10 @@
 //! The volume must be dm-crypt over a partition or a whole disk, as for
 //! `activate`. The operator unlocks and mounts the empty volume, puts this program and
 //! `nails-init` on it, and runs the program from there, as root, as for
-//! `activate` ([`crate::volume`]). In this order:
+//! `activate` ([`crate::volume`]). Before anything is written, the drive
+//! check `activate` makes: a drive that keeps the persistent event log
+//! refuses unless the volume's settings accept it, and an NVMe drive beside
+//! another refuses. Then, in this order:
 //! 1. a wrapper flake in the volume ([`WRAPPER`]) takes the configuration
 //!    from the flake directory (always as a `path:` input, so no other tool
 //!    reads the directory) and adds the module the volume's system needs
@@ -39,6 +42,7 @@
 use crate::Refusal;
 use crate::activate::say;
 use nails_enter::kernel::PROFILE;
+use nails_fence::sysfs::DevNum;
 use std::ffi::OsString;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -338,6 +342,12 @@ pub fn init(origin: &Path, arg: &str) -> Result<(), Refusal> {
 /// How `init` finds the volume that holds the program at a path.
 pub type FindVolume = dyn Fn(&Path) -> Result<crate::volume::Volume, Refusal>;
 
+/// How `init` reads the volume's crypt stack and names its disk.
+pub type CryptOnly = dyn Fn(DevNum) -> Result<DevNum, Refusal>;
+
+/// How `init` checks the disk's drive for the volume at a path.
+pub type Drive = dyn Fn(DevNum, &Path) -> Result<(), Refusal>;
+
 /// What `init` asks of the running system, which the tests replace.
 pub struct System {
     /// Keep this process's memory, and every child's, out of every dump.
@@ -346,8 +356,12 @@ pub struct System {
     pub may_isolate: Box<dyn Fn() -> bool>,
     /// The volume that holds the program at a path.
     pub volume: Box<FindVolume>,
-    /// Refuse unless a device is dm-crypt over a partition or a whole disk.
-    pub crypt_only: Box<dyn Fn(nails_fence::sysfs::DevNum) -> Result<(), Refusal>>,
+    /// Refuse unless a device is dm-crypt over a partition or a whole disk,
+    /// and name that disk.
+    pub crypt_only: Box<CryptOnly>,
+    /// Refuse the disk's drive as `activate` does, by the settings of the
+    /// volume mounted at a path.
+    pub drive: Box<Drive>,
     /// Start a command without access times.
     pub isolate: fn(&mut Command),
     /// Where `nix` is looked up.
@@ -366,6 +380,7 @@ impl System {
             may_isolate: Box::new(nails_teardown::noatime::may_spawn_without_access_times),
             volume: Box::new(crate::volume::of_program),
             crypt_only: Box::new(crypt_only),
+            drive: Box::new(drive),
             isolate: nails_teardown::noatime::spawn_without_access_times,
             path: std::env::var_os("PATH"),
             ask: Box::new(crate::password::ask),
@@ -398,19 +413,31 @@ pub fn init_with(sys: &System, origin: &Path, arg: &str) -> Result<(), Refusal> 
         ));
     }
     let volume = (sys.volume)(origin)?;
-    (sys.crypt_only)(volume.dev)?;
+    let disk = (sys.crypt_only)(volume.dev)?;
+    (sys.drive)(disk, &volume.root)?;
     init_on(&volume.root, origin, &source, sys)
 }
 
 /// Refuse unless the volume's device `dev` is dm-crypt over a partition or
 /// a whole disk, read as `activate` reads it: the system would otherwise go
 /// onto the disk in plain text.
-fn crypt_only(dev: nails_fence::sysfs::DevNum) -> Result<(), Refusal> {
+fn crypt_only(dev: DevNum) -> Result<DevNum, Refusal> {
     let sys = nails_fence::sysfs::Sysfs { root: PathBuf::from("/sys") };
     let ctl = nails_fence::sys::open_control().map_err(|e| {
         Refusal::new("unreadable", format!("cannot read the device-mapper control: {e}"))
     })?;
-    nails_enter::stack::read(&sys, |d| nails_fence::dm::table(&ctl, d), dev).map(drop)
+    nails_enter::stack::read(&sys, |d| nails_fence::dm::table(&ctl, d), dev).map(|s| s.disk)
+}
+
+/// The check of the hidden disk's drive `activate` makes, at setup: a drive
+/// that keeps the persistent event log refuses unless the volume's settings
+/// accept it, and an NVMe drive beside another refuses. Asked with Identify
+/// alone, as `activate` asks.
+fn drive(disk: DevNum, root: &Path) -> Result<(), Refusal> {
+    let sys = nails_fence::sysfs::Sysfs { root: PathBuf::from("/sys") };
+    let root = nails_enter::kernel::open_root(root)
+        .map_err(|e| Refusal::new("unreadable", format!("cannot read the volume: {e}")))?;
+    crate::activate::check_drive(&sys, disk, &std::fs::File::from(root))
 }
 
 /// Ask for each account's own password, refuse one that opens an account of
