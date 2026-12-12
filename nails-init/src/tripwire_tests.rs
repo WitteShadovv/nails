@@ -403,3 +403,30 @@ fn a_bypass_after_the_hand_over_shows_at_sigterm() {
     std::fs::write(w.dir.path().join("proc/1/comm"), "systemd-shutdow\n").unwrap();
     assert_eq!(watch(&w), Err(Alarm::Excess));
 }
+
+#[test]
+fn a_ping_that_fails_just_before_pid_1_is_renamed_is_no_alarm() {
+    let w = World::new(5, None);
+    w.refuse_from.set(2);
+    let comm = w.dir.path().join("proc/1/comm");
+    std::fs::create_dir_all(comm.parent().unwrap()).unwrap();
+    std::fs::write(&comm, "systemd\n").unwrap();
+    let rename = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(200));
+        replace(&comm, "systemd-shutdow\n");
+    });
+    assert_eq!(watch(&w), Ok(()));
+    rename.join().unwrap();
+}
+
+#[test]
+fn a_ping_that_fails_with_pid_1_staying_systemd_alarms_after_the_wait() {
+    let w = World::new(5, None);
+    w.refuse_from.set(2);
+    let comm = w.dir.path().join("proc/1/comm");
+    std::fs::create_dir_all(comm.parent().unwrap()).unwrap();
+    std::fs::write(&comm, "systemd\n").unwrap();
+    let start = std::time::Instant::now();
+    assert_eq!(watch(&w), Err(Alarm::Unread));
+    assert!(start.elapsed() >= HAND_OVER);
+}
