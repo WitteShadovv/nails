@@ -194,6 +194,7 @@ pub fn root(k: &impl Kernel, Baselined(session): Baselined) -> Result<Rooted, Wh
     let sysroot = at(k, switch::SYSROOT);
     hook::same_binary(k, &sysroot, &session.hook)?;
     posture::refuse_masks(&sysroot)?;
+    posture::refuse_drop_ins(&sysroot)?;
     posture::write(&at(k, "/run"))?;
     Ok(Rooted(session))
 }

@@ -90,6 +90,8 @@ BREACH_POWER_OFF = 3.0
 #: The tripwire's alarm line, and the alarm a breach must give (an excess).
 TRIPWIRE_LINE = re.compile(r"nails-init: tripwire (\d+(?:\.\d+)?)")
 BREACH_ALARM = "5"
+#: About 150 MB written to the hidden root and left for the end's sync.
+DIRTY = "dd if=/dev/urandom of=/root/kexec-dirty bs=1M count=150 status=none"
 #: A hard NFS mount of the guest's own export, a tmpfs, holding dirty pages
 #: after its server became unreachable: nothing reaches a disk, and no sync
 #: returns. NFSv3 with no locks, so no grace period holds the writes. The
@@ -546,6 +548,8 @@ def _session(
         machine.log(f"kexec hung mount: {control.strip()}")
         if not hung(control):
             run.fail("hung mount: a sync returned, so the mount does not hold it")
+    if cell.dirty:
+        machine.succeed(DIRTY)
     end = attacks.by_name(cell.end_row)
     # Detached, so the shell's own end cannot cut the command.
     machine.execute(

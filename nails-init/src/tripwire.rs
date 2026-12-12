@@ -33,14 +33,23 @@
 //! sends at the end, needs a clean read within [`LAST_WAIT`]; one exits 0,
 //! none is an alarm. The service manager's watchdog hears from it every
 //! second, and the unit powers off when the tripwire fails, hangs or stops.
-//! A drop-in directory of the unit in any unit directory at its start is an
-//! alarm too. The counter rule needs Linux 6.3 or later, where `d0` counts a
+//! A watchdog ping that fails while PID 1 is systemd-shutdown is no alarm:
+//! nobody reads the socket after systemd's hand-over, and systemd-shutdown
+//! sends its SIGTERM only after its own sync. The tripwire samples on without
+//! pings and takes the end read at that SIGTERM. A drop-in directory of the
+//! unit in any unit directory at its start is an alarm too, and nails-init
+//! refuses the drop-in forms systemd applies to it before the switch. The counter rule needs Linux 6.3 or later, where `d0` counts a
 //! write at its completion; nails-init refuses an older kernel.
 //!
 //! ## Limits
 //!
-//! - A bypass smaller than the slack under load, made while no read is
-//!   clean, shows only at the next clean read, at the latest the end's.
+//! - After a bypass no read is clean again, so it shows at the next quiet
+//!   read (alarm 5) or at the end (alarm 6). Under a long write that pauses
+//!   never, that is when the write ends.
+//! - Drop-ins the start check and nails-init cannot see: the vendor
+//!   directories' `service.d`, which distributions ship (Fedora's
+//!   `10-timeout-abort.conf`), and one that replaces `ExecStart=` in a unit
+//!   directory under `/run` made after the switch.
 //! - Root in the session can blind it without a power-off: turn the service
 //!   watchdogs off (`systemctl service-watchdogs off`) and then stop the
 //!   process, add a drop-in after its start (`FailureAction=none`), or turn
@@ -360,6 +369,7 @@ pub fn watch(w: &impl Watch) -> Result<(), Alarm> {
     let sys = Sysfs { root: w.root().join("sys") };
     let (mut seen, _) = sample(&sys, &base, Seen::start(&base))?;
     w.notify("READY=1").map_err(|_| Alarm::Unread)?;
+    let mut pinging = true;
     loop {
         let term = w.wait_term(TICK).map_err(|_| Alarm::Unread)?;
         let (judged, now) = sample(&sys, &base, seen)?;
@@ -367,8 +377,22 @@ pub fn watch(w: &impl Watch) -> Result<(), Alarm> {
         if term {
             return last(&sys, &base, seen, now);
         }
-        w.notify("WATCHDOG=1").map_err(|_| Alarm::Unread)?;
+        if pinging && w.notify("WATCHDOG=1").is_err() {
+            // Once systemd has handed over to systemd-shutdown nobody reads
+            // the socket; sampling goes on until its SIGTERM.
+            if !shutting_down(w) {
+                return Err(Alarm::Unread);
+            }
+            pinging = false;
+        }
     }
+}
+
+/// Whether PID 1 is systemd-shutdown, by `/proc/1/comm`. A name that cannot
+/// be read is not.
+pub fn shutting_down(w: &impl Watch) -> bool {
+    let comm = std::fs::read_to_string(w.root().join("proc/1/comm"));
+    matches!(comm, Ok(comm) if crate::guard::is_shutdown(&comm))
 }
 
 /// The end: `now`, and reads after it, each judged, until a clean one, for

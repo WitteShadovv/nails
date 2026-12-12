@@ -181,6 +181,8 @@ struct World {
     notes: RefCell<Vec<String>>,
     /// Sectors the disk shows ahead of d0, as writes in flight leave it.
     ahead: Cell<u64>,
+    /// The ping from which on the socket refuses, counted from 1; 0 never.
+    refuse_from: Cell<u64>,
 }
 
 impl World {
@@ -192,6 +194,7 @@ impl World {
             breach_at,
             notes: RefCell::default(),
             ahead: Cell::new(0),
+            refuse_from: Cell::new(0),
         };
         for (dev, name) in [(DISK, "vda"), (D0, "dm-0")] {
             let dir = w.sys_dir(dev);
@@ -241,6 +244,13 @@ impl Watch for World {
     }
 
     fn notify(&self, state: &str) -> io::Result<()> {
+        let pings = self.notes.borrow().iter().filter(|n| *n == "WATCHDOG=1").count() as u64;
+        if state == "WATCHDOG=1"
+            && self.refuse_from.get() > 0
+            && pings + 1 >= self.refuse_from.get()
+        {
+            return Err(io::Error::from_raw_os_error(libc::ECONNREFUSED));
+        }
         self.notes.borrow_mut().push(state.to_string());
         Ok(())
     }
@@ -327,8 +337,8 @@ fn the_end_takes_a_clean_read_that_comes_within_the_wait() {
     let settle = std::thread::spawn(move || {
         std::thread::sleep(Duration::from_millis(300));
         // The write in flight completes on d0: 10 + 24 + 4 sectors.
-        std::fs::write(d0, format!("{}\n", line(38, 0))).unwrap();
-        std::fs::write(path, "       0        0\n").unwrap();
+        replace(&d0, &format!("{}\n", line(38, 0)));
+        replace(&path, "       0        0\n");
     });
     assert_eq!(watch(&w), Ok(()));
     settle.join().unwrap();
@@ -353,4 +363,43 @@ fn a_unit_directory_that_cannot_be_read_counts_as_overridden() {
     std::fs::write(w.dir.path().join("etc/systemd/system"), "").unwrap();
     assert!(overridden(&w).is_err());
     assert_eq!(watch(&w), Err(Alarm::Overridden));
+}
+
+/// Write `text` to a new file beside `path` and rename it over `path`, so a
+/// reader never sees it empty, as sysfs never shows one.
+fn replace(path: &std::path::Path, text: &str) {
+    let new = path.with_extension("new");
+    std::fs::write(&new, text).unwrap();
+    std::fs::rename(new, path).unwrap();
+}
+
+#[test]
+fn a_failed_ping_while_shutting_down_samples_on_to_sigterm() {
+    let w = World::new(5, None);
+    w.refuse_from.set(2);
+    std::fs::create_dir_all(w.dir.path().join("proc/1")).unwrap();
+    std::fs::write(w.dir.path().join("proc/1/comm"), "systemd-shutdow\n").unwrap();
+    assert_eq!(watch(&w), Ok(()));
+    assert_eq!(w.waits.get(), 5);
+}
+
+#[test]
+fn a_failed_ping_in_the_session_alarms() {
+    let w = World::new(5, None);
+    w.refuse_from.set(2);
+    std::fs::create_dir_all(w.dir.path().join("proc/1")).unwrap();
+    std::fs::write(w.dir.path().join("proc/1/comm"), "systemd\n").unwrap();
+    assert_eq!(watch(&w), Err(Alarm::Unread));
+    let w = World::new(5, None);
+    w.refuse_from.set(2);
+    assert_eq!(watch(&w), Err(Alarm::Unread));
+}
+
+#[test]
+fn a_bypass_after_the_hand_over_shows_at_sigterm() {
+    let w = World::new(5, Some(4));
+    w.refuse_from.set(2);
+    std::fs::create_dir_all(w.dir.path().join("proc/1")).unwrap();
+    std::fs::write(w.dir.path().join("proc/1/comm"), "systemd-shutdow\n").unwrap();
+    assert_eq!(watch(&w), Err(Alarm::Excess));
 }

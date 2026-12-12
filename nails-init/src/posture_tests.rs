@@ -216,3 +216,25 @@ fn a_link_out_of_the_hidden_root_is_followed_inside_it() {
     std::os::unix::fs::symlink(&link, dir.path().join("etc")).unwrap();
     refuse_masks(dir.path()).unwrap();
 }
+
+#[test]
+fn a_hidden_root_with_a_drop_in_of_the_tripwire_stops() {
+    for (path, stops) in [
+        ("etc/systemd/system/nails-tripwire.service.d", true),
+        ("usr/lib/systemd/system/nails-tripwire.service.d", true),
+        ("lib/systemd/system/nails-.service.d", true),
+        ("etc/systemd/system/service.d", true),
+        ("usr/local/lib/systemd/system/service.d", true),
+        ("etc/systemd/system.attached/nails-.service.d", true),
+        // A distribution's own: a named limit.
+        ("usr/lib/systemd/system/service.d", false),
+        ("etc/systemd/system/other.service.d", false),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join(path)).unwrap();
+        let want = if stops { Err(Why::Posture) } else { Ok(()) };
+        assert_eq!(refuse_drop_ins(dir.path()), want, "{path}");
+    }
+    let dir = tempfile::tempdir().unwrap();
+    assert_eq!(refuse_drop_ins(dir.path()), Ok(()));
+}
