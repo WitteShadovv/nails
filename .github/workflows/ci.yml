@@ -49,6 +49,7 @@ jobs:
       fuzz: ${{ steps.filter.outputs.fuzz }}
       side: ${{ steps.filter.outputs.side }}
       deps: ${{ steps.filter.outputs.deps }}
+      lock: ${{ steps.filter.outputs.lock }}
       nix: ${{ steps.filter.outputs.nix }}
       workflows: ${{ steps.filter.outputs.workflows }}
       docs: ${{ steps.filter.outputs.docs }}
@@ -358,12 +359,17 @@ jobs:
       - name: Check bans, licenses and sources
         run: just deny bans licenses sources
 
-      - name: Check advisories
-        if: needs.changes.outputs.deps == 'true'
+      # Advisories, yanks and the ignore expiry change with the calendar, not
+      # with the change: they gate only a pull request that changes a lock or
+      # a cargo-deny policy. Pushes and every other pull request leave them to
+      # the weekly advisories task of scheduled.yml, which reports into the
+      # advisory issue.
+      - name: Check advisories and yanks
+        if: github.event_name == 'pull_request' && needs.changes.outputs.lock == 'true'
         run: just deny advisories
 
       - name: Check deny.toml ignore expiry
-        if: needs.changes.outputs.deps == 'true'
+        if: github.event_name == 'pull_request' && needs.changes.outputs.lock == 'true'
         run: python3 ci/deny_ignores.py
 
   # The supply-chain gate of the gui/ workspace, whose graph is the window's

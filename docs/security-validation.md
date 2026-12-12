@@ -8,7 +8,7 @@ This guide documents the security validation mechanisms that are actually in use
 
 The primary CI workflow performs:
 
-- the dependency policy over the shipped dependency graph (`just deny`), and over the graph of the `gui/` workspace against its own `gui/deny.toml`: bans, licenses and sources on every run; RustSec advisories and the ignore expiry check of both policies when a `Cargo.toml`, a `Cargo.lock` or a `deny.toml` of either workspace changes
+- the dependency policy over the shipped dependency graph (`just deny`), and over the graph of the `gui/` workspace against its own `gui/deny.toml`: bans, licenses and sources on every run; RustSec advisories, yanks and the ignore expiry check of both policies on a pull request that changes a `Cargo.lock` or a `deny.toml` of either workspace
 - the cargo-vet audit gate over the `gui/` workspace (`just vet gui`): every third-party crate of its graph needs an audit or a recorded exemption
 - the test suite with an enforced line-coverage threshold, the doctests and the privileged real-overlayfs tests, which support security-sensitive change control
 - the canonical Nix build of `.#nails-release` with an archive smoke test
@@ -92,7 +92,7 @@ Both recipes take the checks to run, for example `just deny advisories`.
 
 The `gui/` workspace, where the graphical interface will be built, is a Cargo workspace of its own with a policy of its own, `gui/deny.toml`: the rules of `deny.toml` applied to its graph. Both recipes check it after `deny.toml`, at the same scope. The workspace has no third-party crate yet, so the policy allows no licence and ignores no advisory; a licence, an exception or an ignore that a crate of the interface needs goes into `gui/deny.toml`, with its reason, in the change that brings the crate in.
 
-In CI, bans, licenses and sources are checked on every run. Advisories are checked when a `Cargo.toml`, `Cargo.lock`, `gui/Cargo.lock`, `deny.toml` or `gui/deny.toml` changes, and on manual runs. Advisory results follow the RustSec database rather than the change under review, so a newly published advisory does not turn unrelated pull requests or `main` red; the weekly full-graph scan reports it instead. Crates that never ship, such as wasm-only crates or benchmark dependencies, are outside the merge gate and covered only by that scan.
+In CI, bans, licenses and sources are checked on every run. Advisories and yanks are checked on a pull request that changes `Cargo.lock`, `gui/Cargo.lock`, `deny.toml` or `gui/deny.toml`, and never on a push. Advisory results follow the RustSec database and the registry rather than the change under review, so a newly published advisory or an upstream yank does not turn unrelated pull requests, `main` or `next` red; the weekly full-graph scan reports it instead. Crates that never ship, such as wasm-only crates or benchmark dependencies, are outside the merge gate and covered only by that scan.
 
 ### Ignoring an advisory
 
