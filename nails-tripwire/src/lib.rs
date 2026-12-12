@@ -376,22 +376,14 @@ pub fn sample(sys: &Sysfs, base: &Baseline, mut seen: Seen) -> Result<(Seen, Sam
 
 /// The hidden system's unit directories, where a drop-in directory of
 /// [`UNIT`] could change it.
-pub const UNIT_DIRS: [&str; 10] = [
-    "/etc/systemd/system",
-    "/run/systemd/system",
-    "/run/systemd/transient",
-    "/run/systemd/generator",
-    "/run/systemd/generator.early",
-    "/run/systemd/generator.late",
-    "/usr/local/lib/systemd/system",
-    "/usr/lib/systemd/system",
-    "/lib/systemd/system",
-    "/etc/systemd/system.attached",
-];
+pub const UNIT_DIRS: &str = "/etc/systemd/system /run/systemd/system /run/systemd/transient \
+    /run/systemd/generator /run/systemd/generator.early /run/systemd/generator.late \
+    /usr/local/lib/systemd/system /usr/lib/systemd/system /lib/systemd/system \
+    /etc/systemd/system.attached";
 
 /// Whether a drop-in directory of [`UNIT`] exists in any unit directory.
 pub fn overridden(w: &impl Watch) -> io::Result<bool> {
-    for dir in UNIT_DIRS {
+    for dir in UNIT_DIRS.split_whitespace() {
         let path = w.root().join(dir.trim_start_matches('/')).join(format!("{UNIT}.d"));
         match std::fs::symlink_metadata(path) {
             Ok(_) => return Ok(true),

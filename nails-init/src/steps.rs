@@ -215,6 +215,7 @@ pub fn root(k: &impl Kernel, Baselined(session): Baselined) -> Result<Rooted, Wh
     if !matches!(effects::nvmem_read_only(&nvmem), Ok(true)) {
         return Err(Why::Posture);
     }
+    hook::keep_alarm(k)?;
     posture::write(&at(k, "/run"))?;
     Ok(Rooted(session))
 }
