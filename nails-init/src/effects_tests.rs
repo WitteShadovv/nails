@@ -159,3 +159,22 @@ fn a_force_ro_that_reads_1_is_left_alone() {
     assert_eq!(std::fs::read_to_string(&path).unwrap(), "1\n");
     assert_eq!(std::fs::metadata(&path).unwrap().modified().unwrap(), before);
 }
+
+#[test]
+fn the_arrival_names_a_bound_display_and_wifi_and_is_recorded() {
+    let w = World::new(1, None);
+    assert_eq!(arrival(&w), "arrived display=0 wifi=0");
+    put(&w, "sys/class/drm/card0/dev", "226:0\n");
+    put(&w, "sys/class/drm/card0/device/driver/x", "");
+    put(&w, "sys/class/net/wlan0/wireless/x", "");
+    assert_eq!(arrival(&w), "arrived display=1 wifi=0");
+    put(&w, "sys/class/net/wlan0/device/driver/x", "");
+    assert_eq!(arrival(&w), "arrived display=1 wifi=1");
+    // No journal: nothing is written, and it is no error.
+    record(&w, "no-arrival");
+    assert!(!w.dir.path().join("var/lib/entry/journal").exists());
+    put(&w, "var/lib/entry/journal", "attempted running=a entered=b firmware=c\n");
+    record(&w, "arrived display=1 wifi=1");
+    let text = std::fs::read_to_string(w.dir.path().join("var/lib/entry/journal")).unwrap();
+    assert!(text.ends_with("firmware=c\narrived display=1 wifi=1\n"));
+}

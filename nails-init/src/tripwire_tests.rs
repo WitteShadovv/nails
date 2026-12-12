@@ -284,7 +284,13 @@ impl Watch for World {
 #[test]
 fn a_clean_session_ends_at_sigterm_after_a_last_sample() {
     let w = World::new(5, None);
+    let journal = w.dir.path().join("var/lib/entry/journal");
+    std::fs::create_dir_all(journal.parent().unwrap()).unwrap();
+    std::fs::write(&journal, "attempted running=a entered=b firmware=c\n").unwrap();
     assert_eq!(watch(&w), Ok(()));
+    // The arrival is recorded once.
+    let text = std::fs::read_to_string(&journal).unwrap();
+    assert_eq!(text.matches("arrived display=0 wifi=0").count(), 1, "{text}");
     let notes = w.notes.borrow().clone();
     let states: Vec<&String> = notes.iter().filter(|n| !n.starts_with("open ")).collect();
     assert_eq!(states.first().map(|s| s.as_str()), Some("READY=1"));
@@ -473,8 +479,12 @@ fn a_fence_that_lets_an_open_through_alarms() {
 fn a_session_with_no_user_powers_off_at_the_arrival_bound() {
     let w = World::new(u64::MAX, None);
     std::fs::remove_file(w.dir.path().join("proc/812/status")).unwrap();
+    let journal = w.dir.path().join("var/lib/entry/journal");
+    std::fs::create_dir_all(journal.parent().unwrap()).unwrap();
+    std::fs::write(&journal, "attempted running=a entered=b firmware=c\n").unwrap();
     assert_eq!(watch(&w), Err(Alarm::NoArrival));
     assert_eq!(w.waits.get(), crate::effects::ARRIVAL);
+    assert!(std::fs::read_to_string(&journal).unwrap().ends_with("\nno-arrival\n"));
 }
 
 #[test]

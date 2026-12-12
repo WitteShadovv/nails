@@ -50,10 +50,13 @@ const CORES: &[Core] = &[
         dependencies: &["libc", "rustix"],
         budget: 1_100,
     },
+    // Raised from 1,500 for the session's records in the entry journal: the
+    // arrival with whether a display and a Wi-Fi driver bound, and the
+    // non-arrival before the tripwire powers off.
     Core {
         name: "nails-init",
         dependencies: &["libc", "nails-fence", "rustix"],
-        budget: 1_500,
+        budget: 1_530,
     },
     // The entry's decoy side reads nails-teardown's leaf modules (the
     // mountinfo parser, the process and shell readers, the bounded tool

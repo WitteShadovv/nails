@@ -395,7 +395,10 @@ pub fn watch(w: &impl Watch) -> Result<(), Alarm> {
         tick += 1;
         if !arrived {
             arrived = effects::arrived(w).map_err(|_| Alarm::Unread)?;
-            if !arrived && tick >= effects::ARRIVAL {
+            if arrived {
+                effects::record(w, &effects::arrival(w));
+            } else if tick >= effects::ARRIVAL {
+                effects::record(w, "no-arrival");
                 return Err(Alarm::NoArrival);
             }
         }

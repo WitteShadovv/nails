@@ -30,7 +30,7 @@ use crate::tripwire::{Alarm, Baseline, Watch};
 use nails_fence::devices;
 use nails_fence::program::DENIED_NAMES;
 use nails_fence::sysfs::{DevNum, Sysfs};
-use std::io;
+use std::io::{self, Write};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
@@ -164,6 +164,36 @@ pub fn arrived(w: &impl Watch) -> io::Result<bool> {
         }
     }
     Ok(false)
+}
+
+/// The entry journal on the hidden root, which the entry made (nails-kexec's
+/// `journal.rs`).
+pub const JOURNAL: &str = "/var/lib/entry/journal";
+
+/// Append `line` to the journal and sync it. A journal that does not take
+/// it is no alarm: the line is a record for the next entry, not a check.
+pub fn record(w: &impl Watch, line: &str) {
+    let write = || -> io::Result<()> {
+        let mut file = std::fs::OpenOptions::new().append(true).open(at(w, JOURNAL))?;
+        file.write_all(format!("{line}\n").as_bytes())?;
+        file.sync_data()
+    };
+    match write() {
+        Ok(()) | Err(_) => {}
+    }
+}
+
+/// The arrival's line: whether a display and a Wi-Fi device have a driver.
+pub fn arrival(w: &impl Watch) -> String {
+    let bound = |class: &str, mark: &str| match names(&at(w, &format!("/sys/class/{class}"))) {
+        Ok(list) => list.iter().any(|name| {
+            let dir = at(w, &format!("/sys/class/{class}/{name}"));
+            dir.join(mark).exists() && dir.join("device/driver").exists()
+        }),
+        Err(_) => false,
+    };
+    let (display, wifi) = (bound("drm", "dev"), bound("net", "wireless"));
+    format!("arrived display={} wifi={}", u8::from(display), u8::from(wifi))
 }
 
 #[cfg(test)]
