@@ -5,7 +5,7 @@ exclude: (hardware-configuration\.nix|flake\.lock)$
 repos:
   # General file formatting and checks (fast, offline, changed files only)
   - repo: https://github.com/pre-commit/pre-commit-hooks
-    rev: v6.0.0
+    rev: 3e8a8703264a2f4a69428a0aa4dcb512790b2c8c # frozen: v6.0.0 # pragma: allowlist secret
     hooks:
       # Kernel fixtures are verbatim /proc captures (the kernel writes trailing
       # tabs and spaces), the screenshots are generated CLI output, checked
@@ -27,16 +27,22 @@ repos:
       - id: check-merge-conflict
       - id: check-symlinks
 
-  # Secret detection. Fuzz seeds are raw inputs, random tokens among them,
+  # Both remote repositories are pinned to a commit (pre-commit autoupdate
+  # --freeze), as the workflows pin their actions; the tag is the comment.
+  #
+  # Secret detection. Every plugin of detect-secrets runs, the generic ones
+  # (keywords and high-entropy strings) included, since no baseline limits
+  # them. Fuzz seeds are raw inputs, random tokens among them,
   # the status capture is test output copied unedited, with Nix store
   # hashes in it, and the image table and the package locks are SHA-256
   # pins in the form fetchurl takes: no allowlist pragma can go in either.
   - repo: https://github.com/Yelp/detect-secrets
-    rev: v1.5.0
+    rev: 01886c8a910c64595c47f186ca1ffc0b77fa5458 # frozen: v1.5.0 # pragma: allowlist secret
     hooks:
       - id: detect-secrets
         exclude: (.*\.lock|^fuzz/seeds/.*|^nails-base/src/state/golden/.*|^nix/distro-tests/images\.json$|^nix/distro-tests/arch-install/inputs\.json$|^nix/distro-tests/rpms/[^/]+\.json$|^ci/tests/test_distro_images\.py$|^docs/assets/screenshots/status-json\.txt$)$
-        additional_dependencies: ["pyyaml", "gibberish-detector"]
+        # Pinned: an unpinned PyPI release would run on the developer machine.
+        additional_dependencies: ["pyyaml==6.0.3", "gibberish-detector==0.1.1"]
 
   # Local hooks for Nix, shell and project-specific checks
   - repo: local

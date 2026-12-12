@@ -589,6 +589,40 @@ jobs:
       - name: Check SPDX/REUSE licensing
         run: nix develop --command reuse lint
 
+  # The commit-stage pre-commit hooks over the files the change touches: the
+  # hooks are client-side, and --no-verify or a merge on GitHub skips them, so
+  # detect-secrets, the large-file and store-path checks and the rest run here
+  # too. A pull request is compared with the first parent of its merge commit,
+  # a push with the commit before it.
+  hooks:
+    name: hooks
+    needs: changes
+    if: needs.changes.outputs.rust == 'true' || needs.changes.outputs.testdata == 'true' || needs.changes.outputs.fuzz == 'true' || needs.changes.outputs.side == 'true' || needs.changes.outputs.deps == 'true' || needs.changes.outputs.nix == 'true' || needs.changes.outputs.workflows == 'true' || needs.changes.outputs.docs == 'true' || needs.changes.outputs.sbom == 'true'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0 # the push's before commit, wherever it is
+          persist-credentials: false
+
+      - name: Set up Nix
+        uses: ./.github/actions/setup-nix
+
+      - name: Run the commit-stage hooks
+        env:
+          BEFORE: ${{ github.event_name == 'pull_request' && 'HEAD^1' || github.event.before }}
+        run: |
+          set -euo pipefail
+          if [ -n "$BEFORE" ] && git rev-parse -q --verify "$BEFORE^{commit}" > /dev/null; then
+            range=(--from-ref "$BEFORE" --to-ref HEAD)
+          else
+            range=(--all-files)
+          fi
+          nix develop --command pre-commit run --hook-stage pre-commit --show-diff-on-failure "${range[@]}"
+
   # The cheap documentation gate: link-check the Markdown and reject retired
   # names. No build, so it stays in the fast lane and runs on docs-only changes.
   docs-check:
@@ -627,7 +661,7 @@ jobs:
   # or set none skips every work job, and nothing would be left to fail.
   gate:
     name: gate
-    needs: [changes, lint, rust, shuffle, side-tests, deps, gui-vet, privileged-mounts, fence-kernel, nix-build, lint-misc, docs-check, sbom]
+    needs: [changes, lint, rust, shuffle, side-tests, deps, gui-vet, privileged-mounts, fence-kernel, nix-build, lint-misc, hooks, docs-check, sbom]
     if: always()
     runs-on: ubuntu-26.04
     timeout-minutes: 5

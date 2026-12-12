@@ -67,6 +67,17 @@ JOB_FILTERS = {
     "fence-kernel": ("rust",),
     "nix-build": ("rust", "nix", "side"),
     "lint-misc": ("nix", "workflows"),
+    "hooks": (
+        "rust",
+        "testdata",
+        "fuzz",
+        "side",
+        "deps",
+        "nix",
+        "workflows",
+        "docs",
+        "sbom",
+    ),
     "docs-check": ("docs",),
     "sbom": ("sbom",),
 }
