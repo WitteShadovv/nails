@@ -191,8 +191,6 @@ fn reporters(systemctl: &Path, dmesg_restrict: &str) -> Result<(), Refusal> {
     Ok(())
 }
 
-/// Refuse a drive that keeps the event log unless the volume's settings
-/// accept it, and an NVMe drive beside another.
 /// Run `cryptsetup refresh --disable-keyring <name>` on the operator's
 /// terminal, in a mount namespace where nothing it reads changes an access
 /// time; where that namespace cannot be made, it does not run.
@@ -208,6 +206,8 @@ fn refresh_keyring(name: &str) -> io::Result<bool> {
     Ok(command.status()?.success())
 }
 
+/// Refuse a drive that keeps the event log unless the volume's settings
+/// accept it, and an NVMe drive beside another.
 fn check_drive(sys: &Sysfs, disk: nails_fence::sysfs::DevNum, root: &File) -> Result<(), Refusal> {
     let refused = |text: String| Refusal::new("drive", text);
     let controller = drive::controller(sys, disk)

@@ -21,7 +21,11 @@ The volume must be dm-crypt over a partition or a whole disk, as for
 `activate`. A volume opened later with its key in the kernel keyring (as a
 desktop's disk tool opens it) needs no new `open`: `activate` runs `cryptsetup
 refresh --disable-keyring` for each such layer on your terminal, which asks for
-the passphrase, and reads the volume's devices again. The refresh changes the
+the passphrase, and reads the volume's devices again. The refresh puts the key
+in the table; the key also stays in the kernel keyring, which is RAM only and is
+gone at the kexec. `activate` checks only that no table refers to the keyring
+any more. The refresh makes the kernel send a udev change event for each
+mapping, which the decoy's udev rules see like any other. The refresh changes the
 live mapping before every check has passed: it keeps the same key and drops the
 discard and performance flags, and a later refusal does not undo it. A refresh
 that fails, as for a LUKS2 header kept apart from its data, refuses with the
