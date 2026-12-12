@@ -33,6 +33,7 @@ let
           inherit (flow) stack traffic;
           session = flow.session or false;
           off = flow.off or false;
+          nvme = flow.nvme or false;
           ssh_key = "${decoy.sshKey}";
           tools = {
             debugfs = "${pkgs.e2fsprogs}/bin/debugfs";
