@@ -62,5 +62,17 @@ class ProbeTest(unittest.TestCase):
             self.assertTrue(name.startswith("kexec-clone-"), name)
 
 
+class WindowTest(unittest.TestCase):
+    def test_the_setup_may_write_no_more_than_idle(self) -> None:
+        self.assertEqual(kexec_distro.setup_verdict(0, 0), [])
+        self.assertEqual(kexec_distro.setup_verdict(65536, 131072), [])
+        self.assertTrue(kexec_distro.setup_verdict(131072, 65536))
+
+    def test_the_session_writes_nothing_and_is_measured(self) -> None:
+        self.assertEqual(kexec_distro.session_verdict(0), [])
+        self.assertTrue(kexec_distro.session_verdict(65536))
+        self.assertTrue(kexec_distro.session_verdict(None))
+
+
 if __name__ == "__main__":
     unittest.main()

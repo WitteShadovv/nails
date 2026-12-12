@@ -16,7 +16,10 @@ volume over the whole second disk, puts both programs on it and runs:
 The cell passes when the hidden system reaches ``running`` with no failed
 unit, its root on the device-mapper device of the second disk, the decoy's
 password failing and the hidden one working for the operator's account,
-``/opt`` empty (no ``--with``), the power-off hook executable at
+``/opt`` empty (no ``--with``), ``init --clone`` writing no more of the decoy
+disk than an idle window as long and the session none from the hidden
+kernel's first line to the probe's end (a QEMU dirty bitmap on the decoy
+drive),, the power-off hook executable at
 ``/usr/lib/systemd/system-shutdown/nails-power-off`` (where Debian's
 systemd-shutdown runs it), and QEMU ends by the hidden system's
 power-off.
@@ -180,6 +183,8 @@ class VM:
             "chardev:s0",
             "-display",
             "none",
+            "-qmp",
+            f"unix:{self.work / 'qmp.sock'},server=on,wait=off",
             "-netdev",
             f"user,id=n0,hostfwd=tcp:127.0.0.1:{self.port}-:22",
             "-device",
@@ -297,6 +302,75 @@ class VM:
             return None
 
 
+class Qmp:
+    """QEMU's monitor protocol on a Unix socket: one command at a time."""
+
+    def __init__(self, path: Path) -> None:
+        self.sock = socket.socket(socket.AF_UNIX)
+        for _ in range(200):
+            try:
+                self.sock.connect(str(path))
+                break
+            except OSError:
+                time.sleep(0.05)
+        self.file = self.sock.makefile("rw", encoding="utf-8")
+        self.file.readline()  # the greeting
+        self.call("qmp_capabilities")
+
+    def call(self, command: str, **arguments: object) -> object:
+        message: dict[str, object] = {"execute": command}
+        if arguments:
+            message["arguments"] = arguments
+        self.file.write(json.dumps(message) + "\n")
+        self.file.flush()
+        while line := self.file.readline():
+            reply = json.loads(line)
+            if "return" in reply:
+                return reply["return"]
+            if "error" in reply:
+                raise CellFailed(f"QMP {command}: {reply['error']}")
+        raise CellFailed(f"QMP {command}: no reply")
+
+
+#: The decoy drive's dirty bitmap: what the guest wrote to the decoy disk
+#: since its last clear, in 64 KiB clusters.
+BITMAP = "decoy-writes"
+
+
+def dirty(qmp: Qmp) -> int:
+    """The bytes the decoy disk's bitmap marks as written."""
+    devices = qmp.call("query-block")
+    for device in devices if isinstance(devices, list) else []:
+        if not isinstance(device, dict) or device.get("device") != "d0":
+            continue
+        for bitmap in device.get("inserted", {}).get("dirty-bitmaps", []):
+            if bitmap.get("name") == BITMAP:
+                return int(bitmap["count"])
+    raise CellFailed("no dirty bitmap on the decoy drive")
+
+
+def clear(qmp: Qmp) -> None:
+    qmp.call("block-dirty-bitmap-clear", node="d0", name=BITMAP)
+
+
+def setup_verdict(setup: int, idle: int) -> list[str]:
+    """The setup window: ``init --clone`` may write no more of the decoy
+    disk than the decoy writes idle in a window as long."""
+    if setup > idle:
+        return [f"init --clone wrote {setup} bytes of the decoy disk, idle {idle}"]
+    return []
+
+
+def session_verdict(written: int | None) -> list[str]:
+    """The session window: the decoy disk untouched from the hidden kernel's
+    first line to the probe's end."""
+    if written is None:
+        return ["the session window was not measured"]
+    if written:
+        return [f"the session wrote {written} bytes of the decoy disk"]
+    return []
+
+
 class CellFailed(Exception):
     """The cell failed, and why."""
 
@@ -351,6 +425,8 @@ def cell(name: str, bins: Path, work: Path) -> None:
     )
     vm = VM(work, image)
     vm.start()
+    qmp = Qmp(work / "qmp.sock")
+    qmp.call("block-dirty-bitmap-add", node="d0", name=BITMAP, granularity=65536)
     vm.wait_ssh(900)
     vm.must("cloud-init status --wait || true", 1200)
     vm.must(
@@ -382,11 +458,23 @@ def cell(name: str, bins: Path, work: Path) -> None:
     )
     for program in ("nails-kexec", "nails-init"):
         vm.put((bins / program).read_bytes(), f"{MNT}/{program}")
+    # The setup window: what init --clone writes to the decoy disk, against
+    # what the decoy writes idle in a window as long.
+    vm.must("sync")
+    clear(qmp)
+    began = time.time()
     vm.must(
         f"cd / && {MNT}/nails-kexec init --clone",
         1800,
         stdin=f"{HIDDEN_PASSWORD}\n{HIDDEN_PASSWORD}\n",
     )
+    vm.must("sync")
+    took, setup = time.time() - began, dirty(qmp)
+    clear(qmp)
+    time.sleep(max(took, 10.0))
+    vm.must("sync")
+    idle = dirty(qmp)
+    log("setup window", f"{took:.0f}s: init --clone {setup} bytes, idle {idle} bytes")
     vm.must(
         f"set -e; install -m 755 /dev/stdin {MNT}/usr/local/sbin/cell-probe",
         stdin=PROBE,
@@ -405,8 +493,22 @@ def cell(name: str, bins: Path, work: Path) -> None:
         "> /root/activate.log 2>&1 < /dev/null &",
         timeout=60,
     )
+    # The session window: from the hidden kernel's first line to the
+    # probe's end, nothing may reach the decoy disk.
+    session: int | None = None
+    cleared = False
     end = time.time() + 1800
     while vm.wait_exit(10) is None:
+        lines = vm.lines[started:]
+        if not cleared and any("Linux version" in line for line in lines):
+            clear(qmp)
+            cleared = True
+        if (
+            cleared
+            and session is None
+            and any(line.rstrip().endswith("PROBE end") for line in lines)
+        ):
+            session = dirty(qmp)
         if time.time() > end:
             raise CellFailed("QEMU did not end within 30 minutes")
         try:
@@ -421,7 +523,7 @@ def cell(name: str, bins: Path, work: Path) -> None:
     found = probe_results(vm.lines[started:])
     (work / "probe.json").write_text(json.dumps(found, indent=1))
     log("probe", json.dumps(found))
-    wrong = verdict(found)
+    wrong = verdict(found) + setup_verdict(setup, idle) + session_verdict(session)
     if wrong:
         raise CellFailed("; ".join(wrong))
 

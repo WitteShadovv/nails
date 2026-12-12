@@ -268,7 +268,10 @@ does nothing.
   probe unit in the copy only checks that the system is `running` with no failed
   unit, its root on device-mapper, the decoy's password failing and the new one
   working, `/opt` empty and the hook executable at its path, then powers off.
-  It has no strict oracle on the decoy disk yet.
+  A QEMU dirty bitmap on the decoy drive judges two windows: `init --clone`
+  may write no more of the decoy disk than the decoy does idle for as long, and
+  the session nothing from the hidden kernel's first line to the probe's end.
+  It is not the fence lane's strict oracle, which starts at the first instruction.
 - `nails-kexec/tests/boot_mounts.rs`: how `activate` reads the decoy's `/boot`
   under lockdown on real mounts (kernel lane), and an idle autofs that must not
   fire (real root, CI's `privileged-mounts` job).
