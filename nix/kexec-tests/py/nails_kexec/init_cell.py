@@ -61,6 +61,9 @@ MARKERS = ("/root/kexec-marker-restic", "/root/kexec-marker-cron")
 MARKER_WAIT = 70
 #: UPower's settings in the session, as init sets them.
 UPOWER = ("CriticalPowerAction=PowerOff", "PercentageAction=5")
+#: The program on the volume, run by its path: the ``/nails`` link comes
+#: only with the install.
+PROGRAM = f"{flow.MNT}/usr/local/sbin/nails-kexec"
 #: Seconds ``init`` may take.
 INIT_WAIT = 2400
 
@@ -181,15 +184,20 @@ def setup(
     def init_with(lines: str, timeout: int) -> tuple[int, str]:
         return machine.execute(
             f"set -o pipefail; printf %s {shlex.quote(lines)} | "
-            f"{flow.MNT}/usr/local/sbin/nails-kexec init {SOURCE} 2>&1 | tee /dev/ttyS0",
+            f"{PROGRAM} init {SOURCE} 2>&1 | tee /dev/ttyS0",
             timeout=timeout,
         )
 
-    # The decoy's password, then two that differ: both refused.
-    for lines in (answers(init.decoy_password), "a\nb\n"):
+    # The decoy's password, then two that differ: each refused for its own
+    # reason.
+    refusals = (
+        (answers(init.decoy_password), "opens the decoy's account root"),
+        ("a\nb\n", "differ"),
+    )
+    for lines, reason in refusals:
         status, output = init_with(lines, INIT_WAIT)
-        if status == 0 or "(init-password)" not in output:
-            failures.append(f"init took a refused password, ended {status}")
+        if status == 0 or reason not in output or "(init-password)" not in output:
+            failures.append(f"init did not refuse with {reason!r}, ended {status}")
     status, output = init_with(answers(HIDDEN_PASSWORD), INIT_WAIT)
     machine.succeed("sync")
     took = time.monotonic() - start
