@@ -47,8 +47,29 @@ fn golden() -> BTreeMap<String, String> {
         "fprintd.service",
         "bolt.service",
         "timers.target",
+        "tlp.service",
+        "tlp-sleep.service",
+        "thinkfan.service",
+        "asusd.service",
+        "supergfxd.service",
+        "system76-power.service",
+        "auto-cpufreq.service",
+        "nbfc_service.service",
     ] {
         files.insert(format!("{control}/{unit}"), "-> /dev/null".to_string());
+    }
+    for (unit, path) in [
+        ("var-lib-systemd-backlight.mount", "/var/lib/systemd/backlight"),
+        ("var-lib-systemd-rfkill.mount", "/var/lib/systemd/rfkill"),
+        ("var-lib-power\\x2dprofiles\\x2ddaemon.mount", "/var/lib/power-profiles-daemon"),
+        ("var-lib-upower.mount", "/var/lib/upower"),
+    ] {
+        let text = format!(
+            "[Unit]\nDefaultDependencies=no\nBefore=local-fs.target\n[Mount]\nWhat=tmpfs\n\
+             Where={path}\nType=tmpfs\nOptions=mode=0755\n"
+        );
+        files.insert(format!("{control}/{unit}"), text);
+        files.insert(format!("{control}/local-fs.target.wants/{unit}"), format!("-> ../{unit}"));
     }
     files.insert(
         format!("{control}/poweroff.target.d/zz-nails.conf"),
