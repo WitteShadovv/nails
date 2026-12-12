@@ -286,8 +286,21 @@ kernel-tests:
         -E 'test(/kernel_tests::|test_support::/) | binary(kernel_semantics) | binary(broken_pipe) | binary(filesystem_contract) | binary(privileged_mounts) | binary(maintenance_cli) | binary(network_record_kernel)'
 
 # The pre-push gate: formatting, lints, file sizes, fuzz-target wiring, the
-# test suite and a three-seed shuffle sweep, which runs the build `test` made.
-check: fmt-check lint line-count fuzz-targets test (shuffle "3")
+# offline checks of `quick-lints`, the test suite, the doctests and a
+# three-seed shuffle sweep, which runs the build `test` made.
+check: fmt-check lint line-count fuzz-targets quick-lints test doctest (shuffle "3")
+
+# The cheap offline checks that CI runs and the Rust recipes above do not:
+# the locks match the manifests, no orphan Rust file, ruff over the Python
+# that CI's flake checks lint (88 columns), mypy over the ci/ package and the
+# VM helper packages, and actionlint and zizmor over .github/. Seconds warm.
+quick-lints: lock-check orphan-modules
+    ruff check ci nix/e2e-tests/lib nix/e2e-tests/py nix/kexec-tests/py nix/distro-tests/py
+    mypy ci
+    MYPYPATH=nix/e2e-tests/py mypy nix/e2e-tests/py/nails_e2e nix/e2e-tests/py/tests
+    MYPYPATH=nix/e2e-tests/py:nix/kexec-tests/py mypy nix/kexec-tests/py/nails_kexec nix/kexec-tests/py/tests
+    actionlint
+    zizmor --offline --no-progress --color never .github
 
 # The commands of the ci.yml jobs lint, rust, shuffle and side-tests, for
 # reproducing them locally, with three shuffle seeds where CI runs twenty. Left
