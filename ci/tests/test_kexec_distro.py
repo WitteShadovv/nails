@@ -45,6 +45,13 @@ class ProbeTest(unittest.TestCase):
             wrong = kexec_distro.verdict(kexec_distro.probe_results(lines))
             self.assertTrue(any(w.startswith(word) for w in wrong), (line, wrong))
 
+    def test_a_terminal_reset_before_a_line_is_read_past(self) -> None:
+        lines = [
+            "[!p]104\\78PROBE state=running" if x == "PROBE state=running" else x
+            for x in GOOD
+        ]
+        self.assertEqual(kexec_distro.verdict(kexec_distro.probe_results(lines)), [])
+
     def test_no_probe_or_no_end_fails(self) -> None:
         self.assertTrue(kexec_distro.verdict(kexec_distro.probe_results(["x"])))
         wrong = kexec_distro.verdict(kexec_distro.probe_results(GOOD[:-1]))

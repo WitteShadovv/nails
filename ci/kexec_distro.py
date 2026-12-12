@@ -325,14 +325,15 @@ class CellFailed(Exception):
 def probe_results(lines: list[str]) -> dict[str, list[str]]:
     """The ``PROBE key=value`` lines from the last ``PROBE begin`` on, by key."""
     begin = max(
-        (i for i, line in enumerate(lines) if line.strip() == "PROBE begin"),
+        (i for i, line in enumerate(lines) if line.strip().endswith("PROBE begin")),
         default=None,
     )
     found: dict[str, list[str]] = {}
     if begin is None:
         return found
     for line in lines[begin:]:
-        match = re.fullmatch(r"\s*PROBE ([a-z-]+)(?:=(.*))?", line)
+        # A getty's terminal reset may come first on the same line.
+        match = re.search(r"(?:^|[^A-Za-z])PROBE ([a-z-]+)(?:=(.*))?$", line)
         if match:
             found.setdefault(match.group(1), []).append((match.group(2) or "").strip())
     return found
