@@ -14,7 +14,7 @@ use nails_core::{RealFilesystem, RuntimeEnv, TargetUser};
 use nails_enter::guard::Seen;
 use nails_enter::modules::{self, Found, Index};
 use nails_enter::{
-    close, crashlog, drive, initrd, iommu, kernel, load, logind, memfd, netdma, stack,
+    close, crashlog, drive, firmware, initrd, iommu, kernel, load, logind, memfd, netdma, stack,
 };
 use nails_fence::conf::{self, Conf};
 use nails_fence::providers::{self, Provider};
@@ -474,6 +474,9 @@ fn enter(origin: &Path, wanted: Option<&str>) -> Result<Ended, Refusal> {
     let init = volume::init_beside(origin)?;
     initrd::check_init(&init)?;
     check(&volume.root)?;
+    if let Some(note) = firmware::check(Path::new("/sys"))? {
+        say(&note);
+    }
     cancel.checkpoint()?;
     mute_crashes()?;
     cancel.checkpoint()?;
