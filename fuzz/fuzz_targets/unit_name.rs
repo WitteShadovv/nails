@@ -16,7 +16,10 @@
 //!   absolute path: systemd refuses a unit whose name is not that of its
 //!   path, and a path with a `..` component or a NUL;
 //! - the input read as an absolute path, when the model gives it a name,
-//!   decodes back from that name to the path simplified.
+//!   decodes back from that name to the path simplified, unless that name
+//!   may be one PID 1 shortened with a hash (255 characters with `_` and 16
+//!   hex digits before the suffix): the path such a name stands for cannot be
+//!   told, so it decodes to none.
 
 #![no_main]
 
@@ -24,6 +27,7 @@ use libfuzzer_sys::fuzz_target;
 use nails_fuzz::systemd::{UnitName, path_simplify, unit_name_from_path};
 use nails_session::session::mount_units::unit_path;
 use nails_teardown::whole_root::runtime_units::valid_unit_name;
+use nails_teardown::whole_root::unit_name::may_be_hashed;
 use std::path::{Component, PathBuf};
 
 /// The suffixes of the units the session decodes.
@@ -53,11 +57,12 @@ fuzz_target!(|data: &[u8]| {
         if text.starts_with('/')
             && let UnitName::Name(name) = unit_name_from_path(text.as_bytes(), suffix)
         {
-            assert_eq!(
-                unit_path(&name, suffix),
-                Some(PathBuf::from(path_simplify(&text))),
-                "{text:?}: {name:?}"
-            );
+            let expected = if may_be_hashed(&name) {
+                None
+            } else {
+                Some(PathBuf::from(path_simplify(&text)))
+            };
+            assert_eq!(unit_path(&name, suffix), expected, "{text:?}: {name:?}");
         }
     }
 });
