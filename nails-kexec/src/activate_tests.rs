@@ -851,3 +851,12 @@ fn the_attached_storage_is_judged_before_the_question_and_again_after_it() {
     assert!(at("confirm(&cmdline") < *after);
     assert!(*after < at("close::close("));
 }
+
+#[test]
+fn the_graphics_are_judged_before_the_question_and_the_close() {
+    let source = include_str!("activate.rs");
+    let enter = source.find("fn enter(").expect("enter");
+    let at = |call: &str| enter + source[enter..].find(call).expect(call);
+    assert!(at("gpu::check(") < at("confirm(&cmdline"));
+    assert!(at("gpu::check(") < at("close::close("));
+}
