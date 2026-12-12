@@ -203,6 +203,7 @@ impl Fake {
         fake.disks();
         fake.put("/proc/devices", capture("nixos-6.12/proc-devices-providers"));
         fake.put("/proc/sys/kernel/kexec_load_disabled", "1\n");
+        fake.put("/proc/sys/kernel/osrelease", "6.12.41\n");
         fake.fail_with("mount efivarfs", libc::ENODEV);
         fake
     }

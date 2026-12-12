@@ -115,6 +115,9 @@ class Cell:
     #: The seconds from the end row's call within which QEMU must pause at
     #: the power-off; 0 for the lane's own bound.
     within: float = 0.0
+    #: Whether the session leaves about 150 MB of unwritten data before it
+    #: ends, so the end's sync takes a while: the tripwire must not alarm.
+    dirty: bool = False
 
     @property
     def hidden(self) -> Drive | None:
@@ -195,6 +198,7 @@ def parse(payload: dict[str, Any], layout: Layout) -> Lane:
             jobs=bool(raw.get("jobs", False)),
             hung_mount=bool(raw.get("hung_mount", False)),
             within=float(raw.get("within", 0)),
+            dirty=bool(raw.get("dirty", False)),
         )
     lane = Lane(
         str(payload["cmdline"]),
