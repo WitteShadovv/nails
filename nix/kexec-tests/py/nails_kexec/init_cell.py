@@ -172,7 +172,7 @@ def setup(
     def init_with(lines: str, timeout: int) -> tuple[int, str]:
         return machine.execute(
             f"set -o pipefail; printf %s {shlex.quote(lines)} | "
-            f"{flow.MNT}/nails init {SOURCE} 2>&1 | tee /dev/ttyS0",
+            f"{flow.MNT}/usr/local/sbin/nails-kexec init {SOURCE} 2>&1 | tee /dev/ttyS0",
             timeout=timeout,
         )
 
