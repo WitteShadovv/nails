@@ -172,6 +172,12 @@ def _prepare(machine: Any, layout: Any, init: Init) -> None:
         # or in idle: stopped for the whole window, as the flow cells mask a
         # job that races.
         "systemctl stop timers.target '*.timer'",
+        # timesyncd makes /var/lib/systemd/timesync/clock at its first sync
+        # and touches it at each later one, at times of its own after the
+        # network comes up, which falls into setup or idle by chance: a new
+        # file in one and not the other. Stopped for the window too, so the
+        # two phases differ by what init does alone.
+        "systemctl stop systemd-timesyncd.service",
         f"{GROUPS} >/dev/null",
         f"touch {STAMP}",
         "sync",
