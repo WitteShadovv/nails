@@ -545,3 +545,42 @@ fn init_names_the_jobs_and_writes_their_list_before_the_check() {
     let log = f.log();
     assert!(log.find("#jobs").unwrap() < log.find("#optionsOn").unwrap(), "{log}");
 }
+
+#[test]
+fn a_refused_password_is_asked_again_and_nothing_is_written_until_all_are_taken() {
+    let f = fake("end\\n", true);
+    let mut sys = f.system();
+    let count = std::rc::Rc::new(std::cell::Cell::new(0));
+    let seen = count.clone();
+    sys.ask = Box::new(move |_| {
+        seen.set(seen.get() + 1);
+        let answer: &[u8] = if seen.get() <= 2 { b"decoy-pass" } else { b"hidden" };
+        Ok(crate::password::Secret::new(answer.to_vec()))
+    });
+    f.run_on(&sys).unwrap();
+    assert_eq!(count.get(), 6, "root twice twice, op twice");
+    for limit in [TRIES, TRIES + 1] {
+        let f = fake("end\\n", true);
+        let mut sys = f.system();
+        let count = std::rc::Rc::new(std::cell::Cell::new(0u32));
+        let seen = count.clone();
+        // root's answers are refused `limit` times, op's never.
+        sys.ask = Box::new(move |_| {
+            seen.set(seen.get() + 1);
+            let answer: &[u8] = if seen.get() <= 2 * limit { b"decoy-pass" } else { b"hidden" };
+            Ok(crate::password::Secret::new(answer.to_vec()))
+        });
+        let ran = f.run_on(&sys);
+        assert_eq!(ran.is_ok(), limit < TRIES, "{limit}");
+        if ran.is_err() {
+            assert_eq!(count.get(), 2 * TRIES);
+            assert!(!f.root.join(crate::password::DIR).exists());
+        }
+    }
+}
+
+#[test]
+fn a_job_that_cannot_be_read_is_named() {
+    let refusal = Jobs::parse("timer ok\ntimer a\"b\n").unwrap_err();
+    assert!(refusal.text.contains("timer a\\\"b"), "{}", refusal.text);
+}

@@ -97,6 +97,8 @@ fn a_line_is_read_to_its_end_and_refused_past_the_limit() {
     assert_eq!(read_line(feed(b"pass word\nrest")).unwrap().bytes(), b"pass word");
     assert_eq!(read_line(feed(b"last")).unwrap().bytes(), b"last");
     assert_eq!(read_line(feed(b"\n")).unwrap().bytes(), b"");
+    assert_eq!(read_line(feed(b"pas\x7fss\x08\n")).unwrap().bytes(), b"pas");
+    assert_eq!(read_line(feed(b"x\x03")).err().unwrap().kind(), io::ErrorKind::Interrupted);
     assert_eq!(read_line(feed(b"")).err().unwrap().kind(), io::ErrorKind::UnexpectedEof);
     let long: &'static [u8] = Box::leak(vec![b'a'; MAX + 1].into_boxed_slice());
     assert_eq!(read_line(feed(long)).err().unwrap().kind(), io::ErrorKind::InvalidInput);
@@ -109,6 +111,9 @@ fn accounts_are_plain_user_names() {
     assert_eq!(accounts("root\nop_1\nx-y\n").unwrap(), ["root", "op_1", "x-y"]);
     for bad in ["", "Root\n", "1op\n", "a b\n", "a\"b\n", "-x\n", &"a".repeat(33)] {
         assert_eq!(accounts(bad).unwrap_err().id, "init-password", "{bad:?}");
+    }
+    for (bad, named) in [("root\nJohn.Doe\n", "\"John.Doe\""), ("Alice\n", "\"Alice\"")] {
+        assert!(accounts(bad).unwrap_err().text.contains(named), "{bad:?}");
     }
     assert_eq!(nix_list(&["root".into(), "op".into()]), "[ \"root\" \"op\" ]\n");
 }
@@ -134,4 +139,102 @@ fn the_shadow_is_read_and_a_missing_one_refuses() {
     std::fs::write(&path, "root:x:1::\n").unwrap();
     assert_eq!(read_shadow(&path).unwrap(), "root:x:1::\n");
     assert_eq!(read_shadow(&dir.path().join("none")).unwrap_err().id, "init-password");
+}
+
+/// A terminal pair: the side a user types into, and the side read.
+fn terminal() -> (std::fs::File, std::fs::File) {
+    use rustix::pty::{OpenptFlags, grantpt, openpt, ptsname, unlockpt};
+    use std::os::unix::ffi::OsStrExt;
+    let master = openpt(OpenptFlags::RDWR | OpenptFlags::NOCTTY).unwrap();
+    grantpt(&master).unwrap();
+    unlockpt(&master).unwrap();
+    let name = ptsname(&master, Vec::new()).unwrap();
+    let path = Path::new(std::ffi::OsStr::from_bytes(name.to_bytes()));
+    use std::os::unix::fs::OpenOptionsExt;
+    // Never this process's controlling terminal.
+    let slave = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .custom_flags(libc::O_NOCTTY)
+        .open(path)
+        .unwrap();
+    (std::fs::File::from(master), slave)
+}
+
+/// Type `keys` once the terminal `slave` stops echoing, and return what the
+/// terminal showed the user until then and a moment after, with that side.
+fn type_when_quiet(
+    mut master: std::fs::File,
+    slave: rustix::fd::OwnedFd,
+    keys: &'static [u8],
+) -> std::thread::JoinHandle<(Vec<u8>, std::fs::File)> {
+    use rustix::termios::{LocalModes, tcgetattr};
+    use std::io::{Read, Write};
+    std::thread::spawn(move || {
+        for _ in 0..500 {
+            let modes = tcgetattr(&slave).unwrap().local_modes;
+            if !modes.contains(LocalModes::ECHO) && !modes.contains(LocalModes::ISIG) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        master.write_all(keys).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        rustix::fs::fcntl_setfl(&master, rustix::fs::OFlags::NONBLOCK).unwrap();
+        let mut shown = Vec::new();
+        let mut chunk = [0u8; 256];
+        while let Ok(n @ 1..) = master.read(&mut chunk) {
+            shown.extend_from_slice(&chunk[..n]);
+        }
+        // The user's side stays open: a terminal whose other side closed
+        // refuses to be set back.
+        (shown, master)
+    })
+}
+
+#[test]
+fn at_a_terminal_the_answer_is_not_shown_and_the_terminal_is_set_back() {
+    use rustix::termios::tcgetattr;
+    let (master, slave) = terminal();
+    let before = tcgetattr(&slave).unwrap().local_modes;
+    let watch = rustix::fd::OwnedFd::from(slave.try_clone().unwrap());
+    let typing = type_when_quiet(master, watch, b"s3cret\n");
+    let read = ask_on(rustix::fd::AsFd::as_fd(&slave), "").unwrap();
+    assert_eq!(read.bytes(), b"s3cret");
+    let (shown, _user) = typing.join().unwrap();
+    assert!(!shown.windows(6).any(|w| w == b"s3cret"), "{shown:?}");
+    assert_eq!(tcgetattr(&slave).unwrap().local_modes, before);
+}
+
+#[test]
+fn ctrl_c_at_a_terminal_cancels_and_sets_the_terminal_back() {
+    use rustix::termios::tcgetattr;
+    let (master, slave) = terminal();
+    let before = tcgetattr(&slave).unwrap().local_modes;
+    let watch = rustix::fd::OwnedFd::from(slave.try_clone().unwrap());
+    let typing = type_when_quiet(master, watch, b"half\x03");
+    let read = ask_on(rustix::fd::AsFd::as_fd(&slave), "");
+    assert_eq!(read.err().unwrap().kind(), io::ErrorKind::Interrupted);
+    let (_, _user) = typing.join().unwrap();
+    assert_eq!(tcgetattr(&slave).unwrap().local_modes, before);
+}
+
+#[test]
+fn the_shadow_is_opened_without_dating_its_access() {
+    // O_NOATIME is refused on a file of another user unless the caller may
+    // override that: a read of root's file as another user shows the flag.
+    let euid = rustix::process::geteuid();
+    let passwd = Path::new("/etc/passwd");
+    let Ok(meta) = std::fs::metadata(passwd) else { return };
+    use std::os::unix::fs::MetadataExt;
+    if euid.is_root() || meta.uid() == euid.as_raw() {
+        return;
+    }
+    assert!(std::fs::read_to_string(passwd).is_ok());
+    let refusal = read_shadow(passwd).unwrap_err();
+    assert!(
+        refusal.text.contains("ermission") || refusal.text.contains("not permitted"),
+        "{}",
+        refusal.text
+    );
 }

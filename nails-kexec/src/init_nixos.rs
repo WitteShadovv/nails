@@ -166,7 +166,12 @@ const DAEMON_REASON: &str = "it runs its jobs on its own in the session";
 impl Jobs {
     /// The jobs the check's `jobs` output lists, one per line.
     pub fn parse(listed: &str) -> Result<Self, Refusal> {
-        let refused = || Refusal::new("init-jobs", "the configuration's jobs could not be read");
+        let refused = |line: &str| {
+            Refusal::new(
+                "init-jobs",
+                format!("a job of the configuration this program cannot name: {line:?}"),
+            )
+        };
         let unit = |name: &str| {
             !name.is_empty()
                 && name.bytes().all(|b| b.is_ascii_alphanumeric() || b"._@:-".contains(&b))
@@ -179,7 +184,7 @@ impl Jobs {
                 ["daemon", name @ ("cron" | "fcron" | "atd")] => {
                     jobs.daemons.push(name.to_string());
                 }
-                _ => return Err(refused()),
+                _ => return Err(refused(line)),
             }
         }
         Ok(jobs)
@@ -522,19 +527,34 @@ fn drive(disk: DevNum, root: &Path) -> Result<(), Refusal> {
     crate::activate::check_drive(&sys, disk, &std::fs::File::from(root))
 }
 
+/// How often a refused password is asked again.
+const TRIES: u32 = 3;
+
 /// Ask for each account's own password, refuse one that opens an account of
 /// the decoy's, and write each hash and the accounts' list into the volume.
 fn passwords(root: &Path, accounts: &[String], sys: &System) -> Result<(), Refusal> {
     use crate::password;
     let shadow = password::read_shadow(&sys.shadow)?;
     let unread = |e: io::Error| Refusal::new("init-password", format!("no password read: {e}"));
+    let mut hashes = Vec::new();
     for name in accounts {
-        let first =
-            (sys.ask)(&format!("the new system's own password for {name}: ")).map_err(unread)?;
-        let second = (sys.ask)(&format!("the same password for {name} again: ")).map_err(unread)?;
-        password::accept(name, &first, &second, &shadow)?;
-        let hash = password::hash(&first)?;
-        drop((first, second));
+        let mut tries = 0;
+        let hash = loop {
+            let first = (sys.ask)(&format!("the new system's own password for {name}: "))
+                .map_err(unread)?;
+            let second =
+                (sys.ask)(&format!("the same password for {name} again: ")).map_err(unread)?;
+            tries += 1;
+            match password::accept(name, &first, &second, &shadow) {
+                Ok(()) => break password::hash(&first)?,
+                Err(refusal) if tries < TRIES => say(&refusal.text),
+                Err(refusal) => return Err(refusal),
+            }
+        };
+        hashes.push((name, hash));
+    }
+    // Nothing is written before every account has its password.
+    for (name, hash) in hashes {
         password::write_hash(root, name, &hash)?;
     }
     let list = root.join(WRAPPER).join("accounts.nix");

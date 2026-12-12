@@ -16,8 +16,9 @@ use crate::Refusal;
 use std::io;
 use std::path::Path;
 
-/// The longest password read, in bytes.
-pub const MAX: usize = 1024;
+/// The longest password read, in bytes: libxcrypt refuses 512 and more, so
+/// a longer one could never open the account.
+pub const MAX: usize = 511;
 
 /// Where the hidden system reads each account's hash, by name (the module
 /// `init-passwords.nix` names the same place).
@@ -137,31 +138,48 @@ pub fn read_shadow(path: &Path) -> Result<String, Refusal> {
 /// How a password is read after a prompt.
 pub type Ask = dyn Fn(&str) -> io::Result<Secret>;
 
-/// Read one line from standard input after `prompt` on standard error,
-/// without its echo where standard input is a terminal. At most [`MAX`]
-/// bytes, read one at a time into a buffer that never grows, so no copy of
-/// the clear text is left behind.
+/// Read one line from standard input after `prompt` on standard error
+/// ([`ask_on`]).
 pub fn ask(prompt: &str) -> io::Result<Secret> {
+    ask_on(rustix::stdio::stdin(), prompt)
+}
+
+/// Read one line from `input` after `prompt` on standard error. Where
+/// `input` is a terminal, without its echo and with Ctrl+C read as a byte
+/// that cancels, so that the terminal is always set back as it was. At most
+/// [`MAX`] bytes, read one at a time into a buffer that never grows, so no
+/// copy of the clear text is left behind.
+pub fn ask_on(input: rustix::fd::BorrowedFd<'_>, prompt: &str) -> io::Result<Secret> {
+    use rustix::termios::{LocalModes, OptionalActions, tcgetattr, tcsetattr};
     use std::io::Write;
-    let stdin = rustix::stdio::stdin();
-    let saved = rustix::termios::tcgetattr(stdin).ok();
+    let saved = tcgetattr(input).ok();
     if let Some(saved) = &saved {
         let mut quiet = saved.clone();
-        quiet.local_modes.remove(rustix::termios::LocalModes::ECHO);
-        rustix::termios::tcsetattr(stdin, rustix::termios::OptionalActions::Flush, &quiet)?;
+        // No echo, and every key a byte this program reads itself: Ctrl+C
+        // too, which cancels here, and the erase key ([`read_line`]).
+        quiet.local_modes.remove(LocalModes::ECHO | LocalModes::ISIG | LocalModes::ICANON);
+        quiet.special_codes[rustix::termios::SpecialCodeIndex::VMIN] = 1;
+        quiet.special_codes[rustix::termios::SpecialCodeIndex::VTIME] = 0;
+        tcsetattr(input, OptionalActions::Flush, &quiet)?;
     }
     match write!(io::stderr(), "{prompt}") {
         Ok(()) | Err(_) => {}
     }
-    let read = read_line(|byte| rustix::io::read(stdin, byte).map_err(io::Error::from));
+    let read = read_line(|byte| rustix::io::read(input, byte).map_err(io::Error::from));
     if let Some(saved) = &saved {
-        rustix::termios::tcsetattr(stdin, rustix::termios::OptionalActions::Flush, saved)?;
+        tcsetattr(input, OptionalActions::Now, saved)?;
         match writeln!(io::stderr()) {
             Ok(()) | Err(_) => {}
         }
     }
     read
 }
+
+/// The byte a terminal gives for Ctrl+C without its signal.
+const INTERRUPT: u8 = 0x03;
+
+/// The bytes a terminal gives for its erase key.
+const ERASE: [u8; 2] = [0x7f, 0x08];
 
 /// A line read by `read`, one byte at a time, into a buffer of [`MAX`] bytes.
 pub fn read_line(mut read: impl FnMut(&mut [u8]) -> io::Result<usize>) -> io::Result<Secret> {
@@ -175,6 +193,12 @@ pub fn read_line(mut read: impl FnMut(&mut [u8]) -> io::Result<usize>) -> io::Re
             }
             Ok(0) => break Ok(()),
             Ok(_) if byte[0] == b'\n' => break Ok(()),
+            Ok(_) if ERASE.contains(&byte[0]) => {
+                line.0.pop();
+            }
+            Ok(_) if byte[0] == INTERRUPT => {
+                break Err(io::Error::new(io::ErrorKind::Interrupted, "cancelled"));
+            }
             Ok(_) if line.0.len() == MAX => {
                 break Err(io::Error::new(io::ErrorKind::InvalidInput, "password too long"));
             }
@@ -197,8 +221,14 @@ pub fn accounts(listed: &str) -> Result<Vec<String>, Refusal> {
                 .bytes()
                 .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"_-".contains(&b))
     };
-    if names.is_empty() || !names.iter().all(plain) {
+    if names.is_empty() {
         return Err(refused("the configuration's accounts could not be read"));
+    }
+    if let Some(name) = names.iter().find(|name| !plain(name)) {
+        return Err(refused(format!(
+            "the account {name:?} has a name this program does not take: lower-case letters, \
+             digits, _ and -, starting with a letter or _, at most 32"
+        )));
     }
     Ok(names)
 }
