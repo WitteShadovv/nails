@@ -20,13 +20,15 @@ class TableTest(unittest.TestCase):
         kinds = sorted(c.kind for c in lane.cells.values())
         self.assertEqual(kinds.count("cell"), 9)
         self.assertEqual(kinds.count("stop"), 12)
-        self.assertEqual(kinds.count("end"), 13)
+        self.assertEqual(kinds.count("end"), 14)
 
     def test_every_end_row_has_its_cell(self) -> None:
         lane = cells.load(LAYOUT)
         ends = {a.name for a in attacks.ATTACKS if a.kind == "end"}
         used = [c.end_row for c in lane.cells.values() if c.kind == "end"]
-        self.assertEqual(sorted(used), sorted(ends))
+        self.assertEqual(sorted(set(used)), sorted(ends))
+        # E14 ends as E1 does, with dirty data left for the end's sync.
+        self.assertEqual(used.count("end-poweroff"), 2)
 
     def test_names_start_with_the_strict_prefix_of_the_runner(self) -> None:
         # ci/e2e/run.py keeps every test named kexec-* under the strict rule.

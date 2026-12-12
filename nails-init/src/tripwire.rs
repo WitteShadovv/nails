@@ -33,9 +33,10 @@
 //! sends at the end, needs a clean read within [`LAST_WAIT`]; one exits 0,
 //! none is an alarm. The service manager's watchdog hears from it every
 //! second, and the unit powers off when the tripwire fails, hangs or stops.
-//! A watchdog ping that fails while PID 1 is systemd-shutdown is no alarm:
-//! nobody reads the socket after systemd's hand-over, and systemd-shutdown
-//! sends its SIGTERM only after its own sync. The tripwire samples on without
+//! A watchdog ping that fails is no alarm when PID 1 is, or becomes within
+//! [`HAND_OVER`] seconds, systemd-shutdown: nobody reads the socket after
+//! systemd's hand-over, and systemd-shutdown sends its SIGTERM only after
+//! its own sync. The tripwire samples on without
 //! pings and takes the end read at that SIGTERM. A drop-in directory of the
 //! unit in any unit directory at its start is an alarm too, and nails-init
 //! refuses the drop-in forms systemd applies to it before the switch. The counter rule needs Linux 6.3 or later, where `d0` counts a
@@ -49,7 +50,11 @@
 //! - Drop-ins the start check and nails-init cannot see: the vendor
 //!   directories' `service.d`, which distributions ship (Fedora's
 //!   `10-timeout-abort.conf`), and one that replaces `ExecStart=` in a unit
-//!   directory under `/run` made after the switch.
+//!   directory under `/run` made after the switch; any other drop-in form
+//!   under `/run` (a generator's `service.d`, `nails-.service.d`), since
+//!   the start check looks for the unit's own name only; and
+//!   `nails-.service.d` and `service.d` in the hidden root's
+//!   `/etc/systemd/system.control`.
 //! - Root in the session can blind it without a power-off: turn the service
 //!   watchdogs off (`systemctl service-watchdogs off`) and then stop the
 //!   process, add a drop-in after its start (`FailureAction=none`), or turn
@@ -369,42 +374,35 @@ pub fn watch(w: &impl Watch) -> Result<(), Alarm> {
     let sys = Sysfs { root: w.root().join("sys") };
     let (mut seen, _) = sample(&sys, &base, Seen::start(&base))?;
     w.notify("READY=1").map_err(|_| Alarm::Unread)?;
-    let mut pinging = true;
+    let (mut tick, mut handed_over) = (0u64, None);
     loop {
         let term = w.wait_term(TICK).map_err(|_| Alarm::Unread)?;
+        tick += 1;
         let (judged, now) = sample(&sys, &base, seen)?;
         seen = judged;
         if term {
             return last(&sys, &base, seen, now);
         }
-        if pinging && w.notify("WATCHDOG=1").is_err() {
+        if let Some(failed) = handed_over
+            && !shutting_down(w)
+            && tick.saturating_sub(failed) >= HAND_OVER
+        {
+            return Err(Alarm::Unread);
+        }
+        if handed_over.is_none() && w.notify("WATCHDOG=1").is_err() {
             // Once systemd has handed over to systemd-shutdown nobody reads
-            // the socket; sampling goes on until its SIGTERM. The kernel
-            // closes the socket before it renames PID 1 in the same exec,
-            // so the name may follow the failed ping by a moment.
-            if !becomes_shutdown(w) {
-                return Err(Alarm::Unread);
-            }
-            pinging = false;
+            // the socket; sampling goes on until its SIGTERM. systemd closes
+            // the socket some time before the exec renames PID 1 (while it
+            // reads systemd-shutdown from a disk that may be slow), so PID 1
+            // has [`HAND_OVER`] seconds to become systemd-shutdown.
+            handed_over = Some(tick);
         }
     }
 }
 
-/// How long a failed ping waits for PID 1's name to turn to
-/// systemd-shutdown's.
-pub const HAND_OVER: Duration = Duration::from_millis(500);
-
-/// Whether PID 1 is, or within [`HAND_OVER`] becomes, systemd-shutdown.
-fn becomes_shutdown(w: &impl Watch) -> bool {
-    let pause = Duration::from_millis(10);
-    for _ in 0..HAND_OVER.as_millis() / pause.as_millis() {
-        if shutting_down(w) {
-            return true;
-        }
-        std::thread::sleep(pause);
-    }
-    shutting_down(w)
-}
+/// The seconds after a failed ping within which PID 1 must become
+/// systemd-shutdown.
+pub const HAND_OVER: u64 = 30;
 
 /// Whether PID 1 is systemd-shutdown, by `/proc/1/comm`. A name that cannot
 /// be read is not.
