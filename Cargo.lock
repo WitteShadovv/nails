@@ -1309,6 +1309,7 @@ dependencies = [
  "nails-fence",
  "nails-init",
  "nails-teardown",
+ "nix",
  "rustix",
  "signal-hook",
  "tempfile",
