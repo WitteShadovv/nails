@@ -483,9 +483,17 @@ fn the_ram_disk_is_zeroed_on_every_way_out_a_panic_included() {
 /// A volume holding `nails_init` and `hook` (bytes, mode) where nails-init
 /// and the power-off hook belong.
 fn hooked(nails_init: Option<(&[u8], u32)>, hook: Option<(&[u8], u32)>) -> tempfile::TempDir {
+    hooked_at(HOOK, nails_init, hook)
+}
+
+fn hooked_at(
+    at: &str,
+    nails_init: Option<(&[u8], u32)>,
+    hook: Option<(&[u8], u32)>,
+) -> tempfile::TempDir {
     use std::os::unix::fs::PermissionsExt;
     let dir = tempfile::tempdir().expect("a directory");
-    for (path, file) in [(NAILS_INIT, nails_init), (HOOK, hook)] {
+    for (path, file) in [(NAILS_INIT, nails_init), (at, hook)] {
         let at = dir.path().join(path.trim_start_matches('/'));
         std::fs::create_dir_all(at.parent().expect("a parent")).expect("mkdir");
         if let Some((bytes, mode)) = file {
@@ -498,7 +506,23 @@ fn hooked(nails_init: Option<(&[u8], u32)>, hook: Option<(&[u8], u32)>) -> tempf
 
 fn hook_check(dir: &tempfile::TempDir) -> Option<&'static str> {
     let root = kernel::open_root(dir.path()).expect("open the volume");
-    check_hook(root.as_fd(), b"init").err().map(|refusal| refusal.id)
+    check_hook(root.as_fd(), b"init", HOOK).err().map(|refusal| refusal.id)
+}
+
+#[test]
+fn an_fhs_system_is_checked_for_the_hook_its_systemd_runs() {
+    use nails_enter::kernel::{FHS_HOOK, FHS_INIT, PROFILE_INIT, hook_of};
+    assert_eq!(hook_of(PROFILE_INIT), HOOK);
+    assert_eq!(hook_of(FHS_INIT), FHS_HOOK);
+    let good: (&[u8], u32) = (b"init", 0o755);
+    let fhs = hooked_at(FHS_HOOK, Some(good), Some(good));
+    let root = kernel::open_root(fhs.path()).expect("open the volume");
+    assert!(check_hook(root.as_fd(), b"init", FHS_HOOK).is_ok());
+    // A hook where only NixOS's systemd-shutdown looks is no hook here.
+    let nixos_only = hooked_at(HOOK, Some(good), Some(good));
+    let root = kernel::open_root(nixos_only.path()).expect("open the volume");
+    let refused = check_hook(root.as_fd(), b"init", FHS_HOOK).err().map(|r| r.id);
+    assert_eq!(refused, Some("kernel-hook"));
 }
 
 #[test]
