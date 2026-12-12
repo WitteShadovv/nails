@@ -108,7 +108,7 @@ sparse files and numeric owners (no SELinux labels). Copied: `/usr` without
 package databases (`dpkg`, `apt`, `ucf`), NetworkManager, Bluetooth,
 AccountsService, the display managers (`gdm3`, `lightdm`, `sddm`), flatpak,
 snapd, polkit, colord, and systemd's without its random seed, coredumps and
-pstore. `/var/.updated`, systemd's stamp that `/var` matches `/usr`, is copied too, so the copy's first start runs no update units. `/opt`, `/usr/local` and `/var/lib/sss` are copied only with `--with`,
+pstore. `/var/.updated`, systemd's stamp that `/var` matches `/usr`, is copied too, and the copy's `/usr` keeps the system's modification time after the copy's own writes, so the copy's first start runs no update units. `/opt`, `/usr/local` and `/var/lib/sss` are copied only with `--with`,
 since agents of an employer's device management often live there. Every other
 directory of `/`, `/var` and `/var/lib` is created empty with its owner and mode,
 and the homes of root and the normal accounts are empty but for `/etc/skel`.
