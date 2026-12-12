@@ -171,10 +171,10 @@ fn the_arrival_names_a_bound_display_and_wifi_and_is_recorded() {
     put(&w, "sys/class/net/wlan0/device/driver/x", "");
     assert_eq!(arrival(&w), "arrived display=1 wifi=1");
     // No journal: nothing is written, and it is no error.
-    record(&w, "no-arrival");
+    record(&w, "no-arrival").recv().unwrap();
     assert!(!w.dir.path().join("var/lib/entry/journal").exists());
     put(&w, "var/lib/entry/journal", "attempted running=a entered=b firmware=c\n");
-    record(&w, "arrived display=1 wifi=1");
+    record(&w, "arrived display=1 wifi=1").recv().unwrap();
     let text = std::fs::read_to_string(w.dir.path().join("var/lib/entry/journal")).unwrap();
-    assert!(text.ends_with("firmware=c\narrived display=1 wifi=1\n"));
+    assert!(text.ends_with("firmware=c\n\narrived display=1 wifi=1\n"));
 }

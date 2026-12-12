@@ -424,9 +424,12 @@ pub fn watch(w: &impl Watch) -> Result<(), Alarm> {
         if !arrived {
             arrived = effects::arrived(w).map_err(|_| Alarm::Unread)?;
             if arrived {
-                effects::record(w, &effects::arrival(w));
+                drop(effects::record(w, &effects::arrival(w)));
             } else if tick >= effects::ARRIVAL {
-                effects::record(w, "no-arrival");
+                match effects::record(w, "no-arrival").recv_timeout(Duration::from_secs(2)) {
+                    // The power-off goes on, recorded or not.
+                    Ok(()) | Err(_) => {}
+                }
                 return Err(Alarm::NoArrival);
             }
         }
