@@ -415,6 +415,9 @@ def cell(name: str, bins: Path, work: Path) -> None:
     )
     vm.must(
         f"set -e; cat > {MNT}/etc/systemd/system/cell-probe.service; "
+        # Arch's image has no multi-user.target.wants: without the
+        # directory, ln would make the link the directory's name.
+        f"mkdir -p {MNT}/etc/systemd/system/multi-user.target.wants; "
         "ln -s ../cell-probe.service "
         f"{MNT}/etc/systemd/system/multi-user.target.wants/cell-probe.service; "
         f"touch {MNT}/etc/cell-marker; sync",
