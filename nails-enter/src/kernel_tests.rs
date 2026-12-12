@@ -549,3 +549,38 @@ fn the_volume_keeps_its_own_init_under_any_kernel() {
     let refused = volume_init(root_of(debian.path()).as_fd()).err().map(|r| r.id);
     assert_eq!(refused, Some("kernel-init"));
 }
+
+#[test]
+fn nothing_outside_boot_is_read_through_it() {
+    let dir = fhs(&[(RUNNING, true, None)]);
+    std::fs::write(dir.path().join("etc-secret"), "x").expect("write");
+    let root = root_of(dir.path());
+    let out = open_boot(root.as_fd(), "../etc-secret", OFlags::RDONLY);
+    assert_eq!(out.err().and_then(|e| e.raw_os_error()), Some(libc::EXDEV));
+}
+
+#[test]
+fn a_fifo_as_the_running_image_is_refused_at_once() {
+    let dir = fhs(&[(RUNNING, true, None)]);
+    let fifo = dir.path().join(format!("boot/vmlinuz-{RUNNING}"));
+    let mode = Mode::from_raw_mode(0o600);
+    rustix::fs::mknodat(rustix::fs::CWD, &fifo, rustix::fs::FileType::Fifo, mode, 0)
+        .expect("mkfifo");
+    let root = root_of(dir.path());
+    let (done, refused) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        done.send(decoy_kernel(root.as_fd(), RUNNING, UTS_VERSION, PROC).err().map(|r| r.id))
+    });
+    let refused = refused.recv_timeout(std::time::Duration::from_secs(10));
+    assert_eq!(refused, Ok(Some("kernel-unreadable")));
+}
+
+#[test]
+fn an_unreadable_image_in_the_tree_is_not_a_missing_one() {
+    let dir = fhs(&[(RUNNING, true, None)]);
+    let at = dir.path().join("usr/lib/modules").join(RUNNING).join("vmlinuz");
+    symlink("vmlinuz", &at).expect("a link to itself");
+    let refused = decoy_of(dir.path(), PROC).err().expect("refused");
+    assert_eq!(refused.id, "kernel-unreadable", "{}", refused.text);
+    assert!(refused.text.contains("running kernel"), "{}", refused.text);
+}

@@ -54,7 +54,7 @@ and `RealFilesystem`'s mount queries against the kernel's own table — without
 root: each test re-runs itself as root of an unprivileged user + mount
 namespace (`nails_core::test_support::Rerun`). The mount-query contract
 (`nails-core/tests/filesystem_contract.rs`), `privileged_mounts.rs`,
-`kernel_semantics.rs` and the `kernel_tests` modules run this way in the normal
+`kernel_semantics.rs`, `nails-kexec/tests/boot_mounts.rs` and the `kernel_tests` modules run this way in the normal
 `cargo test`; `just kernel-tests` runs only them and fails, instead of
 skipping, on a host without user namespaces (see
 [testing-strategy.md](testing-strategy.md)). The `init` command's

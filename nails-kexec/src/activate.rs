@@ -127,9 +127,14 @@ pub fn pick(
 
 /// Whether securityfs is mounted at `/sys/kernel/security`.
 fn securityfs() -> bool {
+    securityfs_at(Path::new("/sys/kernel/security"))
+}
+
+/// Whether securityfs is mounted at `path`, by the file system's type.
+pub fn securityfs_at(path: &Path) -> bool {
     #[allow(clippy::useless_conversion)]
     let magic = |f_type| i64::from(f_type) == i64::from(libc::SECURITYFS_MAGIC as u32);
-    matches!(rustix::fs::statfs("/sys/kernel/security"), Ok(fs) if magic(fs.f_type))
+    matches!(rustix::fs::statfs(path), Ok(fs) if magic(fs.f_type))
 }
 
 /// A file's text, `None` when it does not exist.

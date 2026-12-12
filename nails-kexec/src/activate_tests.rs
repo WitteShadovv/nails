@@ -628,3 +628,18 @@ fn under_lockdown_a_volume_without_the_running_release_is_refused() {
     let refused = pick(&opened(&volume), true, None, running).err().map(|r| r.id);
     assert_eq!(refused, Some("kernel-modules"));
 }
+
+#[test]
+fn securityfs_is_told_by_its_file_system_type() {
+    let dir = tempfile::tempdir().expect("a directory");
+    assert!(!securityfs_at(dir.path()));
+    assert!(!securityfs_at(Path::new("/proc")));
+    assert!(!securityfs_at(&dir.path().join("missing")));
+    // The mount table, read on its own, says where it is mounted.
+    let mounts = std::fs::read_to_string("/proc/self/mounts").expect("the mount table");
+    let listed = mounts.lines().any(|line| {
+        let fields: Vec<&str> = line.split(' ').collect();
+        fields.get(1) == Some(&"/sys/kernel/security") && fields.get(2) == Some(&"securityfs")
+    });
+    assert_eq!(securityfs_at(Path::new("/sys/kernel/security")), listed);
+}
