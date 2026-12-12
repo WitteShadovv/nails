@@ -45,10 +45,13 @@ const CORES: &[Core] = &[
     // command line's DMA translation and oops words, and, later, the lines
     // that keep named PCI functions unbound and the carried command-line
     // words' grammar.
+    // Raised from 1,100 to 1,130 as an exception: this crate is the only
+    // home for unsafe code, and the tripwire's signal block and wait
+    // (block_term, wait_term) need it.
     Core {
         name: "nails-fence",
         dependencies: &["libc", "rustix"],
-        budget: 1_100,
+        budget: 1_130,
     },
     Core {
         name: "nails-init",
@@ -74,7 +77,7 @@ const CORES: &[Core] = &[
 
 /// The files of the core crates that hold `unsafe`, and how many of each
 /// one's code lines hold the word. No other file holds it.
-const UNSAFE: &[(&str, usize)] = &[("nails-fence/src/sys.rs", 14)];
+const UNSAFE: &[(&str, usize)] = &[("nails-fence/src/sys.rs", 16)];
 
 /// Shapes that turn an error into a default and go on.
 const FAIL_OPEN: &[&str] = &[

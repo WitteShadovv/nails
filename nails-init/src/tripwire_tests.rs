@@ -1,0 +1,298 @@
+// SPDX-FileCopyrightText: 2025-2026 WitteShadovv
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+use super::*;
+use std::cell::{Cell, RefCell};
+use std::path::PathBuf;
+
+const DISK: DevNum = DevNum { major: 252, minor: 0 };
+const D0: DevNum = DevNum { major: 253, minor: 0 };
+
+/// A `stat` line with `written` and `discarded` sectors.
+fn line(written: u64, discarded: u64) -> String {
+    format!("1 0 8 0 3 0 {written} 0 0 4 4 0 0 {discarded} 0 2 1")
+}
+
+fn c(written: u64) -> Counters {
+    Counters { written, discarded: 0 }
+}
+
+fn base() -> Baseline {
+    Baseline { disk: (DISK, c(1000)), d0: (D0, c(10)) }
+}
+
+/// A quiet sample at `tick` with `disk` and `d0` sectors written since the
+/// baseline.
+fn quiet(tick: u64, disk: u64, d0: u64) -> Sample {
+    Sample {
+        tick,
+        d0: [c(10 + d0); 2],
+        in_flight: [0, 0],
+        disk: c(1000 + disk),
+        max_sectors_kb: 128,
+        counted: true,
+    }
+}
+
+/// A sample under load: `in_flight` writes of `d0` at both reads.
+fn busy(tick: u64, disk: u64, d0: u64, in_flight: u64) -> Sample {
+    Sample { in_flight: [in_flight; 2], ..quiet(tick, disk, d0) }
+}
+
+#[test]
+fn stat_reads_written_and_discarded_sectors() {
+    assert_eq!(stat(&line(77, 5)).unwrap(), Counters { written: 77, discarded: 5 });
+    assert_eq!(stat(&format!("  {}\n", line(1, 0))).unwrap(), c(1));
+}
+
+#[test]
+fn a_missing_or_bad_field_is_an_error_never_zero() {
+    // The 11 fields of kernels before 4.18 and the 15 before 5.5.
+    let short = "1 0 8 0 3 0 77 0 0 4 4";
+    assert!(stat(short).is_err());
+    assert!(stat("1 0 8 0 3 0 77 0 0 4 4 0 0 0 0").is_err());
+    assert!(stat(&format!("{} 9", line(1, 0))).is_err());
+    assert!(stat(&line(1, 0).replacen('8', "x", 1)).is_err());
+    assert!(stat("").is_err());
+    assert!(stat(&line(1, 0).replace('3', "-3")).is_err());
+}
+
+#[test]
+fn in_flight_reads_the_writes_and_needs_both_fields() {
+    assert_eq!(writes_in_flight("       3        7\n").unwrap(), 7);
+    assert!(writes_in_flight("3").is_err());
+    assert!(writes_in_flight("3 7 1").is_err());
+    assert!(writes_in_flight("3 x").is_err());
+}
+
+#[test]
+fn the_baseline_is_the_disk_then_d0() {
+    let text = format!("252:0 {}\n253:0 {}\n", line(1000, 0), line(10, 0));
+    assert_eq!(baseline(&text).unwrap(), base());
+    assert!(baseline(&format!("252:0 {}\n", line(1000, 0))).is_err());
+    assert!(baseline(&format!("{text}253:1 {}\n", line(0, 0))).is_err());
+    assert!(baseline(&format!("252:0 {}\n253:0 1 2 3\n", line(1000, 0))).is_err());
+    assert!(baseline(&format!("x {}\n253:0 {}\n", line(1000, 0), line(10, 0))).is_err());
+}
+
+#[test]
+fn a_quiet_sample_needs_the_excess_exactly_zero() {
+    let start = Seen::start(&base());
+    let seen = judge(&base(), &start, &quiet(1, 4096, 4096)).unwrap();
+    assert_eq!(seen, Seen { quiet: 1, disk: c(5096), d0: c(4106) });
+    assert_eq!(judge(&base(), &start, &quiet(1, 4097, 4096)), Err(Alarm::Excess));
+    assert_eq!(judge(&base(), &start, &quiet(1, 1, 0)), Err(Alarm::Excess));
+    // The disk behind d0 cannot be: the counters can no longer tell.
+    assert_eq!(judge(&base(), &start, &quiet(1, 0, 8)), Err(Alarm::Excess));
+}
+
+#[test]
+fn under_load_the_excess_is_bounded_by_the_writes_in_flight() {
+    let start = Seen::start(&base());
+    // Two writes in flight of at most 128 KiB each: 512 sectors.
+    assert!(judge(&base(), &start, &busy(1, 512 + 64, 64, 2)).is_ok());
+    assert_eq!(judge(&base(), &start, &busy(1, 513 + 64, 64, 2)), Err(Alarm::Excess));
+    // The larger of the two in-flight reads bounds it.
+    let mixed = Sample { in_flight: [0, 2], ..busy(1, 512, 0, 0) };
+    assert!(judge(&base(), &start, &mixed).is_ok());
+}
+
+#[test]
+fn a_d0_write_between_the_two_reads_makes_the_sample_not_quiet() {
+    // d0's write completed between the reads: its sectors are on the disk,
+    // and on d0 only at the second read. Not quiet, so not an excess.
+    let s = Sample { d0: [c(10), c(18)], ..quiet(1, 8, 0) };
+    assert!(!s.quiet());
+    let seen = judge(&base(), &Seen::start(&base()), &s).unwrap();
+    assert_eq!(seen.quiet, 0);
+    assert_eq!(seen.d0, c(18));
+    // More than it sent is an excess still.
+    let more = Sample { d0: [c(10), c(18)], ..quiet(1, 9, 0) };
+    assert_eq!(judge(&base(), &Seen::start(&base()), &more), Err(Alarm::Excess));
+}
+
+#[test]
+fn a_long_write_within_the_bound_never_alarms() {
+    let mut seen = Seen::start(&base());
+    for tick in 1..3600 {
+        seen = judge(&base(), &seen, &busy(tick, 8 * tick, 8 * tick, 1)).unwrap();
+    }
+    assert_eq!(seen.quiet, 0);
+    // The quiet sample after it must show every sector d0 sent, no more.
+    assert!(judge(&base(), &seen, &quiet(3600, 8 * 3600, 8 * 3600)).is_ok());
+    assert_eq!(judge(&base(), &seen, &quiet(3600, 8 * 3600 + 1, 8 * 3600)), Err(Alarm::Excess));
+}
+
+#[test]
+fn discards_counters_going_down_and_uncounted_io_alarm() {
+    let start = Seen::start(&base());
+    let discard = Sample { disk: Counters { written: 1000, discarded: 8 }, ..quiet(1, 0, 0) };
+    assert_eq!(judge(&base(), &start, &discard), Err(Alarm::Discard));
+    let d0_discard =
+        Sample { d0: [c(10), Counters { written: 10, discarded: 1 }], ..quiet(1, 0, 0) };
+    assert_eq!(judge(&base(), &start, &d0_discard), Err(Alarm::Discard));
+    let seen = judge(&base(), &start, &quiet(1, 64, 64)).unwrap();
+    assert_eq!(judge(&base(), &seen, &quiet(2, 8, 8)), Err(Alarm::Backwards));
+    assert_eq!(judge(&base(), &start, &quiet(1, 0, 0).with_disk(999)), Err(Alarm::Backwards));
+    let torn = Sample { d0: [c(20), c(18)], ..quiet(1, 10, 10) };
+    assert_eq!(judge(&base(), &start, &torn), Err(Alarm::Backwards));
+    let off = Sample { counted: false, ..quiet(1, 0, 0) };
+    assert_eq!(judge(&base(), &start, &off), Err(Alarm::Uncounted));
+}
+
+impl Sample {
+    fn with_disk(self, written: u64) -> Self {
+        Self { disk: c(written), ..self }
+    }
+}
+
+#[test]
+fn alarm_numbers_are_distinct_and_the_line_names_only_the_number() {
+    let all = [
+        Alarm::Unread,
+        Alarm::Uncounted,
+        Alarm::Backwards,
+        Alarm::Discard,
+        Alarm::Excess,
+        Alarm::Stalled,
+    ];
+    let numbers: std::collections::BTreeSet<u8> = all.iter().map(|a| a.number()).collect();
+    assert_eq!(numbers.len(), all.len());
+    assert_eq!(super::line(Alarm::Excess), "nails-init: tripwire 5");
+}
+
+/// A hidden system's tree with a sysfs of the two devices, and a script of
+/// what each wait does to the counters.
+struct World {
+    dir: tempfile::TempDir,
+    /// The waits so far.
+    waits: Cell<u64>,
+    /// Whether SIGTERM comes at this wait.
+    term_at: u64,
+    /// Sectors written to the disk alone at this wait, a bypass.
+    breach_at: Option<u64>,
+    notes: RefCell<Vec<String>>,
+}
+
+impl World {
+    fn new(term_at: u64, breach_at: Option<u64>) -> Self {
+        let w = Self {
+            dir: tempfile::tempdir().unwrap(),
+            waits: Cell::new(0),
+            term_at,
+            breach_at,
+            notes: RefCell::default(),
+        };
+        for (dev, name) in [(DISK, "vda"), (D0, "dm-0")] {
+            let dir = w.sys_dir(dev);
+            std::fs::create_dir_all(dir.join("queue")).unwrap();
+            std::fs::write(dir.join("inflight"), "       0        0\n").unwrap();
+            std::fs::write(dir.join("queue/iostats"), "1\n").unwrap();
+            std::fs::write(dir.join("queue/max_sectors_kb"), "128\n").unwrap();
+            std::fs::create_dir_all(w.dir.path().join("sys/dev/block")).unwrap();
+            let link = w.dir.path().join(format!("sys/dev/block/{dev}"));
+            std::os::unix::fs::symlink(format!("../../devices/{name}"), link).unwrap();
+        }
+        w.set(DISK, 1000);
+        w.set(D0, 10);
+        let run = w.dir.path().join("run/nails");
+        std::fs::create_dir_all(&run).unwrap();
+        let text = format!("{DISK} {}\n{D0} {}\n", line(1000, 0), line(10, 0));
+        std::fs::write(run.join("baseline"), text).unwrap();
+        w
+    }
+
+    fn sys_dir(&self, dev: DevNum) -> PathBuf {
+        let name = if dev == DISK { "vda" } else { "dm-0" };
+        self.dir.path().join("sys/devices").join(name)
+    }
+
+    fn set(&self, dev: DevNum, written: u64) {
+        std::fs::write(self.sys_dir(dev).join("stat"), format!("{}\n", line(written, 0))).unwrap();
+    }
+}
+
+impl Watch for World {
+    fn root(&self) -> &Path {
+        self.dir.path()
+    }
+
+    fn wait_term(&self, _: Duration) -> io::Result<bool> {
+        let n = self.waits.get() + 1;
+        self.waits.set(n);
+        // Each second the hidden root writes 8 sectors through d0.
+        self.set(DISK, 1000 + 8 * n);
+        self.set(D0, 10 + 8 * n);
+        if let Some(at) = self.breach_at.filter(|at| n >= *at) {
+            self.set(DISK, 1000 + 8 * n + 1);
+            assert!(at > 0);
+        }
+        Ok(n >= self.term_at)
+    }
+
+    fn notify(&self, state: &str) -> io::Result<()> {
+        self.notes.borrow_mut().push(state.to_string());
+        Ok(())
+    }
+}
+
+#[test]
+fn a_clean_session_ends_at_sigterm_after_a_last_sample() {
+    let w = World::new(5, None);
+    assert_eq!(watch(&w), Ok(()));
+    let notes = w.notes.borrow().clone();
+    assert_eq!(notes.first().map(String::as_str), Some("READY=1"));
+    assert_eq!(notes.iter().filter(|n| *n == "WATCHDOG=1").count(), 4);
+}
+
+#[test]
+fn a_bypass_write_alarms_at_the_next_sample() {
+    let w = World::new(100, Some(3));
+    assert_eq!(watch(&w), Err(Alarm::Excess));
+    assert_eq!(w.waits.get(), 3);
+}
+
+#[test]
+fn a_bypass_in_the_last_second_is_seen_at_sigterm() {
+    let w = World::new(4, Some(4));
+    assert_eq!(watch(&w), Err(Alarm::Excess));
+}
+
+#[test]
+fn a_missing_baseline_or_counter_alarms() {
+    let w = World::new(5, None);
+    std::fs::remove_file(w.dir.path().join("run/nails/baseline")).unwrap();
+    assert_eq!(watch(&w), Err(Alarm::Unread));
+    let w = World::new(5, None);
+    std::fs::remove_file(w.sys_dir(D0).join("inflight")).unwrap();
+    assert_eq!(watch(&w), Err(Alarm::Unread));
+    let w = World::new(5, None);
+    std::fs::write(w.sys_dir(D0).join("queue/iostats"), "0\n").unwrap();
+    assert_eq!(watch(&w), Err(Alarm::Uncounted));
+}
+
+#[test]
+fn the_unit_powers_off_on_every_end_and_runs_the_hidden_roots_copy() {
+    for want in [
+        "DefaultDependencies=no\n",
+        "IgnoreOnIsolate=yes\n",
+        "FailureAction=poweroff-force\n",
+        "SuccessAction=poweroff-force\n",
+        "Type=notify\n",
+        "WatchdogSec=5\n",
+        "Restart=no\n",
+    ] {
+        assert!(UNIT_TEXT.contains(want), "{want}");
+    }
+    let exec = format!("ExecStart={} tripwire\n", crate::hook::NAILS_INIT);
+    assert!(UNIT_TEXT.contains(&exec));
+}
+
+#[test]
+fn the_end_needs_a_quiet_sample() {
+    let w = World::new(3, None);
+    std::fs::write(w.sys_dir(D0).join("inflight"), "       0        1\n").unwrap();
+    // Busy from the first sample on: every second passes the bound, the end
+    // does not.
+    assert_eq!(watch(&w), Err(Alarm::Stalled));
+}
