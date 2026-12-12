@@ -76,13 +76,17 @@ hidden system. Prepare the volume as above, with an empty ext4 file system, and
 run `<mount>/nails-kexec init --clone` as root.
 
 It refuses without changing anything when the volume is not dm-crypt or not
-empty, when a lock of dpkg is held (a package manager at work), when a directory
-it would copy is an automount point (mount it first), and when the system has
-no systemd at `/usr/lib/systemd/systemd` or no image and module index of its
-running kernel.
+empty, when a lock of dpkg or rpm is held (a package manager at work; the kernel
+is asked, so it works on btrfs too), when any directory the copy would read is
+an automount point, idle or not (mount it first, or remove it), and when the
+system has no systemd at `/usr/lib/systemd/systemd` or no image and module index
+of its running kernel.
 
-The system's own GNU tar copies, on both sides in a mount namespace whose
-mounts keep no access time, with extended attributes, ACLs, file capabilities,
+`init` first walks every entry the copy will read, directories opened
+without changing their access time, entering no automount point and no other
+file system, and the system's own GNU tar (`/usr/bin/tar`) then reads exactly
+that list, without recursion of its own. tar runs on both sides in a mount
+namespace whose mounts keep no access time, with a clean environment, with extended attributes, ACLs, file capabilities,
 sparse files and numeric owners (no SELinux labels). Copied: `/usr` without
 `/usr/local`, `/etc` without `fstab` and `crypttab`, `/boot` without `grub` and
 `efi`, the merged-usr links, and these state directories of `/var/lib`: the
@@ -94,13 +98,21 @@ since agents of an employer's device management often live there. Every other
 directory of `/`, `/var` and `/var/lib` is created empty with its owner and mode,
 and the homes of root and the normal accounts are empty but for `/etc/skel`.
 
-Every password hash of the copy is removed, so no password of the system opens
-the copy, and one new password, asked twice without echo, is set for root and
-the normal accounts with `chpasswd --root`. A new password that equals the
-system's is not refused yet. `nails-init` goes to `/usr/local/sbin` and, as the
+Every password hash of the copy's `shadow` and `gshadow` and of their backups
+(`shadow-`, `gshadow-`) is removed and `security/opasswd` emptied, so no password
+of the system opens the copy. One new password, asked twice without echo
+(Ctrl+C cancels), is set for root and every normal account with `chpasswd -c
+YESCRYPT --root`, which hashes it itself: no PAM runs, so even with the kernel's
+audit on no record of a password change reaches the system. The password is held
+in one fixed buffer of this program's locked memory and wiped after use. Root
+gets it even where the system's root account is locked; an account whose home is
+not under `/home` gets it and no home. It is asked after the copy, so a typo means
+a new file system and a new copy. A new password that equals the system's is not
+refused yet. `nails-init` goes to `/usr/local/sbin` and, as the
 power-off hook, to `/usr/lib/systemd/system-shutdown`, the directory
 systemd-shutdown runs on these systems (NixOS's runs `/etc/systemd/system-shutdown`).
-The clock mode and the time zone are the ones `/etc` held at the copy. Last,
+The directories `init` makes there are mode 0755 whatever the umask. The clock
+mode and the time zone are the ones `/etc` held at the copy. Last,
 `init` makes the check `activate` makes: a kernel with its module index, systemd,
 and the hook.
 
