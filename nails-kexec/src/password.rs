@@ -116,6 +116,20 @@ pub fn accept(account: &str, first: &Secret, second: &Secret, shadow: &str) -> R
     Ok(())
 }
 
+/// Refuse before any password is typed when the decoy's `shadow` holds a
+/// hash this program cannot compare with: no answer could be taken.
+pub fn comparable(shadow: &str) -> Result<(), Refusal> {
+    for (name, hash) in decoy_hashes(shadow) {
+        if opens(b"", hash).is_none() {
+            return Err(refused(format!(
+                "the decoy's account {name} has a password hash this program cannot \
+                 compare with (yescrypt, SHA-512 or SHA-256 crypt only)"
+            )));
+        }
+    }
+    Ok(())
+}
+
 /// The yescrypt hash of `password`, with a random salt.
 pub fn hash(password: &Secret) -> Result<String, Refusal> {
     use yescrypt::PasswordHasher;
@@ -150,16 +164,12 @@ pub fn ask(prompt: &str) -> io::Result<Secret> {
 /// [`MAX`] bytes, read one at a time into a buffer that never grows, so no
 /// copy of the clear text is left behind.
 pub fn ask_on(input: rustix::fd::BorrowedFd<'_>, prompt: &str) -> io::Result<Secret> {
-    use rustix::termios::{LocalModes, OptionalActions, tcgetattr, tcsetattr};
+    use rustix::termios::{OptionalActions, tcgetattr, tcsetattr};
     use std::io::Write;
     let saved = tcgetattr(input).ok();
     if let Some(saved) = &saved {
         let mut quiet = saved.clone();
-        // No echo, and every key a byte this program reads itself: Ctrl+C
-        // too, which cancels here, and the erase key ([`read_line`]).
-        quiet.local_modes.remove(LocalModes::ECHO | LocalModes::ISIG | LocalModes::ICANON);
-        quiet.special_codes[rustix::termios::SpecialCodeIndex::VMIN] = 1;
-        quiet.special_codes[rustix::termios::SpecialCodeIndex::VTIME] = 0;
+        quiet_modes(&mut quiet);
         tcsetattr(input, OptionalActions::Flush, &quiet)?;
     }
     match write!(io::stderr(), "{prompt}") {
@@ -167,7 +177,7 @@ pub fn ask_on(input: rustix::fd::BorrowedFd<'_>, prompt: &str) -> io::Result<Sec
     }
     let read = read_line(|byte| rustix::io::read(input, byte).map_err(io::Error::from));
     if let Some(saved) = &saved {
-        tcsetattr(input, OptionalActions::Now, saved)?;
+        tcsetattr(input, OptionalActions::Flush, saved)?;
         match writeln!(io::stderr()) {
             Ok(()) | Err(_) => {}
         }
@@ -176,10 +186,19 @@ pub fn ask_on(input: rustix::fd::BorrowedFd<'_>, prompt: &str) -> io::Result<Sec
 }
 
 /// The byte a terminal gives for Ctrl+C without its signal.
-const INTERRUPT: u8 = 0x03;
+pub const INTERRUPT: u8 = 0x03;
 
-/// The bytes a terminal gives for its erase key.
-const ERASE: [u8; 2] = [0x7f, 0x08];
+/// The terminal's modes while a password is typed: canonical and without
+/// echo, which Linux treats as password entry (it wipes the line it hands
+/// over and keeps it out of the TTY audit). No signal for Ctrl+C: it is a
+/// byte that also ends the line, so the read returns it at once and cancels,
+/// and the terminal is always set back, with what was typed after flushed.
+pub fn quiet_modes(termios: &mut rustix::termios::Termios) {
+    use rustix::termios::{LocalModes, SpecialCodeIndex};
+    termios.local_modes.remove(LocalModes::ECHO | LocalModes::ISIG);
+    termios.local_modes.insert(LocalModes::ICANON);
+    termios.special_codes[SpecialCodeIndex::VEOL] = INTERRUPT;
+}
 
 /// A line read by `read`, one byte at a time, into a buffer of [`MAX`] bytes.
 pub fn read_line(mut read: impl FnMut(&mut [u8]) -> io::Result<usize>) -> io::Result<Secret> {
@@ -193,9 +212,6 @@ pub fn read_line(mut read: impl FnMut(&mut [u8]) -> io::Result<usize>) -> io::Re
             }
             Ok(0) => break Ok(()),
             Ok(_) if byte[0] == b'\n' => break Ok(()),
-            Ok(_) if ERASE.contains(&byte[0]) => {
-                line.0.pop();
-            }
             Ok(_) if byte[0] == INTERRUPT => {
                 break Err(io::Error::new(io::ErrorKind::Interrupted, "cancelled"));
             }
