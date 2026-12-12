@@ -47,6 +47,7 @@ import shlex
 import subprocess
 import sys
 import threading
+import time
 import traceback
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
@@ -618,8 +619,9 @@ def _session(
 
 
 def _console_after_power_off(machine: Any) -> str:
-    """The console log once the guest's last lines reached the driver."""
-    machine.sleep(1)
+    """The console log once the guest's last lines reached the driver. The
+    wait is the host's: the guest is off, so a guest command would hang."""
+    time.sleep(1)
     return str(machine.get_console_log())
 
 
