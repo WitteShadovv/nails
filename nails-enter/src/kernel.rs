@@ -16,9 +16,10 @@
 //! is read into a sealed memory file, which stays loadable once the volume
 //! is closed.
 //!
-//! A decoy kernel under lockdown loads only an image it trusts. Reading the
-//! decoy's own image for that case is not built, so a decoy in lockdown is
-//! refused here; without the lockdown file the dry-run load still decides.
+//! A decoy kernel under lockdown loads only an image it trusts, so then the
+//! entry boots the decoy's own running kernel, read through a detached
+//! `noatime` view and matched to `/proc/version`; the volume's system keeps
+//! its own init. Without the lockdown file the dry-run load still decides.
 
 use crate::{Refusal, memfd};
 use rustix::fd::{BorrowedFd, OwnedFd};
@@ -66,6 +67,11 @@ pub fn names_in(root: BorrowedFd<'_>, path: &str) -> io::Result<Vec<String>> {
 
 /// The release an x86 boot image's header names, `None` for no such header.
 pub fn release_of(head: &[u8]) -> Option<String> {
+    version_of(head)?.split_ascii_whitespace().next().map(String::from)
+}
+
+/// The whole version string an x86 boot image's header points at.
+pub fn version_of(head: &[u8]) -> Option<String> {
     if head.get(0x202..0x206)? != b"HdrS" {
         return None;
     }
@@ -74,8 +80,7 @@ pub fn release_of(head: &[u8]) -> Option<String> {
     let at = usize::from(pointer).checked_add(0x200).filter(|_| pointer != 0)?;
     let text = head.get(at..)?;
     let text = text.split(|byte| *byte == 0).next()?;
-    let Ok(text) = std::str::from_utf8(text) else { return None };
-    text.split_ascii_whitespace().next().map(String::from)
+    std::str::from_utf8(text).ok().map(String::from)
 }
 
 /// The active mode of `/sys/kernel/security/lockdown`'s text: the word in
@@ -84,16 +89,59 @@ pub fn lockdown_mode(text: &str) -> Option<&str> {
     text.split_ascii_whitespace().find_map(|word| word.strip_prefix('[')?.strip_suffix(']'))
 }
 
-/// Refuse a decoy in lockdown, by the text of its lockdown file, if it has
-/// one.
-pub fn check_lockdown(text: Option<&str>) -> Result<(), Refusal> {
+/// Whether the running kernel is in lockdown (integrity or
+/// confidentiality), by the text of its lockdown file if it has one. Then
+/// it loads only an image it trusts, so the entry boots the decoy's own
+/// running kernel ([`decoy_kernel`]) instead of the volume's.
+pub fn lockdown_on(text: Option<&str>) -> Result<bool, Refusal> {
     match text.map(lockdown_mode) {
-        None | Some(Some("none")) => Ok(()),
-        Some(_) => Err(Refusal::new(
-            "kernel-lockdown",
-            "the running kernel is in lockdown, which this version cannot load a kernel under",
-        )),
+        None | Some(Some("none")) => Ok(false),
+        Some(Some("integrity" | "confidentiality")) => Ok(true),
+        Some(_) => {
+            Err(Refusal::new("kernel-lockdown", "the running kernel's lockdown mode is unknown"))
+        }
     }
+}
+
+/// Whether the version string of an image's header, `<release> (<by>@<host>)
+/// <version>`, names the build `/proc/version` describes: `Linux version
+/// <release> (<by>@<host>) (<compiler>, <linker>) <version>`.
+pub fn same_build(header: &str, proc: &str) -> bool {
+    let Some((release, rest)) = header.split_once(" (") else { return false };
+    let Some((by, version)) = rest.split_once(") ") else { return false };
+    let proc = proc.trim_end();
+    let head = format!("Linux version {release} ({by}) (");
+    proc.starts_with(&head)
+        && proc.get(head.len()..).is_some_and(|tail| tail.ends_with(&format!(") {version}")))
+}
+
+/// The decoy's running kernel, read through `view`, a detached `noatime`
+/// copy of the decoy's mounts at `/` and below (so a separate `/boot` is in
+/// it and no lookup changes an access time): `usr/lib/modules/<R>/vmlinuz`,
+/// else `boot/vmlinuz-<R>`, for the running release `R`, never the root's
+/// `vmlinuz` link. Its header must name the build `/proc/version` (`proc`)
+/// describes, and its module tree `usr/lib/modules/<R>` must have an index.
+pub fn decoy_kernel(view: BorrowedFd<'_>, release: &str, proc: &str) -> Result<Kernel, Refusal> {
+    let tree = format!("{MODULE_TREES}/{release}");
+    let file = |path: &str| matches!(regular(view, path), Ok(true));
+    let none =
+        || Refusal::new("kernel-none", "the running kernel's image or module index is missing");
+    if !file(&format!("{tree}/modules.dep")) {
+        return Err(none());
+    }
+    let path = [format!("{tree}/vmlinuz"), format!("boot/vmlinuz-{release}")]
+        .into_iter()
+        .find(|path| file(path))
+        .ok_or_else(none)?;
+    let image = load_checked(view, &path, release)?;
+    let mut head = vec![0; HEAD];
+    let read = read_head(&image, &mut head).map_err(|e| unreadable(&path, &e))?;
+    head.truncate(read);
+    if !version_of(&head).is_some_and(|header| same_build(&header, proc)) {
+        let text = format!("{path} is not the build of the running kernel");
+        return Err(Refusal::new("kernel-header", text));
+    }
+    Ok(Kernel { image, release: release.into(), modules: tree })
 }
 
 fn unreadable(what: &str, error: &io::Error) -> Refusal {
@@ -158,10 +206,8 @@ pub fn volume_kernel(
     root: BorrowedFd<'_>,
     wanted: Option<&str>,
 ) -> Result<(Kernel, String), Refusal> {
-    match open_in(root, PROFILE, OFlags::PATH | OFlags::NOFOLLOW) {
-        Ok(_) => return Ok((profile_kernel(root, wanted)?, PROFILE_INIT.into())),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-        Err(error) => return Err(unreadable(PROFILE, &error)),
+    if has_profile(root)? {
+        return Ok((profile_kernel(root, wanted)?, PROFILE_INIT.into()));
     }
     let file = |path: &str| matches!(regular(root, path), Ok(true));
     let image_of = |release: &str| {
@@ -187,13 +233,34 @@ pub fn volume_kernel(
             Refusal::new("kernel-none", text)
         })?,
     };
-    if !matches!(executable(root, FHS_INIT), Ok(true)) {
-        return Err(Refusal::new("kernel-init", "the volume has no init to start with its kernel"));
-    }
-    let init = FHS_INIT;
+    let init = volume_init(root)?;
     let (release, path) = chosen;
     let image = load_checked(root, &path, &release)?;
-    Ok((Kernel { image, modules: format!("{MODULE_TREES}/{release}"), release }, init.into()))
+    Ok((Kernel { image, modules: format!("{MODULE_TREES}/{release}"), release }, init))
+}
+
+/// Whether the volume has a Nix profile entry, even a broken one; any error
+/// but its absence refuses.
+fn has_profile(root: BorrowedFd<'_>) -> Result<bool, Refusal> {
+    match open_in(root, PROFILE, OFlags::PATH | OFlags::NOFOLLOW) {
+        Ok(_) => Ok(true),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(unreadable(PROFILE, &error)),
+    }
+}
+
+/// The init the volume's system starts with: the Nix profile's, else
+/// [`FHS_INIT`], which must be an executable file.
+pub fn volume_init(root: BorrowedFd<'_>) -> Result<String, Refusal> {
+    if has_profile(root)? {
+        return Ok(PROFILE_INIT.into());
+    }
+    match executable(root, FHS_INIT) {
+        Ok(true) => Ok(FHS_INIT.into()),
+        Ok(false) | Err(_) => {
+            Err(Refusal::new("kernel-init", "the volume has no init to start with its kernel"))
+        }
+    }
 }
 
 /// Whether `path` below `root` is a regular file, its links followed
