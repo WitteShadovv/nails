@@ -6,7 +6,8 @@
 //! partition inside its disk; a range on a whole disk is accepted only on a
 //! disk with no partition, so it can overlap none. A wrong `d0` is the one
 //! failure no layer of the fence would refuse, so the check is proved with
-//! Kani for every `u64` (`range_proofs.rs`), not only tested.
+//! Kani for every `u64` (`range_proofs.rs`), not only tested, and so is
+//! [`translate`], which places a crypt layer's sectors on the whole disk.
 
 /// A span of 512-byte sectors on a whole disk.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -71,6 +72,24 @@ pub fn inside(
         return Err(why);
     }
     Ok(HiddenRange(range))
+}
+
+/// The span on the whole disk of a crypt layer that maps `len` sectors from
+/// `offset` on the device it lies on: `partition`, or the whole disk when
+/// `None`. The span holds exactly the layer's sectors, so that `d0`, which
+/// maps it alone, reaches none before them (a VeraCrypt outer volume's data
+/// in front of its hidden volume) and none after; checked as [`inside`]
+/// checks it.
+pub fn translate(
+    partition: Option<Span>,
+    offset: u64,
+    len: u64,
+    capacity: u64,
+    partitioned: bool,
+) -> Result<HiddenRange, Bad> {
+    let base = partition.map_or(0, |partition| partition.start);
+    let start = base.checked_add(offset).ok_or(Bad::Overflow)?;
+    inside(Span { start, len }, partition, capacity, partitioned)
 }
 
 #[cfg(kani)]

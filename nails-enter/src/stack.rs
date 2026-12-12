@@ -97,6 +97,11 @@ fn split(params: &[u8]) -> Result<Params<'_>, Refusal> {
                     --disable-keyring <name>` for it, then try again";
         return Err(Refusal::new("crypt-keyring", text));
     }
+    if cipher.split(['-', '(', ')', ':', ',']).any(|part| part == "lrw") {
+        let text = "a crypt layer uses LRW mode (an old TrueCrypt volume), which this version \
+                    does not map; move the data to a volume that uses XTS";
+        return Err(Refusal::new("crypt-cipher", text));
+    }
     let hex = |b: u8| b.is_ascii_digit() || (b'a'..=b'f').contains(&b);
     let number = |word: &str| word.parse::<u64>().map_err(|_| feature());
     if key.is_empty() || !key.bytes().all(hex) || number(iv_offset)?.to_string() != iv_offset {
@@ -227,9 +232,9 @@ fn place(sys: &Sysfs, bottom: DevNum, found: &[Read]) -> Result<(DevNum, Disk), 
         None => (None, 0),
     };
     let offset = split(layer.params.expose())?.offset;
-    let start = partition.map_or(0, |span| span.start).checked_add(offset).ok_or_else(refused)?;
-    let span = Span { start, len: layer.len };
-    let span = range::inside(span, partition, capacity, partitioned).map_err(|_| refused())?.span();
+    let span = range::translate(partition, offset, layer.len, capacity, partitioned)
+        .map_err(|_| refused())?
+        .span();
     let partition = u32::try_from(index).map_err(|_| refused())?;
     Ok((disk, Disk { capacity, partition, start: span.start, len: span.len }))
 }

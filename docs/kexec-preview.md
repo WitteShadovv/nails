@@ -18,7 +18,7 @@ the kernel keyring, the default, is refused, as by `activate`), mount it, copy `
 a flake's `nixosConfigurations.<name>`.
 
 The volume must be dm-crypt over a partition or a whole disk, as for
-`activate`. `init` adds a module that turns off every boot loader, the initrd,
+`activate`. A layer in LRW mode (an old TrueCrypt volume) refuses (`crypt-cipher`). `init` adds a module that turns off every boot loader, the initrd,
 the etc overlay and nixos-init, and replaces the configuration's file systems
 and swap with the volume's root at the highest priority. After the evaluation
 it refuses unless every boot loader, the initrd, the etc overlay and

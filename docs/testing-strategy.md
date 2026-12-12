@@ -301,6 +301,16 @@ marks then goes unchecked.
   one sector, and lies inside its partition, which lies inside the disk; with
   no partition, it lies inside a disk that has no partition. Two covers show
   that both kinds of range can be accepted.
+- **The translation of a crypt layer onto the disk**, in the same file. For any
+  partition (or none), offset, length, disk size and partition flag, a span
+  `range::translate` accepts starts at the partition's start plus the layer's
+  offset and is as long as the layer, so no sector in front of the offset (a
+  VeraCrypt outer volume's data, in front of its hidden volume) and none past
+  the layer's end is in it, and it lies inside the partition or, with none,
+  inside a disk that has none. Two covers show a layer past an outer volume's
+  data and one on a whole disk. That `stack::place` feeds it the bottom layer's
+  offset, in 512-byte sectors, with the right partition is held by tests, not
+  proved.
 
 Kani is not in the development shell, and its setup needs rustup, which
 installs the nightly toolchain the Kani release was built against. On NixOS
