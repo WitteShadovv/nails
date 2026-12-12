@@ -152,14 +152,23 @@ impl Nix {
         format!("local?root={}", self.root.display())
     }
 
-    /// The variables that place Nix's home, caches and temporary files.
+    /// The variables that place Nix's home, caches, temporary files, state
+    /// and settings. As root Nix locks its build users in its own state
+    /// directory, which `--store` does not move, and reads its settings from
+    /// `NIX_CONF_DIR`: the decoy's settings could run a hook, add sandbox
+    /// paths, move the build directory or send the build to other machines.
+    /// Here the state is the volume's and the settings directory is empty.
     pub fn env(&self) -> Vec<(&'static str, PathBuf)> {
         let state = self.root.join(STATE);
-        ["HOME", "XDG_CACHE_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "TMPDIR"]
-            .into_iter()
-            .zip(["home", "cache", "config", "data", "state", "tmp"])
-            .map(|(name, dir)| (name, state.join(dir)))
-            .collect()
+        let names =
+            ["HOME", "XDG_CACHE_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME"];
+        let dirs = ["home", "cache", "config", "data", "state"];
+        let mut env: Vec<(&'static str, PathBuf)> =
+            names.into_iter().zip(dirs).map(|(name, dir)| (name, state.join(dir))).collect();
+        env.push(("TMPDIR", state.join("tmp")));
+        env.push(("NIX_CONF_DIR", state.join("conf")));
+        env.push(("NIX_STATE_DIR", self.root.join("nix/var/nix")));
+        env
     }
 
     fn common(&self, verb: &str) -> Vec<String> {
@@ -186,16 +195,18 @@ impl Nix {
     pub fn build_args(&self) -> Vec<String> {
         let mut args = self.common("build");
         let profile = self.root.join(PROFILE).to_string_lossy().into_owned();
-        args.extend(["--profile".to_string(), profile, "--print-out-paths".to_string()]);
+        // No `result` link in the working directory.
+        args.extend(["--no-link", "--profile", &profile, "--print-out-paths"].map(str::to_string));
         args.push(self.attr("nixosConfigurations.volume.config.system.build.toplevel"));
         args
     }
 
     /// `nix` with `args`, an empty environment but for `path` and
-    /// [`Nix::env`], in a mount namespace that keeps no access times.
+    /// [`Nix::env`], in the volume's root as its working directory, in a
+    /// mount namespace that keeps no access times.
     pub fn command(&self, args: &[String], path: Option<OsString>) -> Command {
         let mut command = Command::new("nix");
-        command.args(args).env_clear().envs(self.env());
+        command.args(args).current_dir(&self.root).env_clear().envs(self.env());
         if let Some(path) = path {
             command.env("PATH", path);
         }
@@ -251,16 +262,15 @@ fn put_link(path: &Path, target: &str) -> io::Result<()> {
 }
 
 /// Put this program (at `origin`) and the `nails-init` beside it into the
-/// volume at `root`, and the links of the system `top`'s first boot.
-pub fn install(root: &Path, origin: &Path, top: &str) -> Result<(), Refusal> {
-    let init = crate::volume::init_beside(origin)?;
+/// volume at `root` (`init` is that file's bytes), and the links of the system `top`'s first boot.
+pub fn install(root: &Path, origin: &Path, init: &[u8], top: &str) -> Result<(), Refusal> {
     let write = install_failed;
     let program = std::fs::read(origin).map_err(write)?;
     let sbin = root.join(SBIN);
     std::fs::create_dir_all(&sbin).map_err(write)?;
     std::fs::create_dir_all(root.join("etc/systemd")).map_err(write)?;
     put_program(&sbin.join("nails-kexec"), &program).map_err(write)?;
-    put_program(&sbin.join("nails-init"), &init).map_err(write)?;
+    put_program(&sbin.join("nails-init"), init).map_err(write)?;
     put_link(&root.join("nails"), "usr/local/sbin/nails-kexec").map_err(write)?;
     put_link(&root.join("etc/static"), &format!("{top}/etc")).map_err(write)?;
     let hooks = "/etc/static/systemd/system-shutdown";
@@ -286,10 +296,26 @@ fn run(mut command: Command) -> Result<String, String> {
 /// `init`, for this program at `origin`, from the source `arg` names.
 pub fn init(origin: &Path, arg: &str) -> Result<(), Refusal> {
     let source = Source::parse(arg)?;
+    if !nails_teardown::noatime::may_spawn_without_access_times() {
+        return Err(Refusal::new(
+            "init-namespace",
+            "run this as root in the system's own user namespace",
+        ));
+    }
     let volume = crate::volume::of_program(origin)?;
-    let nix = Nix::new(&volume.root)?;
-    let path = std::env::var_os("PATH");
-    write_wrapper(&volume.root, &source, &nix)?;
+    init_on(&volume.root, origin, &source, std::env::var_os("PATH"))
+}
+
+/// `init`'s steps on the volume at `root`, with `nix` looked up in `path`.
+pub fn init_on(
+    root: &Path,
+    origin: &Path,
+    source: &Source,
+    path: Option<OsString>,
+) -> Result<(), Refusal> {
+    let nix = Nix::new(root)?;
+    let init = crate::volume::init_beside(origin)?;
+    write_wrapper(root, source, &nix)?;
     say("evaluating the configuration");
     let check = nix.command(&nix.eval_args(), path.clone());
     let listed =
@@ -299,7 +325,7 @@ pub fn init(origin: &Path, arg: &str) -> Result<(), Refusal> {
     let build = nix.command(&nix.build_args(), path);
     let built = run(build).map_err(|e| Refusal::new("init-build", format!("cannot build: {e}")))?;
     let top = toplevel(&built)?;
-    install(&volume.root, origin, &top)?;
+    install(root, origin, &init, &top)?;
     say(&format!("done: {top}"));
     Ok(())
 }

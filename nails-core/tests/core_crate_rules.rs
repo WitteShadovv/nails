@@ -414,6 +414,7 @@ const REFUSAL_IDS: &[&str] = &[
     "init-build",
     "init-install",
     "init-missing",
+    "init-namespace",
     "init-option",
     "init-source",
     "init-version",
