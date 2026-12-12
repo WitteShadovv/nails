@@ -106,7 +106,12 @@ fn every_store_cache_and_temporary_path_lies_in_the_volume() {
     let stores = ["--store", "local?root=/mnt/v", "--eval-store", "local?root=/mnt/v"];
     for args in [nix.eval_args(), nix.build_args()] {
         assert!(args.windows(4).any(|w| w == stores), "{args:?}");
-        assert_eq!(args[..2], ["--extra-experimental-features", "nix-command flakes"]);
+        assert_eq!(
+            args[..2],
+            ["--extra-experimental-features", "nix-command flakes auto-allocate-uids"]
+        );
+        let own_uids = ["--option", "auto-allocate-uids", "true"];
+        assert!(args.windows(3).any(|w| w == own_uids), "{args:?}");
     }
     assert_eq!(nix.eval_args().last().unwrap(), "path:/mnt/v/etc/nails/init#optionsOn");
     let build = nix.build_args();
@@ -235,7 +240,7 @@ fn fake(eval_out: &str, with_init: bool) -> Fake {
         "#!/bin/sh\n\
          {{ echo \"cwd=$(pwd)\"; env | sed 's/^/env:/'; echo \"args=$*\"; }} >> {log}\n\
          case \" $* \" in\n\
-         *\" eval \"*) [ '{eval_out}' = FAIL ] && exit 1; printf '{eval_out}' ;;\n\
+         *\" eval \"*) [ '{eval_out}' = FAIL ] && {{ echo end; exit 1; }}; printf '{eval_out}' ;;\n\
          *\" build \"*) touch result; echo /nix/store/0123abcd-nixos-system-x ;;\n\
          esac\n",
         log = log.display()
@@ -329,6 +334,7 @@ fn init_runs_nix_in_the_volume_with_only_the_volume_paths() {
     // Both runs started without access times.
     assert_eq!(log.matches("env:ISOLATED=1").count(), 2, "{log}");
     assert!(log.contains("--no-link"), "{log}");
+    assert_eq!(log.matches("--option auto-allocate-uids true").count(), 2, "{log}");
     assert!(log.find(" eval ").unwrap() < log.find(" build ").unwrap(), "{log}");
     // The volume's settings empty.
     let conf = f.root.join("etc/nails/init-state/conf");
@@ -381,6 +387,19 @@ fn init_hardens_first_and_refuses_when_it_cannot() {
     sys.may_isolate = Box::new(|| panic!("a step after the hardening"));
     assert_eq!(f.run_on(&sys).unwrap_err().id, "memory");
     assert!(System::real().path == std::env::var_os("PATH"));
+}
+
+#[test]
+fn the_real_system_reads_the_running_one() {
+    let real = System::real();
+    // Unprivileged here: no namespace without access times, no device-mapper
+    // control to read the volume's stack with.
+    assert!(!(real.may_isolate)());
+    assert!((real.crypt_only)(nails_fence::sysfs::DevNum::from_raw(0)).is_err());
+    let isolate = real.isolate as *const () as usize;
+    let expected: fn(&mut Command) = nails_teardown::noatime::spawn_without_access_times;
+    let expected = expected as *const () as usize;
+    assert_eq!(isolate, expected);
 }
 
 #[test]
