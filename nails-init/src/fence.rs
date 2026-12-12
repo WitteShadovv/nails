@@ -140,8 +140,8 @@ pub fn map(k: &impl Kernel, crypt: &[Crypt], hidden: &Hidden, d0: DevNum) -> Res
 /// Make the nodes the self-test opens: every block device present, the
 /// control node and the first SCSI generic node, before the program can
 /// deny the `mknod`. Then load the program of the hidden session for the
-/// majors registered now, with `root` the session's own block device, and
-/// attach it to the root of the cgroup2 hierarchy.
+/// majors registered now, with `root` the session's own block device and
+/// the TPM devices sysfs lists (an unreadable list stops), and attach it to the root of the cgroup2 hierarchy.
 pub fn fence(k: &impl Kernel, root: DevNum) -> Result<(), Why> {
     for (dev, _) in sysfs(k).devices().map_err(|_| Why::Program)? {
         node(k, true, dev).map_err(|_| Why::Program)?;
@@ -149,7 +149,8 @@ pub fn fence(k: &impl Kernel, root: DevNum) -> Result<(), Why> {
     for dev in [CONTROL, SG] {
         node(k, false, dev).map_err(|_| Why::Program)?;
     }
-    let policy = program::hidden_session(&majors(k).map_err(|_| Why::Program)?, &[root]);
+    let tpm = sysfs(k).tpm_devices().map_err(|_| Why::Program)?;
+    let policy = program::hidden_session(&majors(k).map_err(|_| Why::Program)?, &[root], &tpm);
     k.attach(&policy, &at(k, "/sys/fs/cgroup")).map_err(|_| Why::Program)
 }
 

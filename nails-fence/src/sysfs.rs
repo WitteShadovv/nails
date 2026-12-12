@@ -119,6 +119,24 @@ impl Sysfs {
         found.sort();
         Ok(found)
     }
+
+    /// The TPM character devices: the number in `dev` of every entry of
+    /// `class/tpm` and `class/tpmrm`, by number. A class the kernel does not
+    /// have adds none; any other read that fails is an error.
+    pub fn tpm_devices(&self) -> io::Result<Vec<DevNum>> {
+        let mut found = Vec::new();
+        for class in ["class/tpm", "class/tpmrm"] {
+            let entries = match std::fs::read_dir(self.root.join(class)) {
+                Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+                entries => entries?,
+            };
+            for entry in entries {
+                found.push(Self::dev_in(&entry?.path())?);
+            }
+        }
+        found.sort();
+        Ok(found)
+    }
 }
 
 #[cfg(test)]

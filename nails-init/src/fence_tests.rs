@@ -301,3 +301,14 @@ fn only_the_console_may_stay_open() {
     fake.fail("fds");
     assert!(!no_device_fds(&fake));
 }
+
+#[test]
+fn a_tpm_list_that_does_not_read_stops_the_fence() {
+    let fake = Fake::world();
+    let hidden = hidden(&fake);
+    let d0 = claim(&fake, &hidden).unwrap();
+    let root = map(&fake, &conf().crypt, &hidden, d0).unwrap();
+    // A TPM whose number cannot be read.
+    std::fs::create_dir_all(at(&fake, "/sys/class/tpm/tpm0")).unwrap();
+    assert_eq!(fence(&fake, root), Err(Why::Program));
+}

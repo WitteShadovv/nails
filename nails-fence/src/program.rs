@@ -63,10 +63,16 @@ pub const PROGRAM_NAME: [u8; 16] = *b"sd_devices\0\0\0\0\0\0";
 
 /// The character devices denied by name, every minor of every major so
 /// named: SCSI generic, block SCSI generic and NVMe passthrough (a read-only
-/// descriptor suffices), TPM, MTD (SPI flash) and eMMC RPMB stores, which
-/// outlive a power-off, and VFIO and UIO, which hand a device to userspace.
-/// `vfio-dev` registers in the same module init as `vfio`, where the kernel
-/// has it at all.
+/// descriptor suffices), the TPM's dynamic major, MTD (SPI flash) and eMMC
+/// RPMB stores, which outlive a power-off, and VFIO and UIO, which hand a
+/// device to userspace. `vfio-dev` registers in the same module init as
+/// `vfio`, where the kernel has it at all.
+///
+/// The name `tpm` does not cover `/dev/tpm0` where the kernel puts it on the
+/// misc minor 224 (10:224, as on an Intel PTT): the major named `tpm` is
+/// then the resource manager's, `/dev/tpmrm0`. [`DENIED_PAIRS`] holds
+/// 10:224, and [`hidden_session`] also denies every number sysfs lists under
+/// `class/tpm` and `class/tpmrm` ([`crate::sysfs::Sysfs::tpm_devices`]).
 pub const DENIED_NAMES: &str = "sg bsg nvme nvme-generic tpm mtd vfio vfio-dev uio rpmb";
 
 /// The character devices denied by number: `/dev/mem`, `/dev/port`,
@@ -122,9 +128,10 @@ impl Policy {
 }
 
 /// The hidden session's policy, for the majors registered now (after
-/// every provider of a denied name was loaded) and the session's own block
-/// devices `own` (its root).
-pub fn hidden_session(majors: &Majors, own: &[DevNum]) -> Policy {
+/// every provider of a denied name was loaded), the session's own block
+/// devices `own` (its root) and the TPM character devices sysfs lists
+/// (`tpm`).
+pub fn hidden_session(majors: &Majors, own: &[DevNum], tpm: &[DevNum]) -> Policy {
     let (allow, deny) = (Verdict::Allow, Verdict::Deny);
     let mut block = vec![Rule(LOOP, None, allow)];
     for major in majors.block_named("zram") {
@@ -138,6 +145,7 @@ pub fn hidden_session(majors: &Majors, own: &[DevNum]) -> Policy {
     for (major, minor) in DENIED_PAIRS {
         char.push(Rule(major, Some(minor), deny));
     }
+    char.extend(tpm.iter().map(|d| Rule(d.major, Some(d.minor), deny)));
     Policy { block, block_default: deny, char, char_default: allow }
 }
 

@@ -152,7 +152,7 @@ fn the_sweep_denies_exactly_the_table_on_every_family_s_kernel() {
     for family in FAMILIES {
         for name in ["proc-devices-boot", "proc-devices-providers"] {
             let majors = crate::devices::parse(&fixture(family, name)).unwrap();
-            let prog = program(&hidden_session(&majors, &[OWN])).unwrap();
+            let prog = program(&hidden_session(&majors, &[OWN], &[])).unwrap();
             assert_well_formed(&prog);
             assert!(prog.len() < 100, "{family}: {} instructions", prog.len());
             for major in 0..=511 {
@@ -176,7 +176,7 @@ fn the_sweep_denies_exactly_the_table_on_every_family_s_kernel() {
 #[test]
 fn the_hidden_session_denies_the_named_devices_of_a_real_kernel() {
     let majors = crate::devices::parse(&fixture("debian-13", "proc-devices-providers")).unwrap();
-    let prog = program(&hidden_session(&majors, &[OWN])).unwrap();
+    let prog = program(&hidden_session(&majors, &[OWN], &[])).unwrap();
     let denied = |dev_type, major, minor| run(&prog, dev_type, READ, major, minor) == 0;
     // The decoy's disks, its partitions on blkext, d0 and the lower layers.
     for (major, minor) in [(8, 0), (8, 1), (259, 0), (252, 0), (252, 2), (179, 0), (9, 0)] {
@@ -303,4 +303,37 @@ fn an_immediate_never_changes_a_device_number() {
 fn the_name_is_nul_terminated_within_the_kernel_s_sixteen_bytes() {
     assert_eq!(PROGRAM_NAME[15], 0);
     assert!(!String::from_utf8_lossy(&PROGRAM_NAME).contains("nails"));
+}
+
+#[test]
+fn both_tpm_nodes_of_an_intel_ptt_stay_denied() {
+    // The NUC10's fTPM: /dev/tpm0 is the misc minor 10:224, and the major
+    // /proc/devices names "tpm" (253) is the resource manager's, tpmrm0.
+    let majors = crate::devices::parse(
+        "Character devices:\n  1 mem\n 10 misc\n253 tpm\n\nBlock devices:\n  7 loop\n",
+    )
+    .unwrap();
+    assert_eq!(majors.char_named("tpm"), [253]);
+    let prog = program(&hidden_session(&majors, &[OWN], &[])).unwrap();
+    let denied = |major, minor| run(&prog, DEV_CHAR, READ, major, minor) == 0;
+    assert!(denied(10, 224), "/dev/tpm0");
+    assert!(denied(253, 65536), "/dev/tpmrm0");
+    assert!(!denied(10, 223), "uinput stays allowed");
+}
+
+#[test]
+fn the_tpm_devices_sysfs_names_are_denied_by_number() {
+    // A tpm0 that is not on the misc minor 224, and a resource manager
+    // whose major is not named "tpm": both found only through sysfs.
+    let majors = crate::devices::parse(
+        "Character devices:\n  1 mem\n 10 misc\n\nBlock devices:\n  7 loop\n",
+    )
+    .unwrap();
+    let tpm = [DevNum { major: 254, minor: 0 }, DevNum { major: 252, minor: 65536 }];
+    let prog = program(&hidden_session(&majors, &[OWN], &tpm)).unwrap();
+    let denied = |major, minor| run(&prog, DEV_CHAR, READ, major, minor) == 0;
+    assert!(denied(254, 0));
+    assert!(denied(252, 65536));
+    assert!(!denied(254, 1));
+    assert!(!denied(252, 0));
 }
