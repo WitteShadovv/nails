@@ -584,3 +584,75 @@ fn an_unreadable_image_in_the_tree_is_not_a_missing_one() {
     assert_eq!(refused.id, "kernel-unreadable", "{}", refused.text);
     assert!(refused.text.contains("running kernel"), "{}", refused.text);
 }
+
+const ARCH: &str = "7.3.8-arch1-1";
+const ARCH_UTS: &str = "#1 SMP PREEMPT_DYNAMIC Fri, 04 Dec 2026 10:00:00 +0000";
+const ARCH_HEADER: &str =
+    "7.3.8-arch1-1 (linux@archlinux) #1 SMP PREEMPT_DYNAMIC Fri, 04 Dec 2026 10:00:00 +0000";
+const ARCH_PROC: &str = "Linux version 7.3.8-arch1-1 (linux@archlinux) (gcc (GCC) 15.2.1, GNU ld (GNU Binutils) 2.45.1) #1 SMP PREEMPT_DYNAMIC Fri, 04 Dec 2026 10:00:00 +0000\n";
+
+/// A volume laid out as Arch lays out its kernels: `boot/vmlinuz-linux`
+/// and `boot/vmlinuz-linux-lts` named by package, never by release, the
+/// package's own copy in `usr/lib/modules/<release>/vmlinuz`, and no
+/// mkinitcpio or dracut configuration (nails-init is the RAM disk).
+fn arch(boot: &[(&str, &str)], trees: &[(&str, &str)]) -> tempfile::TempDir {
+    let dir = fhs(&[]);
+    for (name, header) in boot {
+        std::fs::write(dir.path().join("boot").join(name), image(header, 0x3c0)).expect("write");
+    }
+    for (release, header) in trees {
+        let tree = dir.path().join("usr/lib/modules").join(release);
+        std::fs::create_dir_all(&tree).expect("mkdir");
+        std::fs::write(tree.join("modules.dep"), "").expect("write");
+        std::fs::write(tree.join("vmlinuz"), image(header, 0x3c0)).expect("write");
+    }
+    dir
+}
+
+/// Arch names its images by package: the volume's kernel is found by the
+/// release its tree and its header name, not by a file name in `boot`, and
+/// without an initrd generator's configuration.
+#[test]
+fn an_arch_volume_boots_the_image_its_release_names() {
+    let lts = "6.12.60-1-lts";
+    let lts_header = "6.12.60-1-lts (linux-lts@archlinux) #1 SMP PREEMPT_DYNAMIC";
+    let dir = arch(
+        &[("vmlinuz-linux", ARCH_HEADER), ("vmlinuz-linux-lts", lts_header)],
+        &[(ARCH, ARCH_HEADER), (lts, lts_header)],
+    );
+    for etc in ["etc/mkinitcpio.conf", "etc/mkinitcpio.d", "etc/dracut.conf"] {
+        assert!(!dir.path().join(etc).exists());
+    }
+    let (kernel, init) = started_by(dir.path(), None).expect("the kernel");
+    assert_eq!((kernel.release.as_str(), init.as_str()), (ARCH, FHS_INIT));
+    assert_eq!(kernel.modules, format!("usr/lib/modules/{ARCH}"));
+    assert_eq!(volume_kernel_of(dir.path(), Some("6.12.60-1-lts")).expect("lts").release, lts);
+    // The package copy must name its own release; a name in boot never
+    // stands in for it.
+    let wrong = arch(&[("vmlinuz-linux", ARCH_HEADER)], &[(ARCH, lts_header)]);
+    assert_eq!(volume_kernel_of(wrong.path(), None).err().map(|r| r.id), Some("kernel-header"));
+    let none = arch(&[("vmlinuz-linux", ARCH_HEADER)], &[]);
+    assert_eq!(volume_kernel_of(none.path(), None).err().map(|r| r.id), Some("kernel-none"));
+}
+
+/// The decoy's running Arch kernel under lockdown is read from its tree,
+/// the build matched by its header. After an upgrade without a reboot,
+/// `boot/vmlinuz-linux` holds the new kernel and the running one's tree is
+/// gone: that refuses, and the image in `boot` is never taken for it.
+#[test]
+fn the_running_arch_kernel_is_matched_by_its_header_not_by_name() {
+    let decoy = |dir: &Path| {
+        let root = root_of(dir);
+        within(move || decoy_kernel(root.as_fd(), ARCH, ARCH_UTS, ARCH_PROC))
+    };
+    let dir = arch(&[("vmlinuz-linux", ARCH_HEADER)], &[(ARCH, ARCH_HEADER)]);
+    let kernel = decoy(dir.path()).expect("the running kernel");
+    assert_eq!(kernel.release, ARCH);
+    let newer = "7.3.9-arch1-1 (linux@archlinux) #1 SMP PREEMPT_DYNAMIC";
+    let upgraded = arch(&[("vmlinuz-linux", newer)], &[("7.3.9-arch1-1", newer)]);
+    assert_eq!(decoy(upgraded.path()).err().map(|r| r.id), Some("kernel-none"));
+    // The same release name, rebuilt: the header's build tells them apart.
+    let rebuilt = ARCH_HEADER.replace("Fri, 04 Dec", "Sat, 05 Dec");
+    let other = arch(&[("vmlinuz-linux", ARCH_HEADER)], &[(ARCH, rebuilt.as_str())]);
+    assert_eq!(decoy(other.path()).err().map(|r| r.id), Some("kernel-header"));
+}

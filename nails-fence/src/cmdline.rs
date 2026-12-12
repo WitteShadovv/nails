@@ -29,6 +29,14 @@
 //! them, so the hidden kernel binds no NVMe controller but the hidden
 //! disk's (invariant 9). It stays one word, since a second
 //! `module_blacklist=` would replace the first.
+//!
+//! A hidden system that is not a Nix profile (a clone of the decoy's own
+//! system) boots with [`LOCKDOWN`] right after that word. Arch leaves its
+//! kernel unlocked even under Secure Boot, so the word is what keeps root
+//! in such a session from writing kernel memory or loading an unsigned
+//! module. Debian, Ubuntu, Fedora and Arch sign their kernels' modules with
+//! a key built into the kernel, so their modules still load. A Nix profile
+//! boots without it: its out-of-tree modules carry no signature.
 
 use crate::invalid;
 use std::io;
@@ -45,6 +53,18 @@ pub const HIDDEN: &str = "efi=noruntime erst_disable init_on_free=1 \
 /// loading (the hidden disk is no NVMe drive), the VMD driver only (an NVMe
 /// drive not behind VMD), or neither (an NVMe drive behind VMD).
 pub const STORAGE: [&str; 3] = [",nvme,vmd", ",vmd", ""];
+
+/// The word every hidden system but a Nix profile boots with.
+pub const LOCKDOWN: &str = "lockdown=integrity";
+
+/// The init of a Nix system profile, as the hidden system starts it.
+pub const PROFILE_INIT: &str = "/nix/var/nix/profiles/system/init";
+
+/// Whether the hidden system that starts `init` boots with [`LOCKDOWN`]:
+/// every one but a Nix profile's.
+pub fn locks_down(init: &str) -> bool {
+    init != PROFILE_INIT
+}
 
 /// Whether `word` only selects output: `quiet`, `loglevel=<0-7>` or
 /// `console=tty<letters><digits>[,<letters and digits>]`.
@@ -64,19 +84,31 @@ pub fn is_output(word: &str) -> bool {
     plain(digits) && digits.chars().all(|c| c.is_ascii_digit()) && options.is_none_or(plain)
 }
 
-/// The hidden command line for a decoy booted with `decoy` and a hidden
-/// disk that needs the storage form `storage`, one of [`STORAGE`]: the
-/// constant, then the decoy's output words in their order, and no other word.
-pub fn compose(decoy: &str, storage: &str) -> String {
+/// The hidden command line for a decoy booted with `decoy`, a hidden disk
+/// that needs the storage form `storage`, one of [`STORAGE`], and a hidden
+/// system that starts `init`: the constant, [`LOCKDOWN`] where
+/// [`locks_down`] says so, then the decoy's output words in their order,
+/// and no other word.
+pub fn compose(decoy: &str, storage: &str, init: &str) -> String {
     let output = decoy.split_ascii_whitespace().filter(|word| is_output(word));
     let constant = format!("{HIDDEN}{storage}");
-    std::iter::once(constant.as_str()).chain(output).collect::<Vec<_>>().join(" ")
+    let lockdown = locks_down(init).then_some(LOCKDOWN);
+    std::iter::once(constant.as_str()).chain(lockdown).chain(output).collect::<Vec<_>>().join(" ")
+}
+
+/// What a checked command line holds besides the constant.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Line {
+    /// The storage form, one of [`STORAGE`].
+    pub storage: &'static str,
+    /// Whether [`LOCKDOWN`] follows the constant.
+    pub lockdown: bool,
 }
 
 /// Refuse a command line (as `/proc/cmdline` holds it) that is not the
-/// constant's words in order, its last in one of the storage forms,
-/// followed by output words only. The storage form it has.
-pub fn check(actual: &str) -> io::Result<&'static str> {
+/// constant's words in order, its last in one of the storage forms, then
+/// [`LOCKDOWN`] or not, followed by output words only. Which forms it has.
+pub fn check(actual: &str) -> io::Result<Line> {
     let mut words = actual.split_ascii_whitespace();
     let (head, last) = HIDDEN.rsplit_once(' ').ok_or_else(|| invalid(HIDDEN))?;
     for want in head.split(' ') {
@@ -87,9 +119,11 @@ pub fn check(actual: &str) -> io::Result<&'static str> {
     let end = words.next().and_then(|word| word.strip_prefix(last));
     let storage = STORAGE.into_iter().find(|storage| end == Some(*storage));
     let storage = storage.ok_or_else(|| invalid(format!("a command line without {last}")))?;
+    let mut words = words.peekable();
+    let lockdown = words.next_if_eq(&LOCKDOWN).is_some();
     match words.find(|word| !is_output(word)) {
         Some(word) => Err(invalid(format!("the command-line word {word}"))),
-        None => Ok(storage),
+        None => Ok(Line { storage, lockdown }),
     }
 }
 

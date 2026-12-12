@@ -268,7 +268,7 @@ pub fn profile_kernel(root: BorrowedFd<'_>, wanted: Option<&str>) -> Result<Kern
 pub const MODULE_TREES: &str = "usr/lib/modules";
 
 /// The init of a Nix system profile, as the hidden system starts it.
-pub const PROFILE_INIT: &str = "/nix/var/nix/profiles/system/init";
+pub const PROFILE_INIT: &str = nails_fence::cmdline::PROFILE_INIT;
 
 /// The power-off hook of a Nix profile's system: NixOS's systemd-shutdown
 /// runs the executables of `/etc/systemd/system-shutdown`.

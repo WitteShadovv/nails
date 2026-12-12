@@ -490,3 +490,13 @@ fn the_password_is_asked_twice_and_never_empty() {
     wipe(&mut text);
     assert!(text.is_empty());
 }
+
+/// Arch keeps its package database in `/var/lib/pacman`: the copy keeps it,
+/// or pacman in the hidden system would see no package installed.
+#[test]
+fn an_arch_copy_keeps_pacman_s_database() {
+    use Kind::Dir;
+    let arch = entries(&[("machines", Dir), ("pacman", Dir), ("systemd", Dir)]);
+    let plan = plan(&debian_root(), &var(), &arch, &[]);
+    assert_eq!(plan.trees, ["boot", "etc", "usr", "var/lib/pacman", "var/lib/systemd"]);
+}

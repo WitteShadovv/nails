@@ -592,6 +592,7 @@ fn enter(origin: &Path, wanted: Option<&str>) -> Result<Ended, Refusal> {
     let cmdline = nails_fence::cmdline::compose(
         &read("/proc/cmdline")?,
         storage(&words::module_names(&found.modules)),
+        &start,
     );
     cancel.checkpoint()?;
     load::dry_run(&k.image, &ram_disk, &cmdline)?;

@@ -17,9 +17,11 @@ The cell passes when the hidden system reaches ``running`` with no failed
 unit, its root on the device-mapper device of the second disk, the decoy's
 password failing and the hidden one working for the operator's account,
 ``/opt`` empty (no ``--with``), the power-off hook executable at
-``/usr/lib/systemd/system-shutdown/nails-power-off`` (where Debian's
-systemd-shutdown runs it), and QEMU ends by the hidden system's
-power-off.
+``/usr/lib/systemd/system-shutdown/nails-power-off`` (where Debian's and
+Arch's systemd-shutdown run it), the kernel locked down at ``integrity``
+(every clone boots with ``lockdown=integrity``, so its modules loaded only
+because they carry the kernel's build signature), and QEMU ends by the
+hidden system's power-off.
 
 Usage: ``python3 -m ci.kexec_distro run <cell> --bin <dir> --work <dir>``,
 where ``<dir>`` holds ``nails-kexec`` and ``nails-init``.
@@ -38,12 +40,21 @@ import threading
 import time
 from pathlib import Path
 
-#: Each cell's image and its kernel package (a kernel with the NVMe driver
-#: as a module: the cloud flavours build it in, which ``activate`` refuses).
+#: Each cell's image (with a kernel that has the NVMe driver as a module:
+#: Debian's cloud flavour builds it in, which ``activate`` refuses) and how
+#: it installs what the cell needs. Arch has no stock Hetzner image, so its
+#: cell is the one place an Arch decoy runs: its own cloud image. Its install
+#: does not upgrade (``-Sy`` without ``u``): an upgraded kernel would leave
+#: the running one without its modules.
 DISTROS = {
     "kexec-clone-d13": {
         "image": "https://cloud.debian.org/images/cloud/trixie/latest/debian-13-generic-amd64.qcow2",
-        "packages": "cryptsetup perl",
+        "install": "export DEBIAN_FRONTEND=noninteractive; apt-get -q update && "
+        "apt-get -q install -y cryptsetup perl",
+    },
+    "kexec-clone-arch": {
+        "image": "https://geo.mirror.pkgbuild.com/images/latest/Arch-Linux-x86_64-cloudimg.qcow2",
+        "install": "pacman -Sy --noconfirm --needed cryptsetup perl",
     },
 }
 
@@ -63,6 +74,9 @@ out failed=$(systemctl --failed --no-legend --plain | wc -l)
 systemctl --failed --no-legend --plain |
   while read -r unit _; do out failed-unit=$unit; done
 out root=$(findmnt -no SOURCE /)
+out lockdown=$(cat /sys/kernel/security/lockdown)
+out tainted=$(cat /proc/sys/kernel/tainted)
+out signer=$(modinfo -F signer dm_crypt)
 out opt=$(ls -A /opt 2>/dev/null | wc -l)
 hook=/usr/lib/systemd/system-shutdown/nails-power-off
 if [ -f $hook ] && [ -x $hook ]; then out hook=yes; else out hook=no; fi
@@ -324,6 +338,7 @@ def verdict(found: dict[str, list[str]]) -> list[str]:
         "hook": "yes",
         "decoy-password": "no",
         "hidden-password": "yes",
+        "lockdown": "none [integrity] confidentiality",
     }
     wrong = [
         f"{key}={found.get(key)} (want {value})"
@@ -357,11 +372,8 @@ def cell(name: str, bins: Path, work: Path) -> None:
     vm.start()
     vm.wait_ssh(900)
     vm.must("cloud-init status --wait || true", 1200)
-    vm.must(
-        "export DEBIAN_FRONTEND=noninteractive; apt-get -q update && "
-        f"apt-get -q install -y {spec['packages']}",
-        1800,
-    )
+    vm.must(spec["install"], 1800)
+    vm.must("uname -a; findmnt -no SOURCE,FSTYPE,OPTIONS /; findmnt -rn -o TARGET,FSTYPE")
     # A decoy as NAILS asks for one: a journal in RAM only, no syslog daemon
     # (docs/decoy-requirements.md), set before the volume is made.
     vm.must(

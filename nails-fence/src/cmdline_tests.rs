@@ -80,12 +80,13 @@ fn compose_keeps_only_the_decoy_s_output_words_in_their_order() {
     let decoy = "BOOT_IMAGE=/vmlinuz root=UUID=x ro console=tty0 quiet splash \
                  console=ttyS0,115200n8 loglevel=3 rd.luks.uuid=y";
     assert_eq!(
-        compose(decoy, ",nvme,vmd"),
+        compose(decoy, ",nvme,vmd", PROFILE_INIT),
         format!("{HIDDEN},nvme,vmd console=tty0 quiet console=ttyS0,115200n8 loglevel=3")
     );
     for storage in STORAGE {
-        assert_eq!(compose("", storage), format!("{HIDDEN}{storage}"));
-        assert_eq!(check(&compose(decoy, storage)).unwrap(), storage);
+        assert_eq!(compose("", storage, PROFILE_INIT), format!("{HIDDEN}{storage}"));
+        let line = check(&compose(decoy, storage, PROFILE_INIT)).unwrap();
+        assert_eq!(line, Line { storage, lockdown: false });
     }
 }
 
@@ -98,7 +99,7 @@ fn the_storage_forms_keep_the_nvme_and_vmd_drivers_unless_the_disk_needs_them() 
     ));
     for storage in STORAGE {
         let line = format!("{HIDDEN}{storage} console=ttyS0");
-        assert_eq!(check(&line).unwrap(), storage, "{line}");
+        assert_eq!(check(&line).unwrap().storage, storage, "{line}");
         assert_eq!(line.matches("module_blacklist=").count(), 1);
     }
     for bad in [
@@ -177,13 +178,44 @@ fn efi_noruntime_is_always_on_the_hidden_command_line() {
     assert_eq!(HIDDEN.split(' ').next(), Some("efi=noruntime"));
     for decoy in ["", "quiet efi=runtime", "efi=noruntime=0 noefi", "BOOT_IMAGE=/vmlinuz efi=debug"]
     {
-        let line = compose(decoy, "");
+        let line = compose(decoy, "", PROFILE_INIT);
         assert!(line.starts_with("efi=noruntime "), "{line}");
         assert_eq!(line.matches("efi=").count(), 1, "no decoy efi= word carried: {line}");
         assert!(check(&line).is_ok(), "{line}");
     }
-    let without = compose("", "").replacen("efi=noruntime ", "", 1);
+    let without = compose("", "", PROFILE_INIT).replacen("efi=noruntime ", "", 1);
     assert!(check(&without).is_err());
-    let later = format!("{} efi=runtime", compose("", ""));
+    let later = format!("{} efi=runtime", compose("", "", PROFILE_INIT));
     assert!(check(&later).is_err());
+}
+
+/// A clone boots with `lockdown=integrity` right after the constant: Arch
+/// leaves its kernel unlocked even under Secure Boot. A Nix profile boots
+/// without it. The check takes the word only there, once, and tells it.
+#[test]
+fn a_clone_boots_locked_down_and_a_nix_profile_does_not() {
+    assert_eq!(LOCKDOWN, "lockdown=integrity");
+    assert!(!locks_down(PROFILE_INIT));
+    for init in ["/usr/lib/systemd/systemd", "/sbin/init", ""] {
+        assert!(locks_down(init), "{init}");
+    }
+    let decoy = "quiet lockdown=none console=ttyS0";
+    for storage in STORAGE {
+        let line = compose(decoy, storage, "/usr/lib/systemd/systemd");
+        assert_eq!(line, format!("{HIDDEN}{storage} lockdown=integrity quiet console=ttyS0"));
+        assert_eq!(check(&line).unwrap(), Line { storage, lockdown: true });
+        let nix = compose(decoy, storage, PROFILE_INIT);
+        assert_eq!(nix, format!("{HIDDEN}{storage} quiet console=ttyS0"));
+        assert_eq!(check(&nix).unwrap(), Line { storage, lockdown: false });
+    }
+    let base = format!("{HIDDEN},vmd");
+    for bad in [
+        format!("{base} lockdown=integrity lockdown=integrity"),
+        format!("{base} quiet lockdown=integrity"),
+        format!("{base} lockdown=none"),
+        format!("{base} lockdown=confidentiality"),
+        format!("lockdown=integrity {base}"),
+    ] {
+        assert!(check(&bad).is_err(), "{bad}");
+    }
 }

@@ -63,8 +63,9 @@ impl Booted {
 }
 
 /// The special filesystems are mounted and the command line is the
-/// constant and output words (invariant 5), with its storage form.
-pub struct Checked(&'static str);
+/// constant and output words (invariant 5), with its storage form and
+/// whether it locks the kernel down.
+pub struct Checked(cmdline::Line);
 
 /// The configuration is read, and gone from the RAM disk, and the storage
 /// form fits its modules (invariant 9).
@@ -115,14 +116,19 @@ pub fn check(k: &impl Kernel, _: Booted) -> Result<Checked, Why> {
 /// Read the configuration and unlink it before it is parsed; its bytes are
 /// zeroed when they are dropped. Then the command line's storage form must
 /// be the one its modules need: the NVMe driver kept from loading exactly
-/// when no module line loads it (invariant 9).
-pub fn configure(k: &impl Kernel, Checked(storage): Checked) -> Result<Configured, Why> {
+/// when no module line loads it (invariant 9). And it must lock the kernel
+/// down exactly when the init is not a Nix profile's
+/// ([`cmdline::locks_down`]), or a clone would run unlocked.
+pub fn configure(k: &impl Kernel, Checked(line): Checked) -> Result<Configured, Why> {
     let path = at(k, "/nails.conf");
     let bytes = Secret::new(std::fs::read(&path).map_err(|_| Why::Conf)?);
     std::fs::remove_file(&path).map_err(|_| Why::Conf)?;
     let conf = conf::parse(bytes.expose()).map_err(|_| Why::Conf)?;
-    if modules::storage(&conf) != storage {
+    if modules::storage(&conf) != line.storage {
         return Err(Why::Storage);
+    }
+    if cmdline::locks_down(&conf.init) != line.lockdown {
+        return Err(Why::Cmdline);
     }
     Ok(Configured(conf))
 }

@@ -107,6 +107,30 @@ fn the_storage_form_must_fit_the_configuration_s_modules() {
     }
 }
 
+/// A clone's init boots only with `lockdown=integrity` on the command
+/// line, a Nix profile's only without it: either mismatch stops.
+#[test]
+fn the_kernel_is_locked_down_exactly_for_an_init_that_is_no_nix_profile_s() {
+    let nix = nails_fence::cmdline::PROFILE_INIT;
+    for (init, word, fits) in [
+        (nix, false, true),
+        (nix, true, false),
+        ("/usr/lib/systemd/systemd", true, true),
+        ("/usr/lib/systemd/systemd", false, false),
+    ] {
+        let fake = Fake::booted();
+        let mut conf = crate::tests_fake::conf();
+        conf.init = init.to_string();
+        fake.put("/nails.conf", nails_fence::conf::write(&conf).unwrap().expose());
+        let lockdown = if word { " lockdown=integrity" } else { "" };
+        let line = format!("{},nvme,vmd{lockdown} console=ttyS0\n", nails_fence::cmdline::HIDDEN);
+        fake.put("/proc/cmdline", line);
+        let configured = configure(&fake, check(&fake, Booted::new()).unwrap());
+        let want = if fits { None } else { Some(Why::Cmdline) };
+        assert_eq!(configured.err(), want, "{init} with the word {word}");
+    }
+}
+
 #[test]
 fn a_missing_or_malformed_configuration_stops() {
     let fake = Fake::booted();
