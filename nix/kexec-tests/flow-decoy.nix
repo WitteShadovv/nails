@@ -62,6 +62,8 @@ let
           kernelParams = [
             "console=ttyS0"
             "systemd.gpt_auto=0"
+            # The VM's intel-iommu, which activate needs (iommu-off).
+            "intel_iommu=on"
           ];
         };
         fileSystems."/" = {

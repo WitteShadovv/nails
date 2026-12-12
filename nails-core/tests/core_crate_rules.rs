@@ -419,6 +419,7 @@ const REFUSAL_IDS: &[&str] = &[
     "init-source",
     "init-version",
     "init-write",
+    "iommu-off",
     "kept-check",
     "kernel-header",
     "kernel-lockdown",

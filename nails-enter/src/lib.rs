@@ -72,6 +72,7 @@ pub mod crashlog;
 pub mod drive;
 pub mod guard;
 pub mod initrd;
+pub mod iommu;
 pub mod kernel;
 pub mod load;
 pub mod logind;
