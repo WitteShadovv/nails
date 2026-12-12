@@ -39,6 +39,12 @@ fn main() -> ExitCode {
             })?;
             nails_kexec::init_nixos::init(&origin, &source)
         }),
+        Verb::Clone { with } => root().and_then(|()| {
+            let origin = std::fs::canonicalize(memfd::SELF_EXE).map_err(|e| {
+                Refusal::new("copy", format!("cannot read this program's file: {e}"))
+            })?;
+            nails_kexec::clone::init(&origin, &with)
+        }),
     };
     match done {
         Ok(()) => ExitCode::SUCCESS,
