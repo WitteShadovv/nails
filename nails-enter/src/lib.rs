@@ -40,7 +40,7 @@
 //! | the x86 boot protocol's header: `HdrS` at 0x202, `kernel_version` at 0x20E | [`kernel`] | `Documentation/arch/x86/boot.rst`, unchanged since protocol 2.00 |
 //! | `/sys/kernel/security/lockdown`: the active mode in brackets | [`kernel`] | `Documentation/ABI/testing/sysfs-kernel-security`-style text since Linux 5.4 |
 //! | depmod's `modules.dep`, `modules.alias`, `modules.softdep`, `modules.builtin` and `modules.builtin.modinfo` | [`modules`] | depmod(8) and modules.dep(5); resolved as kmod's modprobe resolves them, checked against kmod 31 on the harness's two kernels |
-//! | the `driver/module` link of a device in `/sys/devices` | [`modules`] | stable ABI (`Documentation/ABI/stable/sysfs-module`) |
+//! | the `driver/module` link of a device in `/sys/devices` and the `initstate` of the module it names | [`modules`] | stable ABI (`Documentation/ABI/stable/sysfs-module`) |
 //! | `DM_TABLE_STATUS` with the key flag (through nails-fence); `dm/name`, `partition`, `start` and `size` under `/sys/dev/block` | [`stack`] | stable ABI; a crypt table's text is `dm-crypt.c`'s `crypt_status`, in the same order since Linux 2.6 |
 //! | an NVMe namespace's `device` link to its controller (or to its subsystem, whose `nvme<n>` entries are its controllers), the controller's `dev`; Identify Controller's SN, MN and LPA bit 4 | [`drive`] | stable ABI (`Documentation/ABI/testing/sysfs-class-nvme`); the Identify layout is the NVMe base specification's |
 //! | `/sys/bus/pci/devices/<address>/class` and `driver`, a driver's `unbind` | [`netdma`] | stable ABI (`Documentation/ABI/testing/sysfs-bus-pci`) |
