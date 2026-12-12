@@ -97,6 +97,8 @@ pub fn accepted(text: &str) -> Result<Vec<String>, Refusal> {
     {
         match line.split_ascii_whitespace().collect::<Vec<_>>().as_slice() {
             ["accept-drive-log", serial] => serials.push((*serial).to_string()),
+            // Read by `header`.
+            [crate::header::ACCEPT] => {}
             _ => {
                 let text =
                     format!("the volume's settings hold a line this version does not read: {line}");

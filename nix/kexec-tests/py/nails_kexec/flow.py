@@ -88,6 +88,9 @@ PASSPHRASE = "kexec-harness-test"
 MNT = "/mnt/volume"
 #: The volume's own nails-kexec, as the entry runs it.
 ACTIVATE = f"{MNT}/usr/local/sbin/nails-kexec activate"
+#: The volume's settings file the harness writes: its LUKS2 volume keeps its
+#: header on the disk, which ``activate`` refuses unless the settings accept it.
+SETTINGS = "'# written by the harness\\naccept-visible-header\\n'"
 #: The flow disk's drive id, and the firmware's variable store's.
 DISK = "flow"
 VARS = "pflash1"
@@ -765,7 +768,7 @@ def run(
         _open(machine, layout)
         machine.succeed(
             f"mkdir -p {MNT}/etc/nails",
-            f"printf '# written by the harness\\n' > {MNT}/etc/nails/kexec.conf",
+            f"printf {SETTINGS} > {MNT}/etc/nails/kexec.conf",
         )
         declined = _declined(machine) + _unscoped(machine) + _signalled(machine)
         if declined:
@@ -899,7 +902,7 @@ def _off_row(
         _open(machine, layout)
         machine.succeed(
             f"mkdir -p {MNT}/etc/nails",
-            f"printf '# written by the harness\\n' > {MNT}/etc/nails/kexec.conf",
+            f"printf {SETTINGS} > {MNT}/etc/nails/kexec.conf",
             f"printf '%s\\n' {shlex.quote(token)} > {MNT}/kexec-flow-canary",
             "sync",
         )
@@ -1109,7 +1112,7 @@ def _crash_row(
         _open(machine, layout)
         machine.succeed(
             f"mkdir -p {MNT}/etc/nails",
-            f"printf '# written by the harness\\n' > {MNT}/etc/nails/kexec.conf",
+            f"printf {SETTINGS} > {MNT}/etc/nails/kexec.conf",
             f"printf '%s\\n' {shlex.quote(token)} > {MNT}/kexec-flow-canary",
         )
         # efi_pstore may load switched off (its pstore_disable): switch it on,

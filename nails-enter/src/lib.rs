@@ -43,6 +43,7 @@
 //! | the `driver/module` link of a device in `/sys/devices` | [`modules`] | stable ABI (`Documentation/ABI/stable/sysfs-module`) |
 //! | `DM_TABLE_STATUS` with the key flag (through nails-fence); `dm/name`, `partition`, `start` and `size` under `/sys/dev/block` | [`stack`] | stable ABI; a crypt table's text is `dm-crypt.c`'s `crypt_status`, in the same order since Linux 2.6 |
 //! | an NVMe namespace's `device` link to its controller (or to its subsystem, whose `nvme<n>` entries are its controllers), the controller's `dev`; Identify Controller's SN, MN and LPA bit 4 | [`drive`] | stable ABI (`Documentation/ABI/testing/sysfs-class-nvme`); the Identify layout is the NVMe base specification's |
+//! | the LUKS magic `LUKS\xba\xbe` at byte 0 and BitLocker's `-FVE-FS-` at byte 3 of a volume's partition; `partition` and `start` under `/sys/class/block` | [`header`] | the LUKS1 and LUKS2 on-disk format specifications; BitLocker's boot sector signature, unchanged since Windows Vista |
 //! | `/sys/bus/pci/devices/<address>/class` and `driver`, a driver's `unbind` | [`netdma`] | stable ABI (`Documentation/ABI/testing/sysfs-bus-pci`) |
 //! | `kexec_file_load(2)` (through nails-fence) with `KEXEC_FILE_UNLOAD`, and `/sys/kernel/kexec_loaded` | [`load`] | stable ABI; the flag is `kernel/ksysfs.c`'s since Linux 2.6 |
 //! | `umount(2)`, `DM_DEV_REMOVE` (through nails-fence), `O_DIRECT` reads aligned to `queue/logical_block_size` | [`close`] | stable ABI |
@@ -71,6 +72,7 @@ pub mod cpio;
 pub mod crashlog;
 pub mod drive;
 pub mod guard;
+pub mod header;
 pub mod initrd;
 pub mod kernel;
 pub mod load;

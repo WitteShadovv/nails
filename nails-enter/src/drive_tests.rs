@@ -139,3 +139,10 @@ fn a_disk_without_a_device_is_no_drive_and_an_unreadable_link_is_an_error() {
     assert_eq!(controller(&sys, dev("252:0")).expect("read"), None);
     assert!(controller(&sys, dev("7:0")).is_err());
 }
+
+#[test]
+fn the_visible_header_line_is_no_unknown_line() {
+    let text = "accept-visible-header\naccept-drive-log S1\n";
+    assert_eq!(accepted(text).expect("read"), ["S1"]);
+    assert_eq!(accepted("accept-visible-header yes").expect_err("refused").id, "settings-line");
+}

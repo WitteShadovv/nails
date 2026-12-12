@@ -108,6 +108,12 @@ When it cannot tell whether a kernel is loaded (`/sys/kernel/kexec_loaded` does
 not read 0 or 1), it unloads nothing and does not power off: it refuses, and
 says to power off with `emergency` if an entry stopped halfway.
 
+`activate` refuses a volume whose partition (or whole disk) starts with a LUKS
+or BitLocker header (`visible-header`): anyone who reads the disk sees that an
+encrypted volume is there. A line `accept-visible-header` in the volume's
+`etc/nails/kexec.conf` accepts that. A VeraCrypt volume, plain dm-crypt and a
+LUKS volume whose header is kept apart from its data show no header and enter.
+
 What would stop the restart and can be known before, `activate` refuses before
 the keys are formed. Before its question it refuses a program that blocks a
 shutdown, a masked or missing `kexec.target` or `systemd-kexec.service`, a
