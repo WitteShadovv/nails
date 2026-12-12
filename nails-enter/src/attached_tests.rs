@@ -140,3 +140,110 @@ fn an_unreadable_card_type_refuses() {
     std::fs::create_dir_all(sys.root.join("devices").join(card).join("type")).expect("mkdir");
     assert_eq!(check(&sys, dev("259:0")).expect_err("refused").id, "storage-unreadable");
 }
+
+/// An empty SATA DVD drive as the build server's kernel (6.8) shows it:
+/// `sr0`, 2,097,151 sectors whatever its medium, `removable` 1, SCSI type 5.
+fn sata_dvd() -> Vec<(String, &'static str)> {
+    let at = "pci0000:00/0000:00:17.0/ata2/host1/target1:0:0/1:0:0:0";
+    vec![(format!("{at}/block/sr0/removable"), "1"), (format!("{at}/type"), "5")]
+}
+
+const SR0: (&str, &str, u64) =
+    ("pci0000:00/0000:00:17.0/ata2/host1/target1:0:0/1:0:0:0/block/sr0", "11:0", 2_097_151);
+
+fn with_files(disks: &[(&str, &str, u64)], files: &[(String, &str)]) -> (tempfile::TempDir, Sysfs) {
+    let files: Vec<(&str, &str)> = files.iter().map(|(p, t)| (p.as_str(), *t)).collect();
+    sysfs(disks, &files)
+}
+
+#[test]
+fn an_empty_optical_drive_passes_by_its_medium_not_its_size() {
+    let (_dir, sys) = with_files(&[NVME, SR0], &sata_dvd());
+    // The fixture's `device` link is a directory; point it at the SCSI device.
+    let block = sys.root.join("devices").join(SR0.0);
+    std::fs::remove_dir(block.join("device")).expect("rmdir");
+    std::os::unix::fs::symlink("../..", block.join("device")).expect("link");
+    let asked = std::cell::RefCell::new(Vec::new());
+    check_with(&sys, dev("259:0"), |name| {
+        asked.borrow_mut().push(name.to_string());
+        Ok(nails_fence::sys::CDS_NO_DISC)
+    })
+    .expect("enters");
+    assert_eq!(*asked.borrow(), ["sr0"]);
+    for status in [0, 2, 3, 4] {
+        let refused = check_with(&sys, dev("259:0"), |_| Ok(status)).expect_err("a disc or unsure");
+        assert_eq!(refused.id, "storage-attached", "{status}");
+        assert!(refused.text.contains("sr0"));
+    }
+    let refused = check_with(&sys, dev("259:0"), |_| Err(io::Error::other("ENOMEDIUM")));
+    assert_eq!(refused.expect_err("refused").id, "storage-unreadable");
+}
+
+#[test]
+fn a_kvm_virtual_cd_on_usb_is_judged_by_its_medium_too() {
+    let at = "pci0000:00/0000:00:14.0/usb1/1-1/1-1:1.0/host2/target2:0:0/2:0:0:0";
+    let disk = format!("{at}/block/sr1");
+    let files = [(format!("{at}/type"), "5"), (format!("{disk}/removable"), "1")];
+    let (_dir, sys) = with_files(&[NVME, (&disk, "11:1", 2_097_151)], &files);
+    let block = sys.root.join("devices").join(&disk);
+    std::fs::remove_dir(block.join("device")).expect("rmdir");
+    std::os::unix::fs::symlink("../..", block.join("device")).expect("link");
+    check_with(&sys, dev("259:0"), |_| Ok(nails_fence::sys::CDS_NO_DISC)).expect("ejected");
+    assert!(check_with(&sys, dev("259:0"), |_| Ok(4)).is_err(), "an image loaded");
+}
+
+#[test]
+fn a_disk_below_a_thunderbolt_controller_is_tunnelled_without_any_mark() {
+    // A discrete controller: its upstream port 03:00.0, the host interface
+    // at 04:00.0 below it, a tunnel's bridge 04:01.0 and an NVMe below that.
+    let tb = (
+        "pci0000:00/0000:00:1c.0/0000:03:00.0/0000:04:01.0/0000:05:00.0/nvme/nvme1/nvme1n1",
+        "259:1",
+        1000,
+    );
+    let (_dir, sys) = sysfs(&[NVME, tb], &[]);
+    let nhi = sys.root.join("devices/pci0000:00/0000:00:1c.0/0000:03:00.0/0000:04:00.0/domain0");
+    std::fs::create_dir_all(&nhi).expect("mkdir");
+    std::fs::create_dir_all(sys.root.join("bus/thunderbolt/devices")).expect("mkdir");
+    std::os::unix::fs::symlink(&nhi, sys.root.join("bus/thunderbolt/devices/domain0"))
+        .expect("link");
+    std::os::unix::fs::symlink(&nhi, sys.root.join("bus/thunderbolt/devices/0-0")).expect("link");
+    assert!(tunnelled(&sys, dev("259:1")).expect("read"));
+    assert!(!tunnelled(&sys, dev("259:0")).expect("read"));
+    assert_eq!(check(&sys, dev("259:1")).expect_err("refused").id, "disk-tunnel");
+}
+
+#[test]
+fn a_removable_function_in_a_five_digit_domain_is_tunnelled() {
+    let vmd = (
+        "pci0000:00/0000:00:0e.0/pci10000:e0/10000:e0:06.0/10000:e1:00.0/nvme/nvme1/nvme1n1",
+        "259:1",
+        1000,
+    );
+    let files = [("pci0000:00/0000:00:0e.0/pci10000:e0/10000:e0:06.0/removable", "removable")];
+    let (_dir, sys) = sysfs(&[vmd], &files);
+    assert!(tunnelled(&sys, dev("259:1")).expect("read"));
+}
+
+#[test]
+fn every_card_type_but_mmc_refuses() {
+    let card = "pci0000:00/0000:00:1e.0/mmc_host/mmc0/mmc0:aaaa";
+    let path = format!("{card}/block/mmcblk0");
+    for kind in ["SDcombo", "SDIO", "", "something new"] {
+        let (_dir, sys) = sysfs(&[NVME, (&path, "179:0", 9)], &[(&format!("{card}/type"), kind)]);
+        assert_eq!(check(&sys, dev("259:0")).expect_err(kind).id, "storage-attached", "{kind}");
+    }
+    let (_dir, sys) = sysfs(&[NVME, (&path, "179:0", 9)], &[]);
+    assert!(check(&sys, dev("259:0")).is_err(), "a card with no type");
+}
+
+#[test]
+fn a_firewire_disk_refuses() {
+    let fw = (
+        "pci0000:00/0000:00:1c.3/0000:07:00.0/fw1/fw1.0/host3/target3:0:0/3:0:0:0/block/sdc",
+        "8:32",
+        9,
+    );
+    let (_dir, sys) = sysfs(&[NVME, fw], &[]);
+    assert_eq!(check(&sys, dev("259:0")).expect_err("refused").id, "storage-attached");
+}
