@@ -50,12 +50,12 @@ DISTROS = {
 OVMF = Path("/usr/share/OVMF")
 DECOY_PASSWORD = "decoy-pw-1"
 HIDDEN_PASSWORD = "hidden-pw-2"
-MNT = "/mnt/vol"
+MNT = "/mnt/data"
 
 PROBE = r"""#!/bin/sh
 # The cell's probe, in the clone only.
 out() { echo "PROBE $*" > /dev/ttyS0; }
-[ -e /etc/cell-hidden ] || exit 0
+[ -e /etc/cell-marker ] || exit 0
 out begin
 state=$(timeout 600 systemctl is-system-running --wait)
 out state=$state
@@ -105,7 +105,7 @@ class VM:
         self.work = work
         self.key = work / "id"
         self.disk0 = work / "decoy.qcow2"
-        self.disk1 = work / "hidden.qcow2"
+        self.disk1 = work / "data.qcow2"
         self.vars = work / "OVMF_VARS.fd"
         self.seed = work / "seed.iso"
         self.port = 22200
@@ -193,7 +193,7 @@ class VM:
             "-drive",
             f"file={self.disk1},if=none,id=d1,format=qcow2",
             "-device",
-            "virtio-blk-pci,drive=d1,serial=HIDDEN1",
+            "virtio-blk-pci,drive=d1,serial=DATA1",
         ]
         self.proc = subprocess.Popen(
             args, stdout=open(self.work / "qemu.log", "wb"), stderr=subprocess.STDOUT
@@ -362,18 +362,27 @@ def cell(name: str, bins: Path, work: Path) -> None:
         f"apt-get -q install -y {spec['packages']}",
         1800,
     )
+    # A decoy as NAILS asks for one: a journal in RAM only, no syslog daemon
+    # (docs/decoy-requirements.md), set before the volume is made.
+    vm.must(
+        "set -e; mkdir -p /etc/systemd/journald.conf.d; "
+        "printf '[Journal]\\nStorage=volatile\\n' "
+        "> /etc/systemd/journald.conf.d/50-volatile.conf; "
+        "systemctl restart systemd-journald; rm -rf /var/log/journal; "
+        "! systemctl is-active --quiet rsyslog syslog-ng"
+    )
     vm.must(
         f"useradd -m -s /bin/bash op && echo 'op:{DECOY_PASSWORD}' | chpasswd && "
         "mkdir -p /opt/vendor && touch /opt/vendor/agent"
     )
     vm.must(
-        "set -e; D=$(lsblk -dnpo NAME,SERIAL | awk '$2==\"HIDDEN1\"{print $1}'); "
+        "set -e; D=$(lsblk -dnpo NAME,SERIAL | awk '$2==\"DATA1\"{print $1}'); "
         "head -c 64 /dev/urandom > /root/key; "
         "cryptsetup -q luksFormat --type luks2 --key-file /root/key $D; "
-        "cryptsetup open --key-file /root/key $D hidden; "
-        "cryptsetup refresh --disable-keyring --key-file /root/key hidden; "
-        f"mkfs.ext4 -q /dev/mapper/hidden; mkdir -p {MNT}; "
-        f"mount /dev/mapper/hidden {MNT}"
+        "cryptsetup open --key-file /root/key $D data; "
+        "cryptsetup refresh --disable-keyring --key-file /root/key data; "
+        f"mkfs.ext4 -q /dev/mapper/data; mkdir -p {MNT}; "
+        f"mount /dev/mapper/data {MNT}"
     )
     for program in ("nails-kexec", "nails-init"):
         vm.put((bins / program).read_bytes(), f"{MNT}/{program}")
@@ -390,7 +399,7 @@ def cell(name: str, bins: Path, work: Path) -> None:
         f"set -e; cat > {MNT}/etc/systemd/system/cell-probe.service; "
         "ln -s ../cell-probe.service "
         f"{MNT}/etc/systemd/system/multi-user.target.wants/cell-probe.service; "
-        f"touch {MNT}/etc/cell-hidden; sync",
+        f"touch {MNT}/etc/cell-marker; sync",
         stdin=UNIT,
     )
     started = len(vm.lines)
