@@ -313,6 +313,13 @@ def rows(machine: Any, init: Init) -> list[str]:
                 failures.append(f"{account}: {said}")
     conf = machine.succeed("cat /etc/UPower/UPower.conf").splitlines()
     failures += [f"UPower lacks {line}" for line in UPOWER if line not in conf]
+    # The action UPower takes at run time, which also needs logind's yes.
+    action = machine.succeed(
+        "busctl call org.freedesktop.UPower /org/freedesktop/UPower "
+        "org.freedesktop.UPower GetCriticalAction"
+    ).strip()
+    if action != 's "PowerOff"':
+        failures.append(f"UPower's critical action in the session: {action}")
     time.sleep(MARKER_WAIT)
     for marker in MARKERS:
         if machine.execute(f"test -e {marker}")[0] == 0:

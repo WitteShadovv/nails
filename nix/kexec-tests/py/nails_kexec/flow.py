@@ -423,7 +423,8 @@ def _items(
     ranges = reads.ranges.get((DISK, phase), [])
     outside = blockwrites.outside(ranges, [(area.offset, area.length)])
     if outside:
-        # One name for every phase: the items carry it, and runs compare them.
+        # One name for every phase: each item carries the partition's name,
+        # which comes from this file's name, and runs compare the items.
         raw = work / "decoy-down.raw"
         subprocess.run(
             [inputs.qemu_img, "convert", "-q", "-O", "raw", str(boot.disk), str(raw)],
