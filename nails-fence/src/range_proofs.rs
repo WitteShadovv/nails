@@ -73,8 +73,15 @@ fn a_translated_span_is_exactly_the_layers_sectors() {
     if wide(disk_sector) < wide(base) + wide(offset) {
         assert!(!mapped);
     }
-    if let Some(part) = partition {
-        kani::cover!(offset > 0, "a layer past an outer volume's data is translated");
-        assert!(wide(span.start) + wide(span.len) <= wide(part.start) + wide(part.len));
+    match partition {
+        Some(part) => {
+            kani::cover!(offset > 0, "a layer past an outer volume's data is translated");
+            assert!(wide(span.start) + wide(span.len) <= wide(part.start) + wide(part.len));
+        }
+        None => {
+            kani::cover!(true, "a layer on a whole disk is translated");
+            assert!(!partitioned);
+            assert!(wide(span.start) + wide(span.len) <= wide(capacity));
+        }
     }
 }

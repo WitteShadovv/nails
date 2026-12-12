@@ -296,9 +296,10 @@ fn a_device_mapper_name_that_does_not_read_refuses() {
 
 #[test]
 fn a_veracrypt_hidden_volume_cascade_maps_only_the_hidden_area() {
-    // As `cryptsetup open --type tcrypt` maps a hidden volume with the
-    // cascade AES(Twofish(Serpent)): the bottom layer starts past the outer
-    // volume's data, and every layer keeps the IV offset of that start.
+    // As `cryptsetup open --type tcrypt` maps a hidden volume with a
+    // two-cipher cascade (Serpent below AES): the bottom layer starts past
+    // the outer volume's data, and every layer keeps the IV offset of that
+    // start.
     let (_dir, sys) = machine();
     resize(&sys, 19_968);
     let bottom = format!("serpent-xts-plain64 {KEY} 40000 253:2 40000");
@@ -328,4 +329,37 @@ fn resize(sys: &Sysfs, size: u64) {
         let at = sys.root.join("devices/virtual").join(dm).join("size");
         std::fs::write(at, format!("{size}\n")).expect("write");
     }
+}
+
+#[test]
+fn lrw_refuses_in_either_spelling_and_names_no_table() {
+    for cipher in ["aes-lrw-benbi", "capi:lrw(aes)-benbi", "serpent-lrw-plain64"] {
+        let (_dir, sys) = machine();
+        let table = format!("{cipher} {KEY} 0 253:2 32");
+        let map = BTreeMap::from([("254:0", vec![crypt(59_968, &table)])]);
+        let refused = read(&sys, tables(map), dev("254:0")).err().expect("refused");
+        assert_eq!(refused.id, "crypt-cipher", "{cipher}");
+        assert!(!refused.text.contains(KEY));
+    }
+    // A name that only holds the letters is no LRW.
+    let (_dir, sys) = machine();
+    let table = format!("aes-xts-plain64 {KEY} 0 253:2 32");
+    let map = BTreeMap::from([("254:0", vec![crypt(59_968, &table)])]);
+    read(&sys, tables(map), dev("254:0")).expect("XTS maps");
+}
+
+#[test]
+fn an_upper_layer_keeps_a_nonzero_offset() {
+    // LUKS over LUKS: the upper layer's data starts 32,768 sectors into the
+    // lower one.
+    let (_dir, sys) = machine();
+    let lower = format!("aes-xts-plain64 {KEY} 0 253:2 32");
+    let upper = format!("aes-xts-plain64 {KEY} 0 254:0 32768");
+    let map = BTreeMap::from([
+        ("254:0", vec![crypt(59_968, &lower)]),
+        ("254:1", vec![crypt(59_968, &upper)]),
+    ]);
+    let stack = read(&sys, tables(map), dev("254:1")).expect("a stack");
+    assert_eq!(params(&stack.layers[0]), format!("aes-xts-plain64 {KEY} 0 0"));
+    assert_eq!(params(&stack.layers[1]), format!("aes-xts-plain64 {KEY} 0 32768"));
 }

@@ -97,6 +97,11 @@ fn split(params: &[u8]) -> Result<Params<'_>, Refusal> {
                     --disable-keyring <name>` for it, then try again";
         return Err(Refusal::new("crypt-keyring", text));
     }
+    if cipher.split(['-', '(', ')', ':', ',']).any(|part| part == "lrw") {
+        let text = "a crypt layer uses LRW mode (an old TrueCrypt volume), which this version \
+                    does not map; move the data to a volume that uses XTS";
+        return Err(Refusal::new("crypt-cipher", text));
+    }
     let hex = |b: u8| b.is_ascii_digit() || (b'a'..=b'f').contains(&b);
     let number = |word: &str| word.parse::<u64>().map_err(|_| feature());
     if key.is_empty() || !key.bytes().all(hex) || number(iv_offset)?.to_string() != iv_offset {
