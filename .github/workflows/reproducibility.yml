@@ -70,9 +70,17 @@ jobs:
     needs: build
     runs-on: ubuntu-26.04
     timeout-minutes: 30
-    permissions: {}
+    permissions:
+      contents: read # check out the apt-install action
 
     steps:
+      # The apt-install action, for diffoscope.
+      - name: Checkout the apt action
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/actions/apt-install
+
       - name: Download the reference
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
@@ -93,13 +101,16 @@ jobs:
           sha256sum reference/* rebuild/*
           diff --recursive --brief reference rebuild
 
+      - name: Install diffoscope
+        if: steps.compare.outcome == 'failure'
+        uses: ./.github/actions/apt-install
+        with:
+          packages: diffoscope
+          recommends: 'true'
+
       - name: Explain the difference
         if: steps.compare.outcome == 'failure'
         run: |
-          # The runner's Microsoft source answers 403 at times and nothing here needs it.
-          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.*
-          sudo apt-get update -q
-          sudo apt-get install -y -q diffoscope
           mkdir diffoscope
           # Exit status 1 only means that the inputs differ.
           status=0

@@ -193,15 +193,13 @@ jobs:
       # the rest is the pinned bulk_extractor build chain. Docker is
       # preinstalled for the pinned plaso container.
       - name: Install analysis tools
-        run: |
-          # The runner's Microsoft source answers 403 at times and nothing here needs it.
-          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.*
-          sudo apt-get update -q
-          sudo apt-get install -y -q --no-install-recommends \
-            btrfs-progs rsync sleuthkit e2fsprogs jq sqlite3 \
-            git autoconf automake build-essential libtool pkg-config flex \
-            libssl-dev zlib1g-dev libexpat1-dev libre2-dev \
-            libabsl-dev libgcrypt20-dev libgpg-error-dev
+        uses: ./.github/actions/apt-install
+        with:
+          packages: >-
+            btrfs-progs rsync sleuthkit e2fsprogs jq sqlite3 git
+            autoconf automake build-essential libtool pkg-config flex
+            libssl-dev zlib1g-dev libexpat1-dev libre2-dev libabsl-dev
+            libgcrypt20-dev libgpg-error-dev
 
       # run-scan.sh in ORACLE_IMAGES_DIR mode carves the real raws, injects the
       # positive-control sentinels into a throwaway copy of after.raw, renders
@@ -287,15 +285,12 @@ jobs:
       # read-only mount, jq reads the verdict, and the rest is the pinned
       # bulk_extractor build chain. No docker: no timeline runs on btrfs.
       - name: Install analysis tools
-        run: |
-          # The runner's Microsoft source answers 403 at times and nothing here needs it.
-          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.*
-          sudo apt-get update -q
-          sudo apt-get install -y -q --no-install-recommends \
-            btrfs-progs rsync jq \
-            git autoconf automake build-essential libtool pkg-config flex \
-            libssl-dev zlib1g-dev libexpat1-dev libre2-dev \
-            libabsl-dev libgcrypt20-dev libgpg-error-dev
+        uses: ./.github/actions/apt-install
+        with:
+          packages: >-
+            btrfs-progs rsync jq git autoconf automake build-essential
+            libtool pkg-config flex libssl-dev zlib1g-dev libexpat1-dev
+            libre2-dev libabsl-dev libgcrypt20-dev libgpg-error-dev
 
       - name: Build the btrfs images, scan them and render the verdict
         run: |
@@ -482,15 +477,13 @@ jobs:
       # database (Fedora has none) and jq the verdict; the rest is the pinned
       # bulk_extractor build chain. No docker: no timeline runs on btrfs.
       - name: Install analysis tools
-        run: |
-          # The runner's Microsoft source answers 403 at times and nothing here needs it.
-          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.*
-          sudo apt-get update -q
-          sudo apt-get install -y -q --no-install-recommends \
-            btrfs-progs rsync sleuthkit e2fsprogs jq sqlite3 \
-            git autoconf automake build-essential libtool pkg-config flex \
-            libssl-dev zlib1g-dev libexpat1-dev libre2-dev \
-            libabsl-dev libgcrypt20-dev libgpg-error-dev
+        uses: ./.github/actions/apt-install
+        with:
+          packages: >-
+            btrfs-progs rsync sleuthkit e2fsprogs jq sqlite3 git
+            autoconf automake build-essential libtool pkg-config flex
+            libssl-dev zlib1g-dev libexpat1-dev libre2-dev libabsl-dev
+            libgcrypt20-dev libgpg-error-dev
 
       # The records scan plants a row in a login database (a new lastlog2.db
       # where the image has none) and a file below /var/lib/dnf into its copy
@@ -628,11 +621,10 @@ jobs:
           name: oracle-real-btrfs-raws-${{ matrix.image }}
 
       - name: Install btrfs-progs
-        run: |
-          # The runner's Microsoft source answers 403 at times and nothing here needs it.
-          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.*
-          sudo apt-get update -q
-          sudo apt-get install -y -q --no-install-recommends btrfs-progs e2fsprogs
+        uses: ./.github/actions/apt-install
+        with:
+          packages: >-
+            btrfs-progs e2fsprogs
 
       - name: Show the extents of /var/log/wtmp
         env:

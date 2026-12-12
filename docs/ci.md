@@ -38,7 +38,7 @@ Tier 3 is everything a contributor must pass to merge. The informational `fuzz` 
 | `.github/workflows/codeql.yml` | PRs to `main` and `next`, push to `main` and `next`, weekly, dispatch | — (the `main` ruleset requires its results) | 3 (pull requests, outside its budget) and 4 (weekly) | `ubuntu-26.04` | — |
 | `.github/workflows/release.yml` | Push of `v*` tags, dispatch from a tag | — | release | `ubuntu-26.04` (E2E on the `e2e-runner` input) | `python3 -m ci.release check` |
 
-The composite actions `.github/actions/setup-nix` and `.github/actions/report-status` are shared by these workflows and are not workflows themselves. Nor is `ci/oracle/oracle-nightly.yml`: it is a template for a synthetic-image oracle run that is not installed; the `scan-btrfs` job of `oracle-real-nightly.yml` runs that scan (see [The forensic oracle nightly](#the-forensic-oracle-nightly)).
+The composite actions `.github/actions/setup-nix`, `.github/actions/report-status` and `.github/actions/apt-install` are shared by these workflows and are not workflows themselves. Every `apt-get install` goes through `apt-install`: it drops every apt source the runner image adds besides the Ubuntu archive's, which no workflow installs from and which have failed `apt-get update` before, and lets apt retry a download five times. Nor is `ci/oracle/oracle-nightly.yml`: it is a template for a synthetic-image oracle run that is not installed; the `scan-btrfs` job of `oracle-real-nightly.yml` runs that scan (see [The forensic oracle nightly](#the-forensic-oracle-nightly)).
 
 `just docs-check` (`ci/docs_check.py`) fails when a workflow file is not in this table, or the table names a workflow that no longer exists; the `ci/tests` suite runs the same check, so the drift also fails CI.
 
