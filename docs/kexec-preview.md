@@ -113,8 +113,13 @@ a new file system and a new copy. A new password that equals the system's is not
 refused yet. `nails-init` goes to `/usr/local/sbin` and, as the
 power-off hook, to `/usr/lib/systemd/system-shutdown`, the directory
 systemd-shutdown runs on these systems (NixOS's runs `/etc/systemd/system-shutdown`).
-The directories `init` makes there are mode 0755 whatever the umask. The clock
-mode and the time zone are the ones `/etc` held at the copy. Last,
+The directories `init` makes there are mode 0755 whatever the umask. At every
+entry `activate` carries the system's clock convention into the copy: whether the
+hardware clock keeps local time (`/etc/adjtime`) and the time zone
+(`/etc/localtime`), read without changing access times; `nails-init` writes both
+into the hidden root before it starts (a NixOS system's configuration sets its
+own). A dual-boot computer whose clock keeps local time therefore keeps it across
+a session. Last,
 `init` makes the check `activate` makes: a kernel with its module index, systemd,
 and the hook.
 

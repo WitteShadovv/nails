@@ -88,6 +88,9 @@ pub enum Why {
     /// for good: another layout, or other first bytes. A disk that is
     /// slow to come is [`Why::NoDisk`].
     Mismatch,
+    /// The decoy's clock convention could not be written into the hidden
+    /// root.
+    Clock,
 }
 
 impl Why {
@@ -115,6 +118,7 @@ impl Why {
             Why::Panic => 19,
             Why::Storage => 20,
             Why::Mismatch => 21,
+            Why::Clock => 22,
         }
     }
 }

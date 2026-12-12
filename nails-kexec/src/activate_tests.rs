@@ -15,6 +15,7 @@ fn the_storage_form_is_the_one_nails_init_reads() {
             crypt: Vec::new(),
             init: nails_enter::kernel::PROFILE_INIT.into(),
             hook: HOOK.into(),
+            clock: None,
             modules: names.iter().map(|name| format!("/lib/modules/{name}.ko.xz")).collect(),
             providers: Vec::new(),
             noproviders: Vec::new(),
@@ -642,4 +643,20 @@ fn securityfs_is_told_by_its_file_system_type() {
         fields.get(1) == Some(&"/sys/kernel/security") && fields.get(2) == Some(&"securityfs")
     });
     assert_eq!(securityfs_at(Path::new("/sys/kernel/security")), listed);
+}
+
+#[test]
+fn the_decoys_clock_convention_is_read_from_adjtime_and_localtime() {
+    let local = "0.0 0 0.0\n0\nLOCAL\n";
+    let clock = clock_from(Some(local), Some("/usr/share/zoneinfo/Europe/Zurich"));
+    assert!(clock.local);
+    assert_eq!(clock.zone.as_deref(), Some("Europe/Zurich"));
+    let clock = clock_from(Some("0.0 0 0.0\n0\nUTC\n"), Some("../usr/share/zoneinfo/Etc/UTC"));
+    assert!(!clock.local);
+    assert_eq!(clock.zone.as_deref(), Some("Etc/UTC"));
+    let none = clock_from(None, None);
+    assert!(!none.local, "no adjtime is UTC, as hwclock reads it");
+    assert_eq!(none.zone, None);
+    assert_eq!(clock_from(Some("0\n0\n"), Some("/etc/zoneinfo/../../x")).zone, None);
+    assert_eq!(clock_from(None, Some("/somewhere/else")).zone, None);
 }

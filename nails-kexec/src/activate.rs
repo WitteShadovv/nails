@@ -125,6 +125,54 @@ pub fn pick(
     }
 }
 
+/// The decoy's clock convention, from the text of its `/etc/adjtime` and the
+/// target of its `/etc/localtime` (each `None` where there is none): the
+/// hardware clock in local time when adjtime's third line says `LOCAL`, and
+/// the zone the link names below a `zoneinfo` directory.
+pub fn clock_from(adjtime: Option<&str>, localtime: Option<&str>) -> nails_fence::conf::Clock {
+    let local =
+        adjtime.and_then(|text| text.lines().nth(2)).is_some_and(|mode| mode.trim() == "LOCAL");
+    let zone = localtime
+        .and_then(|target| target.rsplit_once("zoneinfo/").map(|(_, zone)| zone.to_string()))
+        .filter(|zone| nails_fence::conf::zone_name(zone));
+    nails_fence::conf::Clock { local, zone }
+}
+
+/// The decoy's clock convention, read through a detached `noatime` copy of
+/// its `/etc`, so that reading the link and the file changes no access
+/// time.
+fn decoy_clock() -> Result<nails_fence::conf::Clock, Refusal> {
+    let unreadable_clock = |e: io::Error| {
+        Refusal::new("unreadable", format!("cannot read this system's clock settings: {e}"))
+    };
+    let view = nails_teardown::noatime::quiet_copy(Path::new("/etc")).ok_or_else(|| {
+        Refusal::new(
+            "unreadable",
+            "cannot read this system's clock settings without changing access times",
+        )
+    })?;
+    let adjtime = match rustix::fs::openat(
+        &view,
+        "adjtime",
+        rustix::fs::OFlags::RDONLY | rustix::fs::OFlags::NOFOLLOW | rustix::fs::OFlags::CLOEXEC,
+        rustix::fs::Mode::empty(),
+    ) {
+        Ok(fd) => {
+            let mut text = String::new();
+            File::from(fd).read_to_string(&mut text).map_err(unreadable_clock)?;
+            Some(text)
+        }
+        Err(rustix::io::Errno::NOENT) => None,
+        Err(e) => return Err(unreadable_clock(e.into())),
+    };
+    let localtime = match rustix::fs::readlinkat(&view, "localtime", Vec::new()) {
+        Ok(target) => Some(target.to_string_lossy().into_owned()),
+        Err(rustix::io::Errno::NOENT | rustix::io::Errno::INVAL) => None,
+        Err(e) => return Err(unreadable_clock(e.into())),
+    };
+    Ok(clock_from(adjtime.as_deref(), localtime.as_deref()))
+}
+
 /// Whether securityfs is mounted at `/sys/kernel/security`.
 fn securityfs() -> bool {
     securityfs_at(Path::new("/sys/kernel/security"))
@@ -586,6 +634,8 @@ fn enter(origin: &Path, wanted: Option<&str>) -> Result<Ended, Refusal> {
     let (k, start, view) = pick(&root, locked, wanted, running_kernel)?;
     let hook = kernel::hook_of(&start);
     check_hook(root.as_fd(), &init, hook)?;
+    // A NixOS system's configuration sets its own clock and zone.
+    let clock = if start == kernel::PROFILE_INIT { None } else { Some(decoy_clock()?) };
     let found = resolve(view.as_ref().unwrap_or(&root), &sys, &k, &stack.layers, stack.disk)?;
     // The view holds every mount of the decoy, the volume's too: closed
     // here, or the volume's file system could not go away at the close.
@@ -633,6 +683,7 @@ fn enter(origin: &Path, wanted: Option<&str>) -> Result<Ended, Refusal> {
             crypt: stack.layers.into_iter().map(|layer| layer.crypt).collect(),
             init: start,
             hook: hook.into(),
+            clock,
             modules: found.modules,
             providers: found.providers,
             noproviders: found.noproviders,

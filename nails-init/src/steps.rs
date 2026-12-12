@@ -87,6 +87,7 @@ struct Session {
     root: DevNum,
     init: String,
     hook: String,
+    clock: Option<nails_fence::conf::Clock>,
 }
 
 /// The crypt layers are mapped, `nails-root` on top, and the keys dropped.
@@ -148,8 +149,8 @@ pub fn claim(k: &impl Kernel, Found(conf, hidden): Found) -> Result<Claimed, Why
 /// Map the crypt layers, then drop the configuration with its keys.
 pub fn map(k: &impl Kernel, Claimed(conf, hidden, d0): Claimed) -> Result<Mapped, Why> {
     let root = fence::map(k, &conf.crypt, &hidden, d0)?;
-    let Conf { init, hook, .. } = conf;
-    Ok(Mapped(Session { hidden, d0, root, init, hook }))
+    let Conf { init, hook, clock, .. } = conf;
+    Ok(Mapped(Session { hidden, d0, root, init, hook, clock }))
 }
 
 /// Attach the device program.
@@ -171,13 +172,15 @@ pub fn baseline(k: &impl Kernel, Verified(session): Verified) -> Result<Baseline
 }
 
 /// Mount the hidden root, check its copies of nails-init (invariant 7) and that it
-/// leaves the posture alone, then write the posture.
+/// leaves the posture alone, then write the posture and the decoy's clock
+/// convention.
 pub fn root(k: &impl Kernel, Baselined(session): Baselined) -> Result<Rooted, Why> {
     switch::mount_root(k, session.root)?;
     let sysroot = at(k, switch::SYSROOT);
     hook::same_binary(k, &sysroot, &session.hook)?;
     posture::refuse_masks(&sysroot)?;
     posture::write(&at(k, "/run"))?;
+    crate::clock::apply(&sysroot, session.clock.as_ref())?;
     Ok(Rooted(session))
 }
 

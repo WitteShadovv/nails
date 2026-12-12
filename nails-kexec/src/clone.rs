@@ -41,7 +41,8 @@
 //!    the init, the hook.
 //!
 //! The clock and the time zone are the decoy's, copied with `/etc`
-//! (`adjtime`, `localtime`). No `fstab` or `crypttab` is written: the
+//! (`adjtime`, `localtime`), and carried again at every entry
+//! (`nails-init`'s clock step). No `fstab` or `crypttab` is written: the
 //! hidden command line holds `fstab=no luks=no`.
 
 use crate::Refusal;

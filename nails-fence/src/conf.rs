@@ -14,6 +14,8 @@
 //! fs ext4
 //! init <absolute path>
 //! hook <absolute path>
+//! clock local|utc                                 (none or one: a clone's clock mode)
+//! zone <zoneinfo name>                            (none or one, after clock)
 //! module <absolute path>                          (any, in load order)
 //! provider <absolute path>                        (any, in load order)
 //! noprovider <denied name>                        (any)
@@ -96,12 +98,36 @@ pub struct Conf {
     /// The power-off hook in the hidden system's systemd-shutdown
     /// directory, which nails-init checks is itself.
     pub hook: String,
+    /// The decoy's clock convention and time zone, carried into a hidden
+    /// system that does not set its own (a clone; a NixOS system's
+    /// configuration sets both).
+    pub clock: Option<Clock>,
     /// The modules to load, in order.
     pub modules: Vec<String>,
     /// The modules that register denied names, in order.
     pub providers: Vec<String>,
     /// The denied names this kernel has no provider of.
     pub noproviders: Vec<String>,
+}
+
+/// How the decoy keeps its clock: the hardware clock in local time or in
+/// UTC (`/etc/adjtime`'s third line), and its time zone's name below
+/// `/usr/share/zoneinfo`, if it has one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Clock {
+    /// The hardware clock keeps local time.
+    pub local: bool,
+    /// The time zone, such as `Europe/Zurich`.
+    pub zone: Option<String>,
+}
+
+/// Whether `name` is a time zone name: `zoneinfo`'s relative path, of
+/// letters, digits, `_`, `+`, `-` and `/`, with no empty, `.` or `..` part.
+pub fn zone_name(name: &str) -> bool {
+    let plain = |b: u8| b.is_ascii_alphanumeric() || b"_+-/".contains(&b);
+    name.len() <= 64
+        && name.bytes().all(plain)
+        && name.split('/').all(|p| !matches!(p, "" | "." | ".."))
 }
 
 /// Append `key values...` and a newline, within [`LIMIT`], which the
@@ -141,6 +167,13 @@ pub fn write(conf: &Conf) -> io::Result<Secret> {
     line(out, "fs", &[b"ext4"])?;
     line(out, "init", &[conf.init.as_bytes()])?;
     line(out, "hook", &[conf.hook.as_bytes()])?;
+    if let Some(clock) = &conf.clock {
+        line(out, "clock", &[if clock.local { b"local" } else { b"utc" }])?;
+        if let Some(zone) = &clock.zone {
+            zone_name(zone).then_some(()).ok_or_else(|| invalid("a time zone name"))?;
+            line(out, "zone", &[zone.as_bytes()])?;
+        }
+    }
     let lists = [("module", &conf.modules), ("provider", &conf.providers)];
     for (key, values) in lists.into_iter().chain([("noprovider", &conf.noproviders)]) {
         for value in values {
@@ -259,6 +292,13 @@ pub fn parse(bytes: &[u8]) -> io::Result<Conf> {
         return Err(invalid("no crypt layer or no ext4"));
     }
     let (init, hook) = (path(lines.one("init")?)?, path(lines.one("hook")?)?);
+    let clock = match (lines.all("clock").as_slice(), lines.all("zone").as_slice()) {
+        ([], []) => None,
+        ([mode @ ("local" | "utc")], zones @ ([] | [_])) if zones.iter().all(|z| zone_name(z)) => {
+            Some(Clock { local: *mode == "local", zone: zones.first().map(|z| z.to_string()) })
+        }
+        _ => return Err(invalid("clock or zone lines")),
+    };
     let (modules, providers) = (lines.paths("module")?, lines.paths("provider")?);
     let noproviders: Vec<String> = lines.all("noprovider").into_iter().map(String::from).collect();
     let denied = |name: &String| PROVIDERS.iter().any(|(denied, _)| denied == name);
@@ -272,6 +312,7 @@ pub fn parse(bytes: &[u8]) -> io::Result<Conf> {
         crypt,
         init,
         hook,
+        clock,
         modules,
         providers,
         noproviders,

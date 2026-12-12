@@ -42,6 +42,7 @@
     )
 )]
 
+pub mod clock;
 pub mod disk;
 pub mod exit;
 pub mod fence;

@@ -20,6 +20,7 @@ pub(crate) fn fixture() -> Conf {
         crypt: vec![Crypt { start: 0, len: 2064384, params: Secret::new(params.into_bytes()) }],
         init: "/nix/var/nix/profiles/system/init".to_string(),
         hook: "/etc/systemd/system-shutdown/nails-poweroff".to_string(),
+        clock: None,
         modules: strings(&[
             "/lib/modules/virtio_blk.ko",
             "/lib/modules/dm-mod.ko",
@@ -42,7 +43,7 @@ type View = (
     Disk,
     Vec<u8>,
     Vec<(u64, u64, Vec<u8>)>,
-    (String, String),
+    (String, String, Option<Clock>),
     Vec<String>,
     Vec<String>,
     Vec<String>,
@@ -55,7 +56,7 @@ fn view(conf: &Conf) -> View {
         conf.disk,
         conf.first.clone(),
         crypt.map(|c| (c.start, c.len, c.params.expose().to_vec())).collect(),
-        (conf.init.clone(), conf.hook.clone()),
+        (conf.init.clone(), conf.hook.clone(), conf.clock.clone()),
         conf.modules.clone(),
         conf.providers.clone(),
         conf.noproviders.clone(),
@@ -429,14 +430,14 @@ fn a_configuration_over_its_size_is_not_written() {
 
 /// A configuration from its fields.
 fn from_view(view: View) -> Conf {
-    let (session, disk, first, crypt, (init, hook), modules, providers, noproviders) = view;
+    let (session, disk, first, crypt, (init, hook, clock), modules, providers, noproviders) = view;
     let crypt = crypt.into_iter().map(|(start, len, params)| Crypt {
         start,
         len,
         params: Secret::new(params),
     });
     let crypt = crypt.collect();
-    Conf { session, disk, first, crypt, init, hook, modules, providers, noproviders }
+    Conf { session, disk, first, crypt, init, hook, clock, modules, providers, noproviders }
 }
 
 /// The fields of a configuration `write` writes and `parse` reads.
@@ -454,7 +455,11 @@ fn conf() -> impl Strategy<Value = View> {
     });
     let first = proptest::collection::vec(any::<u8>(), MATCH);
     let head = (any::<[u8; 16]>(), disk, first, crypt);
-    (head, (path, path), paths(), paths(), names).prop_map(
+    let zone = proptest::option::of("[A-Z][a-z]{1,8}(/[A-Z][a-z_]{1,8}){0,2}");
+    let clock =
+        proptest::option::of((any::<bool>(), zone).prop_map(|(local, zone)| Clock { local, zone }));
+    let init = (path, path, clock);
+    (head, init, paths(), paths(), names).prop_map(
         |((session, disk, first, crypt), init, modules, providers, names)| {
             let noproviders = names.into_iter().map(str::to_string).collect();
             (session, disk, first, crypt, init, modules, providers, noproviders)
@@ -555,4 +560,48 @@ fn separator() -> impl Strategy<Value = &'static str> {
         1 => Just("  "),
         1 => Just("\u{a0}"),
     ]
+}
+
+#[test]
+fn the_clock_lines_follow_the_hook_and_read_back() {
+    let mut conf = fixture();
+    conf.clock = Some(Clock { local: true, zone: Some("Europe/Zurich".into()) });
+    let bytes = write(&conf).expect("written");
+    let text = String::from_utf8(bytes.expose().to_vec()).expect("text");
+    assert!(text.contains("hook /etc/systemd/system-shutdown/nails-poweroff\nclock local\nzone Europe/Zurich\nmodule "), "{text}");
+    assert_eq!(parse(bytes.expose()).expect("read").clock, conf.clock);
+    conf.clock = Some(Clock { local: false, zone: None });
+    let bytes = write(&conf).expect("written");
+    assert!(String::from_utf8_lossy(bytes.expose()).contains("\nclock utc\nmodule "));
+    assert_eq!(parse(bytes.expose()).expect("read").clock, conf.clock);
+}
+
+#[test]
+fn a_bad_clock_or_zone_line_is_refused() {
+    let hook = "hook /etc/systemd/system-shutdown/nails-poweroff\n";
+    for extra in [
+        "clock cmos\n",
+        "clock local\nclock utc\n",
+        "zone Europe/Zurich\n",
+        "clock local\nzone ../../etc/shadow\n",
+        "clock local\nzone /etc/x\n",
+        "clock local\nzone a b\n",
+        "clock local\nzone A\nzone B\n",
+    ] {
+        let bytes = with(|text| ended(&text.replace(hook, &format!("{hook}{extra}"))));
+        assert!(parse(&bytes).is_err(), "{extra:?}");
+    }
+    let mut conf = fixture();
+    conf.clock = Some(Clock { local: false, zone: Some("../x".into()) });
+    assert!(write(&conf).is_err(), "a bad zone is not written");
+}
+
+#[test]
+fn zone_names_are_zoneinfo_paths_only() {
+    for good in ["UTC", "Europe/Zurich", "America/Argentina/Buenos_Aires", "Etc/GMT+5"] {
+        assert!(zone_name(good), "{good}");
+    }
+    for bad in ["", "/UTC", "Europe//Zurich", "..", "Europe/../x", "a b", "Europe/Zürich", "x\n"] {
+        assert!(!zone_name(bad), "{bad:?}");
+    }
 }
