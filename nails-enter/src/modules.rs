@@ -388,21 +388,32 @@ fn parts_of(api: &str, names: &mut Vec<(String, bool)>) -> Option<()> {
 
 /// The modules of the drivers between the bus and the device whose sysfs
 /// directory is `dev` (canonical, below `<sysfs>/devices`): each ancestor's
-/// `driver/module` link, the bus first. A built-in driver has no such link
-/// and needs nothing.
-pub fn disk_chain(devices: &Path, dev: &Path) -> io::Result<Vec<String>> {
-    let mut found = Vec::new();
+/// `driver/module` link, the bus first, with whether the volume's kernel
+/// must have it. A driver without the link needs nothing. A built-in
+/// driver with parameters has the link too (`pcieportdrv`), but its
+/// `/sys/module/<name>` has no `initstate`, which only a loadable module
+/// has: it is listed as not required, so the volume's kernel still loads it
+/// when it has it as a module, and a kernel that builds it in without
+/// naming it in `modules.builtin` is not refused.
+pub fn disk_chain(devices: &Path, dev: &Path) -> io::Result<Vec<(String, bool)>> {
+    let mut found: Vec<(String, bool)> = Vec::new();
     let mut dir = Some(dev);
     while let Some(at) = dir.filter(|at| at.starts_with(devices) && *at != devices) {
-        let target = match std::fs::read_link(at.join("driver/module")) {
+        let link = at.join("driver/module");
+        let target = match std::fs::read_link(&link) {
             Err(e) if e.kind() == io::ErrorKind::NotFound => None,
             read => Some(read?),
         };
         if let Some(target) = target {
             let name = target.file_name().and_then(|name| name.to_str());
             let name = name.ok_or_else(|| invalid("a module link"))?;
-            if !found.iter().any(|known| known == name) {
-                found.push(name.to_string());
+            let loadable = match std::fs::metadata(link.join("initstate")) {
+                Err(e) if e.kind() == io::ErrorKind::NotFound => false,
+                read => read.map(|_| true)?,
+            };
+            match found.iter_mut().find(|(known, _)| known == name) {
+                Some((_, required)) => *required |= loadable,
+                None => found.push((name.to_string(), loadable)),
             }
         }
         dir = at.parent();

@@ -279,22 +279,31 @@ fn a_cipher_this_version_does_not_map_refuses() {
     assert_eq!(crypto_needs("aes-cbc-essiv:").expect_err("no hash").id, "crypt-iv");
 }
 
-/// A sysfs tree with a virtio disk on a PCI function, each driver a module,
-/// and a bus driver built in.
+/// A sysfs tree with a virtio disk on a PCI function behind a PCIe port,
+/// in the shapes a 7.3.7 and a 6.12.121 kernel show: each loadable
+/// module's `/sys/module/<name>` has `initstate` (and more), the built-in
+/// port driver's has only `drivers` and `uevent` but is still linked from
+/// `pcieport/module`, relatively as the kernel links it.
 fn sysfs() -> tempfile::TempDir {
     let dir = tempfile::tempdir().expect("a directory");
     let root = dir.path();
     let disk = root.join("devices/pci0000:00/0000:00:04.0/virtio1/block/vda");
     std::fs::create_dir_all(&disk).expect("mkdir");
-    for (driver, module) in
-        [("virtio_blk", Some("virtio_blk")), ("virtio-pci", Some("virtio_pci")), ("pcieport", None)]
-    {
+    for (driver, module, loadable) in [
+        ("virtio_blk", "virtio_blk", true),
+        ("virtio-pci", "virtio_pci", true),
+        ("pcieport", "pcieportdrv", false),
+    ] {
         let at = root.join("bus/drivers").join(driver);
         std::fs::create_dir_all(&at).expect("mkdir");
-        if let Some(module) = module {
-            std::fs::create_dir_all(root.join("module").join(module)).expect("mkdir");
-            symlink(root.join("module").join(module), at.join("module")).expect("symlink");
+        let entry = root.join("module").join(module);
+        std::fs::create_dir_all(entry.join("drivers")).expect("mkdir");
+        std::fs::write(entry.join("uevent"), "").expect("write");
+        if loadable {
+            std::fs::write(entry.join("initstate"), "live\n").expect("write");
+            std::fs::write(entry.join("refcnt"), "0\n").expect("write");
         }
+        symlink(Path::new("../../../module").join(module), at.join("module")).expect("symlink");
     }
     let link = |device: &str, driver: &str| {
         symlink(
@@ -309,13 +318,62 @@ fn sysfs() -> tempfile::TempDir {
     dir
 }
 
+/// The fixture's chain: the built-in port driver not required, the
+/// loadable ones required.
+fn chain() -> Vec<(String, bool)> {
+    [("pcieportdrv", false), ("virtio_pci", true), ("virtio_blk", true)]
+        .map(|(name, required)| (name.to_string(), required))
+        .to_vec()
+}
+
+#[test]
+fn a_built_in_driver_with_a_module_link_is_not_required_and_resolves() {
+    let dir = sysfs();
+    let devices = dir.path().join("devices");
+    let disk = devices.join("pci0000:00/0000:00:04.0/virtio1/block/vda");
+    let needs = disk_chain(&devices, &disk).expect("a chain");
+    let index = Index::parse(
+        "kernel/virtio_pci.ko:\nkernel/virtio_blk.ko: kernel/virtio_pci.ko\n",
+        "",
+        "",
+        "",
+        b"",
+    )
+    .expect("an index");
+    let paths = index.closure(&needs).expect("no refusal for pcieportdrv");
+    assert_eq!(paths, ["kernel/virtio_pci.ko", "kernel/virtio_blk.ko"]);
+    let loadable = Index::parse("kernel/pcieportdrv.ko:\n", "", "", "", b"").expect("an index");
+    let paths = loadable.closure(&needs[..1]).expect("loaded when it is a module");
+    assert_eq!(paths, ["kernel/pcieportdrv.ko"]);
+}
+
+#[test]
+fn a_loadable_driver_without_its_module_file_is_refused() {
+    let dir = sysfs();
+    let devices = dir.path().join("devices");
+    let disk = devices.join("pci0000:00/0000:00:04.0/virtio1/block/vda");
+    let needs = disk_chain(&devices, &disk).expect("a chain");
+    let index = Index::parse("kernel/virtio_pci.ko:\n", "", "", "", b"").expect("an index");
+    assert_eq!(index.closure(&needs).expect_err("refused").id, "module-missing");
+}
+
+#[test]
+fn an_unreadable_initstate_is_an_error() {
+    let dir = sysfs();
+    let devices = dir.path().join("devices");
+    let entry = dir.path().join("module/pcieportdrv");
+    symlink("initstate", entry.join("initstate")).expect("a symlink loop");
+    let disk = devices.join("pci0000:00/0000:00:04.0/virtio1/block/vda");
+    assert!(disk_chain(&devices, &disk).is_err());
+}
+
 #[test]
 fn the_disks_drivers_come_bus_first() {
     let dir = sysfs();
     let devices = dir.path().join("devices");
     let disk = devices.join("pci0000:00/0000:00:04.0/virtio1/block/vda");
-    assert_eq!(disk_chain(&devices, &disk).expect("a chain"), ["virtio_pci", "virtio_blk"]);
-    assert_eq!(disk_chain(&devices, &devices).expect("nothing"), Vec::<String>::new());
+    assert_eq!(disk_chain(&devices, &disk).expect("a chain"), chain());
+    assert_eq!(disk_chain(&devices, &devices).expect("nothing"), Vec::new());
 }
 
 #[test]
@@ -330,7 +388,7 @@ fn nothing_at_or_above_the_devices_directory_counts() {
         symlink(&stray, at.join("driver")).expect("symlink");
     }
     let disk = devices.join("pci0000:00/0000:00:04.0/virtio1/block/vda");
-    assert_eq!(disk_chain(&devices, &disk).expect("a chain"), ["virtio_pci", "virtio_blk"]);
+    assert_eq!(disk_chain(&devices, &disk).expect("a chain"), chain());
 }
 
 #[test]

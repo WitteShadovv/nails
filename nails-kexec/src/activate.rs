@@ -275,7 +275,7 @@ fn resolve(
     let dir = sys.dir(disk).map_err(unreadable("the disk's devices"))?;
     let chain = modules::disk_chain(Path::new("/sys/devices"), &dir)
         .map_err(unreadable("the disk's drivers"))?;
-    let mut needs: Vec<(String, bool)> = chain.into_iter().map(|name| (name, true)).collect();
+    let mut needs = chain;
     needs.push(("zram".into(), false));
     for layer in layers {
         needs.extend(modules::crypto_needs(&layer.cipher)?);
