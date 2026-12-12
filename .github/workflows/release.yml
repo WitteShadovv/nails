@@ -102,6 +102,7 @@ jobs:
       - name: Checkout the tagged commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
+          fetch-depth: 0 # the history of main and next, for the ancestry check
           persist-credentials: false
 
       - name: Check the version, Cargo.lock and CHANGELOG.md
@@ -112,6 +113,28 @@ jobs:
           python3 -m ci.release check --tag "$TAG" --repo "$GITHUB_REPOSITORY" \
             --notes "$RUNNER_TEMP/release-notes.md" >> "$GITHUB_OUTPUT"
           cat "$RUNNER_TEMP/release-notes.md" >> "$GITHUB_STEP_SUMMARY"
+
+      # A v* tag on any commit would end in a public, permanent attestation:
+      # a release must be on main, a release candidate on main or next.
+      - name: Require the tagged commit on main (or next for a prerelease)
+        env:
+          PRERELEASE: ${{ steps.check.outputs.prerelease }}
+          TAG: ${{ steps.tag.outputs.tag }}
+        run: |
+          set -euo pipefail
+          branches=(main)
+          if [ "$PRERELEASE" = true ]; then
+            branches+=(next)
+          fi
+          for branch in "${branches[@]}"; do
+            if git rev-parse -q --verify "refs/remotes/origin/$branch" > /dev/null \
+              && git merge-base --is-ancestor HEAD "refs/remotes/origin/$branch"; then
+              echo "$TAG is on $branch."
+              exit 0
+            fi
+          done
+          echo "::error::$TAG names a commit that is on none of: ${branches[*]}"
+          exit 1
 
       - name: Upload the release notes
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
