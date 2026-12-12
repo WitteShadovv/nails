@@ -544,3 +544,12 @@ fn only_executable_copies_of_this_nails_init_pass_the_hook_check() {
 fn nails_init_is_checked_where_nails_init_reads_itself() {
     assert_eq!(NAILS_INIT, nails_init::hook::NAILS_INIT);
 }
+
+#[test]
+fn the_graphics_are_judged_before_the_question_and_the_close() {
+    let source = include_str!("activate.rs");
+    let enter = source.find("fn enter(").expect("enter");
+    let at = |call: &str| enter + source[enter..].find(call).expect(call);
+    assert!(at("gpu::check(") < at("confirm(&cmdline"));
+    assert!(at("gpu::check(") < at("close::close("));
+}

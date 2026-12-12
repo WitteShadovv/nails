@@ -45,6 +45,7 @@
 //! | `DM_TABLE_STATUS` with the key flag (through nails-fence); `dm/name`, `partition`, `start` and `size` under `/sys/dev/block` | [`stack`] | stable ABI; a crypt table's text is `dm-crypt.c`'s `crypt_status`, in the same order since Linux 2.6 |
 //! | an NVMe namespace's `device` link to its controller (or to its subsystem, whose `nvme<n>` entries are its controllers), the controller's `dev`; Identify Controller's SN, MN and LPA bit 4 | [`drive`] | stable ABI (`Documentation/ABI/testing/sysfs-class-nvme`); the Identify layout is the NVMe base specification's |
 //! | `/sys/bus/pci/devices/<address>/class` and `driver`, a driver's `unbind` | [`netdma`] | stable ABI (`Documentation/ABI/testing/sysfs-bus-pci`) |
+//! | `/sys/bus/pci/devices/<address>/vendor`, `device` and `class`; `/sys/class/drm/card<n>-<connector>/status` and `card<n>/device` | [`gpu`] | stable ABI (`Documentation/ABI/testing/sysfs-bus-pci`); the connector entries and their `status` (`connected`, `disconnected`, `unknown`) are DRM's since Linux 2.6.31 |
 //! | `kexec_file_load(2)` (through nails-fence) with `KEXEC_FILE_UNLOAD`, and `/sys/kernel/kexec_loaded` | [`load`] | stable ABI; the flag is `kernel/ksysfs.c`'s since Linux 2.6 |
 //! | `umount(2)`, `DM_DEV_REMOVE` (through nails-fence), `O_DIRECT` reads aligned to `queue/logical_block_size` | [`close`] | stable ABI |
 //! | pstore's superblock through `fspick(2)`, `fsopen(2)` and `fsconfig(2)` with `kmsg_bytes`; `/sys/module/pstore/parameters/{kmsg_bytes,backend}`, `efi_pstore`'s `pstore_disable`, `ramoops`' `console_size` (through nails-teardown's `crash_store`); `/proc/sys/kernel/tainted` | [`crashlog`] | stable ABI; `kmsg_bytes` is pstore's mount option since Linux 3.5 |
@@ -71,6 +72,7 @@ pub mod close;
 pub mod cpio;
 pub mod crashlog;
 pub mod drive;
+pub mod gpu;
 pub mod guard;
 pub mod initrd;
 pub mod iommu;

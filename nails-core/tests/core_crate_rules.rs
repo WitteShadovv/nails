@@ -406,6 +406,8 @@ const REFUSAL_IDS: &[&str] = &[
     "crypt-keyring",
     "deactivate",
     "disk-driver",
+    "display-no-reset",
+    "display-nvidia-only",
     "drive",
     "drive-log",
     "emergency",

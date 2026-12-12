@@ -116,6 +116,19 @@ shell ends. Right after the answer, while the volume is still open, and once
 more after the close, before the keys are formed, it asks logind again for a
 program that blocks a shutdown and for a shutdown or a sleep that is under way.
 
+`activate` also refuses graphics that a restart without a power cycle cannot
+bring back. AMD's Raven, Raven2, Dali and Picasso APUs (Ryzen 2000 and 3000
+mobile, PCI `1002:15dd` and `1002:15d8`) are refused by ID
+(`display-no-reset`): amdgpu resets none of them when it starts, so the screen
+would stay dark. Other AMD APUs are not refused. When the computer has an
+NVIDIA GPU, at least one connected display must hang on other PCI graphics,
+such as a laptop's panel on the Intel iGPU; otherwise `activate` refuses
+(`display-nvidia-only`): no reset is known to bring an NVIDIA display back
+after such a restart. A display on a firmware
+framebuffer or on USB does not count, and an NVIDIA computer with no display
+connected is refused too. The check reads the connector state the kernel
+reports, so it cannot tell an open lid from a shut one.
+
 `activate` also refuses a decoy that runs without a working IOMMU (`iommu-off`):
 when `/sys/class/iommu` lists no unit, or when the IOMMU group of any PCI
 function that can master the bus (every class but a bridge and the IOMMU
