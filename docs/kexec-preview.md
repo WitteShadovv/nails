@@ -29,7 +29,7 @@ mapping, which the decoy's udev rules see like any other. The refresh changes th
 live mapping before every check has passed: it keeps the same key and drops the
 discard and performance flags, and a later refusal does not undo it. A refresh
 that fails, as for a LUKS2 header kept apart from its data, refuses with the
-command to run yourself. `init` adds a module that turns off every boot loader, the initrd,
+command to run yourself. A layer in LRW mode (an old TrueCrypt volume) refuses (`crypt-cipher`). `init` adds a module that turns off every boot loader, the initrd,
 the etc overlay and nixos-init, and replaces the configuration's file systems
 and swap with the volume's root at the highest priority. After the evaluation
 it refuses unless every boot loader, the initrd, the etc overlay and
