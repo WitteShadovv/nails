@@ -10,9 +10,12 @@
 //! this program and `nails-init` on it, run from there as root. In this
 //! order:
 //! 1. refusals: no access-time-free namespace, a volume that is not
-//!    dm-crypt or not empty, a package manager at work (a lock of dpkg's
-//!    held, read from `/proc/locks`);
-//! 2. the copy: the decoy's GNU tar reads an allowlist and writes it into
+//!    dm-crypt or not empty, a package manager at work (a lock of dpkg's or
+//!    rpm's held, asked of the kernel with `F_OFD_GETLK`), an automount
+//!    point anywhere the copy would read;
+//! 2. the copy: a walk lists every entry ([`walk`]: no automount point is
+//!    entered, another file system is not), and the decoy's GNU tar reads
+//!    exactly those, without recursion, and writes them into
 //!    the volume, both in a mount namespace whose mounts keep no access time
 //!    ([`spawn_without_access_times`]), with RD31's flags (`--xattrs
 //!    --xattrs-include='*' --acls --sparse --one-file-system
@@ -26,10 +29,11 @@
 //!    misses its state fails visibly;
 //! 3. the homes: each account's home under `/home` (and root's) empty but
 //!    for `/etc/skel`;
-//! 4. the passwords: every password hash the copy holds is removed (the
-//!    decoy's passwords never open the hidden system), and one new password,
-//!    asked twice, is set for root and every normal account with the copy's
-//!    own `chpasswd --root`;
+//! 4. the passwords: every hash of the copy's shadow and gshadow files and
+//!    their backups is removed and `security/opasswd` emptied (the decoy's
+//!    passwords never open the hidden system), and one new password, asked
+//!    twice into one fixed buffer, is set for root and every normal account
+//!    with `chpasswd -c YESCRYPT --root` (no PAM, so no audit record);
 //! 5. this program and `nails-init` into the volume, and `nails-init` as the
 //!    power-off hook where the copy's systemd-shutdown runs it;
 //! 6. the check `activate` makes: a kernel with its module index, systemd as
@@ -43,8 +47,7 @@ use crate::Refusal;
 use crate::activate::say;
 use nails_enter::kernel;
 use nails_teardown::noatime::spawn_without_access_times;
-use std::collections::BTreeSet;
-use std::io::{self, Read, Write};
+use std::io::{self, Write};
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -88,11 +91,38 @@ pub const EXCLUDED: [&str; 7] = [
 pub const TAR_FLAGS: [&str; 5] =
     ["--xattrs", "--xattrs-include=*", "--acls", "--one-file-system", "--numeric-owner"];
 
-/// The lock files of a package manager at work.
-pub const LOCKS: [&str; 2] = ["/var/lib/dpkg/lock-frontend", "/var/lib/dpkg/lock"];
+/// The lock files of a package manager at work: dpkg's (apt takes the
+/// frontend lock) and rpm's. Each is asked for a conflicting lock
+/// (`F_OFD_GETLK`), which sees the fcntl locks these tools take.
+pub const LOCKS: [&str; 3] =
+    ["/var/lib/dpkg/lock-frontend", "/var/lib/dpkg/lock", "/var/lib/rpm/.rpm.lock"];
 
-/// The volume's directories a clone writes, which must not exist yet.
-const WRITTEN: [&str; 4] = ["etc", "usr/lib", "var", "boot"];
+/// The volume's entries a clone writes, which must not exist yet.
+const WRITTEN: [&str; 14] = [
+    "etc",
+    "usr/lib",
+    "usr/bin",
+    "usr/sbin",
+    "usr/share",
+    "var",
+    "boot",
+    "bin",
+    "sbin",
+    "lib",
+    "home",
+    "root",
+    "opt",
+    "srv",
+];
+
+/// GNU tar and chpasswd, by their merged-usr paths: never through the
+/// root's `bin` link, whose lookup would change its access time.
+pub const TAR: &str = "/usr/bin/tar";
+/// See [`TAR`].
+pub const CHPASSWD: &str = "/usr/sbin/chpasswd";
+
+/// The longest password taken, in bytes.
+pub const PASSWORD_MAX: usize = 512;
 
 /// An entry of a directory of the decoy.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -162,25 +192,110 @@ pub fn plan(
     out
 }
 
-/// The arguments of the reading tar for `plan`, run in `/`: the trees with
-/// RD31's flags and [`EXCLUDED`] (and `usr/local` unless it is a tree of
-/// its own), then the single entries without recursion.
-pub fn create_args(plan: &Plan) -> Vec<String> {
-    let mut args: Vec<String> =
-        ["-c", "-f", "-", "--sparse", "--anchored", "--warning=no-file-changed"]
-            .map(String::from)
-            .into();
+/// The arguments of the reading tar: it reads, without recursion, exactly
+/// the entries [`walk`] lists on its standard input (NUL-separated, each
+/// a name, never an option), so it never enters a directory of its own
+/// accord and never meets an automount point the walk did not refuse.
+pub fn create_args() -> Vec<String> {
+    let mut args: Vec<String> = [
+        "-c",
+        "-f",
+        "-",
+        "--sparse",
+        "--warning=no-file-changed",
+        "--no-recursion",
+        "--null",
+        "--verbatim-files-from",
+        "--files-from=-",
+    ]
+    .map(String::from)
+    .into();
     args.extend(TAR_FLAGS.map(String::from));
-    args.extend(EXCLUDED.iter().map(|path| format!("--exclude={path}")));
-    if !plan.trees.iter().any(|tree| tree == "usr/local") {
-        args.push("--exclude=usr/local".into());
-    }
-    args.extend(plan.trees.iter().cloned());
-    if !plan.alone.is_empty() {
-        args.push("--no-recursion".into());
-        args.extend(plan.alone.iter().cloned());
-    }
     args
+}
+
+/// Whether `rel` (relative to `/`) is left out of the copy: [`EXCLUDED`]
+/// and what lies below, and `usr/local` unless `--with` asked for it.
+pub fn excluded(rel: &str, with_usr_local: bool) -> bool {
+    let under = |path: &str| rel == path || rel.starts_with(&format!("{path}/"));
+    EXCLUDED.iter().any(|path| under(path)) || (!with_usr_local && under("usr/local"))
+}
+
+/// Every entry the copy reads below `from` (`/`), as tar reads them, NUL
+/// after each: the trees of `plan` entry by entry and its single entries.
+/// A directory is opened only after `O_PATH|O_NOFOLLOW` and `fstatfs` show
+/// it is no automount point; any automount point on the way refuses, idle
+/// or not. A directory on another file system than its tree's is listed
+/// alone, as tar's `--one-file-system` would. Directories are read with
+/// `O_NOATIME`.
+pub fn walk(from: &Path, plan: &Plan) -> io::Result<Vec<u8>> {
+    use std::os::unix::ffi::OsStrExt;
+    let with_usr_local = plan.trees.iter().any(|tree| tree == "usr/local");
+    let mut out = Vec::new();
+    let mut push = |rel: &Path| {
+        out.extend_from_slice(rel.as_os_str().as_bytes());
+        out.push(0);
+    };
+    for single in &plan.alone {
+        let at = from.join(single);
+        if std::fs::symlink_metadata(&at)?.is_dir() && automount(&at)? {
+            return Err(io::Error::other(format!("/{single} is an automount point")));
+        }
+        push(Path::new(single));
+    }
+    for tree in &plan.trees {
+        let root = from.join(tree);
+        if automount(&root)? {
+            return Err(io::Error::other(format!("/{tree} is an automount point")));
+        }
+        let dev = std::fs::symlink_metadata(&root)?.dev();
+        let mut stack = vec![PathBuf::from(tree)];
+        while let Some(rel) = stack.pop() {
+            push(&rel);
+            for (name, meta) in entries(&from.join(&rel))? {
+                let child = rel.join(&name);
+                let other_tree = plan.trees.iter().any(|tree| Path::new(tree) == child);
+                if other_tree || excluded(&child.to_string_lossy(), with_usr_local) {
+                    continue;
+                }
+                if meta.is_dir() {
+                    if automount(&from.join(&child))? {
+                        let text = format!("/{} is an automount point", child.display());
+                        return Err(io::Error::other(text));
+                    }
+                    if meta.dev() == dev {
+                        stack.push(child);
+                        continue;
+                    }
+                }
+                push(&child);
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// The entries of the directory at `path` and their `lstat`, the directory
+/// read with `O_NOATIME`.
+fn entries(path: &Path) -> io::Result<Vec<(std::ffi::OsString, std::fs::Metadata)>> {
+    use rustix::fs::{Mode, OFlags};
+    use std::os::unix::ffi::OsStrExt;
+    let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+    let dir = nails_teardown::noatime::with_noatime(|extra| {
+        rustix::fs::open(path, flags | extra, Mode::empty())
+    })?;
+    let mut out = Vec::new();
+    for entry in rustix::fs::Dir::read_from(&dir)? {
+        let entry = entry?;
+        let name = std::ffi::OsStr::from_bytes(entry.file_name().to_bytes()).to_os_string();
+        if name == "." || name == ".." {
+            continue;
+        }
+        let meta = std::fs::symlink_metadata(path.join(&name))?;
+        out.push((name, meta));
+    }
+    out.sort_by(|a, b| a.0.cmp(&b.0));
+    Ok(out)
 }
 
 /// The arguments of the writing tar, which keeps modes and owners.
@@ -190,27 +305,6 @@ pub fn extract_args(into: &Path) -> Vec<String> {
     args.push("-C".into());
     args.push(into.to_string_lossy().into_owned());
     args
-}
-
-/// The device numbers and inodes `/proc/locks` lists as locked.
-pub fn locked(proc_locks: &str) -> BTreeSet<(u32, u32, u64)> {
-    let parse = |field: &str| -> Option<(u32, u32, u64)> {
-        let mut parts = field.split(':');
-        let major = u32::from_str_radix(parts.next()?, 16).ok()?;
-        let minor = u32::from_str_radix(parts.next()?, 16).ok()?;
-        let inode = parts.next()?.parse().ok()?;
-        Some((major, minor, inode))
-    };
-    proc_locks
-        .lines()
-        .filter_map(|line| {
-            let words: Vec<&str> = line.split_ascii_whitespace().collect();
-            // `1: POSIX  ADVISORY  WRITE 1234 08:01:131090 0 EOF`, and a
-            // `->` before the waiting ones.
-            let at = words.iter().position(|word| word.matches(':').count() == 2)?;
-            parse(words.get(at)?)
-        })
-        .collect()
 }
 
 /// The copy's shadow file with every password hash removed: a field that
@@ -258,7 +352,7 @@ fn refused(id: &'static str) -> impl Fn(io::Error) -> Refusal {
 /// access time (`O_NOATIME`, root's), and each one's kind by `lstat`.
 fn listing(path: &str) -> io::Result<Vec<(String, Kind)>> {
     use rustix::fs::{Mode, OFlags};
-    if automount(path)? {
+    if automount(Path::new(path))? {
         return Err(io::Error::other(format!("{path} is an automount point")));
     }
     let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC;
@@ -288,7 +382,7 @@ fn listing(path: &str) -> io::Result<Vec<(String, Kind)>> {
 
 /// Whether `path` of the decoy is an automount point, looked at without
 /// mounting it (`O_PATH|O_NOFOLLOW`, no `O_DIRECTORY`).
-fn automount(path: &str) -> io::Result<bool> {
+fn automount(path: &Path) -> io::Result<bool> {
     use rustix::fs::{Mode, OFlags};
     let flags = OFlags::PATH | OFlags::NOFOLLOW | OFlags::CLOEXEC;
     let fd = rustix::fs::open(path, flags, Mode::empty())?;
@@ -304,7 +398,7 @@ fn automount(path: &str) -> io::Result<bool> {
 fn check_source(from: &Path, release: &str, plan: &Plan) -> Result<(), Refusal> {
     let at = |path: &str| from.join(path.trim_start_matches('/'));
     for tree in &plan.trees {
-        match automount(&at(tree).to_string_lossy()) {
+        match automount(&at(tree)) {
             Ok(false) => {}
             Ok(true) => {
                 let text = format!("/{tree} is an automount point: mount it, then run this again");
@@ -329,28 +423,41 @@ fn check_source(from: &Path, release: &str, plan: &Plan) -> Result<(), Refusal> 
     Ok(())
 }
 
-/// Run the reading tar in `from` (`/`) and the writing tar into `into`, piped, both
-/// without access times. The reading side may end with 1 (a file changed
-/// while it was read, which a running system does), the writing side only
-/// with 0.
-fn copy(tar: &Path, args: &[String], from: &Path, into: &Path) -> io::Result<()> {
-    let mut read = Command::new(tar);
-    read.args(args).current_dir(from).stdout(Stdio::piped()).stdin(Stdio::null());
+/// A command with a clean environment: tar and chpasswd must not take
+/// options from the caller's (`TAR_OPTIONS`).
+fn clean(program: &str) -> Command {
+    let mut command = Command::new(program);
+    command.env_clear().env("PATH", "/usr/sbin:/usr/bin").env("LC_ALL", "C");
+    command
+}
+
+/// Run the reading tar in `from` (`/`) on the entries of `list` and the
+/// writing tar into `into`, piped, both without access times. The reading
+/// side may end with 1 (a file changed while it was read, which a running
+/// system does), the writing side only with 0.
+fn copy(tar: &str, list: &[u8], from: &Path, into: &Path) -> io::Result<()> {
+    let mut read = clean(tar);
+    read.args(create_args()).current_dir(from).stdout(Stdio::piped()).stdin(Stdio::piped());
     spawn_without_access_times(&mut read);
     let mut reader = read.spawn()?;
     let pipe = reader.stdout.take().ok_or_else(|| io::Error::other("no pipe"))?;
-    let mut write = Command::new(tar);
+    let mut names = reader.stdin.take().ok_or_else(|| io::Error::other("no pipe"))?;
+    let mut write = clean(tar);
     write.args(extract_args(into)).stdin(Stdio::from(pipe));
     spawn_without_access_times(&mut write);
-    let stored = write.status()?;
+    let mut writer = write.spawn()?;
+    let fed = names.write_all(list);
+    drop(names);
+    let stored = writer.wait()?;
     let read = reader.wait()?;
+    fed?;
     let fine = read.code().is_some_and(|code| code <= 1) && stored.success();
     if fine { Ok(()) } else { Err(io::Error::other(format!("tar ended with {read} and {stored}"))) }
 }
 
 /// Fill each account's empty home in the volume at `root` from the copy's
 /// `/etc/skel`, owned by the account.
-fn homes(tar: &Path, root: &Path, accounts: &[(String, u32, u32, String)]) -> io::Result<()> {
+fn homes(tar: &str, root: &Path, accounts: &[(String, u32, u32, String)]) -> io::Result<()> {
     for (_, uid, gid, home) in accounts {
         let Some(rel) = home.strip_prefix('/').filter(|rel| !rel.is_empty()) else { continue };
         if !(rel == "root" || rel.starts_with("home/")) {
@@ -371,13 +478,13 @@ fn homes(tar: &Path, root: &Path, accounts: &[(String, u32, u32, String)]) -> io
 }
 
 /// Like [`copy`], from a tree in the volume.
-fn copy_from(tar: &Path, args: &[String], into: &Path) -> io::Result<()> {
-    let mut read = Command::new(tar);
+fn copy_from(tar: &str, args: &[String], into: &Path) -> io::Result<()> {
+    let mut read = clean(tar);
     read.args(args).stdout(Stdio::piped()).stdin(Stdio::null());
     spawn_without_access_times(&mut read);
     let mut reader = read.spawn()?;
     let pipe = reader.stdout.take().ok_or_else(|| io::Error::other("no pipe"))?;
-    let mut write = Command::new(tar);
+    let mut write = clean(tar);
     write.args(extract_args(into)).stdin(Stdio::from(pipe));
     spawn_without_access_times(&mut write);
     let stored = write.status()?;
@@ -389,57 +496,108 @@ fn copy_from(tar: &Path, args: &[String], into: &Path) -> io::Result<()> {
     }
 }
 
-/// One line from standard input, without echo where it is a terminal: the
-/// operator's new password. Wiped by the caller.
-fn ask(prompt: &str) -> io::Result<String> {
-    use rustix::termios::{LocalModes, OptionalActions, tcgetattr, tcsetattr};
-    let stdin = io::stdin();
-    // A terminal whose echo cannot be turned off refuses: the password
-    // would show.
-    let saved = if rustix::termios::isatty(&stdin) { Some(tcgetattr(&stdin)?) } else { None };
-    if let Some(saved) = &saved {
-        let mut quiet = saved.clone();
-        quiet.local_modes.remove(LocalModes::ECHO);
-        tcsetattr(&stdin, OptionalActions::Flush, &quiet)?;
-    }
-    eprint!("{prompt}");
-    let mut line = String::new();
-    let read = stdin.read_line(&mut line);
-    if let Some(saved) = &saved {
-        tcsetattr(&stdin, OptionalActions::Flush, saved)?;
-        eprintln!();
-    }
-    read?;
-    let text = line.trim_end_matches(['\n', '\r']).to_string();
-    wipe(&mut line);
-    Ok(text)
+/// A password in clear text: one fixed buffer, never grown or copied,
+/// in this program's locked memory, zeroed when dropped.
+pub struct Clear {
+    buf: [u8; PASSWORD_MAX],
+    len: usize,
 }
 
-/// Overwrite `text`'s bytes in place (its buffer is not reallocated),
-/// then empty it.
-fn wipe(text: &mut String) {
-    let len = text.len();
-    text.clear();
-    text.extend(std::iter::repeat_n('\0', len));
-    text.clear();
+impl Clear {
+    fn new() -> Self {
+        Self { buf: [0; PASSWORD_MAX], len: 0 }
+    }
+
+    /// Its bytes.
+    pub fn bytes(&self) -> &[u8] {
+        self.buf.get(..self.len).unwrap_or_default()
+    }
+
+    /// Add one byte; false when the buffer is full.
+    fn push(&mut self, byte: u8) -> bool {
+        match self.buf.get_mut(self.len) {
+            Some(slot) => {
+                *slot = byte;
+                self.len += 1;
+                true
+            }
+            None => false,
+        }
+    }
+}
+
+impl Drop for Clear {
+    fn drop(&mut self) {
+        self.buf.fill(0);
+        std::hint::black_box(&self.buf);
+        self.len = 0;
+    }
+}
+
+/// Read one line from `fd` into a [`Clear`], a byte at a time (no buffer of
+/// the standard library holds it): up to the newline, which is not kept.
+/// Ctrl+C (with `ISIG` off, the byte 3) or the end of input refuses.
+pub fn read_password(fd: rustix::fd::BorrowedFd<'_>) -> io::Result<Clear> {
+    let mut clear = Clear::new();
+    let mut byte = [0u8; 1];
+    loop {
+        match rustix::io::read(fd, &mut byte)? {
+            0 => return Err(io::Error::other("no password given")),
+            _ => match byte[0] {
+                b'\n' | b'\r' => break,
+                3 => return Err(io::Error::other("cancelled")),
+                value => {
+                    if !clear.push(value) {
+                        return Err(io::Error::other("the password is too long"));
+                    }
+                }
+            },
+        }
+    }
+    byte[0] = 0;
+    std::hint::black_box(&byte);
+    Ok(clear)
+}
+
+/// Ask for a password on standard input: on a terminal without echo and
+/// with Ctrl+C read as a byte (`ISIG` off), the terminal set back after.
+fn ask(prompt: &str) -> io::Result<Clear> {
+    use rustix::termios::{LocalModes, OptionalActions, tcgetattr, tcsetattr};
+    let stdin = rustix::stdio::stdin();
+    // A terminal whose echo cannot be turned off refuses: the password
+    // would show.
+    let saved = if rustix::termios::isatty(stdin) { Some(tcgetattr(stdin)?) } else { None };
+    if let Some(saved) = &saved {
+        let mut quiet = saved.clone();
+        quiet.local_modes.remove(LocalModes::ECHO | LocalModes::ISIG);
+        tcsetattr(stdin, OptionalActions::Flush, &quiet)?;
+    }
+    eprint!("{prompt}");
+    let read = read_password(stdin);
+    if let Some(saved) = &saved {
+        tcsetattr(stdin, OptionalActions::Flush, saved)?;
+        eprintln!();
+    }
+    read
 }
 
 /// Set `password` for `names` in the copy at `root` with `chpasswd
-/// --root`, which hashes as the copy's `login.defs` and PAM say.
-fn set_passwords(root: &Path, names: &[String], password: &str) -> io::Result<()> {
-    let chpasswd = nails_teardown::whole_root::tools::find(None, "chpasswd")
-        .ok_or_else(|| io::Error::other("no chpasswd"))?;
-    let mut command = Command::new(chpasswd);
-    command.arg("--root").arg(root).stdin(Stdio::piped()).stdout(Stdio::null());
+/// --root`, which hashes it with yescrypt itself (`-c YESCRYPT`, no PAM,
+/// so no audit record of a password change reaches the decoy). Each line
+/// goes to its input straight from the names and the one buffer.
+fn set_passwords(root: &Path, names: &[String], password: &Clear) -> io::Result<()> {
+    let mut command = clean(CHPASSWD);
+    command.args(["-c", "YESCRYPT", "--root"]).arg(root);
+    command.stdin(Stdio::piped()).stdout(Stdio::null());
     spawn_without_access_times(&mut command);
     let mut child = command.spawn()?;
     let mut input = child.stdin.take().ok_or_else(|| io::Error::other("no pipe"))?;
-    let mut lines = String::new();
-    for name in names {
-        lines.push_str(&format!("{name}:{password}\n"));
-    }
-    let written = input.write_all(lines.as_bytes());
-    wipe(&mut lines);
+    let written = names.iter().try_for_each(|name| {
+        input.write_all(name.as_bytes())?;
+        input.write_all(b":")?;
+        input.write_all(password.bytes())?;
+        input.write_all(b"\n")
+    });
     drop(input);
     let status = child.wait()?;
     written?;
@@ -452,25 +610,26 @@ fn set_passwords(root: &Path, names: &[String], password: &str) -> io::Result<()
 
 /// Refuse unless no lock file of [`LOCKS`] is locked.
 fn check_idle() -> Result<(), Refusal> {
-    let mut text = String::new();
-    std::fs::File::open("/proc/locks")
-        .and_then(|mut file| file.read_to_string(&mut text))
-        .map_err(refused("clone-busy"))?;
-    check_idle_in(&text, &LOCKS.map(PathBuf::from))
+    check_idle_in(&LOCKS.map(PathBuf::from))
 }
 
-/// Refuse unless no file of `paths` is locked by `/proc/locks`' `text`.
-fn check_idle_in(text: &str, paths: &[PathBuf]) -> Result<(), Refusal> {
-    let held = locked(text);
+/// Refuse unless no file of `paths` is locked for writing by another open
+/// file: each is opened read-only (without changing its access time) and
+/// the kernel asked whether a write lock would conflict. A missing file is
+/// no lock; any other error refuses.
+fn check_idle_in(paths: &[PathBuf]) -> Result<(), Refusal> {
+    use rustix::fs::{Mode, OFlags};
     for path in paths {
-        let meta = match std::fs::metadata(path) {
-            Ok(meta) => meta,
-            Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
-            Err(e) => return Err(refused("clone-busy")(e)),
+        let flags = OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+        let opened = nails_teardown::noatime::with_noatime(|extra| {
+            rustix::fs::open(path, flags | extra, Mode::empty())
+        });
+        let fd = match opened {
+            Ok(fd) => fd,
+            Err(rustix::io::Errno::NOENT) => continue,
+            Err(e) => return Err(refused("clone-busy")(e.into())),
         };
-        let dev = meta.dev();
-        let key = (rustix::fs::major(dev), rustix::fs::minor(dev), meta.ino());
-        if held.contains(&key) {
+        if write_lock_held(&fd).map_err(refused("clone-busy"))? {
             return Err(Refusal::new(
                 "clone-busy",
                 "a package manager is at work: wait until it is done",
@@ -478,6 +637,24 @@ fn check_idle_in(text: &str, paths: &[PathBuf]) -> Result<(), Refusal> {
         }
     }
     Ok(())
+}
+
+/// Whether a write lock on all of the file open as `fd` would conflict with
+/// a lock another open file holds (`F_OFD_GETLK`, which also reports the
+/// fcntl locks of other processes).
+#[allow(unsafe_code)]
+pub fn write_lock_held(fd: &rustix::fd::OwnedFd) -> io::Result<bool> {
+    use std::os::fd::AsRawFd;
+    // SAFETY: `flock` is plain data; zero is a valid value of every field.
+    let mut lock: libc::flock = unsafe { std::mem::zeroed() };
+    lock.l_type = libc::F_WRLCK as libc::c_short;
+    lock.l_whence = libc::SEEK_SET as libc::c_short;
+    // SAFETY: a valid descriptor and a pointer to a `flock` this call fills.
+    let done = unsafe { libc::fcntl(fd.as_raw_fd(), libc::F_OFD_GETLK, &mut lock) };
+    if done < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(lock.l_type != libc::F_UNLCK as libc::c_short)
 }
 
 /// `init --clone` for this program at `origin`, with the `--with`
@@ -503,17 +680,17 @@ pub fn init(origin: &Path, with: &[String]) -> Result<(), Refusal> {
     check_empty(&root)?;
     check_idle()?;
     let init = crate::volume::init_beside(origin)?;
-    let tar = nails_teardown::whole_root::tools::find(None, "tar")
-        .ok_or_else(|| Refusal::new("tools", "no tar"))?;
+    let tar = TAR;
     let list = |path: &str| listing(path).map_err(refused("clone-copy"));
     let plan = plan(&list("/")?, &list("/var")?, &list("/var/lib")?, with);
     let release = rustix::system::uname().release().to_string_lossy().into_owned();
     check_source(Path::new("/"), &release, &plan)?;
     say("copying this system onto the volume");
-    copy(&tar, &create_args(&plan), Path::new("/"), &root).map_err(refused("clone-copy"))?;
+    let list = walk(Path::new("/"), &plan).map_err(refused("clone-source"))?;
+    copy(tar, &list, Path::new("/"), &root).map_err(refused("clone-copy"))?;
     let read = |path: &str| std::fs::read_to_string(root.join(path)).map_err(refused("clone-copy"));
     let accounts = accounts(&read("etc/passwd")?);
-    homes(&tar, &root, &accounts).map_err(refused("clone-copy"))?;
+    homes(tar, &root, &accounts).map_err(refused("clone-copy"))?;
     lock_and_set(&root, &accounts)?;
     install(&root, origin, &init)?;
     check(&root, &init)?;
@@ -537,25 +714,43 @@ fn check_empty(root: &Path) -> Result<(), Refusal> {
     Ok(())
 }
 
-/// Remove every hash from the copy's shadow file, then ask for the new
+/// The copy's files that hold password hashes, in shadow's format: the
+/// hash in the second field.
+pub const HASH_FILES: [&str; 4] = ["etc/shadow", "etc/shadow-", "etc/gshadow", "etc/gshadow-"];
+
+/// Remove every hash from the copy's shadow and gshadow files and their
+/// backups, empty `security/opasswd` (old hashes), then ask for the new
 /// password and set it.
 fn lock_and_set(root: &Path, accounts: &[(String, u32, u32, String)]) -> Result<(), Refusal> {
-    let shadow = root.join("etc/shadow");
-    let text = std::fs::read_to_string(&shadow).map_err(refused("clone-password"))?;
-    std::fs::write(&shadow, without_hashes(&text)).map_err(refused("clone-password"))?;
-    let mut first = ask("password for the copy's accounts: ").map_err(refused("clone-password"))?;
-    let mut again = ask("the same again: ").map_err(refused("clone-password"))?;
-    let result = same_password(&first, &again).and_then(|()| {
-        let names: Vec<String> = accounts.iter().map(|account| account.0.clone()).collect();
-        set_passwords(root, &names, &first).map_err(refused("clone-password"))
-    });
-    wipe(&mut first);
-    wipe(&mut again);
-    result
+    strip_hashes(root).map_err(refused("clone-password"))?;
+    let first = ask("password for the copy's accounts: ").map_err(refused("clone-password"))?;
+    let again = ask("the same again: ").map_err(refused("clone-password"))?;
+    same_password(first.bytes(), again.bytes())?;
+    drop(again);
+    let names: Vec<String> = accounts.iter().map(|account| account.0.clone()).collect();
+    set_passwords(root, &names, &first).map_err(refused("clone-password"))
+}
+
+/// Remove every hash the copy at `root` holds (see [`lock_and_set`]).
+pub fn strip_hashes(root: &Path) -> io::Result<()> {
+    for file in HASH_FILES {
+        let path = root.join(file);
+        match std::fs::read_to_string(&path) {
+            Ok(text) => std::fs::write(&path, without_hashes(&text))?,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e),
+        }
+    }
+    let opasswd = root.join("etc/security/opasswd");
+    match std::fs::OpenOptions::new().write(true).truncate(true).open(&opasswd) {
+        Ok(_) => Ok(()),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(e),
+    }
 }
 
 /// Refuse an empty password, or two answers that differ.
-fn same_password(first: &str, again: &str) -> Result<(), Refusal> {
+fn same_password(first: &[u8], again: &[u8]) -> Result<(), Refusal> {
     if first.is_empty() {
         Err(Refusal::new("clone-password", "an empty password"))
     } else if first != again {
@@ -571,13 +766,25 @@ fn install(root: &Path, origin: &Path, init: &[u8]) -> Result<(), Refusal> {
     let program = std::fs::read(origin).map_err(&write)?;
     let sbin = root.join(crate::init_nixos::SBIN);
     std::fs::create_dir_all(&sbin).map_err(&write)?;
+    // Root's own modes whatever the caller's umask: a directory others may
+    // write would let them replace the hook or add one systemd-shutdown runs.
+    for dir in ["usr/local", crate::init_nixos::SBIN] {
+        open_mode(&root.join(dir)).map_err(&write)?;
+    }
     crate::init_nixos::put_program(&sbin.join("nails-kexec"), &program).map_err(&write)?;
     crate::init_nixos::put_program(&sbin.join("nails-init"), init).map_err(&write)?;
     let hook = PathBuf::from(kernel::FHS_HOOK.trim_start_matches('/'));
     let hook = root.join(hook);
-    std::fs::create_dir_all(hook.parent().unwrap_or(root)).map_err(&write)?;
+    let hooks = hook.parent().unwrap_or(root);
+    std::fs::create_dir_all(hooks).map_err(&write)?;
+    open_mode(hooks).map_err(&write)?;
     crate::init_nixos::put_program(&hook, init).map_err(&write)?;
     crate::init_nixos::put_link(&root.join("nails"), "usr/local/sbin/nails-kexec").map_err(&write)
+}
+
+/// Give the directory at `path` mode 0755.
+fn open_mode(path: &Path) -> io::Result<()> {
+    std::fs::set_permissions(path, std::os::unix::fs::PermissionsExt::from_mode(0o755))
 }
 
 /// What `activate` will ask of the copy.
