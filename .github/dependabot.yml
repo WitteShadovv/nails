@@ -1,7 +1,8 @@
 # Dependency automation for the NAILS workspace.
 #
-# Dependabot keeps seven sources of pinned versions current:
+# Dependabot keeps nine sources of pinned versions current:
 #   - the Cargo workspace (Cargo.toml / Cargo.lock)
+#   - the gui/ and setup/ workspaces (each with its own Cargo.lock)
 #   - the fuzz crate (fuzz/Cargo.toml / fuzz/Cargo.lock)
 #   - the ClusterFuzzLite build image (.clusterfuzzlite/Dockerfile)
 #   - the GitHub Actions in the workflows and composite actions
@@ -113,6 +114,57 @@ updates:
         patterns:
           - "*"
       fuzz-security:
+        applies-to: security-updates
+        patterns:
+          - "*"
+
+  # The gui/ workspace, the window and its toolkit, with its own Cargo.lock.
+  # A bump needs an audit or exemption under gui/supply-chain/ (the vet job).
+  - package-ecosystem: "cargo"
+    target-branch: "next"
+    directory: "/gui"
+    schedule:
+      interval: "monthly"
+    open-pull-requests-limit: 5
+    cooldown:
+      default-days: 7
+    commit-message:
+      prefix: "build"
+      include: "scope"
+    labels:
+      - "dependencies"
+      - "rust"
+    groups:
+      gui:
+        applies-to: version-updates
+        patterns:
+          - "*"
+      gui-security:
+        applies-to: security-updates
+        patterns:
+          - "*"
+
+  # The setup/ workspace, with its own Cargo.lock.
+  - package-ecosystem: "cargo"
+    target-branch: "next"
+    directory: "/setup"
+    schedule:
+      interval: "monthly"
+    open-pull-requests-limit: 5
+    cooldown:
+      default-days: 7
+    commit-message:
+      prefix: "build"
+      include: "scope"
+    labels:
+      - "dependencies"
+      - "rust"
+    groups:
+      setup:
+        applies-to: version-updates
+        patterns:
+          - "*"
+      setup-security:
         applies-to: security-updates
         patterns:
           - "*"
