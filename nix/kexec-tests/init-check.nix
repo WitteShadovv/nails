@@ -8,9 +8,29 @@ let
   check = import ../../nails-kexec/src/init-check.nix;
   module = ../../nails-kexec/src/hidden-module.nix;
   passwords = import ../../nails-kexec/src/init-passwords.nix;
+  jobsModule = import ../../nails-kexec/src/init-jobs.nix;
+  # The configuration as the operator wrote it, and as init extends it: the
+  # jobs it turns off are those the operator's own evaluation lists.
+  # Each case's settings join the operator's and init's modules, as one
+  # configuration.
+  operator = base { };
   eval =
     extra:
-    (import (pkgs.path + "/nixos/lib/eval-config.nix") {
+    operator.extendModules {
+      modules = [
+        extra
+        module
+        (passwords [
+          "op"
+          "root"
+          "svc"
+        ])
+        (jobsModule (check operator).jobsList)
+      ];
+    };
+  base =
+    extra:
+    import (pkgs.path + "/nixos/lib/eval-config.nix") {
       system = null;
       modules = [
         {
@@ -37,25 +57,36 @@ let
             initialPassword = "decoy";
           };
           users.groups.svc = { };
+          # Jobs that run on their own: a backup's timer, a user's timer, a
+          # cron job and at.
+          services.restic.backups.remote = {
+            repository = "sftp:backup@host:/repo";
+            passwordFile = "/etc/restic-pass";
+            paths = [ "/home" ];
+          };
+          systemd.user.timers.sync = {
+            wantedBy = [ "timers.target" ];
+            timerConfig.OnCalendar = "hourly";
+          };
+          services.cron = {
+            enable = true;
+            systemCronJobs = [ "* * * * * root true" ];
+          };
+          services.atd.enable = true;
         }
         extra
       ];
-    }).extendModules
-      {
-        modules = [
-          module
-          (passwords [
-            "op"
-            "root"
-            "svc"
-          ])
-        ];
-      };
+    };
   cases = {
     # mkForce and mkVMOverride lose to the module.
     plain = {
       config = {
-        fileSystems = lib.mkVMOverride { "/data".device = "/dev/sdb"; };
+        fileSystems = lib.mkVMOverride {
+          "/data" = {
+            device = "/dev/sdb";
+            fsType = "ext4";
+          };
+        };
         swapDevices = lib.mkForce [ { device = "/dev/sda3"; } ];
       };
       expected = "end\n";
@@ -119,6 +150,22 @@ let
       };
       expected = "users.users.<name>.hashedPasswordFile\nend\n";
     };
+    # A job that comes back after init turned it off.
+    jobs-back = {
+      config = {
+        services.cron.enable = lib.mkOverride 0 true;
+        services.atd.enable = lib.mkOverride 0 true;
+        systemd.timers.restic-backups-remote.enable = lib.mkOverride 0 true;
+        systemd.user.timers.sync.enable = lib.mkOverride 0 true;
+      };
+      expected = lib.concatMapStrings (row: row + "\n") [
+        "services.atd.enable"
+        "services.cron.enable"
+        "systemd.timers"
+        "systemd.user.timers"
+        "end"
+      ];
+    };
     root-options = {
       config.fileSystems = lib.mkOverride 0 { "/".options = [ "discard" ]; };
       expected = "fileSystems\nend\n";
@@ -143,11 +190,22 @@ let
   # The accounts the check lists: root, the normal user and the user with a
   # password, not a system user without one.
   listed = (check (eval { })).accounts;
+  # The jobs the operator's own configuration runs, as init names them.
+  jobs = (check operator).jobs;
+  jobsNamed = lib.hasInfix "timer restic-backups-remote\n" jobs
+    && lib.hasInfix "user-timer sync\n" jobs
+    && lib.hasInfix "daemon cron\n" jobs
+    && lib.hasInfix "daemon atd\n" jobs
+    && !(lib.hasInfix "daemon fcron" jobs);
 in
 pkgs.runCommandLocal "kexec-init-check" { } ''
   wrong='${lib.concatStringsSep " " (builtins.attrNames wrong)}'
   if [ '${lib.boolToString (listed == "op\nroot\nsvc\n")}' != true ]; then
     echo "init's check lists the accounts wrongly" >&2
+    exit 1
+  fi
+  if [ '${lib.boolToString jobsNamed}' != true ]; then
+    echo "init's check names the jobs wrongly" >&2
     exit 1
   fi
   if [ -n "$wrong" ]; then

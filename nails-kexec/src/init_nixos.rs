@@ -16,20 +16,24 @@
 //!    reads the directory) and adds the module the volume's system needs
 //!    ([`MODULE`]): no boot loader, no initrd, no file system or swap but
 //!    the volume's root, the power-off hook;
-//! 2. the evaluation lists the accounts that log in (root, every normal user
+//! 2. the evaluation of the operator's own configuration lists the jobs that
+//!    would run on their own in the session: every timer, the system's and
+//!    the users', and cron, fcron and at. `init` names each with its reason
+//!    and the module `init-jobs.nix` turns them all off;
+//! 3. the evaluation lists the accounts that log in (root, every normal user
 //!    and every user with a password set), and `init` asks for each one's
 //!    own password ([`crate::password`]): twice, refused when it opens an
 //!    account of the decoy's, and only its hash written to the volume, which
 //!    the module `init-passwords.nix` names as each account's password;
-//! 3. the evaluation lists the settings that differ from the module's
+//! 4. the evaluation lists the settings that differ from the module's
 //!    ([`CHECK`]): every boot loader the configuration knows, the initrd,
 //!    the etc overlay and nixos-init on, the file systems other than the
 //!    volume's root alone, a swap, a specialisation, a boot loader program,
 //!    the hook or the timers' mask changed, or a password not `init`'s. Any
 //!    one refuses;
-//! 4. the build, into the volume's own store, with the profile set
+//! 5. the build, into the volume's own store, with the profile set
 //!    (`nix/var/nix/profiles/system`, the layout `nixos-install` makes);
-//! 5. this program, `nails-init` and the links a first boot needs.
+//! 6. this program, `nails-init` and the links a first boot needs.
 //!
 //! Every path Nix writes lies in the volume. Nix's evaluation copies sources
 //! into its eval store, which is the `--store` unless set: it is set to the
@@ -56,6 +60,9 @@ pub const CHECK: &str = include_str!("init-check.nix");
 
 /// The module of the accounts' passwords, beside the wrapper flake.
 pub const PASSWORDS: &str = include_str!("init-passwords.nix");
+
+/// The module that turns the configuration's jobs off, beside the wrapper.
+pub const JOBS: &str = include_str!("init-jobs.nix");
 
 /// The wrapper flake, with `@DIR@` and `@NAME@` to fill in.
 pub const FLAKE: &str = include_str!("init-flake.nix");
@@ -137,6 +144,71 @@ pub fn options_on(output: &str) -> Result<(), Refusal> {
         ));
     }
     Ok(())
+}
+
+/// The jobs of the operator's configuration that would run on their own in
+/// the session, which the module `init-jobs.nix` turns off.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Jobs {
+    /// The system manager's timers, by unit name without `.timer`.
+    pub timers: Vec<String>,
+    /// The user managers' timers.
+    pub user_timers: Vec<String>,
+    /// cron, fcron and at, those enabled.
+    pub daemons: Vec<String>,
+}
+
+/// Why each kind of job is turned off.
+const TIMER_REASON: &str = "a timer starts its job on its own in the session; a backup or sync job would copy its files to other machines";
+const DAEMON_REASON: &str = "it runs its jobs on its own in the session";
+
+impl Jobs {
+    /// The jobs the check's `jobs` output lists, one per line.
+    pub fn parse(listed: &str) -> Result<Self, Refusal> {
+        let refused = || Refusal::new("init-jobs", "the configuration's jobs could not be read");
+        let unit = |name: &str| {
+            !name.is_empty()
+                && name.bytes().all(|b| b.is_ascii_alphanumeric() || b"._@:-".contains(&b))
+        };
+        let mut jobs = Self::default();
+        for line in listed.lines() {
+            match line.split(' ').collect::<Vec<_>>()[..] {
+                ["timer", name] if unit(name) => jobs.timers.push(name.to_string()),
+                ["user-timer", name] if unit(name) => jobs.user_timers.push(name.to_string()),
+                ["daemon", name @ ("cron" | "fcron" | "atd")] => {
+                    jobs.daemons.push(name.to_string());
+                }
+                _ => return Err(refused()),
+            }
+        }
+        Ok(jobs)
+    }
+
+    /// The Nix value `init-jobs.nix` takes.
+    pub fn nix(&self) -> String {
+        let list = |names: &[String]| {
+            let quoted: Vec<String> = names.iter().map(|name| format!("\"{name}\" ")).collect();
+            format!("[ {}]", quoted.concat())
+        };
+        format!(
+            "{{ timers = {}; userTimers = {}; }}\n",
+            list(&self.timers),
+            list(&self.user_timers)
+        )
+    }
+
+    /// One line per job turned off, with its reason.
+    pub fn said(&self) -> Vec<String> {
+        let timers = self.timers.iter().map(|name| format!("the timer {name}.timer"));
+        let users = self.user_timers.iter().map(|name| format!("the user timer {name}.timer"));
+        let daemons = self.daemons.iter().map(|name| (name.clone(), DAEMON_REASON));
+        timers
+            .chain(users)
+            .map(|what| (what, TIMER_REASON))
+            .chain(daemons)
+            .map(|(what, why)| format!("turned off: {what} ({why})"))
+            .collect()
+    }
 }
 
 /// The store path the build printed last.
@@ -221,6 +293,13 @@ impl Nix {
         args
     }
 
+    /// The arguments of the evaluation that lists the operator's own jobs.
+    pub fn jobs_args(&self) -> Vec<String> {
+        let mut args = self.common("eval");
+        args.extend(["--raw".to_string(), self.attr("jobs")]);
+        args
+    }
+
     /// The arguments of the evaluation that lists the accounts.
     pub fn accounts_args(&self) -> Vec<String> {
         let mut args = self.common("eval");
@@ -270,8 +349,10 @@ pub fn write_wrapper(root: &Path, source: &Source, nix: &Nix) -> Result<(), Refu
     std::fs::write(wrapper.join("module.nix"), MODULE).map_err(write)?;
     std::fs::write(wrapper.join("check.nix"), CHECK).map_err(write)?;
     std::fs::write(wrapper.join("passwords.nix"), PASSWORDS).map_err(write)?;
-    // No account yet: the first evaluation lists them.
+    std::fs::write(wrapper.join("jobs.nix"), JOBS).map_err(write)?;
+    // No account and no job yet: the first evaluations list them.
     std::fs::write(wrapper.join("accounts.nix"), "[ ]\n").map_err(write)?;
+    std::fs::write(wrapper.join("jobs-list.nix"), Jobs::default().nix()).map_err(write)?;
     // The lock of an earlier run pins the configuration as it was then. The
     // check writes a new one, which the build then reads: both see the same.
     match std::fs::remove_file(wrapper.join("flake.lock")) {
@@ -466,6 +547,14 @@ fn init_on(root: &Path, origin: &Path, source: &Source, sys: &System) -> Result<
     let path = sys.path.clone();
     let init = crate::volume::init_beside(origin)?;
     write_wrapper(root, source, &nix)?;
+    say("reading the configuration's jobs");
+    let listed = run(nix.command(&nix.jobs_args(), path.clone()))
+        .map_err(|e| Refusal::new("init-jobs", format!("cannot evaluate: {e}")))?;
+    let jobs = Jobs::parse(&listed)?;
+    for line in jobs.said() {
+        say(&line);
+    }
+    std::fs::write(root.join(WRAPPER).join("jobs-list.nix"), jobs.nix()).map_err(write_failed)?;
     say("reading the configuration's accounts");
     let listed = run(nix.command(&nix.accounts_args(), path.clone()))
         .map_err(|e| Refusal::new("init-password", format!("cannot evaluate: {e}")))?;

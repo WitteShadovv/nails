@@ -46,7 +46,10 @@ fn a_source_is_an_absolute_directory_and_a_name_of_safe_bytes() {
 fn the_wrapper_flake_is_the_template_with_the_source_filled_in() {
     let text = flake(&source());
     assert!(text.contains("inputs.operator.url = \"path:/etc/nixos\";"), "{text}");
-    assert!(text.contains("operator.nixosConfigurations.\"laptop\".extendModules"), "{text}");
+    assert!(text.contains("own = operator.nixosConfigurations.\"laptop\";"), "{text}");
+    assert!(text.contains("configuration = own.extendModules"), "{text}");
+    assert!(text.contains("(import ./jobs.nix (import ./jobs-list.nix))"), "{text}");
+    assert!(text.contains("jobs = (import ./check.nix own).jobs;"), "{text}");
     assert!(text.contains("./module.nix"), "{text}");
     assert!(text.contains("(import ./passwords.nix (import ./accounts.nix))"), "{text}");
     assert!(text.contains("check = import ./check.nix configuration;"), "{text}");
@@ -249,6 +252,7 @@ fn fake(eval_out: &str, with_init: bool) -> Fake {
          {{ echo \"cwd=$(pwd)\"; env | sed 's/^/env:/'; echo \"args=$*\"; }} >> {log}\n\
          case \" $* \" in\n\
          *\"#accounts \"*) printf 'root\\nop\\n' ;;\n\
+         *\"#jobs \"*) printf 'timer restic-backups-remote\\nuser-timer sync\\ndaemon cron\\n' ;;\n\
          *\" eval \"*) [ '{eval_out}' = FAIL ] && {{ echo end; exit 1; }}; printf '{eval_out}' ;;\n\
          *\" build \"*) touch result; echo /nix/store/0123abcd-nixos-system-x ;;\n\
          esac\n",
@@ -308,7 +312,7 @@ fn init_runs_nix_in_the_volume_with_only_the_volume_paths() {
     f.run().unwrap();
     let log = f.log();
     let root = f.root.display().to_string();
-    assert_eq!(log.matches("cwd=").count(), 3, "{log}");
+    assert_eq!(log.matches("cwd=").count(), 4, "{log}");
     for line in log.lines() {
         if let Some(cwd) = line.strip_prefix("cwd=") {
             assert_eq!(cwd, root);
@@ -344,9 +348,9 @@ fn init_runs_nix_in_the_volume_with_only_the_volume_paths() {
         assert!(log.contains(&set), "{set}: {log}");
     }
     // Both runs started without access times.
-    assert_eq!(log.matches("env:ISOLATED=1").count(), 3, "{log}");
+    assert_eq!(log.matches("env:ISOLATED=1").count(), 4, "{log}");
     assert!(log.contains("--no-link"), "{log}");
-    assert_eq!(log.matches("--option auto-allocate-uids true").count(), 3, "{log}");
+    assert_eq!(log.matches("--option auto-allocate-uids true").count(), 4, "{log}");
     assert!(log.find(" eval ").unwrap() < log.find(" build ").unwrap(), "{log}");
     // The volume's settings empty.
     let conf = f.root.join("etc/nails/init-state/conf");
@@ -504,4 +508,40 @@ fn init_refuses_without_the_decoys_shadow() {
     sys.shadow = f.root.join("no-shadow");
     assert_eq!(f.run_on(&sys).unwrap_err().id, "init-password");
     assert!(!f.log().contains(" build "));
+}
+
+#[test]
+fn jobs_are_read_by_kind_and_named_with_their_reason() {
+    let listed = "timer restic-backups-remote\nuser-timer sync\ndaemon cron\ndaemon atd\n";
+    let jobs = Jobs::parse(listed).unwrap();
+    assert_eq!(jobs.timers, ["restic-backups-remote"]);
+    assert_eq!(jobs.user_timers, ["sync"]);
+    assert_eq!(jobs.daemons, ["cron", "atd"]);
+    assert_eq!(
+        jobs.nix(),
+        "{ timers = [ \"restic-backups-remote\" ]; userTimers = [ \"sync\" ]; }\n"
+    );
+    let said = jobs.said();
+    assert_eq!(said.len(), 4);
+    assert!(said[0].starts_with("turned off: the timer restic-backups-remote.timer ("), "{said:?}");
+    assert!(said[1].starts_with("turned off: the user timer sync.timer ("), "{said:?}");
+    assert!(said[2].starts_with("turned off: cron ("), "{said:?}");
+    assert!(said.iter().all(|line| line.ends_with(')')), "{said:?}");
+    assert_eq!(Jobs::parse("").unwrap().nix(), "{ timers = [ ]; userTimers = [ ]; }\n");
+    for bad in
+        ["timer\n", "timer a b\n", "timer a\"b\n", "daemon systemd\n", "cron x\n", "timer ${x}\n"]
+    {
+        assert_eq!(Jobs::parse(bad).unwrap_err().id, "init-jobs", "{bad:?}");
+    }
+}
+
+#[test]
+fn init_names_the_jobs_and_writes_their_list_before_the_check() {
+    let f = fake("end\\n", true);
+    f.run().unwrap();
+    let list = std::fs::read_to_string(f.root.join(WRAPPER).join("jobs-list.nix")).unwrap();
+    assert_eq!(list, "{ timers = [ \"restic-backups-remote\" ]; userTimers = [ \"sync\" ]; }\n");
+    assert_eq!(std::fs::read_to_string(f.root.join(WRAPPER).join("jobs.nix")).unwrap(), JOBS);
+    let log = f.log();
+    assert!(log.find("#jobs").unwrap() < log.find("#optionsOn").unwrap(), "{log}");
 }

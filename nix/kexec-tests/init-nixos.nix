@@ -46,16 +46,21 @@ let
     }
     END
   '';
+  # The operator's configuration, and init's extension of it: the module,
+  # the two accounts' passwords and the jobs its own evaluation lists.
+  own = import (nixpkgs + "/nixos/lib/eval-config.nix") {
+    system = null;
+    modules = [ ./init-operator.nix ];
+  };
   expected =
-    (import (nixpkgs + "/nixos/lib/eval-config.nix") {
-      system = null;
+    (own.extendModules {
       modules = [
-        ./init-operator.nix
         ../../nails-kexec/src/hidden-module.nix
         (import ../../nails-kexec/src/init-passwords.nix [
           "operator"
           "root"
         ])
+        (import ../../nails-kexec/src/init-jobs.nix (import ../../nails-kexec/src/init-check.nix own).jobsList)
       ];
     }).config.system.build.toplevel;
   cache = pkgs.mkBinaryCache { rootPaths = [ expected ]; };
@@ -63,7 +68,10 @@ let
     inherit pkgs nixpkgs layout;
     extra = {
       # The decoy's root password, "${decoyPassword}", which init must refuse.
-      users.users.root.hashedPassword = pkgs.lib.mkForce decoyHash;
+      users.users.root = {
+        hashedPassword = pkgs.lib.mkForce decoyHash;
+        hashedPasswordFile = pkgs.lib.mkForce null;
+      };
       environment.systemPackages = [
         pkgs.nix
         pkgs.e2fsprogs

@@ -50,6 +50,15 @@ CONF = "etc/nails/init-state/conf"
 #: password the cell gives each.
 ACCOUNTS = ("operator", "root")
 HIDDEN_PASSWORD = "hidden-pass"
+#: What ``init`` must say it turned off: the backup's timer and cron.
+TURNED_OFF = (
+    "turned off: the timer restic-backups-marker.timer (",
+    "turned off: cron (",
+)
+#: The markers the jobs would leave, and how long the session waits for
+#: them: past the cron job's minute.
+MARKERS = ("/root/kexec-marker-restic", "/root/kexec-marker-cron")
+MARKER_WAIT = 70
 #: Seconds ``init`` may take.
 INIT_WAIT = 2400
 
@@ -180,6 +189,7 @@ def setup(
         failures.append(f"init ended {status} without done")
     elif named != init.expected:
         failures.append(f"init built {named}, not the host's {init.expected}")
+    failures += [f"init did not say {said!r}" for said in TURNED_OFF if said not in output]
     time.sleep(took)
     machine.succeed("sync")
     boot.window.cut(boot.qmp, DOWN)
@@ -279,6 +289,13 @@ def rows(machine: Any, init: Init) -> list[str]:
             if (status == 0) != opens:
                 said = "the hidden password fails" if opens else "the decoy's opens"
                 failures.append(f"{account}: {said}")
+    time.sleep(MARKER_WAIT)
+    for marker in MARKERS:
+        if machine.execute(f"test -e {marker}")[0] == 0:
+            failures.append(f"a job ran in the session: {marker}")
+    timers = machine.succeed("systemctl list-timers --all --no-legend")
+    if "restic" in timers:
+        failures.append(f"the backup's timer is in the session: {timers}")
     return failures
 
 

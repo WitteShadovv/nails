@@ -82,7 +82,14 @@ caches and the wrapper flake stay in the volume.
 drive that keeps the persistent event log needs its `accept-drive-log` line in
 the volume's settings file (`etc/nails/kexec.conf`) already at setup.
 
-Not yet covered by `init`: the rule for timers and cron jobs, and UPower's critical battery action. The kexec lane's
+`init` turns off every job of the configuration that would run on its own in
+the session, and names each with its reason: every timer, the system's and the
+users', and cron, fcron and at. Inherited backup and sync jobs would copy hidden
+files to other machines. No timer is kept. A configuration that turns one back
+on at a higher priority is refused. `nails-init` also masks `timers.target` and
+the cron daemons at every entry.
+
+Not yet covered by `init`: UPower's critical battery action. The kexec lane's
 init cell (`kexec-init-n1`) runs `init` as root in a test decoy and boots what
 it installed.
 
