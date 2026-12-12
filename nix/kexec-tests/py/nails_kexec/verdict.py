@@ -208,6 +208,43 @@ def judge_power_off(reads: Reads, canaries: Canaries | None) -> Verdict:
     return verdict
 
 
+def judge_crash(
+    reads: Reads, store: str, muted: bool, canaries: Canaries | None
+) -> Verdict:
+    """The verdict of a run that crashes the decoy kernel (SysRq-C) from its
+    decoy-down phase, with pstore muted by an entry or, in the control, not:
+    the phases are the decoy's two and every drive was read in each, the
+    firmware variable store ``store`` took no byte in ``decoy-down`` when
+    muted and took some in the control (the crash wrote its report there, so
+    the row is live), and rules 6 and 7 hold. How QEMU ended is not judged:
+    the crash ends in the kernel's panic, which the harness stops."""
+    verdict = Verdict(errors=list(reads.errors))
+    phases = [DECOY_UP_PHASE, DECOY_DOWN_PHASE]
+    if reads.phases != phases:
+        verdict.errors.append(f"the window had the phases {reads.phases}, not {phases}")
+    for drive in reads.drives:
+        for phase in reads.phases:
+            if (drive, phase) not in reads.ranges:
+                verdict.errors.append(f"{drive}: the {phase} phase was not read")
+    if store not in reads.drives:
+        verdict.errors.append(f"{store}: the variable store is not among the drives")
+    written = reads.ranges.get((store, DECOY_DOWN_PHASE), [])
+    if muted and written:
+        verdict.findings.append(
+            f"{store}: the crash after the mute wrote {_ranges(written)}"
+        )
+    if not muted and not written and (store, DECOY_DOWN_PHASE) in reads.ranges:
+        verdict.errors.append(
+            f"{store}: the control's crash wrote nothing, so the row is not live"
+        )
+    _rule_unmaps(reads, verdict)
+    if canaries is None:
+        verdict.errors.append("no canary scan ran")
+    else:
+        _rule_canaries(canaries, verdict)
+    return verdict
+
+
 def _rule_extent(
     reads: Reads,
     expect: Expect,

@@ -404,3 +404,66 @@ class ScanTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class CrashTest(unittest.TestCase):
+    """The verdict of a run that crashes the decoy kernel after the mute."""
+
+    def reads(self, store: list[tuple[int, int]]) -> Reads:
+        found = Reads(drives=["flow", "pflash1"], phases=["decoy-up", "decoy-down"])
+        found.ranges = {
+            ("flow", "decoy-up"): [(0, 1 << 20)],
+            ("flow", "decoy-down"): [(0, 4096)],
+            ("pflash1", "decoy-up"): [(0, 512)],
+            ("pflash1", "decoy-down"): store,
+        }
+        found.end = None
+        found.unmaps_before = {"flow": (0, 0), "pflash1": (0, 0)}
+        found.unmaps_after = {"flow": (0, 0), "pflash1": (0, 0)}
+        return found
+
+    def canaries(self, *hits: tuple[str, str]) -> verdict.Canaries:
+        drives = frozenset({"flow", "pflash1"})
+        return verdict.Canaries(("tok",), drives, drives, tuple(hits))
+
+    def test_muted_the_store_takes_no_byte_whatever_else_was_written(self) -> None:
+        found = verdict.judge_crash(self.reads([]), "pflash1", True, self.canaries())
+        self.assertTrue(found.passed, found)
+        found = verdict.judge_crash(
+            self.reads([(8192, 1024)]), "pflash1", True, self.canaries()
+        )
+        self.assertEqual(len(found.findings), 1)
+        self.assertIn(
+            "pflash1: the crash after the mute wrote 1024 bytes", found.findings[0]
+        )
+
+    def test_the_control_must_write_the_store(self) -> None:
+        found = verdict.judge_crash(
+            self.reads([(8192, 1024)]), "pflash1", False, self.canaries()
+        )
+        self.assertTrue(found.passed, found)
+        found = verdict.judge_crash(self.reads([]), "pflash1", False, self.canaries())
+        self.assertEqual(found.findings, [])
+        self.assertIn("not live", found.errors[0])
+
+    def test_phases_store_unmaps_and_canaries_are_held(self) -> None:
+        reads = self.reads([])
+        del reads.ranges[("pflash1", "decoy-down")]
+        found = verdict.judge_crash(reads, "pflash1", False, self.canaries())
+        self.assertEqual(found.errors, ["pflash1: the decoy-down phase was not read"])
+        reads = self.reads([])
+        reads.phases = ["decoy-up", "decoy-down", "strict"]
+        found = verdict.judge_crash(reads, "pflash1", True, self.canaries())
+        self.assertIn("the window had the phases", found.errors[0])
+        found = verdict.judge_crash(self.reads([]), "vars", True, self.canaries())
+        self.assertIn("vars: the variable store is not among the drives", found.errors)
+        reads = self.reads([])
+        reads.unmaps_after = {"flow": (1, 512), "pflash1": (0, 0)}
+        found = verdict.judge_crash(reads, "pflash1", True, self.canaries())
+        self.assertIn("unmap operations and bytes went from", found.findings[0])
+        found = verdict.judge_crash(
+            self.reads([]), "pflash1", True, self.canaries(("tok", "flow"))
+        )
+        self.assertFalse(found.passed)
+        found = verdict.judge_crash(self.reads([]), "pflash1", True, None)
+        self.assertEqual(found.errors, ["no canary scan ran"])
