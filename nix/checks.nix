@@ -381,6 +381,8 @@ in
       ./e2e-tests/py
       ../nails-fence/tests/fixtures/nails.conf
       ../nails-fence/tests/fixtures/crypt-params.txt
+      ../nails-kexec/tests/fixtures/entry.conf
+      ../nails-kexec/tests/fixtures/entry-inputs.txt
       ../pyproject.toml
     ];
     tools = [

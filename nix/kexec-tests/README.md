@@ -55,6 +55,15 @@ python3 -m ci.kexec run kexec-fence-f1   # with the strict retry rule
 - An end (`kexec-fence-e*`) reaches the hidden system and ends it one way,
   which QEMU must see as a power-off.
 
+Each cell's configuration (`py/nails_kexec/conf.py`) is the one the entry
+writes for the same volume: the range starts at the volume's data offset in
+its partition and is the bottom layer's length, that layer's offset is 0,
+its match bytes are the data area's first 4 KiB, and of its optional words
+only those the entry keeps stay. A golden test holds the two together:
+`nails-kexec/tests/fixtures/entry.conf` is what nails-kexec's composition
+and nails-fence's writer give for the inputs beside it (`entry-inputs.txt`),
+and the harness's writer must give the same bytes (`test_conf.py`).
+
 | Cell | Kernel | Drives and stack | What it shows |
 |---|---|---|---|
 | F1 | LTS | a LUKS2 hidden partition on virtio-blk beside decoy partitions | the same-disk layout, the module words' and the posture's rows, the breach at both ends of the data area |

@@ -5,8 +5,9 @@
 # KVM): cryptsetup formats it with the test volume key, the hidden system's
 # ext4 image is written through the mapping and grown to fill it, and the
 # mapping's own table line (dmsetup table --showkeys) is kept for the cell's
-# configuration, together with the volume's first 4 KiB. The build fails
-# unless the table carries the test key and the layout's data offset.
+# configuration, together with the first 4 KiB of its data area, where the
+# entry's range starts. The build fails unless the table carries the test
+# key and the layout's data offset.
 #
 # The test volume key is the 64 bytes 0x00 to 0x3f: a public test key,
 # never a secret. Its keyslot passphrase is "kexec-harness-test".
@@ -117,7 +118,13 @@ let
           '';
           postVM = ''
             cp xchg/crypt $out/crypt
-            ${qemuImg} dd -f qcow2 -O raw bs=4096 count=1 if=$out/volume.qcow2 of=first.raw
+            # The range's first 4 KiB: the entry's range starts at the data
+            # offset, past the volume's header. qemu-img dd counts the
+            # skipped blocks in its count.
+            ${qemuImg} dd -f qcow2 -O raw bs=4096 \
+              skip=${toString (layout.stacks.${stack}.offset / 8)} \
+              count=${toString (layout.stacks.${stack}.offset / 8 + 1)} \
+              if=$out/volume.qcow2 of=first.raw
             od -An -v -tx1 < first.raw | tr -d ' \n' > $out/first.hex
             test "$(stat -c %s first.raw)" = 4096
           '';
