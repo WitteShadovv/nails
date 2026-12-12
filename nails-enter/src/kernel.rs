@@ -18,8 +18,12 @@
 //!
 //! A decoy kernel under lockdown loads only an image it trusts, so then the
 //! entry boots the decoy's own running kernel, read through a detached
-//! `noatime` view and matched to `/proc/version`; the volume's system keeps
-//! its own init. Without the lockdown file the dry-run load still decides.
+//! `noatime` view and matched to `/proc/version` and `uname`; the volume's
+//! system keeps its own init and must have that release's modules. A
+//! separate `/boot` is read, an automount point there is refused, never
+//! mounted. Without the lockdown file the kernel has no lockdown only where
+//! securityfs is mounted; a kernel without securityfs is refused
+//! (`kernel-lockdown`), since nothing tells.
 
 use crate::{Refusal, memfd};
 use rustix::fd::{BorrowedFd, OwnedFd};
@@ -140,7 +144,9 @@ pub fn is_automount(f_type: i64) -> bool {
 /// (which mounts nothing), refused when it is an automount point, and the
 /// image is opened beneath it on its own mount.
 pub fn open_boot(view: BorrowedFd<'_>, name: &str, flags: OFlags) -> io::Result<OwnedFd> {
-    let path = OFlags::PATH | OFlags::NOFOLLOW | OFlags::DIRECTORY | OFlags::CLOEXEC;
+    // No O_DIRECTORY: it makes the lookup of `boot` a directory lookup,
+    // which fires an idle automount (measured on 6.12: 40 requests).
+    let path = OFlags::PATH | OFlags::NOFOLLOW | OFlags::CLOEXEC;
     let boot = rustix::fs::openat(view, "boot", path, Mode::empty())?;
     #[allow(clippy::useless_conversion)]
     let f_type = i64::from(rustix::fs::fstatfs(&boot)?.f_type);
@@ -184,14 +190,14 @@ pub fn decoy_kernel(
                         format!("the running kernel {release} has no image in boot or {tree}");
                     return Err(Refusal::new("kernel-none", text));
                 }
-                Err(e) => return Err(unreadable(&path, &e)),
+                Err(e) => return Err(unreadable_running(&path, &e)),
             }
         }
-        Err(e) => return Err(unreadable(&format!("boot/{boot}"), &e)),
+        Err(e) => return Err(unreadable_running(&format!("boot/{boot}"), &e)),
     };
-    let image = load_fd(file, &path, release)?;
+    let image = load_fd(file, &path, release, unreadable_running)?;
     let mut head = vec![0; HEAD];
-    let read = read_head(&image, &mut head).map_err(|e| unreadable(&path, &e))?;
+    let read = read_head(&image, &mut head).map_err(|e| unreadable_running(&path, &e))?;
     head.truncate(read);
     if !version_of(&head).is_some_and(|header| same_build(&header, release, version, proc)) {
         let text = format!("{path} is not the build of the running kernel");
@@ -231,6 +237,11 @@ pub fn volume_fits(root: BorrowedFd<'_>, release: &str) -> Result<String, Refusa
 
 fn unreadable(what: &str, error: &io::Error) -> Refusal {
     Refusal::new("kernel-unreadable", format!("cannot read {what} in the volume: {error}"))
+}
+
+fn unreadable_running(what: &str, error: &io::Error) -> Refusal {
+    let text = format!("cannot read the running kernel's {what}: {error}");
+    Refusal::new("kernel-unreadable", text)
 }
 
 /// The kernel of the system profile in the volume open as `root`: its
@@ -407,11 +418,16 @@ fn runs(text: &str) -> Vec<&str> {
 fn load_checked(root: BorrowedFd<'_>, path: &str, release: &str) -> Result<File, Refusal> {
     let flags = OFlags::RDONLY | OFlags::NONBLOCK;
     let image = open_in(root, path, flags).map_err(|e| unreadable(path, &e))?;
-    load_fd(image, path, release)
+    load_fd(image, path, release, unreadable)
 }
 
 /// [`load_checked`] for the image open as `image`.
-fn load_fd(image: OwnedFd, path: &str, release: &str) -> Result<File, Refusal> {
+fn load_fd(
+    image: OwnedFd,
+    path: &str,
+    release: &str,
+    unreadable: fn(&str, &io::Error) -> Refusal,
+) -> Result<File, Refusal> {
     let stat = rustix::fs::fstat(&image).map_err(|e| unreadable(path, &e.into()))?;
     if stat.st_mode & libc::S_IFMT != libc::S_IFREG {
         let error = io::Error::new(io::ErrorKind::InvalidInput, "not a regular file");
