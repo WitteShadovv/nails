@@ -198,7 +198,11 @@ be missing is one that cannot exist, such as `/nonexistent/root`, never a real
 device name like `/dev/root` or `/dev/sda`. Runners differ: `/dev/root` exists
 on GitHub's runners and not on the build servers, so such a test passes on one
 and fails on the other. A test that needs a real device belongs in tier (a) or
-(c).
+(c). `just host-free` enforces this for the unit tests (`--lib`): it runs each
+test binary under bwrap with a fresh minimal `/dev`, a fresh `/proc`, an empty
+`/home` and `/tmp`, the rest of `/` read-only and no network, and CI's first
+shuffle job runs it (report-only until the `sleep_guard` tests pass under
+bwrap on the hosted runner).
 
 And for every test: **assert the effect, not the call.** Check the state file,
 the bytes in the upper, the mount table after the entry. A recorded operation
