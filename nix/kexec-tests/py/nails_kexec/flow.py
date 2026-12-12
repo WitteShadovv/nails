@@ -196,6 +196,10 @@ def start_command(
         "-smp",
         "2",
         "-nodefaults",
+        # An IOMMU, as activate refuses a decoy without one (iommu-off).
+        # Interrupt remapping stays off: with KVM it needs a split irqchip.
+        "-device",
+        "intel-iommu,intremap=off",
         "-action",
         "shutdown=pause",
         "-drive",

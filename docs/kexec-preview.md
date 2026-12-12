@@ -116,6 +116,16 @@ shell ends. Right after the answer, while the volume is still open, and once
 more after the close, before the keys are formed, it asks logind again for a
 program that blocks a shutdown and for a shutdown or a sleep that is under way.
 
+`activate` also refuses a decoy that runs without a working IOMMU (`iommu-off`):
+when `/sys/class/iommu` lists no unit, or when the IOMMU group of the graphics
+function, an xHCI USB controller or the controller of the volume's disk is not
+translated (its `/sys/kernel/iommu_groups/*/type` is not `DMA` or `DMA-FQ`, as
+under `iommu=pt`), or when any of this cannot be read. A device that keeps
+writing across the restart would otherwise reach the new system's memory. The
+fix: turn on VT-d (on AMD, the IOMMU) in the firmware's settings, add
+`intel_iommu=on` to the kernel command line, and do not use `iommu=pt` or
+`iommu.passthrough=1`.
+
 Start `activate` from a login on a console or over ssh, or from a terminal
 window that runs in a scope of its own. `activate` refuses to run in a systemd
 service, which stops when its terminal closes or its shell ends: under
