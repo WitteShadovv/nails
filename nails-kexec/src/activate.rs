@@ -14,7 +14,7 @@ use nails_core::{RealFilesystem, RuntimeEnv, TargetUser};
 use nails_enter::guard::Seen;
 use nails_enter::modules::{self, Found, Index};
 use nails_enter::{
-    close, crashlog, drive, initrd, iommu, kernel, load, logind, memfd, netdma, stack,
+    close, crashlog, drive, gpu, initrd, iommu, kernel, load, logind, memfd, netdma, stack,
 };
 use nails_fence::conf::{self, Conf};
 use nails_fence::providers::{self, Provider};
@@ -514,6 +514,7 @@ fn enter(origin: &Path, wanted: Option<&str>) -> Result<Ended, Refusal> {
     let root = File::from(kernel::open_root(&volume.root).map_err(unreadable("the volume"))?);
     check_drive(&sys, stack.disk, &root)?;
     iommu::check(&sys.root, &sys.dir(stack.disk).map_err(unreadable("the disk's devices"))?)?;
+    gpu::check(&sys.root)?;
     kernel::check_lockdown(read_opt("/sys/kernel/security/lockdown")?.as_deref())?;
     let (k, start) = kernel::volume_kernel(root.as_fd(), wanted)?;
     let hook = kernel::hook_of(&start);
