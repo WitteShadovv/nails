@@ -379,13 +379,31 @@ pub fn watch(w: &impl Watch) -> Result<(), Alarm> {
         }
         if pinging && w.notify("WATCHDOG=1").is_err() {
             // Once systemd has handed over to systemd-shutdown nobody reads
-            // the socket; sampling goes on until its SIGTERM.
-            if !shutting_down(w) {
+            // the socket; sampling goes on until its SIGTERM. The kernel
+            // closes the socket before it renames PID 1 in the same exec,
+            // so the name may follow the failed ping by a moment.
+            if !becomes_shutdown(w) {
                 return Err(Alarm::Unread);
             }
             pinging = false;
         }
     }
+}
+
+/// How long a failed ping waits for PID 1's name to turn to
+/// systemd-shutdown's.
+pub const HAND_OVER: Duration = Duration::from_millis(500);
+
+/// Whether PID 1 is, or within [`HAND_OVER`] becomes, systemd-shutdown.
+fn becomes_shutdown(w: &impl Watch) -> bool {
+    let pause = Duration::from_millis(10);
+    for _ in 0..HAND_OVER.as_millis() / pause.as_millis() {
+        if shutting_down(w) {
+            return true;
+        }
+        std::thread::sleep(pause);
+    }
+    shutting_down(w)
 }
 
 /// Whether PID 1 is systemd-shutdown, by `/proc/1/comm`. A name that cannot
