@@ -2,6 +2,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 use super::*;
+use rustix::fd::AsFd;
+
+fn root(dir: &tempfile::TempDir) -> File {
+    File::open(dir.path()).unwrap()
+}
 
 fn key(entered: &str) -> Key {
     Key { running: "6.12.41".into(), entered: entered.into(), firmware: "1.31.0".into() }
@@ -67,20 +72,65 @@ fn a_key_is_known_only_when_an_entry_on_it_arrived() {
 #[test]
 fn an_attempt_is_appended_and_read_back() {
     let dir = tempfile::tempdir().unwrap();
-    assert_eq!(read(dir.path()).unwrap(), "");
-    attempt(dir.path(), &key("6.18.2")).unwrap();
-    attempt(dir.path(), &key("6.19.0")).unwrap();
-    let text = read(dir.path()).unwrap();
+    let r = root(&dir);
+    assert_eq!(read(r.as_fd()).unwrap(), "");
+    attempt(r.as_fd(), "", &key("6.18.2")).unwrap();
+    let past = read(r.as_fd()).unwrap();
+    attempt(r.as_fd(), &past, &key("6.19.0")).unwrap();
+    let text = read(r.as_fd()).unwrap();
     assert_eq!(text, format!("{}{}", attempted("6.18.2"), attempted("6.19.0")));
     assert_eq!(last(&text), Last::Unknown);
+    let mode = std::fs::metadata(dir.path().join(PATH)).unwrap().permissions();
+    assert_eq!(std::os::unix::fs::PermissionsExt::mode(&mode) & 0o777, 0o600);
+}
+
+#[test]
+fn a_torn_last_line_does_not_swallow_the_next_attempt() {
+    let dir = tempfile::tempdir().unwrap();
+    let r = root(&dir);
+    attempt(r.as_fd(), "", &key("6.18.2")).unwrap();
+    let path = dir.path().join(PATH);
+    let mut torn = std::fs::read_to_string(&path).unwrap();
+    torn.push_str("arrived display=1 wi");
+    std::fs::write(&path, &torn).unwrap();
+    attempt(r.as_fd(), &torn, &key("6.19.0")).unwrap();
+    let text = read(r.as_fd()).unwrap();
+    assert_eq!(last(&text), Last::Unknown);
+    assert!(text.ends_with(&format!("wi\n{}", attempted("6.19.0"))), "{text}");
+}
+
+#[test]
+fn links_on_the_volume_never_lead_out_of_it() {
+    let outside = tempfile::tempdir().unwrap();
+    // var/lib/entry an absolute link: it resolves inside the volume.
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join("var/lib")).unwrap();
+    std::os::unix::fs::symlink(outside.path(), dir.path().join("var/lib/entry")).unwrap();
+    let r = root(&dir);
+    assert!(attempt(r.as_fd(), "", &key("6.18.2")).is_err());
+    assert!(std::fs::read_dir(outside.path()).unwrap().next().is_none());
+    // The journal an absolute link to a file outside: refused, read or written.
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join("var/lib/entry")).unwrap();
+    let target = outside.path().join("journal");
+    std::fs::write(&target, "attempted running=x entered=y firmware=z\n").unwrap();
+    std::os::unix::fs::symlink(&target, dir.path().join(PATH)).unwrap();
+    let r = root(&dir);
+    assert!(read(r.as_fd()).is_err());
+    assert!(attempt(r.as_fd(), "", &key("6.18.2")).is_err());
+    assert_eq!(
+        std::fs::read_to_string(&target).unwrap(),
+        "attempted running=x entered=y firmware=z\n"
+    );
 }
 
 #[test]
 fn a_journal_that_cannot_be_read_is_an_error() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::create_dir_all(dir.path().join(PATH)).unwrap();
-    assert!(read(dir.path()).is_err());
-    assert!(attempt(dir.path(), &key("6.18.2")).is_err());
+    let r = root(&dir);
+    assert!(read(r.as_fd()).is_err());
+    assert!(attempt(r.as_fd(), "", &key("6.18.2")).is_err());
 }
 
 #[test]

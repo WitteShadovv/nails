@@ -38,7 +38,9 @@ fn main() -> ExitCode {
                 Refusal::new("copy", format!("cannot read this program's file: {e}"))
             })?;
             let volume = volume::of_program(&origin)?;
-            let text = nails_kexec::journal::read(&volume.root).map_err(|e| {
+            let root = nails_enter::kernel::open_root(&volume.root)
+                .map_err(|e| Refusal::new("unreadable", format!("cannot open the volume: {e}")))?;
+            let text = nails_kexec::journal::read(rustix::fd::AsFd::as_fd(&root)).map_err(|e| {
                 Refusal::new("unreadable", format!("cannot read the entry journal: {e}"))
             })?;
             let loaded = load::loaded(Path::new(load::KEXEC_LOADED)).map_err(|e| {
