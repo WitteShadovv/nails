@@ -26,6 +26,7 @@ import sys
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 
+from ci import kexec_distro
 from ci.e2e import run
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -53,13 +54,18 @@ class PlanError(Exception):
 
 
 def cells(path: Path = CELLS_JSON) -> list[str]:
-    """The names of the lane's built cells, sorted: every cell, stop, end and
-    flow of ``cells.json`` but a stop marked pending."""
+    """The names of the lane's cells, sorted: every cell, stop, end and
+    flow of ``cells.json`` but a stop marked pending, and with the lane's
+    own file the distribution cells."""
     lane = json.loads(path.read_text(encoding="utf-8"))
     names = (
         list(lane["cells"]) + list(lane.get("ends", {})) + list(lane.get("flows", {}))
     )
     names += [n for n, raw in lane.get("stops", {}).items() if not raw.get("pending")]
+    if path == CELLS_JSON:
+        # The distribution cells run on the runner, not as a Nix build
+        # (ci/kexec_distro.py).
+        names += list(kexec_distro.DISTROS)
     return sorted(names)
 
 
@@ -99,8 +105,12 @@ def shards(
 ) -> list[list[str]]:
     """``selected`` dealt over as few jobs as hold at most ``per_job`` cells
     each, heaviest first onto the lightest job, every cell in exactly one."""
+    # A distribution cell boots its own cloud image on the runner
+    # (ci/kexec_distro.py): one job each.
+    alone = [[cell] for cell in selected if cell.startswith("kexec-clone-")]
+    selected = [cell for cell in selected if not cell.startswith("kexec-clone-")]
     if not selected:
-        return []
+        return alone
     count = -(-len(selected) // per_job)
     jobs: list[list[str]] = [[] for _ in range(count)]
     loads = [0] * count
@@ -109,7 +119,7 @@ def shards(
         i = min(open_jobs, key=lambda j: (loads[j], j))
         jobs[i].append(cell)
         loads[i] += _weight(cell)
-    return [sorted(job) for job in jobs]
+    return [sorted(job) for job in jobs] + alone
 
 
 def matrix(selected: Sequence[str]) -> dict[str, list[dict[str, str]]]:
