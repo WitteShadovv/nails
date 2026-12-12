@@ -117,7 +117,10 @@ Every password hash of the copy's `shadow` and `gshadow` and of their backups
 (`shadow-`, `gshadow-`) is removed and `security/opasswd` emptied, so no password
 of the system opens the copy. One new password, asked twice without echo
 (Ctrl+C cancels), is set for root and every normal account with `chpasswd -c
-YESCRYPT --root`, which hashes it itself: no PAM runs, so even with the kernel's
+<method> --root` with the copy's `ENCRYPT_METHOD` from its `login.defs`
+(yescrypt, SHA-512 or SHA-256; anything else refuses), so the copy hashes the
+way its distribution's tools do. chpasswd hashes it itself and runs in the
+caller's own SELinux domain: no PAM runs, so even with the kernel's
 audit on no record of a password change reaches the system. The password is held
 in one fixed buffer of this program's locked memory and wiped after use. Root
 gets it even where the system's root account is locked; an account whose home is
