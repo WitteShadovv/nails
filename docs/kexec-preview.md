@@ -179,10 +179,20 @@ does nothing.
   front, and with signals at its question, where the interrupt key must cancel
   and the quit key and the terminal's hangup and stop keys must do nothing; and
   its guard must leave within 15 s of the reboot call, at the shutdown's
-  SIGTERM. The cell `kexec-flow-p1` ends two boots in the decoy's own
+  SIGTERM. The cell `kexec-flow-p1` ends boots in the decoy's own
   power-off: `activate` killed right after the final load, where the guard
   powers off, and logind's refusal after the load, where `activate` powers off
-  within ten seconds with nothing printed first.
+  within ten seconds with nothing printed first. In the same cell a reboot
+  load limit (`kexec_load_limit_reboot` set to 2) must refuse the entry, and a
+  kernel left loaded with no guard (made with kexec-tools) must refuse it and
+  name `activate --cancel`, which then powers off within ten seconds. Two
+  more of its boots crash the decoy kernel with SysRq-C while efi_pstore is
+  registered: without the entry's mute the crash writes into the firmware's
+  variable store, which shows the row is live, and after a declined entry's
+  mute it must write nothing there. The cell `kexec-flow-n1` runs the entry
+  with an NVMe drive beside the virtio hidden disk: after the decoy's shutdown
+  notification to that drive, QEMU's trace must show no admin command and no
+  controller disable.
 - Two endings stay with the unit tests of `nails-kexec`, since the harness
   cannot place them without a hook in the binary or a race: a signal during the
   close or between the load and the reboot call (the close takes under a tenth

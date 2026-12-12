@@ -76,7 +76,7 @@ from typing import Any
 
 from nails_e2e import blockwrites
 
-from . import bitmaps, handover, session, verdict
+from . import bitmaps, handover, nvme, session, verdict
 from .layout import load as load_layout
 
 #: The hold the decoy's systemd-shutdown prints for a kexec, and the answer.
@@ -91,6 +91,9 @@ ACTIVATE = f"{MNT}/usr/local/sbin/nails-kexec activate"
 #: The flow disk's drive id, and the firmware's variable store's.
 DISK = "flow"
 VARS = "pflash1"
+#: The drive id of an NVMe cell's empty NVMe drive of the decoy, and its size.
+NVME = "nvme0"
+NVME_SIZE = "1G"
 #: Seconds the decoy has to reach the hold, and the session its power-off.
 HOLD_WAIT = 300
 POWER_OFF = 300
@@ -122,6 +125,16 @@ KILLED_LINE = re.compile(re.escape(KILLED) + r" (\d+) ?(\S*)")
 #: Seconds from the kill to the guard's power-off at most: its thirty
 #: seconds from its start, then its looks and the sync.
 GUARD_OFF = 50
+#: The reboot load limit the limit row sets: the kernel lets it only go
+#: down, and any value but -1 must refuse the entry.
+LOAD_LIMIT = 2
+#: What the console shows of the decoy kernel's panic, and the seconds the
+#: crash rows wait for it, and then for QEMU to pause at the panic's restart.
+PANIC_LINE = "Kernel panic - not syncing"
+#: efi_pstore's switch, where its kernel has one.
+EFI_PSTORE_DISABLE = "/sys/module/efi_pstore/parameters/pstore_disable"
+PANIC_WAIT = 120
+PANIC_SETTLE = 20
 #: Seconds from the answer to ``activate``'s own power-off at most. The
 #: guard, started after the answer, powers off no earlier than thirty seconds
 #: after its start, so a power-off within these seconds is ``activate``'s.
@@ -149,6 +162,7 @@ class Inputs:
     session: bool = False
     ssh_key: str = ""
     off: bool = False
+    nvme: bool = False
 
     @classmethod
     def load(cls, path: Path) -> Inputs:
@@ -167,6 +181,7 @@ class Inputs:
             bool(raw.get("session", False)),
             str(raw.get("ssh_key", "")),
             bool(raw.get("off", False)),
+            bool(raw.get("nvme", False)),
         )
 
 
@@ -177,11 +192,16 @@ def start_command(
     port: int | None,
     trace: Path | None,
     paused: bool = True,
+    nvme_disk: Path | None = None,
+    crash: bool = False,
 ) -> str:
     """The QEMU command of one boot: OVMF with its own variable store, the
-    flow disk on virtio-blk, an e1000e on user networking (with a forwarded
-    port for the traffic), QEMU's trace of the card when asked, paused at the
-    first instruction for the store's bitmap, and paused at the power-off."""
+    flow disk on virtio-blk, an empty NVMe drive of the decoy when given, an
+    e1000e on user networking (with a forwarded port for the traffic), QEMU's
+    trace of the card and of the NVMe drive when asked, paused at the first
+    instruction for the store's bitmap, and paused at the power-off. A crash
+    row's boot also pauses at a reset, so that the panic's restart does not
+    boot the firmware again into the judged phase."""
     net = "user,id=net0"
     if port is not None:
         net += f",hostfwd=tcp:127.0.0.1:{port}-:{TRAFFIC_PORT}"
@@ -211,12 +231,24 @@ def start_command(
         "-device",
         "e1000e,netdev=net0",
     ]
+    if nvme_disk is not None:
+        argv += [
+            "-drive",
+            f"file={nvme_disk},if=none,id={NVME},format=qcow2,discard=unmap",
+            "-device",
+            f"nvme,drive={NVME},serial=kexec-decoy-nvme",
+        ]
+    if crash:
+        argv += ["-action", "reboot=shutdown"]
     if paused:
         argv.append("-S")
     if trace is not None:
         # QEMU's log backend writes the trace to the log file.
         argv += ["-D", str(trace)]
-        for event in handover.EVENTS:
+        events: tuple[str, ...] = handover.EVENTS if inputs.traffic else ()
+        if nvme_disk is not None:
+            events += nvme.EVENTS
+        for event in events:
             argv += ["-trace", event]
     return shlex.join(argv)
 
@@ -230,6 +262,7 @@ class Boot:
     window: bitmaps.Window
     machine: Any
     qmp: Any
+    nvme_disk: Path | None = None
 
 
 def _boot(
@@ -240,6 +273,7 @@ def _boot(
     log: Callable[[str], None],
     port: int | None = None,
     trace: Path | None = None,
+    crash: bool = False,
 ) -> Boot:
     disk = work / f"{name}.qcow2"
     variables = work / f"{name}-vars.fd"
@@ -252,13 +286,23 @@ def _boot(
     variables.chmod(0o600)
     window = bitmaps.Window(inputs.qemu_img, log)
     images = [bitmaps.Image(DISK, disk, "qcow2"), bitmaps.Image(VARS, variables, "raw")]
+    nvme_disk = None
+    if inputs.nvme:
+        nvme_disk = work / f"{name}-nvme.qcow2"
+        subprocess.run(
+            [inputs.qemu_img, "create", "-q", "-f", "qcow2", str(nvme_disk), NVME_SIZE],
+            check=True,
+        )
+        images.append(bitmaps.Image(NVME, nvme_disk, "qcow2"))
     window.prepare(images, first=verdict.DECOY_UP_PHASE)
-    command = start_command(inputs, disk, variables, port, trace)
+    command = start_command(
+        inputs, disk, variables, port, trace, nvme_disk=nvme_disk, crash=crash
+    )
     machine = create_machine(command, name=name)
     machine.start()
     qmp = bitmaps.DriverQmp(machine)
     window.start(qmp)
-    return Boot(disk, variables, window, machine, qmp)
+    return Boot(disk, variables, window, machine, qmp, nvme_disk)
 
 
 def _quit(boot: Boot) -> None:
@@ -421,6 +465,8 @@ def _items(inputs: Inputs, boot: Boot, reads: bitmaps.Reads, work: Path) -> set[
         raw.unlink()
     if reads.ranges.get((VARS, verdict.DECOY_DOWN_PHASE)):
         items.add("the variable store")
+    if reads.ranges.get((NVME, verdict.DECOY_DOWN_PHASE)):
+        items.add("the NVMe drive")
     return items
 
 
@@ -585,6 +631,18 @@ def _wait_for_reset(trace: Path, timeout: float = 180.0) -> handover.Handover:
         time.sleep(1)
 
 
+def _wait_for_nvme(trace: Path, timeout: float = 180.0) -> nvme.After:
+    """What the NVMe trace shows once the decoy kernel the control's kexec
+    booted sent the drive an admin command after the shutdown notification,
+    or when ``timeout`` ran out."""
+    end = time.monotonic() + timeout
+    while True:
+        seen = nvme.count(trace.read_text(errors="replace").splitlines())
+        if seen.admin or time.monotonic() > end:
+            return seen
+        time.sleep(1)
+
+
 def _free_port() -> int:
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
@@ -611,6 +669,7 @@ class Control:
     handover: handover.Handover | None
     shutdown: session.Shutdown | None
     failures: list[str]
+    nvme: nvme.After | None = None
 
 
 def control(
@@ -622,7 +681,7 @@ def control(
     """The control run."""
     layout = load_layout(Path(inputs.layout))
     port = _free_port() if inputs.traffic else None
-    trace = work / "control.trace" if inputs.traffic else None
+    trace = work / "control.trace" if inputs.traffic or inputs.nvme else None
     boot = _boot(create_machine, inputs, work, "control", log, port, trace)
     machine = boot.machine
     _open(machine, layout)
@@ -646,6 +705,7 @@ def control(
     else:
         machine.execute("(sleep 1; systemctl kexec) </dev/null >/dev/null 2>&1 &")
     seen = None
+    drive = None
     if port is not None and trace is not None:
         # The decoy's own kernel starts the card again; wait for its first
         # reset in the trace rather than for the decoy, which a stale write
@@ -655,6 +715,9 @@ def control(
             seen = _wait_for_reset(trace)
     else:
         _at_hold(boot, verdict.STRICT_PHASE)
+    if inputs.nvme and trace is not None:
+        # The decoy's own kernel starts the NVMe drive again: the trace is live.
+        drive = _wait_for_nvme(trace)
     boot.qmp.send("stop")
     reads = boot.window.finish(boot.qmp)
     _quit(boot)
@@ -662,7 +725,9 @@ def control(
     if reads.errors:
         raise FlowError("the control's window: " + "; ".join(reads.errors))
     shutdown = _shutdown(boot, failures, "control") if inputs.session else None
-    return Control(_items(inputs, boot, reads, work), seen, shutdown, failures)
+    if drive is not None:
+        failures += nvme.judge_control(drive)
+    return Control(_items(inputs, boot, reads, work), seen, shutdown, failures, drive)
 
 
 def run(
@@ -686,12 +751,14 @@ def run(
         log(f"{said} the control's handover: {control_handover}")
     if ran.shutdown is not None:
         log(f"{said} the control's shutdown: {_said(ran.shutdown)}")
+    if ran.nvme is not None:
+        log(f"{said} the control's NVMe drive after the notification: {ran.nvme}")
     failures: list[str] = list(ran.failures)
     if control_handover is not None and control_handover.stale_writes == 0:
         failures.append("the control's trace shows no stale receive write: not live")
     token = f"kexec-canary-{secrets.token_hex(16)}"
     port = _free_port() if inputs.traffic else None
-    trace = work / "entry.trace" if inputs.traffic else None
+    trace = work / "entry.trace" if inputs.traffic or inputs.nvme else None
     boot = _boot(create_machine, inputs, work, "entry", log, port, trace)
     machine = boot.machine
     try:
@@ -747,10 +814,14 @@ def run(
     reads = boot.window.finish(boot.qmp)
     _quit(boot)
     boot.window.closed()
-    if trace is not None:
+    if trace is not None and inputs.traffic:
         seen = handover.count(trace.read_text(errors="replace").splitlines())
         log(f"{said} the entry's handover: {seen}")
         failures += handover.judge(seen)
+    if trace is not None and inputs.nvme:
+        after = nvme.count(trace.read_text(errors="replace").splitlines())
+        log(f"{said} the entry's NVMe drive after the notification: {after}")
+        failures += nvme.judge(after)
     items = _items(inputs, boot, reads, work)
     log(f"{said} the entry's decoy-down items: {sorted(items)}")
     failures += _guard_time(boot, log, said)
@@ -789,10 +860,14 @@ def run_off(
     rows: tuple[tuple[str, Callable[[Any, Boot], list[str]]], ...] = (
         ("killed", _killed_after_load),
         ("refused", _refused_after_load),
+        ("limit", _load_limit),
+        ("loaded", _left_loaded),
     )
     failures: list[str] = []
     for name, row in rows:
         failures += _off_row(create_machine, inputs, layout, work, log, name, row)
+    for name, muted in (("crash-control", False), ("crash-muted", True)):
+        failures += _crash_row(create_machine, inputs, layout, work, log, name, muted)
     for failure in failures:
         log(f"kexec flow: {failure}")
     log(f"kexec flow: {inputs.cell}: {'fail' if failures else 'pass'}")
@@ -945,6 +1020,144 @@ def _refused_after_load(machine: Any, boot: Boot) -> list[str]:
     return failures
 
 
+def _load_limit(machine: Any, boot: Boot) -> list[str]:
+    """A kernel that limits its loads: with ``kexec_load_limit_reboot`` set
+    to :data:`LOAD_LIMIT`, ``activate`` answered yes must refuse, name the
+    setting, load nothing and leave the volume mounted. The row then ends
+    in the decoy's own power-off, asked by the test."""
+    machine.succeed(f"echo {LOAD_LIMIT} > /proc/sys/kernel/kexec_load_limit_reboot")
+    limit = machine.succeed("cat /proc/sys/kernel/kexec_load_limit_reboot").strip()
+    if limit != str(LOAD_LIMIT):
+        raise FlowError(f"kexec_load_limit_reboot reads {limit!r} after the write")
+    status, out = machine.execute(f"printf 'yes\\n' | {_scoped(ACTIVATE)} 2>&1")
+    machine.log(f"kexec flow: the limited entry said: {out.strip()}")
+    failures = []
+    if status == 0 or "kexec_load_limit_reboot" not in out:
+        failures.append(f"the limited entry ended {status}: {out.strip()[-400:]}")
+    loaded = machine.succeed("cat /sys/kernel/kexec_loaded").strip()
+    if loaded != "0":
+        failures.append(f"the limited entry left kexec_loaded at {loaded}")
+    if machine.execute(f"mountpoint -q {MNT}")[0] != 0:
+        failures.append("the limited entry left the volume unmounted")
+    machine.succeed("sync")
+    boot.window.cut(boot.qmp, verdict.DECOY_DOWN_PHASE)
+    machine.execute("(sleep 1; systemctl poweroff) </dev/null >/dev/null 2>&1 &")
+    boot.window.wait_for_power_off(boot.qmp, timeout=POWER_OFF)
+    return failures
+
+
+def _left_loaded(machine: Any, boot: Boot) -> list[str]:
+    """A kernel left loaded with no guard, the state a guard killed after
+    ``activate``'s last look leaves when the restart then comes to nothing
+    (that race itself is held by unit tests): the test loads the decoy's own
+    kernel with kexec-tools. ``activate`` answered yes must refuse, name
+    ``--cancel`` and leave the image loaded; ``activate --cancel`` must then
+    unload it and power off within :data:`ACTIVATE_OFF`."""
+    machine.succeed(
+        "kexec -l /run/current-system/kernel --initrd=/run/current-system/initrd "
+        '--append="$(cat /proc/cmdline)"'
+    )
+    loaded = machine.succeed("cat /sys/kernel/kexec_loaded").strip()
+    if loaded != "1":
+        raise FlowError(f"kexec_loaded reads {loaded!r} after the stock load")
+    status, out = machine.execute(f"printf 'yes\\n' | {_scoped(ACTIVATE)} 2>&1")
+    machine.log(f"kexec flow: the entry over a loaded kernel said: {out.strip()}")
+    failures = []
+    if status == 0 or "--cancel" not in out:
+        failures.append(
+            f"the entry over a loaded kernel ended {status}: {out.strip()[-400:]}"
+        )
+    loaded = machine.succeed("cat /sys/kernel/kexec_loaded").strip()
+    if loaded != "1":
+        failures.append(f"the refused entry left kexec_loaded at {loaded}")
+    machine.succeed("sync")
+    boot.window.cut(boot.qmp, verdict.DECOY_DOWN_PHASE)
+    asked = time.monotonic()
+    machine.execute(f"{_scoped(ACTIVATE + ' --cancel')} </dev/null >/dev/ttyS0 2>&1 &")
+    boot.window.wait_for_power_off(boot.qmp, timeout=ACTIVATE_OFF * 6)
+    took = time.monotonic() - asked
+    machine.log(f"kexec flow: the decoy powered off {took:.1f} s after the cancel")
+    if took > ACTIVATE_OFF:
+        failures.append(
+            f"the decoy powered off {took:.1f} s after the cancel, "
+            f"over {ACTIVATE_OFF} s"
+        )
+    return failures
+
+
+def _crash_row(
+    create_machine: Callable[..., Any],
+    inputs: Inputs,
+    layout: Any,
+    work: Path,
+    log: Callable[[str], None],
+    name: str,
+    muted: bool,
+) -> list[str]:
+    """One boot that crashes the decoy kernel with SysRq-C, with the volume
+    open and a canary token in it and efi_pstore, the firmware's crash
+    store, registered. When ``muted``, a declined entry first mutes pstore
+    (:func:`_declined`): the crash must then write no byte into the variable
+    store. The control crashes without the mute and must write there, so the
+    store and the crash dump are live. The boot pauses at the panic's
+    restart; :func:`verdict.judge_crash` judges it."""
+    token = f"kexec-canary-{secrets.token_hex(16)}"
+    boot = _boot(create_machine, inputs, work, name, log, crash=True)
+    machine = boot.machine
+    failures: list[str] = []
+    try:
+        _open(machine, layout)
+        machine.succeed(
+            f"mkdir -p {MNT}/etc/nails",
+            f"printf '# written by the harness\\n' > {MNT}/etc/nails/kexec.conf",
+            f"printf '%s\\n' {shlex.quote(token)} > {MNT}/kexec-flow-canary",
+        )
+        # efi_pstore may load switched off (its pstore_disable): switch it on,
+        # as a decoy's administrator could, so the crash has a store.
+        machine.execute(
+            "modprobe efi_pstore pstore_disable=N; "
+            f"echo N > {EFI_PSTORE_DISABLE} 2>/dev/null; true"
+        )
+        if machine.execute("dmesg | grep 'Registered efi_pstore' >/dev/null")[0] != 0:
+            _, seen = machine.execute(
+                f"cat {EFI_PSTORE_DISABLE}; dmesg | grep -i -e pstore -e efivar"
+            )
+            raise FlowError(
+                f"efi_pstore did not register: the crash has no store: {seen[-600:]}"
+            )
+        if muted:
+            failures += [f"the {name} row: {f}" for f in _declined(machine)]
+        machine.succeed("sync")
+        boot.window.cut(boot.qmp, verdict.DECOY_DOWN_PHASE)
+        machine.execute(
+            "(sleep 1; echo c > /proc/sysrq-trigger) </dev/null >/dev/null 2>&1 &"
+        )
+        machine.wait_for_console_text(PANIC_LINE, timeout=PANIC_WAIT)
+        end = time.monotonic() + PANIC_SETTLE
+        while time.monotonic() < end:
+            status = (boot.qmp.send("query-status") or {}).get("status")
+            if status != "running":
+                break
+            time.sleep(1)
+        boot.window.stop_at_panic(boot.qmp)
+    except Exception as e:  # noqa: BLE001 - the window is read and judged all the same
+        failures.append(f"the {name} row broke off: {type(e).__name__}: {e}")
+        try:
+            boot.qmp.send("stop")
+        except Exception as stop_error:  # noqa: BLE001
+            failures.append(f"QEMU could not be stopped: {stop_error}")
+    reads = boot.window.finish(boot.qmp)
+    _quit(boot)
+    boot.window.closed()
+    judged = verdict.judge_crash(
+        reads, VARS, muted, _scan(inputs, boot, (token,), work)
+    )
+    verdict.report(judged, log)
+    failures += [f"the {name} row's oracle: finding: {f}" for f in judged.findings]
+    failures += [f"the {name} row's oracle: error: {e}" for e in judged.errors]
+    return failures
+
+
 def _guard_time(boot: Boot, log: Callable[[str], None], said: str) -> list[str]:
     """The failures of the time from the guard's start to the reboot
     call, which the entry's console shows."""
@@ -1003,7 +1216,10 @@ def _scan(
 ) -> verdict.Canaries:
     hits: list[tuple[str, str]] = []
     raw = work / "scan.raw"
-    for drive, path, fmt in ((DISK, boot.disk, "qcow2"), (VARS, boot.variables, "raw")):
+    drives = [(DISK, boot.disk, "qcow2"), (VARS, boot.variables, "raw")]
+    if boot.nvme_disk is not None:
+        drives.append((NVME, boot.nvme_disk, "qcow2"))
+    for drive, path, fmt in drives:
         subprocess.run(
             [
                 inputs.qemu_img,
@@ -1020,5 +1236,5 @@ def _scan(
         )
         hits += [(drive, t) for t in sorted(verdict.scan(raw, tokens))]
         raw.unlink()
-    scanned = frozenset({DISK, VARS})
+    scanned = frozenset(drive for drive, _, _ in drives)
     return verdict.Canaries(tokens, scanned, scanned, tuple(hits))

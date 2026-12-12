@@ -139,7 +139,8 @@ entry's time from `stopping` to the hold passes 15 s (`session.BOUND`).
 |---|---|---|
 | kexec-flow-f1 | LTS | the decoy's shutdown into the session writes nothing outside the data area from the decoy's last userspace instant, and nothing before it beyond the stock-tool control; the entry asks for the reboot within 5 s of the guard's start, and the shutdown takes no longer than 15 s from the reboot call to the kexec |
 | kexec-flow-h1 | LTS | as F1, and no stale receive write of the network card reaches the session |
-| kexec-flow-p1 | LTS | the power-off cell (below): `activate` killed after its final load ends in the guard's power-off, and logind's refusal of the restart after the load ends in `activate`'s own power-off, with no word written before it |
+| kexec-flow-n1 | LTS | as F1 with an empty NVMe drive beside the flow disk: from the decoy's shutdown notification to that drive on, QEMU's trace of it shows no admin command and no controller disable (the control's own kernel starts it again, so the trace is live) |
+| kexec-flow-p1 | LTS | the power-off cell (below): `activate` killed after its final load ends in the guard's power-off, logind's refusal of the restart after the load ends in `activate`'s own power-off with no word written before it, a load limit refuses the entry, a kernel left loaded refuses it until `activate --cancel` powers off, and a crash of the decoy kernel after the entry's mute writes nothing into the firmware's variable store |
 | kexec-flow-s1 | LTS | as F1, run from an ssh login to the decoy itself; the shutdown takes no longer than 15 s from the reboot call to the kexec, the decoy's journal says nothing more of the login session than the control's but four named kinds of line (below), and the entry's holds the two lines the cell requires: logind's note of its reboot request and the SIGTERM the stop of its session's scope sends the guard (the control's must hold its own request note) |
 
 The power-off cell (`kexec-flow-p1`, marked `off` in `cells.json`) has no
@@ -176,6 +177,25 @@ and the preview claims nothing about it.
   start, so this power-off is `activate`'s own), and when the console shows
   the words of that way out, which would mean `activate` wrote before it
   powered off. This is the only run of `activate`'s power-off.
+- **A load limit.** The test sets `kexec_load_limit_reboot` to 2, which the
+  kernel lets go only down, then runs `activate` answered `yes`. The row fails
+  unless it refuses and names the setting, with `kexec_loaded` at 0 and the
+  volume still mounted. The test then asks for the power-off.
+- **A kernel left loaded.** A guard killed after `activate`'s last look, with
+  the restart then coming to nothing, leaves an image loaded and no one
+  watching it. The test makes that state with kexec-tools (a stock load of
+  the decoy's own kernel), then runs `activate` answered `yes`: it must
+  refuse, name `--cancel` and leave the image loaded. `activate --cancel`
+  must then power off within 10 s.
+- **A crash after the mute.** Two boots with `-action reboot=shutdown`, so
+  that the panic's restart pauses QEMU instead of booting the firmware into
+  the judged phase. Each loads efi_pstore, the firmware's crash store, and
+  fails unless it registers (switched on where it loads off). The control then crashes the decoy kernel with
+  SysRq-C, and its variable store must take a write in `decoy-down`: the
+  crash dump and the store are live. The other boot first runs `activate`
+  answered `no`, whose mute must leave pstore's `kmsg_bytes` at 0, and the
+  same crash must then write no byte into the variable store
+  (`verdict.judge_crash`). Both hold the unmap and canary rules.
 
 Two rows stay with the unit tests. A signal during the close or between the
 load and the reboot call cannot be placed by the test without a hook in the
@@ -185,6 +205,19 @@ tests pin all three cancel checks by their acts. A guard killed before the
 last look would race: one killed after it lets the entry go through. Its
 unit test runs the real start and look against a stand-in guard, killed and
 stopped at both looks, and the row above runs the same power-off arm.
+
+The NVMe cell (`kexec-flow-n1`, marked `nvme`, `py/nails_kexec/nvme.py`)
+runs F1 with an empty NVMe drive of the decoy on QEMU's `nvme` device and its
+trace of the drive. The decoy's kernel binds it; at the kexec its driver
+deletes its queues and sets the shutdown notification (`CC.SHN`). The hidden
+disk is the virtio flow disk, so the hidden kernel's command line keeps
+`nvme` off and the drive must take nothing after that: the entry fails on
+an admin command or a controller disable (`CC.EN` cleared) after the
+trace's last notification, and when the trace shows none. The control's
+stock kexec boots the decoy's own kernel, which starts the drive again: its
+trace must show admin commands after the notification, or the cell fails as
+not live. The drive is in the window like every other, so the strict
+verdict holds it to no write at all.
 
 The session cell (`kexec-flow-s1`, `py/nails_kexec/session.py`) logs in to the
 decoy itself over ssh as root, with the decoy's public test key, and types
