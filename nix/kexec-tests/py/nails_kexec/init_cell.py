@@ -64,6 +64,11 @@ UPOWER = ("CriticalPowerAction=PowerOff", "PercentageAction=5")
 #: The program on the volume, run by its path: the ``/nails`` link comes
 #: only with the install.
 PROGRAM = f"{flow.MNT}/usr/local/sbin/nails-kexec"
+#: The decoy root's group descriptors as its disk holds them: free blocks,
+#: free inodes, used directories and flags of each group.
+GROUPS = "dumpe2fs -g /dev/disk/by-label/decoy 2>/dev/null"
+#: A file made just before the setup window, to list what changed after it.
+STAMP = "/root/kexec-init-stamp"
 #: Seconds ``init`` may take.
 INIT_WAIT = 2400
 
@@ -119,6 +124,12 @@ def answers(password: str, accounts: tuple[str, ...] = ACCOUNTS) -> str:
     return "".join(f"{password}\n{password}\n" for _ in accounts)
 
 
+def changed_groups(old: list[str], new: list[str]) -> list[str]:
+    """The group descriptor lines of ``dumpe2fs -g`` that differ, as
+    ``old -> new``."""
+    return [f"{a} -> {b}" for a, b in zip(old, new, strict=False) if a != b]
+
+
 def beyond_idle(setup: set[str], idle: set[str]) -> list[str]:
     """The failure, if ``setup`` wrote items ``idle`` did not."""
     extra = sorted(setup - idle)
@@ -161,6 +172,8 @@ def _prepare(machine: Any, layout: Any, init: Init) -> None:
         # or in idle: stopped for the whole window, as the flow cells mask a
         # job that races.
         "systemctl stop timers.target '*.timer'",
+        f"{GROUPS} >/dev/null",
+        f"touch {STAMP}",
         "sync",
     )
 
@@ -178,6 +191,7 @@ def setup(
     machine = boot.machine
     failures: list[str] = []
     _prepare(machine, layout, init)
+    before = machine.succeed(GROUPS).splitlines()
     boot.window.cut(boot.qmp, SETUP)
     start = time.monotonic()
 
@@ -202,6 +216,7 @@ def setup(
     machine.succeed("sync")
     took = time.monotonic() - start
     boot.window.cut(boot.qmp, IDLE)
+    after_setup = machine.succeed(GROUPS).splitlines()
     said = f"{bitmaps.MARK}: init:"
     log(f"{said} init took {took:.0f} s and ended {status}")
     named = done_line(output)
@@ -215,6 +230,19 @@ def setup(
     time.sleep(took)
     machine.succeed("sync")
     boot.window.cut(boot.qmp, DOWN)
+    after_idle = machine.succeed(GROUPS).splitlines()
+    for phase, old, new in (
+        (SETUP, before, after_setup),
+        (IDLE, after_setup, after_idle),
+    ):
+        log(f"{said} {phase}: group descriptors changed: {changed_groups(old, new)}")
+    # Unjudged, for whoever reads a failure: what changed on the decoy's
+    # root since the stamp, by file.
+    changed = machine.succeed(
+        f"find / -xdev -cnewer {STAMP} -printf '%C+ %p\\n' 2>/dev/null "
+        "| sort | head -50"
+    )
+    log(f"{said} changed on the decoy's root since the setup began: {changed!r}")
     machine.execute("(sleep 1; systemctl poweroff) </dev/null >/dev/null 2>&1 &")
     boot.window.wait_for_power_off(boot.qmp, timeout=flow.POWER_OFF)
     reads = boot.window.finish(boot.qmp)
