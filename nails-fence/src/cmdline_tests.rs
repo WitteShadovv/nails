@@ -166,3 +166,24 @@ fn the_check_refuses_an_extra_missing_or_moved_word() {
         assert!(check(&bad).is_err(), "{bad:?}");
     }
 }
+
+/// With EFI runtime services the hidden kernel reads shim's MokList again
+/// and trusts a key the decoy's owner enrolled: a module signed with it
+/// loads in the session. `efi=noruntime` is what refuses it, so it is the
+/// first word of every hidden command line, and the check refuses one
+/// without it or with a later `efi=` word.
+#[test]
+fn efi_noruntime_is_always_on_the_hidden_command_line() {
+    assert_eq!(HIDDEN.split(' ').next(), Some("efi=noruntime"));
+    for decoy in ["", "quiet efi=runtime", "efi=noruntime=0 noefi", "BOOT_IMAGE=/vmlinuz efi=debug"]
+    {
+        let line = compose(decoy, "");
+        assert!(line.starts_with("efi=noruntime "), "{line}");
+        assert_eq!(line.matches("efi=").count(), 1, "no decoy efi= word carried: {line}");
+        assert!(check(&line).is_ok(), "{line}");
+    }
+    let without = compose("", "").replacen("efi=noruntime ", "", 1);
+    assert!(check(&without).is_err());
+    let later = format!("{} efi=runtime", compose("", ""));
+    assert!(check(&later).is_err());
+}

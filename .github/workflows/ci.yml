@@ -411,7 +411,8 @@ jobs:
   # btrfs, and the reads that change no access time on btrfs mounted relatime
   # need one bound; the btrfs tests run the runner's mkfs.btrfs, and both loop
   # driver tests mount a FUSE filesystem through /dev/fuse); the rust job runs
-  # the rest rootless. It is built unprivileged and run as root.
+  # the rest rootless. It is built unprivileged and run as root. The job also
+  # runs the one boot_mounts test that mounts a real autofs.
   privileged-mounts:
     name: privileged-mounts
     needs: changes
@@ -443,12 +444,23 @@ jobs:
             jq -r 'select(.reason == "compiler-artifact" and .target.name == "privileged_mounts") | .executable // empty')
           test -n "$bin" || { echo "::error::No privileged_mounts test binary was built"; exit 1; }
           echo "bin=$bin" >> "$GITHUB_OUTPUT"
+          boot=$(cargo test -p nails-kexec --test boot_mounts --no-run --locked --message-format=json |
+            jq -r 'select(.reason == "compiler-artifact" and .target.name == "boot_mounts") | .executable // empty')
+          test -n "$boot" || { echo "::error::No boot_mounts test binary was built"; exit 1; }
+          echo "boot=$boot" >> "$GITHUB_OUTPUT"
 
       # The private mount namespace keeps every mount invisible to the host and
       # discards them all when the process exits.
       - name: Run privileged mount tests
         env:
           BIN: ${{ steps.build.outputs.bin }}
+        run: sudo unshare --mount --propagation private "$BIN" --ignored --test-threads=1
+
+      # A real direct autofs at /boot, which the entry under lockdown must
+      # refuse without firing (nails-kexec/tests/boot_mounts.rs).
+      - name: Run the automount test
+        env:
+          BIN: ${{ steps.build.outputs.boot }}
         run: sudo unshare --mount --propagation private "$BIN" --ignored --test-threads=1
 
   # The kernel facts the kexec preview's fence rests on, in

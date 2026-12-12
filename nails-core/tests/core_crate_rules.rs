@@ -394,6 +394,9 @@ const DECOY_SIDE: &[&str] = &["nails-enter", "nails-kexec"];
 const REFUSAL_IDS: &[&str] = &[
     "cancel",
     "cancelled",
+    "clone-busy",
+    "clone-not-empty",
+    "clone-password",
     "close",
     "close-align",
     "copy",
@@ -421,8 +424,11 @@ const REFUSAL_IDS: &[&str] = &[
     "init-write",
     "kept-check",
     "kernel-header",
+    "kernel-hook",
+    "kernel-init",
     "kernel-lockdown",
     "kernel-modules",
+    "kernel-none",
     "kernel-release",
     "kernel-storage",
     "kernel-unreadable",
@@ -472,8 +478,13 @@ const NOT_PRINTED: &[&str] = &[
     // The power-off hook's path in the volume's system, written into the
     // configuration.
     "/etc/systemd/system-shutdown/nails-power-off",
+    // The same hook where upstream systemd-shutdown runs it.
+    "/usr/lib/systemd/system-shutdown/nails-power-off",
     // The file name of the init program beside this one, which is read.
     "nails-init",
+    // The init program's path in the volume's system, compared with the
+    // one beside this program and never named.
+    "/usr/local/sbin/nails-init",
     // A kept check's identifier, pinned against nails-core's registry, whose
     // checks and texts are the soft-reboot entry's.
     "hidden-volume",
