@@ -211,6 +211,10 @@ fn a_disk_below_a_thunderbolt_controller_is_tunnelled_without_any_mark() {
     assert!(tunnelled(&sys, dev("259:1")).expect("read"));
     assert!(!tunnelled(&sys, dev("259:0")).expect("read"));
     assert_eq!(check(&sys, dev("259:1")).expect_err("refused").id, "disk-tunnel");
+    // The same disk beside an internal volume is unpluggable.
+    let refused = check(&sys, dev("259:0")).expect_err("refused");
+    assert_eq!(refused.id, "storage-attached");
+    assert!(refused.text.contains("nvme1n1"), "{}", refused.text);
 }
 
 #[test]
@@ -272,4 +276,18 @@ fn an_unreadable_thunderbolt_bus_refuses() {
 fn a_device_that_is_no_optical_drive_does_not_answer() {
     assert!(drive_status("null").is_err(), "ENOTTY");
     assert!(drive_status("no-such-device-here").is_err(), "ENOENT");
+}
+
+#[test]
+fn the_optical_refusal_says_what_the_drive_answered() {
+    let (_dir, sys) = with_files(&[NVME, SR0], &sata_dvd());
+    let block = sys.root.join("devices").join(SR0.0);
+    std::fs::remove_dir(block.join("device")).expect("rmdir");
+    std::os::unix::fs::symlink("../..", block.join("device")).expect("link");
+    let text = |status: i32| check_with(&sys, dev("259:0"), |_| Ok(status)).expect_err("no").text;
+    assert!(text(2).contains("tray open"), "{}", text(2));
+    assert!(text(4).contains("holds a disc"), "{}", text(4));
+    for unsure in [0, 3, 99] {
+        assert!(text(unsure).contains("does not say"), "{unsure}: {}", text(unsure));
+    }
 }
