@@ -10,7 +10,8 @@ GOOD = [
     "PROBE begin",
     "PROBE state=running",
     "PROBE failed=0",
-    "PROBE root=/dev/mapper/nails-root",
+    "PROBE root=252:1",
+    "PROBE root-dm=yes",
     "PROBE opt=0",
     "PROBE hook=yes",
     "PROBE decoy-password=no",
@@ -22,13 +23,17 @@ GOOD = [
 class ProbeTest(unittest.TestCase):
     def test_a_good_session_passes(self) -> None:
         lines = ["boot noise", "PROBE begin", "PROBE state=starting", *GOOD]
+        # A getty prompt may share a line with a probe line.
+        lines = [
+            x if x != "PROBE failed=0" else "decoy login: PROBE failed=0" for x in lines
+        ]
         self.assertEqual(kexec_distro.verdict(kexec_distro.probe_results(lines)), [])
 
     def test_each_wrong_result_is_named(self) -> None:
         for line, word in [
             ("PROBE state=degraded", "state"),
             ("PROBE failed=1", "failed"),
-            ("PROBE root=/dev/vda1", "root"),
+            ("PROBE root-dm=no", "root-dm"),
             ("PROBE opt=1", "opt"),
             ("PROBE hook=no", "hook"),
             ("PROBE decoy-password=yes", "decoy-password"),
