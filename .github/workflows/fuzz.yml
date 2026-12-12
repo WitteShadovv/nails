@@ -12,8 +12,11 @@ name: Fuzz
 #                         hang fails the run, which the 'CI red: Fuzz' issue
 #                         tracks
 #
-# Every run starts from the seed corpora in fuzz/seeds/ and keeps nothing for
-# the next one. ClusterFuzzLite's own store would keep the corpus, a coverage
+# A pull request starts from the seed corpora in fuzz/seeds/. The batch run
+# of main or next also starts from the corpus its branch's last batch run
+# left, kept in the Actions cache, and saves what it grows; a pull request's
+# run cannot write that cache (its caches are scoped to its own ref), so no
+# pull request can plant inputs in it. ClusterFuzzLite's own store would keep the corpus, a coverage
 # report and a build as Actions artifacts, but it picks them by name from the
 # artifacts of every run in the repository, a fork's pull request included,
 # and unpacks them as root beside the Docker socket. NO_CLUSTERFUZZ_DEPLOYMENT
@@ -125,6 +128,21 @@ jobs:
       contents: read
 
     steps:
+      # The corpus the last batch run of this branch left. ClusterFuzzLite
+      # fuzzes each target from cifuzz-corpus/<target> in the workspace, the
+      # seeds added; without a store it only creates the directory.
+      - name: Restore the corpus
+        uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: cifuzz-corpus
+          key: fuzz-corpus-${{ github.ref_name }}-${{ github.run_id }}
+          restore-keys: fuzz-corpus-${{ github.ref_name }}-
+
+      - name: Count the corpus before
+        run: |
+          mkdir -p cifuzz-corpus
+          echo "Corpus files before: $(find cifuzz-corpus -type f | wc -l)"
+
       - name: Build the fuzz targets
         uses: docker://gcr.io/oss-fuzz-base/clusterfuzzlite-build-fuzzers:v1@sha256:9e71cd3238c6fd807012039c4cfb32a9657bc58641e4f15b88cb76599c6e8d30
         env:
@@ -144,12 +162,30 @@ jobs:
           CFL_PLATFORM: github
           LANGUAGE: rust
           SANITIZER: address
-          LOW_DISK_SPACE: "True"
+          # Not "True": that deletes each target's corpus once it is done,
+          # and the corpus is what the next run starts from.
+          LOW_DISK_SPACE: "False"
           NO_CLUSTERFUZZ_DEPLOYMENT: "true"
           MODE: batch
           FUZZ_SECONDS: "3600"
           REPORT_TIMEOUTS: "true"
           PARALLEL_FUZZING: "true"
+
+      # The container wrote the corpus as root. A failed run keeps its
+      # corpus too: its crashing inputs are in out/artifacts, not here.
+      - name: Count the corpus after
+        if: ${{ !cancelled() }}
+        run: |
+          sudo chown -R "$(id -u):$(id -g)" cifuzz-corpus
+          echo "Corpus files after: $(find cifuzz-corpus -type f | wc -l)"
+          du -sh cifuzz-corpus
+
+      - name: Save the corpus
+        if: ${{ !cancelled() && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/next') }}
+        uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: cifuzz-corpus
+          key: fuzz-corpus-${{ github.ref_name }}-${{ github.run_id }}
 
       - name: Upload the crashing inputs
         if: failure()
