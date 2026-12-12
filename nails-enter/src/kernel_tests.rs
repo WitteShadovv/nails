@@ -128,17 +128,6 @@ fn the_header_names_its_release() {
 }
 
 #[test]
-fn only_a_decoy_without_lockdown_passes() {
-    assert_eq!(lockdown_mode("[none] integrity confidentiality\n"), Some("none"));
-    assert_eq!(lockdown_mode("none [integrity] confidentiality\n"), Some("integrity"));
-    assert!(check_lockdown(None).is_ok());
-    assert!(check_lockdown(Some("[none] integrity confidentiality\n")).is_ok());
-    for text in ["none [integrity] confidentiality", "none integrity [confidentiality]", "", "x"] {
-        assert_eq!(check_lockdown(Some(text)).err().map(|r| r.id), Some("kernel-lockdown"));
-    }
-}
-
-#[test]
 fn names_list_a_directory_inside_the_volume() {
     let dir = volume(&["6.12.58", "6.18.3"], &image(VERSION, 0x3c0));
     let root = root_of(dir.path());
@@ -419,4 +408,77 @@ fn newer_releases_win_by_number_not_by_text() {
     add_release(dir.path(), "6.8.0-155-generic", "6.8.0-155-generic #1");
     add_release(dir.path(), "6.8.0-47-generic", "6.8.0-47-generic #1");
     assert_eq!(volume_kernel_of(dir.path(), None).expect("kernel").release, "6.8.0-155-generic");
+}
+
+const RUNNING: &str = "6.12.57+deb13-amd64";
+const HEADER: &str = "6.12.57+deb13-amd64 (debian-kernel@lists.debian.org) #1 SMP PREEMPT_DYNAMIC Debian 6.12.57-1 (2025-11-05)";
+const PROC: &str = "Linux version 6.12.57+deb13-amd64 (debian-kernel@lists.debian.org) (x86_64-linux-gnu-gcc-14 (Debian 14.2.0-19) 14.2.0, GNU ld (GNU Binutils for Debian) 2.44) #1 SMP PREEMPT_DYNAMIC Debian 6.12.57-1 (2025-11-05)\n";
+
+fn decoy_of(dir: &Path, proc: &'static str) -> Result<Kernel, Refusal> {
+    let root = root_of(dir);
+    within(move || decoy_kernel(root.as_fd(), RUNNING, proc))
+}
+
+#[test]
+fn lockdown_decides_whose_kernel_boots() {
+    assert_eq!(lockdown_on(None).ok(), Some(false));
+    assert_eq!(lockdown_on(Some("[none] integrity confidentiality\n")).ok(), Some(false));
+    assert_eq!(lockdown_on(Some("none [integrity] confidentiality\n")).ok(), Some(true));
+    assert_eq!(lockdown_on(Some("none integrity [confidentiality]\n")).ok(), Some(true));
+    for text in ["", "x", "none integrity", "[other]"] {
+        assert_eq!(lockdown_on(Some(text)).err().map(|r| r.id), Some("kernel-lockdown"), "{text}");
+    }
+}
+
+#[test]
+fn the_image_must_be_the_running_build() {
+    assert!(same_build(HEADER, PROC));
+    let other_build = PROC.replace("#1 SMP", "#2 SMP");
+    let other_host = PROC.replace("lists.debian.org", "example.org");
+    let other_release = PROC.replace("6.12.57+deb13-amd64 (", "6.12.58+deb13-amd64 (");
+    for proc in [other_build, other_host, other_release, String::new(), "Linux version".into()] {
+        assert!(!same_build(HEADER, &proc), "{proc}");
+    }
+    assert!(!same_build("6.12.57+deb13-amd64", PROC), "a header without its build");
+}
+
+#[test]
+fn the_running_kernel_is_read_from_boot_never_through_vmlinuz() {
+    let dir = fhs(&[(RUNNING, true, Some(image(HEADER, 0x3c0)))]);
+    // The root's link names another kernel: it must not be the one read.
+    std::fs::write(dir.path().join("boot/vmlinuz-other"), image("9.9.9 #1", 0x3c0)).expect("write");
+    symlink("boot/vmlinuz-other", dir.path().join("vmlinuz")).expect("symlink");
+    let kernel = decoy_of(dir.path(), PROC).expect("the running kernel");
+    assert_eq!(kernel.release, RUNNING);
+    assert_eq!(kernel.modules, format!("usr/lib/modules/{RUNNING}"));
+}
+
+#[test]
+fn a_running_kernel_of_another_build_or_without_modules_is_refused() {
+    let dir = fhs(&[(RUNNING, true, Some(image(HEADER, 0x3c0)))]);
+    let rebuilt: &'static str = Box::leak(PROC.replace("#1 SMP", "#2 SMP").into_boxed_str());
+    assert_eq!(decoy_of(dir.path(), rebuilt).err().map(|r| r.id), Some("kernel-header"));
+    let no_index = fhs(&[(RUNNING, false, Some(image(HEADER, 0x3c0)))]);
+    assert_eq!(decoy_of(no_index.path(), PROC).err().map(|r| r.id), Some("kernel-none"));
+    let no_image = fhs(&[(RUNNING, true, None)]);
+    assert_eq!(decoy_of(no_image.path(), PROC).err().map(|r| r.id), Some("kernel-none"));
+}
+
+#[test]
+fn an_image_in_the_running_kernels_tree_comes_first() {
+    let dir = fhs(&[(RUNNING, true, Some(b"not a kernel".to_vec()))]);
+    let tree = dir.path().join("usr/lib/modules").join(RUNNING);
+    std::fs::write(tree.join("vmlinuz"), image(HEADER, 0x3c0)).expect("write");
+    assert_eq!(decoy_of(dir.path(), PROC).expect("the running kernel").release, RUNNING);
+}
+
+#[test]
+fn the_volume_keeps_its_own_init_under_any_kernel() {
+    let nix = volume(&["6.12.58"], &image(VERSION, 0x3c0));
+    assert_eq!(volume_init(root_of(nix.path()).as_fd()).ok().as_deref(), Some(PROFILE_INIT));
+    let debian = fhs(&[]);
+    assert_eq!(volume_init(root_of(debian.path()).as_fd()).ok().as_deref(), Some(FHS_INIT));
+    std::fs::remove_file(debian.path().join("usr/lib/systemd/systemd")).expect("unlink");
+    let refused = volume_init(root_of(debian.path()).as_fd()).err().map(|r| r.id);
+    assert_eq!(refused, Some("kernel-init"));
 }
