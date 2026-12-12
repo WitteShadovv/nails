@@ -68,6 +68,46 @@ Not yet covered by `init`: a separate login password, the drive check that
 `activate` makes, the rule for timers and cron jobs, and UPower's critical
 battery action. The setup has no test cell yet.
 
+## Cloning a Debian or Ubuntu system
+
+`nails-kexec init --clone [--with /opt] [--with /usr/local] [--with /var/lib/sss]`
+copies the running system, one that is not NixOS, onto the volume as its
+hidden system. Prepare the volume as above, with an empty ext4 file system, and
+run `<mount>/nails-kexec init --clone` as root.
+
+It refuses without changing anything when the volume is not dm-crypt or not
+empty, when a lock of dpkg is held (a package manager at work), when a directory
+it would copy is an automount point (mount it first), and when the system has
+no systemd at `/usr/lib/systemd/systemd` or no image and module index of its
+running kernel.
+
+The system's own GNU tar copies, on both sides in a mount namespace whose
+mounts keep no access time, with extended attributes, ACLs, file capabilities,
+sparse files and numeric owners (no SELinux labels). Copied: `/usr` without
+`/usr/local`, `/etc` without `fstab` and `crypttab`, `/boot` without `grub` and
+`efi`, the merged-usr links, and these state directories of `/var/lib`: the
+package databases (`dpkg`, `apt`, `ucf`), NetworkManager, Bluetooth,
+AccountsService, the display managers (`gdm3`, `lightdm`, `sddm`), flatpak,
+snapd, polkit, colord, and systemd's without its random seed, coredumps and
+pstore. `/opt`, `/usr/local` and `/var/lib/sss` are copied only with `--with`,
+since agents of an employer's device management often live there. Every other
+directory of `/`, `/var` and `/var/lib` is created empty with its owner and mode,
+and the homes of root and the normal accounts are empty but for `/etc/skel`.
+
+Every password hash of the copy is removed, so no password of the system opens
+the copy, and one new password, asked twice without echo, is set for root and
+the normal accounts with `chpasswd --root`. A new password that equals the
+system's is not refused yet. `nails-init` goes to `/usr/local/sbin` and, as the
+power-off hook, to `/usr/lib/systemd/system-shutdown`, the directory
+systemd-shutdown runs on these systems (NixOS's runs `/etc/systemd/system-shutdown`).
+The clock mode and the time zone are the ones `/etc` held at the copy. Last,
+`init` makes the check `activate` makes: a kernel with its module index, systemd,
+and the hook.
+
+What the clone cannot keep off the system: started through `sudo`, the command
+line goes into the journal and the shell's history. A file that changes while
+tar reads it is copied as tar found it.
+
 ## How the entry ends
 
 `activate` asks once, closes the volume and puts the volume's keys into the RAM
@@ -183,6 +223,16 @@ does nothing.
   power-off: `activate` killed right after the final load, where the guard
   powers off, and logind's refusal after the load, where `activate` powers off
   within ten seconds with nothing printed first.
+- The distribution cell `kexec-clone-d13` (`ci/kexec_distro.py`, in the same
+  lane): a Debian 13 cloud image as the decoy on the runner under QEMU, cloned
+  with `init --clone` onto a LUKS2 second disk and entered with `activate`. A
+  probe unit in the copy only checks that the system is `running` with no failed
+  unit, its root on device-mapper, the decoy's password failing and the new one
+  working, `/opt` empty and the hook executable at its path, then powers off.
+  It has no strict oracle on the decoy disk yet.
+- `nails-kexec/tests/boot_mounts.rs`: how `activate` reads the decoy's `/boot`
+  under lockdown on real mounts (kernel lane), and an idle autofs that must not
+  fire (real root, CI's `privileged-mounts` job).
 - Two endings stay with the unit tests of `nails-kexec`, since the harness
   cannot place them without a hook in the binary or a race: a signal during the
   close or between the load and the reboot call (the close takes under a tenth

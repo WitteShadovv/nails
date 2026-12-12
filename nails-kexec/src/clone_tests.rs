@@ -212,3 +212,253 @@ fn with_takes_only_the_three_optional_directories() {
         assert_eq!(refused.id, "init-option", "{dir}");
     }
 }
+
+/// A copied Debian system on the volume: a kernel with its index and
+/// systemd, nothing NAILS puts there yet.
+fn copied_system() -> tempfile::TempDir {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().expect("a directory");
+    let release = "6.12.57+deb13-amd64";
+    let tree = dir.path().join("usr/lib/modules").join(release);
+    std::fs::create_dir_all(&tree).expect("mkdir");
+    std::fs::write(tree.join("modules.dep"), "").expect("write");
+    let version = format!("{release} (dk@debian.org) #1 SMP");
+    let mut image = vec![0u8; 0x200 + 0x3c0 + version.len() + 64];
+    image[0x202..0x206].copy_from_slice(b"HdrS");
+    image[0x20e..0x210].copy_from_slice(&0x3c0u16.to_le_bytes());
+    image[0x5c0..0x5c0 + version.len()].copy_from_slice(version.as_bytes());
+    std::fs::create_dir_all(dir.path().join("boot")).expect("mkdir");
+    std::fs::write(dir.path().join(format!("boot/vmlinuz-{release}")), image).expect("write");
+    let systemd = dir.path().join("usr/lib/systemd/systemd");
+    std::fs::create_dir_all(systemd.parent().expect("a parent")).expect("mkdir");
+    std::fs::write(&systemd, "").expect("write");
+    std::fs::set_permissions(&systemd, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    dir
+}
+
+#[test]
+fn the_hook_goes_where_the_copys_systemd_runs_it_and_passes_activates_check() {
+    use std::os::unix::fs::PermissionsExt;
+    let volume = copied_system();
+    let hooks = volume.path().join("usr/lib/systemd/system-shutdown");
+    assert!(!hooks.exists(), "Debian ships no hook directory");
+    let origin = volume.path().join("nails-kexec");
+    std::fs::write(&origin, b"program").expect("write");
+    install(volume.path(), &origin, b"init bytes").expect("installed");
+    let hook = hooks.join("nails-power-off");
+    assert_eq!(std::fs::read(&hook).expect("the hook"), b"init bytes");
+    assert_eq!(std::fs::metadata(&hook).expect("its mode").permissions().mode() & 0o777, 0o755);
+    let sbin = volume.path().join("usr/local/sbin");
+    assert_eq!(std::fs::read(sbin.join("nails-init")).expect("nails-init"), b"init bytes");
+    assert_eq!(std::fs::read(sbin.join("nails-kexec")).expect("the program"), b"program");
+    assert_eq!(
+        std::fs::read_link(volume.path().join("nails")).expect("the link"),
+        Path::new("usr/local/sbin/nails-kexec")
+    );
+    assert!(check(volume.path(), b"init bytes").is_ok());
+    // What activate would refuse, init refuses too.
+    assert_eq!(check(volume.path(), b"other").err().map(|r| r.id), Some("kernel-hook"));
+    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o644)).expect("chmod");
+    assert_eq!(check(volume.path(), b"init bytes").err().map(|r| r.id), Some("kernel-hook"));
+    std::fs::remove_file(volume.path().join("usr/lib/systemd/systemd")).expect("unlink");
+    assert_eq!(check(volume.path(), b"init bytes").err().map(|r| r.id), Some("kernel-init"));
+}
+
+#[test]
+fn an_automount_point_is_told_without_mounting_it() {
+    // No automount can be made here; a plain directory and a missing path.
+    let dir = tempfile::tempdir().expect("a directory");
+    assert!(!automount(&dir.path().to_string_lossy()).expect("looked at"));
+    assert!(automount(&dir.path().join("missing").to_string_lossy()).is_err());
+}
+
+#[test]
+fn a_listing_with_an_entry_it_cannot_look_at_refuses() {
+    let dir = tempfile::tempdir().expect("a directory");
+    std::fs::create_dir(dir.path().join("sub")).expect("mkdir");
+    let listed = listing(&dir.path().to_string_lossy()).expect("listed");
+    assert_eq!(listed, [("sub".to_string(), Kind::Dir)]);
+    assert!(listing(&dir.path().join("missing").to_string_lossy()).is_err());
+}
+
+const RELEASE: &str = "6.12.57+deb13-amd64";
+
+/// A small system tree at `dir`: what the copy keeps, leaves out and makes
+/// empty, each with a marker file.
+fn source_tree(dir: &Path) {
+    use std::os::unix::fs::PermissionsExt;
+    for (path, text) in [
+        ("usr/bin/tool", "tool"),
+        ("usr/local/bin/agent", "agent"),
+        ("usr/lib/systemd/systemd", ""),
+        ("etc/fstab", "fstab"),
+        ("etc/crypttab", "crypttab"),
+        ("etc/hosts", "hosts"),
+        ("boot/grub/grub.cfg", "grub"),
+        ("var/lib/dpkg/status", "status"),
+        ("var/lib/systemd/random-seed", "seed"),
+        ("var/lib/systemd/timers/stamp", "stamp"),
+        ("var/lib/other/secret", "secret"),
+        ("var/log/syslog", "log"),
+        ("opt/vendor/agent", "agent"),
+        ("home/op/notes", "notes"),
+    ] {
+        let at = dir.join(path);
+        std::fs::create_dir_all(at.parent().expect("a parent")).expect("mkdir");
+        std::fs::write(&at, text).expect("write");
+    }
+    let systemd = dir.join("usr/lib/systemd/systemd");
+    std::fs::set_permissions(&systemd, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    let tree = dir.join("usr/lib/modules").join(RELEASE);
+    std::fs::create_dir_all(&tree).expect("mkdir");
+    std::fs::write(tree.join("modules.dep"), "").expect("write");
+    std::fs::write(dir.join(format!("boot/vmlinuz-{RELEASE}")), "image").expect("write");
+    std::os::unix::fs::symlink("usr/bin", dir.join("bin")).expect("symlink");
+}
+
+fn tar() -> PathBuf {
+    nails_teardown::whole_root::tools::find(None, "tar").expect("GNU tar on the test host")
+}
+
+#[test]
+fn the_copy_keeps_the_allowlist_and_leaves_the_rest_empty() {
+    let from = tempfile::tempdir().expect("a directory");
+    let into = tempfile::tempdir().expect("a directory");
+    source_tree(from.path());
+    let list = |path: &str| listing(&from.path().join(path).to_string_lossy()).expect("listed");
+    let plan = plan(&list(""), &list("var"), &list("var/lib"), &[]);
+    copy(&tar(), &create_args(&plan), from.path(), into.path()).expect("copied");
+    let at = |path: &str| into.path().join(path);
+    for kept in ["usr/bin/tool", "etc/hosts", "var/lib/dpkg/status", "var/lib/systemd/timers/stamp"]
+    {
+        assert!(at(kept).is_file(), "{kept} is copied");
+    }
+    for left in [
+        "usr/local",
+        "etc/fstab",
+        "etc/crypttab",
+        "boot/grub",
+        "var/lib/systemd/random-seed",
+        "var/lib/other/secret",
+        "var/log/syslog",
+        "opt/vendor",
+        "home/op",
+    ] {
+        assert!(!at(left).exists(), "{left} is left out");
+    }
+    for empty in ["var/lib/other", "var/log", "opt", "home"] {
+        assert!(at(empty).is_dir(), "{empty} is made empty");
+    }
+    assert_eq!(std::fs::read_link(at("bin")).expect("the link"), Path::new("usr/bin"));
+    let with = plan_with(&from, &["/opt", "/usr/local"]);
+    let into = tempfile::tempdir().expect("a directory");
+    copy(&tar(), &create_args(&with), from.path(), into.path()).expect("copied");
+    assert!(into.path().join("opt/vendor/agent").is_file(), "--with /opt");
+    assert!(into.path().join("usr/local/bin/agent").is_file(), "--with /usr/local");
+}
+
+fn plan_with(from: &tempfile::TempDir, with: &[&str]) -> Plan {
+    let list = |path: &str| listing(&from.path().join(path).to_string_lossy()).expect("listed");
+    let with: Vec<String> = with.iter().map(|dir| dir.to_string()).collect();
+    plan(&list(""), &list("var"), &list("var/lib"), &with)
+}
+
+#[test]
+fn a_failing_tar_fails_the_copy() {
+    let from = tempfile::tempdir().expect("a directory");
+    let into = tempfile::tempdir().expect("a directory");
+    let args = ["-c", "-f", "-", "missing-member"].map(String::from);
+    assert!(copy(&tar(), &args, from.path(), into.path()).is_err());
+}
+
+#[test]
+fn the_source_must_be_able_to_start_its_copy() {
+    use std::os::unix::fs::PermissionsExt;
+    let from = tempfile::tempdir().expect("a directory");
+    source_tree(from.path());
+    let plan = plan_with(&from, &[]);
+    assert!(check_source(from.path(), RELEASE, &plan).is_ok());
+    let id = |dir: &tempfile::TempDir| check_source(dir.path(), RELEASE, &plan).err().map(|r| r.id);
+    assert_eq!(
+        check_source(from.path(), "6.99.0", &plan).err().map(|r| r.id),
+        Some("clone-source")
+    );
+    let systemd = from.path().join("usr/lib/systemd/systemd");
+    std::fs::set_permissions(&systemd, std::fs::Permissions::from_mode(0o644)).expect("chmod");
+    assert_eq!(id(&from), Some("clone-source"), "systemd not executable");
+    std::fs::set_permissions(&systemd, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    std::fs::remove_file(from.path().join(format!("boot/vmlinuz-{RELEASE}"))).expect("unlink");
+    assert_eq!(id(&from), Some("clone-source"), "no image");
+    let tree = from.path().join("usr/lib/modules").join(RELEASE);
+    std::fs::write(tree.join("vmlinuz"), "image").expect("write");
+    assert!(check_source(from.path(), RELEASE, &plan).is_ok(), "the image in the tree");
+    std::fs::remove_file(tree.join("modules.dep")).expect("unlink");
+    assert_eq!(id(&from), Some("clone-source"), "no module index");
+}
+
+#[test]
+fn homes_are_filled_from_skel_and_only_under_home_and_root() {
+    use std::os::unix::fs::PermissionsExt;
+    let root = tempfile::tempdir().expect("a directory");
+    std::fs::create_dir_all(root.path().join("etc/skel")).expect("mkdir");
+    std::fs::write(root.path().join("etc/skel/.profile"), "profile").expect("write");
+    let (uid, gid) = (rustix::process::getuid().as_raw(), rustix::process::getgid().as_raw());
+    let accounts = [
+        ("op".to_string(), uid, gid, "/home/op".to_string()),
+        ("root".to_string(), uid, gid, "/root".to_string()),
+        ("svc".to_string(), uid, gid, "/srv/svc".to_string()),
+        ("none".to_string(), uid, gid, "/".to_string()),
+    ];
+    homes(&tar(), root.path(), &accounts).expect("homes");
+    for home in ["home/op", "root"] {
+        let dir = root.path().join(home);
+        assert_eq!(std::fs::read(dir.join(".profile")).expect(".profile"), b"profile", "{home}");
+        let mode = std::fs::metadata(&dir).expect("its mode").permissions().mode() & 0o777;
+        assert_eq!(mode, 0o700, "{home}");
+    }
+    assert!(!root.path().join("srv").exists(), "a home elsewhere is not made");
+}
+
+#[test]
+fn a_held_dpkg_lock_refuses() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let lock = dir.path().join("lock-frontend");
+    std::fs::write(&lock, "").expect("write");
+    let meta = std::fs::metadata(&lock).expect("stat");
+    let (major, minor) = (rustix::fs::major(meta.dev()), rustix::fs::minor(meta.dev()));
+    let held =
+        format!("1: POSIX  ADVISORY  WRITE 99 {major:02x}:{minor:02x}:{} 0 EOF\n", meta.ino());
+    let paths = [lock.clone(), dir.path().join("missing")];
+    assert_eq!(check_idle_in(&held, &paths).err().map(|r| r.id), Some("clone-busy"));
+    let other =
+        format!("1: POSIX  ADVISORY  WRITE 99 {major:02x}:{minor:02x}:{} 0 EOF\n", meta.ino() + 1);
+    assert!(check_idle_in(&other, &paths).is_ok());
+    assert!(check_idle_in("", &paths).is_ok(), "a missing lock file is no lock");
+}
+
+#[test]
+fn only_an_empty_volume_takes_a_clone() {
+    let dir = tempfile::tempdir().expect("a directory");
+    std::fs::create_dir_all(dir.path().join("usr/local/sbin")).expect("mkdir");
+    std::fs::write(dir.path().join("nails-kexec"), "").expect("write");
+    assert!(check_empty(dir.path()).is_ok(), "the programs and usr/local may be there");
+    for written in ["etc", "usr/lib", "var", "boot"] {
+        let dir = tempfile::tempdir().expect("a directory");
+        std::fs::create_dir_all(dir.path().join(written)).expect("mkdir");
+        assert_eq!(
+            check_empty(dir.path()).err().map(|r| r.id),
+            Some("clone-not-empty"),
+            "{written}"
+        );
+    }
+}
+
+#[test]
+fn the_password_is_asked_twice_and_never_empty() {
+    assert!(same_password("pw", "pw").is_ok());
+    assert_eq!(same_password("", "").err().map(|r| r.id), Some("clone-password"));
+    assert_eq!(same_password("pw", "pv").err().map(|r| r.id), Some("clone-password"));
+    let mut text = String::from("secret");
+    wipe(&mut text);
+    assert!(text.is_empty());
+}
