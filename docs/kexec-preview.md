@@ -149,6 +149,15 @@ more than two seconds: a clock that stands, runs slow or
 was set back would make the kernel it loads look younger to `nails-init` than
 it is.
 
+`activate` refuses while a disk that can be unplugged holds media and is not
+the volume's own disk (`storage-attached`): a disk on USB, an SD card (an eMMC
+is soldered in and does not count), a disk whose media is removable, or one
+behind a port the kernel marks removable. The hidden system would bind it with
+no fence of the decoy's. The volume's own disk may be a USB disk, but not one
+reached through a Thunderbolt or USB4 tunnel (`disk-tunnel`): a PCI function
+on its path that the kernel marks removable refuses. A disk plugged in after
+this check is a named limit.
+
 `activate` also refuses a decoy that runs without a working IOMMU (`iommu-off`):
 when `/sys/class/iommu` lists no unit, or when the IOMMU group of any PCI
 function that can master the bus (every class but a bridge and the IOMMU

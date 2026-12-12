@@ -46,6 +46,7 @@
 //! | the `driver/module` link of a device in `/sys/devices` and the `initstate` of the module it names | [`modules`] | stable ABI (`Documentation/ABI/stable/sysfs-module`); `/sys/module/*/initstate` is in `Documentation/ABI/testing/sysfs-module` (since 2.6.19) |
 //! | `DM_TABLE_STATUS` with the key flag (through nails-fence); `dm/name`, `partition`, `start` and `size` under `/sys/dev/block` | [`stack`] | stable ABI; a crypt table's text is `dm-crypt.c`'s `crypt_status`, in the same order since Linux 2.6 |
 //! | an NVMe namespace's `device` link to its controller (or to its subsystem, whose `nvme<n>` entries are its controllers), the controller's `dev`; Identify Controller's SN, MN and LPA bit 4 | [`drive`] | stable ABI (`Documentation/ABI/testing/sysfs-class-nvme`); the Identify layout is the NVMe base specification's |
+//! | a block device's `removable` and `size`, a device's `removable` (`removable`, `fixed`, `unknown`), an MMC card's `type` | [`attached`] | stable ABI (`Documentation/ABI/testing/sysfs-block`, `sysfs-devices-removable`, `sysfs-bus-mmc`) |
 //! | `/sys/bus/pci/devices/<address>/class` and `driver`, a driver's `unbind` | [`netdma`] | stable ABI (`Documentation/ABI/testing/sysfs-bus-pci`) |
 //! | `RTC_RD_TIME` on `/dev/rtc0` (through nails-fence), the `driver` and `driver/module` links of `/sys/class/rtc/rtc0/device` | [`clock`] | stable ABI (`include/uapi/linux/rtc.h`, rtc(4); the links as for [`modules`]); the node opens once at a time, so another program that holds it open refuses the entry |
 //! | `kexec_file_load(2)` (through nails-fence) with `KEXEC_FILE_UNLOAD`, and `/sys/kernel/kexec_loaded` | [`load`] | stable ABI; the flag is `kernel/ksysfs.c`'s since Linux 2.6 |
@@ -70,6 +71,7 @@
     )
 )]
 
+pub mod attached;
 pub mod clock;
 pub mod close;
 pub mod cpio;
