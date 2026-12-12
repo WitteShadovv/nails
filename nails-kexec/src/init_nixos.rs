@@ -13,9 +13,11 @@
 //!    reads the directory) and adds the module the volume's system needs
 //!    ([`MODULE`]): no boot loader, no initrd, no file system or swap but
 //!    the volume's root, the power-off hook;
-//! 2. the evaluation lists the settings that must be off: every boot loader
-//!    the configuration knows, the initrd, the etc overlay and nixos-init.
-//!    Any one on refuses;
+//! 2. the evaluation lists the settings that differ from the module's
+//!    ([`CHECK`]): every boot loader the configuration knows, the initrd,
+//!    the etc overlay and nixos-init on, the file systems other than the
+//!    volume's root alone, a swap, a specialisation, a boot loader program,
+//!    the hook or the timers' mask changed. Any one refuses;
 //! 3. the build, into the volume's own store, with the profile set
 //!    (`nix/var/nix/profiles/system`, the layout `nixos-install` makes);
 //! 4. this program, `nails-init` and the links a first boot needs.
@@ -38,6 +40,9 @@ use std::process::{Command, Stdio};
 
 /// The module the volume's system gets, shared with the test harness.
 pub const MODULE: &str = include_str!("hidden-module.nix");
+
+/// The check of the evaluated configuration, beside the wrapper flake.
+pub const CHECK: &str = include_str!("init-check.nix");
 
 /// The wrapper flake, with `@DIR@` and `@NAME@` to fill in.
 pub const FLAKE: &str = include_str!("init-flake.nix");
@@ -135,6 +140,7 @@ pub fn toplevel(stdout: &str) -> Result<String, Refusal> {
 #[derive(Debug, Clone)]
 pub struct Nix {
     root: PathBuf,
+    isolate: fn(&mut Command),
 }
 
 impl Nix {
@@ -148,7 +154,10 @@ impl Nix {
                 "mount the volume at a path of letters, digits and / . _ + - only",
             ));
         }
-        Ok(Self { root: root.to_path_buf() })
+        Ok(Self {
+            root: root.to_path_buf(),
+            isolate: nails_teardown::noatime::spawn_without_access_times,
+        })
     }
 
     /// The volume's own store, for building and for evaluating.
@@ -214,7 +223,7 @@ impl Nix {
         if let Some(path) = path {
             command.env("PATH", path);
         }
-        nails_teardown::noatime::spawn_without_access_times(&mut command);
+        (self.isolate)(&mut command);
         command
     }
 }
@@ -235,6 +244,7 @@ pub fn write_wrapper(root: &Path, source: &Source, nix: &Nix) -> Result<(), Refu
     std::fs::create_dir_all(&wrapper).map_err(write)?;
     std::fs::write(wrapper.join("flake.nix"), flake(source)).map_err(write)?;
     std::fs::write(wrapper.join("module.nix"), MODULE).map_err(write)?;
+    std::fs::write(wrapper.join("check.nix"), CHECK).map_err(write)?;
     // The lock of an earlier run pins the configuration as it was then. The
     // check writes a new one, which the build then reads: both see the same.
     match std::fs::remove_file(wrapper.join("flake.lock")) {
@@ -299,16 +309,68 @@ fn run(mut command: Command) -> Result<String, String> {
 
 /// `init`, for this program at `origin`, from the source `arg` names.
 pub fn init(origin: &Path, arg: &str) -> Result<(), Refusal> {
+    init_with(&System::real(), origin, arg)
+}
+
+/// How `init` finds the volume that holds the program at a path.
+pub type FindVolume = dyn Fn(&Path) -> Result<crate::volume::Volume, Refusal>;
+
+/// What `init` asks of the running system, which the tests replace.
+pub struct System {
+    /// Keep this process's memory, and every child's, out of every dump.
+    pub harden: Box<dyn Fn() -> io::Result<()>>,
+    /// Whether Nix can run without access times.
+    pub may_isolate: Box<dyn Fn() -> bool>,
+    /// The volume that holds the program at a path.
+    pub volume: Box<FindVolume>,
+    /// Refuse unless a device is dm-crypt over a partition or a whole disk.
+    pub crypt_only: Box<dyn Fn(nails_fence::sysfs::DevNum) -> Result<(), Refusal>>,
+    /// Start a command without access times.
+    pub isolate: fn(&mut Command),
+    /// Where `nix` is looked up.
+    pub path: Option<OsString>,
+}
+
+impl System {
+    /// The running system.
+    pub fn real() -> Self {
+        Self {
+            harden: Box::new(harden),
+            may_isolate: Box::new(nails_teardown::noatime::may_spawn_without_access_times),
+            volume: Box::new(crate::volume::of_program),
+            crypt_only: Box::new(crypt_only),
+            isolate: nails_teardown::noatime::spawn_without_access_times,
+            path: std::env::var_os("PATH"),
+        }
+    }
+}
+
+/// No core file of this process or any child (Nix inherits the limit), no
+/// reading of its memory by another process, its pages locked: the crypt
+/// table `init` reads holds the volume's key. The dump settings come first,
+/// so that they hold even where the memory cannot be locked.
+fn harden() -> io::Result<()> {
+    use rustix::process::{DumpableBehavior, Resource, Rlimit};
+    rustix::process::set_dumpable_behavior(DumpableBehavior::NotDumpable)?;
+    let none = Rlimit { current: Some(0), maximum: Some(0) };
+    rustix::process::setrlimit(Resource::Core, none)?;
+    nails_enter::memfd::harden()
+}
+
+/// `init` on the system `sys`.
+pub fn init_with(sys: &System, origin: &Path, arg: &str) -> Result<(), Refusal> {
+    (sys.harden)()
+        .map_err(|e| Refusal::new("memory", format!("cannot lock this program's memory: {e}")))?;
     let source = Source::parse(arg)?;
-    if !nails_teardown::noatime::may_spawn_without_access_times() {
+    if !(sys.may_isolate)() {
         return Err(Refusal::new(
             "init-namespace",
             "run this as root in the system's own user namespace",
         ));
     }
-    let volume = crate::volume::of_program(origin)?;
-    crypt_only(volume.dev)?;
-    init_on(&volume.root, origin, &source, std::env::var_os("PATH"))
+    let volume = (sys.volume)(origin)?;
+    (sys.crypt_only)(volume.dev)?;
+    init_on(&volume.root, origin, &source, sys)
 }
 
 /// Refuse unless the volume's device `dev` is dm-crypt over a partition or
@@ -322,14 +384,11 @@ fn crypt_only(dev: nails_fence::sysfs::DevNum) -> Result<(), Refusal> {
     nails_enter::stack::read(&sys, |d| nails_fence::dm::table(&ctl, d), dev).map(drop)
 }
 
-/// `init`'s steps on the volume at `root`, with `nix` looked up in `path`.
-pub fn init_on(
-    root: &Path,
-    origin: &Path,
-    source: &Source,
-    path: Option<OsString>,
-) -> Result<(), Refusal> {
-    let nix = Nix::new(root)?;
+/// `init`'s steps on the volume at `root`.
+fn init_on(root: &Path, origin: &Path, source: &Source, sys: &System) -> Result<(), Refusal> {
+    let mut nix = Nix::new(root)?;
+    nix.isolate = sys.isolate;
+    let path = sys.path.clone();
     let init = crate::volume::init_beside(origin)?;
     write_wrapper(root, source, &nix)?;
     say("evaluating the configuration");
