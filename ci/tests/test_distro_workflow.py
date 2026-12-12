@@ -328,6 +328,10 @@ class SelectTest(unittest.TestCase):
             "all", EVENT_ACTION="labeled", EVENT_LABEL="distro-e2e", LABELLED="true"
         )
 
+    def test_another_label_runs_the_path_filter(self) -> None:
+        self.change("nails-core/src/lib.rs")
+        self.assert_selects("records refusal", EVENT_ACTION="labeled", EVENT_LABEL="x")
+
     def test_a_file_moved_out_of_the_paths_counts_as_a_change(self) -> None:
         git(self.repo, "mv", "nix/distro-tests/records.nix", "docs/records.nix")
         git(self.repo, "commit", "--quiet", "-m", "move")
@@ -462,7 +466,8 @@ class ResultTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout)
         self.assertIn("No change under the distro paths", result.stdout)
 
-    def test_passes_a_run_for_another_label(self) -> None:
+    def test_fails_when_the_plan_did_not_run(self) -> None:
+        # Every run plans; a skipped plan would pass having tested nothing.
         result = self.report(
             PLAN_RESULT="skipped",
             SUITES="",
@@ -472,7 +477,8 @@ class ResultTest(unittest.TestCase):
             DISTRO_RESULT="skipped",
             GATING_RESULT="skipped",
         )
-        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("::error::Planning the distro run failed.", result.stdout)
 
     def test_fails_when_the_plan_failed(self) -> None:
         result = self.report(PLAN_RESULT="failure", GATING_RESULT="skipped")
@@ -663,23 +669,11 @@ class WorkflowShapeTest(unittest.TestCase):
         self.assertIn("select(.gating)", script(step(job("plan"), "matrix")))
         self.assertIn("select(.gating | not)", script(step(job("plan"), "matrix")))
 
-    def test_a_run_for_another_label_gets_a_group_of_its_own(self) -> None:
-        # The plan's condition and the concurrency suffix are complements: a
-        # run that tests nothing must not cancel one that does.
-        plan_if = re.search(r"^ {4}if: \$\{\{ (.+) \}\}$", job("plan"), re.M)
-        if plan_if is None:
-            raise AssertionError("the plan job has no if:")
-        self.assertEqual(
-            plan_if[1],
-            "github.event_name != 'pull_request' || github.event.action != 'labeled'"
-            " || github.event.label.name == 'distro-e2e'",
-        )
-        self.assertIn(
-            "github.event_name == 'pull_request' && github.event.action == 'labeled'"
-            " && github.event.label.name != 'distro-e2e'"
-            " && format('-{0}', github.run_id)",
-            workflow_text(),
-        )
+    def test_every_run_plans_and_shares_the_pull_requests_group(self) -> None:
+        # A run for another label must not pass distro-result untested: the
+        # plan runs for it too, and it shares the group of the pull request.
+        self.assertNotRegex(job("plan"), r"^ {4}if:")
+        self.assertNotIn("github.event.label.name != 'distro-e2e'", workflow_text())
 
 
 if __name__ == "__main__":

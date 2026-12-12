@@ -63,7 +63,8 @@ on:
     branches: [main, next]
     # A push to the pull request runs the path filter in Plan. 'labeled' lets
     # the 'distro-e2e' label take effect without a new push; a run for any
-    # other label tests nothing (the Plan condition). A draft that becomes
+    # other label runs the path filter like a push, so that no run passes
+    # distro-result without the suites its change needs. A draft that becomes
     # ready runs nothing again: its pushes have run already.
     types: [opened, synchronize, reopened, labeled]
   workflow_dispatch:
@@ -122,17 +123,15 @@ permissions:
   contents: read
 
 concurrency:
-  # The runs of a pull request share one group, so a new push, or adding the
-  # 'distro-e2e' label, cancels the run in progress. A run for any other label
-  # tests nothing (the Plan condition) and gets its run ID in the group, so it
-  # can neither cancel a run that tests nor be cancelled; the first suffix
-  # below is the exact complement of that condition. A scheduled or dispatched
+  # The runs of a pull request share one group, so a new push, or adding a
+  # label, cancels the run in progress; the newest run then tests what its
+  # change needs and reports distro-result. A scheduled or dispatched
   # run waits for an earlier run of the same event and ref instead; GitHub
   # keeps one waiting run per group, so a newer run replaces one that has not
   # started. A call counts as its caller's event. A dispatch of one suite waits
   # in a group of its own, so it neither waits for a run of all of them on the
   # same ref nor replaces one.
-  group: distro-e2e-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}${{ github.event_name == 'pull_request' && github.event.action == 'labeled' && github.event.label.name != 'distro-e2e' && format('-{0}', github.run_id) || '' }}${{ inputs.suite && inputs.suite != 'all' && format('-{0}', inputs.suite) || '' }}
+  group: distro-e2e-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}${{ inputs.suite && inputs.suite != 'all' && format('-{0}', inputs.suite) || '' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 defaults:
@@ -142,9 +141,6 @@ defaults:
 jobs:
   plan:
     name: Plan
-    # A run for a label other than 'distro-e2e' tests nothing. The action is
-    # checked, not only the event, because a call sees its caller's event.
-    if: ${{ github.event_name != 'pull_request' || github.event.action != 'labeled' || github.event.label.name == 'distro-e2e' }}
     runs-on: ubuntu-26.04
     timeout-minutes: 30
     outputs:
@@ -165,8 +161,8 @@ jobs:
           persist-credentials: false
 
       # The single path filter of the tier. It filters this workflow's own pull
-      # request runs, all but the one that adding the 'distro-e2e' label
-      # starts: that run, like a dispatch or a call (which sets SUITE_INPUT),
+      # request runs (a run for another label included), all but the one
+      # that adding the 'distro-e2e' label starts: that run, like a dispatch or a call (which sets SUITE_INPUT),
       # asked for its suites. A change outside these paths cannot alter a
       # scenario or a driver, so the run tests nothing and distro-result
       # passes. The Rust paths are what flake.nix builds the binary from, as
@@ -538,9 +534,9 @@ jobs:
     needs: [plan, distro, gating]
     # !cancelled(), not always(): a run cancelled by a newer push or label
     # reports nothing, rather than a plan or scenario failure it never had.
-    # A skipped check counts as passed, and a run for another label passes
-    # without testing anything, under this same name, so revisit this before
-    # the lane becomes a required check.
+    # It fails closed: every run plans, so a plan that did not run is an
+    # error, and it passes without a job only when the path filter found no
+    # change the suites are built from.
     if: ${{ !cancelled() }}
     runs-on: ubuntu-26.04
     timeout-minutes: 5
@@ -558,10 +554,6 @@ jobs:
           GATING_RESULT: ${{ needs.gating.result }}
         run: |
           echo "plan: $PLAN_RESULT, distro: $DISTRO_RESULT, gating: $GATING_RESULT"
-          if [ "$PLAN_RESULT" = skipped ]; then
-            echo "Not a 'distro-e2e' label event; nothing ran."
-            exit 0
-          fi
           if [ "$PLAN_RESULT" != success ]; then
             echo "::error::Planning the distro run failed."
             exit 1
