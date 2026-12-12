@@ -411,35 +411,49 @@ fn newer_releases_win_by_number_not_by_text() {
 }
 
 const RUNNING: &str = "6.12.57+deb13-amd64";
+const UTS_VERSION: &str = "#1 SMP PREEMPT_DYNAMIC Debian 6.12.57-1 (2025-11-05)";
 const HEADER: &str = "6.12.57+deb13-amd64 (debian-kernel@lists.debian.org) #1 SMP PREEMPT_DYNAMIC Debian 6.12.57-1 (2025-11-05)";
 const PROC: &str = "Linux version 6.12.57+deb13-amd64 (debian-kernel@lists.debian.org) (x86_64-linux-gnu-gcc-14 (Debian 14.2.0-19) 14.2.0, GNU ld (GNU Binutils for Debian) 2.44) #1 SMP PREEMPT_DYNAMIC Debian 6.12.57-1 (2025-11-05)\n";
 
 fn decoy_of(dir: &Path, proc: &'static str) -> Result<Kernel, Refusal> {
     let root = root_of(dir);
-    within(move || decoy_kernel(root.as_fd(), RUNNING, proc))
+    within(move || decoy_kernel(root.as_fd(), RUNNING, UTS_VERSION, proc))
 }
 
 #[test]
 fn lockdown_decides_whose_kernel_boots() {
-    assert_eq!(lockdown_on(None).ok(), Some(false));
-    assert_eq!(lockdown_on(Some("[none] integrity confidentiality\n")).ok(), Some(false));
-    assert_eq!(lockdown_on(Some("none [integrity] confidentiality\n")).ok(), Some(true));
-    assert_eq!(lockdown_on(Some("none integrity [confidentiality]\n")).ok(), Some(true));
+    assert_eq!(lockdown_on(None, true).ok(), Some(false));
+    assert_eq!(lockdown_on(Some("[none] integrity confidentiality\n"), true).ok(), Some(false));
+    assert_eq!(lockdown_on(Some("none [integrity] confidentiality\n"), true).ok(), Some(true));
+    assert_eq!(lockdown_on(Some("none integrity [confidentiality]\n"), true).ok(), Some(true));
     for text in ["", "x", "none integrity", "[other]"] {
-        assert_eq!(lockdown_on(Some(text)).err().map(|r| r.id), Some("kernel-lockdown"), "{text}");
+        let refused = lockdown_on(Some(text), true).err().map(|r| r.id);
+        assert_eq!(refused, Some("kernel-lockdown"), "{text}");
     }
 }
 
 #[test]
+fn no_lockdown_file_without_securityfs_tells_nothing() {
+    assert_eq!(lockdown_on(None, false).err().map(|r| r.id), Some("kernel-lockdown"));
+    // The file's text decides where there is one.
+    assert_eq!(lockdown_on(Some("none [integrity] confidentiality"), false).ok(), Some(true));
+}
+
+#[test]
 fn the_image_must_be_the_running_build() {
-    assert!(same_build(HEADER, PROC));
+    assert!(same_build(HEADER, RUNNING, UTS_VERSION, PROC));
     let other_build = PROC.replace("#1 SMP", "#2 SMP");
     let other_host = PROC.replace("lists.debian.org", "example.org");
     let other_release = PROC.replace("6.12.57+deb13-amd64 (", "6.12.58+deb13-amd64 (");
     for proc in [other_build, other_host, other_release, String::new(), "Linux version".into()] {
-        assert!(!same_build(HEADER, &proc), "{proc}");
+        assert!(!same_build(HEADER, RUNNING, UTS_VERSION, &proc), "{proc}");
     }
-    assert!(!same_build("6.12.57+deb13-amd64", PROC), "a header without its build");
+    assert!(!same_build("6.12.57+deb13-amd64", RUNNING, UTS_VERSION, PROC), "no build");
+    assert!(!same_build(HEADER, RUNNING, "#2 SMP", PROC), "another uname version");
+    assert!(!same_build(HEADER, "6.12.57", UTS_VERSION, PROC), "a release prefix");
+    // A version that starts inside the compiler text is not the version.
+    let crafted = format!("{RUNNING} (debian-kernel@lists.debian.org) 2.44) {UTS_VERSION}");
+    assert!(!same_build(&crafted, RUNNING, UTS_VERSION, PROC));
 }
 
 #[test]
@@ -465,13 +479,66 @@ fn a_running_kernel_of_another_build_or_without_modules_is_refused() {
 }
 
 #[test]
-fn an_image_in_the_running_kernels_tree_comes_first() {
-    let dir = fhs(&[(RUNNING, true, Some(b"not a kernel".to_vec()))]);
+fn the_image_in_the_tree_is_read_when_boot_has_none() {
+    let dir = fhs(&[(RUNNING, true, None)]);
     let tree = dir.path().join("usr/lib/modules").join(RUNNING);
     std::fs::write(tree.join("vmlinuz"), image(HEADER, 0x3c0)).expect("write");
     assert_eq!(decoy_of(dir.path(), PROC).expect("the running kernel").release, RUNNING);
 }
 
+#[test]
+fn boot_as_a_link_is_refused_not_followed() {
+    let dir = fhs(&[(RUNNING, true, None)]);
+    std::fs::remove_dir(dir.path().join("boot")).expect("rmdir");
+    std::fs::create_dir(dir.path().join("elsewhere")).expect("mkdir");
+    std::fs::write(dir.path().join(format!("elsewhere/vmlinuz-{RUNNING}")), image(HEADER, 0x3c0))
+        .expect("write");
+    symlink("elsewhere", dir.path().join("boot")).expect("symlink");
+    assert_eq!(decoy_of(dir.path(), PROC).err().map(|r| r.id), Some("kernel-unreadable"));
+}
+
+#[test]
+fn only_an_automount_point_is_refused_at_boot() {
+    assert!(is_automount(0x0187));
+    for f_type in [0xef53, 0x9123_683e, 0x5846_5342, 0x0102_1994, 0x4d44] {
+        assert!(!is_automount(f_type), "{f_type:#x}");
+    }
+}
+
+#[test]
+fn under_lockdown_the_volume_must_fit_the_running_release() {
+    let debian = fhs(&[(RUNNING, true, None)]);
+    let fits = volume_fits(root_of(debian.path()).as_fd(), RUNNING);
+    assert_eq!(fits.ok().as_deref(), Some(FHS_INIT));
+    let older = fhs(&[("6.12.48+deb13-amd64", true, None)]);
+    let refused = volume_fits(root_of(older.path()).as_fd(), RUNNING).expect_err("refused");
+    assert_eq!(refused.id, "kernel-modules");
+    assert!(refused.text.contains(RUNNING), "{}", refused.text);
+    let no_init = fhs(&[(RUNNING, true, None)]);
+    std::fs::remove_file(no_init.path().join("usr/lib/systemd/systemd")).expect("unlink");
+    let refused = volume_fits(root_of(no_init.path()).as_fd(), RUNNING).err().map(|r| r.id);
+    assert_eq!(refused, Some("kernel-init"));
+}
+
+#[test]
+fn under_lockdown_a_nix_profile_must_be_of_the_running_release() {
+    let nix = volume(&[RUNNING], &image(VERSION, 0x3c0));
+    executable_file(&nix.path().join("nix/store/aaa-system/init"));
+    let fits = volume_fits(root_of(nix.path()).as_fd(), RUNNING);
+    assert_eq!(fits.ok().as_deref(), Some(PROFILE_INIT));
+    let other = volume(&["6.12.58"], &image(VERSION, 0x3c0));
+    executable_file(&other.path().join("nix/store/aaa-system/init"));
+    let refused = volume_fits(root_of(other.path()).as_fd(), RUNNING).err().map(|r| r.id);
+    assert_eq!(refused, Some("kernel-modules"));
+    let dangling = volume(&[RUNNING], &image(VERSION, 0x3c0));
+    std::fs::remove_file(dangling.path().join(PROFILE)).expect("unlink");
+    symlink("system-9-link", dangling.path().join(PROFILE)).expect("symlink");
+    let refused = volume_fits(root_of(dangling.path()).as_fd(), RUNNING).err().map(|r| r.id);
+    assert_eq!(refused, Some("kernel-unreadable"));
+    let no_init = volume(&[RUNNING], &image(VERSION, 0x3c0));
+    let refused = volume_fits(root_of(no_init.path()).as_fd(), RUNNING).err().map(|r| r.id);
+    assert_eq!(refused, Some("kernel-init"));
+}
 #[test]
 fn the_volume_keeps_its_own_init_under_any_kernel() {
     let nix = volume(&["6.12.58"], &image(VERSION, 0x3c0));
