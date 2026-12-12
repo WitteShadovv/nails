@@ -186,9 +186,13 @@ impl Nix {
 
     fn common(&self, verb: &str) -> Vec<String> {
         let store = self.store();
-        ["--extra-experimental-features", "nix-command flakes", verb, "--store", &store]
+        // Build users from Nix's own range, locked in the volume's state:
+        // the nixbld users' locks would be the volume's too, and a build of
+        // the decoy's daemon as the same user would be killed.
+        let features = "nix-command flakes auto-allocate-uids";
+        ["--extra-experimental-features", features, verb, "--store", &store]
             .into_iter()
-            .chain(["--eval-store", &store])
+            .chain(["--eval-store", &store, "--option", "auto-allocate-uids", "true"])
             .map(str::to_string)
             .collect()
     }

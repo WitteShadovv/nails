@@ -69,9 +69,42 @@ let
         "end"
       ];
     };
+    # Each part of the root's row alone.
+    extra-mount = {
+      config.fileSystems = lib.mkOverride 0 {
+        "/nas" = {
+          device = "host:/x";
+          fsType = "nfs";
+        };
+      };
+      expected = "fileSystems\nend\n";
+    };
+    root-device = {
+      config.fileSystems = lib.mkOverride 0 { "/".device = lib.mkForce "/dev/sda2"; };
+      expected = "fileSystems\nend\n";
+    };
+    root-type = {
+      config.fileSystems = lib.mkOverride 0 { "/".fsType = lib.mkForce "xfs"; };
+      expected = "fileSystems\nend\n";
+    };
     root-options = {
+      config.fileSystems = lib.mkOverride 0 { "/".options = [ "discard" ]; };
+      expected = "fileSystems\nend\n";
+    };
+    root-resize = {
       config.fileSystems = lib.mkOverride 0 { "/".autoResize = true; };
       expected = "fileSystems\nend\n";
+    };
+    hook-target = {
+      config.systemd.shutdown.nails-power-off = lib.mkOverride 0 "/bin/true";
+      expected = "systemd.shutdown\nend\n";
+    };
+    # A loader whose switch cannot be read counts as on.
+    unreadable-loader = {
+      config = {
+        options.boot.loader.broken.enable = lib.mkOption { default = throw "unreadable"; };
+      };
+      expected = "boot.loader.broken.enable\nend\n";
     };
   };
   wrong = lib.filterAttrs (_: case: check (eval case.config) != case.expected) cases;

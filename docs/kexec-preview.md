@@ -48,7 +48,11 @@ evaluation store, state directory, caches and temporary files on the volume,
 and reading the configuration changes no access time. It reads its settings
 from an empty directory on the volume, so the decoy's `nix.conf` does not
 apply: its substituters, trusted keys, build machines and hooks are not used,
-and Nix's own defaults are (the official binary cache).
+and Nix's own defaults are (the official binary cache). Its builds run as user ids
+from Nix's own range (`auto-allocate-uids`), locked on the volume, so they never
+share a build user with a build of the decoy's Nix daemon running at the same
+time. A decoy whose daemon also allocates ids from that range should build
+nothing while `init` runs.
 
 What `init` cannot keep off the decoy: started through `sudo`, the command line,
 with the mount path and the configuration's name, goes into the decoy's journal,
