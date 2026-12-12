@@ -293,3 +293,82 @@ fn a_device_mapper_name_that_does_not_read_refuses() {
     let refused = read(&sys, tables, dev("254:0")).err().expect("refused");
     assert_eq!(refused.id, "stack-unreadable");
 }
+
+/// A keyring key, as a LUKS2 mapping's table names it.
+const KEYRING: &str = ":64:logon:cryptsetup:3f2504e0-4f89-11d3-9a0c-0305e82c3301-d0";
+
+#[test]
+fn keyring_layers_names_only_the_layers_whose_key_is_in_the_keyring() {
+    let (_dir, sys) = machine();
+    let outer = format!("serpent-xts-plain64 {KEYRING} 0 253:2 32");
+    let inner = format!("aes-xts-plain64 {KEY} 0 254:0 0");
+    let map = BTreeMap::from([
+        ("254:0", vec![crypt(59_968, &outer)]),
+        ("254:1", vec![crypt(59_968, &inner)]),
+    ]);
+    let names = keyring_layers(&sys, tables(map), dev("254:1")).expect("read");
+    assert_eq!(names, ["hidden-outer"]);
+}
+
+#[test]
+fn keyring_layers_is_empty_when_every_key_is_in_its_table() {
+    let (_dir, sys) = machine();
+    let table = format!("aes-xts-plain64 {KEY} 0 253:2 32");
+    let map = BTreeMap::from([("254:0", vec![crypt(59_968, &table)])]);
+    assert!(keyring_layers(&sys, tables(map), dev("254:0")).expect("read").is_empty());
+}
+
+#[test]
+fn keyring_layers_refuses_a_stack_that_is_not_crypt() {
+    let (_dir, sys) = machine();
+    let linear = DmTarget {
+        start: 0,
+        len: 59_968,
+        kind: "linear".into(),
+        params: Secret::new(b"253:2 32".to_vec()),
+    };
+    let map = BTreeMap::from([("254:0", vec![linear])]);
+    let refused = keyring_layers(&sys, tables(map), dev("254:0")).expect_err("refused");
+    assert_eq!(refused.id, "stack-not-crypt");
+}
+
+#[test]
+fn keyring_layers_refuses_an_unreadable_table() {
+    let (_dir, sys) = machine();
+    let refused = keyring_layers(&sys, tables(BTreeMap::new()), dev("254:0")).expect_err("no");
+    assert_eq!(refused.id, "stack-unreadable");
+}
+
+#[test]
+fn refresh_runs_each_named_layer_in_order() {
+    let mut ran = Vec::new();
+    let names = ["a".to_string(), "b".to_string()];
+    refresh(&names, |name| {
+        ran.push(name.to_string());
+        Ok(true)
+    })
+    .expect("refreshed");
+    assert_eq!(ran, ["a", "b"]);
+}
+
+#[test]
+fn refresh_refuses_at_the_first_failure_or_error_and_stops() {
+    for answer in [Ok(false), Err(io::Error::other("no cryptsetup"))] {
+        let mut ran = 0;
+        let names = ["a".to_string(), "b".to_string()];
+        let mut answer = Some(answer);
+        let refused = refresh(&names, |_| {
+            ran += 1;
+            answer.take().expect("asked once")
+        })
+        .expect_err("refused");
+        assert_eq!(refused.id, "crypt-keyring");
+        assert!(refused.text.contains("cryptsetup refresh --disable-keyring"));
+        assert_eq!(ran, 1);
+    }
+}
+
+#[test]
+fn refresh_of_no_layer_runs_nothing() {
+    refresh(&[], |_| panic!("ran")).expect("nothing to do");
+}

@@ -10,8 +10,13 @@
 //! Each table is read with `DM_TABLE_STATUS` and its key flag, as
 //! `dmsetup table --showkeys` reads it: `<cipher> <key> <iv offset>
 //! <device> <offset> [<count> <options>...]`. A key the table names in the
-//! kernel keyring cannot be read, and refuses with the command that puts
-//! the key back in the table.
+//! kernel keyring cannot be read: [`keyring_layers`] names those layers and
+//! [`refresh`] has `cryptsetup refresh --disable-keyring` put each key back
+//! in its table (a LUKS2 mapping keeps it in the keyring by default), on the
+//! operator's terminal, which asks for the passphrase. That changes the
+//! decoy's live mapping before the entry is sure to go on; the change keeps
+//! the same key and drops only the performance and discard flags, and is
+//! not undone. A key still in the keyring refuses, with the command.
 //!
 //! For `nails-init` the stack becomes the configuration's `disk` line and
 //! its `crypt` lines, bottom first. The bottom layer's sectors on the whole
@@ -74,7 +79,6 @@ struct Params<'a> {
     cipher: &'a str,
     key: &'a [u8],
     iv_offset: &'a str,
-    device: DevNum,
     offset: u64,
     options: Vec<&'a str>,
 }
@@ -102,7 +106,7 @@ fn split(params: &[u8]) -> Result<Params<'_>, Refusal> {
     if key.is_empty() || !key.bytes().all(hex) || number(iv_offset)?.to_string() != iv_offset {
         return Err(feature());
     }
-    let device = DevNum::parse(device).map_err(|_| feature())?;
+    DevNum::parse(device).map_err(|_| feature())?;
     let words: Vec<&str> = words.collect();
     let (count, options) = match words.split_first() {
         None => (0, Vec::new()),
@@ -111,7 +115,7 @@ fn split(params: &[u8]) -> Result<Params<'_>, Refusal> {
     if usize::try_from(count).map_err(|_| feature())? != options.len() {
         return Err(feature());
     }
-    Ok(Params { cipher, key: key.as_bytes(), iv_offset, device, offset: number(offset)?, options })
+    Ok(Params { cipher, key: key.as_bytes(), iv_offset, offset: number(offset)?, options })
 }
 
 /// The configuration's parameters of a layer: the cipher, the key, the IV
@@ -146,13 +150,15 @@ struct Read {
     params: Secret,
 }
 
-/// Read the stack under the device `top`, whose tables `table` reads, in
-/// the block devices `sys` describes.
-pub fn read(
+/// Walk the device-mapper devices under `top` down to the first device of
+/// another kind: each layer as its table holds it, top first, and that
+/// device. A layer that is not one crypt target over the whole of its
+/// device refuses; a key in the kernel keyring does not, here.
+fn walk(
     sys: &Sysfs,
-    table: impl Fn(DevNum) -> io::Result<Vec<DmTarget>>,
+    table: &impl Fn(DevNum) -> io::Result<Vec<DmTarget>>,
     top: DevNum,
-) -> Result<Stack, Refusal> {
+) -> Result<(Vec<Read>, DevNum), Refusal> {
     let not_crypt = || {
         let text = "the volume is not dm-crypt over a partition or a whole disk";
         Refusal::new("stack-not-crypt", text)
@@ -167,8 +173,57 @@ pub fn read(
         if target.kind != "crypt" || !whole || found.len() == DEPTH {
             return Err(not_crypt());
         }
-        dev = split(target.params.expose())?.device;
+        let words = std::str::from_utf8(target.params.expose()).map_err(|_| feature())?;
+        let device = words.split(' ').nth(3).ok_or_else(feature)?;
+        dev = DevNum::parse(device).map_err(|_| feature())?;
         found.push(Read { name, len: target.len, params: target.params });
+    }
+    Ok((found, dev))
+}
+
+/// The device-mapper names of the layers under `top` whose key is in the
+/// kernel keyring, top first: those [`refresh`] puts back in the table.
+pub fn keyring_layers(
+    sys: &Sysfs,
+    table: impl Fn(DevNum) -> io::Result<Vec<DmTarget>>,
+    top: DevNum,
+) -> Result<Vec<String>, Refusal> {
+    let (found, _) = walk(sys, &table, top)?;
+    let in_keyring =
+        |read: &Read| matches!(read.params.expose().split(|b| *b == b' ').nth(1), Some([b':', ..]));
+    Ok(found.iter().filter(|read| in_keyring(read)).map(|read| read.name.clone()).collect())
+}
+
+/// Put the key of each layer of `names` back in its table with `run`, which
+/// runs `cryptsetup refresh --disable-keyring <name>` on the operator's
+/// terminal and answers whether it succeeded. The first that did not
+/// refuses; the caller reads the stack again, which refuses a key still in
+/// the keyring.
+pub fn refresh(
+    names: &[String],
+    mut run: impl FnMut(&str) -> io::Result<bool>,
+) -> Result<(), Refusal> {
+    for name in names {
+        if !matches!(run(name), Ok(true)) {
+            let text = "a crypt layer's key is in the kernel keyring and `cryptsetup refresh \
+                        --disable-keyring` did not put it in the table; run it for the layer \
+                        yourself, then try again";
+            return Err(Refusal::new("crypt-keyring", text));
+        }
+    }
+    Ok(())
+}
+
+/// Read the stack under the device `top`, whose tables `table` reads, in
+/// the block devices `sys` describes.
+pub fn read(
+    sys: &Sysfs,
+    table: impl Fn(DevNum) -> io::Result<Vec<DmTarget>>,
+    top: DevNum,
+) -> Result<Stack, Refusal> {
+    let (mut found, dev) = walk(sys, &table, top)?;
+    for read in &found {
+        split(read.params.expose())?;
     }
     found.reverse();
     let (disk, range) = place(sys, dev, &found)?;

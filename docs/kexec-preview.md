@@ -12,13 +12,24 @@ boots). [docs/architecture.md](architecture.md) shows where the crates sit.
 
 `nails-kexec init <flake directory>#<configuration>` installs the system of a
 NixOS configuration onto the volume, once, before the first `activate`. Unlock
-the empty volume with `cryptsetup open --disable-keyring` (a LUKS2 key kept in
-the kernel keyring, the default, is refused, as by `activate`), mount it, copy `nails-kexec` and `nails-init` onto it, and run
+the empty volume with `cryptsetup open --disable-keyring` (`init` refuses a LUKS2
+key kept in the kernel keyring, the default), mount it, copy `nails-kexec` and `nails-init` onto it, and run
 `<mount>/nails-kexec init /etc/nixos#<name>` as root. The configuration must be
 a flake's `nixosConfigurations.<name>`.
 
 The volume must be dm-crypt over a partition or a whole disk, as for
-`activate`. `init` adds a module that turns off every boot loader, the initrd,
+`activate`. A volume opened later with its key in the kernel keyring (as a
+desktop's disk tool opens it) needs no new `open`: `activate` runs `cryptsetup
+refresh --disable-keyring` for each such layer on your terminal, which asks for
+the passphrase, and reads the volume's devices again. The refresh puts the key
+in the table; the key also stays in the kernel keyring, which is RAM only and is
+gone at the kexec. `activate` checks only that no table refers to the keyring
+any more. The refresh makes the kernel send a udev change event for each
+mapping, which the decoy's udev rules see like any other. The refresh changes the
+live mapping before every check has passed: it keeps the same key and drops the
+discard and performance flags, and a later refusal does not undo it. A refresh
+that fails, as for a LUKS2 header kept apart from its data, refuses with the
+command to run yourself. `init` adds a module that turns off every boot loader, the initrd,
 the etc overlay and nixos-init, and replaces the configuration's file systems
 and swap with the volume's root at the highest priority. After the evaluation
 it refuses unless every boot loader, the initrd, the etc overlay and

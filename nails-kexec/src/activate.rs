@@ -191,6 +191,21 @@ fn reporters(systemctl: &Path, dmesg_restrict: &str) -> Result<(), Refusal> {
     Ok(())
 }
 
+/// Run `cryptsetup refresh --disable-keyring <name>` on the operator's
+/// terminal, in a mount namespace where nothing it reads changes an access
+/// time; where that namespace cannot be made, it does not run.
+fn refresh_keyring(name: &str) -> io::Result<bool> {
+    if !nails_teardown::noatime::may_spawn_without_access_times() {
+        return Err(io::Error::other("no namespace without access times"));
+    }
+    let cryptsetup =
+        tools::find(None, "cryptsetup").ok_or_else(|| io::Error::other("no cryptsetup"))?;
+    let mut command = std::process::Command::new(cryptsetup);
+    command.args(["refresh", "--disable-keyring", "--", name]);
+    nails_teardown::noatime::spawn_without_access_times(&mut command);
+    Ok(command.status()?.success())
+}
+
 /// Refuse a drive that keeps the event log unless the volume's settings
 /// accept it, and an NVMe drive beside another.
 fn check_drive(sys: &Sysfs, disk: nails_fence::sysfs::DevNum, root: &File) -> Result<(), Refusal> {
@@ -478,7 +493,9 @@ fn enter(origin: &Path, wanted: Option<&str>) -> Result<Ended, Refusal> {
     cancel.checkpoint()?;
     let sys = Sysfs { root: PathBuf::from("/sys") };
     let ctl = sys::open_control().map_err(unreadable("the device-mapper control"))?;
-    let stack = stack::read(&sys, |dev| nails_fence::dm::table(&ctl, dev), volume.dev)?;
+    let table = |dev| nails_fence::dm::table(&ctl, dev);
+    stack::refresh(&stack::keyring_layers(&sys, table, volume.dev)?, refresh_keyring)?;
+    let stack = stack::read(&sys, table, volume.dev)?;
     let root = File::from(kernel::open_root(&volume.root).map_err(unreadable("the volume"))?);
     check_drive(&sys, stack.disk, &root)?;
     iommu::check(&sys.root, &sys.dir(stack.disk).map_err(unreadable("the disk's devices"))?)?;
