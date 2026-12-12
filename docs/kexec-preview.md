@@ -125,7 +125,8 @@ device program denies it to every program, but the bind and the device's own
 records stay.
 
 An optical drive is asked for its medium (`CDROM_DRIVE_STATUS`): an empty drive
-passes, and a drive with a disc refuses, internal or not. A remote KVM's
+passes; a drive with a disc, with its tray open, or that does not say it is
+empty refuses, internal or not, and the refusal says which. A remote KVM's
 virtual CD with an image loaded refuses, so eject the image first. With the
 image ejected, the drive passes even though it stays on the bus. Another disk
 with no medium (size 0, as an empty card reader shows) passes.
@@ -143,7 +144,12 @@ the kernel marks removable refuses. So does a PCI function on its path at or
 above a Thunderbolt host interface (the PCI parent of a
 `/sys/bus/thunderbolt/devices/domain<n>`). The second rule also refuses a USB
 stick in a USB-C port of a laptop with a discrete Thunderbolt 3 chip, because
-that port's USB controller sits on the chip: use another USB port. A
+that port's USB controller sits on the chip: use another USB port. On AMD
+laptops with integrated USB4 (Rembrandt, Phoenix and later), the ordinary USB
+controllers share a bridge with the USB4 host interfaces, so a USB stick on
+them refuses too, though nothing is tunnelled: a known false refusal, on the
+closed side. Use a USB port on another controller. A Thunderbolt or USB4 disk
+beside the volume refuses as unpluggable (`storage-attached`). A
 Thunderbolt disk behind an integrated controller (on the processor) on firmware
 that marks no port external is not seen.
 
