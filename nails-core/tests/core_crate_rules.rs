@@ -411,8 +411,13 @@ const REFUSAL_IDS: &[&str] = &[
     "end",
     "guard",
     "hardware-watchdog",
+    "init-build",
+    "init-install",
     "init-missing",
+    "init-option",
+    "init-source",
     "init-version",
+    "init-write",
     "kept-check",
     "kernel-header",
     "kernel-lockdown",
@@ -471,6 +476,15 @@ const NOT_PRINTED: &[&str] = &[
     // A kept check's identifier, pinned against nails-core's registry, whose
     // checks and texts are the soft-reboot entry's.
     "hidden-volume",
+    // `init`'s files in the volume, written and never named: the shared
+    // module's source file, the wrapper flake's and Nix's directories, the
+    // program's own file name and its link.
+    "hidden-module.nix",
+    "etc/nails/init",
+    "etc/nails/init-state",
+    "nails-kexec",
+    "nails",
+    "usr/local/sbin/nails-kexec",
 ];
 
 /// The production files of the decoy side.

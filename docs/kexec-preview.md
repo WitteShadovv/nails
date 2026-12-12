@@ -8,6 +8,27 @@ contains it, and it makes no safety claim: what NAILS claims is in the
 It is built with `nix build .#nails-kexec` (and `.#nails-init`, the program it
 boots). [docs/architecture.md](architecture.md) shows where the crates sit.
 
+## Setting up a volume
+
+`nails-kexec init <flake directory>#<configuration>` installs the system of a
+NixOS configuration onto the volume, once, before the first `activate`. Unlock
+and mount the empty volume, copy `nails-kexec` and `nails-init` onto it, and run
+`<mount>/nails-kexec init /etc/nixos#<name>` as root. The configuration must be
+a flake's `nixosConfigurations.<name>`.
+
+`init` adds a module that turns off every boot loader, the initrd, the etc
+overlay and nixos-init, and replaces the configuration's file systems and swap
+with the volume's root. It refuses when any of those is still on after the
+evaluation. It then builds the system into the volume's own Nix store, sets the
+system profile there, and installs both programs at `/usr/local/sbin` with a
+link `/nails` to `nails-kexec`. Nix's store, evaluation store, caches and
+temporary files all lie on the volume, and reading the configuration changes no
+access time.
+
+Not yet covered by `init`: a separate login password, the drive check that
+`activate` makes, the rule for timers and cron jobs, and UPower's critical
+battery action. The setup has no test cell yet.
+
 ## How the entry ends
 
 `activate` asks once, closes the volume and puts the volume's keys into the RAM

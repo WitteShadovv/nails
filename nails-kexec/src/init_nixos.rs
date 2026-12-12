@@ -1,0 +1,309 @@
+// SPDX-FileCopyrightText: 2025-2026 WitteShadovv
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! `init <flake directory>#<configuration>`: install the system of a NixOS
+//! configuration onto the volume, once, before the first `activate`.
+//!
+//! The operator unlocks and mounts the empty volume, puts this program and
+//! `nails-init` on it, and runs the program from there, as root, as for
+//! `activate` ([`crate::volume`]). In this order:
+//! 1. a wrapper flake in the volume ([`WRAPPER`]) takes the configuration
+//!    from the flake directory (always as a `path:` input, so no other tool
+//!    reads the directory) and adds the module the volume's system needs
+//!    ([`MODULE`]): no boot loader, no initrd, no file system or swap but
+//!    the volume's root, the power-off hook;
+//! 2. the evaluation lists the settings that must be off: every boot loader
+//!    the configuration knows, the initrd, the etc overlay and nixos-init.
+//!    Any one on refuses;
+//! 3. the build, into the volume's own store, with the profile set
+//!    (`nix/var/nix/profiles/system`, the layout `nixos-install` makes);
+//! 4. this program, `nails-init` and the links a first boot needs.
+//!
+//! Every path Nix writes lies in the volume. Nix's evaluation copies sources
+//! into its eval store, which is the `--store` unless set: it is set to the
+//! same store here, so a changed default cannot move it. Its caches and
+//! temporary files follow `HOME`, the XDG directories and `TMPDIR`, which
+//! all point into the volume, and the environment is otherwise empty but
+//! for `PATH`. Nix runs in a mount namespace whose mounts keep no access
+//! times, so reading the configuration dates nothing.
+
+use crate::Refusal;
+use crate::activate::say;
+use nails_enter::kernel::PROFILE;
+use std::ffi::OsString;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+/// The module the volume's system gets, shared with the test harness.
+pub const MODULE: &str = include_str!("hidden-module.nix");
+
+/// The wrapper flake, with `@DIR@` and `@NAME@` to fill in.
+pub const FLAKE: &str = include_str!("init-flake.nix");
+
+/// The wrapper flake's directory in the volume.
+pub const WRAPPER: &str = "etc/nails/init";
+
+/// Nix's home, caches and temporary files in the volume.
+pub const STATE: &str = "etc/nails/init-state";
+
+/// Where both programs lie in the volume.
+pub const SBIN: &str = "usr/local/sbin";
+
+/// The flake directory and the configuration's name.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Source {
+    /// An absolute directory.
+    pub dir: PathBuf,
+    /// The name under `nixosConfigurations`.
+    pub name: String,
+}
+
+fn safe_byte(byte: u8) -> bool {
+    byte.is_ascii_alphanumeric() || b"/._+-".contains(&byte)
+}
+
+/// An absolute path with only plain components of safe bytes: it goes into
+/// a Nix string and a store URL as it is.
+fn safe_path(path: &str) -> bool {
+    match path.strip_prefix('/') {
+        Some(rest) => {
+            path.bytes().all(safe_byte)
+                && rest.split('/').all(|segment| !matches!(segment, "" | "." | ".."))
+        }
+        None => false,
+    }
+}
+
+impl Source {
+    /// The source `arg` names, `<absolute directory>#<name>`.
+    pub fn parse(arg: &str) -> Result<Self, Refusal> {
+        let refused = || {
+            Refusal::new(
+                "init-source",
+                "name a flake directory and a configuration in it: /etc/nixos#<name>",
+            )
+        };
+        let (dir, name) = arg.split_once('#').ok_or_else(refused)?;
+        let dir = dir.strip_suffix('/').filter(|d| !d.is_empty()).unwrap_or(dir);
+        let name_ok = !name.is_empty()
+            && !name.starts_with('-')
+            && name.bytes().all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b));
+        if !safe_path(dir) || !name_ok {
+            return Err(refused());
+        }
+        Ok(Self { dir: PathBuf::from(dir), name: name.to_string() })
+    }
+}
+
+/// The wrapper flake's text for `source`.
+pub fn flake(source: &Source) -> String {
+    FLAKE.replace("@DIR@", &source.dir.to_string_lossy()).replace("@NAME@", &source.name)
+}
+
+/// The check's output: the settings that are on, one per line, and a last
+/// line `end`. Anything else refuses.
+pub fn options_on(output: &str) -> Result<(), Refusal> {
+    let mut lines: Vec<&str> = output.lines().collect();
+    if lines.pop() != Some("end") || lines.contains(&"end") {
+        return Err(Refusal::new("init-option", "the settings check gave no full answer"));
+    }
+    if !lines.is_empty() {
+        return Err(Refusal::new(
+            "init-option",
+            format!("the configuration keeps these on, turn them off: {}", lines.join(", ")),
+        ));
+    }
+    Ok(())
+}
+
+/// The store path the build printed last.
+pub fn toplevel(stdout: &str) -> Result<String, Refusal> {
+    let last = stdout.lines().rfind(|line| !line.is_empty()).unwrap_or_default();
+    let name = last.strip_prefix("/nix/store/").unwrap_or_default();
+    if name.is_empty() || name.contains('/') || !safe_path(last) {
+        return Err(Refusal::new("init-build", "the build named no system"));
+    }
+    Ok(last.to_string())
+}
+
+/// How Nix runs for the volume at `root`.
+#[derive(Debug, Clone)]
+pub struct Nix {
+    root: PathBuf,
+}
+
+impl Nix {
+    /// Nix for the volume at `root`, refused unless its path is safe to put
+    /// into a store URL.
+    pub fn new(root: &Path) -> Result<Self, Refusal> {
+        let text = root.to_string_lossy();
+        if !safe_path(&text) {
+            return Err(Refusal::new(
+                "init-source",
+                "mount the volume at a path of letters, digits and / . _ + - only",
+            ));
+        }
+        Ok(Self { root: root.to_path_buf() })
+    }
+
+    /// The volume's own store, for building and for evaluating.
+    pub fn store(&self) -> String {
+        format!("local?root={}", self.root.display())
+    }
+
+    /// The variables that place Nix's home, caches and temporary files.
+    pub fn env(&self) -> Vec<(&'static str, PathBuf)> {
+        let state = self.root.join(STATE);
+        ["HOME", "XDG_CACHE_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "TMPDIR"]
+            .into_iter()
+            .zip(["home", "cache", "config", "data", "state", "tmp"])
+            .map(|(name, dir)| (name, state.join(dir)))
+            .collect()
+    }
+
+    fn common(&self, verb: &str) -> Vec<String> {
+        let store = self.store();
+        ["--extra-experimental-features", "nix-command flakes", verb, "--store", &store]
+            .into_iter()
+            .chain(["--eval-store", &store])
+            .map(str::to_string)
+            .collect()
+    }
+
+    fn attr(&self, attr: &str) -> String {
+        format!("path:{}#{attr}", self.root.join(WRAPPER).display())
+    }
+
+    /// The arguments of the settings check.
+    pub fn eval_args(&self) -> Vec<String> {
+        let mut args = self.common("eval");
+        args.extend(["--raw".to_string(), self.attr("optionsOn")]);
+        args
+    }
+
+    /// The arguments of the build.
+    pub fn build_args(&self) -> Vec<String> {
+        let mut args = self.common("build");
+        let profile = self.root.join(PROFILE).to_string_lossy().into_owned();
+        args.extend(["--profile".to_string(), profile, "--print-out-paths".to_string()]);
+        args.push(self.attr("nixosConfigurations.volume.config.system.build.toplevel"));
+        args
+    }
+
+    /// `nix` with `args`, an empty environment but for `path` and
+    /// [`Nix::env`], in a mount namespace that keeps no access times.
+    pub fn command(&self, args: &[String], path: Option<OsString>) -> Command {
+        let mut command = Command::new("nix");
+        command.args(args).env_clear().envs(self.env());
+        if let Some(path) = path {
+            command.env("PATH", path);
+        }
+        nails_teardown::noatime::spawn_without_access_times(&mut command);
+        command
+    }
+}
+
+fn write_failed(e: io::Error) -> Refusal {
+    Refusal::new("init-write", format!("cannot write to the volume: {e}"))
+}
+
+fn install_failed(e: io::Error) -> Refusal {
+    Refusal::new("init-install", format!("cannot install the programs: {e}"))
+}
+
+/// Write the wrapper flake and its module, drop an earlier run's lock, and
+/// make Nix's directories.
+pub fn write_wrapper(root: &Path, source: &Source, nix: &Nix) -> Result<(), Refusal> {
+    let write = write_failed;
+    let wrapper = root.join(WRAPPER);
+    std::fs::create_dir_all(&wrapper).map_err(write)?;
+    std::fs::write(wrapper.join("flake.nix"), flake(source)).map_err(write)?;
+    std::fs::write(wrapper.join("module.nix"), MODULE).map_err(write)?;
+    // The lock of an earlier run pins the configuration as it was then. The
+    // check writes a new one, which the build then reads: both see the same.
+    match std::fs::remove_file(wrapper.join("flake.lock")) {
+        Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(write(e)),
+        Ok(()) | Err(_) => {}
+    }
+    for (_, dir) in nix.env() {
+        std::fs::create_dir_all(dir).map_err(write)?;
+    }
+    Ok(())
+}
+
+/// Write `bytes` to `path` with mode 0755, through a new file renamed over it.
+fn put_program(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    let new = path.with_extension("new");
+    std::fs::write(&new, bytes)?;
+    std::fs::set_permissions(&new, std::fs::Permissions::from_mode(0o755))?;
+    std::fs::rename(&new, path)
+}
+
+/// Make `path` a link to `target`, replacing what is there.
+fn put_link(path: &Path, target: &str) -> io::Result<()> {
+    match std::fs::remove_file(path) {
+        Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
+        Ok(()) | Err(_) => {}
+    }
+    std::os::unix::fs::symlink(target, path)
+}
+
+/// Put this program (at `origin`) and the `nails-init` beside it into the
+/// volume at `root`, and the links of the system `top`'s first boot.
+pub fn install(root: &Path, origin: &Path, top: &str) -> Result<(), Refusal> {
+    let init = crate::volume::init_beside(origin)?;
+    let write = install_failed;
+    let program = std::fs::read(origin).map_err(write)?;
+    let sbin = root.join(SBIN);
+    std::fs::create_dir_all(&sbin).map_err(write)?;
+    std::fs::create_dir_all(root.join("etc/systemd")).map_err(write)?;
+    put_program(&sbin.join("nails-kexec"), &program).map_err(write)?;
+    put_program(&sbin.join("nails-init"), &init).map_err(write)?;
+    put_link(&root.join("nails"), "usr/local/sbin/nails-kexec").map_err(write)?;
+    put_link(&root.join("etc/static"), &format!("{top}/etc")).map_err(write)?;
+    let hooks = "/etc/static/systemd/system-shutdown";
+    put_link(&root.join("etc/systemd/system-shutdown"), hooks).map_err(write)?;
+    std::fs::write(root.join("etc/NIXOS"), b"").map_err(write)?;
+    Ok(())
+}
+
+/// Run `command`, its messages to the operator, and return what it printed
+/// on its standard output, or why it failed.
+fn run(mut command: Command) -> Result<String, String> {
+    let output = command
+        .stdin(Stdio::null())
+        .stderr(Stdio::inherit())
+        .output()
+        .map_err(|e| format!("cannot start nix: {e}"))?;
+    if !output.status.success() {
+        return Err(format!("nix ended with {}", output.status));
+    }
+    String::from_utf8(output.stdout).map_err(|_| "nix printed no text".to_string())
+}
+
+/// `init`, for this program at `origin`, from the source `arg` names.
+pub fn init(origin: &Path, arg: &str) -> Result<(), Refusal> {
+    let source = Source::parse(arg)?;
+    let volume = crate::volume::of_program(origin)?;
+    let nix = Nix::new(&volume.root)?;
+    let path = std::env::var_os("PATH");
+    write_wrapper(&volume.root, &source, &nix)?;
+    say("evaluating the configuration");
+    let check = nix.command(&nix.eval_args(), path.clone());
+    let listed =
+        run(check).map_err(|e| Refusal::new("init-option", format!("cannot evaluate: {e}")))?;
+    options_on(&listed)?;
+    say("building the system into the volume's store");
+    let build = nix.command(&nix.build_args(), path);
+    let built = run(build).map_err(|e| Refusal::new("init-build", format!("cannot build: {e}")))?;
+    let top = toplevel(&built)?;
+    install(&volume.root, origin, &top)?;
+    say(&format!("done: {top}"));
+    Ok(())
+}
+
+#[cfg(test)]
+#[path = "init_nixos_tests.rs"]
+mod tests;

@@ -9,34 +9,43 @@
 # file that nails-init compares byte for byte with its own /init before it
 # switches root; the hook is a link to it. The user managers' timers.target
 # is masked here, where /run cannot reach it.
+#
+# `nails-kexec init` adds this module to the operator's own configuration, so
+# every setting that configuration may make otherwise is forced. The file
+# systems are replaced as a whole: any other mount of the configuration (a
+# /boot or a /home of the decoy's) would be a decoy disk, which the fence
+# denies. After the evaluation, `init` refuses unless every boot loader the
+# configuration knows, the initrd, the etc overlay and nixos-init are off.
 { lib, ... }:
 {
   boot = {
     loader = {
-      grub.enable = false;
-      systemd-boot.enable = false;
-      generic-extlinux-compatible.enable = false;
+      grub.enable = lib.mkForce false;
+      systemd-boot.enable = lib.mkForce false;
+      generic-extlinux-compatible.enable = lib.mkForce false;
     };
-    initrd.enable = false;
-    resumeDevice = "";
+    initrd.enable = lib.mkForce false;
+    resumeDevice = lib.mkForce "";
   };
   system = {
-    etc.overlay.enable = false;
-    nixos-init.enable = false;
+    etc.overlay.enable = lib.mkForce false;
+    nixos-init.enable = lib.mkForce false;
   };
 
   # nails-init mounts it before stage 2 starts; NixOS needs to know of it.
-  fileSystems."/" = {
-    device = "/dev/mapper/nails-root";
-    fsType = "ext4";
-    options = [ "nodiscard" ];
+  fileSystems = lib.mkForce {
+    "/" = {
+      device = "/dev/mapper/nails-root";
+      fsType = "ext4";
+      options = [ "nodiscard" ];
+    };
   };
   swapDevices = lib.mkForce [ ];
 
-  systemd.shutdown.nails-power-off = "/usr/local/sbin/nails-init";
+  systemd.shutdown.nails-power-off = lib.mkForce "/usr/local/sbin/nails-init";
 
   # No user manager runs a timer in the session. nails-init masks
   # timers.target in /run/systemd/user, but NixOS installs the user unit in
   # /etc/systemd/user, which outranks /run: the system masks it itself.
-  systemd.user.units."timers.target".enable = false;
+  systemd.user.units."timers.target".enable = lib.mkForce false;
 }

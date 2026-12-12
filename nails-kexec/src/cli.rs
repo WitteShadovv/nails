@@ -8,6 +8,7 @@
 //! activate --cancel
 //! deactivate
 //! emergency
+//! init <flake directory>#<configuration>
 //! ```
 //!
 //! `guard` is the guard's own verb, which `activate` starts.
@@ -27,11 +28,13 @@ pub enum Verb {
     Emergency,
     /// The guard.
     Guard,
+    /// Install a NixOS configuration's system onto the volume
+    /// ([`crate::init_nixos`]), from the flake reference given.
+    Init { source: String },
 }
 
 /// The usage line.
-pub const USAGE: &str =
-    "usage: activate [--kernel <release>] | activate --cancel | deactivate | emergency";
+pub const USAGE: &str = "usage: activate [--kernel <release>] | activate --cancel | deactivate | emergency | init <flake directory>#<configuration>";
 
 /// The verb the arguments after the program's name ask for, `None` for
 /// any other line.
@@ -46,6 +49,9 @@ pub fn parse(args: &[OsString]) -> Option<Verb> {
         ["deactivate"] => Some(Verb::Deactivate),
         ["emergency"] => Some(Verb::Emergency),
         ["guard"] => Some(Verb::Guard),
+        ["init", source] if !source.starts_with('-') => {
+            Some(Verb::Init { source: (*source).to_string() })
+        }
         _ => None,
     }
 }
