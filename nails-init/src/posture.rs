@@ -32,10 +32,14 @@
 //! `/etc/systemd/user` outranks `/run/systemd/user`, so a system that
 //! installs `timers.target` there must mask it itself.
 //!
+//! The posture also starts the tripwire (`tripwire.rs`) early in the
+//! session, through its unit and a link in `sysinit.target.wants`.
+//!
 //! The fence is what keeps the decoy's disks unwritten; the posture is what
 //! makes every end through systemd a power-off.
 
 use crate::exit::Why;
+use crate::tripwire;
 use rustix::fs::{Mode, OFlags, ResolveFlags};
 use std::io;
 use std::os::unix::fs::symlink;
@@ -134,6 +138,10 @@ pub fn write(run: &Path) -> Result<(), Why> {
         for unit in MASKS {
             symlink("/dev/null", control.join(unit))?;
         }
+        std::fs::write(control.join(tripwire::UNIT), tripwire::UNIT_TEXT)?;
+        let wants = control.join("sysinit.target.wants");
+        std::fs::create_dir(&wants)?;
+        symlink(format!("../{}", tripwire::UNIT), wants.join(tripwire::UNIT))?;
         let poweroff = control.join("poweroff.target.d");
         std::fs::create_dir(&poweroff)?;
         std::fs::write(poweroff.join("zz-nails.conf"), format!("[Unit]\n{JOB_TIMEOUT}"))?;
@@ -160,7 +168,7 @@ pub fn refuse_masks(sysroot: &Path) -> Result<(), Why> {
     let flags = OFlags::PATH | OFlags::NOFOLLOW | OFlags::CLOEXEC;
     let root = rustix::fs::open(sysroot, flags | OFlags::DIRECTORY, Mode::empty());
     let root = root.map_err(|_| Why::Posture)?;
-    for unit in TARGETS.iter().chain(&MASKS).chain(&["poweroff.target"]) {
+    for unit in TARGETS.iter().chain(&MASKS).chain(&["poweroff.target", tripwire::UNIT]) {
         for name in [unit.to_string(), format!("{unit}.d")] {
             let path = format!("etc/systemd/system.control/{name}");
             match rustix::fs::openat2(&root, path, flags, Mode::empty(), ResolveFlags::IN_ROOT) {
