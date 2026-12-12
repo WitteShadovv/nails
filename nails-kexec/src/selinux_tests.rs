@@ -338,3 +338,48 @@ fn relabel_refuses_without_setfiles_or_when_it_fails() {
         relabel_with(root.path(), || Some(PathBuf::from("/bin/true"))).expect_err("a refusal");
     assert!(refused.text.contains("is missing"), "{}", refused.text);
 }
+
+#[test]
+fn without_selinux_the_domain_is_left_alone() {
+    let dir = tempfile::tempdir().expect("a temporary directory");
+    let exec = dir.path().join("exec");
+    let mut command = std::process::Command::new("true");
+    let gone = dir.path().join("enforce");
+    same_domain_with(&gone, &dir.path().join("current"), &exec, &mut command).unwrap();
+    assert!(command.status().unwrap().success());
+    assert!(!exec.exists(), "nothing written");
+}
+
+#[test]
+fn with_selinux_the_program_starts_in_the_current_domain() {
+    let dir = tempfile::tempdir().expect("a temporary directory");
+    let (enforce, current, exec) =
+        (dir.path().join("enforce"), dir.path().join("current"), dir.path().join("exec"));
+    fs::write(&enforce, "1").unwrap();
+    fs::write(&current, "unconfined_u:unconfined_r:unconfined_t:s0-s0:c0.c1023\0").unwrap();
+    fs::write(&exec, "").unwrap();
+    let mut command = std::process::Command::new("true");
+    same_domain_with(&enforce, &current, &exec, &mut command).unwrap();
+    assert!(command.status().unwrap().success());
+    assert_eq!(
+        fs::read_to_string(&exec).unwrap(),
+        "unconfined_u:unconfined_r:unconfined_t:s0-s0:c0.c1023"
+    );
+
+    // The domain cannot be set: the program never starts.
+    let mut command = std::process::Command::new("true");
+    let nowhere = dir.path().join("none/exec");
+    same_domain_with(&enforce, &current, &nowhere, &mut command).unwrap();
+    assert!(command.status().is_err());
+
+    // No context, or one that cannot be read: a refusal.
+    fs::write(&current, "").unwrap();
+    let mut command = std::process::Command::new("true");
+    assert!(same_domain_with(&enforce, &current, &exec, &mut command).is_err());
+    let mut command = std::process::Command::new("true");
+    assert!(same_domain_with(&enforce, &dir.path().join("x"), &exec, &mut command).is_err());
+    // enforce that is not missing but unreadable as a path: a refusal.
+    let mut command = std::process::Command::new("true");
+    let bad = enforce.join("below-a-file");
+    assert!(same_domain_with(&bad, &current, &exec, &mut command).is_err());
+}

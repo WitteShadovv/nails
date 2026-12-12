@@ -44,7 +44,7 @@
 use crate::Refusal;
 use rustix::fs::{AtFlags, FileType, Mode as Perm, OFlags, ResolveFlags};
 use std::ffi::OsString;
-use std::io::Read;
+use std::io::{self, Read};
 use std::os::fd::OwnedFd;
 use std::path::{Path, PathBuf};
 
@@ -204,6 +204,64 @@ fn entries(fd: &OwnedFd, path: &Path) -> Result<Vec<(String, bool)>, Refusal> {
         out.push((name, FileType::from_raw_mode(stat.st_mode) == FileType::Directory));
     }
     Ok(out)
+}
+
+/// The files that say whether SELinux runs, what this process's domain is
+/// and which domain its next program starts in.
+const ENFORCE: &str = "/sys/fs/selinux/enforce";
+const CURRENT: &str = "/proc/thread-self/attr/current";
+const EXEC: &str = "/proc/thread-self/attr/exec";
+
+/// Start `command`'s program in this process's own SELinux domain, where
+/// SELinux runs: as `runcon` with the current context. The policy moves
+/// `chpasswd` into a domain that may not `chroot` (Fedora 44, enforcing:
+/// `chpasswd --root` ends "unable to chroot ... Permission denied", with no
+/// audit line), and the copy's passwords are this program's own work, done
+/// by root. Without SELinux nothing changes; an error refuses.
+pub fn same_domain(command: &mut std::process::Command) -> io::Result<()> {
+    same_domain_with(Path::new(ENFORCE), Path::new(CURRENT), Path::new(EXEC), command)
+}
+
+fn same_domain_with(
+    enforce: &Path,
+    current: &Path,
+    exec: &Path,
+    command: &mut std::process::Command,
+) -> io::Result<()> {
+    use std::os::unix::process::CommandExt;
+    match std::fs::symlink_metadata(enforce) {
+        Ok(_) => {}
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(e),
+    }
+    let context = std::fs::read(current)?;
+    let context: Vec<u8> = context.strip_suffix(b"\0").unwrap_or(&context).to_vec();
+    let context = context.strip_suffix(b"\n").unwrap_or(&context).to_vec();
+    if context.is_empty() || context.contains(&0) {
+        return Err(io::Error::other("no SELinux context for this process"));
+    }
+    let exec = std::ffi::CString::new(exec.as_os_str().as_encoded_bytes())
+        .map_err(|_| io::Error::other("a path with a NUL"))?;
+    // SAFETY: the closure runs in the child between fork and exec. It calls
+    // only open(2), write(2) and close(2) on values made before the fork,
+    // all async-signal-safe, with no allocation.
+    #[allow(unsafe_code)]
+    unsafe {
+        command.pre_exec(move || {
+            let fd = libc::open(exec.as_ptr(), libc::O_WRONLY | libc::O_CLOEXEC);
+            if fd < 0 {
+                return Err(io::Error::last_os_error());
+            }
+            let wrote = libc::write(fd, context.as_ptr().cast(), context.len());
+            let error = io::Error::last_os_error();
+            libc::close(fd);
+            if wrote != context.len() as isize {
+                return Err(error);
+            }
+            Ok(())
+        });
+    }
+    Ok(())
 }
 
 /// Label the copy at `root` before its first start, as its own policy

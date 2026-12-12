@@ -446,6 +446,7 @@ fn set_passwords(root: &Path, names: &[String], password: &str) -> io::Result<()
     let mut command = Command::new(chpasswd);
     command.arg("--root").arg(root).stdin(Stdio::piped()).stdout(Stdio::null());
     spawn_without_access_times(&mut command);
+    crate::selinux::same_domain(&mut command)?;
     let mut child = command.spawn()?;
     let mut input = child.stdin.take().ok_or_else(|| io::Error::other("no pipe"))?;
     let mut lines = String::new();
