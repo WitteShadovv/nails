@@ -180,6 +180,43 @@ pub fn refuse_masks(sysroot: &Path) -> Result<(), Why> {
     Ok(())
 }
 
+/// The hidden root's unit directories that systemd reads drop-ins from.
+const UNIT_DIRS: [&str; 5] = [
+    "etc/systemd/system",
+    "etc/systemd/system.attached",
+    "usr/local/lib/systemd/system",
+    "usr/lib/systemd/system",
+    "lib/systemd/system",
+];
+
+/// Stop unless the hidden root leaves the tripwire's unit alone: no
+/// `nails-tripwire.service.d` or `nails-.service.d` in any unit directory,
+/// and no `service.d` in the administrator's (`/etc` and `/usr/local`).
+/// Distributions ship a `service.d` in their own directories (Fedora's
+/// `10-timeout-abort.conf`), so that one is a named limit
+/// (`tripwire.rs`). Looked up inside the hidden root, as
+/// [`refuse_masks`] does.
+pub fn refuse_drop_ins(sysroot: &Path) -> Result<(), Why> {
+    let flags = OFlags::PATH | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+    let root = rustix::fs::open(sysroot, flags | OFlags::DIRECTORY, Mode::empty());
+    let root = root.map_err(|_| Why::Posture)?;
+    for dir in UNIT_DIRS {
+        let admin = dir.starts_with("etc/") || dir.starts_with("usr/local/");
+        let mut names = vec![format!("{}.d", tripwire::UNIT), "nails-.service.d".to_string()];
+        if admin {
+            names.push("service.d".to_string());
+        }
+        for name in names {
+            let path = format!("{dir}/{name}");
+            match rustix::fs::openat2(&root, path, flags, Mode::empty(), ResolveFlags::IN_ROOT) {
+                Err(rustix::io::Errno::NOENT | rustix::io::Errno::NOTDIR) => {}
+                Ok(_) | Err(_) => return Err(Why::Posture),
+            }
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 #[path = "posture_tests.rs"]
 mod tests;
