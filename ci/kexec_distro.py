@@ -54,7 +54,7 @@ MNT = "/mnt/data"
 
 PROBE = r"""#!/bin/sh
 # The cell's probe, in the clone only.
-out() { echo "PROBE $*" > /dev/ttyS0; }
+out() { printf '\nPROBE %s\n' "$*" > /dev/ttyS0; }
 [ -e /etc/cell-marker ] || exit 0
 out begin
 state=$(timeout 600 systemctl is-system-running --wait)
@@ -62,7 +62,9 @@ out state=$state
 out failed=$(systemctl --failed --no-legend --plain | wc -l)
 systemctl --failed --no-legend --plain |
   while read -r unit _; do out failed-unit=$unit; done
-out root=$(findmnt -no SOURCE /)
+dev=$(mountpoint -d /)
+out root=$dev
+if [ -e "/sys/dev/block/$dev/dm" ]; then out root-dm=yes; else out root-dm=no; fi
 out opt=$(ls -A /opt 2>/dev/null | wc -l)
 hook=/usr/lib/systemd/system-shutdown/nails-power-off
 if [ -f $hook ] && [ -x $hook ]; then out hook=yes; else out hook=no; fi
@@ -82,7 +84,7 @@ Description=kexec cell probe
 After=multi-user.target
 
 [Service]
-Type=oneshot
+Type=simple
 ExecStart=/usr/local/sbin/cell-probe
 
 [Install]
@@ -302,14 +304,14 @@ class CellFailed(Exception):
 def probe_results(lines: list[str]) -> dict[str, list[str]]:
     """The ``PROBE key=value`` lines from the last ``PROBE begin`` on, by key."""
     begin = max(
-        (i for i, line in enumerate(lines) if line.strip() == "PROBE begin"),
+        (i for i, line in enumerate(lines) if line.rstrip().endswith("PROBE begin")),
         default=None,
     )
     found: dict[str, list[str]] = {}
     if begin is None:
         return found
     for line in lines[begin:]:
-        match = re.fullmatch(r"\s*PROBE ([a-z-]+)(?:=(.*))?", line)
+        match = re.search(r"PROBE ([a-z-]+)(?:=(.*))?$", line)
         if match:
             found.setdefault(match.group(1), []).append((match.group(2) or "").strip())
     return found
@@ -324,19 +326,13 @@ def verdict(found: dict[str, list[str]]) -> list[str]:
         "hook": "yes",
         "decoy-password": "no",
         "hidden-password": "yes",
+        "root-dm": "yes",
     }
     wrong = [
         f"{key}={found.get(key)} (want {value})"
         for key, value in want.items()
         if found.get(key) != [value]
     ]
-    roots = found.get("root", [])
-    if (
-        not roots
-        or not roots[0].startswith("/dev/mapper/")
-        and not roots[0].startswith("/dev/dm-")
-    ):
-        wrong.append(f"root={roots} (want a device-mapper device)")
     if "end" not in found:
         wrong.append("no PROBE end")
     wrong += [f"failed unit {unit}" for unit in found.get("failed-unit", [])]
