@@ -45,7 +45,7 @@
 
 use crate::disk::{self, Hidden};
 use crate::exit::{Kernel, Why};
-use crate::{at, fence, hook, modules, mounts, posture, switch};
+use crate::{at, effects, fence, hook, modules, mounts, posture, switch};
 use nails_fence::cmdline;
 use nails_fence::conf::{self, Conf};
 use nails_fence::dm::Secret;
@@ -105,11 +105,28 @@ pub struct Baselined(Session);
 pub struct Rooted(Session);
 
 /// Mount the special filesystems, then check the command line, before
-/// anything else is read.
+/// anything else is read, and that the kernel is 6.3 or later.
 pub fn check(k: &impl Kernel, _: Booted) -> Result<Checked, Why> {
     mounts::specials(k)?;
     let line = std::fs::read_to_string(at(k, "/proc/cmdline")).map_err(|_| Why::Cmdline)?;
-    Ok(Checked(cmdline::check(&line).map_err(|_| Why::Cmdline)?))
+    let storage = cmdline::check(&line).map_err(|_| Why::Cmdline)?;
+    let release = std::fs::read_to_string(at(k, "/proc/sys/kernel/osrelease"));
+    if !matches!(release.as_deref().map(at_least_6_3), Ok(true)) {
+        return Err(Why::Kernel);
+    }
+    Ok(Checked(storage))
+}
+
+/// Whether the kernel release `release` (`6.12.3-arch1`) is 6.3 or later:
+/// from 6.3 a device-mapper device counts a write when it completes, which
+/// the tripwire's counter rule needs.
+pub fn at_least_6_3(release: &str) -> bool {
+    let mut parts = release.trim().split(['.', '-']);
+    let mut number = || parts.next().and_then(|part| part.parse::<u32>().ok());
+    match (number(), number()) {
+        (Some(major), Some(minor)) => (major, minor) >= (6, 3),
+        _ => false,
+    }
 }
 
 /// Read the configuration and unlink it before it is parsed; its bytes are
@@ -171,12 +188,19 @@ pub fn baseline(k: &impl Kernel, Verified(session): Verified) -> Result<Baseline
 }
 
 /// Mount the hidden root, check its copies of nails-init (invariant 7) and that it
-/// leaves the posture alone, then write the posture.
+/// leaves the posture alone, turn every nvmem device read-only, then write
+/// the posture.
 pub fn root(k: &impl Kernel, Baselined(session): Baselined) -> Result<Rooted, Why> {
     switch::mount_root(k, session.root)?;
     let sysroot = at(k, switch::SYSROOT);
     hook::same_binary(k, &sysroot, &session.hook)?;
     posture::refuse_masks(&sysroot)?;
+    posture::refuse_drop_ins(&sysroot)?;
+    let nvmem = at(k, "/sys/bus/nvmem/devices");
+    effects::force_nvmem_read_only(&nvmem).map_err(|_| Why::Posture)?;
+    if !matches!(effects::nvmem_read_only(&nvmem), Ok(true)) {
+        return Err(Why::Posture);
+    }
     posture::write(&at(k, "/run"))?;
     Ok(Rooted(session))
 }

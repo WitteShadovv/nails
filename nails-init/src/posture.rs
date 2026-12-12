@@ -32,10 +32,14 @@
 //! `/etc/systemd/user` outranks `/run/systemd/user`, so a system that
 //! installs `timers.target` there must mask it itself.
 //!
+//! The posture also starts the tripwire (`tripwire.rs`) early in the
+//! session, through its unit and a link in `sysinit.target.wants`.
+//!
 //! The fence is what keeps the decoy's disks unwritten; the posture is what
 //! makes every end through systemd a power-off.
 
 use crate::exit::Why;
+use crate::tripwire;
 use rustix::fs::{Mode, OFlags, ResolveFlags};
 use std::io;
 use std::os::unix::fs::symlink;
@@ -134,6 +138,10 @@ pub fn write(run: &Path) -> Result<(), Why> {
         for unit in MASKS {
             symlink("/dev/null", control.join(unit))?;
         }
+        std::fs::write(control.join(tripwire::UNIT), tripwire::UNIT_TEXT)?;
+        let wants = control.join("sysinit.target.wants");
+        std::fs::create_dir(&wants)?;
+        symlink(format!("../{}", tripwire::UNIT), wants.join(tripwire::UNIT))?;
         let poweroff = control.join("poweroff.target.d");
         std::fs::create_dir(&poweroff)?;
         std::fs::write(poweroff.join("zz-nails.conf"), format!("[Unit]\n{JOB_TIMEOUT}"))?;
@@ -157,19 +165,49 @@ pub fn write(run: &Path) -> Result<(), Why> {
 /// are looked up inside the hidden root, so a link there cannot lead out of
 /// it. `sysroot` itself must be a directory, not a link to one.
 pub fn refuse_masks(sysroot: &Path) -> Result<(), Why> {
-    let flags = OFlags::PATH | OFlags::NOFOLLOW | OFlags::CLOEXEC;
-    let root = rustix::fs::open(sysroot, flags | OFlags::DIRECTORY, Mode::empty());
-    let root = root.map_err(|_| Why::Posture)?;
-    for unit in TARGETS.iter().chain(&MASKS).chain(&["poweroff.target"]) {
+    let root = open_root(sysroot)?;
+    for unit in TARGETS.iter().chain(&MASKS).chain(&["poweroff.target", tripwire::UNIT]) {
         for name in [unit.to_string(), format!("{unit}.d")] {
-            let path = format!("etc/systemd/system.control/{name}");
-            match rustix::fs::openat2(&root, path, flags, Mode::empty(), ResolveFlags::IN_ROOT) {
-                Err(rustix::io::Errno::NOENT) => {}
-                Ok(_) | Err(_) => return Err(Why::Posture),
-            }
+            absent(&root, &format!("etc/systemd/system.control/{name}"))?;
         }
     }
     Ok(())
+}
+
+/// Stop unless the hidden root leaves the tripwire's unit alone: no
+/// `nails-tripwire.service.d` or `nails-.service.d` in any of its unit
+/// directories, and no `service.d` in the administrator's (`/etc` and
+/// `/usr/local`). Distributions ship a `service.d` in their own directories
+/// (Fedora's `10-timeout-abort.conf`), so that one is a named limit
+/// (`tripwire.rs`). Looked up inside the hidden root, as [`refuse_masks`]
+/// does.
+pub fn refuse_drop_ins(sysroot: &Path) -> Result<(), Why> {
+    let root = open_root(sysroot)?;
+    let names = ["nails-tripwire.service.d", "nails-.service.d", "service.d"];
+    for dir in tripwire::UNIT_DIRS.iter().filter(|dir| !dir.starts_with("/run/")) {
+        let admin = dir.starts_with("/etc/") || dir.starts_with("/usr/local/");
+        for name in names.iter().take(if admin { 3 } else { 2 }) {
+            absent(&root, &format!("{}/{name}", dir.trim_start_matches('/')))?;
+        }
+    }
+    Ok(())
+}
+
+/// The hidden root at `sysroot`, which must be a directory, not a link to
+/// one.
+fn open_root(sysroot: &Path) -> Result<rustix::fd::OwnedFd, Why> {
+    let flags = OFlags::PATH | OFlags::NOFOLLOW | OFlags::CLOEXEC | OFlags::DIRECTORY;
+    rustix::fs::open(sysroot, flags, Mode::empty()).map_err(|_| Why::Posture)
+}
+
+/// Stop unless nothing, not even a link, is at `path` inside `root`: the
+/// name is looked up inside it, so a link there cannot lead out of it.
+fn absent(root: &rustix::fd::OwnedFd, path: &str) -> Result<(), Why> {
+    let flags = OFlags::PATH | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+    match rustix::fs::openat2(root, path, flags, Mode::empty(), ResolveFlags::IN_ROOT) {
+        Err(rustix::io::Errno::NOENT) => Ok(()),
+        Ok(_) | Err(_) => Err(Why::Posture),
+    }
 }
 
 #[cfg(test)]

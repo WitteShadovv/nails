@@ -6,7 +6,9 @@
 //! The guard is its first statement. As the PID 1 of a RAM disk it installs
 //! the panic hook and runs the steps, the command line first, and every
 //! step that fails powers off. As systemd-shutdown's hook it powers off for
-//! every verb but `poweroff`. Started any other way it prints one line and
+//! every verb but `poweroff`. As the tripwire, a service of the hidden
+//! session, it watches the hidden disk's counters and powers off on an
+//! alarm (`tripwire.rs`). Started any other way it prints one line and
 //! exits with status 2; a process that fakes the guard's facts inside
 //! namespaces of its own starts it only there (`guard.rs`).
 //!
@@ -52,6 +54,7 @@ use nails_fence::sys::{DmBuf, open_probe};
 use nails_fence::sysfs::DevNum;
 use nails_init::exit::{self, Kernel, SyncJob};
 use nails_init::guard::{self, Facts, Mode};
+use nails_init::tripwire::{self, Watch};
 use nails_init::{hook, steps};
 use rustix::fs::{FileType, Mode as Perm, OFlags};
 use rustix::mount::MountFlags;
@@ -185,7 +188,47 @@ impl Kernel for Real {
     }
 }
 
-/// What the guard reads: the process's ID, whether PID 1 is
+impl Watch for Real {
+    fn root(&self) -> &Path {
+        Path::new("/")
+    }
+
+    fn wait_term(&self, time: Duration) -> io::Result<bool> {
+        nails_fence::sys::wait_term(time)
+    }
+
+    fn notify(&self, state: &str) -> io::Result<()> {
+        use std::os::linux::net::SocketAddrExt;
+        use std::os::unix::net::{SocketAddr, UnixDatagram};
+        let path = std::env::var_os("NOTIFY_SOCKET").ok_or(io::ErrorKind::NotFound)?;
+        let bytes = path.as_encoded_bytes();
+        let addr = match bytes.strip_prefix(b"@") {
+            Some(name) => SocketAddr::from_abstract_name(name)?,
+            None => SocketAddr::from_pathname(Path::new(&path))?,
+        };
+        let sent = UnixDatagram::unbound()?.send_to_addr(state.as_bytes(), &addr)?;
+        if sent != state.len() {
+            return Err(io::ErrorKind::WriteZero.into());
+        }
+        Ok(())
+    }
+
+    fn open_node(&self, block: bool, dev: DevNum) -> io::Result<()> {
+        let dir = Path::new(nails_init::mounts::NAILS);
+        let name = format!("t{}{dev}", if block { 'b' } else { 'c' });
+        let path = dir.join(&name);
+        if !path.try_exists()? {
+            nails_fence::probe::node(dir, &name, block, dev)?;
+        }
+        Ok(open_probe(&path).map(drop)?)
+    }
+
+    fn kexec_probe(&self) -> io::Result<()> {
+        nails_fence::sys::kexec_file_load(None, None, c"", 0)
+    }
+}
+
+/// What the guard reads: the process's ID and its parent's, whether PID 1 is
 /// systemd-shutdown, the type of `/` and whether anything is at `/sysroot`.
 /// A fact that cannot be read is absent, and the guard refuses without it.
 fn facts() -> Facts {
@@ -194,6 +237,10 @@ fn facts() -> Facts {
     let comm = std::fs::read_to_string("/proc/1/comm");
     Facts {
         pid: raw(rustix::process::getpid()),
+        ppid: rustix::process::getppid().map_or(0, raw),
+        unit: ["INVOCATION_ID", "NOTIFY_SOCKET"]
+            .iter()
+            .all(|name| std::env::var_os(name).is_some()),
         shutdown: matches!(comm, Ok(comm) if guard::is_shutdown(&comm)),
         root: rustix::fs::statfs("/").ok().map(|fs| fs.f_type),
         no_sysroot: matches!(no_sysroot, Err(e) if e.kind() == io::ErrorKind::NotFound),
@@ -213,6 +260,21 @@ fn main() -> ! {
         Mode::Hook(verb) => {
             hook::run(&REAL, verb);
             std::process::exit(0)
+        }
+        Mode::Tripwire => {
+            exit::install_panic_hook(&REAL);
+            // SIGTERM is blocked before any thread starts, so only the
+            // tripwire's wait takes it.
+            let watched = nails_fence::sys::block_term()
+                .map_err(|_| tripwire::Alarm::Unread)
+                .and_then(|()| tripwire::watch(&REAL));
+            match watched {
+                Ok(()) => std::process::exit(0),
+                Err(alarm) => {
+                    REAL.say(&tripwire::line(alarm));
+                    exit::halt(&REAL)
+                }
+            }
         }
         Mode::Refuse => {
             REAL.say(guard::REFUSAL);

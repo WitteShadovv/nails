@@ -1,0 +1,201 @@
+// SPDX-FileCopyrightText: 2025-2026 WitteShadovv
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! The tripwire's effect probes: each second, besides the counters, the
+//! fence and the posture must still show their effects. Each row is a read
+//! or an open that the fence must refuse, never a write to a disk:
+//!
+//! 1. The hidden disk is still there (a disk that went cannot be counted).
+//! 2. The hidden disk, the device-mapper control node, and a fresh node of
+//!    every major a denied character name holds now, each refuse their
+//!    open with EPERM: a name a module registered late is denied too.
+//! 3. The hidden disk and `d0` are read-only.
+//! 4. No kexec can load and none is loaded.
+//! 5. No device is in the firmware-attributes class.
+//! 6. Every nvmem device refuses writes: `force_ro` 1, which nails-init
+//!    set before the switch and the tripwire sets on a device that came
+//!    later (a module such as `thunderbolt` loads after the switch), or a
+//!    device the kernel made read-only. The row fails only when a device
+//!    stays writable.
+//! 7. No more NVMe functions are bound than at the tripwire's start.
+//!
+//! And the session must arrive: a process of a user (a real UID from 1000
+//! to 60000, which leaves out `nobody`, systemd's dynamic users and build
+//! users) in a login session (a `session-*.scope` of its cgroup) within
+//! [`ARRIVAL`] seconds of the tripwire's start. A user who waits at the
+//! login screen past it is powered off too: the greeter runs under a system
+//! UID.
+
+use crate::tripwire::{Alarm, Baseline, Watch};
+use nails_fence::devices;
+use nails_fence::program::DENIED_NAMES;
+use nails_fence::sysfs::{DevNum, Sysfs};
+use std::io::{self, Write};
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+
+/// The seconds a session has to arrive.
+pub const ARRIVAL: u64 = 600;
+
+/// The device-mapper control node.
+const CONTROL: DevNum = DevNum { major: 10, minor: 236 };
+
+/// The UIDs of users who log in.
+const USERS: std::ops::RangeInclusive<u32> = 1000..=60000;
+
+/// `path` below the watched system's root.
+fn at(w: &impl Watch, path: &str) -> PathBuf {
+    w.root().join(path.trim_start_matches('/'))
+}
+
+/// Whether `result`, an open, was refused with EPERM.
+fn eperm(result: io::Result<()>) -> bool {
+    matches!(result, Err(error) if error.raw_os_error() == Some(libc::EPERM))
+}
+
+/// The names in the directory `dir`; none when it does not exist.
+fn names(dir: &Path) -> io::Result<Vec<String>> {
+    let entries = match std::fs::read_dir(dir) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        entries => entries?,
+    };
+    let mut names = Vec::new();
+    for entry in entries {
+        names.push(entry?.file_name().to_string_lossy().into_owned());
+    }
+    Ok(names)
+}
+
+/// The NVMe functions bound now.
+pub fn nvme_bound(w: &impl Watch) -> io::Result<usize> {
+    let names = names(&at(w, "/sys/bus/pci/drivers/nvme"))?;
+    Ok(names.iter().filter(|name| name.contains(':')).count())
+}
+
+/// Fail with effect row `row` unless `holds`.
+fn row(row: u8, holds: bool) -> Result<(), Alarm> {
+    if holds { Ok(()) } else { Err(Alarm::Effect(row)) }
+}
+
+/// Every effect row, in order; `nvme` is the count of NVMe functions bound
+/// at the start.
+pub fn check(w: &impl Watch, base: &Baseline, nvme: usize) -> Result<(), Alarm> {
+    let sys = Sysfs { root: at(w, "/sys") };
+    let (disk, d0) = (base.disk.0, base.d0.0);
+    row(1, sys.dir(disk).is_ok())?;
+    let text = std::fs::read_to_string(at(w, "/proc/devices"));
+    let majors = text.and_then(|text| devices::parse(&text)).map_err(|_| Alarm::Effect(2))?;
+    let held = DENIED_NAMES.split(' ').flat_map(|name| majors.char_named(name));
+    let fresh: Vec<DevNum> = held.map(|major| DevNum { major, minor: 0 }).collect();
+    row(2, eperm(w.open_node(true, disk)) && eperm(w.open_node(false, CONTROL)))?;
+    for dev in fresh {
+        row(2, eperm(w.open_node(false, dev)))?;
+    }
+    row(3, [disk, d0].iter().all(|&dev| matches!(sys.number(dev, "ro"), Ok(1))))?;
+    let read =
+        |path: &str| std::fs::read_to_string(at(w, path)).map(|text| text.trim().to_string());
+    let disabled = read("/proc/sys/kernel/kexec_load_disabled");
+    let loaded = read("/sys/kernel/kexec_loaded");
+    let off = matches!((disabled.as_deref(), loaded.as_deref()), (Ok("1"), Ok("0")));
+    row(4, off && eperm(w.kexec_probe()))?;
+    let attributes = names(&at(w, "/sys/class/firmware-attributes"));
+    row(5, matches!(attributes, Ok(list) if list.is_empty()))?;
+    let nvmem = at(w, "/sys/bus/nvmem/devices");
+    let forced = force_nvmem_read_only(&nvmem).and_then(|()| nvmem_read_only(&nvmem));
+    row(6, matches!(forced, Ok(true)))?;
+    row(7, matches!(nvme_bound(w), Ok(now) if now <= nvme))
+}
+
+/// Whether every nvmem device below `dir` refuses writes.
+pub fn nvmem_read_only(dir: &Path) -> io::Result<bool> {
+    for name in names(dir)? {
+        let device = dir.join(name);
+        let ro = match std::fs::read_to_string(device.join("force_ro")) {
+            Ok(text) => text.trim() == "1",
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                let mode = std::fs::metadata(device.join("nvmem"))?.permissions().mode();
+                mode & 0o222 == 0
+            }
+            Err(error) => return Err(error),
+        };
+        if !ro {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+/// Turn every nvmem device below `dir` read-only where it can be: write 1
+/// to each `force_ro` that does not read 1.
+pub fn force_nvmem_read_only(dir: &Path) -> io::Result<()> {
+    for name in names(dir)? {
+        let path = dir.join(name).join("force_ro");
+        match std::fs::read_to_string(&path) {
+            Ok(text) if text.trim() == "1" => {}
+            Ok(_) => std::fs::write(&path, "1")?,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(())
+}
+
+/// Whether a user's process runs in a login session: a real UID in
+/// [`USERS`] in `/proc/<pid>/status`, and a `session-*.scope` in its
+/// `/proc/<pid>/cgroup`. A process that ends while it is read is skipped.
+pub fn arrived(w: &impl Watch) -> io::Result<bool> {
+    for pid in names(&at(w, "/proc"))? {
+        if !pid.bytes().all(|b| b.is_ascii_digit()) {
+            continue;
+        }
+        let read = |file: &str| std::fs::read_to_string(at(w, &format!("/proc/{pid}/{file}")));
+        let (Ok(status), Ok(cgroup)) = (read("status"), read("cgroup")) else {
+            continue;
+        };
+        let uid = status.lines().find_map(|line| line.strip_prefix("Uid:"));
+        let real = uid.and_then(|uids| uids.split_whitespace().next());
+        let user =
+            real.and_then(|uid| uid.parse::<u32>().ok()).is_some_and(|uid| USERS.contains(&uid));
+        let session = cgroup.split('/').any(|part| {
+            part.trim_end().starts_with("session-") && part.trim_end().ends_with(".scope")
+        });
+        if user && session {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// The entry journal on the hidden root, which the entry made (nails-kexec's
+/// `journal.rs`).
+pub const JOURNAL: &str = "/var/lib/entry/journal";
+
+/// Append `line` to the journal and sync it. A journal that does not take
+/// it is no alarm: the line is a record for the next entry, not a check.
+pub fn record(w: &impl Watch, line: &str) {
+    let write = || -> io::Result<()> {
+        let mut file = std::fs::OpenOptions::new().append(true).open(at(w, JOURNAL))?;
+        file.write_all(format!("{line}\n").as_bytes())?;
+        file.sync_data()
+    };
+    match write() {
+        Ok(()) | Err(_) => {}
+    }
+}
+
+/// The arrival's line: whether a display and a Wi-Fi device have a driver.
+pub fn arrival(w: &impl Watch) -> String {
+    let bound = |class: &str, mark: &str| match names(&at(w, &format!("/sys/class/{class}"))) {
+        Ok(list) => list.iter().any(|name| {
+            let dir = at(w, &format!("/sys/class/{class}/{name}"));
+            dir.join(mark).exists() && dir.join("device/driver").exists()
+        }),
+        Err(_) => false,
+    };
+    let (display, wifi) = (bound("drm", "dev"), bound("net", "wireless"));
+    format!("arrived display={} wifi={}", u8::from(display), u8::from(wifi))
+}
+
+#[cfg(test)]
+#[path = "effects_tests.rs"]
+mod tests;

@@ -154,6 +154,10 @@ class NewCellsTest(unittest.TestCase):
         self.assertEqual(e13.end_row, "end-deactivate")
         self.assertFalse(e13.hung_mount)
         self.assertEqual(lane.cells["kexec-fence-e1"].within, 0.0)
+        e14 = lane.cells["kexec-fence-e14"]
+        self.assertEqual(e14.end_row, "end-poweroff")
+        self.assertTrue(e14.dirty)
+        self.assertFalse(lane.cells["kexec-fence-e1"].dirty)
 
     def test_a_bound_below_zero_is_refused(self) -> None:
         raw = copy.deepcopy(RAW)

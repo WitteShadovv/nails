@@ -377,6 +377,49 @@ pub fn attach_device_program(prog: &OwnedFd, cgroup_root: &Path) -> io::Result<(
     bpf(attr).map(drop)
 }
 
+/// Block SIGTERM on the calling thread, so that [`wait_term`] takes it.
+/// Threads started later inherit the mask.
+#[allow(unsafe_code)]
+pub fn block_term() -> io::Result<()> {
+    // SAFETY: the set is a plain value made empty and given SIGTERM before
+    // pthread_sigmask reads it; no old mask is written.
+    let ret = unsafe {
+        let mut set: libc::sigset_t = std::mem::zeroed();
+        libc::sigemptyset(&mut set);
+        libc::sigaddset(&mut set, libc::SIGTERM);
+        libc::pthread_sigmask(libc::SIG_BLOCK, &set, std::ptr::null_mut())
+    };
+    match ret {
+        0 => Ok(()),
+        errno => Err(io::Error::from_raw_os_error(errno)),
+    }
+}
+
+/// Wait up to `time` for a SIGTERM that [`block_term`] blocked: whether it
+/// came. Another signal that wakes the wait counts as none.
+#[allow(unsafe_code)]
+pub fn wait_term(time: std::time::Duration) -> io::Result<bool> {
+    let tv_sec = libc::time_t::try_from(time.as_secs()).map_err(io::Error::other)?;
+    let tv_nsec = libc::c_long::from(time.subsec_nanos());
+    let timeout = libc::timespec { tv_sec, tv_nsec };
+    // SAFETY: the set is made as in block_term, the timeout is a plain
+    // value, and no siginfo is written.
+    let ret = unsafe {
+        let mut set: libc::sigset_t = std::mem::zeroed();
+        libc::sigemptyset(&mut set);
+        libc::sigaddset(&mut set, libc::SIGTERM);
+        libc::sigtimedwait(&set, std::ptr::null_mut(), &timeout)
+    };
+    if ret == libc::SIGTERM {
+        return Ok(true);
+    }
+    let error = io::Error::last_os_error();
+    match error.raw_os_error() {
+        Some(libc::EAGAIN | libc::EINTR) => Ok(false),
+        _ => Err(error),
+    }
+}
+
 #[cfg(test)]
 #[path = "sys_tests.rs"]
 mod tests;
