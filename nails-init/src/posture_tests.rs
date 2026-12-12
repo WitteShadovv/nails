@@ -238,3 +238,12 @@ fn a_hidden_root_with_a_drop_in_of_the_tripwire_stops() {
     let dir = tempfile::tempdir().unwrap();
     assert_eq!(refuse_drop_ins(dir.path()), Ok(()));
 }
+
+#[test]
+fn a_drop_in_that_is_a_dangling_link_stops_too() {
+    let dir = tempfile::tempdir().unwrap();
+    let unit_dir = dir.path().join("etc/systemd/system");
+    std::fs::create_dir_all(&unit_dir).unwrap();
+    std::os::unix::fs::symlink("/nowhere", unit_dir.join("nails-tripwire.service.d")).unwrap();
+    assert_eq!(refuse_drop_ins(dir.path()), Err(Why::Posture));
+}
