@@ -3,7 +3,9 @@
 
 //! The kernel the entry boots, taken from the volume's own system: on a
 //! volume that holds a Nix system profile, the profile's `kernel` and its
-//! one module tree, `kernel-modules/lib/modules/<release>`. Every path is
+//! one module tree, `kernel-modules/lib/modules/<release>`; on any other
+//! volume, a release under `usr/lib/modules` and its image there or in
+//! `boot`. Every path is
 //! resolved inside the volume's root (`RESOLVE_IN_ROOT`), so the profile's
 //! absolute links never reach a file of the decoy.
 //!
@@ -41,9 +43,10 @@ pub struct Kernel {
     pub modules: String,
 }
 
-/// Open `path` below the directory `root` as if `root` were `/`.
+/// Open `path` below the directory `root` as if `root` were `/`, never
+/// crossing into another mount (a decoy `/boot` mounted below the volume).
 pub fn open_in(root: BorrowedFd<'_>, path: &str, flags: OFlags) -> io::Result<OwnedFd> {
-    let resolve = ResolveFlags::IN_ROOT | ResolveFlags::NO_MAGICLINKS;
+    let resolve = ResolveFlags::IN_ROOT | ResolveFlags::NO_MAGICLINKS | ResolveFlags::NO_XDEV;
     Ok(rustix::fs::openat2(root, path, flags | OFlags::CLOEXEC, Mode::empty(), resolve)?)
 }
 
@@ -108,20 +111,150 @@ pub fn profile_kernel(root: BorrowedFd<'_>, wanted: Option<&str>) -> Result<Kern
         return Err(Refusal::new("kernel-modules", text));
     };
     let path = format!("{PROFILE}/kernel");
-    let image = open_in(root, &path, OFlags::RDONLY).map_err(|e| unreadable(&path, &e))?;
-    let image = memfd::copy(&mut File::from(image)).map_err(|e| unreadable(&path, &e))?;
-    let mut head = vec![0; HEAD];
-    let read = read_head(&image, &mut head).map_err(|e| unreadable(&path, &e))?;
-    head.truncate(read);
-    if release_of(&head).as_deref() != Some(release) {
-        let text = format!("{path} is no x86 boot image of release {release}");
-        return Err(Refusal::new("kernel-header", text));
-    }
+    let image = load_checked(root, &path, release)?;
     if wanted.is_some_and(|wanted| wanted != release) {
         let text = format!("the volume's kernel is release {release}, not the one asked for");
         return Err(Refusal::new("kernel-release", text));
     }
     Ok(Kernel { image, release: release.clone(), modules: format!("{tree}/{release}") })
+}
+
+/// Where a volume without a Nix profile keeps its module trees, as Debian
+/// and Ubuntu do. Always `usr/lib`, never the merged-usr `lib` link.
+pub const MODULE_TREES: &str = "usr/lib/modules";
+
+/// The init of a Nix system profile, as the hidden system starts it.
+pub const PROFILE_INIT: &str = "/nix/var/nix/profiles/system/init";
+
+/// The init a volume without a Nix profile starts: systemd itself, since
+/// only its systemd-shutdown runs the power-off hook. `/sbin/init` is not
+/// read: on another init a reboot in the session would reach the decoy.
+pub const FHS_INIT: &str = "/usr/lib/systemd/systemd";
+
+/// The kernel of the volume open as `root`, and the init the hidden system
+/// starts with it. A volume with a Nix profile entry (even a broken one)
+/// boots the profile's kernel and init. Any other volume boots the newest
+/// release under `usr/lib/modules`, or the one `--kernel` names, that has a
+/// module index and an image (`usr/lib/modules/<R>/vmlinuz`, else
+/// `boot/vmlinuz-<R>`), and starts [`FHS_INIT`], which must be an
+/// executable file. The root's `vmlinuz` link is never read. "Newest" is [`newer`]'s
+/// order, so a flavour or release candidate is chosen by name only with
+/// `--kernel`.
+pub fn volume_kernel(
+    root: BorrowedFd<'_>,
+    wanted: Option<&str>,
+) -> Result<(Kernel, String), Refusal> {
+    match open_in(root, PROFILE, OFlags::PATH | OFlags::NOFOLLOW) {
+        Ok(_) => return Ok((profile_kernel(root, wanted)?, PROFILE_INIT.into())),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(error) => return Err(unreadable(PROFILE, &error)),
+    }
+    let file = |path: &str| matches!(regular(root, path), Ok(true));
+    let image_of = |release: &str| {
+        [format!("{MODULE_TREES}/{release}/vmlinuz"), format!("boot/vmlinuz-{release}")]
+            .into_iter()
+            .find(|path| file(path))
+    };
+    let releases = names_in(root, MODULE_TREES).map_err(|e| unreadable(MODULE_TREES, &e))?;
+    let mut found: Vec<(String, String)> = releases
+        .into_iter()
+        .filter(|release| file(&format!("{MODULE_TREES}/{release}/modules.dep")))
+        .filter_map(|release| image_of(&release).map(|image| (release, image)))
+        .collect();
+    found.sort_by(|a, b| newer(&a.0, &b.0));
+    let chosen = match wanted {
+        Some(wanted) => {
+            found.into_iter().find(|(release, _)| release == wanted).ok_or_else(|| {
+                Refusal::new("kernel-release", "the volume has no kernel of the release asked for")
+            })?
+        }
+        None => found.pop().ok_or_else(|| {
+            let text = format!("no release in {MODULE_TREES} has both a module index and an image");
+            Refusal::new("kernel-none", text)
+        })?,
+    };
+    if !matches!(executable(root, FHS_INIT), Ok(true)) {
+        return Err(Refusal::new("kernel-init", "the volume has no init to start with its kernel"));
+    }
+    let init = FHS_INIT;
+    let (release, path) = chosen;
+    let image = load_checked(root, &path, &release)?;
+    Ok((Kernel { image, modules: format!("{MODULE_TREES}/{release}"), release }, init.into()))
+}
+
+/// Whether `path` below `root` is a regular file, its links followed
+/// inside the volume.
+pub fn regular(root: BorrowedFd<'_>, path: &str) -> io::Result<bool> {
+    let fd = open_in(root, path, OFlags::PATH)?;
+    Ok(rustix::fs::fstat(&fd)?.st_mode & libc::S_IFMT == libc::S_IFREG)
+}
+
+/// Whether `path` below `root` is a regular file with an execute bit, its
+/// links followed inside the volume.
+pub fn executable(root: BorrowedFd<'_>, path: &str) -> io::Result<bool> {
+    let fd = open_in(root, path, OFlags::PATH)?;
+    let mode = rustix::fs::fstat(&fd)?.st_mode;
+    Ok(mode & libc::S_IFMT == libc::S_IFREG && mode & 0o111 != 0)
+}
+
+/// The order of two releases: cut into runs of digits and of other bytes,
+/// runs of digits compare as numbers (leading zeros off, then length, then
+/// digits, so any length works), other runs as bytes, a release that is a
+/// prefix of another first, and equal ones by their bytes. A total order:
+/// `6.8.0-47` < `6.8.0-155` < `6.9` < `6.10`; a release candidate
+/// (`6.13-rc7`) sorts after its release (`6.13-amd64`) and flavours of one
+/// version by name (`-amd64` < `-cloud-amd64` < `-rt-amd64`).
+pub fn newer(a: &str, b: &str) -> std::cmp::Ordering {
+    let (ra, rb) = (runs(a), runs(b));
+    for (x, y) in ra.iter().zip(&rb) {
+        let digits = |run: &str| run.bytes().all(|byte| byte.is_ascii_digit());
+        let order = if digits(x) && digits(y) {
+            let (x, y) = (x.trim_start_matches('0'), y.trim_start_matches('0'));
+            x.len().cmp(&y.len()).then_with(|| x.cmp(y))
+        } else {
+            x.cmp(y)
+        };
+        if order.is_ne() {
+            return order;
+        }
+    }
+    ra.len().cmp(&rb.len()).then_with(|| a.cmp(b))
+}
+
+/// `text` cut where it changes between digits and other characters.
+fn runs(text: &str) -> Vec<&str> {
+    let mut out = Vec::new();
+    let mut start = 0;
+    let digit = |at: usize| text.as_bytes().get(at).is_some_and(u8::is_ascii_digit);
+    for at in 1..=text.len() {
+        if at == text.len() || digit(at) != digit(start) {
+            out.extend(text.get(start..at));
+            start = at;
+        }
+    }
+    out
+}
+
+/// The image at `path` below `root`, copied into a sealed memory file and
+/// checked to be an x86 boot image of `release`. Anything but a regular
+/// file is refused before it is read, so a FIFO cannot hold the entry.
+fn load_checked(root: BorrowedFd<'_>, path: &str, release: &str) -> Result<File, Refusal> {
+    let flags = OFlags::RDONLY | OFlags::NONBLOCK;
+    let image = open_in(root, path, flags).map_err(|e| unreadable(path, &e))?;
+    let stat = rustix::fs::fstat(&image).map_err(|e| unreadable(path, &e.into()))?;
+    if stat.st_mode & libc::S_IFMT != libc::S_IFREG {
+        let error = io::Error::new(io::ErrorKind::InvalidInput, "not a regular file");
+        return Err(unreadable(path, &error));
+    }
+    let image = memfd::copy(&mut File::from(image)).map_err(|e| unreadable(path, &e))?;
+    let mut head = vec![0; HEAD];
+    let read = read_head(&image, &mut head).map_err(|e| unreadable(path, &e))?;
+    head.truncate(read);
+    if release_of(&head).as_deref() != Some(release) {
+        let text = format!("{path} is no x86 boot image of release {release}");
+        return Err(Refusal::new("kernel-header", text));
+    }
+    Ok(image)
 }
 
 /// Read the start of `file` into `buf`: how much of it there was.
