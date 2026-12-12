@@ -16,10 +16,11 @@ volume over the whole second disk, puts both programs on it and runs:
 The cell passes when the hidden system reaches ``running`` with no failed
 unit, its root on the device-mapper device of the second disk, the decoy's
 password failing and the hidden one working for the operator's account,
-``/opt`` empty (no ``--with``), ``init --clone`` writing no more of the decoy
-disk than an idle window as long and the session none from the hidden
-kernel's first line to the probe's end (a QEMU dirty bitmap on the decoy
-drive), the power-off hook executable at
+``/opt`` empty (no ``--with``), ``init --clone`` writing on the decoy disk only
+where an idle window with the same sessions wrote and the session nothing from
+the kexec to the power-off (QEMU dirty bitmaps on the decoy drive), the decoy's
+clock convention (local time, Asia/Tokyo) carried into the copy, the power-off
+hook executable at
 ``/usr/lib/systemd/system-shutdown/nails-power-off`` (where Debian's
 systemd-shutdown runs it), and QEMU ends by the hidden system's
 power-off.

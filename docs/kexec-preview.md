@@ -119,7 +119,10 @@ hardware clock keeps local time (`/etc/adjtime`) and the time zone
 (`/etc/localtime`), read without changing access times; `nails-init` writes both
 into the hidden root before it starts (a NixOS system's configuration sets its
 own). A dual-boot computer whose clock keeps local time therefore keeps it across
-a session. Last,
+a session. A NixOS hidden system is not changed: give its configuration the decoy's
+`time.hardwareClockInLocalTime` and `time.timeZone`, or the session keeps the
+hardware clock as its configuration says. Where the copy's `adjtime` is a link or
+cannot be written, `nails-init` stops (25) before the switch. Last,
 `init` makes the check `activate` makes: a kernel with its module index, systemd,
 and the hook.
 
@@ -268,9 +271,10 @@ does nothing.
   probe unit in the copy only checks that the system is `running` with no failed
   unit, its root on device-mapper, the decoy's password failing and the new one
   working, `/opt` empty and the hook executable at its path, then powers off.
-  A QEMU dirty bitmap on the decoy drive judges two windows: `init --clone`
-  may write no more of the decoy disk than the decoy does idle for as long, and
-  the session nothing from the hidden kernel's first line to the probe's end.
+  QEMU dirty bitmaps on the decoy drive judge two windows: `init --clone` may
+  write only places the decoy writes idle in a window with the same sessions, and
+  the session nothing from the kexec (the decoy's last kernel line, or the hidden
+  kernel's first) to the power-off.
   It is not the fence lane's strict oracle, which starts at the first instruction.
 - `nails-kexec/tests/boot_mounts.rs`: how `activate` reads the decoy's `/boot`
   under lockdown on real mounts (kernel lane), and an idle autofs that must not
