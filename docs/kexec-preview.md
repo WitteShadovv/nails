@@ -12,7 +12,8 @@ boots). [docs/architecture.md](architecture.md) shows where the crates sit.
 
 `nails-kexec init <flake directory>#<configuration>` installs the system of a
 NixOS configuration onto the volume, once, before the first `activate`. Unlock
-and mount the empty volume, copy `nails-kexec` and `nails-init` onto it, and run
+the empty volume with `cryptsetup open --disable-keyring` (a LUKS2 key kept in
+the kernel keyring, the default, is refused, as by `activate`), mount it, copy `nails-kexec` and `nails-init` onto it, and run
 `<mount>/nails-kexec init /etc/nixos#<name>` as root. The configuration must be
 a flake's `nixosConfigurations.<name>`.
 
@@ -23,7 +24,21 @@ and swap with the volume's root at the highest priority. After the evaluation
 it refuses unless every boot loader, the initrd, the etc overlay and
 nixos-init are off, the file systems are the volume's root alone, there is no
 swap and no specialisation, the boot loader program is NixOS's default, and the
-power-off hook and the user timers' mask are in place. It then builds the
+power-off hook and the user timers' mask are in place.
+
+The check does not read everything else in the configuration that names a
+disk. Mount units and automounts (`systemd.mounts`, `systemd.automounts`),
+`/etc/crypttab` entries, smartd, the fstrim timer and zram with a writeback
+device pass the check and are built into the volume's system as they are. In
+the session only the device fence and the kernel's `luks=no` stand between
+them and the decoy's disks, and network mounts in mount units are not stopped
+at all: remove them from the configuration. `boot.initrd.luks.devices` has no
+effect, since the system has no initrd. The configuration's `nix.settings` and
+`nix.buildMachines` do not affect `init`, but they become the volume system's
+`/etc/nix/nix.conf` and build machines, so in the session its Nix uses the
+decoy's hooks and build machines. A flake's `nixConfig` is ignored.
+
+`init` then builds the
 system into the volume's own Nix store, sets the system profile there, and
 installs both programs at `/usr/local/sbin` with a link `/nails` to
 `nails-kexec`.
@@ -39,7 +54,10 @@ What `init` cannot keep off the decoy: started through `sudo`, the command line,
 with the mount path and the configuration's name, goes into the decoy's journal,
 and into the shell's history. A flake input fetched over `git+ssh` runs ssh,
 which uses root's home from the password database whatever `HOME` says, and may
-add to `/root/.ssh/known_hosts`. Each run adds a profile generation, and Nix's
+add to `/root/.ssh/known_hosts`. When Nix crashes, systemd-coredump writes
+"Process N (nix) of user 0 terminated abnormally" into the decoy's journal;
+`init` turns core files off for itself and Nix, but a crash handler that
+ignores that limit still stores the core on the decoy's disk. Each run adds a profile generation, and Nix's
 caches and the wrapper flake stay in the volume.
 
 Not yet covered by `init`: a separate login password, the drive check that
