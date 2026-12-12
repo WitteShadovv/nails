@@ -66,7 +66,7 @@ fn the_plan_copies_the_allowlist_and_only_the_skeleton_of_the_rest() {
     let plan = plan(&debian_root(), &var(), &var_lib(), &[]);
     assert_eq!(
         plan.trees,
-        ["boot", "etc", "usr", "var/lib/apt", "var/lib/dpkg", "var/lib/systemd"]
+        ["boot", "etc", "usr", "var/lib/apt", "var/lib/cloud", "var/lib/dpkg", "var/lib/systemd"]
     );
     let alone = [
         "bin",
@@ -92,7 +92,6 @@ fn the_plan_copies_the_allowlist_and_only_the_skeleton_of_the_rest() {
         "var/log",
         "var/run",
         "var/tmp",
-        "var/lib/cloud",
         "var/lib/private",
         "var/lib/sss",
     ];
@@ -461,6 +460,22 @@ fn a_held_package_lock_refuses_by_the_kernels_answer() {
     rustix::fs::flock(&flocked, rustix::fs::FlockOperation::LockExclusive).expect("flock");
     assert_eq!(check_idle_in(&paths).err().map(|r| r.id), Some("clone-busy"));
     rustix::fs::flock(&flocked, rustix::fs::FlockOperation::Unlock).expect("unlock");
+}
+
+#[test]
+fn a_running_snapd_refuses_and_says_how_to_stop_it() {
+    // snapd holds its state lock for as long as it runs, so a copy taken
+    // then may hold a change half done.
+    let dir = tempfile::tempdir().expect("a directory");
+    let lock = dir.path().join("state.lock");
+    std::fs::write(&lock, "").expect("write");
+    let holder = std::fs::File::open(&lock).expect("open");
+    rustix::fs::flock(&holder, rustix::fs::FlockOperation::LockExclusive).expect("flock");
+    let snapd = LOCKS.iter().find(|(path, _)| path.contains("snapd")).expect("snapd's lock");
+    assert_eq!(snapd.0, "/var/lib/snapd/state.lock");
+    let refusal = check_idle_in(&[(lock, snapd.1)]).expect_err("refused");
+    assert_eq!(refusal.id, "clone-busy");
+    assert!(refusal.text.contains("systemctl stop snapd.socket snapd.service"), "{}", refusal.text);
 }
 
 #[test]
