@@ -226,7 +226,7 @@ fn anything_but_crypt_over_physical_storage_refuses() {
         assert_eq!(refused.err().map(|r| r.id), Some(id));
     }
     let refused = read(&sys, tables(BTreeMap::new()), dev("253:2"));
-    assert_eq!(refused.err().map(|r| r.id), Some("stack-disk"), "no crypt layer at all");
+    assert_eq!(refused.err().map(|r| r.id), Some("stack-not-crypt"), "no crypt layer at all");
 }
 
 #[test]

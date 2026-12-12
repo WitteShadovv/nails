@@ -201,7 +201,11 @@ fn place(sys: &Sysfs, bottom: DevNum, found: &[Read]) -> Result<(DevNum, Disk), 
         Refusal::new("stack-disk", text)
     };
     let number = |dev: DevNum, name: &str| sys.number(dev, name).map_err(|e| unreadable(&e));
-    let layer = found.first().ok_or_else(refused)?;
+    // No crypt layer at all: the reason is that, not where it lies.
+    let layer = found.first().ok_or_else(|| {
+        let text = "the volume is not dm-crypt over a partition or a whole disk";
+        Refusal::new("stack-not-crypt", text)
+    })?;
     if !sys.is_hardware(bottom).map_err(|e| unreadable(&e))? {
         return Err(refused());
     }
