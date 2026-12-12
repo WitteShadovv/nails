@@ -550,6 +550,26 @@ jobs:
           result-init/bin/nails-init < /dev/null > /dev/null 2>&1 || status=$?
           test "$status" = 2
 
+      # The flake checks whose input is Rust code: no test hook or window
+      # command in the shipped binary, the binary's exact crate list, and no
+      # cargo feature in the kexec crates. lint-misc runs every flake check,
+      # but only for the nix and workflows filters, so a Rust-only change
+      # would pass the gate and turn next red after the merge. The binary is
+      # built above already.
+      - name: Check the release binary and its source
+        run: |
+          nix build -L --no-link --option accept-flake-config false \
+            .#checks.x86_64-linux.nails-release-hygiene \
+            .#checks.x86_64-linux.nails-source \
+            .#checks.x86_64-linux.kexec-hygiene
+
+      # Some ci/ and scripts/ tests read Rust inputs (the workspace manifest,
+      # the family table, the fuzz targets, the module tree); seconds.
+      - name: Test the CI tooling against the Rust tree
+        run: |
+          python3 -m unittest discover -s scripts/tests
+          python3 -m unittest discover -s ci/tests -t .
+
       - name: Build the gui/ package
         run: nix build -L .#nails-gui -o result-gui --option accept-flake-config false
 
