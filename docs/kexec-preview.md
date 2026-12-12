@@ -117,13 +117,23 @@ more after the close, before the keys are formed, it asks logind again for a
 program that blocks a shutdown and for a shutdown or a sleep that is under way.
 
 `activate` also refuses a decoy that runs without a working IOMMU (`iommu-off`):
-when `/sys/class/iommu` lists no unit, or when the IOMMU group of the graphics
-function, an xHCI USB controller or the controller of the volume's disk is not
-translated (its `/sys/kernel/iommu_groups/*/type` is not `DMA` or `DMA-FQ`, as
-under `iommu=pt`), or when any of this cannot be read. A device that keeps
-writing across the restart would otherwise reach the new system's memory. The
-fix: turn on VT-d (on AMD, the IOMMU) in the firmware's settings, add
-`intel_iommu=on` to the kernel command line, and do not use `iommu=pt` or
+when `/sys/class/iommu` lists no unit, or when the IOMMU group of any PCI
+function that can master the bus (every class but a bridge and the IOMMU
+itself: graphics, USB, Thunderbolt, FireWire, every NVMe and SATA controller,
+network, sound and the rest) or of the controller of the volume's disk is not
+translated (its `/sys/kernel/iommu_groups/*/type` is not `DMA` or `DMA-FQ`),
+or when any of this cannot be read. A device that still holds a page address
+from the decoy could otherwise write the new system's memory once its driver
+turns it back on.
+
+The case most machines hit: the firmware turns VT-d on (Kernel DMA
+Protection), `dmesg` even says "Default domain type: Translated", and yet
+every group is `identity`. A kernel whose IOMMU is off by default (NixOS's is)
+then puts every trusted device in passthrough. The fix is to add
+`intel_iommu=on` to the decoy's kernel command line; on AMD, add
+`amd_iommu=force_isolation`, since an AMD IOMMU gives a PASID-capable device
+(a Radeon iGPU) passthrough by default. Also turn on VT-d (on AMD, the IOMMU)
+in the firmware's settings, and do not use `iommu=pt` or
 `iommu.passthrough=1`.
 
 Start `activate` from a login on a console or over ssh, or from a terminal
