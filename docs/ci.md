@@ -289,7 +289,7 @@ The action also connects the project's public Cachix cache, [`nails`](https://na
 - **What is pushed.** The cachix daemon uploads each path as soon as Nix builds it, so a cancelled run keeps its finished work. A push filter limits uploads to five name prefixes:
   - `nails-*`: the binary that every VM test embeds;
   - `rust-default-*`: the Rust toolchain, whose closure holds its components;
-  - `vm-test-run-*`: passed VM tests, which later runs fetch instead of booting the test again;
+  - `vm-test-*`: passed VM tests (`vm-test-run-*`) and distro smoke scenarios (`vm-test-<os>-<release>`), which later runs fetch instead of booting them again; the scheduled distro run, and the nightly of `next` through the `boot` input, boot every smoke scenario anyway;
   - `libguestfs-*` and `guestfs-tools-*`: the image tools of nix-vm-test, which cache.nixos.org does not build with the appliance, so each distro job would compile them.
 
   `nails-release-*` is never pushed. Each path goes up with its closure, except what cache.nixos.org already serves. To push more, add a prefix to `PUSH_ALLOW` in `cache_plan.py`.
