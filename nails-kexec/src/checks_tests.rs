@@ -365,3 +365,18 @@ fn the_watchdogs_read_from_the_class_directory() {
         [dog(Some("active\n")), Watchdog { name: "watchdog1".into(), ..Watchdog::default() }]
     );
 }
+
+#[test]
+fn a_disk_swap_refuses_and_none_or_zram_passes() {
+    let header = "Filename\tType\tSize\tUsed\tPriority\n";
+    let fs = nails_core::MockFilesystem::new();
+    fs.mock_add_file("/proc/swaps", header);
+    assert!(swap_on(&fs).is_ok(), "no swap");
+    let fs = nails_core::MockFilesystem::new();
+    fs.mock_add_file("/proc/swaps", &format!("{header}/swapfile\tfile\t1048572\t0\t-2\n"));
+    assert_eq!(swap_on(&fs).err().map(|r| r.id), Some("kept-check"), "a swap file");
+    let fs = nails_core::MockFilesystem::new();
+    fs.mock_add_file("/proc/swaps", &format!("{header}/dev/zram0\tpartition\t4194300\t0\t100\n"));
+    fs.mock_add_file("/sys/block/zram0/backing_dev", "none\n");
+    assert!(swap_on(&fs).is_ok(), "zram without a disk");
+}
