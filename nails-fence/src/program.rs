@@ -68,9 +68,9 @@ pub const PROGRAM_NAME: [u8; 16] = *b"sd_devices\0\0\0\0\0\0";
 /// device to userspace. `vfio-dev` registers in the same module init as
 /// `vfio`, where the kernel has it at all.
 ///
-/// The name `tpm` does not cover `/dev/tpm0` where the kernel puts it on the
-/// misc minor 224 (10:224, as on an Intel PTT): the major named `tpm` is
-/// then the resource manager's, `/dev/tpmrm0`. [`DENIED_PAIRS`] holds
+/// The name `tpm` does not cover `/dev/tpm0`: every mainline kernel puts
+/// the first TPM on the misc minor 224 (10:224), and the major named `tpm`
+/// holds `tpm1` and up and every resource manager (`/dev/tpmrmN`). [`DENIED_PAIRS`] holds
 /// 10:224, and [`hidden_session`] also denies every number sysfs lists under
 /// `class/tpm` and `class/tpmrm` ([`crate::sysfs::Sysfs::tpm_devices`]).
 pub const DENIED_NAMES: &str = "sg bsg nvme nvme-generic tpm mtd vfio vfio-dev uio rpmb";
