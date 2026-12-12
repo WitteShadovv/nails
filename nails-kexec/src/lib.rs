@@ -68,6 +68,7 @@
 pub mod activate;
 pub mod checks;
 pub mod cli;
+pub mod clone;
 pub mod finish;
 pub mod guard;
 pub mod init_nixos;

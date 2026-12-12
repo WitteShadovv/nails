@@ -394,6 +394,9 @@ const DECOY_SIDE: &[&str] = &["nails-enter", "nails-kexec"];
 const REFUSAL_IDS: &[&str] = &[
     "cancel",
     "cancelled",
+    "clone-busy",
+    "clone-not-empty",
+    "clone-password",
     "close",
     "close-align",
     "copy",

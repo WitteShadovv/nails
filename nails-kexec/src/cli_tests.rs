@@ -33,3 +33,21 @@ fn each_verb_parses_and_nothing_else_does() {
         assert_eq!(line(refused), None, "{refused:?}");
     }
 }
+
+#[test]
+fn clone_takes_with_pairs_only() {
+    let args = |line: &str| -> Vec<OsString> { line.split(' ').map(OsString::from).collect() };
+    assert_eq!(parse(&args("init --clone")), Some(Verb::Clone { with: Vec::new() }));
+    assert_eq!(
+        parse(&args("init --clone --with /opt --with /usr/local")),
+        Some(Verb::Clone { with: vec!["/opt".into(), "/usr/local".into()] })
+    );
+    for line in [
+        "init --clone --with",
+        "init --clone /opt",
+        "init --clone --with --with",
+        "init --clone --kernel x",
+    ] {
+        assert_eq!(parse(&args(line)), None, "{line}");
+    }
+}
