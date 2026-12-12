@@ -123,7 +123,9 @@ behind a port the kernel marks removable. The hidden system would bind it with
 no fence of the decoy's. The volume's own disk may be a USB disk, but not one
 reached through a Thunderbolt or USB4 tunnel (`disk-tunnel`): a PCI function
 on its path that the kernel marks removable refuses. A disk plugged in after
-this check is a named limit.
+this check is a named limit. A drive with no medium (an empty card reader or
+optical drive, size 0) does not refuse. A remote KVM's virtual CD or disk with an
+image loaded is USB storage with media and refuses: eject it before `activate`.
 
 `activate` also refuses a decoy that runs without a working IOMMU (`iommu-off`):
 when `/sys/class/iommu` lists no unit, or when the IOMMU group of any PCI
