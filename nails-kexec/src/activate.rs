@@ -275,6 +275,7 @@ fn resolve(
     let dir = sys.dir(disk).map_err(unreadable("the disk's devices"))?;
     let chain = modules::disk_chain(Path::new("/sys/devices"), &dir)
         .map_err(unreadable("the disk's drivers"))?;
+    index.disk_drivers(&chain)?;
     let mut needs = chain;
     needs.push(("zram".into(), false));
     for layer in layers {

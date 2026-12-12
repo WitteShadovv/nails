@@ -405,6 +405,7 @@ const REFUSAL_IDS: &[&str] = &[
     "crypt-iv",
     "crypt-keyring",
     "deactivate",
+    "disk-driver",
     "drive",
     "drive-log",
     "emergency",

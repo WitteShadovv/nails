@@ -305,6 +305,26 @@ impl Index {
     }
 }
 
+/// Drivers that are never modules (their option is a bool), so no
+/// index names them: `pcieportdrv` (`CONFIG_PCIEPORTBUS`).
+pub const NEVER_MODULES: [&str; 1] = ["pcieportdrv"];
+
+impl Index {
+    /// Refuse when a driver of the disk's chain that the running kernel
+    /// has built in (not required in `chain`) is neither built into nor a
+    /// module of this kernel, unless it is one of [`NEVER_MODULES`]: the
+    /// kernel to boot could not reach the disk.
+    pub fn disk_drivers(&self, chain: &[(String, bool)]) -> Result<(), Refusal> {
+        for (name, _) in chain.iter().filter(|(_, required)| !required) {
+            if !NEVER_MODULES.contains(&name.as_str()) && self.lookup(name).is_none() {
+                let text = format!("the kernel to boot has no driver for {name}");
+                return Err(Refusal::new("disk-driver", text));
+            }
+        }
+        Ok(())
+    }
+}
+
 /// The algorithm names a dm-crypt cipher specification makes the kernel
 /// ask for, each as modprobe's `crypto-<name>` with whether a module or a
 /// built-in must provide it: the cipher and every template the
@@ -388,13 +408,16 @@ fn parts_of(api: &str, names: &mut Vec<(String, bool)>) -> Option<()> {
 
 /// The modules of the drivers between the bus and the device whose sysfs
 /// directory is `dev` (canonical, below `<sysfs>/devices`): each ancestor's
-/// `driver/module` link, the bus first, with whether the volume's kernel
-/// must have it. A driver without the link needs nothing. A built-in
-/// driver with parameters has the link too (`pcieportdrv`), but its
-/// `/sys/module/<name>` has no `initstate`, which only a loadable module
-/// has: it is listed as not required, so the volume's kernel still loads it
-/// when it has it as a module, and a kernel that builds it in without
-/// naming it in `modules.builtin` is not refused.
+/// `driver/module` link, the bus first, with whether the running kernel has
+/// it as a loadable module. A driver without the link needs nothing. The
+/// kernel also makes a `/sys/module/<name>` entry and the link for a
+/// built-in driver whose bus names its module, parameters or not
+/// (`pcieportdrv` has only `drivers` and `uevent`), but only a loadable
+/// module has `initstate`. So a driver without it is listed as not
+/// required: every driver built into the running kernel, tristate ones
+/// too. [`Index::disk_drivers`] then checks that the volume's kernel has
+/// each of them, and [`Index::closure`] loads it when it is a module there.
+/// A module link that does not resolve is an error.
 pub fn disk_chain(devices: &Path, dev: &Path) -> io::Result<Vec<(String, bool)>> {
     let mut found: Vec<(String, bool)> = Vec::new();
     let mut dir = Some(dev);
@@ -407,6 +430,7 @@ pub fn disk_chain(devices: &Path, dev: &Path) -> io::Result<Vec<(String, bool)>>
         if let Some(target) = target {
             let name = target.file_name().and_then(|name| name.to_str());
             let name = name.ok_or_else(|| invalid("a module link"))?;
+            std::fs::metadata(&link)?;
             let loadable = match std::fs::metadata(link.join("initstate")) {
                 Err(e) if e.kind() == io::ErrorKind::NotFound => false,
                 read => read.map(|_| true)?,
