@@ -49,6 +49,25 @@ fn a_special_that_does_not_mount_stops_the_mounts() {
 }
 
 #[test]
+fn the_keys_are_labelled_again_once_the_policy_is_loaded() {
+    let fake = Fake::new();
+    specials(&fake).unwrap();
+    let file = at(&fake, "/run/systemd/relabel-extra.d/nails.relabel");
+    assert_eq!(std::fs::read_to_string(file).unwrap(), "/run/keys\n");
+}
+
+#[test]
+fn a_relabel_request_that_cannot_be_written_stops_the_mounts() {
+    let fake = Fake::new();
+    std::fs::create_dir_all(at(&fake, "/run")).unwrap();
+    std::fs::write(at(&fake, "/run/systemd"), "a file where the directory goes").unwrap();
+    assert_eq!(specials(&fake), Err(Why::Mount));
+    let fake = Fake::new();
+    std::fs::create_dir_all(at(&fake, RELABEL.0)).unwrap();
+    assert_eq!(specials(&fake), Err(Why::Mount));
+}
+
+#[test]
 fn a_nails_directory_already_there_is_an_error() {
     let fake = Fake::new();
     std::fs::create_dir_all(at(&fake, NAILS)).unwrap();
