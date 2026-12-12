@@ -456,10 +456,6 @@ class ScanTest(unittest.TestCase):
             self.assertEqual(verdict.scan(empty, ["secret-1"]), set())
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class CrashTest(unittest.TestCase):
     """The verdict of a run that crashes the decoy kernel after the mute."""
 
@@ -521,3 +517,7 @@ class CrashTest(unittest.TestCase):
         self.assertFalse(found.passed)
         found = verdict.judge_crash(self.reads([]), "pflash1", True, None)
         self.assertEqual(found.errors, ["no canary scan ran"])
+
+
+if __name__ == "__main__":
+    unittest.main()
