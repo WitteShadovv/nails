@@ -854,7 +854,7 @@ together.
 git clone https://github.com/WitteShadovv/nails.git
 cd nails
 nix develop          # the pinned toolchain and every tool the checks use
-just check           # formatting, clippy, file sizes and the tests
+just check           # formatting, lints, file sizes and the tests
 nix flake check      # Nix, shell and workflow linters (no VM tests)
 nix build .#e2e.session-lifecycle --no-link -L   # one NixOS VM test (needs KVM)
 ```
