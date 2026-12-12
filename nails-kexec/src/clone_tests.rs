@@ -109,7 +109,16 @@ fn with_adds_opt_usr_local_and_sssd_state() {
         assert!(plan.trees.iter().any(|t| t == tree), "{tree}");
         assert!(!plan.alone.iter().any(|t| t == tree), "{tree}");
     }
-    assert!(!create_args(&plan).contains(&"--exclude=usr/local".to_string()));
+}
+
+#[test]
+fn with_one_directory_adds_only_that_one() {
+    let plan = plan(&debian_root(), &var(), &var_lib(), &["/opt".to_string()]);
+    assert!(plan.trees.iter().any(|t| t == "opt"));
+    for other in ["usr/local", "var/lib/sss"] {
+        assert!(!plan.trees.iter().any(|t| t == other), "{other}");
+    }
+    assert!(plan.alone.iter().any(|t| t == "var/lib/sss"), "sss made empty");
 }
 
 #[test]
@@ -121,9 +130,8 @@ fn a_name_tar_would_read_as_an_option_is_skipped() {
 }
 
 #[test]
-fn the_reading_tar_has_rd31s_flags_the_exclusions_and_no_recursion_for_the_skeleton() {
-    let plan = plan(&debian_root(), &var(), &var_lib(), &[]);
-    let args = create_args(&plan);
+fn the_reading_tar_reads_only_the_walked_list_with_rd31s_flags() {
+    let args = create_args();
     for flag in [
         "--xattrs",
         "--xattrs-include=*",
@@ -131,26 +139,26 @@ fn the_reading_tar_has_rd31s_flags_the_exclusions_and_no_recursion_for_the_skele
         "--sparse",
         "--one-file-system",
         "--numeric-owner",
-        "--anchored",
+        "--no-recursion",
+        "--null",
+        "--verbatim-files-from",
+        "--files-from=-",
     ] {
         assert!(args.iter().any(|arg| arg == flag), "{flag}");
     }
     assert!(!args.iter().any(|arg| arg.starts_with("--selinux")), "RD31: no --selinux");
-    for path in [
-        "etc/fstab",
-        "etc/crypttab",
-        "boot/grub",
-        "boot/efi",
-        "usr/local",
-        "var/lib/systemd/random-seed",
-    ] {
-        assert!(args.contains(&format!("--exclude={path}")), "{path}");
+    assert!(!args.iter().any(|arg| !arg.starts_with('-')), "no name on the command line");
+}
+
+#[test]
+fn the_exclusions_cover_what_lies_below() {
+    for path in ["etc/fstab", "boot/grub", "boot/grub/grub.cfg", "boot/efi/EFI", "usr/local/bin"] {
+        assert!(excluded(path, false), "{path}");
     }
-    assert!(!args.iter().any(|arg| arg == "--"), "-- would make --no-recursion a file name");
-    let cut = args.iter().position(|arg| arg == "--no-recursion").expect("the skeleton");
-    let before: Vec<&String> = args[..cut].iter().filter(|arg| !arg.starts_with('-')).collect();
-    assert_eq!(before, plan.trees.iter().collect::<Vec<_>>(), "trees before the cut");
-    assert_eq!(&args[cut + 1..], plan.alone.as_slice(), "single entries after it");
+    for path in ["etc/fstab.d", "boot/grubby", "usr/localx", "usr/lib"] {
+        assert!(!excluded(path, false), "{path}");
+    }
+    assert!(!excluded("usr/local/bin", true), "--with /usr/local");
 }
 
 #[test]
@@ -162,20 +170,6 @@ fn the_writing_tar_keeps_permissions_and_extended_attributes() {
         assert!(args.iter().any(|arg| arg == flag), "{flag}");
     }
     assert_eq!(args[args.len() - 2..], ["-C".to_string(), "/mnt/vol".to_string()]);
-}
-
-#[test]
-fn proc_locks_names_the_locked_inodes() {
-    let text = "1: POSIX  ADVISORY  WRITE 1234 08:01:131090 0 EOF\n\
-                1: -> POSIX  ADVISORY  WRITE 1240 08:01:131090 0 EOF\n\
-                2: FLOCK  ADVISORY  WRITE 99 fd:00:12 0 EOF\n\
-                3: OFDLCK ADVISORY  READ  -1 103:02:7 0 EOF\n\
-                junk\n";
-    let held = locked(text);
-    assert!(held.contains(&(8, 1, 131090)));
-    assert!(held.contains(&(0xfd, 0, 12)));
-    assert!(held.contains(&(0x103, 2, 7)));
-    assert_eq!(held.len(), 3);
 }
 
 #[test]
@@ -268,8 +262,8 @@ fn the_hook_goes_where_the_copys_systemd_runs_it_and_passes_activates_check() {
 fn an_automount_point_is_told_without_mounting_it() {
     // No automount can be made here; a plain directory and a missing path.
     let dir = tempfile::tempdir().expect("a directory");
-    assert!(!automount(&dir.path().to_string_lossy()).expect("looked at"));
-    assert!(automount(&dir.path().join("missing").to_string_lossy()).is_err());
+    assert!(!automount(dir.path()).expect("looked at"));
+    assert!(automount(&dir.path().join("missing")).is_err());
 }
 
 #[test]
@@ -316,8 +310,20 @@ fn source_tree(dir: &Path) {
     std::os::unix::fs::symlink("usr/bin", dir.join("bin")).expect("symlink");
 }
 
-fn tar() -> PathBuf {
-    nails_teardown::whole_root::tools::find(None, "tar").expect("GNU tar on the test host")
+fn tar() -> String {
+    let found = nails_teardown::whole_root::tools::find(None, "tar");
+    found.expect("GNU tar on the test host").to_string_lossy().into_owned()
+}
+
+fn walked(from: &tempfile::TempDir, plan: &Plan) -> Vec<u8> {
+    walk(from.path(), plan).expect("walked")
+}
+
+fn names(list: &[u8]) -> Vec<String> {
+    list.split(|b| *b == 0)
+        .filter(|n| !n.is_empty())
+        .map(|n| String::from_utf8_lossy(n).into_owned())
+        .collect()
 }
 
 #[test]
@@ -327,7 +333,7 @@ fn the_copy_keeps_the_allowlist_and_leaves_the_rest_empty() {
     source_tree(from.path());
     let list = |path: &str| listing(&from.path().join(path).to_string_lossy()).expect("listed");
     let plan = plan(&list(""), &list("var"), &list("var/lib"), &[]);
-    copy(&tar(), &create_args(&plan), from.path(), into.path()).expect("copied");
+    copy(&tar(), &walked(&from, &plan), from.path(), into.path()).expect("copied");
     let at = |path: &str| into.path().join(path);
     for kept in ["usr/bin/tool", "etc/hosts", "var/lib/dpkg/status", "var/lib/systemd/timers/stamp"]
     {
@@ -352,7 +358,9 @@ fn the_copy_keeps_the_allowlist_and_leaves_the_rest_empty() {
     assert_eq!(std::fs::read_link(at("bin")).expect("the link"), Path::new("usr/bin"));
     let with = plan_with(&from, &["/opt", "/usr/local"]);
     let into = tempfile::tempdir().expect("a directory");
-    copy(&tar(), &create_args(&with), from.path(), into.path()).expect("copied");
+    copy(&tar(), &walked(&from, &with), from.path(), into.path()).expect("copied");
+    let list = names(&walked(&from, &with));
+    assert_eq!(list.iter().filter(|n| *n == "usr/local").count(), 1, "usr/local once");
     assert!(into.path().join("opt/vendor/agent").is_file(), "--with /opt");
     assert!(into.path().join("usr/local/bin/agent").is_file(), "--with /usr/local");
 }
@@ -367,8 +375,7 @@ fn plan_with(from: &tempfile::TempDir, with: &[&str]) -> Plan {
 fn a_failing_tar_fails_the_copy() {
     let from = tempfile::tempdir().expect("a directory");
     let into = tempfile::tempdir().expect("a directory");
-    let args = ["-c", "-f", "-", "missing-member"].map(String::from);
-    assert!(copy(&tar(), &args, from.path(), into.path()).is_err());
+    assert!(copy(&tar(), b"missing-member\0", from.path(), into.path()).is_err());
 }
 
 #[test]
@@ -420,20 +427,35 @@ fn homes_are_filled_from_skel_and_only_under_home_and_root() {
 }
 
 #[test]
-fn a_held_dpkg_lock_refuses() {
+#[allow(unsafe_code)]
+fn a_held_package_lock_refuses_by_the_kernels_answer() {
+    use std::os::fd::AsRawFd;
     let dir = tempfile::tempdir().expect("a directory");
     let lock = dir.path().join("lock-frontend");
     std::fs::write(&lock, "").expect("write");
-    let meta = std::fs::metadata(&lock).expect("stat");
-    let (major, minor) = (rustix::fs::major(meta.dev()), rustix::fs::minor(meta.dev()));
-    let held =
-        format!("1: POSIX  ADVISORY  WRITE 99 {major:02x}:{minor:02x}:{} 0 EOF\n", meta.ino());
     let paths = [lock.clone(), dir.path().join("missing")];
-    assert_eq!(check_idle_in(&held, &paths).err().map(|r| r.id), Some("clone-busy"));
-    let other =
-        format!("1: POSIX  ADVISORY  WRITE 99 {major:02x}:{minor:02x}:{} 0 EOF\n", meta.ino() + 1);
-    assert!(check_idle_in(&other, &paths).is_ok());
-    assert!(check_idle_in("", &paths).is_ok(), "a missing lock file is no lock");
+    assert!(check_idle_in(&paths).is_ok(), "an unlocked file and a missing one");
+    // Another open file of this process holds a write lock, as dpkg's would.
+    let holder = std::fs::OpenOptions::new().read(true).write(true).open(&lock).expect("open");
+    // SAFETY: zero is a valid flock; the descriptor is open.
+    let mut held: libc::flock = unsafe { std::mem::zeroed() };
+    held.l_type = libc::F_WRLCK as libc::c_short;
+    held.l_whence = libc::SEEK_SET as libc::c_short;
+    // SAFETY: an open descriptor and a filled `flock`.
+    let done = unsafe { libc::fcntl(holder.as_raw_fd(), libc::F_OFD_SETLK, &held) };
+    assert_eq!(done, 0, "the lock is taken");
+    assert_eq!(check_idle_in(&paths).err().map(|r| r.id), Some("clone-busy"));
+    // Released by hand: a child another test forks at this moment holds a
+    // copy of the descriptor, which would keep the lock past a close.
+    held.l_type = libc::F_UNLCK as libc::c_short;
+    // SAFETY: an open descriptor and a filled `flock`.
+    let done = unsafe { libc::fcntl(holder.as_raw_fd(), libc::F_OFD_SETLK, &held) };
+    assert_eq!(done, 0, "the lock is given back");
+    drop(holder);
+    assert!(check_idle_in(&paths).is_ok(), "released");
+    // Any error but a missing file refuses.
+    let through_a_file = lock.join("x");
+    assert_eq!(check_idle_in(&[through_a_file]).err().map(|r| r.id), Some("clone-busy"));
 }
 
 #[test]
@@ -442,7 +464,10 @@ fn only_an_empty_volume_takes_a_clone() {
     std::fs::create_dir_all(dir.path().join("usr/local/sbin")).expect("mkdir");
     std::fs::write(dir.path().join("nails-kexec"), "").expect("write");
     assert!(check_empty(dir.path()).is_ok(), "the programs and usr/local may be there");
-    for written in ["etc", "usr/lib", "var", "boot"] {
+    let blocked = tempfile::tempdir().expect("a directory");
+    std::fs::write(blocked.path().join("usr"), "").expect("a file where usr belongs");
+    assert_eq!(check_empty(blocked.path()).err().map(|r| r.id), Some("clone-not-empty"));
+    for written in ["etc", "usr/lib", "usr/bin", "var", "boot", "bin", "home", "root", "opt"] {
         let dir = tempfile::tempdir().expect("a directory");
         std::fs::create_dir_all(dir.path().join(written)).expect("mkdir");
         assert_eq!(
@@ -455,10 +480,115 @@ fn only_an_empty_volume_takes_a_clone() {
 
 #[test]
 fn the_password_is_asked_twice_and_never_empty() {
-    assert!(same_password("pw", "pw").is_ok());
-    assert_eq!(same_password("", "").err().map(|r| r.id), Some("clone-password"));
-    assert_eq!(same_password("pw", "pv").err().map(|r| r.id), Some("clone-password"));
-    let mut text = String::from("secret");
-    wipe(&mut text);
-    assert!(text.is_empty());
+    assert!(same_password(b"pw", b"pw").is_ok());
+    assert_eq!(same_password(b"", b"").err().map(|r| r.id), Some("clone-password"));
+    assert_eq!(same_password(b"pw", b"pv").err().map(|r| r.id), Some("clone-password"));
+}
+
+fn piped(input: &[u8]) -> std::io::PipeReader {
+    let (reader, mut writer) = std::io::pipe().expect("a pipe");
+    writer.write_all(input).expect("write");
+    reader
+}
+
+#[test]
+fn the_password_is_read_a_byte_at_a_time_into_one_buffer() {
+    use std::io::Read;
+    use std::os::fd::AsFd;
+    let reader = piped(b"s3cret\nrest");
+    let clear = read_password(reader.as_fd()).expect("read");
+    assert_eq!(clear.bytes(), b"s3cret");
+    let mut rest = String::new();
+    (&reader).read_to_string(&mut rest).ok();
+    assert_eq!(rest, "rest", "nothing after the newline is read");
+    assert!(read_password(piped(b"ab\x03cd\n").as_fd()).is_err(), "Ctrl+C cancels");
+    assert!(read_password(piped(b"no newline").as_fd()).is_err(), "the end refuses");
+    let long = vec![b'x'; PASSWORD_MAX + 1];
+    assert!(read_password(piped(&[long.as_slice(), b"\n"].concat()).as_fd()).is_err());
+    let full = vec![b'x'; PASSWORD_MAX];
+    assert_eq!(
+        read_password(piped(&[full.as_slice(), b"\n"].concat()).as_fd())
+            .expect("read")
+            .bytes()
+            .len(),
+        PASSWORD_MAX
+    );
+}
+
+#[test]
+fn every_hash_file_of_the_copy_loses_its_hashes() {
+    let root = tempfile::tempdir().expect("a directory");
+    std::fs::create_dir_all(root.path().join("etc/security")).expect("mkdir");
+    for file in HASH_FILES {
+        std::fs::write(root.path().join(file), "root:$y$j9T$a$b:20000::::::\n").expect("write");
+    }
+    std::fs::write(root.path().join("etc/security/opasswd"), "op:1000:1:$6$old\n").expect("write");
+    strip_hashes(root.path()).expect("stripped");
+    for file in HASH_FILES {
+        let text = std::fs::read_to_string(root.path().join(file)).expect("read");
+        assert!(!text.contains('$'), "{file}: {text}");
+    }
+    assert_eq!(std::fs::read(root.path().join("etc/security/opasswd")).expect("read"), b"");
+    let bare = tempfile::tempdir().expect("a directory");
+    assert!(strip_hashes(bare.path()).is_ok(), "missing files are no hashes");
+}
+
+#[test]
+fn the_walk_lists_the_allowlist_once_and_leaves_out_the_exclusions() {
+    let from = tempfile::tempdir().expect("a directory");
+    source_tree(from.path());
+    let list = names(&walked(&from, &plan_with(&from, &[])));
+    for kept in ["usr", "usr/bin/tool", "etc/hosts", "var/lib/dpkg/status", "bin", "var/log", "opt"]
+    {
+        assert_eq!(list.iter().filter(|n| *n == kept).count(), 1, "{kept}");
+    }
+    for left in [
+        "usr/local",
+        "usr/local/bin/agent",
+        "etc/fstab",
+        "boot/grub",
+        "var/log/syslog",
+        "opt/vendor",
+    ] {
+        assert!(!list.iter().any(|n| n == left), "{left}");
+    }
+}
+
+#[test]
+fn the_directories_init_makes_are_roots_whatever_the_umask() {
+    use std::os::unix::fs::PermissionsExt;
+    let volume = copied_system();
+    for dir in ["usr/local/sbin", "usr/lib/systemd/system-shutdown"] {
+        let at = volume.path().join(dir);
+        std::fs::create_dir_all(&at).expect("mkdir");
+        std::fs::set_permissions(&at, std::fs::Permissions::from_mode(0o777)).expect("chmod");
+    }
+    std::fs::set_permissions(
+        volume.path().join("usr/local"),
+        std::fs::Permissions::from_mode(0o777),
+    )
+    .expect("chmod");
+    let origin = volume.path().join("nails-kexec");
+    std::fs::write(&origin, b"program").expect("write");
+    install(volume.path(), &origin, b"init").expect("installed");
+    for dir in ["usr/local", "usr/local/sbin", "usr/lib/systemd/system-shutdown"] {
+        let mode = std::fs::metadata(volume.path().join(dir)).expect("stat").permissions().mode();
+        assert_eq!(mode & 0o777, 0o755, "{dir}");
+    }
+}
+
+#[test]
+fn a_listing_leaves_the_directorys_access_time() {
+    use std::os::unix::fs::MetadataExt;
+    let dir = tempfile::tempdir().expect("a directory");
+    std::fs::write(dir.path().join("x"), "x").expect("write");
+    let old = rustix::fs::Timestamps {
+        last_access: rustix::fs::Timespec { tv_sec: 946_684_800, tv_nsec: 0 },
+        last_modification: rustix::fs::Timespec { tv_sec: 946_684_900, tv_nsec: 0 },
+    };
+    rustix::fs::utimensat(rustix::fs::CWD, dir.path(), &old, rustix::fs::AtFlags::empty())
+        .expect("set the times");
+    listing(&dir.path().to_string_lossy()).expect("listed");
+    let atime = std::fs::metadata(dir.path()).expect("stat").atime();
+    assert_eq!(atime, 946_684_800, "relatime would have stamped a read without O_NOATIME");
 }

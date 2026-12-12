@@ -136,3 +136,57 @@ fn an_idle_automount_at_boot_is_refused_and_never_fired() {
     assert!(refused.as_deref().is_some_and(|text| text.contains("automount")), "{refused:?}");
     assert!(empty, "no request reached the daemon's pipe");
 }
+
+/// Root only: the clone's walk refuses an idle automount point copied
+/// alone (`/opt`) or nested in a tree (`/usr/share/x`) without firing it.
+#[test]
+#[ignore = "needs root: mounts a real autofs"]
+fn the_clones_walk_refuses_an_idle_automount_without_firing_it() {
+    use nails_kexec::clone::{Plan, walk};
+    use std::io::ErrorKind;
+    use std::os::fd::AsRawFd;
+    use std::os::unix::process::CommandExt;
+    for at in ["opt", "usr/share/x"] {
+        let root = tempfile::tempdir().expect("a directory");
+        for dir in ["usr/share/x", "usr/bin", "opt"] {
+            std::fs::create_dir_all(root.path().join(dir)).expect("mkdir");
+        }
+        let point = root.path().join(at);
+        let mut daemon = std::process::Command::new("sleep")
+            .arg("600")
+            .process_group(0)
+            .spawn()
+            .expect("start the stand-in daemon");
+        let (reader, writer) = std::io::pipe().expect("a pipe");
+        let options =
+            format!("fd={},pgrp={},minproto=5,maxproto=5,direct", writer.as_raw_fd(), daemon.id());
+        nix::mount::mount(
+            Some("nails-test"),
+            &point,
+            Some("autofs"),
+            nix::mount::MsFlags::empty(),
+            Some(options.as_str()),
+        )
+        .expect("mount an autofs");
+        let plan = Plan { trees: vec!["usr".into()], alone: vec!["opt".into()] };
+        let from = root.path().to_path_buf();
+        let (done, answer) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            done.send(walk(&from, &plan).err().map(|e| e.to_string())).expect("send")
+        });
+        let refused = answer.recv_timeout(std::time::Duration::from_secs(10));
+        let empty = {
+            let flags = rustix::fs::fcntl_getfl(&reader).expect("flags");
+            rustix::fs::fcntl_setfl(&reader, flags | OFlags::NONBLOCK).expect("non-blocking");
+            let mut byte = [0u8; 1];
+            matches!((&reader).read(&mut byte), Err(e) if e.kind() == ErrorKind::WouldBlock)
+        };
+        let _ = nix::mount::umount2(&point, nix::mount::MntFlags::MNT_DETACH);
+        let _ = daemon.kill();
+        let _ = daemon.wait();
+        drop(writer);
+        let refused = refused.expect("the walk returned at once");
+        assert!(refused.as_deref().is_some_and(|t| t.contains("automount")), "{at}: {refused:?}");
+        assert!(empty, "{at}: no request reached the daemon's pipe");
+    }
+}
