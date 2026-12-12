@@ -117,13 +117,17 @@ more after the close, before the keys are formed, it asks logind again for a
 program that blocks a shutdown and for a shutdown or a sleep that is under way.
 
 `activate` refuses a machine whose firmware keeps an event log that the
-kernel writes to (`firmware-log`): coreboot's flash event log (SMBIOS type 15
-under coreboot), or any machine with the GSMI driver. That log records every
-kernel start and stop, and nothing on the decoy can clear it. A type 15 table
-under other firmware refuses nothing. On a Chromebook (a Chrome embedded
-controller) and on Dell, HP and Lenovo machines, whose firmware keeps records of
-its own that no interface shows, `activate` goes on and prints a note that the
-firmware may date the session.
+kernel writes to (`firmware-log`): coreboot's flash event log, found as an
+SMBIOS type 15 structure with coreboot's header format (0x88) in the raw table
+`/sys/firmware/dmi/tables/DMI`, or any type 15 log on firmware whose vendor is
+`coreboot`, or any machine with the GSMI driver. That log records every
+shutdown and boot. The decoy could clear it, but a clear writes an event of its
+own, and the session's power-off is logged after the decoy has gone. A type 15
+log of other firmware refuses nothing, and a table that cannot be read or
+parsed refuses (`unreadable`). On a machine with a Chrome embedded controller
+(Chromebooks, Framework laptops) and on Dell, HP and Lenovo machines, whose
+firmware keeps records of its own that no interface shows, `activate` goes on
+and prints a note that the firmware may date the session.
 
 `activate` also refuses a decoy that runs without a working IOMMU (`iommu-off`):
 when `/sys/class/iommu` lists no unit, or when the IOMMU group of any PCI

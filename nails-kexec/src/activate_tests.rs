@@ -479,3 +479,12 @@ fn the_ram_disk_is_zeroed_on_every_way_out_a_panic_included() {
         assert_eq!(seen.metadata().expect("its size").len(), 0, "unwinds: {unwinds}");
     }
 }
+
+#[test]
+fn the_firmware_is_judged_before_the_question_and_the_close() {
+    let source = include_str!("activate.rs");
+    let enter = source.find("fn enter(").expect("enter");
+    let at = |call: &str| enter + source[enter..].find(call).expect(call);
+    assert!(at("firmware::check(") < at("confirm(&cmdline"));
+    assert!(at("firmware::check(") < at("close::close("));
+}
