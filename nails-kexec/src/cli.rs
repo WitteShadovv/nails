@@ -10,6 +10,7 @@
 //! emergency
 //! status
 //! init <flake directory>#<configuration>
+//! init --clone [--with <directory>]...
 //! ```
 //!
 //! `guard` is the guard's own verb, which `activate` starts.
@@ -34,10 +35,13 @@ pub enum Verb {
     /// Install a NixOS configuration's system onto the volume
     /// ([`crate::init_nixos`]), from the flake reference given.
     Init { source: String },
+    /// Copy the running system onto the volume ([`crate::clone`]), with
+    /// the directories `--with` adds.
+    Clone { with: Vec<String> },
 }
 
 /// The usage line.
-pub const USAGE: &str = "usage: activate [--kernel <release>] | activate --cancel | deactivate | emergency | status | init <flake directory>#<configuration>";
+pub const USAGE: &str = "usage: activate [--kernel <release>] | activate --cancel | deactivate | emergency | status | init <flake directory>#<configuration> | init --clone [--with <directory>]...";
 
 /// The verb the arguments after the program's name ask for, `None` for
 /// any other line.
@@ -53,6 +57,16 @@ pub fn parse(args: &[OsString]) -> Option<Verb> {
         ["emergency"] => Some(Verb::Emergency),
         ["guard"] => Some(Verb::Guard),
         ["status"] => Some(Verb::Status),
+        ["init", "--clone", rest @ ..] => {
+            let mut with = Vec::new();
+            for pair in rest.chunks(2) {
+                match pair {
+                    ["--with", dir] if !dir.starts_with('-') => with.push((*dir).to_string()),
+                    _ => return None,
+                }
+            }
+            Some(Verb::Clone { with })
+        }
         ["init", source] if !source.starts_with('-') => {
             Some(Verb::Init { source: (*source).to_string() })
         }
