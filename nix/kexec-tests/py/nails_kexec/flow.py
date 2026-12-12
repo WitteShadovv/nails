@@ -234,6 +234,8 @@ class Inputs:
     #: Whether the cell has a SATA decoy disk beside a SATA volume, and
     #: judges that both end the run on STANDBY IMMEDIATE (``standby.py``).
     standby: bool = False
+    #: The guest's memory in MiB.
+    memory: int = 3072
 
     def traces_nvme(self) -> bool:
         """Whether the cell judges its empty NVMe drive by QEMU's trace,
@@ -268,6 +270,7 @@ class Inputs:
             hidden_bus=str(raw.get("hidden_bus", "")),
             hidden_disk=str(raw.get("hidden_disk", "")),
             standby=bool(raw.get("standby", False)),
+            memory=int(raw.get("memory", 3072)),
         )
 
 
@@ -301,7 +304,7 @@ def start_command(
         "-cpu",
         "max",
         "-m",
-        "3072",
+        str(inputs.memory),
         "-smp",
         "2",
         "-nodefaults",
@@ -394,15 +397,19 @@ def _boot(
     port: int | None = None,
     trace: Path | None = None,
     crash: bool = False,
+    after: Boot | None = None,
 ) -> Boot:
+    """Boot the decoy from the flow disk, or ``after`` an earlier boot from
+    its drives as that boot left them."""
     disk = work / f"{name}.qcow2"
     variables = work / f"{name}-vars.fd"
+    base = inputs.disk if after is None else str(after.disk)
     subprocess.run(
         [inputs.qemu_img, "create", "-q", "-f", "qcow2", "-F", "qcow2"]
-        + ["-b", inputs.disk, str(disk)],
+        + ["-b", base, str(disk)],
         check=True,
     )
-    shutil.copyfile(inputs.ovmf_vars, variables)
+    shutil.copyfile(inputs.ovmf_vars if after is None else after.variables, variables)
     variables.chmod(0o600)
     window = bitmaps.Window(inputs.qemu_img, log)
     images = [bitmaps.Image(DISK, disk, "qcow2"), bitmaps.Image(VARS, variables, "raw")]
@@ -672,9 +679,15 @@ def _at_hold(boot: Boot, then: str) -> None:
     boot.machine.send_console(f"{RELEASE}\n")
 
 
-def _items(inputs: Inputs, boot: Boot, reads: bitmaps.Reads, work: Path) -> set[str]:
-    """What the ``decoy-down`` phase wrote outside the hidden data area: each
-    file and ext4 metadata class of the flow disk, and the variable store."""
+def _items(
+    inputs: Inputs,
+    boot: Boot,
+    reads: bitmaps.Reads,
+    work: Path,
+    phase: str = verdict.DECOY_DOWN_PHASE,
+) -> set[str]:
+    """What ``phase`` wrote outside the hidden data area: each file and ext4
+    metadata class of the flow disk, and the variable store."""
     items: set[str] = set()
     layout = load_layout(Path(inputs.layout))
     drive, disk = inputs.hidden()
@@ -682,10 +695,10 @@ def _items(inputs: Inputs, boot: Boot, reads: bitmaps.Reads, work: Path) -> set[
     # The flow disk's allowed extent is the hidden area only when it holds
     # the volume; beside a hidden disk of its own, every write to it counts.
     allowed = [(area.offset, area.length)] if drive == DISK else []
-    ranges = reads.ranges.get((DISK, verdict.DECOY_DOWN_PHASE), [])
+    ranges = reads.ranges.get((DISK, phase), [])
     outside = blockwrites.outside(ranges, allowed)
     if outside:
-        raw = work / "decoy-down.raw"
+        raw = work / f"{phase}.raw"
         subprocess.run(
             [inputs.qemu_img, "convert", "-q", "-O", "raw", str(boot.disk), str(raw)],
             check=True,
@@ -694,13 +707,13 @@ def _items(inputs: Inputs, boot: Boot, reads: bitmaps.Reads, work: Path) -> set[
             blockwrites.describe(str(raw), outside, inputs.tools)
         )
         raw.unlink()
-    if reads.ranges.get((VARS, verdict.DECOY_DOWN_PHASE)):
+    if reads.ranges.get((VARS, phase)):
         items.add("the variable store")
-    if reads.ranges.get((NVME, verdict.DECOY_DOWN_PHASE)):
+    if reads.ranges.get((NVME, phase)):
         items.add("the NVMe drive")
-    if reads.ranges.get((RAID, verdict.DECOY_DOWN_PHASE)):
+    if reads.ranges.get((RAID, phase)):
         items.add("the md and LVM disk")
-    if reads.ranges.get((SATA_DECOY, verdict.DECOY_DOWN_PHASE)):
+    if reads.ranges.get((SATA_DECOY, phase)):
         items.add("the SATA decoy disk")
     return items
 

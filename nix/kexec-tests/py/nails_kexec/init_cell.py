@@ -1,0 +1,268 @@
+"""The init cell: the real ``nails-kexec init`` as root in the decoy, then one
+session of the system it installed (``init-nixos.nix``).
+
+Two boots of the decoy, each under a window over every writable drive:
+
+1. The setup. In the decoy's own boot (``decoy-up``, not judged) the test
+   unlocks the volume, makes an empty ext4 on it, mounts it, puts nails-kexec
+   and nails-init on it and copies the operator's flake directory to
+   ``/etc/nixos``, as an operator does. It also writes the volume's Nix
+   settings, which name the binary cache of the host's expected system as the
+   only substituter. Then ``setup``: ``init /etc/nixos#host``, which must end
+   ``done`` with the host's expected system. Then ``idle``: the decoy left
+   alone as long as ``setup`` took. What ``setup`` wrote outside the hidden
+   data area, by file and metadata class, must be no more than ``idle`` wrote
+   (the setup window judged against an idle control). Then ``down``, the
+   decoy's own power-off, not judged.
+2. The session, from the first boot's drives: ``activate`` as the flow cells
+   run it, and in the hidden system the rows of the installed system: it is
+   the one ``init`` named. The strict phase (from the decoy's last userspace
+   instant) is judged by the strict verdict, with the canary scan. The flow
+   cells judge ``activate``'s own ``decoy-down`` phase against a control;
+   this cell does not repeat that.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import secrets
+import shlex
+import time
+from collections.abc import Callable
+from dataclasses import dataclass, replace
+from pathlib import Path
+from typing import Any
+
+from . import bitmaps, flow, verdict
+from .layout import load as load_layout
+
+#: The phases of the setup boot after the decoy's own.
+SETUP = "setup"
+IDLE = "idle"
+DOWN = "down"
+#: Where the operator's flake lies in the decoy, and the configuration.
+OPERATOR = "/etc/nixos"
+SOURCE = f"{OPERATOR}#host"
+#: The volume's Nix settings directory (nails-kexec's `init_nixos::STATE`).
+CONF = "etc/nails/init-state/conf"
+#: Seconds ``init`` may take.
+INIT_WAIT = 2400
+
+
+@dataclass(frozen=True)
+class Init:
+    """The init cell's own inputs."""
+
+    operator: str
+    cache: str
+    kexec: str
+    nails_init: str
+    expected: str
+
+    @classmethod
+    def load(cls, path: Path) -> Init:
+        raw = json.loads(path.read_text(encoding="utf-8"))["init"]
+        return cls(
+            str(raw["operator"]),
+            str(raw["cache"]),
+            str(raw["kexec"]),
+            str(raw["nails_init"]),
+            str(raw["expected"]),
+        )
+
+
+def settings(cache: str) -> str:
+    """The volume's Nix settings: the cache as the only substituter, its
+    paths unsigned, and every path taken from it, also one Nix would rather
+    build locally."""
+    return (
+        f"substituters = file://{cache}\n"
+        "require-sigs = false\n"
+        "always-allow-substitutes = true\n"
+    )
+
+
+def done_line(output: str) -> str | None:
+    """The system ``init`` named on its last ``done:`` line."""
+    found = None
+    for line in output.splitlines():
+        if line.startswith("done: "):
+            found = line.removeprefix("done: ").strip()
+    return found
+
+
+def beyond_idle(setup: set[str], idle: set[str]) -> list[str]:
+    """The failure, if ``setup`` wrote items ``idle`` did not."""
+    extra = sorted(setup - idle)
+    if extra:
+        return ["setup: written beyond the idle control: " + "; ".join(extra)]
+    return []
+
+
+def strict_only(reads: bitmaps.Reads) -> bitmaps.Reads:
+    """The window's reads with the strict phase alone, for the strict
+    verdict of a run whose earlier phases are judged elsewhere."""
+    return replace(
+        reads,
+        phases=[p for p in reads.phases if p == verdict.STRICT_PHASE],
+        ranges={k: v for k, v in reads.ranges.items() if k[1] == verdict.STRICT_PHASE},
+    )
+
+
+def _prepare(machine: Any, layout: Any, init: Init) -> None:
+    machine.wait_for_unit("multi-user.target")
+    mnt = flow.MNT
+    machine.succeed(
+        f"printf %s {flow.PASSPHRASE} | cryptsetup open --disable-keyring --key-file - "
+        f"{flow._hidden_partition(layout)} volume",
+        "mkfs.ext4 -q -F -E nodiscard /dev/mapper/volume",
+        f"mkdir -p {mnt}",
+        f"mount /dev/mapper/volume {mnt}",
+        f"mkdir -p {mnt}/usr/local/sbin {mnt}/{CONF}",
+        f"install -m 0755 {init.kexec} {mnt}/usr/local/sbin/nails-kexec",
+        f"install -m 0755 {init.nails_init} {mnt}/usr/local/sbin/nails-init",
+        f"printf %s {shlex.quote(settings(init.cache))} > {mnt}/{CONF}/nix.conf",
+        f"rm -rf {OPERATOR}",
+        f"cp -r --no-preserve=mode {init.operator} {OPERATOR}",
+        "sync",
+    )
+
+
+def setup(
+    create_machine: Callable[..., Any],
+    inputs: flow.Inputs,
+    init: Init,
+    work: Path,
+    log: Callable[[str], None],
+) -> tuple[flow.Boot, list[str]]:
+    """The setup boot; its drives, and its failures."""
+    layout = load_layout(Path(inputs.layout))
+    boot = flow._boot(create_machine, inputs, work, "setup", log)
+    machine = boot.machine
+    failures: list[str] = []
+    _prepare(machine, layout, init)
+    boot.window.cut(boot.qmp, SETUP)
+    start = time.monotonic()
+    status, output = machine.execute(
+        f"set -o pipefail; {flow.MNT}/nails init {SOURCE} 2>&1 | tee /dev/ttyS0",
+        timeout=INIT_WAIT,
+    )
+    machine.succeed("sync")
+    took = time.monotonic() - start
+    boot.window.cut(boot.qmp, IDLE)
+    said = f"{bitmaps.MARK}: init:"
+    log(f"{said} init took {took:.0f} s and ended {status}")
+    named = done_line(output)
+    if status != 0 or named is None:
+        failures.append(f"init ended {status} without done")
+    elif named != init.expected:
+        failures.append(f"init built {named}, not the host's {init.expected}")
+    time.sleep(took)
+    machine.succeed("sync")
+    boot.window.cut(boot.qmp, DOWN)
+    machine.execute("(sleep 1; systemctl poweroff) </dev/null >/dev/null 2>&1 &")
+    boot.window.wait_for_power_off(boot.qmp, timeout=flow.POWER_OFF)
+    reads = boot.window.finish(boot.qmp)
+    flow._quit(boot)
+    boot.window.closed()
+    if reads.errors:
+        failures += [f"the setup's window: {e}" for e in reads.errors]
+    expect = [verdict.DECOY_UP_PHASE, SETUP, IDLE, DOWN]
+    if reads.phases != expect:
+        failures.append(f"the setup's window had the phases {reads.phases}")
+    if not reads.ranges.get((flow.DISK, SETUP)):
+        failures.append("setup: no write at all: the window was not live")
+    setup_items = flow._items(inputs, boot, reads, work, SETUP)
+    idle_items = flow._items(inputs, boot, reads, work, IDLE)
+    log(f"{said} setup items: {sorted(setup_items)}")
+    log(f"{said} idle items: {sorted(idle_items)}")
+    failures += beyond_idle(setup_items, idle_items)
+    return boot, failures
+
+
+def session(
+    create_machine: Callable[..., Any],
+    inputs: flow.Inputs,
+    init: Init,
+    work: Path,
+    log: Callable[[str], None],
+    after: flow.Boot,
+) -> tuple[list[str], verdict.Verdict]:
+    """The session boot from the setup's drives."""
+    layout = load_layout(Path(inputs.layout))
+    failures: list[str] = []
+    token = f"kexec-canary-{secrets.token_hex(16)}"
+    boot = flow._boot(create_machine, inputs, work, "session", log, after=after)
+    machine = boot.machine
+    try:
+        flow._open(machine, layout)
+        machine.succeed(
+            f"printf '# written by the harness\\n' > {flow.MNT}/etc/nails/kexec.conf",
+            "sync",
+        )
+        boot.window.cut(boot.qmp, verdict.DECOY_DOWN_PHASE)
+        machine.execute(
+            f"(printf 'yes\\n' | {flow._scoped(flow.ACTIVATE)}) "
+            "</dev/null >/dev/ttyS0 2>&1 &"
+        )
+        flow._at_hold(boot, verdict.STRICT_PHASE)
+        machine.connected = False
+        machine.connect()
+        machine.wait_for_unit("multi-user.target")
+        failures += rows(machine, init)
+        machine.succeed(
+            "dd if=/dev/urandom of=/root/liveness bs=1M count=200 conv=fsync "
+            "status=none",
+            f"printf '%s\\n' {shlex.quote(token)} > /root/canary",
+            "sync",
+        )
+        machine.execute("(sleep 1; systemctl poweroff) </dev/null >/dev/console 2>&1 &")
+        boot.window.wait_for_power_off(boot.qmp, timeout=flow.POWER_OFF)
+    except Exception as e:  # noqa: BLE001 - the window is read and judged all the same
+        failures.append(f"the session broke off: {type(e).__name__}: {e}")
+        try:
+            boot.qmp.send("stop")
+        except Exception as stop_error:  # noqa: BLE001
+            failures.append(f"QEMU could not be stopped: {stop_error}")
+    reads = boot.window.finish(boot.qmp)
+    flow._quit(boot)
+    boot.window.closed()
+    canaries = flow._scan(inputs, boot, (token,), work)
+    expect = verdict.Expect(flow.DISK, layout.data_area(flow.DISK, inputs.stack))
+    return failures, verdict.judge(strict_only(reads), expect, canaries=canaries)
+
+
+def rows(machine: Any, init: Init) -> list[str]:
+    """The installed system's rows in the session."""
+    failures: list[str] = []
+    running = machine.succeed("readlink -f /run/current-system").strip()
+    if running != init.expected:
+        failures.append(f"the session runs {running}, not {init.expected}")
+    return failures
+
+
+def run(
+    create_machine: Callable[..., Any],
+    path: Path,
+    log: Callable[[str], None] = print,
+) -> None:
+    """Run the init cell whose inputs lie at ``path``, and raise for anything
+    that fails."""
+    inputs = flow.Inputs.load(path)
+    init = Init.load(path)
+    work = Path(os.environ.get("TMPDIR", "/tmp")) / "kexec-init"
+    work.mkdir()
+    after, failures = setup(create_machine, inputs, init, work, log)
+    if failures:
+        for failure in failures:
+            log(f"kexec init: {failure}")
+        raise AssertionError(f"{inputs.cell}: " + "; ".join(failures[:20]))
+    more, judged = session(create_machine, inputs, init, work, log, after)
+    failures += more
+    for failure in failures:
+        log(f"kexec init: {failure}")
+    log(f"kexec init: {inputs.cell}: {'fail' if failures else 'pass'}")
+    verdict.raise_on_kexec_findings(judged, log)
+    if failures:
+        raise AssertionError(f"{inputs.cell}: " + "; ".join(failures[:20]))

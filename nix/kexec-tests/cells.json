@@ -493,6 +493,7 @@
     "kexec-flow-u1": { "stack": "luks2", "kernel": "lts", "traffic": false, "hidden_bus": "usb-uas", "standby": true },
     "kexec-flow-u2": { "stack": "luks2", "kernel": "lts", "traffic": false, "hidden_bus": "usb-bot", "standby": true },
     "kexec-flow-a1": { "stack": "luks2", "kernel": "lts", "traffic": false, "hidden_bus": "sata", "standby": true },
-    "kexec-flow-n2": { "stack": "luks2", "kernel": "lts", "traffic": false, "nvme": true, "hidden_bus": "nvme" }
+    "kexec-flow-n2": { "stack": "luks2", "kernel": "lts", "traffic": false, "nvme": true, "hidden_bus": "nvme" },
+    "kexec-init-n1": { "stack": "luks2", "kernel": "lts", "traffic": false, "init": true }
   }
 }
