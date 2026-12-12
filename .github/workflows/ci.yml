@@ -167,11 +167,10 @@ jobs:
       # the host has no Nix store to bind, and the network record kernel test
       # runs nft.
       - name: Install the tools the tests run
-        run: |
-          # The runner's Microsoft source answers 403 at times and nothing here needs it.
-          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.*
-          sudo apt-get update
-          sudo apt-get install -y zsh fish busybox-static nftables
+        uses: ./.github/actions/apt-install
+        with:
+          packages: >-
+            zsh fish busybox-static nftables
 
       # The network record kernel test adds firewall tables in a network
       # namespace of its own, and NAILS_REQUIRE_USERNS fails it on a kernel
