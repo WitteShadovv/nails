@@ -6,10 +6,12 @@
 //! left it, and only a driver that resets the GPU at its start gets a
 //! picture back. Two kinds are refused before the question:
 //!
-//! - AMD's Raven, Raven2, Dali and Picasso APUs (Ryzen 2000 and 3000
-//!   mobile; PCI `1002:15dd` and `1002:15d8`, every function and revision,
-//!   since amdgpu binds them by these two IDs alone). amdgpu resets none of
-//!   them at its start on any kernel, so the screen stays dark (`display-no-reset`).
+//! - AMD's Raven, Raven2, Dali and Picasso APUs (PCI `1002:15dd` and
+//!   `1002:15d8`, every function and revision, since amdgpu binds them by
+//!   these two IDs alone): Ryzen 2000 and 3000 mobile, the desktop Ryzen
+//!   2200G, 2400G, 3200G and 3400G, the Athlon 200GE and 3000G families,
+//!   the Athlon 3000 mobile parts and Ryzen Embedded V1000 and R1000. No
+//!   reset is known for them after such a restart (`display-no-reset`).
 //!   Other AMD APUs are not refused here.
 //! - A machine where no connected display hangs on a PCI display function
 //!   of a vendor other than NVIDIA (`display-nvidia-only`), whenever an
@@ -68,9 +70,9 @@ pub fn check(sys: &Path) -> Result<(), Refusal> {
                 "display-no-reset",
                 format!(
                     "the AMD graphics at {address} (a Raven, Raven2, Dali or Picasso APU, as in \
-                     Ryzen 2000 and 3000 mobile) gets no reset when a kernel starts without a \
-                     power cycle, so the screen would stay dark; this computer cannot be used \
-                     for this"
+                     Ryzen 2000 and 3000 laptops, Ryzen 2200G to 3400G desktops and Athlon \
+                     200GE and 3000G) has no known reset for a kernel that starts without a \
+                     power cycle; this computer cannot be used for this"
                 ),
             ));
         }
@@ -84,8 +86,8 @@ pub fn check(sys: &Path) -> Result<(), Refusal> {
             format!(
                 "no connected display hangs on graphics other than the NVIDIA GPU at {address}, \
                  and an NVIDIA display stays dark after the restart; connect the display to the \
-                 built-in graphics (on a laptop, open the lid) or use a computer whose display \
-                 is not on NVIDIA"
+                 built-in graphics, set the firmware to hybrid or integrated graphics, or use a \
+                 computer whose display is not on NVIDIA"
             ),
         )),
         _ => Ok(()),
