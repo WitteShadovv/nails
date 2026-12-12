@@ -256,14 +256,18 @@ pub fn walk(from: &Path, plan: &Plan) -> io::Result<Vec<u8>> {
     for single in &plan.alone {
         let at = from.join(single);
         if std::fs::symlink_metadata(&at)?.is_dir() && automount(&at)? {
-            return Err(io::Error::other(format!("/{single} is an automount point")));
+            return Err(io::Error::other(format!(
+                "/{single} is an idle automount point: mount it, then run this again"
+            )));
         }
         push(Path::new(single));
     }
     for tree in &plan.trees {
         let root = from.join(tree);
         if automount(&root)? {
-            return Err(io::Error::other(format!("/{tree} is an automount point")));
+            return Err(io::Error::other(format!(
+                "/{tree} is an idle automount point: mount it, then run this again"
+            )));
         }
         let dev = std::fs::symlink_metadata(&root)?.dev();
         let mut stack = vec![PathBuf::from(tree)];
@@ -277,7 +281,10 @@ pub fn walk(from: &Path, plan: &Plan) -> io::Result<Vec<u8>> {
                 }
                 if meta.is_dir() {
                     if automount(&from.join(&child))? {
-                        let text = format!("/{} is an automount point", child.display());
+                        let text = format!(
+                            "/{} is an idle automount point: mount it, then run this again",
+                            child.display()
+                        );
                         return Err(io::Error::other(text));
                     }
                     if meta.dev() == dev {
@@ -475,23 +482,156 @@ fn copy(tar: &str, list: &[u8], from: &Path, into: &Path) -> io::Result<()> {
 /// Fill each account's empty home in the volume at `root` from the copy's
 /// `/etc/skel`, owned by the account.
 fn homes(tar: &str, root: &Path, accounts: &[(String, u32, u32, String)]) -> io::Result<()> {
+    let copy = InRoot::open(root)?;
     for (_, uid, gid, home) in accounts {
         let Some(rel) = home.strip_prefix('/').filter(|rel| !rel.is_empty()) else { continue };
         if !(rel == "root" || rel.starts_with("home/")) {
             continue;
         }
-        let at = root.join(rel);
-        std::fs::create_dir_all(&at)?;
+        let dir = copy.dir(rel)?;
+        let at = copy.checked(rel, &dir)?;
         let skel = root.join("etc/skel");
+        copy.checked("etc/skel", &copy.dir("etc/skel")?)?;
         let mut args: Vec<String> = ["-c", "-f", "-", "-C"].map(String::from).into();
         args.push(skel.to_string_lossy().into_owned());
         args.extend([format!("--owner=+{uid}"), format!("--group=+{gid}"), ".".into()]);
         copy_from(tar, &args, &at)?;
         // After the copy: tar gives `.` skel's own owner and mode.
-        std::os::unix::fs::chown(&at, Some(*uid), Some(*gid))?;
-        std::fs::set_permissions(&at, std::os::unix::fs::PermissionsExt::from_mode(0o700))?;
+        std::os::unix::fs::fchown(&dir, Some(*uid), Some(*gid))?;
+        rustix::fs::fchmod(&dir, rustix::fs::Mode::from_raw_mode(0o700))?;
     }
     Ok(())
+}
+
+/// The copy on the volume, for the writes after the copy: every path is
+/// resolved inside it (`RESOLVE_IN_ROOT`), so a link the copy holds, such
+/// as an absolute `/usr/local/sbin`, never leads a write onto the system
+/// the copy was taken from.
+pub struct InRoot {
+    root: rustix::fd::OwnedFd,
+    path: PathBuf,
+}
+
+impl InRoot {
+    /// The copy whose root directory is `root`.
+    pub fn open(root: &Path) -> io::Result<Self> {
+        use rustix::fs::{Mode, OFlags};
+        let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC;
+        Ok(Self { root: rustix::fs::open(root, flags, Mode::empty())?, path: root.to_path_buf() })
+    }
+
+    fn resolve() -> rustix::fs::ResolveFlags {
+        use rustix::fs::ResolveFlags;
+        ResolveFlags::IN_ROOT | ResolveFlags::NO_MAGICLINKS | ResolveFlags::NO_XDEV
+    }
+
+    fn at(&self, rel: &str, flags: rustix::fs::OFlags) -> io::Result<rustix::fd::OwnedFd> {
+        use rustix::fs::{Mode, OFlags};
+        let rel = if rel.is_empty() { "." } else { rel };
+        let flags = flags | OFlags::CLOEXEC;
+        Ok(rustix::fs::openat2(&self.root, rel, flags, Mode::empty(), Self::resolve())?)
+    }
+
+    /// The directory `rel`, made with mode 0755 (and its parents) where
+    /// missing, open for reading.
+    pub fn dir(&self, rel: &str) -> io::Result<rustix::fd::OwnedFd> {
+        use rustix::fs::{Mode, OFlags};
+        let mut done = String::new();
+        for part in rel.split('/').filter(|part| !part.is_empty()) {
+            let next = if done.is_empty() { part.to_string() } else { format!("{done}/{part}") };
+            match self.at(&next, OFlags::PATH | OFlags::DIRECTORY) {
+                Ok(_) => {}
+                Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                    let parent = self.at(&done, OFlags::PATH | OFlags::DIRECTORY)?;
+                    match rustix::fs::mkdirat(&parent, part, Mode::from_raw_mode(0o755)) {
+                        Ok(()) => {}
+                        // A name there that does not resolve inside the copy:
+                        // a link that leads out of it, which is refused.
+                        Err(rustix::io::Errno::EXIST) => {
+                            return Err(io::Error::other(format!(
+                                "{next} in the copy is a link that leads out of it"
+                            )));
+                        }
+                        Err(e) => return Err(e.into()),
+                    }
+                }
+                Err(e) => return Err(e),
+            }
+            done = next;
+        }
+        self.at(&done, OFlags::RDONLY | OFlags::DIRECTORY)
+    }
+
+    /// The file `rel`'s bytes, `None` where it does not exist.
+    pub fn read(&self, rel: &str) -> io::Result<Option<Vec<u8>>> {
+        use rustix::fs::OFlags;
+        match self.at(rel, OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK) {
+            Ok(fd) => {
+                let mut bytes = Vec::new();
+                std::io::Read::read_to_end(&mut std::fs::File::from(fd), &mut bytes)?;
+                Ok(Some(bytes))
+            }
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// Write `bytes` to `rel` through a new name renamed over it, with
+    /// `mode`, or with the old file's owner and mode where `keep` and it
+    /// existed.
+    pub fn write(&self, rel: &str, bytes: &[u8], mode: u32, keep: bool) -> io::Result<()> {
+        use rustix::fs::{AtFlags, Mode, OFlags};
+        let (parent, name) = rel.rsplit_once('/').unwrap_or(("", rel));
+        let dir = self.dir(parent)?;
+        let old = match rustix::fs::statat(&dir, name, AtFlags::SYMLINK_NOFOLLOW) {
+            Ok(stat) if keep => Some(stat),
+            Ok(_) => None,
+            Err(rustix::io::Errno::NOENT) => None,
+            Err(e) => return Err(e.into()),
+        };
+        let new = format!(".{name}.new");
+        match rustix::fs::unlinkat(&dir, new.as_str(), AtFlags::empty()) {
+            Ok(()) | Err(rustix::io::Errno::NOENT) => {}
+            Err(e) => return Err(e.into()),
+        }
+        let flags =
+            OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+        let file = rustix::fs::openat(&dir, new.as_str(), flags, Mode::from_raw_mode(0o600))?;
+        let file = std::fs::File::from(file);
+        std::io::Write::write_all(&mut &file, bytes)?;
+        match old {
+            Some(stat) => {
+                std::os::unix::fs::fchown(&file, Some(stat.st_uid), Some(stat.st_gid))?;
+                rustix::fs::fchmod(&file, Mode::from_raw_mode(stat.st_mode & 0o7777))?;
+            }
+            None => rustix::fs::fchmod(&file, Mode::from_raw_mode(mode))?,
+        }
+        rustix::fs::renameat(&dir, new.as_str(), &dir, name)?;
+        Ok(())
+    }
+
+    /// Make `name` in the copy's root a link to `target`.
+    pub fn link(&self, name: &str, target: &str) -> io::Result<()> {
+        use rustix::fs::AtFlags;
+        match rustix::fs::unlinkat(&self.root, name, AtFlags::empty()) {
+            Ok(()) | Err(rustix::io::Errno::NOENT) => {}
+            Err(e) => return Err(e.into()),
+        }
+        Ok(rustix::fs::symlinkat(target, &self.root, name)?)
+    }
+
+    /// The path a tool given `rel` by name reaches, refused unless it is the
+    /// directory `dir` resolved inside the copy (no link leads it out).
+    pub fn checked(&self, rel: &str, dir: &rustix::fd::OwnedFd) -> io::Result<PathBuf> {
+        let inside = rustix::fs::fstat(dir)?;
+        let path = self.path.join(rel);
+        let reached = std::fs::metadata(&path)?;
+        if (reached.dev(), reached.ino()) == (inside.st_dev, inside.st_ino) {
+            Ok(path)
+        } else {
+            Err(io::Error::other(format!("{rel} in the copy leads out of it")))
+        }
+    }
 }
 
 /// Like [`copy`], from a tree in the volume.
@@ -520,8 +660,15 @@ pub struct Clear {
     len: usize,
 }
 
+impl Default for Clear {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl Clear {
-    fn new() -> Self {
+    /// An empty buffer.
+    pub fn new() -> Self {
         Self { buf: [0; PASSWORD_MAX], len: 0 }
     }
 
@@ -551,18 +698,18 @@ impl Drop for Clear {
     }
 }
 
-/// Read one line from `fd` into a [`Clear`], a byte at a time (no buffer of
-/// the standard library holds it): up to the newline, which is not kept.
-/// Ctrl+C (with `ISIG` off, the byte 3) or the end of input refuses.
-pub fn read_password(fd: rustix::fd::BorrowedFd<'_>) -> io::Result<Clear> {
-    let mut clear = Clear::new();
+/// Read one line from `fd` into the caller's `clear`, a byte at a time (no
+/// buffer of the standard library holds it, and the password is never
+/// moved, so no copy of it stays behind): up to the newline, which is not
+/// kept. Ctrl+C (with `ISIG` off, the byte 3), Ctrl+\\ (28) or Ctrl+Z (26) or the end of input refuses.
+pub fn read_password(fd: rustix::fd::BorrowedFd<'_>, clear: &mut Clear) -> io::Result<()> {
     let mut byte = [0u8; 1];
     loop {
         match rustix::io::read(fd, &mut byte)? {
             0 => return Err(io::Error::other("no password given")),
             _ => match byte[0] {
                 b'\n' | b'\r' => break,
-                3 => return Err(io::Error::other("cancelled")),
+                3 | 26 | 28 => return Err(io::Error::other("cancelled")),
                 value => {
                     if !clear.push(value) {
                         return Err(io::Error::other("the password is too long"));
@@ -573,12 +720,12 @@ pub fn read_password(fd: rustix::fd::BorrowedFd<'_>) -> io::Result<Clear> {
     }
     byte[0] = 0;
     std::hint::black_box(&byte);
-    Ok(clear)
+    Ok(())
 }
 
 /// Ask for a password on standard input: on a terminal without echo and
 /// with Ctrl+C read as a byte (`ISIG` off), the terminal set back after.
-fn ask(prompt: &str) -> io::Result<Clear> {
+fn ask(prompt: &str, clear: &mut Clear) -> io::Result<()> {
     use rustix::termios::{LocalModes, OptionalActions, tcgetattr, tcsetattr};
     let stdin = rustix::stdio::stdin();
     // A terminal whose echo cannot be turned off refuses: the password
@@ -590,7 +737,7 @@ fn ask(prompt: &str) -> io::Result<Clear> {
         tcsetattr(stdin, OptionalActions::Flush, &quiet)?;
     }
     eprint!("{prompt}");
-    let read = read_password(stdin);
+    let read = read_password(stdin, clear);
     if let Some(saved) = &saved {
         tcsetattr(stdin, OptionalActions::Flush, saved)?;
         eprintln!();
@@ -667,7 +814,7 @@ fn check_idle_in(paths: &[(PathBuf, &str)]) -> Result<(), Refusal> {
 /// Whether another open file holds a lock on the file open as `fd`: an
 /// fcntl lock (`F_OFD_GETLK` for a write lock on all of it, which also
 /// reports other processes' locks; dpkg's and rpm's) or a flock (a
-/// non-blocking try, given back at once; snapd's).
+/// non-blocking try, given back at once; some tools take one).
 #[allow(unsafe_code)]
 pub fn lock_held(fd: &rustix::fd::OwnedFd) -> io::Result<bool> {
     use std::os::fd::AsRawFd;
@@ -760,8 +907,12 @@ pub const HASH_FILES: [&str; 4] = ["etc/shadow", "etc/shadow-", "etc/gshadow", "
 /// password and set it.
 fn lock_and_set(root: &Path, accounts: &[(String, u32, u32, String)]) -> Result<(), Refusal> {
     strip_hashes(root).map_err(refused("clone-password"))?;
-    let first = ask("password for the copy's accounts: ").map_err(refused("clone-password"))?;
-    let again = ask("the same again: ").map_err(refused("clone-password"))?;
+    // Boxed before a byte is read: the buffers stay where they are until
+    // they are wiped.
+    let mut first = Box::new(Clear::new());
+    let mut again = Box::new(Clear::new());
+    ask("password for the copy's accounts: ", &mut first).map_err(refused("clone-password"))?;
+    ask("the same again: ", &mut again).map_err(refused("clone-password"))?;
     same_password(first.bytes(), again.bytes())?;
     drop(again);
     let names: Vec<String> = accounts.iter().map(|account| account.0.clone()).collect();
@@ -770,20 +921,17 @@ fn lock_and_set(root: &Path, accounts: &[(String, u32, u32, String)]) -> Result<
 
 /// Remove every hash the copy at `root` holds (see [`lock_and_set`]).
 pub fn strip_hashes(root: &Path) -> io::Result<()> {
+    let copy = InRoot::open(root)?;
     for file in HASH_FILES {
-        let path = root.join(file);
-        match std::fs::read_to_string(&path) {
-            Ok(text) => std::fs::write(&path, without_hashes(&text))?,
-            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
-            Err(e) => return Err(e),
+        if let Some(bytes) = copy.read(file)? {
+            let text = String::from_utf8(bytes).map_err(|_| io::Error::other("not text"))?;
+            copy.write(file, without_hashes(&text).as_bytes(), 0o600, true)?;
         }
     }
-    let opasswd = root.join("etc/security/opasswd");
-    match std::fs::OpenOptions::new().write(true).truncate(true).open(&opasswd) {
-        Ok(_) => Ok(()),
-        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
-        Err(e) => Err(e),
+    if copy.read("etc/security/opasswd")?.is_some() {
+        copy.write("etc/security/opasswd", b"", 0o600, true)?;
     }
+    Ok(())
 }
 
 /// Refuse an empty password, or two answers that differ.
@@ -801,27 +949,21 @@ fn same_password(first: &[u8], again: &[u8]) -> Result<(), Refusal> {
 fn install(root: &Path, origin: &Path, init: &[u8]) -> Result<(), Refusal> {
     let write = refused("init-install");
     let program = std::fs::read(origin).map_err(&write)?;
-    let sbin = root.join(crate::init_nixos::SBIN);
-    std::fs::create_dir_all(&sbin).map_err(&write)?;
+    let copy = InRoot::open(root).map_err(&write)?;
     // Root's own modes whatever the caller's umask: a directory others may
     // write would let them replace the hook or add one systemd-shutdown runs.
-    for dir in ["usr/local", crate::init_nixos::SBIN] {
-        open_mode(&root.join(dir)).map_err(&write)?;
+    let hooks =
+        kernel::FHS_HOOK.trim_start_matches('/').rsplit_once('/').map_or("", |(dir, _)| dir);
+    for dir in ["usr/local", crate::init_nixos::SBIN, hooks] {
+        let fd = copy.dir(dir).map_err(&write)?;
+        rustix::fs::fchmod(&fd, rustix::fs::Mode::from_raw_mode(0o755))
+            .map_err(|e| write(e.into()))?;
     }
-    crate::init_nixos::put_program(&sbin.join("nails-kexec"), &program).map_err(&write)?;
-    crate::init_nixos::put_program(&sbin.join("nails-init"), init).map_err(&write)?;
-    let hook = PathBuf::from(kernel::FHS_HOOK.trim_start_matches('/'));
-    let hook = root.join(hook);
-    let hooks = hook.parent().unwrap_or(root);
-    std::fs::create_dir_all(hooks).map_err(&write)?;
-    open_mode(hooks).map_err(&write)?;
-    crate::init_nixos::put_program(&hook, init).map_err(&write)?;
-    crate::init_nixos::put_link(&root.join("nails"), "usr/local/sbin/nails-kexec").map_err(&write)
-}
-
-/// Give the directory at `path` mode 0755.
-fn open_mode(path: &Path) -> io::Result<()> {
-    std::fs::set_permissions(path, std::os::unix::fs::PermissionsExt::from_mode(0o755))
+    let sbin = crate::init_nixos::SBIN;
+    copy.write(&[sbin, "nails-kexec"].join("/"), &program, 0o755, false).map_err(&write)?;
+    copy.write(&[sbin, "nails-init"].join("/"), init, 0o755, false).map_err(&write)?;
+    copy.write(kernel::FHS_HOOK.trim_start_matches('/'), init, 0o755, false).map_err(&write)?;
+    copy.link("nails", "usr/local/sbin/nails-kexec").map_err(&write)
 }
 
 /// What `activate` will ask of the copy.
