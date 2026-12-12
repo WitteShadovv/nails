@@ -433,7 +433,7 @@ fn a_held_package_lock_refuses_by_the_kernels_answer() {
     let dir = tempfile::tempdir().expect("a directory");
     let lock = dir.path().join("lock-frontend");
     std::fs::write(&lock, "").expect("write");
-    let paths = [lock.clone(), dir.path().join("missing")];
+    let paths = [(lock.clone(), BUSY), (dir.path().join("missing"), BUSY)];
     assert!(check_idle_in(&paths).is_ok(), "an unlocked file and a missing one");
     // Another open file of this process holds a write lock, as dpkg's would.
     let holder = std::fs::OpenOptions::new().read(true).write(true).open(&lock).expect("open");
@@ -455,7 +455,12 @@ fn a_held_package_lock_refuses_by_the_kernels_answer() {
     assert!(check_idle_in(&paths).is_ok(), "released");
     // Any error but a missing file refuses.
     let through_a_file = lock.join("x");
-    assert_eq!(check_idle_in(&[through_a_file]).err().map(|r| r.id), Some("clone-busy"));
+    assert_eq!(check_idle_in(&[(through_a_file, BUSY)]).err().map(|r| r.id), Some("clone-busy"));
+    // A flock, as snapd holds one, is seen too.
+    let flocked = std::fs::File::open(&lock).expect("open");
+    rustix::fs::flock(&flocked, rustix::fs::FlockOperation::LockExclusive).expect("flock");
+    assert_eq!(check_idle_in(&paths).err().map(|r| r.id), Some("clone-busy"));
+    rustix::fs::flock(&flocked, rustix::fs::FlockOperation::Unlock).expect("unlock");
 }
 
 #[test]
@@ -591,4 +596,36 @@ fn a_listing_leaves_the_directorys_access_time() {
     listing(&dir.path().to_string_lossy()).expect("listed");
     let atime = std::fs::metadata(dir.path()).expect("stat").atime();
     assert_eq!(atime, 946_684_800, "relatime would have stamped a read without O_NOATIME");
+}
+
+#[test]
+fn the_systems_own_lock_files_and_markers_are_asked() {
+    use std::os::unix::fs::symlink;
+    let root = tempfile::tempdir().expect("a directory");
+    assert!(check_idle(root.path()).is_ok(), "none there");
+    // rpm's lock at Fedora 44's place, held.
+    let lock = root.path().join("usr/lib/sysimage/rpm/.rpm.lock");
+    std::fs::create_dir_all(lock.parent().expect("a parent")).expect("mkdir");
+    std::fs::write(&lock, "").expect("write");
+    let held = std::fs::File::open(&lock).expect("open");
+    rustix::fs::flock(&held, rustix::fs::FlockOperation::LockExclusive).expect("flock");
+    assert_eq!(check_idle(root.path()).err().map(|r| r.text), Some(BUSY.to_string()));
+    rustix::fs::flock(&held, rustix::fs::FlockOperation::Unlock).expect("unlock");
+    assert!(check_idle(root.path()).is_ok(), "released");
+    for (marker, text) in MARKERS {
+        let root = tempfile::tempdir().expect("a directory");
+        let at = root.path().join(marker.trim_start_matches('/'));
+        std::fs::create_dir_all(at.parent().expect("a parent")).expect("mkdir");
+        symlink("/nowhere", &at).expect("a dangling link");
+        assert_eq!(
+            check_idle(root.path()).err().map(|r| r.text),
+            Some(text.to_string()),
+            "{marker}"
+        );
+    }
+    // A marker that cannot be looked at refuses: a file where its directory belongs.
+    let root = tempfile::tempdir().expect("a directory");
+    std::fs::create_dir_all(root.path().join("var/lib")).expect("mkdir");
+    std::fs::write(root.path().join("var/lib/pacman"), "").expect("a file");
+    assert_eq!(check_idle(root.path()).err().map(|r| r.id), Some("clone-busy"));
 }
