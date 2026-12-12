@@ -217,8 +217,9 @@ const EXEC: &str = "/proc/thread-self/attr/exec";
 /// `chpasswd` into a domain that may not `chroot` (Fedora 44, enforcing:
 /// `chpasswd --root` ends "unable to chroot ... Permission denied", with no
 /// audit line), and the copy's passwords are this program's own work, done
-/// by root. Without SELinux nothing changes; an error refuses.
-pub fn same_domain(command: &mut std::process::Command) -> io::Result<()> {
+/// by root. Without SELinux nothing changes; an error refuses. It says
+/// whether the domain was set.
+pub fn same_domain(command: &mut std::process::Command) -> io::Result<bool> {
     same_domain_with(Path::new(ENFORCE), Path::new(CURRENT), Path::new(EXEC), command)
 }
 
@@ -227,11 +228,11 @@ fn same_domain_with(
     current: &Path,
     exec: &Path,
     command: &mut std::process::Command,
-) -> io::Result<()> {
+) -> io::Result<bool> {
     use std::os::unix::process::CommandExt;
     match std::fs::symlink_metadata(enforce) {
         Ok(_) => {}
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(false),
         Err(e) => return Err(e),
     }
     let context = std::fs::read(current)?;
@@ -261,7 +262,7 @@ fn same_domain_with(
             Ok(())
         });
     }
-    Ok(())
+    Ok(true)
 }
 
 /// Label the copy at `root` before its first start, as its own policy

@@ -509,3 +509,26 @@ fn the_hash_method_is_the_copy_s_and_strong() {
         assert!(encrypt_method(text).is_err(), "{text:?}");
     }
 }
+
+#[test]
+fn var_s_update_stamp_is_copied_and_no_other_file_of_var() {
+    let var = [
+        (".updated".to_string(), Kind::Other),
+        ("stray".to_string(), Kind::Other),
+        ("cache".to_string(), Kind::Dir),
+    ];
+    let plan = plan(&[], &var, &[], &[]);
+    assert!(plan.alone.contains(&"var/.updated".to_string()), "{plan:?}");
+    assert!(!plan.alone.iter().any(|p| p == "var/stray"), "{plan:?}");
+}
+
+#[test]
+fn passwords_need_the_copy_s_strong_hash_method() {
+    let root = tempfile::tempdir().expect("a temporary directory");
+    let names = ["op".to_string()];
+    assert!(set_passwords(root.path(), &names, "pw").is_err(), "no login.defs");
+    std::fs::create_dir(root.path().join("etc")).expect("etc");
+    std::fs::write(root.path().join("etc/login.defs"), "ENCRYPT_METHOD DES\n").expect("login.defs");
+    let refused = set_passwords(root.path(), &names, "pw").expect_err("DES refuses");
+    assert!(refused.to_string().contains("ENCRYPT_METHOD DES"), "{refused}");
+}

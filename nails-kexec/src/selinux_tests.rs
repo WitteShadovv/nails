@@ -345,7 +345,7 @@ fn without_selinux_the_domain_is_left_alone() {
     let exec = dir.path().join("exec");
     let mut command = std::process::Command::new("true");
     let gone = dir.path().join("enforce");
-    same_domain_with(&gone, &dir.path().join("current"), &exec, &mut command).unwrap();
+    assert!(!same_domain_with(&gone, &dir.path().join("current"), &exec, &mut command).unwrap());
     assert!(command.status().unwrap().success());
     assert!(!exec.exists(), "nothing written");
 }
@@ -359,7 +359,7 @@ fn with_selinux_the_program_starts_in_the_current_domain() {
     fs::write(&current, "unconfined_u:unconfined_r:unconfined_t:s0-s0:c0.c1023\0").unwrap();
     fs::write(&exec, "").unwrap();
     let mut command = std::process::Command::new("true");
-    same_domain_with(&enforce, &current, &exec, &mut command).unwrap();
+    assert!(same_domain_with(&enforce, &current, &exec, &mut command).unwrap());
     assert!(command.status().unwrap().success());
     assert_eq!(
         fs::read_to_string(&exec).unwrap(),
@@ -382,4 +382,17 @@ fn with_selinux_the_program_starts_in_the_current_domain() {
     let mut command = std::process::Command::new("true");
     let bad = enforce.join("below-a-file");
     assert!(same_domain_with(&bad, &current, &exec, &mut command).is_err());
+}
+
+#[test]
+fn the_domain_is_set_exactly_where_selinux_runs() {
+    let mut command = std::process::Command::new("true");
+    let runs = Path::new(ENFORCE).exists();
+    assert_eq!(same_domain(&mut command).ok(), Some(runs));
+}
+
+#[test]
+fn relabel_reads_the_copy_s_rule() {
+    let root = root_with(Some("SELINUX=sometimes\n"), true);
+    assert_eq!(relabel(root.path()).expect_err("a refusal").id, "selinux");
 }

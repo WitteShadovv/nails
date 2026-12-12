@@ -360,10 +360,45 @@ def probe_results(lines: list[str]) -> dict[str, list[str]]:
     return found
 
 
+#: The denials a Fedora copy's boot may show, and no others: services the
+#: policy lets send only to a journal socket labelled ``init_t`` or
+#: ``kernel_t``, which is the label the socket has when an initrd's systemd
+#: made it before the policy was loaded. Without an initrd systemd makes it
+#: after the load, with journald's label (docs/kexec-preview.md, limits).
+#: Each is (source type, target type, class, permission, path).
+KNOWN_DENIALS = {
+    (source, "syslogd_t", "unix_dgram_socket", "sendto", "/run/systemd/journal/socket")
+    for source in ("systemd_oomd_t", "systemd_ssh_issue_t")
+}
+
+
+def denial(line: str) -> tuple[str, str, str, str, str] | None:
+    """A denial line read as (source type, target type, class, permission,
+    path), or ``None`` when it does not read as one."""
+    match = re.search(
+        r"denied\s+\{ (?P<perm>[a-z_]+) \}.*?"
+        r' path="?(?P<path>[^" ]+)"?.*?'
+        r" scontext=[^: ]+:[^: ]+:(?P<source>[^: ]+):\S*"
+        r" tcontext=[^: ]+:[^: ]+:(?P<target>[^: ]+):\S*"
+        r" tclass=(?P<tclass>\S+)",
+        line,
+    )
+    if not match:
+        return None
+    return (
+        match["source"],
+        match["target"],
+        match["tclass"],
+        match["perm"],
+        match["path"],
+    )
+
+
 def verdict(found: dict[str, list[str]], selinux: bool = False) -> list[str]:
     """What the probe's results fail on: empty when the cell passes. A cell
     with ``selinux`` also needs it enforcing, no denial in the hidden
-    system's whole boot (its decoy boots with none) and ``/run/keys``
+    system's whole boot but the :data:`KNOWN_DENIALS` (its decoy boots with
+    none) and ``/run/keys``
     labelled as the policy says."""
     want = {
         "state": "running",
@@ -375,12 +410,19 @@ def verdict(found: dict[str, list[str]], selinux: bool = False) -> list[str]:
         "root-dm": "yes",
     }
     if selinux:
-        want |= {"selinux": "Enforcing", "avc": "0", "keys-relabel": "0"}
+        want |= {"selinux": "Enforcing", "keys-relabel": "0"}
     wrong = [
         f"{key}={found.get(key)} (want {value})"
         for key, value in want.items()
         if found.get(key) != [value]
     ]
+    if selinux:
+        lines = found.get("avc-line", [])
+        if found.get("avc") != [str(len(lines))]:
+            wrong.append(f"avc={found.get('avc')} for {len(lines)} lines")
+        wrong += [
+            f"denial {line}" for line in lines if denial(line) not in KNOWN_DENIALS
+        ]
     if "end" not in found:
         wrong.append("no PROBE end")
     wrong += [f"failed unit {unit}" for unit in found.get("failed-unit", [])]

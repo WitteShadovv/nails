@@ -157,7 +157,10 @@ pub fn plan(
         }
     }
     for (name, kind) in var {
-        if matches!(kind, Kind::Dir | Kind::Link) {
+        // `.updated` is systemd's stamp that `/var` is up to date with
+        // `/usr`: without it the copy's first start runs the update units
+        // (hwdb, journal catalog) again.
+        if matches!(kind, Kind::Dir | Kind::Link) || (name == ".updated" && *kind == Kind::Other) {
             out.alone.push(format!("var/{name}"));
         }
     }

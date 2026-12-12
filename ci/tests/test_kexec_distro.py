@@ -20,6 +20,15 @@ GOOD = [
 ]
 
 
+OOMD = (
+    'avc:  denied  { sendto } for  pid=312 comm="systemd-oomd" '
+    'path="/run/systemd/journal/socket" '
+    "scontext=system_u:system_r:systemd_oomd_t:s0 "
+    "tcontext=system_u:system_r:syslogd_t:s0 "
+    "tclass=unix_dgram_socket permissive=0"
+)
+
+
 class ProbeTest(unittest.TestCase):
     def test_a_good_session_passes(self) -> None:
         lines = ["boot noise", "PROBE begin", "PROBE state=starting", *GOOD]
@@ -71,7 +80,42 @@ class ProbeTest(unittest.TestCase):
             wrong = kexec_distro.verdict(kexec_distro.probe_results(lines), True)
             self.assertTrue(any(w.startswith(key) for w in wrong), (line, wrong))
         missing = kexec_distro.verdict(kexec_distro.probe_results(GOOD), True)
-        self.assertEqual(len(missing), 3, missing)
+        self.assertEqual(len(missing), 3, missing)  # mode, keys, avc count
+
+    def test_only_the_known_denials_pass(self) -> None:
+        oomd = OOMD
+        issue = oomd.replace("systemd_oomd_t", "systemd_ssh_issue_t").replace(
+            "systemd-oomd", "systemd-ssh-iss"
+        )
+        base = [*GOOD, "PROBE selinux=Enforcing", "PROBE keys-relabel=0"]
+
+        def judge(*lines: str) -> list[str]:
+            probe = [*base, f"PROBE avc={len(lines)}"]
+            probe += [f"PROBE avc-line=[    3.6] audit: {x}" for x in lines]
+            return kexec_distro.verdict(kexec_distro.probe_results(probe), True)
+
+        self.assertEqual(judge(oomd, issue), [])
+        for other in [
+            oomd.replace("systemd_oomd_t", "systemd_hwdb_t"),
+            oomd.replace("syslogd_t", "init_t"),
+            oomd.replace("sendto", "write"),
+            oomd.replace("unix_dgram_socket", "unix_stream_socket"),
+            oomd.replace("/run/systemd/journal/socket", "/dev/log"),
+            "something avc:  denied that does not read",
+        ]:
+            wrong = judge(oomd, other)
+            self.assertTrue(any(w.startswith("denial") for w in wrong), other)
+        self.assertTrue(
+            any(
+                w.startswith("avc=")
+                for w in kexec_distro.verdict(
+                    kexec_distro.probe_results(
+                        [*base, "PROBE avc=2", f"PROBE avc-line={oomd}"]
+                    ),
+                    True,
+                )
+            )
+        )
 
     def test_the_newest_image_is_taken(self) -> None:
         pattern = kexec_distro.DISTROS["kexec-clone-f44"]["pattern"]

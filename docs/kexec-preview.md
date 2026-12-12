@@ -89,7 +89,7 @@ sparse files and numeric owners (no SELinux labels). Copied: `/usr` without
 package databases (`dpkg`, `apt`, `ucf`), NetworkManager, Bluetooth,
 AccountsService, the display managers (`gdm3`, `lightdm`, `sddm`), flatpak,
 snapd, polkit, colord, and systemd's without its random seed, coredumps and
-pstore. `/opt`, `/usr/local` and `/var/lib/sss` are copied only with `--with`,
+pstore. `/var/.updated`, systemd's stamp that `/var` matches `/usr`, is copied too, so the copy's first start runs no update units. `/opt`, `/usr/local` and `/var/lib/sss` are copied only with `--with`,
 since agents of an employer's device management often live there. Every other
 directory of `/`, `/var` and `/var/lib` is created empty with its owner and mode,
 and the homes of root and the normal accounts are empty but for `/etc/skel`.
@@ -235,7 +235,15 @@ does nothing.
   It has no strict oracle on the decoy disk yet. `kexec-clone-f44` and
   `kexec-clone-f45` do the same with Fedora's cloud images, SELinux enforcing:
   they also need no denial in the copy's boot (the decoy's boot has none) and
-  `/run/keys` labelled as the copy's policy says.
+  `/run/keys` labelled as the copy's policy says, with one named limit:
+  systemd-oomd and systemd-ssh-issue may not send to the journal's socket
+  (`sendto` to `syslogd_t` on `/run/systemd/journal/socket`), so their log
+  lines are lost. Fedora's policy lets them send only to a socket labelled
+  `init_t` or `kernel_t`, the label the socket has when an initrd's systemd
+  makes it before the policy is loaded. The entry starts the copy's systemd
+  without an initrd, so systemd makes the socket after the load, with
+  journald's label. The cells accept exactly these two denials; any other,
+  or the same one from another service, fails them.
 - `nails-kexec/tests/boot_mounts.rs`: how `activate` reads the decoy's `/boot`
   under lockdown on real mounts (kernel lane), and an idle autofs that must not
   fire (real root, CI's `privileged-mounts` job).
