@@ -442,6 +442,7 @@ const REFUSAL_IDS: &[&str] = &[
     "pid-namespace",
     "platform",
     "root",
+    "selinux",
     "settings-line",
     "settings-unreadable",
     "shutdown-blockers",
