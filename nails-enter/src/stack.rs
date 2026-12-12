@@ -227,9 +227,9 @@ fn place(sys: &Sysfs, bottom: DevNum, found: &[Read]) -> Result<(DevNum, Disk), 
         None => (None, 0),
     };
     let offset = split(layer.params.expose())?.offset;
-    let start = partition.map_or(0, |span| span.start).checked_add(offset).ok_or_else(refused)?;
-    let span = Span { start, len: layer.len };
-    let span = range::inside(span, partition, capacity, partitioned).map_err(|_| refused())?.span();
+    let span = range::translate(partition, offset, layer.len, capacity, partitioned)
+        .map_err(|_| refused())?
+        .span();
     let partition = u32::try_from(index).map_err(|_| refused())?;
     Ok((disk, Disk { capacity, partition, start: span.start, len: span.len }))
 }
