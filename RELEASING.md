@@ -119,6 +119,7 @@ admin rights on the repository and are not automated.
 
 3. Add a tag ruleset (Settings, Rules, Rulesets, New tag ruleset) that targets `refs/tags/v*`,
    restricts creation, update and deletion to maintainers, and blocks force pushes. Rulesets cannot
-   require annotated tags; the release workflow refuses lightweight ones.
+   require annotated tags; the release workflow refuses lightweight ones, and a tag on a commit that is
+   not on `main` (or, for a prerelease, on `next`).
 4. Enable release immutability (Settings, General, Releases), so a published release, its assets
    and its tag can no longer change.
