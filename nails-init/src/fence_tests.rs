@@ -312,3 +312,17 @@ fn a_tpm_list_that_does_not_read_stops_the_fence() {
     std::fs::create_dir_all(at(&fake, "/sys/class/tpm/tpm0")).unwrap();
     assert_eq!(fence(&fake, root), Err(Why::Program));
 }
+
+#[test]
+fn the_tpm_devices_sysfs_lists_reach_the_attached_policy() {
+    let fake = Fake::world();
+    let hidden = hidden(&fake);
+    let d0 = claim(&fake, &hidden).unwrap();
+    let root = map(&fake, &conf().crypt, &hidden, d0).unwrap();
+    fake.put("/sys/class/tpm/tpm7/dev", "254:7\n");
+    fake.put("/sys/class/tpmrm/tpmrm7/dev", "250:65543\n");
+    assert_eq!(fence(&fake, root), Ok(()));
+    assert!(fake.denies(false, dev(254, 7)), "tpm7 from sysfs is denied");
+    assert!(fake.denies(false, dev(250, 65543)), "tpmrm7 from sysfs is denied");
+    assert!(!fake.denies(false, dev(254, 8)));
+}

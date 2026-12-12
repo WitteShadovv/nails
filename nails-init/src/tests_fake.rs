@@ -231,7 +231,7 @@ impl Fake {
     }
 
     /// Whether the attached program, if any, denies `dev`.
-    fn denies(&self, block: bool, dev: DevNum) -> bool {
+    pub(crate) fn denies(&self, block: bool, dev: DevNum) -> bool {
         let policy = self.policy.lock().unwrap();
         let kind = if block { DEV_BLOCK } else { DEV_CHAR };
         let deny = |p: &Policy| p.verdict(kind, dev.major, dev.minor) == Verdict::Deny;
