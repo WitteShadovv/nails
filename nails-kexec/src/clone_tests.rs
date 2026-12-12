@@ -490,3 +490,22 @@ fn the_password_is_asked_twice_and_never_empty() {
     wipe(&mut text);
     assert!(text.is_empty());
 }
+
+#[test]
+fn the_hash_method_is_the_copy_s_and_strong() {
+    assert_eq!(encrypt_method("# c\nENCRYPT_METHOD YESCRYPT\n"), Ok("YESCRYPT"));
+    assert_eq!(encrypt_method("ENCRYPT_METHOD\tSHA512\n"), Ok("SHA512"));
+    assert_eq!(encrypt_method("ENCRYPT_METHOD SHA256"), Ok("SHA256"));
+    for text in [
+        "",
+        "# ENCRYPT_METHOD YESCRYPT\n",
+        "ENCRYPT_METHOD DES\n",
+        "ENCRYPT_METHOD MD5\n",
+        "ENCRYPT_METHOD\n",
+        "ENCRYPT_METHOD yescrypt\n",
+        "ENCRYPT_METHOD YESCRYPT x\n",
+        "ENCRYPT_METHOD YESCRYPT\nENCRYPT_METHOD SHA512\n",
+    ] {
+        assert!(encrypt_method(text).is_err(), "{text:?}");
+    }
+}

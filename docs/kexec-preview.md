@@ -96,7 +96,7 @@ and the homes of root and the normal accounts are empty but for `/etc/skel`.
 
 Every password hash of the copy is removed, so no password of the system opens
 the copy, and one new password, asked twice without echo, is set for root and
-the normal accounts with `chpasswd --root`. A new password that equals the
+the normal accounts with `chpasswd --root`, hashed with the copy's `ENCRYPT_METHOD` (yescrypt, SHA-512 or SHA-256; anything else refuses) and in the caller's own SELinux domain. A new password that equals the
 system's is not refused yet. `nails-init` goes to `/usr/local/sbin` and, as the
 power-off hook, to `/usr/lib/systemd/system-shutdown`, the directory
 systemd-shutdown runs on these systems (NixOS's runs `/etc/systemd/system-shutdown`).
