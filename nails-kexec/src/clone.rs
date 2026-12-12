@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! `init --clone [--with <dir>]...`: copy the running system, one that is
-//! not NixOS (Debian, Ubuntu), onto the volume as its hidden system, once,
-//! before the first `activate`.
+//! not NixOS (Debian, Ubuntu, Fedora), onto the volume as its hidden
+//! system, once, before the first `activate`.
 //!
 //! The volume is prepared as for `init` with a configuration: dm-crypt over
 //! a partition or a whole disk, unlocked, an empty ext4 file system mounted,
@@ -32,7 +32,10 @@
 //!    own `chpasswd --root`;
 //! 5. this program and `nails-init` into the volume, and `nails-init` as the
 //!    power-off hook where the copy's systemd-shutdown runs it;
-//! 6. the check `activate` makes: a kernel with its module index, systemd as
+//! 6. the labels: a copy that uses SELinux is labelled by its own policy
+//!    with this system's `setfiles` ([`crate::selinux`]), so the files made
+//!    on the volume carry labels too;
+//! 7. the check `activate` makes: a kernel with its module index, systemd as
 //!    the init, the hook.
 //!
 //! The clock and the time zone are the decoy's, copied with `/etc`
@@ -549,6 +552,7 @@ pub fn init(origin: &Path, with: &[String]) -> Result<(), Refusal> {
     homes(&tar, &root, &accounts).map_err(refused("clone-copy"))?;
     lock_and_set(&root, &accounts)?;
     install(&root, origin, &init)?;
+    crate::selinux::relabel(&root)?;
     check(&root, &init)?;
     say("done: the volume holds a copy of this system");
     Ok(())

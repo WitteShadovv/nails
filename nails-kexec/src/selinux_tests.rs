@@ -259,3 +259,82 @@ fn an_unreadable_config_refuses() {
     fs::write(&config, [0xff, 0xfe]).expect("bytes that are no text");
     assert!(refusal(root.path()).text.contains("cannot read"));
 }
+
+/// A stand-in `setfiles` in `dir` that writes its arguments to `args` and
+/// ends with `rc`.
+fn fake_setfiles(dir: &Path, rc: i32) -> PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    let program = dir.join("setfiles");
+    let script = format!("#!/bin/sh\nprintf '%s\\n' \"$@\" > {}/args\nexit {rc}\n", dir.display());
+    fs::write(&program, script).expect("the stand-in");
+    fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).expect("its mode");
+    program
+}
+
+/// [`relabel_with`] the stand-in at `setfiles`, again while another test
+/// thread's fork still holds the just written stand-in open for writing
+/// (ETXTBSY), as happens when tests run in parallel.
+fn relabel_fake(root: &Path, setfiles: &Path) -> Result<(), Refusal> {
+    for _ in 0..50 {
+        match relabel_with(root, || Some(setfiles.to_path_buf())) {
+            Err(e) if e.text.contains("Text file busy") => {
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            other => return other,
+        }
+    }
+    panic!("the stand-in stayed busy");
+}
+
+#[test]
+fn relabel_runs_setfiles_on_the_copy() {
+    let root = root_with(Some(FEDORA), true);
+    let bin = tempfile::tempdir().expect("a temporary directory");
+    let setfiles = fake_setfiles(bin.path(), 0);
+    assert_eq!(relabel_fake(root.path(), &setfiles), Ok(()));
+    let args = fs::read_to_string(bin.path().join("args")).expect("setfiles ran");
+    let spec = root.path().join(spec_path("targeted"));
+    let want: Vec<String> = setfiles_args(root.path(), &spec)
+        .iter()
+        .map(|a| a.to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(args.lines().collect::<Vec<_>>(), want);
+}
+
+#[test]
+fn relabel_without_selinux_runs_nothing() {
+    for root in [
+        tempfile::tempdir().expect("a temporary directory"),
+        root_with(Some("SELINUX=disabled\n"), false),
+    ] {
+        let looked = std::cell::Cell::new(false);
+        let find = || {
+            looked.set(true);
+            None
+        };
+        assert_eq!(relabel_with(root.path(), find), Ok(()));
+        assert!(!looked.get(), "no setfiles is looked for");
+    }
+}
+
+#[test]
+fn relabel_refuses_without_setfiles_or_when_it_fails() {
+    let root = root_with(Some(FEDORA), true);
+    let refused = relabel_with(root.path(), || None).expect_err("a refusal");
+    assert_eq!(refused.id, "selinux");
+    assert!(refused.text.contains("no setfiles"), "{}", refused.text);
+
+    let bin = tempfile::tempdir().expect("a temporary directory");
+    let setfiles = fake_setfiles(bin.path(), 255);
+    let refused = relabel_fake(root.path(), &setfiles).expect_err("a refusal");
+    assert!(refused.text.contains("not labelled"), "{}", refused.text);
+
+    let gone = bin.path().join("gone");
+    let refused = relabel_with(root.path(), || Some(gone)).expect_err("a refusal");
+    assert!(refused.text.contains("cannot run"), "{}", refused.text);
+
+    let root = root_with(Some(FEDORA), false);
+    let refused =
+        relabel_with(root.path(), || Some(PathBuf::from("/bin/true"))).expect_err("a refusal");
+    assert!(refused.text.contains("is missing"), "{}", refused.text);
+}

@@ -206,6 +206,32 @@ fn entries(fd: &OwnedFd, path: &Path) -> Result<Vec<(String, bool)>, Refusal> {
     Ok(out)
 }
 
+/// Label the copy at `root` before its first start, as its own policy
+/// says, with this system's `setfiles`; nothing when the copy has no
+/// SELinux or turns it off.
+pub fn relabel(root: &Path) -> Result<(), Refusal> {
+    relabel_with(root, || nails_teardown::whole_root::tools::find(None, "setfiles"))
+}
+
+/// [`relabel`] with the `setfiles` that `find` names, looked for only when
+/// the copy needs labels. It runs without access times, as the copy's `tar`
+/// does, and anything but its success refuses.
+fn relabel_with(root: &Path, find: impl FnOnce() -> Option<PathBuf>) -> Result<(), Refusal> {
+    let Some(spec) = relabel_spec(root)? else { return Ok(()) };
+    let setfiles = find()
+        .ok_or_else(|| refused("the copy uses SELinux and this system has no setfiles".into()))?;
+    let mut command = std::process::Command::new(&setfiles);
+    command.args(setfiles_args(root, &spec)).stdin(std::process::Stdio::null());
+    nails_teardown::noatime::spawn_without_access_times(&mut command);
+    let status =
+        command.status().map_err(|e| refused(format!("cannot run {}: {e}", setfiles.display())))?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(refused(format!("setfiles ended with {status}: the copy is not labelled")))
+    }
+}
+
 /// The file contexts to label the copy at `root` with, or `None` when the
 /// copy has no SELinux or turns it off.
 pub fn relabel_spec(root: &Path) -> Result<Option<PathBuf>, Refusal> {
