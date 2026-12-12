@@ -46,20 +46,13 @@ let
     timers = enabled config.systemd.timers;
     userTimers = enabled config.systemd.user.timers;
   };
-  # Timer units given as units, which `systemd.timers` does not name (those
-  # it names have their own row): each one enabled refuses, by name.
-  timerUnits =
-    units: timers:
-    builtins.filter (
-      name: lib.hasSuffix ".timer" name && !(builtins.elem name (map (t: "${t}.timer") timers))
-    ) (enabled units);
+  # Every timer unit the system would have, however it came there: one
+  # `systemd.timers` names and init turned off, forced back on through its
+  # unit, too. Each one enabled refuses, by name.
+  timerUnits = units: builtins.filter (lib.hasSuffix ".timer") (enabled units);
   rawTimers =
-    map (name: "systemd.units: ${name}") (
-      timerUnits config.systemd.units (builtins.attrNames config.systemd.timers)
-    )
-    ++ map (name: "systemd.user.units: ${name}") (
-      timerUnits config.systemd.user.units (builtins.attrNames config.systemd.user.timers)
-    );
+    map (name: "systemd.units: ${name}") (timerUnits config.systemd.units)
+    ++ map (name: "systemd.user.units: ${name}") (timerUnits config.systemd.user.units);
   daemons = builtins.filter (name: config.services.${name}.enable) [
     "cron"
     "fcron"

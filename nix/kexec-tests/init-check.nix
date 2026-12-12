@@ -173,7 +173,9 @@ let
         "services.atd.enable"
         "services.cron.enable"
         "systemd.timers"
+        "systemd.units: restic-backups-remote.timer"
         "systemd.user.timers"
+        "systemd.user.units: sync.timer"
         "end"
       ];
     };
@@ -190,6 +192,14 @@ let
         };
       };
       expected = "systemd.units: leak.timer\nsystemd.user.units: uleak.timer\nend\n";
+    };
+    # A timer init turned off, forced back on through its unit.
+    unit-force = {
+      config.systemd = {
+        units."restic-backups-remote.timer".enable = lib.mkForce true;
+        user.units."sync.timer".enable = lib.mkForce true;
+      };
+      expected = "systemd.units: restic-backups-remote.timer\nsystemd.user.units: sync.timer\nend\n";
     };
     # UPower's critical action or levels set back.
     upower-back = {
