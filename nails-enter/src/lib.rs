@@ -44,6 +44,7 @@
 //! | the `driver/module` link of a device in `/sys/devices` and the `initstate` of the module it names | [`modules`] | stable ABI (`Documentation/ABI/stable/sysfs-module`); `/sys/module/*/initstate` is in `Documentation/ABI/testing/sysfs-module` (since 2.6.19) |
 //! | `DM_TABLE_STATUS` with the key flag (through nails-fence); `dm/name`, `partition`, `start` and `size` under `/sys/dev/block` | [`stack`] | stable ABI; a crypt table's text is `dm-crypt.c`'s `crypt_status`, in the same order since Linux 2.6 |
 //! | an NVMe namespace's `device` link to its controller (or to its subsystem, whose `nvme<n>` entries are its controllers), the controller's `dev`; Identify Controller's SN, MN and LPA bit 4 | [`drive`] | stable ABI (`Documentation/ABI/testing/sysfs-class-nvme`); the Identify layout is the NVMe base specification's |
+//! | a block device's `removable` and `size`, a device's `removable` (`removable`, `fixed`, `unknown`), an MMC card's `type`, a SCSI device's `type`, `/sys/bus/thunderbolt/devices/domain<n>`, and `CDROM_DRIVE_STATUS` (through nails-fence) on an optical drive opened `O_NONBLOCK` | [`attached`] | stable ABI (`Documentation/ABI/testing/sysfs-block`, `sysfs-devices-removable`, `sysfs-bus-thunderbolt`, `Documentation/driver-api/mmc/mmc-dev-attrs.rst`, `Documentation/userspace-api/ioctl/cdrom.rst`) |
 //! | `/sys/bus/pci/devices/<address>/class` and `driver`, a driver's `unbind` | [`netdma`] | stable ABI (`Documentation/ABI/testing/sysfs-bus-pci`) |
 //! | `kexec_file_load(2)` (through nails-fence) with `KEXEC_FILE_UNLOAD`, and `/sys/kernel/kexec_loaded` | [`load`] | stable ABI; the flag is `kernel/ksysfs.c`'s since Linux 2.6 |
 //! | `umount(2)`, `DM_DEV_REMOVE` (through nails-fence), `O_DIRECT` reads aligned to `queue/logical_block_size` | [`close`] | stable ABI |
@@ -67,6 +68,7 @@
     )
 )]
 
+pub mod attached;
 pub mod close;
 pub mod cpio;
 pub mod crashlog;

@@ -544,3 +544,16 @@ fn only_executable_copies_of_this_nails_init_pass_the_hook_check() {
 fn nails_init_is_checked_where_nails_init_reads_itself() {
     assert_eq!(NAILS_INIT, nails_init::hook::NAILS_INIT);
 }
+
+#[test]
+fn the_attached_storage_is_judged_before_the_question_and_again_after_it() {
+    let source = include_str!("activate.rs");
+    let enter = source.find("fn enter(").expect("enter");
+    let body = &source[enter..];
+    let calls: Vec<usize> = body.match_indices("attached::check(").map(|(at, _)| at).collect();
+    let at = |call: &str| body.find(call).expect(call);
+    let [before, after] = calls.as_slice() else { panic!("two calls: {calls:?}") };
+    assert!(*before < at("confirm(&cmdline"));
+    assert!(at("confirm(&cmdline") < *after);
+    assert!(*after < at("close::close("));
+}
