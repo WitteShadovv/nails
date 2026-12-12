@@ -130,3 +130,28 @@ fn a_device_with_a_bad_number_spoils_the_list() {
     std::fs::write(dir.path().join("devices/virtual/loop0/dev"), "loop\n").unwrap();
     assert!(sys.devices().is_err());
 }
+
+#[test]
+fn the_tpm_devices_are_read_from_both_classes_or_fail() {
+    let dir = tempfile::tempdir().unwrap();
+    let sys = Sysfs { root: dir.path().to_path_buf() };
+    // A kernel without TPM classes has none.
+    assert_eq!(sys.tpm_devices().unwrap(), []);
+    for (class, name, dev) in [("tpm", "tpm0", "10:224\n"), ("tpmrm", "tpmrm0", "253:65536\n")] {
+        let at = dir.path().join("class").join(class).join(name);
+        std::fs::create_dir_all(&at).unwrap();
+        std::fs::write(at.join("dev"), dev).unwrap();
+    }
+    assert_eq!(sys.tpm_devices().unwrap(), [dev(10, 224), dev(253, 65536)]);
+    // A device without its number, or with a bad one, fails.
+    let bad = dir.path().join("class/tpm/tpm1");
+    std::fs::create_dir_all(&bad).unwrap();
+    assert!(sys.tpm_devices().is_err());
+    std::fs::write(bad.join("dev"), "tpm\n").unwrap();
+    assert!(sys.tpm_devices().is_err());
+    std::fs::remove_dir_all(&bad).unwrap();
+    // A class that is not a directory fails.
+    std::fs::remove_dir_all(dir.path().join("class/tpmrm")).unwrap();
+    std::fs::write(dir.path().join("class/tpmrm"), "").unwrap();
+    assert!(sys.tpm_devices().is_err());
+}
