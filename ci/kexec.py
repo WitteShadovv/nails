@@ -4,7 +4,7 @@ Each built cell of ``nix/kexec-tests/cells.json`` is one NixOS test,
 ``legacyPackages.x86_64-linux.kexec.fence.<cell>``, judged by the harness's
 strict oracle. The kexec workflow runs every cell on a pull request's final
 head (the ``kexec`` label) and nightly on next, and four rotating cells on
-other pushes:
+other pushes, in jobs of at most :data:`CELLS_PER_JOB` cells:
 
     python3 -m ci.kexec plan all|rotating|CELL... [--key N] [--format FORMAT]
     python3 -m ci.kexec run CELL... [--retries N] [--job-timeout MIN]
@@ -35,6 +35,13 @@ CELLS_JSON = REPO_ROOT / "nix" / "kexec-tests" / "cells.json"
 ATTR_PREFIX = ".#legacyPackages.x86_64-linux.kexec.fence"
 #: How many cells a rotating run takes.
 ROTATING = 4
+#: The most cells one job of the lane runs. The cells of a job share its
+#: setup, evaluation and the substitution of what they have in common, which
+#: takes longer than most cells' own test.
+CELLS_PER_JOB = 6
+#: VM tests one job builds at once: each cell's VM has two cores, and a hosted
+#: runner four.
+JOBS = 2
 #: Each cell's own timeout (fence-lane.nix's globalTimeout), in seconds, and
 #: a flow cell's (flow-lane.nix's: two boots of the decoy and a cold one).
 TIMEOUT = 1200
@@ -81,9 +88,40 @@ def select(spec: Sequence[str], names: Sequence[str], key: int) -> list[str]:
     return list(dict.fromkeys(words))
 
 
+def _weight(cell: str) -> int:
+    # A flow cell boots the decoy twice and a cold one, about twice a fence
+    # cell's time.
+    return 2 if cell.startswith("kexec-flow-") else 1
+
+
+def shards(
+    selected: Sequence[str], per_job: int = CELLS_PER_JOB
+) -> list[list[str]]:
+    """``selected`` dealt over as few jobs as hold at most ``per_job`` cells
+    each, heaviest first onto the lightest job, every cell in exactly one."""
+    if not selected:
+        return []
+    count = -(-len(selected) // per_job)
+    jobs: list[list[str]] = [[] for _ in range(count)]
+    loads = [0] * count
+    for cell in sorted(selected, key=lambda c: (-_weight(c), c)):
+        open_jobs = [i for i in range(count) if len(jobs[i]) < per_job]
+        i = min(open_jobs, key=lambda j: (loads[j], j))
+        jobs[i].append(cell)
+        loads[i] += _weight(cell)
+    return [sorted(job) for job in jobs]
+
+
 def matrix(selected: Sequence[str]) -> dict[str, list[dict[str, str]]]:
-    """A GitHub matrix of one job per cell."""
-    return {"include": [{"cell": cell} for cell in selected]}
+    """A GitHub matrix of one job per shard of the cells: its index of the
+    count, and its cells, separated by spaces."""
+    dealt = shards(selected)
+    return {
+        "include": [
+            {"shard": f"{i}/{len(dealt)}", "cells": " ".join(job)}
+            for i, job in enumerate(dealt, 1)
+        ]
+    }
 
 
 def _plan(args: argparse.Namespace) -> int:
@@ -117,7 +155,7 @@ def _run(args: argparse.Namespace) -> int:
     return run.run_build(
         selected,
         attr_prefix=ATTR_PREFIX,
-        jobs=args.jobs,
+        jobs=args.jobs if args.jobs is not None else JOBS,
         retries=args.retries,
         log_dir=args.log_dir,
         report=_reporter(args),
@@ -141,7 +179,9 @@ def build_parser() -> argparse.ArgumentParser:
     plan.set_defaults(handler=_plan)
     build = commands.add_parser("run", help="build the cells' tests")
     build.add_argument("cells", nargs="+", help="all, rotating or cell names")
-    build.add_argument("--jobs", type=int, help="cells built at once")
+    build.add_argument(
+        "--jobs", type=int, help=f"cells built at once (default {JOBS})"
+    )
     build.add_argument("--retries", type=int, default=1)
     build.add_argument("--job-timeout", type=int, metavar="MINUTES")
     build.add_argument("--log-dir", type=Path)
