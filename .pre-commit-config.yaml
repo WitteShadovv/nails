@@ -169,10 +169,48 @@ repos:
         pass_filenames: false
         files: ^(gui/)?deny\.toml$
 
+      # The cheap offline checks of CI that the hooks above lack, each only
+      # when a file it reads changes: ruff over the Python that CI lints,
+      # actionlint and zizmor over .github/, the orphan-module check over
+      # Rust files and the lock check over the manifests and locks.
+      - id: ruff
+        name: ruff check
+        entry: ruff check
+        language: system
+        files: ^(ci|nix/e2e-tests/lib|nix/e2e-tests/py|nix/kexec-tests/py|nix/distro-tests/py)/.*\.py$
+
+      - id: actionlint
+        name: actionlint
+        entry: actionlint
+        language: system
+        files: ^\.github/
+        pass_filenames: false
+
+      - id: zizmor
+        name: zizmor (offline)
+        entry: zizmor --offline --no-progress --color never .github
+        language: system
+        files: ^\.github/
+        pass_filenames: false
+
+      - id: orphan-modules
+        name: Rust orphan modules
+        entry: scripts/check-orphan-modules.sh
+        language: system
+        types: [rust]
+        pass_filenames: false
+
+      - id: lock-check
+        name: Cargo locks match the manifests
+        entry: just lock-check
+        language: system
+        files: (^|/)Cargo\.(toml|lock)$
+        pass_filenames: false
+
       # Push gate: formatting, clippy, file sizes, the fuzz targets, the full
       # test suite and a three-seed shuffle sweep.
       - id: just-check
-        name: just check (fmt, lint, line-count, fuzz-targets, test, shuffle)
+        name: just check (fmt, lint, line-count, fuzz-targets, quick-lints, test, doctest, shuffle)
         entry: just check
         language: system
         pass_filenames: false
