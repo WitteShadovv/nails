@@ -1,0 +1,61 @@
+"""The distribution cells' reading of the probe's lines."""
+
+from __future__ import annotations
+
+import unittest
+
+from ci import kexec_distro
+
+GOOD = [
+    "PROBE begin",
+    "PROBE state=running",
+    "PROBE failed=0",
+    "PROBE root=/dev/mapper/nails-root",
+    "PROBE opt=0",
+    "PROBE hook=yes",
+    "PROBE decoy-password=no",
+    "PROBE hidden-password=yes",
+    "PROBE end",
+]
+
+
+class ProbeTest(unittest.TestCase):
+    def test_a_good_session_passes(self) -> None:
+        lines = ["boot noise", "PROBE begin", "PROBE state=starting", *GOOD]
+        self.assertEqual(kexec_distro.verdict(kexec_distro.probe_results(lines)), [])
+
+    def test_each_wrong_result_is_named(self) -> None:
+        for line, word in [
+            ("PROBE state=degraded", "state"),
+            ("PROBE failed=1", "failed"),
+            ("PROBE root=/dev/vda1", "root"),
+            ("PROBE opt=1", "opt"),
+            ("PROBE hook=no", "hook"),
+            ("PROBE decoy-password=yes", "decoy-password"),
+            ("PROBE hidden-password=no", "hidden-password"),
+        ]:
+            key = line.split()[1].split("=")[0]
+            lines = [x for x in GOOD if not x.startswith(f"PROBE {key}=")] + [line]
+            wrong = kexec_distro.verdict(kexec_distro.probe_results(lines))
+            self.assertTrue(any(w.startswith(word) for w in wrong), (line, wrong))
+
+    def test_no_probe_or_no_end_fails(self) -> None:
+        self.assertTrue(kexec_distro.verdict(kexec_distro.probe_results(["x"])))
+        wrong = kexec_distro.verdict(kexec_distro.probe_results(GOOD[:-1]))
+        self.assertIn("no PROBE end", wrong)
+
+    def test_a_failed_unit_is_named(self) -> None:
+        lines = [*GOOD, "PROBE failed-unit=foo.service"]
+        wrong = kexec_distro.verdict(kexec_distro.probe_results(lines))
+        self.assertIn("failed unit foo.service", wrong)
+
+    def test_every_cell_is_in_the_lane(self) -> None:
+        from ci import kexec
+
+        for name in kexec_distro.DISTROS:
+            self.assertIn(name, kexec.cells())
+            self.assertTrue(name.startswith("kexec-clone-"), name)
+
+
+if __name__ == "__main__":
+    unittest.main()
