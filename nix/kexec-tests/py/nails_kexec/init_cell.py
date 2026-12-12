@@ -149,6 +149,10 @@ def _prepare(machine: Any, layout: Any, init: Init) -> None:
         f"printf %s {shlex.quote(settings(init.cache))} > {mnt}/{CONF}/nix.conf",
         f"rm -rf {OPERATOR}",
         f"cp -r --no-preserve=mode {init.operator} {OPERATOR}",
+        # The harness's own tools the setup runs around init, run once
+        # here, so that the first run's access time on the decoy's root is
+        # not counted as init's.
+        "set -o pipefail; echo primed | tee /dev/ttyS0 >/dev/null",
         "sync",
     )
 
