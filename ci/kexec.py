@@ -53,6 +53,8 @@ JOBS = 2
 #: a flow cell's (flow-lane.nix's: two boots of the decoy and a cold one).
 TIMEOUT = 1200
 FLOW_TIMEOUT = 2400
+#: An init cell's (init-nixos.nix's: the real init, then a session).
+INIT_TIMEOUT = 3600
 
 
 class PlanError(Exception):
@@ -208,7 +210,11 @@ def _run(args: argparse.Namespace) -> int:
         log_dir=args.log_dir,
         report=_reporter(args),
         timeouts={
-            cell: FLOW_TIMEOUT if cell.startswith("kexec-flow-") else TIMEOUT
+            cell: INIT_TIMEOUT
+            if cell.startswith("kexec-init-")
+            else FLOW_TIMEOUT
+            if cell.startswith("kexec-flow-")
+            else TIMEOUT
             for cell in selected
         },
         limit=limit,

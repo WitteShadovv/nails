@@ -170,6 +170,24 @@ entry's time from `stopping` to the hold passes 15 s (`session.BOUND`).
 | kexec-flow-u2 | LTS | as U1 with the USB disk on Bulk-Only Transport (`usb-storage`); QEMU's SCSI trace (`scsi_req_parsed`) must show START STOP UNIT as the USB disk's last command, the stop sd sends when the hidden system's udev rule sets `manage_shutdown` (`hidden-module.nix`) |
 | kexec-flow-a1 | LTS | as U1 with the volume on a SATA disk on AHCI, and an empty SATA decoy disk on the controller's second port: QEMU's trace (`ide_bus_exec_cmd`, `py/nails_kexec/standby.py`) must show that both disks' last command of the entry is STANDBY IMMEDIATE (0xE0), so neither counts an unsafe shutdown, and the decoy disk takes no write |
 | kexec-flow-n2 | LTS | the volume on an NVMe drive of its own beside the cell's empty NVMe drive (as N1): the entry lists the empty drive's PCI function as `nobind`, nails-init keeps it from the NVMe driver with `driver_override`, and the session arrives with one NVMe controller bound (nails-init's invariant 9 powers off otherwise). The window judges the empty drive like every other: no write. QEMU's NVMe trace names no drive, so this cell does not count its commands |
+| kexec-init-n1 | LTS | the init cell (below): the real `nails-kexec init` as root in the decoy installs the operator's configuration onto an empty volume, builds exactly the system the host expects, writes nothing on the decoy's disks beyond an idle decoy, and that system boots in the session |
+
+The init cell (`kexec-init-n1`, marked `init` in `cells.json`,
+`init-nixos.nix`, `py/nails_kexec/init_cell.py`) boots a decoy that carries
+an operator's flake directory (`init-operator.nix`, with its own boot loader,
+file systems and swap), the harness's nixpkgs it names, both programs and a
+binary cache of the system the host evaluates from the same configuration
+extended with `hidden-module.nix`. In the decoy's own boot the test makes an
+empty ext4 on the volume, puts the programs on it and names the cache as the
+only substituter in the volume's Nix settings directory
+(`etc/nails/init-state/conf`), so the guest builds nothing and needs no
+network. It then cuts the window to `setup` and runs `init /etc/nixos#host`,
+which must end `done` with the host's system, then to `idle` for as long as
+`init` took. What `setup` wrote outside the data area, by file and metadata
+class, must be no more than `idle` wrote. A second boot from those drives runs
+`activate` and checks in the session that the running system is the one
+`init` named; its strict phase gets the strict verdict and the canary scan.
+`activate`'s own `decoy-down` phase is the flow cells' to judge.
 
 The power-off cell (`kexec-flow-p1`, marked `off` in `cells.json`) has no
 control, no hold, no hidden system and no cold boot: a root after a power-off
