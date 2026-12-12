@@ -69,9 +69,9 @@ pub fn check_hook(
 }
 
 /// The decoy's running kernel, for a decoy in lockdown, read through a
-/// detached `noatime` copy of its mounts (no access time changes, a
-/// separate `/boot` included, no automount triggered), and that copy, which
-/// its modules are read through too. `--kernel` must name its release.
+/// detached copy of its mounts, each `noatime` (no access time changes, a
+/// separate `/boot` read but an automount never triggered), and that copy,
+/// which its modules are read through too.
 fn running_kernel(wanted: Option<&str>) -> Result<(kernel::Kernel, File), Refusal> {
     let view = nails_teardown::noatime::quiet_copy(Path::new("/")).ok_or_else(|| {
         Refusal::new(
@@ -80,13 +80,54 @@ fn running_kernel(wanted: Option<&str>) -> Result<(kernel::Kernel, File), Refusa
         )
     })?;
     let uname = rustix::system::uname();
-    let release = uname.release().to_string_lossy();
+    let (release, version) = (uname.release().to_string_lossy(), uname.version().to_string_lossy());
+    running_kernel_in(File::from(view), &release, &version, &read("/proc/version")?, wanted)
+}
+
+/// [`running_kernel`] through the copy `view`, for the running `release`
+/// and `version` and `/proc/version`'s text `proc`. `--kernel` (`wanted`)
+/// must name the running release.
+pub fn running_kernel_in(
+    view: File,
+    release: &str,
+    version: &str,
+    proc: &str,
+    wanted: Option<&str>,
+) -> Result<(kernel::Kernel, File), Refusal> {
     if wanted.is_some_and(|wanted| wanted != release) {
         let text = "the running kernel is in lockdown, so only its own release can boot";
         return Err(Refusal::new("kernel-release", text));
     }
-    let k = kernel::decoy_kernel(view.as_fd(), &release, &read("/proc/version")?)?;
-    Ok((k, File::from(view)))
+    let k = kernel::decoy_kernel(view.as_fd(), release, version, proc)?;
+    Ok((k, view))
+}
+
+/// The kernel to boot, the volume's init, and the copy of the decoy's
+/// mounts its modules are read through (`None`: the volume itself). In
+/// lockdown (`locked`) the decoy's running kernel from `running`, and the
+/// volume must hold what its system needs on that release
+/// ([`kernel::volume_fits`]); otherwise the volume's own kernel.
+pub fn pick(
+    root: &File,
+    locked: bool,
+    wanted: Option<&str>,
+    running: impl FnOnce(Option<&str>) -> Result<(kernel::Kernel, File), Refusal>,
+) -> Result<(kernel::Kernel, String, Option<File>), Refusal> {
+    if locked {
+        let (k, view) = running(wanted)?;
+        let start = kernel::volume_fits(root.as_fd(), &k.release)?;
+        Ok((k, start, Some(view)))
+    } else {
+        let (k, start) = kernel::volume_kernel(root.as_fd(), wanted)?;
+        Ok((k, start, None))
+    }
+}
+
+/// Whether securityfs is mounted at `/sys/kernel/security`.
+fn securityfs() -> bool {
+    #[allow(clippy::useless_conversion)]
+    let magic = |f_type| i64::from(f_type) == i64::from(libc::SECURITYFS_MAGIC as u32);
+    matches!(rustix::fs::statfs("/sys/kernel/security"), Ok(fs) if magic(fs.f_type))
 }
 
 /// A file's text, `None` when it does not exist.
@@ -531,14 +572,9 @@ fn enter(origin: &Path, wanted: Option<&str>) -> Result<Ended, Refusal> {
     let stack = stack::read(&sys, |dev| nails_fence::dm::table(&ctl, dev), volume.dev)?;
     let root = File::from(kernel::open_root(&volume.root).map_err(unreadable("the volume"))?);
     check_drive(&sys, stack.disk, &root)?;
-    let locked = kernel::lockdown_on(read_opt("/sys/kernel/security/lockdown")?.as_deref())?;
-    let (k, start, view) = if locked {
-        let (k, view) = running_kernel(wanted)?;
-        (k, kernel::volume_init(root.as_fd())?, Some(view))
-    } else {
-        let (k, start) = kernel::volume_kernel(root.as_fd(), wanted)?;
-        (k, start, None)
-    };
+    let lockdown = read_opt("/sys/kernel/security/lockdown")?;
+    let locked = kernel::lockdown_on(lockdown.as_deref(), securityfs())?;
+    let (k, start, view) = pick(&root, locked, wanted, running_kernel)?;
     let hook = kernel::hook_of(&start);
     check_hook(root.as_fd(), &init, hook)?;
     let found = resolve(view.as_ref().unwrap_or(&root), &sys, &k, &stack.layers, stack.disk)?;

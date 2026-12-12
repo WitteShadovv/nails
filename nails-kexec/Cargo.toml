@@ -39,6 +39,9 @@ rustix = { workspace = true, features = ["event", "fs", "process", "stdio", "sys
 signal-hook = { workspace = true }
 
 [dev-dependencies]
+# The kernel lane's tests run their bodies in a user and mount namespace.
+nails-core = { path = "../nails-core", features = ["test-support"] }
+nix = { workspace = true, features = ["mount"] }
 # Only to check that both read the storage form of one module list alike.
 nails-init = { path = "../nails-init" }
 # Its test-support feature writes the fake tools the tests run.
