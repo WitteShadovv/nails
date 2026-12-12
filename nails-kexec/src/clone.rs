@@ -10,7 +10,8 @@
 //! this program and `nails-init` on it, run from there as root. In this
 //! order:
 //! 1. refusals: no access-time-free namespace, a volume that is not
-//!    dm-crypt or not empty, a package manager at work (a lock of dpkg's or
+//!    dm-crypt or not empty, a swap on a disk (the `swap` check `activate`
+//!    makes: the password must not be paged out), a package manager at work (a lock of dpkg's or
 //!    rpm's held, asked of the kernel; pacman's lock file there) or a pending
 //!    offline update (`/system-update`, `/etc/system-update`), an automount
 //!    point anywhere the copy would read;
@@ -862,6 +863,9 @@ pub fn init(origin: &Path, with: &[String]) -> Result<(), Refusal> {
     crate::init_nixos::crypt_only(volume.dev)?;
     let root = volume.root.clone();
     check_empty(&root)?;
+    // A disk swap could take the pages that hold the new password (here and
+    // in chpasswd): refused as activate refuses it, before anything is written.
+    crate::checks::swap_on(&nails_core::RealFilesystem)?;
     check_idle(Path::new("/"))?;
     let init = crate::volume::init_beside(origin)?;
     let tar = TAR;
