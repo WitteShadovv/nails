@@ -6,7 +6,8 @@ use std::os::unix::fs::symlink;
 
 /// A fake sysfs root: the IOMMU units `units`; an iGPU (00:02.0, group 0),
 /// an xHCI (00:14.0, group 4), an AHCI controller (00:17.0, group 8) with
-/// the disk `sda` below it, and a sound card (00:1f.3, group 12), each
+/// the disk `sda` below it, a sound card (00:1f.3, group 12) and a root
+/// port (00:1c.0, group 9), each
 /// group of type `types` (by group). Returns the root and the disk's
 /// directory.
 fn tree(units: &[&str], types: &[(&str, &str)]) -> (tempfile::TempDir, PathBuf) {
@@ -24,6 +25,7 @@ fn tree(units: &[&str], types: &[(&str, &str)]) -> (tempfile::TempDir, PathBuf) 
         ("0000:00:14.0", "0x0c0330", "4"),
         ("0000:00:17.0", "0x010601", "8"),
         ("0000:00:1f.3", "0x040380", "12"),
+        ("0000:00:1c.0", "0x060400", "9"),
     ] {
         let function = root.join("devices/pci0000:00").join(address);
         std::fs::create_dir_all(&function).expect("mkdir");
@@ -59,7 +61,8 @@ fn no_iommu_unit_refuses_and_says_how_to_turn_it_on() {
     let refusal = check(dir.path(), &disk).expect_err("a refusal");
     assert_eq!(refusal.id, "iommu-off");
     let text = refusal.to_string();
-    for words in ["VT-d", "intel_iommu=on", "iommu=pt"] {
+    for words in ["VT-d", "intel_iommu=on", "iommu=pt", "amd_iommu=force_isolation", "passthrough"]
+    {
         assert!(text.contains(words), "{text}");
     }
     // A kernel without the class at all is the same.
@@ -68,8 +71,8 @@ fn no_iommu_unit_refuses_and_says_how_to_turn_it_on() {
 }
 
 #[test]
-fn a_passthrough_group_of_the_gpu_the_xhci_or_the_disk_refuses() {
-    for group in ["0", "4", "8"] {
+fn a_passthrough_group_of_a_bus_master_refuses() {
+    for group in ["0", "4", "8", "12"] {
         for kind in ["identity", "blocked", "unmanaged", "", "dma"] {
             let (dir, disk) = tree(&["dmar0"], &[(group, kind)]);
             let refusal = check(dir.path(), &disk).expect_err("a refusal");
@@ -80,9 +83,81 @@ fn a_passthrough_group_of_the_gpu_the_xhci_or_the_disk_refuses() {
 }
 
 #[test]
-fn another_device_s_passthrough_group_does_not_count() {
-    let (dir, disk) = tree(&["dmar0"], &[("12", "identity")]);
+fn a_bridge_s_passthrough_group_does_not_count() {
+    let (dir, disk) = tree(&["dmar0"], &[("9", "identity")]);
     assert_eq!(check(dir.path(), &disk), Ok(()));
+}
+
+/// Adds the PCI function `address` of class `class` in group `group` (of
+/// type `kind`) to the tree at `root`, below `parent`; returns its path.
+fn add(
+    root: &Path,
+    parent: &str,
+    address: &str,
+    class: &str,
+    group: Option<(&str, &str)>,
+) -> PathBuf {
+    let function = root.join("devices").join(parent).join(address);
+    std::fs::create_dir_all(&function).expect("mkdir");
+    std::fs::write(function.join("class"), format!("{class}\n")).expect("write");
+    if let Some((group, kind)) = group {
+        let dir = root.join("kernel/iommu_groups").join(group);
+        std::fs::create_dir_all(&dir).expect("mkdir");
+        std::fs::write(dir.join("type"), format!("{kind}\n")).expect("write");
+        symlink(&dir, function.join("iommu_group")).expect("symlink");
+    }
+    symlink(&function, root.join("bus/pci/devices").join(address)).expect("symlink");
+    function
+}
+
+#[test]
+fn every_bus_master_class_is_judged_and_named() {
+    for (class, words) in [
+        ("0x030000", "display"),
+        ("0x030200", "display"),
+        ("0x038000", "display"),
+        ("0x0c0330", "USB"),
+        ("0x0c0320", "USB"),
+        ("0x0c0340", "USB"),
+        ("0x0c0010", "FireWire"),
+        ("0x088000", "Thunderbolt"),
+        ("0x010802", "storage"),
+        ("0x010601", "storage"),
+        ("0x080501", "PCI function"),
+        ("0x020000", "PCI function"),
+    ] {
+        for group in [Some(("40", "identity")), None] {
+            let (dir, disk) = tree(&["dmar0"], &[]);
+            add(dir.path(), "pci0000:00", "0000:05:00.0", class, group);
+            let refusal = check(dir.path(), &disk).expect_err("a refusal");
+            assert_eq!(refusal.id, "iommu-off", "{class}");
+            let text = refusal.to_string();
+            assert!(text.contains(words) && text.contains("0000:05:00.0"), "{class}: {text}");
+        }
+        let (dir, disk) = tree(&["dmar0"], &[]);
+        add(dir.path(), "pci0000:00", "0000:05:00.0", class, Some(("40", "DMA")));
+        assert_eq!(check(dir.path(), &disk), Ok(()), "{class}");
+    }
+    // Bridges and the IOMMU itself are not judged.
+    for class in ["0x060000", "0x060100", "0x080600"] {
+        let (dir, disk) = tree(&["dmar0"], &[]);
+        add(dir.path(), "pci0000:00", "0000:05:00.0", class, None);
+        assert_eq!(check(dir.path(), &disk), Ok(()), "{class}");
+    }
+}
+
+#[test]
+fn a_disk_controller_in_no_group_refuses_even_below_a_translated_bridge() {
+    let (dir, _) = tree(&["dmar0"], &[]);
+    let nvme = dir.path().join("devices/pci0000:00/0000:00:1c.0/0000:06:00.0");
+    std::fs::create_dir_all(&nvme).expect("mkdir");
+    let disk = nvme.join("nvme/nvme0/nvme0n1");
+    std::fs::create_dir_all(&disk).expect("mkdir");
+    let refusal = check(dir.path(), &disk).expect_err("a refusal");
+    assert_eq!(refusal.id, "iommu-off");
+    let text = refusal.to_string();
+    assert!(text.contains("disk controller 0000:06:00.0 is in no IOMMU group"), "{text}");
+    assert!(text.contains("amd_iommu=force_isolation"), "{text}");
 }
 
 #[test]
@@ -119,19 +194,19 @@ fn a_disk_on_no_pci_controller_refuses() {
     assert_eq!(id(check(dir.path(), &disk)), "iommu-off");
 }
 
+/// The kernel puts a function behind a VMD controller in the VMD's group
+/// (its DMA alias is the VMD), so the disk's own function carries the group.
 #[test]
 fn a_disk_behind_vmd_is_judged_by_the_vmd_s_group() {
     let (dir, _) = tree(&["dmar0"], &[]);
-    let vmd = dir.path().join("devices/pci0000:00/0000:00:0e.0");
-    std::fs::create_dir_all(&vmd).expect("mkdir");
-    let group = dir.path().join("kernel/iommu_groups/3");
-    std::fs::create_dir_all(&group).expect("mkdir");
-    std::fs::write(group.join("type"), "DMA\n").expect("write");
-    symlink(&group, vmd.join("iommu_group")).expect("symlink");
-    let disk = vmd.join("pci10000:e1/10000:e1:00.0/nvme/nvme0/nvme0n1");
+    let vmd = add(dir.path(), "pci0000:00", "0000:00:0e.0", "0x010400", Some(("3", "DMA")));
+    let nvme = vmd.join("pci10000:e1/10000:e1:00.0");
+    std::fs::create_dir_all(&nvme).expect("mkdir");
+    symlink(dir.path().join("kernel/iommu_groups/3"), nvme.join("iommu_group")).expect("symlink");
+    let disk = nvme.join("nvme/nvme0/nvme0n1");
     std::fs::create_dir_all(&disk).expect("mkdir");
     assert_eq!(check(dir.path(), &disk), Ok(()));
-    std::fs::write(group.join("type"), "identity\n").expect("write");
+    std::fs::write(dir.path().join("kernel/iommu_groups/3/type"), "identity\n").expect("write");
     assert_eq!(id(check(dir.path(), &disk)), "iommu-off");
 }
 
