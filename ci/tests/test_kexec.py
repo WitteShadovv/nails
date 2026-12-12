@@ -78,6 +78,30 @@ class SelectTest(unittest.TestCase):
                 kexec.select(spec, self.NAMES, 0)
 
 
+class ShardsTest(unittest.TestCase):
+    def test_every_cell_runs_once_in_at_most_six_a_job(self) -> None:
+        names = kexec.cells()
+        dealt = kexec.shards(names)
+        self.assertEqual(sorted(c for job in dealt for c in job), sorted(names))
+        self.assertEqual(len(dealt), -(-len(names) // kexec.CELLS_PER_JOB))
+        for job in dealt:
+            self.assertLessEqual(len(job), kexec.CELLS_PER_JOB)
+            self.assertEqual(job, sorted(job))
+
+    def test_the_flows_spread_over_the_jobs(self) -> None:
+        names = [f"kexec-fence-{i:02}" for i in range(10)]
+        names += [f"kexec-flow-{c}" for c in "abc"]
+        dealt = kexec.shards(names)
+        self.assertEqual(len(dealt), 3)
+        for job in dealt:
+            self.assertEqual(sum(c.startswith("kexec-flow-") for c in job), 1)
+
+    def test_a_rotating_run_is_one_job_and_nothing_is_none(self) -> None:
+        self.assertEqual(kexec.shards(["b", "a", "c", "d"]), [["a", "b", "c", "d"]])
+        self.assertEqual(kexec.shards([]), [])
+        self.assertEqual(kexec.matrix([]), {"include": []})
+
+
 class MainTest(unittest.TestCase):
     def test_the_plan_as_a_github_matrix(self) -> None:
         out = io.StringIO()
@@ -85,7 +109,8 @@ class MainTest(unittest.TestCase):
             code = kexec.main(["plan", "kexec-fence-f1", "--format", "github-matrix"])
         self.assertEqual(code, 0)
         self.assertEqual(
-            json.loads(out.getvalue()), {"include": [{"cell": "kexec-fence-f1"}]}
+            json.loads(out.getvalue()),
+            {"include": [{"shard": "1/1", "cells": "kexec-fence-f1"}]},
         )
 
     def test_a_bad_plan_exits_2(self) -> None:
