@@ -19,9 +19,11 @@ The cell passes when the hidden system reaches ``running`` with no failed
 unit, its root on the device-mapper device of the second disk, the decoy's
 password failing and the hidden one working for the operator's account,
 ``/opt`` empty (no ``--with``), the power-off hook executable at
-``/usr/lib/systemd/system-shutdown/nails-power-off`` (where Debian's
+``/usr/lib/systemd/system-shutdown/nails-power-off`` (where the families'
 systemd-shutdown runs it), and QEMU ends by the hidden system's
-power-off.
+power-off. A Fedora cell (SELinux enforcing) also needs no denial in the
+hidden system's boot, where its decoy's boot has none, and ``/run/keys``
+labelled as the copy's policy says.
 
 Usage: ``python3 -m ci.kexec_distro run <cell> --bin <dir> --work <dir>``,
 where ``<dir>`` holds ``nails-kexec`` and ``nails-init``.
@@ -40,12 +42,41 @@ import threading
 import time
 from pathlib import Path
 
-#: Each cell's image and its kernel package (a kernel with the NVMe driver
-#: as a module: the cloud flavours build it in, which ``activate`` refuses).
-DISTROS = {
+APT = (
+    "export DEBIAN_FRONTEND=noninteractive; apt-get -q update && apt-get -q install -y"
+)
+DNF = "dnf -y -q install"
+DEBIAN_IOMMU = (
+    "set -e; mkdir -p /etc/default/grub.d; "
+    "echo 'GRUB_CMDLINE_LINUX=\"$GRUB_CMDLINE_LINUX intel_iommu=on\"' "
+    "> /etc/default/grub.d/50-iommu.cfg; update-grub"
+)
+
+#: Each cell's image (a fixed URL, or the newest file of a release directory
+#: whose name matches ``pattern``), how its packages are installed, and
+#: whether it runs SELinux. Debian's generic image is used, not the cloud
+#: flavour, whose kernel builds the NVMe driver in, which ``activate``
+#: refuses.
+DISTROS: dict[str, dict[str, object]] = {
     "kexec-clone-d13": {
         "image": "https://cloud.debian.org/images/cloud/trixie/latest/debian-13-generic-amd64.qcow2",
-        "packages": "cryptsetup perl python3-gi",
+        "install": f"{APT} cryptsetup perl python3-gi",
+        "iommu": DEBIAN_IOMMU,
+        "selinux": False,
+    },
+    "kexec-clone-f44": {
+        "index": "https://download.fedoraproject.org/pub/fedora/linux/releases/44/Cloud/x86_64/images/",
+        "pattern": r"Fedora-Cloud-Base-Generic-44-[0-9.]+\.x86_64\.qcow2",
+        "install": f"{DNF} cryptsetup perl-interpreter tar policycoreutils",
+        "iommu": "grubby --update-kernel=ALL --args=intel_iommu=on",
+        "selinux": True,
+    },
+    "kexec-clone-f45": {
+        "index": "https://download.fedoraproject.org/pub/fedora/linux/releases/45/Cloud/x86_64/images/",
+        "pattern": r"Fedora-Cloud-Base-Generic-45-[0-9.]+\.x86_64\.qcow2",
+        "install": f"{DNF} cryptsetup perl-interpreter tar policycoreutils",
+        "iommu": "grubby --update-kernel=ALL --args=intel_iommu=on",
+        "selinux": True,
     },
 }
 
@@ -76,6 +107,26 @@ check() {
 }
 out decoy-password=$(check DECOY)
 out hidden-password=$(check HIDDEN)
+if command -v getenforce > /dev/null; then
+  out selinux=$(getenforce)
+  # Denials from the whole boot, wherever they were logged: the kernel's
+  # ring buffer, the journal (journald reads the audit socket) or auditd.
+  denials() {
+    dmesg 2>/dev/null
+    journalctl -b -o cat 2>/dev/null
+    ausearch -m AVC,USER_AVC -ts boot 2>/dev/null
+  }
+  denials | grep 'avc: *denied' | sort -u > /run/cell-avc || true
+  out avc=$(wc -l < /run/cell-avc)
+  while read -r line; do out avc-line="$line"; done < /run/cell-avc
+  out keys-relabel=$(restorecon -nRv /run/keys 2>&1 | wc -l)
+  restorecon -nRv /run 2>&1 | while read -r line; do out run-relabel="$line"; done
+  # What the services the decoy's boot never hears from said instead.
+  { journalctl -b -o cat -u systemd-oomd -u systemd-ssh-issue; dmesg; } 2>/dev/null |
+    grep -i 'oom\|ssh-issue\|swap' | tail -n 20 |
+    while read -r line; do out note="$line"; done
+  out swap=$(swapon --noheadings --show=NAME | tr '\n' ' ')
+fi
 out end
 sync
 systemctl poweroff
@@ -379,8 +430,11 @@ def probe_results(lines: list[str]) -> dict[str, list[str]]:
     return found
 
 
-def verdict(found: dict[str, list[str]]) -> list[str]:
-    """What the probe's results fail on: empty when the cell passes."""
+def verdict(found: dict[str, list[str]], selinux: bool = False) -> list[str]:
+    """What the probe's results fail on: empty when the cell passes. A cell
+    with ``selinux`` also needs it enforcing, no denial in the hidden
+    system's whole boot (its decoy boots with none) and ``/run/keys``
+    labelled as the policy says."""
     want = {
         "state": "running",
         "failed": "0",
@@ -390,6 +444,8 @@ def verdict(found: dict[str, list[str]]) -> list[str]:
         "hidden-password": "yes",
         "root-dm": "yes",
     }
+    if selinux:
+        want |= {"selinux": "Enforcing", "avc": "0", "keys-relabel": "0"}
     wrong = [
         f"{key}={found.get(key)} (want {value})"
         for key, value in want.items()
@@ -401,14 +457,34 @@ def verdict(found: dict[str, list[str]]) -> list[str]:
     return wrong
 
 
+def newest(listing: str, pattern: str) -> str | None:
+    """The last name in sort order that matches ``pattern`` in a directory
+    listing, or ``None``."""
+    names = sorted(set(re.findall(pattern, listing)))
+    return names[-1] if names else None
+
+
+def image_url(spec: dict[str, object]) -> str:
+    """The URL of a cell's image: fixed, or found in its release directory."""
+    if "image" in spec:
+        return str(spec["image"])
+    index = str(spec["index"])
+    listing = run(["curl", "-fsSL", "--retry", "3", index], capture_output=True).stdout
+    name = newest(listing, str(spec["pattern"]))
+    if name is None:
+        raise CellFailed(f"no image in {index}")
+    return index + name
+
+
 def cell(name: str, bins: Path, work: Path) -> None:
     spec = DISTROS[name]
     work.mkdir(parents=True, exist_ok=True)
     image = work / "base.qcow2"
-    run(["curl", "-fsSL", "--retry", "3", "-o", str(image), spec["image"]])
+    url = image_url(spec)
+    run(["curl", "-fsSL", "--retry", "3", "-o", str(image), url])
     log(
         "image",
-        spec["image"],
+        url,
         run(["sha256sum", str(image)], capture_output=True).stdout.split()[0],
     )
     vm = VM(work, image)
@@ -416,17 +492,9 @@ def cell(name: str, bins: Path, work: Path) -> None:
     qmp = Qmp(work / "qmp.sock")
     vm.wait_ssh(900)
     vm.must("cloud-init status --wait || true", 1200)
-    vm.must(
-        "export DEBIAN_FRONTEND=noninteractive; apt-get -q update && "
-        f"apt-get -q install -y {spec['packages']}",
-        1800,
-    )
+    vm.must(str(spec["install"]), 1800)
     # The decoy's kernel turns the IOMMU on (activate refuses without one).
-    vm.must(
-        "set -e; mkdir -p /etc/default/grub.d; "
-        "echo 'GRUB_CMDLINE_LINUX=\"$GRUB_CMDLINE_LINUX intel_iommu=on\"' "
-        "> /etc/default/grub.d/50-iommu.cfg; update-grub"
-    )
+    vm.must(str(spec["iommu"]))
     vm.ssh("systemctl reboot", timeout=30)
     time.sleep(20)
     vm.wait_ssh(900)
@@ -434,6 +502,10 @@ def cell(name: str, bins: Path, work: Path) -> None:
         "test -n \"$(ls -A /sys/class/iommu)\" "
         "&& grep -qw intel_iommu=on /proc/cmdline"
     )
+    if spec["selinux"]:
+        # The decoy's own boot is the baseline: it has no denial.
+        vm.must('test "$(getenforce)" = Enforcing')
+        vm.must("! { dmesg; journalctl -b -o cat; } | grep 'avc: *denied'")
     # A decoy as NAILS asks for one: a journal in RAM only, no syslog daemon,
     # no core dumps on disk (docs/decoy-requirements.md), set before the
     # volume is made.
@@ -504,7 +576,7 @@ def cell(name: str, bins: Path, work: Path) -> None:
     found = probe_results(vm.lines[started:])
     (work / "probe.json").write_text(json.dumps(found, indent=1))
     log("probe", json.dumps(found))
-    wrong = verdict(found)
+    wrong = verdict(found, bool(spec["selinux"]))
     if wrong:
         raise CellFailed("; ".join(wrong))
 

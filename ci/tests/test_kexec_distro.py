@@ -54,6 +54,38 @@ class ProbeTest(unittest.TestCase):
         wrong = kexec_distro.verdict(kexec_distro.probe_results(lines))
         self.assertIn("failed unit foo.service", wrong)
 
+    def test_selinux_cells_need_enforcing_no_denial_and_labelled_keys(self) -> None:
+        good = [*GOOD, "PROBE selinux=Enforcing", "PROBE avc=0", "PROBE keys-relabel=0"]
+        self.assertEqual(
+            kexec_distro.verdict(kexec_distro.probe_results(good), True), []
+        )
+        # Without SELinux the extra lines are not asked for.
+        self.assertEqual(kexec_distro.verdict(kexec_distro.probe_results(GOOD)), [])
+        for line in [
+            "PROBE selinux=Permissive",
+            "PROBE avc=1",
+            "PROBE keys-relabel=1",
+        ]:
+            key = line.split()[1].split("=")[0]
+            lines = [x for x in good if not x.startswith(f"PROBE {key}=")] + [line]
+            wrong = kexec_distro.verdict(kexec_distro.probe_results(lines), True)
+            self.assertTrue(any(w.startswith(key) for w in wrong), (line, wrong))
+        missing = kexec_distro.verdict(kexec_distro.probe_results(GOOD), True)
+        self.assertEqual(len(missing), 3, missing)
+
+    def test_the_newest_image_is_taken(self) -> None:
+        pattern = kexec_distro.DISTROS["kexec-clone-f44"]["pattern"]
+        listing = (
+            '<a href="Fedora-Cloud-Base-Generic-44-1.6.x86_64.qcow2">x</a>'
+            '<a href="Fedora-Cloud-Base-Generic-44-1.7.x86_64.qcow2">x</a>'
+            '<a href="Fedora-Cloud-Base-Generic-44-1.7.x86_64.raw.xz">x</a>'
+        )
+        self.assertEqual(
+            kexec_distro.newest(listing, str(pattern)),
+            "Fedora-Cloud-Base-Generic-44-1.7.x86_64.qcow2",
+        )
+        self.assertIsNone(kexec_distro.newest("nothing", str(pattern)))
+
     def test_every_cell_is_in_the_lane(self) -> None:
         from ci import kexec
 
