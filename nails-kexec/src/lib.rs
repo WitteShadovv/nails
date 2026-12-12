@@ -69,6 +69,7 @@ pub mod finish;
 pub mod guard;
 pub mod init_nixos;
 pub mod journal;
+pub mod platform;
 pub mod power;
 pub mod volume;
 pub mod words;

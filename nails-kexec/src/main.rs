@@ -45,6 +45,10 @@ fn main() -> ExitCode {
                 Refusal::new("unreadable", format!("cannot read {}: {e}", load::KEXEC_LOADED))
             })?;
             nails_kexec::journal::status(&text, loaded).iter().for_each(|line| say(line));
+            let reaching = nails_kexec::platform::reaching(&volume.root).map_err(|e| {
+                Refusal::new("unreadable", format!("cannot read the started services: {e}"))
+            })?;
+            nails_kexec::platform::about_reaching(&reaching).iter().for_each(|line| say(line));
             Ok(())
         }),
         Verb::Init { source } => root().and_then(|()| {

@@ -8,7 +8,7 @@
 use crate::checks::{self, Facts};
 use crate::finish::{self, Ended, Machine};
 use crate::words::{self, MODPROBE_DIRS, SYSCTL_DIRS, SYSTEM_CONF_DIRS};
-use crate::{Cancel, Refusal, guard, journal, volume};
+use crate::{Cancel, Refusal, guard, journal, platform, volume};
 use nails_core::preflight::InspectedShell;
 use nails_core::{RealFilesystem, RuntimeEnv, TargetUser};
 use nails_enter::guard::Seen;
@@ -258,6 +258,7 @@ fn resolve(
             .map_err(|_| Refusal::new("unreadable", format!("{name} is not text")))
     };
     let (dep, builtin) = (text("modules.dep")?, text("modules.builtin")?);
+    platform::check_built_in(Some(&builtin))?;
     let index = Index::parse(
         &dep,
         &text("modules.alias")?,
@@ -514,6 +515,8 @@ fn enter(origin: &Path, wanted: Option<&str>) -> Result<Ended, Refusal> {
     if !journal::known(&past, &key) {
         say(journal::TRIAL);
     }
+    let reaching = platform::reaching(&volume.root).map_err(unreadable("the started services"))?;
+    platform::about_reaching(&reaching).iter().for_each(|line| say(line));
     confirm(&cmdline, &found.modules)?;
     cancel.checkpoint()?;
     // The operator may have taken a while to answer: ask logind again while
