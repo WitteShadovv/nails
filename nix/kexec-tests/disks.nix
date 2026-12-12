@@ -47,6 +47,22 @@ let
     printf 'call the dentist on monday\n' > $out/notes/todo.txt
   '';
 
+  # VeraCrypt ships under an unfree licence. Only the build VM that makes a
+  # VeraCrypt volume uses it, from a nixpkgs instance of its own that allows
+  # exactly this one package; nothing shipped and no other test sees it.
+  inherit
+    (import pkgs.path {
+      inherit (pkgs.stdenv.hostPlatform) system;
+      config.allowUnfreePredicate = pkg: lib.getName pkg == "veracrypt";
+    })
+    veracrypt
+    ;
+  # A VeraCrypt volume's size, in MiB, for its hidden volume: three quarters
+  # of the volume (layout.json's tcrypt-hidden offset follows from it).
+  hiddenMiB = sectors: sectors * 3 / 8192;
+  vc = "veracrypt --text --non-interactive --keyfiles= --pim=0 --filesystem=none";
+  vcCreate = "${vc} --random-source=/dev/urandom --quick --create /dev/vda";
+
   keyScript = "import sys; sys.stdout.buffer.write(bytes(range(64)))";
   keyHex = lib.concatMapStrings (n: lib.fixedWidthString 2 "0" (lib.toLower (lib.toHexString n))) (
     lib.range 0 63
@@ -87,7 +103,34 @@ let
         --key-size 512 --hash plain --key-file /tmp/key --keyfile-size 64 \
         --offset ${toString layout.stacks.plain.offset} /dev/vda hidden
     '';
+    # A VeraCrypt hidden volume (a Serpent-AES cascade) inside an AES outer
+    # volume, both made by VeraCrypt's own tool and the hidden one opened by
+    # cryptsetup's tcrypt type: two crypt layers.
+    tcrypt-hidden = sectors: ''
+      ${vcCreate} --volume-type=normal --encryption=AES --hash=sha-512 \
+        --password=kexec-outer-test
+      ${vcCreate} --volume-type=hidden --size=${toString (hiddenMiB sectors)}M \
+        --no-size-check --encryption=Serpent-AES --hash=sha-512 --password=kexec-harness-test
+      printf %s kexec-harness-test | cryptsetup open --disable-locks --type tcrypt \
+        --veracrypt --tcrypt-hidden /dev/vda hidden
+    '';
+    # A VeraCrypt volume whose header key comes from Argon2id, made and opened
+    # by VeraCrypt's own tool with the kernel's dm-crypt (its default), which
+    # cryptsetup cannot open.
+    veracrypt-argon2 = ''
+      ${vcCreate} --volume-type=normal --encryption=AES --hash=argon2 \
+        --password=kexec-harness-test
+      echo "volume: mounting with VeraCrypt" >&2
+      ${vc} --mount /dev/vda --slot=1 --protect-hidden=no --hash=argon2 \
+        --password=kexec-harness-test
+      echo "volume: mounted" >&2
+      dmsetup rename veracrypt1 hidden
+    '';
   };
+  # A stack's format, for a volume of `sectors`.
+  format =
+    stack: sectors:
+    if lib.isFunction formats.${stack} then formats.${stack} sectors else formats.${stack};
 
   # The hidden volume of `stack` holding the system of `kernel`, `sectors`
   # long: volume.qcow2, crypt (its table line) and first.hex.
@@ -100,12 +143,18 @@ let
     pkgs.vmTools.runInLinuxVM (
       pkgs.runCommand "kexec-volume-${stack}-${kernel}"
         {
-          memSize = 1024;
+          # VeraCrypt's Argon2id takes far more memory than a LUKS2 header.
+          memSize = if lib.hasPrefix "veracrypt" stack then 4096 else 2048;
           nativeBuildInputs = [
             pkgs.cryptsetup
             pkgs.e2fsprogs
             pkgs.lvm2
             pkgs.python3
+          ]
+          ++ lib.optionals (lib.hasPrefix "tcrypt" stack || lib.hasPrefix "veracrypt" stack) [
+            veracrypt
+            pkgs.fuse
+            pkgs.util-linux
           ];
           # A qcow2 build disk: QEMU, probing a raw one, refuses a write to
           # its first sector that would make it probe as another format, and
@@ -124,26 +173,45 @@ let
         }
         ''
           set -euo pipefail
-          export DM_DISABLE_UDEV=1
+          export DM_DISABLE_UDEV=1 HOME=/tmp
           /run/modprobe dm_mod
           /run/modprobe dm_crypt
+          ${lib.optionalString (lib.hasPrefix "veracrypt" stack) "/run/modprobe fuse || test -e /dev/fuse"}
           python3 -I -c '${keyScript}' > /tmp/key
           printf %s kexec-harness-test > /tmp/pass
-          ${formats.${stack}}
-          dmsetup table --showkeys hidden > /tmp/xchg/crypt
-          read -r start length target cipher key iv device offset rest < /tmp/xchg/crypt
-          if [ "$target" != crypt ] || [ "$key" != ${keyHex} ] \
-            || [ "$offset" != ${toString layout.stacks.${stack}.offset} ] \
-            || [ "$start" != 0 ] || [ "$length" != ${
-              toString (sectors - layout.stacks.${stack}.offset)
-            } ]; then
-            echo "the hidden volume's table is not the layout's: $target $offset $start $length" >&2
-            exit 1
-          fi
-          case "$rest" in *allow_discards*) echo "discards are passed" >&2; exit 1 ;; esac
+          ${format stack sectors}
+          # The layers under `hidden`, bottom first, by their device-mapper
+          # names, down to the volume's disk.
+          layers=hidden
+          name=hidden
+          while :; do
+            below=$(dmsetup deps -o devname "$name" | sed -n 's/.*(\(.*\)).*/\1/p')
+            [ "$below" = vda ] && break
+            layers="$below $layers"
+            name=$below
+          done
+          : > /tmp/xchg/crypt
+          for name in $layers; do dmsetup table --showkeys "$name" >> /tmp/xchg/crypt; done
+          python3 -I ${./py/nails_kexec/plaintext.py} check /tmp/xchg/crypt \
+            ${builtins.toFile "kexec-stack-${stack}.json" (
+              builtins.toJSON (
+                layout.stacks.${stack}
+                // {
+                  inherit sectors;
+                  key = if lib.hasPrefix "tcrypt" stack || lib.hasPrefix "veracrypt" stack then null else keyHex;
+                }
+              )
+            )}
           dd if=${hidden.${kernel}.image} of=/dev/mapper/hidden bs=4M conv=fsync status=none
           resize2fs /dev/mapper/hidden
-          dmsetup remove hidden
+          # the stack the entry translates (the bottom layer over a
+          # linear map of its data area, at offset 0) reads the same plaintext
+          # as the stack the tools opened.
+          python3 -I ${./py/nails_kexec/plaintext.py} tables /tmp/xchg/crypt /dev/vda tr > /tmp/plaintext.sh
+          sh -eu /tmp/plaintext.sh
+          cmp /dev/mapper/hidden /dev/mapper/tr-top
+          for name in $(python3 -I ${./py/nails_kexec/plaintext.py} names /tmp/xchg/crypt tr) ; do dmsetup remove "$name"; done
+          for name in $(echo $layers | tr ' ' '\n' | tac); do dmsetup remove "$name"; done
           sync
         ''
     );

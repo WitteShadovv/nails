@@ -44,6 +44,17 @@
       "serpent_avx_x86_64",
       "serpent_avx2"
     ],
+    "crypt-tcrypt-hidden": [
+      "cbc",
+      "aes_generic|aes",
+      "dm_mod",
+      "dm_crypt",
+      "xts",
+      "serpent_generic",
+      "serpent_sse2_x86_64",
+      "serpent_avx_x86_64",
+      "serpent_avx2"
+    ],
     "fs": [
       "crc32c_generic|crc32c_cryptoapi",
       "ext4"
@@ -227,6 +238,44 @@
       "kernel": "newest",
       "stack": "luks2-serpent",
       "cpu": "qemu64",
+      "drives": [
+        {
+          "id": "hidden",
+          "disk": "shared",
+          "bus": "virtio-blk",
+          "serial": "hidden",
+          "hidden": true
+        }
+      ],
+      "breach": true,
+      "required": [
+        "hidden-partition",
+        "decoy-partition",
+        "root"
+      ]
+    },
+    "kexec-fence-v1": {
+      "kernel": "lts",
+      "stack": "tcrypt-hidden",
+      "drives": [
+        {
+          "id": "hidden",
+          "disk": "shared",
+          "bus": "virtio-blk",
+          "serial": "hidden",
+          "hidden": true
+        }
+      ],
+      "breach": true,
+      "required": [
+        "hidden-partition",
+        "decoy-partition",
+        "root"
+      ]
+    },
+    "kexec-fence-v2": {
+      "kernel": "lts",
+      "stack": "veracrypt-argon2",
       "drives": [
         {
           "id": "hidden",

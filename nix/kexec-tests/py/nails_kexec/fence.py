@@ -319,7 +319,7 @@ def targets(
     found["root"] = f"/dev/{names['nails-root']}"
     # What the dm-devices row must print comes from the host: the guest's
     # own list would hold a stray device on both sides of the compare.
-    found["dm_names"] = " ".join(cells.DM_NAMES)
+    found["dm_names"] = " ".join(cells.dm_names(layout.stacks[cell.stack].layers))
     # The decoy partitions: the hidden drive's own first, then the others'
     # that the hidden kernel shows.
     order = [hidden] + [d for d in cell.drives if not d.hidden and d.id in nodes]

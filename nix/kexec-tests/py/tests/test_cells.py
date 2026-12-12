@@ -18,7 +18,7 @@ class TableTest(unittest.TestCase):
     def test_the_checked_in_cells_hold(self) -> None:
         lane = cells.load(LAYOUT)
         kinds = sorted(c.kind for c in lane.cells.values())
-        self.assertEqual(kinds.count("cell"), 7)
+        self.assertEqual(kinds.count("cell"), 9)
         self.assertEqual(kinds.count("stop"), 9)
         self.assertEqual(kinds.count("end"), 13)
 
@@ -314,3 +314,10 @@ class StartTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class DmNamesTest(unittest.TestCase):
+    def test_a_cascade_adds_its_lower_layers(self) -> None:
+        self.assertEqual(cells.dm_names(1), ("d0", "nails-root"))
+        self.assertEqual(cells.dm_names(2), ("c1", "d0", "nails-root"))
+        self.assertEqual(layout.load().stacks["tcrypt-hidden"].layers, 2)

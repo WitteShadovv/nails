@@ -55,6 +55,11 @@ class Stack:
     name: str
     offset: int
     sector_size: int
+    #: The sectors after the data area that the stack keeps for itself (a
+    #: VeraCrypt volume's backup headers), 0 for none.
+    tail: int = 0
+    #: How many crypt layers the stack has.
+    layers: int = 1
 
 
 @dataclass(frozen=True)
@@ -89,7 +94,10 @@ class Layout:
         allowed extent of a run, in bytes of the drive."""
         _, start, sectors = self.hidden_range(disk)
         offset = self.stacks[stack].offset
-        return Extent((start + offset) * self.sector, (sectors - offset) * self.sector)
+        tail = self.stacks[stack].tail
+        return Extent(
+            (start + offset) * self.sector, (sectors - offset - tail) * self.sector
+        )
 
     def breach_sectors(self, disk: str, stack: str) -> tuple[int, int]:
         """The byte offsets of the two sectors the breach phase writes: the
@@ -133,6 +141,8 @@ def parse(payload: Any) -> Layout:
             name,
             _int(raw.get("offset"), f"{name}: offset"),
             _int(raw.get("sector_size"), f"{name}: sector_size"),
+            _int(raw.get("tail", 0), f"{name}: tail"),
+            _int(raw.get("layers", 1), f"{name}: layers"),
         )
         for name, raw in dict(payload.get("stacks") or {}).items()
     }
@@ -179,7 +189,8 @@ def check(layout: Layout) -> None:
             unit = stack.sector_size // layout.sector
             if stack.sector_size % layout.sector or stack.offset % unit:
                 raise ValueError(f"{stack.name}: its offset is not whole sectors")
-            if (sectors - stack.offset) % unit or stack.offset >= sectors:
+            area = sectors - stack.offset - stack.tail
+            if area % unit or stack.tail % unit or area <= 0:
                 raise ValueError(f"{stack.name} on {name}: no whole data area")
 
 

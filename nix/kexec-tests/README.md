@@ -10,11 +10,11 @@ unreleased code and states no property of a release.
 
 | File | What |
 |---|---|
-| `layout.json` | the layout constants: every disk's partitions and the data offset of each crypt stack, in 512-byte sectors |
+| `layout.json` | the layout constants: every disk's partitions and the data offset of each crypt stack (and the sectors it keeps after its data, `tail`), in 512-byte sectors |
 | `cells.json` | the fence lane's cells: the drives, kernel and stack of each, the stops of nails-init and the ends of a session. The initrd carries the hidden drive's driver chain, and that of a decoy drive marked `early` |
 | `../../nails-kexec/src/hidden-module.nix` | the NixOS module (shared with `nails-kexec init`) of a hidden system nails-init boots: no boot loader, no initrd, no mounts of its own, nails-init's power-off hook, and the user managers' `timers.target` masked in `/etc/systemd/user`, which outranks nails-init's mask in `/run` (E10's user timer rests on it) |
 | `hidden-system.nix` | the hidden test system (the module, the driver's backdoor, the probe) and its ext4 image |
-| `disks.nix` | the disks of the layout: GPT and decoy partitions built on the host, the hidden volume made in a build VM with the test volume key |
+| `disks.nix` | the disks of the layout: GPT and decoy partitions built on the host, the hidden volume made in a build VM with the test volume key (a VeraCrypt one with VeraCrypt's own tool, allowed as unfree for that VM only). Each build checks the layers against the layout (`py/nails_kexec/plaintext.py`) and that the stack the entry translates, the bottom layer over a linear map of its data area at offset 0, reads the same plaintext as the tools' stack |
 | `initrd.nix` | the uncompressed initrd nails-init boots from: the decompressed modules it loads, then `/init`, a link to the nails-init it carries in its store path, empty `run` and `tmp` directories, and `var` with an empty `var/empty` and the link `var/run` to `../run` |
 | `lane.nix` | each cell's kernel, initrd with its configuration appended, and drives |
 | `fence-lane.nix` | one NixOS test per cell, which `py/nails_kexec/fence.py` runs |
@@ -64,6 +64,8 @@ python3 -m ci.kexec run kexec-fence-f1   # with the strict retry rule
 | F5 | newest | LUKS2 on an SD card beside decoy partitions | MMC block nodes denied, a range on `mmcblk` |
 | F6 | LTS | LUKS2 on a USB disk, an NVMe decoy disk | the second-disk layout: the NVMe driver kept from loading, the decoy's function unbound, the USB disk's sd and sg nodes denied |
 | F7 | newest, `qemu64` | LUKS2 `serpent-xts-plain64` on virtio-blk | with no AES-NI and no AVX the session arrives, though its configuration lists every Serpent module, the AVX ones included (nails-init goes on past a module that answers ENODEV or ENOENT; no row checks which of them loaded) |
+| V1 | lts | a VeraCrypt hidden volume (Serpent-AES cascade) inside an AES outer volume, both made by VeraCrypt's own tool, opened by `cryptsetup --type tcrypt --tcrypt-hidden`, on virtio-blk | two crypt layers whose bottom starts past the outer volume's data and stops before its backup headers (layout `tail`) |
+| V2 | lts | a VeraCrypt volume with an Argon2id header key, made and opened by VeraCrypt's own tool with the kernel's dm-crypt, on virtio-blk | a table VeraCrypt itself sets up, which cryptsetup cannot open |
 | W1 to W9 | as F1 (W9 as F3) | one input changed each | no hidden disk, wrong first bytes, a truncated configuration, a `dm-mod.create=` word, an extra word, a device-mapper device made before nails-init starts, no `/init` (the kernel's panic), a whole-disk range on a partitioned disk, a second NVMe controller |
 | E1-E10 | as F1 | | `systemctl poweroff`, `reboot`, `start kexec.target` (`systemctl kexec` itself refuses, with no kernel to load), `halt`, `ctrl-alt-del.target`, `soft-reboot`, `reboot -f`, `kexec -f`, `halt -f`; E10 waits for planted cron, timer and user-timer jobs, none of which may run, then powers off with a unit whose stop never ends |
 | E11-E13 | as F1 | | the session's own ends, from the hidden system's `nails-kexec`: E11 `emergency` with a hard NFS mount of the guest's own export holding dirty pages after its server became unreachable (the cell first shows that `sync` does not return within 5 s), QEMU paused at the power-off within 6 s of the call (the 5 s bound and the lane's 1 s delay); E12 `systemctl reboot` in the same state, within 180 s (systemd-shutdown's own sync waits 30 s before it goes on); E13 `deactivate`. E11 and E13 are built only with nails-kexec in the image |
