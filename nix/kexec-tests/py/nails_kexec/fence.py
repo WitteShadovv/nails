@@ -44,6 +44,7 @@ import re
 import secrets
 import shlex
 import subprocess
+import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -558,8 +559,9 @@ def _session(
 
 
 def _console_after_power_off(machine: Any) -> str:
-    """The console log once the guest's last lines reached the driver."""
-    machine.sleep(1)
+    """The console log once the guest's last lines reached the driver. The
+    wait is the host's: the guest is off, so a guest command would hang."""
+    time.sleep(1)
     return str(machine.get_console_log())
 
 
