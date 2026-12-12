@@ -27,6 +27,9 @@
 //! - Discards on either device, a counter that goes down, and a device whose
 //!   I/O is not counted are alarms too.
 //!
+//! Each second it also runs the effect probes, and until a user's process
+//! comes it waits for the session's arrival (`effects.rs`).
+//!
 //! Every alarm and every error powers off: one line with the alarm's number,
 //! on the console too (`StandardError=journal+console`), then the one way
 //! out's sync and `reboot(RB_POWER_OFF)`. SIGTERM, which systemd-shutdown
@@ -57,7 +60,7 @@
 //!   next read. Writes by passthrough commands are not counted by the block
 //!   layer; the fence denies their nodes.
 
-use crate::disk;
+use crate::{disk, effects};
 use nails_fence::sysfs::{DevNum, Sysfs};
 use std::io;
 use std::path::Path;
@@ -107,6 +110,11 @@ pub trait Watch {
     fn wait_term(&self, time: Duration) -> io::Result<bool>;
     /// Send `state` to the service manager.
     fn notify(&self, state: &str) -> io::Result<()>;
+    /// Open a node of the block (or character) device `dev`, made in
+    /// `/run/nails` the first time, read-only, and close it again.
+    fn open_node(&self, block: bool, dev: DevNum) -> io::Result<()>;
+    /// `kexec_file_load(-1, -1, "", 0)`, a probe of whether a kexec may load.
+    fn kexec_probe(&self) -> io::Result<()>;
 }
 
 /// Why the tripwire powers off. The console line names only its number.
@@ -127,6 +135,10 @@ pub enum Alarm {
     Stalled,
     /// A drop-in directory of [`UNIT`] exists at the start.
     Overridden,
+    /// This effect row failed (`effects.rs`).
+    Effect(u8),
+    /// No user's process came within [`effects::ARRIVAL`] seconds.
+    NoArrival,
 }
 
 impl Alarm {
@@ -139,6 +151,8 @@ impl Alarm {
             Alarm::Discard => 4,
             Alarm::Excess => 5,
             Alarm::Stalled => 6,
+            Alarm::Effect(_) => 7,
+            Alarm::NoArrival => 8,
             Alarm::Overridden => 9,
         }
     }
@@ -368,12 +382,23 @@ pub fn watch(w: &impl Watch) -> Result<(), Alarm> {
     let base = baseline(&text.map_err(|_| Alarm::Unread)?).map_err(|_| Alarm::Unread)?;
     let sys = Sysfs { root: w.root().join("sys") };
     let (mut seen, _) = sample(&sys, &base, Seen::start(&base))?;
+    let nvme = effects::nvme_bound(w).map_err(|_| Alarm::Effect(7))?;
+    effects::check(w, &base, nvme)?;
     w.notify("READY=1").map_err(|_| Alarm::Unread)?;
     let mut pinging = true;
+    let (mut tick, mut arrived) = (0, false);
     loop {
         let term = w.wait_term(TICK).map_err(|_| Alarm::Unread)?;
         let (judged, now) = sample(&sys, &base, seen)?;
         seen = judged;
+        effects::check(w, &base, nvme)?;
+        tick += 1;
+        if !arrived {
+            arrived = effects::arrived(w).map_err(|_| Alarm::Unread)?;
+            if !arrived && tick >= effects::ARRIVAL {
+                return Err(Alarm::NoArrival);
+            }
+        }
         if term {
             return last(&sys, &base, seen, now);
         }
@@ -430,9 +455,12 @@ fn last(sys: &Sysfs, base: &Baseline, mut seen: Seen, mut now: Sample) -> Result
 
 /// The tripwire's console line for `alarm`.
 pub fn line(alarm: Alarm) -> String {
-    format!("nails-init: tripwire {}", alarm.number())
+    match alarm {
+        Alarm::Effect(row) => format!("nails-init: tripwire {}.{row}", alarm.number()),
+        _ => format!("nails-init: tripwire {}", alarm.number()),
+    }
 }
 
 #[cfg(test)]
 #[path = "tripwire_tests.rs"]
-mod tests;
+pub(crate) mod tests;

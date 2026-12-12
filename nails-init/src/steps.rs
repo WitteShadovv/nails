@@ -45,7 +45,7 @@
 
 use crate::disk::{self, Hidden};
 use crate::exit::{Kernel, Why};
-use crate::{at, fence, hook, modules, mounts, posture, switch};
+use crate::{at, effects, fence, hook, modules, mounts, posture, switch};
 use nails_fence::cmdline;
 use nails_fence::conf::{self, Conf};
 use nails_fence::dm::Secret;
@@ -188,13 +188,19 @@ pub fn baseline(k: &impl Kernel, Verified(session): Verified) -> Result<Baseline
 }
 
 /// Mount the hidden root, check its copies of nails-init (invariant 7) and that it
-/// leaves the posture alone, then write the posture.
+/// leaves the posture alone, turn every nvmem device read-only, then write
+/// the posture.
 pub fn root(k: &impl Kernel, Baselined(session): Baselined) -> Result<Rooted, Why> {
     switch::mount_root(k, session.root)?;
     let sysroot = at(k, switch::SYSROOT);
     hook::same_binary(k, &sysroot, &session.hook)?;
     posture::refuse_masks(&sysroot)?;
     posture::refuse_drop_ins(&sysroot)?;
+    let nvmem = at(k, "/sys/bus/nvmem/devices");
+    effects::force_nvmem_read_only(&nvmem).map_err(|_| Why::Posture)?;
+    if !matches!(effects::nvmem_read_only(&nvmem), Ok(true)) {
+        return Err(Why::Posture);
+    }
     posture::write(&at(k, "/run"))?;
     Ok(Rooted(session))
 }

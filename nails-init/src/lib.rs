@@ -43,6 +43,7 @@
 )]
 
 pub mod disk;
+pub mod effects;
 pub mod exit;
 pub mod fence;
 pub mod guard;

@@ -212,6 +212,20 @@ impl Watch for Real {
         }
         Ok(())
     }
+
+    fn open_node(&self, block: bool, dev: DevNum) -> io::Result<()> {
+        let dir = Path::new(nails_init::mounts::NAILS);
+        let name = format!("t{}{dev}", if block { 'b' } else { 'c' });
+        let path = dir.join(&name);
+        if !path.try_exists()? {
+            nails_fence::probe::node(dir, &name, block, dev)?;
+        }
+        Ok(open_probe(&path).map(drop)?)
+    }
+
+    fn kexec_probe(&self) -> io::Result<()> {
+        nails_fence::sys::kexec_file_load(None, None, c"", 0)
+    }
 }
 
 /// What the guard reads: the process's ID and its parent's, whether PID 1 is

@@ -5,8 +5,8 @@ use super::*;
 use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
 
-const DISK: DevNum = DevNum { major: 252, minor: 0 };
-const D0: DevNum = DevNum { major: 253, minor: 0 };
+pub(crate) const DISK: DevNum = DevNum { major: 252, minor: 0 };
+pub(crate) const D0: DevNum = DevNum { major: 253, minor: 0 };
 
 /// A `stat` line with `written` and `discarded` sectors.
 fn line(written: u64, discarded: u64) -> String {
@@ -17,7 +17,7 @@ fn c(written: u64) -> Counters {
     Counters { written, discarded: 0 }
 }
 
-fn base() -> Baseline {
+pub(crate) fn base() -> Baseline {
     Baseline { disk: (DISK, c(1000)), d0: (D0, c(10)) }
 }
 
@@ -170,8 +170,8 @@ fn alarm_numbers_are_distinct_and_the_line_names_only_the_number() {
 
 /// A hidden system's tree with a sysfs of the two devices, and a script of
 /// what each wait does to the counters.
-struct World {
-    dir: tempfile::TempDir,
+pub(crate) struct World {
+    pub(crate) dir: tempfile::TempDir,
     /// The waits so far.
     waits: Cell<u64>,
     /// Whether SIGTERM comes at this wait.
@@ -180,13 +180,15 @@ struct World {
     breach_at: Option<u64>,
     notes: RefCell<Vec<String>>,
     /// Sectors the disk shows ahead of d0, as writes in flight leave it.
-    ahead: Cell<u64>,
+    pub(crate) ahead: Cell<u64>,
     /// The ping from which on the socket refuses, counted from 1; 0 never.
     refuse_from: Cell<u64>,
+    /// Whether every node opens: a fence that is gone.
+    pub(crate) open: Cell<bool>,
 }
 
 impl World {
-    fn new(term_at: u64, breach_at: Option<u64>) -> Self {
+    pub(crate) fn new(term_at: u64, breach_at: Option<u64>) -> Self {
         let w = Self {
             dir: tempfile::tempdir().unwrap(),
             waits: Cell::new(0),
@@ -195,6 +197,7 @@ impl World {
             notes: RefCell::default(),
             ahead: Cell::new(0),
             refuse_from: Cell::new(0),
+            open: Cell::new(false),
         };
         for (dev, name) in [(DISK, "vda"), (D0, "dm-0")] {
             let dir = w.sys_dir(dev);
@@ -206,6 +209,18 @@ impl World {
             let link = w.dir.path().join(format!("sys/dev/block/{dev}"));
             std::os::unix::fs::symlink(format!("../../devices/{name}"), link).unwrap();
         }
+        for dev in [DISK, D0] {
+            std::fs::write(w.sys_dir(dev).join("ro"), "1\n").unwrap();
+        }
+        let put = |path: &str, text: &str| {
+            let path = w.dir.path().join(path);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        };
+        put("proc/sys/kernel/kexec_load_disabled", "1\n");
+        put("sys/kernel/kexec_loaded", "0\n");
+        put("proc/devices", "Character devices:\n  1 mem\n 21 sg\n\nBlock devices:\n252 virtblk\n");
+        put("proc/812/status", "Name:\tgnome-shell\nUid:\t1000\t1000\t1000\t1000\n");
         w.set(DISK, 1000);
         w.set(D0, 10);
         let run = w.dir.path().join("run/nails");
@@ -215,7 +230,7 @@ impl World {
         w
     }
 
-    fn sys_dir(&self, dev: DevNum) -> PathBuf {
+    pub(crate) fn sys_dir(&self, dev: DevNum) -> PathBuf {
         let name = if dev == DISK { "vda" } else { "dm-0" };
         self.dir.path().join("sys/devices").join(name)
     }
@@ -254,6 +269,15 @@ impl Watch for World {
         self.notes.borrow_mut().push(state.to_string());
         Ok(())
     }
+
+    fn open_node(&self, block: bool, dev: DevNum) -> io::Result<()> {
+        self.notes.borrow_mut().push(format!("open {block} {dev}"));
+        if self.open.get() { Ok(()) } else { Err(io::Error::from_raw_os_error(libc::EPERM)) }
+    }
+
+    fn kexec_probe(&self) -> io::Result<()> {
+        Err(io::Error::from_raw_os_error(libc::EPERM))
+    }
 }
 
 #[test]
@@ -261,8 +285,13 @@ fn a_clean_session_ends_at_sigterm_after_a_last_sample() {
     let w = World::new(5, None);
     assert_eq!(watch(&w), Ok(()));
     let notes = w.notes.borrow().clone();
-    assert_eq!(notes.first().map(String::as_str), Some("READY=1"));
+    let states: Vec<&String> = notes.iter().filter(|n| !n.starts_with("open ")).collect();
+    assert_eq!(states.first().map(|s| s.as_str()), Some("READY=1"));
     assert_eq!(notes.iter().filter(|n| *n == "WATCHDOG=1").count(), 4);
+    // Each second opens the disk, the control node and sg's fresh node.
+    assert!(notes.contains(&"open true 252:0".to_string()));
+    assert!(notes.contains(&"open false 10:236".to_string()));
+    assert!(notes.contains(&"open false 21:0".to_string()));
 }
 
 #[test]
@@ -429,4 +458,30 @@ fn a_ping_that_fails_with_pid_1_staying_systemd_alarms_after_the_wait() {
     let start = std::time::Instant::now();
     assert_eq!(watch(&w), Err(Alarm::Unread));
     assert!(start.elapsed() >= HAND_OVER);
+}
+
+#[test]
+fn a_fence_that_lets_an_open_through_alarms() {
+    let w = World::new(5, None);
+    w.open.set(true);
+    assert_eq!(watch(&w), Err(Alarm::Effect(2)));
+    assert_eq!(super::line(Alarm::Effect(2)), "nails-init: tripwire 7.2");
+}
+
+#[test]
+fn a_session_with_no_user_powers_off_at_the_arrival_bound() {
+    let w = World::new(u64::MAX, None);
+    std::fs::remove_file(w.dir.path().join("proc/812/status")).unwrap();
+    assert_eq!(watch(&w), Err(Alarm::NoArrival));
+    assert_eq!(w.waits.get(), crate::effects::ARRIVAL);
+}
+
+#[test]
+fn a_session_that_ends_before_the_arrival_bound_is_clean() {
+    let w = World::new(30, None);
+    let status = w.dir.path().join("proc/812/status");
+    let text = std::fs::read_to_string(&status).unwrap();
+    std::fs::write(&status, text.replace("1000", "0")).unwrap();
+    std::fs::write(w.dir.path().join("proc/self"), "").unwrap();
+    assert_eq!(watch(&w), Ok(()));
 }
