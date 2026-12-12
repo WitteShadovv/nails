@@ -764,3 +764,17 @@ fn passwords_need_the_copy_s_strong_hash_method() {
     let refused = set_passwords(root.path(), &names, &Clear::new()).expect_err("DES refuses");
     assert!(refused.to_string().contains("ENCRYPT_METHOD DES"), "{refused}");
 }
+
+#[test]
+fn the_copy_s_usr_keeps_this_system_s_time() {
+    let dir = tempfile::tempdir().expect("a temporary directory");
+    let (from, to) = (dir.path().join("from"), dir.path().join("to"));
+    std::fs::create_dir(&from).expect("from");
+    std::fs::create_dir(&to).expect("to");
+    let old = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000_123);
+    std::fs::File::open(&from).expect("open").set_modified(old).expect("an old time");
+    std::fs::write(to.join("new"), "").expect("a write into to");
+    same_usr_time(&from, &to).expect("set");
+    assert_eq!(std::fs::metadata(&to).unwrap().modified().unwrap(), old);
+    assert!(same_usr_time(&dir.path().join("gone"), &to).is_err());
+}

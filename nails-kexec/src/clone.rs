@@ -953,9 +953,26 @@ pub fn init(origin: &Path, with: &[String]) -> Result<(), Refusal> {
     homes(tar, &root, &accounts).map_err(refused("clone-copy"))?;
     lock_and_set(&root, &accounts)?;
     install(&root, origin, &init)?;
+    same_usr_time(Path::new("/usr"), &root.join("usr")).map_err(refused("clone-copy"))?;
     crate::selinux::relabel(&root)?;
     check(&root, &init)?;
     say("done: the volume holds a copy of this system");
+    Ok(())
+}
+
+/// Give the copy's `usr` (`to`) the modification time of this system's
+/// (`from`), which the copy's writes changed. systemd compares it with the
+/// `.updated` stamps of `/etc` and `/var`: a newer `/usr` runs the update
+/// units (hwdb, journal catalog, ldconfig) at the copy's first start, which
+/// this system had already run.
+pub fn same_usr_time(from: &Path, to: &Path) -> io::Result<()> {
+    use rustix::fs::{AtFlags, CWD, Timespec, Timestamps, UTIME_OMIT};
+    let stat = rustix::fs::lstat(from)?;
+    let times = Timestamps {
+        last_access: Timespec { tv_sec: 0, tv_nsec: UTIME_OMIT },
+        last_modification: Timespec { tv_sec: stat.st_mtime, tv_nsec: stat.st_mtime_nsec as _ },
+    };
+    rustix::fs::utimensat(CWD, to, &times, AtFlags::SYMLINK_NOFOLLOW)?;
     Ok(())
 }
 
