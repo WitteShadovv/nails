@@ -19,7 +19,7 @@ resolver = "3"
 [workspace.package]
 version = "0.4.0-rc.1"
 edition = "2024"
-rust-version = "1.93"
+rust-version = "1.99"
 authors = ["WitteShadovv"]
 license = "GPL-3.0-or-later"
 homepage = "https://nails.run"
@@ -124,9 +124,17 @@ undocumented_unsafe_blocks = "warn"
 too_many_lines = "warn"
 cognitive_complexity = "warn"
 
+# rust-version is the minor release of the toolchain rust-toolchain.toml pins,
+# the only one any build or test uses; ci/tests holds the two in step.
+#
+# overflow-checks: the shipped binary panics on an integer overflow, as the
+# test and fuzz builds do, rather than going on with a wrapped size or offset.
+# NAILS fails closed: a panic stops the run where it went wrong, while a
+# wrapped offset in teardown could act on the wrong bytes.
 [profile.release]
 strip = true
 lto = true
+overflow-checks = true
 
 # The bench profile inherits release, and fat LTO there costs well over a
 # minute of compile time on every benchmark run. Thin LTO keeps the
