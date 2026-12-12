@@ -48,6 +48,8 @@
 //!   after a sync bounded to about a second ([`power`]).
 //! - `init` installs the system of a NixOS configuration onto the volume,
 //!   once, before the first `activate` ([`init_nixos`]).
+//! - [`selinux`] says how a copied system with SELinux is labelled before
+//!   its first start; `init` uses it once it copies such a system.
 //!
 //! The refusal identifiers of `activate` are pinned by
 //! `nails-core/tests/core_crate_rules.rs`, which also checks that no text
@@ -73,6 +75,7 @@ pub mod finish;
 pub mod guard;
 pub mod init_nixos;
 pub mod power;
+pub mod selinux;
 pub mod volume;
 pub mod words;
 
