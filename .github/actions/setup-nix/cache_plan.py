@@ -30,8 +30,9 @@ PUSH_ALLOW = (
     "nails-",
     # The rust-overlay toolchain aggregate; its closure holds the components.
     "rust-default-",
-    # A passed VM test: substituting it skips booting the test again.
-    "vm-test-run-",
+    # A passed VM test: substituting it skips booting the test again. NixOS
+    # tests are vm-test-run-*, the distro smoke scenarios vm-test-<os>-*.
+    "vm-test-",
     # nix-vm-test's guestfs-tools and the libguestfs it links. cache.nixos.org
     # does not build the libguestfs that carries its appliance, so every
     # distro job compiled both. Their closure holds the appliance, a GPL/LGPL
