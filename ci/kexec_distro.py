@@ -396,13 +396,23 @@ def cell(name: str, bins: Path, work: Path) -> None:
     started = len(vm.lines)
     vm.ssh(
         "nohup sh -c 'echo yes | systemd-run --scope --quiet "
-        f"{MNT}/usr/local/sbin/nails-kexec activate' "
+        f"{MNT}/usr/local/sbin/nails-kexec activate; echo activate-ended=$?' "
         "> /root/activate.log 2>&1 < /dev/null &",
         timeout=60,
     )
-    code = vm.wait_exit(1800)
-    if code is None:
-        raise CellFailed("QEMU did not end within 30 minutes")
+    end = time.time() + 1800
+    while vm.wait_exit(10) is None:
+        if time.time() > end:
+            raise CellFailed("QEMU did not end within 30 minutes")
+        try:
+            done = vm.ssh("cat /root/activate.log", timeout=20)
+        except subprocess.TimeoutExpired:
+            continue
+        if "activate-ended=" in done.stdout:
+            (work / "activate.log").write_text(done.stdout)
+            raise CellFailed(
+                f"activate ended and the decoy stayed up: {done.stdout.strip()}"
+            )
     found = probe_results(vm.lines[started:])
     (work / "probe.json").write_text(json.dumps(found, indent=1))
     log("probe", json.dumps(found))
