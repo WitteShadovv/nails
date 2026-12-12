@@ -2,11 +2,14 @@ name: Next nightly
 
 # The nightly runs of next, the integration branch. GitHub runs a schedule
 # only on the default branch, so this workflow on main starts them: it
-# dispatches e2e.yml in execute mode, distro-e2e.yml, and kexec.yml with
-# every cell on next, which then run with next's own workflow files and
-# code, as main's nightly runs do with main's. Their results go where main's
-# go: with report-status set, e2e.yml reports a red run in the 'CI red: E2E
-# (next)' issue, and distro-e2e.yml and kexec.yml stay informational.
+# dispatches e2e.yml in execute mode, distro-e2e.yml, kexec.yml with every
+# cell, the batch run of fuzz.yml and oracle-real-nightly.yml on next, and on
+# Mondays every weekly task of scheduled.yml (Kani, the mutation sweep, the
+# full-graph advisories and the rest). They run with next's own workflow
+# files and code, as main's scheduled runs do with main's. A run that reports
+# into a tracking issue names the branch in its title, such as 'CI red: E2E
+# (next)' or 'Dependency advisories (next)', so main's and next's issues stay
+# apart; distro-e2e.yml and kexec.yml stay informational.
 # Without a branch next there is nothing to start, and the run passes.
 #
 # This workflow itself reports only a failure to start the runs, in the
@@ -37,7 +40,7 @@ jobs:
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     permissions:
-      actions: write # dispatch e2e.yml, distro-e2e.yml and kexec.yml on next
+      actions: write # dispatch the nightly and weekly runs on next
 
     steps:
       # git ls-remote exits with 2 when the remote has no such branch. The
@@ -72,10 +75,19 @@ jobs:
           gh workflow run e2e.yml --ref next -f mode=execute -f report-status=true
           gh workflow run distro-e2e.yml --ref next
           gh workflow run kexec.yml --ref next -f cells=all
+          gh workflow run fuzz.yml --ref next
+          gh workflow run oracle-real-nightly.yml --ref next
+          # shellcheck disable=SC2016 # the backquotes are Markdown
+          started='`e2e.yml` in execute mode, `distro-e2e.yml`, `kexec.yml` with every cell, the `fuzz.yml` batch and `oracle-real-nightly.yml`'
+          # The weekly tasks, on main's weekly day (scheduled.yml: Mondays).
+          if [ "$(date -u +%u)" = 1 ]; then
+            gh workflow run scheduled.yml --ref next -f task=all
+            started="$started, and every weekly task of \`scheduled.yml\`"
+          fi
           {
             echo "## Nightly runs of next"
             echo
-            echo "Started \`e2e.yml\` in execute mode, \`distro-e2e.yml\` and \`kexec.yml\` with every cell on \`next\`; their runs are listed under each workflow for the branch \`next\`."
+            echo "Started $started on \`next\`; their runs are listed under each workflow for the branch \`next\`."
           } >> "$GITHUB_STEP_SUMMARY"
 
   # A run nobody watches: a failure to start the runs opens or comments on the

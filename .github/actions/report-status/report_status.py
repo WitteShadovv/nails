@@ -16,7 +16,11 @@ partial
     stays as it is.
 
 Issues are matched on label and exact title, so the ci-red issue of one
-workflow and the advisory issue of another never touch each other.
+workflow and the advisory issue of another never touch each other. A run on
+any branch but main gets the branch in its title, "(next)" for one, unless the
+title names it already: the scheduled runs of next then keep issues of their
+own, and a green run of main never closes an issue that a red run of next
+opened.
 """
 
 from __future__ import annotations
@@ -110,12 +114,22 @@ def describe_run(env: Mapping[str, str]) -> str:
     )
 
 
+def branch_title(title: str, ref_name: str) -> str:
+    """The title with the branch of a run off main, unless it names it."""
+    if not ref_name or ref_name == "main" or ref_name in title:
+        return title
+    return f"{title} ({ref_name})"
+
+
 def report(env: Mapping[str, str], gh: Gh = run_gh) -> str:
     """Apply the verdict for this run; returns what was done, for the log."""
     label = env.get("LABEL", "")
     if not label:
         raise ValueError("label must not be empty")
-    title = env.get("TITLE") or f"CI red: {env.get('GITHUB_WORKFLOW', 'workflow')}"
+    title = branch_title(
+        env.get("TITLE") or f"CI red: {env.get('GITHUB_WORKFLOW', 'workflow')}",
+        env.get("GITHUB_REF_NAME", ""),
+    )
     verdict = classify(env.get("NEEDS", ""))
     run = describe_run(env)
 
