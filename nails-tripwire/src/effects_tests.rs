@@ -28,7 +28,11 @@ fn each_row_fails_on_its_own_effect() {
         (4, |w| put(w, "sys/kernel/kexec_loaded", "1\n")),
         (4, |w| put(w, "proc/sys/kernel/kexec_load_disabled", "0\n")),
         (5, |w| put(w, "sys/class/firmware-attributes/dell-wmi-sysman/x", "")),
-        (6, |w| put(w, "sys/bus/nvmem/devices/cmos_nvram0/force_ro", "0\n")),
+        (6, |w| {
+            put(w, "sys/bus/nvmem/devices/eeprom0/nvmem", "");
+            let nvmem = w.dir.path().join("sys/bus/nvmem/devices/eeprom0/nvmem");
+            std::fs::set_permissions(nvmem, std::fs::Permissions::from_mode(0o600)).unwrap();
+        }),
         (7, |w| put(w, "sys/bus/pci/drivers/nvme/0000:01:00.0", "")),
     ];
     for (want, spoil) in cases {
@@ -72,13 +76,58 @@ fn nvmem_is_read_only_by_force_ro_or_by_its_mode() {
 }
 
 #[test]
-fn arrival_needs_a_real_uid_of_a_user() {
+fn arrival_needs_a_user_uid_in_a_login_session() {
     let w = World::new(1, None);
     assert!(arrived(&w).unwrap());
-    put(&w, "proc/812/status", "Uid:\t0\t1000\t1000\t1000\n");
+    let session = "0::/user.slice/user-1000.slice/session-2.scope\n";
+    let cases = [
+        // The real UID decides, not the effective one.
+        ("Uid:\t0\t1000\t1000\t1000\n", session, false),
+        ("Uid:\t999\t999\t999\t999\n", session, false),
+        ("Uid:\t60000\t60000\t60000\t60000\n", session, true),
+        // nobody, a dynamic user, a build user.
+        ("Uid:\t65534\t65534\t65534\t65534\n", session, false),
+        ("Uid:\t61184\t61184\t61184\t61184\n", session, false),
+        (
+            "Uid:\t1000\t1000\t1000\t1000\n",
+            "0::/user.slice/user-1000.slice/user@1000.service/app.slice\n",
+            false,
+        ),
+        ("Uid:\t1000\t1000\t1000\t1000\n", "0::/system.slice/display-manager.service\n", false),
+        ("Uid:\tx\n", session, false),
+    ];
+    for (status, cgroup, want) in cases {
+        put(&w, "proc/812/status", status);
+        put(&w, "proc/812/cgroup", cgroup);
+        assert_eq!(arrived(&w).unwrap(), want, "{status:?} {cgroup:?}");
+    }
+    // A process without its cgroup file is skipped.
+    put(&w, "proc/812/status", "Uid:\t1000\t1000\t1000\t1000\n");
+    std::fs::remove_file(w.dir.path().join("proc/812/cgroup")).unwrap();
     assert!(!arrived(&w).unwrap());
-    put(&w, "proc/813/status", "Uid:\t999\t999\t999\t999\n");
-    assert!(!arrived(&w).unwrap());
-    put(&w, "proc/814/status", "Uid:\t65534\t65534\t65534\t65534\n");
-    assert!(arrived(&w).unwrap());
+}
+
+#[test]
+fn a_device_that_comes_later_is_forced_and_one_that_stays_writable_alarms() {
+    let w = World::new(1, None);
+    put(&w, "sys/bus/nvmem/devices/nvm_non_active0/force_ro", "0\n");
+    assert_eq!(check(&w, &base(), 0), Ok(()));
+    let forced = w.dir.path().join("sys/bus/nvmem/devices/nvm_non_active0/force_ro");
+    assert_eq!(std::fs::read_to_string(forced).unwrap().trim(), "1");
+    let w = World::new(1, None);
+    put(&w, "sys/bus/nvmem/devices/eeprom0/nvmem", "");
+    let nvmem = w.dir.path().join("sys/bus/nvmem/devices/eeprom0/nvmem");
+    std::fs::set_permissions(&nvmem, std::fs::Permissions::from_mode(0o600)).unwrap();
+    assert_eq!(check(&w, &base(), 0), Err(Alarm::Effect(6)));
+}
+
+#[test]
+fn a_file_where_a_directory_should_be_is_an_error_not_nothing() {
+    let w = World::new(1, None);
+    put(&w, "sys/class/firmware-attributes", "");
+    assert_eq!(check(&w, &base(), 0), Err(Alarm::Effect(5)));
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("a"), "").unwrap();
+    assert!(nvmem_read_only(dir.path()).is_err());
+    assert!(force_nvmem_read_only(dir.path()).is_err());
 }
