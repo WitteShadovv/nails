@@ -247,3 +247,29 @@ fn a_firewire_disk_refuses() {
     let (_dir, sys) = sysfs(&[NVME, fw], &[]);
     assert_eq!(check(&sys, dev("259:0")).expect_err("refused").id, "storage-attached");
 }
+
+#[test]
+fn only_domain_entries_name_a_thunderbolt_controller() {
+    let (_dir, sys) = sysfs(&[NVME], &[]);
+    let bus = sys.root.join("bus/thunderbolt/devices");
+    std::fs::create_dir_all(&bus).expect("mkdir");
+    // A router entry that is no domain, here linked over the internal disk.
+    let router = sys.root.join("devices/pci0000:00/0000:00:1d.0/0000:02:00.0/0-1");
+    std::fs::create_dir_all(&router).expect("mkdir");
+    std::os::unix::fs::symlink(&router, bus.join("0-1")).expect("link");
+    assert!(!tunnelled(&sys, dev("259:0")).expect("read"));
+}
+
+#[test]
+fn an_unreadable_thunderbolt_bus_refuses() {
+    let (_dir, sys) = sysfs(&[NVME], &[]);
+    std::fs::create_dir_all(sys.root.join("bus/thunderbolt")).expect("mkdir");
+    std::fs::write(sys.root.join("bus/thunderbolt/devices"), "").expect("a file, not a directory");
+    assert_eq!(check(&sys, dev("259:0")).expect_err("refused").id, "storage-unreadable");
+}
+
+#[test]
+fn a_device_that_is_no_optical_drive_does_not_answer() {
+    assert!(drive_status("null").is_err(), "ENOTTY");
+    assert!(drive_status("no-such-device-here").is_err(), "ENOENT");
+}
