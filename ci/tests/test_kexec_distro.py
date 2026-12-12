@@ -14,6 +14,8 @@ GOOD = [
     "PROBE root-dm=yes",
     "PROBE opt=0",
     "PROBE hook=yes",
+    "PROBE rtc=LOCAL",
+    "PROBE zone=../usr/share/zoneinfo/Asia/Tokyo",
     "PROBE decoy-password=no",
     "PROBE hidden-password=yes",
     "PROBE end",
@@ -36,6 +38,8 @@ class ProbeTest(unittest.TestCase):
             ("PROBE root-dm=no", "root-dm"),
             ("PROBE opt=1", "opt"),
             ("PROBE hook=no", "hook"),
+            ("PROBE rtc=UTC", "rtc"),
+            ("PROBE zone=../usr/share/zoneinfo/Etc/UTC", "zone"),
             ("PROBE decoy-password=yes", "decoy-password"),
             ("PROBE hidden-password=no", "hidden-password"),
         ]:
@@ -63,15 +67,19 @@ class ProbeTest(unittest.TestCase):
 
 
 class WindowTest(unittest.TestCase):
-    def test_the_setup_may_write_no_more_than_idle(self) -> None:
-        self.assertEqual(kexec_distro.setup_verdict(0, 0), [])
-        self.assertEqual(kexec_distro.setup_verdict(65536, 131072), [])
-        self.assertTrue(kexec_distro.setup_verdict(131072, 65536))
+    def test_the_setup_may_write_only_where_idle_wrote(self) -> None:
+        self.assertEqual(kexec_distro.setup_verdict(0, 0, 0), [])
+        self.assertEqual(kexec_distro.setup_verdict(65536, 131072, 131072), [])
+        self.assertTrue(
+            kexec_distro.setup_verdict(65536, 131072, 196608), "a new place"
+        )
+        self.assertTrue(kexec_distro.setup_verdict(65536, 0, 65536))
 
     def test_the_session_writes_nothing_and_is_measured(self) -> None:
-        self.assertEqual(kexec_distro.session_verdict(0), [])
-        self.assertTrue(kexec_distro.session_verdict(65536))
-        self.assertTrue(kexec_distro.session_verdict(None))
+        self.assertEqual(kexec_distro.session_verdict(0, "1.0 Linux version"), [])
+        self.assertTrue(kexec_distro.session_verdict(65536, "1.0 Linux version"))
+        self.assertTrue(kexec_distro.session_verdict(None, "1.0 Linux version"))
+        self.assertTrue(kexec_distro.session_verdict(0, None), "never opened")
 
 
 if __name__ == "__main__":

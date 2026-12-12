@@ -660,3 +660,45 @@ fn the_decoys_clock_convention_is_read_from_adjtime_and_localtime() {
     assert_eq!(clock_from(Some("0\n0\n"), Some("/etc/zoneinfo/../../x")).zone, None);
     assert_eq!(clock_from(None, Some("/somewhere/else")).zone, None);
 }
+
+#[test]
+fn only_a_system_that_is_not_nixos_gets_the_decoys_clock() {
+    let decoy = || Ok(nails_fence::conf::Clock { local: true, zone: None });
+    assert_eq!(clock_for(kernel::PROFILE_INIT, || panic!("not read for NixOS")).ok(), Some(None));
+    let fhs = clock_for(kernel::FHS_INIT, decoy).expect("read");
+    assert_eq!(fhs, Some(nails_fence::conf::Clock { local: true, zone: None }));
+    let refused = clock_for(kernel::FHS_INIT, || Err(Refusal::new("unreadable", "x")));
+    assert_eq!(refused.err().map(|r| r.id), Some("unreadable"));
+}
+
+#[test]
+fn the_clock_is_read_from_an_etc_directory() {
+    use std::os::unix::fs::symlink;
+    let etc = tempfile::tempdir().expect("a directory");
+    std::fs::write(etc.path().join("adjtime"), "0.0 0 0.0\n0\nLOCAL\n").expect("write");
+    symlink("/usr/share/zoneinfo/Asia/Tokyo", etc.path().join("localtime")).expect("symlink");
+    let dir = File::open(etc.path()).expect("open");
+    let clock = clock_in(dir.as_fd()).expect("read");
+    assert!(clock.local);
+    assert_eq!(clock.zone.as_deref(), Some("Asia/Tokyo"));
+    // A linked adjtime (NixOS's) or a FIFO is not read.
+    std::fs::remove_file(etc.path().join("adjtime")).expect("unlink");
+    symlink("static/adjtime", etc.path().join("adjtime")).expect("symlink");
+    assert!(clock_in(dir.as_fd()).is_err());
+    std::fs::remove_file(etc.path().join("adjtime")).expect("unlink");
+    let mode = rustix::fs::Mode::from_raw_mode(0o600);
+    rustix::fs::mknodat(
+        rustix::fs::CWD,
+        etc.path().join("adjtime"),
+        rustix::fs::FileType::Fifo,
+        mode,
+        0,
+    )
+    .expect("mkfifo");
+    assert!(clock_in(dir.as_fd()).is_err());
+    std::fs::remove_file(etc.path().join("adjtime")).expect("unlink");
+    std::fs::remove_file(etc.path().join("localtime")).expect("unlink");
+    let none = clock_in(dir.as_fd()).expect("read");
+    assert!(!none.local);
+    assert_eq!(none.zone, None);
+}

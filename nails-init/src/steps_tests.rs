@@ -179,3 +179,31 @@ fn a_failure_before_the_root_returns_its_reason_and_never_switches() {
     assert_eq!(run(&fake, Booted::new()), Why::Cmdline);
     assert!(!fake.log().iter().any(|act| act.starts_with("switch_root")));
 }
+
+/// A booted fake whose configuration carries the decoy's clock convention.
+fn with_clock() -> Fake {
+    let fake = Fake::booted();
+    let mut conf = crate::tests_fake::conf();
+    conf.clock = Some(nails_fence::conf::Clock { local: true, zone: Some("Europe/Zurich".into()) });
+    fake.put("/nails.conf", nails_fence::conf::write(&conf).unwrap().expose());
+    fake.hidden_root();
+    fake.put("/.hidden/etc/adjtime", "0.5 1 2.0\n3\nUTC\n");
+    fake.put("/.hidden/usr/share/zoneinfo/Europe/Zurich", "TZif");
+    fake
+}
+
+#[test]
+fn the_root_step_carries_the_clock_convention_into_the_hidden_root() {
+    let fake = with_clock();
+    assert_eq!(run(&fake, Booted::new()), Why::Switch, "the fake cannot execute");
+    // The fake's mount moves the staged root to the sysroot.
+    let adjtime = std::fs::read_to_string(at(&fake, "/sysroot/etc/adjtime")).unwrap();
+    assert_eq!(adjtime, "0.5 1 2.0\n3\nLOCAL\n");
+    let link = std::fs::read_link(at(&fake, "/sysroot/etc/localtime")).unwrap();
+    assert_eq!(link, std::path::Path::new("../usr/share/zoneinfo/Europe/Zurich"));
+    let fake = with_clock();
+    std::fs::remove_file(at(&fake, "/.hidden/etc/adjtime")).unwrap();
+    std::os::unix::fs::symlink("static/adjtime", at(&fake, "/.hidden/etc/adjtime")).unwrap();
+    assert_eq!(run(&fake, Booted::new()), Why::Zone, "it stops before the switch");
+    assert!(!fake.log().iter().any(|act| act.starts_with("switch_root")));
+}

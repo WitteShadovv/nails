@@ -180,7 +180,7 @@ pub fn root(k: &impl Kernel, Baselined(session): Baselined) -> Result<Rooted, Wh
     hook::same_binary(k, &sysroot, &session.hook)?;
     posture::refuse_masks(&sysroot)?;
     posture::write(&at(k, "/run"))?;
-    crate::clock::apply(&sysroot, session.clock.as_ref())?;
+    crate::zone::apply(&sysroot, session.clock.as_ref())?;
     Ok(Rooted(session))
 }
 
