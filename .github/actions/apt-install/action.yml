@@ -1,0 +1,43 @@
+# Install Ubuntu packages on a hosted runner. The runner image carries
+# third-party apt sources (Microsoft's among them) that answer 403 or time
+# out at times, and nothing in these workflows installs from them: they are
+# removed, so only the Ubuntu archive's sources stay, and apt retries a
+# failed download. The calling job needs a checkout of this directory.
+name: Install apt packages
+description: >-
+  apt-get install from the Ubuntu archive alone, with retries.
+inputs:
+  packages:
+    description: The packages to install, separated by blanks.
+    required: true
+  recommends:
+    description: >-
+      'true' installs the recommended packages too (diffoscope's comparators
+      are recommendations).
+    required: false
+    default: 'false'
+runs:
+  using: composite
+  steps:
+    - name: Install the packages
+      shell: bash
+      env:
+        PACKAGES: ${{ inputs.packages }}
+        RECOMMENDS: ${{ inputs.recommends }}
+      run: |
+        set -euo pipefail
+        # Keep the Ubuntu archive's sources (ubuntu.sources) and drop every
+        # other one the image adds.
+        find /etc/apt/sources.list.d -mindepth 1 -maxdepth 1 ! -name 'ubuntu.sources' -print -exec sudo rm -f {} +
+        echo 'Acquire::Retries "5";' | sudo tee /etc/apt/apt.conf.d/80-retries > /dev/null
+        read -ra packages <<< "$PACKAGES"
+        if [ "${#packages[@]}" -eq 0 ]; then
+          echo "::error::No package to install."
+          exit 1
+        fi
+        flags=(-y -q)
+        if [ "$RECOMMENDS" != true ]; then
+          flags+=(--no-install-recommends)
+        fi
+        sudo apt-get update -q
+        sudo apt-get install "${flags[@]}" "${packages[@]}"

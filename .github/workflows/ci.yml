@@ -168,11 +168,10 @@ jobs:
       # the host has no Nix store to bind, and the network record kernel test
       # runs nft.
       - name: Install the tools the tests run
-        run: |
-          # The runner's Microsoft source answers 403 at times and nothing here needs it.
-          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.*
-          sudo apt-get update
-          sudo apt-get install -y zsh fish busybox-static nftables
+        uses: ./.github/actions/apt-install
+        with:
+          packages: >-
+            zsh fish busybox-static nftables
 
       # The network record kernel test adds firewall tables in a network
       # namespace of its own, and NAILS_REQUIRE_USERNS fails it on a kernel
@@ -295,10 +294,13 @@ jobs:
       # bwrap needs user namespaces, which AppArmor restricts on this image.
       - name: Install bwrap
         if: matrix.first == 1
+        uses: ./.github/actions/apt-install
+        with:
+          packages: bubblewrap
+
+      - name: Let bwrap make user namespaces
+        if: matrix.first == 1
         run: |
-          # The runner's Microsoft source answers 403 at times and nothing here needs it.
-          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.*
-          sudo apt-get update
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           # Ubuntu attaches an AppArmor profile to /usr/bin/bwrap by its path
           # (bwrap-userns-restrict), which confines everything bwrap starts:

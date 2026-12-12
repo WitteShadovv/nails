@@ -236,11 +236,10 @@ jobs:
         run: rustup toolchain install
 
       - name: Install shells for prompt syntax tests
-        run: |
-          # The runner's Microsoft source answers 403 at times and nothing here needs it.
-          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.*
-          sudo apt-get update
-          sudo apt-get install -y zsh fish
+        uses: ./.github/actions/apt-install
+        with:
+          packages: >-
+            zsh fish
 
       - name: Install test tools
         uses: taiki-e/install-action@b581dad4aab2de49d9f6c9a8dfadeeef765c8960
