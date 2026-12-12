@@ -13,14 +13,20 @@
 //!    reads the directory) and adds the module the volume's system needs
 //!    ([`MODULE`]): no boot loader, no initrd, no file system or swap but
 //!    the volume's root, the power-off hook;
-//! 2. the evaluation lists the settings that differ from the module's
+//! 2. the evaluation lists the accounts that log in (root, every normal user
+//!    and every user with a password set), and `init` asks for each one's
+//!    own password ([`crate::password`]): twice, refused when it opens an
+//!    account of the decoy's, and only its hash written to the volume, which
+//!    the module `init-passwords.nix` names as each account's password;
+//! 3. the evaluation lists the settings that differ from the module's
 //!    ([`CHECK`]): every boot loader the configuration knows, the initrd,
 //!    the etc overlay and nixos-init on, the file systems other than the
 //!    volume's root alone, a swap, a specialisation, a boot loader program,
-//!    the hook or the timers' mask changed. Any one refuses;
-//! 3. the build, into the volume's own store, with the profile set
+//!    the hook or the timers' mask changed, or a password not `init`'s. Any
+//!    one refuses;
+//! 4. the build, into the volume's own store, with the profile set
 //!    (`nix/var/nix/profiles/system`, the layout `nixos-install` makes);
-//! 4. this program, `nails-init` and the links a first boot needs.
+//! 5. this program, `nails-init` and the links a first boot needs.
 //!
 //! Every path Nix writes lies in the volume. Nix's evaluation copies sources
 //! into its eval store, which is the `--store` unless set: it is set to the
@@ -43,6 +49,9 @@ pub const MODULE: &str = include_str!("hidden-module.nix");
 
 /// The check of the evaluated configuration, beside the wrapper flake.
 pub const CHECK: &str = include_str!("init-check.nix");
+
+/// The module of the accounts' passwords, beside the wrapper flake.
+pub const PASSWORDS: &str = include_str!("init-passwords.nix");
 
 /// The wrapper flake, with `@DIR@` and `@NAME@` to fill in.
 pub const FLAKE: &str = include_str!("init-flake.nix");
@@ -208,6 +217,13 @@ impl Nix {
         args
     }
 
+    /// The arguments of the evaluation that lists the accounts.
+    pub fn accounts_args(&self) -> Vec<String> {
+        let mut args = self.common("eval");
+        args.extend(["--raw".to_string(), self.attr("accounts")]);
+        args
+    }
+
     /// The arguments of the build.
     pub fn build_args(&self) -> Vec<String> {
         let mut args = self.common("build");
@@ -249,6 +265,9 @@ pub fn write_wrapper(root: &Path, source: &Source, nix: &Nix) -> Result<(), Refu
     std::fs::write(wrapper.join("flake.nix"), flake(source)).map_err(write)?;
     std::fs::write(wrapper.join("module.nix"), MODULE).map_err(write)?;
     std::fs::write(wrapper.join("check.nix"), CHECK).map_err(write)?;
+    std::fs::write(wrapper.join("passwords.nix"), PASSWORDS).map_err(write)?;
+    // No account yet: the first evaluation lists them.
+    std::fs::write(wrapper.join("accounts.nix"), "[ ]\n").map_err(write)?;
     // The lock of an earlier run pins the configuration as it was then. The
     // check writes a new one, which the build then reads: both see the same.
     match std::fs::remove_file(wrapper.join("flake.lock")) {
@@ -333,6 +352,10 @@ pub struct System {
     pub isolate: fn(&mut Command),
     /// Where `nix` is looked up.
     pub path: Option<OsString>,
+    /// Read a password after a prompt.
+    pub ask: Box<crate::password::Ask>,
+    /// The decoy's `/etc/shadow`.
+    pub shadow: PathBuf,
 }
 
 impl System {
@@ -345,6 +368,8 @@ impl System {
             crypt_only: Box::new(crypt_only),
             isolate: nails_teardown::noatime::spawn_without_access_times,
             path: std::env::var_os("PATH"),
+            ask: Box::new(crate::password::ask),
+            shadow: PathBuf::from("/etc/shadow"),
         }
     }
 }
@@ -388,6 +413,25 @@ fn crypt_only(dev: nails_fence::sysfs::DevNum) -> Result<(), Refusal> {
     nails_enter::stack::read(&sys, |d| nails_fence::dm::table(&ctl, d), dev).map(drop)
 }
 
+/// Ask for each account's own password, refuse one that opens an account of
+/// the decoy's, and write each hash and the accounts' list into the volume.
+fn passwords(root: &Path, accounts: &[String], sys: &System) -> Result<(), Refusal> {
+    use crate::password;
+    let shadow = password::read_shadow(&sys.shadow)?;
+    let unread = |e: io::Error| Refusal::new("init-password", format!("no password read: {e}"));
+    for name in accounts {
+        let first =
+            (sys.ask)(&format!("the new system's own password for {name}: ")).map_err(unread)?;
+        let second = (sys.ask)(&format!("the same password for {name} again: ")).map_err(unread)?;
+        password::accept(name, &first, &second, &shadow)?;
+        let hash = password::hash(&first)?;
+        drop((first, second));
+        password::write_hash(root, name, &hash)?;
+    }
+    let list = root.join(WRAPPER).join("accounts.nix");
+    std::fs::write(list, password::nix_list(accounts)).map_err(write_failed)
+}
+
 /// `init`'s steps on the volume at `root`.
 fn init_on(root: &Path, origin: &Path, source: &Source, sys: &System) -> Result<(), Refusal> {
     let mut nix = Nix::new(root)?;
@@ -395,6 +439,11 @@ fn init_on(root: &Path, origin: &Path, source: &Source, sys: &System) -> Result<
     let path = sys.path.clone();
     let init = crate::volume::init_beside(origin)?;
     write_wrapper(root, source, &nix)?;
+    say("reading the configuration's accounts");
+    let listed = run(nix.command(&nix.accounts_args(), path.clone()))
+        .map_err(|e| Refusal::new("init-password", format!("cannot evaluate: {e}")))?;
+    let accounts = crate::password::accounts(&listed)?;
+    passwords(root, &accounts, sys)?;
     say("evaluating the configuration");
     let check = nix.command(&nix.eval_args(), path.clone());
     let listed =

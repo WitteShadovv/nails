@@ -29,6 +29,10 @@
   };
   swapDevices = [ { device = "/dev/vda4"; } ];
   networking.hostName = "hidden-init";
+  # An account beside root; the cell checks both accounts' passwords with
+  # pamtester.
+  users.users.operator.isNormalUser = true;
+  environment.systemPackages = [ pkgs.pamtester ];
   documentation.enable = false;
   nix.enable = false;
 }

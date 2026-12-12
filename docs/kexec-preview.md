@@ -46,13 +46,27 @@ installs both programs at `/usr/local/sbin` with a link `/nails` to
 Nix runs with the volume as its working directory and with its store,
 evaluation store, state directory, caches and temporary files on the volume,
 and reading the configuration changes no access time. It reads its settings
-from an empty directory on the volume, so the decoy's `nix.conf` does not
-apply: its substituters, trusted keys, build machines and hooks are not used,
-and Nix's own defaults are (the official binary cache). Its builds run as user ids
-from Nix's own range (`auto-allocate-uids`), locked on the volume, so they never
-share a build user with a build of the decoy's Nix daemon running at the same
-time. A decoy whose daemon also allocates ids from that range should build
-nothing while `init` runs.
+from a directory on the volume (`etc/nails/init-state/conf`), empty unless the
+operator puts a `nix.conf` there, so the decoy's `nix.conf` does not apply: its
+substituters, trusted keys, build machines and hooks are not used, and Nix's own
+defaults are (the official binary cache). Its builds run as user ids from Nix's
+own range (`auto-allocate-uids`), locked on the volume, so they never share a
+build user with a build of the decoy's Nix daemon running at the same time. A
+decoy whose daemon also allocates ids from that range should build nothing
+while `init` runs.
+
+Before it builds, `init` asks for a login password of the hidden system's own
+for each account that logs in: root, every normal user and every user the
+configuration gives a password in any way. Each is asked twice, without echo.
+A password that opens any account of the decoy's `/etc/shadow` is refused, and
+so is every password while the decoy has a hash this program cannot compare
+with (it checks yescrypt and SHA-512 or SHA-256 crypt). Only the yescrypt hash
+is written, to `/etc/nails/passwords/<account>` on the volume, readable by root
+alone. The configuration's own password settings (`hashedPassword`,
+`password`, `initialPassword`, `initialHashedPassword`, `hashedPasswordFile`)
+are replaced for these accounts, so a decoy password written into the
+configuration does not carry over. The clear text stays in this program's
+locked memory and is wiped once hashed; it is never written or logged.
 
 What `init` cannot keep off the decoy: started through `sudo`, the command line,
 with the mount path and the configuration's name, goes into the decoy's journal,
@@ -64,9 +78,10 @@ add to `/root/.ssh/known_hosts`. When Nix crashes, systemd-coredump writes
 ignores that limit still stores the core on the decoy's disk. Each run adds a profile generation, and Nix's
 caches and the wrapper flake stay in the volume.
 
-Not yet covered by `init`: a separate login password, the drive check that
-`activate` makes, the rule for timers and cron jobs, and UPower's critical
-battery action. The setup has no test cell yet.
+Not yet covered by `init`: the drive check that `activate` makes, the rule for
+timers and cron jobs, and UPower's critical battery action. The kexec lane's
+init cell (`kexec-init-n1`) runs `init` as root in a test decoy and boots what
+it installed.
 
 ## How the entry ends
 

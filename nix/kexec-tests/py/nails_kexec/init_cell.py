@@ -46,6 +46,10 @@ OPERATOR = "/etc/nixos"
 SOURCE = f"{OPERATOR}#host"
 #: The volume's Nix settings directory (nails-kexec's `init_nixos::STATE`).
 CONF = "etc/nails/init-state/conf"
+#: The hidden accounts, in the order ``init`` asks for them, and the
+#: password the cell gives each.
+ACCOUNTS = ("operator", "root")
+HIDDEN_PASSWORD = "hidden-pass"
 #: Seconds ``init`` may take.
 INIT_WAIT = 2400
 
@@ -59,6 +63,8 @@ class Init:
     kexec: str
     nails_init: str
     expected: str
+    decoy_password: str
+    decoy_hash: str
 
     @classmethod
     def load(cls, path: Path) -> Init:
@@ -69,6 +75,8 @@ class Init:
             str(raw["kexec"]),
             str(raw["nails_init"]),
             str(raw["expected"]),
+            str(raw["decoy_password"]),
+            str(raw["decoy_hash"]),
         )
 
 
@@ -90,6 +98,11 @@ def done_line(output: str) -> str | None:
         if line.startswith("done: "):
             found = line.removeprefix("done: ").strip()
     return found
+
+
+def answers(password: str, accounts: tuple[str, ...] = ACCOUNTS) -> str:
+    """The lines that give each account ``password``, typed twice."""
+    return "".join(f"{password}\n{password}\n" for _ in accounts)
 
 
 def beyond_idle(setup: set[str], idle: set[str]) -> list[str]:
@@ -144,10 +157,19 @@ def setup(
     _prepare(machine, layout, init)
     boot.window.cut(boot.qmp, SETUP)
     start = time.monotonic()
-    status, output = machine.execute(
-        f"set -o pipefail; {flow.MNT}/nails init {SOURCE} 2>&1 | tee /dev/ttyS0",
-        timeout=INIT_WAIT,
-    )
+    def init_with(lines: str, timeout: int) -> tuple[int, str]:
+        return machine.execute(
+            f"set -o pipefail; printf %s {shlex.quote(lines)} | "
+            f"{flow.MNT}/nails init {SOURCE} 2>&1 | tee /dev/ttyS0",
+            timeout=timeout,
+        )
+
+    # The decoy's password, then two that differ: both refused.
+    for lines in (answers(init.decoy_password), "a\nb\n"):
+        status, output = init_with(lines, INIT_WAIT)
+        if status == 0 or "(init-password)" not in output:
+            failures.append(f"init took a refused password, ended {status}")
+    status, output = init_with(answers(HIDDEN_PASSWORD), INIT_WAIT)
     machine.succeed("sync")
     took = time.monotonic() - start
     boot.window.cut(boot.qmp, IDLE)
@@ -239,6 +261,24 @@ def rows(machine: Any, init: Init) -> list[str]:
     running = machine.succeed("readlink -f /run/current-system").strip()
     if running != init.expected:
         failures.append(f"the session runs {running}, not {init.expected}")
+    shadow = machine.succeed("cat /etc/shadow")
+    for account in ACCOUNTS:
+        hashes = [
+            line.split(":")[1]
+            for line in shadow.splitlines()
+            if line.split(":")[0] == account
+        ]
+        own = hashes and hashes[0] != init.decoy_hash and hashes[0].startswith("$y$")
+        if not own:
+            failures.append(f"{account}: the hidden hash is not init's own")
+        for password, opens in ((HIDDEN_PASSWORD, True), (init.decoy_password, False)):
+            status, _ = machine.execute(
+                f"printf '%s\\n' {shlex.quote(password)} | "
+                f"pamtester login {account} authenticate"
+            )
+            if (status == 0) != opens:
+                said = "the hidden password fails" if opens else "the decoy's opens"
+                failures.append(f"{account}: {said}")
     return failures
 
 

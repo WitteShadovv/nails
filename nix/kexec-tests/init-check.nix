@@ -7,6 +7,7 @@ let
   inherit (pkgs) lib;
   check = import ../../nails-kexec/src/init-check.nix;
   module = ../../nails-kexec/src/hidden-module.nix;
+  passwords = import ../../nails-kexec/src/init-passwords.nix;
   eval =
     extra:
     (import (pkgs.path + "/nixos/lib/eval-config.nix") {
@@ -26,11 +27,30 @@ let
           };
           swapDevices = [ { device = "/dev/sda3"; } ];
           documentation.enable = false;
+          users.users.op = {
+            isNormalUser = true;
+            hashedPassword = "$y$decoy";
+          };
+          users.users.svc = {
+            isSystemUser = true;
+            group = "svc";
+            initialPassword = "decoy";
+          };
+          users.groups.svc = { };
         }
         extra
       ];
     }).extendModules
-      { modules = [ module ]; };
+      {
+        modules = [
+          module
+          (passwords [
+            "op"
+            "root"
+            "svc"
+          ])
+        ];
+      };
   cases = {
     # mkForce and mkVMOverride lose to the module.
     plain = {
@@ -56,6 +76,7 @@ let
         system.build.installBootLoader = lib.mkForce "/bin/sh";
         systemd.shutdown.other = "/bin/true";
         systemd.user.units."timers.target".enable = lib.mkOverride 0 true;
+        users.users.op.hashedPassword = lib.mkOverride 0 "$y$decoy";
       };
       expected = lib.concatMapStrings (row: row + "\n") [
         "boot.initrd.enable"
@@ -66,6 +87,7 @@ let
         "system.build.installBootLoader"
         "systemd.shutdown"
         "systemd.user.units.timers.target"
+        "users.users.<name>.hashedPasswordFile"
         "end"
       ];
     };
@@ -87,6 +109,16 @@ let
       config.fileSystems = lib.mkOverride 0 { "/".fsType = lib.mkForce "xfs"; };
       expected = "fileSystems\nend\n";
     };
+    # An account init did not ask for: a user with a password the list
+    # misses.
+    unlisted = {
+      config.users.users.other = {
+        isSystemUser = true;
+        group = "svc";
+        password = "decoy";
+      };
+      expected = "users.users.<name>.hashedPasswordFile\nend\n";
+    };
     root-options = {
       config.fileSystems = lib.mkOverride 0 { "/".options = [ "discard" ]; };
       expected = "fileSystems\nend\n";
@@ -107,10 +139,17 @@ let
       expected = "boot.loader.broken.enable\nend\n";
     };
   };
-  wrong = lib.filterAttrs (_: case: check (eval case.config) != case.expected) cases;
+  wrong = lib.filterAttrs (_: case: (check (eval case.config)).optionsOn != case.expected) cases;
+  # The accounts the check lists: root, the normal user and the user with a
+  # password, not a system user without one.
+  listed = (check (eval { })).accounts;
 in
 pkgs.runCommandLocal "kexec-init-check" { } ''
   wrong='${lib.concatStringsSep " " (builtins.attrNames wrong)}'
+  if [ '${lib.boolToString (listed == "op\nroot\nsvc\n")}' != true ]; then
+    echo "init's check lists the accounts wrongly" >&2
+    exit 1
+  fi
   if [ -n "$wrong" ]; then
     echo "init's check answers wrongly for: $wrong" >&2
     exit 1
