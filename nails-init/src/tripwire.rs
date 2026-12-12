@@ -20,7 +20,7 @@
 //! - Under load the excess may not pass what `d0` sent while it was read:
 //!   its sectors written between the two reads, and for each write in
 //!   flight the larger of [`WRITE_FLOOR`] and its queue's request limit.
-//! - A read is clean when it is quiet or its excess is exactly 0, which
+//! - A read is clean when its excess is exactly 0, which
 //!   proves no bypass whatever is in flight. Each second judges up to
 //!   [`TRIES`] reads and stops at the first clean one. A long write is no
 //!   alarm: a slow disk under a large copy may not be quiet for minutes.
@@ -217,11 +217,6 @@ pub struct Sample {
 pub const WRITE_FLOOR: u64 = 2048;
 
 impl Sample {
-    /// No write of `d0` was in flight or completed while it was read.
-    pub fn quiet(&self) -> bool {
-        self.in_flight == [0, 0] && self.d0[0] == self.d0[1]
-    }
-
     /// The hidden disk's sectors written since the baseline beyond `d0`'s,
     /// `d0` read first; `None` when the disk is behind.
     pub fn excess(&self, base: &Baseline) -> Option<u64> {
@@ -230,12 +225,14 @@ impl Sample {
         disk.checked_sub(d0)
     }
 
-    /// Whether it proves no bypass: quiet, or an excess of exactly 0. From
+    /// Whether it proves no bypass: an excess of exactly 0. A quiet read,
+    /// with no write of `d0` in flight or completed while it was read, has
+    /// a bound of 0 in [`judge`], so it is clean or an alarm. From
     /// Linux 6.3 on `d0` counts a write only after the disk did, and `d0` is
     /// read first, so the excess is the bypass plus what the disk completed
     /// ahead of `d0`, neither below 0.
     pub fn clean(&self, base: &Baseline) -> bool {
-        self.quiet() || self.excess(base) == Some(0)
+        self.excess(base) == Some(0)
     }
 }
 
@@ -274,18 +271,14 @@ pub fn judge(base: &Baseline, previous: &Seen, now: &Sample) -> Result<Seen, Ala
         return Err(Alarm::Discard);
     }
     let excess = now.excess(base).ok_or(Alarm::Excess)?;
-    let bound = if now.quiet() {
-        0
-    } else {
-        // A write of d0 that overlapped the reads either completed, and
-        // shows in d0's counters between them, or is still in flight at the
-        // second read: each at most the larger of [`WRITE_FLOOR`] and the
-        // queue's request limit.
-        let in_flight = now.in_flight[0].max(now.in_flight[1]);
-        let per_write = now.max_sectors_kb.saturating_mul(2).max(WRITE_FLOOR);
-        let sent = after.written.saturating_sub(before.written);
-        in_flight.saturating_mul(per_write).saturating_add(sent)
-    };
+    // A write of d0 that overlapped the reads either completed, and shows
+    // in d0's counters between them, or is still in flight at a read: each
+    // at most the larger of [`WRITE_FLOOR`] and the queue's request limit.
+    // With none (a quiet read) the bound is 0.
+    let in_flight = now.in_flight[0].max(now.in_flight[1]);
+    let per_write = now.max_sectors_kb.saturating_mul(2).max(WRITE_FLOOR);
+    let sent = after.written.saturating_sub(before.written);
+    let bound = in_flight.saturating_mul(per_write).saturating_add(sent);
     if excess > bound {
         return Err(Alarm::Excess);
     }
