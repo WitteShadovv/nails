@@ -29,7 +29,8 @@
 //!    ([`CHECK`]): every boot loader the configuration knows, the initrd,
 //!    the etc overlay and nixos-init on, the file systems other than the
 //!    volume's root alone, a swap, a specialisation, a boot loader program,
-//!    the hook or the timers' mask changed, or a password not `init`'s. Any
+//!    the hook or the timers' mask changed, a password not `init`'s, a
+//!    job turned back on, or UPower's critical action or levels changed. Any
 //!    one refuses;
 //! 5. the build, into the volume's own store, with the profile set
 //!    (`nix/var/nix/profiles/system`, the layout `nixos-install` makes);

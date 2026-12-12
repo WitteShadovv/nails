@@ -46,6 +46,13 @@
       OnUnitActiveSec = "5s";
     };
   };
+  # UPower as a laptop runs it, hibernating at a critical battery; init
+  # makes that a power-off at 5 %.
+  services.upower = {
+    enable = true;
+    criticalPowerAction = "Hibernate";
+    allowRiskyCriticalPowerAction = true;
+  };
   services.cron = {
     enable = true;
     systemCronJobs = [ "* * * * * root touch /root/kexec-marker-cron" ];

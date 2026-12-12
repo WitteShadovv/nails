@@ -59,6 +59,8 @@ TURNED_OFF = (
 #: them: past the cron job's minute.
 MARKERS = ("/root/kexec-marker-restic", "/root/kexec-marker-cron")
 MARKER_WAIT = 70
+#: UPower's settings in the session, as init sets them.
+UPOWER = ("CriticalPowerAction=PowerOff", "PercentageAction=5")
 #: Seconds ``init`` may take.
 INIT_WAIT = 2400
 
@@ -166,6 +168,7 @@ def setup(
     _prepare(machine, layout, init)
     boot.window.cut(boot.qmp, SETUP)
     start = time.monotonic()
+
     def init_with(lines: str, timeout: int) -> tuple[int, str]:
         return machine.execute(
             f"set -o pipefail; printf %s {shlex.quote(lines)} | "
@@ -189,7 +192,9 @@ def setup(
         failures.append(f"init ended {status} without done")
     elif named != init.expected:
         failures.append(f"init built {named}, not the host's {init.expected}")
-    failures += [f"init did not say {said!r}" for said in TURNED_OFF if said not in output]
+    failures += [
+        f"init did not say {said!r}" for said in TURNED_OFF if said not in output
+    ]
     time.sleep(took)
     machine.succeed("sync")
     boot.window.cut(boot.qmp, DOWN)
@@ -289,6 +294,8 @@ def rows(machine: Any, init: Init) -> list[str]:
             if (status == 0) != opens:
                 said = "the hidden password fails" if opens else "the decoy's opens"
                 failures.append(f"{account}: {said}")
+    conf = machine.succeed("cat /etc/UPower/UPower.conf").splitlines()
+    failures += [f"UPower lacks {line}" for line in UPOWER if line not in conf]
     time.sleep(MARKER_WAIT)
     for marker in MARKERS:
         if machine.execute(f"test -e {marker}")[0] == 0:

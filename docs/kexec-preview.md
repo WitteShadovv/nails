@@ -89,8 +89,11 @@ files to other machines. No timer is kept. A configuration that turns one back
 on at a higher priority is refused. `nails-init` also masks `timers.target` and
 the cron daemons at every entry.
 
-Not yet covered by `init`: UPower's critical battery action. The kexec lane's
-init cell (`kexec-init-n1`) runs `init` as root in a test decoy and boots what
+Where the configuration runs UPower, the system powers off at a critical
+battery instead of hibernating or sleeping, at 5 % (with the low and critical
+levels at 20 % and 10 %, since UPower takes them only in descending order).
+
+The kexec lane's init cell (`kexec-init-n1`) runs `init` as root in a test decoy and boots what
 it installed.
 
 ## How the entry ends

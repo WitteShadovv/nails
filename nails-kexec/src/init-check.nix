@@ -89,6 +89,18 @@ let
         || "${config.systemd.shutdown.nails-power-off}" != "/usr/local/sbin/nails-init";
       "systemd.user.units.timers.target" = config.systemd.user.units."timers.target".enable;
       "users.users.<name>.hashedPasswordFile" = !(builtins.all ownPassword accounts);
+      "services.upower" =
+        let
+          up = config.services.upower;
+        in
+        up.enable
+        && (
+          up.criticalPowerAction != "PowerOff"
+          || !up.usePercentageForPolicy
+          || up.percentageLow != 20
+          || up.percentageCritical != 10
+          || up.percentageAction != 5
+        );
       "systemd.timers" = jobsList.timers != [ ];
       "systemd.user.timers" = jobsList.userTimers != [ ];
     }

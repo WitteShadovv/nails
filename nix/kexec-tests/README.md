@@ -159,7 +159,8 @@ class, must be no more than `idle` wrote. A second boot from those drives runs
 `activate` and checks in the session that the running system is the one
 `init` named, that each account's hash is init's own and opens with the hidden
 password and not the decoy's (pamtester), and that after 70 s neither the
-backup's timer (`services.restic.backups`) nor the cron job left its marker; its strict phase gets the strict verdict and the canary scan.
+backup's timer (`services.restic.backups`) nor the cron job left its marker, and that UPower's settings read
+`CriticalPowerAction=PowerOff` and `PercentageAction=5`; its strict phase gets the strict verdict and the canary scan.
 `activate`'s own `decoy-down` phase is the flow cells' to judge.
 
 The power-off cell (`kexec-flow-p1`, marked `off` in `cells.json`) has no
