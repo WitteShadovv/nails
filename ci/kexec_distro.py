@@ -21,6 +21,15 @@ password failing and the hidden one working for the operator's account,
 systemd-shutdown runs it), and QEMU ends by the hidden system's
 power-off.
 
+The Ubuntu cells also make the clone refuse a running snapd first, and
+judge AppArmor, the network netplan configures and the decoy's SSH host
+key in the copy. The Secure Boot cell boots OVMF with Microsoft's keys, so
+the decoy runs in lockdown and the hidden system on the decoy's own
+kernel. Two cells end in a refusal of ``activate`` instead, the decoy
+staying up: the upgrade cell (the decoy restarted into a newer kernel the
+copy has no modules for, ``kernel-modules``) and the LOAD_KEXEC cell
+(``load-kexec``, EN-3).
+
 Usage: ``python3 -m ci.kexec_distro run <cell> --bin <dir> --work <dir>``,
 where ``<dir>`` holds ``nails-kexec`` and ``nails-init``.
 """
@@ -38,14 +47,62 @@ import threading
 import time
 from pathlib import Path
 
-#: Each cell's image and its kernel package (a kernel with the NVMe driver
-#: as a module: the cloud flavours build it in, which ``activate`` refuses).
-DISTROS = {
+#: Each cell's image, the packages it adds, and what makes it differ:
+#: ``secure_boot`` (OVMF with Microsoft's keys and Secure Boot on, so the
+#: kernel runs in lockdown and the hidden system boots the decoy's own
+#: running kernel), ``ubuntu`` (AppArmor and netplan judged too),
+#: ``upgrade`` (run after the clone, then a restart into the decoy's new
+#: kernel), ``setup`` (run after the clone) and ``refuse`` (the refusal
+#: ``activate`` must end with, the decoy staying up). The Ubuntu images and
+#: Debian's generic one carry the generic kernel, with the NVMe driver as a
+#: module (the cloud flavours build it in, which ``activate`` refuses).
+#: kexec-tools is installed to show that it loads nothing at shutdown on
+#: these releases (EN-3): its LOAD_KEXEC option is gone since 2.0.28, whose
+#: postinst deletes it, and the package ships no unit.
+UBUNTU_PACKAGES = "cryptsetup perl kexec-tools"
+NOBLE = "https://cloud-images.ubuntu.com/noble/current/noble-server-cloudimg-amd64.img"
+RESOLUTE = (
+    "https://cloud-images.ubuntu.com/resolute/current/"
+    "resolute-server-cloudimg-amd64.img"
+)
+DISTROS: dict[str, dict[str, object]] = {
     "kexec-clone-d13": {
         "image": "https://cloud.debian.org/images/cloud/trixie/latest/debian-13-generic-amd64.qcow2",
         "packages": "cryptsetup perl",
     },
+    "kexec-clone-u2404": {"image": NOBLE, "packages": UBUNTU_PACKAGES, "ubuntu": True},
+    "kexec-clone-u2604": {"image": RESOLUTE, "packages": UBUNTU_PACKAGES, "ubuntu": True},
+    "kexec-clone-u2604-sb": {
+        "image": RESOLUTE,
+        "packages": UBUNTU_PACKAGES,
+        "ubuntu": True,
+        "secure_boot": True,
+    },
+    # The decoy's kernel is updated after the clone (Ubuntu 24.04's HWE
+    # kernel, a newer release), and the decoy restarts into it: in lockdown
+    # the hidden system must boot that kernel, and the copy has no modules
+    # for it.
+    "kexec-clone-u2404-upgrade": {
+        "image": NOBLE,
+        "packages": UBUNTU_PACKAGES,
+        "ubuntu": True,
+        "secure_boot": True,
+        "upgrade": "apt-get -q install -y linux-generic-hwe-24.04",
+        "refuse": "kernel-modules",
+    },
+    # EN-3: an old kexec-tools' LOAD_KEXEC=true would load a kernel of its
+    # own at shutdown; activate refuses it.
+    "kexec-clone-u2604-load-kexec": {
+        "image": RESOLUTE,
+        "packages": UBUNTU_PACKAGES,
+        "ubuntu": True,
+        "setup": "echo LOAD_KEXEC=true >> /etc/default/kexec",
+        "refuse": "load-kexec",
+    },
 }
+
+#: The keys a cell may have.
+SPEC_KEYS = {"image", "packages", "ubuntu", "secure_boot", "upgrade", "setup", "refuse"}
 
 OVMF = Path("/usr/share/OVMF")
 DECOY_PASSWORD = "decoy-pw-1"
@@ -72,6 +129,17 @@ check() {
   perl -e '@f = split /:/, `getent shadow op`;
     print crypt($ARGV[0], $f[1]) eq $f[1] ? "yes" : "no"' "$1"
 }
+out release=$(uname -r)
+out lockdown=$(sed -n 's/.*\[\(.*\)\].*/\1/p' /sys/kernel/security/lockdown)
+out apparmor=$(cat /sys/module/apparmor/parameters/enabled 2>/dev/null)
+out hostkey=$(sha256sum < /etc/ssh/ssh_host_ed25519_key.pub | cut -c1-16)
+# netplan's configuration, rendered at boot, brings the copied interface up.
+if [ -n "$(ls /run/systemd/network/*netplan* 2>/dev/null)" ] &&
+  timeout 120 /usr/lib/systemd/systemd-networkd-wait-online -o routable; then
+  out network=yes
+else
+  out network=no
+fi
 out decoy-password=$(check DECOY)
 out hidden-password=$(check HIDDEN)
 out end
@@ -103,8 +171,9 @@ def run(args: list[str], **kw: object) -> subprocess.CompletedProcess[str]:
 class VM:
     """One QEMU machine: the decoy disk, the second disk, its serial lines."""
 
-    def __init__(self, work: Path, image: Path) -> None:
+    def __init__(self, work: Path, image: Path, secure_boot: bool = False) -> None:
         self.work = work
+        self.secure_boot = secure_boot
         self.key = work / "id"
         self.disk0 = work / "decoy.qcow2"
         self.disk1 = work / "data.qcow2"
@@ -130,7 +199,9 @@ class VM:
             ]
         )
         run(["qemu-img", "create", "-q", "-f", "qcow2", str(self.disk1), "12G"])
-        shutil.copy(OVMF / "OVMF_VARS_4M.fd", self.vars)
+        # With Secure Boot, the store with Microsoft's keys enrolled.
+        store = "OVMF_VARS_4M.ms.fd" if secure_boot else "OVMF_VARS_4M.fd"
+        shutil.copy(OVMF / store, self.vars)
         self.vars.chmod(0o644)
         seed = work / "seed"
         seed.mkdir()
@@ -163,7 +234,7 @@ class VM:
         args = [
             "qemu-system-x86_64",
             "-machine",
-            "q35,accel=kvm",
+            "q35,smm=on,accel=kvm" if self.secure_boot else "q35,accel=kvm",
             "-cpu",
             "host",
             "-m",
@@ -171,7 +242,7 @@ class VM:
             "-smp",
             "2",
             "-drive",
-            f"if=pflash,format=raw,unit=0,readonly=on,file={OVMF / 'OVMF_CODE_4M.fd'}",
+            f"if=pflash,format=raw,unit=0,readonly=on,file={OVMF / self.code}",
             "-drive",
             f"if=pflash,format=raw,unit=1,file={self.vars}",
             "-chardev",
@@ -197,6 +268,8 @@ class VM:
             "-device",
             "virtio-blk-pci,drive=d1,serial=DATA1",
         ]
+        if self.secure_boot:
+            args += ["-global", "driver=cfi.pflash01,property=secure,value=on"]
         self.proc = subprocess.Popen(
             args, stdout=open(self.work / "qemu.log", "wb"), stderr=subprocess.STDOUT
         )
@@ -208,6 +281,12 @@ class VM:
             except OSError:
                 time.sleep(0.05)
         threading.Thread(target=self._read, args=(sock,), daemon=True).start()
+
+    @property
+    def code(self) -> str:
+        """The firmware: the build that enforces Secure Boot (it needs SMM)
+        or the plain one."""
+        return "OVMF_CODE_4M.secboot.fd" if self.secure_boot else "OVMF_CODE_4M.fd"
 
     def _read(self, sock: socket.socket) -> None:
         partial = ""
@@ -317,7 +396,33 @@ def probe_results(lines: list[str]) -> dict[str, list[str]]:
     return found
 
 
-def verdict(found: dict[str, list[str]]) -> list[str]:
+def wants(spec: dict[str, object], decoy: dict[str, str]) -> dict[str, str]:
+    """What a cell wants of the probe beyond :func:`verdict`'s own, by the
+    decoy's ``hostkey`` and running ``release``: the decoy's SSH host key
+    always (cloud-init does not run again in the copy), AppArmor on and the
+    network up on Ubuntu, and under Secure Boot lockdown and the decoy's
+    own kernel."""
+    out = {"hostkey": decoy["hostkey"]}
+    if spec.get("ubuntu"):
+        out |= {"apparmor": "Y", "network": "yes"}
+    if spec.get("secure_boot"):
+        out |= {"lockdown": "integrity", "release": decoy["release"]}
+    return out
+
+
+def refusal_wrong(output: str, refusal: str) -> list[str]:
+    """What a refusal cell's ``activate`` output fails on: it must name
+    ``refusal`` and end with a status other than 0."""
+    wrong = []
+    if f"({refusal})" not in output:
+        wrong.append(f"no refusal ({refusal})")
+    ended = re.findall(r"^activate-ended=(\d+)$", output, re.M)
+    if not ended or ended[-1] == "0":
+        wrong.append(f"activate-ended={ended} (want a failure)")
+    return wrong
+
+
+def verdict(found: dict[str, list[str]], extra: dict[str, str] | None = None) -> list[str]:
     """What the probe's results fail on: empty when the cell passes."""
     want = {
         "state": "running",
@@ -327,6 +432,7 @@ def verdict(found: dict[str, list[str]]) -> list[str]:
         "decoy-password": "no",
         "hidden-password": "yes",
         "root-dm": "yes",
+        **(extra or {}),
     }
     wrong = [
         f"{key}={found.get(key)} (want {value})"
@@ -349,7 +455,7 @@ def cell(name: str, bins: Path, work: Path) -> None:
         spec["image"],
         run(["sha256sum", str(image)], capture_output=True).stdout.split()[0],
     )
-    vm = VM(work, image)
+    vm = VM(work, image, bool(spec.get("secure_boot")))
     vm.start()
     vm.wait_ssh(900)
     vm.must("cloud-init status --wait || true", 1200)
@@ -358,6 +464,8 @@ def cell(name: str, bins: Path, work: Path) -> None:
         f"apt-get -q install -y {spec['packages']}",
         1800,
     )
+    if spec.get("secure_boot"):
+        vm.must("grep -q '\\[integrity\\]' /sys/kernel/security/lockdown")
     # A decoy as NAILS asks for one: a journal in RAM only, no syslog daemon
     # (docs/decoy-requirements.md), set before the volume is made.
     vm.must(
@@ -382,6 +490,14 @@ def cell(name: str, bins: Path, work: Path) -> None:
     )
     for program in ("nails-kexec", "nails-init"):
         vm.put((bins / program).read_bytes(), f"{MNT}/{program}")
+    if spec.get("ubuntu"):
+        # A running snapd holds its state: the clone refuses and names the
+        # way to stop it, then copies once it is stopped.
+        vm.must("systemctl start snapd.service")
+        busy = vm.ssh(f"cd / && {MNT}/nails-kexec init --clone", 300, stdin="")
+        if busy.returncode == 0 or "(clone-busy)" not in busy.stdout + busy.stderr:
+            raise CellFailed(f"the clone did not refuse a running snapd: {busy}")
+        vm.must("systemctl stop snapd.socket snapd.service")
     vm.must(
         f"cd / && {MNT}/nails-kexec init --clone",
         1800,
@@ -398,6 +514,27 @@ def cell(name: str, bins: Path, work: Path) -> None:
         f"touch {MNT}/etc/cell-marker; sync",
         stdin=UNIT,
     )
+    if spec.get("setup"):
+        vm.must(str(spec["setup"]))
+    if spec.get("upgrade"):
+        before = vm.must("uname -r").strip()
+        vm.must("export DEBIAN_FRONTEND=noninteractive; " + str(spec["upgrade"]), 1800)
+        restart(vm, before)
+        mount = (
+            "set -e; cryptsetup open --key-file /root/key "
+            "$(lsblk -dnpo NAME,SERIAL | awk '$2==\"DATA1\"{print $1}') data; "
+            f"cryptsetup refresh --disable-keyring --key-file /root/key data; mount /dev/mapper/data {MNT}"
+        )
+        vm.must(mount)
+    decoy = {
+        "release": vm.must("uname -r").strip(),
+        "hostkey": vm.must(
+            "sha256sum < /etc/ssh/ssh_host_ed25519_key.pub | cut -c1-16"
+        ).strip(),
+    }
+    if spec.get("refuse"):
+        refused(vm, str(spec["refuse"]), work)
+        return
     started = len(vm.lines)
     vm.ssh(
         "nohup sh -c 'echo yes | systemd-run --scope --quiet "
@@ -421,7 +558,40 @@ def cell(name: str, bins: Path, work: Path) -> None:
     found = probe_results(vm.lines[started:])
     (work / "probe.json").write_text(json.dumps(found, indent=1))
     log("probe", json.dumps(found))
-    wrong = verdict(found)
+    wrong = verdict(found, wants(spec, decoy))
+    if wrong:
+        raise CellFailed("; ".join(wrong))
+
+
+def restart(vm: VM, before: str) -> None:
+    """Restart the decoy and wait until it runs a kernel other than
+    ``before``."""
+    vm.ssh("nohup sh -c 'sleep 2; systemctl reboot' > /dev/null 2>&1 &", timeout=60)
+    end = time.time() + 900
+    while time.time() < end:
+        time.sleep(10)
+        try:
+            now = vm.ssh("uname -r", timeout=20)
+        except subprocess.TimeoutExpired:
+            continue
+        if now.returncode == 0 and now.stdout.strip() not in ("", before):
+            log("restarted into", now.stdout.strip())
+            return
+    raise CellFailed(f"the decoy did not restart into a kernel other than {before}")
+
+
+def refused(vm: VM, refusal: str, work: Path) -> None:
+    """``activate`` must refuse with ``refusal`` and the decoy stay up."""
+    done = vm.ssh(
+        "echo yes | systemd-run --scope --quiet "
+        f"{MNT}/usr/local/sbin/nails-kexec activate 2>&1; echo activate-ended=$?",
+        timeout=600,
+    )
+    (work / "activate.log").write_text(done.stdout)
+    log("activate", done.stdout.strip())
+    wrong = refusal_wrong(done.stdout, refusal)
+    if vm.wait_exit(1) is not None or vm.ssh("true", timeout=30).returncode != 0:
+        wrong.append("the decoy did not stay up")
     if wrong:
         raise CellFailed("; ".join(wrong))
 

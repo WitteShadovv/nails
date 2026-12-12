@@ -267,6 +267,18 @@ does nothing.
   unit, its root on device-mapper, the decoy's password failing and the new one
   working, `/opt` empty and the hook executable at its path, then powers off.
   It has no strict oracle on the decoy disk yet.
+- The Ubuntu cells in the same file: `kexec-clone-u2404` and
+  `kexec-clone-u2604` as the Debian one, plus a clone refused while snapd runs,
+  AppArmor on, the network netplan configures up and the decoy's SSH host key
+  kept in the copy; `kexec-clone-u2604-sb` with Secure Boot on (OVMF with
+  Microsoft's keys), where the decoy runs in lockdown and the copy runs on the
+  decoy's own kernel; `kexec-clone-u2404-upgrade`, where the decoy restarts
+  into a newer kernel after the clone and `activate` refuses (`kernel-modules`);
+  and `kexec-clone-u2604-load-kexec`, where `LOAD_KEXEC=true` in
+  `/etc/default/kexec` is refused (`load-kexec`). kexec-tools on Debian 13 and
+  Ubuntu 24.04 and 26.04 has no LOAD_KEXEC any more (its postinst deletes the
+  line) and ships no unit, so it loads nothing at shutdown; the refusal stays
+  for older packages.
 - `nails-kexec/tests/boot_mounts.rs`: how `activate` reads the decoy's `/boot`
   under lockdown on real mounts (kernel lane), and an idle autofs that must not
   fire (real root, CI's `privileged-mounts` job).

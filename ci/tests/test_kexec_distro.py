@@ -54,6 +54,45 @@ class ProbeTest(unittest.TestCase):
         wrong = kexec_distro.verdict(kexec_distro.probe_results(lines))
         self.assertIn("failed unit foo.service", wrong)
 
+    def test_a_cell_adds_its_own_wants(self) -> None:
+        extra = {"hostkey": "abc", "lockdown": "integrity"}
+        lines = [*GOOD, "PROBE hostkey=abc", "PROBE lockdown=none"]
+        wrong = kexec_distro.verdict(kexec_distro.probe_results(lines), extra)
+        self.assertEqual(wrong, ["lockdown=['none'] (want integrity)"])
+
+    def test_the_wants_follow_the_cell(self) -> None:
+        decoy = {"hostkey": "k", "release": "7.0.0-44-generic"}
+        plain = kexec_distro.wants(kexec_distro.DISTROS["kexec-clone-d13"], decoy)
+        self.assertEqual(plain, {"hostkey": "k"})
+        ubuntu = kexec_distro.wants(kexec_distro.DISTROS["kexec-clone-u2604"], decoy)
+        self.assertEqual(ubuntu, {"hostkey": "k", "apparmor": "Y", "network": "yes"})
+        sb = kexec_distro.wants(kexec_distro.DISTROS["kexec-clone-u2604-sb"], decoy)
+        self.assertEqual(sb["lockdown"], "integrity")
+        self.assertEqual(sb["release"], "7.0.0-44-generic")
+
+    def test_a_refusal_cell_wants_its_refusal_and_a_failed_activate(self) -> None:
+        good = "a line\nthe volume's system has no modules (kernel-modules)\nactivate-ended=1\n"
+        self.assertEqual(kexec_distro.refusal_wrong(good, "kernel-modules"), [])
+        for text in [
+            good.replace("kernel-modules", "kernel-none"),
+            good.replace("activate-ended=1", "activate-ended=0"),
+            good.replace("activate-ended=1\n", ""),
+        ]:
+            self.assertTrue(kexec_distro.refusal_wrong(text, "kernel-modules"), text)
+
+    def test_the_ubuntu_cells(self) -> None:
+        cells = kexec_distro.DISTROS
+        for name in ["kexec-clone-u2404", "kexec-clone-u2604", "kexec-clone-u2604-sb"]:
+            self.assertNotIn("refuse", cells[name], name)
+        self.assertTrue(cells["kexec-clone-u2604-sb"]["secure_boot"])
+        upgrade = cells["kexec-clone-u2404-upgrade"]
+        self.assertEqual(upgrade["refuse"], "kernel-modules")
+        self.assertTrue(upgrade["secure_boot"], "only lockdown boots the decoy's kernel")
+        self.assertIn("linux-generic-hwe-24.04", upgrade["upgrade"])
+        self.assertEqual(cells["kexec-clone-u2604-load-kexec"]["refuse"], "load-kexec")
+        for name, spec in cells.items():
+            self.assertLessEqual(set(spec), kexec_distro.SPEC_KEYS, name)
+
     def test_every_cell_is_in_the_lane(self) -> None:
         from ci import kexec
 
