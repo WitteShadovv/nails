@@ -63,3 +63,11 @@ fn a_bare_sysfs_enters_and_an_unreadable_one_refuses() {
     std::fs::create_dir_all(dir.path().join("class/dmi/id/bios_vendor")).expect("a directory");
     assert_eq!(check(dir.path()).expect_err("refused").id, "unreadable");
 }
+
+#[test]
+fn an_unreadable_smbios_table_list_refuses() {
+    let dir = tempfile::tempdir().expect("a directory");
+    std::fs::create_dir_all(dir.path().join("firmware/dmi")).expect("mkdir");
+    std::fs::write(dir.path().join("firmware/dmi/entries"), "").expect("a file, not a directory");
+    assert_eq!(check(dir.path()).expect_err("refused").id, "unreadable");
+}
