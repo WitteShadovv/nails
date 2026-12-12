@@ -3,6 +3,7 @@
 
 use super::*;
 use std::os::unix::fs::PermissionsExt;
+use std::process::Command;
 
 fn source() -> Source {
     Source::parse("/etc/nixos#laptop").unwrap()
@@ -47,39 +48,13 @@ fn the_wrapper_flake_is_the_template_with_the_source_filled_in() {
     assert!(text.contains("inputs.operator.url = \"path:/etc/nixos\";"), "{text}");
     assert!(text.contains("operator.nixosConfigurations.\"laptop\".extendModules"), "{text}");
     assert!(text.contains("modules = [ ./module.nix ];"), "{text}");
+    assert!(text.contains("optionsOn = import ./check.nix configuration;"), "{text}");
     assert!(!text.contains('@'), "every placeholder filled: {text}");
     assert_eq!(text, FLAKE.replace("@DIR@", "/etc/nixos").replace("@NAME@", "laptop"));
 }
 
-#[test]
-fn the_module_forces_every_setting_the_check_reads() {
-    for forced in [
-        "grub.enable = lib.mkForce false;",
-        "systemd-boot.enable = lib.mkForce false;",
-        "generic-extlinux-compatible.enable = lib.mkForce false;",
-        "initrd.enable = lib.mkForce false;",
-        "etc.overlay.enable = lib.mkForce false;",
-        "nixos-init.enable = lib.mkForce false;",
-        "fileSystems = lib.mkOverride 0 {",
-        "swapDevices = lib.mkOverride 0 [ ];",
-        "systemd.user.units.\"timers.target\".enable = lib.mkForce false;",
-    ] {
-        assert!(MODULE.contains(forced), "{forced}");
-    }
-    for read in ["boot.initrd.enable", "system.etc.overlay.enable", "system.nixos-init.enable"] {
-        assert!(FLAKE.contains(&format!("\"{read}\" = config.{read};")), "{read}");
-    }
-    for row in [
-        "\"fileSystems\" =",
-        "\"swapDevices\" = config.swapDevices != [ ];",
-        "\"specialisation\" = config.specialisation != { };",
-        "\"system.build.installBootLoader\" =",
-        "\"systemd.shutdown\" =",
-        "\"systemd.user.units.timers.target\" =",
-    ] {
-        assert!(FLAKE.contains(row), "{row}");
-    }
-}
+// The module and the check are evaluated against real configurations by the
+// flake check `kexec-init-check` (nix/kexec-tests/init-check.nix).
 
 #[test]
 fn only_an_empty_list_that_ends_passes_the_check() {
@@ -181,6 +156,7 @@ fn writing_the_wrapper_makes_its_directory_and_the_state_directories() {
     let wrapper = root.join(WRAPPER);
     assert_eq!(std::fs::read_to_string(wrapper.join("flake.nix")).unwrap(), flake(&source()));
     assert_eq!(std::fs::read_to_string(wrapper.join("module.nix")).unwrap(), MODULE);
+    assert_eq!(std::fs::read_to_string(wrapper.join("check.nix")).unwrap(), CHECK);
     for (_, path) in nix.env() {
         assert!(path.is_dir(), "{}", path.display());
     }
@@ -233,8 +209,9 @@ fn install_from_the_installed_copy_keeps_it() {
 }
 
 /// A volume, this program and nails-init on it, and a fake `nix` that logs
-/// its working directory, environment and arguments, then answers `eval`
-/// with `eval_out` and `build` with a store path.
+/// its working directory, the names of its environment and its arguments,
+/// then answers `eval` with `eval_out` (or fails, for `FAIL`) and `build`
+/// with a store path.
 struct Fake {
     _dir: tempfile::TempDir,
     root: PathBuf,
@@ -256,9 +233,9 @@ fn fake(eval_out: &str, with_init: bool) -> Fake {
     let log = dir.path().join("log");
     let script = format!(
         "#!/bin/sh\n\
-         {{ echo \"cwd=$(pwd)\"; env | sort; echo \"args=$*\"; }} >> {log}\n\
+         {{ echo \"cwd=$(pwd)\"; env | sed 's/^/env:/'; echo \"args=$*\"; }} >> {log}\n\
          case \" $* \" in\n\
-         *\" eval \"*) printf '{eval_out}' ;;\n\
+         *\" eval \"*) [ '{eval_out}' = FAIL ] && exit 1; printf '{eval_out}' ;;\n\
          *\" build \"*) touch result; echo /nix/store/0123abcd-nixos-system-x ;;\n\
          esac\n",
         log = log.display()
@@ -269,14 +246,39 @@ fn fake(eval_out: &str, with_init: bool) -> Fake {
     Fake { _dir: dir, root, bin, log }
 }
 
+/// Marks a command as started without access times.
+fn mark(command: &mut Command) {
+    command.env("ISOLATED", "1");
+}
+
 impl Fake {
+    /// A system whose volume is this fake's, where every step passes.
+    fn system(&self) -> System {
+        let root = self.root.clone();
+        let volume = move |_: &Path| {
+            Ok(crate::volume::Volume {
+                root: root.clone(),
+                dev: nails_fence::sysfs::DevNum::from_raw(0),
+            })
+        };
+        System {
+            harden: Box::new(|| Ok(())),
+            may_isolate: Box::new(|| true),
+            volume: Box::new(volume),
+            crypt_only: Box::new(|_| Ok(())),
+            isolate: mark,
+            path: Some(OsString::from(format!(
+                "{}:{}",
+                self.bin.display(),
+                std::env::var("PATH").unwrap_or_default()
+            ))),
+        }
+    }
+    fn run_on(&self, sys: &System) -> Result<(), Refusal> {
+        init_with(sys, &self.root.join("nails-kexec"), "/etc/nixos#laptop")
+    }
     fn run(&self) -> Result<(), Refusal> {
-        let path = Some(OsString::from(format!(
-            "{}:{}",
-            self.bin.display(),
-            std::env::var("PATH").unwrap_or_default()
-        )));
-        init_on(&self.root, &self.root.join("nails-kexec"), &source(), path)
+        self.run_on(&self.system())
     }
     fn log(&self) -> String {
         std::fs::read_to_string(&self.log).unwrap_or_default()
@@ -295,14 +297,37 @@ fn init_runs_nix_in_the_volume_with_only_the_volume_paths() {
             assert_eq!(cwd, root);
         }
     }
+    // Only these variables, and those the shell sets itself.
+    let allowed = [
+        "HOME",
+        "XDG_CACHE_HOME",
+        "XDG_CONFIG_HOME",
+        "XDG_DATA_HOME",
+        "XDG_STATE_HOME",
+        "TMPDIR",
+        "NIX_CONF_DIR",
+        "NIX_STATE_DIR",
+        "PATH",
+        "ISOLATED",
+        "PWD",
+        "OLDPWD",
+        "SHLVL",
+        "_",
+    ];
+    for line in log.lines().filter_map(|line| line.strip_prefix("env:")) {
+        let name = line.split('=').next().unwrap();
+        assert!(allowed.contains(&name), "{name} reached nix");
+    }
     for set in [
-        format!("NIX_STATE_DIR={root}/nix/var/nix"),
-        format!("NIX_CONF_DIR={root}/etc/nails/init-state/conf"),
-        format!("HOME={root}/etc/nails/init-state/home"),
-        format!("TMPDIR={root}/etc/nails/init-state/tmp"),
+        format!("env:NIX_STATE_DIR={root}/nix/var/nix"),
+        format!("env:NIX_CONF_DIR={root}/etc/nails/init-state/conf"),
+        format!("env:HOME={root}/etc/nails/init-state/home"),
+        format!("env:TMPDIR={root}/etc/nails/init-state/tmp"),
     ] {
         assert!(log.contains(&set), "{set}: {log}");
     }
+    // Both runs started without access times.
+    assert_eq!(log.matches("env:ISOLATED=1").count(), 2, "{log}");
     assert!(log.contains("--no-link"), "{log}");
     assert!(log.find(" eval ").unwrap() < log.find(" build ").unwrap(), "{log}");
     // The volume's settings empty.
@@ -319,9 +344,58 @@ fn init_refuses_before_any_nix_run_without_the_init_program() {
 }
 
 #[test]
-fn init_does_not_build_when_a_setting_is_on() {
-    let f = fake("boot.loader.grub.enable\\nend\\n", true);
-    assert_eq!(f.run().unwrap_err().id, "init-option");
-    assert!(!f.log().contains(" build "), "{}", f.log());
-    assert!(!f.root.join(SBIN).exists());
+fn init_does_not_build_when_a_setting_is_on_or_the_check_fails() {
+    for out in ["boot.loader.grub.enable\\nend\\n", "FAIL"] {
+        let f = fake(out, true);
+        assert_eq!(f.run().unwrap_err().id, "init-option", "{out}");
+        assert!(!f.log().contains(" build "), "{}", f.log());
+        assert!(!f.root.join(SBIN).exists());
+    }
+}
+
+#[test]
+fn init_refuses_in_a_user_namespace_of_its_own_before_reading_the_volume() {
+    let f = fake("end\\n", true);
+    let mut sys = f.system();
+    sys.may_isolate = Box::new(|| false);
+    sys.volume = Box::new(|_| panic!("the volume read"));
+    assert_eq!(f.run_on(&sys).unwrap_err().id, "init-namespace");
+    assert_eq!(f.log(), "");
+}
+
+#[test]
+fn init_refuses_a_volume_that_is_not_dm_crypt_before_any_nix_run() {
+    let f = fake("end\\n", true);
+    let mut sys = f.system();
+    sys.crypt_only = Box::new(|_| Err(Refusal::new("stack-not-crypt", "plain")));
+    assert_eq!(f.run_on(&sys).unwrap_err().id, "stack-not-crypt");
+    assert_eq!(f.log(), "");
+    assert!(!f.root.join(WRAPPER).exists());
+}
+
+#[test]
+fn init_hardens_first_and_refuses_when_it_cannot() {
+    let f = fake("end\\n", true);
+    let mut sys = f.system();
+    sys.harden = Box::new(|| Err(io::Error::from(io::ErrorKind::PermissionDenied)));
+    sys.may_isolate = Box::new(|| panic!("a step after the hardening"));
+    assert_eq!(f.run_on(&sys).unwrap_err().id, "memory");
+    assert!(System::real().path == std::env::var_os("PATH"));
+}
+
+#[test]
+fn the_real_init_turns_core_files_off_first() {
+    let output = crate::tests_child::child("init_nixos::tests::child_inits", "");
+    assert!(output.status.success(), "{output:?}");
+}
+
+#[test]
+#[ignore = "the_real_init_turns_core_files_off_first runs it in a child"]
+fn child_inits() {
+    if crate::tests_child::is_child() {
+        let refused = init(Path::new("/nonexistent/nails-kexec"), "/etc/nixos#laptop");
+        assert!(refused.is_err());
+        let core = rustix::process::getrlimit(rustix::process::Resource::Core);
+        assert_eq!((core.current, core.maximum), (Some(0), Some(0)));
+    }
 }

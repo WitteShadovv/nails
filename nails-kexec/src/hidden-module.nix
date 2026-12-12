@@ -14,8 +14,11 @@
 # every setting that configuration may make otherwise is forced. The file
 # systems are replaced as a whole: any other mount of the configuration (a
 # /boot or a /home of the decoy's) would be a decoy disk, which the fence
-# denies. After the evaluation, `init` refuses unless every boot loader the
-# configuration knows, the initrd, the etc overlay and nixos-init are off.
+# denies. After the evaluation, `init` reads the result (init-check.nix) and
+# refuses unless every boot loader the configuration knows, the initrd, the
+# etc overlay and nixos-init are off, the file systems are this root alone,
+# there is no swap and no specialisation, the boot loader program is the
+# default, and the hook and the timers' mask are as set here.
 { lib, ... }:
 {
   boot = {
