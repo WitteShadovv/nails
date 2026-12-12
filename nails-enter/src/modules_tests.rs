@@ -523,3 +523,79 @@ fn a_session_of_the_lanes_first_cell_resolves_on_both_kernels() {
         assert_eq!(paths.len(), names.len(), "each module once");
     }
 }
+
+/// The chain of a Debian disk: the port and `virtio_pci` built into the
+/// running kernel, `virtio_scsi` and `sd_mod` loaded.
+fn debian_chain() -> Vec<(String, bool)> {
+    [("pcieportdrv", false), ("virtio_pci", false), ("virtio_scsi", true), ("sd_mod", true)]
+        .map(|(name, required)| (name.to_string(), required))
+        .to_vec()
+}
+
+#[test]
+fn a_kernel_without_a_built_in_bus_driver_is_refused() {
+    let dep = "kernel/virtio_scsi.ko:\nkernel/sd_mod.ko:\n";
+    let index = Index::parse(dep, "", "", "", b"").expect("an index");
+    let refused = index.disk_drivers(&debian_chain()).expect_err("refused");
+    assert_eq!(refused.id, "disk-driver");
+    assert!(refused.to_string().contains("no driver for virtio_pci"), "{refused}");
+}
+
+#[test]
+fn a_kernel_with_the_bus_driver_built_in_or_as_a_module_passes() {
+    let dep = "kernel/virtio_scsi.ko:\nkernel/sd_mod.ko:\n";
+    let builtin = "kernel/drivers/virtio/virtio_pci.ko\n";
+    let index = Index::parse(dep, "", "", builtin, b"").expect("an index");
+    index.disk_drivers(&debian_chain()).expect("built in");
+    assert_eq!(
+        index.closure(&debian_chain()).expect("closed"),
+        ["kernel/virtio_scsi.ko", "kernel/sd_mod.ko"]
+    );
+    let dep = "kernel/virtio_pci.ko:\nkernel/virtio_scsi.ko:\nkernel/sd_mod.ko:\n";
+    let index = Index::parse(dep, "", "", "", b"").expect("an index");
+    index.disk_drivers(&debian_chain()).expect("a module");
+    let paths = index.closure(&debian_chain()).expect("closed");
+    assert_eq!(paths[0], "kernel/virtio_pci.ko");
+}
+
+#[test]
+fn a_real_index_resolves_the_port_driver_chain() {
+    for name in ["nixos-6.12", "nixos-7.2"] {
+        let index = kernel(name);
+        let needs = chain();
+        index.disk_drivers(&needs[..1]).expect("pcieportdrv is never a module");
+        assert!(index.lookup("pcieportdrv").is_none(), "{name}");
+    }
+}
+
+/// A name met twice is required when either entry is loadable. Both are
+/// the same entry on a real sysfs (a disk behind a PCIe switch meets
+/// `pcieportdrv` two or three times); a second, loadable entry of the same
+/// name pins the merge.
+#[test]
+fn a_module_twice_on_the_chain_is_required_if_either_is_loadable() {
+    let dir = sysfs();
+    let root = dir.path();
+    let devices = root.join("devices");
+    let other = root.join("other/pcieportdrv");
+    std::fs::create_dir_all(&other).expect("mkdir");
+    std::fs::write(other.join("initstate"), "live\n").expect("write");
+    let driver = root.join("bus/drivers/port2");
+    std::fs::create_dir_all(&driver).expect("mkdir");
+    symlink(&other, driver.join("module")).expect("symlink");
+    let port = devices.join("pci0000:00/0000:00:04.0");
+    std::fs::remove_file(port.join("driver")).expect("unlink");
+    symlink(&driver, port.join("driver")).expect("symlink");
+    let disk = devices.join("pci0000:00/0000:00:04.0/virtio1/block/vda");
+    let found = disk_chain(&devices, &disk).expect("a chain");
+    assert_eq!(found, [("pcieportdrv".to_string(), true), ("virtio_blk".to_string(), true)]);
+}
+
+#[test]
+fn a_dangling_module_link_is_an_error() {
+    let dir = sysfs();
+    let devices = dir.path().join("devices");
+    std::fs::remove_dir_all(dir.path().join("module/pcieportdrv")).expect("rm");
+    let disk = devices.join("pci0000:00/0000:00:04.0/virtio1/block/vda");
+    assert!(disk_chain(&devices, &disk).is_err());
+}
