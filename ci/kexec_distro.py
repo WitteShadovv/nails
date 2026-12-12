@@ -374,13 +374,19 @@ def cell(name: str, bins: Path, work: Path) -> None:
     vm.must("cloud-init status --wait || true", 1200)
     vm.must(spec["install"], 1800)
     vm.must("uname -a; findmnt -no SOURCE,FSTYPE,OPTIONS /; findmnt -rn -o TARGET,FSTYPE")
-    # A decoy as NAILS asks for one: a journal in RAM only, no syslog daemon
+    # A decoy as NAILS asks for one: a journal in RAM only, no syslog daemon,
+    # no core dumps or disk swap
     # (docs/decoy-requirements.md), set before the volume is made.
     vm.must(
         "set -e; mkdir -p /etc/systemd/journald.conf.d; "
         "printf '[Journal]\\nStorage=volatile\\n' "
         "> /etc/systemd/journald.conf.d/50-volatile.conf; "
         "systemctl restart systemd-journald; rm -rf /var/log/journal; "
+        # No core dumps and no disk swap (Arch's image has /swap/swapfile).
+        "mkdir -p /etc/systemd/coredump.conf.d; "
+        "printf '[Coredump]\\nStorage=none\\nProcessSizeMax=0\\n' "
+        "> /etc/systemd/coredump.conf.d/50-discard.conf; "
+        "swapoff -a; sed -i '/\\sswap\\s/d' /etc/fstab; "
         "! systemctl is-active --quiet rsyslog syslog-ng"
     )
     vm.must(
