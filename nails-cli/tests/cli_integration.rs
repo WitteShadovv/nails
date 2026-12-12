@@ -924,11 +924,40 @@ fn test_activate_dry_run_is_a_thin_alias_for_check() {
         check.status.code(),
         "dry-run and check must share an exit code"
     );
-    assert_eq!(
-        String::from_utf8_lossy(&dry_run.stdout),
-        String::from_utf8_lossy(&check.stdout),
-        "dry-run and check must produce the same report"
+    let (dry_run, check) = (
+        String::from_utf8_lossy(&dry_run.stdout).into_owned(),
+        String::from_utf8_lossy(&check.stdout).into_owned(),
     );
+    assert!(
+        !report_shape(&check).is_empty(),
+        "the check printed no checks:\n{check}"
+    );
+    assert_eq!(
+        report_shape(&dry_run),
+        report_shape(&check),
+        "dry-run and check must run the same checks to the same verdict"
+    );
+}
+
+/// What a readiness report says, without the text a check reads from the
+/// live host: each check's status and name, and the verdict line. Two runs
+/// a moment apart on a shared machine can list other sessions' units in a
+/// check's detail (`/run/user/<uid>/systemd/...`), which says nothing about
+/// whether `activate --dry-run` is `check`.
+fn report_shape(report: &str) -> Vec<String> {
+    report
+        .lines()
+        .filter_map(|line| {
+            if let Some(rest) = line.strip_prefix("  [") {
+                let name = rest.split(':').next().unwrap_or(rest);
+                Some(format!("[{name}"))
+            } else if line.starts_with('[') {
+                Some(line.to_string())
+            } else {
+                None
+            }
+        })
+        .collect()
 }
 
 #[test]
@@ -1583,4 +1612,26 @@ fn test_colour_flag_and_environment_precedence() {
     ));
     // JSON on stdout is never painted.
     assert!(!has_ansi(&["verify", "--json", "--color", "always"], &[]));
+}
+
+#[test]
+fn report_shape_drops_host_detail_but_keeps_names_statuses_and_verdict() {
+    let one = "  NAILS Readiness Check\n  [PASS] swap: no swap\n  [FAIL] locate-database: \
+               cannot list /run/user/0/systemd/user\n      -> run with sudo\nAdd a line\n\
+               [FAIL] Not ready (1 passed, 1 failed)\n";
+    let other = one.replace(
+        "cannot list /run/user/0/systemd/user",
+        "cannot list /var/spool",
+    );
+    assert_eq!(report_shape(one), report_shape(&other));
+    assert_eq!(
+        report_shape(one),
+        [
+            "[PASS] swap",
+            "[FAIL] locate-database",
+            "[FAIL] Not ready (1 passed, 1 failed)"
+        ]
+    );
+    let flipped = one.replace("[PASS] swap", "[WARN] swap");
+    assert_ne!(report_shape(one), report_shape(&flipped));
 }
