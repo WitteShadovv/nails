@@ -77,6 +77,7 @@ pub mod finish;
 pub mod firmware;
 pub mod guard;
 pub mod init_nixos;
+pub mod journal;
 pub mod power;
 pub mod selinux;
 pub mod volume;
