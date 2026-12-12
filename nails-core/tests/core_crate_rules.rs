@@ -475,6 +475,8 @@ const NOT_PRINTED: &[&str] = &[
     // The power-off hook's path in the volume's system, written into the
     // configuration.
     "/etc/systemd/system-shutdown/nails-power-off",
+    // The same hook where upstream systemd-shutdown runs it.
+    "/usr/lib/systemd/system-shutdown/nails-power-off",
     // The file name of the init program beside this one, which is read.
     "nails-init",
     // The init program's path in the volume's system, compared with the

@@ -126,6 +126,20 @@ pub const MODULE_TREES: &str = "usr/lib/modules";
 /// The init of a Nix system profile, as the hidden system starts it.
 pub const PROFILE_INIT: &str = "/nix/var/nix/profiles/system/init";
 
+/// The power-off hook of a Nix profile's system: NixOS's systemd-shutdown
+/// runs the executables of `/etc/systemd/system-shutdown`.
+pub const PROFILE_HOOK: &str = "/etc/systemd/system-shutdown/nails-power-off";
+
+/// The power-off hook of any other system: upstream systemd-shutdown runs
+/// only `/usr/lib/systemd/system-shutdown` (systemd 257 on Debian 13), so a
+/// hook in `/etc` would never run there.
+pub const FHS_HOOK: &str = "/usr/lib/systemd/system-shutdown/nails-power-off";
+
+/// The power-off hook the system that `init` starts runs.
+pub fn hook_of(init: &str) -> &'static str {
+    if init == PROFILE_INIT { PROFILE_HOOK } else { FHS_HOOK }
+}
+
 /// The init a volume without a Nix profile starts: systemd itself, since
 /// only its systemd-shutdown runs the power-off hook. `/sbin/init` is not
 /// read: on another init a reboot in the session would reach the decoy.

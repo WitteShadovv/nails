@@ -28,9 +28,9 @@ use std::process::Child;
 /// Where the volume keeps nails-init, as nails-init reads it after the
 /// switch.
 pub const NAILS_INIT: &str = "/usr/local/sbin/nails-init";
-/// The hidden system's power-off hook. Its init is the one
-/// [`kernel::volume_kernel`] names.
-pub const HOOK: &str = "/etc/systemd/system-shutdown/nails-power-off";
+/// A NixOS hidden system's power-off hook; [`kernel::hook_of`] names each
+/// system's.
+pub const HOOK: &str = kernel::PROFILE_HOOK;
 
 /// Write a line to standard error, which may be gone once the shells are.
 pub fn say(text: &str) {
@@ -43,8 +43,12 @@ pub fn say(text: &str) {
 /// nails-init or power-off hook is not an executable file holding the
 /// bytes of the `init` this entry boots: nails-init compares them after the
 /// switch, and systemd-shutdown runs only an executable hook.
-pub fn check_hook(root: rustix::fd::BorrowedFd<'_>, init: &[u8]) -> Result<(), Refusal> {
-    for path in [NAILS_INIT, HOOK] {
+pub fn check_hook(
+    root: rustix::fd::BorrowedFd<'_>,
+    init: &[u8],
+    hook: &str,
+) -> Result<(), Refusal> {
+    for path in [NAILS_INIT, hook] {
         let same = (|| -> io::Result<bool> {
             if !kernel::executable(root, path)? {
                 return Ok(false);
@@ -508,7 +512,8 @@ fn enter(origin: &Path, wanted: Option<&str>) -> Result<Ended, Refusal> {
     check_drive(&sys, stack.disk, &root)?;
     kernel::check_lockdown(read_opt("/sys/kernel/security/lockdown")?.as_deref())?;
     let (k, start) = kernel::volume_kernel(root.as_fd(), wanted)?;
-    check_hook(root.as_fd(), &init)?;
+    let hook = kernel::hook_of(&start);
+    check_hook(root.as_fd(), &init, hook)?;
     let found = resolve(&root, &sys, &k, &stack.layers, stack.disk)?;
     let mut ram_disk =
         Wiped(initrd::first(&init, &found.files).map_err(unreadable("the RAM disk"))?);
@@ -552,7 +557,7 @@ fn enter(origin: &Path, wanted: Option<&str>) -> Result<Ended, Refusal> {
             first,
             crypt: stack.layers.into_iter().map(|layer| layer.crypt).collect(),
             init: start,
-            hook: HOOK.into(),
+            hook: hook.into(),
             modules: found.modules,
             providers: found.providers,
             noproviders: found.noproviders,
