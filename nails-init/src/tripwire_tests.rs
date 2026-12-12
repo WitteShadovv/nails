@@ -221,6 +221,7 @@ impl World {
         put("sys/kernel/kexec_loaded", "0\n");
         put("proc/devices", "Character devices:\n  1 mem\n 21 sg\n\nBlock devices:\n252 virtblk\n");
         put("proc/812/status", "Name:\tgnome-shell\nUid:\t1000\t1000\t1000\t1000\n");
+        put("proc/812/cgroup", "0::/user.slice/user-1000.slice/session-2.scope\n");
         w.set(DISK, 1000);
         w.set(D0, 10);
         let run = w.dir.path().join("run/nails");

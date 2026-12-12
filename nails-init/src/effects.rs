@@ -13,11 +13,18 @@
 //! 4. No kexec can load and none is loaded.
 //! 5. No device is in the firmware-attributes class.
 //! 6. Every nvmem device refuses writes: `force_ro` 1, which nails-init
-//!    set before the switch, or a device the kernel made read-only.
+//!    set before the switch and the tripwire sets on a device that came
+//!    later (a module such as `thunderbolt` loads after the switch), or a
+//!    device the kernel made read-only. The row fails only when a device
+//!    stays writable.
 //! 7. No more NVMe functions are bound than at the tripwire's start.
 //!
-//! And the session must arrive: a process of a user (UID 1000 or more)
-//! within [`ARRIVAL`] seconds.
+//! And the session must arrive: a process of a user (a real UID from 1000
+//! to 60000, which leaves out `nobody`, systemd's dynamic users and build
+//! users) in a login session (a `session-*.scope` of its cgroup) within
+//! [`ARRIVAL`] seconds of the tripwire's start. A user who waits at the
+//! login screen past it is powered off too: the greeter runs under a system
+//! UID.
 
 use crate::tripwire::{Alarm, Baseline, Watch};
 use nails_fence::devices;
@@ -33,8 +40,8 @@ pub const ARRIVAL: u64 = 600;
 /// The device-mapper control node.
 const CONTROL: DevNum = DevNum { major: 10, minor: 236 };
 
-/// The first UID of a user.
-const FIRST_USER: u32 = 1000;
+/// The UIDs of users who log in.
+const USERS: std::ops::RangeInclusive<u32> = 1000..=60000;
 
 /// `path` below the watched system's root.
 fn at(w: &impl Watch, path: &str) -> PathBuf {
@@ -93,7 +100,9 @@ pub fn check(w: &impl Watch, base: &Baseline, nvme: usize) -> Result<(), Alarm> 
     row(4, off && eperm(w.kexec_probe()))?;
     let attributes = names(&at(w, "/sys/class/firmware-attributes"));
     row(5, matches!(attributes, Ok(list) if list.is_empty()))?;
-    row(6, matches!(nvmem_read_only(&at(w, "/sys/bus/nvmem/devices")), Ok(true)))?;
+    let nvmem = at(w, "/sys/bus/nvmem/devices");
+    let forced = force_nvmem_read_only(&nvmem).and_then(|()| nvmem_read_only(&nvmem));
+    row(6, matches!(forced, Ok(true)))?;
     row(7, matches!(nvme_bound(w), Ok(now) if now <= nvme))
 }
 
@@ -116,31 +125,41 @@ pub fn nvmem_read_only(dir: &Path) -> io::Result<bool> {
     Ok(true)
 }
 
-/// Turn every nvmem device below `dir` read-only where it can be.
+/// Turn every nvmem device below `dir` read-only where it can be: write 1
+/// to each `force_ro` that does not read 1.
 pub fn force_nvmem_read_only(dir: &Path) -> io::Result<()> {
     for name in names(dir)? {
         let path = dir.join(name).join("force_ro");
-        if path.try_exists()? {
-            std::fs::write(&path, "1")?;
+        match std::fs::read_to_string(&path) {
+            Ok(text) if text.trim() == "1" => {}
+            Ok(_) => std::fs::write(&path, "1")?,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error),
         }
     }
     Ok(())
 }
 
-/// Whether a process of a user runs: any `Uid:` line of `/proc/<pid>/status`
-/// whose real UID is [`FIRST_USER`] or more. A process that ends while it is
-/// read is skipped.
+/// Whether a user's process runs in a login session: a real UID in
+/// [`USERS`] in `/proc/<pid>/status`, and a `session-*.scope` in its
+/// `/proc/<pid>/cgroup`. A process that ends while it is read is skipped.
 pub fn arrived(w: &impl Watch) -> io::Result<bool> {
     for pid in names(&at(w, "/proc"))? {
         if !pid.bytes().all(|b| b.is_ascii_digit()) {
             continue;
         }
-        let Ok(status) = std::fs::read_to_string(at(w, &format!("/proc/{pid}/status"))) else {
+        let read = |file: &str| std::fs::read_to_string(at(w, &format!("/proc/{pid}/{file}")));
+        let (Ok(status), Ok(cgroup)) = (read("status"), read("cgroup")) else {
             continue;
         };
         let uid = status.lines().find_map(|line| line.strip_prefix("Uid:"));
         let real = uid.and_then(|uids| uids.split_whitespace().next());
-        if real.and_then(|uid| uid.parse::<u32>().ok()).is_some_and(|uid| uid >= FIRST_USER) {
+        let user =
+            real.and_then(|uid| uid.parse::<u32>().ok()).is_some_and(|uid| USERS.contains(&uid));
+        let session = cgroup.split('/').any(|part| {
+            part.trim_end().starts_with("session-") && part.trim_end().ends_with(".scope")
+        });
+        if user && session {
             return Ok(true);
         }
     }
