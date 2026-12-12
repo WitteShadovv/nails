@@ -214,6 +214,18 @@ pub fn rtc_read_time(rtc: BorrowedFd<'_>) -> io::Result<RtcTime> {
     Ok(time)
 }
 
+/// `CDS_NO_DISC`: [`cdrom_drive_status`]'s answer for a drive with no disc.
+pub const CDS_NO_DISC: i32 = 1;
+
+/// `CDROM_DRIVE_STATUS` with `CDSL_CURRENT`: the medium status (a `CDS_*`
+/// value) of the optical drive open as `dev`.
+#[allow(unsafe_code)]
+pub fn cdrom_drive_status(dev: BorrowedFd<'_>) -> io::Result<i32> {
+    // SAFETY: CDROM_DRIVE_STATUS (0x5326) takes its slot number by value
+    // (`CDSL_CURRENT`, `INT_MAX`) and writes through no pointer.
+    checked(unsafe { libc::ioctl(dev.as_raw_fd(), 0x5326 as _, libc::c_int::MAX) })
+}
+
 /// A `#[repr(C)]` prefix of `union bpf_attr` for one `bpf(2)` command. Only
 /// the private types below implement it, and only the functions of this file
 /// make them, with every pointer field pointing at memory borrowed for the
