@@ -794,6 +794,7 @@ fn set_passwords(root: &Path, names: &[String], password: &Clear) -> io::Result<
     command.args(["-c", "YESCRYPT", "--root"]).arg(root);
     command.stdin(Stdio::piped()).stdout(Stdio::null());
     spawn_without_access_times(&mut command);
+    crate::selinux::same_domain(&mut command)?;
     let mut child = command.spawn()?;
     let mut input = child.stdin.take().ok_or_else(|| io::Error::other("no pipe"))?;
     let written = names.iter().try_for_each(|name| {
