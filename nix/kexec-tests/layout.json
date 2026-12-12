@@ -38,6 +38,8 @@
     "luks2": { "offset": 32768, "sector_size": 4096 },
     "luks2-serpent": { "offset": 32768, "sector_size": 4096 },
     "luks1": { "offset": 4096, "sector_size": 512 },
-    "plain": { "offset": 0, "sector_size": 512 }
+    "plain": { "offset": 0, "sector_size": 512 },
+    "tcrypt-hidden": { "offset": 2096896, "sector_size": 512, "tail": 512, "layers": 2 },
+    "veracrypt-argon2": { "offset": 256, "sector_size": 512, "tail": 256 }
   }
 }

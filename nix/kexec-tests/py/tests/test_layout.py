@@ -18,6 +18,21 @@ class LayoutTest(unittest.TestCase):
         self.assertEqual(found.hidden_range("shared"), (2, 1050624, 8388608))
         self.assertEqual(found.hidden_range("whole"), (0, 0, 8388608))
 
+    def test_a_veracrypt_stack_leaves_its_tail_out_of_the_data_area(self) -> None:
+        found = layout.load()
+        area = found.data_area("whole", "tcrypt-hidden")
+        self.assertEqual((area.offset, area.length), (2096896 * 512, 6291200 * 512))
+        argon = found.data_area("whole", "veracrypt-argon2")
+        self.assertEqual(
+            (argon.offset, argon.length), (256 * 512, (8388608 - 512) * 512)
+        )
+
+    def test_a_tail_that_leaves_no_data_area_refuses(self) -> None:
+        raw = copy.deepcopy(RAW)
+        raw["stacks"]["plain"]["tail"] = 8388608
+        with self.assertRaises(ValueError):
+            layout.parse(raw)
+
     def test_the_data_area_starts_after_the_header_and_ends_with_the_volume(
         self,
     ) -> None:
