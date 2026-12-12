@@ -426,6 +426,13 @@ def cell(name: str, bins: Path, work: Path) -> None:
         # The decoy's own boot is the baseline: it has no denial.
         vm.must('test "$(getenforce)" = Enforcing')
         vm.must("! { dmesg; journalctl -b -o cat; } | grep 'avc: *denied'")
+        # No audit log on the decoy's disk (activate refuses an active
+        # auditd): denials then reach the kernel log and the journal.
+        vm.must(
+            "systemctl mask auditd && auditctl --signal TERM && "
+            "for i in $(seq 30); do pgrep -x auditd || break; sleep 1; done; "
+            "! pgrep -x auditd"
+        )
     # A decoy as NAILS asks for one: a journal in RAM only, no syslog daemon
     # (docs/decoy-requirements.md), set before the volume is made.
     vm.must(
