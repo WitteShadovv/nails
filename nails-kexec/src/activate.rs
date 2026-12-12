@@ -486,6 +486,32 @@ impl Machine for Real<'_> {
     }
 }
 
+/// The configuration nails-init reads: the session, the stack's range and
+/// crypt layers bottom first, the range's first bytes, the hidden system's
+/// init and power-off hook, and the module lists (to load, the providers of
+/// denied names, the denied names with none) in their order. The fence
+/// lane's harness writes the same file for the same inputs, which a golden
+/// test holds.
+fn configuration(
+    session: [u8; 16],
+    stack: stack::Stack,
+    first: Vec<u8>,
+    (init, hook): (String, &str),
+    [modules, providers, noproviders]: [Vec<String>; 3],
+) -> Conf {
+    Conf {
+        session,
+        disk: stack.range,
+        first,
+        crypt: stack.layers.into_iter().map(|layer| layer.crypt).collect(),
+        init,
+        hook: hook.into(),
+        modules,
+        providers,
+        noproviders,
+    }
+}
+
 /// `activate` from the copy in RAM made from the file `origin`, with the
 /// kernel release `wanted`.
 pub fn activate(origin: &Path, wanted: Option<&str>) -> Ended {
@@ -555,17 +581,9 @@ fn enter(origin: &Path, wanted: Option<&str>) -> Result<Ended, Refusal> {
                 format!("{}; the volume is closed, so mount it again to try again", refusal.text);
             Refusal::new(refusal.id, text)
         })?;
-        let conf = Conf {
-            session: session_id().map_err(closed("no random session id"))?,
-            disk: stack.range,
-            first,
-            crypt: stack.layers.into_iter().map(|layer| layer.crypt).collect(),
-            init: start,
-            hook: hook.into(),
-            modules: found.modules,
-            providers: found.providers,
-            noproviders: found.noproviders,
-        };
+        let session = session_id().map_err(closed("no random session id"))?;
+        let lists = [found.modules, found.providers, found.noproviders];
+        let conf = configuration(session, stack, first, (start, hook), lists);
         let bytes: Secret = conf::write(&conf).map_err(closed("the configuration did not form"))?;
         initrd::append_conf(&mut ram_disk, bytes.expose())
             .map_err(closed("the RAM disk did not take the configuration"))?;
