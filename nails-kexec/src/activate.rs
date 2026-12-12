@@ -27,9 +27,11 @@ use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::Child;
 
-/// The hidden system's init and its power-off hook, as a NixOS system
-/// installed for the entry has them.
-pub const INIT: &str = "/nix/var/nix/profiles/system/init";
+/// Where the volume keeps nails-init, as nails-init reads it after the
+/// switch.
+pub const NAILS_INIT: &str = "/usr/local/sbin/nails-init";
+/// The hidden system's power-off hook. Its init is the one
+/// [`kernel::volume_kernel`] names.
 pub const HOOK: &str = "/etc/systemd/system-shutdown/nails-power-off";
 
 /// Write a line to standard error, which may be gone once the shells are.
@@ -37,6 +39,31 @@ pub fn say(text: &str) {
     match writeln!(io::stderr(), "{text}") {
         Ok(()) | Err(_) => {}
     }
+}
+
+/// Refuse, while the volume is still open, a volume whose copy of
+/// nails-init or power-off hook is not an executable file holding the
+/// bytes of the `init` this entry boots: nails-init compares them after the
+/// switch, and systemd-shutdown runs only an executable hook.
+pub fn check_hook(root: rustix::fd::BorrowedFd<'_>, init: &[u8]) -> Result<(), Refusal> {
+    for path in [NAILS_INIT, HOOK] {
+        let same = (|| -> io::Result<bool> {
+            if !kernel::executable(root, path)? {
+                return Ok(false);
+            }
+            let mut bytes = Vec::new();
+            File::from(kernel::open_in(root, path, rustix::fs::OFlags::RDONLY)?)
+                .read_to_end(&mut bytes)?;
+            Ok(bytes == init)
+        })();
+        if !matches!(same, Ok(true)) {
+            return Err(Refusal::new(
+                "kernel-hook",
+                "the volume's start program or power-off hook is not an executable copy of the one this entry boots",
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// A file's text, `None` when it does not exist.
@@ -484,7 +511,8 @@ fn enter(origin: &Path, wanted: Option<&str>) -> Result<Ended, Refusal> {
     check_drive(&sys, stack.disk, &root)?;
     iommu::check(&sys.root, &sys.dir(stack.disk).map_err(unreadable("the disk's devices"))?)?;
     kernel::check_lockdown(read_opt("/sys/kernel/security/lockdown")?.as_deref())?;
-    let k = kernel::profile_kernel(root.as_fd(), wanted)?;
+    let (k, start) = kernel::volume_kernel(root.as_fd(), wanted)?;
+    check_hook(root.as_fd(), &init)?;
     let found = resolve(&root, &sys, &k, &stack.layers, stack.disk)?;
     let mut ram_disk =
         Wiped(initrd::first(&init, &found.files).map_err(unreadable("the RAM disk"))?);
@@ -527,7 +555,7 @@ fn enter(origin: &Path, wanted: Option<&str>) -> Result<Ended, Refusal> {
             disk: stack.range,
             first,
             crypt: stack.layers.into_iter().map(|layer| layer.crypt).collect(),
-            init: INIT.into(),
+            init: start,
             hook: HOOK.into(),
             modules: found.modules,
             providers: found.providers,

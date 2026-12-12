@@ -187,3 +187,236 @@ fn the_volumes_root_is_a_directory_closed_on_exec() {
     let file = dir.path().join("nix/store/bbb-linux/bzImage");
     assert_eq!(open_root(&file).err().and_then(|e| e.raw_os_error()), Some(libc::ENOTDIR));
 }
+
+const DEBIAN: &str = "6.12.57+deb13-amd64 (debian-kernel@lists.debian.org) #1 SMP PREEMPT_DYNAMIC";
+
+/// A volume laid out as Debian and Ubuntu lay out their kernels: images in
+/// `boot/vmlinuz-<release>` behind the root's `vmlinuz` link, module trees
+/// in `usr/lib/modules/<release>` behind the merged-usr `lib` link.
+/// `trees` are (release, has modules.dep, image or none).
+fn fhs(trees: &[(&str, bool, Option<Vec<u8>>)]) -> tempfile::TempDir {
+    let dir = tempfile::tempdir().expect("a directory");
+    let root = dir.path();
+    std::fs::create_dir_all(root.join("boot")).expect("mkdir");
+    std::fs::create_dir_all(root.join("usr/lib/modules")).expect("mkdir");
+    symlink("usr/lib", root.join("lib")).expect("symlink");
+    std::fs::create_dir_all(root.join("usr/lib/systemd")).expect("mkdir");
+    executable_file(&root.join("usr/lib/systemd/systemd"));
+    for (release, dep, image) in trees {
+        let tree = root.join("usr/lib/modules").join(release);
+        std::fs::create_dir_all(&tree).expect("mkdir");
+        if *dep {
+            std::fs::write(tree.join("modules.dep"), "").expect("write");
+        }
+        if let Some(bytes) = image {
+            std::fs::write(root.join(format!("boot/vmlinuz-{release}")), bytes).expect("write");
+        }
+    }
+    dir
+}
+
+fn executable_file(path: &Path) {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::create_dir_all(path.parent().expect("a parent")).expect("mkdir");
+    std::fs::write(path, "").expect("write");
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+}
+
+fn volume_kernel_of(dir: &Path, wanted: Option<&'static str>) -> Result<Kernel, Refusal> {
+    started_by(dir, wanted).map(|(kernel, _)| kernel)
+}
+
+fn started_by(dir: &Path, wanted: Option<&'static str>) -> Result<(Kernel, String), Refusal> {
+    let root = root_of(dir);
+    within(move || volume_kernel(root.as_fd(), wanted))
+}
+
+/// A complete FHS release `release` in the volume at `dir`.
+fn add_release(dir: &Path, release: &str, version: &str) {
+    let tree = dir.join("usr/lib/modules").join(release);
+    std::fs::create_dir_all(&tree).expect("mkdir");
+    std::fs::write(tree.join("modules.dep"), "").expect("write");
+    std::fs::create_dir_all(dir.join("boot")).expect("mkdir");
+    std::fs::write(dir.join(format!("boot/vmlinuz-{release}")), image(version, 0x3c0))
+        .expect("write");
+}
+
+#[test]
+fn a_debian_volume_boots_its_kernel_from_boot() {
+    let bytes = image(DEBIAN, 0x3c0);
+    let dir = fhs(&[("6.12.57+deb13-amd64", true, Some(bytes.clone()))]);
+    let kernel = volume_kernel_of(dir.path(), None).expect("the kernel");
+    assert_eq!(kernel.release, "6.12.57+deb13-amd64");
+    assert_eq!(kernel.modules, "usr/lib/modules/6.12.57+deb13-amd64");
+    let mut copied = Vec::new();
+    (&kernel.image).read_to_end(&mut copied).expect("read the copy");
+    assert_eq!(copied, bytes);
+}
+
+#[test]
+fn an_image_in_the_module_tree_comes_first() {
+    let release = "6.12.57+deb13-amd64";
+    let dir = fhs(&[(release, true, Some(b"not a kernel".to_vec()))]);
+    let tree = dir.path().join("usr/lib/modules").join(release);
+    std::fs::write(tree.join("vmlinuz"), image(DEBIAN, 0x3c0)).expect("write");
+    assert_eq!(volume_kernel_of(dir.path(), None).expect("the kernel").release, release);
+}
+
+#[test]
+fn the_newest_complete_release_is_taken() {
+    let (old, new) = ("6.12.48+deb13-amd64", "6.12.57+deb13-amd64");
+    let left = "6.12.99+deb13-amd64";
+    let dir = fhs(&[
+        (old, true, Some(image("6.12.48+deb13-amd64 #1", 0x3c0))),
+        (new, true, Some(image(DEBIAN, 0x3c0))),
+        // A tree a removed kernel left behind: modules without an image.
+        (left, true, None),
+        // An image whose tree lost its index.
+        ("6.13.1+deb13-amd64", false, Some(image("6.13.1+deb13-amd64", 0x3c0))),
+    ]);
+    assert_eq!(volume_kernel_of(dir.path(), None).expect("the kernel").release, new);
+    let asked = volume_kernel_of(dir.path(), Some("6.12.48+deb13-amd64")).expect("the kernel");
+    assert_eq!(asked.release, old);
+    let refused = volume_kernel_of(dir.path(), Some(left)).err().expect("refused");
+    assert_eq!(refused.id, "kernel-release");
+}
+
+#[test]
+fn releases_compare_by_their_numbers() {
+    let mut list = [
+        "6.8.0-155-generic",
+        "6.8.0-47-generic",
+        "6.10.1",
+        "6.9.12",
+        "6.8.0-1040-aws",
+        "6.8.0-155-lowlatency",
+        "6.12.9",
+        "6.12",
+    ];
+    list.sort_by(|a, b| newer(a, b));
+    let sorted = [
+        "6.8.0-47-generic",
+        "6.8.0-155-generic",
+        "6.8.0-155-lowlatency",
+        "6.8.0-1040-aws",
+        "6.9.12",
+        "6.10.1",
+        "6.12",
+        "6.12.9",
+    ];
+    assert_eq!(list, sorted);
+    assert_eq!(newer("6.12", "6.12.9"), std::cmp::Ordering::Less, "a prefix comes first");
+    assert_eq!(newer("6.12.9", "6.12"), std::cmp::Ordering::Greater);
+    assert_eq!(newer("6.256", "6.255"), std::cmp::Ordering::Greater);
+    assert_eq!(newer("6.010", "6.10"), "6.010".cmp("6.10"), "equal numbers fall back to bytes");
+}
+
+#[test]
+fn release_order_is_total_for_any_length_of_number() {
+    let long = "5".repeat(60);
+    let mut names: Vec<String> = (0..200).map(|n| format!("6.{n}")).collect();
+    names.extend([format!("6.{long}"), format!("6.0{long}"), format!("6.{long}9"), "6.9".into()]);
+    names.sort_by(|a, b| newer(a, b));
+    assert_eq!(names.last(), Some(&format!("6.{long}9")));
+    for pair in names.windows(2) {
+        assert_ne!(newer(&pair[0], &pair[1]), std::cmp::Ordering::Greater, "{pair:?}");
+    }
+}
+
+#[test]
+fn an_fhs_volume_without_a_kernel_is_refused() {
+    let dir = fhs(&[("6.12.57+deb13-amd64", true, None)]);
+    assert_eq!(volume_kernel_of(dir.path(), None).err().map(|r| r.id), Some("kernel-none"));
+    let bad = fhs(&[("6.12.57+deb13-amd64", true, Some(image("6.12.58 #1", 0x3c0)))]);
+    assert_eq!(volume_kernel_of(bad.path(), None).err().map(|r| r.id), Some("kernel-header"));
+    let empty = tempfile::tempdir().expect("a directory");
+    let refused = volume_kernel_of(empty.path(), None).err().expect("refused");
+    assert_eq!(refused.id, "kernel-unreadable");
+}
+
+#[test]
+fn an_fhs_image_linked_out_of_the_volume_stays_inside_it() {
+    let outside = tempfile::tempdir().expect("a directory");
+    let elsewhere = outside.path().join("vmlinuz");
+    std::fs::write(&elsewhere, image(DEBIAN, 0x3c0)).expect("write");
+    let dir = fhs(&[("6.12.57+deb13-amd64", true, None)]);
+    symlink(&elsewhere, dir.path().join("boot/vmlinuz-6.12.57+deb13-amd64")).expect("symlink");
+    // Resolved inside the volume the link names no file, so no kernel is there.
+    assert_eq!(volume_kernel_of(dir.path(), None).err().map(|r| r.id), Some("kernel-none"));
+}
+
+#[test]
+fn a_nix_profile_wins_over_module_trees() {
+    let dir = volume(&["6.12.58"], &image(VERSION, 0x3c0));
+    std::fs::create_dir_all(dir.path().join("usr/lib/modules/6.18.3")).expect("mkdir");
+    add_release(dir.path(), "6.18.3", "6.18.3 #1");
+    executable_file(&dir.path().join("usr/lib/systemd/systemd"));
+    let (kernel, init) = started_by(dir.path(), None).expect("the kernel");
+    assert_eq!(kernel.release, "6.12.58");
+    assert!(kernel.modules.starts_with(PROFILE));
+    assert_eq!(init, PROFILE_INIT);
+}
+
+#[test]
+fn a_broken_profile_is_refused_not_passed_over() {
+    let unlink = |dir: &Path| std::fs::remove_file(dir.join(PROFILE)).expect("unlink");
+    let dangling = volume(&["6.12.58"], &image(VERSION, 0x3c0));
+    add_release(dangling.path(), "6.18.3", "6.18.3 #1");
+    unlink(dangling.path());
+    symlink("system-9-link", dangling.path().join(PROFILE)).expect("symlink");
+    let looping = volume(&["6.12.58"], &image(VERSION, 0x3c0));
+    add_release(looping.path(), "6.18.3", "6.18.3 #1");
+    unlink(looping.path());
+    symlink("system", looping.path().join(PROFILE)).expect("symlink");
+    let file = volume(&["6.12.58"], &image(VERSION, 0x3c0));
+    add_release(file.path(), "6.18.3", "6.18.3 #1");
+    std::fs::remove_dir_all(file.path().join("nix")).expect("rm");
+    std::fs::write(file.path().join("nix"), "").expect("write");
+    for dir in [dangling, looping, file] {
+        executable_file(&dir.path().join("usr/lib/systemd/systemd"));
+        let refused = volume_kernel_of(dir.path(), None).err().expect("refused");
+        assert_eq!(refused.id, "kernel-unreadable", "{}", refused.text);
+    }
+}
+
+#[test]
+fn an_fhs_volume_starts_only_systemd() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = fhs(&[("6.12.57+deb13-amd64", true, Some(image(DEBIAN, 0x3c0)))]);
+    executable_file(&dir.path().join("usr/sbin/init"));
+    let (_, init) = started_by(dir.path(), None).expect("the kernel");
+    assert_eq!(init, "/usr/lib/systemd/systemd", "/sbin/init is never taken");
+    let systemd = dir.path().join("usr/lib/systemd/systemd");
+    std::fs::set_permissions(&systemd, std::fs::Permissions::from_mode(0o644)).expect("chmod");
+    assert_eq!(started_by(dir.path(), None).err().map(|r| r.id), Some("kernel-init"), "0644");
+    // A sysvinit volume: an /sbin/init and no systemd.
+    std::fs::remove_file(&systemd).expect("unlink");
+    assert_eq!(started_by(dir.path(), None).err().map(|r| r.id), Some("kernel-init"), "sysvinit");
+}
+
+#[test]
+fn a_fifo_as_the_image_is_refused_at_once() {
+    let dir = fhs(&[("6.12.57+deb13-amd64", true, None)]);
+    let tree = dir.path().join("usr/lib/modules/6.12.57+deb13-amd64");
+    let mode = Mode::from_raw_mode(0o600);
+    rustix::fs::mknodat(rustix::fs::CWD, tree.join("vmlinuz"), rustix::fs::FileType::Fifo, mode, 0)
+        .expect("mkfifo");
+    // Not a file, so not an image: the release has none.
+    assert_eq!(volume_kernel_of(dir.path(), None).err().map(|r| r.id), Some("kernel-none"));
+    let (done, loaded) = std::sync::mpsc::channel();
+    let root = root_of(dir.path());
+    let path = "usr/lib/modules/6.12.57+deb13-amd64/vmlinuz";
+    std::thread::spawn(move || {
+        done.send(load_checked(root.as_fd(), path, "x").err().map(|r| r.id))
+    });
+    let refused = loaded.recv_timeout(std::time::Duration::from_secs(10));
+    assert_eq!(refused, Ok(Some("kernel-unreadable")));
+}
+
+#[test]
+fn newer_releases_win_by_number_not_by_text() {
+    let dir = fhs(&[]);
+    add_release(dir.path(), "6.8.0-155-generic", "6.8.0-155-generic #1");
+    add_release(dir.path(), "6.8.0-47-generic", "6.8.0-47-generic #1");
+    assert_eq!(volume_kernel_of(dir.path(), None).expect("kernel").release, "6.8.0-155-generic");
+}

@@ -423,8 +423,11 @@ const REFUSAL_IDS: &[&str] = &[
     "iommu-off",
     "kept-check",
     "kernel-header",
+    "kernel-hook",
+    "kernel-init",
     "kernel-lockdown",
     "kernel-modules",
+    "kernel-none",
     "kernel-release",
     "kernel-storage",
     "kernel-unreadable",
@@ -476,6 +479,9 @@ const NOT_PRINTED: &[&str] = &[
     "/etc/systemd/system-shutdown/nails-power-off",
     // The file name of the init program beside this one, which is read.
     "nails-init",
+    // The init program's path in the volume's system, compared with the
+    // one beside this program and never named.
+    "/usr/local/sbin/nails-init",
     // A kept check's identifier, pinned against nails-core's registry, whose
     // checks and texts are the soft-reboot entry's.
     "hidden-volume",
