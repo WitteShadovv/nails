@@ -24,6 +24,7 @@ class CellsTest(unittest.TestCase):
         self.assertIn("kexec-fence-w1", names)
         self.assertIn("kexec-fence-w6", names)
         self.assertIn("kexec-fence-e1", names)
+        self.assertIn("kexec-clone-d13", names)
         raw = json.loads(kexec.CELLS_JSON.read_text(encoding="utf-8"))
         pending = [n for n, s in raw["stops"].items() if s.get("pending")]
         for name in pending:
@@ -83,10 +84,19 @@ class ShardsTest(unittest.TestCase):
         names = kexec.cells()
         dealt = kexec.shards(names)
         self.assertEqual(sorted(c for job in dealt for c in job), sorted(names))
-        self.assertEqual(len(dealt), -(-len(names) // kexec.CELLS_PER_JOB))
+        # The distribution cells have a job each; the others share theirs.
+        nix = [name for name in names if not name.startswith("kexec-clone-")]
+        alone = len(names) - len(nix)
+        self.assertEqual(len(dealt), -(-len(nix) // kexec.CELLS_PER_JOB) + alone)
         for job in dealt:
             self.assertLessEqual(len(job), kexec.CELLS_PER_JOB)
             self.assertEqual(job, sorted(job))
+
+    def test_a_distribution_cell_has_a_job_of_its_own(self) -> None:
+        dealt = kexec.shards(["kexec-fence-f1", "kexec-clone-d13", "kexec-fence-w1"])
+        self.assertIn(["kexec-clone-d13"], dealt)
+        self.assertEqual(sum(len(job) for job in dealt), 3)
+        self.assertEqual(kexec.shards(["kexec-clone-d13"]), [["kexec-clone-d13"]])
 
     def test_the_flows_spread_over_the_jobs(self) -> None:
         names = [f"kexec-fence-{i:02}" for i in range(10)]
