@@ -63,3 +63,11 @@ fn a_user_without_the_right_cannot_empty_the_kernel_log() {
     let error = clear_kernel_log().expect_err("not allowed");
     assert_eq!(error.raw_os_error(), Some(libc::EPERM), "{error}");
 }
+
+#[test]
+fn a_wait_for_sigterm_with_none_coming_times_out() {
+    block_term().unwrap();
+    let start = std::time::Instant::now();
+    assert!(!wait_term(std::time::Duration::from_millis(20)).unwrap());
+    assert!(start.elapsed() >= std::time::Duration::from_millis(20));
+}

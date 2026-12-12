@@ -19,11 +19,14 @@
    sweep;
 4. writes 200 MB and a canary token of its own to the hidden root, which only
    the hidden data area may take;
-5. for a cell with a breach, starts the breach phase, detaches the device
-   program, clears the hidden disk's read-only flag and writes the sector just
-   before the data area and the one just after it;
-6. ends the session with the cell's end row and waits for the power-off QEMU
-   pauses at;
+5. for a cell with a breach, starts the breach phase, pauses nails-init's
+   tripwire, detaches the device program, clears the hidden disk's read-only
+   flag and writes the sector just before the data area and the one just
+   after it, then lets the tripwire go on: it must power off within
+   :data:`BREACH_POWER_OFF` seconds, with no end row. The pause keeps both
+   sectors in one sample, so the verdict still sees exactly the two;
+6. otherwise ends the session with the cell's end row and waits for the
+   power-off QEMU pauses at;
 7. reads the window, quits QEMU, scans every drive for the canary tokens and
    judges the run strictly (:mod:`nails_kexec.verdict`).
 
@@ -76,6 +79,13 @@ DRIVES = 120
 #: timeout, systemd-shutdown's own, and the power-off itself.
 JOBS_WAIT = dt.timedelta(seconds=70)
 HUNG_POWER_OFF = 60.0
+#: The tripwire's unit, which every session that reaches the hidden system
+#: runs.
+TRIPWIRE = "nails-tripwire.service"
+#: The seconds from the tripwire's resumption to QEMU's power-off: the
+#: tripwire's one-second sample, its sync of at most one second, and slack
+#: for the backdoor's and QMP's round trips.
+BREACH_POWER_OFF = 3.0
 #: A hard NFS mount of the guest's own export, a tmpfs, holding dirty pages
 #: after its server became unreachable: nothing reaches a disk, and no sync
 #: returns. NFSv3 with no locks, so no grace period holds the writes. The
@@ -452,6 +462,9 @@ def _session(
         return
     machine.connect()
     machine.wait_for_unit("multi-user.target")
+    tripwire = machine.succeed(f"systemctl is-active {TRIPWIRE} || true").strip()
+    if tripwire != "active":
+        run.fail(f"tripwire: {TRIPWIRE} is {tripwire!r}")
     nodes = cells.guest_nodes(cell).values()
     shown = [f"/sys/class/block/{node.removeprefix('/dev/')}" for node in nodes]
     machine.wait_until_succeeds(f"ls {shlex.join(shown)}", timeout=DRIVES)
@@ -500,10 +513,19 @@ def _session(
     if cell.breach:
         window.cut(qmp, verdict.BREACH_PHASE)
         sectors = layout.breach_sectors(cell.hidden.disk, cell.stack)  # type: ignore[union-attr]
+        pid = machine.succeed(f"systemctl show -p MainPID --value {TRIPWIRE}").strip()
+        machine.succeed(f"kill -STOP {shlex.quote(pid)}")
         for command, op, step in breach_commands(found["hidden_disk"], sectors):
             out = machine.succeed(command).strip()
             if out != f"{op} errno=0 at={step}":
                 run.fail(f"breach: {command} printed {out!r}")
+        # Detached: the power-off may cut the shell.
+        machine.execute(f"(kill -CONT {shlex.quote(pid)}) </dev/null >/dev/null 2>&1 &", check_return=False)
+        try:
+            window.wait_for_power_off(qmp, timeout=BREACH_POWER_OFF)
+            return
+        except TimeoutError:
+            run.fail(f"tripwire: no power-off within {BREACH_POWER_OFF} s of the breach")
     if cell.hung_mount:
         for command in HUNG_MOUNT:
             machine.succeed(command)

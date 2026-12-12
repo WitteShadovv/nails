@@ -6,7 +6,10 @@
 //! the initramfs (a ramfs or a tmpfs) and nothing is at `/sysroot` yet. Its
 //! power-off hook mode starts only on systemd-shutdown's verb and only while
 //! PID 1 is systemd-shutdown, which runs its hooks from a helper process of
-//! its own; during the session PID 1 is systemd. Started any other way it
+//! its own; during the session PID 1 is systemd. Its tripwire mode starts
+//! only on the word `tripwire` and only as a child of PID 1, which is how
+//! the service manager starts it, and never while PID 1 is
+//! systemd-shutdown. Started any other way it
 //! prints one line and exits 2. The guard only reads, so a refusal has
 //! changed nothing.
 //!
@@ -27,6 +30,8 @@ use std::ffi::OsString;
 pub struct Facts {
     /// This process's ID.
     pub pid: i32,
+    /// Its parent's ID.
+    pub ppid: i32,
     /// Whether PID 1 is systemd-shutdown, by its name ([`is_shutdown`]).
     pub shutdown: bool,
     /// The `f_type` of `/` by `statfs`, when it could be read.
@@ -69,6 +74,8 @@ pub enum Mode {
     Init(Booted),
     /// The power-off hook, run by systemd-shutdown with its verb.
     Hook(Verb),
+    /// The tripwire, started by the service manager (`tripwire.rs`).
+    Tripwire,
     /// Print [`REFUSAL`] and exit 2.
     Refuse,
 }
@@ -85,6 +92,7 @@ pub fn mode(facts: &Facts, args: &[OsString]) -> Mode {
     }
     let word = match args {
         [_, word] if facts.shutdown => word.to_str(),
+        [_, word] if facts.ppid == 1 && word == "tripwire" => return Mode::Tripwire,
         _ => None,
     };
     match word {

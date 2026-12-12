@@ -54,6 +54,14 @@ fn golden() -> BTreeMap<String, String> {
         format!("{control}/poweroff.target.d/zz-nails.conf"),
         "[Unit]\nJobTimeoutSec=30s\nJobTimeoutAction=poweroff-force\n".to_string(),
     );
+    files.insert(
+        format!("{control}/nails-tripwire.service"),
+        crate::tripwire::UNIT_TEXT.to_string(),
+    );
+    files.insert(
+        format!("{control}/sysinit.target.wants/nails-tripwire.service"),
+        "-> ../nails-tripwire.service".to_string(),
+    );
     files.insert("systemd/user/timers.target".to_string(), "-> /dev/null".to_string());
     let drop_ins = [
         (
@@ -164,6 +172,8 @@ fn a_hidden_root_that_overrides_a_unit_of_the_posture_stops() {
         "timers.target.d",
         "poweroff.target",
         "poweroff.target.d",
+        "nails-tripwire.service",
+        "nails-tripwire.service.d",
     ] {
         let (_dir, root) = sysroot(&[entry]);
         assert_eq!(refuse_masks(&root), Err(Why::Posture), "{entry}");
