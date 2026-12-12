@@ -95,6 +95,9 @@ fn arrival_needs_a_user_uid_in_a_login_session() {
         ),
         ("Uid:\t1000\t1000\t1000\t1000\n", "0::/system.slice/display-manager.service\n", false),
         ("Uid:\tx\n", session, false),
+        // Both ends of the scope's name count.
+        ("Uid:\t1000\t1000\t1000\t1000\n", "0::/user.slice/session-2.service\n", false),
+        ("Uid:\t1000\t1000\t1000\t1000\n", "0::/user.slice/app-2.scope\n", false),
     ];
     for (status, cgroup, want) in cases {
         put(&w, "proc/812/status", status);
@@ -130,4 +133,29 @@ fn a_file_where_a_directory_should_be_is_an_error_not_nothing() {
     std::fs::write(dir.path().join("a"), "").unwrap();
     assert!(nvmem_read_only(dir.path()).is_err());
     assert!(force_nvmem_read_only(dir.path()).is_err());
+}
+
+#[test]
+fn a_force_ro_that_cannot_be_read_is_an_error() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join("a/force_ro")).unwrap();
+    // A read-only nvmem file beside it does not excuse it.
+    std::fs::write(dir.path().join("a/nvmem"), "").unwrap();
+    let nvmem = dir.path().join("a/nvmem");
+    std::fs::set_permissions(nvmem, std::fs::Permissions::from_mode(0o444)).unwrap();
+    assert!(nvmem_read_only(dir.path()).is_err());
+    assert!(force_nvmem_read_only(dir.path()).is_err());
+}
+
+#[test]
+fn a_force_ro_that_reads_1_is_left_alone() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("a/force_ro");
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(&path, "1\n").unwrap();
+    let before = std::fs::metadata(&path).unwrap().modified().unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    force_nvmem_read_only(dir.path()).unwrap();
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "1\n");
+    assert_eq!(std::fs::metadata(&path).unwrap().modified().unwrap(), before);
 }
