@@ -68,7 +68,7 @@ Not yet covered by `init`: a separate login password, the drive check that
 `activate` makes, the rule for timers and cron jobs, and UPower's critical
 battery action. The setup has no test cell yet.
 
-## Cloning a Debian or Ubuntu system
+## Cloning a Debian, Ubuntu or Fedora system
 
 `nails-kexec init --clone [--with /opt] [--with /usr/local] [--with /var/lib/sss]`
 copies the running system, one that is not NixOS, onto the volume as its
@@ -100,8 +100,11 @@ the normal accounts with `chpasswd --root`. A new password that equals the
 system's is not refused yet. `nails-init` goes to `/usr/local/sbin` and, as the
 power-off hook, to `/usr/lib/systemd/system-shutdown`, the directory
 systemd-shutdown runs on these systems (NixOS's runs `/etc/systemd/system-shutdown`).
-The clock mode and the time zone are the ones `/etc` held at the copy. Last,
-`init` makes the check `activate` makes: a kernel with its module index, systemd,
+The clock mode and the time zone are the ones `/etc` held at the copy. A copy
+whose `/etc/selinux/config` does not turn SELinux off is labelled next with its
+own policy's file contexts by the system's `setfiles` (`setfiles -F -r <root>
+<contexts> <root>`), so the files made on the volume carry labels too; a
+configuration it cannot read for certain refuses. Last, `init` makes the check `activate` makes: a kernel with its module index, systemd,
 and the hook.
 
 What the clone cannot keep off the system: started through `sudo`, the command
@@ -229,7 +232,10 @@ does nothing.
   probe unit in the copy only checks that the system is `running` with no failed
   unit, its root on device-mapper, the decoy's password failing and the new one
   working, `/opt` empty and the hook executable at its path, then powers off.
-  It has no strict oracle on the decoy disk yet.
+  It has no strict oracle on the decoy disk yet. `kexec-clone-f44` and
+  `kexec-clone-f45` do the same with Fedora's cloud images, SELinux enforcing:
+  they also need no denial in the copy's boot (the decoy's boot has none) and
+  `/run/keys` labelled as the copy's policy says.
 - `nails-kexec/tests/boot_mounts.rs`: how `activate` reads the decoy's `/boot`
   under lockdown on real mounts (kernel lane), and an idle autofs that must not
   fire (real root, CI's `privileged-mounts` job).
