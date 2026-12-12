@@ -298,21 +298,26 @@ jobs:
           # The runner's Microsoft source answers 403 at times and nothing here needs it.
           sudo rm -f /etc/apt/sources.list.d/microsoft-prod.*
           sudo apt-get update
-          sudo apt-get install -y bubblewrap
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          # Ubuntu attaches an AppArmor profile to /usr/bin/bwrap by its path
+          # (bwrap-userns-restrict), which confines everything bwrap starts:
+          # it denies the exec of a memory file and stalls a private
+          # dbus-daemon, which no host without that profile does. A copy
+          # under another path runs unconfined, as bwrap does on other hosts.
+          find /etc/apparmor.d -maxdepth 1 -iname "*bwrap*" || true
+          install -D -m 0755 /usr/bin/bwrap "$RUNNER_TEMP/bwrap-bin/bwrap"
+          echo "$RUNNER_TEMP/bwrap-bin" >> "$GITHUB_PATH"
 
-      # Report-only for now: on this image the sleep_guard tests, which start
-      # a private dbus-daemon, hang under bwrap (they pass under bwrap on the
-      # build server). A failure or a hang past ten minutes warns until they
-      # are fixed; then this step gates.
+      # The ten minutes stop a hang with the log of the tests that hung.
       - name: Run the unit tests without the host
         if: matrix.first == 1
         run: |
-          status=0
-          timeout 600 just host-free || status=$?
-          if [ "$status" -ne 0 ]; then
-            echo "::warning::just host-free failed or hung (exit $status); report-only until the sleep_guard tests pass under bwrap here"
-          fi
+          command -v bwrap
+          timeout 600 just host-free
+
+      - name: Show AppArmor denials
+        if: failure() && matrix.first == 1
+        run: sudo dmesg | grep -i 'apparmor="DENIED"' | tail -50 || true
 
   # The tests of the side workspaces (setup/ and gui/), each a Cargo workspace
   # of its own that the rust job does not reach; lint checks their formatting
