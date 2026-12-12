@@ -33,6 +33,7 @@ NOTHING = {
     "fuzz": False,
     "side": False,
     "deps": False,
+    "lock": False,
     "nix": False,
     "workflows": False,
     "docs": False,
@@ -44,6 +45,7 @@ EVERYTHING = {
     "fuzz": True,
     "side": True,
     "deps": True,
+    "lock": True,
     "nix": True,
     "workflows": True,
     "docs": True,
@@ -279,18 +281,21 @@ class SelectTest(unittest.TestCase):
         # covers; setup/ has none, so its lock above is no dependency change.
         for path in ("gui/Cargo.lock", "gui/deny.toml"):
             with self.subTest(path=path):
-                self.assertEqual(changes.select([path]), only("side", "deps"))
+                self.assertEqual(changes.select([path]), only("side", "deps", "lock"))
 
     def test_source_file_is_not_a_dependency_change(self) -> None:
         self.assertEqual(changes.select(["nails-core/src/state.rs"]), only("rust"))
 
     def test_manifests_and_lockfile_are_dependency_changes(self) -> None:
-        for path in ("Cargo.toml", "Cargo.lock", "nails-core/Cargo.toml"):
+        for path in ("Cargo.toml", "nails-core/Cargo.toml"):
             with self.subTest(path=path):
                 self.assertEqual(changes.select([path]), only("rust", "deps", "sbom"))
+        self.assertEqual(
+            changes.select(["Cargo.lock"]), only("rust", "deps", "lock", "sbom")
+        )
 
     def test_deny_policy_is_only_a_dependency_change(self) -> None:
-        self.assertEqual(changes.select(["deny.toml"]), only("deps"))
+        self.assertEqual(changes.select(["deny.toml"]), only("deps", "lock"))
         for path in ("docs/deny.toml", "setup/deny.toml"):
             with self.subTest(path=path):
                 self.assertFalse(changes.select([path])["deps"])
@@ -332,7 +337,10 @@ class SelectTest(unittest.TestCase):
     def test_ci_workflow_or_this_filter_runs_everything(self) -> None:
         for path in (".github/workflows/ci.yml", "ci/changes.py"):
             with self.subTest(path=path):
-                self.assertEqual(changes.select(["docs/ci.md", path]), EVERYTHING)
+                self.assertEqual(
+                    changes.select(["docs/ci.md", path]), {**EVERYTHING, "lock": False}
+                )
+                self.assertEqual(changes.select(["Cargo.lock", path]), EVERYTHING)
 
     def test_filters_combine_over_several_paths(self) -> None:
         paths = ["docs/ci.md", "nails-cli/src/main.rs", "flake.nix"]
@@ -499,7 +507,9 @@ class WorkflowTest(unittest.TestCase):
         read = set(re.findall(r"\bneeds\.changes\.outputs\.(\w+)", text))
         self.assertLessEqual(read, set(changes.FILTERS))
         runs_on = {name for filters in JOB_FILTERS.values() for name in filters}
-        self.assertEqual(runs_on, set(changes.FILTERS))
+        # lock gates steps of the deps job, not a job.
+        self.assertIn("needs.changes.outputs.lock == 'true'", text)
+        self.assertEqual(runs_on | {"lock"}, set(changes.FILTERS))
 
 
 def gate_needs(
@@ -684,6 +694,7 @@ class MainTest(unittest.TestCase):
                 "fuzz=true",
                 "side=true",
                 "deps=true",
+                "lock=true",
                 "nix=true",
                 "workflows=true",
                 "docs=true",
@@ -701,6 +712,7 @@ class MainTest(unittest.TestCase):
                     "fuzz=true",
                     "side=true",
                     "deps=true",
+                    "lock=true",
                     "nix=true",
                     "workflows=true",
                     "docs=true",
@@ -718,6 +730,7 @@ class MainTest(unittest.TestCase):
                     "fuzz=false",
                     "side=false",
                     "deps=true",
+                    "lock=true",
                     "nix=false",
                     "workflows=false",
                     "docs=false",
