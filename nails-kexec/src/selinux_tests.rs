@@ -259,3 +259,32 @@ fn an_unreadable_config_refuses() {
     fs::write(&config, [0xff, 0xfe]).expect("bytes that are no text");
     assert!(refusal(root.path()).text.contains("cannot read"));
 }
+
+#[test]
+fn only_c_white_space_is_stripped() {
+    for space in ["\u{a0}", "\u{2003}", "\u{85}"] {
+        let text = format!("SELINUX=enforcing\n{space}SELINUXTYPE=mls\n");
+        assert_ne!(parse(&text), Ok(config(Mode::Enforcing, "mls")), "{space:?}");
+        let text = format!("SELINUX=enforcing{space}\n");
+        assert!(parse(&text).is_err(), "{space:?} after the mode");
+    }
+    for space in ["\u{b}", "\u{c}", "\r", "\t", " "] {
+        let text = format!("SELINUX=enforcing\n{space}SELINUXTYPE=mls{space}\n");
+        assert_eq!(parse(&text), Ok(config(Mode::Enforcing, "mls")), "{space:?}");
+    }
+}
+
+#[test]
+fn a_fifo_config_refuses_and_does_not_hang() {
+    let root = root_with(None, true);
+    let config = root.path().join("etc/selinux/config");
+    rustix::fs::mknodat(
+        rustix::fs::CWD,
+        &config,
+        rustix::fs::FileType::Fifo,
+        rustix::fs::Mode::from_raw_mode(0o644),
+        0,
+    )
+    .expect("a FIFO");
+    assert!(refusal(root.path()).text.contains("no regular file"));
+}

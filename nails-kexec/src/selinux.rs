@@ -77,12 +77,12 @@ pub fn parse(text: &str) -> Result<Config, String> {
         if raw.len() > MAX_LINE {
             return Err("a line longer than libselinux reads at once".into());
         }
-        let line = raw.trim_start();
+        let line = raw.trim_start_matches(is_c_space);
         if line.is_empty() || line.starts_with('#') {
             continue;
         }
         if let Some(value) = raw.strip_prefix("SELINUX=") {
-            let read = match value.trim_end().to_ascii_lowercase().as_str() {
+            let read = match value.trim_end_matches(is_c_space).to_ascii_lowercase().as_str() {
                 "enforcing" => Mode::Enforcing,
                 "permissive" => Mode::Permissive,
                 "disabled" => Mode::Disabled,
@@ -95,7 +95,7 @@ pub fn parse(text: &str) -> Result<Config, String> {
             && line.is_char_boundary(TYPE.len())
             && line[..TYPE.len()].eq_ignore_ascii_case(TYPE)
         {
-            let value = line[TYPE.len()..].trim_end();
+            let value = line[TYPE.len()..].trim_end_matches(is_c_space);
             if !is_name(value) {
                 return Err(format!("a policy name it does not take: {value:?}"));
             }
@@ -103,7 +103,7 @@ pub fn parse(text: &str) -> Result<Config, String> {
                 return Err("SELINUXTYPE given twice".into());
             }
         } else {
-            let key = line.split('=').next().unwrap_or_default().trim();
+            let key = line.split('=').next().unwrap_or_default().trim_matches(is_c_space);
             if key.eq_ignore_ascii_case("SELINUX") || key.eq_ignore_ascii_case("SELINUXTYPE") {
                 return Err(format!("a line libselinux reads otherwise: {line:?}"));
             }
@@ -111,6 +111,12 @@ pub fn parse(text: &str) -> Result<Config, String> {
     }
     let mode = mode.ok_or("no SELINUX line")?;
     Ok(Config { mode, policy: policy.unwrap_or_else(|| DEFAULT_POLICY.into()) })
+}
+
+/// The white space of C's `isspace` in the C locale, which libselinux
+/// strips; no other (no NBSP, EM SPACE or NEL).
+fn is_c_space(c: char) -> bool {
+    matches!(c, ' ' | '\t' | '\n' | '\u{b}' | '\u{c}' | '\r')
 }
 
 /// The key of the policy line, as libselinux spells it.
@@ -223,7 +229,7 @@ pub fn relabel_spec(root: &Path) -> Result<Option<PathBuf>, Refusal> {
     let dir = Path::new("etc/selinux");
     let Some(selinux) = open(&top, dir, OFlags::PATH | OFlags::DIRECTORY)? else { return Ok(None) };
     let config = dir.join("config");
-    let Some(file) = open(&top, &config, OFlags::RDONLY | OFlags::NOATIME)? else {
+    let Some(found) = open(&top, &config, OFlags::PATH)? else {
         // libselinux reads no config as disabled; a policy without one is a doubt.
         return match entries(&selinux, dir)?.into_iter().find(|(_, is_dir)| *is_dir) {
             None => Ok(None),
@@ -232,11 +238,21 @@ pub fn relabel_spec(root: &Path) -> Result<Option<PathBuf>, Refusal> {
             }
         };
     };
-    let stat = rustix::fs::fstat(&file)
-        .map_err(|e| refused(format!("cannot read {}: {e}", config.display())))?;
-    if FileType::from_raw_mode(stat.st_mode) != FileType::RegularFile {
-        return Err(refused(format!("{} is no regular file", config.display())));
-    }
+    // Looked at through O_PATH first, so a FIFO is never opened (it would
+    // block), then read with O_NONBLOCK, and looked at again.
+    let is_regular = |fd: &OwnedFd| -> Result<(), Refusal> {
+        let stat = rustix::fs::fstat(fd)
+            .map_err(|e| refused(format!("cannot read {}: {e}", config.display())))?;
+        if FileType::from_raw_mode(stat.st_mode) == FileType::RegularFile {
+            Ok(())
+        } else {
+            Err(refused(format!("{} is no regular file", config.display())))
+        }
+    };
+    is_regular(&found)?;
+    let file = open(&top, &config, OFlags::RDONLY | OFlags::NONBLOCK | OFlags::NOATIME)?
+        .ok_or_else(|| refused(format!("{} went away", config.display())))?;
+    is_regular(&file)?;
     let mut text = String::new();
     std::fs::File::from(file)
         .read_to_string(&mut text)
