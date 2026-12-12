@@ -25,16 +25,114 @@ use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::Child;
 
-/// The hidden system's init and its power-off hook, as a NixOS system
-/// installed for the entry has them.
-pub const INIT: &str = "/nix/var/nix/profiles/system/init";
-pub const HOOK: &str = "/etc/systemd/system-shutdown/nails-power-off";
+/// Where the volume keeps nails-init, as nails-init reads it after the
+/// switch.
+pub const NAILS_INIT: &str = "/usr/local/sbin/nails-init";
+/// A NixOS hidden system's power-off hook; [`kernel::hook_of`] names each
+/// system's.
+pub const HOOK: &str = kernel::PROFILE_HOOK;
 
 /// Write a line to standard error, which may be gone once the shells are.
 pub fn say(text: &str) {
     match writeln!(io::stderr(), "{text}") {
         Ok(()) | Err(_) => {}
     }
+}
+
+/// Refuse, while the volume is still open, a volume whose copy of
+/// nails-init or power-off hook is not an executable file holding the
+/// bytes of the `init` this entry boots: nails-init compares them after the
+/// switch, and systemd-shutdown runs only an executable hook.
+pub fn check_hook(
+    root: rustix::fd::BorrowedFd<'_>,
+    init: &[u8],
+    hook: &str,
+) -> Result<(), Refusal> {
+    for path in [NAILS_INIT, hook] {
+        let same = (|| -> io::Result<bool> {
+            if !kernel::executable(root, path)? {
+                return Ok(false);
+            }
+            let mut bytes = Vec::new();
+            File::from(kernel::open_in(root, path, rustix::fs::OFlags::RDONLY)?)
+                .read_to_end(&mut bytes)?;
+            Ok(bytes == init)
+        })();
+        if !matches!(same, Ok(true)) {
+            return Err(Refusal::new(
+                "kernel-hook",
+                "the volume's start program or power-off hook is not an executable copy of the one this entry boots",
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// The decoy's running kernel, for a decoy in lockdown, read through a
+/// detached copy of its mounts, each `noatime` (no access time changes, a
+/// separate `/boot` read but an automount never triggered), and that copy,
+/// which its modules are read through too.
+fn running_kernel(wanted: Option<&str>) -> Result<(kernel::Kernel, File), Refusal> {
+    let view = nails_teardown::noatime::quiet_copy(Path::new("/")).ok_or_else(|| {
+        Refusal::new(
+            "kernel-lockdown",
+            "the running kernel is in lockdown and its image cannot be read without changing access times",
+        )
+    })?;
+    let uname = rustix::system::uname();
+    let (release, version) = (uname.release().to_string_lossy(), uname.version().to_string_lossy());
+    running_kernel_in(File::from(view), &release, &version, &read("/proc/version")?, wanted)
+}
+
+/// [`running_kernel`] through the copy `view`, for the running `release`
+/// and `version` and `/proc/version`'s text `proc`. `--kernel` (`wanted`)
+/// must name the running release.
+pub fn running_kernel_in(
+    view: File,
+    release: &str,
+    version: &str,
+    proc: &str,
+    wanted: Option<&str>,
+) -> Result<(kernel::Kernel, File), Refusal> {
+    if wanted.is_some_and(|wanted| wanted != release) {
+        let text = "the running kernel is in lockdown, so only its own release can boot";
+        return Err(Refusal::new("kernel-release", text));
+    }
+    let k = kernel::decoy_kernel(view.as_fd(), release, version, proc)?;
+    Ok((k, view))
+}
+
+/// The kernel to boot, the volume's init, and the copy of the decoy's
+/// mounts its modules are read through (`None`: the volume itself). In
+/// lockdown (`locked`) the decoy's running kernel from `running`, and the
+/// volume must hold what its system needs on that release
+/// ([`kernel::volume_fits`]); otherwise the volume's own kernel.
+pub fn pick(
+    root: &File,
+    locked: bool,
+    wanted: Option<&str>,
+    running: impl FnOnce(Option<&str>) -> Result<(kernel::Kernel, File), Refusal>,
+) -> Result<(kernel::Kernel, String, Option<File>), Refusal> {
+    if locked {
+        let (k, view) = running(wanted)?;
+        let start = kernel::volume_fits(root.as_fd(), &k.release)?;
+        Ok((k, start, Some(view)))
+    } else {
+        let (k, start) = kernel::volume_kernel(root.as_fd(), wanted)?;
+        Ok((k, start, None))
+    }
+}
+
+/// Whether securityfs is mounted at `/sys/kernel/security`.
+fn securityfs() -> bool {
+    securityfs_at(Path::new("/sys/kernel/security"))
+}
+
+/// Whether securityfs is mounted at `path`, by the file system's type.
+pub fn securityfs_at(path: &Path) -> bool {
+    #[allow(clippy::useless_conversion)]
+    let magic = |f_type| i64::from(f_type) == i64::from(libc::SECURITYFS_MAGIC as u32);
+    matches!(rustix::fs::statfs(path), Ok(fs) if magic(fs.f_type))
 }
 
 /// A file's text, `None` when it does not exist.
@@ -479,9 +577,15 @@ fn enter(origin: &Path, wanted: Option<&str>) -> Result<Ended, Refusal> {
     let stack = stack::read(&sys, |dev| nails_fence::dm::table(&ctl, dev), volume.dev)?;
     let root = File::from(kernel::open_root(&volume.root).map_err(unreadable("the volume"))?);
     check_drive(&sys, stack.disk, &root)?;
-    kernel::check_lockdown(read_opt("/sys/kernel/security/lockdown")?.as_deref())?;
-    let k = kernel::profile_kernel(root.as_fd(), wanted)?;
-    let found = resolve(&root, &sys, &k, &stack.layers, stack.disk)?;
+    let lockdown = read_opt("/sys/kernel/security/lockdown")?;
+    let locked = kernel::lockdown_on(lockdown.as_deref(), securityfs())?;
+    let (k, start, view) = pick(&root, locked, wanted, running_kernel)?;
+    let hook = kernel::hook_of(&start);
+    check_hook(root.as_fd(), &init, hook)?;
+    let found = resolve(view.as_ref().unwrap_or(&root), &sys, &k, &stack.layers, stack.disk)?;
+    // The view holds every mount of the decoy, the volume's too: closed
+    // here, or the volume's file system could not go away at the close.
+    drop(view);
     let mut ram_disk =
         Wiped(initrd::first(&init, &found.files).map_err(unreadable("the RAM disk"))?);
     drop(found.files);
@@ -523,8 +627,8 @@ fn enter(origin: &Path, wanted: Option<&str>) -> Result<Ended, Refusal> {
             disk: stack.range,
             first,
             crypt: stack.layers.into_iter().map(|layer| layer.crypt).collect(),
-            init: INIT.into(),
-            hook: HOOK.into(),
+            init: start,
+            hook: hook.into(),
             modules: found.modules,
             providers: found.providers,
             noproviders: found.noproviders,

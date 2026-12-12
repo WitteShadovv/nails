@@ -13,7 +13,7 @@ fn the_storage_form_is_the_one_nails_init_reads() {
             disk: nails_fence::conf::Disk { capacity: 8, partition: 1, start: 0, len: 8 },
             first: Vec::new(),
             crypt: Vec::new(),
-            init: INIT.into(),
+            init: nails_enter::kernel::PROFILE_INIT.into(),
             hook: HOOK.into(),
             modules: names.iter().map(|name| format!("/lib/modules/{name}.ko.xz")).collect(),
             providers: Vec::new(),
@@ -478,4 +478,168 @@ fn the_ram_disk_is_zeroed_on_every_way_out_a_panic_included() {
         }
         assert_eq!(seen.metadata().expect("its size").len(), 0, "unwinds: {unwinds}");
     }
+}
+
+/// A volume holding `nails_init` and `hook` (bytes, mode) where nails-init
+/// and the power-off hook belong.
+fn hooked(nails_init: Option<(&[u8], u32)>, hook: Option<(&[u8], u32)>) -> tempfile::TempDir {
+    hooked_at(HOOK, nails_init, hook)
+}
+
+fn hooked_at(
+    at: &str,
+    nails_init: Option<(&[u8], u32)>,
+    hook: Option<(&[u8], u32)>,
+) -> tempfile::TempDir {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().expect("a directory");
+    for (path, file) in [(NAILS_INIT, nails_init), (at, hook)] {
+        let at = dir.path().join(path.trim_start_matches('/'));
+        std::fs::create_dir_all(at.parent().expect("a parent")).expect("mkdir");
+        if let Some((bytes, mode)) = file {
+            std::fs::write(&at, bytes).expect("write");
+            std::fs::set_permissions(&at, std::fs::Permissions::from_mode(mode)).expect("chmod");
+        }
+    }
+    dir
+}
+
+fn hook_check(dir: &tempfile::TempDir) -> Option<&'static str> {
+    let root = kernel::open_root(dir.path()).expect("open the volume");
+    check_hook(root.as_fd(), b"init", HOOK).err().map(|refusal| refusal.id)
+}
+
+#[test]
+fn an_fhs_system_is_checked_for_the_hook_its_systemd_runs() {
+    use nails_enter::kernel::{FHS_HOOK, FHS_INIT, PROFILE_INIT, hook_of};
+    assert_eq!(hook_of(PROFILE_INIT), HOOK);
+    assert_eq!(hook_of(FHS_INIT), FHS_HOOK);
+    let good: (&[u8], u32) = (b"init", 0o755);
+    let fhs = hooked_at(FHS_HOOK, Some(good), Some(good));
+    let root = kernel::open_root(fhs.path()).expect("open the volume");
+    assert!(check_hook(root.as_fd(), b"init", FHS_HOOK).is_ok());
+    // A hook where only NixOS's systemd-shutdown looks is no hook here.
+    let nixos_only = hooked_at(HOOK, Some(good), Some(good));
+    let root = kernel::open_root(nixos_only.path()).expect("open the volume");
+    let refused = check_hook(root.as_fd(), b"init", FHS_HOOK).err().map(|r| r.id);
+    assert_eq!(refused, Some("kernel-hook"));
+}
+
+#[test]
+fn only_executable_copies_of_this_nails_init_pass_the_hook_check() {
+    let good: (&[u8], u32) = (b"init", 0o755);
+    assert_eq!(hook_check(&hooked(Some(good), Some(good))), None);
+    for hook in
+        [None, Some((&b""[..], 0o755)), Some((&b"init"[..], 0o644)), Some((&b"other"[..], 0o755))]
+    {
+        assert_eq!(hook_check(&hooked(Some(good), hook)), Some("kernel-hook"), "{hook:?}");
+        assert_eq!(hook_check(&hooked(hook, Some(good))), Some("kernel-hook"), "{hook:?}");
+    }
+    let dir = hooked(Some(good), None);
+    std::fs::create_dir(dir.path().join(HOOK.trim_start_matches('/'))).expect("mkdir");
+    assert_eq!(hook_check(&dir), Some("kernel-hook"), "a directory");
+}
+
+#[test]
+fn nails_init_is_checked_where_nails_init_reads_itself() {
+    assert_eq!(NAILS_INIT, nails_init::hook::NAILS_INIT);
+}
+
+const RELEASE: &str = "6.12.57+deb13-amd64";
+const UTS: &str = "#1 SMP PREEMPT_DYNAMIC Debian 6.12.57-1 (2025-11-05)";
+const PROC_VERSION: &str = "Linux version 6.12.57+deb13-amd64 (dk@debian.org) (gcc 14, ld 2.44) #1 SMP PREEMPT_DYNAMIC Debian 6.12.57-1 (2025-11-05)\n";
+
+/// An x86 boot image whose header names `version`.
+fn boot_image(version: &str) -> Vec<u8> {
+    let mut bytes = vec![0u8; 0x200 + 0x3c0 + version.len() + 64];
+    bytes[0x202..0x206].copy_from_slice(b"HdrS");
+    bytes[0x20e..0x210].copy_from_slice(&0x3c0u16.to_le_bytes());
+    bytes[0x5c0..0x5c0 + version.len()].copy_from_slice(version.as_bytes());
+    bytes
+}
+
+/// A Debian-like tree: `release`'s modules index, its image in `boot` (if
+/// `image`), and systemd.
+fn debian(release: &str, image: Option<&str>) -> tempfile::TempDir {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().expect("a directory");
+    let tree = dir.path().join("usr/lib/modules").join(release);
+    std::fs::create_dir_all(&tree).expect("mkdir");
+    std::fs::write(tree.join("modules.dep"), "").expect("write");
+    std::fs::create_dir_all(dir.path().join("boot")).expect("mkdir");
+    if let Some(version) = image {
+        let at = dir.path().join(format!("boot/vmlinuz-{release}"));
+        std::fs::write(at, boot_image(version)).expect("write");
+    }
+    let systemd = dir.path().join("usr/lib/systemd/systemd");
+    std::fs::create_dir_all(systemd.parent().expect("a parent")).expect("mkdir");
+    std::fs::write(&systemd, "").expect("write");
+    std::fs::set_permissions(&systemd, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    dir
+}
+
+fn opened(dir: &tempfile::TempDir) -> File {
+    File::from(kernel::open_root(dir.path()).expect("open"))
+}
+
+#[test]
+fn under_lockdown_only_the_running_release_can_boot() {
+    let decoy = debian(RELEASE, Some(&format!("{RELEASE} (dk@debian.org) {UTS}")));
+    let found = running_kernel_in(opened(&decoy), RELEASE, UTS, PROC_VERSION, None);
+    assert_eq!(found.expect("the running kernel").0.release, RELEASE);
+    let same = running_kernel_in(opened(&decoy), RELEASE, UTS, PROC_VERSION, Some(RELEASE));
+    assert!(same.is_ok());
+    let other = running_kernel_in(opened(&decoy), RELEASE, UTS, PROC_VERSION, Some("6.12.58"));
+    assert_eq!(other.err().map(|r| r.id), Some("kernel-release"));
+}
+
+#[test]
+fn under_lockdown_the_decoys_kernel_boots_the_volumes_system() {
+    let decoy = debian(RELEASE, Some(&format!("{RELEASE} (dk@debian.org) {UTS}")));
+    // The volume has its own, older kernel, which must not be the one taken.
+    let volume = debian(RELEASE, None);
+    let older = volume.path().join("usr/lib/modules/6.12.48+deb13-amd64");
+    std::fs::create_dir_all(&older).expect("mkdir");
+    std::fs::write(older.join("modules.dep"), "").expect("write");
+    std::fs::write(
+        volume.path().join("boot/vmlinuz-6.12.48+deb13-amd64"),
+        boot_image("6.12.48+deb13-amd64 #1"),
+    )
+    .expect("write");
+    let running = |wanted: Option<&str>| {
+        running_kernel_in(opened(&decoy), RELEASE, UTS, PROC_VERSION, wanted)
+    };
+    let (k, start, view) = pick(&opened(&volume), true, None, running).expect("picked");
+    assert_eq!(k.release, RELEASE);
+    assert_eq!(start, kernel::FHS_INIT);
+    assert!(view.is_some(), "the modules are read through the decoy's copy");
+    let (k, _, view) = pick(&opened(&volume), false, None, |_| unreachable!()).expect("picked");
+    assert_eq!(k.release, "6.12.48+deb13-amd64", "without lockdown the volume's own");
+    assert!(view.is_none());
+}
+
+#[test]
+fn under_lockdown_a_volume_without_the_running_release_is_refused() {
+    let decoy = debian(RELEASE, Some(&format!("{RELEASE} (dk@debian.org) {UTS}")));
+    let volume = debian("6.12.48+deb13-amd64", None);
+    let running = |wanted: Option<&str>| {
+        running_kernel_in(opened(&decoy), RELEASE, UTS, PROC_VERSION, wanted)
+    };
+    let refused = pick(&opened(&volume), true, None, running).err().map(|r| r.id);
+    assert_eq!(refused, Some("kernel-modules"));
+}
+
+#[test]
+fn securityfs_is_told_by_its_file_system_type() {
+    let dir = tempfile::tempdir().expect("a directory");
+    assert!(!securityfs_at(dir.path()));
+    assert!(!securityfs_at(Path::new("/proc")));
+    assert!(!securityfs_at(&dir.path().join("missing")));
+    // The mount table, read on its own, says where it is mounted.
+    let mounts = std::fs::read_to_string("/proc/self/mounts").expect("the mount table");
+    let listed = mounts.lines().any(|line| {
+        let fields: Vec<&str> = line.split(' ').collect();
+        fields.get(1) == Some(&"/sys/kernel/security") && fields.get(2) == Some(&"securityfs")
+    });
+    assert_eq!(securityfs_at(Path::new("/sys/kernel/security")), listed);
 }
