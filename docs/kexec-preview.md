@@ -117,15 +117,35 @@ more after the close, before the keys are formed, it asks logind again for a
 program that blocks a shutdown and for a shutdown or a sleep that is under way.
 
 `activate` refuses while a disk that can be unplugged holds media and is not
-the volume's own disk (`storage-attached`): a disk on USB, an SD card (an eMMC
-is soldered in and does not count), a disk whose media is removable, or one
-behind a port the kernel marks removable. The hidden system would bind it with
-no fence of the decoy's. The volume's own disk may be a USB disk, but not one
-reached through a Thunderbolt or USB4 tunnel (`disk-tunnel`): a PCI function
-on its path that the kernel marks removable refuses. A disk plugged in after
-this check is a named limit. A drive with no medium (an empty card reader or
-optical drive, size 0) does not refuse. A remote KVM's virtual CD or disk with an
-image loaded is USB storage with media and refuses: eject it before `activate`.
+the volume's own disk (`storage-attached`). That covers a disk on USB or
+FireWire, a memory card whose type is not an eMMC's (`MMC`: SD, SDHC, SDXC,
+SDcombo and SDIO cards all refuse), a disk whose media is removable, and one
+behind a port the kernel marks removable. The hidden kernel would bind it. Its
+device program denies it to every program, but the bind and the device's own
+records stay.
+
+An optical drive is asked for its medium (`CDROM_DRIVE_STATUS`): an empty drive
+passes, and a drive with a disc refuses, internal or not. A remote KVM's
+virtual CD with an image loaded refuses, so eject the image first. With the
+image ejected, the drive passes even though it stays on the bus. Another disk
+with no medium (size 0, as an empty card reader shows) passes.
+
+`activate` checks the attached storage before its question and again after the
+answer. A disk plugged in after that is a named limit.
+
+Not seen as unpluggable: eSATA and hot-plug SATA disks (libata marks only
+removable media), and an old removable MMC card (its type is `MMC`, the same
+as a soldered eMMC). Unplug them yourself before `activate`.
+
+The volume's own disk may be a USB disk, but not one reached through a
+Thunderbolt or USB4 controller (`disk-tunnel`). A PCI function on its path that
+the kernel marks removable refuses. So does a PCI function on its path at or
+above a Thunderbolt host interface (the PCI parent of a
+`/sys/bus/thunderbolt/devices/domain<n>`). The second rule also refuses a USB
+stick in a USB-C port of a laptop with a discrete Thunderbolt 3 chip, because
+that port's USB controller sits on the chip: use another USB port. A
+Thunderbolt disk behind an integrated controller (on the processor) on firmware
+that marks no port external is not seen.
 
 `activate` also refuses a decoy that runs without a working IOMMU (`iommu-off`):
 when `/sys/class/iommu` lists no unit, or when the IOMMU group of any PCI

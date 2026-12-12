@@ -544,6 +544,8 @@ fn enter(origin: &Path, wanted: Option<&str>) -> Result<Ended, Refusal> {
     // The operator may have taken a while to answer: ask logind again while
     // the volume is still open.
     ready(&busctl, systemctl.as_deref())?;
+    // A disk plugged in while the operator read the question.
+    attached::check(&sys, stack.disk)?;
     let names: Vec<String> = stack.layers.iter().rev().map(|layer| layer.name.clone()).collect();
     drop(root);
     close::close(&ctl, &volume.root, &names)?;
