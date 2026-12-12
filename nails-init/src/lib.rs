@@ -43,6 +43,7 @@
 )]
 
 pub mod disk;
+pub mod effects;
 pub mod exit;
 pub mod fence;
 pub mod guard;
@@ -52,6 +53,7 @@ pub mod mounts;
 pub mod posture;
 pub mod steps;
 pub mod switch;
+pub mod tripwire;
 
 use exit::Kernel;
 use nails_fence::devices::{self, Majors};

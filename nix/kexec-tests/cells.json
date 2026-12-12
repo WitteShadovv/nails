@@ -373,6 +373,11 @@
       "like": "kexec-fence-f1",
       "end": "end-deactivate",
       "kexec": true
+    },
+    "kexec-fence-e14": {
+      "like": "kexec-fence-f1",
+      "end": "end-poweroff",
+      "dirty": true
     }
   },
   "flows": {
