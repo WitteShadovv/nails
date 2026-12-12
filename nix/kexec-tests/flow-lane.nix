@@ -3,7 +3,7 @@
 # through OVMF from the flow disk, a control run and an entry run with the
 # volume's own nails-kexec, then a cold boot of the decoy. A cell marked
 # `session` types both runs' commands into an ssh login to the decoy itself,
-# with the decoy's test key. A cell marked `off` instead boots the decoy once
+# with the decoy's test key. A cell marked `init` is init-nixos.nix's. A cell marked `off` instead boots the decoy once
 # per row, each ending in the decoy's own power-off.
 {
   pkgs,
@@ -53,4 +53,4 @@ let
       '';
     };
 in
-lib.mapAttrs test (lane.flows or { })
+lib.mapAttrs test (lib.filterAttrs (_: flow: !(flow.init or false)) (lane.flows or { }))

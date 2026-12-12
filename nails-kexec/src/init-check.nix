@@ -1,7 +1,13 @@
 # The check `nails-kexec init` runs on the evaluated configuration (the
-# operator's, extended with hidden-module.nix): one line per setting that is
-# on or differs from the module's, then a last line `end`. Read from the
-# evaluated result, whatever priority set it.
+# operator's, extended with hidden-module.nix and init-passwords.nix).
+# `optionsOn`: one line per setting that is on or differs from the module's,
+# then a last line `end`. Read from the evaluated result, whatever priority
+# set it. `accounts`: the accounts that get a password of their own, one per
+# line: root, every normal user, and every user with a password set in any
+# way, so that no password of the decoy's configuration carries over.
+# `jobs` (read on the operator's own configuration): the jobs that would run
+# on their own, one per line, `timer <name>`, `user-timer <name>` or
+# `daemon <cron|fcron|atd>`; `jobsList` the timers' names for init-jobs.nix.
 configuration:
 let
   inherit (configuration) config options;
@@ -24,6 +30,45 @@ let
     !t.success || t.value;
   loaders = lib.filterAttrs isLoader config.boot.loader;
   root = config.fileSystems."/";
+  users = config.users.users;
+  passwordSet =
+    user:
+    user.hashedPassword != null
+    || user.password != null
+    || user.hashedPasswordFile != null
+    || user.initialPassword != null
+    || user.initialHashedPassword != null;
+  accounts = builtins.filter (
+    name: name == "root" || users.${name}.isNormalUser || passwordSet users.${name}
+  ) (builtins.attrNames users);
+  enabled = attrs: builtins.attrNames (lib.filterAttrs (_: unit: unit.enable) attrs);
+  jobsList = {
+    timers = enabled config.systemd.timers;
+    userTimers = enabled config.systemd.user.timers;
+  };
+  # Every timer unit the system would have, however it came there: one
+  # `systemd.timers` names and init turned off, forced back on through its
+  # unit, too. Each one enabled refuses, by name.
+  timerUnits = units: builtins.filter (lib.hasSuffix ".timer") (enabled units);
+  rawTimers =
+    map (name: "systemd.units: ${name}") (timerUnits config.systemd.units)
+    ++ map (name: "systemd.user.units: ${name}") (timerUnits config.systemd.user.units);
+  daemons = builtins.filter (name: config.services.${name}.enable) [
+    "cron"
+    "fcron"
+    "atd"
+  ];
+  # Each account's password is init's file alone.
+  ownPassword =
+    name:
+    let
+      user = users.${name};
+    in
+    user.hashedPasswordFile == "/etc/nails/passwords/${name}"
+    && user.hashedPassword == null
+    && user.password == null
+    && user.initialPassword == null
+    && user.initialHashedPassword == null;
   wrong =
     lib.mapAttrs' (name: value: lib.nameValuePair "boot.loader.${name}.enable" (isOn value)) loaders
     // {
@@ -50,7 +95,34 @@ let
         builtins.attrNames config.systemd.shutdown != [ "nails-power-off" ]
         || "${config.systemd.shutdown.nails-power-off}" != "/usr/local/sbin/nails-init";
       "systemd.user.units.timers.target" = config.systemd.user.units."timers.target".enable;
-    };
+      "users.users.<name>.hashedPasswordFile" = !(builtins.all ownPassword accounts);
+      "services.upower" =
+        let
+          up = config.services.upower;
+        in
+        up.enable
+        && (
+          up.criticalPowerAction != "PowerOff"
+          || !up.usePercentageForPolicy
+          || up.percentageLow != 20
+          || up.percentageCritical != 10
+          || up.percentageAction != 5
+        );
+      "systemd.timers" = jobsList.timers != [ ];
+      "systemd.user.timers" = jobsList.userTimers != [ ];
+    }
+    // lib.genAttrs (map (name: "services.${name}.enable") daemons) (_: true)
+    // lib.genAttrs rawTimers (_: true);
 in
-lib.concatMapStrings (name: name + "\n") (builtins.attrNames (lib.filterAttrs (_: on: on) wrong))
-+ "end\n"
+{
+  optionsOn =
+    lib.concatMapStrings (name: name + "\n") (builtins.attrNames (lib.filterAttrs (_: on: on) wrong))
+    + "end\n";
+  accounts = lib.concatMapStrings (name: name + "\n") accounts;
+  inherit jobsList;
+  jobs = lib.concatMapStrings (line: line + "\n") (
+    map (name: "timer ${name}") jobsList.timers
+    ++ map (name: "user-timer ${name}") jobsList.userTimers
+    ++ map (name: "daemon ${name}") daemons
+  );
+}

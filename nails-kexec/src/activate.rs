@@ -191,7 +191,11 @@ fn reporters(systemctl: &Path, dmesg_restrict: &str) -> Result<(), Refusal> {
 
 /// Refuse a drive that keeps the event log unless the volume's settings
 /// accept it, and an NVMe drive beside another.
-fn check_drive(sys: &Sysfs, disk: nails_fence::sysfs::DevNum, root: &File) -> Result<(), Refusal> {
+pub(crate) fn check_drive(
+    sys: &Sysfs,
+    disk: nails_fence::sysfs::DevNum,
+    root: &File,
+) -> Result<(), Refusal> {
     let refused = |text: String| Refusal::new("drive", text);
     let controller = drive::controller(sys, disk)
         .map_err(|e| refused(format!("cannot tell the disk's drive: {e}")))?;

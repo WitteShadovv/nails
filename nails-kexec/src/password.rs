@@ -1,0 +1,281 @@
+// SPDX-FileCopyrightText: 2025-2026 WitteShadovv
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! The hidden system's own login passwords, which `init` asks for.
+//!
+//! Each hidden account gets a password of its own, asked twice. One that
+//! opens an account of the decoy, by the decoy's `/etc/shadow` and crypt(3)'s
+//! schemes, is refused: someone who knows the decoy's password must not get
+//! into the hidden system with it, and a hidden password the decoy also takes
+//! would tie the two together. A decoy hash in a scheme this program cannot
+//! check refuses as well. Only the new password's yescrypt hash is written,
+//! into the volume. The clear text lives in buffers this program wipes once
+//! the hash is made, in the memory `init` has locked and kept out of dumps.
+
+use crate::Refusal;
+use std::io;
+use std::path::Path;
+
+/// The longest password read, in bytes: libxcrypt refuses 512 and more, so
+/// a longer one could never open the account.
+pub const MAX: usize = 511;
+
+/// Where the hidden system reads each account's hash, by name (the module
+/// `init-passwords.nix` names the same place).
+pub const DIR: &str = "etc/nails/passwords";
+
+/// A buffer of clear text, wiped when dropped.
+pub struct Secret(Vec<u8>);
+
+impl Secret {
+    /// The secret `bytes`, which it takes.
+    pub fn new(bytes: Vec<u8>) -> Self {
+        Self(bytes)
+    }
+
+    /// Its bytes.
+    pub fn bytes(&self) -> &[u8] {
+        &self.0
+    }
+}
+
+impl Drop for Secret {
+    fn drop(&mut self) {
+        let capacity = self.0.capacity();
+        self.0.resize(capacity, 0);
+        self.0.fill(0);
+        std::hint::black_box(&self.0);
+    }
+}
+
+/// The decoy's accounts and their hashes, from `/etc/shadow`'s text: each
+/// line's second field, a lock's leading `!` taken off. A field with no hash
+/// (empty, `*`, `!`, `!!`) opens nothing with a password and is left out.
+pub fn decoy_hashes(shadow: &str) -> Vec<(&str, &str)> {
+    shadow
+        .lines()
+        .filter_map(|line| {
+            let mut fields = line.split(':');
+            let name = fields.next()?;
+            let hash = fields.next()?.trim_start_matches('!');
+            (!hash.is_empty() && !hash.starts_with('*')).then_some((name, hash))
+        })
+        .collect()
+}
+
+/// Whether `password` opens `hash`; `None` for a scheme this program cannot
+/// check (yescrypt, SHA-512 and SHA-256 crypt only), and for a hash of those
+/// schemes its verifier does not read. libxcrypt takes forms the verifiers
+/// refuse (an empty salt, salt characters outside their alphabet), so only
+/// the verifier's "wrong password" means the password does not open it.
+pub fn opens(password: &[u8], hash: &str) -> Option<bool> {
+    use yescrypt::PasswordVerifier;
+    let verified = if hash.starts_with("$y$") {
+        yescrypt::Yescrypt::default().verify_password(password, hash)
+    } else if hash.starts_with("$6$") || hash.starts_with("$5$") {
+        sha_crypt::ShaCrypt::default().verify_password(password, hash)
+    } else {
+        return None;
+    };
+    match verified {
+        Ok(()) => Some(true),
+        Err(yescrypt::password_hash::Error::PasswordInvalid) => Some(false),
+        Err(_) => None,
+    }
+}
+
+fn refused(text: impl Into<String>) -> Refusal {
+    Refusal::new("init-password", text)
+}
+
+/// Refuse the password typed as `first` and `second` for `account` unless
+/// both are the same, not empty, and open no account of the decoy's `shadow`.
+pub fn accept(account: &str, first: &Secret, second: &Secret, shadow: &str) -> Result<(), Refusal> {
+    if first.bytes() != second.bytes() {
+        return Err(refused(format!("the two passwords for {account} differ")));
+    }
+    if first.bytes().is_empty() {
+        return Err(refused(format!("the password for {account} is empty")));
+    }
+    for (name, hash) in decoy_hashes(shadow) {
+        match opens(first.bytes(), hash) {
+            Some(false) => {}
+            Some(true) => {
+                return Err(refused(format!(
+                    "the password for {account} opens the decoy's account {name}: choose another"
+                )));
+            }
+            None => {
+                return Err(refused(format!(
+                    "the decoy's account {name} has a password hash this program cannot \
+                     compare with (yescrypt, SHA-512 or SHA-256 crypt only)"
+                )));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Refuse before any password is typed when the decoy's `shadow` holds a
+/// hash this program cannot compare with: no answer could be taken.
+pub fn comparable(shadow: &str) -> Result<(), Refusal> {
+    for (name, hash) in decoy_hashes(shadow) {
+        if opens(b"", hash).is_none() {
+            return Err(refused(format!(
+                "the decoy's account {name} has a password hash this program cannot \
+                 compare with (yescrypt, SHA-512 or SHA-256 crypt only)"
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// The yescrypt hash of `password`, with a random salt.
+pub fn hash(password: &Secret) -> Result<String, Refusal> {
+    use yescrypt::PasswordHasher;
+    yescrypt::Yescrypt::default()
+        .hash_password(password.bytes())
+        .map(|hash| hash.to_string())
+        .map_err(|e| refused(format!("cannot hash the password: {e}")))
+}
+
+/// The decoy's `/etc/shadow` at `path`, read without dating its access: a
+/// read of the decoy's files must write nothing on its disk.
+pub fn read_shadow(path: &Path) -> Result<String, Refusal> {
+    use rustix::fs::{Mode, OFlags};
+    let fail = |e: io::Error| refused(format!("cannot read {}: {e}", path.display()));
+    let flags = OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NOATIME;
+    let fd = rustix::fs::open(path, flags, Mode::empty()).map_err(|e| fail(e.into()))?;
+    io::read_to_string(std::fs::File::from(fd)).map_err(fail)
+}
+
+/// How a password is read after a prompt.
+pub type Ask = dyn Fn(&str) -> io::Result<Secret>;
+
+/// Read one line from standard input after `prompt` on standard error
+/// ([`ask_on`]).
+pub fn ask(prompt: &str) -> io::Result<Secret> {
+    ask_on(rustix::stdio::stdin(), prompt)
+}
+
+/// Read one line from `input` after `prompt` on standard error. Where
+/// `input` is a terminal, without its echo and with Ctrl+C read as a byte
+/// that cancels, so that the terminal is always set back as it was. At most
+/// [`MAX`] bytes, read one at a time into a buffer that never grows, so no
+/// copy of the clear text is left behind.
+pub fn ask_on(input: rustix::fd::BorrowedFd<'_>, prompt: &str) -> io::Result<Secret> {
+    use rustix::termios::{OptionalActions, tcgetattr, tcsetattr};
+    use std::io::Write;
+    let saved = tcgetattr(input).ok();
+    if let Some(saved) = &saved {
+        let mut quiet = saved.clone();
+        quiet_modes(&mut quiet);
+        tcsetattr(input, OptionalActions::Flush, &quiet)?;
+    }
+    match write!(io::stderr(), "{prompt}") {
+        Ok(()) | Err(_) => {}
+    }
+    let read = read_line(|byte| rustix::io::read(input, byte).map_err(io::Error::from));
+    if let Some(saved) = &saved {
+        tcsetattr(input, OptionalActions::Flush, saved)?;
+        match writeln!(io::stderr()) {
+            Ok(()) | Err(_) => {}
+        }
+    }
+    read
+}
+
+/// The byte a terminal gives for Ctrl+C without its signal.
+pub const INTERRUPT: u8 = 0x03;
+
+/// The terminal's modes while a password is typed: canonical and without
+/// echo, which Linux treats as password entry (it wipes the line it hands
+/// over and keeps it out of the TTY audit). No signal for Ctrl+C: it is a
+/// byte that also ends the line, so the read returns it at once and cancels,
+/// and the terminal is always set back, with what was typed after flushed.
+pub fn quiet_modes(termios: &mut rustix::termios::Termios) {
+    use rustix::termios::{LocalModes, SpecialCodeIndex};
+    termios.local_modes.remove(LocalModes::ECHO | LocalModes::ISIG);
+    termios.local_modes.insert(LocalModes::ICANON);
+    termios.special_codes[SpecialCodeIndex::VEOL] = INTERRUPT;
+}
+
+/// A line read by `read`, one byte at a time, into a buffer of [`MAX`] bytes.
+pub fn read_line(mut read: impl FnMut(&mut [u8]) -> io::Result<usize>) -> io::Result<Secret> {
+    let mut line = Secret::new(Vec::with_capacity(MAX));
+    let mut byte = [0u8; 1];
+    let ended = loop {
+        match read(&mut byte) {
+            Err(e) => break Err(e),
+            Ok(0) if line.0.is_empty() => {
+                break Err(io::Error::new(io::ErrorKind::UnexpectedEof, "no password"));
+            }
+            Ok(0) => break Ok(()),
+            Ok(_) if byte[0] == b'\n' => break Ok(()),
+            Ok(_) if byte[0] == INTERRUPT => {
+                break Err(io::Error::new(io::ErrorKind::Interrupted, "cancelled"));
+            }
+            Ok(_) if line.0.len() == MAX => {
+                break Err(io::Error::new(io::ErrorKind::InvalidInput, "password too long"));
+            }
+            Ok(_) => line.0.push(byte[0]),
+        }
+    };
+    byte.fill(0);
+    std::hint::black_box(&byte);
+    ended.map(|()| line)
+}
+
+/// The accounts `init`'s evaluation listed, one name per line, each a plain
+/// user name.
+pub fn accounts(listed: &str) -> Result<Vec<String>, Refusal> {
+    let names: Vec<String> = listed.lines().map(str::to_string).collect();
+    let plain = |name: &String| {
+        name.bytes().next().is_some_and(|b| b.is_ascii_lowercase() || b == b'_')
+            && name.len() <= 32
+            && name
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"_-".contains(&b))
+    };
+    if names.is_empty() {
+        return Err(refused("the configuration's accounts could not be read"));
+    }
+    if let Some(name) = names.iter().find(|name| !plain(name)) {
+        return Err(refused(format!(
+            "the account {name:?} has a name this program does not take: lower-case letters, \
+             digits, _ and -, starting with a letter or _, at most 32"
+        )));
+    }
+    Ok(names)
+}
+
+/// The Nix list of `names`, for the wrapper's `accounts.nix`.
+pub fn nix_list(names: &[String]) -> String {
+    let quoted: Vec<String> = names.iter().map(|name| format!("\"{name}\"")).collect();
+    format!("[ {} ]\n", quoted.join(" "))
+}
+
+/// Write `hash` as `name`'s file in the volume at `root`, readable by root
+/// alone.
+pub fn write_hash(root: &Path, name: &str, hash: &str) -> Result<(), Refusal> {
+    use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+    let fail = |e: io::Error| refused(format!("cannot write the password's hash: {e}"));
+    let dir = root.join(DIR);
+    std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&dir).map_err(fail)?;
+    let path = dir.join(name);
+    let new = dir.join(format!(".{name}.new"));
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(0o600)
+        .open(&new)
+        .map_err(fail)?;
+    io::Write::write_all(&mut file, format!("{hash}\n").as_bytes()).map_err(fail)?;
+    file.sync_all().map_err(fail)?;
+    std::fs::rename(&new, &path).map_err(fail)
+}
+
+#[cfg(test)]
+#[path = "password_tests.rs"]
+mod tests;

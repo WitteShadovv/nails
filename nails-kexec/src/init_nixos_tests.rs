@@ -46,9 +46,14 @@ fn a_source_is_an_absolute_directory_and_a_name_of_safe_bytes() {
 fn the_wrapper_flake_is_the_template_with_the_source_filled_in() {
     let text = flake(&source());
     assert!(text.contains("inputs.operator.url = \"path:/etc/nixos\";"), "{text}");
-    assert!(text.contains("operator.nixosConfigurations.\"laptop\".extendModules"), "{text}");
-    assert!(text.contains("modules = [ ./module.nix ];"), "{text}");
-    assert!(text.contains("optionsOn = import ./check.nix configuration;"), "{text}");
+    assert!(text.contains("own = operator.nixosConfigurations.\"laptop\";"), "{text}");
+    assert!(text.contains("configuration = own.extendModules"), "{text}");
+    assert!(text.contains("(import ./jobs.nix (import ./jobs-list.nix))"), "{text}");
+    assert!(text.contains("inherit (import ./check.nix own) jobs;"), "{text}");
+    assert!(text.contains("./module.nix"), "{text}");
+    assert!(text.contains("(import ./passwords.nix (import ./accounts.nix))"), "{text}");
+    assert!(text.contains("check = import ./check.nix configuration;"), "{text}");
+    assert!(text.contains("inherit (check) optionsOn accounts;"), "{text}");
     assert!(!text.contains('@'), "every placeholder filled: {text}");
     assert_eq!(text, FLAKE.replace("@DIR@", "/etc/nixos").replace("@NAME@", "laptop"));
 }
@@ -217,9 +222,12 @@ fn install_from_the_installed_copy_keeps_it() {
 /// its working directory, the names of its environment and its arguments,
 /// then answers `eval` with `eval_out` (or fails, for `FAIL`) and `build`
 /// with a store path.
+const DECOY: &str = "$y$j9T$RUKAk59GJzIqv3KCLQGQa/$NaaU0pT01waSJjxRwLsJ92UyR0G.fDFm/xTnOPMSNM1";
+
 struct Fake {
     _dir: tempfile::TempDir,
     root: PathBuf,
+    shadow: PathBuf,
     bin: PathBuf,
     log: PathBuf,
 }
@@ -236,10 +244,15 @@ fn fake(eval_out: &str, with_init: bool) -> Fake {
         std::fs::write(root.join("nails-init"), b"init program").unwrap();
     }
     let log = dir.path().join("log");
+    let shadow = dir.path().join("shadow");
+    // The decoy's root password is "decoy-pass".
+    std::fs::write(&shadow, format!("root:{}:1::::::\nnobody:!:1::::::\n", DECOY)).unwrap();
     let script = format!(
         "#!/bin/sh\n\
          {{ echo \"cwd=$(pwd)\"; env | sed 's/^/env:/'; echo \"args=$*\"; }} >> {log}\n\
          case \" $* \" in\n\
+         *\"#accounts \"*) printf 'root\\nop\\n' ;;\n\
+         *\"#jobs \"*) printf 'timer restic-backups-remote\\nuser-timer sync\\ndaemon cron\\n' ;;\n\
          *\" eval \"*) [ '{eval_out}' = FAIL ] && {{ echo end; exit 1; }}; printf '{eval_out}' ;;\n\
          *\" build \"*) touch result; echo /nix/store/0123abcd-nixos-system-x ;;\n\
          esac\n",
@@ -248,7 +261,7 @@ fn fake(eval_out: &str, with_init: bool) -> Fake {
     let nix = bin.join("nix");
     std::fs::write(&nix, script).unwrap();
     std::fs::set_permissions(&nix, std::fs::Permissions::from_mode(0o755)).unwrap();
-    Fake { _dir: dir, root, bin, log }
+    Fake { _dir: dir, root, shadow, bin, log }
 }
 
 /// Marks a command as started without access times.
@@ -270,13 +283,16 @@ impl Fake {
             harden: Box::new(|| Ok(())),
             may_isolate: Box::new(|| true),
             volume: Box::new(volume),
-            crypt_only: Box::new(|_| Ok(())),
+            crypt_only: Box::new(Ok),
+            drive: Box::new(|_, _| Ok(())),
             isolate: mark,
             path: Some(OsString::from(format!(
                 "{}:{}",
                 self.bin.display(),
                 std::env::var("PATH").unwrap_or_default()
             ))),
+            ask: Box::new(|_| Ok(crate::password::Secret::new(b"hidden".to_vec()))),
+            shadow: self.shadow.clone(),
         }
     }
     fn run_on(&self, sys: &System) -> Result<(), Refusal> {
@@ -296,7 +312,7 @@ fn init_runs_nix_in_the_volume_with_only_the_volume_paths() {
     f.run().unwrap();
     let log = f.log();
     let root = f.root.display().to_string();
-    assert_eq!(log.matches("cwd=").count(), 2, "{log}");
+    assert_eq!(log.matches("cwd=").count(), 4, "{log}");
     for line in log.lines() {
         if let Some(cwd) = line.strip_prefix("cwd=") {
             assert_eq!(cwd, root);
@@ -332,9 +348,9 @@ fn init_runs_nix_in_the_volume_with_only_the_volume_paths() {
         assert!(log.contains(&set), "{set}: {log}");
     }
     // Both runs started without access times.
-    assert_eq!(log.matches("env:ISOLATED=1").count(), 2, "{log}");
+    assert_eq!(log.matches("env:ISOLATED=1").count(), 4, "{log}");
     assert!(log.contains("--no-link"), "{log}");
-    assert_eq!(log.matches("--option auto-allocate-uids true").count(), 2, "{log}");
+    assert_eq!(log.matches("--option auto-allocate-uids true").count(), 4, "{log}");
     assert!(log.find(" eval ").unwrap() < log.find(" build ").unwrap(), "{log}");
     // The volume's settings empty.
     let conf = f.root.join("etc/nails/init-state/conf");
@@ -380,6 +396,22 @@ fn init_refuses_a_volume_that_is_not_dm_crypt_before_any_nix_run() {
 }
 
 #[test]
+fn init_checks_the_volumes_drive_as_activate_does_before_any_nix_run() {
+    let f = fake("end\\n", true);
+    let mut sys = f.system();
+    let disk = nails_fence::sysfs::DevNum::from_raw(0x0103);
+    sys.crypt_only = Box::new(move |_| Ok(disk));
+    let root = f.root.clone();
+    sys.drive = Box::new(move |seen, at| {
+        assert_eq!((seen, at), (disk, root.as_path()), "the stack's disk, in the volume");
+        Err(Refusal::new("drive-log", "keeps the log"))
+    });
+    assert_eq!(f.run_on(&sys).unwrap_err().id, "drive-log");
+    assert_eq!(f.log(), "");
+    assert!(!f.root.join(WRAPPER).exists());
+}
+
+#[test]
 fn init_hardens_first_and_refuses_when_it_cannot() {
     let f = fake("end\\n", true);
     let mut sys = f.system();
@@ -417,4 +449,147 @@ fn child_inits() {
         let core = rustix::process::getrlimit(rustix::process::Resource::Core);
         assert_eq!((core.current, core.maximum), (Some(0), Some(0)));
     }
+}
+
+#[test]
+fn init_writes_each_accounts_hash_and_the_list_before_the_check() {
+    let f = fake("end\\n", true);
+    let asked = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let mut sys = f.system();
+    let seen = asked.clone();
+    sys.ask = Box::new(move |prompt| {
+        seen.borrow_mut().push(prompt.to_string());
+        Ok(crate::password::Secret::new(b"hidden".to_vec()))
+    });
+    f.run_on(&sys).unwrap();
+    assert_eq!(asked.borrow().len(), 4, "twice for each of root and op: {:?}", asked.borrow());
+    assert!(asked.borrow()[0].contains("root") && asked.borrow()[2].contains("op"));
+    for name in ["root", "op"] {
+        let text = std::fs::read_to_string(f.root.join(crate::password::DIR).join(name)).unwrap();
+        let hash = text.trim_end();
+        assert_eq!(crate::password::opens(b"hidden", hash), Some(true), "{name}");
+        assert!(!text.contains("hidden"));
+    }
+    let list = std::fs::read_to_string(f.root.join(WRAPPER).join("accounts.nix")).unwrap();
+    assert_eq!(list, "[ \"root\" \"op\" ]\n");
+    assert_eq!(
+        std::fs::read_to_string(f.root.join(WRAPPER).join("passwords.nix")).unwrap(),
+        PASSWORDS
+    );
+    let log = f.log();
+    let accounts = log.find("#accounts").unwrap();
+    assert!(accounts < log.find("#optionsOn").unwrap(), "{log}");
+}
+
+#[test]
+fn init_refuses_the_decoys_password_a_mismatch_and_no_answer_before_any_build() {
+    let answers: [&[&[u8]]; 3] = [&[b"decoy-pass", b"decoy-pass"], &[b"a", b"b"], &[]];
+    for given in answers {
+        let f = fake("end\\n", true);
+        let mut sys = f.system();
+        let queue = std::cell::RefCell::new(given.iter().map(|a| a.to_vec()).collect::<Vec<_>>());
+        sys.ask = Box::new(move |_| {
+            let mut queue = queue.borrow_mut();
+            if queue.is_empty() {
+                return Err(io::Error::from(io::ErrorKind::UnexpectedEof));
+            }
+            Ok(crate::password::Secret::new(queue.remove(0)))
+        });
+        assert_eq!(f.run_on(&sys).unwrap_err().id, "init-password", "{given:?}");
+        assert!(!f.log().contains(" build "), "{}", f.log());
+        assert!(!f.root.join(crate::password::DIR).join("root").exists());
+    }
+}
+
+#[test]
+fn init_refuses_without_the_decoys_shadow() {
+    let f = fake("end\\n", true);
+    let mut sys = f.system();
+    sys.shadow = f.root.join("no-shadow");
+    assert_eq!(f.run_on(&sys).unwrap_err().id, "init-password");
+    assert!(!f.log().contains(" build "));
+}
+
+#[test]
+fn jobs_are_read_by_kind_and_named_with_their_reason() {
+    let listed = "timer restic-backups-remote\nuser-timer sync\ndaemon cron\ndaemon atd\n";
+    let jobs = Jobs::parse(listed).unwrap();
+    assert_eq!(jobs.timers, ["restic-backups-remote"]);
+    assert_eq!(jobs.user_timers, ["sync"]);
+    assert_eq!(jobs.daemons, ["cron", "atd"]);
+    assert_eq!(
+        jobs.nix(),
+        "{ timers = [ \"restic-backups-remote\" ]; userTimers = [ \"sync\" ]; }\n"
+    );
+    let said = jobs.said();
+    assert_eq!(said.len(), 4);
+    assert!(said[0].starts_with("turned off: the timer restic-backups-remote.timer ("), "{said:?}");
+    assert!(said[1].starts_with("turned off: the user timer sync.timer ("), "{said:?}");
+    assert!(said[2].starts_with("turned off: cron ("), "{said:?}");
+    assert!(said.iter().all(|line| line.ends_with(')')), "{said:?}");
+    assert_eq!(Jobs::parse("").unwrap().nix(), "{ timers = [ ]; userTimers = [ ]; }\n");
+    for bad in
+        ["timer\n", "timer a b\n", "timer a\"b\n", "daemon systemd\n", "cron x\n", "timer ${x}\n"]
+    {
+        assert_eq!(Jobs::parse(bad).unwrap_err().id, "init-jobs", "{bad:?}");
+    }
+}
+
+#[test]
+fn init_names_the_jobs_and_writes_their_list_before_the_check() {
+    let f = fake("end\\n", true);
+    f.run().unwrap();
+    let list = std::fs::read_to_string(f.root.join(WRAPPER).join("jobs-list.nix")).unwrap();
+    assert_eq!(list, "{ timers = [ \"restic-backups-remote\" ]; userTimers = [ \"sync\" ]; }\n");
+    assert_eq!(std::fs::read_to_string(f.root.join(WRAPPER).join("jobs.nix")).unwrap(), JOBS);
+    let log = f.log();
+    assert!(log.find("#jobs").unwrap() < log.find("#optionsOn").unwrap(), "{log}");
+}
+
+#[test]
+fn a_refused_password_is_asked_again_and_nothing_is_written_until_all_are_taken() {
+    let f = fake("end\\n", true);
+    let mut sys = f.system();
+    let count = std::rc::Rc::new(std::cell::Cell::new(0));
+    let seen = count.clone();
+    sys.ask = Box::new(move |_| {
+        seen.set(seen.get() + 1);
+        let answer: &[u8] = if seen.get() <= 2 { b"decoy-pass" } else { b"hidden" };
+        Ok(crate::password::Secret::new(answer.to_vec()))
+    });
+    f.run_on(&sys).unwrap();
+    assert_eq!(count.get(), 6, "root twice twice, op twice");
+    for limit in [TRIES, TRIES + 1] {
+        let f = fake("end\\n", true);
+        let mut sys = f.system();
+        let count = std::rc::Rc::new(std::cell::Cell::new(0u32));
+        let seen = count.clone();
+        // root's answers are refused `limit` times, op's never.
+        sys.ask = Box::new(move |_| {
+            seen.set(seen.get() + 1);
+            let answer: &[u8] = if seen.get() <= 2 * limit { b"decoy-pass" } else { b"hidden" };
+            Ok(crate::password::Secret::new(answer.to_vec()))
+        });
+        let ran = f.run_on(&sys);
+        assert_eq!(ran.is_ok(), limit < TRIES, "{limit}");
+        if ran.is_err() {
+            assert_eq!(count.get(), 2 * TRIES);
+            assert!(!f.root.join(crate::password::DIR).exists());
+        }
+    }
+}
+
+#[test]
+fn a_job_that_cannot_be_read_is_named() {
+    let refusal = Jobs::parse("timer ok\ntimer a\"b\n").unwrap_err();
+    assert!(refusal.text.contains("timer a\\\"b"), "{}", refusal.text);
+}
+
+#[test]
+fn an_unreadable_decoy_hash_refuses_before_any_password_is_asked() {
+    let f = fake("end\\n", true);
+    std::fs::write(&f.shadow, "root:$1$abc$def:1::::::\n").unwrap();
+    let mut sys = f.system();
+    sys.ask = Box::new(|_| panic!("asked for a password"));
+    assert_eq!(f.run_on(&sys).unwrap_err().id, "init-password");
 }

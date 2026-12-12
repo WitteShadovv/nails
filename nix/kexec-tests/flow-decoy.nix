@@ -20,6 +20,8 @@
   pkgs,
   nixpkgs,
   layout,
+  # A module added to the decoy's configuration (the init cell's).
+  extra ? { },
 }:
 let
   inherit (pkgs) lib;
@@ -99,6 +101,7 @@ let
         documentation.enable = false;
         nix.enable = false;
       }
+      extra
     ];
   };
   inherit (system.config.system.build) toplevel;

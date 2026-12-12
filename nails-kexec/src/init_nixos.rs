@@ -7,20 +7,34 @@
 //! The volume must be dm-crypt over a partition or a whole disk, as for
 //! `activate`. The operator unlocks and mounts the empty volume, puts this program and
 //! `nails-init` on it, and runs the program from there, as root, as for
-//! `activate` ([`crate::volume`]). In this order:
+//! `activate` ([`crate::volume`]). Before anything is written, the drive
+//! check `activate` makes: a drive that keeps the persistent event log
+//! refuses unless the volume's settings accept it, and an NVMe drive beside
+//! another refuses. Then, in this order:
 //! 1. a wrapper flake in the volume ([`WRAPPER`]) takes the configuration
 //!    from the flake directory (always as a `path:` input, so no other tool
 //!    reads the directory) and adds the module the volume's system needs
 //!    ([`MODULE`]): no boot loader, no initrd, no file system or swap but
 //!    the volume's root, the power-off hook;
-//! 2. the evaluation lists the settings that differ from the module's
+//! 2. the evaluation of the operator's own configuration lists the jobs that
+//!    would run on their own in the session: every timer, the system's and
+//!    the users', and cron, fcron and at. `init` names each with its reason
+//!    and the module `init-jobs.nix` turns them all off;
+//! 3. the evaluation lists the accounts that log in (root, every normal user
+//!    and every user with a password set), and `init` asks for each one's
+//!    own password ([`crate::password`]): twice, refused when it opens an
+//!    account of the decoy's, and only its hash written to the volume, which
+//!    the module `init-passwords.nix` names as each account's password;
+//! 4. the evaluation lists the settings that differ from the module's
 //!    ([`CHECK`]): every boot loader the configuration knows, the initrd,
 //!    the etc overlay and nixos-init on, the file systems other than the
 //!    volume's root alone, a swap, a specialisation, a boot loader program,
-//!    the hook or the timers' mask changed. Any one refuses;
-//! 3. the build, into the volume's own store, with the profile set
+//!    the hook or the timers' mask changed, a password not `init`'s, a
+//!    job turned back on, or UPower's critical action or levels changed. Any
+//!    one refuses;
+//! 5. the build, into the volume's own store, with the profile set
 //!    (`nix/var/nix/profiles/system`, the layout `nixos-install` makes);
-//! 4. this program, `nails-init` and the links a first boot needs.
+//! 6. this program, `nails-init` and the links a first boot needs.
 //!
 //! Every path Nix writes lies in the volume. Nix's evaluation copies sources
 //! into its eval store, which is the `--store` unless set: it is set to the
@@ -33,6 +47,7 @@
 use crate::Refusal;
 use crate::activate::say;
 use nails_enter::kernel::PROFILE;
+use nails_fence::sysfs::DevNum;
 use std::ffi::OsString;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -43,6 +58,12 @@ pub const MODULE: &str = include_str!("hidden-module.nix");
 
 /// The check of the evaluated configuration, beside the wrapper flake.
 pub const CHECK: &str = include_str!("init-check.nix");
+
+/// The module of the accounts' passwords, beside the wrapper flake.
+pub const PASSWORDS: &str = include_str!("init-passwords.nix");
+
+/// The module that turns the configuration's jobs off, beside the wrapper.
+pub const JOBS: &str = include_str!("init-jobs.nix");
 
 /// The wrapper flake, with `@DIR@` and `@NAME@` to fill in.
 pub const FLAKE: &str = include_str!("init-flake.nix");
@@ -124,6 +145,76 @@ pub fn options_on(output: &str) -> Result<(), Refusal> {
         ));
     }
     Ok(())
+}
+
+/// The jobs of the operator's configuration that would run on their own in
+/// the session, which the module `init-jobs.nix` turns off.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Jobs {
+    /// The system manager's timers, by unit name without `.timer`.
+    pub timers: Vec<String>,
+    /// The user managers' timers.
+    pub user_timers: Vec<String>,
+    /// cron, fcron and at, those enabled.
+    pub daemons: Vec<String>,
+}
+
+/// Why each kind of job is turned off.
+const TIMER_REASON: &str = "a timer starts its job on its own in the session; a backup or sync job would copy its files to other machines";
+const DAEMON_REASON: &str = "it runs its jobs on its own in the session";
+
+impl Jobs {
+    /// The jobs the check's `jobs` output lists, one per line.
+    pub fn parse(listed: &str) -> Result<Self, Refusal> {
+        let refused = |line: &str| {
+            Refusal::new(
+                "init-jobs",
+                format!("a job of the configuration this program cannot name: {line:?}"),
+            )
+        };
+        let unit = |name: &str| {
+            !name.is_empty()
+                && name.bytes().all(|b| b.is_ascii_alphanumeric() || b"._@:-".contains(&b))
+        };
+        let mut jobs = Self::default();
+        for line in listed.lines() {
+            match line.split(' ').collect::<Vec<_>>()[..] {
+                ["timer", name] if unit(name) => jobs.timers.push(name.to_string()),
+                ["user-timer", name] if unit(name) => jobs.user_timers.push(name.to_string()),
+                ["daemon", name @ ("cron" | "fcron" | "atd")] => {
+                    jobs.daemons.push(name.to_string());
+                }
+                _ => return Err(refused(line)),
+            }
+        }
+        Ok(jobs)
+    }
+
+    /// The Nix value `init-jobs.nix` takes.
+    pub fn nix(&self) -> String {
+        let list = |names: &[String]| {
+            let quoted: Vec<String> = names.iter().map(|name| format!("\"{name}\" ")).collect();
+            format!("[ {}]", quoted.concat())
+        };
+        format!(
+            "{{ timers = {}; userTimers = {}; }}\n",
+            list(&self.timers),
+            list(&self.user_timers)
+        )
+    }
+
+    /// One line per job turned off, with its reason.
+    pub fn said(&self) -> Vec<String> {
+        let timers = self.timers.iter().map(|name| format!("the timer {name}.timer"));
+        let users = self.user_timers.iter().map(|name| format!("the user timer {name}.timer"));
+        let daemons = self.daemons.iter().map(|name| (name.clone(), DAEMON_REASON));
+        timers
+            .chain(users)
+            .map(|what| (what, TIMER_REASON))
+            .chain(daemons)
+            .map(|(what, why)| format!("turned off: {what} ({why})"))
+            .collect()
+    }
 }
 
 /// The store path the build printed last.
@@ -208,6 +299,20 @@ impl Nix {
         args
     }
 
+    /// The arguments of the evaluation that lists the operator's own jobs.
+    pub fn jobs_args(&self) -> Vec<String> {
+        let mut args = self.common("eval");
+        args.extend(["--raw".to_string(), self.attr("jobs")]);
+        args
+    }
+
+    /// The arguments of the evaluation that lists the accounts.
+    pub fn accounts_args(&self) -> Vec<String> {
+        let mut args = self.common("eval");
+        args.extend(["--raw".to_string(), self.attr("accounts")]);
+        args
+    }
+
     /// The arguments of the build.
     pub fn build_args(&self) -> Vec<String> {
         let mut args = self.common("build");
@@ -249,6 +354,11 @@ pub fn write_wrapper(root: &Path, source: &Source, nix: &Nix) -> Result<(), Refu
     std::fs::write(wrapper.join("flake.nix"), flake(source)).map_err(write)?;
     std::fs::write(wrapper.join("module.nix"), MODULE).map_err(write)?;
     std::fs::write(wrapper.join("check.nix"), CHECK).map_err(write)?;
+    std::fs::write(wrapper.join("passwords.nix"), PASSWORDS).map_err(write)?;
+    std::fs::write(wrapper.join("jobs.nix"), JOBS).map_err(write)?;
+    // No account and no job yet: the first evaluations list them.
+    std::fs::write(wrapper.join("accounts.nix"), "[ ]\n").map_err(write)?;
+    std::fs::write(wrapper.join("jobs-list.nix"), Jobs::default().nix()).map_err(write)?;
     // The lock of an earlier run pins the configuration as it was then. The
     // check writes a new one, which the build then reads: both see the same.
     match std::fs::remove_file(wrapper.join("flake.lock")) {
@@ -319,6 +429,12 @@ pub fn init(origin: &Path, arg: &str) -> Result<(), Refusal> {
 /// How `init` finds the volume that holds the program at a path.
 pub type FindVolume = dyn Fn(&Path) -> Result<crate::volume::Volume, Refusal>;
 
+/// How `init` reads the volume's crypt stack and names its disk.
+pub type CryptOnly = dyn Fn(DevNum) -> Result<DevNum, Refusal>;
+
+/// How `init` checks the disk's drive for the volume at a path.
+pub type Drive = dyn Fn(DevNum, &Path) -> Result<(), Refusal>;
+
 /// What `init` asks of the running system, which the tests replace.
 pub struct System {
     /// Keep this process's memory, and every child's, out of every dump.
@@ -327,12 +443,20 @@ pub struct System {
     pub may_isolate: Box<dyn Fn() -> bool>,
     /// The volume that holds the program at a path.
     pub volume: Box<FindVolume>,
-    /// Refuse unless a device is dm-crypt over a partition or a whole disk.
-    pub crypt_only: Box<dyn Fn(nails_fence::sysfs::DevNum) -> Result<(), Refusal>>,
+    /// Refuse unless a device is dm-crypt over a partition or a whole disk,
+    /// and name that disk.
+    pub crypt_only: Box<CryptOnly>,
+    /// Refuse the disk's drive as `activate` does, by the settings of the
+    /// volume mounted at a path.
+    pub drive: Box<Drive>,
     /// Start a command without access times.
     pub isolate: fn(&mut Command),
     /// Where `nix` is looked up.
     pub path: Option<OsString>,
+    /// Read a password after a prompt.
+    pub ask: Box<crate::password::Ask>,
+    /// The decoy's `/etc/shadow`.
+    pub shadow: PathBuf,
 }
 
 impl System {
@@ -343,8 +467,11 @@ impl System {
             may_isolate: Box::new(nails_teardown::noatime::may_spawn_without_access_times),
             volume: Box::new(crate::volume::of_program),
             crypt_only: Box::new(crypt_only),
+            drive: Box::new(drive),
             isolate: nails_teardown::noatime::spawn_without_access_times,
             path: std::env::var_os("PATH"),
+            ask: Box::new(crate::password::ask),
+            shadow: PathBuf::from("/etc/shadow"),
         }
     }
 }
@@ -373,19 +500,66 @@ pub fn init_with(sys: &System, origin: &Path, arg: &str) -> Result<(), Refusal> 
         ));
     }
     let volume = (sys.volume)(origin)?;
-    (sys.crypt_only)(volume.dev)?;
+    let disk = (sys.crypt_only)(volume.dev)?;
+    (sys.drive)(disk, &volume.root)?;
     init_on(&volume.root, origin, &source, sys)
 }
 
 /// Refuse unless the volume's device `dev` is dm-crypt over a partition or
 /// a whole disk, read as `activate` reads it: the system would otherwise go
 /// onto the disk in plain text.
-fn crypt_only(dev: nails_fence::sysfs::DevNum) -> Result<(), Refusal> {
+fn crypt_only(dev: DevNum) -> Result<DevNum, Refusal> {
     let sys = nails_fence::sysfs::Sysfs { root: PathBuf::from("/sys") };
     let ctl = nails_fence::sys::open_control().map_err(|e| {
         Refusal::new("unreadable", format!("cannot read the device-mapper control: {e}"))
     })?;
-    nails_enter::stack::read(&sys, |d| nails_fence::dm::table(&ctl, d), dev).map(drop)
+    nails_enter::stack::read(&sys, |d| nails_fence::dm::table(&ctl, d), dev).map(|s| s.disk)
+}
+
+/// The check of the hidden disk's drive `activate` makes, at setup: a drive
+/// that keeps the persistent event log refuses unless the volume's settings
+/// accept it, and an NVMe drive beside another refuses. Asked with Identify
+/// alone, as `activate` asks.
+fn drive(disk: DevNum, root: &Path) -> Result<(), Refusal> {
+    let sys = nails_fence::sysfs::Sysfs { root: PathBuf::from("/sys") };
+    let root = nails_enter::kernel::open_root(root)
+        .map_err(|e| Refusal::new("unreadable", format!("cannot read the volume: {e}")))?;
+    crate::activate::check_drive(&sys, disk, &std::fs::File::from(root))
+}
+
+/// How often a refused password is asked again.
+const TRIES: u32 = 3;
+
+/// Ask for each account's own password, refuse one that opens an account of
+/// the decoy's, and write each hash and the accounts' list into the volume.
+fn passwords(root: &Path, accounts: &[String], sys: &System) -> Result<(), Refusal> {
+    use crate::password;
+    let shadow = password::read_shadow(&sys.shadow)?;
+    password::comparable(&shadow)?;
+    let unread = |e: io::Error| Refusal::new("init-password", format!("no password read: {e}"));
+    let mut hashes = Vec::new();
+    for name in accounts {
+        let mut tries = 0;
+        let hash = loop {
+            let first = (sys.ask)(&format!("the new system's own password for {name}: "))
+                .map_err(unread)?;
+            let second =
+                (sys.ask)(&format!("the same password for {name} again: ")).map_err(unread)?;
+            tries += 1;
+            match password::accept(name, &first, &second, &shadow) {
+                Ok(()) => break password::hash(&first)?,
+                Err(refusal) if tries < TRIES => say(&refusal.text),
+                Err(refusal) => return Err(refusal),
+            }
+        };
+        hashes.push((name, hash));
+    }
+    // Nothing is written before every account has its password.
+    for (name, hash) in hashes {
+        password::write_hash(root, name, &hash)?;
+    }
+    let list = root.join(WRAPPER).join("accounts.nix");
+    std::fs::write(list, password::nix_list(accounts)).map_err(write_failed)
 }
 
 /// `init`'s steps on the volume at `root`.
@@ -395,6 +569,19 @@ fn init_on(root: &Path, origin: &Path, source: &Source, sys: &System) -> Result<
     let path = sys.path.clone();
     let init = crate::volume::init_beside(origin)?;
     write_wrapper(root, source, &nix)?;
+    say("reading the configuration's jobs");
+    let listed = run(nix.command(&nix.jobs_args(), path.clone()))
+        .map_err(|e| Refusal::new("init-jobs", format!("cannot evaluate: {e}")))?;
+    let jobs = Jobs::parse(&listed)?;
+    for line in jobs.said() {
+        say(&line);
+    }
+    std::fs::write(root.join(WRAPPER).join("jobs-list.nix"), jobs.nix()).map_err(write_failed)?;
+    say("reading the configuration's accounts");
+    let listed = run(nix.command(&nix.accounts_args(), path.clone()))
+        .map_err(|e| Refusal::new("init-password", format!("cannot evaluate: {e}")))?;
+    let accounts = crate::password::accounts(&listed)?;
+    passwords(root, &accounts, sys)?;
     say("evaluating the configuration");
     let check = nix.command(&nix.eval_args(), path.clone());
     let listed =
