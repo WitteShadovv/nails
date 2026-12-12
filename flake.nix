@@ -523,6 +523,8 @@
           # exercises them instead of skipping (bash is above).
           zsh
           fish
+          # `just host-free` runs the unit tests under bwrap.
+          bubblewrap
           coreutils
           gnugrep
           ripgrep

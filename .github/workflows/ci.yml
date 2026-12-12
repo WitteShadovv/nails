@@ -245,7 +245,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-26.04
-    timeout-minutes: 15
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -287,6 +287,37 @@ jobs:
         env:
           FIRST_SEED: ${{ matrix.first }}
         run: just shuffle 5 "$FIRST_SEED"
+
+      # The unit tests once more, in the first shard only, with nothing of
+      # the host they could read: a fresh minimal /dev, an empty /home and
+      # /tmp, no network (`just host-free`). It reuses the sweep's build.
+      # bwrap needs user namespaces, which AppArmor restricts on this image.
+      - name: Install bwrap
+        if: matrix.first == 1
+        run: |
+          # The runner's Microsoft source answers 403 at times and nothing here needs it.
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.*
+          sudo apt-get update
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          # Ubuntu attaches an AppArmor profile to /usr/bin/bwrap by its path
+          # (bwrap-userns-restrict), which confines everything bwrap starts:
+          # it denies the exec of a memory file and stalls a private
+          # dbus-daemon, which no host without that profile does. A copy
+          # under another path runs unconfined, as bwrap does on other hosts.
+          find /etc/apparmor.d -maxdepth 1 -iname "*bwrap*" || true
+          install -D -m 0755 /usr/bin/bwrap "$RUNNER_TEMP/bwrap-bin/bwrap"
+          echo "$RUNNER_TEMP/bwrap-bin" >> "$GITHUB_PATH"
+
+      # The ten minutes stop a hang with the log of the tests that hung.
+      - name: Run the unit tests without the host
+        if: matrix.first == 1
+        run: |
+          command -v bwrap
+          timeout 600 just host-free
+
+      - name: Show AppArmor denials
+        if: failure() && matrix.first == 1
+        run: sudo dmesg | grep -i 'apparmor="DENIED"' | tail -50 || true
 
   # The tests of the side workspaces (setup/ and gui/), each a Cargo workspace
   # of its own that the rust job does not reach; lint checks their formatting

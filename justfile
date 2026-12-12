@@ -185,6 +185,24 @@ doctest:
 side-tests: (coverage "gui")
     cargo nextest run --manifest-path setup/Cargo.toml --profile default --all-features --locked --no-fail-fast
 
+# Run the unit tests (`--lib`) with nothing of the host they could depend on:
+# bwrap runs each test binary with a fresh minimal /dev (null, zero, full,
+# random, urandom, tty, no disk), a fresh /proc, an empty /home and /tmp, the
+# rest of / read-only, and no network. The repository and its target/ are
+# bound back in. A unit test never depends on the host's devices
+# (docs/testing-strategy.md); a test that passes in `just test` and fails here
+# reads the host. Without bwrap, or without user namespaces for it, it fails.
+# INSTA_WORKSPACE_ROOT tells insta where the snapshots are: it asks `cargo
+# metadata` otherwise, and a cargo under the hidden /home (rustup's) is gone.
+# `filter` narrows the tests by name, as for `cargo test`.
+host-free *filter:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    root="$(pwd -P)"
+    target="$(cargo metadata --format-version 1 --no-deps --locked | python3 -c 'import json, sys; print(json.load(sys.stdin)["target_directory"])')"
+    runner="target.'cfg(all())'.runner = ['bwrap', '--ro-bind', '/', '/', '--dev', '/dev', '--proc', '/proc', '--tmpfs', '/home', '--tmpfs', '/tmp', '--bind', '$root', '$root', '--bind', '$target', '$target', '--setenv', 'TMPDIR', '/tmp', '--setenv', 'INSTA_WORKSPACE_ROOT', '$root', '--unshare-net', '--die-with-parent', '--']"
+    cargo test --config "$runner" --workspace --all-features --locked --lib --no-fail-fast -- {{ filter }}
+
 # Prove the unit tests do not depend on execution order. No test mutates the
 # shared process environment (they inject a RuntimeEnv instead), and a leak
 # through any remaining shared state surfaces only under a threaded, shuffled
