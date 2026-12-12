@@ -131,3 +131,12 @@ fn pci_names_are_told_exactly() {
         assert!(!is_pci(Path::new("/x").join(name).as_path()), "{name}");
     }
 }
+
+#[test]
+fn an_unreadable_card_type_refuses() {
+    let card = "pci0000:00/0000:00:1e.0/mmc_host/mmc0/mmc0:aaaa";
+    let path = format!("{card}/block/mmcblk0");
+    let (_dir, sys) = sysfs(&[NVME, (&path, "179:0", 9)], &[]);
+    std::fs::create_dir_all(sys.root.join("devices").join(card).join("type")).expect("mkdir");
+    assert_eq!(check(&sys, dev("259:0")).expect_err("refused").id, "storage-unreadable");
+}
