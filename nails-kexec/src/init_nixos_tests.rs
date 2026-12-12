@@ -584,3 +584,12 @@ fn a_job_that_cannot_be_read_is_named() {
     let refusal = Jobs::parse("timer ok\ntimer a\"b\n").unwrap_err();
     assert!(refusal.text.contains("timer a\\\"b"), "{}", refusal.text);
 }
+
+#[test]
+fn an_unreadable_decoy_hash_refuses_before_any_password_is_asked() {
+    let f = fake("end\\n", true);
+    std::fs::write(&f.shadow, "root:$1$abc$def:1::::::\n").unwrap();
+    let mut sys = f.system();
+    sys.ask = Box::new(|_| panic!("asked for a password"));
+    assert_eq!(f.run_on(&sys).unwrap_err().id, "init-password");
+}

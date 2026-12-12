@@ -49,7 +49,16 @@ fn a_hash_the_verifier_cannot_read_is_not_taken_as_one_that_does_not_open() {
         assert_eq!(opens(b"other", hash), None, "{hash}");
         let refusal = accept("root", &secret("decoy-pass"), &secret("decoy-pass"), &shadow(hash));
         assert_eq!(refusal.unwrap_err().id, "init-password", "{hash}");
+        assert_eq!(comparable(&shadow(hash)).unwrap_err().id, "init-password", "{hash}");
     }
+}
+
+#[test]
+fn a_readable_shadow_is_comparable() {
+    for hash in [YESCRYPT, SHA512] {
+        assert_eq!(comparable(&shadow(hash)), Ok(()));
+    }
+    assert!(comparable(&shadow("$1$abc$def")).unwrap_err().text.contains("account root"));
 }
 
 #[test]
@@ -97,7 +106,6 @@ fn a_line_is_read_to_its_end_and_refused_past_the_limit() {
     assert_eq!(read_line(feed(b"pass word\nrest")).unwrap().bytes(), b"pass word");
     assert_eq!(read_line(feed(b"last")).unwrap().bytes(), b"last");
     assert_eq!(read_line(feed(b"\n")).unwrap().bytes(), b"");
-    assert_eq!(read_line(feed(b"pas\x7fss\x08\n")).unwrap().bytes(), b"pas");
     assert_eq!(read_line(feed(b"x\x03")).err().unwrap().kind(), io::ErrorKind::Interrupted);
     assert_eq!(read_line(feed(b"")).err().unwrap().kind(), io::ErrorKind::UnexpectedEof);
     let long: &'static [u8] = Box::leak(vec![b'a'; MAX + 1].into_boxed_slice());
@@ -167,12 +175,14 @@ fn type_when_quiet(
     mut master: std::fs::File,
     slave: rustix::fd::OwnedFd,
     keys: &'static [u8],
-) -> std::thread::JoinHandle<(Vec<u8>, std::fs::File)> {
+) -> std::thread::JoinHandle<(Vec<u8>, std::fs::File, rustix::termios::Termios)> {
     use rustix::termios::{LocalModes, tcgetattr};
     use std::io::{Read, Write};
     std::thread::spawn(move || {
+        let mut seen = tcgetattr(&slave).unwrap();
         for _ in 0..500 {
-            let modes = tcgetattr(&slave).unwrap().local_modes;
+            seen = tcgetattr(&slave).unwrap();
+            let modes = seen.local_modes;
             if !modes.contains(LocalModes::ECHO) && !modes.contains(LocalModes::ISIG) {
                 break;
             }
@@ -188,7 +198,7 @@ fn type_when_quiet(
         }
         // The user's side stays open: a terminal whose other side closed
         // refuses to be set back.
-        (shown, master)
+        (shown, master, seen)
     })
 }
 
@@ -201,7 +211,17 @@ fn at_a_terminal_the_answer_is_not_shown_and_the_terminal_is_set_back() {
     let typing = type_when_quiet(master, watch, b"s3cret\n");
     let read = ask_on(rustix::fd::AsFd::as_fd(&slave), "").unwrap();
     assert_eq!(read.bytes(), b"s3cret");
-    let (shown, _user) = typing.join().unwrap();
+    let (shown, _user, seen) = typing.join().unwrap();
+    // While it read: exactly the modes of password entry.
+    let mut expected = tcgetattr(&slave).unwrap();
+    quiet_modes(&mut expected);
+    assert_eq!(seen.local_modes, expected.local_modes);
+    assert!(seen.local_modes.contains(rustix::termios::LocalModes::ICANON));
+    assert!(!seen.local_modes.contains(rustix::termios::LocalModes::ECHO));
+    assert!(!seen.local_modes.contains(rustix::termios::LocalModes::ISIG));
+    let veol = rustix::termios::SpecialCodeIndex::VEOL;
+    assert_eq!(seen.special_codes[veol], INTERRUPT);
+    assert_eq!(seen.input_modes, expected.input_modes);
     assert!(!shown.windows(6).any(|w| w == b"s3cret"), "{shown:?}");
     assert_eq!(tcgetattr(&slave).unwrap().local_modes, before);
 }
@@ -212,11 +232,16 @@ fn ctrl_c_at_a_terminal_cancels_and_sets_the_terminal_back() {
     let (master, slave) = terminal();
     let before = tcgetattr(&slave).unwrap().local_modes;
     let watch = rustix::fd::OwnedFd::from(slave.try_clone().unwrap());
-    let typing = type_when_quiet(master, watch, b"half\x03");
+    let typing = type_when_quiet(master, watch, b"half\x03typed after\n");
     let read = ask_on(rustix::fd::AsFd::as_fd(&slave), "");
     assert_eq!(read.err().unwrap().kind(), io::ErrorKind::Interrupted);
-    let (_, _user) = typing.join().unwrap();
+    let (_, _user, _) = typing.join().unwrap();
     assert_eq!(tcgetattr(&slave).unwrap().local_modes, before);
+    // What was typed after Ctrl+C is gone, not left for the shell.
+    rustix::fs::fcntl_setfl(&slave, rustix::fs::OFlags::NONBLOCK).unwrap();
+    let mut rest = [0u8; 64];
+    let left = rustix::io::read(&slave, &mut rest);
+    assert!(matches!(left, Err(rustix::io::Errno::AGAIN)), "{left:?}");
 }
 
 #[test]

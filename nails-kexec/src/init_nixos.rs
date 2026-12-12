@@ -535,6 +535,7 @@ const TRIES: u32 = 3;
 fn passwords(root: &Path, accounts: &[String], sys: &System) -> Result<(), Refusal> {
     use crate::password;
     let shadow = password::read_shadow(&sys.shadow)?;
+    password::comparable(&shadow)?;
     let unread = |e: io::Error| Refusal::new("init-password", format!("no password read: {e}"));
     let mut hashes = Vec::new();
     for name in accounts {
