@@ -539,3 +539,28 @@ fn the_formed_reading_must_have_moved_with_the_time_since_the_first() {
     assert_eq!(formed(u64::MAX, secs(u64::MAX), Ok(u64::MAX)).expect_err("behind").id, "clock");
     assert_eq!(formed(0, secs(3), Ok(u64::MAX)), Ok(u64::MAX));
 }
+
+/// The body of `enter` in this crate's source, from its line to the next
+/// top-level function.
+fn enter_source() -> String {
+    let source = include_str!("activate.rs");
+    let start = source.find("\nfn enter(").expect("enter");
+    let rest = source.get(start + 1..).expect("the body");
+    let end = rest.find("\n}\n").expect("its end");
+    rest.get(..end).expect("the body").to_string()
+}
+
+#[test]
+fn enter_refuses_an_unread_clock_before_the_mute_and_forms_the_reading_before_the_write() {
+    // enter has no unit test of its own (it needs the real machine): this
+    // pins that its two clock steps stay where the docs put them.
+    let body = enter_source();
+    let at = |needle: &str| body.find(needle).unwrap_or_else(|| panic!("enter lost {needle}"));
+    let first = at("clock::read(Path::new(clock::RTC)).map_err(|e| clock_unread(&e))?");
+    assert!(first < at("mute_crashes()?"), "the first reading comes before the mute");
+    assert!(first < at("confirm("), "and before the question");
+    let formed_at = at("formed(before, read_at.elapsed(), clock::read(Path::new(clock::RTC)))");
+    assert!(at("close::close(") < formed_at, "the second reading comes after the close");
+    assert!(formed_at < at("conf::write(&conf)"), "and before the configuration forms");
+    assert!(body.contains("rtc,"), "the configuration carries the formed reading");
+}

@@ -132,8 +132,9 @@ clock. Right after the answer, while the volume is still open, and once
 more after the close, before the keys are formed, it asks logind again for a
 program that blocks a shutdown and for a shutdown or a sleep that is under way.
 Right before the keys are formed it reads the clock a second time, and refuses
-when it does not read or moved less than the time `activate` measured since
-the first reading, by more than two seconds: a clock that stands, runs slow or
+when it does not read, when it reads earlier than the first reading, or when
+it moved less than the time `activate` measured since the first reading, by
+more than two seconds: a clock that stands, runs slow or
 was set back would make the kernel it loads look younger to `nails-init` than
 it is.
 
@@ -172,7 +173,12 @@ does nothing.
 - What the 15 minutes cannot see. Somebody who sets the hardware clock back
   before the restart, with root on the running system or in the firmware's
   setup, makes an old kernel look fresh, and so does a clock that stands or
-  runs slow after `activate` formed the RAM disk. Until the power is cut the keys stay
+  runs slow after `activate` formed the RAM disk. The running system can do
+  it with nobody's intent: a hardware clock ahead of the true time when
+  `activate` reads it (one a dual-booted Windows wrote in local time, east of
+  UTC) is set back by the first NTP sync after it, and a kernel left loaded
+  then reads as fresh for as long as the clock was ahead, plus the 15
+  minutes. Until the power is cut the keys stay
   in the running kernel's memory: the 15 minutes act at the restart only, and
   the loaded kernel starts, on the screen, before `nails-init` powers off.
 - A hardware clock that something sets during the entry's last seconds by more

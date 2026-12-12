@@ -172,9 +172,10 @@ pub fn clock_unread(e: &io::Error) -> Refusal {
 
 /// The hardware clock's reading `now` as the configuration forms, against
 /// the reading `before` taken `elapsed` earlier, before the question: the
-/// reading the configuration carries. Refused when it does not read, and
-/// when the clock gained less than `elapsed` (in whole seconds) but
-/// [`CLOCK_SLACK`], as a clock that stands, runs slow or was set back does:
+/// reading the configuration carries. Refused when it does not read, when it
+/// reads earlier than `before`, and when the clock gained less than `elapsed`
+/// (in whole seconds) but [`CLOCK_SLACK`], as a clock that stands, runs slow
+/// or was set back does:
 /// the next start would take the image for younger than it is.
 pub fn formed(before: u64, elapsed: Duration, now: io::Result<u64>) -> Result<u64, Refusal> {
     let now = now.map_err(|e| clock_unread(&e))?;
@@ -575,7 +576,10 @@ fn enter(origin: &Path, wanted: Option<&str>) -> Result<Ended, Refusal> {
         .find(|(dev, _)| *dev == stack.disk);
     let node = Path::new("/dev")
         .join(node.ok_or_else(|| Refusal::new("unreadable", "the disk has no name"))?.1);
-    confirm(&cmdline, &found.modules)?;
+    // The clock's modules load first on lines of their own; their modprobe
+    // options are dropped like every other module's.
+    let listed: Vec<String> = found.rtc.iter().chain(&found.modules).cloned().collect();
+    confirm(&cmdline, &listed)?;
     cancel.checkpoint()?;
     // The operator may have taken a while to answer: ask logind again while
     // the volume is still open.
