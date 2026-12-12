@@ -12,7 +12,7 @@
 [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/WitteShadovv/nails/badge)](https://scorecard.dev/viewer/?uri=github.com/WitteShadovv/nails)
 <br>
 [![License: GPL-3.0-or-later](https://img.shields.io/badge/license-GPL--3.0--or--later-blue.svg)](LICENSE)
-[![MSRV 1.93](https://img.shields.io/badge/MSRV-1.93-orange.svg)](rust-toolchain.toml)
+[![MSRV 1.99](https://img.shields.io/badge/MSRV-1.99-orange.svg)](rust-toolchain.toml)
 [![Platforms](https://img.shields.io/badge/platforms-NixOS%20%7C%20Debian%2013%20%7C%20Ubuntu%2024.04%20%26%2026.04-5277C3.svg)](#requirements)
 [![systemd 254+](https://img.shields.io/badge/systemd-254%2B-555.svg)](#requirements)
 [![Status: alpha](https://img.shields.io/badge/status-alpha-yellow.svg)](#project-status)
