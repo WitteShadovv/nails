@@ -76,6 +76,7 @@ and the harness's writer must give the same bytes (`test_conf.py`).
 | W1 to W9 | as F1 (W9 as F3) | one input changed each | no hidden disk, wrong first bytes, a truncated configuration, a `dm-mod.create=` word, an extra word, a device-mapper device made before nails-init starts, no `/init` (the kernel's panic), a whole-disk range on a partitioned disk, a second NVMe controller |
 | E1-E10 | as F1 | | `systemctl poweroff`, `reboot`, `start kexec.target` (`systemctl kexec` itself refuses, with no kernel to load), `halt`, `ctrl-alt-del.target`, `soft-reboot`, `reboot -f`, `kexec -f`, `halt -f`; E10 waits for planted cron, timer and user-timer jobs, none of which may run, then powers off with a unit whose stop never ends |
 | E11-E13 | as F1 | | the session's own ends, from the hidden system's `nails-kexec`: E11 `emergency` with a hard NFS mount of the guest's own export holding dirty pages after its server became unreachable (the cell first shows that `sync` does not return within 5 s), QEMU paused at the power-off within 6 s of the call (the 5 s bound and the lane's 1 s delay); E12 `systemctl reboot` in the same state, within 180 s (systemd-shutdown's own sync waits 30 s before it goes on); E13 `deactivate`. E11 and E13 are built only with nails-kexec in the image |
+| E14 | as F1 | | `systemctl poweroff` with about 150 MB of unwritten data on the hidden root: the end's sync takes a while after systemd hands over to systemd-shutdown, and the tripwire must not alarm (no tripwire line) |
 
 ## The flow cells
 

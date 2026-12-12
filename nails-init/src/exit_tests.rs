@@ -6,7 +6,7 @@ use crate::tests_fake::{Fake, halts};
 use std::time::Instant;
 
 /// One of each reason, in the order of their numbers.
-const ALL: [Why; 21] = [
+const ALL: [Why; 22] = [
     Why::Mount,
     Why::Cmdline,
     Why::Conf,
@@ -28,6 +28,7 @@ const ALL: [Why; 21] = [
     Why::Panic,
     Why::Storage,
     Why::Mismatch,
+    Why::Kernel,
 ];
 
 /// Where `why` stands in [`ALL`]. The match lists every reason, so a new
@@ -55,6 +56,7 @@ fn place(why: Why) -> usize {
         Why::Panic => 18,
         Why::Storage => 19,
         Why::Mismatch => 20,
+        Why::Kernel => 21,
     }
 }
 
@@ -62,7 +64,10 @@ fn place(why: Why) -> usize {
 fn every_reason_is_listed_once_in_the_order_of_its_number() {
     for (at, why) in ALL.iter().enumerate() {
         assert_eq!(place(*why), at, "{why:?}");
-        assert_eq!(usize::from(why.number()), at + 1, "{why:?}");
+        // 22 and 23 are the image clock's stops, which land beside this
+        // list (Clock and Stale); 25 is the clock step's.
+        let number = if at < 21 { at + 1 } else { at + 3 };
+        assert_eq!(usize::from(why.number()), number, "{why:?}");
     }
 }
 

@@ -54,6 +54,14 @@ fn golden() -> BTreeMap<String, String> {
         format!("{control}/poweroff.target.d/zz-nails.conf"),
         "[Unit]\nJobTimeoutSec=30s\nJobTimeoutAction=poweroff-force\n".to_string(),
     );
+    files.insert(
+        format!("{control}/nails-tripwire.service"),
+        crate::tripwire::UNIT_TEXT.to_string(),
+    );
+    files.insert(
+        format!("{control}/sysinit.target.wants/nails-tripwire.service"),
+        "-> ../nails-tripwire.service".to_string(),
+    );
     files.insert("systemd/user/timers.target".to_string(), "-> /dev/null".to_string());
     let drop_ins = [
         (
@@ -164,6 +172,8 @@ fn a_hidden_root_that_overrides_a_unit_of_the_posture_stops() {
         "timers.target.d",
         "poweroff.target",
         "poweroff.target.d",
+        "nails-tripwire.service",
+        "nails-tripwire.service.d",
     ] {
         let (_dir, root) = sysroot(&[entry]);
         assert_eq!(refuse_masks(&root), Err(Why::Posture), "{entry}");
@@ -205,4 +215,35 @@ fn a_link_out_of_the_hidden_root_is_followed_inside_it() {
     let link = outside.path().join("etc");
     std::os::unix::fs::symlink(&link, dir.path().join("etc")).unwrap();
     refuse_masks(dir.path()).unwrap();
+}
+
+#[test]
+fn a_hidden_root_with_a_drop_in_of_the_tripwire_stops() {
+    for (path, stops) in [
+        ("etc/systemd/system/nails-tripwire.service.d", true),
+        ("usr/lib/systemd/system/nails-tripwire.service.d", true),
+        ("lib/systemd/system/nails-.service.d", true),
+        ("etc/systemd/system/service.d", true),
+        ("usr/local/lib/systemd/system/service.d", true),
+        ("etc/systemd/system.attached/nails-.service.d", true),
+        // A distribution's own: a named limit.
+        ("usr/lib/systemd/system/service.d", false),
+        ("etc/systemd/system/other.service.d", false),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join(path)).unwrap();
+        let want = if stops { Err(Why::Posture) } else { Ok(()) };
+        assert_eq!(refuse_drop_ins(dir.path()), want, "{path}");
+    }
+    let dir = tempfile::tempdir().unwrap();
+    assert_eq!(refuse_drop_ins(dir.path()), Ok(()));
+}
+
+#[test]
+fn a_drop_in_that_is_a_dangling_link_stops_too() {
+    let dir = tempfile::tempdir().unwrap();
+    let unit_dir = dir.path().join("etc/systemd/system");
+    std::fs::create_dir_all(&unit_dir).unwrap();
+    std::os::unix::fs::symlink("/nowhere", unit_dir.join("nails-tripwire.service.d")).unwrap();
+    assert_eq!(refuse_drop_ins(dir.path()), Err(Why::Posture));
 }
