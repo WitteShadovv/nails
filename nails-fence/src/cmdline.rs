@@ -16,7 +16,9 @@
 //! of rebooting into the decoy, and on an oops instead of running on
 //! damaged. It turns DMA translation on where the machine has an IOMMU
 //! (Intel's by its word; AMD's is on unless told otherwise), with no
-//! passthrough domain and with every unmapping flushed from the IOMMU at
+//! passthrough default domain (on AMD a PASID-capable device, a Radeon
+//! iGPU for one, still gets one without `amd_iommu=force_isolation`, which
+//! these words do not hold) and with every unmapping flushed from the IOMMU at
 //! once, so that a device still writing through a buffer of the decoy's,
 //! or one freed since, faults instead of writing the session's memory; a
 //! machine without an IOMMU has no such guard. And it keeps from loading the NVIDIA
