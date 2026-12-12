@@ -47,38 +47,42 @@ let
           };
           swapDevices = [ { device = "/dev/sda3"; } ];
           documentation.enable = false;
-          users.users.op = {
-            isNormalUser = true;
-            hashedPassword = "$y$decoy";
+          users = {
+            users.op = {
+              isNormalUser = true;
+              hashedPassword = "$y$decoy";
+            };
+            users.svc = {
+              isSystemUser = true;
+              group = "svc";
+              initialPassword = "decoy";
+            };
+            groups.svc = { };
           };
-          users.users.svc = {
-            isSystemUser = true;
-            group = "svc";
-            initialPassword = "decoy";
-          };
-          users.groups.svc = { };
           # Jobs that run on their own: a backup's timer, a user's timer, a
           # cron job and at.
-          services.restic.backups.remote = {
-            repository = "sftp:backup@host:/repo";
-            passwordFile = "/etc/restic-pass";
-            paths = [ "/home" ];
-          };
           systemd.user.timers.sync = {
             wantedBy = [ "timers.target" ];
             timerConfig.OnCalendar = "hourly";
           };
-          services.cron = {
-            enable = true;
-            systemCronJobs = [ "* * * * * root true" ];
-          };
-          services.atd.enable = true;
-          # UPower as a laptop has it, with its own critical action.
-          services.upower = {
-            enable = true;
-            criticalPowerAction = "Hibernate";
-            allowRiskyCriticalPowerAction = true;
-            percentageAction = 3;
+          services = {
+            restic.backups.remote = {
+              repository = "sftp:backup@host:/repo";
+              passwordFile = "/etc/restic-pass";
+              paths = [ "/home" ];
+            };
+            cron = {
+              enable = true;
+              systemCronJobs = [ "* * * * * root true" ];
+            };
+            atd.enable = true;
+            # UPower as a laptop has it, with its own critical action.
+            upower = {
+              enable = true;
+              criticalPowerAction = "Hibernate";
+              allowRiskyCriticalPowerAction = true;
+              percentageAction = 3;
+            };
           };
         }
         extra
@@ -210,8 +214,9 @@ let
   # password, not a system user without one.
   listed = (check (eval { })).accounts;
   # The jobs the operator's own configuration runs, as init names them.
-  jobs = (check operator).jobs;
-  jobsNamed = lib.hasInfix "timer restic-backups-remote\n" jobs
+  inherit (check operator) jobs;
+  jobsNamed =
+    lib.hasInfix "timer restic-backups-remote\n" jobs
     && lib.hasInfix "user-timer sync\n" jobs
     && lib.hasInfix "daemon cron\n" jobs
     && lib.hasInfix "daemon atd\n" jobs

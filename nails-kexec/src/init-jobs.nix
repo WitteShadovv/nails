@@ -9,9 +9,11 @@
 jobs:
 { lib, ... }:
 let
-  off = names: lib.genAttrs names (_: {
-    enable = lib.mkForce false;
-  });
+  off =
+    names:
+    lib.genAttrs names (_: {
+      enable = lib.mkForce false;
+    });
 in
 {
   systemd.timers = off jobs.timers;

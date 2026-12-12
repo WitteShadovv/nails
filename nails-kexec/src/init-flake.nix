@@ -18,8 +18,7 @@
     in
     {
       nixosConfigurations.volume = configuration;
-      optionsOn = check.optionsOn;
-      accounts = check.accounts;
-      jobs = (import ./check.nix own).jobs;
+      inherit (check) optionsOn accounts;
+      inherit (import ./check.nix own) jobs;
     };
 }

@@ -60,7 +60,8 @@ let
           "operator"
           "root"
         ])
-        (import ../../nails-kexec/src/init-jobs.nix (import ../../nails-kexec/src/init-check.nix own).jobsList)
+        (import ../../nails-kexec/src/init-jobs.nix (import ../../nails-kexec/src/init-check.nix own)
+        .jobsList)
       ];
     }).config.system.build.toplevel;
   cache = pkgs.mkBinaryCache { rootPaths = [ expected ]; };

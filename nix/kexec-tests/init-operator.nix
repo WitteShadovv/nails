@@ -35,27 +35,29 @@
   environment.systemPackages = [ pkgs.pamtester ];
   # Jobs that run on their own, each leaving a marker when it runs: a backup
   # every five seconds and a cron job every minute. init turns both off.
-  services.restic.backups.marker = {
-    repository = "/var/lib/kexec-restic";
-    passwordFile = "/etc/hostname";
-    initialize = true;
-    paths = [ "/etc/hostname" ];
-    backupPrepareCommand = "touch /root/kexec-marker-restic";
-    timerConfig = {
-      OnBootSec = "5s";
-      OnUnitActiveSec = "5s";
+  services = {
+    restic.backups.marker = {
+      repository = "/var/lib/kexec-restic";
+      passwordFile = "/etc/hostname";
+      initialize = true;
+      paths = [ "/etc/hostname" ];
+      backupPrepareCommand = "touch /root/kexec-marker-restic";
+      timerConfig = {
+        OnBootSec = "5s";
+        OnUnitActiveSec = "5s";
+      };
     };
-  };
-  # UPower as a laptop runs it, hibernating at a critical battery; init
-  # makes that a power-off at 5 %.
-  services.upower = {
-    enable = true;
-    criticalPowerAction = "Hibernate";
-    allowRiskyCriticalPowerAction = true;
-  };
-  services.cron = {
-    enable = true;
-    systemCronJobs = [ "* * * * * root touch /root/kexec-marker-cron" ];
+    # UPower as a laptop runs it, hibernating at a critical battery; init
+    # makes that a power-off at 5 %.
+    upower = {
+      enable = true;
+      criticalPowerAction = "Hibernate";
+      allowRiskyCriticalPowerAction = true;
+    };
+    cron = {
+      enable = true;
+      systemCronJobs = [ "* * * * * root touch /root/kexec-marker-cron" ];
+    };
   };
   documentation.enable = false;
   nix.enable = false;

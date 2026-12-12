@@ -81,8 +81,8 @@ let
             flow
             python
             kexec
+            hidden
             ;
-          hidden = hidden;
           init = initPackage;
         }
       ) (lib.filterAttrs (_: flow: flow.init or false) (lane.flows or { }))
