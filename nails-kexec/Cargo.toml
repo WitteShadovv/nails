@@ -36,7 +36,7 @@ nails-enter = { path = "../nails-enter" }
 nails-fence = { path = "../nails-fence" }
 nails-teardown = { path = "../nails-teardown" }
 nails-tripwire = { path = "../nails-tripwire" }
-rustix = { workspace = true, features = ["event", "fs", "process", "stdio", "system"] }
+rustix = { workspace = true, features = ["event", "fs", "process", "stdio", "system", "termios"] }
 signal-hook = { workspace = true }
 
 [dev-dependencies]
