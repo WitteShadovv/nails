@@ -170,7 +170,7 @@ empty, when a lock of dpkg or rpm (at `/var/lib/rpm` or `/usr/lib/sysimage/rpm`)
 held or pacman's `db.lck` exists (a package manager at work; the kernel is asked
 for the locks, so it works on btrfs too), when an offline update is pending
 (`/system-update` or `/etc/system-update`, a dangling link included), when any directory the copy would read is
-an automount point, idle or not (mount it first, or remove it), and when the
+an idle automount point (mount it first), and when the
 system has no systemd at `/usr/lib/systemd/systemd` or no image and module index
 of its running kernel.
 
@@ -210,7 +210,10 @@ and the hook.
 
 What the clone cannot keep off the system: started through `sudo`, the command
 line goes into the journal and the shell's history. A file that changes while
-tar reads it is copied as tar found it.
+tar reads it is copied as tar found it, but a file removed between `init`'s walk
+and tar's read (a program that writes through a temporary name, as snapd or
+NetworkManager do) fails the copy after it has begun: make a new file system on
+the volume and run `init --clone` again, best with such programs stopped.
 
 ## How the entry ends
 
