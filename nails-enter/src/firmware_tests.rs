@@ -126,3 +126,18 @@ fn a_missing_or_broken_table_refuses() {
     std::fs::create_dir_all(dir.path().join("class/dmi/id/bios_vendor")).expect("a directory");
     assert_eq!(check(dir.path()).expect_err("refused").id, "unreadable");
 }
+
+#[test]
+fn a_table_without_its_end_structure_is_read_to_its_last_byte() {
+    let open = [structure(0, 24, 0, &["x"]), structure(15, 0x17, COREBOOT_LOG, &[])].concat();
+    assert_eq!(event_logs(&open), Some(vec![COREBOOT_LOG]));
+    assert_eq!(event_logs(&[]), Some(vec![]));
+}
+
+#[test]
+fn missing_vendor_names_are_empty_not_errors() {
+    let dir = sysfs(Some(&table(&[])));
+    std::fs::remove_file(dir.path().join("class/dmi/id/bios_vendor")).expect("rm");
+    std::fs::remove_file(dir.path().join("class/dmi/id/sys_vendor")).expect("rm");
+    assert_eq!(check(dir.path()).expect("enters"), None);
+}
