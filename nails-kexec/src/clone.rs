@@ -10,8 +10,8 @@
 //! this program and `nails-init` on it, run from there as root. In this
 //! order:
 //! 1. refusals: no access-time-free namespace, a volume that is not
-//!    dm-crypt or not empty, a package manager at work (a lock of dpkg's or
-//!    rpm's held, asked of the kernel; pacman's lock file there) or a pending
+//!    dm-crypt or not empty, a package manager at work (a lock of dpkg's,
+//!    rpm's or snapd's held, asked of the kernel; pacman's lock file there) or a pending
 //!    offline update (`/system-update`, `/etc/system-update`), an automount
 //!    point anywhere the copy would read;
 //! 2. the copy: a walk lists every entry ([`walk`]: no automount point is
@@ -55,9 +55,10 @@ use std::process::{Command, Stdio};
 
 /// The state directories of `/var/lib` the copy keeps: the package
 /// databases, the network, Bluetooth pairings, accounts, display managers,
-/// flatpak, snapd and systemd's (whose random seed, coredumps and pstore
-/// files are left out, [`EXCLUDED`]).
-pub const VAR_LIB: [&str; 14] = [
+/// flatpak, snapd, cloud-init's (whose instance state keeps it from running
+/// again as on a new machine, with new SSH host keys) and systemd's (whose
+/// random seed, coredumps and pstore files are left out, [`EXCLUDED`]).
+pub const VAR_LIB: [&str; 15] = [
     "dpkg",
     "apt",
     "ucf",
@@ -69,6 +70,7 @@ pub const VAR_LIB: [&str; 14] = [
     "sddm",
     "flatpak",
     "snapd",
+    "cloud",
     "systemd",
     "polkit-1",
     "colord",
@@ -95,12 +97,18 @@ pub const TAR_FLAGS: [&str; 5] =
 /// The lock files of a package manager at work, each with what the refusal
 /// says: dpkg's (apt takes the frontend lock) and rpm's, at both of its
 /// places (Fedora 44 has only `/usr/lib/sysimage/rpm`). Each is asked for a
-/// lock another open file holds ([`lock_held`]).
-pub const LOCKS: [(&str, &str); 4] = [
+/// lock another open file holds ([`lock_held`]). snapd holds a flock on its
+/// state for as long as it runs (measured on Ubuntu 24.04 and 26.04), so a copy
+/// taken then could hold a snap change half done.
+pub const LOCKS: [(&str, &str); 5] = [
     ("/var/lib/dpkg/lock-frontend", BUSY),
     ("/var/lib/dpkg/lock", BUSY),
     ("/var/lib/rpm/.rpm.lock", BUSY),
     ("/usr/lib/sysimage/rpm/.rpm.lock", BUSY),
+    (
+        "/var/lib/snapd/state.lock",
+        "snapd runs: stop it for the copy (systemctl stop snapd.socket snapd.service)",
+    ),
 ];
 
 /// Files whose existence (a dangling link included) refuses, with what the

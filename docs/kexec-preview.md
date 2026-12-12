@@ -78,7 +78,9 @@ run `<mount>/nails-kexec init --clone` as root.
 It refuses without changing anything when the volume is not dm-crypt or not
 empty, when a lock of dpkg or rpm (at `/var/lib/rpm` or `/usr/lib/sysimage/rpm`) is
 held or pacman's `db.lck` exists (a package manager at work; the kernel is asked
-for the locks, so it works on btrfs too), when an offline update is pending
+for the locks, so it works on btrfs too) or snapd runs (it holds its state for as
+long as it runs: stop it with `systemctl stop snapd.socket snapd.service` for the
+copy), when an offline update is pending
 (`/system-update` or `/etc/system-update`, a dangling link included), when any directory the copy would read is
 an automount point, idle or not (mount it first, or remove it), and when the
 system has no systemd at `/usr/lib/systemd/systemd` or no image and module index
@@ -94,7 +96,8 @@ sparse files and numeric owners (no SELinux labels). Copied: `/usr` without
 `efi`, the merged-usr links, and these state directories of `/var/lib`: the
 package databases (`dpkg`, `apt`, `ucf`), NetworkManager, Bluetooth,
 AccountsService, the display managers (`gdm3`, `lightdm`, `sddm`), flatpak,
-snapd, polkit, colord, and systemd's without its random seed, coredumps and
+snapd, polkit, colord, cloud-init's (so it does not run again as on a new
+machine, with new SSH host keys), and systemd's without its random seed, coredumps and
 pstore. `/opt`, `/usr/local` and `/var/lib/sss` are copied only with `--with`,
 since agents of an employer's device management often live there. Every other
 directory of `/`, `/var` and `/var/lib` is created empty with its owner and mode,
