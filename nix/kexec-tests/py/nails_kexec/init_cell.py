@@ -153,6 +153,11 @@ def _prepare(machine: Any, layout: Any, init: Init) -> None:
         # here, so that the first run's access time on the decoy's root is
         # not counted as init's.
         "set -o pipefail; echo primed | tee /dev/ttyS0 >/dev/null",
+        # The decoy's own timers (systemd-tmpfiles-clean fires 15 minutes
+        # after boot) would write its root at a time of their own, in setup
+        # or in idle: stopped for the whole window, as the flow cells mask a
+        # job that races.
+        "systemctl stop timers.target '*.timer'",
         "sync",
     )
 
