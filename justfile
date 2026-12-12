@@ -192,13 +192,14 @@ side-tests: (coverage "gui")
 # bound back in. A unit test never depends on the host's devices
 # (docs/testing-strategy.md); a test that passes in `just test` and fails here
 # reads the host. Without bwrap, or without user namespaces for it, it fails.
-host-free:
+# `filter` narrows the tests by name, as for `cargo test`.
+host-free *filter:
     #!/usr/bin/env bash
     set -euo pipefail
     root="$(pwd -P)"
     target="$(cargo metadata --format-version 1 --no-deps --locked | python3 -c 'import json, sys; print(json.load(sys.stdin)["target_directory"])')"
     runner="target.'cfg(all())'.runner = ['bwrap', '--ro-bind', '/', '/', '--dev', '/dev', '--proc', '/proc', '--tmpfs', '/home', '--tmpfs', '/tmp', '--bind', '$root', '$root', '--bind', '$target', '$target', '--setenv', 'TMPDIR', '/tmp', '--unshare-net', '--die-with-parent', '--']"
-    cargo test --config "$runner" --workspace --all-features --locked --lib --no-fail-fast
+    cargo test --config "$runner" --workspace --all-features --locked --lib --no-fail-fast -- {{ filter }}
 
 # Prove the unit tests do not depend on execution order. No test mutates the
 # shared process environment (they inject a RuntimeEnv instead), and a leak
