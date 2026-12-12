@@ -24,6 +24,7 @@ class CellsTest(unittest.TestCase):
         self.assertIn("kexec-fence-w1", names)
         self.assertIn("kexec-fence-w6", names)
         self.assertIn("kexec-fence-e1", names)
+        self.assertIn("kexec-clone-d13", names)
         raw = json.loads(kexec.CELLS_JSON.read_text(encoding="utf-8"))
         pending = [n for n, s in raw["stops"].items() if s.get("pending")]
         for name in pending:

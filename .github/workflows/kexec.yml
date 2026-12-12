@@ -39,6 +39,7 @@ on:
       - "nix/kexec-tests/**"
       - "nix/e2e-tests/py/**"
       - "ci/kexec.py"
+      - "ci/kexec_distro.py"
       - "ci/e2e/run.py"
       - "flake.nix"
       - "flake.lock"
@@ -110,7 +111,7 @@ jobs:
             workflow_dispatch) cells=${CELLS_INPUT:-all} ;;
             push) cells=rotating ;;
             pull_request)
-              relevant='^(nails-enter/|nails-fence/|nails-init/|nails-kexec/|nix/kexec-tests/|nix/e2e-tests/py/|ci/kexec\.py$|ci/e2e/run\.py$|flake\.nix$|flake\.lock$|Cargo\.lock$|rust-toolchain\.toml$|\.github/workflows/kexec\.yml$|\.github/actions/setup-nix/)'
+              relevant='^(nails-enter/|nails-fence/|nails-init/|nails-kexec/|nix/kexec-tests/|nix/e2e-tests/py/|ci/kexec\.py$|ci/kexec_distro\.py$|ci/e2e/run\.py$|flake\.nix$|flake\.lock$|Cargo\.lock$|rust-toolchain\.toml$|\.github/workflows/kexec\.yml$|\.github/actions/setup-nix/)'
               base=HEAD^1
               if [ "$LABELLED" = true ]; then
                 cells=all
@@ -172,7 +173,27 @@ jobs:
 
       # --job-timeout is this job's timeout-minutes: the run ends five
       # minutes before it, so a cell that hangs fails by name with its log.
+      # A distribution cell boots a family's cloud image as the decoy on
+      # the runner (ci/kexec_distro.py), with the two programs built here.
+      - name: Run the distribution cell
+        if: ${{ startsWith(matrix.cell, 'kexec-clone-') }}
+        env:
+          CELL: ${{ matrix.cell }}
+        run: |
+          set -euo pipefail
+          # The runner's Microsoft source answers 403 at times and nothing here needs it.
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.*
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends qemu-system-x86 qemu-utils ovmf genisoimage
+          mkdir -p "$RUNNER_TEMP/bin"
+          for program in nails-kexec nails-init; do
+            cp "$(nix build --no-link --print-out-paths ".#$program")/bin/$program" "$RUNNER_TEMP/bin/"
+          done
+          python3 -m ci.kexec_distro run "$CELL" --bin "$RUNNER_TEMP/bin" \
+            --work "$RUNNER_TEMP/kexec-logs/$CELL"
+
       - name: Run the cell
+        if: ${{ !startsWith(matrix.cell, 'kexec-clone-') }}
         env:
           CELL: ${{ matrix.cell }}
         run: |
