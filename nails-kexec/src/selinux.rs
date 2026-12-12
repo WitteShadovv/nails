@@ -1,0 +1,277 @@
+// SPDX-FileCopyrightText: 2025-2026 WitteShadovv
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! The SELinux labels of a system copied onto the volume.
+//!
+//! A copy keeps the labels its files had where they came from, and files
+//! made on the volume have none. The system's own policy labels them before
+//! its first start: `setfiles -F -r <root> <spec> <root>`, run from the
+//! running system, with the file contexts of the policy the copy's
+//! `etc/selinux/config` names. `setfiles` stays on the volume's file system
+//! and leaves mounts below the root alone. Beside the named spec it also
+//! reads `file_contexts.bin` (in its place when present) and the `.local`,
+//! `.subs`, `.subs_dist` and `.homedirs` files with their `.bin` forms.
+//!
+//! `root` must be the mount point of the copy itself, a directory and no
+//! link: given a link, `setfiles` labels the link and nothing in the copy,
+//! and still ends with success. Every file the rule reads or `setfiles`
+//! reads from the policy directory is looked up below `root` without
+//! following any link ([`open`]), so the labels come from the copy's own
+//! policy only.
+//!
+//! The rule is a fact of the copy, and it fails closed:
+//! - no `etc/selinux` in the copy, or one with no `config` and no policy
+//!   directory (as Ubuntu's, which holds only `semanage.conf`): no SELinux,
+//!   nothing to label, as libselinux reads a missing `config` as disabled;
+//! - `SELINUX=disabled`: nothing to label;
+//! - `enforcing` or `permissive`: label with the policy's file contexts,
+//!   which must be a regular file, and the files beside it regular or
+//!   absent;
+//! - anything else refuses: a policy directory without `config`, a path
+//!   with a link or a file that is no directory, a `config` that is no
+//!   regular file or cannot be read, a line longer than libselinux reads at
+//!   once, a mode or a policy name it does not know, a key given twice, a
+//!   key written in a form libselinux would read differently.
+//!
+//! The forms taken are the ones libselinux 3.11 reads, and no more:
+//! `SELINUX=` at the start of a line, with no space before `=`, and
+//! `SELINUXTYPE=` after any leading white space, the key without regard to
+//! case. The value is read without regard to case and without its trailing
+//! white space; a missing `SELINUXTYPE` means `targeted`. Where libselinux
+//! takes the first `SELINUX=` and the last `SELINUXTYPE=`, a repeat refuses
+//! here.
+
+use crate::Refusal;
+use rustix::fs::{AtFlags, FileType, Mode as Perm, OFlags, ResolveFlags};
+use std::ffi::OsString;
+use std::io::Read;
+use std::os::fd::OwnedFd;
+use std::path::{Path, PathBuf};
+
+/// What the copy's configuration asks for at its start.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Mode {
+    Enforcing,
+    Permissive,
+    Disabled,
+}
+
+/// The copy's SELinux configuration.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Config {
+    pub mode: Mode,
+    pub policy: String,
+}
+
+/// The policy libselinux uses when the configuration names none.
+pub const DEFAULT_POLICY: &str = "targeted";
+
+/// The longest line libselinux reads at once (its buffer, less the end).
+pub const MAX_LINE: usize = 4095;
+
+/// The configuration `text` of `etc/selinux/config`, or what is wrong.
+pub fn parse(text: &str) -> Result<Config, String> {
+    let mut mode = None;
+    let mut policy = None;
+    for raw in text.split('\n') {
+        if raw.len() > MAX_LINE {
+            return Err("a line longer than libselinux reads at once".into());
+        }
+        let line = raw.trim_start_matches(is_c_space);
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        if let Some(value) = raw.strip_prefix("SELINUX=") {
+            let read = match value.trim_end_matches(is_c_space).to_ascii_lowercase().as_str() {
+                "enforcing" => Mode::Enforcing,
+                "permissive" => Mode::Permissive,
+                "disabled" => Mode::Disabled,
+                _ => return Err(format!("an unknown mode {value:?}")),
+            };
+            if mode.replace(read).is_some() {
+                return Err("SELINUX given twice".into());
+            }
+        } else if line.len() >= TYPE.len()
+            && line.is_char_boundary(TYPE.len())
+            && line[..TYPE.len()].eq_ignore_ascii_case(TYPE)
+        {
+            let value = line[TYPE.len()..].trim_end_matches(is_c_space);
+            if !is_name(value) {
+                return Err(format!("a policy name it does not take: {value:?}"));
+            }
+            if policy.replace(value.to_string()).is_some() {
+                return Err("SELINUXTYPE given twice".into());
+            }
+        } else {
+            let key = line.split('=').next().unwrap_or_default().trim_matches(is_c_space);
+            if key.eq_ignore_ascii_case("SELINUX") || key.eq_ignore_ascii_case("SELINUXTYPE") {
+                return Err(format!("a line libselinux reads otherwise: {line:?}"));
+            }
+        }
+    }
+    let mode = mode.ok_or("no SELINUX line")?;
+    Ok(Config { mode, policy: policy.unwrap_or_else(|| DEFAULT_POLICY.into()) })
+}
+
+/// The white space of C's `isspace` in the C locale, which libselinux
+/// strips; no other (no NBSP, EM SPACE or NEL).
+fn is_c_space(c: char) -> bool {
+    matches!(c, ' ' | '\t' | '\n' | '\u{b}' | '\u{c}' | '\r')
+}
+
+/// The key of the policy line, as libselinux spells it.
+const TYPE: &str = "SELINUXTYPE=";
+
+/// A policy name that is one plain path component.
+fn is_name(name: &str) -> bool {
+    let plain = |c: char| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.');
+    !name.is_empty() && name != "." && name != ".." && name.chars().all(plain)
+}
+
+/// The file contexts of `policy`, relative to the copy's root.
+pub fn spec_path(policy: &str) -> PathBuf {
+    Path::new("etc/selinux").join(policy).join("contexts/files/file_contexts")
+}
+
+/// The arguments of `setfiles` that label the copy at `root` with `spec`.
+pub fn setfiles_args(root: &Path, spec: &Path) -> Vec<OsString> {
+    let mut args: Vec<OsString> = vec!["-F".into(), "-r".into()];
+    args.extend([root.into(), spec.into(), root.into()]);
+    args
+}
+
+fn refused(text: String) -> Refusal {
+    Refusal::new("selinux", text)
+}
+
+/// The files `setfiles` reads beside the named spec, each regular or absent.
+pub const BESIDE: [&str; 9] = [
+    "file_contexts.bin",
+    "file_contexts.local",
+    "file_contexts.local.bin",
+    "file_contexts.subs",
+    "file_contexts.subs_dist",
+    "file_contexts.homedirs",
+    "file_contexts.homedirs.bin",
+    "file_contexts.subs.bin",
+    "file_contexts.subs_dist.bin",
+];
+
+/// Open `path` below `root` as if `root` were `/`, following no link on
+/// the way; `Ok(None)` when it does not exist, any other error refuses.
+pub fn open(root: &OwnedFd, path: &Path, flags: OFlags) -> Result<Option<OwnedFd>, Refusal> {
+    let resolve = ResolveFlags::IN_ROOT | ResolveFlags::NO_SYMLINKS;
+    match rustix::fs::openat2(
+        root,
+        path,
+        flags | OFlags::CLOEXEC | OFlags::NOFOLLOW,
+        Perm::empty(),
+        resolve,
+    ) {
+        Ok(fd) => Ok(Some(fd)),
+        Err(rustix::io::Errno::NOENT) => Ok(None),
+        Err(e) => Err(refused(format!("cannot open {} in the copy: {e}", path.display()))),
+    }
+}
+
+/// Whether `path` below `root` is a regular file; `Ok(None)` when it does
+/// not exist.
+fn regular(root: &OwnedFd, path: &Path) -> Result<Option<()>, Refusal> {
+    let Some(fd) = open(root, path, OFlags::PATH)? else { return Ok(None) };
+    let stat = rustix::fs::fstat(&fd)
+        .map_err(|e| refused(format!("cannot read {}: {e}", path.display())))?;
+    if FileType::from_raw_mode(stat.st_mode) == FileType::RegularFile {
+        Ok(Some(()))
+    } else {
+        Err(refused(format!("{} is no regular file", path.display())))
+    }
+}
+
+/// The names in the directory `fd`, but `.` and `..`, each with whether it
+/// is a directory (not following links).
+fn entries(fd: &OwnedFd, path: &Path) -> Result<Vec<(String, bool)>, Refusal> {
+    let fail = |e: rustix::io::Errno| refused(format!("cannot list {}: {e}", path.display()));
+    let dir = rustix::fs::openat(
+        fd,
+        ".",
+        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC,
+        Perm::empty(),
+    )
+    .map_err(fail)?;
+    let mut out = Vec::new();
+    for entry in rustix::fs::Dir::read_from(&dir).map_err(fail)? {
+        let entry = entry.map_err(fail)?;
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name == "." || name == ".." {
+            continue;
+        }
+        let stat =
+            rustix::fs::statat(&dir, entry.file_name(), AtFlags::SYMLINK_NOFOLLOW).map_err(fail)?;
+        out.push((name, FileType::from_raw_mode(stat.st_mode) == FileType::Directory));
+    }
+    Ok(out)
+}
+
+/// The file contexts to label the copy at `root` with, or `None` when the
+/// copy has no SELinux or turns it off.
+pub fn relabel_spec(root: &Path) -> Result<Option<PathBuf>, Refusal> {
+    match std::fs::symlink_metadata(root) {
+        Ok(meta) if meta.file_type().is_dir() => {}
+        Ok(_) => return Err(refused(format!("{} is no directory", root.display()))),
+        Err(e) => return Err(refused(format!("cannot read {}: {e}", root.display()))),
+    }
+    let top = rustix::fs::open(
+        root,
+        OFlags::PATH | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+        Perm::empty(),
+    )
+    .map_err(|e| refused(format!("cannot open {}: {e}", root.display())))?;
+    let dir = Path::new("etc/selinux");
+    let Some(selinux) = open(&top, dir, OFlags::PATH | OFlags::DIRECTORY)? else { return Ok(None) };
+    let config = dir.join("config");
+    let Some(found) = open(&top, &config, OFlags::PATH)? else {
+        // libselinux reads no config as disabled; a policy without one is a doubt.
+        return match entries(&selinux, dir)?.into_iter().find(|(_, is_dir)| *is_dir) {
+            None => Ok(None),
+            Some((name, _)) => {
+                Err(refused(format!("{} is missing beside the policy {name}", config.display())))
+            }
+        };
+    };
+    // Looked at through O_PATH first, so a FIFO is never opened (it would
+    // block), then read with O_NONBLOCK, and looked at again.
+    let is_regular = |fd: &OwnedFd| -> Result<(), Refusal> {
+        let stat = rustix::fs::fstat(fd)
+            .map_err(|e| refused(format!("cannot read {}: {e}", config.display())))?;
+        if FileType::from_raw_mode(stat.st_mode) == FileType::RegularFile {
+            Ok(())
+        } else {
+            Err(refused(format!("{} is no regular file", config.display())))
+        }
+    };
+    is_regular(&found)?;
+    let file = open(&top, &config, OFlags::RDONLY | OFlags::NONBLOCK | OFlags::NOATIME)?
+        .ok_or_else(|| refused(format!("{} went away", config.display())))?;
+    is_regular(&file)?;
+    let mut text = String::new();
+    std::fs::File::from(file)
+        .read_to_string(&mut text)
+        .map_err(|e| refused(format!("cannot read {}: {e}", config.display())))?;
+    let config = parse(&text).map_err(|why| refused(format!("{}: {why}", config.display())))?;
+    if config.mode == Mode::Disabled {
+        return Ok(None);
+    }
+    let spec = spec_path(&config.policy);
+    if regular(&top, &spec)?.is_none() {
+        return Err(refused(format!("{} is missing", spec.display())));
+    }
+    let files = spec.parent().unwrap_or(Path::new(""));
+    for name in BESIDE {
+        regular(&top, &files.join(name))?;
+    }
+    Ok(Some(root.join(spec)))
+}
+
+#[cfg(test)]
+#[path = "selinux_tests.rs"]
+mod tests;
