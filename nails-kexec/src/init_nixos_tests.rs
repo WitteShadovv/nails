@@ -99,13 +99,25 @@ fn every_store_cache_and_temporary_path_lies_in_the_volume() {
     let nix = Nix::new(Path::new("/mnt/v")).unwrap();
     assert_eq!(nix.store(), "local?root=/mnt/v");
     for (name, path) in nix.env() {
-        assert!(path.starts_with("/mnt/v/etc/nails/init-state"), "{name}={}", path.display());
+        assert!(path.starts_with("/mnt/v/"), "{name}={}", path.display());
     }
-    let names: Vec<&str> = nix.env().iter().map(|(name, _)| *name).collect();
+    let env = nix.env();
+    let names: Vec<&str> = env.iter().map(|(name, _)| *name).collect();
     assert_eq!(
         names,
-        ["HOME", "XDG_CACHE_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "TMPDIR"]
+        [
+            "HOME",
+            "XDG_CACHE_HOME",
+            "XDG_CONFIG_HOME",
+            "XDG_DATA_HOME",
+            "XDG_STATE_HOME",
+            "TMPDIR",
+            "NIX_CONF_DIR",
+            "NIX_STATE_DIR"
+        ]
     );
+    assert!(env.contains(&("NIX_STATE_DIR", PathBuf::from("/mnt/v/nix/var/nix"))));
+    assert!(env.contains(&("NIX_CONF_DIR", PathBuf::from("/mnt/v/etc/nails/init-state/conf"))));
     let stores = ["--store", "local?root=/mnt/v", "--eval-store", "local?root=/mnt/v"];
     for args in [nix.eval_args(), nix.build_args()] {
         assert!(args.windows(4).any(|w| w == stores), "{args:?}");
@@ -114,6 +126,7 @@ fn every_store_cache_and_temporary_path_lies_in_the_volume() {
     assert_eq!(nix.eval_args().last().unwrap(), "path:/mnt/v/etc/nails/init#optionsOn");
     let build = nix.build_args();
     assert!(build.windows(2).any(|w| w == ["--profile", "/mnt/v/nix/var/nix/profiles/system"]));
+    assert!(build.iter().any(|arg| arg == "--no-link"), "{build:?}");
     assert_eq!(
         build.last().unwrap(),
         "path:/mnt/v/etc/nails/init#nixosConfigurations.volume.config.system.build.toplevel"
@@ -131,7 +144,8 @@ fn the_command_carries_only_the_path_and_the_volume_paths() {
         .get_envs()
         .map(|(k, v)| (k.to_string_lossy().into(), v.map(|v| v.to_string_lossy().into())))
         .collect();
-    assert_eq!(envs.len(), 7, "{envs:?}");
+    assert_eq!(envs.len(), 9, "{envs:?}");
+    assert_eq!(command.get_current_dir(), Some(Path::new("/mnt/v")));
     assert!(envs.contains(&("PATH".into(), Some("/run/current-system/sw/bin".into()))));
     assert!(envs.contains(&("TMPDIR".into(), Some("/mnt/v/etc/nails/init-state/tmp".into()))));
 }
@@ -176,7 +190,7 @@ fn install_copies_both_programs_and_links_what_a_first_boot_needs() {
     std::fs::write(dir.path().join("nails-init"), b"init program").unwrap();
     let top = "/nix/store/0123abcd-nixos-system-x";
     for _ in 0..2 {
-        install(&root, &origin, top).unwrap();
+        install(&root, &origin, b"init program", top).unwrap();
         let sbin = root.join(SBIN);
         assert_eq!(std::fs::read(sbin.join("nails-kexec")).unwrap(), b"kexec program");
         assert_eq!(std::fs::read(sbin.join("nails-init")).unwrap(), b"init program");
@@ -203,16 +217,101 @@ fn install_from_the_installed_copy_keeps_it() {
     std::fs::create_dir_all(&sbin).unwrap();
     std::fs::write(sbin.join("nails-kexec"), b"kexec program").unwrap();
     std::fs::write(sbin.join("nails-init"), b"init program").unwrap();
-    install(&root, &sbin.join("nails-kexec"), "/nix/store/0123abcd-x").unwrap();
+    install(&root, &sbin.join("nails-kexec"), b"init program", "/nix/store/0123abcd-x").unwrap();
     assert_eq!(std::fs::read(sbin.join("nails-kexec")).unwrap(), b"kexec program");
     assert_eq!(std::fs::read(sbin.join("nails-init")).unwrap(), b"init program");
 }
 
-#[test]
-fn install_without_the_init_program_beside_refuses() {
+/// A volume, this program and nails-init on it, and a fake `nix` that logs
+/// its working directory, environment and arguments, then answers `eval`
+/// with `eval_out` and `build` with a store path.
+struct Fake {
+    _dir: tempfile::TempDir,
+    root: PathBuf,
+    bin: PathBuf,
+    log: PathBuf,
+}
+
+fn fake(eval_out: &str, with_init: bool) -> Fake {
     let dir = tempfile::tempdir().unwrap();
-    let origin = dir.path().join("nails-kexec");
-    std::fs::write(&origin, b"kexec program").unwrap();
-    let refusal = install(dir.path(), &origin, "/nix/store/0123abcd-x").unwrap_err();
-    assert_eq!(refusal.id, "init-missing");
+    let root = dir.path().join("v");
+    let bin = dir.path().join("bin");
+    for d in [&root, &bin] {
+        std::fs::create_dir(d).unwrap();
+    }
+    std::fs::write(root.join("nails-kexec"), b"kexec program").unwrap();
+    if with_init {
+        std::fs::write(root.join("nails-init"), b"init program").unwrap();
+    }
+    let log = dir.path().join("log");
+    let script = format!(
+        "#!/bin/sh\n\
+         {{ echo \"cwd=$(pwd)\"; env | sort; echo \"args=$*\"; }} >> {log}\n\
+         case \" $* \" in\n\
+         *\" eval \"*) printf '{eval_out}' ;;\n\
+         *\" build \"*) touch result; echo /nix/store/0123abcd-nixos-system-x ;;\n\
+         esac\n",
+        log = log.display()
+    );
+    let nix = bin.join("nix");
+    std::fs::write(&nix, script).unwrap();
+    std::fs::set_permissions(&nix, std::fs::Permissions::from_mode(0o755)).unwrap();
+    Fake { _dir: dir, root, bin, log }
+}
+
+impl Fake {
+    fn run(&self) -> Result<(), Refusal> {
+        let path = Some(OsString::from(format!(
+            "{}:{}",
+            self.bin.display(),
+            std::env::var("PATH").unwrap_or_default()
+        )));
+        init_on(&self.root, &self.root.join("nails-kexec"), &source(), path)
+    }
+    fn log(&self) -> String {
+        std::fs::read_to_string(&self.log).unwrap_or_default()
+    }
+}
+
+#[test]
+fn init_runs_nix_in_the_volume_with_only_the_volume_paths() {
+    let f = fake("end\\n", true);
+    f.run().unwrap();
+    let log = f.log();
+    let root = f.root.display().to_string();
+    assert_eq!(log.matches("cwd=").count(), 2, "{log}");
+    for line in log.lines() {
+        if let Some(cwd) = line.strip_prefix("cwd=") {
+            assert_eq!(cwd, root);
+        }
+    }
+    for set in [
+        format!("NIX_STATE_DIR={root}/nix/var/nix"),
+        format!("NIX_CONF_DIR={root}/etc/nails/init-state/conf"),
+        format!("HOME={root}/etc/nails/init-state/home"),
+        format!("TMPDIR={root}/etc/nails/init-state/tmp"),
+    ] {
+        assert!(log.contains(&set), "{set}: {log}");
+    }
+    assert!(log.contains("--no-link"), "{log}");
+    assert!(log.find(" eval ").unwrap() < log.find(" build ").unwrap(), "{log}");
+    // The volume's settings empty.
+    let conf = f.root.join("etc/nails/init-state/conf");
+    assert_eq!(std::fs::read_dir(conf).unwrap().count(), 0);
+    assert_eq!(std::fs::read(f.root.join(SBIN).join("nails-init")).unwrap(), b"init program");
+}
+
+#[test]
+fn init_refuses_before_any_nix_run_without_the_init_program() {
+    let f = fake("end\\n", false);
+    assert_eq!(f.run().unwrap_err().id, "init-missing");
+    assert_eq!(f.log(), "");
+}
+
+#[test]
+fn init_does_not_build_when_a_setting_is_on() {
+    let f = fake("boot.loader.grub.enable\\nend\\n", true);
+    assert_eq!(f.run().unwrap_err().id, "init-option");
+    assert!(!f.log().contains(" build "), "{}", f.log());
+    assert!(!f.root.join(SBIN).exists());
 }
