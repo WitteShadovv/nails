@@ -41,10 +41,11 @@ name: Oracle real-image nightly
 #     driver runs every night, so the session runs and is imaged afresh each
 #     time instead of coming back from the binary cache. Nix builds the driver
 #     and the VMs, so the host toolchain does not matter here.
-#   * scan: ubuntu-24.04, because run-scan.sh builds the pinned bulk_extractor
-#     2.2.0 with the HOST compiler and 2.2.0 fails 26.04's GCC -Werror. It
-#     needs no KVM.
-# The raws move between them as a sparse-preserving tar artifact (each raw is a
+#   * tools and the scans: ubuntu-24.04, because run-scan.sh builds the pinned
+#     bulk_extractor 2.2.0 with the HOST compiler and 2.2.0 fails 26.04's GCC
+#     -Werror. The tools job builds it and the verdict tool once, and every
+#     scan uses that build. They need no KVM.
+# The raws move between them as a sparse-preserving, zstd-packed tar artifact (each raw is a
 # 20 GiB image that is a few tens of MiB of real data).
 
 on:
@@ -76,6 +77,63 @@ defaults:
     shell: bash
 
 jobs:
+  # The scan jobs' tools, built once per run beside the produce jobs: the
+  # verdict tool, and the pinned bulk_extractor, which run-scan.sh builds with
+  # its drift guard and stamps with the commit it was built from. The scan jobs
+  # run on the same runner image and check the stamp (ORACLE_BE_BIN). This is
+  # the one job that saves the oracle's Rust cache.
+  tools:
+    name: Build the scan tools
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Rust toolchain
+        run: rustup toolchain install
+
+      - name: Set up Rust cache
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          shared-key: oracle
+
+      - name: Build the verdict tool
+        run: cargo build --release --locked -p nails-oracle
+
+      - name: Install the bulk_extractor build chain
+        run: |
+          # The runner's Microsoft source answers 403 at times and nothing here needs it.
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.*
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends \
+            git autoconf automake build-essential libtool pkg-config flex \
+            libssl-dev zlib1g-dev libexpat1-dev libre2-dev \
+            libabsl-dev libgcrypt20-dev libgpg-error-dev
+
+      - name: Build the pinned bulk_extractor
+        run: |
+          set -euo pipefail
+          tools="$RUNNER_TEMP/tools"
+          ci/oracle/run-scan.sh --build-bulk-extractor "$tools/be"
+          rm -rf "$tools/be/src"
+          "$tools/be/bulk_extractor" -V
+          cp target/release/nails-oracle "$tools/nails-oracle"
+          tar -cf "$RUNNER_TEMP/tools.tar" -C "$RUNNER_TEMP" tools
+          ls -la "$tools" "$tools/be"
+
+      - name: Upload the scan tools
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: oracle-tools
+          path: ${{ runner.temp }}/tools.tar
+          retention-days: 1
+
   produce:
     name: Produce real decoy images
     if: ${{ inputs.images == '' || inputs.images == 'all' || inputs.images == 'ext4' }}
@@ -134,24 +192,24 @@ jobs:
           test -f "$out/forensics/after.raw"
 
       # Pack the three raws sparsely: each is a 20 GiB image of a few tens of
-      # MiB, so -S keeps the artifact small. The test already wrote them
+      # MiB, so -S keeps the artifact small; zstd packs it faster than gzip. The test already wrote them
       # sparse.
       - name: Pack the raws
         run: |
-          tar -Sczf raws.tar.gz -C "$RUNNER_TEMP/oracle-images/forensics" \
+          tar -S -I 'zstd -T0' -cf raws.tar.zst -C "$RUNNER_TEMP/oracle-images/forensics" \
             before.raw control.raw after.raw
-          ls -la raws.tar.gz
+          ls -la raws.tar.zst
 
       - name: Upload the raws
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: oracle-real-raws
-          path: raws.tar.gz
+          path: raws.tar.zst
           retention-days: 3
 
   scan:
     name: Scan the real images and render the verdict
-    needs: produce
+    needs: [produce, tools]
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     permissions:
@@ -163,17 +221,14 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Install Rust toolchain
-        run: rustup toolchain install
-
-      - name: Set up Rust cache
-        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+      - name: Download the scan tools
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          shared-key: oracle
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          name: oracle-tools
+          path: ${{ runner.temp }}
 
-      - name: Build the verdict tool
-        run: cargo build --release --locked -p nails-oracle
+      - name: Unpack the scan tools
+        run: tar -xf "$RUNNER_TEMP/tools.tar" -C "$RUNNER_TEMP"
 
       - name: Download the raws
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -183,14 +238,14 @@ jobs:
       - name: Unpack the raws
         run: |
           mkdir -p "$RUNNER_TEMP/images"
-          tar -Sxzf raws.tar.gz -C "$RUNNER_TEMP/images"
+          tar -S -I zstd -xf raws.tar.zst -C "$RUNNER_TEMP/images"
           ls -la "$RUNNER_TEMP/images"
 
       # The tools of the ci/oracle/oracle-nightly.yml template. sleuthkit (mmls)
       # and e2fsprogs (debugfs) carve the ext4 restore channel from the real decoy
       # roots, sqlite3 reads the rows of their Nix store database, and jq reads
       # the verdict; run-scan.sh requires btrfs-progs and rsync on every run, and
-      # the rest is the pinned bulk_extractor build chain. Docker is
+      # the rest are the libraries the tools job's bulk_extractor links. Docker is
       # preinstalled for the pinned plaso container.
       - name: Install analysis tools
         run: |
@@ -199,7 +254,6 @@ jobs:
           sudo apt-get update -q
           sudo apt-get install -y -q --no-install-recommends \
             btrfs-progs rsync sleuthkit e2fsprogs jq sqlite3 \
-            git autoconf automake build-essential libtool pkg-config flex \
             libssl-dev zlib1g-dev libexpat1-dev libre2-dev \
             libabsl-dev libgcrypt20-dev libgpg-error-dev
 
@@ -210,7 +264,8 @@ jobs:
       - name: Scan the real images and render the verdict
         run: |
           sudo env \
-            "ORACLE_BIN=$PWD/target/release/nails-oracle" \
+            "ORACLE_BIN=$RUNNER_TEMP/tools/nails-oracle" \
+            "ORACLE_BE_BIN=$RUNNER_TEMP/tools/be/bulk_extractor" \
             "ORACLE_IMAGES_DIR=$RUNNER_TEMP/images" \
             ci/oracle/run-scan.sh "$RUNNER_TEMP/oracle"
 
@@ -259,6 +314,7 @@ jobs:
   # path ever reads as clean, or as anything but partial.
   scan-btrfs:
     name: Scan synthetic btrfs images (no timeline)
+    needs: tools
     if: ${{ inputs.images == '' || inputs.images == 'all' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
@@ -271,21 +327,18 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Install Rust toolchain
-        run: rustup toolchain install
-
-      - name: Set up Rust cache
-        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+      - name: Download the scan tools
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          shared-key: oracle
-          save-if: false
+          name: oracle-tools
+          path: ${{ runner.temp }}
 
-      - name: Build the verdict tool
-        run: cargo build --release --locked -p nails-oracle
+      - name: Unpack the scan tools
+        run: tar -xf "$RUNNER_TEMP/tools.tar" -C "$RUNNER_TEMP"
 
       # btrfs-progs builds the images, rsync copies their files from a
-      # read-only mount, jq reads the verdict, and the rest is the pinned
-      # bulk_extractor build chain. No docker: no timeline runs on btrfs.
+      # read-only mount, jq reads the verdict, and the rest are the
+      # libraries the tools job's bulk_extractor links. No docker: no timeline runs on btrfs.
       - name: Install analysis tools
         run: |
           # The runner's Microsoft source answers 403 at times and nothing here needs it.
@@ -293,14 +346,14 @@ jobs:
           sudo apt-get update -q
           sudo apt-get install -y -q --no-install-recommends \
             btrfs-progs rsync jq \
-            git autoconf automake build-essential libtool pkg-config flex \
             libssl-dev zlib1g-dev libexpat1-dev libre2-dev \
             libabsl-dev libgcrypt20-dev libgpg-error-dev
 
       - name: Build the btrfs images, scan them and render the verdict
         run: |
           sudo env \
-            "ORACLE_BIN=$PWD/target/release/nails-oracle" \
+            "ORACLE_BIN=$RUNNER_TEMP/tools/nails-oracle" \
+            "ORACLE_BE_BIN=$RUNNER_TEMP/tools/be/bulk_extractor" \
             ci/oracle/run-scan.sh "$RUNNER_TEMP/oracle-btrfs"
 
       - name: Check the verdict is partial and names the timeline
@@ -386,15 +439,15 @@ jobs:
         env:
           IMAGE: ${{ matrix.image }}
         run: |
-          tar -Sczf raws-btrfs.tar.gz -C "$RUNNER_TEMP/$IMAGE-oracle-images/forensics" \
+          tar -S -I 'zstd -T0' -cf raws-btrfs.tar.zst -C "$RUNNER_TEMP/$IMAGE-oracle-images/forensics" \
             before.raw control.raw control2.raw after.raw controls-live.json
-          ls -la raws-btrfs.tar.gz
+          ls -la raws-btrfs.tar.zst
 
       - name: Upload the raws
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: oracle-real-btrfs-raws-${{ matrix.image }}
-          path: raws-btrfs.tar.gz
+          path: raws-btrfs.tar.zst
           retention-days: 3
 
   # run-scan.sh over each image's disks, twice, and a third time on each
@@ -415,7 +468,7 @@ jobs:
   # they fail at the download; the other image's scans still run.
   scan-btrfs-real:
     name: Scan the real btrfs images of ${{ matrix.image }}, ${{ matrix.scan }} (no timeline)
-    needs: produce-btrfs
+    needs: [produce-btrfs, tools]
     if: ${{ !cancelled() && inputs.images != 'ext4' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
@@ -440,17 +493,14 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Install Rust toolchain
-        run: rustup toolchain install
-
-      - name: Set up Rust cache
-        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+      - name: Download the scan tools
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          shared-key: oracle
-          save-if: false
+          name: oracle-tools
+          path: ${{ runner.temp }}
 
-      - name: Build the verdict tool
-        run: cargo build --release --locked -p nails-oracle
+      - name: Unpack the scan tools
+        run: tar -xf "$RUNNER_TEMP/tools.tar" -C "$RUNNER_TEMP"
 
       - name: Download the raws
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -468,9 +518,9 @@ jobs:
           set -euo pipefail
           images="$RUNNER_TEMP/images"
           mkdir -p "$images"
-          tar -Sxzf raws-btrfs.tar.gz -C "$images" \
+          tar -S -I zstd -xf raws-btrfs.tar.zst -C "$images" \
             before.raw control.raw "$RAW.raw" controls-live.json
-          rm raws-btrfs.tar.gz
+          rm raws-btrfs.tar.zst
           if [ "$RAW" != after ]; then mv "$images/$RAW.raw" "$images/after.raw"; fi
           ls -las "$images"
           df -h "$images"
@@ -479,8 +529,8 @@ jobs:
       # controls, rsync copies its files from a read-only mount, sleuthkit
       # (mmls) and util-linux (blkid) find it on the whole disk,
       # e2fsprogs is a tool the real-image mode requires, sqlite3 reads a store
-      # database (Fedora has none) and jq the verdict; the rest is the pinned
-      # bulk_extractor build chain. No docker: no timeline runs on btrfs.
+      # database (Fedora has none) and jq the verdict; the rest are the
+      # libraries the tools job's bulk_extractor links. No docker: no timeline runs on btrfs.
       - name: Install analysis tools
         run: |
           # The runner's Microsoft source answers 403 at times and nothing here needs it.
@@ -488,7 +538,6 @@ jobs:
           sudo apt-get update -q
           sudo apt-get install -y -q --no-install-recommends \
             btrfs-progs rsync sleuthkit e2fsprogs jq sqlite3 \
-            git autoconf automake build-essential libtool pkg-config flex \
             libssl-dev zlib1g-dev libexpat1-dev libre2-dev \
             libabsl-dev libgcrypt20-dev libgpg-error-dev
 
@@ -509,7 +558,8 @@ jobs:
           set -euo pipefail
           status=0
           sudo env \
-            "ORACLE_BIN=$PWD/target/release/nails-oracle" \
+            "ORACLE_BIN=$RUNNER_TEMP/tools/nails-oracle" \
+            "ORACLE_BE_BIN=$RUNNER_TEMP/tools/be/bulk_extractor" \
             "ORACLE_IMAGES_DIR=$RUNNER_TEMP/images" \
             "ORACLE_EXTRA_CONTROLS=$RUNNER_TEMP/images/controls-live.json" \
             ci/oracle/run-scan.sh "$RUNNER_TEMP/oracle-btrfs-real" || status=$?
@@ -642,7 +692,7 @@ jobs:
           images="$RUNNER_TEMP/images"
           mkdir -p "$images"
           for raw in before control control2 after; do
-            tar -Sxzf raws-btrfs.tar.gz -C "$images" "$raw.raw"
+            tar -S -I zstd -xf raws-btrfs.tar.zst -C "$images" "$raw.raw"
             echo "### $raw.raw"
             sudo ci/oracle/btrfs-file-extents.sh "$images/$raw.raw" /var/log/wtmp
             rm "$images/$raw.raw"
@@ -672,7 +722,7 @@ jobs:
   # the issue of main's nightly.
   report-status:
     name: Report status
-    needs: [produce, scan, scan-btrfs, produce-btrfs, scan-btrfs-real]
+    needs: [tools, produce, scan, scan-btrfs, produce-btrfs, scan-btrfs-real]
     if: ${{ !cancelled() && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
