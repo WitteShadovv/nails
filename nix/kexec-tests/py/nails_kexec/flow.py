@@ -176,21 +176,21 @@ class Inputs:
     def load(cls, path: Path) -> Inputs:
         raw = json.loads(path.read_text(encoding="utf-8"))
         return cls(
-            str(raw["cell"]),
-            str(raw["qemu"]),
-            str(raw["qemu_img"]),
-            str(raw["ovmf_code"]),
-            str(raw["ovmf_vars"]),
-            str(raw["disk"]),
-            str(raw["layout"]),
-            str(raw["stack"]),
-            bool(raw["traffic"]),
-            {str(k): str(v) for k, v in raw["tools"].items()},
-            bool(raw.get("session", False)),
-            str(raw.get("ssh_key", "")),
-            bool(raw.get("off", False)),
-            bool(raw.get("nvme", False)),
-            bool(raw.get("expiry", False)),
+            cell=str(raw["cell"]),
+            qemu=str(raw["qemu"]),
+            qemu_img=str(raw["qemu_img"]),
+            ovmf_code=str(raw["ovmf_code"]),
+            ovmf_vars=str(raw["ovmf_vars"]),
+            disk=str(raw["disk"]),
+            layout=str(raw["layout"]),
+            stack=str(raw["stack"]),
+            traffic=bool(raw["traffic"]),
+            tools={str(k): str(v) for k, v in raw["tools"].items()},
+            session=bool(raw.get("session", False)),
+            ssh_key=str(raw.get("ssh_key", "")),
+            off=bool(raw.get("off", False)),
+            nvme=bool(raw.get("nvme", False)),
+            expiry=bool(raw.get("expiry", False)),
         )
 
 
