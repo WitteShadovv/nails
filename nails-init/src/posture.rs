@@ -28,12 +28,23 @@
 //! managers (it is masked for both; a timer another unit wants, such as
 //! sysstat's collector, still runs), jobs that may copy files to other
 //! machines; fprintd and bolt write enrolment records into the
-//! fingerprint reader and the Thunderbolt controller. A hidden root's
+//! fingerprint reader and the Thunderbolt controller; vendor daemons (TLP,
+//! thinkfan, asusd, supergfxd, system76-power, auto-cpufreq, NBFC) write
+//! charge thresholds, fan curves and graphics modes that the firmware or
+//! the embedded controller keeps after the power-off. A hidden root's
 //! `/etc/systemd/user` outranks `/run/systemd/user`, so a system that
 //! installs `timers.target` there must mask it itself.
 //!
-//! The posture also starts the tripwire (the `nails-tripwire` crate) early in the
-//! session, through its unit and a link in `sysinit.target.wants`.
+//! The restorers that put hardware settings back at each start keep their
+//! state on a tmpfs each (backlight, radio switches, the power profile,
+//! UPower's charge thresholds): the session starts from what the hardware
+//! holds now, and none of it outlives the session. The RTC wake alarm the
+//! entry found is kept in `/run`, and the power-off hook clears an alarm
+//! the session set (`hook.rs`), so the machine does not start by itself
+//! later.
+//!
+//! The posture also starts the tripwire (the `nails-tripwire` crate) early
+//! in the session, through its unit and a link in `sysinit.target.wants`.
 //!
 //! The fence is what keeps the decoy's disks unwritten; the posture is what
 //! makes every end through systemd a power-off.
@@ -49,30 +60,31 @@ use std::path::Path;
 const TARGETS: [&str; 5] =
     ["reboot.target", "kexec.target", "halt.target", "soft-reboot.target", "ctrl-alt-del.target"];
 
-/// The units masked for the system manager: noise against the fence, and
-/// state the fence cannot see (the module docs give each).
-const MASKS: [&str; 20] = [
-    "fwupd.service",
-    "fwupd-refresh.service",
-    "fwupd-refresh.timer",
-    "fwupd-offline-update.service",
-    "smartd.service",
-    "smartmontools.service",
-    "kdump.service",
-    "kdump-tools.service",
-    "blk-availability.service",
-    "multipathd.service",
-    "multipathd.socket",
-    "cron.service",
-    "crond.service",
-    "cronie.service",
-    "anacron.service",
-    "anacron.timer",
-    "atd.service",
-    "fprintd.service",
-    "bolt.service",
-    "timers.target",
-];
+/// The units masked for the system manager, separated by blanks: noise
+/// against the fence, state the fence cannot see, and daemons that write
+/// settings the firmware or the embedded controller keeps (charge
+/// thresholds, fan curves, graphics modes, power profiles of vendor tools).
+/// The module docs give each group.
+const MASKS: &str = "fwupd.service fwupd-refresh.service fwupd-refresh.timer \
+    fwupd-offline-update.service smartd.service smartmontools.service kdump.service \
+    kdump-tools.service blk-availability.service multipathd.service multipathd.socket \
+    cron.service crond.service cronie.service anacron.service anacron.timer atd.service \
+    fprintd.service bolt.service timers.target tlp.service tlp-sleep.service thinkfan.service \
+    asusd.service supergfxd.service system76-power.service auto-cpufreq.service \
+    nbfc_service.service";
+
+/// The state directories of the restorers that put hardware settings back
+/// at each start (backlight, radio switches, power profile, charge
+/// thresholds), each on a tmpfs of its own in the session, separated by
+/// blanks: the session starts from what the hardware holds and keeps
+/// nothing of it.
+const TMPFS: &str = "/var/lib/systemd/backlight /var/lib/systemd/rfkill \
+    /var/lib/power-profiles-daemon /var/lib/upower";
+
+/// The mount unit's name for `path`, escaped as systemd escapes it.
+fn mount_unit(path: &str) -> String {
+    format!("{}.mount", path.trim_start_matches('/').replace('-', "\\x2d").replace('/', "-"))
+}
 
 /// The units masked for every user manager, in `/run/systemd/user`.
 const USER_MASKS: [&str; 1] = ["timers.target"];
@@ -135,8 +147,17 @@ pub fn write(run: &Path) -> Result<(), Why> {
         for target in TARGETS {
             std::fs::write(control.join(target), POWEROFF)?;
         }
-        for unit in MASKS {
+        for unit in MASKS.split_whitespace() {
             symlink("/dev/null", control.join(unit))?;
+        }
+        let local = control.join("local-fs.target.wants");
+        std::fs::create_dir(&local)?;
+        for path in TMPFS.split_whitespace() {
+            let text = format!(
+                "[Unit]\nDefaultDependencies=no\nBefore=local-fs.target\n[Mount]\nWhat=tmpfs\nWhere={path}\nType=tmpfs\nOptions=mode=0755\n"
+            );
+            std::fs::write(control.join(mount_unit(path)), text)?;
+            symlink(format!("../{}", mount_unit(path)), local.join(mount_unit(path)))?;
         }
         std::fs::write(control.join(tripwire::UNIT), tripwire::UNIT_TEXT)?;
         let wants = control.join("sysinit.target.wants");
@@ -166,7 +187,11 @@ pub fn write(run: &Path) -> Result<(), Why> {
 /// it. `sysroot` itself must be a directory, not a link to one.
 pub fn refuse_masks(sysroot: &Path) -> Result<(), Why> {
     let root = open_root(sysroot)?;
-    for unit in TARGETS.iter().chain(&MASKS).chain(&["poweroff.target", tripwire::UNIT]) {
+    for unit in TARGETS
+        .into_iter()
+        .chain(MASKS.split_whitespace())
+        .chain(["poweroff.target", tripwire::UNIT])
+    {
         for name in [unit.to_string(), format!("{unit}.d")] {
             absent(&root, &format!("etc/systemd/system.control/{name}"))?;
         }
@@ -184,7 +209,7 @@ pub fn refuse_masks(sysroot: &Path) -> Result<(), Why> {
 pub fn refuse_drop_ins(sysroot: &Path) -> Result<(), Why> {
     let root = open_root(sysroot)?;
     let names = ["nails-tripwire.service.d", "nails-.service.d", "service.d"];
-    for dir in tripwire::UNIT_DIRS.iter().filter(|dir| !dir.starts_with("/run/")) {
+    for dir in tripwire::UNIT_DIRS.split_whitespace().filter(|dir| !dir.starts_with("/run/")) {
         let admin = dir.starts_with("/etc/") || dir.starts_with("/usr/local/");
         for name in names.iter().take(if admin { 3 } else { 2 }) {
             absent(&root, &format!("{}/{name}", dir.trim_start_matches('/')))?;
