@@ -496,28 +496,102 @@ fn piped(input: &[u8]) -> std::io::PipeReader {
     reader
 }
 
+fn read(input: &[u8]) -> std::io::Result<Box<Clear>> {
+    use std::os::fd::AsFd;
+    let mut clear = Box::new(Clear::new());
+    read_password(piped(input).as_fd(), &mut clear)?;
+    Ok(clear)
+}
+
 #[test]
 fn the_password_is_read_a_byte_at_a_time_into_one_buffer() {
     use std::io::Read;
     use std::os::fd::AsFd;
     let reader = piped(b"s3cret\nrest");
-    let clear = read_password(reader.as_fd()).expect("read");
+    let mut clear = Box::new(Clear::new());
+    read_password(reader.as_fd(), &mut clear).expect("read");
     assert_eq!(clear.bytes(), b"s3cret");
     let mut rest = String::new();
     (&reader).read_to_string(&mut rest).ok();
     assert_eq!(rest, "rest", "nothing after the newline is read");
-    assert!(read_password(piped(b"ab\x03cd\n").as_fd()).is_err(), "Ctrl+C cancels");
-    assert!(read_password(piped(b"no newline").as_fd()).is_err(), "the end refuses");
+    for cancel in [&b"ab\x03cd\n"[..], b"ab\x1ccd\n", b"ab\x1acd\n"] {
+        assert!(read(cancel).is_err(), "Ctrl+C, Ctrl+\\ and Ctrl+Z cancel: {cancel:?}");
+    }
+    assert!(read(b"no newline").is_err(), "the end refuses");
     let long = vec![b'x'; PASSWORD_MAX + 1];
-    assert!(read_password(piped(&[long.as_slice(), b"\n"].concat()).as_fd()).is_err());
+    assert!(read(&[long.as_slice(), b"\n"].concat()).is_err());
     let full = vec![b'x'; PASSWORD_MAX];
-    assert_eq!(
-        read_password(piped(&[full.as_slice(), b"\n"].concat()).as_fd())
-            .expect("read")
-            .bytes()
-            .len(),
-        PASSWORD_MAX
-    );
+    let read_full = read(&[full.as_slice(), b"\n"].concat()).expect("read");
+    assert_eq!(read_full.bytes().len(), PASSWORD_MAX);
+}
+
+#[test]
+#[allow(unsafe_code)]
+fn a_dropped_password_buffer_is_zero() {
+    let mut clear = std::mem::ManuallyDrop::new(*read(b"s3cret\n").expect("read"));
+    // SAFETY: dropped in place once and never used as a `Clear` again; its
+    // bytes are only read.
+    unsafe { std::ptr::drop_in_place(&mut *clear) };
+    assert!(clear.buf.iter().all(|byte| *byte == 0));
+    assert_eq!(clear.len, 0);
+}
+
+#[test]
+fn every_write_after_the_copy_stays_inside_it() {
+    use std::os::unix::fs::symlink;
+    let volume = copied_system();
+    let decoy = tempfile::tempdir().expect("the system the copy came from");
+    std::fs::create_dir_all(decoy.path().join("sbin")).expect("mkdir");
+    // The copy holds /usr/local/sbin as an absolute link, as a decoy may.
+    std::fs::create_dir_all(volume.path().join("usr/local")).expect("mkdir");
+    symlink(decoy.path().join("sbin"), volume.path().join("usr/local/sbin")).expect("symlink");
+    let origin = volume.path().join("nails-kexec");
+    std::fs::write(&origin, b"program").expect("write");
+    let refused = install(volume.path(), &origin, b"init").expect_err("a link out is refused");
+    assert!(refused.text.contains("leads out"), "{}", refused.text);
+    let outside: Vec<_> = std::fs::read_dir(decoy.path().join("sbin")).expect("list").collect();
+    assert!(outside.is_empty(), "nothing written outside the copy: {outside:?}");
+    // The shadow file through a link out is resolved inside the copy too.
+    std::fs::create_dir_all(volume.path().join("etc")).expect("mkdir");
+    std::fs::write(decoy.path().join("shadow"), "root:$y$x$y:1::::::\n").expect("write");
+    symlink(decoy.path().join("shadow"), volume.path().join("etc/shadow")).expect("symlink");
+    let _ = strip_hashes(volume.path());
+    assert!(std::fs::read_to_string(decoy.path().join("shadow")).expect("read").contains('$'));
+}
+
+#[test]
+fn a_hash_file_that_cannot_be_read_refuses() {
+    let root = tempfile::tempdir().expect("a directory");
+    std::fs::create_dir_all(root.path().join("etc/shadow"))
+        .expect("a directory where shadow belongs");
+    assert!(strip_hashes(root.path()).is_err());
+    let root = tempfile::tempdir().expect("a directory");
+    std::fs::create_dir_all(root.path().join("etc/security/opasswd")).expect("mkdir");
+    assert!(strip_hashes(root.path()).is_err());
+}
+
+#[test]
+fn a_lock_question_the_kernel_cannot_answer_is_an_error() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let path = dir.path().join("lock");
+    std::fs::write(&path, "").expect("write");
+    let flags = rustix::fs::OFlags::PATH | rustix::fs::OFlags::CLOEXEC;
+    let fd = rustix::fs::open(&path, flags, rustix::fs::Mode::empty()).expect("open");
+    assert!(lock_held(&fd).is_err(), "an O_PATH descriptor holds no lock to ask about");
+}
+
+#[test]
+fn a_shadow_file_keeps_its_owner_and_mode() {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    let root = tempfile::tempdir().expect("a directory");
+    std::fs::create_dir_all(root.path().join("etc")).expect("mkdir");
+    let shadow = root.path().join("etc/shadow");
+    std::fs::write(&shadow, "root:$y$a$b:1::::::\n").expect("write");
+    std::fs::set_permissions(&shadow, std::fs::Permissions::from_mode(0o640)).expect("chmod");
+    strip_hashes(root.path()).expect("stripped");
+    let meta = std::fs::metadata(&shadow).expect("stat");
+    assert_eq!(meta.permissions().mode() & 0o7777, 0o640);
+    assert_eq!(meta.uid(), rustix::process::getuid().as_raw());
 }
 
 #[test]
