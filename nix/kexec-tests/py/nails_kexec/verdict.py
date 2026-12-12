@@ -40,6 +40,12 @@ counters hold, and no canary token is on any drive. What the decoy wrote
 before that power-off is not judged: it is the decoy's own emergency end, a
 power-off with no unmount, and the preview claims nothing about it.
 
+A run in which the decoy restarts as usual into an image an entry left
+loaded (the expiry cell's rows, ``rebooted``) has the decoy's two phases
+before the strict one and is judged by every rule but rule 3: its
+decoy-down phase is the decoy's own restart, which the entry no longer
+drives, and there is no control run to hold it to.
+
 Every line it prints starts with ``kexec oracle``: ci/e2e/run.py reads them to
 decide that a failed run is never retried.
 """
@@ -147,8 +153,11 @@ def judge(
     expect: Expect,
     decoy_down: DecoyDown | None = None,
     canaries: Canaries | None = None,
+    rebooted: bool = False,
 ) -> Verdict:
-    """The strict verdict of a run (the module's rules 1 to 7)."""
+    """The strict verdict of a run (the module's rules 1 to 7). A run that
+    ``rebooted`` has the decoy's two phases before the strict one, as a run
+    with ``decoy_down`` has, and its decoy-down phase is not judged."""
     verdict = Verdict(errors=list(reads.errors))
     allowed: dict[str, list[blockwrites.Range]] = {}
     if expect.hidden_drive:
@@ -159,7 +168,7 @@ def judge(
                 f"writable drives {reads.drives}"
             )
     phases = [STRICT_PHASE] + ([BREACH_PHASE] if expect.breach else [])
-    if decoy_down is not None:
+    if decoy_down is not None or rebooted:
         phases[:0] = [DECOY_UP_PHASE, DECOY_DOWN_PHASE]
     if reads.phases != phases:
         verdict.errors.append(f"the window had the phases {reads.phases}, not {phases}")

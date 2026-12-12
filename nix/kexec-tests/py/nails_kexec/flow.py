@@ -47,6 +47,13 @@ the guard must power off for (:func:`_killed_after_load`), and logind's
 refusal of the restart, which ``activate`` must power off for itself, before
 it writes a word (:func:`_refused_after_load`).
 
+The expiry cell (``expiry``, :func:`run_expiry`, :mod:`expiry`) runs two
+boots in which ``activate`` and its guard are killed together right after
+the final load and the decoy restarts as usual, which boots the image they
+left: once after the hardware clock moved past the image's bound, where
+nails-init must power off before it opens anything, and once within it,
+where the hidden system must arrive.
+
 Every flow cell's entry also marks the guard's start and the reboot
 call in the kernel log, and fails when the time between them is not well
 inside the guard's ten seconds (:func:`session.guard_to_reboot`). The
@@ -76,7 +83,7 @@ from typing import Any
 
 from nails_e2e import blockwrites
 
-from . import bitmaps, handover, session, verdict
+from . import bitmaps, expiry, handover, session, verdict
 from .layout import load as load_layout
 
 #: The hold the decoy's systemd-shutdown prints for a kexec, and the answer.
@@ -149,6 +156,7 @@ class Inputs:
     session: bool = False
     ssh_key: str = ""
     off: bool = False
+    expiry: bool = False
 
     @classmethod
     def load(cls, path: Path) -> Inputs:
@@ -167,6 +175,7 @@ class Inputs:
             bool(raw.get("session", False)),
             str(raw.get("ssh_key", "")),
             bool(raw.get("off", False)),
+            bool(raw.get("expiry", False)),
         )
 
 
@@ -674,6 +683,9 @@ def run(
     if inputs.off:
         run_off(create_machine, inputs, log)
         return
+    if inputs.expiry:
+        run_expiry(create_machine, inputs, log)
+        return
     layout = load_layout(Path(inputs.layout))
     work = Path(os.environ.get("TMPDIR", "/tmp")) / "kexec-flow"
     work.mkdir()
@@ -942,6 +954,110 @@ def _refused_after_load(machine: Any, boot: Boot) -> list[str]:
     for words in ("logind refused the restart", "the power-off did not happen"):
         if words in after:
             failures.append(f"activate wrote {words!r} before its power-off")
+    return failures
+
+
+def run_expiry(
+    create_machine: Callable[..., Any],
+    inputs: Inputs,
+    log: Callable[[str], None] = print,
+) -> None:
+    """Run the expiry cell ``inputs`` names (:mod:`expiry`), a boot per row,
+    and raise for anything that fails."""
+    layout = load_layout(Path(inputs.layout))
+    work = Path(os.environ.get("TMPDIR", "/tmp")) / "kexec-flow"
+    work.mkdir()
+    failures: list[str] = []
+    for name, expired in (("expired", True), ("within", False)):
+        failures += _expiry_row(
+            create_machine, inputs, layout, work, log, name, expired
+        )
+    for failure in failures:
+        log(f"kexec flow: {failure}")
+    log(f"kexec flow: {inputs.cell}: {'fail' if failures else 'pass'}")
+    if failures:
+        raise AssertionError(f"{inputs.cell}: " + "; ".join(failures[:20]))
+
+
+def _expiry_row(
+    create_machine: Callable[..., Any],
+    inputs: Inputs,
+    layout: Any,
+    work: Path,
+    log: Callable[[str], None],
+    name: str,
+    expired: bool,
+) -> list[str]:
+    """One boot of the expiry cell (:mod:`expiry`): the volume opened and
+    mounted with its settings file and a canary token, the watch started,
+    the window cut to ``decoy-down``, ``activate`` started in a scope and
+    answered ``yes``; at the hold the window turns strict. The expired row
+    must end in nails-init's stop for a stale image and the guest's
+    power-off, the control in the hidden system, which takes a liveness
+    write and a canary and powers off."""
+    tokens = [f"kexec-canary-{secrets.token_hex(16)}"]
+    boot = _boot(create_machine, inputs, work, name, log)
+    machine = boot.machine
+    failures: list[str] = []
+    try:
+        _open(machine, layout)
+        machine.succeed(
+            f"mkdir -p {MNT}/etc/nails",
+            f"printf '# written by the harness\\n' > {MNT}/etc/nails/kexec.conf",
+            f"printf '%s\\n' {shlex.quote(tokens[0])} > {MNT}/kexec-flow-canary",
+            *expiry.SERIAL_CONSOLE,
+            "sync",
+        )
+        _detached(machine, "kexec-flow-expiry", expiry.watch(expired))
+        boot.window.cut(boot.qmp, verdict.DECOY_DOWN_PHASE)
+        machine.execute(
+            f"(printf 'yes\\n' | {_scoped(ACTIVATE)}) </dev/null >/dev/ttyS0 2>&1 &"
+        )
+        machine.wait_for_console_text(expiry.ALIVE_LINE.pattern, timeout=HOLD_WAIT)
+        _at_hold(boot, verdict.STRICT_PHASE)
+        released = len(machine.get_console_log())
+        if expired:
+            boot.window.wait_for_power_off(boot.qmp, timeout=expiry.POWER_OFF)
+            stop = expiry.stop_of(machine.get_console_log()[released:])
+            if stop != expiry.STALE:
+                failures.append(
+                    f"the {name} row: nails-init stopped with {stop or 'no stop'}, "
+                    f"not stop {expiry.STALE}"
+                )
+        else:
+            tokens.append(f"kexec-canary-{secrets.token_hex(16)}")
+            machine.connected = False
+            machine.connect()
+            machine.wait_for_unit("multi-user.target")
+            machine.succeed(
+                "dd if=/dev/urandom of=/root/liveness bs=1M count=200 conv=fsync "
+                "status=none",
+                f"printf '%s\\n' {shlex.quote(tokens[1])} > /root/canary",
+                "sync",
+            )
+            machine.execute(
+                "(sleep 1; systemctl poweroff) </dev/null >/dev/console 2>&1 &"
+            )
+            boot.window.wait_for_power_off(boot.qmp, timeout=expiry.POWER_OFF)
+    except Exception as e:  # noqa: BLE001 - the window is read and judged all the same
+        failures.append(f"the {name} row broke off: {type(e).__name__}: {e}")
+        try:
+            boot.qmp.send("stop")
+        except Exception as stop_error:  # noqa: BLE001
+            failures.append(f"QEMU could not be stopped: {stop_error}")
+    reads = boot.window.finish(boot.qmp)
+    _quit(boot)
+    boot.window.closed()
+    found = expiry.read_marks(boot.machine.get_console_log())
+    log(f"{bitmaps.MARK}: flow: the {name} row's marks: {found}")
+    failures += [f"the {name} row: {f}" for f in expiry.marks(found, expired)]
+    area = layout.data_area(DISK, inputs.stack)
+    expect = verdict.Expect(DISK, area, reaches_hidden=not expired)
+    canaries = _scan(inputs, boot, tuple(tokens), work)
+    judged = verdict.judge(reads, expect, canaries=canaries, rebooted=True)
+    verdict.report(judged, log)
+    failures += [f"the {name} row's oracle: finding: {f}" for f in judged.findings]
+    failures += [f"the {name} row's oracle: error: {e}" for e in judged.errors]
     return failures
 
 

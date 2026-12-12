@@ -10,11 +10,13 @@ fn the_storage_form_is_the_one_nails_init_reads() {
         let names: Vec<String> = names.iter().map(|name| name.to_string()).collect();
         let conf = Conf {
             session: [0; 16],
+            rtc: 0,
             disk: nails_fence::conf::Disk { capacity: 8, partition: 1, start: 0, len: 8 },
             first: Vec::new(),
             crypt: Vec::new(),
             init: INIT.into(),
             hook: HOOK.into(),
+            rtc_modules: Vec::new(),
             modules: names.iter().map(|name| format!("/lib/modules/{name}.ko.xz")).collect(),
             providers: Vec::new(),
             noproviders: Vec::new(),
@@ -39,6 +41,30 @@ fn a_provider_module_two_names_share_is_listed_once_in_its_first_place() {
     let (paths, none) = provider_lines(resolved);
     assert_eq!(paths, ["kernel/nvme-auth.ko.xz", "kernel/nvme-core.ko.xz", "kernel/tpm.ko.xz"]);
     assert_eq!(none, ["rpmb"]);
+}
+
+#[test]
+fn the_clock_s_modules_load_on_their_own_lines_and_every_file_is_carried_once() {
+    let list = |names: &[&str]| names.iter().map(|name| name.to_string()).collect::<Vec<_>>();
+    let rtc = list(&["kernel/rtc-cmos.ko.xz", "kernel/shared.ko.xz"]);
+    let needed = list(&["kernel/virtio.ko.xz", "kernel/shared.ko.xz", "kernel/dm-mod.ko.xz"]);
+    let providers =
+        list(&["kernel/nvme-core.ko.xz", "kernel/dm-mod.ko.xz", "kernel/rtc-cmos.ko.xz"]);
+    let (paths, all) = module_files(&rtc, needed, &providers);
+    assert_eq!(paths, ["kernel/virtio.ko.xz", "kernel/dm-mod.ko.xz"]);
+    assert_eq!(
+        all,
+        [
+            "kernel/rtc-cmos.ko.xz",
+            "kernel/shared.ko.xz",
+            "kernel/virtio.ko.xz",
+            "kernel/dm-mod.ko.xz",
+            "kernel/nvme-core.ko.xz",
+        ]
+    );
+    // A clock driver built into the kernel: nothing of its own.
+    let (paths, all) = module_files(&[], list(&["kernel/virtio.ko.xz"]), &[]);
+    assert_eq!((paths, all), (list(&["kernel/virtio.ko.xz"]), list(&["kernel/virtio.ko.xz"])));
 }
 
 #[test]
@@ -478,4 +504,63 @@ fn the_ram_disk_is_zeroed_on_every_way_out_a_panic_included() {
         }
         assert_eq!(seen.metadata().expect("its size").len(), 0, "unwinds: {unwinds}");
     }
+}
+
+#[test]
+fn a_clock_that_does_not_read_refuses_and_names_a_program_that_holds_it() {
+    let busy = clock_unread(&io::Error::from_raw_os_error(libc::EBUSY));
+    assert_eq!(busy.id, "clock");
+    assert!(busy.text.contains("another program holds the hardware clock open"), "{busy}");
+    let invalid = clock_unread(&io::Error::from_raw_os_error(libc::EINVAL));
+    assert_eq!(invalid.id, "clock");
+    assert!(invalid.text.starts_with("the hardware clock does not read"), "{invalid}");
+    let refused = formed(100, Duration::ZERO, Err(io::Error::from_raw_os_error(libc::ENOENT)));
+    assert_eq!(refused.expect_err("no reading").id, "clock");
+}
+
+#[test]
+fn the_formed_reading_must_have_moved_with_the_time_since_the_first() {
+    let secs = Duration::from_secs;
+    // A clock that kept time, or gained more (a sleep, a correction forward).
+    assert_eq!(formed(1000, secs(30), Ok(1030)), Ok(1030));
+    assert_eq!(formed(1000, Duration::from_millis(30_999), Ok(1030)), Ok(1030));
+    assert_eq!(formed(1000, secs(30), Ok(5000)), Ok(5000));
+    // Within the slack of whole seconds dropped and a small correction.
+    assert_eq!(formed(1000, secs(30), Ok(1028)), Ok(1028));
+    assert_eq!(formed(1000, secs(1), Ok(1000)), Ok(1000));
+    assert_eq!(formed(1000, secs(2), Ok(1000)), Ok(1000));
+    // A clock that stands, runs slow or was set back refuses.
+    for (elapsed, now) in [(30, 1027), (30, 1000), (3, 1000), (0, 999), (30, 0)] {
+        let refused = formed(1000, secs(elapsed), Ok(now)).expect_err("behind");
+        assert_eq!(refused.id, "clock", "{elapsed} {now}");
+        assert!(refused.text.contains(&format!("in {elapsed} s")), "{refused}");
+    }
+    // No overflow at the ends of the range.
+    assert_eq!(formed(u64::MAX, secs(u64::MAX), Ok(u64::MAX)).expect_err("behind").id, "clock");
+    assert_eq!(formed(0, secs(3), Ok(u64::MAX)), Ok(u64::MAX));
+}
+
+/// The body of `enter` in this crate's source, from its line to the next
+/// top-level function.
+fn enter_source() -> String {
+    let source = include_str!("activate.rs");
+    let start = source.find("\nfn enter(").expect("enter");
+    let rest = source.get(start + 1..).expect("the body");
+    let end = rest.find("\n}\n").expect("its end");
+    rest.get(..end).expect("the body").to_string()
+}
+
+#[test]
+fn enter_refuses_an_unread_clock_before_the_mute_and_forms_the_reading_before_the_write() {
+    // enter has no unit test of its own (it needs the real machine): this
+    // pins that its two clock steps stay where the docs put them.
+    let body = enter_source();
+    let at = |needle: &str| body.find(needle).unwrap_or_else(|| panic!("enter lost {needle}"));
+    let first = at("clock::read(Path::new(clock::RTC)).map_err(|e| clock_unread(&e))?");
+    assert!(first < at("mute_crashes()?"), "the first reading comes before the mute");
+    assert!(first < at("confirm("), "and before the question");
+    let formed_at = at("formed(before, read_at.elapsed(), clock::read(Path::new(clock::RTC)))");
+    assert!(at("close::close(") < formed_at, "the second reading comes after the close");
+    assert!(formed_at < at("conf::write(&conf)"), "and before the configuration forms");
+    assert!(body.contains("rtc,"), "the configuration carries the formed reading");
 }

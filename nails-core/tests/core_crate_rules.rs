@@ -44,11 +44,14 @@ const CORES: &[Core] = &[
     // persistent event log), the version marker nails-init carries, the
     // command line's DMA translation and oops words, and, later, the lines
     // that keep named PCI functions unbound and the carried command-line
-    // words' grammar.
+    // words' grammar. Raised from 1,100 for the image's expiry: the hardware
+    // clock's read and its pinned `unsafe`, the one way both sides count its
+    // reading, and the configuration's lines that carry the reading and the
+    // clock's driver.
     Core {
         name: "nails-fence",
         dependencies: &["libc", "rustix"],
-        budget: 1_100,
+        budget: 1_110,
     },
     Core {
         name: "nails-init",
@@ -74,7 +77,7 @@ const CORES: &[Core] = &[
 
 /// The files of the core crates that hold `unsafe`, and how many of each
 /// one's code lines hold the word. No other file holds it.
-const UNSAFE: &[(&str, usize)] = &[("nails-fence/src/sys.rs", 12)];
+const UNSAFE: &[(&str, usize)] = &[("nails-fence/src/sys.rs", 13)];
 
 /// Shapes that turn an error into a default and go on.
 const FAIL_OPEN: &[&str] = &[
@@ -394,6 +397,7 @@ const DECOY_SIDE: &[&str] = &["nails-enter", "nails-kexec"];
 const REFUSAL_IDS: &[&str] = &[
     "cancel",
     "cancelled",
+    "clock",
     "close",
     "close-align",
     "copy",

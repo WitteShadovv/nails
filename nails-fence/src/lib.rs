@@ -6,7 +6,8 @@
 //! The kernel interfaces of the kexec entry, shared by the entry on the decoy
 //! and by `nails-init`, the PID 1 of the RAM disk the entry boots: the
 //! device-mapper, block and bpf calls, the device program, the hidden
-//! kernel's command line and the configuration format the two hand over.
+//! kernel's command line, the hardware clock's reading and the
+//! configuration format the two hand over.
 //!
 //! The crate is an unreleased preview: no release contains it, and nothing
 //! here is a claim about what a session keeps off the decoy's disks.
@@ -34,6 +35,7 @@
 //! | `bpf(2)`: `BPF_PROG_LOAD` of a `BPF_PROG_TYPE_CGROUP_DEVICE` program, `BPF_PROG_ATTACH` with `BPF_F_ALLOW_MULTI` | [`program`] | stable ABI (`include/uapi/linux/bpf.h`) |
 //! | `NVME_IOCTL_ADMIN_CMD` with Identify (06h, CNS 01h) on an NVMe controller, the only admin command sent | [`sys`] | stable ABI (`include/uapi/linux/nvme_ioctl.h`); the Identify Controller layout is the NVMe base specification's |
 //! | `syslog(2)` with `SYSLOG_ACTION_CLEAR` | [`sys`] | stable ABI (`include/linux/syslog.h`) |
+//! | `RTC_RD_TIME` on an RTC's character device: `struct rtc_time`, checked by the kernel's `rtc_valid_tm` | [`sys`], [`rtc`] | stable ABI (`include/uapi/linux/rtc.h`, rtc(4)); the node opens once at a time (`EBUSY`) |
 //! | `kexec_file_load(2)`, whose permission check (`kexec_load_disabled`, `CAP_SYS_BOOT`) comes before it reads a descriptor | [`sys`] | stable ABI; the order of the checks is `kernel/kexec_file.c`'s and is tested by the root kernel facts |
 //! | the kernel command-line words of [`cmdline::HIDDEN`] and `/proc/cmdline` | [`cmdline`] | documented in `Documentation/admin-guide/kernel-parameters.txt`; `luks=`, `fstab=`, `systemd.gpt_auto=` and `systemd.restore_state=` in systemd's manuals |
 //! | `/proc/devices`: the two sections, `<major> <name>` per line | [`devices`] | stable for decades; tested on captures of the five families' kernels |
@@ -63,6 +65,7 @@ pub mod probe;
 pub mod program;
 pub mod providers;
 pub mod range;
+pub mod rtc;
 pub mod sys;
 pub mod sysfs;
 

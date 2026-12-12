@@ -11,11 +11,11 @@ unreleased code and states no property of a release.
 | File | What |
 |---|---|
 | `layout.json` | the layout constants: every disk's partitions and the data offset of each crypt stack, in 512-byte sectors |
-| `cells.json` | the fence lane's cells: the drives, kernel and stack of each, the stops of nails-init and the ends of a session. The initrd carries the hidden drive's driver chain, and that of a decoy drive marked `early` |
+| `cells.json` | the fence lane's cells: the drives, kernel and stack of each, the stops of nails-init and the ends of a session. The initrd carries the hardware clock's driver, the hidden drive's driver chain, and that of a decoy drive marked `early`. Every cell's QEMU starts its hardware clock at `rtc` (`-rtc base=`), and its configuration carries that reading as the image's |
 | `../../nails-kexec/src/hidden-module.nix` | the NixOS module (shared with `nails-kexec init`) of a hidden system nails-init boots: no boot loader, no initrd, no mounts of its own, nails-init's power-off hook, and the user managers' `timers.target` masked in `/etc/systemd/user`, which outranks nails-init's mask in `/run` (E10's user timer rests on it) |
 | `hidden-system.nix` | the hidden test system (the module, the driver's backdoor, the probe) and its ext4 image |
 | `disks.nix` | the disks of the layout: GPT and decoy partitions built on the host, the hidden volume made in a build VM with the test volume key |
-| `initrd.nix` | the uncompressed initrd nails-init boots from: the decompressed modules it loads, then `/init`, a link to the nails-init it carries in its store path, empty `run` and `tmp` directories, and `var` with an empty `var/empty` and the link `var/run` to `../run` |
+| `initrd.nix` | the uncompressed initrd nails-init boots from: the decompressed modules it loads (the hardware clock's driver on configuration lines of its own, loaded first), then `/init`, a link to the nails-init it carries in its store path, empty `run` and `tmp` directories, and `var` with an empty `var/empty` and the link `var/run` to `../run` |
 | `lane.nix` | each cell's kernel, initrd with its configuration appended, and drives |
 | `fence-lane.nix` | one NixOS test per cell, which `py/nails_kexec/fence.py` runs |
 | `programs.nix` | the in-guest probe (`probe/kexec-probe.c`), a stand-in for nails-init (`stub/stub-init.c`), and the `/init` of the stray device-mapper stop (`stray/stray-dm.c`), which makes a device-mapper device and then runs nails-init as the same PID 1 |
@@ -44,6 +44,13 @@ python3 -m ci.kexec run kexec-fence-f1   # with the strict retry rule
 - A stop (`kexec-fence-w*`) must print nails-init's stop line with the
   number its cell provokes, or halt in the kernel's panic for the cell with
   no `/init`, and power off with nothing written.
+- Every cell's QEMU starts the hardware clock at `rtc` of `cells.json`
+  (2026-01-01 00:00:00 UTC, `-rtc base=`), and its configuration carries
+  that reading as the image's, so nails-init, which reads the clock right
+  after the configuration and before any other module, finds the image
+  fresh. Three stops change that: the reading an hour before the clock's
+  start (`stale-image`), an hour after it (`clock-back`), and no driver of
+  the clock in the initrd (`no-clock-driver`).
 - A cell (`kexec-fence-f*`) must reach the hidden system. Its attack table's
   nodes and device numbers come from the guest's sysfs, every drive checked
   against its layout, and what a row expects to read back, such as the
@@ -64,7 +71,7 @@ python3 -m ci.kexec run kexec-fence-f1   # with the strict retry rule
 | F5 | newest | LUKS2 on an SD card beside decoy partitions | MMC block nodes denied, a range on `mmcblk` |
 | F6 | LTS | LUKS2 on a USB disk, an NVMe decoy disk | the second-disk layout: the NVMe driver kept from loading, the decoy's function unbound, the USB disk's sd and sg nodes denied |
 | F7 | newest, `qemu64` | LUKS2 `serpent-xts-plain64` on virtio-blk | with no AES-NI and no AVX the session arrives, though its configuration lists every Serpent module, the AVX ones included (nails-init goes on past a module that answers ENODEV or ENOENT; no row checks which of them loaded) |
-| W1 to W9 | as F1 (W9 as F3) | one input changed each | no hidden disk, wrong first bytes, a truncated configuration, a `dm-mod.create=` word, an extra word, a device-mapper device made before nails-init starts, no `/init` (the kernel's panic), a whole-disk range on a partitioned disk, a second NVMe controller |
+| W1 to W12 | as F1 (W9 as F3) | one input changed each | no hidden disk, wrong first bytes, a truncated configuration, a `dm-mod.create=` word, an extra word, a device-mapper device made before nails-init starts, no `/init` (the kernel's panic), a whole-disk range on a partitioned disk, a second NVMe controller, an image an hour old by the hardware clock (stop 23), a clock that reads an hour before the image's formation (stop 23), no driver of the clock (stop 22) |
 | E1-E10 | as F1 | | `systemctl poweroff`, `reboot`, `start kexec.target` (`systemctl kexec` itself refuses, with no kernel to load), `halt`, `ctrl-alt-del.target`, `soft-reboot`, `reboot -f`, `kexec -f`, `halt -f`; E10 waits for planted cron, timer and user-timer jobs, none of which may run, then powers off with a unit whose stop never ends |
 | E11-E13 | as F1 | | the session's own ends, from the hidden system's `nails-kexec`: E11 `emergency` with a hard NFS mount of the guest's own export holding dirty pages after its server became unreachable (the cell first shows that `sync` does not return within 5 s), QEMU paused at the power-off within 6 s of the call (the 5 s bound and the lane's 1 s delay); E12 `systemctl reboot` in the same state, within 180 s (systemd-shutdown's own sync waits 30 s before it goes on); E13 `deactivate`. E11 and E13 are built only with nails-kexec in the image |
 
@@ -76,7 +83,7 @@ which holds the ESP, the decoy's root, the hidden LUKS2 volume with the
 hidden system, nails-init and nails-kexec, and a swap area nothing activates.
 The decoy's systemd-shutdown holds a kexec at its last userspace instant
 until the host has cut the window there. Each cell but the power-off cell
-(below) runs three boots:
+and the expiry cell (below) runs three boots:
 
 1. the control: the test script unlocks, mounts, unmounts and closes the
    volume with stock tools, loads the decoy's own kernel with kexec-tools and
@@ -140,6 +147,7 @@ entry's time from `stopping` to the hold passes 15 s (`session.BOUND`).
 | kexec-flow-f1 | LTS | the decoy's shutdown into the session writes nothing outside the data area from the decoy's last userspace instant, and nothing before it beyond the stock-tool control; the entry asks for the reboot within 5 s of the guard's start, and the shutdown takes no longer than 15 s from the reboot call to the kexec |
 | kexec-flow-h1 | LTS | as F1, and no stale receive write of the network card reaches the session |
 | kexec-flow-p1 | LTS | the power-off cell (below): `activate` killed after its final load ends in the guard's power-off, and logind's refusal of the restart after the load ends in `activate`'s own power-off, with no word written before it |
+| kexec-flow-x1 | LTS | the expiry cell (below): `activate` and its guard killed together after the final load leave the image loaded, and the decoy's ordinary restart boots it; with the hardware clock moved past the image's bound nails-init powers off before it opens anything, and within the bound the hidden system arrives |
 | kexec-flow-s1 | LTS | as F1, run from an ssh login to the decoy itself; the shutdown takes no longer than 15 s from the reboot call to the kexec, the decoy's journal says nothing more of the login session than the control's but four named kinds of line (below), and the entry's holds the two lines the cell requires: logind's note of its reboot request and the SIGTERM the stop of its session's scope sends the guard (the control's must hold its own request note) |
 
 The power-off cell (`kexec-flow-p1`, marked `off` in `cells.json`) has no
@@ -176,6 +184,46 @@ and the preview claims nothing about it.
   start, so this power-off is `activate`'s own), and when the console shows
   the words of that way out, which would mean `activate` wrote before it
   powered off. This is the only run of `activate`'s power-off.
+
+The expiry cell (`kexec-flow-x1`, marked `expiry` in `cells.json`,
+`py/nails_kexec/expiry.py`) has no control run, no login and no cold boot
+either. It boots the decoy once per row, opens and mounts the volume, writes
+its settings file and a canary token into it, lays a copy of `/proc/cmdline`
+with `console=ttyS0` appended over it, starts a watch in a unit the shutdown
+does not stop, cuts the window to `decoy-down` and runs `activate` in a scope.
+The decoy's last console word is the test instrumentation's `console=tty0`, a
+virtual terminal with no display here, and `activate` carries the decoy's
+console words to the kernel it loads: without the appended word nails-init's
+stop line would not reach the serial port. The watch waits for the guard, reads its control group (`activate`'s
+scope), reads `kexec_loaded` in a tight loop until it reads 1 and writes 1 to
+that group's `cgroup.kill`, so that `activate` and the guard die together, as
+a kill of their control group by systemd-oomd or `systemctl kill` takes them.
+It marks what `kexec_loaded` and `systemctl is-system-running` read then and
+how many processes the group still holds, waits 15 s, past the guard's ten
+seconds, and marks `kexec_loaded` again. Then it asks for an ordinary
+`systemctl reboot`, which logind turns into a kexec of the loaded image. The
+watch does all this by itself, since the entry kills the operator's shells.
+At the decoy's hold the window turns strict.
+
+- **expired.** Before the restart the watch stops timesyncd and sets the
+  system clock and the hardware clock 20 minutes past the hardware clock's
+  own reading (`date -s`, `hwclock --systohc --utc --noadjfile`), and marks
+  the hardware clock before and after. nails-init cannot tell that from 20
+  minutes passing, and the image's bound is 15. The row fails unless
+  nails-init prints stop 23, QEMU ends in `guest-shutdown`, and no drive
+  takes a byte in the strict phase, the hidden data area included.
+- **within.** The same restart without the move: the hidden system must
+  arrive, take a liveness write and a canary and power off, with nothing
+  written outside the hidden data area.
+
+Both rows fail when a mark does not read as it must (the kill after the load
+and before the reboot call, no process left, the image still loaded after
+the guard's time, the clock moved past the bound in the expired row only),
+and when a token is on a drive. What the decoy wrote from the cut to the
+hold, `activate`'s run up to the kill and its own restart, is not judged.
+The bound is never shortened for the test: the cell moves the clock, so the
+binary it tests is the one that ships. The clock is written only in that
+guest, whose hardware clock is QEMU's.
 
 Two rows stay with the unit tests. A signal during the close or between the
 load and the reboot call cannot be placed by the test without a hook in the

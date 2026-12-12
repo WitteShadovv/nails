@@ -7,7 +7,10 @@ for the same inputs: one key and its values per line, in a fixed order,
 numbers in decimal with no leading zero, hex in lower case, and last the
 ``end`` line with the byte length of every line above it. It is a model of
 its own, kept apart from nails-fence's writer: the entry's output must equal
-these files for the same inputs, which checks the two against each other.
+these files for the same inputs, which checks the two against each other. Its
+``rtc`` line is the hardware clock's reading the cell's QEMU starts its
+clock at (``-rtc base=``), so nails-init finds the image fresh, or a reading
+moved from it for a stop that must find it stale.
 
 Run as a script at build time (``python3 -I conf.py SPEC OUT``) it writes the
 file of a JSON spec; it imports nothing but the standard library.
@@ -15,15 +18,20 @@ file of a JSON spec; it imports nothing but the standard library.
 
 from __future__ import annotations
 
+import calendar
 import json
 import re
 import sys
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 #: The bytes of the range's start that nails-init compares.
 MATCH = 4096
+#: How a spec writes the hardware clock's reading: a date and time read as
+#: UTC, as QEMU's ``-rtc base=`` takes it.
+RTC_FORMAT = "%Y-%m-%dT%H:%M:%S"
 #: The denied character names a configuration can say this kernel has no
 #: provider of.
 DENIED_NAMES = (
@@ -83,6 +91,12 @@ class Conf:
     #: The power-off hook in the hidden system's systemd-shutdown directory,
     #: which nails-init checks is itself.
     hook: str
+    #: The hardware clock's reading when the configuration was formed: the
+    #: seconds from 1970 of its date and time read as UTC (nails-fence's
+    #: ``rtc::seconds``).
+    rtc: int
+    #: The modules of that clock's driver, which nails-init loads first.
+    rtc_modules: tuple[str, ...] = ()
     modules: tuple[str, ...] = ()
     providers: tuple[str, ...] = ()
     noproviders: tuple[str, ...] = ()
@@ -121,14 +135,18 @@ def write(conf: Conf) -> bytes:
     for name in conf.noproviders:
         if name not in DENIED_NAMES:
             raise ValueError(f"no denied name {name!r}")
+    if conf.rtc < 0:
+        raise ValueError("the clock's reading is a count of seconds from 1970")
     lines = [
-        "nails.conf 1",
+        "nails.conf 2",
         f"session {conf.session.hex()}",
+        f"rtc {conf.rtc}",
         f"disk {conf.capacity} {conf.partition} {conf.start} {conf.sectors}",
         f"match {conf.first.hex()}",
     ]
     lines += [f"crypt {c.start} {c.sectors} {c.params}" for c in conf.crypt]
     lines += ["fs ext4", f"init {_path(conf.init)}", f"hook {_path(conf.hook)}"]
+    lines += [f"rtcmodule {_path(m)}" for m in conf.rtc_modules]
     lines += [f"module {_path(m)}" for m in conf.modules]
     lines += [f"provider {_path(p)}" for p in conf.providers]
     lines += [f"noprovider {n}" for n in conf.noproviders]
@@ -161,15 +179,23 @@ def _strings(value: Any) -> tuple[str, ...]:
     return tuple(str(item) for item in list(value or []))
 
 
+def rtc_seconds(text: str) -> int:
+    """The seconds from 1970 of the date and time ``text``
+    (:data:`RTC_FORMAT`), read as UTC."""
+    return calendar.timegm(time.strptime(text, RTC_FORMAT))
+
+
 def from_spec(spec: dict[str, Any]) -> Conf:
     """The configuration a JSON spec names: ``session`` in hex, ``disk`` as
     [capacity, partition, start, sectors], the range's first bytes as
     ``first`` (hex) or ``first_file`` (a file of that hex), the crypt layers
     as ``crypt`` (dmsetup table lines) or ``crypt_file`` (a file of them),
-    ``init``, ``hook``, and ``modules``, ``providers`` and ``noproviders`` or an
-    ``order_file`` that holds the three (initrd_modules.py). With
-    ``flip_first`` the first byte of the range's bytes is inverted, for a
-    cell whose configuration must not match its disk."""
+    ``init``, ``hook``, the clock's reading as ``rtc`` (:data:`RTC_FORMAT`)
+    moved by ``rtc_offset`` seconds, and ``rtc_modules``, ``modules``,
+    ``providers`` and ``noproviders`` or an ``order_file`` that holds the four
+    (initrd_modules.py). With ``flip_first`` the first byte of the range's
+    bytes is inverted, for a cell whose configuration must not match its
+    disk."""
     disk = [int(v) for v in spec["disk"]]
     if len(disk) != 4:
         raise ValueError("disk is [capacity, partition, start, sectors]")
@@ -186,7 +212,7 @@ def from_spec(spec: dict[str, Any]) -> Conf:
         tables = list(spec["crypt"])
     if "order_file" in spec:
         order = json.loads(Path(spec["order_file"]).read_text(encoding="utf-8"))
-        lists = ("modules", "providers", "noproviders")
+        lists = ("rtc_modules", "modules", "providers", "noproviders")
         spec = {**spec, **{key: order[key] for key in lists}}
     return Conf(
         session=_hex_bytes(str(spec["session"]), 16),
@@ -198,6 +224,8 @@ def from_spec(spec: dict[str, Any]) -> Conf:
         crypt=tuple(crypt_from_table(str(t)) for t in tables if str(t).strip()),
         init=str(spec["init"]),
         hook=str(spec["hook"]),
+        rtc=rtc_seconds(str(spec["rtc"])) + int(spec.get("rtc_offset", 0)),
+        rtc_modules=_strings(spec.get("rtc_modules")),
         modules=_strings(spec.get("modules")),
         providers=_strings(spec.get("providers")),
         noproviders=_strings(spec.get("noproviders")),

@@ -13,7 +13,9 @@ use nails_core::preflight::InspectedShell;
 use nails_core::{RealFilesystem, RuntimeEnv, TargetUser};
 use nails_enter::guard::Seen;
 use nails_enter::modules::{self, Found, Index};
-use nails_enter::{close, crashlog, drive, initrd, kernel, load, logind, memfd, netdma, stack};
+use nails_enter::{
+    clock, close, crashlog, drive, initrd, kernel, load, logind, memfd, netdma, stack,
+};
 use nails_fence::conf::{self, Conf};
 use nails_fence::providers::{self, Provider};
 use nails_fence::sys::{self, Secret};
@@ -24,6 +26,7 @@ use std::fs::File;
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::Child;
+use std::time::{Duration, Instant};
 
 /// The hidden system's init and its power-off hook, as a NixOS system
 /// installed for the entry has them.
@@ -151,6 +154,46 @@ fn ready(busctl: &Path, systemctl: Option<&Path>) -> Result<(), Refusal> {
     ready_from(logind::blockers(busctl), seen, logind::preparing_for_sleep(busctl))
 }
 
+/// How far the hardware clock may fall behind the time this program measures
+/// between its two readings: the whole seconds both readings drop, and a
+/// small correction of the clock by the running kernel.
+pub const CLOCK_SLACK: u64 = 2;
+
+/// The refusal of a hardware clock that did not read: `e` is why.
+pub fn clock_unread(e: &io::Error) -> Refusal {
+    let text = if e.raw_os_error() == Some(libc::EBUSY) {
+        "another program holds the hardware clock open (/dev/rtc0); end it, then try again"
+            .to_string()
+    } else {
+        format!("the hardware clock does not read (/dev/rtc0: {e})")
+    };
+    Refusal::new("clock", text)
+}
+
+/// The hardware clock's reading `now` as the configuration forms, against
+/// the reading `before` taken `elapsed` earlier, before the question: the
+/// reading the configuration carries. Refused when it does not read, when it
+/// reads earlier than `before`, and when the clock gained less than `elapsed`
+/// (in whole seconds) but [`CLOCK_SLACK`], as a clock that stands, runs slow
+/// or was set back does:
+/// the next start would take the image for younger than it is.
+pub fn formed(before: u64, elapsed: Duration, now: io::Result<u64>) -> Result<u64, Refusal> {
+    let now = now.map_err(|e| clock_unread(&e))?;
+    let behind = match now.checked_sub(before) {
+        Some(gained) => gained.saturating_add(CLOCK_SLACK) < elapsed.as_secs(),
+        None => true,
+    };
+    if behind {
+        let text = format!(
+            "the hardware clock moved from {before} to {now} in {} s: it stands, runs slow or was \
+             set back",
+            elapsed.as_secs()
+        );
+        return Err(Refusal::new("clock", text));
+    }
+    Ok(now)
+}
+
 /// The decoy kernel's crash stores muted, and its crash reporters stopped
 /// or refused.
 fn mute_crashes() -> Result<(), Refusal> {
@@ -225,17 +268,21 @@ pub fn storage(names: &[String]) -> &'static str {
     }
 }
 
-/// The modules: the configuration's `module` and `provider` paths in the RAM
-/// disk, the denied names without a provider, and the files with their
-/// places in the RAM disk.
+/// The modules: the configuration's `rtcmodule`, `module` and `provider`
+/// paths in the RAM disk, the denied names without a provider, and the
+/// files with their places in the RAM disk.
 struct Modules {
+    rtc: Vec<String>,
     modules: Vec<String>,
     providers: Vec<String>,
     noproviders: Vec<String>,
     files: Vec<(String, Vec<u8>)>,
 }
 
-/// Resolve the modules the session needs in the kernel's tree.
+/// Resolve the modules the session needs in the kernel's tree: first the
+/// hardware clock's driver, which nails-init loads before any other module
+/// to read the clock, and which the volume's kernel must have; then the
+/// rest, without the clock's.
 fn resolve(
     root: &File,
     sys: &Sysfs,
@@ -279,10 +326,14 @@ fn resolve(
         needs.extend(modules::crypto_needs(&layer.cipher)?);
     }
     needs.extend(["dm_mod", "dm_crypt", "ext4"].map(|name| (name.to_string(), true)));
-    let paths = index.closure(&needs)?;
+    let driver = clock::driver(Path::new(clock::DEVICE))
+        .map_err(unreadable("the hardware clock's driver"))?;
+    let rtc = index.closure(&[(driver, true)])?;
+    let needed = index.closure(&needs)?;
     let resolved = providers::resolve(&builtin, &dep);
     let (provider_paths, noproviders) =
         provider_lines(resolved.map_err(unreadable("the kernel's module index"))?);
+    let (paths, all) = module_files(&rtc, needed, &provider_paths);
     let names = words::module_names(&paths);
     if vmd_bound(Path::new(VMD_DRIVER))? && !names.iter().any(|name| name == "vmd") {
         return Err(Refusal::new(
@@ -290,19 +341,38 @@ fn resolve(
             "a VMD controller drives disks here, and the volume's disk is not behind it",
         ));
     }
-    let mut all = paths.clone();
-    all.extend(provider_paths.iter().filter(|path| !paths.contains(path)).cloned());
     let ram = |list: &[String]| {
         list.iter()
             .map(|path| initrd::ram_path(path).map_err(unreadable(path)))
             .collect::<Result<Vec<_>, _>>()
     };
     Ok(Modules {
+        rtc: ram(&rtc)?,
         modules: ram(&paths)?,
         providers: ram(&provider_paths)?,
         noproviders,
         files: initrd::read_modules(root.as_fd(), &k.modules, &all)?,
     })
+}
+
+/// The `module` paths of the session, `needed` without the clock driver's
+/// `rtc`, which load before them all on lines of their own, and every file
+/// the RAM disk carries, each once: the clock's, the session's, then the
+/// `providers` neither holds.
+pub fn module_files(
+    rtc: &[String],
+    needed: Vec<String>,
+    providers: &[String],
+) -> (Vec<String>, Vec<String>) {
+    let paths: Vec<String> = needed.into_iter().filter(|path| !rtc.contains(path)).collect();
+    let mut all = rtc.to_vec();
+    all.extend(paths.iter().cloned());
+    for path in providers {
+        if !all.contains(path) {
+            all.push(path.clone());
+        }
+    }
+    (paths, all)
 }
 
 /// The `provider` paths of `resolved`, each once in its first place (two
@@ -471,6 +541,11 @@ fn enter(origin: &Path, wanted: Option<&str>) -> Result<Ended, Refusal> {
     let init = volume::init_beside(origin)?;
     initrd::check_init(&init)?;
     check(&volume.root)?;
+    // The first reading, to know now that the clock reads, since nails-init
+    // powers off when it cannot read it, and to see it move by the time the
+    // configuration forms.
+    let before = clock::read(Path::new(clock::RTC)).map_err(|e| clock_unread(&e))?;
+    let read_at = Instant::now();
     cancel.checkpoint()?;
     mute_crashes()?;
     cancel.checkpoint()?;
@@ -501,7 +576,10 @@ fn enter(origin: &Path, wanted: Option<&str>) -> Result<Ended, Refusal> {
         .find(|(dev, _)| *dev == stack.disk);
     let node = Path::new("/dev")
         .join(node.ok_or_else(|| Refusal::new("unreadable", "the disk has no name"))?.1);
-    confirm(&cmdline, &found.modules)?;
+    // The clock's modules load first on lines of their own; their modprobe
+    // options are dropped like every other module's.
+    let listed: Vec<String> = found.rtc.iter().chain(&found.modules).cloned().collect();
+    confirm(&cmdline, &listed)?;
     cancel.checkpoint()?;
     // The operator may have taken a while to answer: ask logind again while
     // the volume is still open.
@@ -518,13 +596,23 @@ fn enter(origin: &Path, wanted: Option<&str>) -> Result<Ended, Refusal> {
                 format!("{}; the volume is closed, so mount it again to try again", refusal.text);
             Refusal::new(refusal.id, text)
         })?;
+        // The hardware clock's reading as the image forms, which nails-init
+        // compares with its own before it loads anything else.
+        let rtc =
+            formed(before, read_at.elapsed(), clock::read(Path::new(clock::RTC))).map_err(|r| {
+                let text =
+                    format!("{}; the volume is closed, so mount it again to try again", r.text);
+                Refusal::new(r.id, text)
+            })?;
         let conf = Conf {
             session: session_id().map_err(closed("no random session id"))?,
+            rtc,
             disk: stack.range,
             first,
             crypt: stack.layers.into_iter().map(|layer| layer.crypt).collect(),
             init: INIT.into(),
             hook: HOOK.into(),
+            rtc_modules: found.rtc,
             modules: found.modules,
             providers: found.providers,
             noproviders: found.noproviders,

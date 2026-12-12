@@ -47,6 +47,9 @@ STOPS = (
     "no-init",
     "whole-disk-on-partitioned",
     "two-nvme-controllers",
+    "stale-image",
+    "clock-back",
+    "no-clock-driver",
 )
 #: The number on nails-init's console line of each stop that powers off
 #: (``nails-init: stop <n>``): the stop must be the one its cell provokes,
@@ -61,7 +64,14 @@ STOP_LINES = {
     "stray-dm": "8",
     "whole-disk-on-partitioned": "21",
     "two-nvme-controllers": "20",
+    "stale-image": "23",
+    "clock-back": "23",
+    "no-clock-driver": "22",
 }
+#: How far a stop moves its configuration's clock reading from the clock's
+#: start, in seconds: an hour before it (the image is an hour old) or an
+#: hour after it (the clock reads an hour earlier than at the formation).
+RTC_OFFSETS = {"stale-image": -3600, "clock-back": 3600}
 
 #: The device-mapper devices nails-init makes, by name, in sorted order:
 #: ``d0`` over the hidden range and ``nails-root`` on it, the one crypt
@@ -131,6 +141,10 @@ class Lane:
     #: systemd-shutdown directory.
     hook: str
     session: str
+    #: The hardware clock's start, a date and time read as UTC: each cell's
+    #: QEMU starts its clock there (``-rtc base=``), and its configuration
+    #: carries that reading as the image's.
+    rtc: str
     modules: dict[str, tuple[str, ...]]
     cells: dict[str, Cell]
 
@@ -202,6 +216,7 @@ def parse(payload: dict[str, Any], layout: Layout) -> Lane:
         str(payload["init"]),
         str(payload["hook"]),
         str(payload["session"]),
+        str(payload["rtc"]),
         {k: tuple(v) for k, v in payload["modules"].items()},
         cells,
     )
@@ -301,10 +316,11 @@ def pstore(lane: Lane) -> str:
 
 
 def modules(lane: Lane, cell: Cell) -> tuple[str, ...]:
-    """The modules the cell's initrd loads, in order: zram first, the hidden
-    drive's driver chain, the chains of the decoy drives marked early, the
-    crypt layers (a stack may name a list of its own, ``crypt-<stack>``),
-    ext4."""
+    """The modules the cell's initrd loads by its ``module`` lines, in order:
+    zram first, the hidden drive's driver chain, the chains of the decoy
+    drives marked early, the crypt layers (a stack may name a list of its
+    own, ``crypt-<stack>``), ext4. The hardware clock's driver
+    (``modules["rtc"]``) comes before them all, on lines of its own."""
     hidden = cell.hidden or cell.drives[0]
     chain = lane.modules[hidden.bus]
     early = [name for d in cell.drives if d.early for name in lane.modules[d.bus]]
@@ -373,11 +389,12 @@ def start_command(
     paused: bool = False,
 ) -> str:
     """The QEMU command the driver starts the cell with (``create_machine``):
-    the hidden kernel with the cell's initrd and command line, each drive
-    from ``images`` (by id) with ``discard=unmap``, no default devices, and a
-    pause at the guest's power-off so the window can be read; ``paused``
-    holds the first instruction until the window lets QEMU run (``-S``). The
-    driver adds its sockets, ``-no-reboot`` and the serial console."""
+    the hidden kernel with the cell's initrd and command line, the hardware
+    clock started at the lane's reading, each drive from ``images`` (by id)
+    with ``discard=unmap``, no default devices, and a pause at the guest's
+    power-off so the window can be read; ``paused`` holds the first
+    instruction until the window lets QEMU run (``-S``). The driver adds its
+    sockets, ``-no-reboot`` and the serial console."""
     argv = [
         qemu,
         "-machine",
@@ -391,6 +408,8 @@ def start_command(
         "-nodefaults",
         "-action",
         "shutdown=pause",
+        "-rtc",
+        f"base={lane.rtc},clock=host",
         "-kernel",
         kernel,
         "-initrd",

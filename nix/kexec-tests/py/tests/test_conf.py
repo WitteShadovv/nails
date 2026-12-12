@@ -32,6 +32,8 @@ def example() -> conf.Conf:
         crypt=(conf.crypt_from_table(TABLE),),
         init="/nix/var/nix/profiles/system/init",
         hook="/etc/systemd/system-shutdown/nails-poweroff",
+        rtc=1767225600,
+        rtc_modules=("/lib/modules/rtc-cmos.ko",),
         modules=(
             "/lib/modules/virtio_blk.ko",
             "/lib/modules/dm-mod.ko",
@@ -47,26 +49,29 @@ class WriteTest(unittest.TestCase):
     def test_the_format_line_by_line(self) -> None:
         text = conf.write(example()).decode()
         lines = text.splitlines()
-        self.assertEqual(lines[0], "nails.conf 1")
+        self.assertEqual(lines[0], "nails.conf 2")
         self.assertEqual(lines[1], "session " + "5a" * 16)
-        self.assertEqual(lines[2], "disk 4194304 2 1050624 2097152")
-        self.assertEqual(len(lines[3]), len("match ") + 8192)
+        self.assertEqual(lines[2], "rtc 1767225600")
+        self.assertEqual(lines[3], "disk 4194304 2 1050624 2097152")
+        self.assertEqual(len(lines[4]), len("match ") + 8192)
         self.assertEqual(
-            lines[4],
+            lines[5],
             f"crypt 0 2064384 aes-xts-plain64 {KEY} 0 32768 1 sector_size:4096",
         )
         self.assertEqual(
-            lines[5:8],
+            lines[6:11],
             [
                 "fs ext4",
                 "init /nix/var/nix/profiles/system/init",
                 "hook /etc/systemd/system-shutdown/nails-poweroff",
+                "rtcmodule /lib/modules/rtc-cmos.ko",
+                "module /lib/modules/virtio_blk.ko",
             ],
         )
-        self.assertEqual(lines[-3:], ["noprovider mtd", "noprovider rpmb", "end 8793"])
+        self.assertEqual(lines[-3:], ["noprovider mtd", "noprovider rpmb", "end 8843"])
         # The end line counts every byte above it, newlines included.
         body = text[: text.rindex("end ")]
-        self.assertEqual(len(body.encode()), 8793)
+        self.assertEqual(len(body.encode()), 8843)
         self.assertTrue(text.endswith("\n"))
 
     def test_the_bytes_equal_the_entry_s_golden_file_for_the_same_inputs(
@@ -122,6 +127,8 @@ class WriteTest(unittest.TestCase):
             conf.Conf(**{**good.__dict__, "init": "relative/init"}),
             conf.Conf(**{**good.__dict__, "hook": "relative/hook"}),
             conf.Conf(**{**good.__dict__, "modules": ("/lib/modules/a b.ko",)}),
+            conf.Conf(**{**good.__dict__, "rtc_modules": ("lib/rtc-cmos.ko",)}),
+            conf.Conf(**{**good.__dict__, "rtc": -1}),
         ):
             with self.subTest(bad=bad):
                 with self.assertRaises(ValueError):
@@ -202,6 +209,16 @@ class CryptParamsTest(unittest.TestCase):
             )
 
 
+class ClockTest(unittest.TestCase):
+    def test_a_spec_s_clock_is_read_as_utc_and_moved_by_its_offset(self) -> None:
+        self.assertEqual(conf.rtc_seconds("1970-01-01T00:00:00"), 0)
+        self.assertEqual(conf.rtc_seconds("2026-01-01T00:00:00"), 1767225600)
+        self.assertEqual(conf.rtc_seconds("2000-02-29T23:59:59"), 951868799)
+        for bad in ("2026-01-01", "2026-02-30T00:00:00", "2026-01-01 00:00:00"):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                conf.rtc_seconds(bad)
+
+
 class ScriptTest(unittest.TestCase):
     def test_the_build_script_writes_the_spec_s_file(self) -> None:
         good = example()
@@ -212,6 +229,8 @@ class ScriptTest(unittest.TestCase):
             "crypt": [TABLE],
             "init": good.init,
             "hook": good.hook,
+            "rtc": "2026-01-01T00:00:00",
+            "rtc_modules": list(good.rtc_modules),
             "modules": list(good.modules),
             "providers": list(good.providers),
             "noproviders": list(good.noproviders),
@@ -232,6 +251,7 @@ class ScriptTest(unittest.TestCase):
             (Path(tmp) / "order.json").write_text(
                 json.dumps(
                     {
+                        "rtc_modules": list(good.rtc_modules),
                         "modules": list(good.modules),
                         "providers": list(good.providers),
                         "noproviders": list(good.noproviders),
@@ -240,9 +260,12 @@ class ScriptTest(unittest.TestCase):
                 encoding="utf-8",
             )
             ordered = dict(from_files, order_file=str(Path(tmp) / "order.json"))
-            for key in ("modules", "providers", "noproviders"):
+            for key in ("rtc_modules", "modules", "providers", "noproviders"):
                 del ordered[key]
             self.assertEqual(conf.write(conf.from_spec(ordered)), conf.write(good))
+            for offset in (-3600, 3600):
+                moved = conf.from_spec(dict(spec, rtc_offset=offset))
+                self.assertEqual(moved.rtc, good.rtc + offset)
             flipped = conf.from_spec(dict(spec, flip_first=True))
             self.assertEqual(flipped.first[0], good.first[0] ^ 0xFF)
             self.assertEqual(flipped.first[1:], good.first[1:])

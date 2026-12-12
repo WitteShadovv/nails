@@ -9,8 +9,13 @@ reverse of their order in ``modules.dep`` and then itself, and a name the
 kernel lacks is an error for a module the disk needs and a ``noprovider``
 line for a denied character name.
 
+The hardware clock's driver is planned apart (``RTC``): nails-init loads
+it first, before any other module, to read the clock, so its modules are
+the configuration's ``rtcmodule`` lines and no ``module`` line loads them
+again.
+
 Run as a script at build time (``python3 -I initrd_modules.py MODULES OUT
-ROOT...``); it imports nothing but the standard library.
+RTC ROOT...``); it imports nothing but the standard library.
 """
 
 from __future__ import annotations
@@ -85,6 +90,7 @@ class Index:
 
 @dataclass
 class Plan:
+    rtc_modules: list[str] = field(default_factory=list)
     modules: list[str] = field(default_factory=list)
     providers: list[str] = field(default_factory=list)
     noproviders: list[str] = field(default_factory=list)
@@ -96,25 +102,34 @@ def _add(paths: list[str], more: list[str]) -> None:
             paths.append(path)
 
 
-def plan(index: Index, roots: list[str]) -> Plan:
-    """The ``modules.dep`` paths of ``roots`` and of every denied name's
-    provider, in load order, and the names with no provider. A root may name
+def _root(index: Index, root: str) -> list[str]:
+    """The paths that load ``root``. ``a|b``: the first of the names this
+    kernel has, as a module or built in (a module that changed its name
+    between kernels)."""
+    loads = [index.load(name) for name in root.split("|")]
+    load = next((each for each in loads if each is not None), None)
+    if load is None:
+        raise ValueError(f"the kernel has no module {root}")
+    return load
+
+
+def plan(index: Index, roots: list[str], rtc: str = "") -> Plan:
+    """The ``modules.dep`` paths of the clock's driver ``rtc``, of ``roots``
+    and of every denied name's provider, in load order, each once and the
+    clock's first, and the names with no provider. A root may name
     alternatives, ``a|b``: the first the kernel has is taken."""
     found = Plan()
+    if rtc:
+        _add(found.rtc_modules, _root(index, rtc))
     for root in roots:
-        # "a|b": the first of the names this kernel has, as a module or
-        # built in (a module that changed its name between kernels).
-        loads = [index.load(name) for name in root.split("|")]
-        load = next((each for each in loads if each is not None), None)
-        if load is None:
-            raise ValueError(f"the kernel has no module {root}")
-        _add(found.modules, load)
+        paths = [path for path in _root(index, root) if path not in found.rtc_modules]
+        _add(found.modules, paths)
     for name, module in PROVIDERS:
         load = index.load(module)
         if load is None:
             found.noproviders.append(name)
         else:
-            _add(found.providers, load)
+            _add(found.providers, [p for p in load if p not in found.rtc_modules])
     return found
 
 
@@ -140,17 +155,17 @@ def decompress(source: Path) -> bytes:
 
 
 def main(argv: list[str]) -> int:
-    if len(argv) < 3:
-        print("usage: initrd_modules.py MODULES-DIR OUT ROOT...", file=sys.stderr)
+    if len(argv) < 4:
+        print("usage: initrd_modules.py MODULES-DIR OUT RTC ROOT...", file=sys.stderr)
         return 2
-    tree, out, roots = Path(argv[1]), Path(argv[2]), argv[3:]
+    tree, out, rtc, roots = Path(argv[1]), Path(argv[2]), argv[3], argv[4:]
     index = Index.parse(
         (tree / "modules.builtin").read_text(encoding="utf-8"),
         (tree / "modules.dep").read_text(encoding="utf-8"),
     )
-    found = plan(index, roots)
+    found = plan(index, roots, rtc)
     targets: dict[str, str] = {}
-    for path in found.modules + found.providers:
+    for path in found.rtc_modules + found.modules + found.providers:
         where = target(path)
         if where in targets and targets[where] != path:
             raise ValueError(f"two modules at {where}")
@@ -159,6 +174,7 @@ def main(argv: list[str]) -> int:
         file.parent.mkdir(parents=True, exist_ok=True)
         file.write_bytes(decompress(tree / path))
     order = {
+        "rtc_modules": [target(p) for p in found.rtc_modules],
         "modules": [target(p) for p in found.modules],
         "providers": [target(p) for p in found.providers],
         "noproviders": found.noproviders,

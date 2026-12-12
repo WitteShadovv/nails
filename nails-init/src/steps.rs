@@ -6,13 +6,15 @@
 //! token (the guard makes [`Booted`]), so no step can be skipped, repeated
 //! or reordered:
 //!
-//! `Booted` → `Checked` → `Configured` → `Loaded` → `Found` → `Claimed` →
-//! `Mapped` → `Fenced` → `Verified` → `Baselined` → `Rooted`, and the
-//! switch takes only `Rooted`.
+//! `Booted` → `Checked` → `Configured` → `Fresh` → `Loaded` → `Found` →
+//! `Claimed` → `Mapped` → `Fenced` → `Verified` → `Baselined` → `Rooted`,
+//! and the switch takes only `Rooted`.
 //!
-//! The crypt keys live in [`Configured`], [`Loaded`], [`Found`] and
-//! [`Claimed`] only: [`map`] drops them, and every token after it holds no
-//! key.
+//! The crypt keys live in [`Configured`], [`Fresh`], [`Loaded`], [`Found`]
+//! and [`Claimed`] only: [`map`] drops them, and every token after it holds
+//! no key. Until [`fresh`] has judged the image's age by the hardware clock,
+//! nothing but the clock's own driver is loaded, no disk is opened and no
+//! key is used: a stale image stops there.
 //!
 //! A token cannot be made outside its step:
 //!
@@ -45,7 +47,7 @@
 
 use crate::disk::{self, Hidden};
 use crate::exit::{Kernel, Why};
-use crate::{at, fence, hook, modules, mounts, posture, switch};
+use crate::{at, clock, fence, hook, modules, mounts, posture, switch};
 use nails_fence::cmdline;
 use nails_fence::conf::{self, Conf};
 use nails_fence::dm::Secret;
@@ -69,6 +71,9 @@ pub struct Checked(&'static str);
 /// The configuration is read, and gone from the RAM disk, and the storage
 /// form fits its modules (invariant 9).
 pub struct Configured(Conf);
+
+/// The image is fresh by the hardware clock, whose driver is loaded.
+pub struct Fresh(Conf);
 
 /// The modules and the providers are loaded, and every denied name with a
 /// provider is registered.
@@ -127,8 +132,16 @@ pub fn configure(k: &impl Kernel, Checked(storage): Checked) -> Result<Configure
     Ok(Configured(conf))
 }
 
+/// Load the hardware clock's driver, read the clock and stop for a stale
+/// image ([`clock::check`]): before any other module loads, a disk opens
+/// or a key is used.
+pub fn fresh(k: &impl Kernel, Configured(conf): Configured) -> Result<Fresh, Why> {
+    clock::check(k, &conf)?;
+    Ok(Fresh(conf))
+}
+
 /// Load the modules, then the providers.
-pub fn load(k: &impl Kernel, Configured(conf): Configured) -> Result<Loaded, Why> {
+pub fn load(k: &impl Kernel, Fresh(conf): Fresh) -> Result<Loaded, Why> {
     modules::load(k, &conf)?;
     Ok(Loaded(conf))
 }
@@ -191,7 +204,7 @@ pub fn switch_root(k: &impl Kernel, Rooted(session): Rooted) -> Why {
 pub fn run(k: &impl Kernel, booted: Booted) -> Why {
     let rooted = || {
         let configured = configure(k, check(k, booted)?)?;
-        let found = find(k, load(k, configured)?)?;
+        let found = find(k, load(k, fresh(k, configured)?)?)?;
         let fenced = fence(k, map(k, claim(k, found)?)?)?;
         root(k, baseline(k, verify(k, fenced)?)?)
     };

@@ -19,7 +19,7 @@ class TableTest(unittest.TestCase):
         lane = cells.load(LAYOUT)
         kinds = sorted(c.kind for c in lane.cells.values())
         self.assertEqual(kinds.count("cell"), 7)
-        self.assertEqual(kinds.count("stop"), 9)
+        self.assertEqual(kinds.count("stop"), 12)
         self.assertEqual(kinds.count("end"), 13)
 
     def test_every_end_row_has_its_cell(self) -> None:
@@ -179,6 +179,25 @@ class ExpectTest(unittest.TestCase):
         f2 = cells.expect(lane.cells["kexec-fence-f2"], LAYOUT)
         self.assertEqual(f2.extent, LAYOUT.data_area("whole", "plain"))
 
+    def test_the_clock_stops_move_the_reading_past_the_bound_or_the_skew(
+        self,
+    ) -> None:
+        lane = cells.load(LAYOUT)
+        stops = {c.stop: c for c in lane.cells.values() if c.kind == "stop"}
+        # nails-init's bound is 900 s and its skew 60 s (nails-init/src/clock.rs);
+        # lane.nix moves the readings by the same offsets.
+        self.assertLess(cells.RTC_OFFSETS["stale-image"], -900)
+        self.assertGreater(cells.RTC_OFFSETS["clock-back"], 60)
+        self.assertEqual(sorted(cells.RTC_OFFSETS), ["clock-back", "stale-image"])
+        for stop, line in (
+            ("stale-image", "23"),
+            ("clock-back", "23"),
+            ("no-clock-driver", "22"),
+        ):
+            self.assertEqual(cells.STOP_LINES[stop], line)
+            self.assertFalse(cells.expect(stops[stop], LAYOUT).reaches_hidden)
+            self.assertEqual(stops[stop].drives, lane.cells["kexec-fence-f1"].drives)
+
     def test_a_stop_writes_nothing_and_w7_halts_in_the_panic(self) -> None:
         lane = cells.load(LAYOUT)
         w2 = cells.expect(lane.cells["kexec-fence-w2"], LAYOUT)
@@ -245,6 +264,9 @@ class StartTest(unittest.TestCase):
         )
         argv = shlex.split(command)
         self.assertEqual(argv[argv.index("-action") + 1], "shutdown=pause")
+        # The clock starts at the reading every cell's configuration carries.
+        self.assertEqual(lane.rtc, "2026-01-01T00:00:00")
+        self.assertEqual(argv[argv.index("-rtc") + 1], f"base={lane.rtc},clock=host")
         self.assertIn("-nodefaults", argv)
         self.assertEqual(argv[argv.index("-append") + 1], cells.cmdline(lane, f4))
         drives = [argv[i + 1] for i, a in enumerate(argv) if a == "-drive"]

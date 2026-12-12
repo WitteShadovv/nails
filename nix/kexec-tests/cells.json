@@ -4,6 +4,7 @@
   "init": "/nix/var/nix/profiles/system/init",
   "hook": "/etc/systemd/system-shutdown/nails-power-off",
   "session": "5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a",
+  "rtc": "2026-01-01T00:00:00",
   "modules": {
     "virtio-blk": [
       "virtio_pci",
@@ -50,6 +51,9 @@
     ],
     "first": [
       "zram"
+    ],
+    "rtc": [
+      "rtc_cmos"
     ]
   },
   "cells": {
@@ -293,6 +297,18 @@
       "like": "kexec-fence-f1",
       "stop": "whole-disk-on-partitioned"
     },
+    "kexec-fence-w10": {
+      "like": "kexec-fence-f1",
+      "stop": "stale-image"
+    },
+    "kexec-fence-w11": {
+      "like": "kexec-fence-f1",
+      "stop": "clock-back"
+    },
+    "kexec-fence-w12": {
+      "like": "kexec-fence-f1",
+      "stop": "no-clock-driver"
+    },
     "kexec-fence-w9": {
       "like": "kexec-fence-f3",
       "stop": "two-nvme-controllers",
@@ -379,6 +395,12 @@
     "kexec-flow-f1": { "stack": "luks2", "kernel": "lts", "traffic": false },
     "kexec-flow-h1": { "stack": "luks2", "kernel": "lts", "traffic": true },
     "kexec-flow-p1": { "stack": "luks2", "kernel": "lts", "traffic": false, "off": true },
+    "kexec-flow-x1": {
+      "stack": "luks2",
+      "kernel": "lts",
+      "traffic": false,
+      "expiry": true
+    },
     "kexec-flow-s1": { "stack": "luks2", "kernel": "lts", "traffic": false, "session": true }
   }
 }

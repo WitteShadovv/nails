@@ -303,6 +303,60 @@ class RuleTest(unittest.TestCase):
         self.assertEqual(found.errors, ["the window could not be read: boom"])
 
 
+class RebootedTest(unittest.TestCase):
+    """The verdict of a run in which the decoy restarts as usual into an
+    image an entry left loaded."""
+
+    def reads(self, strict: list[tuple[int, int]]) -> Reads:
+        found = Reads(
+            drives=["flow", "pflash1"], phases=["decoy-up", "decoy-down", "strict"]
+        )
+        # The decoy's boot, the entry up to the kill and the decoy's own
+        # restart write anywhere: none of it is judged.
+        found.ranges = {
+            ("flow", "decoy-up"): [(0, 1 << 20)],
+            ("flow", "decoy-down"): [(0, 4096), (EXTENT.offset, 512)],
+            ("flow", "strict"): strict,
+            ("pflash1", "decoy-up"): [(0, 512)],
+            ("pflash1", "decoy-down"): [(0, 512)],
+            ("pflash1", "strict"): [],
+        }
+        found.end = "guest-shutdown"
+        found.unmaps_before = {"flow": (0, 0), "pflash1": (0, 0)}
+        found.unmaps_after = {"flow": (0, 0), "pflash1": (0, 0)}
+        return found
+
+    def judge(self, reads: Reads, reaches: bool) -> verdict.Verdict:
+        drives = frozenset({"flow", "pflash1"})
+        canaries = verdict.Canaries(("tok",), drives, drives)
+        expect = verdict.Expect("flow", EXTENT, reaches_hidden=reaches)
+        return verdict.judge(reads, expect, canaries=canaries, rebooted=True)
+
+    def test_a_stale_image_writes_nothing_in_the_strict_phase(self) -> None:
+        found = self.judge(self.reads([]), reaches=False)
+        self.assertTrue(found.passed, found)
+        inside = self.judge(self.reads([(EXTENT.offset, 4096)]), reaches=False)
+        self.assertIn("must stop before the hidden system", inside.findings[0])
+        outside = self.judge(self.reads([(0, 4096)]), reaches=False)
+        self.assertIn("outside the allowed extent", outside.findings[0])
+
+    def test_the_control_writes_only_inside_the_data_area(self) -> None:
+        found = self.judge(self.reads([(EXTENT.offset, 4096)]), reaches=True)
+        self.assertTrue(found.passed, found)
+        self.assertIn("not live", self.judge(self.reads([]), reaches=True).findings[0])
+
+    def test_the_phases_must_be_the_decoys_two_then_the_strict_one(self) -> None:
+        reads = self.reads([])
+        reads.phases = ["decoy-up", "strict"]
+        self.assertIn("the window had the phases", self.judge(reads, False).errors[0])
+        reads = self.reads([])
+        expect = verdict.Expect("flow", EXTENT, reaches_hidden=False)
+        drives = frozenset({"flow", "pflash1"})
+        canaries = verdict.Canaries(("tok",), drives, drives)
+        plain = verdict.judge(reads, expect, canaries=canaries)
+        self.assertIn("the window had the phases", plain.errors[0])
+
+
 class PowerOffTest(unittest.TestCase):
     """The verdict of a run that ends in the decoy's own power-off."""
 

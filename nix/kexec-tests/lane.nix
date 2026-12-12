@@ -5,11 +5,13 @@
 # judges the run strictly.
 #
 # The stops change one input each: the configuration's first bytes
-# (wrong-first-bytes), its length (truncated-conf), the command line
-# (dm-create-word, extra-word, in cells.json), the first archive (no-init,
-# and stray-dm, whose /init makes a device-mapper device before it runs
-# nails-init), the range (whole-disk-on-partitioned) or the drives
-# (no-hidden-disk, two-nvme-controllers). A stop marked pending in
+# (wrong-first-bytes), its length (truncated-conf), its clock reading, an
+# hour before the clock's start (stale-image) or after it (clock-back), the
+# command line (dm-create-word, extra-word, in cells.json), the first
+# archive (no-init, stray-dm, whose /init makes a device-mapper device
+# before it runs nails-init, and no-clock-driver, which carries no driver
+# of the hardware clock), the range (whole-disk-on-partitioned) or the
+# drives (no-hidden-disk, two-nvme-controllers). A stop marked pending in
 # cells.json is not built.
 {
   pkgs,
@@ -138,8 +140,20 @@ let
     import ./initrd.nix {
       inherit pkgs init;
       hidden = hidden.${cell.kernel};
+      rtc =
+        if cell.stop or "" == "no-clock-driver" then "" else lib.concatStringsSep "|" lane.modules.rtc;
       roots = roots cell;
     };
+
+  # How far a stop moves its configuration's clock reading from the clock's
+  # start (cells.py's RTC_OFFSETS).
+  rtcOffset =
+    cell:
+    {
+      stale-image = -3600;
+      clock-back = 3600;
+    }
+    .${cell.stop or ""} or 0;
 
   conf =
     name: cell:
@@ -151,7 +165,12 @@ let
         inherit (cell) stack kernel;
       };
       spec = {
-        inherit (lane) session init hook;
+        inherit (lane)
+          session
+          init
+          hook
+          rtc
+          ;
         disk =
           if whole then
             [
@@ -163,6 +182,7 @@ let
           else
             range shape;
         first_file = if whole then "${shared}/first.hex" else "${volume}/first.hex";
+        rtc_offset = rtcOffset cell;
         crypt_file = "${volume}/crypt";
         order_file = "${(initrdOf cell).modules}/order.json";
         flip_first = cell.stop or "" == "wrong-first-bytes";
