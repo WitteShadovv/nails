@@ -35,7 +35,8 @@
 //!    their backups is removed and `security/opasswd` emptied (the decoy's
 //!    passwords never open the hidden system), and one new password, asked
 //!    twice into one fixed buffer, is set for root and every normal account
-//!    with `chpasswd -c YESCRYPT --root` (no PAM, so no audit record);
+//!    with `chpasswd -c <the copy's ENCRYPT_METHOD> --root` (no PAM, so no
+//!    audit record);
 //! 5. this program and `nails-init` into the volume, and `nails-init` as the
 //!    power-off hook where the copy's systemd-shutdown runs it;
 //! 6. the labels: a copy that uses SELinux is labelled by its own policy
@@ -785,13 +786,41 @@ fn ask(prompt: &str, clear: &mut Clear) -> io::Result<()> {
     read
 }
 
+/// The hash methods taken from the copy's `login.defs`.
+const METHODS: [&str; 3] = ["YESCRYPT", "SHA512", "SHA256"];
+
+/// The `ENCRYPT_METHOD` of the copy's `login.defs` `text`: one of
+/// [`METHODS`], or what is wrong. Without the line shadow-utils falls back
+/// to DES, so a missing line refuses like a weak method or a repeat.
+pub fn encrypt_method(text: &str) -> Result<&'static str, String> {
+    let mut found = None;
+    for line in text.lines() {
+        let mut words = line.split_whitespace();
+        if words.next() != Some("ENCRYPT_METHOD") {
+            continue;
+        }
+        let value = words.next().unwrap_or_default();
+        let Some(method) = METHODS.iter().find(|m| **m == value) else {
+            return Err(format!("ENCRYPT_METHOD {value} is not one of {}", METHODS.join(", ")));
+        };
+        if words.next().is_some() || found.replace(*method).is_some() {
+            return Err("ENCRYPT_METHOD is not one plain line".into());
+        }
+    }
+    found.ok_or_else(|| "no ENCRYPT_METHOD line".into())
+}
+
 /// Set `password` for `names` in the copy at `root` with `chpasswd
-/// --root`, which hashes it with yescrypt itself (`-c YESCRYPT`, no PAM,
-/// so no audit record of a password change reaches the decoy). Each line
-/// goes to its input straight from the names and the one buffer.
+/// --root`, which hashes it itself with the copy's `ENCRYPT_METHOD`
+/// ([`encrypt_method`]), the way that distribution's own tools hash (`-c`:
+/// no PAM, so no audit record of a password change reaches the decoy; and
+/// Fedora 45's PAM fails in a `--root` copy). Each line goes to its input
+/// straight from the names and the one buffer.
 fn set_passwords(root: &Path, names: &[String], password: &Clear) -> io::Result<()> {
+    let defs = std::fs::read_to_string(root.join("etc/login.defs"))?;
+    let method = encrypt_method(&defs).map_err(io::Error::other)?;
     let mut command = clean(CHPASSWD);
-    command.args(["-c", "YESCRYPT", "--root"]).arg(root);
+    command.args(["-c", method, "--root"]).arg(root);
     command.stdin(Stdio::piped()).stdout(Stdio::null());
     spawn_without_access_times(&mut command);
     crate::selinux::same_domain(&mut command)?;
