@@ -80,6 +80,13 @@ RTC_OFFSETS = {"stale-image": -3600, "clock-back": 3600}
 DM_NAMES = ("d0", "nails-root")
 
 
+def dm_names(layers: int) -> tuple[str, ...]:
+    """The device-mapper names nails-init makes for a stack of ``layers``
+    crypt layers, sorted as ``sort`` prints them: ``d0``, ``nails-root``
+    for the top layer and ``c1`` to ``c<layers - 1>`` for the ones below."""
+    return tuple(sorted((*DM_NAMES, *(f"c{n}" for n in range(1, layers)))))
+
+
 @dataclass(frozen=True)
 class Drive:
     id: str
