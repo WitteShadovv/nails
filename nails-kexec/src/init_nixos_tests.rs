@@ -60,14 +60,24 @@ fn the_module_forces_every_setting_the_check_reads() {
         "initrd.enable = lib.mkForce false;",
         "etc.overlay.enable = lib.mkForce false;",
         "nixos-init.enable = lib.mkForce false;",
-        "fileSystems = lib.mkForce {",
-        "swapDevices = lib.mkForce [ ];",
+        "fileSystems = lib.mkOverride 0 {",
+        "swapDevices = lib.mkOverride 0 [ ];",
         "systemd.user.units.\"timers.target\".enable = lib.mkForce false;",
     ] {
         assert!(MODULE.contains(forced), "{forced}");
     }
     for read in ["boot.initrd.enable", "system.etc.overlay.enable", "system.nixos-init.enable"] {
         assert!(FLAKE.contains(&format!("\"{read}\" = config.{read};")), "{read}");
+    }
+    for row in [
+        "\"fileSystems\" =",
+        "\"swapDevices\" = config.swapDevices != [ ];",
+        "\"specialisation\" = config.specialisation != { };",
+        "\"system.build.installBootLoader\" =",
+        "\"systemd.shutdown\" =",
+        "\"systemd.user.units.timers.target\" =",
+    ] {
+        assert!(FLAKE.contains(row), "{row}");
     }
 }
 

@@ -16,14 +16,31 @@ and mount the empty volume, copy `nails-kexec` and `nails-init` onto it, and run
 `<mount>/nails-kexec init /etc/nixos#<name>` as root. The configuration must be
 a flake's `nixosConfigurations.<name>`.
 
-`init` adds a module that turns off every boot loader, the initrd, the etc
-overlay and nixos-init, and replaces the configuration's file systems and swap
-with the volume's root. It refuses when any of those is still on after the
-evaluation. It then builds the system into the volume's own Nix store, sets the
-system profile there, and installs both programs at `/usr/local/sbin` with a
-link `/nails` to `nails-kexec`. Nix's store, evaluation store, caches and
-temporary files all lie on the volume, and reading the configuration changes no
-access time.
+The volume must be dm-crypt over a partition or a whole disk, as for
+`activate`. `init` adds a module that turns off every boot loader, the initrd,
+the etc overlay and nixos-init, and replaces the configuration's file systems
+and swap with the volume's root at the highest priority. After the evaluation
+it refuses unless every boot loader, the initrd, the etc overlay and
+nixos-init are off, the file systems are the volume's root alone, there is no
+swap and no specialisation, the boot loader program is NixOS's default, and the
+power-off hook and the user timers' mask are in place. It then builds the
+system into the volume's own Nix store, sets the system profile there, and
+installs both programs at `/usr/local/sbin` with a link `/nails` to
+`nails-kexec`.
+
+Nix runs with the volume as its working directory and with its store,
+evaluation store, state directory, caches and temporary files on the volume,
+and reading the configuration changes no access time. It reads its settings
+from an empty directory on the volume, so the decoy's `nix.conf` does not
+apply: its substituters, trusted keys, build machines and hooks are not used,
+and Nix's own defaults are (the official binary cache).
+
+What `init` cannot keep off the decoy: started through `sudo`, the command line,
+with the mount path and the configuration's name, goes into the decoy's journal,
+and into the shell's history. A flake input fetched over `git+ssh` runs ssh,
+which uses root's home from the password database whatever `HOME` says, and may
+add to `/root/.ssh/known_hosts`. Each run adds a profile generation, and Nix's
+caches and the wrapper flake stay in the volume.
 
 Not yet covered by `init`: a separate login password, the drive check that
 `activate` makes, the rule for timers and cron jobs, and UPower's critical
