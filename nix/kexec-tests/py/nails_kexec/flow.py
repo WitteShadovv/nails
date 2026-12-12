@@ -149,6 +149,8 @@ class Inputs:
     session: bool = False
     ssh_key: str = ""
     off: bool = False
+    #: The guest's memory in MiB.
+    memory: int = 3072
 
     @classmethod
     def load(cls, path: Path) -> Inputs:
@@ -167,6 +169,7 @@ class Inputs:
             bool(raw.get("session", False)),
             str(raw.get("ssh_key", "")),
             bool(raw.get("off", False)),
+            int(raw.get("memory", 3072)),
         )
 
 
@@ -192,7 +195,7 @@ def start_command(
         "-cpu",
         "max",
         "-m",
-        "3072",
+        str(inputs.memory),
         "-smp",
         "2",
         "-nodefaults",
@@ -240,15 +243,19 @@ def _boot(
     log: Callable[[str], None],
     port: int | None = None,
     trace: Path | None = None,
+    after: Boot | None = None,
 ) -> Boot:
+    """Boot the decoy from the flow disk, or ``after`` an earlier boot from
+    its drives as that boot left them."""
     disk = work / f"{name}.qcow2"
     variables = work / f"{name}-vars.fd"
+    base = inputs.disk if after is None else str(after.disk)
     subprocess.run(
         [inputs.qemu_img, "create", "-q", "-f", "qcow2", "-F", "qcow2"]
-        + ["-b", inputs.disk, str(disk)],
+        + ["-b", base, str(disk)],
         check=True,
     )
-    shutil.copyfile(inputs.ovmf_vars, variables)
+    shutil.copyfile(inputs.ovmf_vars if after is None else after.variables, variables)
     variables.chmod(0o600)
     window = bitmaps.Window(inputs.qemu_img, log)
     images = [bitmaps.Image(DISK, disk, "qcow2"), bitmaps.Image(VARS, variables, "raw")]
@@ -401,16 +408,22 @@ def _at_hold(boot: Boot, then: str) -> None:
     boot.machine.send_console(f"{RELEASE}\n")
 
 
-def _items(inputs: Inputs, boot: Boot, reads: bitmaps.Reads, work: Path) -> set[str]:
-    """What the ``decoy-down`` phase wrote outside the hidden data area: each
-    file and ext4 metadata class of the flow disk, and the variable store."""
+def _items(
+    inputs: Inputs,
+    boot: Boot,
+    reads: bitmaps.Reads,
+    work: Path,
+    phase: str = verdict.DECOY_DOWN_PHASE,
+) -> set[str]:
+    """What ``phase`` wrote outside the hidden data area: each file and ext4
+    metadata class of the flow disk, and the variable store."""
     items: set[str] = set()
     layout = load_layout(Path(inputs.layout))
     area = layout.data_area(DISK, inputs.stack)
-    ranges = reads.ranges.get((DISK, verdict.DECOY_DOWN_PHASE), [])
+    ranges = reads.ranges.get((DISK, phase), [])
     outside = blockwrites.outside(ranges, [(area.offset, area.length)])
     if outside:
-        raw = work / "decoy-down.raw"
+        raw = work / f"{phase}.raw"
         subprocess.run(
             [inputs.qemu_img, "convert", "-q", "-O", "raw", str(boot.disk), str(raw)],
             check=True,
@@ -419,7 +432,7 @@ def _items(inputs: Inputs, boot: Boot, reads: bitmaps.Reads, work: Path) -> set[
             blockwrites.describe(str(raw), outside, inputs.tools)
         )
         raw.unlink()
-    if reads.ranges.get((VARS, verdict.DECOY_DOWN_PHASE)):
+    if reads.ranges.get((VARS, phase)):
         items.add("the variable store")
     return items
 

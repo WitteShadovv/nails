@@ -1,0 +1,34 @@
+# The init cell's operator configuration: what an operator's /etc/nixos
+# holds, a NixOS with its own boot loader, file systems and swap, which
+# `nails-kexec init` installs onto the volume with the NAILS module forcing
+# all of those off. The test driver's backdoor lets the cell drive the
+# installed system in the session. The cell's decoy gets it as
+# /etc/nixos/configuration.nix, beside a flake whose one input is the
+# harness's own nixpkgs (init-nixos.nix).
+{ modulesPath, pkgs, ... }:
+{
+  imports = [
+    (modulesPath + "/testing/test-instrumentation.nix")
+    (modulesPath + "/profiles/qemu-guest.nix")
+  ];
+  nixpkgs.hostPlatform = "x86_64-linux";
+  system.stateVersion = "26.05";
+  boot = {
+    kernelPackages = pkgs.linuxPackages_6_12;
+    loader.systemd-boot.enable = true;
+  };
+  fileSystems = {
+    "/" = {
+      device = "/dev/disk/by-label/decoy";
+      fsType = "ext4";
+    };
+    "/boot" = {
+      device = "/dev/disk/by-label/ESP";
+      fsType = "vfat";
+    };
+  };
+  swapDevices = [ { device = "/dev/vda4"; } ];
+  networking.hostName = "hidden-init";
+  documentation.enable = false;
+  nix.enable = false;
+}

@@ -69,6 +69,23 @@ let
           ;
         decoy = flowDecoy;
       }
+      # The init cells: the real `init`, then a session of what it installed.
+      // lib.mapAttrs (
+        name: flow:
+        import ./init-nixos.nix {
+          inherit
+            pkgs
+            nixpkgs
+            layout
+            name
+            flow
+            python
+            kexec
+            ;
+          hidden = hidden;
+          init = initPackage;
+        }
+      ) (lib.filterAttrs (_: flow: flow.init or false) (lane.flows or { }))
     );
 
   # The oracle core, built from nix/e2e-tests/py as that suite builds it, and

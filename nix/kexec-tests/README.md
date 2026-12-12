@@ -141,6 +141,24 @@ entry's time from `stopping` to the hold passes 15 s (`session.BOUND`).
 | kexec-flow-h1 | LTS | as F1, and no stale receive write of the network card reaches the session |
 | kexec-flow-p1 | LTS | the power-off cell (below): `activate` killed after its final load ends in the guard's power-off, and logind's refusal of the restart after the load ends in `activate`'s own power-off, with no word written before it |
 | kexec-flow-s1 | LTS | as F1, run from an ssh login to the decoy itself; the shutdown takes no longer than 15 s from the reboot call to the kexec, the decoy's journal says nothing more of the login session than the control's but four named kinds of line (below), and the entry's holds the two lines the cell requires: logind's note of its reboot request and the SIGTERM the stop of its session's scope sends the guard (the control's must hold its own request note) |
+| kexec-init-n1 | LTS | the init cell (below): the real `nails-kexec init` as root in the decoy installs the operator's configuration onto an empty volume, builds exactly the system the host expects, writes nothing on the decoy's disks beyond an idle decoy, and that system boots in the session |
+
+The init cell (`kexec-init-n1`, marked `init` in `cells.json`,
+`init-nixos.nix`, `py/nails_kexec/init_cell.py`) boots a decoy that carries
+an operator's flake directory (`init-operator.nix`, with its own boot loader,
+file systems and swap), the harness's nixpkgs it names, both programs and a
+binary cache of the system the host evaluates from the same configuration
+extended with `hidden-module.nix`. In the decoy's own boot the test makes an
+empty ext4 on the volume, puts the programs on it and names the cache as the
+only substituter in the volume's Nix settings directory
+(`etc/nails/init-state/conf`), so the guest builds nothing and needs no
+network. It then cuts the window to `setup` and runs `init /etc/nixos#host`,
+which must end `done` with the host's system, then to `idle` for as long as
+`init` took. What `setup` wrote outside the data area, by file and metadata
+class, must be no more than `idle` wrote. A second boot from those drives runs
+`activate` and checks in the session that the running system is the one
+`init` named; its strict phase gets the strict verdict and the canary scan.
+`activate`'s own `decoy-down` phase is the flow cells' to judge.
 
 The power-off cell (`kexec-flow-p1`, marked `off` in `cells.json`) has no
 control, no hold, no hidden system and no cold boot: a root after a power-off
