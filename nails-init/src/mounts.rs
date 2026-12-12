@@ -19,12 +19,22 @@ use std::path::Path;
 /// root with `/run`.
 pub const NAILS: &str = "/run/nails";
 
+/// What the hidden system's systemd labels again once it has loaded the
+/// SELinux policy, as an initrd asks it to (systemd's `relabel-extra.d`):
+/// it relabels `/run` itself but not the filesystems mounted below it, so
+/// the ramfs `/run/keys` would keep the label every file of a RAM
+/// filesystem gets before a policy is loaded (`tmpfs_t`, not the policy's
+/// `var_run_t`). A system without SELinux never reads the file; it stays in
+/// `/run`, which is RAM.
+pub const RELABEL: (&str, &str) = ("/run/systemd/relabel-extra.d/nails.relabel", "/run/keys\n");
+
 /// The filesystems that move into the hidden root, in this order.
 const MOVED: [&str; 4] = ["/dev", "/proc", "/sys", "/run"];
 
 /// Mount `/proc`, `/sys`, devtmpfs, `/dev/pts`, `/dev/shm`, a tmpfs `/run`,
 /// a ramfs `/run/keys` (a ramfs never swaps) and the cgroup2 hierarchy,
-/// then [`NAILS`] on a directory it makes.
+/// then [`NAILS`] on a directory it makes, and ask for `/run/keys` to be
+/// labelled ([`RELABEL`]).
 pub fn specials(k: &impl Kernel) -> Result<(), Why> {
     let (nosuid, nodev, noexec) = (MountFlags::NOSUID, MountFlags::NODEV, MountFlags::NOEXEC);
     let specials = [
@@ -45,7 +55,12 @@ pub fn specials(k: &impl Kernel) -> Result<(), Why> {
     let nails = at(k, NAILS);
     let mut dir = std::fs::DirBuilder::new();
     dir.mode(0o700).create(&nails).map_err(|_| Why::Mount)?;
-    k.mount("tmpfs", &nails, "tmpfs", nosuid | noexec, "mode=0700").map_err(|_| Why::Mount)
+    k.mount("tmpfs", &nails, "tmpfs", nosuid | noexec, "mode=0700").map_err(|_| Why::Mount)?;
+    let (file, text) = RELABEL;
+    let file = at(k, file);
+    let dir = file.parent().ok_or(Why::Mount)?;
+    std::fs::create_dir_all(dir).map_err(|_| Why::Mount)?;
+    std::fs::write(&file, text).map_err(|_| Why::Mount)
 }
 
 /// Move `/dev`, `/proc`, `/sys` and `/run` into `new_root`.
