@@ -19,7 +19,10 @@
 //! `/sys/bus/thunderbolt/devices/domain<n>`) refuses. A tunnelled device
 //! can be swapped for another that reaches memory by DMA while the session
 //! runs. That also refuses a USB disk in a USB-C port of a discrete
-//! Thunderbolt chip, whose USB controller sits below it.
+//! Thunderbolt chip, whose USB controller sits below it, and one on the
+//! USB controllers of AMD's integrated USB4, which share a bridge with its
+//! host interfaces: a false refusal, on the closed side. A disk beside the
+//! volume that sits there refuses as unpluggable.
 //!
 //! Not seen as unpluggable: eSATA and hot-plug SATA (libata marks only
 //! removable media), an old removable MMC card (its type is `MMC`, as an
@@ -170,8 +173,18 @@ pub fn check_with(
             continue;
         }
         if optical(sys, dev).map_err(read)? {
-            if status(&name).map_err(read)? != nails_fence::sys::CDS_NO_DISC {
-                let text = format!("the drive {name} holds a disc; eject it, then try again");
+            let answer = status(&name).map_err(read)?;
+            if answer != nails_fence::sys::CDS_NO_DISC {
+                let text = match answer {
+                    2 => format!(
+                        "the drive {name} has its tray open; close it empty, then try again"
+                    ),
+                    4 => format!("the drive {name} holds a disc; eject it, then try again"),
+                    _ => format!(
+                        "the drive {name} does not say that it is empty; wait a moment or eject \
+                         it, then try again"
+                    ),
+                };
                 return Err(Refusal::new("storage-attached", text));
             }
             continue;
@@ -179,7 +192,7 @@ pub fn check_with(
         if sys.number(dev, "size").map_err(read)? == 0 {
             continue;
         }
-        if external(sys, dev).map_err(read)? {
+        if external(sys, dev).map_err(read)? || tunnelled(sys, dev).map_err(read)? {
             return Err(attached(&name));
         }
     }
