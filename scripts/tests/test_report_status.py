@@ -239,3 +239,26 @@ class ActionTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class BranchTitleTest(unittest.TestCase):
+    def test_a_run_of_main_keeps_its_title(self) -> None:
+        self.assertEqual(
+            report_status.branch_title("CI red: Fuzz", "main"), "CI red: Fuzz"
+        )
+        self.assertEqual(report_status.branch_title("CI red: Fuzz", ""), "CI red: Fuzz")
+
+    def test_a_run_of_another_branch_names_it(self) -> None:
+        self.assertEqual(
+            report_status.branch_title("Dependency advisories", "next"),
+            "Dependency advisories (next)",
+        )
+
+    def test_a_title_that_names_the_branch_is_kept(self) -> None:
+        self.assertEqual(
+            report_status.branch_title("CI red: next", "next"), "CI red: next"
+        )
+        self.assertEqual(
+            report_status.branch_title("CI red: E2E (next)", "next"),
+            "CI red: E2E (next)",
+        )
