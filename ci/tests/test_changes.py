@@ -62,7 +62,7 @@ JOB_FILTERS = {
     "shuffle": ("rust",),
     "side-tests": ("rust", "side"),
     "deps": ("rust", "deps"),
-    "gui-vet": ("rust", "side", "nix"),
+    "vet": ("rust", "side", "deps", "nix"),
     "privileged-mounts": ("rust",),
     "fence-kernel": ("rust",),
     "nix-build": ("rust", "nix", "side"),
