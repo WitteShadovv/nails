@@ -73,6 +73,8 @@ out state=$state
 out failed=$(systemctl --failed --no-legend --plain | wc -l)
 systemctl --failed --no-legend --plain |
   while read -r unit _; do out failed-unit=$unit; done
+systemctl list-jobs --no-legend --plain |
+  while read -r _ unit _; do out job=$unit; done
 out root=$(findmnt -no SOURCE /)
 out lockdown=$(cat /sys/kernel/security/lockdown)
 out tainted=$(cat /proc/sys/kernel/tainted)
@@ -93,7 +95,7 @@ systemctl poweroff
 
 UNIT = """[Unit]
 Description=kexec cell probe
-After=multi-user.target
+After=basic.target
 
 [Service]
 Type=oneshot
@@ -387,6 +389,9 @@ def cell(name: str, bins: Path, work: Path) -> None:
         "printf '[Coredump]\\nStorage=none\\nProcessSizeMax=0\\n' "
         "> /etc/systemd/coredump.conf.d/50-discard.conf; "
         "swapoff -a; sed -i '/\\sswap\\s/d' /etc/fstab; "
+        # Arch's image waits for NTP before time-sync.target, which holds
+        # its boot where the runner gives no NTP: not the entry's concern.
+        "systemctl disable --quiet systemd-time-wait-sync.service 2>/dev/null || true; "
         "! systemctl is-active --quiet rsyslog syslog-ng"
     )
     vm.must(
