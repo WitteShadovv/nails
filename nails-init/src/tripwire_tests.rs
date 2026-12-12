@@ -183,6 +183,8 @@ struct World {
     ahead: Cell<u64>,
     /// The ping from which on the socket refuses, counted from 1; 0 never.
     refuse_from: Cell<u64>,
+    /// The wait at which PID 1 becomes systemd-shutdown; 0 never.
+    rename_at: Cell<u64>,
 }
 
 impl World {
@@ -195,6 +197,7 @@ impl World {
             notes: RefCell::default(),
             ahead: Cell::new(0),
             refuse_from: Cell::new(0),
+            rename_at: Cell::new(0),
         };
         for (dev, name) in [(DISK, "vda"), (D0, "dm-0")] {
             let dir = w.sys_dir(dev);
@@ -239,6 +242,9 @@ impl Watch for World {
         if let Some(at) = self.breach_at.filter(|at| n >= *at) {
             self.set(DISK, 1000 + 8 * n + 1);
             assert!(at > 0);
+        }
+        if self.rename_at.get() == n {
+            replace(&self.dir.path().join("proc/1/comm"), "systemd-shutdow\n");
         }
         Ok(n >= self.term_at)
     }
@@ -385,12 +391,12 @@ fn a_failed_ping_while_shutting_down_samples_on_to_sigterm() {
 
 #[test]
 fn a_failed_ping_in_the_session_alarms() {
-    let w = World::new(5, None);
+    let w = World::new(1000, None);
     w.refuse_from.set(2);
     std::fs::create_dir_all(w.dir.path().join("proc/1")).unwrap();
     std::fs::write(w.dir.path().join("proc/1/comm"), "systemd\n").unwrap();
     assert_eq!(watch(&w), Err(Alarm::Unread));
-    let w = World::new(5, None);
+    let w = World::new(1000, None);
     w.refuse_from.set(2);
     assert_eq!(watch(&w), Err(Alarm::Unread));
 }
@@ -405,28 +411,23 @@ fn a_bypass_after_the_hand_over_shows_at_sigterm() {
 }
 
 #[test]
-fn a_ping_that_fails_just_before_pid_1_is_renamed_is_no_alarm() {
-    let w = World::new(5, None);
+fn a_ping_that_fails_well_before_pid_1_is_renamed_is_no_alarm() {
+    // A slow disk: systemd-shutdown is read for many seconds after the
+    // socket closed.
+    let w = World::new(25, None);
     w.refuse_from.set(2);
-    let comm = w.dir.path().join("proc/1/comm");
-    std::fs::create_dir_all(comm.parent().unwrap()).unwrap();
-    std::fs::write(&comm, "systemd\n").unwrap();
-    let rename = std::thread::spawn(move || {
-        std::thread::sleep(Duration::from_millis(200));
-        replace(&comm, "systemd-shutdow\n");
-    });
+    w.rename_at.set(20);
+    std::fs::create_dir_all(w.dir.path().join("proc/1")).unwrap();
+    std::fs::write(w.dir.path().join("proc/1/comm"), "systemd\n").unwrap();
     assert_eq!(watch(&w), Ok(()));
-    rename.join().unwrap();
 }
 
 #[test]
-fn a_ping_that_fails_with_pid_1_staying_systemd_alarms_after_the_wait() {
-    let w = World::new(5, None);
+fn a_ping_that_fails_with_pid_1_staying_systemd_alarms_after_the_hand_over_bound() {
+    let w = World::new(1000, None);
     w.refuse_from.set(2);
-    let comm = w.dir.path().join("proc/1/comm");
-    std::fs::create_dir_all(comm.parent().unwrap()).unwrap();
-    std::fs::write(&comm, "systemd\n").unwrap();
-    let start = std::time::Instant::now();
+    std::fs::create_dir_all(w.dir.path().join("proc/1")).unwrap();
+    std::fs::write(w.dir.path().join("proc/1/comm"), "systemd\n").unwrap();
     assert_eq!(watch(&w), Err(Alarm::Unread));
-    assert!(start.elapsed() >= HAND_OVER);
+    assert_eq!(w.waits.get(), 2 + HAND_OVER);
 }
