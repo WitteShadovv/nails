@@ -35,10 +35,10 @@ judges the time from the reboot to the kexec and what the decoy's journal
 says about the session (:mod:`session`).
 
 Before the entry, in its first boot, every flow cell with an entry runs
-``activate`` three ways that must stop with the volume open: answered
+``activate`` four ways that must stop with the volume open: answered
 ``no`` (:func:`_declined`), straight from the test driver's shell, which runs
-in a service (:func:`_unscoped`), and with signals at its question
-(:func:`_signalled`).
+in a service (:func:`_unscoped`), with no IOMMU in sight
+(:func:`_no_iommu`), and with signals at its question (:func:`_signalled`).
 
 The power-off cell (``off``, :func:`run_off`) runs two boots with no
 control, no hold, no hidden system and no cold boot, each ending in the
@@ -496,6 +496,27 @@ def _unscoped(machine: Any) -> list[str]:
     return failures
 
 
+def _no_iommu(machine: Any) -> list[str]:
+    """Run the entry answered yes in a mount namespace whose
+    ``/sys/class/iommu`` is an empty tmpfs, as on a decoy without an IOMMU:
+    it must refuse with ``iommu-off`` before it loads a kernel, the volume
+    still mounted. Without the refusal the entry would go on to the restart
+    and the cell would break off."""
+    hidden = "mount -t tmpfs none /sys/class/iommu && exec " + ACTIVATE
+    command = _scoped(f"unshare -m sh -c {shlex.quote(hidden)}")
+    status, out = machine.execute(f"printf 'yes\\n' | {command} 2>&1")
+    machine.log(f"kexec flow: the entry without an IOMMU said: {out.strip()}")
+    failures = []
+    if status == 0 or "(iommu-off)" not in out:
+        failures.append(f"the entry without an IOMMU ended {status}: {out.strip()[-400:]}")
+    loaded = machine.succeed("cat /sys/kernel/kexec_loaded").strip()
+    if loaded != "0":
+        failures.append(f"the entry without an IOMMU left kexec_loaded at {loaded}")
+    if machine.execute(f"mountpoint -q {MNT}")[0] != 0:
+        failures.append("the entry without an IOMMU did not leave the volume mounted")
+    return failures
+
+
 def _ask(machine: Any, words: str) -> None:
     """Start ``activate`` in a scope of its own, its standard input the FIFO
     :data:`ANSWER`, which a writer holds open until the test answers, its
@@ -704,7 +725,9 @@ def run(
             f"mkdir -p {MNT}/etc/nails",
             f"printf '# written by the harness\\n' > {MNT}/etc/nails/kexec.conf",
         )
-        declined = _declined(machine) + _unscoped(machine) + _signalled(machine)
+        declined = (
+            _declined(machine) + _unscoped(machine) + _no_iommu(machine) + _signalled(machine)
+        )
         if declined:
             failures += declined
             raise FlowError(
