@@ -117,16 +117,20 @@ more after the close, before the keys are formed, it asks logind again for a
 program that blocks a shutdown and for a shutdown or a sleep that is under way.
 
 `activate` also refuses graphics that a restart without a power cycle cannot
-bring back. AMD's Raven, Raven2, Dali and Picasso APUs (Ryzen 2000 and 3000
-mobile, PCI `1002:15dd` and `1002:15d8`) are refused by ID
-(`display-no-reset`): amdgpu resets none of them when it starts, so the screen
-would stay dark. Other AMD APUs are not refused. When the computer has an
+bring back. AMD's Raven, Raven2, Dali and Picasso APUs (PCI `1002:15dd` and
+`1002:15d8`: Ryzen 2000 and 3000 mobile, the desktop Ryzen 2200G, 2400G, 3200G
+and 3400G, the Athlon 200GE and 3000G families, the Athlon 3000 mobile parts
+and Ryzen Embedded V1000 and R1000) are refused by ID (`display-no-reset`): no
+reset is known for them after a restart without a power cycle. Other AMD APUs
+are not refused. When the computer has an
 NVIDIA GPU, at least one connected display must hang on other PCI graphics,
 such as a laptop's panel on the Intel iGPU; otherwise `activate` refuses
 (`display-nvidia-only`): no reset is known to bring an NVIDIA display back
 after such a restart. A display on a firmware
 framebuffer or on USB does not count, and an NVIDIA computer with no display
-connected is refused too. The check reads the connector state the kernel
+connected is refused too. A laptop gets this refusal when its panel is wired to
+the NVIDIA GPU or its firmware is set to discrete graphics; set the firmware to
+hybrid or integrated graphics. The check reads the connector state the kernel
 reports, so it cannot tell an open lid from a shut one.
 
 `activate` also refuses a decoy that runs without a working IOMMU (`iommu-off`):
