@@ -305,8 +305,11 @@ impl Index {
     }
 }
 
-/// Drivers that are never modules (their option is a bool), so no
-/// index names them: `pcieportdrv` (`CONFIG_PCIEPORTBUS`).
+/// Drivers that are never modules. `modules.builtin` lists only the
+/// built-in drivers of tristate options, so a driver whose option is a
+/// bool is in no index of any kernel, and it needs this pinned list.
+/// Each entry with its config symbol:
+/// - `pcieportdrv`: `CONFIG_PCIEPORTBUS` (bool).
 pub const NEVER_MODULES: [&str; 1] = ["pcieportdrv"];
 
 impl Index {
