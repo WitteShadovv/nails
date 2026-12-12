@@ -31,7 +31,7 @@ let
   system = import (nixpkgs + "/nixos/lib/eval-config.nix") {
     system = null;
     modules = [
-      ./hidden-module.nix
+      ../../nails-kexec/src/hidden-module.nix
       (nixpkgs + "/nixos/modules/testing/test-instrumentation.nix")
       (nixpkgs + "/nixos/modules/profiles/qemu-guest.nix")
       {

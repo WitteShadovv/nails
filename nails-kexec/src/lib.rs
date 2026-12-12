@@ -43,6 +43,8 @@
 //!   after unloading it: one left by an entry that stopped holds the keys.
 //! - `deactivate` asks systemd to power off; `emergency` powers off at once
 //!   after a sync bounded to about a second ([`power`]).
+//! - `init` installs the system of a NixOS configuration onto the volume,
+//!   once, before the first `activate` ([`init_nixos`]).
 //!
 //! The refusal identifiers of `activate` are pinned by
 //! `nails-core/tests/core_crate_rules.rs`, which also checks that no text
@@ -65,6 +67,7 @@ pub mod checks;
 pub mod cli;
 pub mod finish;
 pub mod guard;
+pub mod init_nixos;
 pub mod power;
 pub mod volume;
 pub mod words;

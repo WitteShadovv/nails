@@ -16,6 +16,8 @@ fn each_verb_parses_and_nothing_else_does() {
     assert_eq!(line(&["deactivate"]), Some(Verb::Deactivate));
     assert_eq!(line(&["emergency"]), Some(Verb::Emergency));
     assert_eq!(line(&["guard"]), Some(Verb::Guard));
+    let source = "/etc/nixos#laptop".to_string();
+    assert_eq!(line(&["init", "/etc/nixos#laptop"]), Some(Verb::Init { source }));
     for refused in [
         &[][..],
         &["activate", "--kernel"],
@@ -24,6 +26,9 @@ fn each_verb_parses_and_nothing_else_does() {
         &["activate", "extra"],
         &["emergency", "now"],
         &["status"],
+        &["init"],
+        &["init", "--flake"],
+        &["init", "/etc/nixos#a", "extra"],
     ] {
         assert_eq!(line(refused), None, "{refused:?}");
     }

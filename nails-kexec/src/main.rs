@@ -33,6 +33,12 @@ fn main() -> ExitCode {
             End::Left | End::Clean => Ok(()),
             End::PowerOff => Err(Refusal::new("guard", "the power-off did not happen")),
         },
+        Verb::Init { source } => root().and_then(|()| {
+            let origin = std::fs::canonicalize(memfd::SELF_EXE).map_err(|e| {
+                Refusal::new("copy", format!("cannot read this program's file: {e}"))
+            })?;
+            nails_kexec::init_nixos::init(&origin, &source)
+        }),
     };
     match done {
         Ok(()) => ExitCode::SUCCESS,
