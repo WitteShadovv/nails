@@ -262,7 +262,7 @@ pub fn write_wrapper(root: &Path, source: &Source, nix: &Nix) -> Result<(), Refu
 }
 
 /// Write `bytes` to `path` with mode 0755, through a new file renamed over it.
-fn put_program(path: &Path, bytes: &[u8]) -> io::Result<()> {
+pub(crate) fn put_program(path: &Path, bytes: &[u8]) -> io::Result<()> {
     use std::os::unix::fs::PermissionsExt;
     let new = path.with_extension("new");
     std::fs::write(&new, bytes)?;
@@ -271,7 +271,7 @@ fn put_program(path: &Path, bytes: &[u8]) -> io::Result<()> {
 }
 
 /// Make `path` a link to `target`, replacing what is there.
-fn put_link(path: &Path, target: &str) -> io::Result<()> {
+pub(crate) fn put_link(path: &Path, target: &str) -> io::Result<()> {
     match std::fs::remove_file(path) {
         Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
         Ok(()) | Err(_) => {}
@@ -353,7 +353,7 @@ impl System {
 /// reading of its memory by another process, its pages locked: the crypt
 /// table `init` reads holds the volume's key. The dump settings come first,
 /// so that they hold even where the memory cannot be locked.
-fn harden() -> io::Result<()> {
+pub(crate) fn harden() -> io::Result<()> {
     use rustix::process::{DumpableBehavior, Resource, Rlimit};
     rustix::process::set_dumpable_behavior(DumpableBehavior::NotDumpable)?;
     let none = Rlimit { current: Some(0), maximum: Some(0) };
@@ -380,7 +380,7 @@ pub fn init_with(sys: &System, origin: &Path, arg: &str) -> Result<(), Refusal> 
 /// Refuse unless the volume's device `dev` is dm-crypt over a partition or
 /// a whole disk, read as `activate` reads it: the system would otherwise go
 /// onto the disk in plain text.
-fn crypt_only(dev: nails_fence::sysfs::DevNum) -> Result<(), Refusal> {
+pub(crate) fn crypt_only(dev: nails_fence::sysfs::DevNum) -> Result<(), Refusal> {
     let sys = nails_fence::sysfs::Sysfs { root: PathBuf::from("/sys") };
     let ctl = nails_fence::sys::open_control().map_err(|e| {
         Refusal::new("unreadable", format!("cannot read the device-mapper control: {e}"))
