@@ -112,7 +112,7 @@ fn a_d0_write_between_the_two_reads_makes_the_sample_not_quiet() {
     // d0's write completed between the reads: its sectors are on the disk,
     // and on d0 only at the second read. Not quiet, so not an excess.
     let s = Sample { d0: [c(10), c(18)], ..quiet(8, 0) };
-    assert!(!s.quiet());
+    assert!(!s.clean(&base()));
     let seen = judge(&base(), &Seen::start(&base()), &s).unwrap();
     assert_eq!(seen.d0, c(18));
     // More than it sent is an excess still.
@@ -309,7 +309,7 @@ fn the_end_needs_a_clean_read() {
 }
 
 #[test]
-fn a_read_is_clean_when_quiet_or_with_no_excess() {
+fn a_read_is_clean_with_no_excess() {
     assert!(quiet(8, 8).clean(&base()));
     assert!(busy(8, 8, 3).clean(&base()));
     assert!(!busy(9, 8, 3).clean(&base()));
@@ -344,4 +344,13 @@ fn a_drop_in_directory_of_the_unit_alarms() {
     let w = World::new(3, None);
     std::fs::create_dir_all(w.dir.path().join("etc/systemd/system/other.service.d")).unwrap();
     assert_eq!(watch(&w), Ok(()));
+}
+
+#[test]
+fn a_unit_directory_that_cannot_be_read_counts_as_overridden() {
+    let w = World::new(3, None);
+    std::fs::create_dir_all(w.dir.path().join("etc/systemd")).unwrap();
+    std::fs::write(w.dir.path().join("etc/systemd/system"), "").unwrap();
+    assert!(overridden(&w).is_err());
+    assert_eq!(watch(&w), Err(Alarm::Overridden));
 }
