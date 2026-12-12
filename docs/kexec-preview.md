@@ -66,7 +66,22 @@ alone. The configuration's own password settings (`hashedPassword`,
 `password`, `initialPassword`, `initialHashedPassword`, `hashedPasswordFile`)
 are replaced for these accounts, so a decoy password written into the
 configuration does not carry over. The clear text stays in this program's
-locked memory and is wiped once hashed; it is never written or logged.
+locked memory and is wiped once hashed; it is never written or logged by
+`init`. Type the passwords at the prompts: piped in (`printf … | init`), they
+land in the shell's history and, through `sudo`, in the decoy's journal.
+
+What the password does not cover:
+- With `users.mutableUsers` on (NixOS's default), NixOS sets the password from
+  the file only when it creates the account, so on a volume that has booted
+  once a later `init` writes a new hash that changes nothing.
+- Only the decoy's `/etc/shadow` is compared: not systemd-homed accounts, the
+  old passwords in `/etc/security/opasswd`, or the decoy disk's passphrase.
+- The decoy's other ways in carry over unchanged when the configuration has
+  them: SSH authorized keys, an automatic login.
+- The configuration's source is copied into the volume's store, as every
+  flake's is, readable by every user of the hidden system. A hash or a clear
+  `initialPassword` written in it stays readable there, though no account uses
+  it.
 
 What `init` cannot keep off the decoy: started through `sudo`, the command line,
 with the mount path and the configuration's name, goes into the decoy's journal,
@@ -82,16 +97,24 @@ caches and the wrapper flake stay in the volume.
 drive that keeps the persistent event log needs its `accept-drive-log` line in
 the volume's settings file (`etc/nails/kexec.conf`) already at setup.
 
-`init` turns off every job of the configuration that would run on its own in
-the session, and names each with its reason: every timer, the system's and the
-users', and cron, fcron and at. Inherited backup and sync jobs would copy hidden
-files to other machines. No timer is kept. A configuration that turns one back
-on at a higher priority is refused. `nails-init` also masks `timers.target` and
-the cron daemons at every entry.
+`init` turns off every job of the configuration's options that would run on
+its own in the session, and names each with its reason: every timer of
+`systemd.timers` and `systemd.user.timers`, and cron, fcron and at. Inherited
+backup and sync jobs would copy hidden files to other machines. No timer is
+kept. A configuration that turns one back on at a higher priority is refused,
+and so is a timer written directly as a unit (`systemd.units` or
+`systemd.user.units`). Not read: timers a package ships with its own links
+(`systemd.packages`) and the jobs of declarative containers; remove those
+from the configuration. `nails-init` also masks `timers.target` and the cron
+daemons at every entry, which stops the timers it wants, not one another unit
+wants.
 
 Where the configuration runs UPower, the system powers off at a critical
 battery instead of hibernating or sleeping, at 5 % (with the low and critical
 levels at 20 % and 10 %, since UPower takes them only in descending order).
+UPower reads drop-ins in `/etc/UPower/UPower.conf.d/` after that file, and
+`init` does not read them: a drop-in from `environment.etc` that sets another
+action wins.
 
 The kexec lane's init cell (`kexec-init-n1`) runs `init` as root in a test decoy and boots what
 it installed.

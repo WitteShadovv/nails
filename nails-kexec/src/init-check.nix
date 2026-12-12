@@ -46,6 +46,20 @@ let
     timers = enabled config.systemd.timers;
     userTimers = enabled config.systemd.user.timers;
   };
+  # Timer units given as units, which `systemd.timers` does not name (those
+  # it names have their own row): each one enabled refuses, by name.
+  timerUnits =
+    units: timers:
+    builtins.filter (
+      name: lib.hasSuffix ".timer" name && !(builtins.elem name (map (t: "${t}.timer") timers))
+    ) (enabled units);
+  rawTimers =
+    map (name: "systemd.units: ${name}") (
+      timerUnits config.systemd.units (builtins.attrNames config.systemd.timers)
+    )
+    ++ map (name: "systemd.user.units: ${name}") (
+      timerUnits config.systemd.user.units (builtins.attrNames config.systemd.user.timers)
+    );
   daemons = builtins.filter (name: config.services.${name}.enable) [
     "cron"
     "fcron"
@@ -104,7 +118,8 @@ let
       "systemd.timers" = jobsList.timers != [ ];
       "systemd.user.timers" = jobsList.userTimers != [ ];
     }
-    // lib.genAttrs (map (name: "services.${name}.enable") daemons) (_: true);
+    // lib.genAttrs (map (name: "services.${name}.enable") daemons) (_: true)
+    // lib.genAttrs rawTimers (_: true);
 in
 {
   optionsOn =
