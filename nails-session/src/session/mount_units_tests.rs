@@ -1599,6 +1599,13 @@ fn a_hashed_unit_name_stands_for_no_path() {
     let hashed = crate::session::fstab::mount_unit(&long);
     assert_eq!(hashed.len(), 255);
     assert_eq!(unit_path(&hashed, ".mount"), None);
+    // A path's own plain name of 255 characters that ends in `_` and 16 hex
+    // digits cannot be told from a hashed one, so it stands for none either
+    // (the batch fuzzer's input in fuzz/seeds/unit_name/hash-shaped-swap-name).
+    let shaped = Path::new("/").join(format!("{}_{}", "x".repeat(232), "a".repeat(15) + "3"));
+    let name = crate::session::fstab::mount_unit(&shaped);
+    assert_eq!(name.len(), 255, "{name}");
+    assert_eq!(unit_path(&name, ".mount"), None);
     let short = Path::new("/run/nails-unit-probe").join("c".repeat(222));
     assert_eq!(
         unit_path(&crate::session::fstab::mount_unit(&short), ".mount"),
