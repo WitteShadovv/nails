@@ -146,7 +146,7 @@ in
   # fixed-output fetch by the checksum gui/patches/i-slint-backend-winit.sha256
   # records, so it is either that crate or no build at all, and the check
   # needs no network once the store holds it. `just vet gui` builds this
-  # check, so the gui-vet job gates on it.
+  # check, so the vet job gates on it.
   gui-patches =
     let
       published = lib.splitString "  " (
