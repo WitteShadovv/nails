@@ -698,7 +698,8 @@ def _items(
     ranges = reads.ranges.get((DISK, phase), [])
     outside = blockwrites.outside(ranges, allowed)
     if outside:
-        raw = work / f"{phase}.raw"
+        # One name for every phase: the items carry it, and runs compare them.
+        raw = work / "decoy-down.raw"
         subprocess.run(
             [inputs.qemu_img, "convert", "-q", "-O", "raw", str(boot.disk), str(raw)],
             check=True,
