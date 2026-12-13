@@ -51,7 +51,7 @@ pub const RAMFS: i64 = 0x8584_58f6;
 pub const TMPFS: i64 = 0x0102_1994;
 
 /// The name the kernel keeps for systemd-shutdown, cut to 15 bytes.
-pub const SHUTDOWN: &str = "systemd-shutdow";
+pub use nails_tripwire::SHUTDOWN;
 
 /// Whether `comm`, PID 1's name as `/proc/1/comm` holds it, is
 /// systemd-shutdown's.
@@ -79,7 +79,7 @@ pub enum Mode {
     Init(Booted),
     /// The power-off hook, run by systemd-shutdown with its verb.
     Hook(Verb),
-    /// The tripwire, started by the service manager (`tripwire.rs`).
+    /// The tripwire, started by the service manager (the `nails-tripwire` crate).
     Tripwire,
     /// Print [`REFUSAL`] and exit 2.
     Refuse,

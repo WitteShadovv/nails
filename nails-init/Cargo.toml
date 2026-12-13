@@ -26,9 +26,11 @@ path = "src/lib.rs"
 name = "nails-init"
 path = "src/main.rs"
 
-# nails-fence, rustix and libc only (nails-core/tests/core_crate_rules.rs).
+# nails-fence, nails-tripwire, rustix and libc only
+# (nails-core/tests/core_crate_rules.rs).
 [dependencies]
 nails-fence = { path = "../nails-fence" }
+nails-tripwire = { path = "../nails-tripwire" }
 rustix = { workspace = true, features = ["fs", "system", "mount", "process"] }
 libc = "0.2"
 

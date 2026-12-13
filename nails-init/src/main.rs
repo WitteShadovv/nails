@@ -9,7 +9,7 @@
 //! that fails powers off. As systemd-shutdown's hook it powers off for
 //! every verb but `poweroff`. As the tripwire, a service of the hidden
 //! session, it watches the hidden disk's counters and powers off on an
-//! alarm (`tripwire.rs`). Started any other way it prints one line and
+//! alarm (the `nails-tripwire` crate). Started any other way it prints one line and
 //! exits with status 2; a process that fakes the guard's facts inside
 //! namespaces of its own starts it only there (`guard.rs`).
 //!
@@ -56,8 +56,8 @@ use nails_fence::sys::{DmBuf, open_probe};
 use nails_fence::sysfs::DevNum;
 use nails_init::exit::{self, Kernel, SyncJob};
 use nails_init::guard::{self, Facts, Mode};
-use nails_init::tripwire::{self, Watch};
 use nails_init::{hook, steps};
+use nails_tripwire as tripwire;
 use rustix::fs::{FileType, Mode as Perm, OFlags};
 use rustix::mount::MountFlags;
 use rustix::system::RebootCommand;
@@ -196,32 +196,6 @@ impl Kernel for Real {
     }
 }
 
-impl Watch for Real {
-    fn root(&self) -> &Path {
-        Path::new("/")
-    }
-
-    fn wait_term(&self, time: Duration) -> io::Result<bool> {
-        nails_fence::sys::wait_term(time)
-    }
-
-    fn notify(&self, state: &str) -> io::Result<()> {
-        use std::os::linux::net::SocketAddrExt;
-        use std::os::unix::net::{SocketAddr, UnixDatagram};
-        let path = std::env::var_os("NOTIFY_SOCKET").ok_or(io::ErrorKind::NotFound)?;
-        let bytes = path.as_encoded_bytes();
-        let addr = match bytes.strip_prefix(b"@") {
-            Some(name) => SocketAddr::from_abstract_name(name)?,
-            None => SocketAddr::from_pathname(Path::new(&path))?,
-        };
-        let sent = UnixDatagram::unbound()?.send_to_addr(state.as_bytes(), &addr)?;
-        if sent != state.len() {
-            return Err(io::ErrorKind::WriteZero.into());
-        }
-        Ok(())
-    }
-}
-
 /// What the guard reads: the process's ID and its parent's, whether PID 1 is
 /// systemd-shutdown, the type of `/` and whether anything is at `/sysroot`.
 /// A fact that cannot be read is absent, and the guard refuses without it.
@@ -261,7 +235,7 @@ fn main() -> ! {
             // tripwire's wait takes it.
             let watched = nails_fence::sys::block_term()
                 .map_err(|_| tripwire::Alarm::Unread)
-                .and_then(|()| tripwire::watch(&REAL));
+                .and_then(|()| tripwire::watch(&tripwire::System));
             match watched {
                 Ok(()) => std::process::exit(0),
                 Err(alarm) => {

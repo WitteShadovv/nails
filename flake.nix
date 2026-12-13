@@ -92,6 +92,7 @@
         ./nails-platform
         ./nails-session
         ./nails-teardown
+        ./nails-tripwire/Cargo.toml
         (lib.fileset.maybeMissing ./rust-toolchain.toml)
       ];
 
@@ -215,6 +216,7 @@
             sourceFileset
             ./nails-fence
             ./nails-init
+            ./nails-tripwire
           ];
         };
         cargoBuildFlags = [
