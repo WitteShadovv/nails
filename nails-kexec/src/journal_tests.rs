@@ -73,11 +73,10 @@ fn a_key_is_known_only_when_an_entry_on_it_arrived() {
 fn an_attempt_is_appended_and_read_back() {
     let dir = tempfile::tempdir().unwrap();
     let r = root(&dir);
-    assert_eq!(read(r.as_fd()).unwrap(), "");
-    attempt(r.as_fd(), "", &key("6.18.2")).unwrap();
-    let past = read(r.as_fd()).unwrap();
-    attempt(r.as_fd(), &past, &key("6.19.0")).unwrap();
-    let text = read(r.as_fd()).unwrap();
+    assert_eq!(read(r.as_fd()).unwrap().0, "");
+    attempt(r.as_fd(), &key("6.18.2")).unwrap();
+    attempt(r.as_fd(), &key("6.19.0")).unwrap();
+    let text = read(r.as_fd()).unwrap().0;
     assert_eq!(text, format!("{}{}", attempted("6.18.2"), attempted("6.19.0")));
     assert_eq!(last(&text), Last::Unknown);
     let mode = std::fs::metadata(dir.path().join(PATH)).unwrap().permissions();
@@ -88,13 +87,13 @@ fn an_attempt_is_appended_and_read_back() {
 fn a_torn_last_line_does_not_swallow_the_next_attempt() {
     let dir = tempfile::tempdir().unwrap();
     let r = root(&dir);
-    attempt(r.as_fd(), "", &key("6.18.2")).unwrap();
+    attempt(r.as_fd(), &key("6.18.2")).unwrap();
     let path = dir.path().join(PATH);
     let mut torn = std::fs::read_to_string(&path).unwrap();
     torn.push_str("arrived display=1 wi");
     std::fs::write(&path, &torn).unwrap();
-    attempt(r.as_fd(), &torn, &key("6.19.0")).unwrap();
-    let text = read(r.as_fd()).unwrap();
+    attempt(r.as_fd(), &key("6.19.0")).unwrap();
+    let text = read(r.as_fd()).unwrap().0;
     assert_eq!(last(&text), Last::Unknown);
     assert!(text.ends_with(&format!("wi\n{}", attempted("6.19.0"))), "{text}");
 }
@@ -107,7 +106,7 @@ fn links_on_the_volume_never_lead_out_of_it() {
     std::fs::create_dir_all(dir.path().join("var/lib")).unwrap();
     std::os::unix::fs::symlink(outside.path(), dir.path().join("var/lib/entry")).unwrap();
     let r = root(&dir);
-    assert!(attempt(r.as_fd(), "", &key("6.18.2")).is_err());
+    assert!(attempt(r.as_fd(), &key("6.18.2")).is_err());
     assert!(std::fs::read_dir(outside.path()).unwrap().next().is_none());
     // The journal an absolute link to a file outside: refused, read or written.
     let dir = tempfile::tempdir().unwrap();
@@ -117,7 +116,7 @@ fn links_on_the_volume_never_lead_out_of_it() {
     std::os::unix::fs::symlink(&target, dir.path().join(PATH)).unwrap();
     let r = root(&dir);
     assert!(read(r.as_fd()).is_err());
-    assert!(attempt(r.as_fd(), "", &key("6.18.2")).is_err());
+    assert!(attempt(r.as_fd(), &key("6.18.2")).is_err());
     assert_eq!(
         std::fs::read_to_string(&target).unwrap(),
         "attempted running=x entered=y firmware=z\n"
@@ -130,7 +129,7 @@ fn a_journal_that_cannot_be_read_is_an_error() {
     std::fs::create_dir_all(dir.path().join(PATH)).unwrap();
     let r = root(&dir);
     assert!(read(r.as_fd()).is_err());
-    assert!(attempt(r.as_fd(), "", &key("6.18.2")).is_err());
+    assert!(attempt(r.as_fd(), &key("6.18.2")).is_err());
 }
 
 #[test]
@@ -147,4 +146,54 @@ fn status_names_the_last_entry_and_a_loaded_kernel() {
     let none = format!("{arrived}{}no-arrival\n", attempted("6.19.0"));
     assert!(status(&none, true)[0].contains("--kernel 6.18.2"));
     assert!(status(&none, true)[1].contains("activate --cancel"));
+}
+
+#[test]
+fn a_fifo_in_the_journals_place_is_refused_at_once() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join("var/lib/entry")).unwrap();
+    let fifo = dir.path().join(PATH);
+    rustix::fs::mknodat(
+        rustix::fs::CWD,
+        &fifo,
+        rustix::fs::FileType::Fifo,
+        Mode::RUSR | Mode::WUSR,
+        0,
+    )
+    .unwrap();
+    let r = root(&dir);
+    assert!(read(r.as_fd()).is_err());
+    assert!(attempt(r.as_fd(), &key("6.18.2")).is_err());
+}
+
+#[test]
+fn a_line_that_is_no_text_is_skipped_and_counted() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join("var/lib/entry")).unwrap();
+    let mut bytes = attempted("6.18.2").into_bytes();
+    bytes.extend(b"arrived display=1 wifi=\xff\n");
+    bytes.extend(attempted("6.19.0").into_bytes());
+    std::fs::write(dir.path().join(PATH), bytes).unwrap();
+    let r = root(&dir);
+    let (text, skipped) = read(r.as_fd()).unwrap();
+    assert_eq!(skipped, 1);
+    assert_eq!(text, format!("{}{}", attempted("6.18.2"), attempted("6.19.0")));
+    assert!(about_skipped(1).unwrap().contains("skipped"));
+    assert_eq!(about_skipped(0), None);
+    attempt(r.as_fd(), &key("6.20.0")).unwrap();
+    assert_eq!(read(r.as_fd()).unwrap().1, 1);
+}
+
+#[test]
+fn an_absolute_link_resolves_inside_the_volume() {
+    // The link's target exists only inside the volume, so the attempt
+    // lands there only when names resolve under its root.
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join("var/lib/inside-only")).unwrap();
+    std::os::unix::fs::symlink("/var/lib/inside-only", dir.path().join("var/lib/entry")).unwrap();
+    let r = root(&dir);
+    attempt(r.as_fd(), &key("6.18.2")).unwrap();
+    let inside = std::fs::read_to_string(dir.path().join("var/lib/inside-only/journal")).unwrap();
+    assert_eq!(inside, attempted("6.18.2"));
+    assert_eq!(read(r.as_fd()).unwrap().0, attempted("6.18.2"));
 }

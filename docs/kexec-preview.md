@@ -338,6 +338,32 @@ does nothing.
   needs the power button.
 - A trial kernel left loaded by a kill during the trial load. It holds no key.
 
+## The entry journal and `status`
+
+Each entry leaves a line in a journal on the volume, `var/lib/entry/journal`,
+and the session adds one:
+
+- `activate` appends `attempted`, with the entry's key: the running
+  kernel's release, the entered kernel's release and the firmware's version.
+  It is the last write to the volume before it closes. A volume mounted
+  read-only cannot take it, and the entry is refused there.
+- In the session, the tripwire appends `arrived`, with whether a display and
+  a Wi-Fi device have a driver, once a user's process runs in a login
+  session. When none comes within ten minutes, it appends `no-arrival` and
+  powers off. A user who waits at the login screen that long is powered off
+  too.
+- Before its confirmation, the next `activate` says when the last entry did
+  not arrive or left no record, and names the `--kernel` of the last entry
+  that did. On a key no earlier entry arrived with, it announces a trial:
+  wait, the session powers off by itself; never hold the power button.
+- `status` shows the last entry, and whether a kernel is loaded.
+
+Every name of the journal is looked up inside the volume's root, so no link
+on the volume leads a read or a write elsewhere, and only a regular file is
+taken. A line that is no text is skipped and counted. There is no record of
+a clean end (the hidden root is read-only by then), and the key holds no
+graphics firmware version.
+
 ## Its tests
 
 - The unit tests of the four crates: `cargo test -p nails-kexec -p nails-enter
