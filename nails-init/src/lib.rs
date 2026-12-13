@@ -55,6 +55,7 @@ pub mod posture;
 pub mod steps;
 pub mod switch;
 pub use nails_tripwire as tripwire;
+pub mod zone;
 
 use exit::Kernel;
 use nails_fence::devices::{self, Majors};
