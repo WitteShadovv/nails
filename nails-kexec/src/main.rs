@@ -33,6 +33,24 @@ fn main() -> ExitCode {
             End::Left | End::Clean => Ok(()),
             End::PowerOff => Err(Refusal::new("guard", "the power-off did not happen")),
         },
+        Verb::Status => root().and_then(|()| {
+            let origin = std::fs::canonicalize(memfd::SELF_EXE).map_err(|e| {
+                Refusal::new("copy", format!("cannot read this program's file: {e}"))
+            })?;
+            let volume = volume::of_program(&origin)?;
+            let root = nails_enter::kernel::open_root(&volume.root)
+                .map_err(|e| Refusal::new("unreadable", format!("cannot open the volume: {e}")))?;
+            let (text, skipped) = nails_kexec::journal::read(rustix::fd::AsFd::as_fd(&root))
+                .map_err(|e| {
+                    Refusal::new("unreadable", format!("cannot read the entry journal: {e}"))
+                })?;
+            let loaded = load::loaded(Path::new(load::KEXEC_LOADED)).map_err(|e| {
+                Refusal::new("unreadable", format!("cannot read {}: {e}", load::KEXEC_LOADED))
+            })?;
+            nails_kexec::journal::about_skipped(skipped).iter().for_each(|line| say(line));
+            nails_kexec::journal::status(&text, loaded).iter().for_each(|line| say(line));
+            Ok(())
+        }),
         Verb::Init { source } => root().and_then(|()| {
             let origin = std::fs::canonicalize(memfd::SELF_EXE).map_err(|e| {
                 Refusal::new("copy", format!("cannot read this program's file: {e}"))

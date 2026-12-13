@@ -8,7 +8,7 @@
 use crate::checks::{self, Facts};
 use crate::finish::{self, Ended, Machine};
 use crate::words::{self, MODPROBE_DIRS, SYSCTL_DIRS, SYSTEM_CONF_DIRS};
-use crate::{Cancel, Refusal, firmware, guard, volume};
+use crate::{Cancel, Refusal, firmware, guard, journal, volume};
 use nails_core::preflight::InspectedShell;
 use nails_core::{RealFilesystem, RuntimeEnv, TargetUser};
 use nails_enter::guard::Seen;
@@ -764,6 +764,17 @@ fn enter(origin: &Path, wanted: Option<&str>) -> Result<Ended, Refusal> {
         .find(|(dev, _)| *dev == stack.disk);
     let node = Path::new("/dev")
         .join(node.ok_or_else(|| Refusal::new("unreadable", "the disk has no name"))?.1);
+    let (past, skipped) = journal::read(root.as_fd()).map_err(unreadable("the entry journal"))?;
+    journal::about_skipped(skipped).iter().for_each(|line| say(line));
+    let key = journal::Key {
+        running: read("/proc/sys/kernel/osrelease")?,
+        entered: k.release.clone(),
+        firmware: read_opt("/sys/class/dmi/id/bios_version")?.unwrap_or_default(),
+    };
+    journal::about_last(&past).iter().for_each(|line| say(line));
+    if !journal::known(&past, &key) {
+        say(journal::TRIAL);
+    }
     // The clock's modules load first on lines of their own; their modprobe
     // options are dropped like every other module's.
     let listed: Vec<String> = found.rtc.iter().chain(&found.modules).cloned().collect();
@@ -775,6 +786,11 @@ fn enter(origin: &Path, wanted: Option<&str>) -> Result<Ended, Refusal> {
     // A disk plugged in while the operator read the question.
     attached::check(&sys, stack.disk)?;
     let names: Vec<String> = stack.layers.iter().rev().map(|layer| layer.name.clone()).collect();
+    // The last write to the volume: the entry's attempt, which the session
+    // completes with its arrival. A volume mounted read-only refuses here.
+    journal::attempt(root.as_fd(), &key).map_err(|e| {
+        Refusal::new("unreadable", format!("cannot write the entry journal on the volume: {e}"))
+    })?;
     drop(root);
     close::close(&ctl, &volume.root, &names)?;
     let handed = (|| -> Result<(), Refusal> {
