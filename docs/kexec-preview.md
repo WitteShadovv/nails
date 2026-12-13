@@ -447,8 +447,9 @@ overrides before the VMD driver makes its functions. The other drives' power
 state is left as the firmware left it. A function that changes between the
 entry and the kexec (a drive re-plugged, or two drives of one model that swap
 addresses) is not told apart by its vendor and device: then the volume's drive
-can be the one kept unbound, its disk is not found, and the session powers
-off.
+can be the one kept unbound, the other drive is bound until its disk is not
+found (up to 60 seconds), and the session powers off. A drive re-plugged during
+the session comes back without the override, and the hidden kernel binds it.
 
 `activate` also refuses a decoy that runs without a working IOMMU (`iommu-off`):
 when `/sys/class/iommu` lists no unit, or when the IOMMU group of any PCI
