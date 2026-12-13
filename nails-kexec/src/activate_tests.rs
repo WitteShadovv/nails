@@ -955,3 +955,13 @@ fn a_kernel_that_builds_in_a_kept_out_module_is_refused_as_its_tree_is_read() {
     let refused = builtin_of(tree("kernel/drivers/firmware/google/gsmi.ko\n")).unwrap_err();
     assert_eq!(refused.id, "platform");
 }
+
+#[test]
+fn the_session_posture_is_checked_before_the_question_and_the_close() {
+    let source = include_str!("activate.rs");
+    let enter = source.find("fn enter(").expect("enter");
+    let at = |call: &str| enter + source[enter..].find(call).expect(call);
+    assert!(at("platform::check_posture(") < at("confirm(&cmdline"));
+    assert!(at("platform::check_posture(") < at("close::close("));
+    assert!(at("report::notices(") < at("confirm(&cmdline"));
+}

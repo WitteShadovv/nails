@@ -216,6 +216,7 @@ pub fn root(k: &impl Kernel, Baselined(session): Baselined) -> Result<Rooted, Wh
         return Err(Why::Posture);
     }
     hook::keep_alarm(k)?;
+    posture::mask_rules(&sysroot, &at(k, "/run"))?;
     posture::write(&at(k, "/run"))?;
     Ok(Rooted(session))
 }

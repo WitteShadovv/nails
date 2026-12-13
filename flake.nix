@@ -248,6 +248,7 @@
             ./nails-enter
             ./nails-fence
             ./nails-kexec
+            ./nails-tripwire
           ];
         };
         cargoBuildFlags = [

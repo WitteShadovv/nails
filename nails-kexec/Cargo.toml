@@ -35,6 +35,7 @@ nails-core = { path = "../nails-core" }
 nails-enter = { path = "../nails-enter" }
 nails-fence = { path = "../nails-fence" }
 nails-teardown = { path = "../nails-teardown" }
+nails-tripwire = { path = "../nails-tripwire" }
 rustix = { workspace = true, features = ["event", "fs", "process", "stdio", "system"] }
 signal-hook = { workspace = true }
 
