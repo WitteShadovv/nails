@@ -61,6 +61,9 @@ pub enum Ask {
     Apply,
     /// Drop the plan that waits.
     Withdraw,
+    /// `nails-kexec activate --cancel`: unload a kernel an entry left
+    /// loaded, and power off.
+    KexecCancel,
 }
 
 /// One step of `nails rehearse`, each a request of its own: none of them
@@ -97,6 +100,8 @@ pub enum Kind {
     Check,
     /// [`Ask::Recover`].
     Recover,
+    /// [`Ask::KexecCancel`].
+    KexecCancel,
     /// [`Ask::Verify`].
     Verify,
     /// [`Ask::Rehearse`].
@@ -399,6 +404,7 @@ fn serve(
         Ask::Check(args) => call(client, Kind::Check, Op::Check(args), planned, report),
         Ask::Recover => call(client, Kind::Recover, Op::Recover, planned, report),
         Ask::Verify(args) => call(client, Kind::Verify, Op::Verify(args), planned, report),
+        Ask::KexecCancel => call(client, Kind::KexecCancel, Op::KexecCancel, planned, report),
         Ask::Rehearse(step) => call(client, Kind::Rehearse, step.op(), planned, report),
         Ask::ConfigShow => call(
             client,

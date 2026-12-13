@@ -617,3 +617,80 @@ fn sentence_start(text: &str) -> String {
         None => String::new(),
     }
 }
+
+/// The row that opens the entry by kexec, and its page's title.
+pub const KEXEC: &str = "Enter by Restart";
+/// What it does, under its row.
+pub const KEXEC_ROW: &str = "Check this computer, then shut it down and start the volume's \
+     system (preview).";
+/// What its page says.
+pub const KEXEC_WHAT: &str = "Runs nails-kexec activate from the volume. Check runs every check \
+     up to the question and stops there. Enter asks the same question the command asks, then \
+     closes the volume and shuts this system down.";
+/// The action that runs the checks alone.
+pub const KEXEC_CHECK: &str = "Check";
+/// The action that runs the checks and asks.
+pub const KEXEC_ENTER: &str = "Enter\u{2026}";
+/// While the checks run.
+pub const KEXEC_CHECKING: &str = "Checking this computer";
+/// While the entry runs after the answer.
+pub const KEXEC_ENTERING: &str = "Closing the volume and shutting down";
+/// The question's title.
+pub const KEXEC_QUESTION: &str = "Shut Down and Enter?";
+/// Its button.
+pub const KEXEC_CONFIRM: &str = "Shut Down and Enter";
+/// Every check up to the question passed; nothing was closed.
+pub const KEXEC_CHECKED: &str = "Every check passed";
+/// What that means.
+pub const KEXEC_CHECKED_WHAT: &str = "Nothing was closed and nothing shut down. The volume \
+     is still open.";
+/// The entry refused.
+pub const KEXEC_REFUSED: &str = "Refused";
+/// The answer was no, or the plan was withdrawn.
+pub const KEXEC_NOT_CONFIRMED: &str = "Not confirmed. The volume is still open.";
+/// The entry handed over.
+pub const KEXEC_HANDED: &str = "Shutting down";
+/// What that means.
+pub const KEXEC_HANDED_WHAT: &str = "This system shuts down now and the volume's system starts.";
+/// The group of refusals.
+pub const GROUP_REFUSALS: &str = "Refusals";
+/// The group of the program's other lines.
+pub const GROUP_KEXEC_LINES: &str = "What it said";
+/// The word of a refusal the window does not know.
+pub const UNKNOWN_REFUSAL: &str = "Unknown refusal";
+/// The word of a refusal.
+pub const REFUSED_WORD: &str = "Refused";
+
+/// A refusal's message: its text and its identifier.
+#[must_use]
+pub fn kexec_refusal(id: &str, text: &str) -> String {
+    let text = text.trim();
+    let mut chars = text.chars();
+    let first = chars
+        .next()
+        .map(|c| c.to_uppercase().collect::<String>())
+        .unwrap_or_default();
+    format!("{first}{} ({id})", chars.as_str())
+}
+
+/// A refusal with no line the window could read: its exit code.
+#[must_use]
+pub fn kexec_failed(code: Option<i32>) -> String {
+    match code {
+        Some(code) => format!("nails-kexec ended with code {code}."),
+        None => "nails-kexec was ended by a signal.".to_string(),
+    }
+}
+
+/// The action that unloads a kernel an entry left loaded.
+pub const KEXEC_CANCEL: &str = "Unload and Power Off\u{2026}";
+/// Its question.
+pub const KEXEC_CANCEL_QUESTION: &str = "Unload the Loaded Kernel and Power Off?";
+/// What it says.
+pub const KEXEC_CANCEL_WHAT: &str = "A kernel an earlier entry left loaded may hold the volume's \
+     keys. This unloads it and powers this computer off at once, with no orderly shutdown: \
+     unsaved work is lost.";
+/// Its button.
+pub const KEXEC_CANCEL_CONFIRM: &str = "Unload and Power Off";
+/// While it runs.
+pub const KEXEC_CANCELLING: &str = "Unloading and powering off";

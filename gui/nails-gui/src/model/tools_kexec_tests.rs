@@ -1,0 +1,386 @@
+// SPDX-FileCopyrightText: 2025-2026 WitteShadovv
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Enter by Restart through the model: Check, the question, the apply, and
+//! every way a run refuses.
+
+use std::path::PathBuf;
+
+use nails_api::Event;
+use nails_api::protocol::{KexecArgs, KexecPlanData};
+use serde_json::{Value, json};
+
+use super::*;
+use crate::client::{Answer, Plan, PlanData};
+use crate::model::View;
+use crate::worker::{Ask, Kind, Update};
+
+const QUESTION: &str = "This system shuts down now and the volume closes. Type yes to go on:";
+
+fn answered(kind: Kind, envelope: Value) -> Update {
+    let exit = u8::from(envelope["ok"] != true);
+    Update::Answered(kind, Answer { exit, envelope })
+}
+
+fn decoy() -> Model {
+    let mut model = Model::new(Some(PathBuf::from("/mnt/data/nails")), false).offering_kexec(true);
+    model.apply(Update::Connected(crate::client::ours()));
+    model.apply(answered(
+        Kind::Status,
+        json!({"schema_version": 2, "command": "status", "ok": true, "data": {
+            "place": "decoy", "attention": null, "hidden_root": "/mnt/data"}}),
+    ));
+    model.apply(answered(
+        Kind::Check,
+        json!({"schema_version": 2, "command": "check", "ok": true, "data": {
+            "ready": true, "checks": [], "summary": {"passed": 3, "warnings": 0, "failed": 0}}}),
+    ));
+    model
+}
+
+/// The decoy's window with Enter by Restart open.
+fn opened() -> Model {
+    let mut model = decoy();
+    let index = model
+        .page()
+        .links
+        .iter()
+        .position(|link| link.tool == ToolKind::Kexec)
+        .expect("Enter by Restart is offered on the decoy");
+    assert_eq!(model.open(index), None);
+    assert_eq!(model.page().view, View::Tool(ToolKind::Kexec));
+    model
+}
+
+fn plan_asked(effect: Option<Effect>) {
+    assert_eq!(
+        effect,
+        Some(Effect::Ask(Ask::Plan(Plan::Kexec(KexecArgs::default()))))
+    );
+}
+
+fn holds(lines: &[&str]) -> Update {
+    Update::Planned(PlanData::Kexec(KexecPlanData {
+        lines: lines.iter().map(|line| (*line).to_string()).collect(),
+        question: QUESTION.to_string(),
+        token: "ab".repeat(16),
+    }))
+}
+
+fn ended(command: &str, code: Option<i32>, lines: &[&str]) -> Value {
+    json!({"schema_version": 2, "command": command, "ok": code == Some(0),
+        "data": {"lines": lines, "code": code}})
+}
+
+fn rows(model: &Model, title: &str) -> Vec<(String, String, String)> {
+    model
+        .page()
+        .groups
+        .iter()
+        .filter(|group| group.title == title)
+        .flat_map(|group| &group.rows)
+        .map(|row| (row.word.clone(), row.message.clone(), row.fix.clone()))
+        .collect()
+}
+
+#[test]
+fn check_withdraws_the_plan_at_the_question_without_asking() {
+    let mut model = opened();
+    plan_asked(model.secondary());
+    model.apply(Update::Running(Kind::Plan));
+    assert_eq!(model.page().busy.as_deref(), Some(text::KEXEC_CHECKING));
+    let asks = model.apply(holds(&["a note"]));
+    assert_eq!(asks, [Ask::Withdraw], "Check answered the question");
+    assert!(model.page().question.is_none());
+    model.apply(Update::Withdrawn);
+    assert_eq!(model.page().heading, text::KEXEC_CHECKED);
+}
+
+#[test]
+fn enter_asks_the_programs_question_after_its_lines_and_applies_only_on_yes() {
+    let mut model = opened();
+    plan_asked(model.action());
+    assert!(
+        model
+            .apply(holds(&[
+                "The next start does not carry these start settings of this system:",
+                "  quiet"
+            ]))
+            .is_empty()
+    );
+    let question = model.page().question.expect("the question");
+    let body: Vec<&str> = question.body.lines().collect();
+    assert_eq!(body.last(), Some(&QUESTION), "the question comes last");
+    assert_eq!(
+        body.first(),
+        Some(&"The next start does not carry these start settings of this system:")
+    );
+    assert!(question.destructive);
+    // Nothing but the answer moves the page while the question waits.
+    assert_eq!(model.action(), None);
+    assert_eq!(model.answer(true), Some(Ask::Apply));
+}
+
+#[test]
+fn no_withdraws_and_says_the_volume_is_still_open() {
+    let mut model = opened();
+    plan_asked(model.action());
+    model.apply(holds(&[]));
+    assert_eq!(model.answer(false), Some(Ask::Withdraw));
+    model.apply(Update::Withdrawn);
+    let page = model.page();
+    assert_eq!(page.heading, text::KEXEC_REFUSED);
+    assert_eq!(page.note, text::KEXEC_NOT_CONFIRMED);
+}
+
+#[test]
+fn a_refusal_shows_its_id_text_and_remedy() {
+    let mut model = opened();
+    plan_asked(model.secondary());
+    model.apply(Update::Event(Event::KexecLine {
+        text: "no IOMMU (iommu-off)".to_string(),
+    }));
+    model.apply(answered(
+        Kind::Plan,
+        ended("kexec_plan", Some(1), &["no IOMMU (iommu-off)"]),
+    ));
+    let page = model.page();
+    assert_eq!(page.heading, text::KEXEC_REFUSED);
+    assert!(page.urgent);
+    assert_eq!(
+        rows(&model, text::GROUP_REFUSALS),
+        [(
+            text::REFUSED_WORD.to_string(),
+            "No IOMMU (iommu-off)".to_string(),
+            crate::kexec_lines::remedy("iommu-off").unwrap().to_string()
+        )]
+    );
+}
+
+#[test]
+fn an_unknown_refusal_shows_its_raw_line() {
+    let mut model = opened();
+    plan_asked(model.secondary());
+    model.apply(answered(
+        Kind::Plan,
+        ended("kexec_plan", Some(1), &["a new thing (new-id)"]),
+    ));
+    assert_eq!(
+        rows(&model, text::GROUP_REFUSALS),
+        [(
+            text::UNKNOWN_REFUSAL.to_string(),
+            "a new thing (new-id)".to_string(),
+            String::new()
+        )]
+    );
+}
+
+#[test]
+fn a_kept_check_shows_as_a_refusal_with_its_remedy() {
+    let mut model = opened();
+    plan_asked(model.secondary());
+    let lines = [
+        "swap: refused: swap is on",
+        "Turn swap off.",
+        "refused by swap (kept-check)",
+    ];
+    model.apply(answered(Kind::Plan, ended("kexec_plan", Some(1), &lines)));
+    let refusals = rows(&model, text::GROUP_REFUSALS);
+    assert_eq!(refusals.len(), 2, "{refusals:?}");
+    assert_eq!(refusals[0].2, "Turn swap off.");
+}
+
+#[test]
+fn only_exit_code_zero_reads_as_entered() {
+    for code in [Some(1), None] {
+        let mut model = opened();
+        plan_asked(model.secondary());
+        // Lines that read like success decide nothing.
+        model.apply(answered(
+            Kind::Plan,
+            ended("kexec_plan", code, &["ok", "passed"]),
+        ));
+        let page = model.page();
+        assert_eq!(page.heading, text::KEXEC_REFUSED, "{code:?}");
+        assert_eq!(page.note, text::kexec_failed(code));
+        assert_eq!(page.action, Some(text::KEXEC_ENTER));
+    }
+    let mut model = opened();
+    plan_asked(model.action());
+    model.apply(holds(&[]));
+    assert_eq!(model.answer(true), Some(Ask::Apply));
+    model.apply(Update::Running(Kind::Apply));
+    assert_eq!(model.page().busy.as_deref(), Some(text::KEXEC_ENTERING));
+    model.apply(answered(Kind::Apply, ended("kexec_apply", Some(0), &[])));
+    let page = model.page();
+    assert_eq!(page.heading, text::KEXEC_HANDED);
+    assert_eq!(
+        page.action, None,
+        "an entry that handed over offers nothing more"
+    );
+}
+
+#[test]
+fn a_helper_that_refused_says_why() {
+    let mut model = opened();
+    plan_asked(model.secondary());
+    model.apply(answered(
+        Kind::Plan,
+        json!({"schema_version": 2, "command": "kexec_plan", "ok": false,
+            "error": {"code": "failed", "message": "nails-kexec cannot be opened", "next": null}}),
+    ));
+    let page = model.page();
+    assert_eq!(page.heading, text::KEXEC_REFUSED);
+    assert!(page.note.contains("cannot be opened"), "{}", page.note);
+}
+
+#[test]
+fn lines_show_as_they_come() {
+    let mut model = opened();
+    plan_asked(model.secondary());
+    model.apply(Update::Running(Kind::Plan));
+    model.apply(Update::Event(Event::KexecLine {
+        text: "the firmware may date this".to_string(),
+    }));
+    assert_eq!(
+        rows(&model, text::GROUP_KEXEC_LINES),
+        [(
+            text::SEVERITY_NOTE.to_string(),
+            "the firmware may date this".to_string(),
+            String::new()
+        )]
+    );
+}
+
+#[test]
+fn enter_by_restart_is_offered_only_where_nails_kexec_lies() {
+    let mut model = Model::new(Some(PathBuf::from("/mnt/data/nails")), false);
+    model.apply(Update::Connected(crate::client::ours()));
+    model.apply(answered(
+        Kind::Status,
+        json!({"schema_version": 2, "command": "status", "ok": true, "data": {
+            "place": "decoy", "attention": null, "hidden_root": "/mnt/data"}}),
+    ));
+    model.apply(answered(
+        Kind::Check,
+        json!({"schema_version": 2, "command": "check", "ok": true, "data": {
+            "ready": true, "checks": [], "summary": {"passed": 3, "warnings": 0, "failed": 0}}}),
+    ));
+    assert!(
+        model
+            .page()
+            .links
+            .iter()
+            .all(|link| link.tool != ToolKind::Kexec)
+    );
+    assert!(
+        decoy()
+            .page()
+            .links
+            .iter()
+            .any(|link| link.tool == ToolKind::Kexec)
+    );
+}
+
+#[test]
+fn a_hidden_session_never_offers_enter_by_restart() {
+    let mut model = Model::new(Some(PathBuf::from("/mnt/data/nails")), false)
+        .in_hidden_session(true)
+        .offering_kexec(true);
+    model.apply(Update::Connected(crate::client::ours()));
+    model.apply(answered(
+        Kind::Status,
+        json!({"schema_version": 2, "command": "status", "ok": true, "data": {
+            "place": "hidden", "attention": null, "hidden_root": "/mnt/data"}}),
+    ));
+    assert!(
+        model
+            .page()
+            .links
+            .iter()
+            .all(|link| link.tool != ToolKind::Kexec)
+    );
+}
+
+/// A run refused because a kernel an earlier entry left is loaded.
+fn left_loaded() -> Model {
+    let mut model = opened();
+    plan_asked(model.secondary());
+    model.apply(answered(
+        Kind::Plan,
+        ended(
+            "kexec_plan",
+            Some(1),
+            &["a kernel is loaded already; run activate --cancel (kexec-loaded)"],
+        ),
+    ));
+    model
+}
+
+#[test]
+fn unload_is_offered_only_when_a_kernel_is_left_loaded() {
+    // Not before any run, nor after another refusal.
+    let mut model = opened();
+    assert_eq!(model.page().action, Some(text::KEXEC_ENTER));
+    plan_asked(model.secondary());
+    model.apply(answered(
+        Kind::Plan,
+        ended("kexec_plan", Some(1), &["no IOMMU (iommu-off)"]),
+    ));
+    assert_eq!(model.page().action, Some(text::KEXEC_ENTER));
+    // Lines alone never offer it: the run must have refused.
+    let mut model = opened();
+    plan_asked(model.action());
+    model.apply(Update::Event(Event::KexecLine {
+        text: "x (kexec-loaded)".to_string(),
+    }));
+    assert_eq!(model.page().action, Some(text::KEXEC_ENTER));
+    // Offered once a kernel is left loaded.
+    assert_eq!(left_loaded().page().action, Some(text::KEXEC_CANCEL));
+}
+
+#[test]
+fn unload_asks_first_and_runs_only_on_yes() {
+    let mut model = left_loaded();
+    // The action only asks.
+    assert_eq!(model.action(), None);
+    let question = model.page().question.expect("its question");
+    assert_eq!(question.heading, text::KEXEC_CANCEL_QUESTION);
+    assert!(question.destructive);
+    assert_eq!(model.answer(false), None, "no ran the unload");
+    assert!(model.page().question.is_none());
+    model.action();
+    assert_eq!(model.answer(true), Some(Ask::KexecCancel));
+}
+
+#[test]
+fn an_unload_that_refused_shows_its_refusal() {
+    let mut model = left_loaded();
+    model.action();
+    assert_eq!(model.answer(true), Some(Ask::KexecCancel));
+    model.apply(Update::Running(Kind::KexecCancel));
+    assert_eq!(model.page().busy.as_deref(), Some(text::KEXEC_CANCELLING));
+    model.apply(answered(
+        Kind::KexecCancel,
+        ended(
+            "kexec_cancel",
+            Some(1),
+            &["cannot tell whether a kernel is loaded; power off with emergency (cancel)"],
+        ),
+    ));
+    let page = model.page();
+    assert_eq!(page.heading, text::KEXEC_REFUSED);
+    assert!(page.urgent);
+    let refusals = rows(&model, text::GROUP_REFUSALS);
+    assert_eq!(refusals.len(), 1, "{refusals:?}");
+    assert!(refusals[0].1.ends_with("(cancel)"), "{refusals:?}");
+    assert_eq!(refusals[0].2, crate::kexec_lines::remedy("cancel").unwrap());
+}
+
+#[test]
+fn a_hidden_session_never_unloads() {
+    let mut model = left_loaded().in_hidden_session(true);
+    assert_eq!(model.page().action, None);
+    assert_eq!(model.tool_action(text::KEXEC_CANCEL), None);
+    assert!(model.page().question.is_none());
+}

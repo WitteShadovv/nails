@@ -32,6 +32,7 @@ pub mod client;
 pub mod emergency;
 pub mod envelope;
 pub mod frames;
+pub mod kexec_lines;
 pub mod launch;
 pub mod mailbox;
 pub mod model;

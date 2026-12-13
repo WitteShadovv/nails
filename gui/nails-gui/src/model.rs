@@ -303,6 +303,8 @@ enum Asking {
     /// volume on this computer's storage allowed (`--allow-decoy-storage`);
     /// `typed` so far.
     AllowStorage { typed: String },
+    /// Whether to unload the kernel an entry left loaded, and power off.
+    KexecCancel,
 }
 
 /// What the window knows of the session.
@@ -335,6 +337,9 @@ pub struct Model {
     /// Whether the window runs in a hidden session, by its own reading of
     /// the mount table: the Emergency control shows from the start then.
     in_hidden_session: bool,
+    /// Whether `nails-kexec` lies beside the engine, so the decoy's page
+    /// offers Enter by Restart (the kexec preview).
+    pub(crate) kexec_offered: bool,
     /// The finish the emergency fired with, once it fired.
     emergency_fired: Option<Finish>,
     /// How the Emergency control ends the session, as far as the window read
@@ -376,6 +381,7 @@ impl Model {
             planted_here: false,
             hung_up: false,
             in_hidden_session: false,
+            kexec_offered: false,
             emergency_fired: None,
             emergency_setting: emergency_setting::Chosen::NotRead,
             settings_asked: false,
@@ -408,6 +414,15 @@ impl Model {
     #[must_use]
     pub fn in_hidden_session(mut self, hidden: bool) -> Self {
         self.in_hidden_session = hidden;
+        self
+    }
+
+    /// The window found `nails-kexec` beside the engine (`offered`): the
+    /// decoy's page offers Enter by Restart. The helper judges the file
+    /// again before it runs it.
+    #[must_use]
+    pub fn offering_kexec(mut self, offered: bool) -> Self {
+        self.kexec_offered = offered;
         self
     }
 
@@ -478,6 +493,7 @@ impl Model {
             Update::Withdrawn => {
                 self.running = None;
                 self.close_question();
+                self.tool_withdrawn();
                 let activation = matches!(self.plan_for, Some(PlanFor::Activation));
                 self.plan_for = None;
                 // An activation or a deactivation whose plan was gone never
@@ -540,6 +556,7 @@ impl Model {
                 }
                 self.scan_same_boot()
             }
+            Some(Asking::KexecCancel) => confirmed.then_some(Ask::KexecCancel),
             Some(Asking::AllowStorage { typed }) => {
                 if !(confirmed && activation::is_the_word(&typed)) {
                     return None;
@@ -582,6 +599,10 @@ impl Model {
         }
         let label = page.action?;
         if self.tool.is_some() {
+            // A question that waits holds the page.
+            if self.question.is_some() {
+                return None;
+            }
             return self.tool_action(label);
         }
         match label {
@@ -706,6 +727,10 @@ impl Model {
     }
 
     fn event(&mut self, event: &Event) {
+        if let Event::KexecLine { text } = event {
+            self.kexec_line(text);
+            return;
+        }
         if let Some(activation) = &mut self.activation {
             activation.event(event);
             return;
@@ -751,6 +776,20 @@ impl Model {
                 deactivation::question(plan)
             }
             (Some(PlanFor::Screen(asker)), data) => asker(data),
+            (Some(PlanFor::Tool), PlanData::Kexec(plan)) => {
+                if let Some(question) = self.kexec_planned(plan) {
+                    self.asking = Some(Asking::Plan {
+                        word: None,
+                        typed: String::new(),
+                    });
+                    self.question = Some(question);
+                    return Vec::new();
+                }
+                // Check: every check before the question passed; the plan
+                // goes unanswered, so the program stops with the volume open.
+                self.plan_for = None;
+                return vec![Ask::Withdraw];
+            }
             (Some(PlanFor::Tool), data) => {
                 if let Some((question, word)) = self.tool_question(data) {
                     self.asking = Some(Asking::Plan {
@@ -781,7 +820,7 @@ impl Model {
     fn answered(&mut self, kind: Kind, value: &serde_json::Value) -> Vec<Ask> {
         match kind {
             // A tool's answer with no tool open to show it: nothing follows.
-            Kind::Verify | Kind::Rehearse | Kind::Config => Vec::new(),
+            Kind::Verify | Kind::Rehearse | Kind::Config | Kind::KexecCancel => Vec::new(),
             Kind::Status => match envelope::read::<StatusData>(value, "status") {
                 Ok(envelope) => {
                     self.status = envelope.data;
