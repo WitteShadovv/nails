@@ -32,7 +32,7 @@ const SECTOR: u64 = 512;
 
 /// Where the counters of the hidden disk and of `d0` are kept, in
 /// nails-init's directory.
-pub const BASELINE: &str = "/run/nails/baseline";
+pub use nails_tripwire::BASELINE;
 
 /// The hidden disk and the range on it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

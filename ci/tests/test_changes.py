@@ -24,7 +24,14 @@ CI_WORKFLOW = REPO_ROOT / ".github" / "workflows" / "ci.yml"
 # builds it from their manifests alone, so their sources cannot change a VM
 # test, and a change to them must not boot one.
 NOT_IN_THE_BINARY = frozenset(
-    {"nails-enter", "nails-fence", "nails-init", "nails-kexec", "nails-oracle"}
+    {
+        "nails-enter",
+        "nails-fence",
+        "nails-init",
+        "nails-kexec",
+        "nails-oracle",
+        "nails-tripwire",
+    }
 )
 
 NOTHING = {

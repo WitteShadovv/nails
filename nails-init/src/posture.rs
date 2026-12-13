@@ -32,7 +32,7 @@
 //! `/etc/systemd/user` outranks `/run/systemd/user`, so a system that
 //! installs `timers.target` there must mask it itself.
 //!
-//! The posture also starts the tripwire (`tripwire.rs`) early in the
+//! The posture also starts the tripwire (the `nails-tripwire` crate) early in the
 //! session, through its unit and a link in `sysinit.target.wants`.
 //!
 //! The fence is what keeps the decoy's disks unwritten; the posture is what
@@ -179,7 +179,7 @@ pub fn refuse_masks(sysroot: &Path) -> Result<(), Why> {
 /// directories, and no `service.d` in the administrator's (`/etc` and
 /// `/usr/local`). Distributions ship a `service.d` in their own directories
 /// (Fedora's `10-timeout-abort.conf`), so that one is a named limit
-/// (`tripwire.rs`). Looked up inside the hidden root, as [`refuse_masks`]
+/// (the `nails-tripwire` crate). Looked up inside the hidden root, as [`refuse_masks`]
 /// does.
 pub fn refuse_drop_ins(sysroot: &Path) -> Result<(), Why> {
     let root = open_root(sysroot)?;

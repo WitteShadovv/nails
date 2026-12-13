@@ -36,6 +36,7 @@ on:
       - "nails-fence/**"
       - "nails-init/**"
       - "nails-kexec/**"
+      - "nails-tripwire/**"
       - "nix/kexec-tests/**"
       - "nix/e2e-tests/py/**"
       - "ci/kexec.py"
@@ -110,7 +111,7 @@ jobs:
             workflow_dispatch) cells=${CELLS_INPUT:-all} ;;
             push) cells=rotating ;;
             pull_request)
-              relevant='^(nails-enter/|nails-fence/|nails-init/|nails-kexec/|nix/kexec-tests/|nix/e2e-tests/py/|ci/kexec\.py$|ci/e2e/run\.py$|flake\.nix$|flake\.lock$|Cargo\.lock$|rust-toolchain\.toml$|\.github/workflows/kexec\.yml$|\.github/actions/setup-nix/)'
+              relevant='^(nails-enter/|nails-fence/|nails-init/|nails-kexec/|nails-tripwire/|nix/kexec-tests/|nix/e2e-tests/py/|ci/kexec\.py$|ci/e2e/run\.py$|flake\.nix$|flake\.lock$|Cargo\.lock$|rust-toolchain\.toml$|\.github/workflows/kexec\.yml$|\.github/actions/setup-nix/)'
               base=HEAD^1
               if [ "$LABELLED" = true ]; then
                 cells=all

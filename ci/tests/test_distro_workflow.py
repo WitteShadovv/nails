@@ -27,7 +27,14 @@ DISTRO_TESTS = REPO_ROOT / "nix" / "distro-tests"
 # builds it from their manifests alone, so their sources cannot change a
 # scenario.
 NOT_IN_THE_BINARY = frozenset(
-    {"nails-enter", "nails-fence", "nails-init", "nails-kexec", "nails-oracle"}
+    {
+        "nails-enter",
+        "nails-fence",
+        "nails-init",
+        "nails-kexec",
+        "nails-oracle",
+        "nails-tripwire",
+    }
 )
 
 # A relative path literal in a Nix file: ./x or ../x, in code or in an
