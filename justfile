@@ -304,9 +304,9 @@ kernel-tests:
         -E 'test(/kernel_tests::|test_support::/) | binary(kernel_semantics) | binary(broken_pipe) | binary(filesystem_contract) | binary(privileged_mounts) | binary(boot_mounts) | binary(maintenance_cli) | binary(network_record_kernel)'
 
 # The pre-push gate: formatting, lints, file sizes, fuzz-target wiring, the
-# offline checks of `quick-lints`, the test suite, the doctests and a
-# three-seed shuffle sweep, which runs the build `test` made.
-check: fmt-check lint line-count fuzz-targets quick-lints test doctest (shuffle "3")
+# offline checks of `quick-lints`, the Python tooling tests, the test suite,
+# the doctests and a three-seed shuffle sweep, which runs the build `test` made.
+check: fmt-check lint line-count fuzz-targets quick-lints tooling-test test doctest (shuffle "3")
 
 # The cheap offline checks that CI runs and the Rust recipes above do not:
 # the locks match the manifests, no orphan Rust file, ruff over the Python
@@ -319,6 +319,14 @@ quick-lints: lock-check orphan-modules
     MYPYPATH=nix/e2e-tests/py:nix/kexec-tests/py mypy nix/kexec-tests/py/nails_kexec nix/kexec-tests/py/tests
     actionlint
     zizmor --offline --no-progress --color never .github
+
+# The Python tooling tests that CI's lint-misc job runs: the scripts/ and ci/
+# unit tests and the E2E sync lint. Some read the Rust tree (lint policy,
+# manifests, module tree), so a Rust change can fail them. Seconds.
+tooling-test:
+    python3 -m unittest discover -s scripts/tests
+    python3 -m unittest discover -s ci/tests -t .
+    python3 -m ci.e2e_sync_lint
 
 # The commands of the ci.yml jobs lint, rust, shuffle and side-tests, for
 # reproducing them locally, with three shuffle seeds where CI runs twenty. Left
