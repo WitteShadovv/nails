@@ -110,11 +110,12 @@ out hidden-password=$(check HIDDEN)
 if command -v getenforce > /dev/null; then
   out selinux=$(getenforce)
   # Denials from the whole boot, wherever they were logged: the kernel's
-  # ring buffer, the journal (journald reads the audit socket) or auditd.
+  # ring buffer or the journal (journald reads the audit socket; the
+  # copy runs no auditd). Lost audit lines fail the cell too.
+  dmesg 2>/dev/null | grep -q 'audit_lost\|printk limit exceeded' && out audit-lost=yes
   denials() {
     dmesg 2>/dev/null
     journalctl -b -o cat 2>/dev/null
-    ausearch -m AVC,USER_AVC -ts boot 2>/dev/null
   }
   denials | grep 'avc: *denied' | sort -u > /run/cell-avc || true
   out avc=$(wc -l < /run/cell-avc)
@@ -453,7 +454,7 @@ def denial(line: str) -> tuple[str, str, str, str, str] | None:
         r" tclass=(?P<tclass>\S+)",
         line,
     )
-    if not match:
+    if not match or line.count("denied") != 1:
         return None
     return (
         match["source"],
@@ -493,6 +494,8 @@ def verdict(found: dict[str, list[str]], selinux: bool = False) -> list[str]:
         wrong += [
             f"denial {line}" for line in lines if denial(line) not in KNOWN_DENIALS
         ]
+        if "audit-lost" in found:
+            wrong.append("audit lines were lost")
     if "end" not in found:
         wrong.append("no PROBE end")
     wrong += [f"failed unit {unit}" for unit in found.get("failed-unit", [])]

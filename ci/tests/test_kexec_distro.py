@@ -95,6 +95,9 @@ class ProbeTest(unittest.TestCase):
             return kexec_distro.verdict(kexec_distro.probe_results(probe), True)
 
         self.assertEqual(judge(oomd, issue), [])
+        lost = [*base, "PROBE avc=0", "PROBE audit-lost=yes"]
+        wrong = kexec_distro.verdict(kexec_distro.probe_results(lost), True)
+        self.assertIn("audit lines were lost", wrong)
         for other in [
             oomd.replace("systemd_oomd_t", "systemd_hwdb_t"),
             oomd.replace("syslogd_t", "init_t"),
@@ -102,6 +105,7 @@ class ProbeTest(unittest.TestCase):
             oomd.replace("unix_dgram_socket", "unix_stream_socket"),
             oomd.replace("/run/systemd/journal/socket", "/dev/log"),
             "something avc:  denied that does not read",
+            "avc:  denied  { read } for comm=x " + oomd,
         ]:
             wrong = judge(oomd, other)
             self.assertTrue(any(w.startswith("denial") for w in wrong), other)
