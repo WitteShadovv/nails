@@ -40,8 +40,14 @@
 //! UPower's charge thresholds): the session starts from what the hardware
 //! holds now, and none of it outlives the session. The RTC wake alarm the
 //! entry found is kept in `/run`, and the power-off hook clears an alarm
-//! the session set (`hook.rs`), so the machine does not start by itself
-//! later.
+//! the session set (`hook.rs`), and so does every other power-off of
+//! nails-init and the tripwire. The clear turns the alarm's interrupt off;
+//! the time the session set stays in the clock's registers, and an alarm
+//! the entry found is not set again. Ends that run neither the hook nor
+//! nails-init (`systemctl poweroff -ff`, SysRq+O, a held power button)
+//! leave a session's alarm armed, and only `rtc0` is read.
+//! The vendor daemons' udev rules are masked too (`mask_rules`), so no
+//! device's event starts them or writes their settings.
 //!
 //! The posture also starts the tripwire (the `nails-tripwire` crate) early
 //! in the session, through its unit and a link in `sysinit.target.wants`.
@@ -50,8 +56,8 @@
 //! makes every end through systemd a power-off.
 
 use crate::exit::Why;
-use crate::tripwire;
-use rustix::fs::{Mode, OFlags, ResolveFlags};
+use crate::tripwire::{self, RULE_DIRS, RULE_WORDS, TMPFS, mount_unit};
+use rustix::fs::{Mode, OFlags, ResolveFlags, openat2};
 use std::io;
 use std::os::unix::fs::symlink;
 use std::path::Path;
@@ -69,22 +75,10 @@ const MASKS: &str = "fwupd.service fwupd-refresh.service fwupd-refresh.timer \
     fwupd-offline-update.service smartd.service smartmontools.service kdump.service \
     kdump-tools.service blk-availability.service multipathd.service multipathd.socket \
     cron.service crond.service cronie.service anacron.service anacron.timer atd.service \
-    fprintd.service bolt.service timers.target tlp.service tlp-sleep.service thinkfan.service \
-    asusd.service supergfxd.service system76-power.service auto-cpufreq.service \
-    nbfc_service.service";
-
-/// The state directories of the restorers that put hardware settings back
-/// at each start (backlight, radio switches, power profile, charge
-/// thresholds), each on a tmpfs of its own in the session, separated by
-/// blanks: the session starts from what the hardware holds and keeps
-/// nothing of it.
-const TMPFS: &str = "/var/lib/systemd/backlight /var/lib/systemd/rfkill \
-    /var/lib/power-profiles-daemon /var/lib/upower";
-
-/// The mount unit's name for `path`, escaped as systemd escapes it.
-fn mount_unit(path: &str) -> String {
-    format!("{}.mount", path.trim_start_matches('/').replace('-', "\\x2d").replace('/', "-"))
-}
+    fprintd.service bolt.service timers.target tlp.service tlp-sleep.service tlp-pd.service \
+    thinkfan.service asusd.service supergfxd.service system76-power.service \
+    com.system76.PowerDaemon.service auto-cpufreq.service nbfc_service.service tuned.service \
+    tuned-ppd.service";
 
 /// The units masked for every user manager, in `/run/systemd/user`.
 const USER_MASKS: [&str; 1] = ["timers.target"];
@@ -187,16 +181,45 @@ pub fn write(run: &Path) -> Result<(), Why> {
 /// it. `sysroot` itself must be a directory, not a link to one.
 pub fn refuse_masks(sysroot: &Path) -> Result<(), Why> {
     let root = open_root(sysroot)?;
-    for unit in TARGETS
-        .into_iter()
-        .chain(MASKS.split_whitespace())
-        .chain(["poweroff.target", tripwire::UNIT])
-    {
-        for name in [unit.to_string(), format!("{unit}.d")] {
+    let fixed = TARGETS.into_iter().chain(MASKS.split_whitespace());
+    let fixed = fixed.chain(["poweroff.target", tripwire::UNIT]).map(String::from);
+    for unit in fixed.chain(TMPFS.split_whitespace().map(mount_unit)) {
+        for name in [unit.clone(), format!("{unit}.d")] {
             absent(&root, &format!("etc/systemd/system.control/{name}"))?;
         }
     }
-    Ok(())
+    absent(&root, "etc/systemd/system.control/local-fs.target.wants")
+}
+
+/// Mask every udev rule of the hidden root's distribution whose name holds
+/// a word of [`RULE_WORDS`], by a link to `/dev/null` of the same name in
+/// `run`'s `udev/rules.d`, which outranks `/usr/lib` and `/lib`. The
+/// directories are looked up inside the hidden root, so NixOS's absolute
+/// links (`/etc/udev/rules.d` to `/etc/static`) resolve there. A rule of
+/// such a name in the hidden root's `/etc/udev/rules.d`, which outranks
+/// `/run`, stops the entry, and so does a root with none of the three
+/// directories; `activate` refuses both before the volume closes.
+pub fn mask_rules(sysroot: &Path, run: &Path) -> Result<(), Why> {
+    let (root, masks) = (open_root(sysroot)?, run.join("udev/rules.d"));
+    std::fs::create_dir_all(&masks).map_err(|_| Why::Posture)?;
+    let mut read = false;
+    for dir in RULE_DIRS {
+        let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC;
+        let fd = match openat2(&root, dir, flags, Mode::empty(), ResolveFlags::IN_ROOT) {
+            Err(rustix::io::Errno::NOENT) => continue,
+            fd => fd.map_err(|_| Why::Posture)?,
+        };
+        read = true;
+        for entry in rustix::fs::Dir::read_from(&fd).map_err(|_| Why::Posture)? {
+            let name = entry.map_err(|_| Why::Posture)?.file_name().to_string_lossy().into_owned();
+            let vendor = RULE_WORDS.iter().any(|word| name.to_lowercase().contains(word));
+            let linked = |n| masks.join(n).exists() || symlink("/dev/null", masks.join(n)).is_ok();
+            if vendor && (dir.starts_with("etc/") || !linked(&name)) {
+                return Err(Why::Posture);
+            }
+        }
+    }
+    if read { Ok(()) } else { Err(Why::Posture) }
 }
 
 /// Stop unless the hidden root leaves the tripwire's unit alone: no

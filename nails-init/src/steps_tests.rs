@@ -228,3 +228,16 @@ fn a_kernel_before_6_3_stops_after_the_command_line() {
     std::fs::remove_file(at(&fake, "/proc/sys/kernel/osrelease")).unwrap();
     assert_eq!(check(&fake, Booted::new()).err(), Some(Why::Kernel));
 }
+
+#[test]
+fn the_root_step_keeps_the_wake_alarm_and_masks_the_vendor_rules() {
+    let fake = Fake::booted();
+    fake.hidden_root();
+    fake.put(crate::hook::WAKEALARM, "1800000000\n");
+    fake.put("/.hidden/usr/lib/udev/rules.d/85-tlp.rules", "");
+    assert_eq!(run(&fake, Booted::new()), Why::Switch, "the fake cannot execute");
+    let kept = std::fs::read_to_string(at(&fake, crate::hook::KEPT_ALARM)).unwrap();
+    assert_eq!(kept, "1800000000\n");
+    let mask = std::fs::read_link(at(&fake, "/run/udev/rules.d/85-tlp.rules")).unwrap();
+    assert_eq!(mask, std::path::Path::new("/dev/null"));
+}

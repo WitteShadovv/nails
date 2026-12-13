@@ -21,9 +21,11 @@
 //!   [`REACHING`]'s words is not named.
 
 use crate::Refusal;
+use nails_tripwire::{RULE_DIRS, RULE_WORDS, TMPFS, mount_unit};
 use rustix::fd::{BorrowedFd, OwnedFd};
 use rustix::fs::{Dir, FileType, OFlags};
 use std::io;
+use std::path::Path;
 
 /// The modules the command line keeps out, which the entered kernel must
 /// not build in.
@@ -161,6 +163,61 @@ pub fn reaching(root: BorrowedFd<'_>) -> io::Result<Vec<String>> {
     found.sort();
     found.dedup();
     Ok(found)
+}
+
+/// The names in the directory `path` below the volume's root, or `None`
+/// when it does not exist.
+fn names_at(root: BorrowedFd<'_>, path: &str) -> io::Result<Option<Vec<String>>> {
+    match open_dir(root, path) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        dir => Ok(Some(entries(&dir?)?.into_iter().map(|(name, _)| name).collect())),
+    }
+}
+
+/// Refuse before the volume closes what the session's posture would stop
+/// at after it: a vendor daemon's udev rule in the volume's
+/// `/etc/udev/rules.d`, which the posture's masks in `/run` cannot outrank
+/// (on NixOS every rule is there), a system with none of the udev rules
+/// directories, a `system.control` that names a tmpfs unit the posture
+/// writes, and a wake alarm at `wakealarm` that cannot be read.
+pub fn check_posture(root: BorrowedFd<'_>, wakealarm: &Path) -> Result<(), Refusal> {
+    let refuse = |text: String| Refusal::new("platform", text);
+    let unread =
+        |what: &str, e: io::Error| refuse(format!("cannot read {what} on the volume: {e}"));
+    let mut found = false;
+    for dir in RULE_DIRS {
+        let Some(names) = names_at(root, dir).map_err(|e| unread(dir, e))? else { continue };
+        found = true;
+        let vendor = names.iter().find(|n| RULE_WORDS.iter().any(|w| n.to_lowercase().contains(w)));
+        if let Some(name) = vendor.filter(|_| dir.starts_with("etc/")) {
+            let name = name.escape_debug();
+            return Err(refuse(format!(
+                "the volume's system has the udev rule /{dir}/{name} of a daemon that writes \
+                 settings the firmware keeps: turn that service off in the volume's system"
+            )));
+        }
+    }
+    if !found {
+        return Err(refuse("the volume's system has no udev rules directory".into()));
+    }
+    let control = "etc/systemd/system.control";
+    let names = names_at(root, control).map_err(|e| unread(control, e))?.unwrap_or_default();
+    let units: Vec<String> = TMPFS.split_whitespace().map(mount_unit).collect();
+    let taken = |n: &String| {
+        n == "local-fs.target.wants" || units.iter().any(|u| *n == *u || *n == format!("{u}.d"))
+    };
+    if let Some(name) = names.iter().find(|n| taken(n)) {
+        let name = name.escape_debug();
+        return Err(refuse(format!(
+            "the volume's /{control} names {name}, which the session writes"
+        )));
+    }
+    match std::fs::read(wakealarm) {
+        Err(e) if e.kind() != io::ErrorKind::NotFound => {
+            Err(refuse(format!("cannot read {}: {e}", wakealarm.display())))
+        }
+        Ok(_) | Err(_) => Ok(()),
+    }
 }
 
 /// The line `status` and `activate` say for `names`, if any.
