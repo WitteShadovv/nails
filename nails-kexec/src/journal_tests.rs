@@ -197,3 +197,16 @@ fn an_absolute_link_resolves_inside_the_volume() {
     assert_eq!(inside, attempted("6.18.2"));
     assert_eq!(read(r.as_fd()).unwrap().0, attempted("6.18.2"));
 }
+
+#[test]
+fn the_journals_text_reaches_the_terminal_escaped() {
+    let text = format!("{}arrived display=1 \u{1b}[2J\n", attempted("6.18.2"));
+    assert_eq!(status(&text, false)[0], "the last entry arrived (display=1 \\u{1b}[2J)");
+    let key = Key { entered: "6.18\u{7}".into(), ..key("x") };
+    let none = format!(
+        "attempted {}\narrived display=1 wifi=1\n{}no-arrival\n",
+        key.words(),
+        attempted("6.19.0")
+    );
+    assert!(about_last(&none).unwrap().contains("--kernel 6.18\\u{7}"));
+}
