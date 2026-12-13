@@ -96,9 +96,19 @@ PASSPHRASE = "kexec-harness-test"
 MNT = "/mnt/volume"
 #: The volume's own nails-kexec, as the entry runs it.
 ACTIVATE = f"{MNT}/usr/local/sbin/nails-kexec activate"
-#: The volume's settings file the harness writes: its LUKS volumes keep their
-#: header on the disk, which ``activate`` refuses unless the settings accept it.
-SETTINGS = "'# written by the harness\\naccept-visible-header\\n'"
+#: The volume's settings file the harness writes, as a shell word.
+SETTINGS = "'# written by the harness\\n'"
+#: The same for a LUKS volume, which keeps its header on the disk:
+#: ``activate`` refuses it unless the settings accept that.
+SETTINGS_LUKS = "'# written by the harness\\naccept-visible-header\\n'"
+
+
+def _settings(stack: str) -> str:
+    """The settings file a cell's volume needs: the accept line for a LUKS
+    stack only, so a VeraCrypt or plain volume runs the header check."""
+    return SETTINGS_LUKS if stack.startswith("luks") else SETTINGS
+
+
 #: The flow disk's drive id, and the firmware's variable store's.
 DISK = "flow"
 VARS = "pflash1"
@@ -818,6 +828,29 @@ def _no_iommu(machine: Any) -> list[str]:
     return failures
 
 
+def _visible(machine: Any, stack: str) -> list[str]:
+    """On a LUKS cell, run the entry answered yes with settings that do not
+    accept a visible header: it must refuse with ``visible-header`` before it
+    loads a kernel, the volume still mounted. The settings are put back."""
+    if not stack.startswith("luks"):
+        return []
+    conf = f"{MNT}/etc/nails/kexec.conf"
+    machine.succeed(f"printf {SETTINGS} > {conf}")
+    status, out = machine.execute(f"printf 'yes\\n' | {_scoped(ACTIVATE)} 2>&1")
+    machine.log(f"kexec flow: the entry with a visible header said: {out.strip()}")
+    failures = []
+    if status == 0 or "(visible-header)" not in out:
+        said = out.strip()[-400:]
+        failures.append(f"the entry with a visible header ended {status}: {said}")
+    loaded = machine.succeed("cat /sys/kernel/kexec_loaded").strip()
+    if loaded != "0":
+        failures.append(f"the visible-header entry left kexec_loaded at {loaded}")
+    if machine.execute(f"mountpoint -q {MNT}")[0] != 0:
+        failures.append("the visible-header entry did not leave the volume mounted")
+    machine.succeed(f"printf {SETTINGS_LUKS} > {conf}")
+    return failures
+
+
 def _ask(machine: Any, words: str) -> None:
     """Start ``activate`` in a scope of its own, its standard input the FIFO
     :data:`ANSWER`, which a writer holds open until the test answers, its
@@ -1057,12 +1090,13 @@ def run(
             _raid_assembled(machine)
         machine.succeed(
             f"mkdir -p {MNT}/etc/nails",
-            f"printf {SETTINGS} > {MNT}/etc/nails/kexec.conf",
+            f"printf {_settings(inputs.stack)} > {MNT}/etc/nails/kexec.conf",
         )
         declined = (
             _declined(machine)
             + _unscoped(machine)
             + _no_iommu(machine)
+            + _visible(machine, inputs.stack)
             + _signalled(machine)
         )
         if declined:
@@ -1217,7 +1251,7 @@ def _off_row(
         _open(machine, layout, inputs.stack, inputs)
         machine.succeed(
             f"mkdir -p {MNT}/etc/nails",
-            f"printf {SETTINGS} > {MNT}/etc/nails/kexec.conf",
+            f"printf {_settings(inputs.stack)} > {MNT}/etc/nails/kexec.conf",
             f"printf '%s\\n' {shlex.quote(token)} > {MNT}/kexec-flow-canary",
             "sync",
         )
@@ -1384,7 +1418,7 @@ def _expiry_row(
         _open(machine, layout, inputs.stack, inputs)
         machine.succeed(
             f"mkdir -p {MNT}/etc/nails",
-            f"printf {SETTINGS} > {MNT}/etc/nails/kexec.conf",
+            f"printf {_settings(inputs.stack)} > {MNT}/etc/nails/kexec.conf",
             f"printf '%s\\n' {shlex.quote(tokens[0])} > {MNT}/kexec-flow-canary",
             *expiry.SERIAL_CONSOLE,
             "sync",
@@ -1561,7 +1595,7 @@ def _crash_row(
         _open(machine, layout, inputs.stack, inputs)
         machine.succeed(
             f"mkdir -p {MNT}/etc/nails",
-            f"printf {SETTINGS} > {MNT}/etc/nails/kexec.conf",
+            f"printf {_settings(inputs.stack)} > {MNT}/etc/nails/kexec.conf",
             f"printf '%s\\n' {shlex.quote(token)} > {MNT}/kexec-flow-canary",
         )
         # efi_pstore may load switched off (its pstore_disable): switch it on,
