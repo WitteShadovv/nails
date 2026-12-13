@@ -37,6 +37,7 @@ let
           off = flow.off or false;
           expiry = flow.expiry or false;
           nvme = flow.nvme or false;
+          raid = if flow.raid or false then "${disks.raid}/raid.qcow2" else "";
           ssh_key = "${decoy.sshKey}";
           tools = {
             debugfs = "${pkgs.e2fsprogs}/bin/debugfs";

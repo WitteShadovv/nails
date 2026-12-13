@@ -78,3 +78,41 @@ class StackToolsTest(unittest.TestCase):
         for stack in ("luks2", "luks1", "plain", "tcrypt-hidden"):
             self.assertEqual(flow._mapping(stack), "volume", stack)
             self.assertEqual(flow._close(stack), "cryptsetup close volume", stack)
+
+
+class RaidDiskTest(unittest.TestCase):
+    """A `raid` cell's second decoy disk is read and attached."""
+
+    RAW = {
+        "cell": "c",
+        "qemu": "q",
+        "qemu_img": "qi",
+        "ovmf_code": "oc",
+        "ovmf_vars": "ov",
+        "disk": "d",
+        "layout": "l",
+        "stack": "luks2",
+        "traffic": False,
+        "tools": {},
+    }
+
+    def load(self, raw: dict[str, object]) -> Inputs:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "inputs.json"
+            path.write_text(json.dumps(raw), encoding="utf-8")
+            return Inputs.load(path)
+
+    def test_the_raid_image_is_read_and_defaults_to_none(self) -> None:
+        self.assertEqual(self.load(self.RAW).raid, "")
+        self.assertEqual(self.load(dict(self.RAW, raid="/r.qcow2")).raid, "/r.qcow2")
+
+    def test_the_raid_disk_is_a_virtio_drive_of_its_own(self) -> None:
+        inputs = self.load(self.RAW)
+        disk, vars_ = Path("/w/d.qcow2"), Path("/w/v.fd")
+        without = flow.start_command(inputs, disk, vars_, None, None)
+        self.assertNotIn("decoy-raid", without)
+        with_raid = flow.start_command(
+            inputs, disk, vars_, None, None, raid_disk=Path("/w/r.qcow2")
+        )
+        self.assertIn(f"file=/w/r.qcow2,if=none,id={flow.RAID}", with_raid)
+        self.assertIn(f"virtio-blk-pci,drive={flow.RAID},serial=decoy-raid", with_raid)

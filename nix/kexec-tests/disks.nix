@@ -323,7 +323,54 @@ let
             ${qemuImg} convert -q -f raw -O qcow2 disk.raw $out/disk.qcow2
           ''
       );
+  # A decoy disk of the flow cells marked `raid`: a GPT with an md member
+  # (a one-disk RAID 1, metadata 1.2) and an LVM physical volume (the group
+  # decoyvg, one volume), each holding an ext4 with the decoy's files, made
+  # in a build VM. The decoy assembles both at boot; the hidden session must
+  # write nothing to this disk.
+  raid = pkgs.vmTools.runInLinuxVM (
+    pkgs.runCommand "kexec-decoy-raid"
+      {
+        memSize = 1024;
+        nativeBuildInputs = [
+          pkgs.e2fsprogs
+          pkgs.lvm2
+          pkgs.mdadm
+          pkgs.util-linux
+        ];
+        preVM = ''
+          mkdir -p $out
+          diskImage=$out/raid.qcow2
+          ${qemuImg} create -q -f qcow2 $diskImage 256M
+        '';
+      }
+      ''
+        set -euo pipefail
+        export DM_DISABLE_UDEV=1 MDADM_NO_UDEV=1
+        /run/modprobe dm_mod
+        /run/modprobe raid1
+        mkdir -p /run/lvm /etc/lvm
+        printf 'label: gpt\nsize=100MiB\n,\n' | sfdisk --quiet /dev/vda
+        partx -u /dev/vda 2>/dev/null || :
+        test -b /dev/vda1 && test -b /dev/vda2
+        mdadm --create /dev/md0 --run --level=1 --raid-devices=1 --force \
+          --metadata=1.2 --name=decoy /dev/vda1
+        mke2fs -q -F -t ext4 -L decoy-md -d ${decoyFiles} /dev/md0
+        mdadm --stop /dev/md0
+        lvm pvcreate -q /dev/vda2
+        lvm vgcreate -q decoyvg /dev/vda2
+        lvm lvcreate -q -l 100%FREE -n data decoyvg
+        mke2fs -q -F -t ext4 -L decoy-lv -d ${decoyFiles} /dev/decoyvg/data
+        lvm vgchange -q -an decoyvg
+        sync
+      ''
+  );
 in
 {
-  inherit volume disk decoyFiles;
+  inherit
+    volume
+    disk
+    decoyFiles
+    raid
+    ;
 }

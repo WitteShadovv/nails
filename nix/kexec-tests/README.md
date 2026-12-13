@@ -163,6 +163,7 @@ entry's time from `stopping` to the hold passes 15 s (`session.BOUND`).
 | kexec-flow-s1 | LTS | as F1, run from an ssh login to the decoy itself; the shutdown takes no longer than 15 s from the reboot call to the kexec, the decoy's journal says nothing more of the login session than the control's but four named kinds of line (below), and the entry's holds the two lines the cell requires: logind's note of its reboot request and the SIGTERM the stop of its session's scope sends the guard (the control's must hold its own request note) |
 | kexec-flow-v1 | LTS | as F1 with a VeraCrypt hidden volume (a Serpent-AES cascade inside an AES outer volume), opened by `cryptsetup open --type tcrypt --veracrypt --tcrypt-hidden`: two crypt layers, the bottom one past the outer volume's data |
 | kexec-flow-v2 | LTS | as F1 with a VeraCrypt volume whose header key comes from Argon2id, opened and closed by VeraCrypt's own tool with the kernel's dm-crypt (`veracrypt --mount`, the mapping `veracrypt1`) |
+| kexec-flow-m1 | LTS | as F1 with a second decoy disk holding an md member (a one-disk RAID 1) and an LVM physical volume (`disks.nix`'s `raid`), which the decoy assembles and activates before both runs (the cell checks it): the hidden session writes nothing to that disk, judged by the window like every other drive |
 
 The power-off cell (`kexec-flow-p1`, marked `off` in `cells.json`) has no
 control, no hold, no hidden system and no cold boot: a root after a power-off
