@@ -180,7 +180,7 @@ fn a_malformed_or_overlong_request_ends_the_session() {
 
 #[test]
 fn a_request_with_a_bad_argument_is_refused_with_its_id() {
-    let bad = "{\"v\":1,\"id\":9,\"op\":{\"discard_plan\":{\"target\":\"home\"}}}\n";
+    let bad = "{\"v\":2,\"id\":9,\"op\":{\"discard_plan\":{\"target\":\"home\"}}}\n";
     let (end, frames, ran) = session(&format!("{}{bad}", hello_line()));
     assert_eq!(end, End::Refused);
     let Frame::Error { id, error } = frames.last().unwrap() else {

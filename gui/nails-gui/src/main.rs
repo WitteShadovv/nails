@@ -129,6 +129,12 @@ fn main() -> ExitCode {
             // pkexec starts before the window limits itself: under
             // no_new_privs execve ignores its set-user-ID bit, and it would
             // never become root.
+            // A file the desktop session could swap is never handed to
+            // pkexec: the person's password would run it as root.
+            if let Err(why) = launch::engine_trusted(&engine) {
+                eprintln!("The window could not open: {why}");
+                return ExitCode::FAILURE;
+            }
             let connect = Connect::pkexec(launch::find_pkexec(), &engine);
             (connect, Some(engine))
         }

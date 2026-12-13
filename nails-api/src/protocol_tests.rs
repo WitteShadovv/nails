@@ -105,6 +105,12 @@ fn every_operation_round_trips_through_its_line() {
             unset: vec!["nixos_flake".to_string()],
         }),
         Op::ConfigEditApply(Token { token: token() }),
+        Op::KexecPlan(KexecArgs::default()),
+        Op::KexecPlan(KexecArgs {
+            kernel: Some("6.12.30".to_string()),
+        }),
+        Op::KexecApply(Token { token: token() }),
+        Op::KexecCancel,
     ];
     for (id, op) in ops.into_iter().enumerate() {
         let request = Request {
@@ -135,12 +141,12 @@ fn op_name_on_the_wire(line: &str) -> String {
 
 #[test]
 fn the_wire_shapes_are_the_documented_ones() {
-    let status = decode(r#"{"v":1,"id":7,"op":"status"}"#).unwrap();
+    let status = decode(r#"{"v":2,"id":7,"op":"status"}"#).unwrap();
     assert_eq!(status.id, 7);
     assert_eq!(status.op, Op::Status);
-    let check = decode(r#"{"v":1,"id":8,"op":{"check":{}}}"#).unwrap();
+    let check = decode(r#"{"v":2,"id":8,"op":{"check":{}}}"#).unwrap();
     assert_eq!(check.op, Op::Check(CheckArgs::default()));
-    let plan = decode(r#"{"v":1,"id":9,"op":{"discard_plan":{"target":"/home"}}}"#).unwrap();
+    let plan = decode(r#"{"v":2,"id":9,"op":{"discard_plan":{"target":"/home"}}}"#).unwrap();
     assert_eq!(
         plan.op,
         Op::DiscardPlan(DiscardPlanArgs {
@@ -149,7 +155,7 @@ fn the_wire_shapes_are_the_documented_ones() {
         })
     );
     let edit = decode(
-        r#"{"v":1,"id":10,"op":{"config_edit_plan":{"set":[{"key":"sleep_policy.mode","value":"block"},{"key":"backend_watch.poll_interval_secs","value":3}]}}}"#,
+        r#"{"v":2,"id":10,"op":{"config_edit_plan":{"set":[{"key":"sleep_policy.mode","value":"block"},{"key":"backend_watch.poll_interval_secs","value":3}]}}}"#,
     )
     .unwrap();
     assert_eq!(
@@ -173,10 +179,10 @@ fn the_wire_shapes_are_the_documented_ones() {
 #[test]
 fn a_line_longer_than_the_limit_is_refused_before_it_is_parsed() {
     let padding = " ".repeat(MAX_LINE_BYTES);
-    let line = format!(r#"{{"v":1,"id":1,"op":"status"}}{padding}"#);
+    let line = format!(r#"{{"v":2,"id":1,"op":"status"}}{padding}"#);
     assert_eq!(code(&line), ErrorCode::TooLong);
     // At the limit exactly, trailing blanks are still one request.
-    let request = r#"{"v":1,"id":1,"op":"status"}"#;
+    let request = r#"{"v":2,"id":1,"op":"status"}"#;
     let fits = format!("{request}{}", " ".repeat(MAX_LINE_BYTES - request.len()));
     assert_eq!(fits.len(), MAX_LINE_BYTES);
     assert!(decode(&fits).is_ok());
@@ -187,7 +193,7 @@ fn a_line_longer_than_the_limit_is_refused_before_it_is_parsed() {
 #[test]
 fn the_line_limit_is_sixteen_kib() {
     assert_eq!(MAX_LINE_BYTES, 16_384);
-    let request = r#"{"v":1,"id":1,"op":"status"}"#;
+    let request = r#"{"v":2,"id":1,"op":"status"}"#;
     let at_the_limit = format!("{request}{}", " ".repeat(16_384 - request.len()));
     assert!(decode(&at_the_limit).is_ok());
     assert_eq!(code(&format!("{at_the_limit} ")), ErrorCode::TooLong);
@@ -208,35 +214,35 @@ fn anything_but_exactly_a_request_is_malformed() {
         "not json",
         "[]",
         "null",
-        r#"{"v":1,"id":1}"#,
-        r#"{"v":1,"op":"status"}"#,
+        r#"{"v":2,"id":1}"#,
+        r#"{"v":2,"op":"status"}"#,
         r#"{"id":1,"op":"status"}"#,
-        r#"{"v":1,"id":1,"op":"status","extra":true}"#,
-        r#"{"v":1,"id":1,"op":"reboot"}"#,
-        r#"{"v":1,"id":1,"op":{"check":{"force":true}}}"#,
-        r#"{"v":1,"id":1,"op":{"check":{},"status":null}}"#,
-        r#"{"v":1,"id":1,"id":2,"op":"status"}"#,
-        r#"{"v":1,"id":1,"op":{"discard_plan":{"target":"/a","target":"/b"}}}"#,
-        r#"{"v":1,"id":1,"op":{"discard_plan":{}}}"#,
-        r#"{"v":1,"id":-1,"op":"status"}"#,
-        r#"{"v":1,"id":1.5,"op":"status"}"#,
+        r#"{"v":2,"id":1,"op":"status","extra":true}"#,
+        r#"{"v":2,"id":1,"op":"reboot"}"#,
+        r#"{"v":2,"id":1,"op":{"check":{"force":true}}}"#,
+        r#"{"v":2,"id":1,"op":{"check":{},"status":null}}"#,
+        r#"{"v":2,"id":1,"id":2,"op":"status"}"#,
+        r#"{"v":2,"id":1,"op":{"discard_plan":{"target":"/a","target":"/b"}}}"#,
+        r#"{"v":2,"id":1,"op":{"discard_plan":{}}}"#,
+        r#"{"v":2,"id":-1,"op":"status"}"#,
+        r#"{"v":2,"id":1.5,"op":"status"}"#,
         r#"{"v":"1","id":1,"op":"status"}"#,
-        r#"{"v":1,"id":1,"op":{"check":{"overlay_only":"yes"}}}"#,
-        r#"{"v":1,"id":1,"op":{"hello":{"protocol":1}}}"#,
-        r#"{"v":1,"id":1,"op":"status"} {"v":1,"id":2,"op":"status"}"#,
+        r#"{"v":2,"id":1,"op":{"check":{"overlay_only":"yes"}}}"#,
+        r#"{"v":2,"id":1,"op":{"hello":{"protocol":1}}}"#,
+        r#"{"v":2,"id":1,"op":"status"} {"v":2,"id":2,"op":"status"}"#,
         // A configuration value of no type a key takes, or a change of
         // another shape.
-        r#"{"v":1,"id":1,"op":{"config_edit_plan":{"set":[{"key":"minimum_space_mb","value":1.5}]}}}"#,
-        r#"{"v":1,"id":1,"op":{"config_edit_plan":{"set":[{"key":"minimum_space_mb","value":-1}]}}}"#,
-        r#"{"v":1,"id":1,"op":{"config_edit_plan":{"set":[{"key":"nixos_flake","value":null}]}}}"#,
-        r#"{"v":1,"id":1,"op":{"config_edit_plan":{"set":[{"key":"persona","value":{"mode":"x"}}]}}}"#,
-        r#"{"v":1,"id":1,"op":{"config_edit_plan":{"set":[{"key":"persona.mask_inherited","value":[1]}]}}}"#,
-        r#"{"v":1,"id":1,"op":{"config_edit_plan":{"set":[{"key":"persona.mode"}]}}}"#,
-        r#"{"v":1,"id":1,"op":{"config_edit_plan":{"set":[{"key":"a","value":true,"why":1}]}}}"#,
-        r#"{"v":1,"id":1,"op":{"config_edit_plan":{"set":{"persona.mode":"fresh-home"}}}}"#,
-        r#"{"v":1,"id":1,"op":{"config_edit_plan":{"unset":"nixos_flake"}}}"#,
-        r#"{"v":1,"id":1,"op":{"config_edit_plan":{"unset":[],"unset":["a"]}}}"#,
-        r#"{"v":1,"id":1,"op":{"config_edit_plan":{"path":"/etc/nails.toml"}}}"#,
+        r#"{"v":2,"id":1,"op":{"config_edit_plan":{"set":[{"key":"minimum_space_mb","value":1.5}]}}}"#,
+        r#"{"v":2,"id":1,"op":{"config_edit_plan":{"set":[{"key":"minimum_space_mb","value":-1}]}}}"#,
+        r#"{"v":2,"id":1,"op":{"config_edit_plan":{"set":[{"key":"nixos_flake","value":null}]}}}"#,
+        r#"{"v":2,"id":1,"op":{"config_edit_plan":{"set":[{"key":"persona","value":{"mode":"x"}}]}}}"#,
+        r#"{"v":2,"id":1,"op":{"config_edit_plan":{"set":[{"key":"persona.mask_inherited","value":[1]}]}}}"#,
+        r#"{"v":2,"id":1,"op":{"config_edit_plan":{"set":[{"key":"persona.mode"}]}}}"#,
+        r#"{"v":2,"id":1,"op":{"config_edit_plan":{"set":[{"key":"a","value":true,"why":1}]}}}"#,
+        r#"{"v":2,"id":1,"op":{"config_edit_plan":{"set":{"persona.mode":"fresh-home"}}}}"#,
+        r#"{"v":2,"id":1,"op":{"config_edit_plan":{"unset":"nixos_flake"}}}"#,
+        r#"{"v":2,"id":1,"op":{"config_edit_plan":{"unset":[],"unset":["a"]}}}"#,
+        r#"{"v":2,"id":1,"op":{"config_edit_plan":{"path":"/etc/nails.toml"}}}"#,
     ] {
         assert_eq!(code(line), ErrorCode::Malformed, "{line}");
         assert_eq!(decode(line).unwrap_err().id, None, "{line}");
@@ -245,7 +251,7 @@ fn anything_but_exactly_a_request_is_malformed() {
 
 #[test]
 fn a_request_of_another_protocol_version_is_refused_with_its_id() {
-    let error = decode(r#"{"v":2,"id":5,"op":"status"}"#).unwrap_err();
+    let error = decode(r#"{"v":1,"id":5,"op":"status"}"#).unwrap_err();
     assert_eq!(error.id, Some(5));
     assert_eq!(error.error.code, ErrorCode::UnsupportedVersion);
 }
@@ -253,17 +259,17 @@ fn a_request_of_another_protocol_version_is_refused_with_its_id() {
 #[test]
 fn arguments_of_the_wrong_shape_are_refused_with_the_id() {
     let token_of =
-        |token: &str| format!(r#"{{"v":1,"id":3,"op":{{"discard_apply":{{"token":"{token}"}}}}}}"#);
+        |token: &str| format!(r#"{{"v":2,"id":3,"op":{{"discard_apply":{{"token":"{token}"}}}}}}"#);
     let lines = [
-        r#"{"v":1,"id":3,"op":{"discard_plan":{"target":"home"}}}"#.to_string(),
-        r#"{"v":1,"id":3,"op":{"discard_plan":{"target":""}}}"#.to_string(),
-        r#"{"v":1,"id":3,"op":{"discard_plan":{"target":"/home\u0000x"}}}"#.to_string(),
-        r#"{"v":1,"id":3,"op":{"check":{"nixos_flake":""}}}"#.to_string(),
-        r#"{"v":1,"id":3,"op":{"config_show":{"nixos_flake":"a\nb"}}}"#.to_string(),
-        r#"{"v":1,"id":3,"op":{"hello":{"protocol":1,"engine":""}}}"#.to_string(),
-        r#"{"v":1,"id":3,"op":{"hello":{"protocol":1,"engine":"0.3 rc"}}}"#.to_string(),
+        r#"{"v":2,"id":3,"op":{"discard_plan":{"target":"home"}}}"#.to_string(),
+        r#"{"v":2,"id":3,"op":{"discard_plan":{"target":""}}}"#.to_string(),
+        r#"{"v":2,"id":3,"op":{"discard_plan":{"target":"/home\u0000x"}}}"#.to_string(),
+        r#"{"v":2,"id":3,"op":{"check":{"nixos_flake":""}}}"#.to_string(),
+        r#"{"v":2,"id":3,"op":{"config_show":{"nixos_flake":"a\nb"}}}"#.to_string(),
+        r#"{"v":2,"id":3,"op":{"hello":{"protocol":1,"engine":""}}}"#.to_string(),
+        r#"{"v":2,"id":3,"op":{"hello":{"protocol":1,"engine":"0.3 rc"}}}"#.to_string(),
         format!(
-            r#"{{"v":1,"id":3,"op":{{"hello":{{"protocol":1,"engine":"{}"}}}}}}"#,
+            r#"{{"v":2,"id":3,"op":{{"hello":{{"protocol":1,"engine":"{}"}}}}}}"#,
             "9".repeat(MAX_ENGINE_BYTES + 1)
         ),
         token_of(&token()[1..]),
@@ -272,36 +278,36 @@ fn arguments_of_the_wrong_shape_are_refused_with_the_id() {
         token_of(&format!("{}g", &token()[1..])),
         // What the CLI refuses together, or one option without the one it
         // needs.
-        r#"{"v":1,"id":3,"op":{"check":{"overlay_only":true,"nixos_flake":"/f#h"}}}"#.to_string(),
-        r#"{"v":1,"id":3,"op":{"activate_plan":{"overlay_only":true,"nixos_flake":"/f#h"}}}"#
+        r#"{"v":2,"id":3,"op":{"check":{"overlay_only":true,"nixos_flake":"/f#h"}}}"#.to_string(),
+        r#"{"v":2,"id":3,"op":{"activate_plan":{"overlay_only":true,"nixos_flake":"/f#h"}}}"#
             .to_string(),
-        r#"{"v":1,"id":3,"op":{"activate_plan":{"nixos_flake":""}}}"#.to_string(),
-        r#"{"v":1,"id":3,"op":{"emergency":{"poweroff":true,"reboot":true}}}"#.to_string(),
-        r#"{"v":1,"id":3,"op":{"verify":{"offline":true}}}"#.to_string(),
-        r#"{"v":1,"id":3,"op":{"verify":{"root":"/mnt"}}}"#.to_string(),
-        r#"{"v":1,"id":3,"op":{"verify":{"offline":true,"root":"mnt"}}}"#.to_string(),
-        r#"{"v":1,"id":3,"op":{"verify":{"examiner":true}}}"#.to_string(),
-        r#"{"v":1,"id":3,"op":{"verify":{"offline":true,"root":"/m","disk":"/dev/sdb"}}}"#
+        r#"{"v":2,"id":3,"op":{"activate_plan":{"nixos_flake":""}}}"#.to_string(),
+        r#"{"v":2,"id":3,"op":{"emergency":{"poweroff":true,"reboot":true}}}"#.to_string(),
+        r#"{"v":2,"id":3,"op":{"verify":{"offline":true}}}"#.to_string(),
+        r#"{"v":2,"id":3,"op":{"verify":{"root":"/mnt"}}}"#.to_string(),
+        r#"{"v":2,"id":3,"op":{"verify":{"offline":true,"root":"mnt"}}}"#.to_string(),
+        r#"{"v":2,"id":3,"op":{"verify":{"examiner":true}}}"#.to_string(),
+        r#"{"v":2,"id":3,"op":{"verify":{"offline":true,"root":"/m","disk":"/dev/sdb"}}}"#
             .to_string(),
-        r#"{"v":1,"id":3,"op":{"rehearse_plant":{"user":""}}}"#.to_string(),
-        r#"{"v":1,"id":3,"op":{"rehearse_plant":{"user":"../root"}}}"#.to_string(),
-        r#"{"v":1,"id":3,"op":{"rehearse_plant":{"user":"a\u0007"}}}"#.to_string(),
+        r#"{"v":2,"id":3,"op":{"rehearse_plant":{"user":""}}}"#.to_string(),
+        r#"{"v":2,"id":3,"op":{"rehearse_plant":{"user":"../root"}}}"#.to_string(),
+        r#"{"v":2,"id":3,"op":{"rehearse_plant":{"user":"a\u0007"}}}"#.to_string(),
         format!(
-            r#"{{"v":1,"id":3,"op":{{"rehearse_plant":{{"user":"{}"}}}}}}"#,
+            r#"{{"v":2,"id":3,"op":{{"rehearse_plant":{{"user":"{}"}}}}}}"#,
             "a".repeat(MAX_USER_BYTES + 1)
         ),
-        r#"{"v":1,"id":3,"op":{"rehearse_scan":{"devices":["/dev/sda"],"offline":true,"images":["/i"]}}}"#
+        r#"{"v":2,"id":3,"op":{"rehearse_scan":{"devices":["/dev/sda"],"offline":true,"images":["/i"]}}}"#
             .to_string(),
-        r#"{"v":1,"id":3,"op":{"rehearse_scan":{"offline":true}}}"#.to_string(),
-        r#"{"v":1,"id":3,"op":{"rehearse_scan":{"images":["/i"]}}}"#.to_string(),
-        r#"{"v":1,"id":3,"op":{"rehearse_scan":{"token_file":"/t"}}}"#.to_string(),
-        r#"{"v":1,"id":3,"op":{"rehearse_scan":{"devices":["sda"]}}}"#.to_string(),
-        r#"{"v":1,"id":3,"op":{"rehearse_scan":{"offline":true,"images":["i.raw"]}}}"#
+        r#"{"v":2,"id":3,"op":{"rehearse_scan":{"offline":true}}}"#.to_string(),
+        r#"{"v":2,"id":3,"op":{"rehearse_scan":{"images":["/i"]}}}"#.to_string(),
+        r#"{"v":2,"id":3,"op":{"rehearse_scan":{"token_file":"/t"}}}"#.to_string(),
+        r#"{"v":2,"id":3,"op":{"rehearse_scan":{"devices":["sda"]}}}"#.to_string(),
+        r#"{"v":2,"id":3,"op":{"rehearse_scan":{"offline":true,"images":["i.raw"]}}}"#
             .to_string(),
-        r#"{"v":1,"id":3,"op":{"init_plan":{"path":"data"}}}"#.to_string(),
-        r#"{"v":1,"id":3,"op":{"init_plan":{"path":"/d","hardware_config":"hw.nix"}}}"#
+        r#"{"v":2,"id":3,"op":{"init_plan":{"path":"data"}}}"#.to_string(),
+        r#"{"v":2,"id":3,"op":{"init_plan":{"path":"/d","hardware_config":"hw.nix"}}}"#
             .to_string(),
-        r#"{"v":1,"id":3,"op":{"init_plan":{"path":"/d","hardware_config":"/h","no_hardware_config":true}}}"#
+        r#"{"v":2,"id":3,"op":{"init_plan":{"path":"/d","hardware_config":"/h","no_hardware_config":true}}}"#
             .to_string(),
         token_of("x").replace("discard_apply", "activate_apply"),
         token_of("x").replace("discard_apply", "deactivate_apply"),
@@ -309,38 +315,38 @@ fn arguments_of_the_wrong_shape_are_refused_with_the_id() {
         token_of("x").replace("discard_apply", "config_edit_apply"),
         // A configuration change that names no key, one twice, or a key or a
         // value of no shape a setting has.
-        r#"{"v":1,"id":3,"op":{"config_edit_plan":{}}}"#.to_string(),
-        r#"{"v":1,"id":3,"op":{"config_edit_plan":{"set":[],"unset":[]}}}"#.to_string(),
-        r#"{"v":1,"id":3,"op":{"config_edit_plan":{"set":[{"key":"persona.mode","value":"x"}],"unset":["persona.mode"]}}}"#
+        r#"{"v":2,"id":3,"op":{"config_edit_plan":{}}}"#.to_string(),
+        r#"{"v":2,"id":3,"op":{"config_edit_plan":{"set":[],"unset":[]}}}"#.to_string(),
+        r#"{"v":2,"id":3,"op":{"config_edit_plan":{"set":[{"key":"persona.mode","value":"x"}],"unset":["persona.mode"]}}}"#
             .to_string(),
-        r#"{"v":1,"id":3,"op":{"config_edit_plan":{"unset":["a","a"]}}}"#.to_string(),
-        r#"{"v":1,"id":3,"op":{"config_edit_plan":{"unset":["Persona.mode"]}}}"#.to_string(),
-        r#"{"v":1,"id":3,"op":{"config_edit_plan":{"unset":["a.b.c"]}}}"#.to_string(),
-        r#"{"v":1,"id":3,"op":{"config_edit_plan":{"unset":[".mode"]}}}"#.to_string(),
-        r#"{"v":1,"id":3,"op":{"config_edit_plan":{"unset":[""]}}}"#.to_string(),
-        r#"{"v":1,"id":3,"op":{"config_edit_plan":{"unset":["a b"]}}}"#.to_string(),
+        r#"{"v":2,"id":3,"op":{"config_edit_plan":{"unset":["a","a"]}}}"#.to_string(),
+        r#"{"v":2,"id":3,"op":{"config_edit_plan":{"unset":["Persona.mode"]}}}"#.to_string(),
+        r#"{"v":2,"id":3,"op":{"config_edit_plan":{"unset":["a.b.c"]}}}"#.to_string(),
+        r#"{"v":2,"id":3,"op":{"config_edit_plan":{"unset":[".mode"]}}}"#.to_string(),
+        r#"{"v":2,"id":3,"op":{"config_edit_plan":{"unset":[""]}}}"#.to_string(),
+        r#"{"v":2,"id":3,"op":{"config_edit_plan":{"unset":["a b"]}}}"#.to_string(),
         format!(
-            r#"{{"v":1,"id":3,"op":{{"config_edit_plan":{{"unset":["{}"]}}}}}}"#,
+            r#"{{"v":2,"id":3,"op":{{"config_edit_plan":{{"unset":["{}"]}}}}}}"#,
             "a".repeat(MAX_KEY_BYTES + 1)
         ),
         format!(
-            r#"{{"v":1,"id":3,"op":{{"config_edit_plan":{{"unset":[{}]}}}}}}"#,
+            r#"{{"v":2,"id":3,"op":{{"config_edit_plan":{{"unset":[{}]}}}}}}"#,
             (0..=MAX_SETTINGS)
                 .map(|n| format!("\"k{n}\""))
                 .collect::<Vec<_>>()
                 .join(",")
         ),
-        r#"{"v":1,"id":3,"op":{"config_edit_plan":{"set":[{"key":"nixos_flake","value":"/a\nb"}]}}}"#
+        r#"{"v":2,"id":3,"op":{"config_edit_plan":{"set":[{"key":"nixos_flake","value":"/a\nb"}]}}}"#
             .to_string(),
         format!(
-            r#"{{"v":1,"id":3,"op":{{"config_edit_plan":{{"set":[{{"key":"nixos_flake","value":"{}"}}]}}}}}}"#,
+            r#"{{"v":2,"id":3,"op":{{"config_edit_plan":{{"set":[{{"key":"nixos_flake","value":"{}"}}]}}}}}}"#,
             "a".repeat(MAX_SETTING_BYTES + 1)
         ),
         format!(
-            r#"{{"v":1,"id":3,"op":{{"config_edit_plan":{{"set":[{{"key":"persona.mask_inherited","value":[{}]}}]}}}}}}"#,
+            r#"{{"v":2,"id":3,"op":{{"config_edit_plan":{{"set":[{{"key":"persona.mask_inherited","value":[{}]}}]}}}}}}"#,
             vec!["\"x\""; MAX_LIST_ENTRIES + 1].join(",")
         ),
-        r#"{"v":1,"id":3,"op":{"config_edit_plan":{"set":[{"key":"persona.mask_inherited","value":["a\u0000"]}]}}}"#
+        r#"{"v":2,"id":3,"op":{"config_edit_plan":{"set":[{"key":"persona.mask_inherited","value":["a\u0000"]}]}}}"#
             .to_string(),
     ];
     for line in &lines {
@@ -357,38 +363,38 @@ fn arguments_of_the_wrong_shape_are_refused_with_the_id() {
 #[test]
 fn arguments_of_the_right_shape_are_accepted() {
     for line in [
-        r#"{"v":1,"id":3,"op":{"activate_plan":{}}}"#.to_string(),
-        r#"{"v":1,"id":3,"op":{"activate_plan":{"nixos_flake":"/f#h"}}}"#.to_string(),
-        r#"{"v":1,"id":3,"op":{"deactivate_plan":{}}}"#.to_string(),
-        r#"{"v":1,"id":3,"op":{"emergency":{}}}"#.to_string(),
-        r#"{"v":1,"id":3,"op":{"emergency":{"poweroff":true}}}"#.to_string(),
-        r#"{"v":1,"id":3,"op":{"verify":{}}}"#.to_string(),
-        r#"{"v":1,"id":3,"op":{"verify":{"deep":true}}}"#.to_string(),
-        r#"{"v":1,"id":3,"op":{"verify":{"offline":true,"root":"/m","examiner":true}}}"#
+        r#"{"v":2,"id":3,"op":{"activate_plan":{}}}"#.to_string(),
+        r#"{"v":2,"id":3,"op":{"activate_plan":{"nixos_flake":"/f#h"}}}"#.to_string(),
+        r#"{"v":2,"id":3,"op":{"deactivate_plan":{}}}"#.to_string(),
+        r#"{"v":2,"id":3,"op":{"emergency":{}}}"#.to_string(),
+        r#"{"v":2,"id":3,"op":{"emergency":{"poweroff":true}}}"#.to_string(),
+        r#"{"v":2,"id":3,"op":{"verify":{}}}"#.to_string(),
+        r#"{"v":2,"id":3,"op":{"verify":{"deep":true}}}"#.to_string(),
+        r#"{"v":2,"id":3,"op":{"verify":{"offline":true,"root":"/m","examiner":true}}}"#
             .to_string(),
-        r#"{"v":1,"id":3,"op":{"rehearse_plant":{}}}"#.to_string(),
+        r#"{"v":2,"id":3,"op":{"rehearse_plant":{}}}"#.to_string(),
         format!(
-            r#"{{"v":1,"id":3,"op":{{"rehearse_plant":{{"user":"{}"}}}}}}"#,
+            r#"{{"v":2,"id":3,"op":{{"rehearse_plant":{{"user":"{}"}}}}}}"#,
             "a".repeat(MAX_USER_BYTES)
         ),
-        r#"{"v":1,"id":3,"op":{"rehearse_scan":{}}}"#.to_string(),
-        r#"{"v":1,"id":3,"op":{"rehearse_scan":{"devices":["/dev/sda","/dev/sdb"]}}}"#.to_string(),
-        r#"{"v":1,"id":3,"op":{"init_plan":{"path":"/mnt/data","no_hardware_config":true}}}"#
+        r#"{"v":2,"id":3,"op":{"rehearse_scan":{}}}"#.to_string(),
+        r#"{"v":2,"id":3,"op":{"rehearse_scan":{"devices":["/dev/sda","/dev/sdb"]}}}"#.to_string(),
+        r#"{"v":2,"id":3,"op":{"init_plan":{"path":"/mnt/data","no_hardware_config":true}}}"#
             .to_string(),
-        r#"{"v":1,"id":3,"op":"recover"}"#.to_string(),
-        r#"{"v":1,"id":3,"op":"rehearse_status"}"#.to_string(),
-        r#"{"v":1,"id":3,"op":"rehearse_reset"}"#.to_string(),
-        r#"{"v":1,"id":3,"op":{"config_edit_plan":{"unset":["nixos_flake","persona.mode"]}}}"#
+        r#"{"v":2,"id":3,"op":"recover"}"#.to_string(),
+        r#"{"v":2,"id":3,"op":"rehearse_status"}"#.to_string(),
+        r#"{"v":2,"id":3,"op":"rehearse_reset"}"#.to_string(),
+        r#"{"v":2,"id":3,"op":{"config_edit_plan":{"unset":["nixos_flake","persona.mode"]}}}"#
             .to_string(),
-        r#"{"v":1,"id":3,"op":{"config_edit_plan":{"set":[{"key":"persona.mask_inherited","value":[]}]}}}"#
+        r#"{"v":2,"id":3,"op":{"config_edit_plan":{"set":[{"key":"persona.mask_inherited","value":[]}]}}}"#
             .to_string(),
         format!(
-            r#"{{"v":1,"id":3,"op":{{"config_edit_plan":{{"set":[{{"key":"{}","value":"{}"}}]}}}}}}"#,
+            r#"{{"v":2,"id":3,"op":{{"config_edit_plan":{{"set":[{{"key":"{}","value":"{}"}}]}}}}}}"#,
             "a".repeat(MAX_KEY_BYTES),
             "b".repeat(MAX_SETTING_BYTES)
         ),
         // Which keys exist, and what each takes, is the engine's to judge.
-        r#"{"v":1,"id":3,"op":{"config_edit_plan":{"set":[{"key":"bogus","value":1}]}}}"#
+        r#"{"v":2,"id":3,"op":{"config_edit_plan":{"set":[{"key":"bogus","value":1}]}}}"#
             .to_string(),
     ] {
         assert!(decode(&line).is_ok(), "{line}");
@@ -405,6 +411,7 @@ fn only_an_apply_carries_a_token() {
         Op::DeactivateApply(token.clone()),
         Op::InitApply(token.clone()),
         Op::ConfigEditApply(token.clone()),
+        Op::KexecApply(token.clone()),
     ] {
         assert_eq!(op.apply_token(), Some(token.token.as_str()), "{op:?}");
     }
@@ -413,6 +420,8 @@ fn only_an_apply_carries_a_token() {
         Op::Recover,
         Op::DeactivatePlan(DeactivateArgs::default()),
         Op::Emergency(EmergencyArgs::default()),
+        Op::KexecPlan(KexecArgs::default()),
+        Op::KexecCancel,
     ] {
         assert_eq!(op.apply_token(), None, "{op:?}");
     }
@@ -539,4 +548,30 @@ fn plans_carry_advisories_and_the_reason_a_return_powers_off() {
             "what": "x", "certain": false, "more": 1}))
         .is_err()
     );
+}
+
+/// `--kernel` takes a release, never an option, a path or a control
+/// character.
+#[test]
+fn a_kexec_plan_takes_only_a_kernel_release() {
+    let plan = |kernel: &str| {
+        validate(&Op::KexecPlan(KexecArgs {
+            kernel: Some(kernel.to_string()),
+        }))
+    };
+    assert_eq!(plan("6.12.30-1-lts"), Ok(()));
+    assert_eq!(validate(&Op::KexecPlan(KexecArgs::default())), Ok(()));
+    let long = "6".repeat(256);
+    for refused in [
+        "",
+        "--cancel",
+        "-x",
+        "../6.12",
+        "6.12\n",
+        "6 12",
+        long.as_str(),
+    ] {
+        assert!(plan(refused).is_err(), "{refused:?} passed");
+    }
+    assert!(plan(&"6".repeat(255)).is_ok());
 }

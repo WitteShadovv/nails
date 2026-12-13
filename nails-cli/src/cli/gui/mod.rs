@@ -121,6 +121,7 @@ fn open(env: &RuntimeEnv, options: HelperOptions<'_>) -> Result<Opened, Refusal>
     let operator = operator(env, &engine)?;
     gate::admit(env, options.config, &engine)?;
     let program = window_program(&engine)?;
+    let helper = trusted_files(&engine, &program, trust_waived(env))?;
     let runtime = runtime_dir::find(env, &operator)?;
     let own_dir = runtime_dir::make_own_dir(&runtime, &operator)?;
     let window = spawn::Window {
@@ -132,7 +133,7 @@ fn open(env: &RuntimeEnv, options: HelperOptions<'_>) -> Result<Opened, Refusal>
         vars: nails_api::window_env::vars(env.inherited.iter(), &runtime, &own_dir),
     };
     let (helper_pid, window_pid) =
-        spawn::start(&engine, &helper_args(options), window).map_err(|error| {
+        spawn::start(helper, &helper_args(options), window).map_err(|error| {
             Refusal::new(
                 ExitStatus::Failed,
                 "launch_failed",
@@ -188,6 +189,56 @@ pub(crate) fn hidden_launcher(engine: &Path) -> Option<nails_core::session::Wind
         engine: engine.to_path_buf(),
         window,
     })
+}
+
+/// The command that starts the helper from `engine`, once `engine` and the
+/// window's `program` are judged ([`crate::cli::trust`]): root owns each of
+/// them and every directory above them, and nobody else can write any of
+/// them. The helper runs as root, and the window holds its pipe, so a file
+/// the desktop session could swap would hand that session root. The helper
+/// runs from the engine's open file; the window drops to the operator before
+/// its exec and starts by its path. `waived` (a test build's hook alone)
+/// skips both judgements, as the test files are no root's.
+fn trusted_files(engine: &Path, program: &Path, waived: bool) -> Result<Helper, Refusal> {
+    if waived {
+        return Ok(Helper::Path(std::process::Command::new(engine)));
+    }
+    let untrusted = |why: String| {
+        Refusal::new(
+            ExitStatus::Failed,
+            "untrusted_file",
+            format!("The window does not open: {why}."),
+        )
+    };
+    let engine = std::fs::canonicalize(engine)
+        .map_err(|e| untrusted(format!("{} cannot be read: {e}", engine.display())))?;
+    let program = std::fs::canonicalize(program)
+        .map_err(|e| untrusted(format!("{} cannot be read: {e}", program.display())))?;
+    let helper = crate::cli::trust::Trusted::open(&engine, 0).map_err(untrusted)?;
+    crate::cli::trust::Trusted::open(&program, 0).map_err(untrusted)?;
+    Ok(Helper::Judged(helper.into_command()))
+}
+
+/// How the helper starts: from the engine's judged open file, which the
+/// [`crate::cli::trust::Launch`] keeps open until it started, or by path
+/// in a test build that waived the judgement.
+#[derive(Debug)]
+pub(super) enum Helper {
+    Judged(crate::cli::trust::Launch),
+    Path(std::process::Command),
+}
+
+/// A test build may waive the judgement of the files, which no test's are
+/// root's.
+#[cfg(feature = "test-hooks")]
+fn trust_waived(env: &RuntimeEnv) -> bool {
+    env.test_hooks.admit_window.is_some()
+}
+
+#[cfg(not(feature = "test-hooks"))]
+#[inline]
+fn trust_waived(_env: &RuntimeEnv) -> bool {
+    false
 }
 
 /// The window's program beside `engine`, which must be a file.

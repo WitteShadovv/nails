@@ -13,6 +13,7 @@ pub(crate) mod interrupt;
 pub mod logging;
 pub mod main_guard;
 pub mod output;
+pub(crate) mod trust;
 
 // Re-export main types for convenience
 pub use args::{Cli, Commands, ConfigCommand, GlobalArgs};

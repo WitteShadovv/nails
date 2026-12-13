@@ -13,6 +13,20 @@ of this changelog for that version becomes the release notes word for word, and
 
 ## [Unreleased]
 
+### Upgrade notes
+
+- `nails gui` and the window run the engine, the window's program and `nails-kexec` only when root
+  owns each of them and every directory above it, and neither group nor others can write any of
+  them; otherwise they refuse (`untrusted_file`) and name the lines that fix it. Files put in place
+  with `sudo install -m0755`, as the README shows, on a volume whose filesystem root is root's
+  (`mkfs` makes it so) already pass. On a volume whose root belongs to your account, run
+  `sudo chown root:root /mnt/data && sudo chmod go-w /mnt/data` once, with your mount point.
+  A file the refusal names is replaced by a root-owned copy (the line it names, `sudo install`
+  then `mv`), not changed with `chown`: a program that held the old file open for writing would keep
+  writing to it.
+- The window and its helper speak protocol 2; a window and a helper of different builds do not
+  talk.
+
 ## [0.4.0-rc.1] - 2026-12-11
 
 ### Upgrade notes

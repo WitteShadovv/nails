@@ -110,11 +110,11 @@ const FINISHES: [(Finish, &str); 2] = [
     // The bytes the VM test `session-window-emergency` sends the real helper.
     (
         Finish::PowerOff,
-        "{\"v\":1,\"id\":0,\"op\":{\"emergency\":{\"poweroff\":true,\"reboot\":false}}}\n",
+        "{\"v\":2,\"id\":0,\"op\":{\"emergency\":{\"poweroff\":true,\"reboot\":false}}}\n",
     ),
     (
         Finish::Reboot,
-        "{\"v\":1,\"id\":0,\"op\":{\"emergency\":{\"poweroff\":false,\"reboot\":true}}}\n",
+        "{\"v\":2,\"id\":0,\"op\":{\"emergency\":{\"poweroff\":false,\"reboot\":true}}}\n",
     ),
 ];
 

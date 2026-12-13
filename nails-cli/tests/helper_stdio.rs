@@ -308,7 +308,7 @@ fn a_window_of_another_release_gets_no_operation() {
 fn a_malformed_request_ends_the_session() {
     let (_dir, config) = scratch_config();
     let mut helper = Helper::greeted(&config);
-    helper.send_line(r#"{"v":1,"id":2,"op":"reboot"}"#);
+    helper.send_line(r#"{"v":2,"id":2,"op":"reboot"}"#);
     match helper.frame() {
         Some(Frame::Error { id: None, error }) => assert_eq!(error.code, ErrorCode::Malformed),
         other => panic!("{other:?}"),

@@ -29,7 +29,7 @@ use std::ffi::OsString;
 use std::os::fd::OwnedFd;
 use std::os::unix::net::UnixStream;
 use std::os::unix::process::CommandExt;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::{Command, Stdio};
 
 use nails_core::process::run::{Account, drop_before_exec, leave_session_before_exec};
@@ -49,8 +49,35 @@ pub(super) struct Window {
 /// operator `operator_uid` with `NAILS_TARGET_UID`, without `PKEXEC_UID`.
 /// sudo's and doas's variables stay, so a `verify` through the helper knows
 /// the account that ran sudo as the CLI's does.
-fn helper_command(engine: &Path, helper_args: &[OsString], operator_uid: u32) -> Command {
-    let mut command = Command::new(engine);
+/// Start the helper from `engine` with `streams` as its input and output.
+/// A judged engine's descriptor stays open until the helper started, since
+/// the helper runs from it.
+fn spawn_helper(
+    engine: super::Helper,
+    helper_args: &[OsString],
+    operator_uid: u32,
+    streams: (Stdio, Stdio),
+) -> std::io::Result<std::process::Child> {
+    let (engine, _running_from) = match engine {
+        super::Helper::Judged(launch) => {
+            let (command, fd) = launch.into_parts();
+            (command, Some(fd))
+        }
+        super::Helper::Path(command) => (command, None),
+    };
+    let mut command = helper_command(engine, helper_args, operator_uid);
+    command
+        .stdin(streams.0)
+        .stdout(streams.1)
+        .stderr(Stdio::null());
+    leave_session_before_exec(&mut command);
+    let helper = command.spawn();
+    // The launcher's copies of the helper's end go with the command.
+    drop(command);
+    helper
+}
+
+fn helper_command(mut command: Command, helper_args: &[OsString], operator_uid: u32) -> Command {
     command
         .env_remove(nails_core::target_user::ENV_PKEXEC_UID)
         .env(
@@ -67,22 +94,14 @@ fn helper_command(engine: &Path, helper_args: &[OsString], operator_uid: u32) ->
 /// when one of them ends the other reads the end of its pipe: a window that
 /// fails to start leaves a helper that ends at once.
 pub(super) fn start(
-    engine: &Path,
+    engine: super::Helper,
     helper_args: &[OsString],
     window: Window,
 ) -> std::io::Result<(u32, u32)> {
     let (helper_end, window_end) = UnixStream::pair()?;
-
-    let mut command = helper_command(engine, helper_args, window.account.uid);
-    command
-        .stdin(Stdio::from(OwnedFd::from(helper_end.try_clone()?)))
-        .stdout(Stdio::from(OwnedFd::from(helper_end)))
-        .stderr(Stdio::null());
-    leave_session_before_exec(&mut command);
-    let helper = command.spawn();
-    // The launcher's copies of the helper's end go with the command.
-    drop(command);
-    let helper = helper?;
+    let stdin = Stdio::from(OwnedFd::from(helper_end.try_clone()?));
+    let stdout = Stdio::from(OwnedFd::from(helper_end));
+    let helper = spawn_helper(engine, helper_args, window.account.uid, (stdin, stdout))?;
 
     let mut child = Command::new(&window.program);
     child
@@ -105,6 +124,24 @@ pub(super) fn start(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    use std::path::Path;
+
+    /// The launcher's helper starts from the judged engine's open file, which
+    /// stays open until it started: here a shell stands in for the engine.
+    #[test]
+    fn the_helper_starts_from_the_judged_engines_open_file() {
+        let launch = crate::cli::trust::Trusted::unjudged(Path::new("/bin/sh")).into_command();
+        let args = ["-c", "exit 7"].map(OsString::from);
+        let mut helper = spawn_helper(
+            crate::cli::gui::Helper::Judged(launch),
+            &args,
+            1000,
+            (Stdio::null(), Stdio::null()),
+        )
+        .expect("the helper started");
+        assert_eq!(helper.wait().expect("it ended").code(), Some(7));
+    }
     use std::ffi::OsStr;
 
     /// The helper names the operator the launcher resolved, and does not get
@@ -113,7 +150,7 @@ mod tests {
     #[test]
     fn the_helper_learns_the_operator_from_the_launcher_alone() {
         let args = ["--config", "/mnt/config/nails.toml", "helper", "--stdio"].map(OsString::from);
-        let command = helper_command(Path::new("/mnt/nails"), &args, 1000);
+        let command = helper_command(Command::new("/mnt/nails"), &args, 1000);
         let envs: Vec<(&OsStr, Option<&OsStr>)> = command.get_envs().collect();
         assert!(
             envs.contains(&(OsStr::new("NAILS_TARGET_UID"), Some(OsStr::new("1000")))),
@@ -135,6 +172,6 @@ mod tests {
             command.get_args().collect::<Vec<_>>(),
             args.iter().map(OsString::as_os_str).collect::<Vec<_>>()
         );
-        assert_eq!(command.get_current_dir(), Some(Path::new("/")));
+        assert_eq!(command.get_current_dir(), Some(std::path::Path::new("/")));
     }
 }

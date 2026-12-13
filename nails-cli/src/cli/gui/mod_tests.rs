@@ -408,3 +408,27 @@ fn the_hand_over_follows_no_link() {
     assert!(runtime_dir::hand_over(&link, &me).is_err());
     assert!(runtime_dir::hand_over(&target, &me).is_ok());
 }
+
+/// Files the desktop session could swap never start: the engine and the
+/// window's program are judged before anything starts, and only a test
+/// build's hook waives that.
+#[test]
+fn an_engine_or_window_root_does_not_own_refuses() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let engine = dir.path().join("nails");
+    let program = dir.path().join("session");
+    for file in [&engine, &program] {
+        std::fs::write(file, b"").unwrap();
+        std::fs::set_permissions(file, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let refusal = trusted_files(&engine, &program, false).unwrap_err();
+    assert_eq!(refusal.body.code, "untrusted_file");
+    assert_eq!(refusal.status, ExitStatus::Failed);
+    let missing = dir.path().join("absent");
+    assert!(trusted_files(&missing, &program, false).is_err());
+    let Ok(Helper::Path(waived)) = trusted_files(&engine, &program, true) else {
+        panic!("a waived judgement starts the engine by its path");
+    };
+    assert_eq!(waived.get_program(), engine.as_os_str());
+}

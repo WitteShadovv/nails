@@ -323,3 +323,38 @@ pub struct InitPlanData {
     /// The token the apply request carries back.
     pub token: String,
 }
+
+/// The arguments of `nails-kexec activate`, which the helper runs from the
+/// file `nails-kexec` beside the engine.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct KexecArgs {
+    /// `--kernel <release>`: the kernel release to enter.
+    #[serde(default)]
+    pub kernel: Option<String>,
+}
+
+/// What the plan half of a kexec entry answers: `nails-kexec activate` ran up
+/// to its question and waits for the answer, which only the apply carrying
+/// `token` gives.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct KexecPlanData {
+    /// Every line it printed before the question, in order.
+    pub lines: Vec<String>,
+    /// The question, as it asked it.
+    pub question: String,
+    /// The token the apply request carries back.
+    pub token: String,
+}
+
+/// How a run of `nails-kexec` ended: its lines and its exit code (`None` when
+/// a signal ended it). Only a code of 0 passed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct KexecRunData {
+    /// Every line it printed, in order (also streamed as they came).
+    pub lines: Vec<String>,
+    /// Its exit code.
+    pub code: Option<i32>,
+}
