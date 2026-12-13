@@ -11,7 +11,9 @@ volume over the whole second disk, puts both programs on it and runs:
 2. a probe unit in the clone only (enabled in the clone's ``/etc``), which
    prints ``PROBE`` lines on the serial port once the hidden system is up
    and then powers off;
-3. ``activate`` in a scope of its own, answered ``yes``.
+3. ``activate`` in a scope of its own, answered ``yes``, once the seed
+   disc is taken out of its drive (QMP; ``activate`` refuses a drive that
+   holds a disc) and the guest sees the drive empty.
 
 The cell passes when the hidden system reaches ``running`` with no failed
 unit, its root on the device-mapper device of the second disk, the decoy's
@@ -180,6 +182,8 @@ class VM:
             "chardev:s0",
             "-display",
             "none",
+            "-qmp",
+            f"unix:{self.work / 'qmp.sock'},server=on,wait=off",
             "-netdev",
             f"user,id=n0,hostfwd=tcp:127.0.0.1:{self.port}-:22",
             "-device",
@@ -191,7 +195,7 @@ class VM:
             "-drive",
             f"file={self.seed},if=none,id=cd,media=cdrom,readonly=on",
             "-device",
-            "ide-cd,drive=cd,bus=ide.2",
+            "ide-cd,drive=cd,bus=ide.2,id=seed",
             "-drive",
             f"file={self.disk0},if=none,id=d0,format=qcow2,discard=unmap",
             "-device",
@@ -301,6 +305,60 @@ class VM:
             return None
 
 
+class Qmp:
+    """QEMU's monitor protocol on a Unix socket: one command at a time."""
+
+    def __init__(self, path: Path) -> None:
+        self.sock = socket.socket(socket.AF_UNIX)
+        for _ in range(200):
+            try:
+                self.sock.connect(str(path))
+                break
+            except OSError:
+                time.sleep(0.05)
+        self.file = self.sock.makefile("rw", encoding="utf-8")
+        self.lock = threading.Lock()
+        self.file.readline()  # the greeting
+        self.call("qmp_capabilities")
+
+    def call(self, command: str, **arguments: object) -> object:
+        message: dict[str, object] = {"execute": command}
+        if arguments:
+            message["arguments"] = arguments
+        with self.lock:
+            try:
+                self.file.write(json.dumps(message) + "\n")
+                self.file.flush()
+                while line := self.file.readline():
+                    reply = json.loads(line)
+                    if "return" in reply:
+                        return reply["return"]
+                    if "error" in reply:
+                        raise CellFailed(f"QMP {command}: {reply['error']}")
+            except OSError as e:
+                raise CellFailed(f"QMP {command}: {e}") from e
+        raise CellFailed(f"QMP {command}: no reply")
+
+
+#: A drive with no disc, as ``CDROM_DRIVE_STATUS`` (0x5326) on the guest's
+#: ``/dev/sr0`` answers: ``CDS_NO_DISC``, the only answer ``activate`` takes.
+NO_DISC = (
+    "for i in $(seq 40); do python3 -c 'import fcntl, os, sys; "
+    'fd = os.open("/dev/sr0", os.O_RDONLY | os.O_NONBLOCK); '
+    "sys.exit(fcntl.ioctl(fd, 0x5326, 0x7FFFFFFF) != 1)' && exit 0; "
+    "sleep 0.5; done; exit 1"
+)
+
+
+def eject_seed(vm: VM, qmp: Qmp) -> None:
+    """Take the cloud-init seed out of its drive and close the empty tray
+    (a guest eject would only open it, with the disc still in), then make
+    sure the guest sees no disc."""
+    qmp.call("eject", id="seed", force=True)
+    qmp.call("blockdev-close-tray", id="seed")
+    vm.must(NO_DISC)
+
+
 class CellFailed(Exception):
     """The cell failed, and why."""
 
@@ -355,6 +413,7 @@ def cell(name: str, bins: Path, work: Path) -> None:
     )
     vm = VM(work, image)
     vm.start()
+    qmp = Qmp(work / "qmp.sock")
     vm.wait_ssh(900)
     vm.must("cloud-init status --wait || true", 1200)
     vm.must(
@@ -415,6 +474,7 @@ def cell(name: str, bins: Path, work: Path) -> None:
         f"touch {MNT}/etc/cell-marker; sync",
         stdin=UNIT,
     )
+    eject_seed(vm, qmp)
     started = len(vm.lines)
     vm.ssh(
         "nohup sh -c 'echo yes | systemd-run --scope --quiet "
