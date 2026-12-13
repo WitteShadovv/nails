@@ -3,10 +3,10 @@
 from __future__ import annotations
 
 import os
+import resource
 import shutil
 import subprocess
 import tempfile
-import time
 import unittest
 from pathlib import Path
 
@@ -164,14 +164,19 @@ class CheckLineCountTest(unittest.TestCase):
                 self.assertEqual(result.returncode, 1, result.stderr)
                 self.assertEqual(result.stdout, expected)
 
-    def test_repository_passes_in_under_a_second(self) -> None:
-        start = time.monotonic()
+    def test_repository_passes_in_little_cpu_time(self) -> None:
+        # CPU time of the child processes, not wall time: a loaded machine
+        # stretches wall time at random, while an accidental quadratic or very
+        # slow implementation still burns CPU. The check normally needs well
+        # under 1 s of CPU, so 5 s leaves a wide margin.
+        before = resource.getrusage(resource.RUSAGE_CHILDREN)
         result = subprocess.run(
             ["bash", str(SCRIPT)], capture_output=True, text=True, check=False
         )
-        elapsed = time.monotonic() - start
+        after = resource.getrusage(resource.RUSAGE_CHILDREN)
+        cpu = (after.ru_utime - before.ru_utime) + (after.ru_stime - before.ru_stime)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertLess(elapsed, 1.0)
+        self.assertLess(cpu, 5.0)
 
 
 if __name__ == "__main__":
