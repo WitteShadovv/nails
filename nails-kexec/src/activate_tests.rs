@@ -869,3 +869,23 @@ fn the_firmware_is_judged_before_the_question_and_the_close() {
     assert!(at("firmware::check(") < at("confirm(&cmdline"));
     assert!(at("firmware::check(") < at("close::close("));
 }
+
+/// A clone's kernel whose configuration would not start the lockdown module
+/// is refused on a decoy not in lockdown, and only there and only for a
+/// clone: under lockdown the running kernel boots, and a Nix profile boots
+/// without the word.
+#[test]
+fn a_clone_kernel_without_the_lockdown_module_is_refused_early() {
+    let volume = debian(RELEASE, Some(&format!("{RELEASE} (dk@debian.org) {UTS}")));
+    let config = volume.path().join(format!("boot/config-{RELEASE}"));
+    std::fs::write(&config, "# CONFIG_SECURITY_LOCKDOWN_LSM is not set\n").expect("write");
+    let (k, start, _) = pick(&opened(&volume), false, None, |_| unreachable!()).expect("picked");
+    let root = opened(&volume);
+    let refused = clone_lockdown(root.as_fd(), &k, &start, false).err().map(|r| r.id);
+    assert_eq!(refused, Some("kernel-lockdown-lsm"));
+    assert!(clone_lockdown(root.as_fd(), &k, &start, true).is_ok());
+    assert!(clone_lockdown(root.as_fd(), &k, kernel::PROFILE_INIT, false).is_ok());
+    std::fs::write(&config, "CONFIG_SECURITY_LOCKDOWN_LSM=y\nCONFIG_LSM=\"lockdown,yama\"\n")
+        .expect("write");
+    assert!(clone_lockdown(root.as_fd(), &k, &start, false).is_ok());
+}

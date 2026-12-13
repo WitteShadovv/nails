@@ -24,9 +24,11 @@
 //!      event log (refused unless accepted for that drive);
 //!   5. the kernel of the volume's system (under lockdown the decoy's own
 //!      running kernel, read through a detached `noatime` view), its init
-//!      (the Nix profile's, or systemd), the volume's nails-init and power-off
-//!      hook (executable copies of the nails-init it boots), and the modules
-//!      it needs, the hardware clock's driver first, which that kernel must have;
+//!      (the Nix profile's, or systemd), for a clone a kernel whose own
+//!      configuration, if the volume has one, starts the lockdown module, the
+//!      volume's nails-init and power-off hook (executable copies of the
+//!      nails-init it boots), and the modules it needs, the hardware clock's
+//!      driver first, which that kernel must have;
 //!   6. the RAM disk with `nails-init` and the modules, in a memory file;
 //!   7. a trial load of the kernel, and every other refusal it can know, while
 //!      the volume is still open; the start settings it will not carry are
@@ -78,6 +80,7 @@ pub mod finish;
 pub mod firmware;
 pub mod guard;
 pub mod init_nixos;
+pub mod kconfig;
 pub mod power;
 pub mod selinux;
 pub mod volume;

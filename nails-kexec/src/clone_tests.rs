@@ -722,3 +722,31 @@ fn look_tells_kinds_modes_and_devices_without_following_by_default() {
     assert!(look(dir.path(), false).expect("look").dir);
     assert!(look(&dir.path().join("missing"), false).is_err());
 }
+
+/// Arch keeps its package database in `/var/lib/pacman`, GDM's state in
+/// `gdm` (not Debian's `gdm3`), iwd's Wi-Fi networks and dhcpcd's DUID: the
+/// copy keeps them, or the hidden system would lose them.
+#[test]
+fn an_arch_copy_keeps_pacman_s_database() {
+    use Kind::Dir;
+    let arch = entries(&[
+        ("dhcpcd", Dir),
+        ("gdm", Dir),
+        ("iwd", Dir),
+        ("machines", Dir),
+        ("pacman", Dir),
+        ("systemd", Dir),
+    ]);
+    let plan = plan(&debian_root(), &var(), &arch, &[]);
+    let want = [
+        "boot",
+        "etc",
+        "usr",
+        "var/lib/dhcpcd",
+        "var/lib/gdm",
+        "var/lib/iwd",
+        "var/lib/pacman",
+        "var/lib/systemd",
+    ];
+    assert_eq!(plan.trees, want);
+}

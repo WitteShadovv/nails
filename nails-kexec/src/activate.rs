@@ -127,6 +127,23 @@ pub fn pick(
     }
 }
 
+/// A clone (an init that is not a Nix profile's) boots with
+/// `lockdown=integrity`: on a decoy not in lockdown, refuse early a volume
+/// kernel whose configuration says the module would not run
+/// ([`crate::kconfig`]). Under lockdown the running kernel boots, and
+/// it has the module. nails-init checks the mode itself in the session.
+pub fn clone_lockdown(
+    root: rustix::fd::BorrowedFd<'_>,
+    k: &kernel::Kernel,
+    start: &str,
+    locked: bool,
+) -> Result<(), Refusal> {
+    if !locked && nails_fence::cmdline::locks_down(start) {
+        crate::kconfig::check(root, k)?;
+    }
+    Ok(())
+}
+
 /// Whether securityfs is mounted at `/sys/kernel/security`.
 fn securityfs() -> bool {
     securityfs_at(Path::new("/sys/kernel/security"))
@@ -709,6 +726,7 @@ fn enter(origin: &Path, wanted: Option<&str>) -> Result<Ended, Refusal> {
     let lockdown = read_opt("/sys/kernel/security/lockdown")?;
     let locked = kernel::lockdown_on(lockdown.as_deref(), securityfs())?;
     let (k, start, view) = pick(&root, locked, wanted, running_kernel)?;
+    clone_lockdown(root.as_fd(), &k, &start, locked)?;
     let hook = kernel::hook_of(&start);
     check_hook(root.as_fd(), &init, hook)?;
     let found = resolve(view.as_ref().unwrap_or(&root), &sys, &k, &stack.layers, stack.disk)?;
@@ -721,6 +739,7 @@ fn enter(origin: &Path, wanted: Option<&str>) -> Result<Ended, Refusal> {
     let cmdline = nails_fence::cmdline::compose(
         &read("/proc/cmdline")?,
         storage(&words::module_names(&found.modules)),
+        &start,
     );
     cancel.checkpoint()?;
     load::dry_run(&k.image, &ram_disk, &cmdline)?;
