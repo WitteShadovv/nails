@@ -45,7 +45,7 @@ from pathlib import Path
 DISTROS = {
     "kexec-clone-d13": {
         "image": "https://cloud.debian.org/images/cloud/trixie/latest/debian-13-generic-amd64.qcow2",
-        "packages": "cryptsetup perl",
+        "packages": "cryptsetup perl python3-gi",
     },
 }
 
@@ -434,8 +434,14 @@ def cell(name: str, bins: Path, work: Path) -> None:
         "test -n \"$(ls -A /sys/class/iommu)\" "
         "&& grep -qw intel_iommu=on /proc/cmdline"
     )
-    # A decoy as NAILS asks for one: a journal in RAM only, no syslog daemon
-    # (docs/decoy-requirements.md), set before the volume is made.
+    # A decoy as NAILS asks for one: a journal in RAM only, no syslog daemon,
+    # no core dumps on disk (docs/decoy-requirements.md), set before the
+    # volume is made.
+    vm.must(
+        "set -e; mkdir -p /etc/systemd/coredump.conf.d; "
+        "printf '[Coredump]\\nStorage=none\\nProcessSizeMax=0\\n' "
+        "> /etc/systemd/coredump.conf.d/50-discard.conf"
+    )
     vm.must(
         "set -e; mkdir -p /etc/systemd/journald.conf.d; "
         "printf '[Journal]\\nStorage=volatile\\n' "
