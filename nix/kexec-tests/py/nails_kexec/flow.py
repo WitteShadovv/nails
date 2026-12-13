@@ -445,6 +445,12 @@ def _open(
     cryptsetup's tcrypt type for a VeraCrypt hidden volume, else a LUKS or
     plain open with the key out of the kernel keyring."""
     machine.wait_for_unit("multi-user.target")
+    if inputs is not None and inputs.hidden_bus:
+        # A disk behind a USB controller (UAS above all) can come after
+        # multi-user.target.
+        machine.wait_until_succeeds(
+            f"lsblk -dno SERIAL | grep -qx {HIDDEN_SERIAL}", timeout=120
+        )
     part = _hidden_partition(layout, inputs)
     if stack.startswith("veracrypt"):
         opened = [
