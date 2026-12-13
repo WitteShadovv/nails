@@ -21,11 +21,11 @@ workspace = true
 name = "nails_tripwire"
 path = "src/lib.rs"
 
-# nails-fence, rustix and libc only (nails-core/tests/core_crate_rules.rs).
+# nails-fence and libc only (nails-core/tests/core_crate_rules.rs).
 [dependencies]
 nails-fence = { path = "../nails-fence" }
-rustix = { workspace = true, features = ["fs", "system", "process"] }
 libc = "0.2"
 
 [dev-dependencies]
+rustix = { workspace = true, features = ["fs"] }
 tempfile = { workspace = true }

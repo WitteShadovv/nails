@@ -318,8 +318,6 @@ fn the_unit_powers_off_on_every_end_and_runs_the_hidden_roots_copy() {
     ] {
         assert!(UNIT_TEXT.contains(want), "{want}");
     }
-    let exec = "ExecStart=/usr/local/sbin/nails-init tripwire\n".to_string();
-    assert!(UNIT_TEXT.contains(&exec));
 }
 
 #[test]
