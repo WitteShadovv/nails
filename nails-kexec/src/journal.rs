@@ -130,7 +130,10 @@ pub fn about_last(text: &str) -> Option<String> {
                 "the last entry left no record of reaching its session"
             };
             Some(match last_arrived_kernel(text) {
-                Some(release) => format!("{why}; --kernel {release} is the last one that arrived"),
+                Some(release) => {
+                    let release = release.escape_debug();
+                    format!("{why}; --kernel {release} is the last one that arrived")
+                }
                 None => format!("{why}; no earlier entry arrived"),
             })
         }
@@ -140,11 +143,13 @@ pub fn about_last(text: &str) -> Option<String> {
 /// The sentence for an entry on a new key.
 pub const TRIAL: &str = "this is the first entry with this kernel and firmware: if the screen stays dark, wait, it powers off by itself within ten minutes; never hold the power button";
 
-/// What `status` says: the last entry, and whether a kernel is loaded.
+/// What `status` says: the last entry, and whether a kernel is loaded. The
+/// journal's own text is escaped, so no byte of it reaches the terminal as
+/// a control.
 pub fn status(text: &str, loaded: bool) -> Vec<String> {
     let entry = match last(text) {
         Last::None => "no entry yet".to_string(),
-        Last::Arrived(rest) => format!("the last entry arrived ({rest})"),
+        Last::Arrived(rest) => format!("the last entry arrived ({})", rest.escape_debug()),
         Last::NoArrival | Last::Unknown => about_last(text).unwrap_or_default(),
     };
     let kernel = if loaded {
