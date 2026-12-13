@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: 2025-2026 WitteShadovv
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+//! # nails-tripwire
+//!
 //! The tripwire: nails-init's mode in the hidden session that detects a
 //! write to the hidden disk that did not come through `d0`, the only way the
 //! fence leaves to it. It does not prevent one: the fence does. It finds a
@@ -62,11 +64,31 @@
 //!   next read. Writes by passthrough commands are not counted by the block
 //!   layer; the fence denies their nodes.
 
-use crate::disk;
+#![cfg_attr(test, allow(unsafe_code))]
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        clippy::indexing_slicing,
+        clippy::let_underscore_must_use,
+        clippy::let_underscore_untyped,
+        clippy::todo
+    )
+)]
+
 use nails_fence::sysfs::{DevNum, Sysfs};
 use std::io;
 use std::path::Path;
 use std::time::Duration;
+
+/// The counters nails-init keeps before the hidden root mounts, in the
+/// tmpfs `/run/nails`.
+pub const BASELINE: &str = "/run/nails/baseline";
+
+/// The name the kernel keeps for systemd-shutdown, cut to 15 bytes.
+pub const SHUTDOWN: &str = "systemd-shutdow";
 
 /// The tripwire's unit, in `/run/systemd/system.control`.
 pub const UNIT: &str = "nails-tripwire.service";
@@ -369,7 +391,7 @@ pub fn watch(w: &impl Watch) -> Result<(), Alarm> {
     if !matches!(overridden(w), Ok(false)) {
         return Err(Alarm::Overridden);
     }
-    let text = std::fs::read_to_string(w.root().join(disk::BASELINE.trim_start_matches('/')));
+    let text = std::fs::read_to_string(w.root().join(BASELINE.trim_start_matches('/')));
     let base = baseline(&text.map_err(|_| Alarm::Unread)?).map_err(|_| Alarm::Unread)?;
     let sys = Sysfs { root: w.root().join("sys") };
     let (mut seen, _) = sample(&sys, &base, Seen::start(&base))?;
@@ -408,7 +430,7 @@ pub const HAND_OVER: u64 = 30;
 /// be read is not.
 pub fn shutting_down(w: &impl Watch) -> bool {
     let comm = std::fs::read_to_string(w.root().join("proc/1/comm"));
-    matches!(comm, Ok(comm) if crate::guard::is_shutdown(&comm))
+    matches!(comm, Ok(comm) if comm.trim_end_matches('\n') == SHUTDOWN)
 }
 
 /// The end: `now`, and reads after it, each judged, until a clean one, for
@@ -426,11 +448,40 @@ fn last(sys: &Sysfs, base: &Baseline, mut seen: Seen, mut now: Sample) -> Result
     if now.clean(base) { Ok(()) } else { Err(Alarm::Stalled) }
 }
 
+/// The running system: `/`, the kernel's signals and the service manager.
+pub struct System;
+
+impl Watch for System {
+    fn root(&self) -> &Path {
+        Path::new("/")
+    }
+
+    fn wait_term(&self, time: Duration) -> io::Result<bool> {
+        nails_fence::sys::wait_term(time)
+    }
+
+    fn notify(&self, state: &str) -> io::Result<()> {
+        use std::os::linux::net::SocketAddrExt;
+        use std::os::unix::net::{SocketAddr, UnixDatagram};
+        let path = std::env::var_os("NOTIFY_SOCKET").ok_or(io::ErrorKind::NotFound)?;
+        let bytes = path.as_encoded_bytes();
+        let addr = match bytes.strip_prefix(b"@") {
+            Some(name) => SocketAddr::from_abstract_name(name)?,
+            None => SocketAddr::from_pathname(Path::new(&path))?,
+        };
+        let sent = UnixDatagram::unbound()?.send_to_addr(state.as_bytes(), &addr)?;
+        if sent != state.len() {
+            return Err(io::ErrorKind::WriteZero.into());
+        }
+        Ok(())
+    }
+}
+
 /// The tripwire's console line for `alarm`.
 pub fn line(alarm: Alarm) -> String {
     format!("nails-init: tripwire {}", alarm.number())
 }
 
 #[cfg(test)]
-#[path = "tripwire_tests.rs"]
+#[path = "lib_tests.rs"]
 mod tests;
