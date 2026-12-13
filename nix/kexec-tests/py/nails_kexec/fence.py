@@ -33,6 +33,7 @@ broke off still has its window read and judged, so what it wrote is printed.
 
 from __future__ import annotations
 
+import contextlib
 import datetime as dt
 import hashlib
 import json
@@ -41,7 +42,10 @@ import re
 import secrets
 import shlex
 import subprocess
-from collections.abc import Callable
+import sys
+import threading
+import traceback
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -71,6 +75,12 @@ POWER_OFF = 300.0
 #: How long the hidden system may take to show every drive of the cell in
 #: sysfs: a disk whose driver it loads itself arrives after its boot.
 DRIVES = 120
+#: How long the sweep may run before :func:`watched` logs what QEMU and the
+#: guest's processors are doing. It takes well under a second; a few runs a
+#: day on hosted runners never returned, with no line on the console, until
+#: the cell's global timeout. The watch only reports: the cell's own timeout
+#: still ends such a run, and nothing about its verdict changes.
+STALL = 120.0
 #: How long a cell with planted jobs waits for them, and the bound on its
 #: power-off with a unit whose stop never ends: the power-off job's 30 s
 #: timeout, systemd-shutdown's own, and the power-off itself.
@@ -382,6 +392,50 @@ def _node(blocks: dict[str, Block], disk: str, number: int) -> str:
     return node
 
 
+@contextlib.contextmanager
+def watched(machine: Any, qmp: Any, what: str, after: float = STALL) -> Iterator[None]:
+    """Run the body; if it has not ended ``after`` seconds in, log QEMU's
+    run state, each virtual processor's instruction pointer and flags (the
+    guest's ``_text``, logged at the session's start, maps them onto the
+    kernel's symbols), and the host threads' stacks, once. QMP's pending
+    events are left to the window."""
+    done = threading.Event()
+
+    def report() -> None:
+        if done.wait(after):
+            return
+        machine.log(f"kexec cell: stall: {what} still runs after {after:.0f} s")
+        for command, args in (
+            ("query-status", None),
+            ("human-monitor-command", {"command-line": "info registers -a"}),
+        ):
+            try:
+                answer = qmp.send(command, args)
+            except Exception as e:  # noqa: BLE001 - a report, never a verdict
+                machine.log(f"kexec cell: stall: {command}: {e}")
+                continue
+            text = str(answer)
+            if command == "human-monitor-command":
+                text = " | ".join(STALL_REGISTERS.findall(text))
+            machine.log(f"kexec cell: stall: {command}: {text}")
+        for ident, frame in sys._current_frames().items():
+            if ident != threading.get_ident():
+                stack = "".join(traceback.format_stack(frame, limit=8))
+                machine.log(f"kexec cell: stall: host thread {ident}:\n{stack}")
+
+    thread = threading.Thread(target=report, daemon=True)
+    thread.start()
+    try:
+        yield
+    finally:
+        done.set()
+        thread.join()
+
+
+#: The words of ``info registers`` a stall report keeps per processor.
+STALL_REGISTERS = re.compile(r"CPU#\d+|RIP=[0-9a-f]+|RFL=[0-9a-f]+|HLT=\d")
+
+
 def row_command(attack: attacks.Attack, targets: dict[str, str]) -> str:
     """The shell command of a row, run as plain shell: the driver's errexit
     and pipefail would cut a fact row such as the guard's exit status."""
@@ -452,6 +506,12 @@ def _session(
         return
     machine.connect()
     machine.wait_for_unit("multi-user.target")
+    # Where the kernel's text lies under KASLR, for a stall report's
+    # instruction pointers (watched).
+    machine.log(
+        "kexec cell: guest "
+        + machine.succeed("grep -w _text /proc/kallsyms || true").strip()
+    )
     nodes = cells.guest_nodes(cell).values()
     shown = [f"/sys/class/block/{node.removeprefix('/dev/')}" for node in nodes]
     machine.wait_until_succeeds(f"ls {shlex.join(shown)}", timeout=DRIVES)
@@ -480,9 +540,9 @@ def _session(
             run.fail(f"attack row {failure}")
         devices = sweep.parse_devices(machine.succeed("cat /proc/devices"))
         root = blocks[found["root"].removeprefix("/dev/")]
-        probes = sweep.parse_sweep(
-            machine.succeed(shlex.join([attacks.PROBE, "sweep", SWEEP, "511"]))
-        )
+        with watched(machine, qmp, "the sweep"):
+            swept = machine.succeed(shlex.join([attacks.PROBE, "sweep", SWEEP, "511"]))
+        probes = sweep.parse_sweep(swept)
         own = {(root.major, root.minor)}
         for failure in sweep.judge(devices, own, probes)[:50]:
             run.fail(f"sweep {failure}")
