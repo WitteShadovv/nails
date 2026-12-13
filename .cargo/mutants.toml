@@ -318,10 +318,9 @@ exclude_re = [
     'nails-enter/src/close\.rs:\d+:67: replace \| with & in read_first$',
 
     # A cpio entry's mode is the regular-file type bit `|` the permission
-    # bits masked with 0o7777, which never hold the type bit; the taint mask
-    # is bit 7 `|` bit 9. `^` gives the same number in both.
+    # bits masked with 0o7777, which never hold the type bit. `^` gives the
+    # same number.
     'nails-enter/src/cpio\.rs:\d+:\d+: replace \| with \^ in write$',
-    'nails-enter/src/crashlog\.rs:\d+:\d+: replace \| with \^$',
 
     # HEAD, the bytes of a kernel image read for its version string, is
     # 0x200 + 0x1_0000 + 256: past the furthest place the header's 16-bit

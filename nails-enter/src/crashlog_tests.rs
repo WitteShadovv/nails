@@ -82,6 +82,15 @@ fn the_firmware_store_is_switched_off_and_the_switch_read_back() {
 }
 
 #[test]
+fn a_missing_taint_file_is_an_error_not_a_clean_kernel() {
+    let dir = tempfile::tempdir().expect("a directory");
+    std::fs::create_dir_all(dir.path().join("proc/sys/kernel")).expect("mkdir");
+    assert!(mute(&dir.path().join("sys"), &dir.path().join("proc")).is_err());
+    std::fs::create_dir(dir.path().join("proc/sys/kernel/tainted")).expect("a directory there");
+    assert!(mute(&dir.path().join("sys"), &dir.path().join("proc")).is_err());
+}
+
+#[test]
 fn a_fact_that_does_not_read_is_an_error_not_an_absent_store() {
     let dir = tree(&[]);
     // A directory where the console size should be: there, but unreadable.
