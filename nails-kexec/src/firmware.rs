@@ -88,8 +88,8 @@ pub fn read(sys: &Path) -> io::Result<Facts> {
         bios_vendor: text(&sys.join("class/dmi/id/bios_vendor"))?,
         sys_vendor: text(&sys.join("class/dmi/id/sys_vendor"))?,
         event_logs,
-        gsmi: sys.join("firmware/gsmi").try_exists()?,
-        chrome_ec: sys.join("class/chromeos/cros_ec").try_exists()?,
+        gsmi: nails_core::nomount::try_exists(&sys.join("firmware/gsmi"))?,
+        chrome_ec: nails_core::nomount::try_exists(&sys.join("class/chromeos/cros_ec"))?,
     })
 }
 

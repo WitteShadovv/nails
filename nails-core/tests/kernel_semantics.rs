@@ -15,6 +15,8 @@
 //! namespace cannot set, so those stay in the root-only `privileged_mounts`
 //! suite and the VM tests.
 
+// Tests look at their own temporary directories, never at the decoy.
+#![allow(clippy::disallowed_methods)]
 use nails_core::filesystem::{Filesystem, RealFilesystem, parse_overlay_opts, read_mountinfo};
 use nails_core::test_path;
 use nails_core::test_support::{Rerun, ScratchTmpfs};

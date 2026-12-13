@@ -114,3 +114,12 @@ fn the_tripwire_starts_only_on_its_word_as_a_child_of_pid_1() {
         assert_eq!(mode(&facts, &args(&words)), Mode::Refuse, "{facts:?} {words:?}");
     }
 }
+
+#[test]
+fn the_look_at_sysroot_mounts_nothing_and_follows_no_link() {
+    use rustix::fs::AtFlags;
+    assert_eq!(
+        SYSROOT_LOOK.bits(),
+        AtFlags::NO_AUTOMOUNT.bits() | AtFlags::SYMLINK_NOFOLLOW.bits()
+    );
+}

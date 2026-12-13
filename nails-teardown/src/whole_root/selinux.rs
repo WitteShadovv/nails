@@ -291,6 +291,8 @@ fn capability_in(selinuxfs: &Path, name: &str) -> io::Result<bool> {
 /// `pid1` reads `kernel`, the context of every process where no policy is
 /// loaded. Without the sysfs the mount point would be in, nothing tells
 /// whether the kernel runs SELinux, which is an error.
+// selinuxfs and sysfs hold no automount points.
+#[allow(clippy::disallowed_methods)]
 fn pid1_context(selinuxfs: &Path, pid1: &Path) -> io::Result<Option<String>> {
     if let Err(e) = std::fs::symlink_metadata(selinuxfs) {
         if e.kind() != io::ErrorKind::NotFound {

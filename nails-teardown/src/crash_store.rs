@@ -117,6 +117,8 @@ pub fn read(sys: &Path) -> io::Result<Facts> {
 
 /// Mute pstore and `efi_pstore` below the sysfs at `sys` (`/sys`), then read
 /// the facts back ([`read`]).
+// sysfs and efivarfs hold no automount points.
+#[allow(clippy::disallowed_methods)]
 pub fn mute(sys: &Path) -> io::Result<Facts> {
     if sys.join("module/pstore/parameters").try_exists()? {
         let mount = sys.join("fs/pstore");

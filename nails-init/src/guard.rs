@@ -46,6 +46,11 @@ pub struct Facts {
     pub no_sysroot: bool,
 }
 
+/// The `statx` flags of the look at `/sysroot`: at a link itself, and
+/// without mounting an automount point there.
+pub const SYSROOT_LOOK: rustix::fs::AtFlags =
+    rustix::fs::AtFlags::NO_AUTOMOUNT.union(rustix::fs::AtFlags::SYMLINK_NOFOLLOW);
+
 /// `RAMFS_MAGIC` and `TMPFS_MAGIC`: the kernel unpacks the initrd into a
 /// ramfs or a tmpfs.
 pub const RAMFS: i64 = 0x8584_58f6;

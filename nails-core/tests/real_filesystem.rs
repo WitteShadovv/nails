@@ -12,6 +12,8 @@
 //! - Gracefully handle expected failures (permission denied, etc.)
 //! - Not require root privileges to compile and run
 
+// Tests look at their own temporary directories, never at the decoy.
+#![allow(clippy::disallowed_methods)]
 use nails_core::filesystem::{Filesystem, RealFilesystem};
 use std::path::Path;
 

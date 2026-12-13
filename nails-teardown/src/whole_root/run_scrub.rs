@@ -102,6 +102,8 @@ impl Snapshot {
 }
 
 /// The listing behind [`Snapshot::take`].
+// /run is a tmpfs of the running system, with no automount points.
+#[allow(clippy::disallowed_methods)]
 fn list(run: &Path) -> Vec<OsString> {
     let Ok(meta) = std::fs::symlink_metadata(run) else {
         return Vec::new();
@@ -115,6 +117,8 @@ fn max_depth(relative: &Path) -> usize {
     if relative.starts_with(DEEP_DIR) { 3 } else { 2 }
 }
 
+// /run is a tmpfs of the running system, with no automount points.
+#[allow(clippy::disallowed_methods)]
 fn walk(run: &Path, relative: &Path, dev: u64, depth: usize, out: &mut Vec<OsString>) {
     let Ok(children) = std::fs::read_dir(run.join(relative)) else {
         return;

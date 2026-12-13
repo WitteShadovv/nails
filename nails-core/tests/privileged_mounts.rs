@@ -33,6 +33,8 @@
 //! sudo unshare --mount --propagation private <test-bin> --ignored --test-threads=1
 //! ```
 
+// Tests look at their own temporary directories, never at the decoy.
+#![allow(clippy::disallowed_methods)]
 use nails_core::filesystem::{escape_overlay_path, parse_overlay_opts, read_mountinfo};
 use nails_core::test_path;
 use nails_core::test_support::Rerun;

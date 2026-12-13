@@ -56,7 +56,6 @@ use crate::activate::say;
 use nails_enter::kernel;
 use nails_teardown::noatime::spawn_without_access_times;
 use std::io::{self, Write};
-use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -682,8 +681,9 @@ impl InRoot {
     pub fn checked(&self, rel: &str, dir: &rustix::fd::OwnedFd) -> io::Result<PathBuf> {
         let inside = rustix::fs::fstat(dir)?;
         let path = self.path.join(rel);
-        let reached = std::fs::metadata(&path)?;
-        if (reached.dev(), reached.ino()) == (inside.st_dev, inside.st_ino) {
+        let reached = nails_teardown::nomount::look(&path, true)?;
+        let dev = rustix::fs::makedev(reached.stx_dev_major, reached.stx_dev_minor);
+        if (dev, reached.stx_ino) == (inside.st_dev, inside.st_ino) {
             Ok(path)
         } else {
             Err(io::Error::other(format!("{rel} in the copy leads out of it")))
@@ -982,9 +982,9 @@ pub fn init(origin: &Path, with: &[String]) -> Result<(), Refusal> {
 /// Refuse unless the volume at `root` holds none of what a clone writes.
 fn check_empty(root: &Path) -> Result<(), Refusal> {
     for dir in WRITTEN {
-        match root.join(dir).symlink_metadata() {
-            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
-            Ok(_) => {
+        match nails_teardown::nomount::file_type(&root.join(dir), false) {
+            Ok(None) => {}
+            Ok(Some(_)) => {
                 let text =
                     format!("the volume already holds {dir}: clone onto an empty file system");
                 return Err(Refusal::new("clone-not-empty", text));

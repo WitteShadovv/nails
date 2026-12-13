@@ -68,7 +68,7 @@
 
 use crate::exit::Why;
 use crate::tripwire::{self, MASKS, PROFILE_ETC, RULE_DIRS, RULE_WORDS, TMPFS, mount_unit};
-use rustix::fs::{Mode, OFlags, ResolveFlags, openat2};
+use rustix::fs::{AtFlags, CWD, Mode, OFlags, ResolveFlags, StatxFlags, openat2, statx};
 use std::ffi::OsStr;
 use std::io;
 use std::os::unix::ffi::OsStrExt;
@@ -222,7 +222,9 @@ pub fn mask_rules(sysroot: &Path, run: &Path) -> Result<(), Why> {
                 .to_owned();
             let vendor =
                 RULE_WORDS.iter().any(|w| name.to_string_lossy().to_lowercase().contains(w));
-            let linked = |n| masks.join(n).exists() || symlink("/dev/null", masks.join(n)).is_ok();
+            let there =
+                |n| statx(CWD, masks.join(n), AtFlags::NO_AUTOMOUNT, StatxFlags::TYPE).is_ok();
+            let linked = |n| there(n) || symlink("/dev/null", masks.join(n)).is_ok();
             if vendor && (rank.starts_with("etc/") || !linked(&name)) {
                 return Err(Why::Posture);
             }

@@ -541,7 +541,7 @@ impl StateFile {
         // file that cannot even be looked up (a directory above it without
         // search permission, or a security policy that denies the lookup) is
         // not missing: it fails as a read of it would.
-        match path.try_exists() {
+        match nails_teardown::nomount::try_exists(path) {
             Ok(true) => {}
             Ok(false) => {
                 tracing::debug!(
@@ -775,10 +775,9 @@ fn remove_stale_temp_files(dir: &Path) {
         }
         // Only sweep temps old enough to be leftovers from a crashed save, never
         // one a concurrent (lock-holding) save is still writing.
-        let stale = entry
-            .metadata()
-            .and_then(|meta| meta.modified())
+        let stale = nails_teardown::nomount::look(&entry.path(), false)
             .ok()
+            .and_then(|meta| nails_teardown::nomount::modified(&meta))
             .and_then(|mtime| now.duration_since(mtime).ok())
             .is_some_and(|age| age >= STALE_TEMP_AGE);
         if stale {

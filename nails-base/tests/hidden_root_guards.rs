@@ -9,6 +9,9 @@
 //! which the decoy's journal or audit log could record. This scans the gate's
 //! production sources for the calls that would do any of that.
 
+// Tests look at their own temporary directories, never at the decoy.
+#![allow(clippy::disallowed_methods)]
+
 use std::path::{Path, PathBuf};
 
 /// Calls that write, create, remove or start something. `is_writable` and

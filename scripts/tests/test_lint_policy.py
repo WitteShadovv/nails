@@ -47,6 +47,22 @@ class LintPolicyTest(unittest.TestCase):
             with self.subTest(key=key):
                 self.assertIsInstance(config[key], int)
 
+    def test_crate_clippy_configs_keep_the_root_limits(self) -> None:
+        # Clippy reads only the nearest clippy.toml, so a crate with its own
+        # copy does not see the root. Every copy carries the root's limits
+        # exactly (a lowered root lowers them all) and the same lint list.
+        root = load(REPO_ROOT / "clippy.toml")
+        copies = sorted(REPO_ROOT.glob("*/clippy.toml"))
+        self.assertTrue(copies)
+        first = load(copies[0])
+        for path in copies:
+            with self.subTest(crate=path.parent.name):
+                config = load(path)
+                for key, value in root.items():
+                    self.assertEqual(config.get(key), value, key)
+                self.assertEqual(set(config) - set(root), {"disallowed-methods"})
+                self.assertEqual(config, first, f"differs from {copies[0]}")
+
     def test_unsafe_is_allowed_file_wide_only_for_tests(self) -> None:
         # An inner attribute covers a whole crate or module file, so the only
         # one that may mention unsafe_code is the cfg(test) allow.
