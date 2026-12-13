@@ -201,3 +201,17 @@ fn a_driver_override_that_does_not_take_the_write_stops() {
     assert_eq!(load(&fake, &conf), Err(Why::Storage));
     assert!(fake.log().is_empty());
 }
+
+#[test]
+fn a_nobind_address_with_other_characters_stops_even_where_its_files_exist() {
+    // The files exist below the address, so only the address's characters
+    // can stop it.
+    let (fake, mut conf) = nobind();
+    fake.put("/sys/bus/pci/devices/0000:00:05.0/sub/vendor", "0x1b36\n");
+    fake.put("/sys/bus/pci/devices/0000:00:05.0/sub/device", "0x0010\n");
+    conf.nobind = vec!["0000:00:05.0/sub 1b36:0010".to_string()];
+    assert_eq!(load(&fake, &conf), Err(Why::Storage));
+    let written = fake.root().join("sys/bus/pci/devices/0000:00:05.0/sub/driver_override");
+    assert!(!written.exists());
+    assert!(fake.log().is_empty());
+}

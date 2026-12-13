@@ -479,8 +479,8 @@ fn refresh_keyring(name: &str) -> io::Result<bool> {
 /// The NVMe controllers in `class` (`/sys/class/nvme`) other than the
 /// volume's `own`, each as a configuration `nobind` line: its PCI
 /// function's address and `vendor:device`, which nails-init keeps from
-/// every driver. A controller that is not a PCI function, two on one
-/// function, or anything that does not read refuses.
+/// every driver. A controller that is not a PCI function, one behind VMD,
+/// two on one function, or anything that does not read refuses.
 pub fn others(class: &Path, own: &str) -> Result<Vec<String>, Refusal> {
     let refused = |text: String| Refusal::new("nvme-other", text);
     let read = |path: PathBuf| match std::fs::read_to_string(&path) {
@@ -502,6 +502,15 @@ pub fn others(class: &Path, own: &str) -> Result<Vec<String>, Refusal> {
         };
         if !seen.insert(address.to_string()) {
             return Err(refused("two NVMe controllers share one PCI function".into()));
+        }
+        // VMD gives its functions domains of five digits or more; nails-init
+        // writes the overrides before vmd.ko loads, when they do not exist.
+        let vmd = address.split(':').next().is_some_and(|domain| domain.len() > 4);
+        if name != own && vmd {
+            return Err(refused(format!(
+                "the NVMe drive {name} sits behind a VMD controller, which this version \
+                 cannot keep unused"
+            )));
         }
         if name != own {
             let id =

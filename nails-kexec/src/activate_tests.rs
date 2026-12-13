@@ -1139,3 +1139,18 @@ fn an_nvme_controller_that_cannot_be_kept_unbound_refuses() {
     let none = tempfile::tempdir().expect("a directory");
     assert_eq!(others(&none.path().join("class/nvme"), "nvme0").expect_err("no").id, "nvme-other");
 }
+
+#[test]
+fn another_nvme_controller_behind_vmd_refuses_before_the_close() {
+    let dir = nvme_class(&[
+        ("nvme0", "0000:00:04.0", "0x1b36", "0x0010"),
+        ("nvme1", "10000:e2:00.0", "0x144d", "0xa808"),
+    ]);
+    let class = dir.path().join("class/nvme");
+    let refused = others(&class, "nvme0").expect_err("refused");
+    assert_eq!(refused.id, "nvme-other");
+    assert!(refused.text.contains("VMD"), "{}", refused.text);
+    // The volume's own controller behind VMD is not this refusal's.
+    let own = nvme_class(&[("nvme0", "10000:e2:00.0", "0x144d", "0xa808")]);
+    assert!(others(&own.path().join("class/nvme"), "nvme0").expect("read").is_empty());
+}
