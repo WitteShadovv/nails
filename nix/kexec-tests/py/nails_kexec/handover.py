@@ -18,10 +18,19 @@ counts, per kexec, the receive writes in that window:
 The cell runs with ``-trace`` for those events and inbound traffic during
 the kexec, and fails unless the count is 0 and the window was seen; the
 control run (no unbind) shows writes, so the trace and the traffic are live.
+
+The control sends its frames only while the card's bus mastering is off
+(:func:`mastering`): from the decoy kernel's shutdown of the card to the next
+kernel's driver. A frame sent while the decoy's driver still ran would land
+in the old ring, and once the driver stopped refilling it, each such frame
+takes one of the ring's free descriptors; a shutdown slow enough to let the
+traffic take them all left the next kernel's bus mastering no descriptor to
+write a queued frame through, and the control showed no stale write.
 """
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 
 #: The QEMU trace events the count reads.
@@ -54,6 +63,22 @@ class Handover:
 
 def _card(line: str) -> bool:
     return "pci_cfg_write e1000e" in line
+
+
+#: The command register write of the card, and its bus master bit.
+_COMMAND = re.compile(r"@0x4 <- (0x[0-9a-f]+)\b")
+_MASTER = 0x4
+
+
+def mastering(lines: list[str]) -> bool | None:
+    """Whether the card's last command register write in ``lines`` set bus
+    mastering, or ``None`` when no line writes it."""
+    state = None
+    for line in lines:
+        m = _COMMAND.search(line) if _card(line) else None
+        if m is not None:
+            state = bool(int(m.group(1), 16) & _MASTER)
+    return state
 
 
 def count(lines: list[str]) -> Handover:
