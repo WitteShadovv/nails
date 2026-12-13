@@ -779,6 +779,7 @@ fn enter(origin: &Path, wanted: Option<&str>) -> Result<Ended, Refusal> {
         firmware: read_opt("/sys/class/dmi/id/bios_version")?.unwrap_or_default(),
     };
     report::notices(root.as_fd(), &past, skipped, &key)?.iter().for_each(|line| say(line));
+    platform::check_posture(root.as_fd(), Path::new("/sys/class/rtc/rtc0/wakealarm"))?;
     // The clock's modules load first on lines of their own; their modprobe
     // options are dropped like every other module's.
     let listed: Vec<String> = found.rtc.iter().chain(&found.modules).cloned().collect();

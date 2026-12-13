@@ -1310,6 +1310,7 @@ dependencies = [
  "nails-fence",
  "nails-init",
  "nails-teardown",
+ "nails-tripwire",
  "nix",
  "rustix",
  "signal-hook",

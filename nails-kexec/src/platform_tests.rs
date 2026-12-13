@@ -141,3 +141,59 @@ fn an_absolute_link_to_the_unit_directory_resolves_inside_the_volume() {
     let fd = File::open(dir.path()).unwrap();
     assert_eq!(reaching(fd.as_fd()).unwrap(), ["syncthing.service"]);
 }
+
+/// A volume with Debian's udev rules directory holding `rule`.
+fn udev_volume(dir: &str, rule: &str) -> tempfile::TempDir {
+    let volume = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(volume.path().join(dir)).unwrap();
+    std::fs::write(volume.path().join(dir).join(rule), "").unwrap();
+    volume
+}
+
+#[test]
+fn a_vendor_rule_the_posture_can_mask_passes_and_one_in_etc_refuses() {
+    let none = std::path::Path::new("/nonexistent/wakealarm");
+    let volume = udev_volume("usr/lib/udev/rules.d", "85-tlp.rules");
+    let fd = File::open(volume.path()).unwrap();
+    assert!(check_posture(fd.as_fd(), none).is_ok());
+    let volume = udev_volume("etc/udev/rules.d", "85-tlp.rules");
+    let fd = File::open(volume.path()).unwrap();
+    let refused = check_posture(fd.as_fd(), none).unwrap_err();
+    assert_eq!(refused.id, "platform");
+    assert!(refused.text.contains("/etc/udev/rules.d/85-tlp.rules"), "{}", refused.text);
+}
+
+#[test]
+fn nixos_rules_behind_absolute_links_are_read_inside_the_volume() {
+    // /etc/udev/rules.d -> /etc/static/udev/rules.d, which lies in the store.
+    let volume = udev_volume("nix/store/x-etc/etc/udev/rules.d", "99-asusd.rules");
+    let etc = volume.path().join("etc");
+    std::fs::create_dir_all(etc.join("udev")).unwrap();
+    std::os::unix::fs::symlink("/nix/store/x-etc/etc", etc.join("static")).unwrap();
+    std::os::unix::fs::symlink("/etc/static/udev/rules.d", etc.join("udev/rules.d")).unwrap();
+    let fd = File::open(volume.path()).unwrap();
+    let none = std::path::Path::new("/nonexistent/wakealarm");
+    assert!(check_posture(fd.as_fd(), none).unwrap_err().text.contains("99-asusd.rules"));
+}
+
+#[test]
+fn no_rules_directory_a_taken_unit_or_an_unread_alarm_refuses() {
+    let none = std::path::Path::new("/nonexistent/wakealarm");
+    let empty = tempfile::tempdir().unwrap();
+    let fd = File::open(empty.path()).unwrap();
+    assert!(check_posture(fd.as_fd(), none).unwrap_err().text.contains("no udev rules"));
+    for name in ["var-lib-upower.mount", "var-lib-upower.mount.d", "local-fs.target.wants"] {
+        let volume = udev_volume("usr/lib/udev/rules.d", "60-block.rules");
+        let control = volume.path().join("etc/systemd/system.control");
+        std::fs::create_dir_all(&control).unwrap();
+        std::fs::write(control.join(name), "").unwrap();
+        let fd = File::open(volume.path()).unwrap();
+        assert_eq!(check_posture(fd.as_fd(), none).unwrap_err().id, "platform", "{name}");
+    }
+    let volume = udev_volume("usr/lib/udev/rules.d", "60-block.rules");
+    let fd = File::open(volume.path()).unwrap();
+    let alarm = tempfile::tempdir().unwrap();
+    assert!(check_posture(fd.as_fd(), alarm.path()).is_err(), "a directory reads as no alarm");
+    std::fs::write(alarm.path().join("wakealarm"), "").unwrap();
+    assert!(check_posture(fd.as_fd(), &alarm.path().join("wakealarm")).is_ok());
+}
