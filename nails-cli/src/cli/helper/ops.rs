@@ -30,11 +30,12 @@ use nails_api::protocol::{
 };
 use nails_core::app::config_edit;
 use nails_core::app::discard_upper::{DiscardData, LockedDiscard};
+use nails_core::cancel::CancelToken;
 use nails_core::reporter::{EventReporter, progress};
 use nails_core::{NailsError, ResetUpperPlan, RuntimeEnv};
 
 use super::session::{Answer, Dispatch, EventOut};
-use super::{maintain, switch};
+use super::{kexec, maintain, switch};
 use crate::cli::args::{ConfigCommand, RehearseStep};
 use crate::cli::commands;
 use crate::cli::output::envelope::{Envelope, ErrorBody, error_envelope};
@@ -52,6 +53,8 @@ pub(crate) enum Planned {
     Init(crate::cli::args::InitArgs),
     /// A configuration change, checked against the file as it was read.
     ConfigEdit(Box<config_edit::Plan>),
+    /// `nails-kexec activate`, waiting on its question.
+    Kexec(Box<kexec::Asked>),
 }
 
 /// A discard planned for the window.
@@ -132,7 +135,7 @@ impl<'a> Engine<'a> {
 }
 
 impl Dispatch for Engine<'_> {
-    fn run(&mut self, op: Op, events: EventOut) -> Answer {
+    fn run(&mut self, op: Op, mut events: EventOut) -> Answer {
         // A plan lives until the next request: its apply, or anything else,
         // which withdraws it and releases its lock before that request runs.
         let planned = match op.apply_token() {
@@ -191,12 +194,109 @@ impl Dispatch for Engine<'_> {
                 _ => bad_token(),
             },
             // The session answers the hello itself and never passes one on.
+            Op::KexecPlan(args) => self.kexec_plan(&args, events),
+            Op::KexecApply(_) => match planned {
+                Some(Planned::Kexec(asked)) => kexec_answer(KEXEC_APPLY, asked.apply(&mut events)),
+                _ => bad_token(),
+            },
+            Op::KexecCancel => self.kexec_cancel(events),
             Op::Hello(_) => Answer::Refused(ProtocolError {
                 code: ErrorCode::Handshake,
                 message: "the hello was already given".to_string(),
             }),
         }
     }
+}
+
+/// The envelope names of the kexec operations.
+const KEXEC_PLAN: &str = "kexec_plan";
+const KEXEC_APPLY: &str = "kexec_apply";
+const KEXEC_CANCEL: &str = "kexec_cancel";
+
+impl Engine<'_> {
+    /// The program beside the engine, refused in a helper pkexec started:
+    /// an entry starts from the decoy, never from a hidden session.
+    fn kexec_program(&self, command: &'static str) -> Result<crate::cli::trust::Trusted, Answer> {
+        if self.env.pkexec_uid.is_some() {
+            let body = ErrorBody::new(command, "the kexec entry starts only from the decoy");
+            return Err(Answer::result(
+                ExitStatus::Unsupported,
+                &error_envelope(command, body),
+            ));
+        }
+        kexec::beside_engine().map_err(|text| {
+            let body = ErrorBody::new(command, text);
+            Answer::result(ExitStatus::Failed, &error_envelope(command, body))
+        })
+    }
+
+    /// The plan half of the kexec entry: `activate` run up to its question.
+    fn kexec_plan(
+        &mut self,
+        args: &nails_api::protocol::KexecArgs,
+        mut events: EventOut,
+    ) -> Answer {
+        let program = match self.kexec_program(KEXEC_PLAN) {
+            Ok(program) => program,
+            Err(answer) => return answer,
+        };
+        let token = CancelToken::new();
+        let _watch = self
+            .pipe
+            .as_ref()
+            .and_then(|pipe| super::hangup::HangupWatch::start(pipe, token.clone()));
+        // The descriptor the command runs from stays open until it started.
+        let (command, _running_from) =
+            kexec::command(program, &kexec::activate_args(args)).into_parts();
+        match kexec::plan(command, &mut events, Some(&token)) {
+            Err(text) => {
+                let body = ErrorBody::new(KEXEC_PLAN, text);
+                Answer::result(ExitStatus::Failed, &error_envelope(KEXEC_PLAN, body))
+            }
+            Ok(kexec::Planned::Ended(data)) => kexec_answer(KEXEC_PLAN, data),
+            Ok(kexec::Planned::Asked(asked)) => {
+                let data = asked.data(String::new());
+                self.hold(KEXEC_PLAN, Planned::Kexec(asked), move |token| {
+                    nails_api::protocol::KexecPlanData { token, ..data }
+                })
+            }
+        }
+    }
+
+    /// `nails-kexec activate --cancel`.
+    fn kexec_cancel(&self, mut events: EventOut) -> Answer {
+        let program = match self.kexec_program(KEXEC_CANCEL) {
+            Ok(program) => program,
+            Err(answer) => return answer,
+        };
+        let args = ["activate".to_string(), "--cancel".to_string()];
+        let (command, _running_from) = kexec::command(program, &args).into_parts();
+        match kexec::plan(command, &mut events, None) {
+            Ok(kexec::Planned::Ended(data)) => kexec_answer(KEXEC_CANCEL, data),
+            // `--cancel` asks nothing: a question here is not its own, and
+            // dropping the plan withdraws it.
+            Ok(kexec::Planned::Asked(_)) => {
+                let body =
+                    ErrorBody::new(KEXEC_CANCEL, "the program asked a question it never asks");
+                Answer::result(ExitStatus::Failed, &error_envelope(KEXEC_CANCEL, body))
+            }
+            Err(text) => {
+                let body = ErrorBody::new(KEXEC_CANCEL, text);
+                Answer::result(ExitStatus::Failed, &error_envelope(KEXEC_CANCEL, body))
+            }
+        }
+    }
+}
+
+/// The answer of a kexec run that ended: passed only on exit code 0.
+fn kexec_answer(command: &'static str, data: nails_api::protocol::KexecRunData) -> Answer {
+    let ok = data.code == Some(0);
+    let exit = if ok {
+        ExitStatus::Ok
+    } else {
+        ExitStatus::Failed
+    };
+    Answer::result(exit, &Envelope::outcome(command, ok, data))
 }
 
 /// What the plan `pending` keeps, when `token` is its token. Either way the

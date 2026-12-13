@@ -13,7 +13,9 @@ boots). [docs/architecture.md](architecture.md) shows where the crates sit.
 `nails-kexec init <flake directory>#<configuration>` installs the system of a
 NixOS configuration onto the volume, once, before the first `activate`. Unlock
 the empty volume with `cryptsetup open --disable-keyring` (`init` refuses a LUKS2
-key kept in the kernel keyring, the default), mount it, copy `nails-kexec` and `nails-init` onto it, and run
+key kept in the kernel keyring, the default), mount it, copy `nails-kexec` and `nails-init` onto it with `sudo install -m0755`
+(the window runs `nails-kexec` only when root owns it and every directory above
+it, and nobody else can write them), and run
 `<mount>/nails-kexec init /etc/nixos#<name>` as root. The configuration must be
 a flake's `nixosConfigurations.<name>`.
 

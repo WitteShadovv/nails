@@ -136,12 +136,21 @@ fn shaped(op: &Op) -> bool {
                 && !(args.no_hardware_config && args.hardware_config.is_some())
         }
         Op::ConfigEditPlan(args) => edit_ok(args),
+        Op::KexecPlan(args) => args.kernel.as_deref().is_none_or(|release| {
+            !release.is_empty()
+                && release.len() <= 255
+                && !release.starts_with('-')
+                && !release.contains('/')
+                && release.chars().all(|c| c.is_ascii_graphic())
+        }),
         Op::DiscardApply(token)
         | Op::ActivateApply(token)
         | Op::DeactivateApply(token)
         | Op::InitApply(token)
-        | Op::ConfigEditApply(token) => token_ok(&token.token),
+        | Op::ConfigEditApply(token)
+        | Op::KexecApply(token) => token_ok(&token.token),
         Op::Status
+        | Op::KexecCancel
         | Op::ConfigPath
         | Op::ConfigValidate
         | Op::DeactivatePlan(_)

@@ -388,3 +388,25 @@ fn the_emergency_shows_from_the_start_where_the_table_cannot_be_read() {
     ));
     assert!(emergency_from_start(None, Err("Permission denied")));
 }
+
+/// pkexec is never asked to run an engine the desktop session could swap.
+#[test]
+fn an_engine_root_does_not_own_alone_is_not_handed_to_pkexec() {
+    let dir = std::env::temp_dir().join(format!("nails-gui-trust-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let engine = dir.join("nails");
+    std::fs::write(&engine, b"").unwrap();
+    std::fs::set_permissions(&engine, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let own = rustix::process::getuid().as_raw();
+    if own != 0 {
+        let error = engine_trusted(&engine).unwrap_err();
+        assert!(error.contains("must belong to root"), "{error}");
+    }
+    // Owned by the caller, under a directory others can write.
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o777)).unwrap();
+    let error = engine_trusted_by(&engine, own).unwrap_err();
+    let absent = engine_trusted(&dir.join("absent"));
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert!(error.starts_with(&dir.display().to_string()), "{error}");
+    assert!(absent.is_err());
+}

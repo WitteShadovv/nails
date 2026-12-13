@@ -314,3 +314,99 @@ fn a_discard_plan_that_cannot_be_made_answers_as_the_cli_does() {
     )));
     assert_eq!(exit, ExitStatus::Failed);
 }
+
+#[test]
+fn a_helper_pkexec_started_refuses_every_kexec_operation() {
+    let env = RuntimeEnv {
+        pkexec_uid: Some("1000".to_string()),
+        ..RuntimeEnv::default()
+    };
+    let mut engine = Engine::new(&env, None);
+    for op in [
+        Op::KexecPlan(nails_api::protocol::KexecArgs::default()),
+        Op::KexecCancel,
+    ] {
+        let (exit, envelope) = result(engine.run(op, events()));
+        assert_eq!(exit, ExitStatus::Unsupported, "{envelope}");
+        assert_eq!(envelope["ok"], false, "{envelope}");
+    }
+}
+
+#[test]
+fn without_a_program_of_roots_beside_the_engine_the_entry_refuses() {
+    // The test binary's directory holds no nails-kexec owned by root.
+    let env = RuntimeEnv::default();
+    let mut engine = Engine::new(&env, None);
+    let op = Op::KexecPlan(nails_api::protocol::KexecArgs::default());
+    let (exit, envelope) = result(engine.run(op, events()));
+    assert_eq!(exit, ExitStatus::Failed, "{envelope}");
+    assert_eq!(envelope["ok"], false, "{envelope}");
+}
+
+#[test]
+fn a_kexec_run_passes_on_exit_code_zero_alone() {
+    let data = |code| nails_api::protocol::KexecRunData {
+        lines: vec!["handed over (ok)".to_string()],
+        code,
+    };
+    for code in [Some(1), Some(2), None] {
+        let (exit, envelope) = result(kexec_answer(KEXEC_APPLY, data(code)));
+        assert_eq!(exit, ExitStatus::Failed, "{code:?}");
+        assert_eq!(envelope["ok"], false);
+    }
+    let (exit, envelope) = result(kexec_answer(KEXEC_APPLY, data(Some(0))));
+    assert_eq!(exit, ExitStatus::Ok);
+    assert_eq!(envelope["ok"], true);
+}
+
+/// A plan held as the engine holds it: its token applies it once, and
+/// anything else withdraws it, which the program reads as no answer.
+fn held(engine: &mut Engine<'_>, answered: &std::path::Path) -> String {
+    let script = format!(
+        "echo \"$Q\"; read a; printf '%s' \"$a\" > {}; [ \"$a\" = yes ]",
+        answered.display()
+    );
+    let mut command = std::process::Command::new("sh");
+    command.arg("-c").arg(script).env("Q", kexec::QUESTION);
+    let Ok(kexec::Planned::Asked(asked)) = kexec::plan(command, &mut events(), None) else {
+        panic!("no question");
+    };
+    let data = asked.data(String::new());
+    let (_, envelope) = result(
+        engine.hold(KEXEC_PLAN, Planned::Kexec(asked), move |token| {
+            nails_api::protocol::KexecPlanData { token, ..data }
+        }),
+    );
+    envelope["data"]["token"].as_str().unwrap().to_string()
+}
+
+#[test]
+fn the_kexec_apply_answers_yes_only_with_its_plans_token() {
+    crate::cli::helper::kexec::tests::within(|| {
+        let dir = tempfile::tempdir().unwrap();
+        let env = RuntimeEnv::default();
+        let mut engine = Engine::new(&env, None);
+
+        let answered = dir.path().join("first");
+        let token = held(&mut engine, &answered);
+        let (exit, _) = result(engine.run(Op::KexecApply(Token { token }), events()));
+        assert_eq!(exit, ExitStatus::Ok);
+        assert_eq!(std::fs::read_to_string(&answered).unwrap(), "yes");
+
+        let answered = dir.path().join("second");
+        held(&mut engine, &answered);
+        let wrong = Token {
+            token: "0".repeat(TOKEN_HEX_DIGITS),
+        };
+        assert!(matches!(
+            engine.run(Op::KexecApply(wrong), events()),
+            Answer::Refused(_)
+        ));
+        assert!(!engine.has_plan());
+        assert_eq!(
+            std::fs::read_to_string(&answered).unwrap(),
+            "",
+            "a wrong token answered"
+        );
+    });
+}

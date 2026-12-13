@@ -26,6 +26,7 @@ pub mod events;
 pub mod exit;
 pub mod protocol;
 pub mod settings;
+pub mod trust;
 pub mod window_env;
 
 pub use dto::{Allowable, StateJson};

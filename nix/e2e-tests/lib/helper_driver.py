@@ -34,7 +34,7 @@ import subprocess
 import sys
 from typing import IO, Any
 
-PROTOCOL = 1
+PROTOCOL = 2
 STEPS = ("activate", "plans", "deactivate")
 
 Frame = dict[str, Any]

@@ -119,6 +119,49 @@ pub fn find_pkexec_in(candidates: &[&Path]) -> Result<PathBuf, String> {
     Err(format!("no set-user-ID pkexec was found ({looked})"))
 }
 
+/// Whether pkexec may be asked to run `engine` as root: root owns it and
+/// every directory above it, and nobody else can write any of them
+/// ([`nails_api::trust::judge`]). Read without following a link and without
+/// firing an automount. pkexec matches its action by the program's path, so
+/// the engine starts by its path; once this holds, only root can swap it.
+///
+/// # Errors
+///
+/// Why it may not, naming the file or directory and how to fix it.
+pub fn engine_trusted(engine: &Path) -> Result<(), String> {
+    engine_trusted_by(engine, 0)
+}
+
+/// [`engine_trusted`] with `owner` in root's place.
+///
+/// # Errors
+///
+/// As [`engine_trusted`].
+pub fn engine_trusted_by(engine: &Path, owner: u32) -> Result<(), String> {
+    use nails_api::trust::{Facts, judge};
+    use rustix::fs::{AtFlags, CWD, Mode, OFlags, fstat, open, statat};
+    let shown = engine.display().to_string();
+    let engine =
+        std::fs::canonicalize(engine).map_err(|e| format!("{shown} cannot be read: {e}"))?;
+    let shown = engine.display().to_string();
+    let flags = OFlags::PATH | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+    let fd = open(&engine, flags, Mode::empty())
+        .map_err(|e| format!("{shown} cannot be opened: {e}"))?;
+    let stat = fstat(&fd).map_err(|e| format!("{shown} cannot be read: {e}"))?;
+    let file = Facts::of_stat(stat.st_mode, stat.st_uid);
+    let mut dirs = Vec::new();
+    for dir in engine.ancestors().skip(1) {
+        let flags = AtFlags::SYMLINK_NOFOLLOW | AtFlags::NO_AUTOMOUNT;
+        let stat = statat(CWD, dir, flags)
+            .map_err(|e| format!("{} cannot be read: {e}", dir.display()))?;
+        dirs.push((
+            dir.display().to_string(),
+            Facts::of_stat(stat.st_mode, stat.st_uid),
+        ));
+    }
+    judge(&shown, file, &dirs, owner)
+}
+
 /// The root the window was installed under, from its own program (or, when
 /// it runs through a bundled loader, that loader): `<root>/gui/<dir>/<file>`
 /// gives `<root>`. `None` for a program that does not lie in such a tree.

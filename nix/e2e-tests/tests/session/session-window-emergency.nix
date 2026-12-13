@@ -7,12 +7,12 @@
 # hidden session never goes back to the decoy: the engine's default ending,
 # the request
 #
-#   {"v":1,"id":0,"op":{"emergency":{"poweroff":false,"reboot":false}}}
+#   {"v":2,"id":0,"op":{"emergency":{"poweroff":false,"reboot":false}}}
 #
 # (what `nails emergency` without a flag sends), powers off, as does the
 # window's default setting, the request
 #
-#   {"v":1,"id":0,"op":{"emergency":{"poweroff":true,"reboot":false}}}
+#   {"v":2,"id":0,"op":{"emergency":{"poweroff":true,"reboot":false}}}
 #
 # (the window's `emergency::request_line`, which a unit test of the window
 # pins to these bytes). Here the static engine with the `gui` cargo feature
@@ -69,7 +69,7 @@ let
       IFS= read -r -t 60 hello <&"''${HELPER[0]}"
       theirs=''${hello#'{"hello":'}
       theirs=''${theirs%'}'}
-      printf '{"v":1,"id":1,"op":{"hello":%s}}\n' "$theirs" >&"''${HELPER[1]}"
+      printf '{"v":2,"id":1,"op":{"hello":%s}}\n' "$theirs" >&"''${HELPER[1]}"
       IFS= read -r -t 60 answer <&"''${HELPER[0]}"
       case "$answer" in
         *'"id":1'*'"ok":true'*) ;;
@@ -89,8 +89,8 @@ let
     '';
   # The engine's default ending, and the Emergency control with
   # `window.emergency` at its default, a power-off.
-  defaultClient = client "default" ''{"v":1,"id":0,"op":{"emergency":{"poweroff":false,"reboot":false}}}'';
-  powerOffClient = client "poweroff" ''{"v":1,"id":0,"op":{"emergency":{"poweroff":true,"reboot":false}}}'';
+  defaultClient = client "default" ''{"v":2,"id":0,"op":{"emergency":{"poweroff":false,"reboot":false}}}'';
+  powerOffClient = client "poweroff" ''{"v":2,"id":0,"op":{"emergency":{"poweroff":true,"reboot":false}}}'';
 in
 {
   name = "session-window-emergency";

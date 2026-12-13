@@ -24,6 +24,7 @@
 //! without it has no such command and no root interface for a window.
 
 mod hangup;
+mod kexec;
 mod maintain;
 mod ops;
 mod reader;

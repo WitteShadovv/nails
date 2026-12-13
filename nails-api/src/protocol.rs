@@ -46,13 +46,14 @@ mod args;
 pub use args::{
     ActivateArgs, ActivatePlanData, CheckArgs, ConfigChange, ConfigEditArgs, ConfigEditPlanData,
     ConfigShowArgs, DeactivateArgs, DeactivatePlanData, DiscardPlanArgs, DiscardPlanData,
-    EmergencyArgs, InitArgs, InitPlanData, PlanAdvisory, PowerOffInstead, RehearsePlantArgs,
-    RehearseScanArgs, SettingArg, SettingValue, Token, VerifyArgs,
+    EmergencyArgs, InitArgs, InitPlanData, KexecArgs, KexecPlanData, KexecRunData, PlanAdvisory,
+    PowerOffInstead, RehearsePlantArgs, RehearseScanArgs, SettingArg, SettingValue, Token,
+    VerifyArgs,
 };
 
 /// The version of this protocol. A window and a helper talk only when theirs
 /// are equal.
-pub const PROTOCOL_VERSION: u32 = 1;
+pub const PROTOCOL_VERSION: u32 = 2;
 
 /// The release this contract belongs to: the version of the NAILS workspace
 /// the engine is built from, which `nails --version` prints. Both ends name it
@@ -169,6 +170,14 @@ pub enum Op {
     ConfigEditPlan(ConfigEditArgs),
     /// The apply half of a configuration change.
     ConfigEditApply(Token),
+    /// The plan half of `nails-kexec activate`: its checks, run up to its
+    /// question, which it then waits on.
+    KexecPlan(KexecArgs),
+    /// The apply half: the answer `yes` to that question, with each line
+    /// streamed until the entry ends.
+    KexecApply(Token),
+    /// `nails-kexec activate --cancel`.
+    KexecCancel,
 }
 
 impl Op {
@@ -199,6 +208,9 @@ impl Op {
             Op::InitApply(_) => "init_apply",
             Op::ConfigEditPlan(_) => "config_edit_plan",
             Op::ConfigEditApply(_) => "config_edit_apply",
+            Op::KexecPlan(_) => "kexec_plan",
+            Op::KexecApply(_) => "kexec_apply",
+            Op::KexecCancel => "kexec_cancel",
         }
     }
 
@@ -210,7 +222,8 @@ impl Op {
             | Op::ActivateApply(token)
             | Op::DeactivateApply(token)
             | Op::InitApply(token)
-            | Op::ConfigEditApply(token) => Some(&token.token),
+            | Op::ConfigEditApply(token)
+            | Op::KexecApply(token) => Some(&token.token),
             _ => None,
         }
     }
@@ -366,12 +379,15 @@ pub fn validate(op: &Op) -> Result<(), String> {
         Op::RehearseScan(args) => valid_scan(args),
         Op::InitPlan(args) => valid_init(args),
         Op::ConfigEditPlan(args) => valid_config_edit(args),
+        Op::KexecPlan(args) => args.kernel.as_deref().map_or(Ok(()), valid_release),
         Op::DiscardApply(token)
         | Op::ActivateApply(token)
         | Op::DeactivateApply(token)
         | Op::InitApply(token)
-        | Op::ConfigEditApply(token) => valid_token(&token.token),
+        | Op::ConfigEditApply(token)
+        | Op::KexecApply(token) => valid_token(&token.token),
         Op::Status
+        | Op::KexecCancel
         | Op::ConfigPath
         | Op::ConfigValidate
         | Op::DeactivatePlan(_)
@@ -583,6 +599,26 @@ fn valid_flake(flake: Option<&str>) -> Result<(), String> {
 
 fn valid_target(target: &str) -> Result<(), String> {
     valid_path("discard target", target)
+}
+
+/// The longest kernel release `--kernel` takes.
+const MAX_RELEASE_BYTES: usize = 255;
+
+/// A kernel release as `nails-kexec` takes it after `--kernel`: not empty,
+/// not an option, printable, and no path.
+fn valid_release(release: &str) -> Result<(), String> {
+    let printable = release.chars().all(|c| c.is_ascii_graphic());
+    if release.is_empty()
+        || release.len() > MAX_RELEASE_BYTES
+        || release.starts_with('-')
+        || release.contains('/')
+        || !printable
+    {
+        return Err(format!(
+            "a kernel release is 1 to {MAX_RELEASE_BYTES} printable characters, no '/', not starting with '-'"
+        ));
+    }
+    Ok(())
 }
 
 fn valid_token(token: &str) -> Result<(), String> {

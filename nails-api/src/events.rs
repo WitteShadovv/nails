@@ -77,6 +77,11 @@ pub enum Event {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         fix: Option<String>,
     },
+    /// One line `nails-kexec` printed, as it printed it.
+    KexecLine {
+        /// The line, without its newline.
+        text: String,
+    },
     /// An activation is past its point of no return: the entry is recorded,
     /// nothing cancels it any more, and the soft-reboot follows. A window that
     /// closes its pipe from here on no longer stops the switch.
