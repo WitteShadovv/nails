@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import time
 import unittest
+from typing import Any
 
 from nails_kexec import attacks, cells, fence, layout
 
@@ -247,6 +249,44 @@ class CommandsTest(unittest.TestCase):
         )
         self.assertEqual(commands[2][0], "kexec-probe sector /dev/vda 1024")
         self.assertEqual(commands[3][0], "kexec-probe sector /dev/vda 4096")
+
+
+class _Machine:
+    def __init__(self) -> None:
+        self.lines: list[str] = []
+
+    def log(self, line: str) -> None:
+        self.lines.append(line)
+
+
+class _Qmp:
+    def __init__(self) -> None:
+        self.sent: list[str] = []
+
+    def send(self, command: str, args: dict[str, Any] | None = None) -> Any:
+        self.sent.append(command)
+        if command == "query-status":
+            return {"status": "running", "running": True}
+        return "CPU#0\nRIP=ffffffff81000000 RFL=00000246 [---Z-P-] HLT=0\n"
+
+
+class WatchedTest(unittest.TestCase):
+    def test_a_body_that_ends_in_time_reports_nothing(self) -> None:
+        machine, qmp = _Machine(), _Qmp()
+        with fence.watched(machine, qmp, "the sweep", after=5):
+            pass
+        self.assertEqual((machine.lines, qmp.sent), ([], []))
+
+    def test_a_stalled_body_reports_once_and_changes_nothing(self) -> None:
+        machine, qmp = _Machine(), _Qmp()
+        with fence.watched(machine, qmp, "the sweep", 0.01):
+            time.sleep(0.3)
+        self.assertEqual(qmp.sent, ["query-status", "human-monitor-command"])
+        self.assertIn("the sweep still runs", machine.lines[0])
+        self.assertIn("RIP=ffffffff81000000 | RFL=00000246", machine.lines[2])
+        self.assertIn("HLT=0", machine.lines[2])
+        # The main thread's stack, held in the body's sleep.
+        self.assertTrue(any("time.sleep(0.3)" in line for line in machine.lines[3:]))
 
 
 if __name__ == "__main__":
