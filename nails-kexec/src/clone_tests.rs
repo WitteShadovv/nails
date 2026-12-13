@@ -703,3 +703,22 @@ fn the_systems_own_lock_files_and_markers_are_asked() {
     std::fs::write(root.path().join("var/lib/pacman"), "").expect("a file");
     assert_eq!(check_idle(root.path()).err().map(|r| r.id), Some("clone-busy"));
 }
+
+#[test]
+fn look_tells_kinds_modes_and_devices_without_following_by_default() {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
+    let dir = tempfile::tempdir().expect("a directory");
+    let file = dir.path().join("f");
+    std::fs::write(&file, "x").expect("write");
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o751)).expect("chmod");
+    symlink("f", dir.path().join("l")).expect("symlink");
+    let at = look(&file, false).expect("look");
+    assert!(at.file && !at.dir && !at.link);
+    assert_eq!(at.mode, 0o751);
+    let dev = std::fs::metadata(&file).expect("stat").dev();
+    assert_eq!(at.dev, (rustix::fs::major(dev), rustix::fs::minor(dev)));
+    assert!(look(&dir.path().join("l"), false).expect("look").link);
+    assert!(look(&dir.path().join("l"), true).expect("look").file, "followed");
+    assert!(look(dir.path(), false).expect("look").dir);
+    assert!(look(&dir.path().join("missing"), false).is_err());
+}
