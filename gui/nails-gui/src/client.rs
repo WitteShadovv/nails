@@ -29,7 +29,8 @@ use nails_api::Event;
 use nails_api::protocol::{
     ActivateArgs, ActivatePlanData, ConfigEditArgs, ConfigEditPlanData, DeactivateArgs,
     DeactivatePlanData, DiscardPlanArgs, DiscardPlanData, ErrorCode, Frame, Hello, InitArgs,
-    InitPlanData, Op, PROTOCOL_VERSION, ProtocolError, RELEASE, Request, Token,
+    InitPlanData, KexecArgs, KexecPlanData, Op, PROTOCOL_VERSION, ProtocolError, RELEASE, Request,
+    Token,
 };
 
 use crate::emergency::{EMERGENCY_ID, HelperLine};
@@ -107,6 +108,8 @@ pub enum Plan {
     Init(InitArgs),
     /// `nails config set` and `nails config unset`.
     ConfigEdit(ConfigEditArgs),
+    /// `nails-kexec activate`, up to its question.
+    Kexec(KexecArgs),
 }
 
 impl Plan {
@@ -117,6 +120,7 @@ impl Plan {
             Plan::Deactivate(args) => Op::DeactivatePlan(args),
             Plan::Init(args) => Op::InitPlan(args),
             Plan::ConfigEdit(args) => Op::ConfigEditPlan(args),
+            Plan::Kexec(args) => Op::KexecPlan(args),
         }
     }
 
@@ -129,6 +133,7 @@ impl Plan {
             Plan::Deactivate(_) => PlanData::Deactivate(serde_json::from_value(data)?),
             Plan::Init(_) => PlanData::Init(serde_json::from_value(data)?),
             Plan::ConfigEdit(_) => PlanData::ConfigEdit(serde_json::from_value(data)?),
+            Plan::Kexec(_) => PlanData::Kexec(serde_json::from_value(data)?),
         })
     }
 }
@@ -147,6 +152,8 @@ pub enum PlanData {
     Init(InitPlanData),
     /// What a change of the settings would write.
     ConfigEdit(ConfigEditPlanData),
+    /// The lines of a kexec entry up to its question, and the question.
+    Kexec(KexecPlanData),
 }
 
 impl PlanData {
@@ -157,6 +164,7 @@ impl PlanData {
             PlanData::Deactivate(data) => &data.token,
             PlanData::Init(data) => &data.token,
             PlanData::ConfigEdit(data) => &data.token,
+            PlanData::Kexec(data) => &data.token,
         }
     }
 
@@ -170,6 +178,7 @@ impl PlanData {
             PlanData::Deactivate(_) => Op::DeactivateApply(token),
             PlanData::Init(_) => Op::InitApply(token),
             PlanData::ConfigEdit(_) => Op::ConfigEditApply(token),
+            PlanData::Kexec(_) => Op::KexecApply(token),
         }
     }
 }
@@ -439,5 +448,6 @@ fn is_plan(op: &Op) -> bool {
             | Op::DeactivatePlan(_)
             | Op::InitPlan(_)
             | Op::ConfigEditPlan(_)
+            | Op::KexecPlan(_)
     )
 }
