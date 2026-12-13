@@ -210,9 +210,10 @@ pub fn refresh(
 ) -> Result<(), Refusal> {
     for name in names {
         if !matches!(run(name), Ok(true)) {
-            let text = "a crypt layer's key is in the kernel keyring and `cryptsetup refresh \
-                        --disable-keyring` did not put it in the table; run it for the layer \
-                        yourself, then try again";
+            let text = format!(
+                "the key of crypt layer {name} is in the kernel keyring; `cryptsetup refresh \
+                 --disable-keyring {name}` asks on a terminal only: run it in one, then try again"
+            );
             return Err(Refusal::new("crypt-keyring", text));
         }
     }
