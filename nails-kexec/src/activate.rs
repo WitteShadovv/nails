@@ -331,10 +331,19 @@ fn reporters(systemctl: &Path, dmesg_restrict: &str) -> Result<(), Refusal> {
     Ok(())
 }
 
+/// Whether `cryptsetup refresh` reads the passphrase from this process's
+/// standard input: only from a terminal. A pipe (the window's helper, or
+/// `printf yes |`) holds the answer to the question, not a passphrase, so
+/// there it gets no input, fails, and the entry refuses (`crypt-keyring`).
+pub fn passphrase_from_stdin(stdin_is_terminal: bool) -> bool {
+    stdin_is_terminal
+}
+
 /// Run `cryptsetup refresh --disable-keyring <name>` on the operator's
 /// terminal, in a mount namespace where nothing it reads changes an access
 /// time; where that namespace cannot be made, it does not run.
 fn refresh_keyring(name: &str) -> io::Result<bool> {
+    use std::io::IsTerminal;
     if !nails_teardown::noatime::may_spawn_without_access_times() {
         return Err(io::Error::other("no namespace without access times"));
     }
@@ -342,6 +351,9 @@ fn refresh_keyring(name: &str) -> io::Result<bool> {
         tools::find(None, "cryptsetup").ok_or_else(|| io::Error::other("no cryptsetup"))?;
     let mut command = std::process::Command::new(cryptsetup);
     command.args(["refresh", "--disable-keyring", "--", name]);
+    if !passphrase_from_stdin(io::stdin().is_terminal()) {
+        command.stdin(std::process::Stdio::null());
+    }
     nails_teardown::noatime::spawn_without_access_times(&mut command);
     Ok(command.status()?.success())
 }

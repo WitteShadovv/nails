@@ -869,3 +869,11 @@ fn the_firmware_is_judged_before_the_question_and_the_close() {
     assert!(at("firmware::check(") < at("confirm(&cmdline"));
     assert!(at("firmware::check(") < at("close::close("));
 }
+
+/// A passphrase is read from a terminal only: from a pipe, which holds the
+/// answer to the question, cryptsetup gets no input and refuses.
+#[test]
+fn the_keyring_refresh_reads_no_passphrase_from_a_pipe() {
+    assert!(!passphrase_from_stdin(false));
+    assert!(passphrase_from_stdin(true));
+}
