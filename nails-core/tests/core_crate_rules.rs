@@ -53,10 +53,12 @@ const CORES: &[Core] = &[
         dependencies: &["libc", "rustix"],
         budget: 1_130,
     },
+    // Lowered from 1,500 when the tripwire moved to its own crate: the init
+    // path's size then, with the session's posture, plus about 5%.
     Core {
         name: "nails-init",
         dependencies: &["libc", "nails-fence", "nails-tripwire", "rustix"],
-        budget: 1_500,
+        budget: 1_160,
     },
     // The session's tripwire, a process of its own that nails-init's binary
     // starts: its own crate and budget, so nails-init's number stays the
@@ -64,7 +66,7 @@ const CORES: &[Core] = &[
     // rows, the arrival and the records) plus about 5%.
     Core {
         name: "nails-tripwire",
-        dependencies: &["libc", "nails-fence", "rustix"],
+        dependencies: &["libc", "nails-fence"],
         budget: 482,
     },
     // The entry's decoy side reads nails-teardown's leaf modules (the
