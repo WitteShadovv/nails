@@ -766,7 +766,8 @@ fn enter(origin: &Path, wanted: Option<&str>) -> Result<Ended, Refusal> {
         .find(|(dev, _)| *dev == stack.disk);
     let node = Path::new("/dev")
         .join(node.ok_or_else(|| Refusal::new("unreadable", "the disk has no name"))?.1);
-    let past = journal::read(root.as_fd()).map_err(unreadable("the entry journal"))?;
+    let (past, skipped) = journal::read(root.as_fd()).map_err(unreadable("the entry journal"))?;
+    journal::about_skipped(skipped).iter().for_each(|line| say(line));
     let key = journal::Key {
         running: read("/proc/sys/kernel/osrelease")?,
         entered: k.release.clone(),
@@ -789,7 +790,7 @@ fn enter(origin: &Path, wanted: Option<&str>) -> Result<Ended, Refusal> {
     let names: Vec<String> = stack.layers.iter().rev().map(|layer| layer.name.clone()).collect();
     // The last write to the volume: the entry's attempt, which the session
     // completes with its arrival. A volume mounted read-only refuses here.
-    journal::attempt(root.as_fd(), &past, &key).map_err(|e| {
+    journal::attempt(root.as_fd(), &key).map_err(|e| {
         Refusal::new("unreadable", format!("cannot write the entry journal on the volume: {e}"))
     })?;
     drop(root);
