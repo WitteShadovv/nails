@@ -142,3 +142,62 @@ fn only_a_compressed_module_file_is_one() {
         assert_eq!(compressed(Path::new(path)), compressed_file, "{path}");
     }
 }
+
+/// A fake with the PCI function 0000:00:05.0 (vendor 1b36, device 0010)
+/// and a configuration that keeps it from every driver.
+fn nobind() -> (Fake, Conf) {
+    let fake = fake();
+    fake.put("/sys/bus/pci/devices/0000:00:05.0/vendor", "0x1b36\n");
+    fake.put("/sys/bus/pci/devices/0000:00:05.0/device", "0x0010\n");
+    let mut conf = conf();
+    conf.nobind = vec!["0000:00:05.0 1b36:0010".to_string()];
+    (fake, conf)
+}
+
+fn override_of(fake: &Fake) -> Option<String> {
+    let path = fake.root().join("sys/bus/pci/devices/0000:00:05.0/driver_override");
+    std::fs::read_to_string(path).ok()
+}
+
+#[test]
+fn a_nobind_function_gets_no_driver_before_any_module_loads() {
+    let (fake, conf) = nobind();
+    // Even when the first module then fails, the override is already set.
+    fake.fail("module lib/modules/virtio_blk.ko");
+    assert_eq!(load(&fake, &conf), Err(Why::Module(1)));
+    assert_eq!(override_of(&fake).as_deref(), Some("none"));
+    let (fake, conf) = nobind();
+    load(&fake, &conf).unwrap();
+    assert_eq!(override_of(&fake).as_deref(), Some("none"));
+    assert_eq!(fake.log(), LOADS);
+}
+
+#[test]
+fn a_nobind_function_that_is_not_the_entrys_stops_before_any_module() {
+    for line in ["0000:00:05.0 1b36:0011", "0000:00:05.0 8086:0010", "0000:00:05.0"] {
+        let (fake, mut conf) = nobind();
+        conf.nobind = vec![line.to_string()];
+        assert_eq!(load(&fake, &conf), Err(Why::Storage), "{line}");
+        assert_eq!(override_of(&fake), None, "{line}");
+        assert!(fake.log().is_empty(), "{line}");
+    }
+}
+
+#[test]
+fn a_nobind_address_outside_pci_devices_or_unreadable_stops() {
+    for line in ["../../x 1b36:0010", "0000:00:06.0 1b36:0010"] {
+        let (fake, mut conf) = nobind();
+        conf.nobind = vec![line.to_string()];
+        assert_eq!(load(&fake, &conf), Err(Why::Storage), "{line}");
+        assert!(fake.log().is_empty(), "{line}");
+    }
+}
+
+#[test]
+fn a_driver_override_that_does_not_take_the_write_stops() {
+    let (fake, conf) = nobind();
+    let path = fake.root().join("sys/bus/pci/devices/0000:00:05.0/driver_override");
+    std::fs::create_dir_all(path).unwrap();
+    assert_eq!(load(&fake, &conf), Err(Why::Storage));
+    assert!(fake.log().is_empty());
+}

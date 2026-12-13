@@ -58,12 +58,27 @@ pub fn storage(conf: &Conf) -> &'static str {
     }
 }
 
-/// Load each `module` line, then each `provider` line, in order. A module
+/// Keep each `nobind` PCI function from every driver first: its vendor and
+/// device must be the entry's, then its `driver_override` is `none`, before
+/// any module can bind it (invariant 9; the bound controllers are counted
+/// after the load). Then load each `module` line, then each `provider`
+/// line, in order. A module
 /// already loaded, with no device to drive, or missing a symbol of one with
 /// none, is fine; any other error, and a file that does not open, stops at
 /// its line. Then every denied name but the configuration's
 /// `noprovider` ones must be in `/proc/devices`.
 pub fn load(k: &impl Kernel, conf: &Conf) -> Result<(), Why> {
+    for line in &conf.nobind {
+        let (address, id) = line.split_once(' ').ok_or(Why::Storage)?;
+        let pci = |b: u8| b.is_ascii_hexdigit() || b == b':' || b == b'.';
+        let dir = at(k, &format!("/sys/bus/pci/devices/{address}"));
+        let read = |name: &str| std::fs::read_to_string(dir.join(name)).map_err(|_| Why::Storage);
+        let found = format!("{}:{}", read("vendor")?.trim(), read("device")?.trim());
+        if !address.bytes().all(pci) || found.replace("0x", "") != id {
+            return Err(Why::Storage);
+        }
+        std::fs::write(dir.join("driver_override"), "none").map_err(|_| Why::Storage)?;
+    }
     for (line, path) in conf.modules.iter().chain(&conf.providers).enumerate() {
         match k.load_module(&at(k, path)) {
             Err(e)
