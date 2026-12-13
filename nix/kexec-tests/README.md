@@ -167,6 +167,7 @@ entry's time from `stopping` to the hold passes 15 s (`session.BOUND`).
 | kexec-flow-u1 | LTS | as F1 with the volume on a USB disk of its own (UAS), beside the flow disk: the volume is the layout's `whole` disk, the window allows writes on it alone, and every write to the flow disk counts |
 | kexec-flow-u2 | LTS | as U1 with the USB disk on Bulk-Only Transport (`usb-storage`) |
 | kexec-flow-a1 | LTS | as U1 with the volume on a SATA disk on AHCI, and an empty SATA decoy disk on the controller's second port: QEMU's trace (`ide_bus_exec_cmd`, `py/nails_kexec/standby.py`) must show that both disks' last command of the entry is STANDBY IMMEDIATE (0xE0), so neither counts an unsafe shutdown, and the decoy disk takes no write |
+| kexec-flow-n2 | LTS | the volume on an NVMe drive of its own beside the cell's empty NVMe drive (as N1): the entry lists the empty drive's PCI function as `nobind`, nails-init keeps it from the NVMe driver with `driver_override`, and the session arrives with one NVMe controller bound (nails-init's invariant 9 powers off otherwise). The window judges the empty drive like every other: no write. QEMU's NVMe trace names no drive, so this cell does not count its commands |
 
 The power-off cell (`kexec-flow-p1`, marked `off` in `cells.json`) has no
 control, no hold, no hidden system and no cold boot: a root after a power-off

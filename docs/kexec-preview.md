@@ -220,6 +220,21 @@ parsed refuses (`unreadable`). On a machine with a Chrome embedded controller
 firmware keeps records of its own that no interface shows, `activate` goes on
 and prints a note that the firmware may date the session.
 
+When the volume's disk is an NVMe drive and the computer has other NVMe
+drives, `activate` lists each other drive's PCI function (its address, vendor
+and device) in the configuration. Before it loads any module, `nails-init`
+checks each one and writes `none` to its `driver_override`, so the hidden
+kernel binds no driver to it; a function that does not match or does not take
+the write stops the entry with a power-off. `activate` refuses (`nvme-other`) a
+controller that is no PCI function, two controllers on one function, or one
+whose details do not read. A drive behind a VMD controller refuses too: nails-init writes the
+overrides before the VMD driver makes its functions. The other drives' power
+state is left as the firmware left it. A function that changes between the
+entry and the kexec (a drive re-plugged, or two drives of one model that swap
+addresses) is not told apart by its vendor and device: then the volume's drive
+can be the one kept unbound, its disk is not found, and the session powers
+off.
+
 `activate` also refuses a decoy that runs without a working IOMMU (`iommu-off`):
 when `/sys/class/iommu` lists no unit, or when the IOMMU group of any PCI
 function that can master the bus (every class but a bridge and the IOMMU
