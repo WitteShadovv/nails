@@ -111,6 +111,80 @@ fn the_storage_form_must_fit_the_configuration_s_modules() {
     }
 }
 
+/// A clone's init boots only with `lockdown=integrity` on the command
+/// line, a Nix profile's only without it: either mismatch stops.
+#[test]
+fn the_kernel_is_locked_down_exactly_for_an_init_that_is_no_nix_profile_s() {
+    let nix = nails_fence::cmdline::PROFILE_INIT;
+    for (init, word, fits) in [
+        (nix, false, true),
+        (nix, true, false),
+        ("/usr/lib/systemd/systemd", true, true),
+        ("/usr/lib/systemd/systemd", false, false),
+    ] {
+        let fake = Fake::booted();
+        let mut conf = crate::tests_fake::conf();
+        conf.init = init.to_string();
+        fake.put("/nails.conf", nails_fence::conf::write(&conf).unwrap().expose());
+        let lockdown = if word { " lockdown=integrity" } else { "" };
+        let line = format!("{},nvme,vmd{lockdown} console=ttyS0\n", nails_fence::cmdline::HIDDEN);
+        fake.put("/proc/cmdline", line);
+        fake.put("/sys/kernel/security/lockdown", "none [integrity] confidentiality\n");
+        fake.put("/sys/kernel/security/lsm", "capability,landlock,lockdown,yama,bpf\n");
+        let configured = configure(&fake, check(&fake, Booted::new()).unwrap());
+        let want = if fits { None } else { Some(Why::Cmdline) };
+        assert_eq!(configured.err(), want, "{init} with the word {word}");
+        // securityfs, with these flags, for a clone only.
+        let mounted = fake.log().iter().filter(|line| line.starts_with("mount securityfs")).count();
+        assert_eq!(mounted, usize::from(word && init != nix), "{init} with the word {word}");
+        if mounted == 1 {
+            use rustix::mount::MountFlags as F;
+            let flags = (F::NOSUID | F::NODEV | F::NOEXEC).bits();
+            let want = format!("mount securityfs securityfs sys/kernel/security {flags:#x} ");
+            assert!(fake.log().contains(&want), "{:?}", fake.log());
+        }
+    }
+}
+
+/// The word is not enough: a clone's kernel must say it is in lockdown, or
+/// nails-init stops before it loads a module or looks at a disk.
+#[test]
+fn a_clone_stops_unless_its_kernel_is_in_lockdown() {
+    let clone = |mode: Option<&str>, lsm: &str, mount_fails: bool| {
+        let fake = Fake::booted();
+        let mut conf = crate::tests_fake::conf();
+        conf.init = "/usr/lib/systemd/systemd".to_string();
+        fake.put("/nails.conf", nails_fence::conf::write(&conf).unwrap().expose());
+        let line = format!("{},nvme,vmd lockdown=integrity\n", nails_fence::cmdline::HIDDEN);
+        fake.put("/proc/cmdline", line);
+        std::fs::create_dir_all(at(&fake, "/sys/kernel/security")).unwrap();
+        if let Some(mode) = mode {
+            fake.put("/sys/kernel/security/lockdown", mode);
+        }
+        if !lsm.is_empty() {
+            fake.put("/sys/kernel/security/lsm", lsm);
+        }
+        if mount_fails {
+            fake.fail_with("mount securityfs", libc::ENODEV);
+        }
+        configure(&fake, check(&fake, Booted::new()).unwrap()).err()
+    };
+    let (on, lsm) = (Some("none [integrity] confidentiality\n"), "capability,lockdown,yama\n");
+    assert_eq!(clone(on, lsm, false), None);
+    assert_eq!(clone(Some("none integrity [confidentiality]\n"), lsm, false), None);
+    for (mode, lsm, fails) in [
+        (Some("[none] integrity confidentiality\n"), lsm, false),
+        (None, lsm, false),
+        (on, lsm, true),
+        // Built in but not started: the file shows the mode all the same.
+        (on, "capability,landlock,yama,bpf\n", false),
+        (on, "capability,nolockdown\n", false),
+        (on, "", false),
+    ] {
+        assert_eq!(clone(mode, lsm, fails), Some(Why::Cmdline), "{mode:?} {lsm:?} {fails}");
+    }
+}
+
 #[test]
 fn a_missing_or_malformed_configuration_stops() {
     let fake = Fake::booted();

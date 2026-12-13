@@ -66,8 +66,9 @@ impl Booted {
 }
 
 /// The special filesystems are mounted and the command line is the
-/// constant and output words (invariant 5), with its storage form.
-pub struct Checked(&'static str);
+/// constant and output words (invariant 5), with its storage form and
+/// whether it locks the kernel down.
+pub struct Checked((&'static str, bool));
 
 /// The configuration is read, and gone from the RAM disk, and the storage
 /// form fits its modules (invariant 9).
@@ -138,14 +139,20 @@ pub fn at_least_6_3(release: &str) -> bool {
 /// Read the configuration and unlink it before it is parsed; its bytes are
 /// zeroed when they are dropped. Then the command line's storage form must
 /// be the one its modules need: the NVMe driver kept from loading exactly
-/// when no module line loads it (invariant 9).
-pub fn configure(k: &impl Kernel, Checked(storage): Checked) -> Result<Configured, Why> {
+/// when no module line loads it (invariant 9). And it must lock the kernel
+/// down exactly when the init is not a Nix profile's
+/// ([`cmdline::locks_down`]), and then the kernel must be in lockdown, or
+/// a clone would run unlocked.
+pub fn configure(k: &impl Kernel, Checked(line): Checked) -> Result<Configured, Why> {
     let path = at(k, "/nails.conf");
     let bytes = Secret::new(std::fs::read(&path).map_err(|_| Why::Conf)?);
     std::fs::remove_file(&path).map_err(|_| Why::Conf)?;
     let conf = conf::parse(bytes.expose()).map_err(|_| Why::Conf)?;
-    if modules::storage(&conf) != storage {
+    if modules::storage(&conf) != line.0 {
         return Err(Why::Storage);
+    }
+    if cmdline::locks_down(&conf.init) != line.1 || line.1 && !locked(k) {
+        return Err(Why::Cmdline);
     }
     Ok(Configured(conf))
 }
@@ -156,6 +163,30 @@ pub fn configure(k: &impl Kernel, Checked(storage): Checked) -> Result<Configure
 pub fn fresh(k: &impl Kernel, Configured(conf): Configured) -> Result<Fresh, Why> {
     clock::check(k, &conf)?;
     Ok(Fresh(conf))
+}
+
+/// Whether the kernel runs in lockdown, by its own word: securityfs
+/// mounted (for a clone only), `lockdown` among the started modules
+/// (`lsm`), the lockdown file's active mode integrity or confidentiality.
+/// A kernel without the module ignores the word.
+fn locked(k: &impl Kernel) -> bool {
+    let dir = at(k, "/sys/kernel/security");
+    let flags = rustix::mount::MountFlags::NOSUID
+        | rustix::mount::MountFlags::NODEV
+        | rustix::mount::MountFlags::NOEXEC;
+    if k.mount("securityfs", &dir, "securityfs", flags, "").is_err() {
+        return false;
+    }
+    // Up to 6.18 the lockdown file exists, and shows the mode, when the
+    // module is built in but not started: the started list must name it.
+    let started = match std::fs::read_to_string(dir.join("lsm")) {
+        Ok(list) => list.trim_end().split(',').any(|name| name == "lockdown"),
+        Err(_) => false,
+    };
+    match std::fs::read_to_string(dir.join("lockdown")) {
+        Ok(mode) => started && (mode.contains("[integrity]") || mode.contains("[confidentiality]")),
+        Err(_) => false,
+    }
 }
 
 /// Load the modules, then the providers.
