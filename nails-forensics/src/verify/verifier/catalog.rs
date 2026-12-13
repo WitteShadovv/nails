@@ -95,9 +95,9 @@ impl<F: Filesystem> Verifier<F> {
                         continue;
                     }
                 }
-                let when = std::fs::symlink_metadata(&probe)
-                    .and_then(|meta| meta.modified())
+                let when = nails_teardown::nomount::look(&probe, false)
                     .ok()
+                    .and_then(|meta| nails_teardown::nomount::modified(&meta))
                     .map(|time| format!(", modified {}", format_time(time)))
                     .unwrap_or_default();
                 findings.push(

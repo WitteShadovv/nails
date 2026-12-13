@@ -13,8 +13,8 @@
 //! Nothing here logs: a name written to `/dev/kmsg` would reach the decoy's
 //! ring buffer.
 
+use rustix::fs::FileType;
 use serde::{Deserialize, Serialize};
-use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
 /// The runtime-state directories, relative to a `/run` root, that the copy
@@ -76,29 +76,42 @@ fn retry<T>(attempts: usize, mut attempt: impl FnMut() -> std::io::Result<T>) ->
 fn collect_all(run: &Path) -> std::io::Result<Vec<RunEntry>> {
     let mut entries = Vec::new();
     let mut bytes = 0;
+    let top = match crate::nomount::look(run, false) {
+        Ok(top) => top,
+        // Nothing below a missing `run`, as each directory would find.
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(entries),
+        Err(e) => return Err(e),
+    };
+    let dev = (top.stx_dev_major, top.stx_dev_minor);
     for dir in RUN_DIRS {
-        collect(run, Path::new(dir), 0, &mut entries, &mut bytes)?;
+        collect(run, Path::new(dir), dev, 0, &mut entries, &mut bytes)?;
     }
     Ok(entries)
 }
 
+/// Copy `rel` below `run`, and below it the entries of a directory on
+/// `dev`, the device of `run`.
 fn collect(
     run: &Path,
     rel: &Path,
+    dev: (u32, u32),
     depth: usize,
     entries: &mut Vec<RunEntry>,
     bytes: &mut usize,
 ) -> std::io::Result<()> {
     let path = run.join(rel);
-    let meta = match std::fs::symlink_metadata(&path) {
+    // The decoy may keep an automount point in `/run`: the look follows no
+    // link and mounts nothing, and such a point is on a device of its own,
+    // so the walk does not read it either.
+    let meta = match crate::nomount::look(&path, false) {
         Ok(meta) => meta,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
         Err(e) => return Err(e),
     };
-    let file_type = meta.file_type();
-    let kind = if file_type.is_dir() {
+    let file_type = FileType::from_raw_mode(meta.stx_mode.into());
+    let kind = if file_type == FileType::Directory {
         Kind::Dir
-    } else if file_type.is_file() {
+    } else if file_type == FileType::RegularFile {
         let content = std::fs::read(&path)?;
         *bytes += content.len();
         if *bytes > MAX_BYTES {
@@ -107,7 +120,7 @@ fn collect(
             ));
         }
         Kind::File(content)
-    } else if file_type.is_symlink() {
+    } else if file_type == FileType::Symlink {
         Kind::Link(std::fs::read_link(&path)?)
     } else {
         return Ok(());
@@ -116,15 +129,17 @@ fn collect(
     entries.push(RunEntry {
         path: rel.to_path_buf(),
         kind,
-        uid: meta.uid(),
-        gid: meta.gid(),
-        mode: meta.mode() & PERMISSION_BITS,
+        uid: meta.stx_uid,
+        gid: meta.stx_gid,
+        mode: u32::from(meta.stx_mode) & PERMISSION_BITS,
     });
-    if is_dir && depth < MAX_DEPTH {
+    let same_device = (meta.stx_dev_major, meta.stx_dev_minor) == dev;
+    if is_dir && same_device && depth < MAX_DEPTH {
         for child in std::fs::read_dir(&path)? {
             collect(
                 run,
                 &rel.join(child?.file_name()),
+                dev,
                 depth + 1,
                 entries,
                 bytes,

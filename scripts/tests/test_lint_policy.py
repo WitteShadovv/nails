@@ -15,6 +15,32 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[2]
 CLIPPY_LINTS = ("undocumented_unsafe_blocks", "too_many_lines", "cognitive_complexity")
 TEST_ONLY_UNSAFE_ALLOW = "#![cfg_attr(test, allow(unsafe_code))]"
+# The crates that look at decoy paths, each with its own clippy.toml, and the
+# std calls that statx without AT_NO_AUTOMOUNT there, which those forbid.
+LINTED_CRATES = (
+    "nails-base",
+    "nails-core",
+    "nails-enter",
+    "nails-forensics",
+    "nails-init",
+    "nails-kexec",
+    "nails-session",
+    "nails-teardown",
+)
+AUTOMOUNTING_METHODS = (
+    "std::fs::metadata",
+    "std::fs::symlink_metadata",
+    "std::fs::exists",
+    "std::fs::DirEntry::metadata",
+    "std::fs::DirEntry::file_type",
+    "std::path::Path::metadata",
+    "std::path::Path::symlink_metadata",
+    "std::path::Path::exists",
+    "std::path::Path::try_exists",
+    "std::path::Path::is_dir",
+    "std::path::Path::is_file",
+    "std::path::Path::is_symlink",
+)
 
 
 def load(path: Path) -> dict:
@@ -46,6 +72,24 @@ class LintPolicyTest(unittest.TestCase):
         for key in ("too-many-lines-threshold", "cognitive-complexity-threshold"):
             with self.subTest(key=key):
                 self.assertIsInstance(config[key], int)
+
+    def test_crate_clippy_configs_keep_the_root_limits(self) -> None:
+        # Clippy reads only the nearest clippy.toml, so a crate with its own
+        # copy does not see the root. Every copy carries the root's limits
+        # exactly (a lowered root lowers them all) and the same lint list.
+        root = load(REPO_ROOT / "clippy.toml")
+        copies = sorted(REPO_ROOT.glob("*/clippy.toml"))
+        self.assertEqual([path.parent.name for path in copies], list(LINTED_CRATES))
+        methods = [entry["path"] for entry in load(copies[0])["disallowed-methods"]]
+        self.assertEqual(sorted(methods), sorted(AUTOMOUNTING_METHODS))
+        first = load(copies[0])
+        for path in copies:
+            with self.subTest(crate=path.parent.name):
+                config = load(path)
+                for key, value in root.items():
+                    self.assertEqual(config.get(key), value, key)
+                self.assertEqual(set(config) - set(root), {"disallowed-methods"})
+                self.assertEqual(config, first, f"differs from {copies[0]}")
 
     def test_unsafe_is_allowed_file_wide_only_for_tests(self) -> None:
         # An inner attribute covers a whole crate or module file, so the only

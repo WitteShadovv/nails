@@ -64,6 +64,8 @@ impl MountNamespaceCheck {
 /// `metadata` follows the magic symlink to the backing `nsfs` node, so the pair
 /// identifies the namespace itself rather than the `/proc/<pid>/ns` entry.
 fn namespace_id(path: &str) -> std::io::Result<NamespaceId> {
+    // procfs's namespace links are no automount points.
+    #[allow(clippy::disallowed_methods)]
     let metadata = std::fs::metadata(path)?;
     Ok((metadata.dev(), metadata.ino()))
 }

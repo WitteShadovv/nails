@@ -7,6 +7,8 @@ use super::RealFilesystem;
 use super::noatime::EntryType;
 use crate::filesystem::{DiskUsage, Filesystem, MountRoot, PatternScan};
 use crate::{IoResultExt, NailsError, Result};
+use nails_teardown::nomount;
+use rustix::fs::Statx;
 use std::path::{Path, PathBuf};
 
 mod record_lock;
@@ -27,40 +29,47 @@ fn nothing_there(error: &std::io::Error) -> bool {
     )
 }
 
-/// What a lookup of `path` that read `metadata` answers: `is` of what it
-/// found, no where nothing is there, and an error naming `path` for any other
-/// failure.
+/// The file type a [`nomount::look`] read.
+fn type_of(st: &Statx) -> rustix::fs::FileType {
+    rustix::fs::FileType::from_raw_mode(st.stx_mode.into())
+}
+
+/// What a lookup of `path` (following a link there when `follow`) answers:
+/// `is` of the type it found, no where nothing is there, and an error naming
+/// `path` for any other failure.
 fn looked_up(
     path: &Path,
-    metadata: std::io::Result<std::fs::Metadata>,
-    is: impl FnOnce(&std::fs::Metadata) -> bool,
+    follow: bool,
+    is: impl FnOnce(rustix::fs::FileType) -> bool,
 ) -> Result<bool> {
-    match metadata {
-        Ok(metadata) => Ok(is(&metadata)),
+    match nomount::look(path, follow) {
+        Ok(st) => Ok(is(type_of(&st))),
         Err(error) if nothing_there(&error) => Ok(false),
         Err(error) => Err(NailsError::io(path, error)),
     }
 }
 
 pub(super) fn path_exists(path: &Path) -> Result<bool> {
-    looked_up(path, std::fs::metadata(path), |_| true)
+    looked_up(path, true, |_| true)
 }
 
 pub(super) fn is_directory(path: &Path) -> Result<bool> {
-    looked_up(path, std::fs::metadata(path), std::fs::Metadata::is_dir)
+    looked_up(path, true, |t| t == rustix::fs::FileType::Directory)
 }
 
 pub(super) fn is_regular_file(path: &Path) -> Result<bool> {
-    // `stat` reads the type without opening the file: a FIFO cannot block
+    // `statx` reads the type without opening the file: a FIFO cannot block
     // it, and no device is opened.
-    looked_up(path, std::fs::metadata(path), std::fs::Metadata::is_file)
+    looked_up(path, true, |t| t == rustix::fs::FileType::RegularFile)
 }
 
+/// The device of the filesystem `path` resolves to, a link at its end
+/// followed. An automount point there is not mounted: it reports its own
+/// device, and the attach gate refuses a root that is one before it asks.
 pub(super) fn device_id(path: &Path) -> Result<u64> {
-    use std::os::unix::fs::MetadataExt;
-    // `metadata` follows symlinks, which is what we want: the attach gate asks
-    // about the filesystem the path resolves to, not about a link inode.
-    std::fs::metadata(path).map(|meta| meta.dev()).at_path(path)
+    nomount::look(path, true)
+        .map(|st| rustix::fs::makedev(st.stx_dev_major, st.stx_dev_minor))
+        .at_path(path)
 }
 
 /// The `f_type` of an autofs in `statfs(2)` (`AUTOFS_SUPER_MAGIC`).
@@ -182,29 +191,25 @@ pub(super) fn is_device_node(path: &Path) -> Result<bool> {
 }
 
 pub(super) fn inode(path: &Path) -> Result<Option<u64>> {
-    use std::os::unix::fs::MetadataExt;
-    match std::fs::metadata(path) {
-        Ok(meta) => Ok(Some(meta.ino())),
+    match nomount::look(path, true) {
+        Ok(meta) => Ok(Some(meta.stx_ino)),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(error) => Err(error).at_path(path),
     }
 }
 
 pub(super) fn is_symlink(path: &Path) -> Result<bool> {
-    looked_up(path, std::fs::symlink_metadata(path), |metadata| {
-        metadata.file_type().is_symlink()
-    })
+    looked_up(path, false, |t| t == rustix::fs::FileType::Symlink)
 }
 
 pub(super) fn change_time(path: &Path) -> Result<std::time::SystemTime> {
-    use std::os::unix::fs::MetadataExt;
     use std::time::{Duration, UNIX_EPOCH};
-    let meta = std::fs::symlink_metadata(path).at_path(path)?;
-    // `st_ctim`: whole seconds from the epoch, which may be before it, and
+    let meta = nomount::look(path, false).at_path(path)?;
+    // `stx_ctime`: whole seconds from the epoch, which may be before it, and
     // the nanoseconds past them.
-    let nanos = Duration::from_nanos(u64::try_from(meta.ctime_nsec()).unwrap_or(0));
-    let seconds = Duration::from_secs(meta.ctime().unsigned_abs());
-    Ok(if meta.ctime() < 0 {
+    let nanos = Duration::from_nanos(u64::from(meta.stx_ctime.tv_nsec));
+    let seconds = Duration::from_secs(meta.stx_ctime.tv_sec.unsigned_abs());
+    Ok(if meta.stx_ctime.tv_sec < 0 {
         UNIX_EPOCH - seconds + nanos
     } else {
         UNIX_EPOCH + seconds + nanos
@@ -216,9 +221,10 @@ pub(super) fn read_link(path: &Path) -> Result<PathBuf> {
 }
 
 pub(super) fn is_overlay_whiteout(path: &Path) -> Result<bool> {
-    use std::os::unix::fs::{FileTypeExt, MetadataExt};
-    Ok(std::fs::symlink_metadata(path)
-        .is_ok_and(|meta| meta.file_type().is_char_device() && meta.rdev() == 0))
+    Ok(nomount::look(path, false).is_ok_and(|meta| {
+        type_of(&meta) == rustix::fs::FileType::CharacterDevice
+            && (meta.stx_rdev_major, meta.stx_rdev_minor) == (0, 0)
+    }))
 }
 
 pub(super) fn canonicalize(path: &Path) -> Result<PathBuf> {
@@ -244,7 +250,10 @@ pub(super) fn supports_symlinks(dir: &Path) -> Result<bool> {
 }
 
 pub(super) fn create_symlink(target: &Path, link: &Path) -> Result<()> {
-    if link.is_symlink() {
+    if matches!(
+        nomount::file_type(link, false),
+        Ok(Some(rustix::fs::FileType::Symlink))
+    ) {
         let existing_target = std::fs::read_link(link).at_path(link)?;
         if existing_target == target {
             return Ok(());
@@ -260,7 +269,7 @@ pub(super) fn create_symlink(target: &Path, link: &Path) -> Result<()> {
             ),
         ));
     }
-    if link.exists() {
+    if nomount::exists(link) {
         return Err(NailsError::io(
             link,
             std::io::Error::new(
@@ -293,15 +302,13 @@ pub(super) fn set_permissions(path: &Path, mode: u32) -> Result<()> {
 }
 
 pub(super) fn get_permissions(path: &Path) -> Result<u32> {
-    use std::os::unix::fs::PermissionsExt;
-    let mode = std::fs::metadata(path).at_path(path)?.permissions().mode();
-    Ok(mode & 0o7777)
+    let mode = nomount::look(path, true).at_path(path)?.stx_mode;
+    Ok(u32::from(mode) & 0o7777)
 }
 
 /// The user id that owns `path` itself, as `lstat(2)` reads it.
 pub(super) fn owner(path: &Path) -> Result<u32> {
-    use std::os::unix::fs::MetadataExt;
-    Ok(std::fs::symlink_metadata(path).at_path(path)?.uid())
+    Ok(nomount::look(path, false).at_path(path)?.stx_uid)
 }
 
 pub(super) fn is_readable(path: &Path) -> Result<bool> {
@@ -309,7 +316,7 @@ pub(super) fn is_readable(path: &Path) -> Result<bool> {
 }
 
 pub(super) fn is_writable(path: &Path) -> Result<bool> {
-    if path.is_dir() {
+    if nomount::is_dir(path) {
         let test_path = path.join(".nails_write_test");
         match std::fs::File::create(&test_path) {
             Ok(_) => {
@@ -534,7 +541,7 @@ pub(super) fn find_files_with_pattern(
 ) -> Result<Vec<PathBuf>> {
     let mut matching_files = Vec::new();
 
-    if !dir.exists() || !dir.is_dir() {
+    if !nomount::is_dir(dir) {
         return Ok(matching_files);
     }
 
@@ -551,9 +558,9 @@ pub(super) fn find_files_with_pattern(
     for entry in entries {
         let path = dir.join(&entry.name);
 
-        if path.is_dir() {
+        if nomount::is_dir(&path) {
             matching_files.extend(fs.find_files_with_pattern(&path, pattern)?);
-        } else if path.is_file()
+        } else if nomount::is_file(&path)
             && let Some(filename) = path.file_name()
             && filename
                 .to_string_lossy()
@@ -581,7 +588,7 @@ pub(super) fn scan_files_with_pattern(dir: &Path, pattern: &str) -> Result<Patte
 /// [`PatternScan::unreadable`] and skipped, so an unprivileged scan of `/tmp`
 /// never aborts on a `systemd-private-*` directory owned by another service.
 fn scan_files_tolerant(dir: &Path, pattern: &str, scan: &mut PatternScan) {
-    if !dir.is_dir() {
+    if !nomount::is_dir(dir) {
         return;
     }
 
@@ -613,7 +620,7 @@ fn scan_files_tolerant(dir: &Path, pattern: &str, scan: &mut PatternScan) {
 }
 
 pub(super) fn file_size(path: &Path) -> Result<u64> {
-    let metadata = std::fs::metadata(path).map_err(|e| {
+    let metadata = nomount::look(path, true).map_err(|e| {
         NailsError::io(
             path,
             std::io::Error::new(
@@ -622,7 +629,7 @@ pub(super) fn file_size(path: &Path) -> Result<u64> {
             ),
         )
     })?;
-    Ok(metadata.len())
+    Ok(metadata.stx_size)
 }
 
 pub(super) fn rename_file(from: &Path, to: &Path) -> Result<()> {

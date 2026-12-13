@@ -6,6 +6,7 @@
 use super::*;
 use crate::session::fstab::{parse_fstab, parse_in_root};
 use nails_teardown::mountinfo::parse_mountinfo;
+use std::os::unix::fs::MetadataExt;
 
 #[test]
 fn the_decoy_root_is_read_from_the_mount_table() {
@@ -1245,4 +1246,22 @@ fn only_a_pid_1_or_udevd_holding_a_deleted_file_is_released_before_the_entry() {
             &["restart", "systemd-udevd.service"][..]
         ]
     );
+}
+
+#[test]
+fn match_attributes_gives_the_directory_the_mode_of_the_one_it_stands_for() {
+    let dir = tempfile::tempdir().unwrap();
+    let like = dir.path().join("like");
+    let made = dir.path().join("made");
+    std::fs::create_dir(&like).unwrap();
+    std::fs::create_dir(&made).unwrap();
+    std::fs::set_permissions(&like, std::fs::Permissions::from_mode(0o751)).unwrap();
+    std::fs::set_permissions(&made, std::fs::Permissions::from_mode(0o700)).unwrap();
+
+    match_attributes(&made, &like).unwrap();
+
+    let meta = std::fs::metadata(&made).unwrap();
+    assert_eq!(meta.mode() & 0o7777, 0o751);
+    assert_eq!(meta.uid(), std::fs::metadata(&like).unwrap().uid());
+    assert!(match_attributes(&made, &dir.path().join("gone")).is_err());
 }

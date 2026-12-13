@@ -80,7 +80,6 @@ use crate::whole_root::fence_stack;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use std::io;
-use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
 /// The directory in the runtime directory where a superblock no mount shows
@@ -265,6 +264,8 @@ impl Sysfs {
     }
 
     /// The partitions of a whole disk.
+    // /dev and sysfs hold no automount points.
+    #[allow(clippy::disallowed_methods)]
     pub(crate) fn partitions(&self, disk: DevNum) -> Vec<DevNum> {
         let Some(dir) = self.dir(disk) else {
             return Vec::new();
@@ -345,6 +346,8 @@ impl Sysfs {
     /// Every device of the btrfs that `dev` is one device of
     /// (`/sys/fs/btrfs/<fsid>/devices`), `dev` included; just `dev` for any
     /// other device.
+    // /dev and sysfs hold no automount points.
+    #[allow(clippy::disallowed_methods)]
     fn btrfs_devices(&self, dev: DevNum) -> Vec<DevNum> {
         let Some(name) = self.name(dev) else {
             return vec![dev];
@@ -375,6 +378,8 @@ impl Sysfs {
 
     /// The `discard_max_bytes` file of a device that has a queue of its own
     /// (a whole disk, device-mapper, md); `None` for a partition.
+    // /dev and sysfs hold no automount points.
+    #[allow(clippy::disallowed_methods)]
     fn discard_queue(&self, dev: DevNum) -> Option<PathBuf> {
         let file = self.dir(dev)?.join("queue/discard_max_bytes");
         file.is_file().then_some(file)
@@ -388,6 +393,8 @@ impl Sysfs {
     /// (`nvme0`), as every kernel makes it; the paths a head lists under
     /// `multipath/` exist only from Linux 6.15 on. The walk follows no other
     /// link and goes at most three levels down.
+    // /dev and sysfs hold no automount points.
+    #[allow(clippy::disallowed_methods)]
     fn hardware_nodes(&self, disk: DevNum) -> (Vec<DevNum>, bool) {
         let Some(dir) = self.dir(disk) else {
             return (Vec::new(), false);
@@ -436,6 +443,8 @@ impl Sysfs {
 
     /// Whether hardware sits below the device, as [`Sysfs::is_hardware`]
     /// tells, or it is an NVMe multipath head with paths.
+    // /dev and sysfs hold no automount points.
+    #[allow(clippy::disallowed_methods)]
     fn is_disk_hardware(&self, dev: DevNum) -> bool {
         self.is_hardware(dev) || self.dir(dev).is_some_and(|d| d.join("multipath").is_dir())
     }
@@ -461,7 +470,7 @@ impl Sysfs {
         if numbered(&name, "ram") {
             return true;
         }
-        if !dir.join("loop").is_dir() {
+        if !crate::nomount::is_dir(&dir.join("loop")) {
             return false;
         }
         self.loop_backing(dev).is_some_and(|file| {
@@ -471,9 +480,9 @@ impl Sysfs {
                 .map_or(file.clone(), PathBuf::from);
             // A file gone since (deleted, or out of this namespace's reach)
             // is still a file.
-            match std::fs::metadata(&file) {
-                Ok(meta) => meta.is_file(),
-                Err(_) => true,
+            match crate::nomount::file_type(&file, true) {
+                Ok(Some(kind)) => kind == rustix::fs::FileType::RegularFile,
+                Ok(None) | Err(_) => true,
             }
         })
     }
@@ -615,9 +624,10 @@ pub fn spec(
                     continue;
                 }
                 if let Some(file) = sys.loop_backing(dev)
-                    && let Ok(meta) = std::fs::metadata(&file)
+                    && let Ok(meta) = crate::nomount::look(&file, true)
                 {
-                    kept_superblocks.insert(DevNum::from_raw(meta.dev()).text());
+                    let raw = rustix::fs::makedev(meta.stx_dev_major, meta.stx_dev_minor);
+                    kept_superblocks.insert(DevNum::from_raw(raw).text());
                 }
                 todo.extend(sys.slaves(dev));
             }

@@ -228,6 +228,19 @@ exclude_re = [
     # cannot match.
     'nails-session/src/session/entry/deleted_files\.rs:\d+:\d+: replace > with >= in deleted_file_releases$',
 
+    # nomount::modified and the real change_time build a time from whole
+    # seconds and nanoseconds, subtracting the seconds when they are below 0.
+    # At 0 seconds both branches add or subtract nothing, so `<=` in place of
+    # the `<` gives the same time.
+    'nails-teardown/src/nomount\.rs:\d+:\d+: replace < with <= in modified$',
+    'nails-base/src/filesystem/real/file_ops/mod\.rs:\d+:\d+: replace < with <= in change_time$',
+
+    # copy_dir_contents keeps a file with more than one link by its device and
+    # inode, to hard-link the next name of it. `>=` in place of the `>` also
+    # records files with one link, whose key no other name in the tree has,
+    # so no later name finds it.
+    'nails-base/src/filesystem/real/dir_ops\.rs:\d+:\d+: replace > with >= in copy_dir_contents$',
+
     # --- Near-equivalent ---
 
     # The byte compare of the hidden root's copies of nails-init opens the
@@ -293,6 +306,17 @@ exclude_re = [
     # `+` that counts the levels keeps the count at 0, so the walk goes on
     # below level three, where it finds nothing more.
     'nails-teardown/src/whole_root/fence\.rs:\d+:\d+: replace \+ with \* in Sysfs::hardware_nodes$',
+
+    # change_time with `==` in place of the `<` differs only for a change
+    # time before 1970, which no test can give a file (the kernel sets it to
+    # now on every change).
+    'nails-base/src/filesystem/real/file_ops/mod\.rs:\d+:\d+: replace < with == in change_time$',
+
+    # copy_special_file gives mknod the source's permission bits; `^` or `|`
+    # in place of the `&` that masks them makes another mode, which
+    # apply_metadata sets back to the source's right after, before anything
+    # can read it.
+    'nails-base/src/filesystem/real/dir_ops\.rs:\d+:\d+: replace & with [|^] in copy_special_file$',
 
     # --- The kexec preview's decoy side ---
 

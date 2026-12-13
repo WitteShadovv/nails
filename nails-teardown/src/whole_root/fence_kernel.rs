@@ -11,7 +11,6 @@ use crate::whole_root::fence::{Device, FenceKernel, Rules, Superblock, Swap};
 use crate::whole_root::{fence_bpf, nextroot};
 use rustix::mount::{FsPickFlags, MountFlags, UnmountFlags};
 use std::io;
-use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
 /// The running kernel.
@@ -183,10 +182,12 @@ impl FenceKernel for RealKernel {
             .filter_map(|line| line.split_whitespace().next())
             .filter_map(|name| {
                 let path = PathBuf::from(unescape_octal(name));
-                let meta = std::fs::metadata(&path).ok()?;
+                // A swap file lies on the decoy's filesystem.
+                let meta = crate::nomount::look(&path, true).ok()?;
+                let on = rustix::fs::makedev(meta.stx_dev_major, meta.stx_dev_minor);
                 Some(match block_device(&path) {
                     Some(dev) => Swap::Device(dev),
-                    None => Swap::File(DevNum::from_raw(meta.dev()).text()),
+                    None => Swap::File(DevNum::from_raw(on).text()),
                 })
             })
             .collect()

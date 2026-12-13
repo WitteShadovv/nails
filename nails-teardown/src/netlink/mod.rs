@@ -332,6 +332,8 @@ impl Socket {
 
 /// Whether `name` is in the running kernel: loaded as a module or built in
 /// with something to show, its `/sys/module` directory there.
+// sysfs holds no automount points.
+#[allow(clippy::disallowed_methods)]
 pub fn module_present(sys_module: &std::path::Path, name: &str) -> bool {
     std::fs::symlink_metadata(sys_module.join(name)).is_ok_and(|meta| meta.is_dir())
 }

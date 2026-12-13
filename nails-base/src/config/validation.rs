@@ -201,12 +201,13 @@ fn symlink_problem(path: &Path) -> Option<PathProblem> {
         if matches!(component, Component::RootDir) {
             continue;
         }
-        match std::fs::symlink_metadata(&prefix) {
-            Ok(meta) if meta.file_type().is_symlink() => {
+        match nails_teardown::nomount::file_type(&prefix, false) {
+            Ok(Some(rustix::fs::FileType::Symlink)) => {
                 return Some(PathProblem::Symlink(prefix));
             }
-            Ok(_) => {}
-            Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => {
+            Ok(Some(_)) => {}
+            Ok(None) => return None,
+            Err(e) if e.kind() == ErrorKind::NotADirectory => {
                 return None;
             }
             Err(e) => {

@@ -59,6 +59,8 @@
 //! this program or nails-enter prints names what the entry is for.
 
 #![cfg_attr(test, allow(unsafe_code))]
+// Tests look at their own temporary directories, never at the decoy.
+#![cfg_attr(test, allow(clippy::disallowed_methods))]
 #![cfg_attr(
     not(test),
     deny(

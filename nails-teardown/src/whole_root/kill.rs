@@ -107,6 +107,8 @@ fn left_to_the_shutdown(unit: &str) -> bool {
         || matches!(unit, "dbus.service" | "dbus-broker.service")
 }
 
+// cgroupfs holds no automount points.
+#[allow(clippy::disallowed_methods)]
 fn visit(
     dir: &Path,
     relative: &str,

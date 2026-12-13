@@ -32,7 +32,7 @@ pub fn userns(name: &str) -> String {
 /// no VM run has produced it yet.
 pub fn vm_path(name: &str) -> Option<PathBuf> {
     let path = root().join("vm").join(name);
-    if path.exists() {
+    if nails_teardown::nomount::exists(&path) {
         Some(path)
     } else {
         eprintln!(

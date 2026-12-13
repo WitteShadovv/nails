@@ -31,11 +31,15 @@ pub const PASSIVE_DM_TARGETS: [&str; 5] = ["linear", "striped", "crypt", "zero",
 
 impl Sysfs {
     /// Whether a device is a device-mapper device (`/sys/block/dm-0/dm`).
+    // sysfs holds no automount points.
+    #[allow(clippy::disallowed_methods)]
     pub(crate) fn is_dm(&self, dev: DevNum) -> bool {
         self.dir(dev).is_some_and(|d| d.join("dm").is_dir())
     }
 
     /// Whether a device is an md array (`/sys/block/md0/md`).
+    // sysfs holds no automount points.
+    #[allow(clippy::disallowed_methods)]
     pub(crate) fn is_md(&self, dev: DevNum) -> bool {
         self.dir(dev).is_some_and(|d| d.join("md").is_dir())
     }
@@ -57,6 +61,8 @@ impl Sysfs {
 
 /// What a stacked device is, for a refusal: its driver, or the active
 /// device-mapper target it has.
+// sysfs holds no automount points.
+#[allow(clippy::disallowed_methods)]
 fn kind(dev: DevNum, sys: &Sysfs, kernel: &dyn FenceKernel) -> Option<String> {
     if sys.is_dm(dev) {
         return match kernel.dm_targets(dev) {

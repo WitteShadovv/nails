@@ -12,6 +12,8 @@
 //! kill runs in a delegated cgroup. Only the soft-reboot itself and the device
 //! mount of the way back need a VM.
 
+// Tests look at their own temporary directories, never at the decoy.
+#![allow(clippy::disallowed_methods)]
 mod kernel_tests {
     use nails_core::test_path;
     use nails_core::test_support::{Rerun, ScratchTmpfs, write_executable};

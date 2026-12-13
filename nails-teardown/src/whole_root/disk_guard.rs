@@ -46,7 +46,7 @@ use crate::mountinfo::MountEntry;
 use crate::whole_root::plan::{Plan, PolicyMountKind};
 use std::collections::BTreeSet;
 use std::io::{self, Write};
-use std::os::unix::fs::{FileTypeExt, MetadataExt, OpenOptionsExt};
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 
 /// The rule directory below `/run`.
@@ -118,10 +118,14 @@ pub fn install_rule(run: &Path, binary: &Path) -> io::Result<PathBuf> {
 
 /// The block device a path names, if it is one.
 pub(crate) fn block_device(path: &Path) -> Option<DevNum> {
-    let meta = std::fs::metadata(path).ok()?;
-    meta.file_type()
-        .is_block_device()
-        .then(|| DevNum::from_raw(meta.rdev()))
+    let meta = crate::nomount::look(path, true).ok()?;
+    (rustix::fs::FileType::from_raw_mode(meta.stx_mode.into()) == rustix::fs::FileType::BlockDevice)
+        .then(|| {
+            DevNum::from_raw(rustix::fs::makedev(
+                meta.stx_rdev_major,
+                meta.stx_rdev_minor,
+            ))
+        })
 }
 
 /// The device a mount reads from: its source when that is a block device
@@ -160,6 +164,8 @@ impl Sysfs {
     }
 
     /// The disk a partition is on, or `None` for a whole disk.
+    // /dev and sysfs hold no automount points.
+    #[allow(clippy::disallowed_methods)]
     pub(crate) fn parent(&self, dev: DevNum) -> Option<DevNum> {
         let dir = self.dir(dev)?;
         if !dir.join("partition").exists() {
@@ -183,6 +189,8 @@ impl Sysfs {
 
     /// Whether hardware sits below the device (it, or its disk, has a
     /// `device` link): false for loop, device-mapper, md, zram and ram disks.
+    // /dev and sysfs hold no automount points.
+    #[allow(clippy::disallowed_methods)]
     pub fn is_hardware(&self, dev: DevNum) -> bool {
         let disk = self.parent(dev).unwrap_or(dev);
         self.dir(disk).is_some_and(|d| d.join("device").exists())

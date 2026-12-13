@@ -409,8 +409,7 @@ impl Readiness {
 
         let config = manager.config();
         let config_summary = ConfigSummary {
-            config_file: config_path
-                .exists()
+            config_file: crate::nomount::exists(&config_path)
                 .then(|| config_path.display().to_string()),
             hidden_volume_root: config.hidden_volume_root.display().to_string(),
             state_file: config.state_file_path.display().to_string(),

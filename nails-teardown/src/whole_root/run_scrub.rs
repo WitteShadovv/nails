@@ -17,7 +17,6 @@
 use std::collections::BTreeSet;
 use std::ffi::{OsStr, OsString};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
-use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 
 /// Top-level `/run` entries the snapshot never looks into.
@@ -103,19 +102,24 @@ impl Snapshot {
 
 /// The listing behind [`Snapshot::take`].
 fn list(run: &Path) -> Vec<OsString> {
-    let Ok(meta) = std::fs::symlink_metadata(run) else {
+    let Ok(meta) = crate::nomount::look(run, false) else {
         return Vec::new();
     };
     let mut out = Vec::new();
-    walk(run, Path::new(""), meta.dev(), 1, &mut out);
+    walk(run, Path::new(""), device(&meta), 1, &mut out);
     out
+}
+
+/// The device a [`look`](crate::nomount::look) read.
+fn device(meta: &rustix::fs::Statx) -> (u32, u32) {
+    (meta.stx_dev_major, meta.stx_dev_minor)
 }
 
 fn max_depth(relative: &Path) -> usize {
     if relative.starts_with(DEEP_DIR) { 3 } else { 2 }
 }
 
-fn walk(run: &Path, relative: &Path, dev: u64, depth: usize, out: &mut Vec<OsString>) {
+fn walk(run: &Path, relative: &Path, dev: (u32, u32), depth: usize, out: &mut Vec<OsString>) {
     let Ok(children) = std::fs::read_dir(run.join(relative)) else {
         return;
     };
@@ -126,11 +130,15 @@ fn walk(run: &Path, relative: &Path, dev: u64, depth: usize, out: &mut Vec<OsStr
         }
         let rel = relative.join(&name);
         out.push(rel.clone().into_os_string());
-        let Ok(meta) = child.metadata() else {
+        // The decoy may keep an automount point in `/run`: the look follows
+        // no link and mounts nothing, and such a point is on a device of its
+        // own, so the walk does not enter it either.
+        let Ok(meta) = crate::nomount::look(&run.join(&rel), false) else {
             continue;
         };
-        // `metadata()` on a DirEntry does not follow symlinks.
-        if meta.is_dir() && meta.dev() == dev && depth < max_depth(&rel) {
+        let is_dir = rustix::fs::FileType::from_raw_mode(meta.stx_mode.into())
+            == rustix::fs::FileType::Directory;
+        if is_dir && device(&meta) == dev && depth < max_depth(&rel) {
             walk(run, &rel, dev, depth + 1, out);
         }
     }

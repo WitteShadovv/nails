@@ -73,6 +73,8 @@ impl Policy {
 /// The settings below `proc_sys` that the record holds and that can be read
 /// now: [`SETTING_KEYS`], then the keys of each of [`SETTING_DIRS`] in name
 /// order.
+// procfs settings: procfs holds no automount point there.
+#[allow(clippy::disallowed_methods)]
 fn read_settings(proc_sys: &Path) -> Vec<Setting> {
     let mut keys: Vec<PathBuf> = SETTING_KEYS.iter().map(PathBuf::from).collect();
     for dir in SETTING_DIRS {

@@ -33,14 +33,14 @@ const SYSTEM_BIN_DIRS: &[&str] = &[
 /// has it.
 pub fn find(recorded: Option<&Path>, name: &str) -> Option<PathBuf> {
     if let Some(path) = recorded
-        && path.is_file()
+        && crate::nomount::is_file(path)
     {
         return Some(path.to_path_buf());
     }
     SYSTEM_BIN_DIRS
         .iter()
         .map(|dir| Path::new(dir).join(name))
-        .find(|p| p.is_file())
+        .find(|p| crate::nomount::is_file(p))
 }
 
 /// How a bounded tool call ended.

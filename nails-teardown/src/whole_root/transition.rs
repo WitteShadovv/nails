@@ -485,6 +485,8 @@ impl Namespaces {
     /// file, as the kernel names it by device and inode), and it is not
     /// itself PID 1 of a PID namespace of its own, where `/proc/1` names
     /// itself. A namespace that cannot be read counts as another.
+    // procfs's namespace links are no automount points.
+    #[allow(clippy::disallowed_methods)]
     pub fn outside_pid1(&self) -> Option<String> {
         use std::os::unix::fs::MetadataExt;
         if self.pid == 1 {
@@ -798,7 +800,7 @@ fn disarm(env: &Env, plan: &Plan, mounts: &[MountEntry], why: &str) -> Outcome {
     skips::remove_skips(&env.run, &plan.skips, &kept);
     kernel_helpers::restore(&plan.kernel_settings);
     nextroot::remove_runtime_dir(&env.runtime_dir);
-    if std::fs::symlink_metadata(&env.runtime_dir).is_ok() {
+    if crate::nomount::look(&env.runtime_dir, false).is_ok() {
         return end(
             env,
             None,
