@@ -190,3 +190,51 @@ fn the_clones_walk_refuses_an_idle_automount_without_firing_it() {
         assert!(empty, "{at}: no request reached the daemon's pipe");
     }
 }
+
+/// Root only: an idle automount point on the way to a package manager's
+/// lock file (`/var/lib/pacman`) refuses the busy check without firing it.
+#[test]
+#[ignore = "needs root: mounts a real autofs"]
+fn the_busy_check_refuses_an_idle_automount_on_the_way_without_firing_it() {
+    use nails_kexec::clone::check_idle;
+    use std::io::ErrorKind;
+    use std::os::fd::AsRawFd;
+    use std::os::unix::process::CommandExt;
+    let root = tempfile::tempdir().expect("a directory");
+    let point = root.path().join("var/lib/pacman");
+    std::fs::create_dir_all(&point).expect("mkdir");
+    let mut daemon = std::process::Command::new("sleep")
+        .arg("600")
+        .process_group(0)
+        .spawn()
+        .expect("start the stand-in daemon");
+    let (reader, writer) = std::io::pipe().expect("a pipe");
+    let options =
+        format!("fd={},pgrp={},minproto=5,maxproto=5,direct", writer.as_raw_fd(), daemon.id());
+    nix::mount::mount(
+        Some("nails-test"),
+        &point,
+        Some("autofs"),
+        nix::mount::MsFlags::empty(),
+        Some(options.as_str()),
+    )
+    .expect("mount an autofs");
+    let from = root.path().to_path_buf();
+    let (done, answer) = std::sync::mpsc::channel();
+    std::thread::spawn(move || done.send(check_idle(&from).err()).expect("send"));
+    let refused = answer.recv_timeout(std::time::Duration::from_secs(10));
+    let empty = {
+        let flags = rustix::fs::fcntl_getfl(&reader).expect("flags");
+        rustix::fs::fcntl_setfl(&reader, flags | OFlags::NONBLOCK).expect("non-blocking");
+        let mut byte = [0u8; 1];
+        matches!((&reader).read(&mut byte), Err(e) if e.kind() == ErrorKind::WouldBlock)
+    };
+    let _ = nix::mount::umount2(&point, nix::mount::MntFlags::MNT_DETACH);
+    let _ = daemon.kill();
+    let _ = daemon.wait();
+    drop(writer);
+    let refused = refused.expect("the busy check returned at once").expect("refused");
+    assert_eq!(refused.id, "clone-source");
+    assert!(refused.text.contains("/var/lib/pacman is an idle automount point"), "{refused}");
+    assert!(empty, "no request reached the daemon's pipe");
+}

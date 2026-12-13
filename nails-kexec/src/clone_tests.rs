@@ -722,3 +722,25 @@ fn look_tells_kinds_modes_and_devices_without_following_by_default() {
     assert!(look(dir.path(), false).expect("look").dir);
     assert!(look(&dir.path().join("missing"), false).is_err());
 }
+
+#[test]
+fn the_way_to_a_lock_file_is_looked_at_directory_by_directory() {
+    let root = tempfile::tempdir().expect("a directory");
+    assert_eq!(way_in(root.path(), "/var/lib/dpkg/lock").ok(), Some(false), "var missing");
+    std::fs::create_dir_all(root.path().join("var/lib/dpkg")).expect("mkdir");
+    assert_eq!(way_in(root.path(), "/var/lib/dpkg/lock").ok(), Some(true));
+    assert_eq!(way_in(root.path(), "/system-update").ok(), Some(true), "no directory on the way");
+    // A file on the way is no automount point: the open after it fails instead.
+    std::fs::write(root.path().join("var/lib/pacman"), "").expect("a file");
+    assert_eq!(way_in(root.path(), "/var/lib/pacman/db.lck").ok(), Some(true));
+}
+
+#[test]
+fn the_busy_check_comes_after_the_walk_and_before_the_copy() {
+    let source = include_str!("clone.rs");
+    let at = |text: &str| source.find(text).unwrap_or_else(|| panic!("{text}"));
+    let walked = at("let list = walk(Path::new(\"/\"), &plan)");
+    let idle = at("check_idle(Path::new(\"/\"))?;");
+    assert!(walked < idle && idle < at("copy(tar, &list, Path::new(\"/\"), &root)"));
+    assert_eq!(source.matches("check_idle(Path::new(\"/\"))").count(), 1);
+}
