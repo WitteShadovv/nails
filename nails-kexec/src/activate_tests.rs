@@ -942,3 +942,16 @@ fn the_keyring_refresh_asks_on_a_terminal() {
     assert!(terminal);
     assert!(ran(&mut command), "cryptsetup did not get the terminal");
 }
+
+#[test]
+fn a_kernel_that_builds_in_a_kept_out_module_is_refused_as_its_tree_is_read() {
+    let tree = |listed: &'static str| {
+        move |name: &str| -> Result<String, Refusal> {
+            assert_eq!(name, "modules.builtin");
+            Ok(listed.to_string())
+        }
+    };
+    assert!(builtin_of(tree("kernel/fs/ext4/ext4.ko\n")).is_ok());
+    let refused = builtin_of(tree("kernel/drivers/firmware/google/gsmi.ko\n")).unwrap_err();
+    assert_eq!(refused.id, "platform");
+}
