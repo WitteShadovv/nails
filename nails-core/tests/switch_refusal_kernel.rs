@@ -14,6 +14,8 @@
 //! the live mount table, and that the same guard keeps it out of the next root
 //! when the recorded device is not the one mounted there.
 
+// Tests look at their own temporary directories, never at the decoy.
+#![allow(clippy::disallowed_methods)]
 mod kernel_tests {
     use nails_core::test_path;
     use nails_core::test_support::{Rerun, ScratchTmpfs};

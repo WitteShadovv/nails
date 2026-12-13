@@ -10,12 +10,20 @@
 //! state it reports on. This test lists every item of `nails-teardown` and
 //! `nails-session` the crate may name; anything else fails it.
 
+// Tests look at their own temporary directories, never at the decoy.
+#![allow(clippy::disallowed_methods)]
+
 use std::path::{Path, PathBuf};
 
 /// The items of nails-teardown this crate may use, as paths below the crate.
 /// A trailing `*` allows a whole module (pure parsers only).
 const TEARDOWN_ALLOWED: &[&str] = &[
     "mountinfo::*",
+    // Read-only lookups that mount no automount point on the decoy.
+    "nomount",
+    "nomount::exists",
+    "nomount::look",
+    "nomount::modified",
     "whole_root::disk_guard::RULE_DIR",
     "whole_root::disk_guard::RULE_NAME",
     "whole_root::plan::LoopFile",

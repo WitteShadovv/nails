@@ -9,6 +9,9 @@
 //! cycle); this test also fails when any other dependency is added, so growing
 //! the reviewed surface is a deliberate change to this list.
 
+// Tests look at their own temporary directories, never at the decoy.
+#![allow(clippy::disallowed_methods)]
+
 use std::path::PathBuf;
 
 const ALLOWED: &[&str] = &["libc", "rustix", "serde", "serde_json"];

@@ -172,7 +172,7 @@ pub type Present<'a> = &'a dyn Fn(&Path) -> bool;
 /// activation both decide with it.
 pub fn device_present(device: &Path) -> bool {
     use nails_teardown::whole_root::tools;
-    if !device.exists() {
+    if !nails_teardown::nomount::exists(device) {
         return false;
     }
     let unit = unit_name(device, ".device");

@@ -49,6 +49,7 @@ fn every_bound_network_function_is_found() {
 }
 
 #[test]
+#[allow(clippy::disallowed_methods)] // a temporary directory, not the decoy
 fn an_unbind_the_kernel_did_not_carry_out_is_an_error() {
     let dir = tree();
     let devices = dir.path().join("devices");

@@ -92,6 +92,8 @@ pub enum KillMethod {
 /// SIGKILL every process in the cgroup at `dir`. The per-process fallback
 /// skips `spare` (the caller has already refused a cgroup holding one of them
 /// for the atomic kill).
+// cgroupfs holds no automount points.
+#[allow(clippy::disallowed_methods)]
 pub fn kill(dir: &Path, spare: &[u32]) -> std::io::Result<KillMethod> {
     match std::fs::write(dir.join("cgroup.kill"), "1") {
         Ok(()) => Ok(KillMethod::Atomic),
@@ -116,6 +118,8 @@ pub fn kill(dir: &Path, spare: &[u32]) -> std::io::Result<KillMethod> {
 }
 
 /// The pids in the cgroup at `dir` (and below it).
+// cgroupfs holds no automount points.
+#[allow(clippy::disallowed_methods)]
 pub fn procs(dir: &Path) -> Vec<u32> {
     let mut pids: Vec<u32> = std::fs::read_to_string(dir.join("cgroup.procs"))
         .unwrap_or_default()

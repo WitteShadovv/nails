@@ -694,7 +694,9 @@ pub fn ram_only_zram(sys: &Path, name: &str) -> bool {
     let device = sys.join("block").join(name);
     match std::fs::read_to_string(device.join("backing_dev")) {
         Ok(backing) => backing.trim() == "none",
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => device.is_dir(),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            nails_teardown::nomount::is_dir(&device)
+        }
         Err(_) => false,
     }
 }

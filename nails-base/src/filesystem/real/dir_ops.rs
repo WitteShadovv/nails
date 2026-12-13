@@ -5,11 +5,13 @@
 
 use super::noatime::{OpenKind, open_noatime, read_dir_noatime};
 use crate::{NailsError, Result};
+use nails_teardown::nomount;
+use rustix::fs::{FileType, Statx};
 use std::collections::HashMap;
 use std::ffi::OsStr;
 use std::io;
 use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::{FileTypeExt, MetadataExt, PermissionsExt};
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
 pub(super) fn list_directory(dir: &Path) -> Result<Vec<PathBuf>> {
@@ -27,7 +29,7 @@ pub(super) fn list_directory(dir: &Path) -> Result<Vec<PathBuf>> {
 }
 
 pub(super) fn modified_time(path: &Path) -> Result<std::time::SystemTime> {
-    let metadata = std::fs::metadata(path).map_err(|e| {
+    let metadata = nomount::look(path, true).map_err(|e| {
         NailsError::io(
             path,
             std::io::Error::new(
@@ -37,7 +39,8 @@ pub(super) fn modified_time(path: &Path) -> Result<std::time::SystemTime> {
         )
     })?;
 
-    let modified = metadata.modified().map_err(|e| {
+    let modified = nomount::modified(&metadata).ok_or_else(|| {
+        let e = std::io::Error::from(std::io::ErrorKind::Unsupported);
         NailsError::io(
             path,
             std::io::Error::new(
@@ -96,10 +99,10 @@ fn copy_dir_contents(
         let name = entry.name;
         let src = src_dir.join(&name);
         let dst = dst_dir.join(&name);
-        let meta = std::fs::symlink_metadata(&src)?;
-        let file_type = meta.file_type();
+        let meta = nomount::look(&src, false)?;
+        let file_type = FileType::from_raw_mode(meta.stx_mode.into());
 
-        if file_type.is_dir() {
+        if file_type == FileType::Directory {
             match std::fs::create_dir(&dst) {
                 Ok(()) => {}
                 Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
@@ -109,15 +112,18 @@ fn copy_dir_contents(
             // Apply the directory's own metadata AFTER its children exist, so
             // creating them does not bump the mtime we are about to restore.
             apply_metadata(&src, &dst, &meta, false);
-        } else if file_type.is_symlink() {
+        } else if file_type == FileType::Symlink {
             let target = std::fs::read_link(&src)?;
             std::os::unix::fs::symlink(&target, &dst)?;
             apply_metadata(&src, &dst, &meta, true);
-        } else if file_type.is_file() {
+        } else if file_type == FileType::RegularFile {
             // A file reached through several hard links is copied once and then
             // hard-linked, so the destination preserves the link structure.
-            let key = (meta.dev(), meta.ino());
-            if meta.nlink() > 1
+            let key = (
+                rustix::fs::makedev(meta.stx_dev_major, meta.stx_dev_minor),
+                meta.stx_ino,
+            );
+            if meta.stx_nlink > 1
                 && let Some(first) = hard_links.get(&key)
             {
                 std::fs::hard_link(first, &dst)?;
@@ -125,12 +131,12 @@ fn copy_dir_contents(
             }
             copy_file_noatime(&src, &dst)?;
             apply_metadata(&src, &dst, &meta, false);
-            if meta.nlink() > 1 {
+            if meta.stx_nlink > 1 {
                 hard_links.insert(key, dst);
             }
         } else {
             // FIFO, socket or device node: recreate it with mknod, best-effort.
-            copy_special_file(&dst, &meta, &file_type);
+            copy_special_file(&dst, &meta, file_type);
             apply_metadata(&src, &dst, &meta, false);
         }
     }
@@ -152,39 +158,36 @@ fn copy_file_noatime(src: &Path, dst: &Path) -> io::Result<()> {
 /// Recreate a FIFO, socket or device node. Best-effort: a snapshot target that
 /// cannot hold one (or a caller without privilege for a device node) is skipped
 /// rather than failing the whole snapshot.
-fn copy_special_file(dst: &Path, meta: &std::fs::Metadata, file_type: &std::fs::FileType) {
+fn copy_special_file(dst: &Path, meta: &Statx, file_type: FileType) {
     use nix::sys::stat::{Mode, SFlag, mknod};
 
-    let kind = if file_type.is_fifo() {
-        SFlag::S_IFIFO
-    } else if file_type.is_socket() {
-        SFlag::S_IFSOCK
-    } else if file_type.is_char_device() {
-        SFlag::S_IFCHR
-    } else if file_type.is_block_device() {
-        SFlag::S_IFBLK
-    } else {
-        return;
+    let kind = match file_type {
+        FileType::Fifo => SFlag::S_IFIFO,
+        FileType::Socket => SFlag::S_IFSOCK,
+        FileType::CharacterDevice => SFlag::S_IFCHR,
+        FileType::BlockDevice => SFlag::S_IFBLK,
+        _ => return,
     };
-    let perm = Mode::from_bits_truncate(meta.mode() & 0o7777);
-    let _ = mknod(dst, kind, perm, meta.rdev());
+    let perm = Mode::from_bits_truncate(u32::from(meta.stx_mode) & 0o7777);
+    let rdev = rustix::fs::makedev(meta.stx_rdev_major, meta.stx_rdev_minor);
+    let _ = mknod(dst, kind, perm, rdev);
 }
 
 /// Apply mode, ownership, extended attributes and timestamps from `src`'s
 /// metadata onto `dst`. Ownership, xattrs and timestamps are best-effort; the
 /// mode is only applied to non-symlinks (a symlink's own mode is fixed). The
 /// timestamps are set last so no earlier step overwrites the restored atime.
-fn apply_metadata(src: &Path, dst: &Path, meta: &std::fs::Metadata, is_symlink: bool) {
+fn apply_metadata(src: &Path, dst: &Path, meta: &Statx, is_symlink: bool) {
     if !is_symlink {
-        let _ =
-            std::fs::set_permissions(dst, std::fs::Permissions::from_mode(meta.mode() & 0o7777));
+        let mode = u32::from(meta.stx_mode) & 0o7777;
+        let _ = std::fs::set_permissions(dst, std::fs::Permissions::from_mode(mode));
     }
     restore_ownership(dst, meta, is_symlink);
     copy_xattrs(src, dst);
     restore_times(dst, meta, is_symlink);
 }
 
-fn restore_ownership(dst: &Path, meta: &std::fs::Metadata, is_symlink: bool) {
+fn restore_ownership(dst: &Path, meta: &Statx, is_symlink: bool) {
     use nix::fcntl::{AT_FDCWD, AtFlags};
     use nix::unistd::{Gid, Uid, fchownat};
 
@@ -196,19 +199,19 @@ fn restore_ownership(dst: &Path, meta: &std::fs::Metadata, is_symlink: bool) {
     let _ = fchownat(
         AT_FDCWD,
         dst,
-        Some(Uid::from_raw(meta.uid())),
-        Some(Gid::from_raw(meta.gid())),
+        Some(Uid::from_raw(meta.stx_uid)),
+        Some(Gid::from_raw(meta.stx_gid)),
         flag,
     );
 }
 
-fn restore_times(dst: &Path, meta: &std::fs::Metadata, is_symlink: bool) {
+fn restore_times(dst: &Path, meta: &Statx, is_symlink: bool) {
     use nix::fcntl::AT_FDCWD;
     use nix::sys::stat::{UtimensatFlags, utimensat};
     use nix::sys::time::TimeSpec;
 
-    let atime = TimeSpec::new(meta.atime(), meta.atime_nsec() as _);
-    let mtime = TimeSpec::new(meta.mtime(), meta.mtime_nsec() as _);
+    let atime = TimeSpec::new(meta.stx_atime.tv_sec, meta.stx_atime.tv_nsec.into());
+    let mtime = TimeSpec::new(meta.stx_mtime.tv_sec, meta.stx_mtime.tv_nsec.into());
     let flag = if is_symlink {
         UtimensatFlags::NoFollowSymlink
     } else {
@@ -253,7 +256,7 @@ mod tests {
     use std::ffi::OsStr;
     use std::fs;
     use std::os::unix::ffi::OsStrExt;
-    use std::os::unix::fs::{PermissionsExt, symlink};
+    use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
 
     #[test]
     fn copy_tree_errors_when_the_source_is_missing() {

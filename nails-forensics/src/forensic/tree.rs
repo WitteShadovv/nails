@@ -9,8 +9,8 @@
 //! budget so a huge tree cannot make an audit unbounded.
 
 use crate::filesystem::real::{EntryType, read_dir_noatime};
-use std::fs::Metadata;
-use std::os::unix::fs::MetadataExt;
+use nails_teardown::nomount;
+use rustix::fs::Statx;
 use std::path::{Path, PathBuf};
 
 /// Limits for a walk.
@@ -42,20 +42,21 @@ pub struct WalkSummary {
     pub unreadable: Vec<PathBuf>,
 }
 
-/// Walk `root`, calling `visit` for every regular file with its `lstat`
-/// metadata. Directories named in `skip` (relative to `root`) are not entered.
+/// Walk `root`, calling `visit` for every regular file with its `statx`
+/// fields, read without following a link or mounting an automount point. Directories named in `skip` (relative to `root`) are not entered.
 pub fn walk_files(
     root: &Path,
     skip: &[&str],
     limits: WalkLimits,
-    mut visit: impl FnMut(&Path, &Metadata),
+    mut visit: impl FnMut(&Path, &Statx),
 ) -> WalkSummary {
     let mut summary = WalkSummary::default();
-    let Ok(root_meta) = std::fs::symlink_metadata(root) else {
+    let Ok(root_meta) = nomount::look(root, false) else {
         summary.unreadable.push(root.to_path_buf());
         return summary;
     };
-    let device = root_meta.dev();
+    let dev = |meta: &Statx| (meta.stx_dev_major, meta.stx_dev_minor);
+    let device = dev(&root_meta);
     let skipped: Vec<PathBuf> = skip.iter().map(|rel| root.join(rel)).collect();
     let mut stack = vec![(root.to_path_buf(), 0usize)];
 
@@ -81,13 +82,13 @@ pub fn walk_files(
                 EntryType::Directory => {
                     if depth < limits.max_depth
                         && !skipped.contains(&path)
-                        && std::fs::symlink_metadata(&path).is_ok_and(|m| m.dev() == device)
+                        && nomount::look(&path, false).is_ok_and(|m| dev(&m) == device)
                     {
                         stack.push((path, depth + 1));
                     }
                 }
                 EntryType::File => {
-                    if let Ok(meta) = std::fs::symlink_metadata(&path) {
+                    if let Ok(meta) = nomount::look(&path, false) {
                         visit(&path, &meta);
                     }
                 }

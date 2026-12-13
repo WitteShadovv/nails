@@ -70,3 +70,12 @@ fn pid_1_is_systemd_shutdown_by_its_name_only() {
         assert!(!is_shutdown(comm), "{comm:?}");
     }
 }
+
+#[test]
+fn the_look_at_sysroot_mounts_nothing_and_follows_no_link() {
+    use rustix::fs::AtFlags;
+    assert_eq!(
+        SYSROOT_LOOK.bits(),
+        AtFlags::NO_AUTOMOUNT.bits() | AtFlags::SYMLINK_NOFOLLOW.bits()
+    );
+}
