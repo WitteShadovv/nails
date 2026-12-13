@@ -343,6 +343,10 @@ fn every_kind_of_plan_applies_with_its_own_apply() {
             json!({"path": "/mnt/data/config/nails.toml", "changes": [
                 {"key": "persona.mode", "before": "fresh-home", "after": null}], "token": token()}),
         ),
+        (
+            Plan::Kexec(nails_api::protocol::KexecArgs::default()),
+            json!({"lines": ["a note"], "question": "Type yes to go on:", "token": token()}),
+        ),
     ];
     for (plan, data) in plans {
         let answer = data.clone();
@@ -365,6 +369,7 @@ fn every_kind_of_plan_applies_with_its_own_apply() {
             Plan::Deactivate(_) => Op::DeactivateApply(Token { token: token() }),
             Plan::Init(_) => Op::InitApply(Token { token: token() }),
             Plan::ConfigEdit(_) => Op::ConfigEditApply(Token { token: token() }),
+            Plan::Kexec(_) => Op::KexecApply(Token { token: token() }),
             Plan::Discard(_) => unreachable!(),
         };
         assert_eq!(ops[2], expected);
