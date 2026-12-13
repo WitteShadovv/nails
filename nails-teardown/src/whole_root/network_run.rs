@@ -76,21 +76,33 @@ fn retry<T>(attempts: usize, mut attempt: impl FnMut() -> std::io::Result<T>) ->
 fn collect_all(run: &Path) -> std::io::Result<Vec<RunEntry>> {
     let mut entries = Vec::new();
     let mut bytes = 0;
+    let top = match crate::nomount::look(run, false) {
+        Ok(top) => top,
+        // Nothing below a missing `run`, as each directory would find.
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(entries),
+        Err(e) => return Err(e),
+    };
+    let dev = (top.stx_dev_major, top.stx_dev_minor);
     for dir in RUN_DIRS {
-        collect(run, Path::new(dir), 0, &mut entries, &mut bytes)?;
+        collect(run, Path::new(dir), dev, 0, &mut entries, &mut bytes)?;
     }
     Ok(entries)
 }
 
+/// Copy `rel` below `run`, and below it the entries of a directory on
+/// `dev`, the device of `run`.
 fn collect(
     run: &Path,
     rel: &Path,
+    dev: (u32, u32),
     depth: usize,
     entries: &mut Vec<RunEntry>,
     bytes: &mut usize,
 ) -> std::io::Result<()> {
     let path = run.join(rel);
-    // A look that mounts no automount point the decoy may have in the walk.
+    // The decoy may keep an automount point in `/run`: the look follows no
+    // link and mounts nothing, and such a point is on a device of its own,
+    // so the walk does not read it either.
     let meta = match crate::nomount::look(&path, false) {
         Ok(meta) => meta,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
@@ -121,11 +133,13 @@ fn collect(
         gid: meta.stx_gid,
         mode: u32::from(meta.stx_mode) & PERMISSION_BITS,
     });
-    if is_dir && depth < MAX_DEPTH {
+    let same_device = (meta.stx_dev_major, meta.stx_dev_minor) == dev;
+    if is_dir && same_device && depth < MAX_DEPTH {
         for child in std::fs::read_dir(&path)? {
             collect(
                 run,
                 &rel.join(child?.file_name()),
+                dev,
                 depth + 1,
                 entries,
                 bytes,
