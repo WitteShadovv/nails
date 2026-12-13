@@ -256,7 +256,7 @@ pub fn walk(from: &Path, plan: &Plan) -> io::Result<Vec<u8>> {
     };
     for single in &plan.alone {
         let at = from.join(single);
-        if std::fs::symlink_metadata(&at)?.is_dir() && automount(&at)? {
+        if look(&at, false)?.dir && automount(&at)? {
             return Err(io::Error::other(format!(
                 "/{single} is an idle automount point: mount it, then run this again"
             )));
@@ -270,7 +270,7 @@ pub fn walk(from: &Path, plan: &Plan) -> io::Result<Vec<u8>> {
                 "/{tree} is an idle automount point: mount it, then run this again"
             )));
         }
-        let dev = std::fs::symlink_metadata(&root)?.dev();
+        let dev = look(&root, false)?.dev;
         let mut stack = vec![PathBuf::from(tree)];
         while let Some(rel) = stack.pop() {
             push(&rel);
@@ -280,7 +280,7 @@ pub fn walk(from: &Path, plan: &Plan) -> io::Result<Vec<u8>> {
                 if other_tree || excluded(&child.to_string_lossy(), with_usr_local) {
                     continue;
                 }
-                if meta.is_dir() {
+                if meta.dir {
                     if automount(&from.join(&child))? {
                         let text = format!(
                             "/{} is an idle automount point: mount it, then run this again",
@@ -288,7 +288,7 @@ pub fn walk(from: &Path, plan: &Plan) -> io::Result<Vec<u8>> {
                         );
                         return Err(io::Error::other(text));
                     }
-                    if meta.dev() == dev {
+                    if meta.dev == dev {
                         stack.push(child);
                         continue;
                     }
@@ -300,9 +300,45 @@ pub fn walk(from: &Path, plan: &Plan) -> io::Result<Vec<u8>> {
     Ok(out)
 }
 
-/// The entries of the directory at `path` and their `lstat`, the directory
-/// read with `O_NOATIME`.
-fn entries(path: &Path) -> io::Result<Vec<(std::ffi::OsString, std::fs::Metadata)>> {
+/// What `statx` says of a decoy path, asked with `AT_NO_AUTOMOUNT`: glibc's
+/// `stat` and `lstat` (and so `std::fs::metadata`) ask without it, which
+/// mounts an idle automount point.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Look {
+    /// A directory.
+    pub dir: bool,
+    /// A symbolic link (only where the link is not followed).
+    pub link: bool,
+    /// A regular file.
+    pub file: bool,
+    /// The permission bits.
+    pub mode: u32,
+    /// The device it lies on.
+    pub dev: (u32, u32),
+}
+
+/// [`Look`] at `path`, its last link followed where `follow`.
+pub fn look(path: &Path, follow: bool) -> io::Result<Look> {
+    use rustix::fs::{AtFlags, StatxFlags};
+    let mut flags = AtFlags::NO_AUTOMOUNT;
+    if !follow {
+        flags |= AtFlags::SYMLINK_NOFOLLOW;
+    }
+    let want = StatxFlags::TYPE | StatxFlags::MODE;
+    let stat = rustix::fs::statx(rustix::fs::CWD, path, flags, want)?;
+    let kind = u32::from(stat.stx_mode) & libc::S_IFMT;
+    Ok(Look {
+        dir: kind == libc::S_IFDIR,
+        link: kind == libc::S_IFLNK,
+        file: kind == libc::S_IFREG,
+        mode: u32::from(stat.stx_mode) & 0o7777,
+        dev: (stat.stx_dev_major, stat.stx_dev_minor),
+    })
+}
+
+/// The entries of the directory at `path` and what [`look`] says of each,
+/// the directory read with `O_NOATIME`.
+fn entries(path: &Path) -> io::Result<Vec<(std::ffi::OsString, Look)>> {
     use rustix::fs::{Mode, OFlags};
     use std::os::unix::ffi::OsStrExt;
     let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
@@ -316,7 +352,7 @@ fn entries(path: &Path) -> io::Result<Vec<(std::ffi::OsString, std::fs::Metadata
         if name == "." || name == ".." {
             continue;
         }
-        let meta = std::fs::symlink_metadata(path.join(&name))?;
+        let meta = look(&path.join(&name), false)?;
         out.push((name, meta));
     }
     out.sort_by(|a, b| a.0.cmp(&b.0));
@@ -391,10 +427,10 @@ fn listing(path: &str) -> io::Result<Vec<(String, Kind)>> {
             continue;
         }
         // An entry that cannot be looked at refuses: it is not left out.
-        let meta = std::fs::symlink_metadata(Path::new(path).join(&name))?;
-        let kind = if meta.file_type().is_symlink() {
+        let meta = look(&Path::new(path).join(&name), false)?;
+        let kind = if meta.link {
             Kind::Link
-        } else if meta.is_dir() {
+        } else if meta.dir {
             Kind::Dir
         } else {
             Kind::Other
@@ -432,8 +468,8 @@ fn check_source(from: &Path, release: &str, plan: &Plan) -> Result<(), Refusal> 
             Err(e) => return Err(refused("clone-source")(e)),
         }
     }
-    let executable = |path: &str| matches!(std::fs::metadata(at(path)), Ok(meta) if meta.is_file() && meta.mode() & 0o111 != 0);
-    let file = |path: &str| matches!(std::fs::metadata(at(path)), Ok(meta) if meta.is_file());
+    let executable = |path: &str| matches!(look(&at(path), true), Ok(meta) if meta.file && meta.mode & 0o111 != 0);
+    let file = |path: &str| matches!(look(&at(path), true), Ok(meta) if meta.file);
     let image = [format!("/boot/vmlinuz-{release}"), format!("/usr/lib/modules/{release}/vmlinuz")];
     if !executable(kernel::FHS_INIT)
         || !file(&format!("/usr/lib/modules/{release}/modules.dep"))
@@ -780,7 +816,7 @@ fn check_idle(root: &Path) -> Result<(), Refusal> {
     let at = |path: &str| root.join(path.trim_start_matches('/'));
     check_idle_in(&LOCKS.map(|(path, text)| (at(path), text)))?;
     for (path, text) in MARKERS {
-        match std::fs::symlink_metadata(at(path)) {
+        match look(&at(path), false) {
             Err(e) if e.kind() == io::ErrorKind::NotFound => {}
             Ok(_) => return Err(Refusal::new("clone-busy", text)),
             Err(e) => return Err(refused("clone-busy")(e)),
