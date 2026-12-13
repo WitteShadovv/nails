@@ -301,3 +301,86 @@ fn a_hidden_session_never_offers_enter_by_restart() {
             .all(|link| link.tool != ToolKind::Kexec)
     );
 }
+
+/// A run refused because a kernel an earlier entry left is loaded.
+fn left_loaded() -> Model {
+    let mut model = opened();
+    plan_asked(model.secondary());
+    model.apply(answered(
+        Kind::Plan,
+        ended(
+            "kexec_plan",
+            Some(1),
+            &["a kernel is loaded already; run activate --cancel (kexec-loaded)"],
+        ),
+    ));
+    model
+}
+
+#[test]
+fn unload_is_offered_only_when_a_kernel_is_left_loaded() {
+    // Not before any run, nor after another refusal.
+    let mut model = opened();
+    assert_eq!(model.page().action, Some(text::KEXEC_ENTER));
+    plan_asked(model.secondary());
+    model.apply(answered(
+        Kind::Plan,
+        ended("kexec_plan", Some(1), &["no IOMMU (iommu-off)"]),
+    ));
+    assert_eq!(model.page().action, Some(text::KEXEC_ENTER));
+    // Lines alone never offer it: the run must have refused.
+    let mut model = opened();
+    plan_asked(model.action());
+    model.apply(Update::Event(Event::KexecLine {
+        text: "x (kexec-loaded)".to_string(),
+    }));
+    assert_eq!(model.page().action, Some(text::KEXEC_ENTER));
+    // Offered once a kernel is left loaded.
+    assert_eq!(left_loaded().page().action, Some(text::KEXEC_CANCEL));
+}
+
+#[test]
+fn unload_asks_first_and_runs_only_on_yes() {
+    let mut model = left_loaded();
+    // The action only asks.
+    assert_eq!(model.action(), None);
+    let question = model.page().question.expect("its question");
+    assert_eq!(question.heading, text::KEXEC_CANCEL_QUESTION);
+    assert!(question.destructive);
+    assert_eq!(model.answer(false), None, "no ran the unload");
+    assert!(model.page().question.is_none());
+    model.action();
+    assert_eq!(model.answer(true), Some(Ask::KexecCancel));
+}
+
+#[test]
+fn an_unload_that_refused_shows_its_refusal() {
+    let mut model = left_loaded();
+    model.action();
+    assert_eq!(model.answer(true), Some(Ask::KexecCancel));
+    model.apply(Update::Running(Kind::KexecCancel));
+    assert_eq!(model.page().busy.as_deref(), Some(text::KEXEC_CANCELLING));
+    model.apply(answered(
+        Kind::KexecCancel,
+        ended(
+            "kexec_cancel",
+            Some(1),
+            &["cannot tell whether a kernel is loaded; power off with emergency (cancel)"],
+        ),
+    ));
+    let page = model.page();
+    assert_eq!(page.heading, text::KEXEC_REFUSED);
+    assert!(page.urgent);
+    let refusals = rows(&model, text::GROUP_REFUSALS);
+    assert_eq!(refusals.len(), 1, "{refusals:?}");
+    assert!(refusals[0].1.ends_with("(cancel)"), "{refusals:?}");
+    assert_eq!(refusals[0].2, crate::kexec_lines::remedy("cancel").unwrap());
+}
+
+#[test]
+fn a_hidden_session_never_unloads() {
+    let mut model = left_loaded().in_hidden_session(true);
+    assert_eq!(model.page().action, None);
+    assert_eq!(model.tool_action(text::KEXEC_CANCEL), None);
+    assert!(model.page().question.is_none());
+}
