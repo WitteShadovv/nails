@@ -46,6 +46,7 @@ use crate::worker::{Ask, Kind};
 
 mod discard;
 mod init;
+mod kexec;
 pub mod options;
 mod rehearsal;
 mod settings;
@@ -68,6 +69,8 @@ pub enum ToolKind {
     Settings,
     /// Which system the checks and the activation take.
     Options,
+    /// Check, then shut down and start the volume's system by kexec.
+    Kexec,
 }
 
 impl ToolKind {
@@ -81,6 +84,7 @@ impl ToolKind {
                 ToolKind::Discard,
                 ToolKind::SetUp,
                 ToolKind::Options,
+                ToolKind::Kexec,
             ],
             Place::Hidden => &[ToolKind::Verify, ToolKind::Rehearsal, ToolKind::Settings],
             Place::Activating | Place::Unknown => &[],
@@ -97,6 +101,7 @@ impl ToolKind {
             ToolKind::SetUp => text::SET_UP,
             ToolKind::Settings => text::SETTINGS,
             ToolKind::Options => text::ACTIVATION_OPTIONS,
+            ToolKind::Kexec => text::KEXEC,
         }
     }
 
@@ -110,6 +115,7 @@ impl ToolKind {
             ToolKind::SetUp => text::SET_UP_ROW,
             ToolKind::Settings => text::SETTINGS_ROW,
             ToolKind::Options => text::ACTIVATION_OPTIONS_ROW,
+            ToolKind::Kexec => text::KEXEC_ROW,
         }
     }
 }
@@ -134,6 +140,7 @@ pub(super) enum Tool {
     SetUp(init::SetUp),
     Settings(settings::Settings),
     Options(options::Options),
+    Kexec(kexec::KexecEntry),
 }
 
 impl Tool {
@@ -145,6 +152,7 @@ impl Tool {
             Tool::SetUp(_) => ToolKind::SetUp,
             Tool::Settings(_) => ToolKind::Settings,
             Tool::Options(_) => ToolKind::Options,
+            Tool::Kexec(_) => ToolKind::Kexec,
         }
     }
 }
@@ -262,6 +270,7 @@ impl Model {
         };
         ToolKind::offered(place)
             .iter()
+            .filter(|&&tool| tool != ToolKind::Kexec || self.kexec_offered)
             .map(|&tool| Link {
                 tool,
                 title: tool.title().to_string(),
@@ -291,6 +300,7 @@ impl Model {
                 (Tool::Settings(settings), Some(first))
             }
             ToolKind::Options => (Tool::Options(self.options.clone()), None),
+            ToolKind::Kexec => (Tool::Kexec(kexec::KexecEntry::default()), None),
         };
         self.tool = Some(tool);
         first
@@ -329,7 +339,7 @@ impl Model {
                 self.planted_here = rehearsal.planted_here();
                 false
             }
-            Tool::Verify(_) | Tool::Settings(_) => false,
+            Tool::Verify(_) | Tool::Settings(_) | Tool::Kexec(_) => false,
             // Options that changed change what the check finds.
             Tool::Options(options) => {
                 let changed = options.effective() != self.options.effective();
@@ -449,6 +459,7 @@ impl Model {
             Tool::SetUp(set_up) => set_up.page(&cx),
             Tool::Settings(settings) => settings.page(&cx),
             Tool::Options(options) => options.page(),
+            Tool::Kexec(entry) => entry.page(&cx),
         })
     }
 
@@ -498,7 +509,8 @@ impl Model {
             // Never in a hidden session, by either reading: fail closed.
             Tool::Discard(discard) if !hidden => discard.action(label),
             Tool::SetUp(set_up) if !hidden => set_up.action(label, root.as_deref()),
-            Tool::Discard(_) | Tool::SetUp(_) => None,
+            Tool::Kexec(entry) if !hidden => entry.action(label),
+            Tool::Discard(_) | Tool::SetUp(_) | Tool::Kexec(_) => None,
             Tool::Settings(settings) => settings.action(label, hidden),
             Tool::Options(_) => None,
         }?;
@@ -561,6 +573,7 @@ impl Model {
             Some(Tool::Rehearsal(rehearsal)) => rehearsal.answered(answer),
             Some(Tool::Discard(discard)) => discard.answered(kind, answer),
             Some(Tool::SetUp(set_up)) => set_up.answered(kind, answer),
+            Some(Tool::Kexec(entry)) => entry.answered(kind, answer),
             Some(Tool::Settings(settings)) => return settings.answered(kind, answer),
             // The options ask the engine nothing.
             Some(Tool::Options(_)) | None => {}
@@ -582,6 +595,32 @@ impl Model {
         }
     }
 
+    /// The plan of Enter by Restart holds at its question: its question, or
+    /// `None` when it is to be withdrawn unanswered (Check, or no such tool).
+    pub(super) fn kexec_planned(
+        &mut self,
+        data: &nails_api::protocol::KexecPlanData,
+    ) -> Option<Question> {
+        match &mut self.tool {
+            Some(Tool::Kexec(entry)) => entry.planned(data),
+            _ => None,
+        }
+    }
+
+    /// A plan of the open tool was withdrawn.
+    pub(super) fn tool_withdrawn(&mut self) {
+        if let Some(Tool::Kexec(entry)) = &mut self.tool {
+            entry.withdrawn();
+        }
+    }
+
+    /// A line `nails-kexec` printed, for the open tool.
+    pub(super) fn kexec_line(&mut self, line: &str) {
+        if let Some(Tool::Kexec(entry)) = &mut self.tool {
+            entry.line(line);
+        }
+    }
+
     /// The kind of the open tool, if any.
     #[must_use]
     pub fn open_tool(&self) -> Option<ToolKind> {
@@ -596,3 +635,7 @@ mod tests;
 #[cfg(test)]
 #[path = "tools_settings_tests.rs"]
 mod settings_tests;
+
+#[cfg(test)]
+#[path = "tools_kexec_tests.rs"]
+mod kexec_tests;
