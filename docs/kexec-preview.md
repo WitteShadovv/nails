@@ -203,6 +203,19 @@ the NVIDIA GPU or its firmware is set to discrete graphics; set the firmware to
 hybrid or integrated graphics. The check reads the connector state the kernel
 reports, so it cannot tell an open lid from a shut one.
 
+`activate` refuses a machine whose firmware keeps an event log that the
+kernel writes to (`firmware-log`): coreboot's flash event log, found as an
+SMBIOS type 15 structure with coreboot's header format (0x88) in the raw table
+`/sys/firmware/dmi/tables/DMI`, or any type 15 log on firmware whose vendor is
+`coreboot`, or any machine with the GSMI driver. That log records every
+shutdown and boot. The decoy could clear it, but a clear writes an event of its
+own, and the session's power-off is logged after the decoy has gone. A type 15
+log of other firmware refuses nothing, and a table that cannot be read or
+parsed refuses (`unreadable`). On a machine with a Chrome embedded controller
+(Chromebooks, Framework laptops) and on Dell, HP and Lenovo machines, whose
+firmware keeps records of its own that no interface shows, `activate` goes on
+and prints a note that the firmware may date the session.
+
 `activate` also refuses a decoy that runs without a working IOMMU (`iommu-off`):
 when `/sys/class/iommu` lists no unit, or when the IOMMU group of any PCI
 function that can master the bus (every class but a bridge and the IOMMU

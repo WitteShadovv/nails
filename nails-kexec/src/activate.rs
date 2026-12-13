@@ -8,7 +8,7 @@
 use crate::checks::{self, Facts};
 use crate::finish::{self, Ended, Machine};
 use crate::words::{self, MODPROBE_DIRS, SYSCTL_DIRS, SYSTEM_CONF_DIRS};
-use crate::{Cancel, Refusal, guard, volume};
+use crate::{Cancel, Refusal, firmware, guard, volume};
 use nails_core::preflight::InspectedShell;
 use nails_core::{RealFilesystem, RuntimeEnv, TargetUser};
 use nails_enter::guard::Seen;
@@ -690,6 +690,9 @@ fn enter(origin: &Path, wanted: Option<&str>) -> Result<Ended, Refusal> {
     // configuration forms.
     let before = clock::read(Path::new(clock::RTC)).map_err(|e| clock_unread(&e))?;
     let read_at = Instant::now();
+    if let Some(note) = firmware::check(Path::new("/sys"))? {
+        say(&note);
+    }
     cancel.checkpoint()?;
     mute_crashes()?;
     cancel.checkpoint()?;
