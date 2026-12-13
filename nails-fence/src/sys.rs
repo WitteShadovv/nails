@@ -138,6 +138,12 @@ pub fn open_probe(node: &Path) -> rustix::io::Result<OwnedFd> {
     rustix::fs::open(node, flags, Mode::empty())
 }
 
+/// A system call's result `ret`, or the error `errno` holds when it is
+/// negative.
+fn checked<T: Default + PartialOrd>(ret: T) -> io::Result<T> {
+    (ret >= T::default()).then_some(ret).ok_or_else(io::Error::last_os_error)
+}
+
 /// Run the device-mapper command `nr` (a `DM_*_CMD`) on the control node
 /// `ctl` with the request in `buf`, which the reply replaces.
 #[allow(unsafe_code)]
@@ -147,10 +153,7 @@ pub fn dm_ioctl(ctl: BorrowedFd<'_>, nr: u8, buf: &mut DmBuf) -> io::Result<()> 
     // SAFETY: `buf` is a `struct dm_ioctl` followed by its data, and its
     // `data_size` is the size of `buf`, so the kernel reads and writes inside
     // `buf`, which outlives the call.
-    let ret = unsafe { libc::ioctl(ctl.as_raw_fd(), request as _, std::ptr::from_mut(buf)) };
-    if ret < 0 {
-        return Err(io::Error::last_os_error());
-    }
+    checked(unsafe { libc::ioctl(ctl.as_raw_fd(), request as _, std::ptr::from_mut(buf)) })?;
     Ok(())
 }
 
@@ -259,11 +262,7 @@ fn bpf<A: BpfAttr>(attr: &mut A) -> io::Result<libc::c_long> {
     // valid for the size passed. The kernel reads and writes only within it
     // and through its pointer fields, which point at memory the caller
     // borrows for the whole call (`BpfAttr`).
-    let ret = unsafe { libc::syscall(libc::SYS_bpf, A::CMD, attr, size_of::<A>()) };
-    if ret < 0 {
-        return Err(io::Error::last_os_error());
-    }
-    Ok(ret)
+    checked(unsafe { libc::syscall(libc::SYS_bpf, A::CMD, attr, size_of::<A>()) })
 }
 
 /// `struct nvme_passthru_cmd` of `include/uapi/linux/nvme_ioctl.h`, an
@@ -322,11 +321,7 @@ pub fn nvme_identify_controller(ctrl: BorrowedFd<'_>) -> io::Result<Vec<u8>> {
 pub fn clear_kernel_log() -> io::Result<()> {
     // SAFETY: SYSLOG_ACTION_CLEAR (5) is given no buffer and length 0, and
     // reads or writes no memory of this process.
-    let ret = unsafe { libc::klogctl(5, std::ptr::null_mut(), 0) };
-    if ret < 0 {
-        return Err(io::Error::last_os_error());
-    }
-    Ok(())
+    checked(unsafe { libc::klogctl(5, std::ptr::null_mut(), 0) }).map(drop)
 }
 
 /// `kexec_file_load(2)`: load the kernel open as `kernel` with the initrd
@@ -347,10 +342,7 @@ pub fn kexec_file_load(
     // SAFETY: the kernel reads `len` bytes at `at`, which the caller borrows
     // for the whole call, and no other memory of this process.
     let ret = unsafe { libc::syscall(libc::SYS_kexec_file_load, kernel, initrd, len, at, flags) };
-    if ret < 0 {
-        return Err(io::Error::last_os_error());
-    }
-    Ok(())
+    checked(ret).map(drop)
 }
 
 /// `BPF_PROG_TYPE_CGROUP_DEVICE`, `BPF_CGROUP_DEVICE` and
