@@ -491,6 +491,16 @@ impl Model {
             }
             return None;
         }
+        if label == text::KEXEC_CANCEL {
+            // Unloading powers off at once: it asks first, and only while
+            // the last run found a kernel an entry left loaded.
+            let hidden = self.context().hidden;
+            if !hidden && matches!(&self.tool, Some(Tool::Kexec(entry)) if entry.offers_cancel()) {
+                self.asking = Some(super::Asking::KexecCancel);
+                self.question = Some(kexec::cancel_question());
+            }
+            return None;
+        }
         if label == text::SCAN_SAME_BOOT {
             // A scan in the session that planted asks first, behind the word.
             if matches!(&self.tool, Some(Tool::Rehearsal(rehearsal)) if rehearsal.offers_same_boot())
@@ -553,6 +563,7 @@ impl Model {
     pub(super) fn answers_tool(&self, kind: Kind) -> bool {
         match kind {
             Kind::Verify | Kind::Rehearse => self.tool.is_some(),
+            Kind::KexecCancel => matches!(self.tool, Some(Tool::Kexec(_))),
             // The settings the session reads for its Emergency control are
             // no answer of another tool's.
             Kind::Config => matches!(self.tool, Some(Tool::Settings(_))),
