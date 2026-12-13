@@ -77,6 +77,7 @@ pub mod clone;
 pub mod finish;
 pub mod firmware;
 pub mod guard;
+pub mod header;
 pub mod init_nixos;
 pub mod journal;
 pub mod platform;

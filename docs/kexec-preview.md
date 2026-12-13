@@ -360,6 +360,13 @@ parsed refuses (`unreadable`). On a machine with a Chrome embedded controller
 firmware keeps records of its own that no interface shows, `activate` goes on
 and prints a note that the firmware may date the session.
 
+`activate` refuses a volume whose partition (or whole disk) starts with a LUKS
+or BitLocker header (`visible-header`): anyone who reads the disk sees that an
+encrypted volume is there. A line `accept-visible-header` in the volume's
+`etc/nails/kexec.conf` accepts that. A VeraCrypt volume, plain dm-crypt and a
+LUKS volume whose header is kept apart from its data show no header and enter.
+A read that fails refuses.
+
 `activate` also refuses a decoy that runs without a working IOMMU (`iommu-off`):
 when `/sys/class/iommu` lists no unit, or when the IOMMU group of any PCI
 function that can master the bus (every class but a bridge and the IOMMU
