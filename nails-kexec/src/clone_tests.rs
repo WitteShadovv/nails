@@ -1,0 +1,780 @@
+// SPDX-FileCopyrightText: 2025-2026 WitteShadovv
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+use super::*;
+
+fn entries(list: &[(&str, Kind)]) -> Vec<(String, Kind)> {
+    list.iter().map(|(name, kind)| (name.to_string(), kind.clone())).collect()
+}
+
+/// `/` of a Debian 13 system, as `ls -la /` shows it.
+fn debian_root() -> Vec<(String, Kind)> {
+    use Kind::{Dir, Link};
+    entries(&[
+        ("bin", Link),
+        ("boot", Dir),
+        ("dev", Dir),
+        ("etc", Dir),
+        ("home", Dir),
+        ("initrd.img", Link),
+        ("lib", Link),
+        ("lib64", Link),
+        ("lost+found", Dir),
+        ("media", Dir),
+        ("mnt", Dir),
+        ("opt", Dir),
+        ("proc", Dir),
+        ("root", Dir),
+        ("run", Dir),
+        ("sbin", Link),
+        ("srv", Dir),
+        ("sys", Dir),
+        ("tmp", Dir),
+        ("usr", Dir),
+        ("var", Dir),
+        ("vmlinuz", Link),
+    ])
+}
+
+fn var() -> Vec<(String, Kind)> {
+    use Kind::{Dir, Link};
+    entries(&[
+        ("cache", Dir),
+        ("lib", Dir),
+        ("lock", Link),
+        ("log", Dir),
+        ("run", Link),
+        ("tmp", Dir),
+    ])
+}
+
+fn var_lib() -> Vec<(String, Kind)> {
+    use Kind::{Dir, Other};
+    entries(&[
+        ("apt", Dir),
+        ("cloud", Dir),
+        ("dpkg", Dir),
+        ("private", Dir),
+        ("shells.state", Other),
+        ("sss", Dir),
+        ("systemd", Dir),
+    ])
+}
+
+#[test]
+fn the_plan_copies_the_allowlist_and_only_the_skeleton_of_the_rest() {
+    let plan = plan(&debian_root(), &var(), &var_lib(), &[]);
+    assert_eq!(
+        plan.trees,
+        ["boot", "etc", "usr", "var/lib/apt", "var/lib/dpkg", "var/lib/systemd"]
+    );
+    let alone = [
+        "bin",
+        "dev",
+        "home",
+        "lib",
+        "lib64",
+        "lost+found",
+        "media",
+        "mnt",
+        "opt",
+        "proc",
+        "root",
+        "run",
+        "sbin",
+        "srv",
+        "sys",
+        "tmp",
+        "var",
+        "var/cache",
+        "var/lib",
+        "var/lock",
+        "var/log",
+        "var/run",
+        "var/tmp",
+        "var/lib/cloud",
+        "var/lib/private",
+        "var/lib/sss",
+    ];
+    assert_eq!(plan.alone, alone);
+    // The root's kernel links are not copied: the copy's own come from its /boot.
+    assert!(!plan.alone.iter().any(|name| name == "vmlinuz" || name == "initrd.img"));
+}
+
+#[test]
+fn with_adds_opt_usr_local_and_sssd_state() {
+    let with = ["/opt", "/usr/local", "/var/lib/sss"].map(String::from);
+    let plan = plan(&debian_root(), &var(), &var_lib(), &with);
+    for tree in ["opt", "usr/local", "var/lib/sss"] {
+        assert!(plan.trees.iter().any(|t| t == tree), "{tree}");
+        assert!(!plan.alone.iter().any(|t| t == tree), "{tree}");
+    }
+}
+
+#[test]
+fn with_one_directory_adds_only_that_one() {
+    let plan = plan(&debian_root(), &var(), &var_lib(), &["/opt".to_string()]);
+    assert!(plan.trees.iter().any(|t| t == "opt"));
+    for other in ["usr/local", "var/lib/sss"] {
+        assert!(!plan.trees.iter().any(|t| t == other), "{other}");
+    }
+    assert!(plan.alone.iter().any(|t| t == "var/lib/sss"), "sss made empty");
+}
+
+#[test]
+fn a_name_tar_would_read_as_an_option_is_skipped() {
+    let root = entries(&[("--to-command=x", Kind::Dir), ("-C", Kind::Link), ("usr", Kind::Dir)]);
+    let plan = plan(&root, &[], &entries(&[("-x", Kind::Dir)]), &[]);
+    assert_eq!(plan.trees, ["usr"]);
+    assert!(plan.alone.is_empty(), "{:?}", plan.alone);
+}
+
+#[test]
+fn the_reading_tar_reads_only_the_walked_list_with_rd31s_flags() {
+    let args = create_args();
+    for flag in [
+        "--xattrs",
+        "--xattrs-include=*",
+        "--acls",
+        "--sparse",
+        "--one-file-system",
+        "--numeric-owner",
+        "--no-recursion",
+        "--null",
+        "--verbatim-files-from",
+        "--files-from=-",
+    ] {
+        assert!(args.iter().any(|arg| arg == flag), "{flag}");
+    }
+    assert!(!args.iter().any(|arg| arg.starts_with("--selinux")), "RD31: no --selinux");
+    assert!(!args.iter().any(|arg| !arg.starts_with('-')), "no name on the command line");
+}
+
+#[test]
+fn the_exclusions_cover_what_lies_below() {
+    for path in ["etc/fstab", "boot/grub", "boot/grub/grub.cfg", "boot/efi/EFI", "usr/local/bin"] {
+        assert!(excluded(path, false), "{path}");
+    }
+    for path in ["etc/fstab.d", "boot/grubby", "usr/localx", "usr/lib"] {
+        assert!(!excluded(path, false), "{path}");
+    }
+    assert!(!excluded("usr/local/bin", true), "--with /usr/local");
+}
+
+#[test]
+fn the_writing_tar_keeps_permissions_and_extended_attributes() {
+    let args = extract_args(Path::new("/mnt/vol"));
+    for flag in
+        ["-x", "--same-permissions", "--xattrs", "--xattrs-include=*", "--acls", "--numeric-owner"]
+    {
+        assert!(args.iter().any(|arg| arg == flag), "{flag}");
+    }
+    assert_eq!(args[args.len() - 2..], ["-C".to_string(), "/mnt/vol".to_string()]);
+}
+
+#[test]
+fn every_hash_leaves_the_copys_shadow_file() {
+    let shadow = "root:$y$j9T$abc$def:20000:0:99999:7:::\n\
+                  daemon:*:20000:0:99999:7:::\n\
+                  op:$6$salt$hash:20000:0:99999:7:::\n\
+                  locked:!$y$j9T$x$y:20000::::::\n\
+                  empty::20000::::::\n\
+                  nologin:!*:20000::::::\n";
+    let out = without_hashes(shadow);
+    assert!(!out.contains('$'), "{out}");
+    let fields: Vec<&str> = out.lines().map(|line| line.split(':').nth(1).unwrap()).collect();
+    assert_eq!(fields, ["!", "*", "!", "!", "!", "!*"], "an empty password is locked too");
+    assert!(out.lines().all(|line| line.split(':').count() == 9));
+}
+
+#[test]
+fn passwords_are_set_for_root_and_the_people() {
+    let passwd = "root:x:0:0:root:/root:/bin/bash\n\
+                  daemon:x:1:1:daemon:/usr/sbin:/usr/sbin/nologin\n\
+                  op:x:1000:1000:Op,,,:/home/op:/bin/bash\n\
+                  svc:x:1001:1001::/home/svc:/usr/sbin/nologin\n\
+                  nobody:x:65534:65534:nobody:/nonexistent:/usr/sbin/nologin\n\
+                  bad:x:abc:1:::/bin/sh\n";
+    let names: Vec<String> = accounts(passwd).into_iter().map(|account| account.0).collect();
+    assert_eq!(names, ["root", "op"]);
+}
+
+#[test]
+fn with_takes_only_the_three_optional_directories() {
+    for dir in ["/etc", "/opt/x", "opt", "/"] {
+        let refused = init(Path::new("/nonexistent"), &[dir.to_string()]).expect_err("refused");
+        assert_eq!(refused.id, "init-option", "{dir}");
+    }
+}
+
+/// A copied Debian system on the volume: a kernel with its index and
+/// systemd, nothing NAILS puts there yet.
+fn copied_system() -> tempfile::TempDir {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().expect("a directory");
+    let release = "6.12.57+deb13-amd64";
+    let tree = dir.path().join("usr/lib/modules").join(release);
+    std::fs::create_dir_all(&tree).expect("mkdir");
+    std::fs::write(tree.join("modules.dep"), "").expect("write");
+    let version = format!("{release} (dk@debian.org) #1 SMP");
+    let mut image = vec![0u8; 0x200 + 0x3c0 + version.len() + 64];
+    image[0x202..0x206].copy_from_slice(b"HdrS");
+    image[0x20e..0x210].copy_from_slice(&0x3c0u16.to_le_bytes());
+    image[0x5c0..0x5c0 + version.len()].copy_from_slice(version.as_bytes());
+    std::fs::create_dir_all(dir.path().join("boot")).expect("mkdir");
+    std::fs::write(dir.path().join(format!("boot/vmlinuz-{release}")), image).expect("write");
+    let systemd = dir.path().join("usr/lib/systemd/systemd");
+    std::fs::create_dir_all(systemd.parent().expect("a parent")).expect("mkdir");
+    std::fs::write(&systemd, "").expect("write");
+    std::fs::set_permissions(&systemd, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    dir
+}
+
+#[test]
+fn the_hook_goes_where_the_copys_systemd_runs_it_and_passes_activates_check() {
+    use std::os::unix::fs::PermissionsExt;
+    let volume = copied_system();
+    let hooks = volume.path().join("usr/lib/systemd/system-shutdown");
+    assert!(!hooks.exists(), "Debian ships no hook directory");
+    let origin = volume.path().join("nails-kexec");
+    std::fs::write(&origin, b"program").expect("write");
+    install(volume.path(), &origin, b"init bytes").expect("installed");
+    let hook = hooks.join("nails-power-off");
+    assert_eq!(std::fs::read(&hook).expect("the hook"), b"init bytes");
+    assert_eq!(std::fs::metadata(&hook).expect("its mode").permissions().mode() & 0o777, 0o755);
+    let sbin = volume.path().join("usr/local/sbin");
+    assert_eq!(std::fs::read(sbin.join("nails-init")).expect("nails-init"), b"init bytes");
+    assert_eq!(std::fs::read(sbin.join("nails-kexec")).expect("the program"), b"program");
+    assert_eq!(
+        std::fs::read_link(volume.path().join("nails")).expect("the link"),
+        Path::new("usr/local/sbin/nails-kexec")
+    );
+    assert!(check(volume.path(), b"init bytes").is_ok());
+    // What activate would refuse, init refuses too.
+    assert_eq!(check(volume.path(), b"other").err().map(|r| r.id), Some("kernel-hook"));
+    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o644)).expect("chmod");
+    assert_eq!(check(volume.path(), b"init bytes").err().map(|r| r.id), Some("kernel-hook"));
+    std::fs::remove_file(volume.path().join("usr/lib/systemd/systemd")).expect("unlink");
+    assert_eq!(check(volume.path(), b"init bytes").err().map(|r| r.id), Some("kernel-init"));
+}
+
+#[test]
+fn an_automount_point_is_told_without_mounting_it() {
+    // No automount can be made here; a plain directory and a missing path.
+    let dir = tempfile::tempdir().expect("a directory");
+    assert!(!automount(dir.path()).expect("looked at"));
+    assert!(automount(&dir.path().join("missing")).is_err());
+}
+
+#[test]
+fn a_listing_with_an_entry_it_cannot_look_at_refuses() {
+    let dir = tempfile::tempdir().expect("a directory");
+    std::fs::create_dir(dir.path().join("sub")).expect("mkdir");
+    let listed = listing(&dir.path().to_string_lossy()).expect("listed");
+    assert_eq!(listed, [("sub".to_string(), Kind::Dir)]);
+    assert!(listing(&dir.path().join("missing").to_string_lossy()).is_err());
+}
+
+const RELEASE: &str = "6.12.57+deb13-amd64";
+
+/// A small system tree at `dir`: what the copy keeps, leaves out and makes
+/// empty, each with a marker file.
+fn source_tree(dir: &Path) {
+    use std::os::unix::fs::PermissionsExt;
+    for (path, text) in [
+        ("usr/bin/tool", "tool"),
+        ("usr/local/bin/agent", "agent"),
+        ("usr/lib/systemd/systemd", ""),
+        ("etc/fstab", "fstab"),
+        ("etc/crypttab", "crypttab"),
+        ("etc/hosts", "hosts"),
+        ("boot/grub/grub.cfg", "grub"),
+        ("var/lib/dpkg/status", "status"),
+        ("var/lib/systemd/random-seed", "seed"),
+        ("var/lib/systemd/timers/stamp", "stamp"),
+        ("var/lib/other/secret", "secret"),
+        ("var/log/syslog", "log"),
+        ("opt/vendor/agent", "agent"),
+        ("home/op/notes", "notes"),
+    ] {
+        let at = dir.join(path);
+        std::fs::create_dir_all(at.parent().expect("a parent")).expect("mkdir");
+        std::fs::write(&at, text).expect("write");
+    }
+    let systemd = dir.join("usr/lib/systemd/systemd");
+    std::fs::set_permissions(&systemd, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    let tree = dir.join("usr/lib/modules").join(RELEASE);
+    std::fs::create_dir_all(&tree).expect("mkdir");
+    std::fs::write(tree.join("modules.dep"), "").expect("write");
+    std::fs::write(dir.join(format!("boot/vmlinuz-{RELEASE}")), "image").expect("write");
+    std::os::unix::fs::symlink("usr/bin", dir.join("bin")).expect("symlink");
+}
+
+fn tar() -> String {
+    let found = nails_teardown::whole_root::tools::find(None, "tar");
+    found.expect("GNU tar on the test host").to_string_lossy().into_owned()
+}
+
+fn walked(from: &tempfile::TempDir, plan: &Plan) -> Vec<u8> {
+    walk(from.path(), plan).expect("walked")
+}
+
+fn names(list: &[u8]) -> Vec<String> {
+    list.split(|b| *b == 0)
+        .filter(|n| !n.is_empty())
+        .map(|n| String::from_utf8_lossy(n).into_owned())
+        .collect()
+}
+
+#[test]
+fn the_copy_keeps_the_allowlist_and_leaves_the_rest_empty() {
+    let from = tempfile::tempdir().expect("a directory");
+    let into = tempfile::tempdir().expect("a directory");
+    source_tree(from.path());
+    let list = |path: &str| listing(&from.path().join(path).to_string_lossy()).expect("listed");
+    let plan = plan(&list(""), &list("var"), &list("var/lib"), &[]);
+    copy(&tar(), &walked(&from, &plan), from.path(), into.path()).expect("copied");
+    let at = |path: &str| into.path().join(path);
+    for kept in ["usr/bin/tool", "etc/hosts", "var/lib/dpkg/status", "var/lib/systemd/timers/stamp"]
+    {
+        assert!(at(kept).is_file(), "{kept} is copied");
+    }
+    for left in [
+        "usr/local",
+        "etc/fstab",
+        "etc/crypttab",
+        "boot/grub",
+        "var/lib/systemd/random-seed",
+        "var/lib/other/secret",
+        "var/log/syslog",
+        "opt/vendor",
+        "home/op",
+    ] {
+        assert!(!at(left).exists(), "{left} is left out");
+    }
+    for empty in ["var/lib/other", "var/log", "opt", "home"] {
+        assert!(at(empty).is_dir(), "{empty} is made empty");
+    }
+    assert_eq!(std::fs::read_link(at("bin")).expect("the link"), Path::new("usr/bin"));
+    let with = plan_with(&from, &["/opt", "/usr/local"]);
+    let into = tempfile::tempdir().expect("a directory");
+    copy(&tar(), &walked(&from, &with), from.path(), into.path()).expect("copied");
+    let list = names(&walked(&from, &with));
+    assert_eq!(list.iter().filter(|n| *n == "usr/local").count(), 1, "usr/local once");
+    assert!(into.path().join("opt/vendor/agent").is_file(), "--with /opt");
+    assert!(into.path().join("usr/local/bin/agent").is_file(), "--with /usr/local");
+}
+
+fn plan_with(from: &tempfile::TempDir, with: &[&str]) -> Plan {
+    let list = |path: &str| listing(&from.path().join(path).to_string_lossy()).expect("listed");
+    let with: Vec<String> = with.iter().map(|dir| dir.to_string()).collect();
+    plan(&list(""), &list("var"), &list("var/lib"), &with)
+}
+
+#[test]
+fn a_failing_tar_fails_the_copy() {
+    let from = tempfile::tempdir().expect("a directory");
+    let into = tempfile::tempdir().expect("a directory");
+    assert!(copy(&tar(), b"missing-member\0", from.path(), into.path()).is_err());
+}
+
+#[test]
+fn the_source_must_be_able_to_start_its_copy() {
+    use std::os::unix::fs::PermissionsExt;
+    let from = tempfile::tempdir().expect("a directory");
+    source_tree(from.path());
+    let plan = plan_with(&from, &[]);
+    assert!(check_source(from.path(), RELEASE, &plan).is_ok());
+    let id = |dir: &tempfile::TempDir| check_source(dir.path(), RELEASE, &plan).err().map(|r| r.id);
+    assert_eq!(
+        check_source(from.path(), "6.99.0", &plan).err().map(|r| r.id),
+        Some("clone-source")
+    );
+    let systemd = from.path().join("usr/lib/systemd/systemd");
+    std::fs::set_permissions(&systemd, std::fs::Permissions::from_mode(0o644)).expect("chmod");
+    assert_eq!(id(&from), Some("clone-source"), "systemd not executable");
+    std::fs::set_permissions(&systemd, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    std::fs::remove_file(from.path().join(format!("boot/vmlinuz-{RELEASE}"))).expect("unlink");
+    assert_eq!(id(&from), Some("clone-source"), "no image");
+    let tree = from.path().join("usr/lib/modules").join(RELEASE);
+    std::fs::write(tree.join("vmlinuz"), "image").expect("write");
+    assert!(check_source(from.path(), RELEASE, &plan).is_ok(), "the image in the tree");
+    std::fs::remove_file(tree.join("modules.dep")).expect("unlink");
+    assert_eq!(id(&from), Some("clone-source"), "no module index");
+}
+
+#[test]
+fn homes_are_filled_from_skel_and_only_under_home_and_root() {
+    use std::os::unix::fs::PermissionsExt;
+    let root = tempfile::tempdir().expect("a directory");
+    std::fs::create_dir_all(root.path().join("etc/skel")).expect("mkdir");
+    std::fs::write(root.path().join("etc/skel/.profile"), "profile").expect("write");
+    let (uid, gid) = (rustix::process::getuid().as_raw(), rustix::process::getgid().as_raw());
+    let accounts = [
+        ("op".to_string(), uid, gid, "/home/op".to_string()),
+        ("root".to_string(), uid, gid, "/root".to_string()),
+        ("svc".to_string(), uid, gid, "/srv/svc".to_string()),
+        ("none".to_string(), uid, gid, "/".to_string()),
+    ];
+    homes(&tar(), root.path(), &accounts).expect("homes");
+    for home in ["home/op", "root"] {
+        let dir = root.path().join(home);
+        assert_eq!(std::fs::read(dir.join(".profile")).expect(".profile"), b"profile", "{home}");
+        let mode = std::fs::metadata(&dir).expect("its mode").permissions().mode() & 0o777;
+        assert_eq!(mode, 0o700, "{home}");
+    }
+    assert!(!root.path().join("srv").exists(), "a home elsewhere is not made");
+}
+
+#[test]
+#[allow(unsafe_code)]
+fn a_held_package_lock_refuses_by_the_kernels_answer() {
+    use std::os::fd::AsRawFd;
+    let dir = tempfile::tempdir().expect("a directory");
+    let lock = dir.path().join("lock-frontend");
+    std::fs::write(&lock, "").expect("write");
+    let paths = [(lock.clone(), BUSY), (dir.path().join("missing"), BUSY)];
+    assert!(check_idle_in(&paths).is_ok(), "an unlocked file and a missing one");
+    // Another open file of this process holds a write lock, as dpkg's would.
+    let holder = std::fs::OpenOptions::new().read(true).write(true).open(&lock).expect("open");
+    // SAFETY: zero is a valid flock; the descriptor is open.
+    let mut held: libc::flock = unsafe { std::mem::zeroed() };
+    held.l_type = libc::F_WRLCK as libc::c_short;
+    held.l_whence = libc::SEEK_SET as libc::c_short;
+    // SAFETY: an open descriptor and a filled `flock`.
+    let done = unsafe { libc::fcntl(holder.as_raw_fd(), libc::F_OFD_SETLK, &held) };
+    assert_eq!(done, 0, "the lock is taken");
+    assert_eq!(check_idle_in(&paths).err().map(|r| r.id), Some("clone-busy"));
+    // Released by hand: a child another test forks at this moment holds a
+    // copy of the descriptor, which would keep the lock past a close.
+    held.l_type = libc::F_UNLCK as libc::c_short;
+    // SAFETY: an open descriptor and a filled `flock`.
+    let done = unsafe { libc::fcntl(holder.as_raw_fd(), libc::F_OFD_SETLK, &held) };
+    assert_eq!(done, 0, "the lock is given back");
+    drop(holder);
+    assert!(check_idle_in(&paths).is_ok(), "released");
+    // Any error but a missing file refuses.
+    let through_a_file = lock.join("x");
+    assert_eq!(check_idle_in(&[(through_a_file, BUSY)]).err().map(|r| r.id), Some("clone-busy"));
+    // A flock, as snapd holds one, is seen too.
+    let flocked = std::fs::File::open(&lock).expect("open");
+    rustix::fs::flock(&flocked, rustix::fs::FlockOperation::LockExclusive).expect("flock");
+    assert_eq!(check_idle_in(&paths).err().map(|r| r.id), Some("clone-busy"));
+    rustix::fs::flock(&flocked, rustix::fs::FlockOperation::Unlock).expect("unlock");
+}
+
+#[test]
+fn only_an_empty_volume_takes_a_clone() {
+    let dir = tempfile::tempdir().expect("a directory");
+    std::fs::create_dir_all(dir.path().join("usr/local/sbin")).expect("mkdir");
+    std::fs::write(dir.path().join("nails-kexec"), "").expect("write");
+    assert!(check_empty(dir.path()).is_ok(), "the programs and usr/local may be there");
+    let blocked = tempfile::tempdir().expect("a directory");
+    std::fs::write(blocked.path().join("usr"), "").expect("a file where usr belongs");
+    assert_eq!(check_empty(blocked.path()).err().map(|r| r.id), Some("clone-not-empty"));
+    for written in ["etc", "usr/lib", "usr/bin", "var", "boot", "bin", "home", "root", "opt"] {
+        let dir = tempfile::tempdir().expect("a directory");
+        std::fs::create_dir_all(dir.path().join(written)).expect("mkdir");
+        assert_eq!(
+            check_empty(dir.path()).err().map(|r| r.id),
+            Some("clone-not-empty"),
+            "{written}"
+        );
+    }
+}
+
+#[test]
+fn the_password_is_asked_twice_and_never_empty() {
+    assert!(same_password(b"pw", b"pw").is_ok());
+    assert_eq!(same_password(b"", b"").err().map(|r| r.id), Some("clone-password"));
+    assert_eq!(same_password(b"pw", b"pv").err().map(|r| r.id), Some("clone-password"));
+}
+
+fn piped(input: &[u8]) -> std::io::PipeReader {
+    let (reader, mut writer) = std::io::pipe().expect("a pipe");
+    writer.write_all(input).expect("write");
+    reader
+}
+
+fn read(input: &[u8]) -> std::io::Result<Box<Clear>> {
+    use std::os::fd::AsFd;
+    let mut clear = Box::new(Clear::new());
+    read_password(piped(input).as_fd(), &mut clear)?;
+    Ok(clear)
+}
+
+#[test]
+fn the_password_is_read_a_byte_at_a_time_into_one_buffer() {
+    use std::io::Read;
+    use std::os::fd::AsFd;
+    let reader = piped(b"s3cret\nrest");
+    let mut clear = Box::new(Clear::new());
+    read_password(reader.as_fd(), &mut clear).expect("read");
+    assert_eq!(clear.bytes(), b"s3cret");
+    let mut rest = String::new();
+    (&reader).read_to_string(&mut rest).ok();
+    assert_eq!(rest, "rest", "nothing after the newline is read");
+    for cancel in [&b"ab\x03cd\n"[..], b"ab\x1ccd\n", b"ab\x1acd\n"] {
+        assert!(read(cancel).is_err(), "Ctrl+C, Ctrl+\\ and Ctrl+Z cancel: {cancel:?}");
+    }
+    assert!(read(b"no newline").is_err(), "the end refuses");
+    let long = vec![b'x'; PASSWORD_MAX + 1];
+    assert!(read(&[long.as_slice(), b"\n"].concat()).is_err());
+    let full = vec![b'x'; PASSWORD_MAX];
+    let read_full = read(&[full.as_slice(), b"\n"].concat()).expect("read");
+    assert_eq!(read_full.bytes().len(), PASSWORD_MAX);
+}
+
+#[test]
+#[allow(unsafe_code)]
+fn a_dropped_password_buffer_is_zero() {
+    let mut clear = std::mem::ManuallyDrop::new(*read(b"s3cret\n").expect("read"));
+    // SAFETY: dropped in place once and never used as a `Clear` again; its
+    // bytes are only read.
+    unsafe { std::ptr::drop_in_place(&mut *clear) };
+    assert!(clear.buf.iter().all(|byte| *byte == 0));
+    assert_eq!(clear.len, 0);
+}
+
+#[test]
+fn every_write_after_the_copy_stays_inside_it() {
+    use std::os::unix::fs::symlink;
+    let volume = copied_system();
+    let decoy = tempfile::tempdir().expect("the system the copy came from");
+    std::fs::create_dir_all(decoy.path().join("sbin")).expect("mkdir");
+    // The copy holds /usr/local/sbin as an absolute link, as a decoy may.
+    std::fs::create_dir_all(volume.path().join("usr/local")).expect("mkdir");
+    symlink(decoy.path().join("sbin"), volume.path().join("usr/local/sbin")).expect("symlink");
+    let origin = volume.path().join("nails-kexec");
+    std::fs::write(&origin, b"program").expect("write");
+    let refused = install(volume.path(), &origin, b"init").expect_err("a link out is refused");
+    assert!(refused.text.contains("leads out"), "{}", refused.text);
+    let outside: Vec<_> = std::fs::read_dir(decoy.path().join("sbin")).expect("list").collect();
+    assert!(outside.is_empty(), "nothing written outside the copy: {outside:?}");
+    // The shadow file through a link out is resolved inside the copy too.
+    std::fs::create_dir_all(volume.path().join("etc")).expect("mkdir");
+    std::fs::write(decoy.path().join("shadow"), "root:$y$x$y:1::::::\n").expect("write");
+    symlink(decoy.path().join("shadow"), volume.path().join("etc/shadow")).expect("symlink");
+    let _ = strip_hashes(volume.path());
+    assert!(std::fs::read_to_string(decoy.path().join("shadow")).expect("read").contains('$'));
+}
+
+#[test]
+fn a_hash_file_that_cannot_be_read_refuses() {
+    let root = tempfile::tempdir().expect("a directory");
+    std::fs::create_dir_all(root.path().join("etc/shadow"))
+        .expect("a directory where shadow belongs");
+    assert!(strip_hashes(root.path()).is_err());
+    let root = tempfile::tempdir().expect("a directory");
+    std::fs::create_dir_all(root.path().join("etc/security/opasswd")).expect("mkdir");
+    assert!(strip_hashes(root.path()).is_err());
+}
+
+#[test]
+fn a_lock_question_the_kernel_cannot_answer_is_an_error() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let path = dir.path().join("lock");
+    std::fs::write(&path, "").expect("write");
+    let flags = rustix::fs::OFlags::PATH | rustix::fs::OFlags::CLOEXEC;
+    let fd = rustix::fs::open(&path, flags, rustix::fs::Mode::empty()).expect("open");
+    assert!(lock_held(&fd).is_err(), "an O_PATH descriptor holds no lock to ask about");
+}
+
+#[test]
+fn a_shadow_file_keeps_its_owner_and_mode() {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    let root = tempfile::tempdir().expect("a directory");
+    std::fs::create_dir_all(root.path().join("etc")).expect("mkdir");
+    let shadow = root.path().join("etc/shadow");
+    std::fs::write(&shadow, "root:$y$a$b:1::::::\n").expect("write");
+    std::fs::set_permissions(&shadow, std::fs::Permissions::from_mode(0o640)).expect("chmod");
+    strip_hashes(root.path()).expect("stripped");
+    let meta = std::fs::metadata(&shadow).expect("stat");
+    assert_eq!(meta.permissions().mode() & 0o7777, 0o640);
+    assert_eq!(meta.uid(), rustix::process::getuid().as_raw());
+}
+
+#[test]
+fn every_hash_file_of_the_copy_loses_its_hashes() {
+    let root = tempfile::tempdir().expect("a directory");
+    std::fs::create_dir_all(root.path().join("etc/security")).expect("mkdir");
+    for file in HASH_FILES {
+        std::fs::write(root.path().join(file), "root:$y$j9T$a$b:20000::::::\n").expect("write");
+    }
+    std::fs::write(root.path().join("etc/security/opasswd"), "op:1000:1:$6$old\n").expect("write");
+    strip_hashes(root.path()).expect("stripped");
+    for file in HASH_FILES {
+        let text = std::fs::read_to_string(root.path().join(file)).expect("read");
+        assert!(!text.contains('$'), "{file}: {text}");
+    }
+    assert_eq!(std::fs::read(root.path().join("etc/security/opasswd")).expect("read"), b"");
+    let bare = tempfile::tempdir().expect("a directory");
+    assert!(strip_hashes(bare.path()).is_ok(), "missing files are no hashes");
+}
+
+#[test]
+fn the_walk_lists_the_allowlist_once_and_leaves_out_the_exclusions() {
+    let from = tempfile::tempdir().expect("a directory");
+    source_tree(from.path());
+    let list = names(&walked(&from, &plan_with(&from, &[])));
+    for kept in ["usr", "usr/bin/tool", "etc/hosts", "var/lib/dpkg/status", "bin", "var/log", "opt"]
+    {
+        assert_eq!(list.iter().filter(|n| *n == kept).count(), 1, "{kept}");
+    }
+    for left in [
+        "usr/local",
+        "usr/local/bin/agent",
+        "etc/fstab",
+        "boot/grub",
+        "var/log/syslog",
+        "opt/vendor",
+    ] {
+        assert!(!list.iter().any(|n| n == left), "{left}");
+    }
+}
+
+#[test]
+fn the_directories_init_makes_are_roots_whatever_the_umask() {
+    use std::os::unix::fs::PermissionsExt;
+    let volume = copied_system();
+    for dir in ["usr/local/sbin", "usr/lib/systemd/system-shutdown"] {
+        let at = volume.path().join(dir);
+        std::fs::create_dir_all(&at).expect("mkdir");
+        std::fs::set_permissions(&at, std::fs::Permissions::from_mode(0o777)).expect("chmod");
+    }
+    std::fs::set_permissions(
+        volume.path().join("usr/local"),
+        std::fs::Permissions::from_mode(0o777),
+    )
+    .expect("chmod");
+    let origin = volume.path().join("nails-kexec");
+    std::fs::write(&origin, b"program").expect("write");
+    install(volume.path(), &origin, b"init").expect("installed");
+    for dir in ["usr/local", "usr/local/sbin", "usr/lib/systemd/system-shutdown"] {
+        let mode = std::fs::metadata(volume.path().join(dir)).expect("stat").permissions().mode();
+        assert_eq!(mode & 0o777, 0o755, "{dir}");
+    }
+}
+
+#[test]
+fn a_listing_leaves_the_directorys_access_time() {
+    use std::os::unix::fs::MetadataExt;
+    let dir = tempfile::tempdir().expect("a directory");
+    std::fs::write(dir.path().join("x"), "x").expect("write");
+    let old = rustix::fs::Timestamps {
+        last_access: rustix::fs::Timespec { tv_sec: 946_684_800, tv_nsec: 0 },
+        last_modification: rustix::fs::Timespec { tv_sec: 946_684_900, tv_nsec: 0 },
+    };
+    rustix::fs::utimensat(rustix::fs::CWD, dir.path(), &old, rustix::fs::AtFlags::empty())
+        .expect("set the times");
+    listing(&dir.path().to_string_lossy()).expect("listed");
+    let atime = std::fs::metadata(dir.path()).expect("stat").atime();
+    assert_eq!(atime, 946_684_800, "relatime would have stamped a read without O_NOATIME");
+}
+
+#[test]
+fn the_systems_own_lock_files_and_markers_are_asked() {
+    use std::os::unix::fs::symlink;
+    let root = tempfile::tempdir().expect("a directory");
+    assert!(check_idle(root.path()).is_ok(), "none there");
+    // rpm's lock at Fedora 44's place, held.
+    let lock = root.path().join("usr/lib/sysimage/rpm/.rpm.lock");
+    std::fs::create_dir_all(lock.parent().expect("a parent")).expect("mkdir");
+    std::fs::write(&lock, "").expect("write");
+    let held = std::fs::File::open(&lock).expect("open");
+    rustix::fs::flock(&held, rustix::fs::FlockOperation::LockExclusive).expect("flock");
+    assert_eq!(check_idle(root.path()).err().map(|r| r.text), Some(BUSY.to_string()));
+    rustix::fs::flock(&held, rustix::fs::FlockOperation::Unlock).expect("unlock");
+    assert!(check_idle(root.path()).is_ok(), "released");
+    for (marker, text) in MARKERS {
+        let root = tempfile::tempdir().expect("a directory");
+        let at = root.path().join(marker.trim_start_matches('/'));
+        std::fs::create_dir_all(at.parent().expect("a parent")).expect("mkdir");
+        symlink("/nowhere", &at).expect("a dangling link");
+        assert_eq!(
+            check_idle(root.path()).err().map(|r| r.text),
+            Some(text.to_string()),
+            "{marker}"
+        );
+    }
+    // A marker that cannot be looked at refuses: a file where its directory belongs.
+    let root = tempfile::tempdir().expect("a directory");
+    std::fs::create_dir_all(root.path().join("var/lib")).expect("mkdir");
+    std::fs::write(root.path().join("var/lib/pacman"), "").expect("a file");
+    assert_eq!(check_idle(root.path()).err().map(|r| r.id), Some("clone-busy"));
+}
+
+#[test]
+fn look_tells_kinds_modes_and_devices_without_following_by_default() {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
+    let dir = tempfile::tempdir().expect("a directory");
+    let file = dir.path().join("f");
+    std::fs::write(&file, "x").expect("write");
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o751)).expect("chmod");
+    symlink("f", dir.path().join("l")).expect("symlink");
+    let at = look(&file, false).expect("look");
+    assert!(at.file && !at.dir && !at.link);
+    assert_eq!(at.mode, 0o751);
+    let dev = std::fs::metadata(&file).expect("stat").dev();
+    assert_eq!(at.dev, (rustix::fs::major(dev), rustix::fs::minor(dev)));
+    assert!(look(&dir.path().join("l"), false).expect("look").link);
+    assert!(look(&dir.path().join("l"), true).expect("look").file, "followed");
+    assert!(look(dir.path(), false).expect("look").dir);
+    assert!(look(&dir.path().join("missing"), false).is_err());
+}
+
+#[test]
+fn the_hash_method_is_the_copy_s_and_strong() {
+    assert_eq!(encrypt_method("# c\nENCRYPT_METHOD YESCRYPT\n"), Ok("YESCRYPT"));
+    assert_eq!(encrypt_method("ENCRYPT_METHOD\tSHA512\n"), Ok("SHA512"));
+    assert_eq!(encrypt_method("ENCRYPT_METHOD SHA256"), Ok("SHA256"));
+    for text in [
+        "",
+        "# ENCRYPT_METHOD YESCRYPT\n",
+        "ENCRYPT_METHOD DES\n",
+        "ENCRYPT_METHOD MD5\n",
+        "ENCRYPT_METHOD\n",
+        "ENCRYPT_METHOD yescrypt\n",
+        "ENCRYPT_METHOD YESCRYPT x\n",
+        "ENCRYPT_METHOD YESCRYPT\nENCRYPT_METHOD SHA512\n",
+    ] {
+        assert!(encrypt_method(text).is_err(), "{text:?}");
+    }
+}
+
+#[test]
+fn var_s_update_stamp_is_copied_and_no_other_file_of_var() {
+    let var = [
+        (".updated".to_string(), Kind::Other),
+        ("stray".to_string(), Kind::Other),
+        ("cache".to_string(), Kind::Dir),
+    ];
+    let plan = plan(&[], &var, &[], &[]);
+    assert!(plan.alone.contains(&"var/.updated".to_string()), "{plan:?}");
+    assert!(!plan.alone.iter().any(|p| p == "var/stray"), "{plan:?}");
+}
+
+#[test]
+fn passwords_need_the_copy_s_strong_hash_method() {
+    let root = tempfile::tempdir().expect("a temporary directory");
+    let names = ["op".to_string()];
+    assert!(set_passwords(root.path(), &names, &Clear::new()).is_err(), "no login.defs");
+    std::fs::create_dir(root.path().join("etc")).expect("etc");
+    std::fs::write(root.path().join("etc/login.defs"), "ENCRYPT_METHOD DES\n").expect("login.defs");
+    let refused = set_passwords(root.path(), &names, &Clear::new()).expect_err("DES refuses");
+    assert!(refused.to_string().contains("ENCRYPT_METHOD DES"), "{refused}");
+}
+
+#[test]
+fn the_copy_s_usr_keeps_this_system_s_time() {
+    let dir = tempfile::tempdir().expect("a temporary directory");
+    let (from, to) = (dir.path().join("from"), dir.path().join("to"));
+    std::fs::create_dir(&from).expect("from");
+    std::fs::create_dir(&to).expect("to");
+    let old = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000_123);
+    std::fs::File::open(&from).expect("open").set_modified(old).expect("an old time");
+    std::fs::write(to.join("new"), "").expect("a write into to");
+    same_usr_time(&from, &to).expect("set");
+    assert_eq!(std::fs::metadata(&to).unwrap().modified().unwrap(), old);
+    assert!(same_usr_time(&dir.path().join("gone"), &to).is_err());
+}

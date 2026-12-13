@@ -149,6 +149,17 @@ pub fn registry(
     registry
 }
 
+/// The `swap` check alone, as [`registry`] runs it, on the system `fs`
+/// reads: `init --clone` makes it before it asks for a password, which
+/// chpasswd holds in memory a disk swap could take.
+pub fn swap_on<F: Filesystem>(fs: &F) -> Result<(), Refusal> {
+    let result = match SwapCheck.run(fs) {
+        Ok(result) => result,
+        Err(e) => CheckResult::fail(format!("the check did not run: {e}")),
+    };
+    report(&[("swap".to_string(), result)])
+}
+
 /// The check run before the copy, for the volume at `root` and the program
 /// name the shell gave.
 pub fn before_copy(root: &Path, caller: Option<&std::ffi::OsStr>) -> CheckResult {
