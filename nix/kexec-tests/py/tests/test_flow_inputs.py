@@ -161,3 +161,26 @@ class HiddenBusTest(unittest.TestCase):
         for name, disk in loaded.disks.items():
             if name != flow.HIDDEN_LAYOUT:
                 self.assertNotEqual(disk.sectors * 512, size, name)
+
+
+class SataStandbyTest(unittest.TestCase):
+    """A standby cell's SATA decoy disk and its trace."""
+
+    def test_the_sata_decoy_shares_the_ahci_controller_and_is_traced(self) -> None:
+        raw = dict(RaidDiskTest.RAW, hidden_bus="sata", hidden_disk="/h", standby=True)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "inputs.json"
+            path.write_text(json.dumps(raw), encoding="utf-8")
+            inputs = Inputs.load(path)
+        self.assertTrue(inputs.standby)
+        command = flow.start_command(
+            inputs,
+            Path("/d"),
+            Path("/v"),
+            None,
+            Path("/w/t"),
+            hidden_disk=Path("/w/h.qcow2"),
+            sata_decoy=Path("/w/s.qcow2"),
+        )
+        self.assertIn(f"ide-hd,bus=ahci.1,drive={flow.SATA_DECOY}", command)
+        self.assertIn("ide_bus_exec_cmd", command)
