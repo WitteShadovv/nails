@@ -353,7 +353,7 @@ fn refresh_runs_each_named_layer_in_order() {
 
 #[test]
 fn refresh_refuses_at_the_first_failure_or_error_and_stops() {
-    for answer in [Ok(false), Err(io::Error::other("no cryptsetup"))] {
+    for answer in [Ok(false), Err(io::Error::other("no terminal"))] {
         let mut ran = 0;
         let names = ["a".to_string(), "b".to_string()];
         let mut answer = Some(answer);
@@ -363,7 +363,9 @@ fn refresh_refuses_at_the_first_failure_or_error_and_stops() {
         })
         .expect_err("refused");
         assert_eq!(refused.id, "crypt-keyring");
-        assert!(refused.text.contains("cryptsetup refresh --disable-keyring"));
+        assert!(refused.text.contains("refresh --disable-keyring a`"), "{}", refused.text);
+        assert!(refused.text.contains("crypt layer a is"), "{}", refused.text);
+        assert!(refused.text.contains("on a terminal only"), "{}", refused.text);
         assert_eq!(ran, 1);
     }
 }

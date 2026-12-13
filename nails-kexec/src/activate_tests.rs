@@ -3,6 +3,8 @@
 
 use super::*;
 use crate::tests_child::{child, is_child, tool};
+use std::os::fd::FromRawFd;
+use std::os::unix::ffi::OsStrExt;
 
 #[test]
 fn the_storage_form_is_the_one_nails_init_reads() {
@@ -870,10 +872,73 @@ fn the_firmware_is_judged_before_the_question_and_the_close() {
     assert!(at("firmware::check(") < at("close::close("));
 }
 
-/// A passphrase is read from a terminal only: from a pipe, which holds the
-/// answer to the question, cryptsetup gets no input and refuses.
+/// A fake cryptsetup in a directory of its own: it exits 0 when its
+/// standard input is `want`, `/dev/pts/*` for a terminal, and 1 otherwise.
+fn fake_cryptsetup(want: &str) -> (tempfile::TempDir, PathBuf) {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().expect("a directory");
+    let fake = dir.path().join("cryptsetup");
+    let body = format!(
+        "#!/bin/sh\n[ \"$*\" = 'refresh --disable-keyring -- data' ] || exit 2\n\
+         case \"$(readlink /proc/$$/fd/0)\" in {want}) exit 0 ;; *) exit 1 ;; esac\n"
+    );
+    std::fs::write(&fake, body).expect("the fake");
+    std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).expect("its mode");
+    (dir, fake)
+}
+
+/// Run the fake to its end. A fork in a test running beside this one can
+/// hold the fake's write descriptor for a moment (ETXTBSY): run it again then.
+fn ran(command: &mut std::process::Command) -> bool {
+    for _ in 0..100 {
+        match command.status() {
+            Err(e) if e.kind() == io::ErrorKind::ExecutableFileBusy => {
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            status => return status.expect("it ran").success(),
+        }
+    }
+    panic!("the fake stayed busy")
+}
+
+/// A pseudo-terminal's other end, as a terminal stands in for the operator's.
+#[allow(unsafe_code)]
+fn terminal() -> std::fs::File {
+    // SAFETY: plain libc calls on a descriptor this test owns; ptsname's
+    // buffer is copied before any other call.
+    unsafe {
+        let master = libc::posix_openpt(libc::O_RDWR | libc::O_NOCTTY);
+        assert!(master >= 0, "no pseudo-terminal");
+        assert_eq!(libc::grantpt(master), 0);
+        assert_eq!(libc::unlockpt(master), 0);
+        let name = std::ffi::CStr::from_ptr(libc::ptsname(master)).to_owned();
+        // The master stays open for the test's life: the other end lives.
+        std::mem::forget(std::os::fd::OwnedFd::from_raw_fd(master));
+        std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(std::path::Path::new(std::ffi::OsStr::from_bytes(name.as_bytes())))
+            .expect("the terminal's end")
+    }
+}
+
+/// From a pipe (the window's helper, `printf yes |`) cryptsetup reads
+/// `/dev/null`, never the answer meant for the question.
 #[test]
 fn the_keyring_refresh_reads_no_passphrase_from_a_pipe() {
-    assert!(!passphrase_from_stdin(false));
-    assert!(passphrase_from_stdin(true));
+    let (_dir, fake) = fake_cryptsetup("/dev/null");
+    let (reader, mut writer) = std::io::pipe().expect("a pipe");
+    writer.write_all(b"yes\n").expect("the answer");
+    let (mut command, terminal) = refresh_command(&fake, "data", reader.into());
+    assert!(!terminal);
+    assert!(ran(&mut command), "cryptsetup read the pipe");
+}
+
+/// On the operator's terminal cryptsetup asks there.
+#[test]
+fn the_keyring_refresh_asks_on_a_terminal() {
+    let (_dir, fake) = fake_cryptsetup("/dev/pts/*");
+    let (mut command, terminal) = refresh_command(&fake, "data", terminal().into());
+    assert!(terminal);
+    assert!(ran(&mut command), "cryptsetup did not get the terminal");
 }
