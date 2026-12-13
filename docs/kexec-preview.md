@@ -19,6 +19,10 @@ it, and nobody else can write them), and run
 `<mount>/nails-kexec init /etc/nixos#<name>` as root. The configuration must be
 a flake's `nixosConfigurations.<name>`.
 
+A LUKS volume keeps its header at the start of its partition, which
+`activate` refuses unless the volume's `etc/nails/kexec.conf` has the line
+`accept-visible-header` (see below).
+
 The volume must be dm-crypt over a partition or a whole disk, as for
 `activate`. A volume opened later with its key in the kernel keyring (as a
 desktop's disk tool opens it) needs no new `open`: `activate` runs `cryptsetup
@@ -225,7 +229,11 @@ or BitLocker header (`visible-header`): anyone who reads the disk sees that an
 encrypted volume is there. A line `accept-visible-header` in the volume's
 `etc/nails/kexec.conf` accepts that. A VeraCrypt volume, plain dm-crypt and a
 LUKS volume whose header is kept apart from its data show no header and enter.
-A read that fails refuses.
+A read that fails or comes back short refuses (`stack-unreadable`). Only the
+first 4,096 bytes of the partition are read, so BitLocker To Go and a LUKS2
+volume whose first header was wiped but whose second header (at 16 KiB) is
+left are not seen. The check runs after the keyring refresh: a LUKS2 volume
+opened with its key in the keyring is refreshed first, and only then refused.
 
 `activate` also refuses a decoy that runs without a working IOMMU (`iommu-off`):
 when `/sys/class/iommu` lists no unit, or when the IOMMU group of any PCI

@@ -82,6 +82,9 @@ pub fn check(
     }
     let (node, start) = place(sys, disk, partition).map_err(|e| unreadable(&e))?;
     let first = read(&node, start).map_err(|e| unreadable(&e))?;
+    if first.len() < 11 {
+        return Err(unreadable(&io::Error::other("the read came back short")));
+    }
     match kind(&first) {
         None => Ok(()),
         Some(kind) => {
