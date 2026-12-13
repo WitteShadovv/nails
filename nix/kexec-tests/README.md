@@ -158,7 +158,7 @@ entry's time from `stopping` to the hold passes 15 s (`session.BOUND`).
 | kexec-flow-f1 | LTS | the decoy's shutdown into the session writes nothing outside the data area from the decoy's last userspace instant, and nothing before it beyond the stock-tool control; the entry asks for the reboot within 5 s of the guard's start, and the shutdown takes no longer than 15 s from the reboot call to the kexec |
 | kexec-flow-h1 | LTS | as F1, and no stale receive write of the network card reaches the session |
 | kexec-flow-n1 | LTS | as F1 with an empty NVMe drive beside the flow disk: from the decoy's shutdown notification to that drive on, QEMU's trace of it shows no admin command and no controller disable (the control's own kernel starts it again, so the trace is live) |
-| kexec-flow-p1 | LTS | the power-off cell (below): `activate` killed after its final load ends in the guard's power-off, logind's refusal of the restart after the load ends in `activate`'s own power-off with no word written before it, a load limit refuses the entry, a kernel left loaded refuses it until `activate --cancel` powers off, and a crash of the decoy kernel after the entry's mute writes nothing into the firmware's variable store |
+| kexec-flow-p1 | LTS | the power-off cell (below): `activate` killed after its final load ends in the guard's power-off, logind's refusal of the restart after the load ends in `activate`'s own power-off with no word written before it, a load limit refuses the entry, a kernel left loaded refuses it until `activate --cancel` powers off, a kernel tainted by a warning (W) goes on to the question with a note and one tainted by an oops (D) refuses, and a crash of the decoy kernel after the entry's mute writes nothing into the firmware's variable store |
 | kexec-flow-x1 | LTS | the expiry cell (below): `activate` and its guard killed together after the final load leave the image loaded, and the decoy's ordinary restart boots it; with the hardware clock moved past the image's bound nails-init powers off before it opens anything, and within the bound the hidden system arrives |
 | kexec-flow-s1 | LTS | as F1, run from an ssh login to the decoy itself; the shutdown takes no longer than 15 s from the reboot call to the kexec, the decoy's journal says nothing more of the login session than the control's but four named kinds of line (below), and the entry's holds the two lines the cell requires: logind's note of its reboot request and the SIGTERM the stop of its session's scope sends the guard (the control's must hold its own request note) |
 | kexec-flow-v1 | LTS | as F1 with a VeraCrypt hidden volume (a Serpent-AES cascade inside an AES outer volume), opened by `cryptsetup open --type tcrypt --veracrypt --tcrypt-hidden`: two crypt layers, the bottom one past the outer volume's data |
@@ -212,6 +212,11 @@ and the preview claims nothing about it.
   the decoy's own kernel), then runs `activate` answered `yes`: it must
   refuse, name `--cancel` and leave the image loaded. `activate --cancel`
   must then power off within 10 s.
+- **A tainted kernel.** The test writes 512 (W, a warning) into
+  `/proc/sys/kernel/tainted` and runs `activate` answered `no`: it must print
+  the note that names taint W and reach the question. It then writes 128 (D,
+  an oops) and answers `yes`: `activate` must refuse `crash-collector` and
+  name systemd-pstore, load no kernel and leave the volume mounted.
 - **A crash after the mute.** Two boots with `-action reboot=shutdown`, so
   that the panic's restart pauses QEMU instead of booting the firmware into
   the judged phase. Each loads efi_pstore, the firmware's crash store, and

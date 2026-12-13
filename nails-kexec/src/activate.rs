@@ -299,7 +299,9 @@ fn mute_crashes() -> Result<(), Refusal> {
     let facts = crashlog::mute(Path::new("/sys"), Path::new("/proc")).map_err(|e| {
         Refusal::new("crash-collector", format!("the crash store did not take the mute: {e}"))
     })?;
-    crashlog::judge(&facts)?;
+    if let Some(note) = crashlog::judge(&facts)? {
+        say(note);
+    }
     let systemctl = tools::find(None, "systemctl")
         .ok_or_else(|| Refusal::new("crash-reporter", "no systemctl"))?;
     reporters(&systemctl, "/proc/sys/kernel/dmesg_restrict")

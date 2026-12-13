@@ -38,7 +38,6 @@ fn anything_that_could_keep_a_crash_report_refuses() {
         muted("pstore_blk"),
         muted("chromeos_pstore"),
         Facts { tainted: "128\n".into(), ..muted("(null)") },
-        Facts { tainted: "512\n".into(), ..muted("(null)") },
         Facts { tainted: "x".into(), ..muted("(null)") },
     ] {
         assert_eq!(judge(&facts).err().map(|r| r.id), Some("crash-collector"), "{facts:?}");
@@ -83,10 +82,39 @@ fn the_firmware_store_is_switched_off_and_the_switch_read_back() {
 }
 
 #[test]
+fn a_missing_taint_file_is_an_error_not_a_clean_kernel() {
+    let dir = tempfile::tempdir().expect("a directory");
+    std::fs::create_dir_all(dir.path().join("proc/sys/kernel")).expect("mkdir");
+    assert!(mute(&dir.path().join("sys"), &dir.path().join("proc")).is_err());
+    std::fs::create_dir(dir.path().join("proc/sys/kernel/tainted")).expect("a directory there");
+    assert!(mute(&dir.path().join("sys"), &dir.path().join("proc")).is_err());
+}
+
+#[test]
 fn a_fact_that_does_not_read_is_an_error_not_an_absent_store() {
     let dir = tree(&[]);
     // A directory where the console size should be: there, but unreadable.
     let at = dir.path().join("sys/module/ramoops/parameters/console_size");
     std::fs::create_dir_all(at).expect("mkdir");
     assert!(mute(&dir.path().join("sys"), &dir.path().join("proc")).is_err());
+}
+
+#[test]
+fn an_oops_refuses_and_names_the_record_the_next_boot_keeps() {
+    for tainted in ["128\n", "640\n", "128"] {
+        let refused = judge(&Facts { tainted: tainted.into(), ..muted("(null)") }).expect_err("D");
+        assert_eq!(refused.id, "crash-collector");
+        assert!(refused.text.contains("systemd-pstore"), "{refused}");
+    }
+}
+
+#[test]
+fn a_warning_alone_goes_on_with_a_note() {
+    let note = judge(&Facts { tainted: "512\n".into(), ..muted("(null)") }).expect("W goes on");
+    assert_eq!(note, Some(WARN_NOTE));
+    assert_eq!(judge(&muted("(null)")).expect("clean"), None, "no note without W");
+    assert_eq!(judge(&Facts { tainted: "4096\n".into(), ..muted("(null)") }).expect("ok"), None);
+    // A store that keeps reports still refuses, warning or not.
+    let kept = Facts { tainted: "512\n".into(), ..muted("erst") };
+    assert_eq!(judge(&kept).err().map(|r| r.id), Some("crash-collector"));
 }
