@@ -338,6 +338,8 @@ def start_command(
             events += nvme.EVENTS
         if sata_decoy is not None:
             events += standby.EVENTS
+        if inputs.standby and inputs.hidden_bus.startswith("usb"):
+            events += standby.SCSI_EVENTS
         for event in events:
             argv += ["-trace", event]
     return shlex.join(argv)
@@ -408,7 +410,7 @@ def _boot(
         )
         images.append(bitmaps.Image(HIDDEN, hidden_disk, "qcow2"))
     sata_decoy = None
-    if inputs.standby:
+    if inputs.standby and inputs.hidden_bus == "sata":
         sata_decoy = work / f"{name}-sata.qcow2"
         subprocess.run(
             [inputs.qemu_img, "create", "-q", "-f", "qcow2", str(sata_decoy), "64M"],
@@ -1063,9 +1065,17 @@ def run(
         log(f"{said} the entry's handover: {seen}")
         failures += handover.judge(seen)
     if trace is not None and inputs.standby:
-        last = standby.last_commands(trace.read_text(errors="replace").splitlines())
-        log(f"{said} the SATA disks' last commands: {last}")
-        failures += [f"the entry's SATA standby: {f}" for f in standby.judge(last, 2)]
+        lines = trace.read_text(errors="replace").splitlines()
+        if inputs.hidden_bus.startswith("usb"):
+            last = standby.last_scsi(lines)
+            log(f"{said} the USB disk's last commands: {last}")
+            stop = standby.judge(last, 1, standby.START_STOP_UNIT, "USB")
+            failures += [f"the entry's USB stop: {f}" for f in stop]
+        else:
+            last = standby.last_commands(lines)
+            log(f"{said} the SATA disks' last commands: {last}")
+            stops = standby.judge(last, 2)
+            failures += [f"the entry's SATA standby: {f}" for f in stops]
     if trace is not None and inputs.nvme:
         after = nvme.count(trace.read_text(errors="replace").splitlines())
         log(f"{said} the entry's NVMe drive after the notification: {after}")
