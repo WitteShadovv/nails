@@ -82,6 +82,8 @@ fn collect_all(run: &Path) -> std::io::Result<Vec<RunEntry>> {
     Ok(entries)
 }
 
+// /run is a tmpfs of the running system, with no automount points.
+#[allow(clippy::disallowed_methods)]
 fn collect(
     run: &Path,
     rel: &Path,

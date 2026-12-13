@@ -14,6 +14,9 @@
 //! the edges of the four-digit year. They are never regenerated, and their
 //! SHA-256 is pinned below.
 
+// Tests look at their own temporary directories, never at the decoy.
+#![allow(clippy::disallowed_methods)]
+
 use nails_base::{LastActivation, LoadOutcome, StateFile, SystemState};
 use std::path::{Path, PathBuf};
 

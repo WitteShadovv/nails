@@ -119,20 +119,19 @@ pub fn read_dir_noatime(dir: &Path) -> io::Result<Vec<NoatimeEntry>> {
 
 impl NoatimeEntry {
     /// The entry type, from `d_type` or, when the filesystem left it unknown,
-    /// from an `lstat` of `parent/name` (which never touches the atime).
+    /// from a `statx` of `parent/name` that follows no link and mounts no
+    /// automount point (and never touches the atime).
     pub fn resolved_type(&self, parent: &Path) -> io::Result<EntryType> {
         if let Some(file_type) = self.file_type {
             return Ok(file_type);
         }
-        let file_type = std::fs::symlink_metadata(parent.join(&self.name))?.file_type();
-        Ok(if file_type.is_dir() {
-            EntryType::Directory
-        } else if file_type.is_file() {
-            EntryType::File
-        } else if file_type.is_symlink() {
-            EntryType::Symlink
-        } else {
-            EntryType::Other
+        use rustix::fs::FileType;
+        let found = nails_teardown::nomount::look(&parent.join(&self.name), false)?;
+        Ok(match FileType::from_raw_mode(found.stx_mode.into()) {
+            FileType::Directory => EntryType::Directory,
+            FileType::RegularFile => EntryType::File,
+            FileType::Symlink => EntryType::Symlink,
+            _ => EntryType::Other,
         })
     }
 }

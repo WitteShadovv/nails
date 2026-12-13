@@ -146,6 +146,8 @@ pub fn observe_links(sys_class_net: &Path) -> Option<Vec<Link>> {
 /// Read one link's facts: `None` when the name is not a link (a file such as
 /// `bonding_masters`, or a directory without an interface index) or the link
 /// went away while it was read.
+// sysfs holds no automount points.
+#[allow(clippy::disallowed_methods)]
 fn read_link(sys_class_net: &Path, name: &OsStr) -> std::io::Result<Option<Link>> {
     let gone = |e: &std::io::Error| e.kind() == std::io::ErrorKind::NotFound;
     let dir = sys_class_net.join(name);

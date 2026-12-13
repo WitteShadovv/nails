@@ -422,8 +422,11 @@ fn write_state_file(base: &Path) -> Result<InitItem> {
     let state_path = base.join("state.json");
     let _state_lock = StateLock::try_acquire(base)?;
 
-    if state_path.exists() {
-        if !state_path.is_file() {
+    // The state file lives on the hidden volume, not on the decoy.
+    #[allow(clippy::disallowed_methods)]
+    let (exists, is_file) = (state_path.exists(), state_path.is_file());
+    if exists {
+        if !is_file {
             return Err(NailsError::InvalidState(format!(
                 "state path exists but is not a file: {}",
                 state_path.display()

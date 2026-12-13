@@ -70,6 +70,8 @@ fn invalid(name: &str) -> io::Error {
 /// the scrub on the way back follows no link and stays on the filesystem of
 /// `/run`, so a drop-in written there would outlive the session. Returns the
 /// paths written.
+// /run and /dev hold no automount points.
+#[allow(clippy::disallowed_methods)]
 pub fn skip_units(run: &Path, skips: &[Skip]) -> io::Result<Vec<PathBuf>> {
     if let Some(name) = skips
         .iter()
@@ -105,6 +107,8 @@ pub fn masked_at_switch(run: &Path, unit: &str) -> bool {
 }
 
 /// Write the skip drop-in of `unit` under `run` (see [`skip_units`]).
+// /run and /dev hold no automount points.
+#[allow(clippy::disallowed_methods)]
 fn write_dropin(run: &Path, unit: &str) -> io::Result<PathBuf> {
     let relative = dropin_dir(unit);
     let dir = run.join(&relative);

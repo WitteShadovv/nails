@@ -117,6 +117,8 @@ pub fn install_rule(run: &Path, binary: &Path) -> io::Result<PathBuf> {
 }
 
 /// The block device a path names, if it is one.
+// /dev and sysfs hold no automount points.
+#[allow(clippy::disallowed_methods)]
 pub(crate) fn block_device(path: &Path) -> Option<DevNum> {
     let meta = std::fs::metadata(path).ok()?;
     meta.file_type()
@@ -160,6 +162,8 @@ impl Sysfs {
     }
 
     /// The disk a partition is on, or `None` for a whole disk.
+    // /dev and sysfs hold no automount points.
+    #[allow(clippy::disallowed_methods)]
     pub(crate) fn parent(&self, dev: DevNum) -> Option<DevNum> {
         let dir = self.dir(dev)?;
         if !dir.join("partition").exists() {
@@ -183,6 +187,8 @@ impl Sysfs {
 
     /// Whether hardware sits below the device (it, or its disk, has a
     /// `device` link): false for loop, device-mapper, md, zram and ram disks.
+    // /dev and sysfs hold no automount points.
+    #[allow(clippy::disallowed_methods)]
     pub fn is_hardware(&self, dev: DevNum) -> bool {
         let disk = self.parent(dev).unwrap_or(dev);
         self.dir(disk).is_some_and(|d| d.join("device").exists())

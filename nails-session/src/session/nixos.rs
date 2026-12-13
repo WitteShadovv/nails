@@ -49,7 +49,7 @@ pub fn decoy_system(run: &Path) -> Option<PathBuf> {
 /// names. A login shell sets `NIX_PATH`; a systemd unit (a panic key,
 /// `systemd-run`) does not, and `<nixpkgs/nixos>` would not resolve.
 fn default_nixpkgs(caller_nix_path: bool, root_channel: &Path) -> Option<String> {
-    (!caller_nix_path && root_channel.is_dir())
+    (!caller_nix_path && nails_teardown::nomount::is_dir(root_channel))
         .then(|| format!("nixpkgs={}", root_channel.display()))
 }
 
@@ -187,7 +187,7 @@ pub fn activate_in(root: &Path, system: &Path) -> Result<()> {
     use std::os::unix::process::CommandExt;
     let activate = system.join("activate");
     let inner = root.join(activate.strip_prefix("/").unwrap_or(&activate));
-    if !inner.is_file() {
+    if !nails_teardown::nomount::is_file(&inner) {
         return Err(NailsError::NixOSError(format!(
             "{} has no activate script in the next root",
             system.display()

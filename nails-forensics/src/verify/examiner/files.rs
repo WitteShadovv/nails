@@ -9,9 +9,11 @@ use crate::forensic::entropy;
 use crate::forensic::tree::{WalkLimits, walk_files};
 use crate::verify::Severity;
 use nails_base::crypttab::parse_crypttab;
+use nails_teardown::nomount;
+use rustix::fs::FileType;
 use std::fs::File;
 use std::io::Read;
-use std::os::unix::fs::{FileExt, MetadataExt};
+use std::os::unix::fs::FileExt;
 use std::path::{Path, PathBuf};
 
 /// Most bytes read from a configuration or history file.
@@ -66,9 +68,9 @@ fn read_decoy(
         return None;
     }
     if let Some(entry) = in_root_entry(root, rel)
-        && let Ok(meta) = std::fs::symlink_metadata(entry)
+        && let Ok(Some(kind)) = nomount::file_type(&entry, false)
     {
-        let why = if meta.file_type().is_symlink() {
+        let why = if kind == FileType::Symlink {
             let target = place.strip_prefix(root).unwrap_or(&place);
             format!(
                 "a link that leads to /{} inside the root, where no file can be read",
@@ -259,7 +261,7 @@ pub(super) fn tooling(root: &Path) -> Vec<ExaminerFinding> {
         for dir in TOOL_DIRS {
             let rel = format!("{dir}/{tool}");
             if let Some(path) = in_root_entry(root, &rel)
-                && std::fs::symlink_metadata(&path).is_ok()
+                && nomount::look(&path, false).is_ok()
             {
                 found.push((rel, path, *severity));
             }
@@ -276,7 +278,7 @@ pub(super) fn tooling(root: &Path) -> Vec<ExaminerFinding> {
                     for sub in ["bin", "sbin"] {
                         let rel = format!("/nix/store/{name}/{sub}/{tool}");
                         if let Some(path) = in_root_entry(root, &rel)
-                            && std::fs::symlink_metadata(&path).is_ok()
+                            && nomount::look(&path, false).is_ok()
                         {
                             found.push((rel, path, *severity));
                         }
@@ -288,11 +290,14 @@ pub(super) fn tooling(root: &Path) -> Vec<ExaminerFinding> {
     found
         .into_iter()
         .map(|(rel, path, severity)| {
-            let evidence = match std::fs::symlink_metadata(&path) {
-                Ok(meta) if meta.file_type().is_symlink() => "installed (a link)".to_string(),
+            let evidence = match nomount::look(&path, false) {
+                Ok(meta) if FileType::from_raw_mode(meta.stx_mode.into()) == FileType::Symlink => {
+                    "installed (a link)".to_string()
+                }
                 Ok(meta) => {
-                    let atime = stamp(meta.atime());
-                    let used = if meta.atime() > meta.mtime().max(meta.ctime()) {
+                    let (read, written) = (meta.stx_atime.tv_sec, meta.stx_mtime.tv_sec);
+                    let atime = stamp(read);
+                    let used = if read > written.max(meta.stx_ctime.tv_sec) {
                         format!(", read after it was installed (last access {atime})")
                     } else {
                         format!(", last access {atime}")
@@ -311,7 +316,7 @@ pub(super) fn tooling(root: &Path) -> Vec<ExaminerFinding> {
 /// cannot be listed, as when the decoy's `/nix` is a filesystem of its own
 /// that is not mounted there. A root without `/nix` keeps no store.
 pub(super) fn store_unread(root: &Path) -> bool {
-    in_root(root, "/nix").is_some_and(|nix| std::fs::metadata(nix).is_ok_and(|meta| meta.is_dir()))
+    in_root(root, "/nix").is_some_and(|nix| nomount::is_dir(&nix))
         && in_root(root, "/nix/store")
             .is_none_or(|store| read_dir_noatime(&store).map_or(true, |entries| entries.is_empty()))
 }
@@ -376,7 +381,7 @@ pub(super) fn containers(root: &Path, options: &ExaminerOptions) -> Containers {
         ..WalkLimits::default()
     };
     let summary = walk_files(root, WALK_SKIP, limits, |path, meta| {
-        let size = meta.size();
+        let size = meta.stx_size;
         if size < options.container_min_size || size % 512 != 0 {
             return;
         }

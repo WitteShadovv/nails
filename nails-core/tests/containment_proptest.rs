@@ -23,6 +23,8 @@
 //!
 //! Case counts are bounded so the suites run inside the normal `cargo test` gate.
 
+// Tests look at their own temporary directories, never at the decoy.
+#![allow(clippy::disallowed_methods)]
 use nails_core::state::is_on_hidden_volume;
 use proptest::prelude::*;
 use std::path::Path;

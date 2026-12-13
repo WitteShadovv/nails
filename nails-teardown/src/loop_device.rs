@@ -276,6 +276,8 @@ fn reach(path: &Path) -> Option<Reached> {
 /// device's node, else `/dev/block/<major>:<minor>`; for a filesystem that
 /// shows an anonymous number, as btrfs does, by its source alone. No other
 /// mount makes it look at a path.
+// a loop device node in /dev: devtmpfs holds no automount points.
+#[allow(clippy::disallowed_methods)]
 fn loop_node(mount: &MountEntry) -> Option<(PathBuf, u64)> {
     let (major, minor) = mount.dev.split_once(':')?;
     let (major, minor): (u32, u32) = (major.parse().ok()?, minor.parse().ok()?);

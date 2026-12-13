@@ -32,14 +32,15 @@ use crate::error::{NailsError, Result};
 use crate::filesystem::RealFilesystem;
 use crate::persona::{MaskKind, NotRead, PersonaSource, collect_inherited_persona};
 use crate::target_user::TargetUser;
+use nails_teardown::nomount;
 use nails_teardown::whole_root::nextroot;
-use rustix::fs::{AtFlags, FileType, Gid, Mode, OFlags, Uid, XattrFlags};
+use rustix::fs::{AtFlags, FileType, Gid, Mode, OFlags, Statx, Uid, XattrFlags};
 use rustix::io::Errno;
 use std::ffi::OsStr;
 use std::io::Write;
 use std::os::fd::{AsFd, OwnedFd};
 use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::{MetadataExt, PermissionsExt};
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Component, Path, PathBuf};
 
 /// The overlay xattr that hides the lower layers below a directory.
@@ -95,7 +96,7 @@ pub fn prepare_fresh_home(
         Err(Errno::NOENT) => {}
         Err(errno) => return Err(io(upper_home, errno.into())),
     }
-    let mode = std::fs::metadata(decoy_home).map_or(0o700, |meta| permissions(&meta));
+    let mode = nomount::look(decoy_home, true).map_or(0o700, |meta| permissions(&meta));
     rustix::fs::mkdirat(&parent, way.home, Mode::from_raw_mode(0o700))
         .map_err(|errno| io(upper_home, errno.into()))?;
     if let Err(errno) = make_opaque_home(&parent, way.home, mode, operator) {
@@ -109,8 +110,8 @@ pub fn prepare_fresh_home(
 
 /// The permission bits of `meta`, which `chmod` sets: its mode without the
 /// file type.
-fn permissions(meta: &std::fs::Metadata) -> u32 {
-    meta.mode() & 0o7777
+fn permissions(meta: &Statx) -> u32 {
+    u32::from(meta.stx_mode) & 0o7777
 }
 
 /// Give the directory `name`, just made in `parent`, the opaque attribute,
@@ -239,17 +240,17 @@ fn create_parents_like(way: &Way<'_>) -> Result<OwnedFd> {
 /// owner of the matching decoy directory when there is one: the directories
 /// above the root of an upper, which belong to no overlay.
 fn create_dir_all_like(dir: &Path, like: Option<&Path>) -> Result<()> {
-    if dir.as_os_str().is_empty() || dir.exists() {
+    if dir.as_os_str().is_empty() || nomount::exists(dir) {
         return Ok(());
     }
     if let Some(parent) = dir.parent() {
         create_dir_all_like(parent, like.and_then(Path::parent))?;
     }
     std::fs::create_dir(dir).map_err(|e| io(dir, e))?;
-    if let Some(meta) = like.and_then(|l| std::fs::metadata(l).ok()) {
+    if let Some(meta) = like.and_then(|l| nomount::look(l, true).ok()) {
         std::fs::set_permissions(dir, std::fs::Permissions::from_mode(permissions(&meta)))
             .map_err(|e| io(dir, e))?;
-        std::os::unix::fs::chown(dir, Some(meta.uid()), Some(meta.gid()))
+        std::os::unix::fs::chown(dir, Some(meta.stx_uid), Some(meta.stx_gid))
             .map_err(|e| io(dir, e))?;
     }
     Ok(())
@@ -274,13 +275,13 @@ fn enter_or_make(dir: &OwnedFd, step: &Step<'_>) -> Result<OwnedFd> {
     };
     let opened = rustix::fs::openat(dir, step.name, DIRECTORY, Mode::empty())
         .map_err(|errno| not_a_directory(dir, step, errno))?;
-    if made && let Some(meta) = step.like.and_then(|like| std::fs::metadata(like).ok()) {
+    if made && let Some(meta) = step.like.and_then(|like| nomount::look(like, true).ok()) {
         rustix::fs::fchmod(&opened, Mode::from_raw_mode(permissions(&meta)))
             .map_err(|errno| io(&step.path, errno.into()))?;
         rustix::fs::fchown(
             &opened,
-            Some(Uid::from_raw(meta.uid())),
-            Some(Gid::from_raw(meta.gid())),
+            Some(Uid::from_raw(meta.stx_uid)),
+            Some(Gid::from_raw(meta.stx_gid)),
         )
         .map_err(|errno| io(&step.path, errno.into()))?;
     }

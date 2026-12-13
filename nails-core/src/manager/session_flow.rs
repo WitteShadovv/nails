@@ -294,7 +294,9 @@ impl<F: Filesystem> NailsManager<F> {
                 profile.require_supported()?;
                 Ok(profile.kind == PlatformKind::NixOs)
             }
-            None => Ok(machine.paths.run.join("current-system").exists()),
+            None => Ok(crate::nomount::exists(
+                &machine.paths.run.join("current-system"),
+            )),
         }
     }
 

@@ -58,7 +58,7 @@ pub fn close_idle_backend(plan: &Plan, mapper_dir: &Path) -> Vec<(String, Backen
     let present: Vec<&String> = plan
         .backend
         .iter()
-        .filter(|name| mapper_dir.join(name).exists())
+        .filter(|name| crate::nomount::exists(&mapper_dir.join(name)))
         .collect();
     if present.is_empty() {
         return Vec::new();

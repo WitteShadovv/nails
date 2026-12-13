@@ -224,10 +224,13 @@ fn open_dir_no_symlinks(dir: &Path) -> Result<std::os::fd::OwnedFd> {
 /// owned by `user` and mode 0700. Refuses to descend through a symlinked
 /// component so a planted symlink cannot redirect directory creation.
 fn create_user_dir_all(dir: &Path, user: &TargetUser) -> Result<()> {
+    use rustix::fs::FileType;
     use std::os::unix::fs::PermissionsExt;
 
-    match std::fs::symlink_metadata(dir) {
-        Ok(meta) if meta.file_type().is_symlink() => {
+    match nails_teardown::nomount::look(dir, false)
+        .map(|m| FileType::from_raw_mode(m.stx_mode.into()))
+    {
+        Ok(FileType::Symlink) => {
             return Err(NailsError::io(
                 dir,
                 std::io::Error::other(format!(
@@ -236,7 +239,7 @@ fn create_user_dir_all(dir: &Path, user: &TargetUser) -> Result<()> {
                 )),
             ));
         }
-        Ok(meta) if meta.is_dir() => return Ok(()),
+        Ok(FileType::Directory) => return Ok(()),
         Ok(_) => {
             return Err(NailsError::io(
                 dir,
@@ -259,8 +262,8 @@ fn create_user_dir_all(dir: &Path, user: &TargetUser) -> Result<()> {
     let mut missing = Vec::new();
     let mut cursor = dir;
     loop {
-        match std::fs::symlink_metadata(cursor) {
-            Ok(meta) if meta.file_type().is_symlink() => {
+        match nails_teardown::nomount::file_type(cursor, false) {
+            Ok(Some(FileType::Symlink)) => {
                 return Err(NailsError::io(
                     cursor,
                     std::io::Error::other(format!(
@@ -269,8 +272,8 @@ fn create_user_dir_all(dir: &Path, user: &TargetUser) -> Result<()> {
                     )),
                 ));
             }
-            Ok(_) => break,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            Ok(Some(_)) => break,
+            Ok(None) => {
                 missing.push(cursor.to_path_buf());
                 match cursor.parent() {
                     Some(parent) => cursor = parent,

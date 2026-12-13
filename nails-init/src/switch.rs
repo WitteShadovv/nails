@@ -36,6 +36,8 @@ pub fn mount_root(k: &impl Kernel, root: DevNum) -> Result<(), Why> {
 }
 
 /// Delete every file of the RAM disk but the mounts that move.
+// the RAM disk's own root holds no automount points.
+#[allow(clippy::disallowed_methods)]
 fn delete(k: &impl Kernel) -> io::Result<()> {
     for entry in std::fs::read_dir(k.root())? {
         let entry = entry?;

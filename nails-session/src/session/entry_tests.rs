@@ -6,6 +6,7 @@
 use super::*;
 use crate::session::fstab::{parse_fstab, parse_in_root};
 use nails_teardown::mountinfo::parse_mountinfo;
+use std::os::unix::fs::MetadataExt;
 
 #[test]
 fn the_decoy_root_is_read_from_the_mount_table() {

@@ -25,6 +25,8 @@
 //! that declare a test or proof module (`#[cfg(test)]` or `#[cfg(kani)]`,
 //! its attributes and its `mod name;`).
 
+// Tests look at their own temporary directories, never at the decoy.
+#![allow(clippy::disallowed_methods)]
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 

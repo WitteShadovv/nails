@@ -433,9 +433,9 @@ pub fn disk_chain(devices: &Path, dev: &Path) -> io::Result<Vec<(String, bool)>>
         if let Some(target) = target {
             let name = target.file_name().and_then(|name| name.to_str());
             let name = name.ok_or_else(|| invalid("a module link"))?;
-            std::fs::metadata(&link)?;
-            let loadable = match std::fs::metadata(link.join("initstate")) {
-                Err(e) if e.kind() == io::ErrorKind::NotFound => false,
+            rustix::fs::stat(&link)?;
+            let loadable = match rustix::fs::stat(link.join("initstate")) {
+                Err(rustix::io::Errno::NOENT) => false,
                 read => read.map(|_| true)?,
             };
             match found.iter_mut().find(|(known, _)| known == name) {

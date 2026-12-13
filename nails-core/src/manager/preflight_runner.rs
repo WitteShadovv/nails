@@ -715,8 +715,14 @@ impl<F: Filesystem> NailsManager<F> {
     }
 
     fn ensure_state_file_exists(&self) -> Result<()> {
-        if self.state_file_path.exists() {
-            if !self.state_file_path.is_file() {
+        // The state file lives on the hidden volume, not on the decoy.
+        #[allow(clippy::disallowed_methods)]
+        let (exists, is_file) = (
+            self.state_file_path.exists(),
+            self.state_file_path.is_file(),
+        );
+        if exists {
+            if !is_file {
                 return Err(NailsError::InvalidState(format!(
                     "State path must be a file, not a directory: {}",
                     self.state_file_path.display()

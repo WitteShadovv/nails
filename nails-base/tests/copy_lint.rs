@@ -22,6 +22,9 @@
 //! step is always rendered through `nails_base::next_step` with the real
 //! binary path.
 
+// Tests look at their own temporary directories, never at the decoy.
+#![allow(clippy::disallowed_methods)]
+
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 

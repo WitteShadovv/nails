@@ -30,6 +30,8 @@
 //! and stays within its code-line budget.
 
 #![cfg_attr(test, allow(unsafe_code))]
+// Tests look at their own temporary directories, never at the decoy.
+#![cfg_attr(test, allow(clippy::disallowed_methods))]
 #![cfg_attr(
     not(test),
     deny(
@@ -84,7 +86,10 @@ pub(crate) fn node(k: &impl Kernel, block: bool, dev: DevNum) -> io::Result<Path
     let dir = at(k, mounts::NAILS);
     let name = format!("{}{dev}", if block { 'b' } else { 'c' });
     let path = dir.join(&name);
-    if path.try_exists()? {
+    // `/run/nails` is nails-init's own tmpfs, which holds no automount point.
+    #[allow(clippy::disallowed_methods)]
+    let there = path.try_exists()?;
+    if there {
         return Ok(path);
     }
     k.node(&dir, &name, block, dev)

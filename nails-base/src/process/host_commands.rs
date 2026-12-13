@@ -28,10 +28,9 @@
 //! first executable candidate is used and an untrusted one is logged at debug.
 
 use crate::{NailsError, Result};
+use nails_teardown::nomount;
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::os::unix::fs::MetadataExt;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
 /// Group- and other-write permission bits.
@@ -48,8 +47,10 @@ pub(crate) fn running_as_root() -> bool {
 
 /// Whether `path` is a regular file with an execute bit set.
 pub(crate) fn is_executable_file(path: &Path) -> bool {
-    std::fs::metadata(path)
-        .is_ok_and(|metadata| metadata.is_file() && metadata.permissions().mode() & 0o111 != 0)
+    nomount::look(path, true).is_ok_and(|st| {
+        rustix::fs::FileType::from_raw_mode(st.stx_mode.into()) == rustix::fs::FileType::RegularFile
+            && u32::from(st.stx_mode) & 0o111 != 0
+    })
 }
 
 /// Ownership and permission facts the trust check reads from a path.
@@ -60,10 +61,10 @@ struct PathFacts {
 }
 
 impl PathFacts {
-    fn from_metadata(metadata: &std::fs::Metadata) -> Self {
+    fn from_statx(st: &rustix::fs::Statx) -> Self {
         Self {
-            uid: metadata.uid(),
-            mode: metadata.permissions().mode(),
+            uid: st.stx_uid,
+            mode: st.stx_mode.into(),
         }
     }
 }
@@ -85,19 +86,16 @@ fn facts_are_trusted(file: PathFacts, parent: PathFacts) -> bool {
 /// directory and applies [`facts_are_trusted`]. A path whose metadata cannot be
 /// read is untrusted.
 pub(crate) fn is_trusted_executable(path: &Path) -> bool {
-    let Ok(file) = std::fs::metadata(path) else {
+    let Ok(file) = nomount::look(path, true) else {
         return false;
     };
     let Some(parent) = path.parent() else {
         return false;
     };
-    let Ok(parent) = std::fs::metadata(parent) else {
+    let Ok(parent) = nomount::look(parent, true) else {
         return false;
     };
-    facts_are_trusted(
-        PathFacts::from_metadata(&file),
-        PathFacts::from_metadata(&parent),
-    )
+    facts_are_trusted(PathFacts::from_statx(&file), PathFacts::from_statx(&parent))
 }
 
 /// Resolves host tools from a fixed, ordered search list.

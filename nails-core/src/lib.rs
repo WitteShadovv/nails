@@ -39,6 +39,8 @@
 // Unsafe code is denied workspace-wide (see the root Cargo.toml). Test code
 // may use it freely; production code opts in per site with a scoped allow.
 #![cfg_attr(test, allow(unsafe_code))]
+// Tests look at their own temporary directories, never at the decoy.
+#![cfg_attr(test, allow(clippy::disallowed_methods))]
 
 // This crate's unit tests never reach the host, like the base crate's own.
 nails_base::unit_test_mode!();
@@ -64,6 +66,8 @@ pub mod config {
 
 #[cfg(any(test, feature = "test-support"))]
 mod test_world;
+
+pub use nails_teardown::nomount;
 
 // Verification, the forensic readers, the residue catalog and rehearse.
 pub use nails_forensics::{forensic, rehearse, residue_catalog, verify};

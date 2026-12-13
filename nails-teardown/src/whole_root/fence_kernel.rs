@@ -176,6 +176,8 @@ impl FenceKernel for RealKernel {
         rustix::fs::sync();
     }
 
+    // /dev and sysfs hold no automount points.
+    #[allow(clippy::disallowed_methods)]
     fn swaps(&self) -> Vec<Swap> {
         let text = std::fs::read_to_string(Path::new(self.proc).join("swaps")).unwrap_or_default();
         text.lines()
