@@ -184,13 +184,16 @@ pub fn baseline(k: &impl Kernel, Verified(session): Verified) -> Result<Baseline
 }
 
 /// Mount the hidden root, check its copies of nails-init (invariant 7) and that it
-/// leaves the posture alone, then write the posture.
+/// leaves the posture alone, then write the posture and the decoy's clock
+/// convention.
 pub fn root(k: &impl Kernel, Baselined(session): Baselined) -> Result<Rooted, Why> {
     switch::mount_root(k, session.root)?;
     let sysroot = at(k, switch::SYSROOT);
     hook::same_binary(k, &sysroot, &session.hook)?;
     posture::refuse_masks(&sysroot)?;
     posture::write(&at(k, "/run"))?;
+    let clock = crate::zone::read(&at(k, "/"))?;
+    crate::zone::apply(&sysroot, clock.as_ref())?;
     Ok(Rooted(session))
 }
 

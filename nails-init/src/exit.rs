@@ -96,6 +96,9 @@ pub enum Why {
     /// [`crate::clock::BOUND`], or formed later than the clock reads now by
     /// more than [`crate::clock::SKEW`].
     Stale,
+    /// The decoy's clock convention and time zone could not be written into
+    /// the hidden root.
+    Zone,
 }
 
 impl Why {
@@ -125,6 +128,7 @@ impl Why {
             Why::Mismatch => 21,
             Why::Clock => 22,
             Why::Stale => 23,
+            Why::Zone => 25,
         }
     }
 }

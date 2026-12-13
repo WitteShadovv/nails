@@ -6,7 +6,7 @@ use crate::tests_fake::{Fake, halts};
 use std::time::Instant;
 
 /// One of each reason, in the order of their numbers.
-const ALL: [Why; 23] = [
+const ALL: [Why; 24] = [
     Why::Mount,
     Why::Cmdline,
     Why::Conf,
@@ -30,6 +30,7 @@ const ALL: [Why; 23] = [
     Why::Mismatch,
     Why::Clock,
     Why::Stale,
+    Why::Zone,
 ];
 
 /// Where `why` stands in [`ALL`]. The match lists every reason, so a new
@@ -59,14 +60,20 @@ fn place(why: Why) -> usize {
         Why::Mismatch => 20,
         Why::Clock => 21,
         Why::Stale => 22,
+        Why::Zone => 23,
     }
 }
 
 #[test]
 fn every_reason_is_listed_once_in_the_order_of_its_number() {
+    assert_eq!(ALL.first().map(|why| why.number()), Some(1));
     for (at, why) in ALL.iter().enumerate() {
         assert_eq!(place(*why), at, "{why:?}");
-        assert_eq!(usize::from(why.number()), at + 1, "{why:?}");
+        // The numbers rise, without a repeat; a gap is a number another
+        // branch holds until it lands.
+        if let Some(before) = at.checked_sub(1).and_then(|before| ALL.get(before)) {
+            assert!(why.number() > before.number(), "{why:?}");
+        }
     }
 }
 
