@@ -103,6 +103,35 @@ NVME = "nvme0"
 #: The drive id of a `raid` cell's decoy disk with an md member and an LVM
 #: physical volume.
 RAID = "raid0"
+#: The drive id of a cell's hidden disk on a bus of its own, its serial, and
+#: the layout disk it is (a volume on the whole disk).
+HIDDEN = "hidden0"
+HIDDEN_SERIAL = "kexec-hidden"
+HIDDEN_LAYOUT = "whole"
+#: The QEMU devices of each bus a hidden disk can be on: a USB disk by its
+#: Bulk-Only Transport or by UAS, and a SATA disk on AHCI.
+HIDDEN_BUSES = {
+    "usb-bot": [
+        "-device",
+        "qemu-xhci,id=xhci",
+        "-device",
+        f"usb-storage,bus=xhci.0,drive={HIDDEN},serial={HIDDEN_SERIAL}",
+    ],
+    "usb-uas": [
+        "-device",
+        "qemu-xhci,id=xhci",
+        "-device",
+        "usb-uas,id=uas,bus=xhci.0",
+        "-device",
+        f"scsi-hd,bus=uas.0,scsi-id=0,lun=0,drive={HIDDEN},serial={HIDDEN_SERIAL}",
+    ],
+    "sata": [
+        "-device",
+        "ahci,id=ahci",
+        "-device",
+        f"ide-hd,bus=ahci.0,drive={HIDDEN},serial={HIDDEN_SERIAL}",
+    ],
+}
 NVME_SIZE = "1G"
 #: Seconds the decoy has to reach the hold, and the session its power-off.
 HOLD_WAIT = 300
@@ -176,6 +205,14 @@ class Inputs:
     expiry: bool = False
     #: A decoy disk image with an md member and an LVM volume, or "".
     raid: str = ""
+    #: The bus of a hidden disk of its own (a key of :data:`HIDDEN_BUSES`),
+    #: and its image; "" for the volume on the flow disk.
+    hidden_bus: str = ""
+    hidden_disk: str = ""
+
+    def hidden(self) -> tuple[str, str]:
+        """The hidden volume's drive id and layout disk."""
+        return (HIDDEN, HIDDEN_LAYOUT) if self.hidden_bus else (DISK, DISK)
 
     @classmethod
     def load(cls, path: Path) -> Inputs:
@@ -197,6 +234,8 @@ class Inputs:
             nvme=bool(raw.get("nvme", False)),
             expiry=bool(raw.get("expiry", False)),
             raid=str(raw.get("raid", "")),
+            hidden_bus=str(raw.get("hidden_bus", "")),
+            hidden_disk=str(raw.get("hidden_disk", "")),
         )
 
 
@@ -210,6 +249,7 @@ def start_command(
     nvme_disk: Path | None = None,
     crash: bool = False,
     raid_disk: Path | None = None,
+    hidden_disk: Path | None = None,
 ) -> str:
     """The QEMU command of one boot: OVMF with its own variable store, the
     flow disk on virtio-blk, an empty NVMe drive of the decoy when given, an
@@ -265,6 +305,12 @@ def start_command(
             "-device",
             f"virtio-blk-pci,drive={RAID},serial=decoy-raid",
         ]
+    if hidden_disk is not None:
+        argv += [
+            "-drive",
+            f"file={hidden_disk},if=none,id={HIDDEN},format=qcow2,discard=unmap",
+            *HIDDEN_BUSES[inputs.hidden_bus],
+        ]
     if crash:
         argv += ["-action", "reboot=shutdown"]
     if paused:
@@ -290,6 +336,8 @@ class Boot:
     machine: Any
     qmp: Any
     nvme_disk: Path | None = None
+    raid_disk: Path | None = None
+    hidden_disk: Path | None = None
 
 
 def _boot(
@@ -332,6 +380,15 @@ def _boot(
             check=True,
         )
         images.append(bitmaps.Image(RAID, raid_disk, "qcow2"))
+    hidden_disk = None
+    if inputs.hidden_bus:
+        hidden_disk = work / f"{name}-hidden.qcow2"
+        subprocess.run(
+            [inputs.qemu_img, "create", "-q", "-f", "qcow2", "-F", "qcow2"]
+            + ["-b", inputs.hidden_disk, str(hidden_disk)],
+            check=True,
+        )
+        images.append(bitmaps.Image(HIDDEN, hidden_disk, "qcow2"))
     window.prepare(images, first=verdict.DECOY_UP_PHASE)
     command = start_command(
         inputs,
@@ -342,12 +399,15 @@ def _boot(
         nvme_disk=nvme_disk,
         crash=crash,
         raid_disk=raid_disk,
+        hidden_disk=hidden_disk,
     )
     machine = create_machine(command, name=name)
     machine.start()
     qmp = bitmaps.DriverQmp(machine)
     window.start(qmp)
-    return Boot(disk, variables, window, machine, qmp, nvme_disk)
+    return Boot(
+        disk, variables, window, machine, qmp, nvme_disk, raid_disk, hidden_disk
+    )
 
 
 def _quit(boot: Boot) -> None:
@@ -359,7 +419,11 @@ def _quit(boot: Boot) -> None:
     boot.machine.wait_for_shutdown()
 
 
-def _hidden_partition(layout: Any) -> str:
+def _hidden_partition(layout: Any, inputs: Inputs | None = None) -> str:
+    """The hidden volume's block device, as the decoy's shell names it: the
+    flow disk's hidden partition, or the hidden disk by its serial."""
+    if inputs is not None and inputs.hidden_bus:
+        return f"$(lsblk -dnpo PATH,SERIAL | awk '$2==\"{HIDDEN_SERIAL}\"{{print $1}}')"
     number, _, _ = layout.hidden_range(DISK)
     return f"/dev/disk/by-partuuid/4b455843-0000-4000-8000-00000000000{number}"
 
@@ -373,13 +437,15 @@ def _mapping(stack: str) -> str:
     return "veracrypt1" if stack.startswith("veracrypt") else "volume"
 
 
-def _open(machine: Any, layout: Any, stack: str = "luks2") -> None:
+def _open(
+    machine: Any, layout: Any, stack: str = "luks2", inputs: Inputs | None = None
+) -> None:
     """Unlock and mount the volume as an operator would: VeraCrypt's own
     tool for its stacks (with dmsetup where it looks, in ``/sbin``),
     cryptsetup's tcrypt type for a VeraCrypt hidden volume, else a LUKS or
     plain open with the key out of the kernel keyring."""
     machine.wait_for_unit("multi-user.target")
-    part = _hidden_partition(layout)
+    part = _hidden_partition(layout, inputs)
     if stack.startswith("veracrypt"):
         opened = [
             'mkdir -p /sbin && ln -sf "$(command -v dmsetup)" /sbin/dmsetup',
@@ -536,9 +602,13 @@ def _items(inputs: Inputs, boot: Boot, reads: bitmaps.Reads, work: Path) -> set[
     file and ext4 metadata class of the flow disk, and the variable store."""
     items: set[str] = set()
     layout = load_layout(Path(inputs.layout))
-    area = layout.data_area(DISK, inputs.stack)
+    drive, disk = inputs.hidden()
+    area = layout.data_area(disk, inputs.stack)
+    # The flow disk's allowed extent is the hidden area only when it holds
+    # the volume; beside a hidden disk of its own, every write to it counts.
+    allowed = [(area.offset, area.length)] if drive == DISK else []
     ranges = reads.ranges.get((DISK, verdict.DECOY_DOWN_PHASE), [])
-    outside = blockwrites.outside(ranges, [(area.offset, area.length)])
+    outside = blockwrites.outside(ranges, allowed)
     if outside:
         raw = work / "decoy-down.raw"
         subprocess.run(
@@ -553,6 +623,8 @@ def _items(inputs: Inputs, boot: Boot, reads: bitmaps.Reads, work: Path) -> set[
         items.add("the variable store")
     if reads.ranges.get((NVME, verdict.DECOY_DOWN_PHASE)):
         items.add("the NVMe drive")
+    if reads.ranges.get((RAID, verdict.DECOY_DOWN_PHASE)):
+        items.add("the md and LVM disk")
     return items
 
 
@@ -792,7 +864,7 @@ def control(
     trace = work / "control.trace" if inputs.traffic or inputs.nvme else None
     boot = _boot(create_machine, inputs, work, "control", log, port, trace)
     machine = boot.machine
-    _open(machine, layout, inputs.stack)
+    _open(machine, layout, inputs.stack, inputs)
     if inputs.raid:
         _raid_assembled(machine)
     machine.succeed(
@@ -875,7 +947,7 @@ def run(
     boot = _boot(create_machine, inputs, work, "entry", log, port, trace)
     machine = boot.machine
     try:
-        _open(machine, layout, inputs.stack)
+        _open(machine, layout, inputs.stack, inputs)
         if inputs.raid:
             _raid_assembled(machine)
         machine.succeed(
@@ -956,7 +1028,8 @@ def run(
             failures += session.judge(ran.shutdown, shutdown)
     failures += _cold_boot(create_machine, inputs, boot, work)
     canaries = _scan(inputs, boot, (token,), work)
-    expect = verdict.Expect(DISK, layout.data_area(DISK, inputs.stack))
+    drive, hidden_layout = inputs.hidden()
+    expect = verdict.Expect(drive, layout.data_area(hidden_layout, inputs.stack))
     decoy_down = verdict.DecoyDown(DISK, frozenset(items), frozenset(control_items))
     judged = verdict.judge(reads, expect, decoy_down=decoy_down, canaries=canaries)
     for failure in failures:
@@ -1016,7 +1089,7 @@ def _off_row(
     machine = boot.machine
     failures: list[str] = []
     try:
-        _open(machine, layout, inputs.stack)
+        _open(machine, layout, inputs.stack, inputs)
         machine.succeed(
             f"mkdir -p {MNT}/etc/nails",
             f"printf '# written by the harness\\n' > {MNT}/etc/nails/kexec.conf",
@@ -1183,7 +1256,7 @@ def _expiry_row(
     machine = boot.machine
     failures: list[str] = []
     try:
-        _open(machine, layout, inputs.stack)
+        _open(machine, layout, inputs.stack, inputs)
         machine.succeed(
             f"mkdir -p {MNT}/etc/nails",
             f"printf '# written by the harness\\n' > {MNT}/etc/nails/kexec.conf",
@@ -1234,8 +1307,9 @@ def _expiry_row(
     found = expiry.read_marks(boot.machine.get_console_log())
     log(f"{bitmaps.MARK}: flow: the {name} row's marks: {found}")
     failures += [f"the {name} row: {f}" for f in expiry.marks(found, expired)]
-    area = layout.data_area(DISK, inputs.stack)
-    expect = verdict.Expect(DISK, area, reaches_hidden=not expired)
+    drive, hidden_layout = inputs.hidden()
+    area = layout.data_area(hidden_layout, inputs.stack)
+    expect = verdict.Expect(drive, area, reaches_hidden=not expired)
     canaries = _scan(inputs, boot, tuple(tokens), work)
     judged = verdict.judge(reads, expect, canaries=canaries, rebooted=True)
     verdict.report(judged, log)
@@ -1330,7 +1404,7 @@ def _crash_row(
     machine = boot.machine
     failures: list[str] = []
     try:
-        _open(machine, layout, inputs.stack)
+        _open(machine, layout, inputs.stack, inputs)
         machine.succeed(
             f"mkdir -p {MNT}/etc/nails",
             f"printf '# written by the harness\\n' > {MNT}/etc/nails/kexec.conf",
@@ -1443,6 +1517,10 @@ def _scan(
     drives = [(DISK, boot.disk, "qcow2"), (VARS, boot.variables, "raw")]
     if boot.nvme_disk is not None:
         drives.append((NVME, boot.nvme_disk, "qcow2"))
+    if boot.raid_disk is not None:
+        drives.append((RAID, boot.raid_disk, "qcow2"))
+    if boot.hidden_disk is not None:
+        drives.append((HIDDEN, boot.hidden_disk, "qcow2"))
     for drive, path, fmt in drives:
         subprocess.run(
             [

@@ -454,6 +454,9 @@
     "kexec-flow-s1": { "stack": "luks2", "kernel": "lts", "traffic": false, "session": true },
     "kexec-flow-v1": { "stack": "tcrypt-hidden", "kernel": "lts", "traffic": false },
     "kexec-flow-v2": { "stack": "veracrypt-argon2", "kernel": "lts", "traffic": false },
-    "kexec-flow-m1": { "stack": "luks2", "kernel": "lts", "traffic": false, "raid": true }
+    "kexec-flow-m1": { "stack": "luks2", "kernel": "lts", "traffic": false, "raid": true },
+    "kexec-flow-u1": { "stack": "luks2", "kernel": "lts", "traffic": false, "hidden_bus": "usb-uas" },
+    "kexec-flow-u2": { "stack": "luks2", "kernel": "lts", "traffic": false, "hidden_bus": "usb-bot" },
+    "kexec-flow-a1": { "stack": "luks2", "kernel": "lts", "traffic": false, "hidden_bus": "sata" }
   }
 }
