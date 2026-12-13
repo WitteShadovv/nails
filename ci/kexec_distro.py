@@ -18,7 +18,11 @@ volume over the whole second disk, puts both programs on it and runs:
 The cell passes when the hidden system reaches ``running`` with no failed
 unit, its root on the device-mapper device of the second disk, the decoy's
 password failing and the hidden one working for the operator's account,
-``/opt`` empty (no ``--with``), the power-off hook executable at
+``/opt`` empty (no ``--with``), ``init --clone`` changing no file of the decoy
+but a named allowlist and the session nothing from
+the kexec to the power-off (QEMU dirty bitmaps on the decoy drive), the decoy's
+clock convention (local time, Asia/Tokyo) carried into the copy, the power-off
+hook executable at
 ``/usr/lib/systemd/system-shutdown/nails-power-off`` (where Debian's
 systemd-shutdown runs it), and QEMU ends by the hidden system's
 power-off.
@@ -70,6 +74,8 @@ if [ -e "/sys/dev/block/$dev/dm" ]; then out root-dm=yes; else out root-dm=no; f
 out opt=$(ls -A /opt 2>/dev/null | wc -l)
 hook=/usr/lib/systemd/system-shutdown/nails-power-off
 if [ -f $hook ] && [ -x $hook ]; then out hook=yes; else out hook=no; fi
+out rtc=$(sed -n 3p /etc/adjtime)
+out zone=$(readlink /etc/localtime)
 check() {
   perl -e '@f = split /:/, `getent shadow op`;
     print crypt($ARGV[0], $f[1]) eq $f[1] ? "yes" : "no"' "$1"
@@ -114,6 +120,8 @@ class VM:
         self.seed = work / "seed.iso"
         self.port = 22200
         self.lines: list[str] = []
+        #: Called with each serial line, in the reader thread.
+        self.on_line: list[object] = []
         self.proc: subprocess.Popen[bytes] | None = None
         run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", str(self.key)])
         run(
@@ -182,6 +190,7 @@ class VM:
             "chardev:s0",
             "-display",
             "none",
+            "-no-shutdown",
             "-qmp",
             f"unix:{self.work / 'qmp.sock'},server=on,wait=off",
             "-netdev",
@@ -227,6 +236,8 @@ class VM:
                     line = re.sub(r"\x1b\[[0-9;?]*[A-Za-z]", "", line).rstrip("\r")
                     self.lines.append(line)
                     out.write(line + "\n")
+                    for hook in self.on_line:
+                        hook(line)  # type: ignore[operator]
                 out.flush()
 
     def ssh(
@@ -359,6 +370,85 @@ def eject_seed(vm: VM, qmp: Qmp) -> None:
     vm.must(NO_DISC)
 
 
+#: The decoy drive's dirty bitmap: what the guest wrote to the decoy disk
+#: since its last clear, in 64 KiB clusters.
+BITMAP = "decoy-writes"
+
+
+def dirty(qmp: Qmp, name: str = BITMAP) -> int:
+    """The bytes the decoy disk's bitmap `name` marks as written."""
+    devices = qmp.call("query-block")
+    for device in devices if isinstance(devices, list) else []:
+        if not isinstance(device, dict) or device.get("device") != "d0":
+            continue
+        for bitmap in device.get("inserted", {}).get("dirty-bitmaps", []):
+            if bitmap.get("name") == name:
+                return int(bitmap["count"])
+    raise CellFailed(f"no dirty bitmap {name} on the decoy drive")
+
+
+def clear(qmp: Qmp) -> None:
+    qmp.call("block-dirty-bitmap-clear", node="d0", name=BITMAP)
+
+
+#: Lists every entry of the decoy's root file system with its change and
+#: modification times, sorted, into /run (a RAM file system, not listed).
+SNAPSHOT = (
+    "find / -xdev \\( -path /proc -o -path /sys -o -path /dev -o -path /run "
+    "-o -path /tmp \\) -prune -o -printf '%p\\t%T@\\t%C@\\n' 2>/dev/null "
+    "| LC_ALL=C sort > /run/cell-{name}"
+)
+
+#: What may change on the decoy while init --clone runs, each with why.
+ALLOWED = {
+    "/var/log/wtmp": "sshd records each of the cell's own ssh logins",
+    "/var/log/lastlog": "sshd records each of the cell's own ssh logins",
+    "/var/log/btmp": "sshd's record of failed logins",
+    "/var/lib/wtmpdb/wtmp.db": "Debian 13's login records, written per ssh login",
+    "/var/lib/systemd/timesync/clock": "timesyncd stamps its clock file",
+    "/mnt/data": "the volume's mount point: what is listed there is the copy itself",
+}
+
+
+def snapshot(text: str) -> dict[str, str]:
+    """A snapshot's entries: each path and its two times."""
+    out: dict[str, str] = {}
+    for line in text.splitlines():
+        path, _, times = line.partition("\t")
+        out[path] = times
+    return out
+
+
+def changed(before: str, after: str) -> set[str]:
+    """The paths added, removed or with another time between two
+    snapshots."""
+    a, b = snapshot(before), snapshot(after)
+    return {path for path in a.keys() | b.keys() if a.get(path) != b.get(path)}
+
+
+def setup_verdict(paths: set[str]) -> list[str]:
+    """The setup window: no file of the decoy changes while init --clone
+    runs but those [`ALLOWED`] names, which the cell's own logins and the
+    decoy's clock service write."""
+    left = sorted(path for path in paths if path not in ALLOWED)
+    if left:
+        return [f"init --clone changed on the decoy: {', '.join(left[:20])}"]
+    return []
+
+
+def session_verdict(written: int | None, opened: str | None = "") -> list[str]:
+    """The session window: the decoy disk untouched from the kexec (the
+    decoy's last kernel line, or the hidden kernel's first) to the power-off.
+    A window never opened or never read fails."""
+    if opened is None:
+        return ["the session window never opened: no kexec line on the serial port"]
+    if written is None:
+        return ["the session window was not measured"]
+    if written:
+        return [f"the session wrote {written} bytes of the decoy disk"]
+    return []
+
+
 class CellFailed(Exception):
     """The cell failed, and why."""
 
@@ -389,12 +479,16 @@ def verdict(found: dict[str, list[str]]) -> list[str]:
         "decoy-password": "no",
         "hidden-password": "yes",
         "root-dm": "yes",
+        "rtc": "LOCAL",
     }
     wrong = [
         f"{key}={found.get(key)} (want {value})"
         for key, value in want.items()
         if found.get(key) != [value]
     ]
+    zones = found.get("zone", [])
+    if len(zones) != 1 or not zones[0].endswith("zoneinfo/Asia/Tokyo"):
+        wrong.append(f"zone={zones} (want the decoy's Asia/Tokyo)")
     if "end" not in found:
         wrong.append("no PROBE end")
     wrong += [f"failed unit {unit}" for unit in found.get("failed-unit", [])]
@@ -414,6 +508,7 @@ def cell(name: str, bins: Path, work: Path) -> None:
     vm = VM(work, image)
     vm.start()
     qmp = Qmp(work / "qmp.sock")
+    qmp.call("block-dirty-bitmap-add", node="d0", name=BITMAP, granularity=65536)
     vm.wait_ssh(900)
     vm.must("cloud-init status --wait || true", 1200)
     vm.must(
@@ -464,11 +559,20 @@ def cell(name: str, bins: Path, work: Path) -> None:
     )
     for program in ("nails-kexec", "nails-init"):
         vm.put((bins / program).read_bytes(), f"{MNT}/{program}")
+    # The setup window: every file of the decoy's root file system, with
+    # its change and modification times, before and after init --clone.
+    vm.must("sync; " + SNAPSHOT.format(name="before"))
     vm.must(
         f"cd / && {MNT}/nails-kexec init --clone",
         1800,
         stdin=f"{HIDDEN_PASSWORD}\n{HIDDEN_PASSWORD}\n",
     )
+    vm.must("sync; " + SNAPSHOT.format(name="after"))
+    moved = changed(vm.must("cat /run/cell-before"), vm.must("cat /run/cell-after"))
+    (work / "setup-window.txt").write_text("\n".join(sorted(moved)) + "\n")
+    log("setup window", f"{len(moved)} entries changed: {sorted(moved)[:20]}")
+    # A clock convention the clone did not take: activate must carry it.
+    vm.must("timedatectl set-local-rtc 1 && timedatectl set-timezone Asia/Tokyo")
     vm.must(
         f"set -e; install -m 755 /dev/stdin {MNT}/usr/local/sbin/cell-probe",
         stdin=PROBE,
@@ -481,6 +585,19 @@ def cell(name: str, bins: Path, work: Path) -> None:
         stdin=UNIT,
     )
     eject_seed(vm, qmp)
+    # The session window: cleared from the serial reader the moment the
+    # kexec shows, read once the hidden system has powered off (QEMU stays
+    # with -no-shutdown), so it cannot be missed.
+    opened: list[str] = []
+
+    def at_kexec(line: str) -> None:
+        if not opened and (
+            "kexec_core: Starting new kernel" in line or "Linux version" in line
+        ):
+            clear(qmp)
+            opened.append(f"{time.time():.3f} {line.strip()}")
+
+    vm.on_line.append(at_kexec)
     started = len(vm.lines)
     vm.ssh(
         "nohup sh -c 'echo yes | systemd-run --scope --quiet "
@@ -489,9 +606,16 @@ def cell(name: str, bins: Path, work: Path) -> None:
         timeout=60,
     )
     end = time.time() + 1800
-    while vm.wait_exit(10) is None:
+    while True:
+        status = qmp.call("query-status")
+        if isinstance(status, dict) and status.get("status") == "shutdown":
+            break
+        if vm.wait_exit(5) is not None:
+            raise CellFailed("QEMU ended before the guest powered off")
         if time.time() > end:
-            raise CellFailed("QEMU did not end within 30 minutes")
+            raise CellFailed("the guest did not power off within 30 minutes")
+        if opened:
+            continue
         try:
             done = vm.ssh("cat /root/activate.log", timeout=20)
         except subprocess.TimeoutExpired:
@@ -501,10 +625,21 @@ def cell(name: str, bins: Path, work: Path) -> None:
             raise CellFailed(
                 f"activate ended and the decoy stayed up: {done.stdout.strip()}"
             )
+    session = dirty(qmp) if opened else None
+    log(
+        "session window",
+        f"opened {opened[0] if opened else None}, "
+        f"closed {time.time():.3f} at the power-off, {session} bytes",
+    )
+    qmp.call("quit")
     found = probe_results(vm.lines[started:])
     (work / "probe.json").write_text(json.dumps(found, indent=1))
     log("probe", json.dumps(found))
-    wrong = verdict(found)
+    wrong = (
+        verdict(found)
+        + setup_verdict(moved)
+        + session_verdict(session, opened[0] if opened else None)
+    )
     if wrong:
         raise CellFailed("; ".join(wrong))
 
