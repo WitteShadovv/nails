@@ -99,6 +99,9 @@ pub enum Why {
     /// The kernel is older than 6.3, where a device-mapper device counts a
     /// write at its submission and the tripwire's rule does not hold.
     Kernel,
+    /// The decoy's clock convention and time zone could not be written into
+    /// the hidden root.
+    Zone,
 }
 
 impl Why {
@@ -129,6 +132,7 @@ impl Why {
             Why::Clock => 22,
             Why::Stale => 23,
             Why::Kernel => 24,
+            Why::Zone => 25,
         }
     }
 }
