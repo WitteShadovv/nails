@@ -419,11 +419,18 @@ def _quit(boot: Boot) -> None:
     boot.machine.wait_for_shutdown()
 
 
+def _hidden_bytes(layout: Any) -> int:
+    """The size in bytes of a hidden disk of its own: the layout's whole
+    disk, which no other disk of a cell has (UAS reports no serial)."""
+    return int(layout.disks[HIDDEN_LAYOUT].sectors) * 512
+
+
 def _hidden_partition(layout: Any, inputs: Inputs | None = None) -> str:
     """The hidden volume's block device, as the decoy's shell names it: the
-    flow disk's hidden partition, or the hidden disk by its serial."""
+    flow disk's hidden partition, or the hidden disk by its size."""
     if inputs is not None and inputs.hidden_bus:
-        return f"$(lsblk -dnpo PATH,SERIAL | awk '$2==\"{HIDDEN_SERIAL}\"{{print $1}}')"
+        size = _hidden_bytes(layout)
+        return f"$(lsblk -dnbpo PATH,SIZE | awk '$2=={size}{{print $1}}')"
     number, _, _ = layout.hidden_range(DISK)
     return f"/dev/disk/by-partuuid/4b455843-0000-4000-8000-00000000000{number}"
 
@@ -449,7 +456,7 @@ def _open(
         # A disk behind a USB controller (UAS above all) can come after
         # multi-user.target.
         machine.wait_until_succeeds(
-            f"lsblk -dno SERIAL | grep -qx {HIDDEN_SERIAL}", timeout=120
+            f"lsblk -dnbo SIZE | grep -qx {_hidden_bytes(layout)}", timeout=120
         )
     part = _hidden_partition(layout, inputs)
     if stack.startswith("veracrypt"):

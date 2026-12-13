@@ -148,8 +148,16 @@ class HiddenBusTest(unittest.TestCase):
                 self.assertIn(device, command)
                 self.assertIn(f"serial={flow.HIDDEN_SERIAL}", command)
 
-    def test_the_hidden_disk_is_found_by_its_serial(self) -> None:
+    def test_the_hidden_disk_is_found_by_its_size(self) -> None:
+        from nails_kexec import layout as layouts
+
         inputs = self.load(hidden_bus="sata", hidden_disk="/h.qcow2")
-        found = flow._hidden_partition(None, inputs)
+        loaded = layouts.load()
+        size = loaded.disks[flow.HIDDEN_LAYOUT].sectors * 512
+        found = flow._hidden_partition(loaded, inputs)
         self.assertIn("lsblk", found)
-        self.assertIn(f'$2=="{flow.HIDDEN_SERIAL}"', found)
+        self.assertIn(f"$2=={size}", found)
+        # No other disk of a cell has that size.
+        for name, disk in loaded.disks.items():
+            if name != flow.HIDDEN_LAYOUT:
+                self.assertNotEqual(disk.sectors * 512, size, name)
