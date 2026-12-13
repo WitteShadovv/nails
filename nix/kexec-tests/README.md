@@ -212,6 +212,11 @@ and the preview claims nothing about it.
   the decoy's own kernel), then runs `activate` answered `yes`: it must
   refuse, name `--cancel` and leave the image loaded. `activate --cancel`
   must then power off within 10 s.
+- **A tainted kernel.** The test writes 512 (W, a warning) into
+  `/proc/sys/kernel/tainted` and runs `activate` answered `no`: it must print
+  the note that names taint W and reach the question. It then writes 128 (D,
+  an oops) and answers `yes`: `activate` must refuse `crash-collector` and
+  name systemd-pstore, load no kernel and leave the volume mounted.
 - **A crash after the mute.** Two boots with `-action reboot=shutdown`, so
   that the panic's restart pauses QEMU instead of booting the firmware into
   the judged phase. Each loads efi_pstore, the firmware's crash store, and

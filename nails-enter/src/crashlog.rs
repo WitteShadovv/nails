@@ -17,8 +17,10 @@
 //! `crash_store`, which the soft-reboot entry's write fence shares. A
 //! kernel already tainted by an oops (`D`) refuses: the oops wrote a crash
 //! record before the mute, which systemd-pstore copies to the disk at the
-//! next boot. A warning (`W`) writes no record (`__warn` never dumps the
-//! kernel log), so it only prints [`WARN_NOTE`] and the entry goes on.
+//! next boot. A warning (`W`) writes no pstore or kdump record (`__warn`
+//! never dumps the kernel log), so it only prints [`WARN_NOTE`], which
+//! names abrt's copy, and the entry goes on. A missing or unreadable taint
+//! file refuses.
 //! After the close the ring buffer is emptied (nails-fence's
 //! `clear_kernel_log`), so a later report carries none of the volume's
 //! lines.
@@ -32,7 +34,7 @@ use std::path::Path;
 const OOPS: u64 = 1 << 7;
 
 /// What `activate` prints for a kernel tainted by a warning alone.
-pub const WARN_NOTE: &str = "note: the running kernel has logged a warning since it booted (taint W); a warning leaves no crash record, so the entry goes on";
+pub const WARN_NOTE: &str = "note: the running kernel has logged a warning since it booted (taint W); a warning leaves no pstore or kdump record, so the entry goes on, but a crash reporter such as abrt (where installed) may have filed it under /var/spool/abrt";
 
 /// What the entry reads of the crash collectors after the mute.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -70,6 +72,7 @@ pub fn judge(facts: &Facts) -> Result<Option<&'static str>, Refusal> {
         efi_disable: facts.efi_disable.clone(),
     };
     match crash_store::keeps(&store) {
+        // Bit 9 is a warning (`W`).
         None => Ok((tainted & (1 << 9) != 0).then_some(WARN_NOTE)),
         Some(Keeps::Unmuted) => Err(refused("the kernel's crash store could not be muted")),
         Some(Keeps::EfiOn) => Err(refused("the firmware crash store could not be switched off")),
