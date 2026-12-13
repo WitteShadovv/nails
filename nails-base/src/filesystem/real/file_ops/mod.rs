@@ -63,13 +63,13 @@ pub(super) fn is_regular_file(path: &Path) -> Result<bool> {
     looked_up(path, true, |t| t == rustix::fs::FileType::RegularFile)
 }
 
-// The attach gate asks about the filesystem the path resolves to, so this
-// follows a link and an automount point both; a lookup on the decoy goes
-// through `Guarded`, which refuses one that would mount.
-#[allow(clippy::disallowed_methods)]
+/// The device of the filesystem `path` resolves to, a link at its end
+/// followed. An automount point there is not mounted: it reports its own
+/// device, and the attach gate refuses a root that is one before it asks.
 pub(super) fn device_id(path: &Path) -> Result<u64> {
-    use std::os::unix::fs::MetadataExt;
-    std::fs::metadata(path).map(|meta| meta.dev()).at_path(path)
+    nomount::look(path, true)
+        .map(|st| rustix::fs::makedev(st.stx_dev_major, st.stx_dev_minor))
+        .at_path(path)
 }
 
 /// The `f_type` of an autofs in `statfs(2)` (`AUTOFS_SUPER_MAGIC`).

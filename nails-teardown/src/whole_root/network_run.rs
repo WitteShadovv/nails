@@ -13,8 +13,8 @@
 //! Nothing here logs: a name written to `/dev/kmsg` would reach the decoy's
 //! ring buffer.
 
+use rustix::fs::FileType;
 use serde::{Deserialize, Serialize};
-use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
 /// The runtime-state directories, relative to a `/run` root, that the copy
@@ -82,8 +82,6 @@ fn collect_all(run: &Path) -> std::io::Result<Vec<RunEntry>> {
     Ok(entries)
 }
 
-// /run is a tmpfs of the running system, with no automount points.
-#[allow(clippy::disallowed_methods)]
 fn collect(
     run: &Path,
     rel: &Path,
@@ -92,15 +90,16 @@ fn collect(
     bytes: &mut usize,
 ) -> std::io::Result<()> {
     let path = run.join(rel);
-    let meta = match std::fs::symlink_metadata(&path) {
+    // A look that mounts no automount point the decoy may have in the walk.
+    let meta = match crate::nomount::look(&path, false) {
         Ok(meta) => meta,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
         Err(e) => return Err(e),
     };
-    let file_type = meta.file_type();
-    let kind = if file_type.is_dir() {
+    let file_type = FileType::from_raw_mode(meta.stx_mode.into());
+    let kind = if file_type == FileType::Directory {
         Kind::Dir
-    } else if file_type.is_file() {
+    } else if file_type == FileType::RegularFile {
         let content = std::fs::read(&path)?;
         *bytes += content.len();
         if *bytes > MAX_BYTES {
@@ -109,7 +108,7 @@ fn collect(
             ));
         }
         Kind::File(content)
-    } else if file_type.is_symlink() {
+    } else if file_type == FileType::Symlink {
         Kind::Link(std::fs::read_link(&path)?)
     } else {
         return Ok(());
@@ -118,9 +117,9 @@ fn collect(
     entries.push(RunEntry {
         path: rel.to_path_buf(),
         kind,
-        uid: meta.uid(),
-        gid: meta.gid(),
-        mode: meta.mode() & PERMISSION_BITS,
+        uid: meta.stx_uid,
+        gid: meta.stx_gid,
+        mode: u32::from(meta.stx_mode) & PERMISSION_BITS,
     });
     if is_dir && depth < MAX_DEPTH {
         for child in std::fs::read_dir(&path)? {

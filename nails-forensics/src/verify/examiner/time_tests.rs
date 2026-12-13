@@ -7,6 +7,7 @@
 //! time).
 
 use super::*;
+use std::time::{Duration, SystemTime};
 
 fn write(root: &Path, rel: &str, bytes: &[u8]) {
     let path = root.join(rel.trim_start_matches('/'));
@@ -66,7 +67,7 @@ fn an_lvm_creation_time_is_named_in_utc_to_the_second() {
 
 #[test]
 fn a_tools_access_time_is_named_in_utc_to_the_second() {
-    use std::time::{Duration, UNIX_EPOCH};
+    use std::time::UNIX_EPOCH;
     let cases = [
         (
             UNIX_EPOCH + Duration::new(1_700_000_000, 750_000_000),
@@ -102,4 +103,56 @@ fn a_tools_access_time_is_named_in_utc_to_the_second() {
             "{accessed:?}"
         );
     }
+}
+
+/// The evidence of a tool at `/usr/bin/veracrypt` with these times.
+fn tool_evidence(accessed: SystemTime, modified: SystemTime) -> String {
+    let root = tempfile::tempdir().unwrap();
+    write(root.path(), "/usr/bin/veracrypt", b"#!/bin/sh\n");
+    std::fs::File::options()
+        .write(true)
+        .open(root.path().join("usr/bin/veracrypt"))
+        .unwrap()
+        .set_times(
+            std::fs::FileTimes::new()
+                .set_accessed(accessed)
+                .set_modified(modified),
+        )
+        .unwrap();
+    let report = examine(root.path(), &ExaminerOptions::default());
+    let finding = report
+        .findings()
+        .find(|finding| finding.catalog_id == "backend-tooling")
+        .unwrap();
+    finding.evidence.clone()
+}
+
+#[test]
+fn a_tool_read_after_its_install_says_so_and_one_read_at_it_does_not() {
+    // The change time is now, so the install time is the later of now and
+    // the modification time: a day ahead here.
+    let ahead = SystemTime::now() + Duration::from_secs(86_400);
+    let later = ahead + Duration::from_secs(60);
+    assert!(
+        tool_evidence(later, ahead).contains("read after it was installed"),
+        "an access after the install"
+    );
+    assert!(
+        !tool_evidence(ahead, ahead).contains("read after it was installed"),
+        "an access in the second of the install"
+    );
+}
+
+#[test]
+fn a_tool_that_is_a_link_is_named_as_one() {
+    let root = tempfile::tempdir().unwrap();
+    write(root.path(), "/opt/vc", b"#!/bin/sh\n");
+    std::fs::create_dir_all(root.path().join("usr/bin")).unwrap();
+    std::os::unix::fs::symlink("/opt/vc", root.path().join("usr/bin/veracrypt")).unwrap();
+    let report = examine(root.path(), &ExaminerOptions::default());
+    let finding = report
+        .findings()
+        .find(|finding| finding.catalog_id == "backend-tooling")
+        .unwrap();
+    assert_eq!(finding.evidence, "installed (a link)");
 }
