@@ -40,12 +40,14 @@ fn main() -> ExitCode {
             let volume = volume::of_program(&origin)?;
             let root = nails_enter::kernel::open_root(&volume.root)
                 .map_err(|e| Refusal::new("unreadable", format!("cannot open the volume: {e}")))?;
-            let text = nails_kexec::journal::read(rustix::fd::AsFd::as_fd(&root)).map_err(|e| {
-                Refusal::new("unreadable", format!("cannot read the entry journal: {e}"))
-            })?;
+            let (text, skipped) = nails_kexec::journal::read(rustix::fd::AsFd::as_fd(&root))
+                .map_err(|e| {
+                    Refusal::new("unreadable", format!("cannot read the entry journal: {e}"))
+                })?;
             let loaded = load::loaded(Path::new(load::KEXEC_LOADED)).map_err(|e| {
                 Refusal::new("unreadable", format!("cannot read {}: {e}", load::KEXEC_LOADED))
             })?;
+            nails_kexec::journal::about_skipped(skipped).iter().for_each(|line| say(line));
             nails_kexec::journal::status(&text, loaded).iter().for_each(|line| say(line));
             Ok(())
         }),

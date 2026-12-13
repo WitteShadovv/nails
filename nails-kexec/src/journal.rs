@@ -27,6 +27,7 @@ use rustix::fd::{BorrowedFd, OwnedFd};
 use rustix::fs::{Mode, OFlags, ResolveFlags};
 use std::fs::File;
 use std::io::{self, Read, Write};
+use std::os::unix::fs::FileExt;
 
 /// The journal, relative to the volume's root.
 pub const PATH: &str = "var/lib/entry/journal";
@@ -159,7 +160,11 @@ pub fn status(text: &str, loaded: bool) -> Vec<String> {
 /// a link at the last component.
 fn open(root: BorrowedFd<'_>, path: &str, flags: OFlags) -> io::Result<OwnedFd> {
     let resolve = ResolveFlags::IN_ROOT | ResolveFlags::NO_MAGICLINKS | ResolveFlags::NO_XDEV;
-    let flags = flags | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+    // Non-blocking, so a FIFO in the journal's place opens at once and is
+    // then refused as no regular file, instead of waiting for a writer.
+    // openat2 takes no other flag beside O_PATH.
+    let wait = if flags.contains(OFlags::PATH) { OFlags::empty() } else { OFlags::NONBLOCK };
+    let flags = flags | OFlags::NOFOLLOW | OFlags::CLOEXEC | wait;
     // A mode goes with O_CREAT only; openat2 refuses one otherwise.
     let mode = if flags.contains(OFlags::CREATE) { 0o600 } else { 0 };
     Ok(rustix::fs::openat2(root, path, flags, Mode::from_raw_mode(mode), resolve)?)
@@ -174,22 +179,36 @@ fn regular(file: OwnedFd) -> io::Result<File> {
     Ok(file)
 }
 
-/// The journal's text under the volume's root `root`; empty when there is
-/// none.
-pub fn read(root: BorrowedFd<'_>) -> io::Result<String> {
+/// The journal under the volume's root `root`: its lines that are text,
+/// and how many lines were skipped as no text (a byte a crash or a disk
+/// damaged). Empty when there is none.
+pub fn read(root: BorrowedFd<'_>) -> io::Result<(String, usize)> {
     let file = match open(root, PATH, OFlags::RDONLY) {
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(String::new()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok((String::new(), 0)),
         file => regular(file?)?,
     };
-    let mut text = String::new();
-    (&file).read_to_string(&mut text)?;
-    Ok(text)
+    let mut bytes = Vec::new();
+    (&file).read_to_end(&mut bytes)?;
+    let (mut text, mut skipped) = (String::new(), 0);
+    for line in bytes.split(|b| *b == b'\n').filter(|line| !line.is_empty()) {
+        match std::str::from_utf8(line) {
+            Ok(line) => text.extend([line, "\n"]),
+            Err(_) => skipped += 1,
+        }
+    }
+    Ok((text, skipped))
 }
 
-/// Append `attempted` with `key` to the journal under `root`, whose text
-/// is `past`, and sync it. A last line a crash cut short is ended first, so
-/// the attempt stands on a line of its own.
-pub fn attempt(root: BorrowedFd<'_>, past: &str, key: &Key) -> io::Result<()> {
+/// The sentence for lines [`read`] skipped, if any.
+pub fn about_skipped(skipped: usize) -> Option<String> {
+    (skipped > 0)
+        .then(|| format!("{skipped} line(s) of the entry journal are no text and were skipped"))
+}
+
+/// Append `attempted` with `key` to the journal under `root`, and sync it.
+/// A last line a crash cut short is ended first, so the attempt stands on a
+/// line of its own.
+pub fn attempt(root: BorrowedFd<'_>, key: &Key) -> io::Result<()> {
     let (dirs, _) = PATH.rsplit_once('/').ok_or_else(|| io::Error::other("no directory"))?;
     let mut made = String::new();
     for dir in dirs.split('/') {
@@ -201,9 +220,13 @@ pub fn attempt(root: BorrowedFd<'_>, past: &str, key: &Key) -> io::Result<()> {
             Err(errno) => return Err(errno.into()),
         }
     }
-    let flags = OFlags::WRONLY | OFlags::APPEND | OFlags::CREATE;
+    let flags = OFlags::RDWR | OFlags::APPEND | OFlags::CREATE;
     let mut file = regular(open(root, PATH, flags)?)?;
-    let start = if past.is_empty() || past.ends_with('\n') { "" } else { "\n" };
+    let mut last = *b"\n";
+    if let Some(at) = file.metadata()?.len().checked_sub(1) {
+        file.read_exact_at(&mut last, at)?;
+    }
+    let start = if last == *b"\n" { "" } else { "\n" };
     file.write_all(format!("{start}attempted {}\n", key.words()).as_bytes())?;
     file.sync_all()
 }
