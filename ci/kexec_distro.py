@@ -67,14 +67,18 @@ DISTROS: dict[str, dict[str, object]] = {
     "kexec-clone-f44": {
         "index": "https://download.fedoraproject.org/pub/fedora/linux/releases/44/Cloud/x86_64/images/",
         "pattern": r"Fedora-Cloud-Base-Generic-44-[0-9.]+\.x86_64\.qcow2",
-        "install": f"{DNF} cryptsetup perl-interpreter tar policycoreutils",
+        "install": f"{DNF} cryptsetup perl-interpreter tar policycoreutils"
+        " && { systemctl disable --now sssd.service sssd-kcm.socket || true; }"
+        " && ! systemctl is-active -q sssd.service sssd-kcm.socket",
         "iommu": "grubby --update-kernel=ALL --args=intel_iommu=on",
         "selinux": True,
     },
     "kexec-clone-f45": {
         "index": "https://download.fedoraproject.org/pub/fedora/linux/releases/45/Cloud/x86_64/images/",
         "pattern": r"Fedora-Cloud-Base-Generic-45-[0-9.]+\.x86_64\.qcow2",
-        "install": f"{DNF} cryptsetup perl-interpreter tar policycoreutils",
+        "install": f"{DNF} cryptsetup perl-interpreter tar policycoreutils"
+        " && { systemctl disable --now sssd.service sssd-kcm.socket || true; }"
+        " && ! systemctl is-active -q sssd.service sssd-kcm.socket",
         "iommu": "grubby --update-kernel=ALL --args=intel_iommu=on",
         "selinux": True,
     },
