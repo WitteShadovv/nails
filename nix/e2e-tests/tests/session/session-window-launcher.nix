@@ -272,7 +272,7 @@ in
         hello = machine.succeed(pkexec("/mnt/data/nails helper --stdio"))
         print(hello)
         frame = json.loads(hello.splitlines()[0])
-        assert frame["hello"]["protocol"] == 1, frame
+        assert frame["hello"]["protocol"] == 2, frame
         # Another command line of the engine is pkexec's own action, which the
         # rule does not grant, and no agent can ask for a password here.
         machine.fail(pkexec("/mnt/data/nails status"))
