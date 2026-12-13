@@ -26,7 +26,8 @@ decoy's boot and the test's setup) is never judged:
 A handover cell does the same with inbound traffic on the decoy's e1000e
 during the kexec and QEMU's trace of the card, whose stale receive writes
 must be none (:mod:`handover`); its control shows them, so the trace and the
-traffic are live.
+traffic are live. Both runs send the same gated traffic (:class:`Traffic`),
+and each fails when it sent no frame.
 
 A session cell does the same with the control's ``systemctl kexec`` and the
 entry's ``activate`` typed into an interactive login shell of an ssh login to
@@ -680,20 +681,51 @@ def _items(inputs: Inputs, boot: Boot, reads: bitmaps.Reads, work: Path) -> set[
 
 class Traffic:
     """TCP connects to the decoy's forwarded port, until stopped: each one a
-    frame the card receives."""
+    frame the card receives. Given the card's trace, only while the trace
+    shows the card's bus mastering off (:func:`handover.mastering`), each
+    connect then counted in :attr:`sent_off`."""
 
-    def __init__(self, port: int) -> None:
+    def __init__(self, port: int, trace: Path | None = None) -> None:
         self.port = port
+        self.trace = trace
+        self.sent_off = 0
+        self._read = 0
+        self._partial = ""
+        self._master: bool | None = None
         self.done = threading.Event()
         self.thread = threading.Thread(target=self._run, daemon=True)
 
+    def _card_off(self) -> bool:
+        """Whether the trace's newest command write of the card leaves bus
+        mastering off; the trace is read on from where the last call ended."""
+        assert self.trace is not None
+        try:
+            with self.trace.open("rb") as f:
+                f.seek(self._read)
+                chunk = f.read()
+        except FileNotFoundError:
+            return False
+        self._read += len(chunk)
+        lines = (self._partial + chunk.decode(errors="replace")).split("\n")
+        self._partial = lines.pop()
+        seen = handover.mastering(lines)
+        if seen is not None:
+            self._master = seen
+        return self._master is False
+
     def _run(self) -> None:
         while not self.done.is_set():
-            try:
-                with socket.create_connection(("127.0.0.1", self.port), timeout=0.2):
+            gated = self.trace is not None
+            if not gated or self._card_off():
+                try:
+                    with socket.create_connection(
+                        ("127.0.0.1", self.port), timeout=0.2
+                    ):
+                        pass
+                    if gated:
+                        self.sent_off += 1
+                except OSError:
                     pass
-            except OSError:
-                pass
             time.sleep(TRAFFIC_EVERY)
 
     def __enter__(self) -> Traffic:
@@ -703,6 +735,19 @@ class Traffic:
     def __exit__(self, *_: object) -> None:
         self.done.set()
         self.thread.join()
+
+
+def traffic_sent(run: str, sent: int, log: Callable[[str], None]) -> list[str]:
+    """The oracle line of the frames ``run``'s gated traffic sent, and its
+    failure when it sent none: a run with no frame in the span shows nothing
+    of the card."""
+    log(
+        f"{bitmaps.MARK}: flow: the {run}'s traffic sent {sent} frames while "
+        "the card's bus mastering was off"
+    )
+    if sent:
+        return []
+    return [f"the {run}'s traffic sent no frame while the card's bus mastering was off"]
 
 
 def _declined(machine: Any) -> list[str]:
@@ -942,10 +987,13 @@ def control(
     if port is not None and trace is not None:
         # The decoy's own kernel starts the card again; wait for its first
         # reset in the trace rather than for the decoy, which a stale write
-        # may crash.
-        with Traffic(port):
+        # may crash. The frames go only while the card's bus mastering is
+        # off, so each waits in QEMU for the next kernel's bus mastering
+        # and none takes a descriptor of the old ring before it (handover).
+        with Traffic(port, trace) as traffic:
             _at_hold(boot, verdict.STRICT_PHASE)
             seen = _wait_for_reset(trace)
+        failures += traffic_sent("control", traffic.sent_off, log)
     else:
         _at_hold(boot, verdict.STRICT_PHASE)
     if inputs.nvme and trace is not None:
@@ -1032,10 +1080,13 @@ def run(
                 f"(printf 'yes\\n' | {_scoped(ACTIVATE)}) </dev/null >/dev/ttyS0 2>&1 &"
             )
         if port is not None:
-            with Traffic(port):
+            # Gated as the control's: frames from the card's last bus
+            # mastering off, the unbind's, to the hidden kernel's driver.
+            with Traffic(port, trace) as traffic:
                 _at_hold(boot, verdict.STRICT_PHASE)
                 machine.connected = False
                 machine.connect()
+            failures += traffic_sent("entry", traffic.sent_off, log)
         else:
             _at_hold(boot, verdict.STRICT_PHASE)
             machine.connected = False
