@@ -45,15 +45,29 @@ const CORES: &[Core] = &[
     // command line's DMA translation and oops words, and, later, the lines
     // that keep named PCI functions unbound and the carried command-line
     // words' grammar.
+    // Raised from 1,100 to 1,130 as an exception: this crate is the only
+    // home for unsafe code, and the tripwire's signal block and wait
+    // (block_term, wait_term) need it.
     Core {
         name: "nails-fence",
         dependencies: &["libc", "rustix"],
-        budget: 1_100,
+        budget: 1_130,
     },
+    // Lowered from 1,500 when the tripwire moved to its own crate: the init
+    // path's size then, with the session's posture, plus about 5%.
     Core {
         name: "nails-init",
-        dependencies: &["libc", "nails-fence", "rustix"],
-        budget: 1_500,
+        dependencies: &["libc", "nails-fence", "nails-tripwire", "rustix"],
+        budget: 1_160,
+    },
+    // The session's tripwire, a process of its own that nails-init's binary
+    // starts: its own crate and budget, so nails-init's number stays the
+    // init path's. Its size when it moved out (the counter rule, the effect
+    // rows, the arrival and the records) plus about 5%.
+    Core {
+        name: "nails-tripwire",
+        dependencies: &["libc", "nails-fence"],
+        budget: 482,
     },
     // The entry's decoy side reads nails-teardown's leaf modules (the
     // mountinfo parser, the process and shell readers, the bounded tool
@@ -74,7 +88,7 @@ const CORES: &[Core] = &[
 
 /// The files of the core crates that hold `unsafe`, and how many of each
 /// one's code lines hold the word. No other file holds it.
-const UNSAFE: &[(&str, usize)] = &[("nails-fence/src/sys.rs", 14)];
+const UNSAFE: &[(&str, usize)] = &[("nails-fence/src/sys.rs", 16)];
 
 /// Shapes that turn an error into a default and go on.
 const FAIL_OPEN: &[&str] = &[

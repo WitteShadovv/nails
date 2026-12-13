@@ -208,6 +208,7 @@ impl Fake {
         fake.disks();
         fake.put("/proc/devices", capture("nixos-6.12/proc-devices-providers"));
         fake.put("/proc/sys/kernel/kexec_load_disabled", "1\n");
+        fake.put("/proc/sys/kernel/osrelease", "6.12.41\n");
         fake.fail_with("mount efivarfs", libc::ENODEV);
         fake
     }
@@ -221,6 +222,7 @@ impl Fake {
         let hook = crate::at(self, "/.hidden/etc/systemd/system-shutdown/nails-poweroff");
         std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
         std::os::unix::fs::symlink(crate::hook::NAILS_INIT, hook).unwrap();
+        std::fs::create_dir_all(crate::at(self, "/.hidden/usr/lib/udev/rules.d")).unwrap();
     }
 
     /// The RAM disk once the specials are mounted.

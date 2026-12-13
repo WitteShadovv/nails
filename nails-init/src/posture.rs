@@ -28,15 +28,36 @@
 //! managers (it is masked for both; a timer another unit wants, such as
 //! sysstat's collector, still runs), jobs that may copy files to other
 //! machines; fprintd and bolt write enrolment records into the
-//! fingerprint reader and the Thunderbolt controller. A hidden root's
+//! fingerprint reader and the Thunderbolt controller; vendor daemons (TLP,
+//! thinkfan, asusd, supergfxd, system76-power, auto-cpufreq, NBFC) write
+//! charge thresholds, fan curves and graphics modes that the firmware or
+//! the embedded controller keeps after the power-off. A hidden root's
 //! `/etc/systemd/user` outranks `/run/systemd/user`, so a system that
 //! installs `timers.target` there must mask it itself.
+//!
+//! The restorers that put hardware settings back at each start keep their
+//! state on a tmpfs each (backlight, radio switches, the power profile,
+//! UPower's charge thresholds): the session starts from what the hardware
+//! holds now, and none of it outlives the session. The RTC wake alarm the
+//! entry found is kept in `/run`, and the power-off hook clears an alarm
+//! the session set (`hook.rs`), and so does every other power-off of
+//! nails-init and the tripwire. The clear turns the alarm's interrupt off;
+//! the time the session set stays in the clock's registers, and an alarm
+//! the entry found is not set again. Ends that run neither the hook nor
+//! nails-init (`systemctl poweroff -ff`, SysRq+O, a held power button)
+//! leave a session's alarm armed, and only `rtc0` is read.
+//! The vendor daemons' udev rules are masked too (`mask_rules`), so no
+//! device's event starts them or writes their settings.
+//!
+//! The posture also starts the tripwire (the `nails-tripwire` crate) early
+//! in the session, through its unit and a link in `sysinit.target.wants`.
 //!
 //! The fence is what keeps the decoy's disks unwritten; the posture is what
 //! makes every end through systemd a power-off.
 
 use crate::exit::Why;
-use rustix::fs::{Mode, OFlags, ResolveFlags};
+use crate::tripwire::{self, RULE_DIRS, RULE_WORDS, TMPFS, mount_unit};
+use rustix::fs::{Mode, OFlags, ResolveFlags, openat2};
 use std::io;
 use std::os::unix::fs::symlink;
 use std::path::Path;
@@ -45,30 +66,19 @@ use std::path::Path;
 const TARGETS: [&str; 5] =
     ["reboot.target", "kexec.target", "halt.target", "soft-reboot.target", "ctrl-alt-del.target"];
 
-/// The units masked for the system manager: noise against the fence, and
-/// state the fence cannot see (the module docs give each).
-const MASKS: [&str; 20] = [
-    "fwupd.service",
-    "fwupd-refresh.service",
-    "fwupd-refresh.timer",
-    "fwupd-offline-update.service",
-    "smartd.service",
-    "smartmontools.service",
-    "kdump.service",
-    "kdump-tools.service",
-    "blk-availability.service",
-    "multipathd.service",
-    "multipathd.socket",
-    "cron.service",
-    "crond.service",
-    "cronie.service",
-    "anacron.service",
-    "anacron.timer",
-    "atd.service",
-    "fprintd.service",
-    "bolt.service",
-    "timers.target",
-];
+/// The units masked for the system manager, separated by blanks: noise
+/// against the fence, state the fence cannot see, and daemons that write
+/// settings the firmware or the embedded controller keeps (charge
+/// thresholds, fan curves, graphics modes, power profiles of vendor tools).
+/// The module docs give each group.
+const MASKS: &str = "fwupd.service fwupd-refresh.service fwupd-refresh.timer \
+    fwupd-offline-update.service smartd.service smartmontools.service kdump.service \
+    kdump-tools.service blk-availability.service multipathd.service multipathd.socket \
+    cron.service crond.service cronie.service anacron.service anacron.timer atd.service \
+    fprintd.service bolt.service timers.target tlp.service tlp-sleep.service tlp-pd.service \
+    thinkfan.service asusd.service supergfxd.service system76-power.service \
+    com.system76.PowerDaemon.service auto-cpufreq.service nbfc_service.service tuned.service \
+    tuned-ppd.service";
 
 /// The units masked for every user manager, in `/run/systemd/user`.
 const USER_MASKS: [&str; 1] = ["timers.target"];
@@ -131,9 +141,22 @@ pub fn write(run: &Path) -> Result<(), Why> {
         for target in TARGETS {
             std::fs::write(control.join(target), POWEROFF)?;
         }
-        for unit in MASKS {
+        for unit in MASKS.split_whitespace() {
             symlink("/dev/null", control.join(unit))?;
         }
+        let local = control.join("local-fs.target.wants");
+        std::fs::create_dir(&local)?;
+        for path in TMPFS.split_whitespace() {
+            let text = format!(
+                "[Unit]\nDefaultDependencies=no\nBefore=local-fs.target\n[Mount]\nWhat=tmpfs\nWhere={path}\nType=tmpfs\nOptions=mode=0755\n"
+            );
+            std::fs::write(control.join(mount_unit(path)), text)?;
+            symlink(format!("../{}", mount_unit(path)), local.join(mount_unit(path)))?;
+        }
+        std::fs::write(control.join(tripwire::UNIT), tripwire::UNIT_TEXT)?;
+        let wants = control.join("sysinit.target.wants");
+        std::fs::create_dir(&wants)?;
+        symlink(format!("../{}", tripwire::UNIT), wants.join(tripwire::UNIT))?;
         let poweroff = control.join("poweroff.target.d");
         std::fs::create_dir(&poweroff)?;
         std::fs::write(poweroff.join("zz-nails.conf"), format!("[Unit]\n{JOB_TIMEOUT}"))?;
@@ -157,19 +180,82 @@ pub fn write(run: &Path) -> Result<(), Why> {
 /// are looked up inside the hidden root, so a link there cannot lead out of
 /// it. `sysroot` itself must be a directory, not a link to one.
 pub fn refuse_masks(sysroot: &Path) -> Result<(), Why> {
-    let flags = OFlags::PATH | OFlags::NOFOLLOW | OFlags::CLOEXEC;
-    let root = rustix::fs::open(sysroot, flags | OFlags::DIRECTORY, Mode::empty());
-    let root = root.map_err(|_| Why::Posture)?;
-    for unit in TARGETS.iter().chain(&MASKS).chain(&["poweroff.target"]) {
-        for name in [unit.to_string(), format!("{unit}.d")] {
-            let path = format!("etc/systemd/system.control/{name}");
-            match rustix::fs::openat2(&root, path, flags, Mode::empty(), ResolveFlags::IN_ROOT) {
-                Err(rustix::io::Errno::NOENT) => {}
-                Ok(_) | Err(_) => return Err(Why::Posture),
+    let root = open_root(sysroot)?;
+    let fixed = TARGETS.into_iter().chain(MASKS.split_whitespace());
+    let fixed = fixed.chain(["poweroff.target", tripwire::UNIT]).map(String::from);
+    for unit in fixed.chain(TMPFS.split_whitespace().map(mount_unit)) {
+        for name in [unit.clone(), format!("{unit}.d")] {
+            absent(&root, &format!("etc/systemd/system.control/{name}"))?;
+        }
+    }
+    absent(&root, "etc/systemd/system.control/local-fs.target.wants")
+}
+
+/// Mask every udev rule of the hidden root's distribution whose name holds
+/// a word of [`RULE_WORDS`], by a link to `/dev/null` of the same name in
+/// `run`'s `udev/rules.d`, which outranks `/usr/lib` and `/lib`. The
+/// directories are looked up inside the hidden root, so NixOS's absolute
+/// links (`/etc/udev/rules.d` to `/etc/static`) resolve there. A rule of
+/// such a name in the hidden root's `/etc/udev/rules.d`, which outranks
+/// `/run`, stops the entry, and so does a root with none of the three
+/// directories; `activate` refuses both before the volume closes.
+pub fn mask_rules(sysroot: &Path, run: &Path) -> Result<(), Why> {
+    let (root, masks) = (open_root(sysroot)?, run.join("udev/rules.d"));
+    std::fs::create_dir_all(&masks).map_err(|_| Why::Posture)?;
+    let mut read = false;
+    for dir in RULE_DIRS {
+        let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC;
+        let fd = match openat2(&root, dir, flags, Mode::empty(), ResolveFlags::IN_ROOT) {
+            Err(rustix::io::Errno::NOENT) => continue,
+            fd => fd.map_err(|_| Why::Posture)?,
+        };
+        read = true;
+        for entry in rustix::fs::Dir::read_from(&fd).map_err(|_| Why::Posture)? {
+            let name = entry.map_err(|_| Why::Posture)?.file_name().to_string_lossy().into_owned();
+            let vendor = RULE_WORDS.iter().any(|word| name.to_lowercase().contains(word));
+            let linked = |n| masks.join(n).exists() || symlink("/dev/null", masks.join(n)).is_ok();
+            if vendor && (dir.starts_with("etc/") || !linked(&name)) {
+                return Err(Why::Posture);
             }
         }
     }
+    if read { Ok(()) } else { Err(Why::Posture) }
+}
+
+/// Stop unless the hidden root leaves the tripwire's unit alone: no
+/// `nails-tripwire.service.d` or `nails-.service.d` in any of its unit
+/// directories, and no `service.d` in the administrator's (`/etc` and
+/// `/usr/local`). Distributions ship a `service.d` in their own directories
+/// (Fedora's `10-timeout-abort.conf`), so that one is a named limit
+/// (the `nails-tripwire` crate). Looked up inside the hidden root, as [`refuse_masks`]
+/// does.
+pub fn refuse_drop_ins(sysroot: &Path) -> Result<(), Why> {
+    let root = open_root(sysroot)?;
+    let names = ["nails-tripwire.service.d", "nails-.service.d", "service.d"];
+    for dir in tripwire::UNIT_DIRS.split_whitespace().filter(|dir| !dir.starts_with("/run/")) {
+        let admin = dir.starts_with("/etc/") || dir.starts_with("/usr/local/");
+        for name in names.iter().take(if admin { 3 } else { 2 }) {
+            absent(&root, &format!("{}/{name}", dir.trim_start_matches('/')))?;
+        }
+    }
     Ok(())
+}
+
+/// The hidden root at `sysroot`, which must be a directory, not a link to
+/// one.
+fn open_root(sysroot: &Path) -> Result<rustix::fd::OwnedFd, Why> {
+    let flags = OFlags::PATH | OFlags::NOFOLLOW | OFlags::CLOEXEC | OFlags::DIRECTORY;
+    rustix::fs::open(sysroot, flags, Mode::empty()).map_err(|_| Why::Posture)
+}
+
+/// Stop unless nothing, not even a link, is at `path` inside `root`: the
+/// name is looked up inside it, so a link there cannot lead out of it.
+fn absent(root: &rustix::fd::OwnedFd, path: &str) -> Result<(), Why> {
+    let flags = OFlags::PATH | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+    match rustix::fs::openat2(root, path, flags, Mode::empty(), ResolveFlags::IN_ROOT) {
+        Err(rustix::io::Errno::NOENT) => Ok(()),
+        Ok(_) | Err(_) => Err(Why::Posture),
+    }
 }
 
 #[cfg(test)]

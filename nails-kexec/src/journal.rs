@@ -1,0 +1,241 @@
+// SPDX-FileCopyrightText: 2025-2026 WitteShadovv
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! The entry journal: one line per event of an entry, in a file of the
+//! volume. `activate` writes `attempted` with the entry's key before it
+//! closes the volume; the session's tripwire writes `arrived` (with whether
+//! a display and a Wi-Fi driver bound) or `no-arrival`. A line `attempted`
+//! with nothing after it is an entry that never reached the session, or
+//! one whose session could not write (a hang, a crash, a reset).
+//!
+//! The key is what decides whether an entry can come back: the running
+//! kernel's release, the entered kernel's release and the firmware's
+//! version. An entry on a key no earlier entry arrived with is a trial.
+//! A graphics firmware version is not in the key: the kernel shows it only
+//! in debugfs, which the entry does not mount.
+//!
+//! The next `activate` reads the journal and says, in one sentence each,
+//! what the last entry did and, after one that did not arrive, which
+//! `--kernel` arrived last. `status` shows the last entry.
+//!
+//! Every name is looked up through the volume's root with `RESOLVE_IN_ROOT`,
+//! so no link on the volume leads a read or the write onto another disk.
+//! A volume mounted read-only cannot take the attempt, and the entry is
+//! refused there.
+
+use rustix::fd::{BorrowedFd, OwnedFd};
+use rustix::fs::{Mode, OFlags, ResolveFlags};
+use std::fs::File;
+use std::io::{self, Read, Write};
+use std::os::unix::fs::FileExt;
+
+/// The journal, relative to the volume's root.
+pub const PATH: &str = "var/lib/entry/journal";
+
+/// The key of an entry.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Key {
+    /// The running kernel's release.
+    pub running: String,
+    /// The entered kernel's release.
+    pub entered: String,
+    /// The firmware's version.
+    pub firmware: String,
+}
+
+impl Key {
+    /// The key's words in a journal line. A value holds no blank: each blank
+    /// becomes `_`, an empty value `-`.
+    pub fn words(&self) -> String {
+        let word = |value: &str| match value.trim() {
+            "" => "-".to_string(),
+            value => value.split_whitespace().collect::<Vec<_>>().join("_"),
+        };
+        format!(
+            "running={} entered={} firmware={}",
+            word(&self.running),
+            word(&self.entered),
+            word(&self.firmware)
+        )
+    }
+}
+
+/// What became of the last entry.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Last {
+    /// No entry yet.
+    None,
+    /// It arrived; the rest of its line (`display=… wifi=…`).
+    Arrived(String),
+    /// The session said it did not arrive.
+    NoArrival,
+    /// Nothing after `attempted`.
+    Unknown,
+}
+
+/// The attempted lines' keys, each with whether the entry arrived, oldest
+/// first.
+fn entries(text: &str) -> Vec<(String, Last)> {
+    let mut found: Vec<(String, Last)> = Vec::new();
+    for line in text.lines() {
+        match line.split_once(' ').unwrap_or((line, "")) {
+            ("attempted", key) => found.push((key.to_string(), Last::Unknown)),
+            ("arrived", rest) => {
+                if let Some(entry) = found.last_mut().filter(|e| e.1 == Last::Unknown) {
+                    entry.1 = Last::Arrived(rest.to_string());
+                }
+            }
+            ("no-arrival", _) => {
+                if let Some(entry) = found.last_mut().filter(|e| e.1 == Last::Unknown) {
+                    entry.1 = Last::NoArrival;
+                }
+            }
+            _ => {}
+        }
+    }
+    found
+}
+
+/// What became of the last entry in `text`.
+pub fn last(text: &str) -> Last {
+    entries(text).pop().map_or(Last::None, |(_, last)| last)
+}
+
+/// The entered release of the last entry that arrived, if any.
+pub fn last_arrived_kernel(text: &str) -> Option<String> {
+    entries(text).into_iter().rev().find_map(|(key, last)| match last {
+        Last::Arrived(_) => entered_of(&key),
+        _ => None,
+    })
+}
+
+fn entered_of(key: &str) -> Option<String> {
+    key.split_whitespace().find_map(|word| word.strip_prefix("entered=")).map(String::from)
+}
+
+/// Whether an entry on `key` arrived before.
+pub fn known(text: &str, key: &Key) -> bool {
+    let words = key.words();
+    entries(text).iter().any(|(k, last)| *k == words && matches!(last, Last::Arrived(_)))
+}
+
+/// The sentence for the last entry, if it needs one.
+pub fn about_last(text: &str) -> Option<String> {
+    match last(text) {
+        Last::None | Last::Arrived(_) => None,
+        state => {
+            let why = if state == Last::NoArrival {
+                "the last entry did not reach its session"
+            } else {
+                "the last entry left no record of reaching its session"
+            };
+            Some(match last_arrived_kernel(text) {
+                Some(release) => {
+                    let release = release.escape_debug();
+                    format!("{why}; --kernel {release} is the last one that arrived")
+                }
+                None => format!("{why}; no earlier entry arrived"),
+            })
+        }
+    }
+}
+
+/// The sentence for an entry on a new key.
+pub const TRIAL: &str = "this is the first entry with this kernel and firmware: if the screen stays dark, wait, it powers off by itself within ten minutes; never hold the power button";
+
+/// What `status` says: the last entry, and whether a kernel is loaded. The
+/// journal's own text is escaped, so no byte of it reaches the terminal as
+/// a control.
+pub fn status(text: &str, loaded: bool) -> Vec<String> {
+    let entry = match last(text) {
+        Last::None => "no entry yet".to_string(),
+        Last::Arrived(rest) => format!("the last entry arrived ({})", rest.escape_debug()),
+        Last::NoArrival | Last::Unknown => about_last(text).unwrap_or_default(),
+    };
+    let kernel = if loaded {
+        "a kernel is loaded: activate --cancel unloads it and powers off"
+    } else {
+        "no kernel is loaded"
+    };
+    vec![entry, kernel.to_string()]
+}
+
+/// Open `path` below the directory `root` as if `root` were `/`, so a link
+/// on the volume, absolute or not, never leads out of it, and never through
+/// a link at the last component.
+fn open(root: BorrowedFd<'_>, path: &str, flags: OFlags) -> io::Result<OwnedFd> {
+    let resolve = ResolveFlags::IN_ROOT | ResolveFlags::NO_MAGICLINKS | ResolveFlags::NO_XDEV;
+    // Non-blocking, so a FIFO in the journal's place opens at once and is
+    // then refused as no regular file, instead of waiting for a writer.
+    // openat2 takes no other flag beside O_PATH.
+    let wait = if flags.contains(OFlags::PATH) { OFlags::empty() } else { OFlags::NONBLOCK };
+    let flags = flags | OFlags::NOFOLLOW | OFlags::CLOEXEC | wait;
+    // A mode goes with O_CREAT only; openat2 refuses one otherwise.
+    let mode = if flags.contains(OFlags::CREATE) { 0o600 } else { 0 };
+    Ok(rustix::fs::openat2(root, path, flags, Mode::from_raw_mode(mode), resolve)?)
+}
+
+/// `file`, when it is a regular file.
+fn regular(file: OwnedFd) -> io::Result<File> {
+    let file = File::from(file);
+    if !file.metadata()?.is_file() {
+        return Err(io::Error::other("the entry journal is not a regular file"));
+    }
+    Ok(file)
+}
+
+/// The journal under the volume's root `root`: its lines that are text,
+/// and how many lines were skipped as no text (a byte a crash or a disk
+/// damaged). Empty when there is none.
+pub fn read(root: BorrowedFd<'_>) -> io::Result<(String, usize)> {
+    let file = match open(root, PATH, OFlags::RDONLY) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok((String::new(), 0)),
+        file => regular(file?)?,
+    };
+    let mut bytes = Vec::new();
+    (&file).read_to_end(&mut bytes)?;
+    let (mut text, mut skipped) = (String::new(), 0);
+    for line in bytes.split(|b| *b == b'\n').filter(|line| !line.is_empty()) {
+        match std::str::from_utf8(line) {
+            Ok(line) => text.extend([line, "\n"]),
+            Err(_) => skipped += 1,
+        }
+    }
+    Ok((text, skipped))
+}
+
+/// The sentence for lines [`read`] skipped, if any.
+pub fn about_skipped(skipped: usize) -> Option<String> {
+    (skipped > 0)
+        .then(|| format!("{skipped} line(s) of the entry journal are no text and were skipped"))
+}
+
+/// Append `attempted` with `key` to the journal under `root`, and sync it.
+/// A last line a crash cut short is ended first, so the attempt stands on a
+/// line of its own.
+pub fn attempt(root: BorrowedFd<'_>, key: &Key) -> io::Result<()> {
+    let (dirs, _) = PATH.rsplit_once('/').ok_or_else(|| io::Error::other("no directory"))?;
+    let mut made = String::new();
+    for dir in dirs.split('/') {
+        made = if made.is_empty() { dir.to_string() } else { format!("{made}/{dir}") };
+        let (parent, name) = made.rsplit_once('/').unwrap_or((".", &made));
+        let parent = open(root, parent, OFlags::PATH | OFlags::DIRECTORY)?;
+        match rustix::fs::mkdirat(&parent, name, Mode::from_raw_mode(0o700)) {
+            Ok(()) | Err(rustix::io::Errno::EXIST) => {}
+            Err(errno) => return Err(errno.into()),
+        }
+    }
+    let flags = OFlags::RDWR | OFlags::APPEND | OFlags::CREATE;
+    let mut file = regular(open(root, PATH, flags)?)?;
+    let mut last = *b"\n";
+    if let Some(at) = file.metadata()?.len().checked_sub(1) {
+        file.read_exact_at(&mut last, at)?;
+    }
+    let start = if last == *b"\n" { "" } else { "\n" };
+    file.write_all(format!("{start}attempted {}\n", key.words()).as_bytes())?;
+    file.sync_all()
+}
+
+#[cfg(test)]
+#[path = "journal_tests.rs"]
+mod tests;

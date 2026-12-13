@@ -205,3 +205,39 @@ fn a_failure_before_the_root_returns_its_reason_and_never_switches() {
     assert_eq!(run(&fake, Booted::new()), Why::Cmdline);
     assert!(!fake.log().iter().any(|act| act.starts_with("switch_root")));
 }
+
+#[test]
+fn a_kernel_before_6_3_stops_after_the_command_line() {
+    for (release, ok) in [
+        ("6.12.41\n", true),
+        ("6.3.0", true),
+        ("7.3.7-arch1-1", true),
+        ("6.2.16", false),
+        ("6.1.0-57-amd64", false),
+        ("5.15.0", false),
+        ("6", false),
+        ("x.y", false),
+        ("", false),
+    ] {
+        assert_eq!(at_least_6_3(release), ok, "{release}");
+    }
+    let fake = Fake::booted();
+    fake.put("/proc/sys/kernel/osrelease", "6.1.0-57-amd64\n");
+    assert_eq!(check(&fake, Booted::new()).err(), Some(Why::Kernel));
+    let fake = Fake::booted();
+    std::fs::remove_file(at(&fake, "/proc/sys/kernel/osrelease")).unwrap();
+    assert_eq!(check(&fake, Booted::new()).err(), Some(Why::Kernel));
+}
+
+#[test]
+fn the_root_step_keeps_the_wake_alarm_and_masks_the_vendor_rules() {
+    let fake = Fake::booted();
+    fake.hidden_root();
+    fake.put(crate::hook::WAKEALARM, "1800000000\n");
+    fake.put("/.hidden/usr/lib/udev/rules.d/85-tlp.rules", "");
+    assert_eq!(run(&fake, Booted::new()), Why::Switch, "the fake cannot execute");
+    let kept = std::fs::read_to_string(at(&fake, crate::hook::KEPT_ALARM)).unwrap();
+    assert_eq!(kept, "1800000000\n");
+    let mask = std::fs::read_link(at(&fake, "/run/udev/rules.d/85-tlp.rules")).unwrap();
+    assert_eq!(mask, std::path::Path::new("/dev/null"));
+}

@@ -6,7 +6,7 @@ use crate::tests_fake::{Fake, halts};
 use std::time::Instant;
 
 /// One of each reason, in the order of their numbers.
-const ALL: [Why; 23] = [
+const ALL: [Why; 24] = [
     Why::Mount,
     Why::Cmdline,
     Why::Conf,
@@ -30,6 +30,7 @@ const ALL: [Why; 23] = [
     Why::Mismatch,
     Why::Clock,
     Why::Stale,
+    Why::Kernel,
 ];
 
 /// Where `why` stands in [`ALL`]. The match lists every reason, so a new
@@ -59,6 +60,7 @@ fn place(why: Why) -> usize {
         Why::Mismatch => 20,
         Why::Clock => 21,
         Why::Stale => 22,
+        Why::Kernel => 23,
     }
 }
 
@@ -144,4 +146,14 @@ fn a_panic_powers_off_through_the_seam_even_when_its_sync_never_returns() {
         assert!(stdout.contains("say nails-init: stop 19\nsync\nhalt\n"), "{stdout}");
         assert!(started.elapsed() < SYNC_WAIT + Duration::from_secs(20), "{value}");
     }
+}
+
+#[test]
+fn every_power_off_clears_a_wake_alarm_the_session_set() {
+    let fake = Fake::new();
+    fake.put(crate::hook::KEPT_ALARM, "\n");
+    fake.put(crate::hook::WAKEALARM, "1900000000\n");
+    halts(&fake, || halt(&fake));
+    let alarm = std::fs::read_to_string(crate::at(&fake, crate::hook::WAKEALARM)).unwrap();
+    assert_eq!(alarm, "0");
 }

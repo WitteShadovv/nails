@@ -96,6 +96,9 @@ pub enum Why {
     /// [`crate::clock::BOUND`], or formed later than the clock reads now by
     /// more than [`crate::clock::SKEW`].
     Stale,
+    /// The kernel is older than 6.3, where a device-mapper device counts a
+    /// write at its submission and the tripwire's rule does not hold.
+    Kernel,
 }
 
 impl Why {
@@ -125,6 +128,7 @@ impl Why {
             Why::Mismatch => 21,
             Why::Clock => 22,
             Why::Stale => 23,
+            Why::Kernel => 24,
         }
     }
 }
@@ -204,6 +208,8 @@ pub trait Kernel {
 /// left to itself when it takes longer; when no thread can start, the
 /// power-off does not wait for a sync at all.
 pub fn halt(k: &impl Kernel) -> ! {
+    // An RTC wake alarm the session set would start the machine later.
+    crate::hook::clear_alarm(k);
     let (done, synced) = mpsc::channel();
     let job = k.sync();
     let started = std::thread::Builder::new().spawn(move || {

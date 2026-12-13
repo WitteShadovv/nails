@@ -7,7 +7,9 @@
 //! the panic hook and runs the steps, the command line first, then the
 //! configuration and the image's age by the hardware clock, and every step
 //! that fails powers off. As systemd-shutdown's hook it powers off for
-//! every verb but `poweroff`. Started any other way it prints one line and
+//! every verb but `poweroff`. As the tripwire, a service of the hidden
+//! session, it watches the hidden disk's counters and powers off on an
+//! alarm (the `nails-tripwire` crate). Started any other way it prints one line and
 //! exits with status 2; a process that fakes the guard's facts inside
 //! namespaces of its own starts it only there (`guard.rs`).
 //!
@@ -55,6 +57,7 @@ use nails_fence::sysfs::DevNum;
 use nails_init::exit::{self, Kernel, SyncJob};
 use nails_init::guard::{self, Facts, Mode};
 use nails_init::{hook, steps};
+use nails_tripwire as tripwire;
 use rustix::fs::{FileType, Mode as Perm, OFlags};
 use rustix::mount::MountFlags;
 use rustix::system::RebootCommand;
@@ -193,7 +196,7 @@ impl Kernel for Real {
     }
 }
 
-/// What the guard reads: the process's ID, whether PID 1 is
+/// What the guard reads: the process's ID and its parent's, whether PID 1 is
 /// systemd-shutdown, the type of `/` and whether anything is at `/sysroot`.
 /// A fact that cannot be read is absent, and the guard refuses without it.
 fn facts() -> Facts {
@@ -202,6 +205,10 @@ fn facts() -> Facts {
     let comm = std::fs::read_to_string("/proc/1/comm");
     Facts {
         pid: raw(rustix::process::getpid()),
+        ppid: rustix::process::getppid().map_or(0, raw),
+        unit: ["INVOCATION_ID", "NOTIFY_SOCKET"]
+            .iter()
+            .all(|name| std::env::var_os(name).is_some()),
         shutdown: matches!(comm, Ok(comm) if guard::is_shutdown(&comm)),
         root: rustix::fs::statfs("/").ok().map(|fs| fs.f_type),
         no_sysroot: matches!(no_sysroot, Err(e) if e.kind() == io::ErrorKind::NotFound),
@@ -221,6 +228,21 @@ fn main() -> ! {
         Mode::Hook(verb) => {
             hook::run(&REAL, verb);
             std::process::exit(0)
+        }
+        Mode::Tripwire => {
+            exit::install_panic_hook(&REAL);
+            // SIGTERM is blocked before any thread starts, so only the
+            // tripwire's wait takes it.
+            let watched = nails_fence::sys::block_term()
+                .map_err(|_| tripwire::Alarm::Unread)
+                .and_then(|()| tripwire::watch(&tripwire::System));
+            match watched {
+                Ok(()) => std::process::exit(0),
+                Err(alarm) => {
+                    REAL.say(&tripwire::line(alarm));
+                    exit::halt(&REAL)
+                }
+            }
         }
         Mode::Refuse => {
             REAL.say(guard::REFUSAL);

@@ -1295,6 +1295,7 @@ version = "0.4.0-rc.1"
 dependencies = [
  "libc",
  "nails-fence",
+ "nails-tripwire",
  "rustix",
  "tempfile",
 ]
@@ -1309,6 +1310,7 @@ dependencies = [
  "nails-fence",
  "nails-init",
  "nails-teardown",
+ "nails-tripwire",
  "nix",
  "rustix",
  "signal-hook",
@@ -1361,6 +1363,16 @@ dependencies = [
  "rustix",
  "serde",
  "serde_json",
+ "tempfile",
+]
+
+[[package]]
+name = "nails-tripwire"
+version = "0.4.0-rc.1"
+dependencies = [
+ "libc",
+ "nails-fence",
+ "rustix",
  "tempfile",
 ]
 

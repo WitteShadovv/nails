@@ -47,12 +47,45 @@ fn golden() -> BTreeMap<String, String> {
         "fprintd.service",
         "bolt.service",
         "timers.target",
+        "tlp.service",
+        "tlp-sleep.service",
+        "tlp-pd.service",
+        "thinkfan.service",
+        "asusd.service",
+        "com.system76.PowerDaemon.service",
+        "tuned.service",
+        "tuned-ppd.service",
+        "supergfxd.service",
+        "system76-power.service",
+        "auto-cpufreq.service",
+        "nbfc_service.service",
     ] {
         files.insert(format!("{control}/{unit}"), "-> /dev/null".to_string());
+    }
+    for (unit, path) in [
+        ("var-lib-systemd-backlight.mount", "/var/lib/systemd/backlight"),
+        ("var-lib-systemd-rfkill.mount", "/var/lib/systemd/rfkill"),
+        ("var-lib-power\\x2dprofiles\\x2ddaemon.mount", "/var/lib/power-profiles-daemon"),
+        ("var-lib-upower.mount", "/var/lib/upower"),
+    ] {
+        let text = format!(
+            "[Unit]\nDefaultDependencies=no\nBefore=local-fs.target\n[Mount]\nWhat=tmpfs\n\
+             Where={path}\nType=tmpfs\nOptions=mode=0755\n"
+        );
+        files.insert(format!("{control}/{unit}"), text);
+        files.insert(format!("{control}/local-fs.target.wants/{unit}"), format!("-> ../{unit}"));
     }
     files.insert(
         format!("{control}/poweroff.target.d/zz-nails.conf"),
         "[Unit]\nJobTimeoutSec=30s\nJobTimeoutAction=poweroff-force\n".to_string(),
+    );
+    files.insert(
+        format!("{control}/nails-tripwire.service"),
+        crate::tripwire::UNIT_TEXT.to_string(),
+    );
+    files.insert(
+        format!("{control}/sysinit.target.wants/nails-tripwire.service"),
+        "-> ../nails-tripwire.service".to_string(),
     );
     files.insert("systemd/user/timers.target".to_string(), "-> /dev/null".to_string());
     let drop_ins = [
@@ -164,6 +197,8 @@ fn a_hidden_root_that_overrides_a_unit_of_the_posture_stops() {
         "timers.target.d",
         "poweroff.target",
         "poweroff.target.d",
+        "nails-tripwire.service",
+        "nails-tripwire.service.d",
     ] {
         let (_dir, root) = sysroot(&[entry]);
         assert_eq!(refuse_masks(&root), Err(Why::Posture), "{entry}");
@@ -205,4 +240,92 @@ fn a_link_out_of_the_hidden_root_is_followed_inside_it() {
     let link = outside.path().join("etc");
     std::os::unix::fs::symlink(&link, dir.path().join("etc")).unwrap();
     refuse_masks(dir.path()).unwrap();
+}
+
+#[test]
+fn a_hidden_root_with_a_drop_in_of_the_tripwire_stops() {
+    for (path, stops) in [
+        ("etc/systemd/system/nails-tripwire.service.d", true),
+        ("usr/lib/systemd/system/nails-tripwire.service.d", true),
+        ("lib/systemd/system/nails-.service.d", true),
+        ("etc/systemd/system/service.d", true),
+        ("usr/local/lib/systemd/system/service.d", true),
+        ("etc/systemd/system.attached/nails-.service.d", true),
+        // A distribution's own: a named limit.
+        ("usr/lib/systemd/system/service.d", false),
+        ("etc/systemd/system/other.service.d", false),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join(path)).unwrap();
+        let want = if stops { Err(Why::Posture) } else { Ok(()) };
+        assert_eq!(refuse_drop_ins(dir.path()), want, "{path}");
+    }
+    let dir = tempfile::tempdir().unwrap();
+    assert_eq!(refuse_drop_ins(dir.path()), Ok(()));
+}
+
+#[test]
+fn a_drop_in_that_is_a_dangling_link_stops_too() {
+    let dir = tempfile::tempdir().unwrap();
+    let unit_dir = dir.path().join("etc/systemd/system");
+    std::fs::create_dir_all(&unit_dir).unwrap();
+    std::os::unix::fs::symlink("/nowhere", unit_dir.join("nails-tripwire.service.d")).unwrap();
+    assert_eq!(refuse_drop_ins(dir.path()), Err(Why::Posture));
+}
+
+#[test]
+fn the_tripwire_runs_the_hidden_roots_copy_of_nails_init() {
+    let exec = format!("ExecStart={} tripwire\n", crate::hook::NAILS_INIT);
+    assert!(crate::tripwire::UNIT_TEXT.contains(&exec));
+}
+
+#[test]
+fn vendor_daemons_udev_rules_are_masked_in_run_and_one_in_etc_stops() {
+    let (root, run) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let rules = root.path().join("usr/lib/udev/rules.d");
+    std::fs::create_dir_all(&rules).unwrap();
+    for name in ["85-tlp.rules", "99-asusd.rules", "60-block.rules"] {
+        std::fs::write(rules.join(name), "").unwrap();
+    }
+    mask_rules(root.path(), run.path()).unwrap();
+    let masks = run.path().join("udev/rules.d");
+    for name in ["85-tlp.rules", "99-asusd.rules"] {
+        assert_eq!(std::fs::read_link(masks.join(name)).unwrap(), Path::new("/dev/null"), "{name}");
+    }
+    assert!(!masks.join("60-block.rules").exists());
+    let etc = root.path().join("etc/udev/rules.d");
+    std::fs::create_dir_all(&etc).unwrap();
+    std::fs::write(etc.join("85-tlp.rules"), "").unwrap();
+    let run = tempfile::tempdir().unwrap();
+    assert_eq!(mask_rules(root.path(), run.path()), Err(Why::Posture));
+}
+
+#[test]
+fn a_hidden_root_that_overrides_a_tmpfs_unit_stops() {
+    for entry in ["var-lib-upower.mount", "var-lib-upower.mount.d", "local-fs.target.wants"] {
+        let (_dir, root) = sysroot(&[entry]);
+        assert_eq!(refuse_masks(&root), Err(Why::Posture), "{entry}");
+    }
+}
+
+#[test]
+fn rules_directories_resolve_inside_the_root_and_a_missing_set_or_an_odd_one_stops() {
+    // NixOS: the rules directory is an absolute link, looked up inside the root.
+    let (root, run) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let store = root.path().join("store/rules.d");
+    std::fs::create_dir_all(&store).unwrap();
+    std::fs::write(store.join("85-tlp.rules"), "").unwrap();
+    std::fs::create_dir_all(root.path().join("usr/lib/udev")).unwrap();
+    std::os::unix::fs::symlink("/store/rules.d", root.path().join("usr/lib/udev/rules.d")).unwrap();
+    mask_rules(root.path(), run.path()).unwrap();
+    assert!(std::fs::read_link(run.path().join("udev/rules.d/85-tlp.rules")).is_ok());
+    // No rules directory at all stops: nothing would be masked.
+    let (empty, run) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    assert_eq!(mask_rules(empty.path(), run.path()), Err(Why::Posture));
+    // A file in a rules directory's place is no missing directory.
+    let (odd, run) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    std::fs::create_dir_all(odd.path().join("usr/lib/udev")).unwrap();
+    std::fs::write(odd.path().join("usr/lib/udev/rules.d"), "").unwrap();
+    std::fs::create_dir_all(odd.path().join("lib/udev/rules.d")).unwrap();
+    assert_eq!(mask_rules(odd.path(), run.path()), Err(Why::Posture));
 }

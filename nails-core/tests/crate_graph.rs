@@ -54,14 +54,22 @@ const GRAPH: &[(&str, &[&str])] = &[
     // The kexec preview: the fence's kernel interfaces, the PID 1 of the RAM
     // disk the entry boots, which uses them, the entry's decoy side, which
     // uses them and the leaf modules of nails-teardown, and the development
-    // binary with the verbs, which adds the kept checks of nails-core. No
-    // release links any of them.
+    // binary with the verbs, which adds the kept checks of nails-core, and
+    // the session's tripwire, which nails-init's binary starts. No release
+    // links any of them.
     ("nails-fence", &[]),
-    ("nails-init", &["nails-fence"]),
+    ("nails-tripwire", &["nails-fence"]),
+    ("nails-init", &["nails-fence", "nails-tripwire"]),
     ("nails-enter", &["nails-fence", "nails-teardown"]),
     (
         "nails-kexec",
-        &["nails-core", "nails-enter", "nails-fence", "nails-teardown"],
+        &[
+            "nails-core",
+            "nails-enter",
+            "nails-fence",
+            "nails-teardown",
+            "nails-tripwire",
+        ],
     ),
 ];
 

@@ -13,6 +13,7 @@ members = [
     "nails-platform",
     "nails-session",
     "nails-teardown",
+    "nails-tripwire",
 ]
 resolver = "3"
 
