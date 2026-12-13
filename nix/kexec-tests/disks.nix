@@ -121,6 +121,10 @@ let
     veracrypt-argon2 = ''
       ${vcCreate} --volume-type=normal --encryption=AES --hash=argon2 \
         --password=kexec-harness-test
+      # VeraCrypt runs dmsetup from the system directories alone, which the
+      # build VM does not have.
+      mkdir -p /sbin
+      ln -sf "$(command -v dmsetup)" /sbin/dmsetup
       echo "volume: mounting with VeraCrypt" >&2
       ${vc} --mount /dev/vda --slot=1 --protect-hidden=no --hash=argon2 \
         --password=kexec-harness-test
