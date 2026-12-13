@@ -96,6 +96,9 @@ pub enum Why {
     /// [`crate::clock::BOUND`], or formed later than the clock reads now by
     /// more than [`crate::clock::SKEW`].
     Stale,
+    /// The kernel is older than 6.3, where a device-mapper device counts a
+    /// write at its submission and the tripwire's rule does not hold.
+    Kernel,
 }
 
 impl Why {
@@ -125,6 +128,7 @@ impl Why {
             Why::Mismatch => 21,
             Why::Clock => 22,
             Why::Stale => 23,
+            Why::Kernel => 24,
         }
     }
 }
