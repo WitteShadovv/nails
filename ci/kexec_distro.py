@@ -17,9 +17,11 @@ The cell passes when the hidden system reaches ``running`` with no failed
 unit, its root on the device-mapper device of the second disk, the decoy's
 password failing and the hidden one working for the operator's account,
 ``/opt`` empty (no ``--with``), the power-off hook executable at
-``/usr/lib/systemd/system-shutdown/nails-power-off`` (where Debian's
-systemd-shutdown runs it), and QEMU ends by the hidden system's
-power-off.
+``/usr/lib/systemd/system-shutdown/nails-power-off`` (where Debian's and
+Arch's systemd-shutdown run it), the kernel locked down at ``integrity``
+(every clone boots with ``lockdown=integrity``, so its modules loaded only
+because they carry the kernel's build signature), and QEMU ends by the
+hidden system's power-off.
 
 Usage: ``python3 -m ci.kexec_distro run <cell> --bin <dir> --work <dir>``,
 where ``<dir>`` holds ``nails-kexec`` and ``nails-init``.
@@ -38,12 +40,27 @@ import threading
 import time
 from pathlib import Path
 
-#: Each cell's image and its kernel package (a kernel with the NVMe driver
-#: as a module: the cloud flavours build it in, which ``activate`` refuses).
+#: Each cell's image (with a kernel that has the NVMe driver as a module:
+#: Debian's cloud flavour builds it in, which ``activate`` refuses) and how
+#: it installs what the cell needs. Arch has no stock Hetzner image, so its
+#: cell is the one place an Arch decoy runs: its own cloud image. Its install
+#: does not upgrade (``-Sy`` without ``u``): an upgraded kernel would leave
+#: the running one without its modules.
 DISTROS = {
     "kexec-clone-d13": {
         "image": "https://cloud.debian.org/images/cloud/trixie/latest/debian-13-generic-amd64.qcow2",
-        "packages": "cryptsetup perl",
+        "install": "export DEBIAN_FRONTEND=noninteractive; apt-get -q update && "
+        "apt-get -q install -y cryptsetup perl",
+        "iommu": "set -e; mkdir -p /etc/default/grub.d; "
+        "echo 'GRUB_CMDLINE_LINUX=\"$GRUB_CMDLINE_LINUX intel_iommu=on\"' "
+        "> /etc/default/grub.d/50-iommu.cfg; update-grub",
+    },
+    "kexec-clone-arch": {
+        "image": "https://geo.mirror.pkgbuild.com/images/latest/Arch-Linux-x86_64-cloudimg.qcow2",
+        "install": "pacman -Sy --noconfirm --needed cryptsetup perl",
+        "iommu": "set -e; sed -i 's/^GRUB_CMDLINE_LINUX_DEFAULT=\"/&intel_iommu=on /' "
+        "/etc/default/grub; grep -q intel_iommu=on /etc/default/grub; "
+        "grub-mkconfig -o /boot/grub/grub.cfg",
     },
 }
 
@@ -62,9 +79,14 @@ out state=$state
 out failed=$(systemctl --failed --no-legend --plain | wc -l)
 systemctl --failed --no-legend --plain |
   while read -r unit _; do out failed-unit=$unit; done
+systemctl list-jobs --no-legend --plain |
+  while read -r _ unit _; do out job=$unit; done
 dev=$(mountpoint -d /)
 out root=$dev
 if [ -e "/sys/dev/block/$dev/dm" ]; then out root-dm=yes; else out root-dm=no; fi
+out lockdown=$(cat /sys/kernel/security/lockdown)
+out tainted=$(cat /proc/sys/kernel/tainted)
+out signer=$(modinfo -F signer dm_crypt)
 out opt=$(ls -A /opt 2>/dev/null | wc -l)
 hook=/usr/lib/systemd/system-shutdown/nails-power-off
 if [ -f $hook ] && [ -x $hook ]; then out hook=yes; else out hook=no; fi
@@ -81,7 +103,7 @@ systemctl poweroff
 
 UNIT = """[Unit]
 Description=kexec cell probe
-After=multi-user.target
+After=basic.target
 
 [Service]
 Type=simple
@@ -331,6 +353,7 @@ def verdict(found: dict[str, list[str]]) -> list[str]:
         "decoy-password": "no",
         "hidden-password": "yes",
         "root-dm": "yes",
+        "lockdown": "none [integrity] confidentiality",
     }
     wrong = [
         f"{key}={found.get(key)} (want {value})"
@@ -357,17 +380,12 @@ def cell(name: str, bins: Path, work: Path) -> None:
     vm.start()
     vm.wait_ssh(900)
     vm.must("cloud-init status --wait || true", 1200)
+    vm.must(spec["install"], 1800)
     vm.must(
-        "export DEBIAN_FRONTEND=noninteractive; apt-get -q update && "
-        f"apt-get -q install -y {spec['packages']}",
-        1800,
+        "uname -a; findmnt -no SOURCE,FSTYPE,OPTIONS /; findmnt -rn -o TARGET,FSTYPE"
     )
     # The decoy's kernel turns the IOMMU on (activate refuses without one).
-    vm.must(
-        "set -e; mkdir -p /etc/default/grub.d; "
-        "echo 'GRUB_CMDLINE_LINUX=\"$GRUB_CMDLINE_LINUX intel_iommu=on\"' "
-        "> /etc/default/grub.d/50-iommu.cfg; update-grub"
-    )
+    vm.must(spec["iommu"])
     vm.ssh("systemctl reboot", timeout=30)
     time.sleep(20)
     vm.wait_ssh(900)
@@ -375,13 +393,22 @@ def cell(name: str, bins: Path, work: Path) -> None:
         "test -n \"$(ls -A /sys/class/iommu)\" "
         "&& grep -qw intel_iommu=on /proc/cmdline"
     )
-    # A decoy as NAILS asks for one: a journal in RAM only, no syslog daemon
+    # A decoy as NAILS asks for one: a journal in RAM only, no syslog daemon,
+    # no core dumps or disk swap
     # (docs/decoy-requirements.md), set before the volume is made.
     vm.must(
         "set -e; mkdir -p /etc/systemd/journald.conf.d; "
         "printf '[Journal]\\nStorage=volatile\\n' "
         "> /etc/systemd/journald.conf.d/50-volatile.conf; "
         "systemctl restart systemd-journald; rm -rf /var/log/journal; "
+        # No core dumps and no disk swap (Arch's image has /swap/swapfile).
+        "mkdir -p /etc/systemd/coredump.conf.d; "
+        "printf '[Coredump]\\nStorage=none\\nProcessSizeMax=0\\n' "
+        "> /etc/systemd/coredump.conf.d/50-discard.conf; "
+        "swapoff -a; sed -i '/\\sswap\\s/d' /etc/fstab; "
+        # Arch's image waits for NTP before time-sync.target, which holds
+        # its boot where the runner gives no NTP: not the entry's concern.
+        "systemctl disable --quiet systemd-time-wait-sync.service 2>/dev/null || true; "
         "! systemctl is-active --quiet rsyslog syslog-ng"
     )
     vm.must(
@@ -410,6 +437,9 @@ def cell(name: str, bins: Path, work: Path) -> None:
     )
     vm.must(
         f"set -e; cat > {MNT}/etc/systemd/system/cell-probe.service; "
+        # Arch's image has no multi-user.target.wants: without the
+        # directory, ln would make the link the directory's name.
+        f"mkdir -p {MNT}/etc/systemd/system/multi-user.target.wants; "
         "ln -s ../cell-probe.service "
         f"{MNT}/etc/systemd/system/multi-user.target.wants/cell-probe.service; "
         f"touch {MNT}/etc/cell-marker; sync",
