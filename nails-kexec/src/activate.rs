@@ -331,31 +331,49 @@ fn reporters(systemctl: &Path, dmesg_restrict: &str) -> Result<(), Refusal> {
     Ok(())
 }
 
-/// Whether `cryptsetup refresh` reads the passphrase from this process's
-/// standard input: only from a terminal. A pipe (the window's helper, or
-/// `printf yes |`) holds the answer to the question, not a passphrase, so
-/// there it gets no input, fails, and the entry refuses (`crypt-keyring`).
-pub fn passphrase_from_stdin(stdin_is_terminal: bool) -> bool {
-    stdin_is_terminal
+/// `cryptsetup refresh --disable-keyring -- <name>` by `cryptsetup`, and
+/// whether it may ask for a passphrase. It reads one from `input` (this
+/// process's standard input) only when that is a terminal. A pipe (the
+/// window's helper, or `printf yes |`) holds the answer to the question, not
+/// a passphrase, so there it reads `/dev/null`: a layer opened by a token
+/// still refreshes, and one that needs a passphrase fails and the entry
+/// refuses (`crypt-keyring`).
+pub fn refresh_command(
+    cryptsetup: &Path,
+    name: &str,
+    input: std::os::fd::OwnedFd,
+) -> (std::process::Command, bool) {
+    use std::io::IsTerminal;
+    let terminal = input.is_terminal();
+    let mut command = std::process::Command::new(cryptsetup);
+    command.args(["refresh", "--disable-keyring", "--", name]);
+    if terminal {
+        command.stdin(input);
+    } else {
+        command.stdin(std::process::Stdio::null());
+    }
+    (command, terminal)
 }
 
-/// Run `cryptsetup refresh --disable-keyring <name>` on the operator's
-/// terminal, in a mount namespace where nothing it reads changes an access
-/// time; where that namespace cannot be made, it does not run.
+/// Run [`refresh_command`] for `name` on the operator's terminal, in a
+/// mount namespace where nothing it reads changes an access time; where
+/// that namespace cannot be made, it does not run.
 fn refresh_keyring(name: &str) -> io::Result<bool> {
-    use std::io::IsTerminal;
     if !nails_teardown::noatime::may_spawn_without_access_times() {
         return Err(io::Error::other("no namespace without access times"));
     }
     let cryptsetup =
         tools::find(None, "cryptsetup").ok_or_else(|| io::Error::other("no cryptsetup"))?;
-    let mut command = std::process::Command::new(cryptsetup);
-    command.args(["refresh", "--disable-keyring", "--", name]);
-    if !passphrase_from_stdin(io::stdin().is_terminal()) {
-        command.stdin(std::process::Stdio::null());
-    }
+    let input = io::stdin().as_fd().try_clone_to_owned()?;
+    let (mut command, terminal) = refresh_command(&cryptsetup, name, input);
     nails_teardown::noatime::spawn_without_access_times(&mut command);
-    Ok(command.status()?.success())
+    if command.status()?.success() {
+        return Ok(true);
+    }
+    if !terminal {
+        return Err(io::Error::other("no terminal to ask for its passphrase on"));
+    }
+    Ok(false)
 }
 
 /// Refuse a drive that keeps the event log unless the volume's settings
