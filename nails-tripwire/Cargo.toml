@@ -1,0 +1,31 @@
+[package]
+name = "nails-tripwire"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+description = "The kexec entry's session tripwire: it watches the hidden disk's write counters and powers off on a write that bypassed the fence"
+homepage.workspace = true
+repository.workspace = true
+readme = "../README.md"
+# Never publish to a registry; see nails-cli/Cargo.toml.
+publish = false
+
+[lints]
+workspace = true
+
+# Explicit target paths: flake.nix builds nails-init, which links this
+# crate, from the manifests alone (sourceFiles).
+[lib]
+name = "nails_tripwire"
+path = "src/lib.rs"
+
+# nails-fence and libc only (nails-core/tests/core_crate_rules.rs).
+[dependencies]
+nails-fence = { path = "../nails-fence" }
+libc = "0.2"
+
+[dev-dependencies]
+rustix = { workspace = true, features = ["fs"] }
+tempfile = { workspace = true }

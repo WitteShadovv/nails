@@ -8,7 +8,7 @@
 use crate::checks::{self, Facts};
 use crate::finish::{self, Ended, Machine};
 use crate::words::{self, MODPROBE_DIRS, SYSCTL_DIRS, SYSTEM_CONF_DIRS};
-use crate::{Cancel, Refusal, firmware, guard, volume};
+use crate::{Cancel, Refusal, firmware, guard, journal, platform, report, volume};
 use nails_core::preflight::InspectedShell;
 use nails_core::{RealFilesystem, RuntimeEnv, TargetUser};
 use nails_enter::guard::Seen;
@@ -427,6 +427,14 @@ struct Modules {
 /// hardware clock's driver, which nails-init loads before any other module
 /// to read the clock, and which the volume's kernel must have; then the
 /// rest, without the clock's.
+/// The kernel's `modules.builtin`, read by `text`, after the check that it
+/// builds in no module the command line keeps out.
+fn builtin_of(text: impl Fn(&str) -> Result<String, Refusal>) -> Result<String, Refusal> {
+    let builtin = text("modules.builtin")?;
+    platform::check_built_in(Some(&builtin))?;
+    Ok(builtin)
+}
+
 fn resolve(
     root: &File,
     sys: &Sysfs,
@@ -446,7 +454,7 @@ fn resolve(
         String::from_utf8(read_tree(name)?)
             .map_err(|_| Refusal::new("unreadable", format!("{name} is not text")))
     };
-    let (dep, builtin) = (text("modules.dep")?, text("modules.builtin")?);
+    let (dep, builtin) = (text("modules.dep")?, builtin_of(text)?);
     let index = Index::parse(
         &dep,
         &text("modules.alias")?,
@@ -764,6 +772,13 @@ fn enter(origin: &Path, wanted: Option<&str>) -> Result<Ended, Refusal> {
         .find(|(dev, _)| *dev == stack.disk);
     let node = Path::new("/dev")
         .join(node.ok_or_else(|| Refusal::new("unreadable", "the disk has no name"))?.1);
+    let (past, skipped) = journal::read(root.as_fd()).map_err(unreadable("the entry journal"))?;
+    let key = journal::Key {
+        running: read("/proc/sys/kernel/osrelease")?,
+        entered: k.release.clone(),
+        firmware: read_opt("/sys/class/dmi/id/bios_version")?.unwrap_or_default(),
+    };
+    report::notices(root.as_fd(), &past, skipped, &key)?.iter().for_each(|line| say(line));
     // The clock's modules load first on lines of their own; their modprobe
     // options are dropped like every other module's.
     let listed: Vec<String> = found.rtc.iter().chain(&found.modules).cloned().collect();
@@ -775,6 +790,11 @@ fn enter(origin: &Path, wanted: Option<&str>) -> Result<Ended, Refusal> {
     // A disk plugged in while the operator read the question.
     attached::check(&sys, stack.disk)?;
     let names: Vec<String> = stack.layers.iter().rev().map(|layer| layer.name.clone()).collect();
+    // The last write to the volume: the entry's attempt, which the session
+    // completes with its arrival. A volume mounted read-only refuses here.
+    journal::attempt(root.as_fd(), &key).map_err(|e| {
+        Refusal::new("unreadable", format!("cannot write the entry journal on the volume: {e}"))
+    })?;
     drop(root);
     close::close(&ctl, &volume.root, &names)?;
     let handed = (|| -> Result<(), Refusal> {

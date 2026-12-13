@@ -33,6 +33,20 @@ fn main() -> ExitCode {
             End::Left | End::Clean => Ok(()),
             End::PowerOff => Err(Refusal::new("guard", "the power-off did not happen")),
         },
+        Verb::Status => root().and_then(|()| {
+            let origin = std::fs::canonicalize(memfd::SELF_EXE).map_err(|e| {
+                Refusal::new("copy", format!("cannot read this program's file: {e}"))
+            })?;
+            let volume = volume::of_program(&origin)?;
+            let root = nails_enter::kernel::open_root(&volume.root)
+                .map_err(|e| Refusal::new("unreadable", format!("cannot open the volume: {e}")))?;
+            let loaded = load::loaded(Path::new(load::KEXEC_LOADED)).map_err(|e| {
+                Refusal::new("unreadable", format!("cannot read {}: {e}", load::KEXEC_LOADED))
+            })?;
+            let lines = nails_kexec::report::status(rustix::fd::AsFd::as_fd(&root), loaded)?;
+            lines.iter().for_each(|line| say(line));
+            Ok(())
+        }),
         Verb::Init { source } => root().and_then(|()| {
             let origin = std::fs::canonicalize(memfd::SELF_EXE).map_err(|e| {
                 Refusal::new("copy", format!("cannot read this program's file: {e}"))
