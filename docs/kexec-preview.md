@@ -162,7 +162,7 @@ Not yet covered by `init`: a separate login password, the drive check that
 `activate` makes, the rule for timers and cron jobs, and UPower's critical
 battery action. The setup has no test cell yet.
 
-## Cloning a Debian or Ubuntu system
+## Cloning a Debian, Ubuntu or Arch system
 
 `nails-kexec init --clone [--with /opt] [--with /usr/local] [--with /var/lib/sss]`
 copies the running system, one that is not NixOS, onto the volume as its
@@ -204,8 +204,9 @@ namespace whose mounts keep no access time, with a clean environment, with exten
 sparse files and numeric owners (no SELinux labels). Copied: `/usr` without
 `/usr/local`, `/etc` without `fstab` and `crypttab`, `/boot` without `grub` and
 `efi`, the merged-usr links, and these state directories of `/var/lib`: the
-package databases (`dpkg`, `apt`, `ucf`), NetworkManager, Bluetooth,
-AccountsService, the display managers (`gdm3`, `lightdm`, `sddm`), flatpak,
+package databases (`dpkg`, `apt`, `ucf`, `pacman`), NetworkManager, iwd, dhcpcd,
+Bluetooth,
+AccountsService, the display managers (`gdm3`, `gdm`, `lightdm`, `sddm`), flatpak,
 snapd, polkit, colord, cloud-init's (so it does not run again as on a new
 machine, with new SSH host keys), and systemd's without its random seed, coredumps and
 pstore. `/opt`, `/usr/local` and `/var/lib/sss` are copied only with `--with`,
@@ -237,7 +238,31 @@ a session. A NixOS hidden system is not changed: give its configuration the deco
 hardware clock as its configuration says. Where the copy's `adjtime` is a link or
 cannot be written, `nails-init` stops (25) before the switch. Last,
 `init` makes the check `activate` makes: a kernel with its module index, systemd,
-and the hook.
+and the hook. No initrd is made, so mkinitcpio or dracut need not be there:
+`nails-init` is the RAM disk.
+
+The kernel image is found by the release its header names: the image in the
+module tree (`/usr/lib/modules/<release>/vmlinuz`, which Arch's packages hold),
+else `/boot/vmlinuz-<release>`. A name such as Arch's `/boot/vmlinuz-linux` is
+never read.
+
+A clone boots locked down: its command line holds `lockdown=integrity`, which a
+Nix profile's does not, and `nails-init` refuses a command line that does not
+fit the init it starts. Arch leaves its kernel unlocked even under Secure Boot;
+the word keeps root in the session from writing kernel memory or loading an
+unsigned module. A kernel without the lockdown module would ignore the word,
+so `nails-init`, before it loads a module or looks at a disk, reads
+`/sys/kernel/security/lockdown` in the session and stops unless the mode is
+`integrity` or `confidentiality`. Before that, while the volume is still open,
+`activate` refuses (`kernel-lockdown-lsm`) a clone's kernel whose own
+configuration in the volume (the first of `/usr/lib/modules/<release>/config`,
+`/boot/config-<release>` and `/usr/lib/modules/<release>/build/.config`) does
+not build the module in (`CONFIG_SECURITY_LOCKDOWN_LSM=y`) and start it
+(`CONFIG_SECURITY_LOCKDOWN_LSM_EARLY=y`, or `lockdown` in `CONFIG_LSM`). A
+volume without a configuration passes that check: Arch's kernel packages ship
+none (only its headers do), and the session's own check decides. Debian, Ubuntu, Fedora and Arch sign their kernels' modules
+with a key built into the kernel, so those load. A module built on the machine
+(DKMS) carries no such signature and does not load in a clone.
 
 What the clone cannot keep off the system: started through `sudo`, the command
 line goes into the journal and the shell's history. A file that changes while
@@ -587,7 +612,8 @@ posture would stop at after it:
   with `init --clone` onto a LUKS2 second disk and entered with `activate`. A
   probe unit in the copy only checks that the system is `running` with no failed
   unit, its root on device-mapper, the decoy's password failing and the new one
-  working, `/opt` empty and the hook executable at its path, then powers off.
+  working, `/opt` empty, the hook executable at its path and the kernel locked
+  down at `integrity`, then powers off.
   The decoy gets an IOMMU first (QEMU's `intel-iommu` and `intel_iommu=on`), as
   `activate` asks. Two windows are judged on the decoy: while `init --clone` runs,
   no file of its root file system may change its modification or change time
@@ -609,6 +635,7 @@ posture would stop at after it:
   Ubuntu 24.04 and 26.04 has no LOAD_KEXEC any more (its postinst deletes the
   line) and ships no unit, so it loads nothing at shutdown; the refusal stays
   for older packages.
+- `kexec-clone-arch` does the same with Arch's cloud image.
 - `nails-kexec/tests/boot_mounts.rs`: how `activate` reads the decoy's `/boot`
   under lockdown on real mounts (kernel lane), and an idle autofs that must not
   fire (real root, CI's `privileged-mounts` job).

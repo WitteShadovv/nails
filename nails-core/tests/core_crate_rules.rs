@@ -452,6 +452,7 @@ const REFUSAL_IDS: &[&str] = &[
     "kernel-hook",
     "kernel-init",
     "kernel-lockdown",
+    "kernel-lockdown-lsm",
     "kernel-modules",
     "kernel-none",
     "kernel-release",

@@ -31,7 +31,7 @@
 //! | 2 | Every error after nails-init starts as the PID 1 of a RAM disk powers off; started any other way it exits 2 and touches nothing | the guard, the one way out (`exit::power_off`), the panic hook, the lints, no fail-open shape. An abort, a kernel panic or an oops (`oops=panic`) halts under `panic=0` and never reboots |
 //! | 3 | No kexec in the session | `kexec_load_disabled=1` on the command line and in the posture, the self-test's probe |
 //! | 4 | No EFI runtime and no pstore backend | `efi=noruntime`, `erst_disable` and `pstore.backend=none` on the command line, the self-test |
-//! | 5 | The command line is the constant plus output-only words | the check right after the specials mount |
+//! | 5 | The command line is the constant plus output-only words, with `lockdown=integrity` exactly for an init that is no Nix profile's, and then the kernel in lockdown | the check right after the specials mount, then the configuration's init and `/sys/kernel/security/lockdown` |
 //! | 6 | No device-mapper, md or loop device of non-zero size exists that nails-init did not make. One of size 0 (no table, no backing, an inactive array) is let be: it carries no I/O | the check before `d0`, the control node denied after the attach |
 //! | 7 | The tripwire and the power-off hook run the booted nails-init | the byte compare before the switch |
 //! | 8 | Every end through systemd or a gesture of the session is a power-off | the posture's targets and drop-ins, `RuntimeWatchdogSec=off`, the power-off hook, whose sync waits at most a second. A reboot by root (`systemctl reboot -ff`, `reboot(2)`) or from the keyboard (SysRq+B, which the posture allows with the power-off, a reset button) is not prevented |

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! `init --clone [--with <dir>]...`: copy the running system, one that is
-//! not NixOS (Debian, Ubuntu), onto the volume as its hidden system, once,
+//! not NixOS (Debian, Ubuntu, Arch), onto the volume as its hidden system, once,
 //! before the first `activate`.
 //!
 //! The volume is prepared as for `init` with a configuration: dm-crypt over
@@ -46,7 +46,10 @@
 //! The clock and the time zone are the decoy's, copied with `/etc`
 //! (`adjtime`, `localtime`), and carried again at every entry
 //! (`nails-init`'s clock step). No `fstab` or `crypttab` is written: the
-//! hidden command line holds `fstab=no luks=no`.
+//! hidden command line holds `fstab=no luks=no`. Nor is an initrd made:
+//! `nails-init` is the RAM disk, so no mkinitcpio or dracut is needed. The
+//! clone boots with `lockdown=integrity` ([`nails_fence::cmdline::LOCKDOWN`]),
+//! so only modules signed with the kernel's build key load in it.
 
 use crate::Refusal;
 use crate::activate::say;
@@ -58,18 +61,24 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 /// The state directories of `/var/lib` the copy keeps: the package
-/// databases, the network, Bluetooth pairings, accounts, display managers,
-/// flatpak, snapd, cloud-init's (whose instance state keeps it from running
-/// again as on a new machine, with new SSH host keys) and systemd's (whose
-/// random seed, coredumps and pstore files are left out, [`EXCLUDED`]).
-pub const VAR_LIB: [&str; 15] = [
+/// databases (dpkg's and apt's, pacman's), the network (NetworkManager's,
+/// iwd's Wi-Fi networks, dhcpcd's DUID), Bluetooth pairings, accounts,
+/// display managers (`gdm3` is Debian's name, `gdm` Arch's), flatpak,
+/// snapd, cloud-init's (whose instance state keeps it from running again as
+/// on a new machine, with new SSH host keys) and systemd's (whose random
+/// seed, coredumps and pstore files are left out, [`EXCLUDED`]).
+pub const VAR_LIB: [&str; 19] = [
     "dpkg",
     "apt",
+    "pacman",
     "ucf",
     "NetworkManager",
+    "iwd",
+    "dhcpcd",
     "bluetooth",
     "AccountsService",
     "gdm3",
+    "gdm",
     "lightdm",
     "sddm",
     "flatpak",
