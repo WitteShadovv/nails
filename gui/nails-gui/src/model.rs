@@ -303,6 +303,8 @@ enum Asking {
     /// volume on this computer's storage allowed (`--allow-decoy-storage`);
     /// `typed` so far.
     AllowStorage { typed: String },
+    /// Whether to unload the kernel an entry left loaded, and power off.
+    KexecCancel,
 }
 
 /// What the window knows of the session.
@@ -554,6 +556,7 @@ impl Model {
                 }
                 self.scan_same_boot()
             }
+            Some(Asking::KexecCancel) => confirmed.then_some(Ask::KexecCancel),
             Some(Asking::AllowStorage { typed }) => {
                 if !(confirmed && activation::is_the_word(&typed)) {
                     return None;
@@ -817,7 +820,7 @@ impl Model {
     fn answered(&mut self, kind: Kind, value: &serde_json::Value) -> Vec<Ask> {
         match kind {
             // A tool's answer with no tool open to show it: nothing follows.
-            Kind::Verify | Kind::Rehearse | Kind::Config => Vec::new(),
+            Kind::Verify | Kind::Rehearse | Kind::Config | Kind::KexecCancel => Vec::new(),
             Kind::Status => match envelope::read::<StatusData>(value, "status") {
                 Ok(envelope) => {
                     self.status = envelope.data;

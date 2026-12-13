@@ -80,6 +80,17 @@ impl KexecEntry {
         Some(Ask::Plan(Plan::Kexec(KexecArgs::default())))
     }
 
+    /// Whether the page offers to unload a kernel an entry left loaded
+    /// (`activate --cancel`): only when the last run refused because one is
+    /// loaded (`kexec-loaded`), and nothing runs.
+    pub(crate) fn offers_cancel(&self) -> bool {
+        self.mode.is_none()
+            && matches!(self.outcome, Some(Outcome::Ended(code)) if !kexec_lines::passed(code))
+            && kexec_lines::read(&self.lines)
+                .iter()
+                .any(|line| matches!(line, Line::Refusal { id, .. } if id == "kexec-loaded"))
+    }
+
     /// The plan holds at the question: its question for Enter, `None` for
     /// Check (the plan is then withdrawn, unanswered).
     pub(crate) fn planned(&mut self, data: &KexecPlanData) -> Option<Question> {
@@ -105,17 +116,17 @@ impl KexecEntry {
     /// the apply.
     pub(crate) fn answered(&mut self, kind: Kind, answer: &Answer) {
         self.mode = None;
-        let command = if kind == Kind::Apply {
-            "kexec_apply"
-        } else {
-            "kexec_plan"
+        let command = match kind {
+            Kind::Apply => "kexec_apply",
+            Kind::KexecCancel => "kexec_cancel",
+            _ => "kexec_plan",
         };
         self.outcome =
             Some(
                 match envelope::read::<KexecRunData>(&answer.envelope, command) {
                     Ok(read) => match read.data {
                         Some(data) => {
-                            if kind == Kind::Plan || !data.lines.is_empty() {
+                            if kind != Kind::Apply || !data.lines.is_empty() {
                                 self.lines = data.lines;
                             }
                             Outcome::Ended(data.code)
@@ -172,13 +183,19 @@ impl KexecEntry {
         page.busy = match cx.running {
             Some(Kind::Plan) => Some(text::KEXEC_CHECKING.to_string()),
             Some(Kind::Apply) => Some(text::KEXEC_ENTERING.to_string()),
+            Some(Kind::KexecCancel) => Some(text::KEXEC_CANCELLING.to_string()),
             _ => None,
         };
         let handed =
             matches!(&self.outcome, Some(Outcome::Ended(code)) if kexec_lines::passed(*code));
         // Never in a hidden session, by either reading: fail closed.
         if !cx.hidden && !handed {
-            page.action = Some(text::KEXEC_ENTER);
+            // A kernel left loaded refuses every entry until it is unloaded.
+            page.action = Some(if self.offers_cancel() {
+                text::KEXEC_CANCEL
+            } else {
+                text::KEXEC_ENTER
+            });
             page.secondary = Some(text::KEXEC_CHECK);
         }
         page
@@ -238,6 +255,18 @@ fn rows(read: &[Line]) -> (Vec<CheckView>, Vec<CheckView>) {
         }
     }
     (refusals, others)
+}
+
+/// The question before `activate --cancel`, which powers off at once.
+pub(crate) fn cancel_question() -> Question {
+    Question {
+        heading: text::KEXEC_CANCEL_QUESTION.to_string(),
+        body: text::KEXEC_CANCEL_WHAT.to_string(),
+        confirm: text::KEXEC_CANCEL_CONFIRM.to_string(),
+        destructive: true,
+        prompt: None,
+        locked: false,
+    }
 }
 
 /// The question of the plan `data`: the lines before it, then the
