@@ -208,6 +208,8 @@ pub trait Kernel {
 /// left to itself when it takes longer; when no thread can start, the
 /// power-off does not wait for a sync at all.
 pub fn halt(k: &impl Kernel) -> ! {
+    // An RTC wake alarm the session set would start the machine later.
+    crate::hook::clear_alarm(k);
     let (done, synced) = mpsc::channel();
     let job = k.sync();
     let started = std::thread::Builder::new().spawn(move || {
