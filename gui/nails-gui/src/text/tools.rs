@@ -681,3 +681,16 @@ pub fn kexec_failed(code: Option<i32>) -> String {
         None => "nails-kexec was ended by a signal.".to_string(),
     }
 }
+
+/// The action that unloads a kernel an entry left loaded.
+pub const KEXEC_CANCEL: &str = "Unload and Power Off\u{2026}";
+/// Its question.
+pub const KEXEC_CANCEL_QUESTION: &str = "Unload the Loaded Kernel and Power Off?";
+/// What it says.
+pub const KEXEC_CANCEL_WHAT: &str = "A kernel an earlier entry left loaded may hold the volume's \
+     keys. This unloads it and powers this computer off at once, with no orderly shutdown: \
+     unsaved work is lost.";
+/// Its button.
+pub const KEXEC_CANCEL_CONFIRM: &str = "Unload and Power Off";
+/// While it runs.
+pub const KEXEC_CANCELLING: &str = "Unloading and powering off";
