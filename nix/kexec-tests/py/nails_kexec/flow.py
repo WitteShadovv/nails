@@ -129,6 +129,11 @@ HIDDEN_BUSES = {
         "-device",
         f"scsi-hd,bus=uas.0,scsi-id=0,lun=0,drive={HIDDEN},serial={HIDDEN_SERIAL}",
     ],
+    # An NVMe drive, beside the cell's empty NVMe drive when it has one.
+    "nvme": [
+        "-device",
+        f"nvme,drive={HIDDEN},serial={HIDDEN_SERIAL}",
+    ],
     "sata": [
         "-device",
         "ahci,id=ahci",
@@ -216,6 +221,12 @@ class Inputs:
     #: Whether the cell has a SATA decoy disk beside a SATA volume, and
     #: judges that both end the run on STANDBY IMMEDIATE (``standby.py``).
     standby: bool = False
+
+    def traces_nvme(self) -> bool:
+        """Whether the cell judges its empty NVMe drive by QEMU's trace,
+        which names no drive: not beside a hidden NVMe disk, whose own
+        commands it would count."""
+        return self.nvme and self.hidden_bus != "nvme"
 
     def hidden(self) -> tuple[str, str]:
         """The hidden volume's drive id and layout disk."""
@@ -956,7 +967,7 @@ def control(
     """The control run."""
     layout = load_layout(Path(inputs.layout))
     port = _free_port() if inputs.traffic else None
-    traced = inputs.traffic or inputs.nvme or inputs.standby
+    traced = inputs.traffic or inputs.traces_nvme() or inputs.standby
     trace = work / "control.trace" if traced else None
     boot = _boot(create_machine, inputs, work, "control", log, port, trace)
     machine = boot.machine
@@ -996,7 +1007,7 @@ def control(
         failures += traffic_sent("control", traffic.sent_off, log)
     else:
         _at_hold(boot, verdict.STRICT_PHASE)
-    if inputs.nvme and trace is not None:
+    if inputs.traces_nvme() and trace is not None:
         # The decoy's own kernel starts the NVMe drive again: the trace is live.
         drive = _wait_for_nvme(trace)
     boot.qmp.send("stop")
@@ -1042,7 +1053,7 @@ def run(
         failures.append("the control's trace shows no stale receive write: not live")
     token = f"kexec-canary-{secrets.token_hex(16)}"
     port = _free_port() if inputs.traffic else None
-    traced = inputs.traffic or inputs.nvme or inputs.standby
+    traced = inputs.traffic or inputs.traces_nvme() or inputs.standby
     trace = work / "entry.trace" if traced else None
     boot = _boot(create_machine, inputs, work, "entry", log, port, trace)
     machine = boot.machine
@@ -1117,7 +1128,7 @@ def run(
         last = standby.last_commands(trace.read_text(errors="replace").splitlines())
         log(f"{said} the SATA disks' last commands: {last}")
         failures += [f"the entry's SATA standby: {f}" for f in standby.judge(last, 2)]
-    if trace is not None and inputs.nvme:
+    if trace is not None and inputs.traces_nvme():
         after = nvme.count(trace.read_text(errors="replace").splitlines())
         log(f"{said} the entry's NVMe drive after the notification: {after}")
         failures += nvme.judge(after)
