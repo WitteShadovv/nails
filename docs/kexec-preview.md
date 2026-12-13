@@ -126,8 +126,16 @@ a new file system and a new copy. A new password that equals the system's is not
 refused yet. `nails-init` goes to `/usr/local/sbin` and, as the
 power-off hook, to `/usr/lib/systemd/system-shutdown`, the directory
 systemd-shutdown runs on these systems (NixOS's runs `/etc/systemd/system-shutdown`).
-The directories `init` makes there are mode 0755 whatever the umask. The clock
-mode and the time zone are the ones `/etc` held at the copy. Last,
+The directories `init` makes there are mode 0755 whatever the umask. At every
+entry `activate` carries the system's clock convention into the copy: whether the
+hardware clock keeps local time (`/etc/adjtime`) and the time zone
+(`/etc/localtime`), read without changing access times; `nails-init` writes both
+into the hidden root before it starts (a NixOS system's configuration sets its
+own). A dual-boot computer whose clock keeps local time therefore keeps it across
+a session. A NixOS hidden system is not changed: give its configuration the decoy's
+`time.hardwareClockInLocalTime` and `time.timeZone`, or the session keeps the
+hardware clock as its configuration says. Where the copy's `adjtime` is a link or
+cannot be written, `nails-init` stops (25) before the switch. Last,
 `init` makes the check `activate` makes: a kernel with its module index, systemd,
 and the hook.
 
@@ -408,7 +416,15 @@ does nothing.
   probe unit in the copy only checks that the system is `running` with no failed
   unit, its root on device-mapper, the decoy's password failing and the new one
   working, `/opt` empty and the hook executable at its path, then powers off.
-  It has no strict oracle on the decoy disk yet.
+  The decoy gets an IOMMU first (QEMU's `intel-iommu` and `intel_iommu=on`), as
+  `activate` asks. Two windows are judged on the decoy: while `init --clone` runs,
+  no file of its root file system may change its modification or change time
+  (a list of every entry before and after), but a named few that the cell's own
+  ssh logins and the clock service write; and from the kexec (the decoy's last
+  kernel line, or the hidden kernel's first) to the power-off, a QEMU dirty
+  bitmap on the decoy drive must stay empty. It also checks that the decoy's
+  clock mode and time zone reach the copy. It is not the fence lane's strict
+  oracle, which starts at the first instruction.
 - `nails-kexec/tests/boot_mounts.rs`: how `activate` reads the decoy's `/boot`
   under lockdown on real mounts (kernel lane), and an idle autofs that must not
   fire (real root, CI's `privileged-mounts` job).

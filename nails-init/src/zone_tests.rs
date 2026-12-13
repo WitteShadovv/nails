@@ -1,0 +1,141 @@
+// SPDX-FileCopyrightText: 2025-2026 WitteShadovv
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+use super::*;
+use std::os::unix::fs::symlink;
+
+fn sysroot() -> tempfile::TempDir {
+    let dir = tempfile::tempdir().expect("a directory");
+    std::fs::create_dir_all(dir.path().join("etc")).expect("mkdir");
+    std::fs::create_dir_all(dir.path().join("usr/share/zoneinfo/Europe")).expect("mkdir");
+    std::fs::write(dir.path().join("usr/share/zoneinfo/Europe/Zurich"), "TZif").expect("write");
+    std::fs::write(dir.path().join("usr/share/zoneinfo/UTC"), "TZif").expect("write");
+    symlink("/usr/share/zoneinfo/UTC", dir.path().join("etc/localtime")).expect("symlink");
+    std::fs::write(dir.path().join("etc/adjtime"), "0.1 2 3.0\n4\nUTC\n").expect("write");
+    dir
+}
+
+#[test]
+fn the_decoys_local_clock_and_zone_are_written_into_the_hidden_root() {
+    let root = sysroot();
+    let clock = Clock { local: true, zone: Some("Europe/Zurich".into()) };
+    apply(root.path(), Some(&clock)).expect("applied");
+    let adjtime = std::fs::read_to_string(root.path().join("etc/adjtime")).expect("adjtime");
+    assert_eq!(adjtime.lines().nth(2), Some("LOCAL"));
+    let link = std::fs::read_link(root.path().join("etc/localtime")).expect("the link");
+    assert_eq!(link, Path::new("../usr/share/zoneinfo/Europe/Zurich"));
+    assert!(!root.path().join("etc/localtime.nails").exists());
+    apply(root.path(), Some(&Clock { local: false, zone: None })).expect("applied");
+    let adjtime = std::fs::read_to_string(root.path().join("etc/adjtime")).expect("adjtime");
+    assert_eq!(adjtime, "0.1 2 3.0\n4\nUTC\n", "the drift lines are kept");
+    assert_eq!(std::fs::read_link(root.path().join("etc/localtime")).expect("kept"), link);
+}
+
+#[test]
+fn nothing_is_written_without_a_clock_or_for_a_zone_the_root_lacks() {
+    let root = sysroot();
+    apply(root.path(), None).expect("nothing to do");
+    let adjtime = std::fs::read_to_string(root.path().join("etc/adjtime")).expect("adjtime");
+    assert_eq!(adjtime, "0.1 2 3.0\n4\nUTC\n");
+    apply(root.path(), Some(&Clock { local: false, zone: Some("Mars/Olympus".into()) }))
+        .expect("applied");
+    let link = std::fs::read_link(root.path().join("etc/localtime")).expect("the link");
+    assert_eq!(link, Path::new("/usr/share/zoneinfo/UTC"), "a missing zone leaves the link");
+}
+
+#[test]
+fn a_link_out_of_the_root_is_not_followed() {
+    let root = sysroot();
+    let outside = tempfile::tempdir().expect("a directory");
+    let victim = outside.path().join("adjtime");
+    std::fs::write(&victim, "keep").expect("write");
+    std::fs::remove_file(root.path().join("etc/adjtime")).expect("unlink");
+    symlink(&victim, root.path().join("etc/adjtime")).expect("symlink");
+    assert_eq!(apply(root.path(), Some(&Clock { local: true, zone: None })), Err(Why::Zone));
+    assert_eq!(std::fs::read_to_string(&victim).expect("read"), "keep");
+}
+
+#[test]
+fn an_etc_that_links_out_is_resolved_inside_the_root() {
+    let root = sysroot();
+    let outside = tempfile::tempdir().expect("a directory");
+    std::fs::write(outside.path().join("adjtime"), "keep").expect("write");
+    std::fs::rename(root.path().join("etc"), root.path().join("etc-real")).expect("move");
+    symlink(outside.path(), root.path().join("etc")).expect("symlink");
+    let applied = apply(root.path(), Some(&Clock { local: true, zone: None }));
+    assert_eq!(std::fs::read_to_string(outside.path().join("adjtime")).expect("read"), "keep");
+    assert!(!outside.path().join("adjtime.nails").exists());
+    assert_eq!(applied, Err(Why::Zone), "inside the root that path is no directory");
+}
+
+#[test]
+fn nothing_changes_where_nothing_differs() {
+    use std::os::unix::fs::MetadataExt;
+    let root = sysroot();
+    let clock = Clock { local: true, zone: Some("Europe/Zurich".into()) };
+    apply(root.path(), Some(&clock)).expect("applied");
+    let inode = |name: &str| std::fs::symlink_metadata(root.path().join(name)).expect("stat").ino();
+    let (adjtime, localtime) = (inode("etc/adjtime"), inode("etc/localtime"));
+    apply(root.path(), Some(&clock)).expect("applied again");
+    assert_eq!(inode("etc/adjtime"), adjtime);
+    assert_eq!(inode("etc/localtime"), localtime);
+}
+
+#[test]
+fn a_linked_adjtime_stops_the_entry() {
+    let root = sysroot();
+    std::fs::remove_file(root.path().join("etc/adjtime")).expect("unlink");
+    symlink("static/adjtime", root.path().join("etc/adjtime")).expect("symlink");
+    assert_eq!(apply(root.path(), Some(&Clock { local: true, zone: None })), Err(Why::Zone));
+}
+
+#[test]
+fn the_mode_line_is_replaced_and_the_drift_lines_kept() {
+    assert_eq!(adjtime(None, true), "0.0 0 0.0\n0\nLOCAL\n");
+    assert_eq!(adjtime(Some("1.5 3 4.0\n9\nUTC\n"), true), "1.5 3 4.0\n9\nLOCAL\n");
+    assert_eq!(adjtime(Some("junk"), false), "0.0 0 0.0\n0\nUTC\n");
+}
+
+#[test]
+fn the_clock_file_has_one_spelling() {
+    let zurich = Clock { local: true, zone: Some("Europe/Zurich".into()) };
+    assert_eq!(parse("local Europe/Zurich\n"), Some(zurich));
+    assert_eq!(parse("utc\n"), Some(Clock { local: false, zone: None }));
+    for bad in [
+        "",
+        "local",
+        "cmos\n",
+        "local \n",
+        "local ../etc\n",
+        "local /UTC\n",
+        "local a b\n",
+        "utc\nutc\n",
+        "LOCAL\n",
+    ] {
+        assert_eq!(parse(bad), None, "{bad:?}");
+    }
+}
+
+#[test]
+fn zone_names_are_zoneinfo_paths_only() {
+    for good in ["UTC", "Europe/Zurich", "America/Argentina/Buenos_Aires", "Etc/GMT+5"] {
+        assert!(zone_name(good), "{good}");
+    }
+    for bad in ["", "/UTC", "Europe//Zurich", "..", "Europe/../x", "a b", "Europe/Zürich", "x\n"] {
+        assert!(!zone_name(bad), "{bad:?}");
+    }
+    assert!(!zone_name(&"x".repeat(65)));
+}
+
+#[test]
+fn no_file_is_no_convention_and_a_file_that_does_not_read_stops() {
+    let ram = tempfile::tempdir().expect("a directory");
+    assert_eq!(read(ram.path()), Ok(None));
+    std::fs::write(ram.path().join("clock"), "utc Etc/UTC\n").expect("write");
+    assert_eq!(read(ram.path()), Ok(Some(Clock { local: false, zone: Some("Etc/UTC".into()) })));
+    std::fs::write(ram.path().join("clock"), "nonsense\n").expect("write");
+    assert_eq!(read(ram.path()), Err(Why::Zone));
+    std::fs::remove_file(ram.path().join("clock")).expect("unlink");
+    std::fs::create_dir(ram.path().join("clock")).expect("a directory where the file belongs");
+    assert_eq!(read(ram.path()), Err(Why::Zone));
+}
