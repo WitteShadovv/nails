@@ -19,6 +19,7 @@
 //! module <absolute path>                          (any, in load order)
 //! provider <absolute path>                        (any, in load order)
 //! noprovider <denied name>                        (any)
+//! nobind <PCI address> <vendor>:<device>          (any: kept from every driver)
 //! end <the byte length of every line above>
 //! ```
 //!
@@ -110,6 +111,9 @@ pub struct Conf {
     pub providers: Vec<String>,
     /// The denied names this kernel has no provider of.
     pub noproviders: Vec<String>,
+    /// The PCI functions `nails-init` keeps from every driver, each as
+    /// `<address> <vendor>:<device>` (an NVMe drive beside the hidden one).
+    pub nobind: Vec<String>,
 }
 
 /// Append `key values...` and a newline, within [`LIMIT`], which the
@@ -150,9 +154,9 @@ pub fn write(conf: &Conf) -> io::Result<Secret> {
     line(out, "fs", &[b"ext4"])?;
     line(out, "init", &[conf.init.as_bytes()])?;
     line(out, "hook", &[conf.hook.as_bytes()])?;
-    let lists = [("rtcmodule", &conf.rtc_modules), ("module", &conf.modules)];
-    let lists = lists.into_iter().chain([("provider", &conf.providers)]);
-    for (key, values) in lists.chain([("noprovider", &conf.noproviders)]) {
+    let keys = ["rtcmodule", "module", "provider", "noprovider", "nobind"];
+    let lists = [&conf.rtc_modules, &conf.modules, &conf.providers, &conf.noproviders];
+    for (key, values) in keys.into_iter().zip(lists.into_iter().chain([&conf.nobind])) {
         for value in values {
             line(out, key, &[value.as_bytes()])?;
         }
@@ -248,9 +252,7 @@ pub fn parse(bytes: &[u8]) -> io::Result<Conf> {
         return Err(invalid("a length that does not match"));
     }
     let mut lines = Lines(head.split('\n').peekable());
-    if lines.one("nails.conf")? != "2" {
-        return Err(invalid("an unknown version"));
-    }
+    (lines.one("nails.conf")? == "2").then_some(()).ok_or_else(|| invalid("an unknown version"))?;
     let session = unhex(lines.one("session")?, 16)?;
     let rtc = number(lines.one("rtc")?)?;
     let disk: Vec<u64> = lines.one("disk")?.split(' ').map(number).collect::<io::Result<_>>()?;
@@ -267,6 +269,7 @@ pub fn parse(bytes: &[u8]) -> io::Result<Conf> {
     let rtc_modules = lines.paths("rtcmodule")?;
     let (modules, providers) = (lines.paths("module")?, lines.paths("provider")?);
     let noproviders: Vec<String> = lines.all("noprovider").into_iter().map(String::from).collect();
+    let nobind: Vec<String> = lines.all("nobind").into_iter().map(String::from).collect();
     let denied = |name: &String| PROVIDERS.iter().any(|(denied, _)| denied == name);
     if !noproviders.iter().all(denied) || lines.0.next().is_some() {
         return Err(invalid("an unknown noprovider or a line out of place"));
@@ -283,6 +286,7 @@ pub fn parse(bytes: &[u8]) -> io::Result<Conf> {
         modules,
         providers,
         noproviders,
+        nobind,
     })
 }
 
