@@ -20,8 +20,9 @@
 //!      systemd scope that does not stop when the operator's shell ends;
 //!      then a first reading of the hardware clock, which must read;
 //!   3. the decoy kernel's crash stores muted;
-//!   4. the volume's crypt stack and its range on the disk, and the drive's
-//!      event log (refused unless accepted for that drive);
+//!   4. the volume's crypt stack and its range on the disk, the drive's
+//!      event log (refused unless accepted for that drive) and a LUKS or
+//!      BitLocker header at the range's start (refused unless accepted);
 //!   5. the kernel of the volume's system (under lockdown the decoy's own
 //!      running kernel, read through a detached `noatime` view), its init
 //!      (the Nix profile's, or systemd), the volume's nails-init and power-off
@@ -76,6 +77,7 @@ pub mod cli;
 pub mod finish;
 pub mod firmware;
 pub mod guard;
+pub mod header;
 pub mod init_nixos;
 pub mod power;
 pub mod selinux;
