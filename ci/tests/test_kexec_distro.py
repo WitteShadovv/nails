@@ -14,6 +14,8 @@ GOOD = [
     "PROBE root-dm=yes",
     "PROBE opt=0",
     "PROBE hook=yes",
+    "PROBE rtc=LOCAL",
+    "PROBE zone=../usr/share/zoneinfo/Asia/Tokyo",
     "PROBE decoy-password=no",
     "PROBE hidden-password=yes",
     "PROBE end",
@@ -36,6 +38,8 @@ class ProbeTest(unittest.TestCase):
             ("PROBE root-dm=no", "root-dm"),
             ("PROBE opt=1", "opt"),
             ("PROBE hook=no", "hook"),
+            ("PROBE rtc=UTC", "rtc"),
+            ("PROBE zone=../usr/share/zoneinfo/Etc/UTC", "zone"),
             ("PROBE decoy-password=yes", "decoy-password"),
             ("PROBE hidden-password=no", "hidden-password"),
         ]:
@@ -60,6 +64,27 @@ class ProbeTest(unittest.TestCase):
         for name in kexec_distro.DISTROS:
             self.assertIn(name, kexec.cells())
             self.assertTrue(name.startswith("kexec-clone-"), name)
+
+
+class WindowTest(unittest.TestCase):
+    def test_the_setup_may_change_only_the_named_files(self) -> None:
+        before = "/etc/hosts\t1.0\t1.0\n/var/log/wtmp\t1.0\t1.0\n/gone\t1.0\t1.0\n"
+        after = "/etc/hosts\t1.0\t2.0\n/var/log/wtmp\t3.0\t3.0\n/new\t4.0\t4.0\n"
+        moved = kexec_distro.changed(before, after)
+        self.assertEqual(moved, {"/etc/hosts", "/var/log/wtmp", "/gone", "/new"})
+        wrong = kexec_distro.setup_verdict(moved)
+        self.assertTrue(wrong)
+        for path in ("/etc/hosts", "/gone", "/new"):
+            self.assertIn(path, wrong[0])
+        self.assertNotIn("/var/log/wtmp", wrong[0])
+        self.assertEqual(kexec_distro.setup_verdict({"/var/log/wtmp", "/mnt/data"}), [])
+        self.assertEqual(kexec_distro.changed(before, before), set())
+
+    def test_the_session_writes_nothing_and_is_measured(self) -> None:
+        self.assertEqual(kexec_distro.session_verdict(0, "1.0 Linux version"), [])
+        self.assertTrue(kexec_distro.session_verdict(65536, "1.0 Linux version"))
+        self.assertTrue(kexec_distro.session_verdict(None, "1.0 Linux version"))
+        self.assertTrue(kexec_distro.session_verdict(0, None), "never opened")
 
 
 if __name__ == "__main__":
