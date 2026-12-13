@@ -71,10 +71,11 @@ pub fn load(k: &impl Kernel, conf: &Conf) -> Result<(), Why> {
     for line in &conf.nobind {
         let (address, id) = line.split_once(' ').ok_or(Why::Storage)?;
         let pci = |b: u8| b.is_ascii_hexdigit() || b == b':' || b == b'.';
+        let address = Some(address).filter(|a| a.bytes().all(pci)).ok_or(Why::Storage)?;
         let dir = at(k, &format!("/sys/bus/pci/devices/{address}"));
         let read = |name: &str| std::fs::read_to_string(dir.join(name)).map_err(|_| Why::Storage);
         let found = format!("{}:{}", read("vendor")?.trim(), read("device")?.trim());
-        if !address.bytes().all(pci) || found.replace("0x", "") != id {
+        if found.replace("0x", "") != id {
             return Err(Why::Storage);
         }
         std::fs::write(dir.join("driver_override"), "none").map_err(|_| Why::Storage)?;
