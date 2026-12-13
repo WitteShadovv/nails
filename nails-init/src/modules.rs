@@ -68,39 +68,28 @@ pub fn storage(conf: &Conf) -> &'static str {
 /// its line. Then every denied name but the configuration's
 /// `noprovider` ones must be in `/proc/devices`.
 pub fn load(k: &impl Kernel, conf: &Conf) -> Result<(), Why> {
+    let pci = |(a, _): &(&str, &str)| a.bytes().all(|b| b"0123456789abcdef:.".contains(&b));
     for line in &conf.nobind {
-        let (address, id) = line.split_once(' ').ok_or(Why::Storage)?;
-        let pci = |b: u8| b.is_ascii_hexdigit() || b == b':' || b == b'.';
-        let address = Some(address).filter(|a| a.bytes().all(pci)).ok_or(Why::Storage)?;
+        let (address, id) = line.split_once(' ').filter(pci).ok_or(Why::Storage)?;
         let dir = at(k, &format!("/sys/bus/pci/devices/{address}"));
         let read = |name: &str| std::fs::read_to_string(dir.join(name)).map_err(|_| Why::Storage);
         let found = format!("{}:{}", read("vendor")?.trim(), read("device")?.trim());
-        if found.replace("0x", "") != id {
-            return Err(Why::Storage);
-        }
+        (found.replace("0x", "") == id).then_some(()).ok_or(Why::Storage)?;
         std::fs::write(dir.join("driver_override"), "none").map_err(|_| Why::Storage)?;
     }
+    let fine = |e: &std::io::Error| {
+        matches!(e.raw_os_error(), Some(libc::EEXIST | libc::ENODEV | libc::ENOENT))
+    };
     for (line, path) in conf.modules.iter().chain(&conf.providers).enumerate() {
-        match k.load_module(&at(k, path)) {
-            Err(e)
-                if !matches!(
-                    e.raw_os_error(),
-                    Some(libc::EEXIST | libc::ENODEV | libc::ENOENT)
-                ) =>
-            {
-                return Err(Why::Module(line + 1));
-            }
-            Ok(()) | Err(_) => {}
+        if k.load_module(&at(k, path)).as_ref().is_err_and(|e| !fine(e)) {
+            return Err(Why::Module(line + 1));
         }
     }
     let majors = majors(k).map_err(|_| Why::Names)?;
-    for (name, _) in PROVIDERS {
-        let none = conf.noproviders.iter().any(|n| n == name);
-        if !none && majors.char_named(name).is_empty() {
-            return Err(Why::Names);
-        }
-    }
-    Ok(())
+    let missing = PROVIDERS.iter().any(|(name, _)| {
+        !conf.noproviders.iter().any(|n| n == name) && majors.char_named(name).is_empty()
+    });
+    (!missing).then_some(()).ok_or(Why::Names)
 }
 
 #[cfg(test)]
