@@ -21,6 +21,12 @@ from collections.abc import Iterable
 EVENTS = ("ide_bus_exec_cmd",)
 #: ATA STANDBY IMMEDIATE.
 STANDBY_IMMEDIATE = 0xE0
+#: The QEMU trace event of one SCSI command (a USB disk's, by UAS or BOT).
+SCSI_EVENTS = ("scsi_req_parsed",)
+#: SCSI START STOP UNIT, what sd sends a disk whose shutdown it manages.
+START_STOP_UNIT = 0x1B
+
+_SCSI = re.compile(r"scsi_req_parsed\b.*?target (\d+) lun (\d+) tag \d+ command (\d+) ")
 
 _LINE = re.compile(
     r"ide_bus_exec_cmd\b.*?bus (0x[0-9a-f]+); state 0x[0-9a-f]+; cmd 0x([0-9a-f]+)"
@@ -37,16 +43,30 @@ def last_commands(lines: Iterable[str]) -> dict[str, int]:
     return last
 
 
-def judge(last: dict[str, int], disks: int) -> list[str]:
-    """What is wrong with ``last``, the trace's last command per bus, for a
-    run with ``disks`` SATA disks."""
+def last_scsi(lines: Iterable[str]) -> dict[str, int]:
+    """Each SCSI disk's (``target:lun``) last command in the trace."""
+    last: dict[str, int] = {}
+    for line in lines:
+        found = _SCSI.search(line)
+        if found:
+            last[f"{found.group(1)}:{found.group(2)}"] = int(found.group(3))
+    return last
+
+
+def judge(
+    last: dict[str, int],
+    disks: int,
+    want: int = STANDBY_IMMEDIATE,
+    kind: str = "SATA",
+) -> list[str]:
+    """What is wrong with ``last``, the trace's last command per disk, for a
+    run with ``disks`` such disks, each to end on ``want``."""
     failures = []
     if len(last) < disks:
-        failures.append(f"the trace shows {len(last)} SATA disks, not {disks}")
-    for bus, cmd in sorted(last.items()):
-        if cmd != STANDBY_IMMEDIATE:
+        failures.append(f"the trace shows {len(last)} {kind} disks, not {disks}")
+    for disk, cmd in sorted(last.items()):
+        if cmd != want:
             failures.append(
-                f"the SATA disk on bus {bus} ended on command 0x{cmd:02x}, "
-                "not STANDBY IMMEDIATE (0xe0)"
+                f"the {kind} disk {disk} ended on command 0x{cmd:02x}, not 0x{want:02x}"
             )
     return failures
