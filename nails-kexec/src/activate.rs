@@ -127,6 +127,87 @@ pub fn pick(
     }
 }
 
+/// The RAM disk's file of the decoy's clock convention, which nails-init
+/// reads before the switch (its `zone` module).
+pub const CLOCK_FILE: &str = "/clock";
+
+/// Whether `name` is a time zone name: `zoneinfo`'s relative path, of
+/// letters, digits, `_`, `+`, `-` and `/`, with no empty, `.` or `..` part
+/// (nails-init's `zone_name`, which reads it).
+pub fn zone_name(name: &str) -> bool {
+    let plain = |b: u8| b.is_ascii_alphanumeric() || b"_+-/".contains(&b);
+    name.len() <= 64
+        && name.bytes().all(plain)
+        && name.split('/').all(|part| !matches!(part, "" | "." | ".."))
+}
+
+/// The decoy's clock convention as [`CLOCK_FILE`]'s line, from the text of
+/// its `/etc/adjtime` and the target of its `/etc/localtime` (each `None`
+/// where there is none): `local` when adjtime's third line says `LOCAL`,
+/// else `utc`, then the zone the link names below a `zoneinfo` directory.
+pub fn clock_from(adjtime: Option<&str>, localtime: Option<&str>) -> String {
+    let local =
+        adjtime.and_then(|text| text.lines().nth(2)).is_some_and(|mode| mode.trim() == "LOCAL");
+    let zone = localtime
+        .and_then(|target| target.rsplit_once("zoneinfo/").map(|(_, zone)| zone.to_string()))
+        .filter(|zone| zone_name(zone));
+    let mode = if local { "local" } else { "utc" };
+    match zone {
+        Some(zone) => format!("{mode} {zone}\n"),
+        None => format!("{mode}\n"),
+    }
+}
+
+/// The decoy's clock convention, read through a detached `noatime` copy of
+/// its `/etc`, so that reading the link and the file changes no access
+/// time.
+fn decoy_clock() -> Result<String, Refusal> {
+    let view = nails_teardown::noatime::quiet_copy(Path::new("/etc")).ok_or_else(|| {
+        Refusal::new(
+            "unreadable",
+            "cannot read this system's clock settings without changing access times",
+        )
+    })?;
+    clock_in(view.as_fd()).map_err(|e| {
+        Refusal::new("unreadable", format!("cannot read this system's clock settings: {e}"))
+    })
+}
+
+/// The clock convention of the `etc` directory open as `etc`: `adjtime`
+/// (a file, at most 4 KiB, never a FIFO) and the target of `localtime`.
+pub fn clock_in(etc: rustix::fd::BorrowedFd<'_>) -> io::Result<String> {
+    use rustix::fs::{Mode, OFlags};
+    let flags = OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC;
+    let adjtime = match rustix::fs::openat(etc, "adjtime", flags, Mode::empty()) {
+        Ok(fd) => {
+            if rustix::fs::fstat(&fd)?.st_mode & libc::S_IFMT != libc::S_IFREG {
+                return Err(io::Error::other("adjtime is not a file"));
+            }
+            let mut text = String::new();
+            File::from(fd).take(4096).read_to_string(&mut text)?;
+            Some(text)
+        }
+        Err(rustix::io::Errno::NOENT) => None,
+        Err(e) => return Err(e.into()),
+    };
+    let localtime = match rustix::fs::readlinkat(etc, "localtime", Vec::new()) {
+        Ok(target) => Some(target.to_string_lossy().into_owned()),
+        Err(rustix::io::Errno::NOENT | rustix::io::Errno::INVAL) => None,
+        Err(e) => return Err(e.into()),
+    };
+    Ok(clock_from(adjtime.as_deref(), localtime.as_deref()))
+}
+
+/// The clock file for a system started with `start`: none for a NixOS
+/// system, whose configuration sets the clock mode and the zone itself;
+/// the decoy's (`read`) for any other.
+pub fn clock_for(
+    start: &str,
+    read: impl FnOnce() -> Result<String, Refusal>,
+) -> Result<Option<String>, Refusal> {
+    if start == kernel::PROFILE_INIT { Ok(None) } else { read().map(Some) }
+}
+
 /// Whether securityfs is mounted at `/sys/kernel/security`.
 fn securityfs() -> bool {
     securityfs_at(Path::new("/sys/kernel/security"))
@@ -751,10 +832,14 @@ fn enter(origin: &Path, wanted: Option<&str>) -> Result<Ended, Refusal> {
     let (k, start, view) = pick(&root, locked, wanted, running_kernel)?;
     let hook = kernel::hook_of(&start);
     check_hook(root.as_fd(), &init, hook)?;
-    let found = resolve(view.as_ref().unwrap_or(&root), &sys, &k, &stack.layers, stack.disk)?;
+    let clock = clock_for(&start, decoy_clock)?;
+    let mut found = resolve(view.as_ref().unwrap_or(&root), &sys, &k, &stack.layers, stack.disk)?;
     // The view holds every mount of the decoy, the volume's too: closed
     // here, or the volume's file system could not go away at the close.
     drop(view);
+    if let Some(line) = clock {
+        found.files.push((CLOCK_FILE.into(), line.into_bytes()));
+    }
     let mut ram_disk =
         Wiped(initrd::first(&init, &found.files).map_err(unreadable("the RAM disk"))?);
     drop(found.files);

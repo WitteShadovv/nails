@@ -965,3 +965,62 @@ fn the_session_posture_is_checked_before_the_question_and_the_close() {
     assert!(at("platform::check_posture(") < at("close::close("));
     assert!(at("report::notices(") < at("confirm(&cmdline"));
 }
+
+#[test]
+fn the_decoys_clock_convention_is_read_from_adjtime_and_localtime() {
+    let local = "0.0 0 0.0\n0\nLOCAL\n";
+    let clock = clock_from(Some(local), Some("/usr/share/zoneinfo/Europe/Zurich"));
+    assert_eq!(clock, "local Europe/Zurich\n");
+    let clock = clock_from(Some("0.0 0 0.0\n0\nUTC\n"), Some("../usr/share/zoneinfo/Etc/UTC"));
+    assert_eq!(clock, "utc Etc/UTC\n");
+    assert_eq!(clock_from(None, None), "utc\n", "no adjtime is UTC, as hwclock reads it");
+    assert_eq!(clock_from(Some("0\n0\n"), Some("/etc/zoneinfo/../../x")), "utc\n");
+    assert_eq!(clock_from(None, Some("/somewhere/else")), "utc\n");
+    assert_eq!(clock_from(None, Some("/usr/share/zoneinfo/Bad Zone")), "utc\n");
+}
+
+#[test]
+fn only_a_system_that_is_not_nixos_gets_the_decoys_clock() {
+    let decoy = || Ok("local\n".to_string());
+    assert_eq!(clock_for(kernel::PROFILE_INIT, || panic!("not read for NixOS")).ok(), Some(None));
+    let fhs = clock_for(kernel::FHS_INIT, decoy).expect("read");
+    assert_eq!(fhs.as_deref(), Some("local\n"));
+    let refused = clock_for(kernel::FHS_INIT, || Err(Refusal::new("unreadable", "x")));
+    assert_eq!(refused.err().map(|r| r.id), Some("unreadable"));
+}
+
+#[test]
+fn the_clock_is_read_from_an_etc_directory() {
+    use std::os::unix::fs::symlink;
+    let etc = tempfile::tempdir().expect("a directory");
+    std::fs::write(etc.path().join("adjtime"), "0.0 0 0.0\n0\nLOCAL\n").expect("write");
+    symlink("/usr/share/zoneinfo/Asia/Tokyo", etc.path().join("localtime")).expect("symlink");
+    let dir = File::open(etc.path()).expect("open");
+    assert_eq!(clock_in(dir.as_fd()).expect("read"), "local Asia/Tokyo\n");
+    // A linked adjtime (NixOS's) or a FIFO is not read.
+    std::fs::remove_file(etc.path().join("adjtime")).expect("unlink");
+    symlink("static/adjtime", etc.path().join("adjtime")).expect("symlink");
+    assert!(clock_in(dir.as_fd()).is_err());
+    std::fs::remove_file(etc.path().join("adjtime")).expect("unlink");
+    let mode = rustix::fs::Mode::from_raw_mode(0o600);
+    rustix::fs::mknodat(
+        rustix::fs::CWD,
+        etc.path().join("adjtime"),
+        rustix::fs::FileType::Fifo,
+        mode,
+        0,
+    )
+    .expect("mkfifo");
+    assert!(clock_in(dir.as_fd()).is_err());
+    std::fs::remove_file(etc.path().join("adjtime")).expect("unlink");
+    std::fs::remove_file(etc.path().join("localtime")).expect("unlink");
+    assert_eq!(clock_in(dir.as_fd()).expect("read"), "utc\n");
+}
+
+#[test]
+fn the_entrys_zone_names_are_the_ones_nails_init_takes() {
+    for name in ["UTC", "Europe/Zurich", "Etc/GMT+5", "", "/UTC", "a//b", "..", "a b", "Zürich"] {
+        assert_eq!(zone_name(name), nails_init::zone::zone_name(name), "{name:?}");
+    }
+    assert_eq!(nails_init::zone::FILE, CLOCK_FILE);
+}
