@@ -87,8 +87,9 @@ pub fn find(k: &impl Kernel, conf: &Conf) -> Result<Hidden, Why> {
 
 /// Invariant 9: with the NVMe driver loaded, exactly one NVMe controller is
 /// bound, the hidden disk's, by `/sys/class/nvme`. This only detects: the
-/// controllers are bound already. The entry refuses a machine with another
-/// NVMe controller before the decoy shuts down.
+/// controllers are bound already. Every other NVMe controller is one of the
+/// configuration's `nobind` functions, kept from the driver before it
+/// loaded ([`modules::load`]).
 fn one_controller(k: &impl Kernel, conf: &Conf) -> Result<(), Why> {
     if !modules::loads(conf, "nvme") {
         return Ok(());

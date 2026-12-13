@@ -376,30 +376,74 @@ fn refresh_keyring(name: &str) -> io::Result<bool> {
     Ok(false)
 }
 
+/// The NVMe controllers in `class` (`/sys/class/nvme`) other than the
+/// volume's `own`, each as a configuration `nobind` line: its PCI
+/// function's address and `vendor:device`, which nails-init keeps from
+/// every driver. A controller that is not a PCI function, one behind VMD,
+/// two on one function, or anything that does not read refuses.
+pub fn others(class: &Path, own: &str) -> Result<Vec<String>, Refusal> {
+    let refused = |text: String| Refusal::new("nvme-other", text);
+    let read = |path: PathBuf| match std::fs::read_to_string(&path) {
+        Ok(text) => Ok(text.trim().trim_start_matches("0x").to_string()),
+        Err(e) => Err(refused(format!("cannot read {}: {e}", path.display()))),
+    };
+    let (mut lines, mut seen) = (Vec::new(), std::collections::BTreeSet::new());
+    let entries = std::fs::read_dir(class)
+        .map_err(|e| refused(format!("cannot list the NVMe drives: {e}")))?;
+    for entry in entries {
+        let entry = entry.map_err(|e| refused(format!("cannot list the NVMe drives: {e}")))?;
+        let function = std::fs::canonicalize(entry.path().join("device"))
+            .map_err(|e| refused(format!("cannot tell an NVMe drive's device: {e}")))?;
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let address =
+            function.file_name().and_then(|a| a.to_str()).filter(|a| iommu::is_pci_address(a));
+        let Some(address) = address else {
+            return Err(refused(format!("the NVMe drive {name} is no PCI device")));
+        };
+        if !seen.insert(address.to_string()) {
+            return Err(refused("two NVMe controllers share one PCI function".into()));
+        }
+        // VMD gives its functions domains of five digits or more; nails-init
+        // writes the overrides before vmd.ko loads, when they do not exist.
+        let vmd = address.split(':').next().is_some_and(|domain| domain.len() > 4);
+        if name != own && vmd {
+            return Err(refused(format!(
+                "the NVMe drive {name} sits behind a VMD controller, which this version \
+                 cannot keep unused"
+            )));
+        }
+        if name != own {
+            let id =
+                format!("{}:{}", read(function.join("vendor"))?, read(function.join("device"))?);
+            lines.push(format!("{address} {id}"));
+        }
+    }
+    lines.sort();
+    Ok(lines)
+}
+
 /// Refuse a drive that keeps the event log unless the volume's settings
-/// accept it, and an NVMe drive beside another.
-fn check_drive(sys: &Sysfs, disk: nails_fence::sysfs::DevNum, root: &File) -> Result<(), Refusal> {
+/// accept it; the other NVMe drives' `nobind` lines ([`others`]).
+fn check_drive(
+    sys: &Sysfs,
+    disk: nails_fence::sysfs::DevNum,
+    root: &File,
+) -> Result<Vec<String>, Refusal> {
     let refused = |text: String| Refusal::new("drive", text);
     let controller = drive::controller(sys, disk)
         .map_err(|e| refused(format!("cannot tell the disk's drive: {e}")))?;
-    let Some((node, _)) = controller else { return Ok(()) };
-    let count = match std::fs::read_dir("/sys/class/nvme") {
-        Ok(entries) => entries.count(),
-        Err(e) => return Err(refused(format!("cannot list the NVMe drives: {e}"))),
-    };
-    if count != 1 {
-        return Err(Refusal::new(
-            "nvme-other",
-            "the volume's disk is an NVMe drive beside another one, which this version cannot keep unused",
-        ));
-    }
+    let Some((node, _)) = controller else { return Ok(Vec::new()) };
+    let own = node.file_name().and_then(|n| n.to_str());
+    let own = own.ok_or_else(|| refused("the drive has no name".into()))?;
+    let nobind = others(Path::new("/sys/class/nvme"), own)?;
     let open = File::open(&node).map_err(|e| refused(format!("cannot open the drive: {e}")))?;
     let page = sys::nvme_identify_controller(open.as_fd())
         .map_err(|e| refused(format!("the drive did not answer: {e}")))?;
     let found = drive::parse_identify(&page)
         .ok_or_else(|| refused("the drive's answer does not read".into()))?;
     let accepted = drive::accepted(&volume::settings(root.as_fd())?)?;
-    drive::check(Some(&found), &accepted)
+    drive::check(Some(&found), &accepted)?;
+    Ok(nobind)
 }
 
 /// The storage form the modules `names` need (nails-fence's `STORAGE`).
@@ -679,7 +723,7 @@ fn configuration(
     stack: stack::Stack,
     first: Vec<u8>,
     (init, hook): (String, &str),
-    [rtc_modules, modules, providers, noproviders]: [Vec<String>; 4],
+    [rtc_modules, modules, providers, noproviders, nobind]: [Vec<String>; 5],
 ) -> Conf {
     Conf {
         session,
@@ -693,6 +737,7 @@ fn configuration(
         modules,
         providers,
         noproviders,
+        nobind,
     }
 }
 
@@ -732,7 +777,7 @@ fn enter(origin: &Path, wanted: Option<&str>) -> Result<Ended, Refusal> {
     stack::refresh(&stack::keyring_layers(&sys, table, volume.dev)?, refresh_keyring)?;
     let stack = stack::read(&sys, table, volume.dev)?;
     let root = File::from(kernel::open_root(&volume.root).map_err(unreadable("the volume"))?);
-    check_drive(&sys, stack.disk, &root)?;
+    let nobind = check_drive(&sys, stack.disk, &root)?;
     attached::check(&sys, stack.disk)?;
     iommu::check(&sys.root, &sys.dir(stack.disk).map_err(unreadable("the disk's devices"))?)?;
     gpu::check(&sys.root)?;
@@ -795,7 +840,7 @@ fn enter(origin: &Path, wanted: Option<&str>) -> Result<Ended, Refusal> {
                 Refusal::new(r.id, text)
             })?;
         let session = session_id().map_err(closed("no random session id"))?;
-        let lists = [found.rtc, found.modules, found.providers, found.noproviders];
+        let lists = [found.rtc, found.modules, found.providers, found.noproviders, nobind];
         let conf = configuration((session, rtc), stack, first, (start, hook), lists);
         let bytes: Secret = conf::write(&conf).map_err(closed("the configuration did not form"))?;
         initrd::append_conf(&mut ram_disk, bytes.expose())
