@@ -397,6 +397,33 @@ mod tests {
     }
 
     #[test]
+    fn copy_tree_recreates_fifos_and_sockets() {
+        let temp_dir = tempfile::tempdir().unwrap();
+        let src = temp_dir.path().join("src");
+        let dst = temp_dir.path().join("dst");
+        fs::create_dir_all(&src).unwrap();
+        fs::create_dir_all(&dst).unwrap();
+        rustix::fs::mknodat(
+            rustix::fs::CWD,
+            src.join("fifo"),
+            FileType::Fifo,
+            rustix::fs::Mode::from_raw_mode(0o640),
+            0,
+        )
+        .unwrap();
+        let _socket = std::os::unix::net::UnixListener::bind(src.join("sock")).unwrap();
+
+        copy_tree(&src, &dst).unwrap();
+
+        let kind = |name: &str| {
+            let meta = nomount::look(&dst.join(name), false).unwrap();
+            FileType::from_raw_mode(meta.stx_mode.into())
+        };
+        assert_eq!(kind("fifo"), FileType::Fifo);
+        assert_eq!(kind("sock"), FileType::Socket);
+    }
+
+    #[test]
     fn copy_tree_accepts_source_paths_that_are_not_utf8() {
         let temp_dir = tempfile::tempdir().unwrap();
         let src = temp_dir.path().join(OsStr::from_bytes(b"src-\xff"));

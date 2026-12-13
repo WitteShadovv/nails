@@ -3,7 +3,7 @@
 
 use super::*;
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
 
 /// A `/run` with the decoy's NetworkManager and resolved per-link state, and
 /// one profile NetworkManager holds in memory.

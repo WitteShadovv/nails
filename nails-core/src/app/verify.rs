@@ -78,9 +78,8 @@ pub fn verify(env: &RuntimeEnv, config: Config, options: &VerifyOptions) -> Resu
 /// present with its recorded state, or an error, with the state itself when
 /// it loaded.
 fn read_state(state_path: &Path) -> (Option<StateFile>, StateFileStatus) {
-    // The state file lives on the hidden volume, not on the decoy.
-    #[allow(clippy::disallowed_methods)]
-    let exists = state_path.exists();
+    // On the decoy's directory while the volume is detached.
+    let exists = crate::nomount::exists(state_path);
     if !exists {
         return (
             None,

@@ -7,6 +7,7 @@
 
 use super::*;
 use crate::mountinfo::parse_mountinfo;
+use std::os::unix::fs::MetadataExt;
 
 fn dev(text: &str) -> DevNum {
     DevNum::parse(text).unwrap()

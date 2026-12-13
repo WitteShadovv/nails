@@ -105,6 +105,19 @@ fn symlink_inside_the_root_is_rejected_for_hidden_data() {
 }
 
 #[test]
+fn a_root_below_a_file_ends_the_symlink_walk_as_absent() {
+    // A component past a file is ENOTDIR: nothing can be there, so the walk
+    // stops as it does at a missing component, and no link is found.
+    let (_dir, base) = real_tempdir();
+    std::fs::write(base.join("file"), b"x").unwrap();
+    let root = base.join("file/volume");
+
+    let config = build_with_root(root.to_str().unwrap()).expect("no link on the way");
+
+    assert_eq!(config.hidden_volume_root, root);
+}
+
+#[test]
 fn existing_real_root_with_missing_children_is_accepted() {
     let (_dir, base) = real_tempdir();
 
