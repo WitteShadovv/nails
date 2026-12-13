@@ -40,7 +40,9 @@ pub type SyncJob = Box<dyn FnOnce() + Send>;
 pub enum Why {
     /// A special filesystem did not mount.
     Mount,
-    /// The command line is not the constant and output words (invariant 5).
+    /// The command line is not the constant and output words, its lockdown
+    /// word does not fit the init, or a clone's kernel is not in lockdown
+    /// (invariant 5).
     Cmdline,
     /// `/nails.conf` is missing or malformed.
     Conf,

@@ -1,0 +1,94 @@
+// SPDX-FileCopyrightText: 2025-2026 WitteShadovv
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+use super::*;
+use nails_enter::kernel::open_root;
+use std::os::fd::AsFd;
+use std::path::Path;
+
+const R: &str = "7.3.8-arch1-1";
+const ON: &str =
+    "CONFIG_SECURITY=y\nCONFIG_SECURITY_LOCKDOWN_LSM=y\nCONFIG_SECURITY_LOCKDOWN_LSM_EARLY=y\n";
+const OFF: &str = "CONFIG_SECURITY=y\n# CONFIG_SECURITY_LOCKDOWN_LSM is not set\n";
+
+fn kernel() -> Kernel {
+    let image = tempfile::tempfile().expect("a file");
+    Kernel { image, release: R.into(), modules: format!("usr/lib/modules/{R}") }
+}
+
+fn put(dir: &Path, path: &str, text: &str) {
+    let at = dir.join(path);
+    std::fs::create_dir_all(at.parent().expect("a parent")).expect("mkdir");
+    std::fs::write(at, text).expect("write");
+}
+
+fn checked(dir: &Path) -> Result<(), &'static str> {
+    let root = open_root(dir).expect("the root");
+    // Under a deadline: a FIFO must refuse at once, not hold the check.
+    let (done, result) = std::sync::mpsc::channel();
+    std::thread::spawn(move || done.send(check(root.as_fd(), &kernel()).map_err(|r| r.id)));
+    result.recv_timeout(std::time::Duration::from_secs(10)).expect("it ended in time")
+}
+
+/// Built in, and started: early, or listed in `CONFIG_LSM` (the hidden
+/// command line carries no `lsm=` word).
+#[test]
+fn only_a_built_in_and_started_module_counts() {
+    assert!(has_lockdown_lsm(ON));
+    let listed = "CONFIG_SECURITY_LOCKDOWN_LSM=y\nCONFIG_LSM=\"landlock,lockdown,yama\"\n";
+    assert!(has_lockdown_lsm(listed));
+    assert!(has_lockdown_lsm(&listed.replace('\n', "\r\n")));
+    for text in [
+        OFF,
+        "",
+        "CONFIG_SECURITY_LOCKDOWN_LSM=y\n",
+        "CONFIG_SECURITY_LOCKDOWN_LSM=y\nCONFIG_LSM=\"landlock,yama,bpf\"\n",
+        "CONFIG_SECURITY_LOCKDOWN_LSM=y\nCONFIG_LSM=\"nolockdown\"\n",
+        "CONFIG_SECURITY_LOCKDOWN_LSM=m\nCONFIG_SECURITY_LOCKDOWN_LSM_EARLY=y\n",
+        "CONFIG_SECURITY_LOCKDOWN_LSM_EARLY=y\n",
+        "# CONFIG_SECURITY_LOCKDOWN_LSM=y\nCONFIG_SECURITY_LOCKDOWN_LSM_EARLY=y\n",
+    ] {
+        assert!(!has_lockdown_lsm(text), "{text}");
+    }
+}
+
+/// The first configuration found decides, for and against; a volume with
+/// none passes (nails-init checks the mode in the session).
+#[test]
+fn the_first_configuration_decides_and_none_passes() {
+    for path in config_paths(R) {
+        let dir = tempfile::tempdir().expect("a directory");
+        put(dir.path(), &path, ON);
+        assert_eq!(checked(dir.path()), Ok(()), "{path}");
+        let dir = tempfile::tempdir().expect("a directory");
+        put(dir.path(), &path, OFF);
+        assert_eq!(checked(dir.path()), Err("kernel-lockdown-lsm"), "{path}");
+    }
+    let dir = tempfile::tempdir().expect("a directory");
+    put(dir.path(), &format!("usr/lib/modules/{R}/config"), OFF);
+    put(dir.path(), &format!("boot/config-{R}"), ON);
+    assert_eq!(checked(dir.path()), Err("kernel-lockdown-lsm"));
+    let none = tempfile::tempdir().expect("a directory");
+    assert_eq!(checked(none.path()), Ok(()));
+}
+
+/// A configuration that cannot be read is not an absent one; a FIFO
+/// refuses at once instead of holding the entry.
+#[test]
+fn an_unreadable_configuration_refuses() {
+    let dir = tempfile::tempdir().expect("a directory");
+    std::fs::create_dir_all(dir.path().join(format!("usr/lib/modules/{R}/config"))).expect("mkdir");
+    put(dir.path(), &format!("boot/config-{R}"), ON);
+    assert_eq!(checked(dir.path()), Err("kernel-lockdown-lsm"));
+    let dir = tempfile::tempdir().expect("a directory");
+    let at = dir.path().join(format!("boot/config-{R}"));
+    std::fs::create_dir_all(at.parent().expect("a parent")).expect("mkdir");
+    std::os::unix::fs::symlink(format!("config-{R}"), &at).expect("a link to itself");
+    assert_eq!(checked(dir.path()), Err("kernel-lockdown-lsm"));
+    let dir = tempfile::tempdir().expect("a directory");
+    let at = dir.path().join(format!("boot/config-{R}"));
+    std::fs::create_dir_all(at.parent().expect("a parent")).expect("mkdir");
+    let mode = rustix::fs::Mode::from_raw_mode(0o600);
+    rustix::fs::mknodat(rustix::fs::CWD, &at, rustix::fs::FileType::Fifo, mode, 0).expect("fifo");
+    assert_eq!(checked(dir.path()), Err("kernel-lockdown-lsm"));
+}
