@@ -19,13 +19,17 @@ The cell runs with ``-trace`` for those events and inbound traffic during
 the kexec, and fails unless the count is 0 and the window was seen; the
 control run (no unbind) shows writes, so the trace and the traffic are live.
 
-The control sends its frames only while the card's bus mastering is off
-(:func:`mastering`): from the decoy kernel's shutdown of the card to the next
-kernel's driver. A frame sent while the decoy's driver still ran would land
-in the old ring, and once the driver stopped refilling it, each such frame
-takes one of the ring's free descriptors; a shutdown slow enough to let the
-traffic take them all left the next kernel's bus mastering no descriptor to
-write a queued frame through, and the control showed no stale write.
+Both runs send their frames only while the card's bus mastering is off
+(:func:`mastering`): from the last write that turns it off (the decoy
+kernel's shutdown of the card in the control, the unbind in the entry) to
+the next kernel's driver. Each such frame waits in QEMU, and the first bus
+mastering writes it through whatever receive ring the card still holds.
+Ungated, a frame now and then (7 of 123 runs) reached the card in the few
+milliseconds after the decoy's driver had emptied its ring and before bus
+mastering went off, and the control then showed no stale write. Why that
+frame used up the ring is inferred, not traced: QEMU's e1000e skips a
+descriptor with no buffer without consuming the frame, so one frame can
+walk every emptied descriptor. No failing run was traced.
 """
 
 from __future__ import annotations

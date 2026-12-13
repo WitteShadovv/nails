@@ -26,7 +26,8 @@ decoy's boot and the test's setup) is never judged:
 A handover cell does the same with inbound traffic on the decoy's e1000e
 during the kexec and QEMU's trace of the card, whose stale receive writes
 must be none (:mod:`handover`); its control shows them, so the trace and the
-traffic are live.
+traffic are live. Both runs send the same gated traffic (:class:`Traffic`),
+and each fails when it sent no frame.
 
 A session cell does the same with the control's ``systemctl kexec`` and the
 entry's ``activate`` typed into an interactive login shell of an ssh login to
@@ -736,6 +737,19 @@ class Traffic:
         self.thread.join()
 
 
+def traffic_sent(run: str, sent: int, log: Callable[[str], None]) -> list[str]:
+    """The oracle line of the frames ``run``'s gated traffic sent, and its
+    failure when it sent none: a run with no frame in the span shows nothing
+    of the card."""
+    log(
+        f"{bitmaps.MARK}: flow: the {run}'s traffic sent {sent} frames while "
+        "the card's bus mastering was off"
+    )
+    if sent:
+        return []
+    return [f"the {run}'s traffic sent no frame while the card's bus mastering was off"]
+
+
 def _declined(machine: Any) -> list[str]:
     """Run the entry up to its question and answer no, in the decoy's own
     phase: it must stop there, with no kernel left loaded and the crash
@@ -979,15 +993,7 @@ def control(
         with Traffic(port, trace) as traffic:
             _at_hold(boot, verdict.STRICT_PHASE)
             seen = _wait_for_reset(trace)
-        machine.log(
-            f"kexec flow: the control's traffic sent {traffic.sent_off} frames "
-            "while the card's bus mastering was off"
-        )
-        if traffic.sent_off == 0:
-            failures.append(
-                "the control's traffic sent no frame while the card's bus "
-                "mastering was off"
-            )
+        failures += traffic_sent("control", traffic.sent_off, log)
     else:
         _at_hold(boot, verdict.STRICT_PHASE)
     if inputs.nvme and trace is not None:
@@ -1074,10 +1080,13 @@ def run(
                 f"(printf 'yes\\n' | {_scoped(ACTIVATE)}) </dev/null >/dev/ttyS0 2>&1 &"
             )
         if port is not None:
-            with Traffic(port):
+            # Gated as the control's: frames from the card's last bus
+            # mastering off, the unbind's, to the hidden kernel's driver.
+            with Traffic(port, trace) as traffic:
                 _at_hold(boot, verdict.STRICT_PHASE)
                 machine.connected = False
                 machine.connect()
+            failures += traffic_sent("entry", traffic.sent_off, log)
         else:
             _at_hold(boot, verdict.STRICT_PHASE)
             machine.connected = False
