@@ -62,6 +62,34 @@ class InputsTest(unittest.TestCase):
         )
 
 
+class HiddenNvmeTest(unittest.TestCase):
+    """A volume on an NVMe drive beside the cell's empty NVMe drive."""
+
+    def test_the_empty_drive_is_not_judged_by_a_trace_that_counts_both(self) -> None:
+        raw = dict(RaidDiskTest.RAW, nvme=True, hidden_bus="nvme", hidden_disk="/h")
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "inputs.json"
+            path.write_text(json.dumps(raw), encoding="utf-8")
+            inputs = Inputs.load(path)
+        self.assertFalse(inputs.traces_nvme())
+        command = flow.start_command(
+            inputs,
+            Path("/d"),
+            Path("/v"),
+            None,
+            None,
+            nvme_disk=Path("/w/n.qcow2"),
+            hidden_disk=Path("/w/h.qcow2"),
+        )
+        self.assertIn(f"nvme,drive={flow.HIDDEN},serial={flow.HIDDEN_SERIAL}", command)
+        self.assertIn(f"nvme,drive={flow.NVME}", command)
+        alone = dict(RaidDiskTest.RAW, nvme=True)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "inputs.json"
+            path.write_text(json.dumps(alone), encoding="utf-8")
+            self.assertTrue(Inputs.load(path).traces_nvme())
+
+
 if __name__ == "__main__":
     unittest.main()
 
