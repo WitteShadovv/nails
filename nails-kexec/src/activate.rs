@@ -8,7 +8,7 @@
 use crate::checks::{self, Facts};
 use crate::finish::{self, Ended, Machine};
 use crate::words::{self, MODPROBE_DIRS, SYSCTL_DIRS, SYSTEM_CONF_DIRS};
-use crate::{Cancel, Refusal, firmware, guard, journal, platform, report, volume};
+use crate::{Cancel, Refusal, firmware, guard, header, journal, platform, report, volume};
 use nails_core::preflight::InspectedShell;
 use nails_core::{RealFilesystem, RuntimeEnv, TargetUser};
 use nails_enter::guard::Seen;
@@ -481,7 +481,7 @@ fn check_drive(sys: &Sysfs, disk: nails_fence::sysfs::DevNum, root: &File) -> Re
         .map_err(|e| refused(format!("the drive did not answer: {e}")))?;
     let found = drive::parse_identify(&page)
         .ok_or_else(|| refused("the drive's answer does not read".into()))?;
-    let accepted = drive::accepted(&volume::settings(root.as_fd())?)?;
+    let accepted = drive::accepted(&header::without_accept(&volume::settings(root.as_fd())?))?;
     drive::check(Some(&found), &accepted)
 }
 
@@ -824,6 +824,8 @@ fn enter(origin: &Path, wanted: Option<&str>) -> Result<Ended, Refusal> {
     let stack = stack::read(&sys, table, volume.dev)?;
     let root = File::from(kernel::open_root(&volume.root).map_err(unreadable("the volume"))?);
     check_drive(&sys, stack.disk, &root)?;
+    let settings = volume::settings(root.as_fd())?;
+    header::check(&sys, stack.disk, stack.range.partition, &settings, close::read_first)?;
     attached::check(&sys, stack.disk)?;
     iommu::check(&sys.root, &sys.dir(stack.disk).map_err(unreadable("the disk's devices"))?)?;
     gpu::check(&sys.root)?;
