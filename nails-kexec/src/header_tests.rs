@@ -5,14 +5,20 @@ use super::*;
 use std::cell::RefCell;
 
 /// A fake sysfs with the disk `vda` (253:0) and its partition 2 (253:2)
-/// from sector 22,048.
+/// from sector 22,048, and a second disk `vdb` (253:16) whose partition 2
+/// (253:18) starts at sector 4,096.
 fn machine() -> (tempfile::TempDir, Sysfs) {
     let dir = tempfile::tempdir().expect("a directory");
     let root = dir.path();
     for sub in ["dev/block", "class/block"] {
         std::fs::create_dir_all(root.join(sub)).expect("mkdir");
     }
-    let nodes = [("pci0/vda", "253:0", None), ("pci0/vda/vda2", "253:2", Some((2, 22_048)))];
+    let nodes = [
+        ("pci0/vda", "253:0", None),
+        ("pci0/vda/vda2", "253:2", Some((2, 22_048))),
+        ("pci0/vdb", "253:16", None),
+        ("pci0/vdb/vdb2", "253:18", Some((2, 4_096))),
+    ];
     for (path, dev, partition) in nodes {
         let at = root.join("devices").join(path);
         std::fs::create_dir_all(&at).expect("mkdir");
@@ -87,6 +93,7 @@ fn the_settings_line_accepts_without_a_read() {
     let text = format!("# the operator's\n  {ACCEPT}  \n");
     check(&sys, disk(), 2, &text, |_, _| panic!("read")).expect("accepted");
     assert!(!accepted("accept-visible-headers\n# accept-visible-header"));
+    assert!(!accepted("Accept-Visible-Header\n"));
 }
 
 #[test]
@@ -113,6 +120,32 @@ fn a_read_that_fails_or_a_partition_that_is_gone_refuses() {
 fn the_drive_reader_never_sees_the_accept_line() {
     let text = format!("# a comment\n{ACCEPT}\n  {ACCEPT}  \naccept-drive-log S1\n");
     assert_eq!(without_accept(&text), "# a comment\naccept-drive-log S1\n");
+    // Only a line that is the word alone goes: the drive reader judges the rest.
+    let mixed = format!("{ACCEPT} accept-drive-log S2\n");
+    assert_eq!(without_accept(&mixed), mixed);
     let read = nails_enter::drive::accepted(&without_accept(&text)).expect("read");
     assert_eq!(read, ["S1"]);
+}
+
+#[test]
+fn the_partition_is_read_on_its_own_disk() {
+    let (_dir, sys) = machine();
+    let second = DevNum::parse("253:16").expect("a number");
+    for (disk, want) in [(disk(), ("/dev/vda", 22_048)), (second, ("/dev/vdb", 4_096))] {
+        let asked = RefCell::new(Vec::new());
+        check(&sys, disk, 2, "", |node, start| {
+            asked.borrow_mut().push((node.to_path_buf(), start));
+            Ok(vec![0x5a; 4096])
+        })
+        .expect("enters");
+        assert_eq!(*asked.borrow(), [(PathBuf::from(want.0), want.1)]);
+    }
+}
+
+#[test]
+fn a_short_read_refuses() {
+    let (_dir, sys) = machine();
+    let refused = check(&sys, disk(), 2, "", |_, _| Ok(b"LUKS".to_vec()));
+    assert_eq!(refused.expect_err("refused").id, "stack-unreadable");
+    check(&sys, disk(), 2, "", |_, _| Ok(vec![0x5a; 11])).expect("eleven bytes are enough");
 }
