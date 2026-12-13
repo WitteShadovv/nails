@@ -1,0 +1,447 @@
+// SPDX-FileCopyrightText: 2025-2026 WitteShadovv
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! What the lines of `nails-kexec activate` say, for the window's page.
+//!
+//! The program prints for a terminal. Three line shapes are its own:
+//!
+//! - a refusal, `<text> (<id>)`, with `<id>` one of the identifiers the rules
+//!   test pins (`nails-core/tests/core_crate_rules.rs`, `REFUSAL_IDS`);
+//! - a kept check, `<name>: refused: <message>` or `<name>: warning:
+//!   <message>`, which the line after it may follow with the remedy;
+//! - anything else is a note, shown as printed.
+//!
+//! The page shows each refusal with its identifier, its text and the remedy
+//! from [`remedy`]. An identifier the window does not know is shown as the
+//! raw line and marked unknown. None of this decides whether the entry
+//! passed: only the program's exit code does ([`passed`]). So a line that
+//! does not parse, or reads like success, can never turn a refusal into a
+//! pass.
+
+/// One line, read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Line {
+    /// A refusal with an identifier the window knows.
+    Refusal {
+        /// Its identifier.
+        id: String,
+        /// Its text, as printed.
+        text: String,
+        /// What to do about it.
+        remedy: &'static str,
+    },
+    /// A line shaped like a refusal whose identifier the window does not
+    /// know: the line as printed.
+    Unknown(String),
+    /// A kept check that refused or warned.
+    Check {
+        /// The check's name.
+        name: String,
+        /// Whether it refused (else it warned).
+        refused: bool,
+        /// Its message.
+        message: String,
+        /// Its remedy, from the line after it.
+        remedy: Option<String>,
+    },
+    /// Any other line, as printed.
+    Note(String),
+}
+
+/// Whether a run passed: its exit code is 0, and nothing else counts.
+#[must_use]
+pub fn passed(code: Option<i32>) -> bool {
+    code == Some(0)
+}
+
+/// The refusal identifiers and their remedies. Every identifier the rules
+/// test pins is here; a test fails when the two lists differ.
+pub const REMEDIES: &[(&str, &str)] = &[
+    (
+        "cancel",
+        "Nothing was loaded or no loaded kernel could be read. If an entry stopped halfway, use Emergency.",
+    ),
+    (
+        "cancelled",
+        "The entry was stopped. The volume is still open; start again when ready.",
+    ),
+    (
+        "clock",
+        "The hardware clock did not read or did not move as expected. Make sure nothing holds /dev/rtc0 and that no clock sync runs, then try again.",
+    ),
+    (
+        "close",
+        "The volume could not be closed. Close every program that uses it, then mount it again and try again.",
+    ),
+    (
+        "close-align",
+        "The volume's range on the disk is not aligned as the entry needs. Recreate the volume with aligned offsets.",
+    ),
+    (
+        "copy",
+        "The program could not run from a copy in memory. Start it from the volume itself, not through a link.",
+    ),
+    (
+        "crash-collector",
+        "A crash collector would keep a report on this system's disk. Turn it off and try again.",
+    ),
+    (
+        "crash-kernel",
+        "A crash kernel is loaded. Unload it and try again.",
+    ),
+    (
+        "crash-reporter",
+        "A crash reporter would keep a report on this system's disk. Turn it off and try again.",
+    ),
+    (
+        "crypt-cipher",
+        "The volume uses a cipher mode the entry refuses (LRW). Use a volume with another mode.",
+    ),
+    (
+        "crypt-feature",
+        "The volume uses a crypt feature the entry cannot carry. Open it without that feature.",
+    ),
+    (
+        "crypt-iv",
+        "The volume uses an IV mode the entry cannot carry. Use a volume with another mode.",
+    ),
+    (
+        "crypt-keyring",
+        "A crypt layer's key is in the kernel keyring. Open the volume with cryptsetup open --disable-keyring, or run the refresh named in the text in a terminal, then try again.",
+    ),
+    (
+        "deactivate",
+        "The power-off through systemd did not start. Use Emergency.",
+    ),
+    (
+        "disk-driver",
+        "The volume's disk needs a driver the entry cannot load. Use a disk on another controller.",
+    ),
+    (
+        "disk-tunnel",
+        "The volume's disk is reached through Thunderbolt or USB4. Plug it into a USB port on another controller.",
+    ),
+    (
+        "display-no-reset",
+        "This graphics chip cannot be brought back without a power cycle. The entry cannot run on this computer.",
+    ),
+    (
+        "display-nvidia-only",
+        "No connected display is on graphics other than NVIDIA. Set the firmware to hybrid or integrated graphics.",
+    ),
+    (
+        "drive",
+        "The drive's event log or a second NVMe drive stands in the way. See the text, then try again.",
+    ),
+    (
+        "drive-log",
+        "The drive keeps an event log the volume's settings do not accept. See the text.",
+    ),
+    (
+        "emergency",
+        "The immediate power-off did not happen. Switch the computer off by hand.",
+    ),
+    (
+        "end",
+        "A step after the close failed. The volume is closed: mount it again to try again.",
+    ),
+    (
+        "firmware-log",
+        "The firmware keeps an event log that dates every start. The entry cannot run on this computer.",
+    ),
+    (
+        "guard",
+        "The guard's power-off did not happen. Switch the computer off by hand.",
+    ),
+    (
+        "hardware-watchdog",
+        "A hardware watchdog is running or kept armed. Stop it and try again.",
+    ),
+    (
+        "init-build",
+        "The volume's system could not be built. See the text.",
+    ),
+    (
+        "init-install",
+        "The volume's system could not be installed. See the text.",
+    ),
+    (
+        "init-link-taken",
+        "Something is already at the volume's top under the name nails, which init makes its link. Keep the window's engine and nails-kexec in a folder of their own, such as <volume>/engine/, or move it aside, then install again.",
+    ),
+    (
+        "init-missing",
+        "nails-init is missing beside the program. Copy it onto the volume.",
+    ),
+    (
+        "init-namespace",
+        "Set up needs the computer's first namespace. Run it outside containers.",
+    ),
+    (
+        "init-option",
+        "The configuration turns on something the volume's system may not have. See the text.",
+    ),
+    (
+        "init-source",
+        "The configuration reference is not one set up takes. See the text.",
+    ),
+    (
+        "init-version",
+        "nails-init on the volume is not the version this program boots. Copy both from one build.",
+    ),
+    (
+        "init-write",
+        "Set up could not write to the volume. See the text.",
+    ),
+    (
+        "iommu-off",
+        "This system runs without a working IOMMU. Add intel_iommu=on (on AMD amd_iommu=force_isolation) to its kernel command line and turn on VT-d or the IOMMU in the firmware.",
+    ),
+    (
+        "kept-check",
+        "One or more checks of this system refused. Fix each one listed above, then check again.",
+    ),
+    (
+        "kernel-header",
+        "The volume's kernel could not be read as a kernel. Reinstall it.",
+    ),
+    (
+        "kernel-hook",
+        "The volume's power-off hook is not the nails-init this entry boots. Set the volume up again.",
+    ),
+    (
+        "kernel-init",
+        "The volume's system has no init the entry can start. Set the volume up again.",
+    ),
+    (
+        "kernel-lockdown",
+        "Kernel lockdown stands in the way. See the text.",
+    ),
+    (
+        "kernel-modules",
+        "The volume's kernel lacks modules the entry needs. See the text.",
+    ),
+    (
+        "kernel-none",
+        "No kernel was found on the volume. Set the volume up again.",
+    ),
+    (
+        "kernel-release",
+        "The kernel release asked for is not on the volume, or there is more than one to choose from. Name one that is there.",
+    ),
+    (
+        "kernel-storage",
+        "The volume's kernel cannot drive the volume's disk. See the text.",
+    ),
+    (
+        "kernel-unreadable",
+        "The volume's kernel could not be read. See the text.",
+    ),
+    (
+        "kexec-disabled",
+        "Loading a kernel is turned off on this system. The text names where.",
+    ),
+    (
+        "kexec-limit",
+        "A kexec load limit is set on this system. Remove it and restart.",
+    ),
+    ("kexec-load", "The kernel did not load. See the text."),
+    (
+        "kexec-loaded",
+        "A kernel is already loaded. Use Cancel Loaded Kernel, which powers off.",
+    ),
+    (
+        "kexec-target",
+        "systemd's kexec units are masked or missing. Unmask kexec.target and systemd-kexec.service.",
+    ),
+    (
+        "kexec-unload",
+        "The loaded kernel did not unload. Switch the computer off by hand.",
+    ),
+    (
+        "load-kexec",
+        "Something on this system loads its own kernel at shutdown. Turn it off and try again.",
+    ),
+    (
+        "memory",
+        "The program could not lock its memory. See the text.",
+    ),
+    (
+        "module-missing",
+        "A module the entry needs is missing from the volume's kernel. See the text.",
+    ),
+    (
+        "module-name",
+        "A module name could not be read. See the text.",
+    ),
+    (
+        "module-unreadable",
+        "A module could not be read. See the text.",
+    ),
+    (
+        "not-confirmed",
+        "The entry was not confirmed. The volume is still open.",
+    ),
+    (
+        "nvme-other",
+        "Another NVMe drive stands beside the volume's. See the text.",
+    ),
+    (
+        "pid-namespace",
+        "The program runs in a container or another process namespace. Run it from the computer itself.",
+    ),
+    (
+        "platform",
+        "This system could not be identified. See the text.",
+    ),
+    (
+        "root",
+        "The program must run as root. Start the window with sudo.",
+    ),
+    (
+        "selinux",
+        "The SELinux setup stands in the way. See the text.",
+    ),
+    (
+        "settings-line",
+        "A settings file has a line the entry cannot read. See the text.",
+    ),
+    (
+        "settings-unreadable",
+        "A settings file could not be read. See the text.",
+    ),
+    (
+        "shutdown-blockers",
+        "A program blocks the shutdown. Close it and try again.",
+    ),
+    (
+        "shutdown-under-way",
+        "A shutdown or sleep is already under way. Wait for it, then try again.",
+    ),
+    (
+        "signals",
+        "The program could not set its signals. See the text.",
+    ),
+    (
+        "stack-disk",
+        "The volume's disk could not be told. See the text.",
+    ),
+    (
+        "stack-not-crypt",
+        "The volume is not dm-crypt over a partition or a whole disk. Use such a volume.",
+    ),
+    (
+        "stack-unreadable",
+        "The volume's crypt stack could not be read. See the text.",
+    ),
+    (
+        "storage-attached",
+        "A disk that can be unplugged holds media. Unplug it, or eject the disc or virtual CD, then try again.",
+    ),
+    (
+        "storage-unreadable",
+        "The attached disks could not be read. See the text.",
+    ),
+    (
+        "tools",
+        "busctl or systemctl was not found in the system's directories.",
+    ),
+    (
+        "unit",
+        "The window runs in a unit that stops when the terminal closes. Start it with systemd-run --scope sudo nails gui, or from a console or ssh login.",
+    ),
+    (
+        "unreadable",
+        "Something the checks need could not be read. See the text: a check that cannot read refuses.",
+    ),
+    (
+        "vmd",
+        "The disk sits behind Intel VMD. Turn VMD off in the firmware.",
+    ),
+    (
+        "volume-mount",
+        "The program does not run from the mounted volume. Mount the volume and start the window from it.",
+    ),
+    ("watchdog", "A watchdog stands in the way. See the text."),
+];
+
+/// The remedy of the refusal `id`, when the window knows it.
+#[must_use]
+pub fn remedy(id: &str) -> Option<&'static str> {
+    REMEDIES
+        .iter()
+        .find(|(known, _)| *known == id)
+        .map(|(_, remedy)| *remedy)
+}
+
+/// The identifier at the end of `line`, `<text> (<id>)`, with the text.
+fn refusal_parts(line: &str) -> Option<(&str, &str)> {
+    let rest = line.strip_suffix(')')?;
+    let open = rest.rfind(" (")?;
+    let id = rest.get(open + 2..)?;
+    let shaped = !id.is_empty()
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-');
+    shaped.then(|| (rest.get(..open).unwrap_or_default(), id))
+}
+
+/// A kept check's line: its name, whether it refused, and its message.
+fn check_parts(line: &str) -> Option<(&str, bool, &str)> {
+    let (name, rest) = line.split_once(": ")?;
+    let named = !name.is_empty()
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-');
+    if !named {
+        return None;
+    }
+    if let Some(message) = rest.strip_prefix("refused: ") {
+        return Some((name, true, message));
+    }
+    rest.strip_prefix("warning: ")
+        .map(|message| (name, false, message))
+}
+
+/// Read `lines`, in order. A kept check takes the line after it as its
+/// remedy when that line is no line of another shape.
+#[must_use]
+pub fn read(lines: &[String]) -> Vec<Line> {
+    let mut out: Vec<Line> = Vec::new();
+    for line in lines {
+        if let Some((name, refused, message)) = check_parts(line) {
+            out.push(Line::Check {
+                name: name.to_string(),
+                refused,
+                message: message.to_string(),
+                remedy: None,
+            });
+            continue;
+        }
+        if let Some((text, id)) = refusal_parts(line) {
+            out.push(match remedy(id) {
+                Some(remedy) => Line::Refusal {
+                    id: id.to_string(),
+                    text: text.to_string(),
+                    remedy,
+                },
+                None => Line::Unknown(line.clone()),
+            });
+            continue;
+        }
+        if let Some(Line::Check {
+            remedy: slot @ None,
+            ..
+        }) = out.last_mut()
+        {
+            *slot = Some(line.clone());
+            continue;
+        }
+        out.push(Line::Note(line.clone()));
+    }
+    out
+}
+
+#[cfg(test)]
+#[path = "kexec_lines_tests.rs"]
+mod tests;
