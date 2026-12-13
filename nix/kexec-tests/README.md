@@ -166,7 +166,7 @@ entry's time from `stopping` to the hold passes 15 s (`session.BOUND`).
 | kexec-flow-m1 | LTS | as F1 with a second decoy disk holding an md member (a one-disk RAID 1) and an LVM physical volume (`disks.nix`'s `raid`), which the decoy assembles and activates before both runs (the cell checks it): the hidden session writes nothing to that disk, judged by the window like every other drive |
 | kexec-flow-u1 | LTS | as F1 with the volume on a USB disk of its own (UAS), beside the flow disk: the volume is the layout's `whole` disk, the window allows writes on it alone, and every write to the flow disk counts |
 | kexec-flow-u2 | LTS | as U1 with the USB disk on Bulk-Only Transport (`usb-storage`) |
-| kexec-flow-a1 | LTS | as U1 with the volume on a SATA disk on AHCI |
+| kexec-flow-a1 | LTS | as U1 with the volume on a SATA disk on AHCI, and an empty SATA decoy disk on the controller's second port: QEMU's trace (`ide_bus_exec_cmd`, `py/nails_kexec/standby.py`) must show that both disks' last command of the entry is STANDBY IMMEDIATE (0xE0), so neither counts an unsafe shutdown, and the decoy disk takes no write |
 
 The power-off cell (`kexec-flow-p1`, marked `off` in `cells.json`) has no
 control, no hold, no hidden system and no cold boot: a root after a power-off

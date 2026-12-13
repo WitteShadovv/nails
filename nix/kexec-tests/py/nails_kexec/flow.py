@@ -83,7 +83,7 @@ from typing import Any
 
 from nails_e2e import blockwrites
 
-from . import bitmaps, expiry, handover, nvme, session, verdict
+from . import bitmaps, expiry, handover, nvme, session, standby, verdict
 from .layout import load as load_layout
 
 #: The hold the decoy's systemd-shutdown prints for a kexec, and the answer.
@@ -108,6 +108,9 @@ RAID = "raid0"
 HIDDEN = "hidden0"
 HIDDEN_SERIAL = "kexec-hidden"
 HIDDEN_LAYOUT = "whole"
+#: The drive id of a `standby` cell's empty SATA decoy disk, on the AHCI
+#: controller's second port beside the volume's disk.
+SATA_DECOY = "sata1"
 #: The QEMU devices of each bus a hidden disk can be on: a USB disk by its
 #: Bulk-Only Transport or by UAS, and a SATA disk on AHCI.
 HIDDEN_BUSES = {
@@ -209,6 +212,9 @@ class Inputs:
     #: and its image; "" for the volume on the flow disk.
     hidden_bus: str = ""
     hidden_disk: str = ""
+    #: Whether the cell has a SATA decoy disk beside a SATA volume, and
+    #: judges that both end the run on STANDBY IMMEDIATE (``standby.py``).
+    standby: bool = False
 
     def hidden(self) -> tuple[str, str]:
         """The hidden volume's drive id and layout disk."""
@@ -236,6 +242,7 @@ class Inputs:
             raid=str(raw.get("raid", "")),
             hidden_bus=str(raw.get("hidden_bus", "")),
             hidden_disk=str(raw.get("hidden_disk", "")),
+            standby=bool(raw.get("standby", False)),
         )
 
 
@@ -250,6 +257,7 @@ def start_command(
     crash: bool = False,
     raid_disk: Path | None = None,
     hidden_disk: Path | None = None,
+    sata_decoy: Path | None = None,
 ) -> str:
     """The QEMU command of one boot: OVMF with its own variable store, the
     flow disk on virtio-blk, an empty NVMe drive of the decoy when given, an
@@ -311,6 +319,13 @@ def start_command(
             f"file={hidden_disk},if=none,id={HIDDEN},format=qcow2,discard=unmap",
             *HIDDEN_BUSES[inputs.hidden_bus],
         ]
+    if sata_decoy is not None:
+        argv += [
+            "-drive",
+            f"file={sata_decoy},if=none,id={SATA_DECOY},format=qcow2,discard=unmap",
+            "-device",
+            f"ide-hd,bus=ahci.1,drive={SATA_DECOY},serial=decoy-sata",
+        ]
     if crash:
         argv += ["-action", "reboot=shutdown"]
     if paused:
@@ -321,6 +336,8 @@ def start_command(
         events: tuple[str, ...] = handover.EVENTS if inputs.traffic else ()
         if nvme_disk is not None:
             events += nvme.EVENTS
+        if sata_decoy is not None:
+            events += standby.EVENTS
         for event in events:
             argv += ["-trace", event]
     return shlex.join(argv)
@@ -338,6 +355,7 @@ class Boot:
     nvme_disk: Path | None = None
     raid_disk: Path | None = None
     hidden_disk: Path | None = None
+    sata_decoy: Path | None = None
 
 
 def _boot(
@@ -389,6 +407,14 @@ def _boot(
             check=True,
         )
         images.append(bitmaps.Image(HIDDEN, hidden_disk, "qcow2"))
+    sata_decoy = None
+    if inputs.standby:
+        sata_decoy = work / f"{name}-sata.qcow2"
+        subprocess.run(
+            [inputs.qemu_img, "create", "-q", "-f", "qcow2", str(sata_decoy), "64M"],
+            check=True,
+        )
+        images.append(bitmaps.Image(SATA_DECOY, sata_decoy, "qcow2"))
     window.prepare(images, first=verdict.DECOY_UP_PHASE)
     command = start_command(
         inputs,
@@ -400,13 +426,22 @@ def _boot(
         crash=crash,
         raid_disk=raid_disk,
         hidden_disk=hidden_disk,
+        sata_decoy=sata_decoy,
     )
     machine = create_machine(command, name=name)
     machine.start()
     qmp = bitmaps.DriverQmp(machine)
     window.start(qmp)
     return Boot(
-        disk, variables, window, machine, qmp, nvme_disk, raid_disk, hidden_disk
+        disk,
+        variables,
+        window,
+        machine,
+        qmp,
+        nvme_disk,
+        raid_disk,
+        hidden_disk,
+        sata_decoy,
     )
 
 
@@ -638,6 +673,8 @@ def _items(inputs: Inputs, boot: Boot, reads: bitmaps.Reads, work: Path) -> set[
         items.add("the NVMe drive")
     if reads.ranges.get((RAID, verdict.DECOY_DOWN_PHASE)):
         items.add("the md and LVM disk")
+    if reads.ranges.get((SATA_DECOY, verdict.DECOY_DOWN_PHASE)):
+        items.add("the SATA decoy disk")
     return items
 
 
@@ -874,7 +911,8 @@ def control(
     """The control run."""
     layout = load_layout(Path(inputs.layout))
     port = _free_port() if inputs.traffic else None
-    trace = work / "control.trace" if inputs.traffic or inputs.nvme else None
+    traced = inputs.traffic or inputs.nvme or inputs.standby
+    trace = work / "control.trace" if traced else None
     boot = _boot(create_machine, inputs, work, "control", log, port, trace)
     machine = boot.machine
     _open(machine, layout, inputs.stack, inputs)
@@ -956,7 +994,8 @@ def run(
         failures.append("the control's trace shows no stale receive write: not live")
     token = f"kexec-canary-{secrets.token_hex(16)}"
     port = _free_port() if inputs.traffic else None
-    trace = work / "entry.trace" if inputs.traffic or inputs.nvme else None
+    traced = inputs.traffic or inputs.nvme or inputs.standby
+    trace = work / "entry.trace" if traced else None
     boot = _boot(create_machine, inputs, work, "entry", log, port, trace)
     machine = boot.machine
     try:
@@ -1023,6 +1062,10 @@ def run(
         seen = handover.count(trace.read_text(errors="replace").splitlines())
         log(f"{said} the entry's handover: {seen}")
         failures += handover.judge(seen)
+    if trace is not None and inputs.standby:
+        last = standby.last_commands(trace.read_text(errors="replace").splitlines())
+        log(f"{said} the SATA disks' last commands: {last}")
+        failures += [f"the entry's SATA standby: {f}" for f in standby.judge(last, 2)]
     if trace is not None and inputs.nvme:
         after = nvme.count(trace.read_text(errors="replace").splitlines())
         log(f"{said} the entry's NVMe drive after the notification: {after}")
@@ -1534,6 +1577,8 @@ def _scan(
         drives.append((RAID, boot.raid_disk, "qcow2"))
     if boot.hidden_disk is not None:
         drives.append((HIDDEN, boot.hidden_disk, "qcow2"))
+    if boot.sata_decoy is not None:
+        drives.append((SATA_DECOY, boot.sata_decoy, "qcow2"))
     for drive, path, fmt in drives:
         subprocess.run(
             [
