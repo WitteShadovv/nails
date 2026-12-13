@@ -424,7 +424,9 @@ does nothing.
   makes it before the policy is loaded. The entry starts the copy's systemd
   without an initrd, so systemd makes the socket after the load, with
   journald's label. The cells accept exactly these two denials; any other,
-  or the same one from another service, fails them.
+  or the same one from another service, fails them. The probe looks once,
+  when the system is up: denials at shutdown, where the power-off hook
+  runs, are not looked at.
 - `nails-kexec/tests/boot_mounts.rs`: how `activate` reads the decoy's `/boot`
   under lockdown on real mounts (kernel lane), and an idle autofs that must not
   fire (real root, CI's `privileged-mounts` job).

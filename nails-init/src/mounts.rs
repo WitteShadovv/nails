@@ -24,8 +24,11 @@ pub const NAILS: &str = "/run/nails";
 /// it relabels `/run` itself but not the filesystems mounted below it, so
 /// the ramfs `/run/keys` would keep the label every file of a RAM
 /// filesystem gets before a policy is loaded (`tmpfs_t`, not the policy's
-/// `var_run_t`). A system without SELinux never reads the file; it stays in
-/// `/run`, which is RAM.
+/// `var_run_t`). Only `/run/keys` is asked for: it is the hidden system's
+/// own directory, where its services keep keys. [`NAILS`] is nails-init's,
+/// mode 0700, used by nails-init alone (also at power-off, unconfined), so
+/// its pre-policy label matters to no service. A system without SELinux
+/// never reads the file; it stays in `/run`, which is RAM.
 pub const RELABEL: (&str, &str) = ("/run/systemd/relabel-extra.d/nails.relabel", "/run/keys\n");
 
 /// The filesystems that move into the hidden root, in this order.
