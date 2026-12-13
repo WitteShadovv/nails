@@ -11,12 +11,14 @@
 //! order:
 //! 1. refusals: no access-time-free namespace, a volume that is not
 //!    dm-crypt or not empty, a swap on a disk (the `swap` check `activate`
-//!    makes: the password must not be paged out), a package manager at work (a lock of dpkg's or
-//!    rpm's held, asked of the kernel; pacman's lock file there) or a pending
-//!    offline update (`/system-update`, `/etc/system-update`), an automount
-//!    point anywhere the copy would read;
+//!    makes: the password must not be paged out), an automount point
+//!    anywhere the copy would read;
 //! 2. the copy: a walk lists every entry ([`walk`]: no automount point is
-//!    entered, another file system is not), and the decoy's GNU tar reads
+//!    entered, another file system is not); then a package manager at work
+//!    (a lock of dpkg's or rpm's held, asked of the kernel; pacman's lock
+//!    file there) or a pending offline update (`/system-update`,
+//!    `/etc/system-update`) refuses ([`check_idle`], whose paths' directories
+//!    are looked at as the walk looks); and the decoy's GNU tar reads
 //!    exactly those, without recursion, and writes them into
 //!    the volume, both in a mount namespace whose mounts keep no access time
 //!    ([`spawn_without_access_times`]), with RD31's flags (`--xattrs
@@ -811,11 +813,21 @@ fn set_passwords(root: &Path, names: &[String], password: &Clear) -> io::Result<
 
 /// Refuse while a package manager is at work or an update is pending on
 /// the system at `root` (`/`): no file of [`LOCKS`] locked, none of
-/// [`MARKERS`] there.
-fn check_idle(root: &Path) -> Result<(), Refusal> {
+/// [`MARKERS`] there. A directory on the way to one that is an idle
+/// automount point refuses, unmounted ([`way_in`]).
+pub fn check_idle(root: &Path) -> Result<(), Refusal> {
     let at = |path: &str| root.join(path.trim_start_matches('/'));
-    check_idle_in(&LOCKS.map(|(path, text)| (at(path), text)))?;
+    let mut locks = Vec::new();
+    for (path, text) in LOCKS {
+        if way_in(root, path)? {
+            locks.push((at(path), text));
+        }
+    }
+    check_idle_in(&locks)?;
     for (path, text) in MARKERS {
+        if !way_in(root, path)? {
+            continue;
+        }
         match look(&at(path), false) {
             Err(e) if e.kind() == io::ErrorKind::NotFound => {}
             Ok(_) => return Err(Refusal::new("clone-busy", text)),
@@ -823,6 +835,31 @@ fn check_idle(root: &Path) -> Result<(), Refusal> {
         }
     }
     Ok(())
+}
+
+/// Whether every directory on the way to `path` below `root` is there
+/// (`false` when one is missing, and so is `path`), each looked at
+/// without mounting it: an idle automount point among them refuses, since
+/// opening `path` would mount it.
+pub fn way_in(root: &Path, path: &str) -> Result<bool, Refusal> {
+    let mut dir = root.to_path_buf();
+    let mut parts: Vec<&str> = path.trim_start_matches('/').split('/').collect();
+    parts.pop(); // the file itself
+    for part in parts {
+        dir.push(part);
+        match look(&dir, false) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(false),
+            Err(e) => return Err(refused("clone-busy")(e)),
+            Ok(seen) if !seen.dir || !automount(&dir).map_err(refused("clone-busy"))? => {}
+            Ok(_) => {
+                let shown = dir.strip_prefix(root).unwrap_or(&dir).display();
+                let text =
+                    format!("/{shown} is an idle automount point: mount it, then run this again");
+                return Err(Refusal::new("clone-source", text));
+            }
+        }
+    }
+    Ok(true)
 }
 
 /// Refuse unless no file of `paths` is locked by another open file, saying
@@ -902,7 +939,6 @@ pub fn init(origin: &Path, with: &[String]) -> Result<(), Refusal> {
     // A disk swap could take the pages that hold the new password (here and
     // in chpasswd): refused as activate refuses it, before anything is written.
     crate::checks::swap_on(&nails_core::RealFilesystem)?;
-    check_idle(Path::new("/"))?;
     let init = crate::volume::init_beside(origin)?;
     let tar = TAR;
     let list = |path: &str| listing(path).map_err(refused("clone-copy"));
@@ -911,6 +947,9 @@ pub fn init(origin: &Path, with: &[String]) -> Result<(), Refusal> {
     check_source(Path::new("/"), &release, &plan)?;
     say("copying this system onto the volume");
     let list = walk(Path::new("/"), &plan).map_err(refused("clone-source"))?;
+    // After the walk, which refuses an automount point the copy would read;
+    // the busy check looks at its own paths' directories the same way.
+    check_idle(Path::new("/"))?;
     copy(tar, &list, Path::new("/"), &root).map_err(refused("clone-copy"))?;
     let read = |path: &str| std::fs::read_to_string(root.join(path)).map_err(refused("clone-copy"));
     let accounts = accounts(&read("etc/passwd")?);
