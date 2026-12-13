@@ -30,6 +30,7 @@ pub(crate) fn fixture() -> Conf {
         ]),
         providers: strings(&["/lib/modules/nvme-auth.ko", "/lib/modules/nvme-core.ko"]),
         noproviders: strings(&["mtd", "rpmb"]),
+        nobind: Vec::new(),
     }
 }
 
@@ -497,6 +498,7 @@ fn from_view(view: View) -> Conf {
         modules,
         providers,
         noproviders,
+        nobind: Vec::new(),
     }
 }
 
@@ -616,4 +618,34 @@ fn separator() -> impl Strategy<Value = &'static str> {
         1 => Just("  "),
         1 => Just("\u{a0}"),
     ]
+}
+
+#[test]
+fn nobind_lines_come_last_and_read_back() {
+    let mut conf = fixture();
+    conf.nobind = vec!["0000:00:05.0 1b36:0010".to_string(), "0000:00:06.0 1b36:0010".to_string()];
+    let bytes = write(&conf).expect("written");
+    let text = String::from_utf8(bytes.expose().to_vec()).expect("text");
+    let tail: Vec<&str> = text.lines().rev().skip(1).take(3).collect();
+    assert_eq!(
+        tail,
+        ["nobind 0000:00:06.0 1b36:0010", "nobind 0000:00:05.0 1b36:0010", "noprovider rpmb"]
+    );
+    assert_eq!(parse(bytes.expose()).expect("parsed").nobind, conf.nobind);
+}
+
+#[test]
+fn a_nobind_line_out_of_place_is_refused() {
+    let mut conf = fixture();
+    conf.nobind = vec!["0000:00:05.0 1b36:0010".to_string()];
+    let bytes = write(&conf).expect("written");
+    let text = String::from_utf8(bytes.expose().to_vec()).expect("text");
+    let moved = text.replacen("nobind 0000:00:05.0 1b36:0010\n", "", 1).replacen(
+        "noprovider mtd\n",
+        "nobind 0000:00:05.0 1b36:0010\nnoprovider mtd\n",
+        1,
+    );
+    let body = moved.rsplit_once("end ").expect("an end line").0;
+    let moved = format!("{body}end {}\n", body.len());
+    assert!(parse(moved.as_bytes()).is_err());
 }

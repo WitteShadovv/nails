@@ -22,6 +22,7 @@ fn the_storage_form_is_the_one_nails_init_reads() {
             modules: names.iter().map(|name| format!("/lib/modules/{name}.ko.xz")).collect(),
             providers: Vec::new(),
             noproviders: Vec::new(),
+            nobind: Vec::new(),
         };
         assert_eq!(storage(&names), nails_init::modules::storage(&conf), "{names:?}");
     }
@@ -635,7 +636,7 @@ fn the_configuration_equals_the_harness_golden_file_for_the_same_inputs() {
     let inputs = std::fs::read_to_string(format!("{FIXTURES}/entry-inputs.txt")).expect("inputs");
     let (mut session, mut disk, mut table, mut first) = ([0; 16], Vec::new(), "", Vec::new());
     let mut rtc = 0;
-    let mut lists: [Vec<String>; 4] = Default::default();
+    let mut lists: [Vec<String>; 5] = Default::default();
     for line in inputs.lines().filter(|line| !line.is_empty() && !line.starts_with('#')) {
         let (key, value) = line.split_once(' ').expect("a key and a value");
         match key {
@@ -650,6 +651,7 @@ fn the_configuration_equals_the_harness_golden_file_for_the_same_inputs() {
             "module" => lists[1].push(value.into()),
             "provider" => lists[2].push(value.into()),
             "noprovider" => lists[3].push(value.into()),
+            "nobind" => lists[4].push(value.into()),
             _ => panic!("an unknown input line: {key}"),
         }
     }
@@ -1072,4 +1074,68 @@ fn the_clone_lockdown_check_runs_before_the_question_and_the_close() {
     let compose = &source[at("nails_fence::cmdline::compose(")..];
     let compose = &compose[..compose.find(");").expect("its end")];
     assert!(compose.ends_with("&start,\n    "), "{compose:?}");
+}
+
+/// A `/sys/class/nvme` of controllers `(name, PCI address, vendor, device)`.
+fn nvme_class(controllers: &[(&str, &str, &str, &str)]) -> tempfile::TempDir {
+    let dir = tempfile::tempdir().expect("a directory");
+    let class = dir.path().join("class/nvme");
+    std::fs::create_dir_all(&class).expect("mkdir");
+    for (name, address, vendor, device) in controllers {
+        let function = dir.path().join("devices/pci0000:00").join(address);
+        std::fs::create_dir_all(function.join(name)).expect("mkdir");
+        std::fs::write(function.join("vendor"), format!("{vendor}\n")).expect("write");
+        std::fs::write(function.join("device"), format!("{device}\n")).expect("write");
+        std::fs::create_dir_all(class.join(name)).expect("mkdir");
+        std::os::unix::fs::symlink(&function, class.join(name).join("device")).expect("link");
+    }
+    dir
+}
+
+#[test]
+fn every_other_nvme_controller_becomes_a_nobind_line() {
+    let dir = nvme_class(&[
+        ("nvme0", "0000:00:04.0", "0x1b36", "0x0010"),
+        ("nvme1", "0000:00:05.0", "0x1b36", "0x0010"),
+        ("nvme2", "0000:03:00.0", "0x144d", "0xa808"),
+    ]);
+    let class = dir.path().join("class/nvme");
+    assert_eq!(
+        others(&class, "nvme0").expect("read"),
+        ["0000:00:05.0 1b36:0010", "0000:03:00.0 144d:a808"]
+    );
+    let alone = nvme_class(&[("nvme0", "0000:00:04.0", "0x1b36", "0x0010")]);
+    assert!(others(&alone.path().join("class/nvme"), "nvme0").expect("read").is_empty());
+}
+
+#[test]
+fn an_nvme_controller_that_cannot_be_kept_unbound_refuses() {
+    // Two controllers on one PCI function: keeping one from its driver
+    // keeps both.
+    let dir = nvme_class(&[("nvme0", "0000:00:04.0", "0x1b36", "0x0010")]);
+    let class = dir.path().join("class/nvme");
+    std::fs::create_dir_all(class.join("nvme1")).expect("mkdir");
+    let function = dir.path().join("devices/pci0000:00/0000:00:04.0");
+    std::os::unix::fs::symlink(&function, class.join("nvme1/device")).expect("link");
+    assert_eq!(others(&class, "nvme0").expect_err("refused").id, "nvme-other");
+    // A controller that is no PCI function (a fabrics one).
+    let dir = nvme_class(&[("nvme0", "0000:00:04.0", "0x1b36", "0x0010")]);
+    let class = dir.path().join("class/nvme");
+    let fabrics = dir.path().join("devices/virtual/nvme-fabrics/ctl");
+    std::fs::create_dir_all(&fabrics).expect("mkdir");
+    std::fs::create_dir_all(class.join("nvme1")).expect("mkdir");
+    std::os::unix::fs::symlink(&fabrics, class.join("nvme1/device")).expect("link");
+    assert_eq!(others(&class, "nvme0").expect_err("refused").id, "nvme-other");
+    // A vendor that does not read, a device link that is gone, no class.
+    let dir = nvme_class(&[
+        ("nvme0", "0000:00:04.0", "0x1b36", "0x0010"),
+        ("nvme1", "0000:00:05.0", "0x1b36", "0x0010"),
+    ]);
+    let class = dir.path().join("class/nvme");
+    std::fs::remove_file(dir.path().join("devices/pci0000:00/0000:00:05.0/vendor")).expect("rm");
+    assert_eq!(others(&class, "nvme0").expect_err("refused").id, "nvme-other");
+    std::fs::remove_file(class.join("nvme1/device")).expect("rm");
+    assert_eq!(others(&class, "nvme0").expect_err("refused").id, "nvme-other");
+    let none = tempfile::tempdir().expect("a directory");
+    assert_eq!(others(&none.path().join("class/nvme"), "nvme0").expect_err("no").id, "nvme-other");
 }
