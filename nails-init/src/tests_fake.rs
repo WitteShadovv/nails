@@ -484,6 +484,7 @@ pub(crate) fn conf() -> Conf {
         modules: strings(&["/lib/modules/virtio_blk.ko", "/lib/modules/dm-mod.ko"]),
         providers: strings(&["/lib/modules/nvme-core.ko"]),
         noproviders: Vec::new(),
+        nobind: Vec::new(),
     }
 }
 

@@ -115,6 +115,9 @@ class Conf:
     modules: tuple[str, ...] = ()
     providers: tuple[str, ...] = ()
     noproviders: tuple[str, ...] = ()
+    #: The PCI functions nails-init keeps from every driver, each as
+    #: ``<address> <vendor>:<device>``.
+    nobind: tuple[str, ...] = ()
 
 
 def _path(text: str) -> str:
@@ -165,6 +168,7 @@ def write(conf: Conf) -> bytes:
     lines += [f"module {_path(m)}" for m in conf.modules]
     lines += [f"provider {_path(p)}" for p in conf.providers]
     lines += [f"noprovider {n}" for n in conf.noproviders]
+    lines += [f"nobind {n}" for n in conf.nobind]
     body = "".join(f"{line}\n" for line in lines).encode()
     return body + f"end {len(body)}\n".encode()
 
@@ -292,6 +296,7 @@ def from_spec(spec: dict[str, Any]) -> Conf:
         modules=_strings(spec.get("modules")),
         providers=_strings(spec.get("providers")),
         noproviders=_strings(spec.get("noproviders")),
+        nobind=_strings(spec.get("nobind")),
     )
 
 
