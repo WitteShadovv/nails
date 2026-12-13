@@ -38,6 +38,17 @@ let
           expiry = flow.expiry or false;
           nvme = flow.nvme or false;
           raid = if flow.raid or false then "${disks.raid}/raid.qcow2" else "";
+          hidden_bus = flow.hidden_bus or "";
+          hidden_disk =
+            if flow ? hidden_bus then
+              "${
+                disks.disk {
+                  name = "whole";
+                  inherit (flow) stack kernel;
+                }
+              }/disk.qcow2"
+            else
+              "";
           ssh_key = "${decoy.sshKey}";
           tools = {
             debugfs = "${pkgs.e2fsprogs}/bin/debugfs";

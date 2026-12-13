@@ -164,6 +164,9 @@ entry's time from `stopping` to the hold passes 15 s (`session.BOUND`).
 | kexec-flow-v1 | LTS | as F1 with a VeraCrypt hidden volume (a Serpent-AES cascade inside an AES outer volume), opened by `cryptsetup open --type tcrypt --veracrypt --tcrypt-hidden`: two crypt layers, the bottom one past the outer volume's data |
 | kexec-flow-v2 | LTS | as F1 with a VeraCrypt volume whose header key comes from Argon2id, opened and closed by VeraCrypt's own tool with the kernel's dm-crypt (`veracrypt --mount`, the mapping `veracrypt1`) |
 | kexec-flow-m1 | LTS | as F1 with a second decoy disk holding an md member (a one-disk RAID 1) and an LVM physical volume (`disks.nix`'s `raid`), which the decoy assembles and activates before both runs (the cell checks it): the hidden session writes nothing to that disk, judged by the window like every other drive |
+| kexec-flow-u1 | LTS | as F1 with the volume on a USB disk of its own (UAS), beside the flow disk: the volume is the layout's `whole` disk, the window allows writes on it alone, and every write to the flow disk counts |
+| kexec-flow-u2 | LTS | as U1 with the USB disk on Bulk-Only Transport (`usb-storage`) |
+| kexec-flow-a1 | LTS | as U1 with the volume on a SATA disk on AHCI |
 
 The power-off cell (`kexec-flow-p1`, marked `off` in `cells.json`) has no
 control, no hold, no hidden system and no cold boot: a root after a power-off
