@@ -332,14 +332,48 @@ def _hidden_partition(layout: Any) -> str:
     return f"/dev/disk/by-partuuid/4b455843-0000-4000-8000-00000000000{number}"
 
 
-def _open(machine: Any, layout: Any) -> None:
+#: VeraCrypt's own tool, as its stacks' cells open and close the volume.
+VERACRYPT = "veracrypt --text --non-interactive --keyfiles= --pim=0"
+
+
+def _mapping(stack: str) -> str:
+    """The device-mapper name of the volume's top layer under ``stack``."""
+    return "veracrypt1" if stack.startswith("veracrypt") else "volume"
+
+
+def _open(machine: Any, layout: Any, stack: str = "luks2") -> None:
+    """Unlock and mount the volume as an operator would: VeraCrypt's own
+    tool for its stacks (with dmsetup where it looks, in ``/sbin``),
+    cryptsetup's tcrypt type for a VeraCrypt hidden volume, else a LUKS or
+    plain open with the key out of the kernel keyring."""
     machine.wait_for_unit("multi-user.target")
+    part = _hidden_partition(layout)
+    if stack.startswith("veracrypt"):
+        opened = [
+            'mkdir -p /sbin && ln -sf "$(command -v dmsetup)" /sbin/dmsetup',
+            f"{VERACRYPT} --filesystem=none --protect-hidden=no --hash=argon2 "
+            f"--password={PASSPHRASE} --mount {part} --slot=1",
+        ]
+    elif stack.startswith("tcrypt"):
+        opened = [
+            f"printf %s {PASSPHRASE} | cryptsetup open --type tcrypt --veracrypt "
+            f"--tcrypt-hidden {part} volume"
+        ]
+    else:
+        opened = [
+            f"printf %s {PASSPHRASE} | cryptsetup open --disable-keyring --key-file - "
+            f"{part} volume"
+        ]
     machine.succeed(
-        f"printf %s {PASSPHRASE} | cryptsetup open --disable-keyring --key-file - "
-        f"{_hidden_partition(layout)} volume",
-        f"mkdir -p {MNT}",
-        f"mount /dev/mapper/volume {MNT}",
+        *opened, f"mkdir -p {MNT}", f"mount /dev/mapper/{_mapping(stack)} {MNT}"
     )
+
+
+def _close(stack: str) -> str:
+    """The command that closes the unmounted volume with the stock tools."""
+    if stack.startswith("veracrypt"):
+        return f"{VERACRYPT} --dismount"
+    return "cryptsetup close volume"
 
 
 def _detached(machine: Any, unit: str, command: str) -> None:
@@ -719,10 +753,10 @@ def control(
     trace = work / "control.trace" if inputs.traffic or inputs.nvme else None
     boot = _boot(create_machine, inputs, work, "control", log, port, trace)
     machine = boot.machine
-    _open(machine, layout)
+    _open(machine, layout, inputs.stack)
     machine.succeed(
         f"umount {MNT}",
-        "cryptsetup close volume",
+        _close(inputs.stack),
         "kexec -l /run/current-system/kernel --initrd=/run/current-system/initrd "
         '--append="$(cat /proc/cmdline)"',
     )
@@ -800,7 +834,7 @@ def run(
     boot = _boot(create_machine, inputs, work, "entry", log, port, trace)
     machine = boot.machine
     try:
-        _open(machine, layout)
+        _open(machine, layout, inputs.stack)
         machine.succeed(
             f"mkdir -p {MNT}/etc/nails",
             f"printf '# written by the harness\\n' > {MNT}/etc/nails/kexec.conf",
@@ -939,7 +973,7 @@ def _off_row(
     machine = boot.machine
     failures: list[str] = []
     try:
-        _open(machine, layout)
+        _open(machine, layout, inputs.stack)
         machine.succeed(
             f"mkdir -p {MNT}/etc/nails",
             f"printf '# written by the harness\\n' > {MNT}/etc/nails/kexec.conf",
@@ -1106,7 +1140,7 @@ def _expiry_row(
     machine = boot.machine
     failures: list[str] = []
     try:
-        _open(machine, layout)
+        _open(machine, layout, inputs.stack)
         machine.succeed(
             f"mkdir -p {MNT}/etc/nails",
             f"printf '# written by the harness\\n' > {MNT}/etc/nails/kexec.conf",
@@ -1253,7 +1287,7 @@ def _crash_row(
     machine = boot.machine
     failures: list[str] = []
     try:
-        _open(machine, layout)
+        _open(machine, layout, inputs.stack)
         machine.succeed(
             f"mkdir -p {MNT}/etc/nails",
             f"printf '# written by the harness\\n' > {MNT}/etc/nails/kexec.conf",

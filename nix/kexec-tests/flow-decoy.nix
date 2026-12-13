@@ -26,6 +26,15 @@ let
   # disks.nix's partition UUIDs: the root is the flow disk's partition 2.
   rootUuid = "4b455843-0000-4000-8000-000000000002";
   keys = import (nixpkgs + "/nixos/tests/ssh-keys.nix") pkgs;
+  # VeraCrypt's own tool opens the volume of the cells whose stack it made
+  # (unfree: allowed for this one package, in the test decoy alone).
+  inherit
+    (import pkgs.path {
+      inherit (pkgs.stdenv.hostPlatform) system;
+      config.allowUnfreePredicate = pkg: lib.getName pkg == "veracrypt";
+    })
+    veracrypt
+    ;
   hold = pkgs.writeShellScript "kexec-hold" ''
     [ "$1" = kexec ] || exit 0
     echo 'kexec-flow: held' > /dev/kmsg
@@ -96,6 +105,7 @@ let
         environment.systemPackages = [
           pkgs.cryptsetup
           pkgs.kexec-tools
+          veracrypt
           pkgs.openssh
         ];
         documentation.enable = false;
