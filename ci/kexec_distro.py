@@ -184,6 +184,10 @@ class VM:
             f"user,id=n0,hostfwd=tcp:127.0.0.1:{self.port}-:22",
             "-device",
             "virtio-net-pci,netdev=n0",
+            # An IOMMU, as activate refuses a decoy without one (iommu-off).
+            # Interrupt remapping stays off: with KVM it needs a split irqchip.
+            "-device",
+            "intel-iommu,intremap=off",
             "-drive",
             f"file={self.seed},if=none,id=cd,media=cdrom,readonly=on",
             "-device",
@@ -357,6 +361,19 @@ def cell(name: str, bins: Path, work: Path) -> None:
         "export DEBIAN_FRONTEND=noninteractive; apt-get -q update && "
         f"apt-get -q install -y {spec['packages']}",
         1800,
+    )
+    # The decoy's kernel turns the IOMMU on (activate refuses without one).
+    vm.must(
+        "set -e; mkdir -p /etc/default/grub.d; "
+        "echo 'GRUB_CMDLINE_LINUX=\"$GRUB_CMDLINE_LINUX intel_iommu=on\"' "
+        "> /etc/default/grub.d/50-iommu.cfg; update-grub"
+    )
+    vm.ssh("systemctl reboot", timeout=30)
+    time.sleep(20)
+    vm.wait_ssh(900)
+    vm.must(
+        "test -n \"$(ls -A /sys/class/iommu)\" "
+        "&& grep -qw intel_iommu=on /proc/cmdline"
     )
     # A decoy as NAILS asks for one: a journal in RAM only, no syslog daemon
     # (docs/decoy-requirements.md), set before the volume is made.
