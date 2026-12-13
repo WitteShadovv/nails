@@ -442,8 +442,13 @@ checks each one and writes `none` to its `driver_override`, so the hidden
 kernel binds no driver to it; a function that does not match or does not take
 the write stops the entry with a power-off. `activate` refuses (`nvme-other`) a
 controller that is no PCI function, two controllers on one function, or one
-whose details do not read. The other drives' power state is left as the
-firmware left it.
+whose details do not read. A drive behind a VMD controller refuses too: nails-init writes the
+overrides before the VMD driver makes its functions. The other drives' power
+state is left as the firmware left it. A function that changes between the
+entry and the kexec (a drive re-plugged, or two drives of one model that swap
+addresses) is not told apart by its vendor and device: then the volume's drive
+can be the one kept unbound, its disk is not found, and the session powers
+off.
 
 `activate` also refuses a decoy that runs without a working IOMMU (`iommu-off`):
 when `/sys/class/iommu` lists no unit, or when the IOMMU group of any PCI
