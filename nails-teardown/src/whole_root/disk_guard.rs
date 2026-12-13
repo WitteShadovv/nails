@@ -46,7 +46,7 @@ use crate::mountinfo::MountEntry;
 use crate::whole_root::plan::{Plan, PolicyMountKind};
 use std::collections::BTreeSet;
 use std::io::{self, Write};
-use std::os::unix::fs::{FileTypeExt, MetadataExt, OpenOptionsExt};
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 
 /// The rule directory below `/run`.
@@ -117,13 +117,15 @@ pub fn install_rule(run: &Path, binary: &Path) -> io::Result<PathBuf> {
 }
 
 /// The block device a path names, if it is one.
-// /dev and sysfs hold no automount points.
-#[allow(clippy::disallowed_methods)]
 pub(crate) fn block_device(path: &Path) -> Option<DevNum> {
-    let meta = std::fs::metadata(path).ok()?;
-    meta.file_type()
-        .is_block_device()
-        .then(|| DevNum::from_raw(meta.rdev()))
+    let meta = crate::nomount::look(path, true).ok()?;
+    (rustix::fs::FileType::from_raw_mode(meta.stx_mode.into()) == rustix::fs::FileType::BlockDevice)
+        .then(|| {
+            DevNum::from_raw(rustix::fs::makedev(
+                meta.stx_rdev_major,
+                meta.stx_rdev_minor,
+            ))
+        })
 }
 
 /// The device a mount reads from: its source when that is a block device
