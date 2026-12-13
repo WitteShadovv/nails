@@ -215,7 +215,13 @@ fn open(
             emergency.fire(finish);
         }),
     };
-    let model = Model::new(engine, waits_for_password).in_hidden_session(in_hidden_session);
+    let kexec = engine
+        .as_deref()
+        .and_then(std::path::Path::parent)
+        .is_some_and(|dir| dir.join("nails-kexec").is_file());
+    let model = Model::new(engine, waits_for_password)
+        .in_hidden_session(in_hidden_session)
+        .offering_kexec(kexec);
     let controller = Controller::new(&window, model, hooks);
     CONTROLLER.with(|slot| *slot.borrow_mut() = Some(controller));
     window.show()?;
