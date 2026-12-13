@@ -116,3 +116,40 @@ class RaidDiskTest(unittest.TestCase):
         )
         self.assertIn(f"file=/w/r.qcow2,if=none,id={flow.RAID}", with_raid)
         self.assertIn(f"virtio-blk-pci,drive={flow.RAID},serial=decoy-raid", with_raid)
+
+
+class HiddenBusTest(unittest.TestCase):
+    """A hidden disk on a bus of its own: attached, found and judged."""
+
+    def load(self, **extra: object) -> Inputs:
+        raw: dict[str, object] = dict(RaidDiskTest.RAW, **extra)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "inputs.json"
+            path.write_text(json.dumps(raw), encoding="utf-8")
+            return Inputs.load(path)
+
+    def test_the_volume_stays_on_the_flow_disk_by_default(self) -> None:
+        inputs = self.load()
+        self.assertEqual(inputs.hidden(), (flow.DISK, flow.DISK))
+        command = flow.start_command(inputs, Path("/d"), Path("/v"), None, None)
+        self.assertNotIn(flow.HIDDEN, command)
+
+    def test_each_bus_attaches_the_hidden_disk_with_its_serial(self) -> None:
+        devices = {"usb-bot": "usb-storage", "usb-uas": "usb-uas", "sata": "ahci"}
+        for bus, device in devices.items():
+            inputs = self.load(hidden_bus=bus, hidden_disk="/h.qcow2")
+            self.assertEqual(inputs.hidden(), (flow.HIDDEN, flow.HIDDEN_LAYOUT))
+            hidden = Path("/w/h.qcow2")
+            command = flow.start_command(
+                inputs, Path("/d"), Path("/v"), None, None, hidden_disk=hidden
+            )
+            with self.subTest(bus=bus):
+                self.assertIn(f"file=/w/h.qcow2,if=none,id={flow.HIDDEN}", command)
+                self.assertIn(device, command)
+                self.assertIn(f"serial={flow.HIDDEN_SERIAL}", command)
+
+    def test_the_hidden_disk_is_found_by_its_serial(self) -> None:
+        inputs = self.load(hidden_bus="sata", hidden_disk="/h.qcow2")
+        found = flow._hidden_partition(None, inputs)
+        self.assertIn("lsblk", found)
+        self.assertIn(f'$2=="{flow.HIDDEN_SERIAL}"', found)
