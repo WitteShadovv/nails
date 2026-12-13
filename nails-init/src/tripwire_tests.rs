@@ -445,3 +445,14 @@ fn a_ping_that_fails_with_pid_1_staying_systemd_alarms_after_the_hand_over_bound
     assert_eq!(watch(&w), Err(Alarm::Unread));
     assert_eq!(w.waits.get(), 2 + HAND_OVER);
 }
+
+#[test]
+fn a_session_past_the_hand_over_bound_with_pid_1_shutting_down_is_no_alarm() {
+    // systemd-shutdown's own sync can take longer than the bound.
+    let w = World::new(100, None);
+    w.refuse_from.set(2);
+    std::fs::create_dir_all(w.dir.path().join("proc/1")).unwrap();
+    std::fs::write(w.dir.path().join("proc/1/comm"), "systemd-shutdow\n").unwrap();
+    assert_eq!(watch(&w), Ok(()));
+    assert_eq!(w.waits.get(), 100);
+}
