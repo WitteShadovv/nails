@@ -100,6 +100,9 @@ DISK = "flow"
 VARS = "pflash1"
 #: The drive id of an NVMe cell's empty NVMe drive of the decoy, and its size.
 NVME = "nvme0"
+#: The drive id of a `raid` cell's decoy disk with an md member and an LVM
+#: physical volume.
+RAID = "raid0"
 NVME_SIZE = "1G"
 #: Seconds the decoy has to reach the hold, and the session its power-off.
 HOLD_WAIT = 300
@@ -171,6 +174,8 @@ class Inputs:
     off: bool = False
     nvme: bool = False
     expiry: bool = False
+    #: A decoy disk image with an md member and an LVM volume, or "".
+    raid: str = ""
 
     @classmethod
     def load(cls, path: Path) -> Inputs:
@@ -191,6 +196,7 @@ class Inputs:
             off=bool(raw.get("off", False)),
             nvme=bool(raw.get("nvme", False)),
             expiry=bool(raw.get("expiry", False)),
+            raid=str(raw.get("raid", "")),
         )
 
 
@@ -203,6 +209,7 @@ def start_command(
     paused: bool = True,
     nvme_disk: Path | None = None,
     crash: bool = False,
+    raid_disk: Path | None = None,
 ) -> str:
     """The QEMU command of one boot: OVMF with its own variable store, the
     flow disk on virtio-blk, an empty NVMe drive of the decoy when given, an
@@ -250,6 +257,13 @@ def start_command(
             f"file={nvme_disk},if=none,id={NVME},format=qcow2,discard=unmap",
             "-device",
             f"nvme,drive={NVME},serial=kexec-decoy-nvme",
+        ]
+    if raid_disk is not None:
+        argv += [
+            "-drive",
+            f"file={raid_disk},if=none,id={RAID},format=qcow2,discard=unmap",
+            "-device",
+            f"virtio-blk-pci,drive={RAID},serial=decoy-raid",
         ]
     if crash:
         argv += ["-action", "reboot=shutdown"]
@@ -307,9 +321,27 @@ def _boot(
             check=True,
         )
         images.append(bitmaps.Image(NVME, nvme_disk, "qcow2"))
+    raid_disk = None
+    if inputs.raid:
+        # A copy of the md and LVM disk, which the window judges like the
+        # others: the session may write none of it.
+        raid_disk = work / f"{name}-raid.qcow2"
+        subprocess.run(
+            [inputs.qemu_img, "create", "-q", "-f", "qcow2", "-F", "qcow2"]
+            + ["-b", inputs.raid, str(raid_disk)],
+            check=True,
+        )
+        images.append(bitmaps.Image(RAID, raid_disk, "qcow2"))
     window.prepare(images, first=verdict.DECOY_UP_PHASE)
     command = start_command(
-        inputs, disk, variables, port, trace, nvme_disk=nvme_disk, crash=crash
+        inputs,
+        disk,
+        variables,
+        port,
+        trace,
+        nvme_disk=nvme_disk,
+        crash=crash,
+        raid_disk=raid_disk,
     )
     machine = create_machine(command, name=name)
     machine.start()
@@ -367,6 +399,13 @@ def _open(machine: Any, layout: Any, stack: str = "luks2") -> None:
     machine.succeed(
         *opened, f"mkdir -p {MNT}", f"mount /dev/mapper/{_mapping(stack)} {MNT}"
     )
+
+
+def _raid_assembled(machine: Any) -> None:
+    """A `raid` cell's decoy has assembled its md array and activated its
+    LVM volume, as a decoy that uses them does before the entry."""
+    machine.wait_until_succeeds("grep -q '^md.* : active' /proc/mdstat", timeout=60)
+    machine.wait_until_succeeds("test -b /dev/decoyvg/data", timeout=60)
 
 
 def _close(stack: str) -> str:
@@ -754,6 +793,8 @@ def control(
     boot = _boot(create_machine, inputs, work, "control", log, port, trace)
     machine = boot.machine
     _open(machine, layout, inputs.stack)
+    if inputs.raid:
+        _raid_assembled(machine)
     machine.succeed(
         f"umount {MNT}",
         _close(inputs.stack),
@@ -835,6 +876,8 @@ def run(
     machine = boot.machine
     try:
         _open(machine, layout, inputs.stack)
+        if inputs.raid:
+            _raid_assembled(machine)
         machine.succeed(
             f"mkdir -p {MNT}/etc/nails",
             f"printf '# written by the harness\\n' > {MNT}/etc/nails/kexec.conf",

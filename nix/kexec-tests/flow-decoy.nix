@@ -98,6 +98,10 @@ let
             sshd-keygen.wantedBy = lib.mkForce [ ];
           };
         };
+        # A decoy with md arrays and LVM volumes assembles them at boot, as
+        # the `raid` cells' second disk needs (LVM is on by default).
+        boot.swraid.enable = true;
+        boot.swraid.mdadmConf = "MAILADDR root";
         services.openssh.enable = true;
         users.users.root.openssh.authorizedKeys.keys = [ keys.snakeOilPublicKey ];
         # The private half, which the session cell copies to /run for ssh.
