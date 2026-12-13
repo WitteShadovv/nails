@@ -134,6 +134,32 @@ class SentTest(unittest.TestCase):
         for call in calls:
             self.assertEqual(len(call.args), 2, ast.unparse(call))
 
+    def test_both_runs_add_the_zero_frame_failure_to_their_failures(self) -> None:
+        # Each run's count must reach its judgment: a call whose list is
+        # dropped would let a run with no frame in the span pass.
+        tree = ast.parse(inspect.getsource(flow))
+        sites = []
+        for node in ast.walk(tree):
+            if (
+                isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Name)
+                and node.func.id == "traffic_sent"
+            ):
+                sites.append(node)
+        added = [
+            node.value
+            for node in ast.walk(tree)
+            if isinstance(node, ast.AugAssign)
+            and isinstance(node.op, ast.Add)
+            and isinstance(node.target, ast.Name)
+            and node.target.id == "failures"
+        ]
+        self.assertEqual(len(sites), 2)
+        for site in sites:
+            self.assertIn(site, added, ast.unparse(site))
+        runs = sorted(ast.literal_eval(site.args[0]) for site in sites)
+        self.assertEqual(runs, ["control", "entry"])
+
 
 if __name__ == "__main__":
     unittest.main()
