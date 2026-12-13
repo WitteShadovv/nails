@@ -76,6 +76,7 @@ pub mod cli;
 pub mod finish;
 pub mod firmware;
 pub mod guard;
+pub mod header;
 pub mod init_nixos;
 pub mod power;
 pub mod selinux;
