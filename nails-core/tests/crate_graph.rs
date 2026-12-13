@@ -63,7 +63,13 @@ const GRAPH: &[(&str, &[&str])] = &[
     ("nails-enter", &["nails-fence", "nails-teardown"]),
     (
         "nails-kexec",
-        &["nails-core", "nails-enter", "nails-fence", "nails-teardown"],
+        &[
+            "nails-core",
+            "nails-enter",
+            "nails-fence",
+            "nails-teardown",
+            "nails-tripwire",
+        ],
     ),
 ];
 
