@@ -5,11 +5,12 @@ use super::*;
 use std::os::unix::ffi::OsStringExt;
 
 /// The PID 1 of a RAM disk, with nothing at `/sysroot`.
-const PID1: Facts = Facts { pid: 1, ppid: 0, shutdown: false, root: Some(RAMFS), no_sysroot: true };
+const PID1: Facts =
+    Facts { pid: 1, ppid: 0, unit: false, shutdown: false, root: Some(RAMFS), no_sysroot: true };
 /// A process on a mounted root while PID 1 is systemd-shutdown, as its hooks
 /// run.
 const HOOK: Facts =
-    Facts { pid: 4242, ppid: 7, shutdown: true, root: Some(0xef53), no_sysroot: true };
+    Facts { pid: 4242, ppid: 7, unit: false, shutdown: true, root: Some(0xef53), no_sysroot: true };
 
 fn args(words: &[&str]) -> Vec<OsString> {
     words.iter().map(OsString::from).collect()
@@ -74,7 +75,7 @@ fn pid_1_is_systemd_shutdown_by_its_name_only() {
 
 /// A service the service manager started.
 const SERVICE: Facts =
-    Facts { pid: 812, ppid: 1, shutdown: false, root: Some(0xef53), no_sysroot: true };
+    Facts { pid: 812, ppid: 1, unit: true, shutdown: false, root: Some(0xef53), no_sysroot: true };
 
 #[test]
 fn the_tripwire_starts_only_on_its_word_as_a_child_of_pid_1() {
@@ -83,6 +84,7 @@ fn the_tripwire_starts_only_on_its_word_as_a_child_of_pid_1() {
         (Facts { ppid: 2, ..SERVICE }, vec!["nails-init", "tripwire"]),
         (Facts { shutdown: true, ..SERVICE }, vec!["nails-init", "tripwire"]),
         (Facts { pid: 1, ..SERVICE }, vec!["nails-init", "tripwire"]),
+        (Facts { unit: false, ..SERVICE }, vec!["nails-init", "tripwire"]),
         (SERVICE, vec!["nails-init"]),
         (SERVICE, vec!["nails-init", "tripwire", "x"]),
         (SERVICE, vec!["nails-init", "Tripwire"]),

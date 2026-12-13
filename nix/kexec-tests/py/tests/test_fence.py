@@ -249,6 +249,18 @@ class CommandsTest(unittest.TestCase):
         self.assertEqual(commands[3][0], "kexec-probe sector /dev/vda 4096")
 
 
+class TripwireTest(unittest.TestCase):
+    def test_alarms_are_read_from_the_console_in_order(self) -> None:
+        console = (
+            "[ 4.4] nails-init[180]: nails-init: tripwire 7.6\n"
+            "nails-init: switch_root\n"
+            "nails-init: tripwire 5\n"
+        )
+        self.assertEqual(fence.tripwire_alarms(console), ["7.6", "5"])
+        self.assertEqual(fence.tripwire_alarms("nails-init: stop 17\n"), [])
+        self.assertEqual(fence.BREACH_ALARM, "5")
+
+
 if __name__ == "__main__":
     unittest.main()
 
