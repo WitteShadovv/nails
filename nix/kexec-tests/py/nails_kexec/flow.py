@@ -1162,6 +1162,7 @@ def run_off(
         ("refused", _refused_after_load),
         ("limit", _load_limit),
         ("loaded", _left_loaded),
+        ("tainted", _tainted),
     )
     failures: list[str] = []
     for name, row in rows:
@@ -1444,6 +1445,35 @@ def _load_limit(machine: Any, boot: Boot) -> list[str]:
         failures.append(f"the limited entry left kexec_loaded at {loaded}")
     if machine.execute(f"mountpoint -q {MNT}")[0] != 0:
         failures.append("the limited entry left the volume unmounted")
+    machine.succeed("sync")
+    boot.window.cut(boot.qmp, verdict.DECOY_DOWN_PHASE)
+    machine.execute("(sleep 1; systemctl poweroff) </dev/null >/dev/null 2>&1 &")
+    boot.window.wait_for_power_off(boot.qmp, timeout=POWER_OFF)
+    return failures
+
+
+def _tainted(machine: Any, boot: Boot) -> list[str]:
+    """A kernel tainted by a warning, then by an oops: with taint W (512)
+    alone, ``activate`` must print its note and go on to its question
+    (answered no here); with taint D (128) added, it must refuse
+    ``crash-collector`` before the question, load nothing and leave the
+    volume mounted. The row then ends in the decoy's own power-off."""
+    failures: list[str] = []
+    machine.succeed("echo 512 > /proc/sys/kernel/tainted")
+    status, out = machine.execute(f"printf 'no\\n' | {_scoped(ACTIVATE)} 2>&1")
+    machine.log(f"kexec flow: the entry on taint W said: {out.strip()}")
+    if "(taint W)" not in out or "(not-confirmed)" not in out:
+        failures.append(f"the entry on taint W ended {status}: {out.strip()[-400:]}")
+    machine.succeed("echo 128 > /proc/sys/kernel/tainted")
+    status, out = machine.execute(f"printf 'yes\\n' | {_scoped(ACTIVATE)} 2>&1")
+    machine.log(f"kexec flow: the entry on taint D said: {out.strip()}")
+    if status == 0 or "(crash-collector)" not in out or "systemd-pstore" not in out:
+        failures.append(f"the entry on taint D ended {status}: {out.strip()[-400:]}")
+    loaded = machine.succeed("cat /sys/kernel/kexec_loaded").strip()
+    if loaded != "0":
+        failures.append(f"the tainted entries left kexec_loaded at {loaded}")
+    if machine.execute(f"mountpoint -q {MNT}")[0] != 0:
+        failures.append("the tainted entries left the volume unmounted")
     machine.succeed("sync")
     boot.window.cut(boot.qmp, verdict.DECOY_DOWN_PHASE)
     machine.execute("(sleep 1; systemctl poweroff) </dev/null >/dev/null 2>&1 &")
