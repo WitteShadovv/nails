@@ -16,6 +16,8 @@
 // Unsafe code is denied workspace-wide (see the root Cargo.toml). Test code
 // may use it freely; production code opts in per site with a scoped allow.
 #![cfg_attr(test, allow(unsafe_code))]
+// Tests look at their own temporary directories, never at the decoy.
+#![cfg_attr(test, allow(clippy::disallowed_methods))]
 
 // Error handling module
 pub mod error;

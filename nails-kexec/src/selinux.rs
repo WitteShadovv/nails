@@ -215,8 +215,9 @@ fn entries(fd: &OwnedFd, path: &Path) -> Result<Vec<(String, bool)>, Refusal> {
 /// The file contexts to label the copy at `root` with, or `None` when the
 /// copy has no SELinux or turns it off.
 pub fn relabel_spec(root: &Path) -> Result<Option<PathBuf>, Refusal> {
-    match std::fs::symlink_metadata(root) {
-        Ok(meta) if meta.file_type().is_dir() => {}
+    match nails_core::nomount::file_type(root, false) {
+        Ok(Some(FileType::Directory)) => {}
+        Ok(None) => return Err(refused(format!("cannot read {}: not found", root.display()))),
         Ok(_) => return Err(refused(format!("{} is no directory", root.display()))),
         Err(e) => return Err(refused(format!("cannot read {}: {e}", root.display()))),
     }

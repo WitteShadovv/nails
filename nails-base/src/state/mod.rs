@@ -12,9 +12,9 @@
 //! record next to them.
 
 use crate::time::Timestamp;
+use nails_teardown::nomount;
 use serde::{Deserialize, Serialize};
 use std::ffi::OsStr;
-use std::io::ErrorKind;
 use std::path::{Component, Path, PathBuf};
 
 mod file;
@@ -73,8 +73,8 @@ fn is_on_hidden_volume_internal(path: &Path, hidden_volume_root: &str) -> bool {
 
     // A directory itself, not a symlink to one: lstat says so for a root that
     // exists and can be looked at, and refuses every other root.
-    match std::fs::symlink_metadata(&root_path) {
-        Ok(meta) if meta.is_dir() => {}
+    match nomount::file_type(&root_path, false) {
+        Ok(Some(rustix::fs::FileType::Directory)) => {}
         _ => return false,
     }
     let Ok(canonical_root) = root_path.canonicalize() else {
@@ -118,7 +118,10 @@ fn real_location(path: &Path) -> Option<PathBuf> {
     // The last name as the components give it: lstat follows a symlink
     // written with a trailing `/`.
     let named: PathBuf = path.components().collect();
-    if std::fs::symlink_metadata(&named).is_ok_and(|meta| meta.file_type().is_symlink()) {
+    if matches!(
+        nomount::file_type(&named, false),
+        Ok(Some(rustix::fs::FileType::Symlink))
+    ) {
         return None;
     }
     if let Ok(real) = path.canonicalize() {
@@ -146,7 +149,7 @@ fn real_location(path: &Path) -> Option<PathBuf> {
                 }
             }
             Component::Normal(name) => missing.push(name),
-            Component::ParentDir if missing.is_empty() && real.is_dir() => {
+            Component::ParentDir if missing.is_empty() && nomount::is_dir(&real) => {
                 real.pop();
                 existing.push(component);
             }
@@ -171,9 +174,9 @@ fn real_location(path: &Path) -> Option<PathBuf> {
 /// once the file is removed, to whatever was made at its old path with
 /// ` (deleted)` added.
 fn is_same_file(written: &Path, found: &Path) -> bool {
-    use std::os::unix::fs::MetadataExt;
-    match (std::fs::metadata(written), std::fs::metadata(found)) {
-        (Ok(written), Ok(found)) => written.dev() == found.dev() && written.ino() == found.ino(),
+    let id = |st: rustix::fs::Statx| (st.stx_dev_major, st.stx_dev_minor, st.stx_ino);
+    match (nomount::look(written, true), nomount::look(found, true)) {
+        (Ok(written), Ok(found)) => id(written) == id(found),
         _ => false,
     }
 }
@@ -181,7 +184,7 @@ fn is_same_file(written: &Path, found: &Path) -> bool {
 /// Whether lstat finds nothing at `path`: no file, directory or symlink, and
 /// no other error that would hide one.
 fn is_not_there(path: &Path) -> bool {
-    matches!(std::fs::symlink_metadata(path), Err(e) if e.kind() == ErrorKind::NotFound)
+    matches!(nomount::file_type(path, false), Ok(None))
 }
 
 /// The recorded state of the hidden session.

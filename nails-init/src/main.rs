@@ -37,6 +37,8 @@
 //! | 8 | Every end through systemd or a gesture of the session is a power-off | the posture's targets and drop-ins, `RuntimeWatchdogSec=off`, the power-off hook, whose sync waits at most a second. A reboot by root (`systemctl reboot -ff`, `reboot(2)`) or from the keyboard (SysRq+B, which the posture allows with the power-off, a reset button) is not prevented |
 //! | 9 | The hidden kernel binds no NVMe controller but the hidden disk's | the command line's storage form, which keeps the NVMe and VMD drivers from loading unless the hidden disk needs them; the check that the form fits the configuration's modules; the count of bound NVMe controllers once the disk is found. A rescan or a driver override by root is not prevented |
 
+// Tests look at their own temporary directories, never at the decoy.
+#![cfg_attr(test, allow(clippy::disallowed_methods))]
 #![cfg_attr(
     not(test),
     deny(
@@ -205,7 +207,13 @@ impl Kernel for Real {
 /// A fact that cannot be read is absent, and the guard refuses without it.
 fn facts() -> Facts {
     let raw = |pid: rustix::process::Pid| pid.as_raw_nonzero().get();
-    let no_sysroot = std::fs::symlink_metadata("/sysroot");
+    let no_sysroot = rustix::fs::statx(
+        rustix::fs::CWD,
+        "/sysroot",
+        guard::SYSROOT_LOOK,
+        rustix::fs::StatxFlags::TYPE,
+    )
+    .map_err(io::Error::from);
     let comm = std::fs::read_to_string("/proc/1/comm");
     Facts {
         pid: raw(rustix::process::getpid()),

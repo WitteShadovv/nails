@@ -4,6 +4,7 @@
 use super::*;
 use crate::mountinfo::parse_mountinfo;
 use std::collections::BTreeMap;
+use std::os::unix::fs::MetadataExt;
 use std::sync::Mutex;
 
 fn dev(text: &str) -> DevNum {

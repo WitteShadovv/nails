@@ -4,6 +4,7 @@
 //! Unit tests for the persona put in place at entry.
 
 use super::*;
+use std::os::unix::fs::MetadataExt;
 
 fn me(home: &Path) -> TargetUser {
     let uid = rustix::process::getuid().as_raw();

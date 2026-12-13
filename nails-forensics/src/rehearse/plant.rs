@@ -191,7 +191,7 @@ fn plant_file(
         let _ = std::os::unix::fs::lchown(canonical.join(name), Some(user.uid), Some(user.gid));
     }
     let upper_copy = redirect.hidden_dir.join(name);
-    if std::fs::symlink_metadata(&upper_copy).is_err() {
+    if nails_teardown::nomount::look(&upper_copy, false).is_err() {
         return skipped(
             kind,
             location,
@@ -240,7 +240,10 @@ fn plant_recent_files(ctx: &PlantContext<'_>, user: &TargetUser, home: &Path) ->
     let path = dir.join("recently-used.xbel");
     let location = path.display().to_string();
     // The nearest existing ancestor decides where new directories land.
-    let ancestor = dir.ancestors().find(|p| p.exists()).map(Path::to_path_buf);
+    let ancestor = dir
+        .ancestors()
+        .find(|p| nails_teardown::nomount::exists(p))
+        .map(Path::to_path_buf);
     let redirected = ancestor
         .and_then(|p| p.canonicalize().ok())
         .and_then(|p| redirect_for(&p, ctx.mounts, ctx.hidden_root, ctx.loop_file));
@@ -253,7 +256,7 @@ fn plant_recent_files(ctx: &PlantContext<'_>, user: &TargetUser, home: &Path) ->
     }
     for created in dir
         .ancestors()
-        .take_while(|p| !p.exists())
+        .take_while(|p| !nails_teardown::nomount::exists(p))
         .collect::<Vec<_>>()
         .into_iter()
         .rev()

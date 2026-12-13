@@ -106,7 +106,7 @@ use nails_teardown::whole_root::runtime_units::{self, RuntimeUnit};
 use nails_teardown::whole_root::{
     fresh_pids, kernel_helpers, logind, network, ret, skips, transition, utab,
 };
-use std::os::unix::fs::{MetadataExt, PermissionsExt};
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
 use quiet::{give_modes_back, quiet_mounts, restore_recorded, settle};
@@ -347,10 +347,10 @@ fn io(path: &Path, e: std::io::Error) -> NailsError {
 /// Give `dir` the mode and owner of `like`: an overlay's root directory takes
 /// its attributes from the upper, so the hidden `/` must look like the decoy's.
 fn match_attributes(dir: &Path, like: &Path) -> Result<()> {
-    let meta = std::fs::metadata(like).map_err(|e| io(like, e))?;
-    std::fs::set_permissions(dir, std::fs::Permissions::from_mode(meta.mode() & 0o7777))
-        .map_err(|e| io(dir, e))?;
-    std::os::unix::fs::chown(dir, Some(meta.uid()), Some(meta.gid())).map_err(|e| io(dir, e))
+    let meta = nails_teardown::nomount::look(like, true).map_err(|e| io(like, e))?;
+    let mode = u32::from(meta.stx_mode) & 0o7777;
+    std::fs::set_permissions(dir, std::fs::Permissions::from_mode(mode)).map_err(|e| io(dir, e))?;
+    std::os::unix::fs::chown(dir, Some(meta.stx_uid), Some(meta.stx_gid)).map_err(|e| io(dir, e))
 }
 
 /// The upper and work directories of an overlay over `like`, made before the

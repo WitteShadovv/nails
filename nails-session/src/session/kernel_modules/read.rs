@@ -7,6 +7,8 @@
 //! directories.
 
 use super::{Decoy, Doubt, Held, Opacity, Step};
+use nails_teardown::nomount;
+use rustix::fs::FileType;
 use std::ffi::{OsStr, OsString};
 use std::io;
 use std::os::unix::ffi::OsStrExt;
@@ -34,6 +36,8 @@ impl TrustedXattrs {
     /// What this process sees: `trusted.*` attributes need `CAP_SYS_ADMIN` in
     /// the initial user namespace, which a namespaced root lacks.
     pub fn of_this_process() -> Self {
+        // procfs's namespace links are no automount points.
+        #[allow(clippy::disallowed_methods)]
         let initial_namespace = std::fs::metadata("/proc/self/ns/user")
             .is_ok_and(|namespace| namespace.ino() == INITIAL_USER_NS);
         let admin = rustix::thread::capabilities(None).is_ok_and(|sets| {
@@ -69,6 +73,8 @@ pub fn read_upper(upper: &Path, release: &OsStr, xattrs: TrustedXattrs) -> Vec<H
 
 /// What `upper` holds at `rel`, the path of `step`. A failed read names the
 /// path as hidden sessions see it, never the upper's own.
+// The upper is on the hidden volume, not on the decoy.
+#[allow(clippy::disallowed_methods)]
 fn read_held(upper: &Path, rel: &Path, step: Step, xattrs: TrustedXattrs) -> Held {
     let path = upper.join(rel);
     match std::fs::symlink_metadata(&path) {
@@ -130,9 +136,9 @@ pub(super) fn marker(
 pub fn read_decoy(root: &Path, release: &OsStr) -> Decoy {
     for step in Step::DIRS {
         let rel = step.path(release);
-        match std::fs::symlink_metadata(root.join(&rel)) {
-            Ok(meta) if meta.is_dir() => {}
-            Ok(meta) if meta.file_type().is_symlink() => {
+        match nomount::file_type(&root.join(&rel), false) {
+            Ok(Some(FileType::Directory)) => {}
+            Ok(Some(FileType::Symlink)) => {
                 return Decoy::Unknown(format!(
                     "/{} on the decoy is a symbolic link",
                     rel.display()
@@ -166,10 +172,12 @@ pub fn read_decoy(root: &Path, release: &OsStr) -> Decoy {
         }
     }
     let index = Step::Index.path(release);
-    match std::fs::symlink_metadata(root.join(&index)) {
-        Ok(meta) if meta.is_file() => Decoy::Release {
-            index: meta.modified().ok(),
-        },
+    match nomount::look(&root.join(&index), false) {
+        Ok(meta) if FileType::from_raw_mode(meta.stx_mode.into()) == FileType::RegularFile => {
+            Decoy::Release {
+                index: nomount::modified(&meta),
+            }
+        }
         Ok(_) => Decoy::Release { index: None },
         Err(e) if is_missing(&e) => Decoy::Release { index: None },
         Err(e) => Decoy::Unknown(format!(

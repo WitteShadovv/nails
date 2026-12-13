@@ -135,7 +135,7 @@ pub(in crate::filesystem::real) fn secure_delete_dir_all(
     fs: &RealFilesystem,
     path: &Path,
 ) -> Result<()> {
-    if path.is_dir() {
+    if nails_teardown::nomount::is_dir(path) {
         for entry in std::fs::read_dir(path).map_err(|e| {
             NailsError::io(
                 path,
@@ -148,7 +148,7 @@ pub(in crate::filesystem::real) fn secure_delete_dir_all(
             let entry = entry.at_path(path)?;
             let entry_path = entry.path();
 
-            if entry_path.is_dir() {
+            if nails_teardown::nomount::is_dir(&entry_path) {
                 fs.secure_delete_dir_all(&entry_path)?;
             } else {
                 fs.secure_delete(&entry_path)?;

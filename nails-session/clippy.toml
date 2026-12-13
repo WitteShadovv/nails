@@ -1,0 +1,21 @@
+# Copied from the root clippy.toml: clippy reads only the nearest file.
+# scripts/tests/test_lint_policy.py keeps every copy equal to the root.
+too-many-lines-threshold = 170
+cognitive-complexity-threshold = 32
+
+# std's metadata calls use statx without AT_NO_AUTOMOUNT on glibc, so they
+# mount an autofs point on the decoy. This crate touches decoy paths.
+disallowed-methods = [
+    { path = "std::fs::metadata", reason = "fires automounts on glibc; use nails_teardown::nomount (statx with AT_NO_AUTOMOUNT)" },
+    { path = "std::fs::symlink_metadata", reason = "fires automounts on glibc; use nails_teardown::nomount (statx with AT_NO_AUTOMOUNT)" },
+    { path = "std::fs::exists", reason = "fires automounts on glibc; use nails_teardown::nomount (statx with AT_NO_AUTOMOUNT)" },
+    { path = "std::fs::DirEntry::metadata", reason = "fires automounts on glibc; use nails_teardown::nomount (statx with AT_NO_AUTOMOUNT)" },
+    { path = "std::fs::DirEntry::file_type", reason = "fires automounts on glibc; use nails_teardown::nomount (statx with AT_NO_AUTOMOUNT)" },
+    { path = "std::path::Path::metadata", reason = "fires automounts on glibc; use nails_teardown::nomount (statx with AT_NO_AUTOMOUNT)" },
+    { path = "std::path::Path::symlink_metadata", reason = "fires automounts on glibc; use nails_teardown::nomount (statx with AT_NO_AUTOMOUNT)" },
+    { path = "std::path::Path::exists", reason = "fires automounts on glibc; use nails_teardown::nomount (statx with AT_NO_AUTOMOUNT)" },
+    { path = "std::path::Path::try_exists", reason = "fires automounts on glibc; use nails_teardown::nomount (statx with AT_NO_AUTOMOUNT)" },
+    { path = "std::path::Path::is_dir", reason = "fires automounts on glibc; use nails_teardown::nomount (statx with AT_NO_AUTOMOUNT)" },
+    { path = "std::path::Path::is_file", reason = "fires automounts on glibc; use nails_teardown::nomount (statx with AT_NO_AUTOMOUNT)" },
+    { path = "std::path::Path::is_symlink", reason = "fires automounts on glibc; use nails_teardown::nomount (statx with AT_NO_AUTOMOUNT)" },
+]

@@ -38,6 +38,8 @@
 use crate::error::{NailsError, Result};
 use crate::process::{ProcessCommand, ProcessRunner};
 use nails_teardown::mountinfo::{MountEntry, parse_overlay_opts, top_mount_at};
+use nails_teardown::nomount;
+use rustix::fs::FileType;
 use std::collections::BTreeSet;
 use std::os::unix::fs::{FileTypeExt, MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
@@ -168,6 +170,8 @@ fn write_record(record: &Path, kept: &BTreeSet<String>) -> Result<()> {
 }
 
 /// Whether `upper/<name>` holds the path itself (not a whiteout).
+// The upper is on the hidden volume, not on the decoy.
+#[allow(clippy::disallowed_methods)]
 fn in_upper(upper: &Path, name: &str) -> bool {
     std::fs::symlink_metadata(upper.join(name))
         .is_ok_and(|m| !(m.file_type().is_char_device() && m.rdev() == 0))
@@ -204,8 +208,8 @@ impl Item {
             // A directory or symlink is copied up by any attribute change,
             // and setting the owner it already has changes nothing else.
             Item::Attributes(path) => {
-                let meta = std::fs::symlink_metadata(path)?;
-                std::os::unix::fs::lchown(path, Some(meta.uid()), Some(meta.gid()))
+                let meta = nomount::look(path, false)?;
+                std::os::unix::fs::lchown(path, Some(meta.stx_uid), Some(meta.stx_gid))
             }
         }
     }
@@ -215,18 +219,19 @@ impl Item {
 /// counterpart at `upper` (a directory already in the upper is still walked,
 /// its children may not be).
 fn pending(merged: &Path, upper: &Path, items: &mut Vec<Item>) -> std::io::Result<()> {
-    let meta = std::fs::symlink_metadata(merged)?;
-    let copied = std::fs::symlink_metadata(upper).is_ok();
-    if meta.is_file() {
+    let meta = nomount::look(merged, false)?;
+    let kind = FileType::from_raw_mode(meta.stx_mode.into());
+    let copied = nomount::look(upper, false).is_ok();
+    if kind == FileType::RegularFile {
         if !copied {
-            items.push(Item::File(merged.to_path_buf(), meta.len()));
+            items.push(Item::File(merged.to_path_buf(), meta.stx_size));
         }
         return Ok(());
     }
     if !copied {
         items.push(Item::Attributes(merged.to_path_buf()));
     }
-    if meta.is_dir() {
+    if kind == FileType::Directory {
         for entry in std::fs::read_dir(merged)? {
             let name = entry?.file_name();
             pending(&merged.join(&name), &upper.join(&name), items)?;
@@ -373,7 +378,7 @@ pub fn keep_closure(
     let mut items = Vec::new();
     for name in &todo {
         let path = merged.join(name);
-        if std::fs::symlink_metadata(&path).is_err() {
+        if nomount::look(&path, false).is_err() {
             return Err(NailsError::NixOSError(format!(
                 "the hidden system needs /nix/store/{name}, which is gone from the store (the \
                  decoy deleted it before it was kept on the hidden volume); rebuild the hidden \
@@ -385,7 +390,7 @@ pub fn keep_closure(
     let needed: u64 = items.iter().map(Item::bytes).sum();
     let existing = upper
         .ancestors()
-        .find(|p| p.exists())
+        .find(|p| nomount::exists(p))
         .unwrap_or(Path::new("/"));
     let stat = rustix::fs::statvfs(existing).map_err(|e| NailsError::io(existing, e.into()))?;
     let available = stat.f_bavail.saturating_mul(stat.f_frsize);
