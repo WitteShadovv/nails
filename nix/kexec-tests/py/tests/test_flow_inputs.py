@@ -7,6 +7,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from nails_kexec import flow
 from nails_kexec.flow import Inputs
 
 
@@ -63,3 +64,17 @@ class InputsTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class StackToolsTest(unittest.TestCase):
+    """Each stack's volume is opened and closed with its own stock tool."""
+
+    def test_veracrypts_own_stack_uses_its_mapping_and_tool(self) -> None:
+        self.assertEqual(flow._mapping("veracrypt-argon2"), "veracrypt1")
+        self.assertIn("veracrypt", flow._close("veracrypt-argon2"))
+        self.assertIn("--dismount", flow._close("veracrypt-argon2"))
+
+    def test_the_other_stacks_use_cryptsetup(self) -> None:
+        for stack in ("luks2", "luks1", "plain", "tcrypt-hidden"):
+            self.assertEqual(flow._mapping(stack), "volume", stack)
+            self.assertEqual(flow._close(stack), "cryptsetup close volume", stack)
