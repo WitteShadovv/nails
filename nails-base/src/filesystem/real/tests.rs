@@ -1497,3 +1497,49 @@ fn a_file_of_a_root_is_read_and_placed_with_its_links_followed_inside_it() {
             .is_err()
     );
 }
+
+#[test]
+fn test_real_owner_reads_the_owner_of_the_path_itself() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("f");
+    fs::write(&file, b"x").unwrap();
+    let me = rustix::process::geteuid().as_raw();
+    assert_eq!(RealFilesystem.owner(&file).unwrap(), me);
+    // A link to a file of root is the link's own owner.
+    let link = dir.path().join("l");
+    std::os::unix::fs::symlink("/dev/null", &link).unwrap();
+    assert_eq!(RealFilesystem.owner(&link).unwrap(), me);
+}
+
+#[test]
+fn test_real_is_overlay_whiteout_is_a_character_device_0_0_only() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("f");
+    fs::write(&file, b"x").unwrap();
+    assert!(
+        !RealFilesystem.is_overlay_whiteout(&file).unwrap(),
+        "a file"
+    );
+    assert!(
+        !RealFilesystem
+            .is_overlay_whiteout(Path::new("/dev/null"))
+            .unwrap(),
+        "a character device that is not 0:0"
+    );
+    assert!(
+        !RealFilesystem
+            .is_overlay_whiteout(&dir.path().join("gone"))
+            .unwrap()
+    );
+    // Linux 5.8 lets anyone make the 0:0 character device of a whiteout.
+    let whiteout = dir.path().join("w");
+    rustix::fs::mknodat(
+        rustix::fs::CWD,
+        &whiteout,
+        rustix::fs::FileType::CharacterDevice,
+        rustix::fs::Mode::from_raw_mode(0),
+        0,
+    )
+    .expect("an unprivileged whiteout (Linux 5.8)");
+    assert!(RealFilesystem.is_overlay_whiteout(&whiteout).unwrap());
+}

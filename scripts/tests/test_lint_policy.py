@@ -15,6 +15,32 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[2]
 CLIPPY_LINTS = ("undocumented_unsafe_blocks", "too_many_lines", "cognitive_complexity")
 TEST_ONLY_UNSAFE_ALLOW = "#![cfg_attr(test, allow(unsafe_code))]"
+# The crates that look at decoy paths, each with its own clippy.toml, and the
+# std calls that statx without AT_NO_AUTOMOUNT there, which those forbid.
+LINTED_CRATES = (
+    "nails-base",
+    "nails-core",
+    "nails-enter",
+    "nails-forensics",
+    "nails-init",
+    "nails-kexec",
+    "nails-session",
+    "nails-teardown",
+)
+AUTOMOUNTING_METHODS = (
+    "std::fs::metadata",
+    "std::fs::symlink_metadata",
+    "std::fs::exists",
+    "std::fs::DirEntry::metadata",
+    "std::fs::DirEntry::file_type",
+    "std::path::Path::metadata",
+    "std::path::Path::symlink_metadata",
+    "std::path::Path::exists",
+    "std::path::Path::try_exists",
+    "std::path::Path::is_dir",
+    "std::path::Path::is_file",
+    "std::path::Path::is_symlink",
+)
 
 
 def load(path: Path) -> dict:
@@ -53,7 +79,9 @@ class LintPolicyTest(unittest.TestCase):
         # exactly (a lowered root lowers them all) and the same lint list.
         root = load(REPO_ROOT / "clippy.toml")
         copies = sorted(REPO_ROOT.glob("*/clippy.toml"))
-        self.assertTrue(copies)
+        self.assertEqual([path.parent.name for path in copies], list(LINTED_CRATES))
+        methods = [entry["path"] for entry in load(copies[0])["disallowed-methods"]]
+        self.assertEqual(sorted(methods), sorted(AUTOMOUNTING_METHODS))
         first = load(copies[0])
         for path in copies:
             with self.subTest(crate=path.parent.name):

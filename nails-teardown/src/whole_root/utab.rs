@@ -105,7 +105,8 @@ fn lock(path: &Path) -> Option<File> {
 /// Replace the file at `path` with `bytes`: a new file next to it, named the
 /// way libmount names its own (`utab.<suffix>`), renamed over it. A file of
 /// that name that a transition killed halfway left behind goes first.
-// /run is a tmpfs of the running system, with no automount points.
+// Each name looked at below /run is a unit file, a link, a mount table or a
+// state file that NAILS or systemd makes there, never an automount point.
 #[allow(clippy::disallowed_methods)]
 fn replace(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let owner = std::fs::metadata(path)?;

@@ -96,7 +96,8 @@ pub fn valid_generator_name(name: &str) -> bool {
 /// wherever the unit is installed. Best effort and one at a time: a name that
 /// is not a unit name, or a path that already holds anything (a mask or an
 /// override of the decoy's own), is skipped. Returns the links written.
-// /run is a tmpfs of the running system, with no automount points.
+// Each name looked at below /run is a unit file, a link, a mount table or a
+// state file that NAILS or systemd makes there, never an automount point.
 #[allow(clippy::disallowed_methods)]
 pub fn mask_units_best_effort(run: &Path, units: &[String]) -> Vec<PathBuf> {
     let dir = run.join(RUNTIME_CONTROL_DIR);
@@ -230,7 +231,8 @@ pub fn install_units(run: &Path, units: &[RuntimeUnit]) -> io::Result<Vec<PathBu
 /// the control directory that masks the unit already stays; one that does not
 /// mask it refuses the mask, as it would override it. Returns the links
 /// written.
-// /run is a tmpfs of the running system, with no automount points.
+// Each name looked at below /run is a unit file, a link, a mount table or a
+// state file that NAILS or systemd makes there, never an automount point.
 #[allow(clippy::disallowed_methods)]
 pub fn mask_units(run: &Path, units: &[String]) -> io::Result<Vec<PathBuf>> {
     if let Some(name) = units.iter().find(|name| !valid_unit_name(name)) {
@@ -279,7 +281,8 @@ pub fn mask_units(run: &Path, units: &[String]) -> io::Result<Vec<PathBuf>> {
 /// written: PID 1 would run the decoy's program of that name, or skip an entry
 /// it cannot run (a dangling link, a directory, a file not marked executable)
 /// and run the generator from the next directory. Returns the links written.
-// /run is a tmpfs of the running system, with no automount points.
+// Each name looked at below /run is a unit file, a link, a mount table or a
+// state file that NAILS or systemd makes there, never an automount point.
 #[allow(clippy::disallowed_methods)]
 pub fn mask_generators(run: &Path, names: &[String]) -> io::Result<Vec<PathBuf>> {
     use std::os::unix::fs::MetadataExt;
@@ -330,7 +333,8 @@ pub fn mask_generators(run: &Path, names: &[String]) -> io::Result<Vec<PathBuf>>
 /// Whether the entry at `path` masks a generator the way PID 1 reads a mask
 /// there: it resolves to a character device (a link to `/dev/null`) or to an
 /// empty regular file.
-// /run is a tmpfs of the running system, with no automount points.
+// Each name looked at below /run is a unit file, a link, a mount table or a
+// state file that NAILS or systemd makes there, never an automount point.
 #[allow(clippy::disallowed_methods)]
 fn masks_generator(path: &Path) -> bool {
     use std::os::unix::fs::FileTypeExt;
