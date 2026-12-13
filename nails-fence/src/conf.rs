@@ -164,11 +164,8 @@ pub fn write(conf: &Conf) -> io::Result<Secret> {
 
 /// A decimal number as [`write`] writes it.
 fn number(text: &str) -> io::Result<u64> {
-    let value: u64 = text.parse().map_err(|_| invalid("a number"))?;
-    if value.to_string() != text {
-        return Err(invalid("a number"));
-    }
-    Ok(value)
+    let value = text.parse::<u64>().map_err(|_| invalid("a number"))?;
+    (value.to_string() == text).then_some(value).ok_or_else(|| invalid("a number"))
 }
 
 /// Lower-case hex of exactly `len` bytes.
@@ -176,17 +173,14 @@ fn unhex(text: &str, len: usize) -> io::Result<Vec<u8>> {
     let digit = |c: &u8| (*c as char).to_digit(16).filter(|_| !c.is_ascii_uppercase());
     let byte = |pair: &[u8]| Some(digit(pair.first()?)? << 4 | digit(pair.get(1)?)?);
     let bytes: Option<Vec<u32>> = text.as_bytes().chunks(2).map(byte).collect();
-    let bytes = bytes.filter(|b| b.len() == len);
-    let bytes = bytes.ok_or_else(|| invalid("hex"))?;
+    let bytes = bytes.filter(|b| b.len() == len).ok_or_else(|| invalid("hex"))?;
     bytes.into_iter().map(|b| u8::try_from(b).map_err(invalid)).collect()
 }
 
 /// A path value: absolute, with no space.
 fn path(text: &str) -> io::Result<String> {
-    if !text.starts_with('/') || text.contains(' ') {
-        return Err(invalid("a path"));
-    }
-    Ok(text.to_string())
+    let absolute = text.starts_with('/') && !text.contains(' ');
+    absolute.then(|| text.to_string()).ok_or_else(|| invalid("a path"))
 }
 
 /// A crypt line's value: its start and length, then the dm-crypt parameters
