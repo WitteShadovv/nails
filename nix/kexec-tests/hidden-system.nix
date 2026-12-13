@@ -39,6 +39,13 @@ let
         boot.kernelPackages = kernelPackages;
         system.stateVersion = "26.05";
         networking.hostName = "hidden";
+        # USBGuard as upstream ships it: no rule, so every device the rule
+        # set judges is blocked. The USB cells' volume disk lives only by
+        # the rule hidden-module.nix adds for it.
+        services.usbguard = {
+          enable = true;
+          rules = "";
+        };
         documentation.enable = false;
         nix.enable = false;
         environment.systemPackages = [

@@ -41,6 +41,27 @@ nixos-init are off, the file systems are the volume's root alone, there is no
 swap and no specialisation, the boot loader program is NixOS's default, and the
 power-off hook and the user timers' mask are in place.
 
+The module also does two things for a volume on a USB disk. A udev rule sets
+`manage_shutdown` on every USB disk (usb-storage, its `ums-*` drivers and
+uas), so at the power-off the kernel sends the disk a stop and it does not
+count an unsafe shutdown. The attribute exists from Linux 6.6 (and in late 6.1
+stable kernels); an older hidden kernel sends no stop. The stop waits for the
+disk, which can add seconds to every power-off, the emergency ones too. An
+operator's `lib.mkForce` on `services.udev.extraRules` drops the rule.
+
+A USBGuard the configuration enables blocks, at its start, every device its
+rules do not allow, and with no rules (as upstream ships it) that includes the
+volume's disk, which would end the session. So before the daemon starts, the
+module writes one rule for each USB device the root lies on: the disk and any
+hub between it and the controller, by vendor and product id, serial (when it
+has one of plain letters and digits) and port. Every other device, present at
+the start or plugged in later, is judged by your rules as before. Your rules
+come first: one of them that blocks or rejects the disk ends the session. The
+module runs the daemon with its own copy of NixOS's daemon settings plus that
+rule folder, so a daemon setting newer NixOS adds is not passed on, and a
+`presentControllerPolicy` other than `keep` still blocks the controller and the
+disk with it.
+
 The check does not read everything else in the configuration that names a
 disk. Mount units and automounts (`systemd.mounts`, `systemd.automounts`),
 `/etc/crypttab` entries, smartd, the fstrim timer and zram with a writeback
