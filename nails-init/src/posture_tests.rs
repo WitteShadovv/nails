@@ -247,3 +247,9 @@ fn a_drop_in_that_is_a_dangling_link_stops_too() {
     std::os::unix::fs::symlink("/nowhere", unit_dir.join("nails-tripwire.service.d")).unwrap();
     assert_eq!(refuse_drop_ins(dir.path()), Err(Why::Posture));
 }
+
+#[test]
+fn the_tripwire_runs_the_hidden_roots_copy_of_nails_init() {
+    let exec = format!("ExecStart={} tripwire\n", crate::hook::NAILS_INIT);
+    assert!(crate::tripwire::UNIT_TEXT.contains(&exec));
+}
