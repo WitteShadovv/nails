@@ -327,6 +327,26 @@ taken. A line that is no text is skipped and counted. There is no record of
 a clean end (the hidden root is read-only by then), and the key holds no
 graphics firmware version.
 
+## Firmware-setting drivers and services that reach other machines
+
+The command line keeps `firmware_attributes_class` and `gsmi` from loading,
+so no driver writes firmware settings through the firmware-attributes class
+or coreboot's SMI variables in the session. A word on the command line keeps
+out only a module, so `activate` refuses a kernel whose `modules.builtin`
+lists either of them. Drivers that write firmware settings by other means
+(`dell_laptop`'s SMBIOS tokens, asus-wmi's older attributes) are not kept
+out by this.
+
+Before its confirmation `activate`, and `status` too, name what the volume's
+system starts that may reach other machines: sync and backup clients,
+remote access, device management and endpoint agents. They are matched by
+name, with a list of words, in the wants links of `/etc/systemd/system` and
+`/etc/systemd/user` and in the autostart entries of `/etc/xdg/autostart` and,
+on NixOS, of the system profile. The posture masks scheduled jobs, not these
+services: the operator decides. Names are printed escaped. Not read: a home's
+`~/.config/autostart` and `~/.config/systemd/user`, and the vendor units' own
+wants links. A client whose name holds none of the words is not named.
+
 ## Its tests
 
 - The unit tests of the four crates: `cargo test -p nails-kexec -p nails-enter
