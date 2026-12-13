@@ -55,5 +55,31 @@ class CountTest(unittest.TestCase):
         self.assertEqual(handover.judge(handover.count(kexec())), [])
 
 
+class MasteringTest(unittest.TestCase):
+    def test_the_last_command_write_of_the_card_decides(self) -> None:
+        self.assertIsNone(handover.mastering([]))
+        self.assertTrue(handover.mastering(OLD))
+        # The decoy kernel's shutdown of the card, then the next kernel's
+        # enumeration: off all the way until its driver's bus mastering.
+        off = OLD + [
+            "2@4.9 pci_cfg_write e1000e 00:02.0 @0x4 <- 0x3",
+            "2@5.0 pci_cfg_write e1000e 00:02.0 @0x4 <- 0x403",
+        ]
+        self.assertFalse(handover.mastering(off))
+        driver = "2@5.2 pci_cfg_write e1000e 00:02.0 @0x4 <- 0x407"
+        self.assertTrue(handover.mastering([*off, driver]))
+
+    def test_other_registers_and_devices_do_not_count(self) -> None:
+        self.assertIsNone(
+            handover.mastering(
+                [
+                    "pci_cfg_write e1000e 00:02.0 @0x10 <- 0x7",
+                    "pci_cfg_write e1000e 00:02.0 @0x44 <- 0x0",
+                    "pci_cfg_write virtio-blk 00:03.0 @0x4 <- 0x0",
+                ]
+            )
+        )
+
+
 if __name__ == "__main__":
     unittest.main()
