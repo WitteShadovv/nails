@@ -406,7 +406,7 @@ fn reporters_with(
 ) -> (Result<(), &'static str>, String) {
     let dir = tempfile::tempdir().expect("a directory");
     let tool = systemctl(dir.path(), active, stop);
-    let answer = reporters(&tool, restrict).map_err(|refusal| refusal.id);
+    let answer = reporters(&tool, restrict, true).map(drop).map_err(|refusal| refusal.id);
     let stopped = std::fs::read_to_string(dir.path().join("stopped")).unwrap_or_default();
     (answer, stopped)
 }
@@ -441,6 +441,20 @@ fn abrt_is_stopped_or_refuses() {
         let (answer, stopped) = reporters_with(&abrt, stop, restrict);
         assert_eq!((answer, stopped.as_str()), (Err("crash-reporter"), "abrtd.service\n"));
     }
+}
+
+#[test]
+fn the_readiness_report_names_a_running_abrt_and_stops_nothing() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let restrict = dir.path().join("dmesg_restrict");
+    std::fs::write(&restrict, "1\n").expect("write");
+    let restrict = restrict.to_str().expect("a path");
+    let tool = systemctl(dir.path(), &["abrtd.service"], STOPS);
+    assert_eq!(reporters(&tool, restrict, false).map_err(|r| r.id), Ok(Some(ABRT_NOTE)));
+    assert!(!dir.path().join("stopped").exists(), "nothing stopped");
+    assert_eq!(reporters(&tool, restrict, true).map_err(|r| r.id), Ok(None));
+    let apport = systemctl(dir.path(), &["apport.service"], STOPS);
+    assert_eq!(reporters(&apport, restrict, false).map_err(|r| r.id), Err("crash-reporter"));
 }
 
 #[test]

@@ -27,6 +27,7 @@ fn main() -> ExitCode {
             let loaded = || load::loaded(Path::new(load::KEXEC_LOADED));
             power::cancel(&Real, loaded, load::unload)
         }),
+        Verb::Check => return check(&arg0),
         Verb::Deactivate => power::deactivate(),
         Verb::Emergency => Err(Refusal::new("emergency", power::panic_off(&Real).to_string())),
         Verb::Guard => match nails_kexec::guard::run() {
@@ -119,4 +120,23 @@ fn before_copy(arg0: &OsString, rest: &[OsString]) -> Ended {
             Ended::Refused(Refusal::new("copy", format!("cannot run from a copy in RAM: {error}")))
         }
     }
+}
+
+/// `check`: the readiness report on standard output, and success only when
+/// `activate` would go on.
+fn check(arg0: &OsString) -> ExitCode {
+    let origin = root().and_then(|()| {
+        std::fs::canonicalize(memfd::SELF_EXE)
+            .map_err(|e| Refusal::new("copy", format!("cannot read this program's file: {e}")))
+    });
+    let report = match origin {
+        Ok(origin) => nails_kexec::readiness::run(&origin, arg0),
+        Err(refusal) => {
+            let mut report = nails_kexec::readiness::Report::default();
+            report.refused(&refusal);
+            report
+        }
+    };
+    let shown = std::io::Write::write_all(&mut std::io::stdout(), report.render().as_bytes());
+    if report.is_ready() && shown.is_ok() { ExitCode::SUCCESS } else { ExitCode::FAILURE }
 }
