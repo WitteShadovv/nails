@@ -30,6 +30,7 @@
 //! power-off.
 
 use std::io::{BufRead, BufReader, Write};
+use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
 use std::time::Duration;
@@ -63,6 +64,49 @@ pub(crate) fn beside_engine() -> Result<Trusted, String> {
         .parent()
         .ok_or_else(|| "the engine lies in no directory".to_string())?;
     Trusted::open(&dir.join(PROGRAM), 0)
+}
+
+/// Whether `nails-kexec init` would replace the engine at `engine` on the
+/// volume mounted at `root`: init makes `<root>/nails` a link to
+/// `nails-kexec`.
+pub(crate) fn init_replaces(engine: &Path, root: &Path) -> bool {
+    engine == root.join("nails")
+}
+
+/// The mount that holds `path`: its highest directory on the same device.
+fn mount_root(path: &Path) -> Result<PathBuf, String> {
+    use nix::fcntl::AT_FDCWD;
+    use nix::sys::stat::fstatat;
+    let device = |p: &Path| {
+        fstatat(AT_FDCWD, p, crate::cli::trust::LOOK)
+            .map(|stat| stat.st_dev)
+            .map_err(|e| format!("{} cannot be read: {e}", p.display()))
+    };
+    let dev = device(path)?;
+    let mut root = path.to_path_buf();
+    while let Some(parent) = root.parent() {
+        if device(parent)? != dev {
+            break;
+        }
+        root = parent.to_path_buf();
+    }
+    Ok(root)
+}
+
+/// Refuse an init that would replace the running engine, the window's own
+/// helper, with a link to `nails-kexec`.
+pub(crate) fn engine_survives_init() -> Result<(), String> {
+    let engine = std::fs::canonicalize("/proc/self/exe")
+        .map_err(|e| format!("the engine's own file cannot be read: {e}"))?;
+    let root = mount_root(&engine)?;
+    if init_replaces(&engine, &root) {
+        return Err(format!(
+            "init would replace {} with a link to {PROGRAM}: keep the window's engine in a \
+             folder of its own on the volume, or run {PROGRAM} init from a terminal",
+            engine.display()
+        ));
+    }
+    Ok(())
 }
 
 /// The command that runs `program` with `args`, from `/`; it holds the

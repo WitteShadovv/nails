@@ -228,7 +228,7 @@ impl KexecEntry {
 }
 
 /// The rows of `read`: the refusals, then every other line.
-fn rows(read: &[Line]) -> (Vec<CheckView>, Vec<CheckView>) {
+pub(super) fn rows(read: &[Line]) -> (Vec<CheckView>, Vec<CheckView>) {
     let mut refusals = Vec::new();
     let mut others = Vec::new();
     for line in read {

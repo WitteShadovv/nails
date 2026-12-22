@@ -305,6 +305,8 @@ enum Asking {
     AllowStorage { typed: String },
     /// Whether to unload the kernel an entry left loaded, and power off.
     KexecCancel,
+    /// Whether to install the volume's system from the configuration typed.
+    KexecInit,
 }
 
 /// What the window knows of the session.
@@ -486,7 +488,10 @@ impl Model {
             }
             Update::Answered(kind, answer) => {
                 self.running = None;
-                if matches!(kind, Kind::Plan | Kind::Apply | Kind::KexecCancel) {
+                if matches!(
+                    kind,
+                    Kind::Plan | Kind::Apply | Kind::KexecCancel | Kind::KexecInit
+                ) {
                     self.kexec_in_flight = false;
                 }
                 if kind == Kind::Config {
@@ -565,8 +570,10 @@ impl Model {
     pub(crate) fn track_kexec(&mut self, ask: Option<Ask>) -> Option<Ask> {
         let kexec_tool = self.open_tool() == Some(tools::ToolKind::Kexec);
         if let Some(ask) = &ask
-            && (matches!(ask, Ask::Plan(Plan::Kexec(_)) | Ask::KexecCancel)
-                || (kexec_tool && matches!(ask, Ask::Apply(_) | Ask::Withdraw)))
+            && (matches!(
+                ask,
+                Ask::Plan(Plan::Kexec(_)) | Ask::KexecCancel | Ask::KexecInit(_)
+            ) || (kexec_tool && matches!(ask, Ask::Apply(_) | Ask::Withdraw)))
         {
             self.kexec_in_flight = true;
         }
@@ -594,6 +601,12 @@ impl Model {
                 self.scan_same_boot()
             }
             Some(Asking::KexecCancel) => confirmed.then_some(Ask::KexecCancel),
+            Some(Asking::KexecInit) => {
+                if !confirmed {
+                    return None;
+                }
+                self.kexec_init_start()
+            }
             Some(Asking::AllowStorage { typed }) => {
                 if !(confirmed && activation::is_the_word(&typed)) {
                     return None;
@@ -865,7 +878,9 @@ impl Model {
     fn answered(&mut self, kind: Kind, value: &serde_json::Value) -> Vec<Ask> {
         match kind {
             // A tool's answer with no tool open to show it: nothing follows.
-            Kind::Verify | Kind::Rehearse | Kind::Config | Kind::KexecCancel => Vec::new(),
+            Kind::Verify | Kind::Rehearse | Kind::Config | Kind::KexecCancel | Kind::KexecInit => {
+                Vec::new()
+            }
             Kind::Status => match envelope::read::<StatusData>(value, "status") {
                 Ok(envelope) => {
                     self.status = envelope.data;

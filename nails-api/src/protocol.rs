@@ -46,9 +46,9 @@ mod args;
 pub use args::{
     ActivateArgs, ActivatePlanData, CheckArgs, ConfigChange, ConfigEditArgs, ConfigEditPlanData,
     ConfigShowArgs, DeactivateArgs, DeactivatePlanData, DiscardPlanArgs, DiscardPlanData,
-    EmergencyArgs, InitArgs, InitPlanData, KexecArgs, KexecPlanData, KexecRunData, PlanAdvisory,
-    PowerOffInstead, RehearsePlantArgs, RehearseScanArgs, SettingArg, SettingValue, Token,
-    VerifyArgs,
+    EmergencyArgs, InitArgs, InitPlanData, KexecArgs, KexecInitArgs, KexecPlanData, KexecRunData,
+    PlanAdvisory, PowerOffInstead, RehearsePlantArgs, RehearseScanArgs, SettingArg, SettingValue,
+    Token, VerifyArgs,
 };
 
 /// The version of this protocol. A window and a helper talk only when theirs
@@ -178,6 +178,9 @@ pub enum Op {
     KexecApply(Token),
     /// `nails-kexec activate --cancel`.
     KexecCancel,
+    /// `nails-kexec init <flake directory>#<configuration>`, with each line
+    /// streamed.
+    KexecInit(KexecInitArgs),
 }
 
 impl Op {
@@ -211,6 +214,7 @@ impl Op {
             Op::KexecPlan(_) => "kexec_plan",
             Op::KexecApply(_) => "kexec_apply",
             Op::KexecCancel => "kexec_cancel",
+            Op::KexecInit(_) => "kexec_init",
         }
     }
 
@@ -380,6 +384,7 @@ pub fn validate(op: &Op) -> Result<(), String> {
         Op::InitPlan(args) => valid_init(args),
         Op::ConfigEditPlan(args) => valid_config_edit(args),
         Op::KexecPlan(args) => args.kernel.as_deref().map_or(Ok(()), valid_release),
+        Op::KexecInit(args) => valid_init_source(&args.source),
         Op::DiscardApply(token)
         | Op::ActivateApply(token)
         | Op::DeactivateApply(token)
@@ -603,6 +608,36 @@ fn valid_target(target: &str) -> Result<(), String> {
 
 /// The longest kernel release `--kernel` takes.
 const MAX_RELEASE_BYTES: usize = 255;
+
+/// The longest flake reference `init` takes from a window.
+const MAX_SOURCE_BYTES: usize = 1024;
+
+/// A source as `nails-kexec init` takes it from a window:
+/// `<absolute flake directory>#<configuration>`, with no control character,
+/// a directory that names no `..` and is not an option, and a configuration
+/// name of letters, digits, `.`, `_` and `-` that does not start with `-`.
+fn valid_init_source(source: &str) -> Result<(), String> {
+    let refused = || {
+        Err(format!(
+            "a configuration is <absolute flake directory>#<name>, at most {MAX_SOURCE_BYTES} bytes"
+        ))
+    };
+    let Some((dir, name)) = source.rsplit_once('#') else {
+        return refused();
+    };
+    let dir_ok = dir.starts_with('/')
+        && !dir.chars().any(|c| c.is_control() || c == '#')
+        && !dir.split('/').any(|part| part == "..");
+    let name_ok = !name.is_empty()
+        && !name.starts_with('-')
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'));
+    if source.len() > MAX_SOURCE_BYTES || !dir_ok || !name_ok {
+        return refused();
+    }
+    Ok(())
+}
 
 /// A kernel release as `nails-kexec` takes it after `--kernel`: not empty,
 /// not an option, printable, and no path.

@@ -200,6 +200,7 @@ impl Dispatch for Engine<'_> {
                 _ => bad_token(),
             },
             Op::KexecCancel => self.kexec_cancel(events),
+            Op::KexecInit(args) => self.kexec_init(&args, events),
             Op::Hello(_) => Answer::Refused(ProtocolError {
                 code: ErrorCode::Handshake,
                 message: "the hello was already given".to_string(),
@@ -212,6 +213,7 @@ impl Dispatch for Engine<'_> {
 const KEXEC_PLAN: &str = "kexec_plan";
 const KEXEC_APPLY: &str = "kexec_apply";
 const KEXEC_CANCEL: &str = "kexec_cancel";
+const KEXEC_INIT: &str = "kexec_init";
 
 impl Engine<'_> {
     /// The program beside the engine, refused in a helper pkexec started:
@@ -264,28 +266,54 @@ impl Engine<'_> {
     }
 
     /// `nails-kexec activate --cancel`.
-    fn kexec_cancel(&self, mut events: EventOut) -> Answer {
+    fn kexec_cancel(&self, events: EventOut) -> Answer {
         let program = match self.kexec_program(KEXEC_CANCEL) {
             Ok(program) => program,
             Err(answer) => return answer,
         };
         let args = ["activate".to_string(), "--cancel".to_string()];
-        let (command, _running_from) = kexec::command(program, &args).into_parts();
-        match kexec::plan(command, &mut events, None) {
-            Ok(kexec::Planned::Ended(data)) => kexec_answer(KEXEC_CANCEL, data),
-            // `--cancel` asks nothing: a question here is not its own, and
-            // dropping the plan withdraws it.
-            Ok(kexec::Planned::Asked(_)) => {
-                let body =
-                    ErrorBody::new(KEXEC_CANCEL, "the program asked a question it never asks");
-                Answer::result(ExitStatus::Failed, &error_envelope(KEXEC_CANCEL, body))
-            }
-            Err(text) => {
-                let body = ErrorBody::new(KEXEC_CANCEL, text);
-                Answer::result(ExitStatus::Failed, &error_envelope(KEXEC_CANCEL, body))
-            }
-        }
+        kexec_run(KEXEC_CANCEL, program, &args, events, None)
     }
+
+    /// `nails-kexec init <source>`. A hang-up of the window stops it, as
+    /// Ctrl+C would. Refused where the init would replace the engine itself
+    /// (`<volume>/nails`, which it makes a link to `nails-kexec`).
+    fn kexec_init(&self, args: &nails_api::protocol::KexecInitArgs, events: EventOut) -> Answer {
+        let program = match self.kexec_program(KEXEC_INIT) {
+            Ok(program) => program,
+            Err(answer) => return answer,
+        };
+        if let Err(text) = kexec::engine_survives_init() {
+            let body = ErrorBody::new(KEXEC_INIT, text);
+            return Answer::result(ExitStatus::Failed, &error_envelope(KEXEC_INIT, body));
+        }
+        let token = CancelToken::new();
+        let _watch = self
+            .pipe
+            .as_ref()
+            .and_then(|pipe| super::hangup::HangupWatch::start(pipe, token.clone()));
+        let line = ["init".to_string(), args.source.clone()];
+        kexec_run(KEXEC_INIT, program, &line, events, Some(&token))
+    }
+}
+
+/// Run `program` with `args` to its end, for `command`: a verb that asks
+/// nothing, so a question is not its own, and dropping it withdraws it.
+fn kexec_run(
+    command: &'static str,
+    program: crate::cli::trust::Trusted,
+    args: &[String],
+    mut events: EventOut,
+    cancel: Option<&CancelToken>,
+) -> Answer {
+    let (line, _running_from) = kexec::command(program, args).into_parts();
+    let text = match kexec::plan(line, &mut events, cancel) {
+        Ok(kexec::Planned::Ended(data)) => return kexec_answer(command, data),
+        Ok(kexec::Planned::Asked(_)) => "the program asked a question it never asks".to_string(),
+        Err(text) => text,
+    };
+    let body = ErrorBody::new(command, text);
+    Answer::result(ExitStatus::Failed, &error_envelope(command, body))
 }
 
 /// The answer of a kexec run that ended: passed only on exit code 0.
