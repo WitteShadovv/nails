@@ -157,7 +157,10 @@ def _prepare(machine: Any, layout: Any, init: Init) -> None:
         "mkfs.ext4 -q -F -E nodiscard /dev/mapper/volume",
         f"mkdir -p {mnt}",
         f"mount /dev/mapper/volume {mnt}",
-        f"mkdir -p {mnt}/usr/local/sbin {mnt}/{CONF}",
+        # The volume is smaller than init's free-space floor for a first
+        # build (nails-kexec's ``init_nixos::FLOOR``; unit tests cover it).
+        # A volume that holds a store is not held to the floor.
+        f"mkdir -p {mnt}/usr/local/sbin {mnt}/{CONF} {mnt}/nix/store",
         f"install -m 0755 {init.kexec} {mnt}/usr/local/sbin/nails-kexec",
         f"install -m 0755 {init.nails_init} {mnt}/usr/local/sbin/nails-init",
         f"printf %s {shlex.quote(settings(init.cache))} > {mnt}/{CONF}/nix.conf",
