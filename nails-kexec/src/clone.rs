@@ -790,17 +790,24 @@ pub fn read_password(fd: rustix::fd::BorrowedFd<'_>, clear: &mut Clear) -> io::R
     Ok(())
 }
 
+/// `modes` without the terminal's echo and without its signal keys.
+fn silenced(mut modes: rustix::termios::LocalModes) -> rustix::termios::LocalModes {
+    use rustix::termios::LocalModes;
+    modes.remove(LocalModes::ECHO | LocalModes::ISIG);
+    modes
+}
+
 /// Ask for a password on standard input: on a terminal without echo and
 /// with Ctrl+C read as a byte (`ISIG` off), the terminal set back after.
 fn ask(prompt: &str, clear: &mut Clear) -> io::Result<()> {
-    use rustix::termios::{LocalModes, OptionalActions, tcgetattr, tcsetattr};
+    use rustix::termios::{OptionalActions, tcgetattr, tcsetattr};
     let stdin = rustix::stdio::stdin();
     // A terminal whose echo cannot be turned off refuses: the password
     // would show.
     let saved = if rustix::termios::isatty(stdin) { Some(tcgetattr(stdin)?) } else { None };
     if let Some(saved) = &saved {
         let mut quiet = saved.clone();
-        quiet.local_modes.remove(LocalModes::ECHO | LocalModes::ISIG);
+        quiet.local_modes = silenced(quiet.local_modes);
         tcsetattr(stdin, OptionalActions::Flush, &quiet)?;
     }
     eprint!("{prompt}");
@@ -818,12 +825,17 @@ fn ask(prompt: &str, clear: &mut Clear) -> io::Result<()> {
 /// no PAM, so no audit record of a password change reaches the decoy; and
 /// Fedora 45's PAM fails in a `--root` copy). Each line goes to its input
 /// straight from the names and the one buffer.
-fn set_passwords(root: &Path, names: &[String], password: &Clear) -> io::Result<()> {
+fn set_passwords(
+    chpasswd: &str,
+    root: &Path,
+    names: &[String],
+    password: &Clear,
+) -> io::Result<()> {
     let defs = InRoot::open(root)?.read("etc/login.defs")?;
     let defs = defs.ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "no etc/login.defs"))?;
     let defs = String::from_utf8(defs).map_err(io::Error::other)?;
     let method = encrypt_method(&defs).map_err(io::Error::other)?;
-    let mut command = clean(CHPASSWD);
+    let mut command = clean(chpasswd);
     command.args(["-c", method, "--root"]).arg(root);
     command.stdin(Stdio::piped()).stdout(Stdio::null());
     spawn_without_access_times(&mut command);
@@ -877,6 +889,15 @@ pub fn check_idle(root: &Path) -> Result<(), Refusal> {
 /// without mounting it: an idle automount point among them refuses, since
 /// opening `path` would mount it.
 pub fn way_in(root: &Path, path: &str) -> Result<bool, Refusal> {
+    way_in_by(root, path, automount)
+}
+
+/// [`way_in`], asking `is_automount` of each directory.
+fn way_in_by(
+    root: &Path,
+    path: &str,
+    is_automount: impl Fn(&Path) -> io::Result<bool>,
+) -> Result<bool, Refusal> {
     let mut dir = root.to_path_buf();
     let mut parts: Vec<&str> = path.trim_start_matches('/').split('/').collect();
     parts.pop(); // the file itself
@@ -885,7 +906,7 @@ pub fn way_in(root: &Path, path: &str) -> Result<bool, Refusal> {
         match look(&dir, false) {
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(false),
             Err(e) => return Err(refused("clone-busy")(e)),
-            Ok(seen) if !seen.dir || !automount(&dir).map_err(refused("clone-busy"))? => {}
+            Ok(seen) if !seen.dir || !is_automount(&dir).map_err(refused("clone-busy"))? => {}
             Ok(_) => {
                 let shown = dir.strip_prefix(root).unwrap_or(&dir).display();
                 let text =
@@ -990,7 +1011,7 @@ pub fn init(origin: &Path, with: &[String]) -> Result<(), Refusal> {
     let read = |path: &str| std::fs::read_to_string(root.join(path)).map_err(refused("clone-copy"));
     let accounts = accounts(&read("etc/passwd")?);
     homes(tar, &root, &accounts).map_err(refused("clone-copy"))?;
-    lock_and_set(&root, &accounts)?;
+    lock_and_set(&root, &accounts, CHPASSWD, ask)?;
     install(&root, origin, &init)?;
     same_usr_time(Path::new("/usr"), &root.join("usr")).map_err(refused("clone-copy"))?;
     crate::selinux::relabel(&root)?;
@@ -1022,7 +1043,12 @@ pub const HASH_FILES: [&str; 4] = ["etc/shadow", "etc/shadow-", "etc/gshadow", "
 /// Remove every hash from the copy's shadow and gshadow files and their
 /// backups, empty `security/opasswd` (old hashes), then ask for the new
 /// password and set it.
-fn lock_and_set(root: &Path, accounts: &[(String, u32, u32, String)]) -> Result<(), Refusal> {
+fn lock_and_set(
+    root: &Path,
+    accounts: &[(String, u32, u32, String)],
+    chpasswd: &str,
+    mut ask: impl FnMut(&str, &mut Clear) -> io::Result<()>,
+) -> Result<(), Refusal> {
     strip_hashes(root).map_err(refused("clone-password"))?;
     // Boxed before a byte is read: the buffers stay where they are until
     // they are wiped.
@@ -1033,7 +1059,7 @@ fn lock_and_set(root: &Path, accounts: &[(String, u32, u32, String)]) -> Result<
     same_password(first.bytes(), again.bytes())?;
     drop(again);
     let names: Vec<String> = accounts.iter().map(|account| account.0.clone()).collect();
-    set_passwords(root, &names, &first).map_err(refused("clone-password"))
+    set_passwords(chpasswd, root, &names, &first).map_err(refused("clone-password"))
 }
 
 /// Remove every hash the copy at `root` holds (see [`lock_and_set`]).

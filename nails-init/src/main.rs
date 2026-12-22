@@ -77,6 +77,10 @@ use std::time::Duration;
 /// The kernel itself.
 struct Real;
 
+#[cfg(test)]
+#[path = "main_tests.rs"]
+mod tests;
+
 /// The one kernel, for the panic hook.
 static REAL: Real = Real;
 

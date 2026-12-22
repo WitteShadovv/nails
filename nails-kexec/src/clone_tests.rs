@@ -852,10 +852,11 @@ fn var_s_update_stamp_is_copied_and_no_other_file_of_var() {
 fn passwords_need_the_copy_s_strong_hash_method() {
     let root = tempfile::tempdir().expect("a temporary directory");
     let names = ["op".to_string()];
-    assert!(set_passwords(root.path(), &names, &Clear::new()).is_err(), "no login.defs");
+    assert!(set_passwords(CHPASSWD, root.path(), &names, &Clear::new()).is_err(), "no login.defs");
     std::fs::create_dir(root.path().join("etc")).expect("etc");
     std::fs::write(root.path().join("etc/login.defs"), "ENCRYPT_METHOD DES\n").expect("login.defs");
-    let refused = set_passwords(root.path(), &names, &Clear::new()).expect_err("DES refuses");
+    let refused =
+        set_passwords(CHPASSWD, root.path(), &names, &Clear::new()).expect_err("DES refuses");
     assert!(refused.to_string().contains("ENCRYPT_METHOD DES"), "{refused}");
 }
 
@@ -922,5 +923,159 @@ fn login_defs_is_read_inside_the_copy() {
     )
     .expect("a link out of the copy");
     let names = ["op".to_string()];
-    assert!(set_passwords(root.path(), &names, &Clear::new()).is_err(), "a link is not followed");
+    assert!(
+        set_passwords(CHPASSWD, root.path(), &names, &Clear::new()).is_err(),
+        "a link is not followed"
+    );
+}
+
+/// A file, a link to it and a link to nothing in a new directory.
+fn links() -> tempfile::TempDir {
+    use std::os::unix::fs::symlink;
+    let dir = tempfile::tempdir().expect("a directory");
+    std::fs::write(dir.path().join("f"), "text").expect("write");
+    std::fs::create_dir(dir.path().join("d")).expect("mkdir");
+    symlink("f", dir.path().join("l")).expect("symlink");
+    symlink("d", dir.path().join("ld")).expect("symlink");
+    symlink("nowhere", dir.path().join("dangling")).expect("symlink");
+    dir
+}
+
+#[test]
+fn a_link_itself_is_no_automount_point_and_is_not_followed() {
+    let dir = links();
+    assert!(!automount(&dir.path().join("dangling")).expect("the link is looked at"));
+}
+
+#[test]
+fn a_tree_that_is_a_link_is_not_entered() {
+    let dir = links();
+    let plan = Plan { trees: vec!["ld".into()], alone: Vec::new() };
+    assert!(walk(dir.path(), &plan).is_err());
+}
+
+#[test]
+fn the_walk_leaves_a_directorys_access_time() {
+    use std::os::unix::fs::MetadataExt;
+    let from = tempfile::tempdir().expect("a directory");
+    let tree = from.path().join("tree");
+    std::fs::create_dir(&tree).expect("mkdir");
+    std::fs::write(tree.join("x"), "x").expect("write");
+    let old = rustix::fs::Timestamps {
+        last_access: rustix::fs::Timespec { tv_sec: 946_684_800, tv_nsec: 0 },
+        last_modification: rustix::fs::Timespec { tv_sec: 946_684_900, tv_nsec: 0 },
+    };
+    rustix::fs::utimensat(rustix::fs::CWD, &tree, &old, rustix::fs::AtFlags::empty())
+        .expect("set the times");
+    walk(from.path(), &Plan { trees: vec!["tree".into()], alone: Vec::new() }).expect("walked");
+    assert_eq!(std::fs::metadata(&tree).expect("stat").atime(), 946_684_800);
+}
+
+#[test]
+fn the_copys_root_is_a_directory_and_resolves_inside_one_mount() {
+    use rustix::fs::ResolveFlags;
+    let dir = links();
+    assert!(InRoot::open(&dir.path().join("f")).is_err());
+    assert_eq!(
+        InRoot::resolve(),
+        ResolveFlags::IN_ROOT | ResolveFlags::NO_MAGICLINKS | ResolveFlags::NO_XDEV
+    );
+}
+
+#[test]
+fn a_read_in_the_copy_gives_the_files_bytes_and_follows_no_link() {
+    let dir = links();
+    let copy = InRoot::open(dir.path()).expect("open");
+    assert_eq!(copy.read("f").expect("read"), Some(b"text".to_vec()));
+    assert_eq!(copy.read("missing").expect("read"), None);
+    assert!(copy.read("l").is_err(), "a link is not followed");
+    let through_a_file = copy.dir("f/x").expect_err("a file is on the way");
+    assert_eq!(through_a_file.kind(), std::io::ErrorKind::NotADirectory);
+}
+
+#[test]
+fn a_write_that_does_not_keep_takes_the_new_mode() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = links();
+    let copy = InRoot::open(dir.path()).expect("open");
+    let mode = || std::fs::metadata(dir.path().join("f")).expect("stat").permissions().mode();
+    std::fs::set_permissions(dir.path().join("f"), std::fs::Permissions::from_mode(0o600))
+        .expect("chmod");
+    copy.write("f", b"new", 0o755, false).expect("written");
+    assert_eq!(mode() & 0o7777, 0o755);
+}
+
+#[test]
+fn a_reading_tar_that_fails_fails_the_copy_from_the_volume() {
+    let into = tempfile::tempdir().expect("a directory");
+    let args = ["-c", "-f", "-", "/nonexistent-member"].map(String::from);
+    assert!(copy_from(&tar(), &args, into.path()).is_err());
+}
+
+#[test]
+fn a_password_that_never_ends_in_a_newline_is_no_password() {
+    let refused = read(b"ab").err().expect("refused");
+    assert_eq!(refused.to_string(), "no password given");
+}
+
+#[test]
+fn the_terminal_loses_its_echo_and_signal_keys_alone() {
+    use rustix::termios::LocalModes;
+    let modes = LocalModes::ECHO | LocalModes::ISIG | LocalModes::ICANON;
+    assert_eq!(silenced(modes), LocalModes::ICANON);
+}
+
+/// A `chpasswd` that keeps its arguments and its input beside itself.
+fn fake_chpasswd(dir: &Path) -> String {
+    use std::os::unix::fs::PermissionsExt;
+    let program = dir.join("chpasswd");
+    let text = "#!/bin/sh\necho \"$@\" > \"$0.args\"\nwhile IFS= read -r line; do echo \"$line\"; done > \"$0.input\"\n";
+    std::fs::write(&program, text).expect("write");
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    program.to_string_lossy().into_owned()
+}
+
+#[test]
+fn the_hashes_go_and_the_new_password_reaches_chpasswd() {
+    let root = tempfile::tempdir().expect("a directory");
+    std::fs::create_dir(root.path().join("etc")).expect("mkdir");
+    std::fs::write(root.path().join("etc/shadow"), "root:$y$a$b:1::::::\n").expect("write");
+    std::fs::write(root.path().join("etc/login.defs"), "ENCRYPT_METHOD SHA512\n").expect("write");
+    let tools = tempfile::tempdir().expect("a directory");
+    let chpasswd = fake_chpasswd(tools.path());
+    let accounts = [
+        ("root".to_string(), 0, 0, "/root".to_string()),
+        ("op".to_string(), 1000, 1000, "/home/op".to_string()),
+    ];
+    let answer = |_: &str, clear: &mut Clear| {
+        b"pw".iter().for_each(|byte| assert!(clear.push(*byte)));
+        Ok(())
+    };
+    lock_and_set(root.path(), &accounts, &chpasswd, answer).expect("set");
+    let shadow = std::fs::read_to_string(root.path().join("etc/shadow")).expect("read");
+    assert!(!shadow.contains('$'), "{shadow}");
+    let said = |suffix: &str| std::fs::read_to_string(format!("{chpasswd}{suffix}")).expect("read");
+    assert_eq!(said(".input"), "root:pw\nop:pw\n");
+    assert_eq!(said(".args"), format!("-c SHA512 --root {}\n", root.path().display()));
+}
+
+#[test]
+fn an_automount_point_or_an_unreadable_directory_on_the_way_refuses() {
+    let root = tempfile::tempdir().expect("a directory");
+    std::fs::create_dir_all(root.path().join("var/lib")).expect("mkdir");
+    let refused = way_in_by(root.path(), "/var/lib/lock", |dir| Ok(dir.ends_with("lib")))
+        .expect_err("an automount point");
+    assert_eq!(refused.id, "clone-source");
+    assert!(refused.text.contains("/var/lib is an idle automount point"), "{}", refused.text);
+    std::fs::write(root.path().join("var/file"), "").expect("write");
+    // A file on the way: what lies below cannot be looked at, which is not "missing".
+    let refused = way_in(root.path(), "/var/file/dir/lock").expect_err("refused");
+    assert_eq!(refused.id, "clone-busy");
+}
+
+#[test]
+fn a_linked_lock_file_is_not_followed() {
+    let dir = links();
+    let refused = check_idle_in(&[(dir.path().join("l"), BUSY)]).expect_err("refused");
+    assert_eq!(refused.id, "clone-busy");
 }
