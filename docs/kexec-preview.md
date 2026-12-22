@@ -53,6 +53,11 @@ effect, since the system has no initrd. The configuration's `nix.settings` and
 `/etc/nix/nix.conf` and build machines, so in the session its Nix uses the
 decoy's hooks and build machines. A flake's `nixConfig` is ignored.
 
+The window's page "Install the Volume's System" runs the same `init` through
+its helper. It refuses when the window's engine lies at `<volume>/nails`,
+which `init` replaces with a link to `nails-kexec`: keep the window's files in
+a folder of their own on the volume.
+
 `init` then builds the
 system into the volume's own Nix store, sets the system profile there, and
 installs both programs at `/usr/local/sbin` with a link `/nails` to

@@ -213,6 +213,25 @@ fn a_withdrawn_program_that_keeps_printing_is_ended() {
     assert!(ended < std::time::Duration::from_secs(10), "{ended:?}");
 }
 
+/// Init makes `<volume>/nails` a link to nails-kexec: an engine there would
+/// be replaced, one in a folder of its own would not.
+#[test]
+fn init_is_refused_where_it_would_replace_the_engine() {
+    let root = Path::new("/mnt/v");
+    assert!(init_replaces(Path::new("/mnt/v/nails"), root));
+    assert!(!init_replaces(Path::new("/mnt/v/window/nails"), root));
+    assert!(!init_replaces(Path::new("/mnt/v/nails-kexec"), root));
+}
+
+/// The mount root of a test's own file is found by device, and is a
+/// directory above it.
+#[test]
+fn the_mount_root_is_the_highest_directory_on_the_same_device() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = mount_root(dir.path()).unwrap();
+    assert!(dir.path().starts_with(&root), "{root:?}");
+}
+
 /// The guard: every test in these files that starts a process does it
 /// inside [`within`], so none can hold a build server.
 #[test]

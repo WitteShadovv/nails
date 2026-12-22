@@ -47,6 +47,7 @@ use crate::worker::{Ask, Kind};
 mod discard;
 mod init;
 mod kexec;
+mod kexec_init;
 pub mod options;
 mod rehearsal;
 mod settings;
@@ -71,6 +72,8 @@ pub enum ToolKind {
     Options,
     /// Check, then shut down and start the volume's system by kexec.
     Kexec,
+    /// Install a NixOS configuration's system onto the volume, for kexec.
+    KexecInit,
 }
 
 impl ToolKind {
@@ -85,6 +88,7 @@ impl ToolKind {
                 ToolKind::SetUp,
                 ToolKind::Options,
                 ToolKind::Kexec,
+                ToolKind::KexecInit,
             ],
             Place::Hidden => &[ToolKind::Verify, ToolKind::Rehearsal, ToolKind::Settings],
             Place::Activating | Place::Unknown => &[],
@@ -102,6 +106,7 @@ impl ToolKind {
             ToolKind::Settings => text::SETTINGS,
             ToolKind::Options => text::ACTIVATION_OPTIONS,
             ToolKind::Kexec => text::KEXEC,
+            ToolKind::KexecInit => text::KEXEC_INIT,
         }
     }
 
@@ -116,6 +121,7 @@ impl ToolKind {
             ToolKind::Settings => text::SETTINGS_ROW,
             ToolKind::Options => text::ACTIVATION_OPTIONS_ROW,
             ToolKind::Kexec => text::KEXEC_ROW,
+            ToolKind::KexecInit => text::KEXEC_INIT_ROW,
         }
     }
 }
@@ -141,6 +147,7 @@ pub(super) enum Tool {
     Settings(settings::Settings),
     Options(options::Options),
     Kexec(kexec::KexecEntry),
+    KexecInit(kexec_init::KexecInit),
 }
 
 impl Tool {
@@ -153,6 +160,7 @@ impl Tool {
             Tool::Settings(_) => ToolKind::Settings,
             Tool::Options(_) => ToolKind::Options,
             Tool::Kexec(_) => ToolKind::Kexec,
+            Tool::KexecInit(_) => ToolKind::KexecInit,
         }
     }
 }
@@ -270,7 +278,9 @@ impl Model {
         };
         ToolKind::offered(place)
             .iter()
-            .filter(|&&tool| tool != ToolKind::Kexec || self.kexec_offered)
+            .filter(|&&tool| {
+                !matches!(tool, ToolKind::Kexec | ToolKind::KexecInit) || self.kexec_offered
+            })
             .map(|&tool| Link {
                 tool,
                 title: tool.title().to_string(),
@@ -301,6 +311,7 @@ impl Model {
             }
             ToolKind::Options => (Tool::Options(self.options.clone()), None),
             ToolKind::Kexec => (Tool::Kexec(kexec::KexecEntry::default()), None),
+            ToolKind::KexecInit => (Tool::KexecInit(kexec_init::KexecInit::default()), None),
         };
         self.tool = Some(tool);
         first
@@ -339,7 +350,7 @@ impl Model {
                 self.planted_here = rehearsal.planted_here();
                 false
             }
-            Tool::Verify(_) | Tool::Settings(_) | Tool::Kexec(_) => false,
+            Tool::Verify(_) | Tool::Settings(_) | Tool::Kexec(_) | Tool::KexecInit(_) => false,
             // Options that changed change what the check finds.
             Tool::Options(options) => {
                 let changed = options.effective() != self.options.effective();
@@ -362,6 +373,7 @@ impl Model {
             Some(Tool::Rehearsal(rehearsal)) => rehearsal.edited(typed),
             Some(Tool::Verify(verify)) => verify.edited(typed),
             Some(Tool::SetUp(set_up)) => set_up.edited(typed),
+            Some(Tool::KexecInit(init)) => init.edited(typed),
             Some(Tool::Options(options)) => options.edited(typed),
             _ => {}
         }
@@ -461,6 +473,7 @@ impl Model {
             Tool::Settings(settings) => settings.page(&cx),
             Tool::Options(options) => options.page(),
             Tool::Kexec(entry) => entry.page(&cx),
+            Tool::KexecInit(init) => init.page(&cx),
         })
     }
 
@@ -495,6 +508,19 @@ impl Model {
             }
             return None;
         }
+        if label == text::KEXEC_INIT_ACTION {
+            // Building into the volume runs long: it asks first, never in a
+            // hidden session, and only for a configuration the helper takes.
+            let hidden = self.context().hidden;
+            if let Some(Tool::KexecInit(init)) = &self.tool
+                && !hidden
+                && let Some(args) = init.args()
+            {
+                self.asking = Some(super::Asking::KexecInit);
+                self.question = Some(kexec_init::question(&args));
+            }
+            return None;
+        }
         if label == text::KEXEC_CANCEL {
             // Unloading powers off at once: it asks first, and only while
             // the last run found a kernel an entry left loaded.
@@ -524,7 +550,7 @@ impl Model {
             Tool::Discard(discard) if !hidden => discard.action(label),
             Tool::SetUp(set_up) if !hidden => set_up.action(label, root.as_deref()),
             Tool::Kexec(entry) if !hidden => entry.action(label),
-            Tool::Discard(_) | Tool::SetUp(_) | Tool::Kexec(_) => None,
+            Tool::Discard(_) | Tool::SetUp(_) | Tool::Kexec(_) | Tool::KexecInit(_) => None,
             Tool::Settings(settings) => settings.action(label, hidden),
             Tool::Options(_) => None,
         }?;
@@ -568,6 +594,7 @@ impl Model {
         match kind {
             Kind::Verify | Kind::Rehearse => self.tool.is_some(),
             Kind::KexecCancel => matches!(self.tool, Some(Tool::Kexec(_))),
+            Kind::KexecInit => matches!(self.tool, Some(Tool::KexecInit(_))),
             // The settings the session reads for its Emergency control are
             // no answer of another tool's.
             Kind::Config => matches!(self.tool, Some(Tool::Settings(_))),
@@ -589,6 +616,7 @@ impl Model {
             Some(Tool::Discard(discard)) => discard.answered(kind, answer),
             Some(Tool::SetUp(set_up)) => set_up.answered(kind, answer),
             Some(Tool::Kexec(entry)) => entry.answered(kind, answer),
+            Some(Tool::KexecInit(init)) => init.answered(answer),
             Some(Tool::Settings(settings)) => return settings.answered(kind, answer),
             // The options ask the engine nothing.
             Some(Tool::Options(_)) | None => {}
@@ -631,8 +659,21 @@ impl Model {
 
     /// A line `nails-kexec` printed, for the open tool.
     pub(super) fn kexec_line(&mut self, line: &str) {
-        if let Some(Tool::Kexec(entry)) = &mut self.tool {
-            entry.line(line);
+        match &mut self.tool {
+            Some(Tool::Kexec(entry)) => entry.line(line),
+            Some(Tool::KexecInit(init)) => init.line(line),
+            _ => {}
+        }
+    }
+
+    /// The install that the question confirmed: never in a hidden session.
+    pub(super) fn kexec_init_start(&mut self) -> Option<Ask> {
+        if self.context().hidden {
+            return None;
+        }
+        match &mut self.tool {
+            Some(Tool::KexecInit(init)) => init.start(),
+            _ => None,
         }
     }
 
@@ -654,3 +695,7 @@ mod settings_tests;
 #[cfg(test)]
 #[path = "tools_kexec_tests.rs"]
 mod kexec_tests;
+
+#[cfg(test)]
+#[path = "tools_kexec_init_tests.rs"]
+mod kexec_init_tests;
