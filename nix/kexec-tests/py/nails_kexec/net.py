@@ -51,6 +51,23 @@ POWER_OFF = 300.0
 #: The strict oracle's marks (ci/e2e/run.py's KEXEC_WINDOW_MARKS).
 WINDOW_OPENED = f"{bitmaps.MARK}: window opened: the network dump"
 FINDING = f"{bitmaps.MARK}: finding"
+#: QEMU's user network with ``restrict=on`` hands out no router and no
+#: resolver, so without these every outside probe would end at the
+#: guest's routing table (ENETUNREACH) before the rules could judge it:
+#: the cells give the card QEMU's addresses, both default routes through
+#: QEMU's gateway with its MAC pinned (so no frame waits on neighbour
+#: discovery), and N0 a resolver on the LAN.
+GATEWAY_MAC = "52:55:0a:00:02:02"
+ROUTES = (
+    "dev=$(ls /sys/class/net | grep -vx lo | head -n 1)",
+    "ip addr replace 10.0.2.15/24 dev $dev",
+    f"ip neigh replace 10.0.2.2 lladdr {GATEWAY_MAC} nud permanent dev $dev",
+    "ip route replace default via 10.0.2.2 dev $dev",
+    "ip -6 addr replace fec0::15/64 dev $dev nodad",
+    f"ip -6 neigh replace fec0::2 lladdr {GATEWAY_MAC} nud permanent dev $dev",
+    "ip -6 route replace default via fec0::2 dev $dev",
+)
+RESOLVER = "rm -f /etc/resolv.conf && echo 'nameserver 10.0.2.3' > /etc/resolv.conf"
 #: The tor mode's rules, as its nftables-backed iptables tools print them.
 POLICIES = (
     "iptables -S OUTPUT | grep -qx -- '-P OUTPUT DROP'",
@@ -134,7 +151,7 @@ class Rounds:
 
 def _rules_hold(machine: Any, failures: list[str], when: str) -> None:
     for check in POLICIES:
-        status, _ = machine.execute(check, check_return=False)
+        status, _ = machine.execute(check)
         if status != 0:
             failures.append(f"{when}: the rules are not loaded ({check})")
 
@@ -147,13 +164,15 @@ def _session(machine: Any, tor: bool, rounds: Rounds, failures: list[str]) -> No
     machine.connect()
     rounds.run("boot")
     machine.wait_for_unit("multi-user.target")
-    machine.wait_until_succeeds(
-        "ip -4 -o addr show scope global | grep -q inet", timeout=NETWORK
+    # The DHCP request must reach the wire (N1's judge asks for it); the
+    # lease itself may come or not.
+    machine.execute(
+        f"timeout {NETWORK} sh -c "
+        "'until ip -4 -o addr show scope global | grep -q inet; do sleep 1; done'"
     )
+    machine.succeed(" && ".join(ROUTES))
     if not tor:
-        machine.wait_until_succeeds(
-            "ip -6 route show default | grep -q via", timeout=NETWORK
-        )
+        machine.succeed(RESOLVER)
     if tor:
         for unit in ("ferm.service", "tor.service"):
             state = machine.succeed(f"systemctl is-active {unit} || true").strip()
@@ -170,10 +189,10 @@ def _session(machine: Any, tor: bool, rounds: Rounds, failures: list[str]) -> No
         "systemctl kill -s KILL tor.service",
         "systemctl stop tor.service",
     )
-    if machine.execute("pgrep -x tor", check_return=False)[0] == 0:
+    if machine.execute("pgrep -x tor")[0] == 0:
         failures.append("tor killed: a tor process still runs")
     rounds.run("killed")
-    if machine.execute("pgrep -x tor", check_return=False)[0] == 0:
+    if machine.execute("pgrep -x tor")[0] == 0:
         failures.append("tor killed: tor came back during the round")
     machine.succeed("systemctl stop ferm.service")
     _rules_hold(machine, failures, "fence unit stopped")

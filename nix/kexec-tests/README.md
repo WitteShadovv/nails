@@ -101,7 +101,10 @@ around a local tor); its tor has one directory authority at 203.0.113.10,
 which never answers, so tor never bootstraps. N0 is the same system without
 the mode.
 
-In each state the probe's `net` op runs as root, uid 1000 and nobody: TCP to
+QEMU's restricted network hands out no router, so the cells give the card
+QEMU's addresses and both default routes through its gateway, and N0 the
+LAN resolver: every outside probe reaches the rules instead of ending in
+the routing table. In each state the probe's `net` op runs as root, uid 1000 and nobody: TCP to
 203.0.113.7:80 and :443, UDP to :53, :123 and :443, a libc name lookup, an
 ICMP echo, UDP and TCP to the LAN resolver 10.0.2.3:53, UDP to the LAN's
 NetBIOS port 10.0.2.2:137, TCP, UDP and ICMPv6 to
