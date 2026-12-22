@@ -260,6 +260,11 @@ copies the running system, one that is not NixOS, onto the volume as its
 hidden system. Prepare the volume as above, with an empty ext4 file system, and
 run `<mount>/nails-kexec init --clone` as root.
 
+Where the copy has GNOME or KDE Plasma, the clone marks it as the NixOS volume
+system is marked: a striped dark teal image on the desktop and the lock screen,
+a small tile as the GDM login logo and a teal accent colour, all locked. It
+writes these files only inside the copy, never on the decoy.
+
 Arch's systemd (262) runs a forced shutdown (`systemctl reboot -f`, `kexec -f`,
 `halt -f`) without a verb; the power-off hook powers the machine off for that
 too.

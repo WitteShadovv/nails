@@ -1,0 +1,145 @@
+//! Writes into the clone's copy, each path resolved inside it.
+
+use std::io;
+use std::path::{Path, PathBuf};
+
+/// The copy on the volume, for the writes after the copy: every path is
+/// resolved inside it (`RESOLVE_IN_ROOT`), so a link the copy holds, such
+/// as an absolute `/usr/local/sbin`, never leads a write onto the system
+/// the copy was taken from.
+pub struct InRoot {
+    root: rustix::fd::OwnedFd,
+    path: PathBuf,
+}
+
+impl InRoot {
+    /// The copy whose root directory is `root`.
+    pub fn open(root: &Path) -> io::Result<Self> {
+        use rustix::fs::{Mode, OFlags};
+        let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC;
+        Ok(Self { root: rustix::fs::open(root, flags, Mode::empty())?, path: root.to_path_buf() })
+    }
+
+    pub(super) fn resolve() -> rustix::fs::ResolveFlags {
+        use rustix::fs::ResolveFlags;
+        ResolveFlags::IN_ROOT | ResolveFlags::NO_MAGICLINKS | ResolveFlags::NO_XDEV
+    }
+
+    fn at(&self, rel: &str, flags: rustix::fs::OFlags) -> io::Result<rustix::fd::OwnedFd> {
+        use rustix::fs::{Mode, OFlags};
+        let rel = if rel.is_empty() { "." } else { rel };
+        let flags = flags | OFlags::CLOEXEC;
+        Ok(rustix::fs::openat2(&self.root, rel, flags, Mode::empty(), Self::resolve())?)
+    }
+
+    /// The directory `rel`, made with mode 0755 (and its parents) where
+    /// missing, open for reading.
+    pub fn dir(&self, rel: &str) -> io::Result<rustix::fd::OwnedFd> {
+        use rustix::fs::{Mode, OFlags};
+        let mut done = String::new();
+        for part in rel.split('/').filter(|part| !part.is_empty()) {
+            let next = if done.is_empty() { part.to_string() } else { format!("{done}/{part}") };
+            match self.at(&next, OFlags::PATH | OFlags::DIRECTORY) {
+                Ok(_) => {}
+                Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                    let parent = self.at(&done, OFlags::PATH | OFlags::DIRECTORY)?;
+                    match rustix::fs::mkdirat(&parent, part, Mode::from_raw_mode(0o755)) {
+                        Ok(()) => {}
+                        // A name there that does not resolve inside the copy:
+                        // a link that leads out of it, which is refused.
+                        Err(rustix::io::Errno::EXIST) => {
+                            return Err(io::Error::other(format!(
+                                "{next} in the copy is a link that leads out of it"
+                            )));
+                        }
+                        Err(e) => return Err(e.into()),
+                    }
+                }
+                Err(e) => return Err(e),
+            }
+            done = next;
+        }
+        self.at(&done, OFlags::RDONLY | OFlags::DIRECTORY)
+    }
+
+    /// Whether `rel` is there (its links followed inside the copy).
+    pub fn exists(&self, rel: &str) -> io::Result<bool> {
+        match self.at(rel, rustix::fs::OFlags::PATH) {
+            Ok(_) => Ok(true),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// The file `rel`'s bytes, `None` where it does not exist.
+    pub fn read(&self, rel: &str) -> io::Result<Option<Vec<u8>>> {
+        use rustix::fs::OFlags;
+        match self.at(rel, OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK) {
+            Ok(fd) => {
+                let mut bytes = Vec::new();
+                std::io::Read::read_to_end(&mut std::fs::File::from(fd), &mut bytes)?;
+                Ok(Some(bytes))
+            }
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// Write `bytes` to `rel` through a new name renamed over it, with
+    /// `mode`, or with the old file's owner and mode where `keep` and it
+    /// existed.
+    pub fn write(&self, rel: &str, bytes: &[u8], mode: u32, keep: bool) -> io::Result<()> {
+        use rustix::fs::{AtFlags, Mode, OFlags};
+        let (parent, name) = rel.rsplit_once('/').unwrap_or(("", rel));
+        let dir = self.dir(parent)?;
+        let old = match rustix::fs::statat(&dir, name, AtFlags::SYMLINK_NOFOLLOW) {
+            Ok(stat) if keep => Some(stat),
+            Ok(_) => None,
+            Err(rustix::io::Errno::NOENT) => None,
+            Err(e) => return Err(e.into()),
+        };
+        let new = format!(".{name}.new");
+        match rustix::fs::unlinkat(&dir, new.as_str(), AtFlags::empty()) {
+            Ok(()) | Err(rustix::io::Errno::NOENT) => {}
+            Err(e) => return Err(e.into()),
+        }
+        let flags =
+            OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+        let file = rustix::fs::openat(&dir, new.as_str(), flags, Mode::from_raw_mode(0o600))?;
+        let file = std::fs::File::from(file);
+        std::io::Write::write_all(&mut &file, bytes)?;
+        match old {
+            Some(stat) => {
+                std::os::unix::fs::fchown(&file, Some(stat.st_uid), Some(stat.st_gid))?;
+                rustix::fs::fchmod(&file, Mode::from_raw_mode(stat.st_mode & 0o7777))?;
+            }
+            None => rustix::fs::fchmod(&file, Mode::from_raw_mode(mode))?,
+        }
+        rustix::fs::renameat(&dir, new.as_str(), &dir, name)?;
+        Ok(())
+    }
+
+    /// Make `name` in the copy's root a link to `target`.
+    pub fn link(&self, name: &str, target: &str) -> io::Result<()> {
+        use rustix::fs::AtFlags;
+        match rustix::fs::unlinkat(&self.root, name, AtFlags::empty()) {
+            Ok(()) | Err(rustix::io::Errno::NOENT) => {}
+            Err(e) => return Err(e.into()),
+        }
+        Ok(rustix::fs::symlinkat(target, &self.root, name)?)
+    }
+
+    /// The path a tool given `rel` by name reaches, refused unless it is the
+    /// directory `dir` resolved inside the copy (no link leads it out).
+    pub fn checked(&self, rel: &str, dir: &rustix::fd::OwnedFd) -> io::Result<PathBuf> {
+        let inside = rustix::fs::fstat(dir)?;
+        let path = self.path.join(rel);
+        let reached = nails_teardown::nomount::look(&path, true)?;
+        let dev = rustix::fs::makedev(reached.stx_dev_major, reached.stx_dev_minor);
+        if (dev, reached.stx_ino) == (inside.st_dev, inside.st_ino) {
+            Ok(path)
+        } else {
+            Err(io::Error::other(format!("{rel} in the copy leads out of it")))
+        }
+    }
+}

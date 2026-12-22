@@ -33,7 +33,9 @@
 //!    `/var/lib` is created empty with its owner and mode, so a program that
 //!    misses its state fails visibly;
 //! 3. the homes: each account's home under `/home` (and root's) empty but
-//!    for `/etc/skel`;
+//!    for `/etc/skel`; then the session marker ([`crate::marker`]): where the
+//!    copy has GNOME or KDE Plasma, a locked dark teal pattern on its desktop,
+//!    lock and login screens, written only inside the copy;
 //! 4. the passwords: every hash of the copy's shadow and gshadow files and
 //!    their backups is removed and `security/opasswd` emptied (the decoy's
 //!    passwords never open the hidden system), and one new password, asked
@@ -515,7 +517,7 @@ fn check_source(from: &Path, release: &str, plan: &Plan) -> Result<(), Refusal> 
 
 /// A command with a clean environment: tar and chpasswd must not take
 /// options from the caller's (`TAR_OPTIONS`).
-fn clean(program: &str) -> Command {
+pub(crate) fn clean(program: &str) -> Command {
     let mut command = Command::new(program);
     command.env_clear().env("PATH", "/usr/sbin:/usr/bin").env("LC_ALL", "C");
     command
@@ -567,138 +569,6 @@ fn homes(tar: &str, root: &Path, accounts: &[(String, u32, u32, String)]) -> io:
         rustix::fs::fchmod(&dir, rustix::fs::Mode::from_raw_mode(0o700))?;
     }
     Ok(())
-}
-
-/// The copy on the volume, for the writes after the copy: every path is
-/// resolved inside it (`RESOLVE_IN_ROOT`), so a link the copy holds, such
-/// as an absolute `/usr/local/sbin`, never leads a write onto the system
-/// the copy was taken from.
-pub struct InRoot {
-    root: rustix::fd::OwnedFd,
-    path: PathBuf,
-}
-
-impl InRoot {
-    /// The copy whose root directory is `root`.
-    pub fn open(root: &Path) -> io::Result<Self> {
-        use rustix::fs::{Mode, OFlags};
-        let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC;
-        Ok(Self { root: rustix::fs::open(root, flags, Mode::empty())?, path: root.to_path_buf() })
-    }
-
-    fn resolve() -> rustix::fs::ResolveFlags {
-        use rustix::fs::ResolveFlags;
-        ResolveFlags::IN_ROOT | ResolveFlags::NO_MAGICLINKS | ResolveFlags::NO_XDEV
-    }
-
-    fn at(&self, rel: &str, flags: rustix::fs::OFlags) -> io::Result<rustix::fd::OwnedFd> {
-        use rustix::fs::{Mode, OFlags};
-        let rel = if rel.is_empty() { "." } else { rel };
-        let flags = flags | OFlags::CLOEXEC;
-        Ok(rustix::fs::openat2(&self.root, rel, flags, Mode::empty(), Self::resolve())?)
-    }
-
-    /// The directory `rel`, made with mode 0755 (and its parents) where
-    /// missing, open for reading.
-    pub fn dir(&self, rel: &str) -> io::Result<rustix::fd::OwnedFd> {
-        use rustix::fs::{Mode, OFlags};
-        let mut done = String::new();
-        for part in rel.split('/').filter(|part| !part.is_empty()) {
-            let next = if done.is_empty() { part.to_string() } else { format!("{done}/{part}") };
-            match self.at(&next, OFlags::PATH | OFlags::DIRECTORY) {
-                Ok(_) => {}
-                Err(e) if e.kind() == io::ErrorKind::NotFound => {
-                    let parent = self.at(&done, OFlags::PATH | OFlags::DIRECTORY)?;
-                    match rustix::fs::mkdirat(&parent, part, Mode::from_raw_mode(0o755)) {
-                        Ok(()) => {}
-                        // A name there that does not resolve inside the copy:
-                        // a link that leads out of it, which is refused.
-                        Err(rustix::io::Errno::EXIST) => {
-                            return Err(io::Error::other(format!(
-                                "{next} in the copy is a link that leads out of it"
-                            )));
-                        }
-                        Err(e) => return Err(e.into()),
-                    }
-                }
-                Err(e) => return Err(e),
-            }
-            done = next;
-        }
-        self.at(&done, OFlags::RDONLY | OFlags::DIRECTORY)
-    }
-
-    /// The file `rel`'s bytes, `None` where it does not exist.
-    pub fn read(&self, rel: &str) -> io::Result<Option<Vec<u8>>> {
-        use rustix::fs::OFlags;
-        match self.at(rel, OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK) {
-            Ok(fd) => {
-                let mut bytes = Vec::new();
-                std::io::Read::read_to_end(&mut std::fs::File::from(fd), &mut bytes)?;
-                Ok(Some(bytes))
-            }
-            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
-            Err(e) => Err(e),
-        }
-    }
-
-    /// Write `bytes` to `rel` through a new name renamed over it, with
-    /// `mode`, or with the old file's owner and mode where `keep` and it
-    /// existed.
-    pub fn write(&self, rel: &str, bytes: &[u8], mode: u32, keep: bool) -> io::Result<()> {
-        use rustix::fs::{AtFlags, Mode, OFlags};
-        let (parent, name) = rel.rsplit_once('/').unwrap_or(("", rel));
-        let dir = self.dir(parent)?;
-        let old = match rustix::fs::statat(&dir, name, AtFlags::SYMLINK_NOFOLLOW) {
-            Ok(stat) if keep => Some(stat),
-            Ok(_) => None,
-            Err(rustix::io::Errno::NOENT) => None,
-            Err(e) => return Err(e.into()),
-        };
-        let new = format!(".{name}.new");
-        match rustix::fs::unlinkat(&dir, new.as_str(), AtFlags::empty()) {
-            Ok(()) | Err(rustix::io::Errno::NOENT) => {}
-            Err(e) => return Err(e.into()),
-        }
-        let flags =
-            OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC;
-        let file = rustix::fs::openat(&dir, new.as_str(), flags, Mode::from_raw_mode(0o600))?;
-        let file = std::fs::File::from(file);
-        std::io::Write::write_all(&mut &file, bytes)?;
-        match old {
-            Some(stat) => {
-                std::os::unix::fs::fchown(&file, Some(stat.st_uid), Some(stat.st_gid))?;
-                rustix::fs::fchmod(&file, Mode::from_raw_mode(stat.st_mode & 0o7777))?;
-            }
-            None => rustix::fs::fchmod(&file, Mode::from_raw_mode(mode))?,
-        }
-        rustix::fs::renameat(&dir, new.as_str(), &dir, name)?;
-        Ok(())
-    }
-
-    /// Make `name` in the copy's root a link to `target`.
-    pub fn link(&self, name: &str, target: &str) -> io::Result<()> {
-        use rustix::fs::AtFlags;
-        match rustix::fs::unlinkat(&self.root, name, AtFlags::empty()) {
-            Ok(()) | Err(rustix::io::Errno::NOENT) => {}
-            Err(e) => return Err(e.into()),
-        }
-        Ok(rustix::fs::symlinkat(target, &self.root, name)?)
-    }
-
-    /// The path a tool given `rel` by name reaches, refused unless it is the
-    /// directory `dir` resolved inside the copy (no link leads it out).
-    pub fn checked(&self, rel: &str, dir: &rustix::fd::OwnedFd) -> io::Result<PathBuf> {
-        let inside = rustix::fs::fstat(dir)?;
-        let path = self.path.join(rel);
-        let reached = nails_teardown::nomount::look(&path, true)?;
-        let dev = rustix::fs::makedev(reached.stx_dev_major, reached.stx_dev_minor);
-        if (dev, reached.stx_ino) == (inside.st_dev, inside.st_ino) {
-            Ok(path)
-        } else {
-            Err(io::Error::other(format!("{rel} in the copy leads out of it")))
-        }
-    }
 }
 
 /// Like [`copy`], from a tree in the volume.
@@ -1011,6 +881,7 @@ pub fn init(origin: &Path, with: &[String]) -> Result<(), Refusal> {
     let read = |path: &str| std::fs::read_to_string(root.join(path)).map_err(refused("clone-copy"));
     let accounts = accounts(&read("etc/passwd")?);
     homes(tar, &root, &accounts).map_err(refused("clone-copy"))?;
+    crate::marker::apply(&root, crate::marker::DCONF).map_err(refused("clone-copy"))?;
     lock_and_set(&root, &accounts, CHPASSWD, ask)?;
     install(&root, origin, &init)?;
     same_usr_time(Path::new("/usr"), &root.join("usr")).map_err(refused("clone-copy"))?;
@@ -1124,6 +995,10 @@ fn check(root: &Path, init: &[u8]) -> Result<(), Refusal> {
     })?;
     crate::activate::check_hook(dir.as_fd(), init, kernel::hook_of(&start))
 }
+
+#[path = "clone_inroot.rs"]
+mod inroot;
+pub use inroot::InRoot;
 
 #[path = "clone_system.rs"]
 mod system;
