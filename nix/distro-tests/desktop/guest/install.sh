@@ -162,8 +162,13 @@ dnf_install() {
   # release repository lists every mirror of that tree, so one mirror that is
   # down costs a retry, not the build. dnf5 also reads repositories from
   # /usr/share/dnf5/repos.d, so every other repository is turned off by name.
+  # The stock repository's key, the last resort below.
+  stock_key=$(grep -h '^gpgkey=' /etc/yum.repos.d/fedora.repo /usr/share/dnf5/repos.d/fedora.repo 2>/dev/null |
+    head -n 1 | cut -d= -f2- |
+    sed -e "s/\$releasever/$(get release)/g" -e "s/\$basearch/x86_64/g") || true
+  echo "stock key: ${stock_key:-none}"
+  export stock_key
   rm -f /etc/yum.repos.d/*.repo
-  ls /etc/pki/rpm-gpg/
   python3 - "$image" >/etc/yum.repos.d/nails-release.repo <<'PY'
 import glob
 import json
@@ -173,15 +178,21 @@ import sys
 image = json.load(open(sys.argv[1]))
 release = image["release"]
 for repo in image["packages"]["repos"]:
-    # The key file the image names, or what the image's fedora-gpg-keys
-    # ships for the release under another name (Fedora 45's cloud image has
-    # no RPM-GPG-KEY-fedora-45-x86_64).
+    # The key file the image names, else the release's keys wherever the
+    # image's fedora-gpg-keys put them: Fedora 45's cloud image has nothing
+    # in /etc/pki/rpm-gpg.
     keys = [repo["gpgkey"].removeprefix("file://")]
-    keys += sorted(glob.glob(f"/etc/pki/rpm-gpg/RPM-GPG-KEY-fedora-{release}*"))
-    keys = list(dict.fromkeys(k for k in keys if os.path.exists(k)))
-    if not keys:
-        sys.exit(f"no key for Fedora {release} in /etc/pki/rpm-gpg")
-    repo["gpgkey"] = " ".join("file://" + k for k in keys)
+    for top in ("/etc/pki", "/usr/share/pki", "/usr/lib/pki", "/usr/share"):
+        keys += sorted(
+            glob.glob(f"{top}/**/RPM-GPG-KEY-fedora-{release}-*", recursive=True)
+        )
+    keys = list(dict.fromkeys(k for k in keys if os.path.isfile(k)))
+    if keys:
+        repo["gpgkey"] = " ".join("file://" + k for k in keys)
+    elif os.environ.get("stock_key"):
+        repo["gpgkey"] = os.environ["stock_key"]
+    else:
+        sys.exit(f"no key for Fedora {release} on the image")
     print(f"[{repo['id']}]")
     print(f"name={repo['id']}")
     print(f"metalink={repo['metalink']}")
