@@ -227,8 +227,8 @@ pub fn baseline(k: &impl Kernel, Verified(session): Verified) -> Result<Baseline
 }
 
 /// Mount the hidden root, check its copies of nails-init (invariant 7) and that it
-/// leaves the posture alone, turn every nvmem device read-only (`force_ro`,
-/// or the `nvmem` file's write bits on a kernel without it), then write
+/// leaves the posture alone, turn every nvmem device read-only (`force_ro`
+/// where the kernel has it, and the write bits of its sysfs files), then write
 /// the posture and the decoy's clock convention.
 pub fn root(k: &impl Kernel, Baselined(session): Baselined) -> Result<Rooted, Why> {
     switch::mount_root(k, session.root)?;
