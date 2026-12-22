@@ -18,7 +18,8 @@
 # refuses unless every boot loader the configuration knows, the initrd, the
 # etc overlay and nixos-init are off, the file systems are this root alone,
 # there is no swap and no specialisation, the boot loader program is the
-# default, and the hook and the timers' mask are as set here.
+# default, and the hook, the timers' mask and UPower's critical action and
+# levels are as set here.
 #
 # The marker: where dconf is on (GNOME), the desktop and the lock screen show
 # a striped pattern in the colour `desktop.colour` names, the login screen a
@@ -250,9 +251,25 @@ in
     # sub-drivers or uas) gets the stop (SYNCHRONIZE CACHE, then START STOP
     # UNIT). The match is sd disks alone. The fence keeps every other disk
     # read-only, and a stop writes no block.
-    services.udev.extraRules = ''
-      ACTION=="add", SUBSYSTEM=="scsi_disk", SUBSYSTEMS=="usb", ATTR{manage_shutdown}="1"
-    '';
+    services = {
+      udev.extraRules = ''
+        ACTION=="add", SUBSYSTEM=="scsi_disk", SUBSYSTEMS=="usb", ATTR{manage_shutdown}="1"
+      '';
+
+      # Where the configuration runs UPower: at a critical battery the system
+      # powers off, never hibernates or sleeps (which would write the session
+      # to a disk or keep it in RAM), and does so at 5 %, early enough to end
+      # in order. UPower takes the levels only in descending order (it falls
+      # back to its own otherwise), so all three are set. Nothing here turns
+      # UPower on.
+      upower = {
+        criticalPowerAction = lib.mkForce "PowerOff";
+        usePercentageForPolicy = lib.mkForce true;
+        percentageLow = lib.mkForce 20;
+        percentageCritical = lib.mkForce 10;
+        percentageAction = lib.mkForce 5;
+      };
+    };
 
     programs.dconf.profiles = lib.mkIf config.programs.dconf.enable {
       user.databases = [
