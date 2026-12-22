@@ -364,6 +364,42 @@ taken. A line that is no text is skipped and counted. There is no record of
 a clean end (the hidden root is read-only by then), and the key holds no
 graphics firmware version.
 
+## Removable media in a session
+
+In the session the fence denies every disk but the volume's root, a disk
+plugged in later included. As root in the session:
+
+- `nails-kexec media` lists every whole disk, one line each:
+  `media <identity> <state> <bytes> <name>`. The identity is
+  `<major>:<minor>:<diskseq>`: the kernel gives each disk it adds the next disk
+  sequence number, never twice in one boot, so another disk on the same number
+  shows another identity. The state is `entry` for a disk that was there when
+  the session started, `fenced` or `unfenced` for one that came later. The
+  name is the disk's vendor and model in printable ASCII, or `-`.
+- `nails-kexec unfence <identity>` opens that disk and its partitions to the
+  session's programs, and warns that files saved on it leave the session. It
+  refuses a disk that was there at the start (`media-entry`), a partition
+  (`media-partition`), an identity no disk holds now (`media-changed`) and any
+  use outside a session (`not-session`).
+
+A disk counts as there at the start when its sequence number is below the
+session root's (`nails-root`), which nails-init makes before it fences: the
+volume's own disk and every decoy disk the kernel had found by then. A disk
+that the kernel finds only after that counts as new, so the protection
+against opening a decoy disk relies on it being found before the fence, or
+never (the NVMe drives the entry keeps unbound).
+
+The fence changes in one step: a new device program, for the session's
+policy plus the opened disks, takes the old one's place (`BPF_F_REPLACE`),
+which stays on any failure. A root cgroup with any other number of device
+programs than one refuses. The opened identities are kept in `/run`
+(RAM). At every block device's add and remove, the session's udev runs
+`nails-kexec refence` and waits for it: it keeps open only the opened disks
+still there with the same identity, with their partitions present then, and
+powers off when it cannot change the program. Between the kernel's removal of
+an opened disk and that run, a disk that takes the freed number is open: the
+tripwire does not yet compare the identity behind each open number.
+
 ## Its tests
 
 - The unit tests of the four crates: `cargo test -p nails-kexec -p nails-enter

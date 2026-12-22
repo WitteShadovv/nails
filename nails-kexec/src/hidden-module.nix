@@ -18,7 +18,7 @@
 # refuses unless every boot loader the configuration knows, the initrd, the
 # etc overlay and nixos-init are off, the file systems are this root alone,
 # there is no swap and no specialisation, the boot loader program is the
-# default, and the hook and the timers' mask are as set here.
+# default, and the hook, the timers' mask and the udev rule are as set here.
 { lib, ... }:
 {
   boot = {
@@ -53,4 +53,13 @@
   # timers.target in /run/systemd/user, but NixOS installs the user unit in
   # /etc/systemd/user, which outranks /run: the system masks it itself.
   systemd.user.units."timers.target".enable = lib.mkForce false;
+
+  # The fence's revocation: at every block device's add and remove, udev
+  # runs nails-kexec refence and waits for it, which keeps open only the
+  # disks `unfence` opened that are still there with the same identity
+  # (and their partitions), and powers off when it cannot. udevd holds a
+  # later event for the same device until this one's programs finished.
+  services.udev.extraRules = ''
+    ACTION=="add|remove", SUBSYSTEM=="block", RUN+="/usr/local/sbin/nails-kexec refence"
+  '';
 }

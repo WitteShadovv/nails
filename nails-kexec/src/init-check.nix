@@ -50,6 +50,10 @@ let
         builtins.attrNames config.systemd.shutdown != [ "nails-power-off" ]
         || "${config.systemd.shutdown.nails-power-off}" != "/usr/local/sbin/nails-init";
       "systemd.user.units.timers.target" = config.systemd.user.units."timers.target".enable;
+      # The fence's revocation (hidden-module.nix): a configuration that
+      # replaced the rules with its own lost it.
+      "services.udev.extraRules" =
+        !lib.hasInfix ''RUN+="/usr/local/sbin/nails-kexec refence"'' config.services.udev.extraRules;
     };
 in
 lib.concatMapStrings (name: name + "\n") (builtins.attrNames (lib.filterAttrs (_: on: on) wrong))

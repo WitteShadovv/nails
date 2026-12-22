@@ -48,10 +48,14 @@ const CORES: &[Core] = &[
     // Raised from 1,100 to 1,130 as an exception: this crate is the only
     // home for unsafe code, and the tripwire's signal block and wait
     // (block_term, wait_term) need it.
+    // Raised from 1,130 to 1,200 for the same reason: `nails-kexec unfence`
+    // changes the session's device program in one step, and the program
+    // query, the descriptor by identifier and the attach with
+    // `BPF_F_REPLACE` are bpf calls, which live only here.
     Core {
         name: "nails-fence",
         dependencies: &["libc", "rustix"],
-        budget: 1_130,
+        budget: 1_200,
     },
     // Lowered from 1,500 when the tripwire moved to its own crate: the init
     // path's size then, with the session's posture, plus about 5%.
@@ -88,7 +92,7 @@ const CORES: &[Core] = &[
 
 /// The files of the core crates that hold `unsafe`, and how many of each
 /// one's code lines hold the word. No other file holds it.
-const UNSAFE: &[(&str, usize)] = &[("nails-fence/src/sys.rs", 16)];
+const UNSAFE: &[(&str, usize)] = &[("nails-fence/src/sys.rs", 17)];
 
 /// Shapes that turn an error into a default and go on.
 const FAIL_OPEN: &[&str] = &[
@@ -458,11 +462,19 @@ const REFUSAL_IDS: &[&str] = &[
     "kexec-target",
     "kexec-unload",
     "load-kexec",
+    "media-changed",
+    "media-entry",
+    "media-fence",
+    "media-identity",
+    "media-partition",
+    "media-unreadable",
     "memory",
     "module-missing",
     "module-name",
     "module-unreadable",
+    "no-diskseq",
     "not-confirmed",
+    "not-session",
     "nvme-other",
     "pid-namespace",
     "platform",
@@ -519,6 +531,9 @@ const NOT_PRINTED: &[&str] = &[
     "nails-kexec",
     "nails",
     "usr/local/sbin/nails-kexec",
+    // The device-mapper name of the session's root, compared with the one
+    // `/` is mounted from and never named.
+    "nails-root",
 ];
 
 /// The production files of the decoy side.

@@ -17,6 +17,10 @@ fn each_verb_parses_and_nothing_else_does() {
     assert_eq!(line(&["emergency"]), Some(Verb::Emergency));
     assert_eq!(line(&["guard"]), Some(Verb::Guard));
     assert_eq!(line(&["status"]), Some(Verb::Status));
+    assert_eq!(line(&["media"]), Some(Verb::Media));
+    assert_eq!(line(&["refence"]), Some(Verb::Refence));
+    let identity = "8:16:42".to_string();
+    assert_eq!(line(&["unfence", "8:16:42"]), Some(Verb::Unfence { identity }));
     let source = "/etc/nixos#laptop".to_string();
     assert_eq!(line(&["init", "/etc/nixos#laptop"]), Some(Verb::Init { source }));
     for refused in [
@@ -27,6 +31,11 @@ fn each_verb_parses_and_nothing_else_does() {
         &["activate", "extra"],
         &["emergency", "now"],
         &["status", "now"],
+        &["media", "all"],
+        &["unfence"],
+        &["unfence", "--all"],
+        &["unfence", "8:16:42", "8:32:43"],
+        &["refence", "8:16"],
         &["init"],
         &["init", "--flake"],
         &["init", "/etc/nixos#a", "extra"],

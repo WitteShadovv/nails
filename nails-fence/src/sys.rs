@@ -257,6 +257,31 @@ struct ProgAttach {
     attach_bpf_fd: u32,
     attach_type: u32,
     attach_flags: u32,
+    replace_bpf_fd: u32,
+    relative_fd: u32,
+}
+
+/// `BPF_PROG_QUERY`'s attributes.
+#[repr(C, align(8))]
+#[derive(Default)]
+struct ProgQuery {
+    target_fd: u32,
+    attach_type: u32,
+    query_flags: u32,
+    attach_flags: u32,
+    prog_ids: u64,
+    prog_cnt: u32,
+    pad: u32,
+}
+
+/// `BPF_PROG_GET_FD_BY_ID`'s attributes.
+#[repr(C, align(8))]
+#[derive(Default)]
+struct ProgById {
+    prog_id: u32,
+    next_id: u32,
+    open_flags: u32,
+    pad: u32,
 }
 
 impl BpfAttr for ProgLoad {
@@ -264,6 +289,12 @@ impl BpfAttr for ProgLoad {
 }
 impl BpfAttr for ProgAttach {
     const CMD: libc::c_int = 8;
+}
+impl BpfAttr for ProgQuery {
+    const CMD: libc::c_int = 16;
+}
+impl BpfAttr for ProgById {
+    const CMD: libc::c_int = 13;
 }
 
 /// `bpf(A::CMD, attr, sizeof(A))`: its non-negative result.
@@ -362,6 +393,8 @@ pub fn kexec_file_load(
 const DEVICE_PROGRAM: u32 = 15;
 const CGROUP_DEVICE: u32 = 6;
 const ALLOW_MULTI: u32 = 1 << 1;
+/// `BPF_F_REPLACE`.
+const REPLACE: u32 = 1 << 2;
 
 /// `BPF_PROG_LOAD`: load `insns` as a device program, licensed GPL and
 /// named [`PROGRAM_NAME`].
@@ -386,16 +419,68 @@ pub fn load_device_program(insns: &[Insn]) -> io::Result<OwnedFd> {
 /// of the cgroup2 hierarchy mounted at `cgroup_root`, with
 /// `BPF_F_ALLOW_MULTI`.
 pub fn attach_device_program(prog: &OwnedFd, cgroup_root: &Path) -> io::Result<()> {
+    attach_with(prog, None, cgroup_root)
+}
+
+/// `BPF_PROG_ATTACH` with `BPF_F_REPLACE`: put the loaded device program
+/// `prog` in the place of the attached program `old` at the root of the
+/// cgroup2 hierarchy mounted at `cgroup_root`, in one step. On any error
+/// `old` stays attached.
+pub fn replace_device_program(prog: &OwnedFd, old: &OwnedFd, cgroup_root: &Path) -> io::Result<()> {
+    attach_with(prog, Some(old), cgroup_root)
+}
+
+/// A descriptor's number as a `bpf_attr` field.
+fn raw(fd: BorrowedFd<'_>) -> io::Result<u32> {
+    u32::try_from(fd.as_raw_fd()).map_err(io::Error::other)
+}
+
+/// The cgroup2 root mounted at `cgroup_root`, opened.
+fn cgroup(cgroup_root: &Path) -> io::Result<OwnedFd> {
     let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC;
-    let cgroup = rustix::fs::open(cgroup_root, flags, Mode::empty())?;
-    let fd = |fd: BorrowedFd<'_>| u32::try_from(fd.as_raw_fd()).map_err(io::Error::other);
+    Ok(rustix::fs::open(cgroup_root, flags, Mode::empty())?)
+}
+
+/// `BPF_PROG_ATTACH` of `prog`, replacing `old` when given.
+fn attach_with(prog: &OwnedFd, old: Option<&OwnedFd>, cgroup_root: &Path) -> io::Result<()> {
+    let cgroup = cgroup(cgroup_root)?;
     let attr = &mut ProgAttach {
-        target_fd: fd(cgroup.as_fd())?,
-        attach_bpf_fd: fd(prog.as_fd())?,
+        target_fd: raw(cgroup.as_fd())?,
+        attach_bpf_fd: raw(prog.as_fd())?,
         attach_type: CGROUP_DEVICE,
-        attach_flags: ALLOW_MULTI,
+        attach_flags: if old.is_some() { ALLOW_MULTI | REPLACE } else { ALLOW_MULTI },
+        replace_bpf_fd: old.map_or(Ok(0), |old| raw(old.as_fd()))?,
+        relative_fd: 0,
     };
     bpf(attr).map(drop)
+}
+
+/// `BPF_PROG_QUERY`: the identifiers of the device programs attached
+/// directly to the root of the cgroup2 hierarchy mounted at `cgroup_root`
+/// (not the effective ones), at most 64.
+pub fn attached_device_programs(cgroup_root: &Path) -> io::Result<Vec<u32>> {
+    let cgroup = cgroup(cgroup_root)?;
+    let mut ids = [0u32; 64];
+    let attr = &mut ProgQuery {
+        target_fd: raw(cgroup.as_fd())?,
+        attach_type: CGROUP_DEVICE,
+        prog_ids: ids.as_mut_ptr() as u64,
+        prog_cnt: 64,
+        ..ProgQuery::default()
+    };
+    bpf(attr)?;
+    let count = usize::try_from(attr.prog_cnt).map_err(io::Error::other)?;
+    ids.get(..count).map(<[u32]>::to_vec).ok_or_else(|| io::Error::other("too many programs"))
+}
+
+/// `BPF_PROG_GET_FD_BY_ID`: a descriptor of the program `id`.
+#[allow(unsafe_code)]
+pub fn device_program_by_id(id: u32) -> io::Result<OwnedFd> {
+    let ret = bpf(&mut ProgById { prog_id: id, ..ProgById::default() })?;
+    let fd = i32::try_from(ret).map_err(io::Error::other)?;
+    // SAFETY: BPF_PROG_GET_FD_BY_ID just returned this new descriptor to
+    // this process, and nothing else owns it.
+    Ok(unsafe { OwnedFd::from_raw_fd(fd) })
 }
 
 /// Block SIGTERM on the calling thread, so that [`wait_term`] takes it.
