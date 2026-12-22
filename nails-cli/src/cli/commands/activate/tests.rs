@@ -130,6 +130,7 @@ fn report_commit(
         plan,
         decisions: Vec::new(),
         warnings: warnings.iter().map(|warning| warning.to_string()).collect(),
+        setup_failure: None,
     };
     super::commit_and_report(settings, &entry, 1.0, || {
         crate::cli::output::println_tolerating_broken_pipe(ENQUEUED);

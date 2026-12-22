@@ -21,11 +21,21 @@ use nails_teardown::mountinfo::MountEntry;
 use nails_teardown::whole_root::plan::{Plan, RootSide};
 use std::path::{Path, PathBuf};
 
+/// What [`build`] leaves the operator to know.
+#[derive(Debug, Default)]
+pub(super) struct Built {
+    /// The warnings, the failed setup script's among them.
+    pub warnings: Vec<String>,
+    /// Why the hidden system's setup script failed, where it did.
+    pub setup_failure: Option<String>,
+}
+
 /// Build the hidden NixOS system that `inputs.builder` describes into the
 /// next root and activate it there, recording it in `plan`, and put in place
 /// what its fstab calls for that the decoy's did not (`decided`). The fstab
 /// is decided against `decoy_mounts`, the decoy's mounts as its fstab names
-/// them. Returns the warnings; an entry without a builder builds nothing.
+/// them. Returns the warnings and why the setup script failed, where it did;
+/// an entry without a builder builds nothing.
 pub(super) fn build(
     paths: &Paths,
     inputs: &EntryInputs<'_>,
@@ -34,9 +44,9 @@ pub(super) fn build(
     plan: &mut Plan,
     decided: &mut Decided,
     decoy_mounts: &[MountEntry],
-) -> Result<Vec<String>> {
+) -> Result<Built> {
     let Some(builder) = inputs.builder else {
-        return Ok(Vec::new());
+        return Ok(Built::default());
     };
     let nextroot = paths.nextroot();
     let present = |device: &Path| host.device_present(device);
@@ -76,9 +86,9 @@ pub(super) fn build(
     // begun.
     crate::cancel::checkpoint()?;
     activation_step(ActivationPhase::ActivateSystem, true);
-    host.activate_hidden_system(&nextroot, &system)?;
+    let setup_failure = host.activate_hidden_system(&nextroot, &system)?;
     crate::cancel::checkpoint()?;
-    let mut warnings = Vec::new();
+    let mut warnings: Vec<String> = setup_failure.iter().map(|why| setup_warning(why)).collect();
     if let Some(decoy) = &plan.decoy.system
         && nixos::kernel_of(&nextroot, &system) != nixos::kernel_of(&nextroot, decoy)
     {
@@ -99,5 +109,17 @@ pub(super) fn build(
     let activated = fstab::parse_in_root(&text, &nextroot);
     let more = decide(&activated)?;
     decided.add(paths, layout, plan, activated, more, inputs)?;
-    Ok(warnings)
+    Ok(Built {
+        warnings,
+        setup_failure,
+    })
+}
+
+/// The warning where the hidden system's setup script failed (`why`).
+fn setup_warning(why: &str) -> String {
+    format!(
+        "the hidden system's setup script (activate) failed: {why}. The session starts, but \
+         some of the hidden system may not be set up (users, /etc, services), and status \
+         shows this until the next activation"
+    )
 }

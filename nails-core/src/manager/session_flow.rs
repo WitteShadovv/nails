@@ -558,6 +558,7 @@ impl<F: Filesystem> NailsManager<F> {
                 state_file.last_activation = Some(LastActivation {
                     duration_ms: u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX),
                     finished_at: now,
+                    setup_failure: prepared.setup_failure.clone(),
                 });
             }
         }

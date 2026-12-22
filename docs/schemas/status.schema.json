@@ -131,7 +131,8 @@
           "required": ["duration_ms", "finished_at"],
           "properties": {
             "duration_ms": { "type": "integer", "minimum": 0 },
-            "finished_at": { "type": "string", "format": "date-time" }
+            "finished_at": { "type": "string", "format": "date-time" },
+            "setup_failure": { "type": "string", "minLength": 1 }
           }
         },
         "opsec_reminders": {
