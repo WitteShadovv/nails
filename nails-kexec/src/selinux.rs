@@ -220,12 +220,13 @@ const EXEC: &str = "/proc/thread-self/attr/exec";
 
 /// Start `command`'s program in this process's own SELinux domain, where
 /// SELinux runs: as `runcon` with the current context. The policy moves
-/// `chpasswd` into a domain that may not `chroot` (Fedora 44, enforcing:
-/// `chpasswd --root` ends "unable to chroot ... Permission denied"; on a
-/// copy whose `shadow` carries another label it can fail on the write
-/// instead, with a denial in the decoy's audit log), and the copy's
-/// passwords are this program's own work, done
-/// by root. Without SELinux nothing changes; an error refuses. It says
+/// `chpasswd` into `passwd_t`, which may not search the copy's root, still
+/// unlabelled (`unlabeled_t`) until the relabel: `chpasswd --root` ends
+/// "unable to chroot ... Permission denied" (Fedora 44, enforcing; a
+/// dontaudit rule keeps it out of the audit log). On a copy whose `shadow`
+/// carries another label it can fail on the write instead, with a denial
+/// in the decoy's audit log. The copy's passwords are this program's own
+/// work, done by root. Without SELinux nothing changes; an error refuses. It says
 /// whether the domain was set.
 pub fn same_domain(command: &mut std::process::Command) -> io::Result<bool> {
     same_domain_with(Path::new(ENFORCE), Path::new(CURRENT), Path::new(EXEC), command)

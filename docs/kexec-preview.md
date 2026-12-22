@@ -83,12 +83,20 @@ battery action. The setup has no test cell yet.
 
 ## Cloning a Debian, Ubuntu or Fedora system
 
+What `activate` asks of a Fedora decoy (a volatile journal, no auditd, no
+plocate, sssd and core dumps) is listed under "Fedora" in
+`docs/decoy-requirements.md`; it also needs `intel_iommu=on` on an Intel
+machine.
+
 `nails-kexec init --clone [--with /opt] [--with /usr/local] [--with /var/lib/sss]`
 copies the running system, one that is not NixOS, onto the volume as its
 hidden system. Prepare the volume as above, with an empty ext4 file system, and
 run `<mount>/nails-kexec init --clone` as root.
 
-It refuses without changing anything when the volume is not dm-crypt or not
+It refuses without changing anything when the system is image-based
+(`/run/ostree-booted` or `/sysroot/ostree`: Silverblue, Kinoite, CoreOS, bootc
+images, whose `/home`, `/root`, `/opt` and `/srv` are links and would be copied
+in part), when the volume is not dm-crypt or not
 empty, when a lock of dpkg or rpm (at `/var/lib/rpm` or `/usr/lib/sysimage/rpm`) is
 held or pacman's `db.lck` exists (a package manager at work; the kernel is asked
 for the locks, so it works on btrfs too), when an offline update is pending
@@ -103,8 +111,8 @@ file system, and the system's own GNU tar (`/usr/bin/tar`) then reads exactly
 that list, without recursion of its own. tar runs on both sides in a mount
 namespace whose mounts keep no access time, with a clean environment, with extended attributes, ACLs, file capabilities,
 sparse files and numeric owners (no SELinux labels). Copied: `/usr` without
-`/usr/local`, `/etc` without `fstab` and `crypttab`, `/boot` without `grub` and
-`efi`, the merged-usr links, and these state directories of `/var/lib`: the
+`/usr/local`, `/etc` without `fstab` and `crypttab`, `/boot` without `grub`,
+Fedora's `grub2` and `loader` (its boot entries) and `efi`, the merged-usr links, and these state directories of `/var/lib`: the
 package databases (`dpkg`, `apt`, `ucf`), NetworkManager, Bluetooth,
 AccountsService, the display managers (`gdm3`, `lightdm`, `sddm`), flatpak,
 snapd, polkit, colord, and systemd's without its random seed, coredumps and
@@ -118,14 +126,19 @@ Every password hash of the copy's `shadow` and `gshadow` and of their backups
 of the system opens the copy. One new password, asked twice without echo
 (Ctrl+C cancels), is set for root and every normal account with `chpasswd -c
 <method> --root` with the copy's `ENCRYPT_METHOD` from its `login.defs`
-(yescrypt, SHA-512 or SHA-256; anything else refuses), so the copy hashes the
-way its distribution's tools do. chpasswd hashes it itself and runs in the
+(yescrypt, SHA-512 or SHA-256; anything else refuses). That is the copy's own
+setting, but not always what its `passwd` does: Ubuntu 24.04 and Debian 12 say
+`SHA512` there while their `passwd` hashes with yescrypt through PAM, so their
+copies get SHA-512 hashes (on the encrypted volume). chpasswd hashes it itself and runs in the
 caller's own SELinux domain: no PAM runs, so even with the kernel's
 audit on no record of a password change reaches the system. The password is held
 in one fixed buffer of this program's locked memory and wiped after use. Root
 gets it even where the system's root account is locked; an account whose home is
 not under `/home` gets it and no home. It is asked after the copy, so a typo means
-a new file system and a new copy. A new password that equals the system's is not
+a new file system and a new copy. Two refusals also come after the copy and
+leave a written volume, which the next run refuses as not empty: a
+`login.defs` without a hash method it takes, and a copy whose SELinux
+configuration it cannot read for certain. A new password that equals the system's is not
 refused yet. `nails-init` goes to `/usr/local/sbin` and, as the
 power-off hook, to `/usr/lib/systemd/system-shutdown`, the directory
 systemd-shutdown runs on these systems (NixOS's runs `/etc/systemd/system-shutdown`).
@@ -421,7 +434,12 @@ does nothing.
   `/run/keys` labelled as the copy's policy says, with one named limit:
   systemd-oomd and systemd-ssh-issue may not send to the journal's socket
   (`sendto` to `syslogd_t` on `/run/systemd/journal/socket`), so their log
-  lines are lost. Fedora's policy lets them send only to a socket labelled
+  lines are lost where those domains enforce (Fedora 45's oomd; on Fedora 44
+  both are permissive and log). These two are the ones the cloud images run:
+  23 to 25 domains of Fedora's policy, by version, are in the same position
+  (among them systemd-hwdb, systemd-notify, tuned-ppd, iio-sensor-proxy and
+  GNOME Remote Desktop), so a desktop copy will likely log more denials of
+  this kind. Fedora's policy lets them send only to a socket labelled
   `init_t` or `kernel_t`, the label the socket has when an initrd's systemd
   makes it before the policy is loaded. The entry starts the copy's systemd
   without an initrd, so systemd makes the socket after the load, with

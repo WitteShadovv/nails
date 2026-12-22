@@ -152,7 +152,15 @@ fn the_reading_tar_reads_only_the_walked_list_with_rd31s_flags() {
 
 #[test]
 fn the_exclusions_cover_what_lies_below() {
-    for path in ["etc/fstab", "boot/grub", "boot/grub/grub.cfg", "boot/efi/EFI", "usr/local/bin"] {
+    for path in [
+        "etc/fstab",
+        "boot/grub",
+        "boot/grub/grub.cfg",
+        "boot/grub2/grubenv",
+        "boot/loader/entries/x.conf",
+        "boot/efi/EFI",
+        "usr/local/bin",
+    ] {
         assert!(excluded(path, false), "{path}");
     }
     for path in ["etc/fstab.d", "boot/grubby", "usr/localx", "usr/lib"] {
@@ -799,4 +807,24 @@ fn the_copy_s_usr_keeps_this_system_s_time() {
     same_usr_time(&from, &to).expect("set");
     assert_eq!(std::fs::metadata(&to).unwrap().modified().unwrap(), old);
     assert!(same_usr_time(&dir.path().join("gone"), &to).is_err());
+}
+
+#[test]
+fn an_image_based_system_is_refused() {
+    let root = tempfile::tempdir().expect("a directory");
+    assert!(image_based(root.path()).is_ok());
+    for mark in IMAGE_BASED {
+        let root = tempfile::tempdir().expect("a directory");
+        let at = root.path().join(mark);
+        std::fs::create_dir_all(at.parent().expect("a parent")).expect("mkdir");
+        std::fs::write(&at, "").expect("the mark");
+        assert_eq!(
+            image_based(root.path()).expect_err("refused").id,
+            "clone-image-based",
+            "{mark}"
+        );
+    }
+    let root = tempfile::tempdir().expect("a directory");
+    std::fs::write(root.path().join("run"), "").expect("run as a file");
+    assert!(image_based(root.path()).is_err(), "a mark that cannot be looked at");
 }

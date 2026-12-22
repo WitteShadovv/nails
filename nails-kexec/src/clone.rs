@@ -25,7 +25,8 @@
 //!    --xattrs-include='*' --acls --sparse --one-file-system
 //!    --numeric-owner`, no `--selinux`). Copied: `/usr` (without
 //!    `/usr/local`), `/etc` (without `fstab` and `crypttab`), `/boot`
-//!    (without `grub` and `efi`, which disarms every boot loader script),
+//!    (without `grub`, Fedora's `grub2` and `loader` entries, and `efi`, which
+//!    disarms every boot loader script),
 //!    the merged-usr links, and from `/var/lib` a closed list of state
 //!    directories ([`VAR_LIB`]). `/opt`, `/usr/local` and `/var/lib/sss`
 //!    only with `--with`. Every other directory of `/`, `/var` and
@@ -85,10 +86,12 @@ pub const VAR_LIB: [&str; 14] = [
 pub const OPTIONAL: [&str; 3] = ["/opt", "/usr/local", "/var/lib/sss"];
 
 /// What the copy leaves out, as tar matches it from `/`.
-pub const EXCLUDED: [&str; 7] = [
+pub const EXCLUDED: [&str; 9] = [
     "etc/fstab",
     "etc/crypttab",
     "boot/grub",
+    "boot/grub2",
+    "boot/loader",
     "boot/efi",
     "var/lib/systemd/random-seed",
     "var/lib/systemd/coredump",
@@ -960,6 +963,7 @@ pub fn init(origin: &Path, with: &[String]) -> Result<(), Refusal> {
             format!("--with takes /opt, /usr/local or /var/lib/sss, not {dir}"),
         ));
     }
+    image_based(Path::new("/"))?;
     crate::init_nixos::harden()
         .map_err(|e| Refusal::new("memory", format!("cannot lock this program's memory: {e}")))?;
     if !nails_teardown::noatime::may_spawn_without_access_times() {
@@ -1012,6 +1016,28 @@ pub fn same_usr_time(from: &Path, to: &Path) -> io::Result<()> {
         last_modification: Timespec { tv_sec: stat.st_mtime, tv_nsec: stat.st_mtime_nsec as _ },
     };
     rustix::fs::utimensat(CWD, to, &times, AtFlags::SYMLINK_NOFOLLOW)?;
+    Ok(())
+}
+
+/// The marks of an image-based system (ostree: Silverblue, Kinoite, CoreOS,
+/// bootc images), whose `/home`, `/root`, `/opt` and `/srv` are links into
+/// `/var`: a copy of it would be partial, so the clone refuses it, as NAILS
+/// refuses those systems elsewhere (docs/decoy-requirements.md).
+pub const IMAGE_BASED: [&str; 2] = ["run/ostree-booted", "sysroot/ostree"];
+
+/// Why an image-based system is refused.
+const OSTREE: &str = "an image-based (ostree) system, which the clone does not copy";
+
+/// Refuse the clone of an image-based system at `root` ([`IMAGE_BASED`]);
+/// a mark that cannot be looked at refuses too.
+pub fn image_based(root: &Path) -> Result<(), Refusal> {
+    for mark in IMAGE_BASED {
+        match std::fs::symlink_metadata(root.join(mark)) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+            Ok(_) => return Err(Refusal::new("clone-image-based", format!("/{mark}: {OSTREE}"))),
+            Err(e) => return Err(refused("clone-image-based")(e)),
+        }
+    }
     Ok(())
 }
 
