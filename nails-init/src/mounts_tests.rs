@@ -53,7 +53,16 @@ fn the_keys_are_labelled_again_once_the_policy_is_loaded() {
     let fake = Fake::new();
     specials(&fake).unwrap();
     let file = at(&fake, "/run/systemd/relabel-extra.d/nails.relabel");
-    assert_eq!(std::fs::read_to_string(file).unwrap(), "/run/keys\n");
+    let asked = std::fs::read_to_string(file).unwrap();
+    assert_eq!(asked, "/run/keys\n/etc/localtime\n/etc/adjtime\n");
+    // Every path the clock step writes into the hidden root is asked for,
+    // so an SELinux copy labels it once its policy is loaded.
+    for written in ["/etc/localtime", "/etc/adjtime"] {
+        assert!(asked.lines().any(|line| line == written), "{written}");
+        let name = written.trim_start_matches("/etc/");
+        let zone = include_str!("zone.rs");
+        assert!(zone.contains(&format!("\"{name}\"")), "the clock step writes {name}");
+    }
 }
 
 #[test]

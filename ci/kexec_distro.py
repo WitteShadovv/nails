@@ -241,6 +241,7 @@ if command -v getenforce > /dev/null; then
   out avc=$(wc -l < /run/cell-avc)
   while read -r line; do out avc-line="$line"; done < /run/cell-avc
   out keys-relabel=$(restorecon -nRv /run/keys 2>&1 | wc -l)
+  out clock-relabel=$(restorecon -nv /etc/localtime /etc/adjtime 2>&1 | wc -l)
 fi
 out end
 sync
@@ -711,7 +712,11 @@ def selinux_wrong(
     ``/run/keys`` labelled as the policy says."""
     wrong = [
         f"{key}={found.get(key)} (want {value})"
-        for key, value in {"selinux": "Enforcing", "keys-relabel": "0"}.items()
+        for key, value in {
+            "selinux": "Enforcing",
+            "keys-relabel": "0",
+            "clock-relabel": "0",
+        }.items()
         if found.get(key) != [value]
     ]
     lines = found.get("avc-line", [])

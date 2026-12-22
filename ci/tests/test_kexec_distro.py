@@ -155,6 +155,7 @@ ISSUE = OOMD.replace("systemd_oomd_t", "systemd_ssh_issue_t")
 def fedora(*lines: str, extra: tuple[str, ...] = ()) -> dict[str, list[str]]:
     """A Fedora probe with the denial ``lines``."""
     probe = ["PROBE begin", "PROBE selinux=Enforcing", "PROBE keys-relabel=0"]
+    probe += ["PROBE clock-relabel=0"]
     probe += [f"PROBE avc={len(lines)}", *extra]
     probe += [f"PROBE avc-line=[    3.6] audit: {x}" for x in lines]
     return kexec_distro.probe_results(probe)
@@ -188,7 +189,7 @@ class FedoraTest(unittest.TestCase):
         ]:
             self.assertIn(word, kexec_distro.selinux_wrong(fedora(extra=extra)))
         wrong = kexec_distro.selinux_wrong(kexec_distro.probe_results(["PROBE begin"]))
-        self.assertEqual(len(wrong), 3, wrong)
+        self.assertEqual(len(wrong), 4, wrong)
         probe = fedora(OOMD)
         probe["avc"] = ["2"]
         self.assertTrue(kexec_distro.selinux_wrong(probe))
