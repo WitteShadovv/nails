@@ -142,10 +142,11 @@ Nix profile's does not, and `nails-init` refuses a command line that does not
 fit the init it starts. Arch leaves its kernel unlocked even under Secure Boot;
 the word keeps root in the session from writing kernel memory or loading an
 unsigned module. A kernel without the lockdown module would ignore the word,
-so `nails-init`, before it loads a module or looks at a disk, reads
-`/sys/kernel/security/lockdown` in the session and stops unless the mode is
-`integrity` or `confidentiality`. Before that, while the volume is still open,
-`activate` refuses (`kernel-lockdown-lsm`) a clone's kernel whose own
+so `nails-init`, before it loads a module or looks at a disk, mounts securityfs
+in the session and stops unless `/sys/kernel/security/lsm` lists `lockdown` (a
+built-in module that was never started still shows a mode, up to Linux 6.18)
+and `/sys/kernel/security/lockdown` reads `integrity` or `confidentiality`. Before that, while the volume is still open,
+`activate`, and `init --clone` at its end, refuse (`kernel-lockdown-lsm`) a clone's kernel whose own
 configuration in the volume (the first of `/usr/lib/modules/<release>/config`,
 `/boot/config-<release>` and `/usr/lib/modules/<release>/build/.config`) does
 not build the module in (`CONFIG_SECURITY_LOCKDOWN_LSM=y`) and start it
