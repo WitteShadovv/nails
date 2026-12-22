@@ -126,7 +126,8 @@ in
     with subtest("GNOME: a small logo on the greeter"):
         gnome.start()
         gnome.wait_for_unit("display-manager.service")
-        gnome.wait_until_succeeds("pgrep -u gdm gnome-shell")
+        # The greeter runs as gdm or, on newer GDM, as gdm-greeter.
+        gnome.wait_until_succeeds("pgrep -f gnome-shell", timeout=240)
 
         def logo_shown(_last):
             teal, share = teal_share(gnome, "gnome-greeter")
@@ -137,9 +138,9 @@ in
 
     with subtest("GNOME: the desktop after the login"):
         gnome.send_chars("alice\n")
-        gnome.wait_until_succeeds("pgrep -f 'pam/gdm-password'")
+        gnome.wait_until_succeeds("pgrep -f 'pam/gdm-password'", timeout=120)
         gnome.send_chars("marker\n")
-        gnome.wait_until_succeeds("pgrep -u alice gnome-shell")
+        gnome.wait_until_succeeds("pgrep -u alice gnome-shell", timeout=240)
         # GNOME starts in the overview; leave it.
         gnome.send_key("esc")
         wait_for_teal(gnome, "gnome-desktop", 0.6)
@@ -152,12 +153,12 @@ in
     with subtest("Plasma: the desktop"):
         plasma.start()
         plasma.wait_for_unit("display-manager.service")
-        plasma.wait_until_succeeds("pgrep -u alice plasmashell")
+        plasma.wait_until_succeeds("pgrep -u alice plasmashell", timeout=300)
         wait_for_teal(plasma, "plasma-desktop", 0.6)
 
     with subtest("Plasma: the lock screen"):
         plasma.succeed("loginctl lock-sessions")
-        plasma.wait_until_succeeds("pgrep kscreenlocker_g")
+        plasma.wait_until_succeeds("pgrep kscreenlocker_g", timeout=120)
         wait_for_teal(plasma, "plasma-lock", 0.6)
         plasma.shutdown()
   '';
