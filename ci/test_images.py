@@ -61,7 +61,8 @@ def images(repo: Path = REPO) -> dict[str, dict[str, str]]:
         version = image.get("packages", {}).get("snapshot", "nixpkgs")
         found[family] = {
             "family": family,
-            "builder": f"desktop-image-builders.{family}",
+            # Quoted: a family such as ubuntu-24.04-gnome has dots in it.
+            "builder": f'desktop-image-builders."{family}"',
             "version": version.replace("/", "-"),
             "title": f"{family} desktop image",
             "kind": image["kind"],

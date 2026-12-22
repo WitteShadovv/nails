@@ -15,8 +15,8 @@
     "repos": [
       {
         "id": "fedora-release",
-        "baseurl": "https://download.fedoraproject.org/pub/fedora/linux/releases/45/Everything/x86_64/os/",
-        "gpgkey": "file:///etc/pki/rpm-gpg/RPM-GPG-KEY-fedora-45-x86_64"
+        "gpgkey": "file:///etc/pki/rpm-gpg/RPM-GPG-KEY-fedora-45-x86_64",
+        "metalink": "https://mirrors.fedoraproject.org/metalink?repo=fedora-45&arch=x86_64"
       }
     ],
     "install": [
@@ -24,7 +24,8 @@
     ],
     "exclude": [
       "libreoffice*",
-      "gnome-boxes"
+      "gnome-boxes",
+      "unoconv"
     ]
   },
   "hostname": "fedora",
