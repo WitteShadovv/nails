@@ -1,0 +1,62 @@
+{
+  "family": "debian-13-gnome",
+  "kind": "cloud",
+  "os": "debian",
+  "release": "13",
+  "desktop": "gnome",
+  "base": {
+    "name": "debian-13-generic-amd64-20261130-2678.qcow2",
+    "url": "https://cloud.debian.org/images/cloud/trixie/20261130-2678/debian-13-generic-amd64-20261130-2678.qcow2",
+    "hash": "sha512-NN9b604RJIDuMMIFCDzAiQyiufJ0cbFdzxg3mcPFpUfOC1+nX88UR6NTugd6naH+4oIO8UcCepd8V//D+P568A=="
+  },
+  "packages": {
+    "manager": "apt",
+    "snapshot": "20261201T000000Z",
+    "keyring": "/usr/share/keyrings/debian-archive-keyring.gpg",
+    "sources": [
+      {
+        "uri": "https://snapshot.debian.org/archive/debian/20261201T000000Z/",
+        "suites": "trixie trixie-updates",
+        "components": "main non-free-firmware"
+      },
+      {
+        "uri": "https://snapshot.debian.org/archive/debian-security/20261201T000000Z/",
+        "suites": "trixie-security",
+        "components": "main non-free-firmware"
+      }
+    ],
+    "install": [
+      "task-desktop",
+      "task-gnome-desktop"
+    ],
+    "exclude": [
+      "libreoffice-common",
+      "gnome-games"
+    ]
+  },
+  "hostname": "debian",
+  "user": {
+    "name": "testuser",
+    "password": "testuser",
+    "groups": [
+      "sudo",
+      "audio",
+      "dip",
+      "video",
+      "plugdev",
+      "users",
+      "netdev",
+      "bluetooth",
+      "lpadmin",
+      "scanner"
+    ]
+  },
+  "session": {
+    "displayManager": "gdm",
+    "process": "gnome-shell"
+  },
+  "disk": {
+    "size": "20G"
+  },
+  "memory": 4096
+}

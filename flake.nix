@@ -504,6 +504,9 @@
         # The program that builds the archinstall test image, which the
         # test-images workflow runs and publishes (needs KVM and the network).
         arch-install-image-builder = import ./nix/distro-tests/arch-install { inherit pkgs; };
+        # The programs that build the desktop test images (GNOME per family
+        # and one KDE), one per file of nix/distro-tests/desktop/images.
+        desktop-image-builders = import ./nix/distro-tests/desktop { inherit pkgs; };
       };
 
       checks.${system} = import ./nix/checks.nix {

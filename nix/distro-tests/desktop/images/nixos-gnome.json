@@ -1,0 +1,21 @@
+{
+  "family": "nixos-gnome",
+  "kind": "nixos",
+  "os": "nixos",
+  "release": "the flake's nixpkgs",
+  "desktop": "gnome",
+  "hostname": "nixos",
+  "user": {
+    "name": "testuser",
+    "password": "testuser",
+    "groups": ["wheel", "networkmanager", "audio", "video"]
+  },
+  "session": {
+    "displayManager": "gdm",
+    "process": "gnome-shell"
+  },
+  "disk": {
+    "size": "auto"
+  },
+  "memory": 4096
+}
