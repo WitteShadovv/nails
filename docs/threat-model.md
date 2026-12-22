@@ -3,7 +3,9 @@
 This is the only place the NAILS threat model is written down. The README, the
 [operator guide](operator-guide.md) and [SECURITY.md](../SECURITY.md) link here
 instead of restating it; per-platform setup lives in
-[decoy-requirements.md](decoy-requirements.md).
+[decoy-requirements.md](decoy-requirements.md). Practical advice on returned
+laptops, passphrases and backups is in the operator guide's
+[Advice for you](operator-guide.md#advice-for-you).
 
 ## Adversary
 

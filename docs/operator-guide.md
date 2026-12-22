@@ -4,7 +4,8 @@
 > what NAILS actually does, organised by *where* each step runs. Following it
 > literally should not leave an avoidable trace on the decoy. For the adversary
 > model it assumes, read [threat-model.md](threat-model.md); to report a
-> vulnerability, see [SECURITY.md](../SECURITY.md).
+> vulnerability, see [SECURITY.md](../SECURITY.md). For returned laptops,
+> passphrases and backups, read [Advice for you](#advice-for-you).
 
 > **Amnesic decoy first.** NAILS requires a decoy base that keeps no durable
 > record of the hidden session. Activation fails closed on a persistent journald
@@ -2378,6 +2379,83 @@ directly out of an upper or work directory by hand.
 
 **OOM.** If the kernel killed the NAILS process during activation, treat it as
 an interrupted activation above.
+
+---
+
+## Advice for you
+
+This is advice about you and your habits. NAILS cannot check or enforce any of
+it. The limits behind it are in the [threat model](threat-model.md).
+
+### A laptop that was out of your control
+
+This covers a border check, a repair, a seizure, or a laptop left where someone
+could work on it.
+
+- Assume it was changed and its disks were copied. You cannot prove otherwise.
+- Do not type the hidden volume's passphrase on it. Do not unlock or attach the
+  hidden volume there, and do not run `nails` from it.
+- NAILS does not detect tampering. Someone with the machine can change the
+  unencrypted boot partition or the firmware, or add a hardware keylogger, and
+  capture what you type later (the "evil maid" attack). This is
+  [out of scope](threat-model.md#out-of-scope).
+- Reinstalling the decoy does not remove changed firmware or added hardware.
+- If the hidden volume was on a disk they had, stop writing to that disk. Two
+  copies taken at different times can show that space which looked unused has
+  changed.
+- To get your data back, unlock the volume read-only on a computer you trust,
+  for example one started from Tails, and copy the files out. Do not run
+  programs from that volume. Move to new storage with a new passphrase.
+
+### Typing the passphrase safely
+
+- NAILS releases never ask for the hidden volume's passphrase. You type it into
+  the unlock tool you started yourself, such as `cryptsetup` or VeraCrypt. If
+  something else asks for it, do not type it.
+- Read the prompt first. A `sudo` password prompt is not the volume's prompt.
+- Do not put the passphrase on a command line or in a file. A command line can
+  end up in shell history and logs.
+- Do not let a desktop disk dialog or password manager on the decoy save it.
+- Cover your hands. Do not type it near cameras, windows or other people.
+- A keylogger, in hardware or in a compromised decoy, records it. NAILS cannot
+  see that. If you doubt the machine, do not type it.
+
+### Passphrase strength
+
+- Use at least seven words picked by dice from a diceware list, such as the EFF
+  long list. Seven words are about 90 bits. Eight are better for data that must
+  stay secret for many years.
+- Do not use quotes, lyrics, names, dates or words you chose yourself.
+- Whoever has a copy of the disk can guess offline for as long as they like.
+  The key derivation function (PBKDF2 or Argon2id) makes each guess slower. It
+  does not save a short or predictable passphrase. VeraCrypt volumes for NAILS
+  use [PBKDF2](backends.md#veracrypt-volumes-made-with-argon2id).
+- Use different passphrases for the decoy, the outer volume and the hidden
+  volume. They should not resemble each other.
+
+### Backups
+
+The hidden volume can fail or be lost. Keep a backup of the files you need.
+
+- Copy files, from inside a hidden session, to a second encrypted drive that
+  was [prepared elsewhere](#where-setup-happens). Or copy them on another
+  computer or a live system, with the hidden volume unlocked read-only. Do not
+  copy them while on the decoy: the copy would leave traces there.
+- With `session_mounts.read_only = true`, the backup drive is read-only in the
+  session. Use the other way then.
+- Unmount and close the backup drive before you unplug it. Store it away from
+  the laptop. It shows that you keep encrypted data.
+- Do not keep images of the whole disk or partition that holds the hidden
+  volume. Comparing an old image with the disk can reveal the hidden volume.
+- Do not sync hidden files to a cloud service. The provider keeps its own
+  records of the account, times, sizes and addresses. A sync client under the
+  decoy's account can also [pull the files back](#remote-state-and-sync-clients)
+  onto the decoy.
+- A header backup is as sensitive as the volume. An old one still opens with
+  the old passphrase, so changing the passphrase does not protect a copied
+  header. A separate LUKS header backup also shows that a LUKS volume exists.
+  Never store a header backup on the decoy. A detached header is different: the
+  volume cannot be opened without it, so back it up with the same care.
 
 ---
 
