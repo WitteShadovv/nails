@@ -417,7 +417,7 @@ class QuickEndingTest(unittest.TestCase):
         self.assertEqual(failed, ["one chord: the guest no longer answers"])
 
     def test_the_lid_needs_logind_unable_to_suspend_and_the_desktop_lock(self) -> None:
-        good = dict(fence.LOGIND_FACTS)
+        good = {command: wants[0] for command, wants in fence.LOGIND_FACTS}
         machine = self.Machine(good)
         self.assertEqual(fence.prepare_lid(machine, self.Qmp()), [])
         self.assertIn(fence.DESKTOP_LID_LOCK, machine.ran)
@@ -436,6 +436,13 @@ class QuickEndingTest(unittest.TestCase):
             failed = fence.prepare_lid(self.Machine(bad), self.Qmp())
             self.assertEqual(len(failed), 1, command)
             self.assertIn(command, failed[0])
+        for answer, ok in (('s "no"', True), ('s "na"', True), ('s "yes"', False)):
+            either = dict(good)
+            for command, wants in fence.LOGIND_FACTS:
+                if wants == fence.NO_SLEEP:
+                    either[command] = answer
+            failed = fence.prepare_lid(self.Machine(either), self.Qmp())
+            self.assertEqual(failed == [], ok, answer)
         dead = fence.prepare_lid(self.Machine(good, alive=False), self.Qmp())
         self.assertEqual(len(dead), 2)
 

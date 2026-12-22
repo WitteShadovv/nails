@@ -691,20 +691,24 @@ LOGIND = (
     "busctl get-property org.freedesktop.login1 /org/freedesktop/login1 "
     "org.freedesktop.login1.Manager"
 )
-LOGIND_FACTS = (
-    (f"{LOGIND} HandleLidSwitch", 's "poweroff"'),
-    (f"{LOGIND} HandleLidSwitchExternalPower", 's "poweroff"'),
+#: logind's answers for a sleep it will not take: "na" where the sleep is
+#: off by configuration, "no" where the system cannot sleep at all (no
+#: swap to hibernate to, which the session has none of).
+NO_SLEEP = ('s "na"', 's "no"')
+LOGIND_FACTS: tuple[tuple[str, tuple[str, ...]], ...] = (
+    (f"{LOGIND} HandleLidSwitch", ('s "poweroff"',)),
+    (f"{LOGIND} HandleLidSwitchExternalPower", ('s "poweroff"',)),
     (
         "busctl call org.freedesktop.login1 /org/freedesktop/login1 "
         "org.freedesktop.login1.Manager CanSuspend",
-        's "na"',
+        NO_SLEEP,
     ),
     (
         "busctl call org.freedesktop.login1 /org/freedesktop/login1 "
         "org.freedesktop.login1.Manager CanSuspendThenHibernate",
-        's "na"',
+        NO_SLEEP,
     ),
-    ("systemctl suspend >/dev/null 2>&1; echo $?", "1"),
+    ("systemctl suspend >/dev/null 2>&1; echo $?", ("1",)),
 )
 #: The lock GNOME's gsd-power and KDE's PowerDevil take, so that logind
 #: leaves the lid to them; held, the power-off can only be the listener's.
@@ -735,10 +739,10 @@ def prepare_lid(machine: Any, qmp: Any) -> list[str]:
     from its start, then opened, ends nothing."""
     failures: list[str] = []
     _listening(machine)
-    for command, want in LOGIND_FACTS:
+    for command, wants in LOGIND_FACTS:
         _, out = machine.execute(command, check_return=False)
-        if out.strip() != want:
-            failures.append(f"logind: {command} printed {out.strip()!r}, not {want!r}")
+        if out.strip() not in wants:
+            failures.append(f"logind: {command} printed {out.strip()!r}, not {wants!r}")
     machine.succeed(DESKTOP_LID_LOCK)
     machine.wait_until_succeeds(
         "systemd-inhibit --list --no-legend | grep -q handle-lid-switch", timeout=30
