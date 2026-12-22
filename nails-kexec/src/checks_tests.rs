@@ -488,3 +488,8 @@ fn the_plain_words_cover_every_kept_check_text() {
     }
     assert!(withheld.is_empty(), "{withheld:#?}");
 }
+
+#[test]
+fn a_table_word_with_capitals_matches_in_any_case() {
+    assert_eq!(plain("x. A DATABASE WRITTEN WHILE y"), "x. A database made while y");
+}
