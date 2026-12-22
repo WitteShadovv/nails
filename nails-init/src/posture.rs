@@ -66,7 +66,7 @@
 //! The fence is what keeps the decoy's disks unwritten; the posture is what
 //! makes every end through systemd a power-off.
 
-use crate::exit::Why;
+use crate::exit::{Why, stop_if};
 use crate::tripwire::{self, MASKS, PROFILE_ETC, RULE_DIRS, RULE_WORDS, TMPFS, mount_unit};
 use rustix::fs::{AtFlags, CWD, Mode, OFlags, ResolveFlags, StatxFlags, openat2, statx};
 use std::ffi::OsStr;
@@ -225,9 +225,7 @@ pub fn mask_rules(sysroot: &Path, run: &Path) -> Result<(), Why> {
             let there =
                 |n| statx(CWD, masks.join(n), AtFlags::NO_AUTOMOUNT, StatxFlags::TYPE).is_ok();
             let linked = |n| there(n) || symlink("/dev/null", masks.join(n)).is_ok();
-            if vendor && (rank.starts_with("etc/") || !linked(&name)) {
-                return Err(Why::Posture);
-            }
+            stop_if(vendor && (rank.starts_with("etc/") || !linked(&name)), Why::Posture)?;
         }
     }
     if read { Ok(()) } else { Err(Why::Posture) }

@@ -24,7 +24,7 @@
 //! `/proc/devices` (stop 5), the hidden disk found (stop 6, or 21 for a disk whose range differs), the crypt
 //! layers mapped (stop 11) and the hidden root mounted (stop 15).
 
-use crate::exit::{Kernel, Why};
+use crate::exit::{Kernel, Why, stop_if};
 use crate::{at, majors};
 use nails_fence::conf::Conf;
 use nails_fence::providers::PROVIDERS;
@@ -94,9 +94,10 @@ pub fn load(k: &impl Kernel, conf: &Conf) -> Result<(), Why> {
         matches!(e.raw_os_error(), Some(libc::EEXIST | libc::ENODEV | libc::ENOENT))
     };
     for (line, path) in conf.modules.iter().chain(&conf.providers).enumerate() {
-        if k.load_module(&at(k, path)).as_ref().is_err_and(|e| !fine(e)) {
-            return Err(Why::Module(line + 1));
-        }
+        stop_if(
+            k.load_module(&at(k, path)).as_ref().is_err_and(|e| !fine(e)),
+            Why::Module(line + 1),
+        )?;
     }
     for line in &conf.nobind {
         match std::fs::symlink_metadata(function(k, line)?.0.join("driver")) {

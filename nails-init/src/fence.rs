@@ -17,7 +17,7 @@
 //! made in a tmpfs, and never by a write. Any row that fails stops.
 
 use crate::disk::{Hidden, whole_disks};
-use crate::exit::{Kernel, Why};
+use crate::exit::{Kernel, Why, stop_if};
 use crate::{at, majors, mounts, node, sysfs};
 use nails_fence::conf::Crypt;
 use nails_fence::dm::{self, Control, DmTarget, Secret};
@@ -65,9 +65,10 @@ fn no_strays(k: &impl Kernel) -> Result<(), Why> {
     let (sys, majors) = (sysfs(k), majors(k).map_err(|_| Why::Stray)?);
     let stray: Vec<u32> = STRAY.iter().flat_map(|name| majors.block_named(name)).collect();
     for (dev, _) in sys.devices().map_err(|_| Why::Stray)? {
-        if stray.contains(&dev.major) && sys.number(dev, "size").map_err(|_| Why::Stray)? != 0 {
-            return Err(Why::Stray);
-        }
+        stop_if(
+            stray.contains(&dev.major) && sys.number(dev, "size").map_err(|_| Why::Stray)? != 0,
+            Why::Stray,
+        )?;
     }
     Ok(())
 }
@@ -120,9 +121,7 @@ fn over(params: &[u8], below: DevNum) -> Option<Secret> {
 /// then make `d0` read-only and turn the hidden disk's I/O statistics on,
 /// which the tripwire counts. The top layer's number.
 pub fn map(k: &impl Kernel, crypt: &[Crypt], hidden: &Hidden, d0: DevNum) -> Result<DevNum, Why> {
-    if crypt.is_empty() {
-        return Err(Why::Map);
-    }
+    stop_if(crypt.is_empty(), Why::Map)?;
     let mut below = d0;
     for (at, layer) in crypt.iter().enumerate() {
         let top = at + 1 == crypt.len();
