@@ -67,9 +67,15 @@ class ProbeTest(unittest.TestCase):
     def test_the_wants_follow_the_cell(self) -> None:
         decoy = {"hostkey": "k", "release": "7.0.0-44-generic"}
         plain = kexec_distro.wants(kexec_distro.DISTROS["kexec-clone-d13"], decoy)
-        self.assertEqual(plain, {"hostkey": "k"})
+        # Every clone boots with lockdown=integrity.
+        self.assertEqual(plain, {"hostkey": "k", "lockdown": "integrity"})
+        arch = kexec_distro.wants(kexec_distro.DISTROS["kexec-clone-arch"], decoy)
+        self.assertEqual(arch, plain)
         ubuntu = kexec_distro.wants(kexec_distro.DISTROS["kexec-clone-u2604"], decoy)
-        self.assertEqual(ubuntu, {"hostkey": "k", "apparmor": "Y", "network": "yes"})
+        self.assertEqual(
+            ubuntu,
+            {"hostkey": "k", "lockdown": "integrity", "apparmor": "Y", "network": "yes"},
+        )
         sb = kexec_distro.wants(kexec_distro.DISTROS["kexec-clone-u2604-sb"], decoy)
         self.assertEqual(sb["lockdown"], "integrity")
         self.assertEqual(sb["release"], "7.0.0-44-generic")
