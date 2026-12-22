@@ -58,15 +58,38 @@ system into the volume's own Nix store, sets the system profile there, and
 installs both programs at `/usr/local/sbin` with a link `/nails` to
 `nails-kexec`.
 
+### Sharing a volume with the engine
+
 `/nails` is the path where the [README](../README.md#installation) puts the
 NAILS engine, so the two programs cannot share it. `init` refuses
 (`init-link-taken`) before it writes or builds anything when `/nails` on the
 volume is anything but that link: a file (such as the engine), a directory, a
 FIFO or a link to somewhere else. It never replaces one: the link is made by
-symlink(2), which fails when the name exists. On a volume that holds both, keep
-the engine in a folder of its own, such as `<mount>/engine/nails`; the engine
-then finds its configuration in `<mount>/engine/config/nails.toml`, which must
-set `hidden_volume_root` to the mount point.
+symlink(2), which fails when the name exists.
+
+On a volume that holds both, keep the engine and both kexec programs together
+in a folder of their own, such as `<mount>/engine/`, before you run `init`:
+
+1. Move the engine to `<mount>/engine/nails` and put `nails-kexec` and
+   `nails-init` beside it. The window's kexec entry runs the `nails-kexec`
+   beside the engine, and `nails-kexec` reads the `nails-init` beside itself.
+2. The engine reads its configuration beside its own file, so move
+   `<mount>/config/nails.toml` to `<mount>/engine/config/nails.toml` and set
+   `hidden_volume_root` to the mount point in it. Without that setting the
+   engine takes `<mount>/engine` for the volume and refuses it as a folder.
+   The engine's own `init` still writes `<mount>/config/nails.toml` and names
+   `<mount>/nails` in the steps it prints: use the moved file and
+   `<mount>/engine/nails` instead.
+3. Change every command line, unit and shortcut that names `<mount>/nails` to
+   `<mount>/engine/nails`, among them the operator guide's
+   [panic unit](operator-guide.md#panic-switch).
+4. Run `<mount>/engine/nails-kexec init /etc/nixos#<name>`.
+
+After `init`, `<mount>/nails` runs `nails-kexec`, whose `activate`,
+`deactivate` and `emergency` are other commands under the engine's names. A
+command line left at `<mount>/nails` no longer reaches the engine: the panic
+unit's `emergency --poweroff` would print a usage line and power nothing off,
+`deactivate` would be a plain power-off and `activate` the kexec entry.
 
 Nix runs with the volume as its working directory and with its store,
 evaluation store, state directory, caches and temporary files on the volume,
