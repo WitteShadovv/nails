@@ -942,8 +942,19 @@ you chose `block` or `teardown`, so it does what both do: it holds `block`'s
 inhibitors, and powers the machine off if a sleep starts anyway, such as one
 forced past them with `systemctl suspend -i`.
 
+The guard may not stop unseen. Its unit starts it again whenever it ends (a
+crash, a kill, or logind's or the bus's restart that ends its wait), two
+seconds later, and a watchdog kills and restarts a guard that stops
+answering for 30 seconds. Each restart raises a neutral desktop alert
+("Sleep protection restarted") and is counted: `nails status` in the hidden
+session warns how many times the guard stopped, since a sleep in that gap
+would have kept the session in RAM. A guard that cannot be restored, which
+starts more than five times within a minute (logind refuses its inhibitors
+or cannot be reached), fails closed and powers the machine off, in either
+mode.
+
 The `session-sleep-guard` VM test closes a virtual lid in a hidden session in
-each mode. The inhibitors appear in `systemd-inhibit --list` under neutral,
+each mode, and kills the guard to see it come back. The inhibitors appear in `systemd-inhibit --list` under neutral,
 non-product names, and nothing is written to the decoy disk.
 
 ## The window's Emergency control

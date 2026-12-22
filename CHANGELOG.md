@@ -27,6 +27,15 @@ of this changelog for that version becomes the release notes word for word, and
 - The window and its helper speak protocol 2; a window and a helper of different builds do not
   talk.
 
+### Fixed
+
+- The operator guide's panic unit runs the RAM copy, `/run/overlay-runtime/control emergency
+  --poweroff`, instead of the binary on the hidden volume, so it works when that volume hangs or is
+  pulled out, and powers off from PID 1 (`FailureAction=poweroff-immediate`) when the copy is missing,
+  fails or hangs. Replace a panic unit made from an older guide.
+- The sleep guard is started again whenever it ends, with a watchdog. Each restart raises a desktop
+  alert and a warning in `status`; a guard that keeps ending powers off.
+
 ## [0.4.0-rc.1] - 2026-12-11
 
 ### Upgrade notes
