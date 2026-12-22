@@ -53,10 +53,13 @@ const CORES: &[Core] = &[
     // with, 1,155 for the carried command-line words' table and grammar (at
     // most 1,160 was allowed), after a refactor freed 8 lines first. 1,160
     // (the limit allowed) for the claim of every NVIDIA function by pci-stub.
+    // 1,230 for `nails-kexec unfence`, which changes the session's device
+    // program in one step: the program query, the descriptor by identifier
+    // and the attach with `BPF_F_REPLACE` are bpf calls, which live only here.
     Core {
         name: "nails-fence",
         dependencies: &["libc", "rustix"],
-        budget: 1_160,
+        budget: 1_230,
     },
     // Lowered from 1,500 when the tripwire moved to its own crate: the init
     // path's size then, with the session's posture, plus about 5%.
@@ -97,7 +100,7 @@ const CORES: &[Core] = &[
 
 /// The files of the core crates that hold `unsafe`, and how many of each
 /// one's code lines hold the word. No other file holds it.
-const UNSAFE: &[(&str, usize)] = &[("nails-fence/src/sys.rs", 16)];
+const UNSAFE: &[(&str, usize)] = &[("nails-fence/src/sys.rs", 17)];
 
 /// Shapes that turn an error into a default and go on.
 const FAIL_OPEN: &[&str] = &[
@@ -482,12 +485,20 @@ const REFUSAL_IDS: &[&str] = &[
     "log-audit",
     "log-journal",
     "log-syslog",
+    "media-changed",
+    "media-entry",
+    "media-fence",
+    "media-identity",
+    "media-partition",
+    "media-unreadable",
     "memory",
     "module-missing",
     "module-name",
     "module-unreadable",
     "network-mode",
+    "no-diskseq",
     "not-confirmed",
+    "not-session",
     "nvme-other",
     "pid-namespace",
     "platform",
@@ -562,6 +573,9 @@ const NOT_PRINTED: &[&str] = &[
     // The network mode's marker in the volume's system, read and never
     // named.
     "etc/nails/network-mode",
+    // The device-mapper name of the session's root, compared with the one
+    // `/` is mounted from and never named.
+    "nails-root",
 ];
 
 /// The production files of the decoy side.

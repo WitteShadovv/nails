@@ -30,7 +30,12 @@ fn bpf_attributes_have_the_kernel_s_layout() {
     assert_eq!(offset_of!(ProgAttach, attach_flags), 12);
     assert_eq!(size_of::<crate::program::Insn>(), 8);
     assert_eq!(size_of::<ProgLoad>(), 64);
-    assert_eq!(size_of::<ProgAttach>(), 16);
+    assert_eq!(offset_of!(ProgAttach, replace_bpf_fd), 16);
+    assert_eq!(size_of::<ProgAttach>(), 24);
+    assert_eq!(offset_of!(ProgQuery, prog_ids), 16);
+    assert_eq!(offset_of!(ProgQuery, prog_cnt), 24);
+    assert_eq!(size_of::<ProgQuery>(), 32);
+    assert_eq!(size_of::<ProgById>(), 16);
 }
 
 #[test]

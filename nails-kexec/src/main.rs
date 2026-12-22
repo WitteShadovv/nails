@@ -7,6 +7,7 @@ use nails_enter::{guard::End, load, memfd};
 use nails_kexec::activate::{self, say};
 use nails_kexec::cli::{self, Verb};
 use nails_kexec::finish::Ended;
+use nails_kexec::media::{self, Places};
 use nails_kexec::power::{self, Real};
 use nails_kexec::{Refusal, checks, endings, volume};
 use nails_teardown::whole_root::tools;
@@ -65,6 +66,19 @@ fn main() -> ExitCode {
             lines.iter().for_each(|line| say(line));
             Ok(())
         }),
+        Verb::Media => root().and_then(|()| {
+            nails_kexec::media::media(&Places::running()?)?.iter().for_each(|line| say(line));
+            Ok(())
+        }),
+        Verb::Unfence { identity } => root().and_then(|()| {
+            let places = Places::running()?;
+            let words = nails_kexec::media::unfence(&places, &media::Real, &identity)?;
+            words.iter().for_each(|line| say(line));
+            Ok(())
+        }),
+        Verb::Refence => {
+            Places::running().and_then(|places| media::refence_or_off(&places, &media::Real, &Real))
+        }
         Verb::Init { source } => root().and_then(|()| {
             let origin = std::fs::canonicalize(memfd::SELF_EXE).map_err(|e| {
                 Refusal::new("copy", format!("cannot read this program's file: {e}"))

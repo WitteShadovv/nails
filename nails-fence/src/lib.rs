@@ -32,7 +32,7 @@
 //! |---|---|---|
 //! | `struct dm_ioctl` (version 4) on `/dev/mapper/control`: `DM_LIST_DEVICES`, `DM_DEV_CREATE`, `DM_TABLE_LOAD` with `DM_SECURE_DATA_FLAG`, `DM_DEV_SUSPEND` (resume), `DM_DEV_REMOVE`, `DM_TABLE_STATUS` with `DM_STATUS_TABLE_FLAG` | [`dm`] | stable ABI (`include/uapi/linux/dm-ioctl.h`). The replies' layout is tested on replies captured from Linux 6.12 |
 //! | `BLKROSET`, `BLKROGET`, `BLKGETSIZE64`, `BLKRRPART` | [`sys`] | stable ABI. `BLKROSET` only warns at the bio layer since about 5.18, so it is a belt, never the fence |
-//! | `bpf(2)`: `BPF_PROG_LOAD` of a `BPF_PROG_TYPE_CGROUP_DEVICE` program, `BPF_PROG_ATTACH` with `BPF_F_ALLOW_MULTI` | [`program`] | stable ABI (`include/uapi/linux/bpf.h`) |
+//! | `bpf(2)`: `BPF_PROG_LOAD` of a `BPF_PROG_TYPE_CGROUP_DEVICE` program, `BPF_PROG_ATTACH` with `BPF_F_ALLOW_MULTI`, and with `BPF_F_REPLACE` (Linux 5.6), `BPF_PROG_QUERY` and `BPF_PROG_GET_FD_BY_ID` for the session's one change of the program (`nails-kexec unfence`) | [`program`] | stable ABI (`include/uapi/linux/bpf.h`) |
 //! | `NVME_IOCTL_ADMIN_CMD` with Identify (06h, CNS 01h) on an NVMe controller, the only admin command sent | [`sys`] | stable ABI (`include/uapi/linux/nvme_ioctl.h`); the Identify Controller layout is the NVMe base specification's |
 //! | `syslog(2)` with `SYSLOG_ACTION_CLEAR` | [`sys`] | stable ABI (`include/linux/syslog.h`) |
 //! | `RTC_RD_TIME` on an RTC's character device: `struct rtc_time`, checked by the kernel's `rtc_valid_tm` | [`sys`], [`rtc`] | stable ABI (`include/uapi/linux/rtc.h`, rtc(4)); the node opens once at a time (`EBUSY`) |
