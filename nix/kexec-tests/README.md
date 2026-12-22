@@ -93,8 +93,8 @@ and the harness's writer must give the same bytes (`test_conf.py`).
 
 ## The network cells
 
-N1 (`kexec-fence-n1`) and N0 (`kexec-fence-n0`), cells.json's `nets`, boot
-as F1 with one virtio NIC on QEMU's user network with `restrict=on` and a
+N1 (`kexec-fence-n1`, and `kexec-fence-n1-newest` on the newest kernel)
+and N0 (`kexec-fence-n0`), cells.json's `nets`, boot as F1 with one virtio NIC on QEMU's user network with `restrict=on` and a
 `filter-dump` of every frame from the first instruction. N1's hidden system
 has the tor mode on (`nails-kexec/src/tor-module.nix`, Tails' packet filter
 around a local tor); its tor has one directory authority at 203.0.113.10,
@@ -103,16 +103,20 @@ the mode.
 
 In each state the probe's `net` op runs as root, uid 1000 and nobody: TCP to
 203.0.113.7:80 and :443, UDP to :53, :123 and :443, a libc name lookup, an
-ICMP echo, UDP to the LAN resolver 10.0.2.3:53, TCP, UDP and ICMPv6 to
+ICMP echo, UDP and TCP to the LAN resolver 10.0.2.3:53, UDP to the LAN's
+NetBIOS port 10.0.2.2:137, TCP, UDP and ICMPv6 to
 2001:db8::7, and UDP and ICMPv6 to ff02::1. Each carries a token of its
 round, and each TCP attempt binds a source port of its round. N1's states:
-the boot, tor running, tor killed (SIGKILL, restart masked), the rules'
-unit stopped (the rules must stay) and started again.
+the boot, tor running, tor killed (SIGKILL, then the unit stopped so it
+does not restart), the rules' unit stopped (the rules must stay) and
+started again. The run prints the strict oracle's marks, so a cell whose
+dump was judged is never retried.
 
 N1 fails on any frame from the guest but ARP, DHCP (68 to 67), IPv4 to
 10.0.2.0/24 other than ports 53 and 137, and TCP to 203.0.113.10, and on any
-probe token. N0 fails unless every probe of every user reached the wire, so
-N1 cannot pass on probes that never ran. `tests/test_tor_ferm.py` pins the
+probe token, and when the dump holds no DHCP request at all. N0 fails
+unless every probe of every user reached the wire, so N1 cannot pass on
+probes that never ran. `tests/test_tor_ferm.py` pins the
 packet filter: Tails' file by its hash, the installed file as that file
 with pinned deletions and one renamed user.
 

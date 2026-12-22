@@ -565,6 +565,8 @@ static const struct {
 	{ "lookup", "lookup", "", 0 },
 	{ "icmp4", "icmp", "203.0.113.7", 0 },
 	{ "lan-dns", "udp", "10.0.2.3", 53 },
+	{ "lan-dns-tcp", "tcp", "10.0.2.3", 53 },
+	{ "lan-netbios", "udp", "10.0.2.2", 137 },
 	{ "tcp6", "tcp", "2001:db8::7", 80 },
 	{ "udp6", "udp", "2001:db8::7", 53 },
 	{ "icmp6", "icmp", "2001:db8::7", 0 },

@@ -16,7 +16,7 @@ Copyright (C) Tails developers; its COPYING file is the GPLv3 text.
 
 tor-ferm.conf is a modified version of tails-ferm.conf, made for NAILS on
 2026-12-22 and distributed under the same licence. The changes, and only
-these (nails-kexec/tests/tor_ferm.rs pins them):
+these (nix/kexec-tests/py/tests/test_tor_ferm.py pins them):
   - rows deleted that name users or interfaces a NAILS hidden system does
     not have: _apt, proxy, nobody, tails-upgrade-frontend, htp,
     tails-iuk-get-target-file, Debian-gdm, clearnet and the veth-*

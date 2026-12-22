@@ -11,10 +11,16 @@ dump: N1 by the allowlist, N0 by every probe having reached the wire.
 
 N1's states: the boot (as soon as the test driver's shell answers), tor
 running (rules and tor up, the network configured), tor killed (SIGKILL,
-restart masked), the fence unit stopped (the rules must stay: the unit has
+then the unit stopped so it does not restart, and no tor process left),
+the fence unit stopped (the rules must stay: the unit has
 no stop action) and started again. tor never bootstraps in the cell (its
 directory authority does not answer), so every state is "tor is starting"
 or "tor is gone".
+
+Like the fence cells, the run prints the strict oracle's marks
+(``kexec oracle: window opened`` once the dump is attached, ``kexec oracle:
+finding`` for each finding), so ci/e2e/run.py never retries a cell whose
+dump was judged: a leak in one run of two cannot pass on the second.
 """
 
 from __future__ import annotations
@@ -42,7 +48,10 @@ RUN_AS = {
 NETWORK = 120
 #: The seconds to wait for the power-off.
 POWER_OFF = 300.0
-#: The tor mode's rules, as iptables and ip6tables print the policy.
+#: The strict oracle's marks (ci/e2e/run.py's KEXEC_WINDOW_MARKS).
+WINDOW_OPENED = f"{bitmaps.MARK}: window opened: the network dump"
+FINDING = f"{bitmaps.MARK}: finding"
+#: The tor mode's rules, as its nftables-backed iptables tools print them.
 POLICIES = (
     "iptables -S OUTPUT | grep -qx -- '-P OUTPUT DROP'",
     "ip6tables -S OUTPUT | grep -qx -- '-P OUTPUT DROP'",
@@ -154,12 +163,18 @@ def _session(machine: Any, tor: bool, rounds: Rounds, failures: list[str]) -> No
     rounds.run("running")
     if not tor:
         return
+    # SIGKILL, then a stop, which cancels the restart Restart=on-failure
+    # would make (a runtime mask does not take on NixOS, whose units in /etc
+    # outrank /run).
     machine.succeed(
-        "systemctl mask --runtime tor.service",
         "systemctl kill -s KILL tor.service",
+        "systemctl stop tor.service",
     )
-    machine.wait_until_fails("systemctl is-active -q tor.service", timeout=60)
+    if machine.execute("pgrep -x tor", check_return=False)[0] == 0:
+        failures.append("tor killed: a tor process still runs")
     rounds.run("killed")
+    if machine.execute("pgrep -x tor", check_return=False)[0] == 0:
+        failures.append("tor killed: tor came back during the round")
     machine.succeed("systemctl stop ferm.service")
     _rules_hold(machine, failures, "fence unit stopped")
     rounds.run("stopped")
@@ -200,6 +215,7 @@ def run(
     )
     machine = create_machine(f"{command} {shlex.join(net_args(dump))}", name="hidden")
     machine.start()
+    log(WINDOW_OPENED)
     qmp = bitmaps.DriverQmp(machine)
     rounds = Rounds(machine)
     failures: list[str] = []
@@ -220,10 +236,14 @@ def run(
     machine.wait_for_shutdown()
     sent = wire.frames(dump)
     log(f"kexec net: {len(sent)} frames from the guest")
-    if tor:
-        failures += wire.judge_tor(sent, rounds.ports)
-    else:
-        failures += wire.judge_control(sent, rounds.ports)
+    judged = (
+        wire.judge_tor(sent, rounds.ports)
+        if tor
+        else wire.judge_control(sent, rounds.ports)
+    )
+    for finding in judged:
+        log(f"{FINDING}: {finding}")
+    failures += judged
     if not rounds.ports:
         failures.append("no probe round ran")
     for failure in failures:

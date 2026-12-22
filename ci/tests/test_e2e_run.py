@@ -981,6 +981,14 @@ class RetryRefusalTest(unittest.TestCase):
                 assert why is not None
                 self.assertIn("an oracle window opened", why)
 
+    def test_a_network_cell_with_a_judged_dump_is_not_retried(self) -> None:
+        # nix/kexec-tests/py/nails_kexec/net.py's marks.
+        for text in (
+            "kexec oracle: window opened: the network dump\n",
+            "kexec oracle: finding: frame 3 left the guest\n",
+        ):
+            self.assertIsNotNone(run.retry_refusal("kexec-fence-n1", text, 1))
+
     def test_a_strict_test_runs_again_once_at_most(self) -> None:
         why = run.retry_refusal("kexec-f1", "no window\n", 2)
         assert why is not None
