@@ -85,8 +85,9 @@ FILTERS: dict[str, re.Pattern[str]] = {
     "workflows": re.compile(
         r"^(\.github/|ci/|scripts/|pyproject\.toml$|justfile$)|\.sh$"
     ),
-    # The Markdown docs and the checker that lints them.
-    "docs": re.compile(r"\.md$|^scripts/docs-check\.sh$"),
+    # The Markdown docs, the checker that lints them and the register of the
+    # docs' security claims that the docs-check job holds them to.
+    "docs": re.compile(r"\.md$|^scripts/docs-check\.sh$|^docs/claims\.toml$"),
     # What the release SBOM is made from and what makes it: the manifests and
     # the lock of the binary's crates, the toolchain, the flake that pins
     # musl, ci/release.py and the two workflows that run it.
