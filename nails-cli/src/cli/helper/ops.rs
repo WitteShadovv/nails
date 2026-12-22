@@ -273,8 +273,7 @@ impl Engine<'_> {
             Ok(program) => program,
             Err(answer) => return answer,
         };
-        let args = ["activate".to_string(), "--cancel".to_string()];
-        kexec_run(KEXEC_CANCEL, program, &args, events, None)
+        kexec_run(KEXEC_CANCEL, program, &kexec::cancel_args(), events, None)
     }
 
     /// `nails-kexec status`.
@@ -283,7 +282,7 @@ impl Engine<'_> {
             Ok(program) => program,
             Err(answer) => return answer,
         };
-        kexec_run(KEXEC_STATUS, program, &["status".to_string()], events, None)
+        kexec_run(KEXEC_STATUS, program, &kexec::status_args(), events, None)
     }
 
     /// `nails-kexec init <source>`. A hang-up of the window stops it and

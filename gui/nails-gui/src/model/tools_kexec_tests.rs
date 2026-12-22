@@ -650,9 +650,72 @@ fn a_trial_entry_shows_as_a_warning_with_its_advice() {
             ],
         ),
     ));
-    let refusals = rows(&model, text::GROUP_REFUSALS);
+    // A warning among the other lines, not a refusal.
+    let others = rows(&model, text::GROUP_KEXEC_LINES);
     assert!(
-        refusals.iter().any(|row| row.2 == text::KEXEC_TRIAL_FIX),
-        "{refusals:?}"
+        others.iter().any(|row| row.2 == text::KEXEC_TRIAL_FIX),
+        "{others:?}"
     );
+    assert!(
+        rows(&model, text::GROUP_REFUSALS)
+            .iter()
+            .all(|row| row.2 != text::KEXEC_TRIAL_FIX)
+    );
+}
+
+/// the helper streams each line of `status` as an
+/// event before its answer, as it does for every run; the page shows the
+/// status once, in its own group.
+#[test]
+fn the_status_lines_show_once() {
+    let mut model = opened();
+    model.apply(Update::Running(Kind::KexecStatus));
+    for line in ["no entry yet", "no kernel is loaded"] {
+        model.apply(Update::Event(Event::KexecLine {
+            text: line.to_string(),
+        }));
+    }
+    model.apply(status(Some(0), &["no entry yet", "no kernel is loaded"]));
+    assert_eq!(rows(&model, text::GROUP_KEXEC_STATUS).len(), 2);
+    let lines = rows(&model, text::GROUP_KEXEC_LINES);
+    assert!(
+        lines.is_empty(),
+        "the status shows a second time: {lines:?}"
+    );
+}
+
+/// a kernel left loaded can be unloaded whatever is
+/// typed into the kernel field.
+#[test]
+fn a_release_not_taken_does_not_lock_the_unload() {
+    let mut model = opened();
+    model.apply(status(
+        Some(0),
+        &[
+            "no entry yet",
+            "a kernel is loaded: activate --cancel unloads it and powers off",
+        ],
+    ));
+    model.edited("6.12/1");
+    let page = model.page();
+    assert_eq!(page.action, Some(text::KEXEC_CANCEL));
+    assert!(
+        !page.action_locked,
+        "Unload and Power Off is locked by the kernel field"
+    );
+}
+
+/// after a run that says to switch off, no status
+/// is read.
+#[test]
+fn no_status_is_read_once_the_page_says_switch_off() {
+    let mut model = opened();
+    plan_asked(model.action());
+    model.apply(holds(&[]));
+    assert!(matches!(model.answer(true), Some(Ask::Apply(_))));
+    let asks = model.apply(answered(
+        Kind::Apply,
+        ended("kexec_apply", Some(1), &["the power-off did not happen"]),
+    ));
+    assert!(asks.is_empty(), "{asks:?}");
 }

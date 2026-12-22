@@ -400,6 +400,12 @@ fn the_engines_own_check_reads_the_real_tree() {
     assert_eq!(engine_survives_init().err(), expected);
 }
 
+#[test]
+fn status_and_cancel_take_their_own_arguments() {
+    assert_eq!(status_args(), ["status"]);
+    assert_eq!(cancel_args(), ["activate", "--cancel"]);
+}
+
 /// The guard: every test in these files that starts a process does it
 /// inside [`within`], so none can hold a build server.
 #[test]

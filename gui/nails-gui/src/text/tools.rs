@@ -758,8 +758,9 @@ pub const KEXEC_READING_STATUS: &str = "Reading the entry journal";
 pub const KEXEC_STATUS_LOADED_FIX: &str = "It may hold the volume's keys. Use Unload and Power \
      Off, which powers this computer off.";
 /// What to do after an entry that did not arrive.
-pub const KEXEC_STATUS_NO_ARRIVAL_FIX: &str = "Enter with the kernel release the sentence names, \
-     typed into the kernel field, or check the volume's system first.";
+pub const KEXEC_STATUS_NO_ARRIVAL_FIX: &str = "If the sentence names a kernel release, enter \
+     with it typed into the kernel field; if no earlier entry arrived, check the volume's system \
+     first.";
 /// What to do on a trial entry.
 pub const KEXEC_TRIAL_FIX: &str = "If the screen stays dark after the restart, wait: the \
      volume's system powers off by itself within ten minutes. Never hold the power button.";
