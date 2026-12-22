@@ -141,3 +141,54 @@ fn an_absolute_link_to_the_unit_directory_resolves_inside_the_volume() {
     let fd = File::open(dir.path()).unwrap();
     assert_eq!(reaching(fd.as_fd()).unwrap(), ["syncthing.service"]);
 }
+
+#[test]
+fn a_nixos_volume_as_init_installed_it_is_read_in_the_system_profile() {
+    // No /etc yet: only the profile, an absolute link into the store.
+    let dir = tempfile::tempdir().unwrap();
+    let generation = dir.path().join("nix/store/abc-nixos-system");
+    let wants = generation.join("etc/systemd/system/multi-user.target.wants");
+    std::fs::create_dir_all(&wants).unwrap();
+    std::fs::write(wants.join("tailscaled.service"), "").unwrap();
+    std::fs::write(wants.join("syncthing.service"), "").unwrap();
+    let user = generation.join("etc/systemd/user/default.target.wants");
+    std::fs::create_dir_all(&user).unwrap();
+    std::fs::write(user.join("onedrive.service"), "").unwrap();
+    let profiles = dir.path().join("nix/var/nix/profiles");
+    std::fs::create_dir_all(&profiles).unwrap();
+    std::os::unix::fs::symlink("/nix/store/abc-nixos-system", profiles.join("system")).unwrap();
+    let fd = File::open(dir.path()).unwrap();
+    assert_eq!(
+        reaching(fd.as_fd()).unwrap(),
+        ["onedrive.service", "syncthing.service", "tailscaled.service"]
+    );
+}
+
+#[test]
+fn on_nixos_the_profile_that_boots_is_read_not_the_last_boots_etc() {
+    // The last boot's /etc names syncthing; the profile that boots next
+    // names tailscaled only.
+    let dir = tempfile::tempdir().unwrap();
+    let old = dir.path().join("etc/systemd/system/multi-user.target.wants");
+    std::fs::create_dir_all(&old).unwrap();
+    std::fs::write(old.join("syncthing.service"), "").unwrap();
+    let generation = dir.path().join("nix/store/new-system/etc/systemd/system/x.wants");
+    std::fs::create_dir_all(&generation).unwrap();
+    std::fs::write(generation.join("tailscaled.service"), "").unwrap();
+    let profiles = dir.path().join("nix/var/nix/profiles");
+    std::fs::create_dir_all(&profiles).unwrap();
+    std::os::unix::fs::symlink("/nix/store/new-system", profiles.join("system")).unwrap();
+    let fd = File::open(dir.path()).unwrap();
+    assert_eq!(system_etc(fd.as_fd()).unwrap(), PROFILE_ETC);
+    assert_eq!(reaching(fd.as_fd()).unwrap(), ["tailscaled.service"]);
+}
+
+#[test]
+fn without_a_profile_the_volumes_etc_is_read_and_an_odd_profile_is_an_error() {
+    let dir = tempfile::tempdir().unwrap();
+    let fd = File::open(dir.path()).unwrap();
+    assert_eq!(system_etc(fd.as_fd()).unwrap(), "etc");
+    std::fs::create_dir_all(dir.path().join("nix/var/nix/profiles/system")).unwrap();
+    std::fs::write(dir.path().join("nix/var/nix/profiles/system/etc"), "").unwrap();
+    assert!(system_etc(fd.as_fd()).is_err());
+}
