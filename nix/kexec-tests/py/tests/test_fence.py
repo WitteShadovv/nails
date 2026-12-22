@@ -379,8 +379,10 @@ class QuickEndingTest(unittest.TestCase):
             self.alive = alive
             self.ran: list[str] = []
 
-        def execute(self, command: str, check_return: bool = True, timeout: int = 0):
+        def execute(self, command: str, check_return: bool = True, timeout: Any = None):
             self.ran.append(command)
+            if not check_return:
+                return (-1, "")
             if command == "true":
                 return (0 if self.alive else 1, "")
             return (0, self.answers.get(command, ""))
