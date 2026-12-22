@@ -62,8 +62,7 @@ pub mod zone;
 use exit::Kernel;
 use nails_fence::devices::{self, Majors};
 use nails_fence::sysfs::{DevNum, Sysfs};
-use std::io;
-use std::path::PathBuf;
+use std::{io, path::PathBuf};
 
 /// `path`, absolute in the RAM disk, below the kernel's root.
 pub(crate) fn at(k: &impl Kernel, path: &str) -> PathBuf {

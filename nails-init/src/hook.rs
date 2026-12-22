@@ -21,9 +21,7 @@ use crate::at;
 use crate::exit::{self, Kernel, Why, stop_if};
 use crate::guard::Verb;
 use rustix::fs::{Mode, OFlags, ResolveFlags};
-use std::fs::File;
-use std::io::Read;
-use std::path::Path;
+use std::{fs::File, io::Read, path::Path};
 
 /// The hidden root's `nails-init`.
 pub const NAILS_INIT: &str = "/usr/local/sbin/nails-init";

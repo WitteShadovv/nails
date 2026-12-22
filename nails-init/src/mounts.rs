@@ -9,8 +9,7 @@
 use crate::at;
 use crate::exit::{Kernel, Why};
 use rustix::mount::MountFlags;
-use std::os::unix::fs::DirBuilderExt;
-use std::path::Path;
+use std::{os::unix::fs::DirBuilderExt, path::Path};
 
 /// nails-init's own tmpfs: the probe nodes, the nodes it opens disks by,
 /// and the counters' baseline. `/run` is mounted `nodev`, as systemd mounts
