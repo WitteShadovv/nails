@@ -102,12 +102,12 @@ pub fn accept(account: &str, first: &Secret, second: &Secret, shadow: &str) -> R
             Some(false) => {}
             Some(true) => {
                 return Err(refused(format!(
-                    "the password for {account} opens the decoy's account {name}: choose another"
+                    "the password for {account} opens this computer's account {name}: choose another"
                 )));
             }
             None => {
                 return Err(refused(format!(
-                    "the decoy's account {name} has a password hash this program cannot \
+                    "this computer's account {name} has a password hash this program cannot \
                      compare with (yescrypt, SHA-512 or SHA-256 crypt only)"
                 )));
             }
@@ -124,7 +124,7 @@ pub fn comparable(shadow: &str) -> Result<(), Refusal> {
         // text is at hand and is no password.
         if opens(hash.as_bytes(), hash).is_none() {
             return Err(refused(format!(
-                "the decoy's account {name} has a password hash this program cannot \
+                "this computer's account {name} has a password hash this program cannot \
                  compare with (yescrypt, SHA-512 or SHA-256 crypt only)"
             )));
         }

@@ -81,7 +81,7 @@ fn a_password_is_taken_only_twice_the_same_not_empty_and_not_the_decoys() {
         let refusal = accept("root", &secret("decoy-pass"), &secret("decoy-pass"), &decoy);
         let refusal = refusal.unwrap_err();
         assert_eq!(refusal.id, "init-password");
-        assert!(refusal.text.contains("decoy's account root"));
+        assert!(refusal.text.contains("this computer's account root"));
         assert!(!refusal.text.contains("decoy-pass"), "the clear text is never said");
     }
     let decoy = shadow(YESCRYPT);
