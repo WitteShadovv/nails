@@ -47,11 +47,13 @@ const CORES: &[Core] = &[
     // words' grammar.
     // Raised from 1,100 to 1,130 as an exception: this crate is the only
     // home for unsafe code, and the tripwire's signal block and wait
-    // (block_term, wait_term) need it.
+    // (block_term, wait_term) need it. Raised to 1,150 for the carried
+    // command-line words' table and grammar (at most 1,160 was allowed),
+    // after a refactor freed 8 lines first.
     Core {
         name: "nails-fence",
         dependencies: &["libc", "rustix"],
-        budget: 1_130,
+        budget: 1_150,
     },
     // Lowered from 1,500 when the tripwire moved to its own crate: the init
     // path's size then, with the session's posture, plus about 5%.

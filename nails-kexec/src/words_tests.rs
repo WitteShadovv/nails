@@ -4,14 +4,16 @@
 use super::*;
 
 #[test]
-fn only_output_words_are_carried() {
+fn only_output_and_storage_driver_words_are_carried() {
     let line = "BOOT_IMAGE=/k init=/nix/store/x/init quiet loglevel=4 console=ttyS0,115200 \
-                nvme_core.default_ps_max_latency_us=0 mitigations=off";
+                nvme_core.default_ps_max_latency_us=0 mitigations=off i8042.debug=1 \
+                usb-storage.quirks=\"152d:0578:u\"";
     let dropped = [
         "BOOT_IMAGE=/k",
         "init=/nix/store/x/init",
-        "nvme_core.default_ps_max_latency_us=0",
         "mitigations=off",
+        "i8042.debug=1",
+        "usb-storage.quirks=\"152d:0578:u\"",
     ];
     assert_eq!(dropped_words(line), dropped);
 }

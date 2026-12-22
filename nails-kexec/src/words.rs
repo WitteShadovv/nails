@@ -3,7 +3,8 @@
 
 //! What the entry does not carry over from the running system's start
 //! settings, listed before the operator confirms: every word of its kernel
-//! command line but those that only select output, and every `options`
+//! command line but those that only select output or are carried (a
+//! storage driver's parameter, `nails_fence::cmdline::CARRIED`), and every `options`
 //! line of its modprobe settings for a module the RAM disk loads. The next
 //! kernel boots with its own constant command line and the modules'
 //! defaults, so a setting the disk or its drivers need there would be
@@ -26,7 +27,8 @@ pub const SYSCTL_DIRS: [&str; 4] =
 
 /// The words of the command line `cmdline` the next kernel does not get.
 pub fn dropped_words(cmdline: &str) -> Vec<String> {
-    let dropped = cmdline.split_ascii_whitespace().filter(|w| !nails_fence::cmdline::is_output(w));
+    use nails_fence::cmdline::{is_carried, is_output};
+    let dropped = cmdline.split_ascii_whitespace().filter(|w| !is_output(w) && !is_carried(w));
     dropped.map(String::from).collect()
 }
 

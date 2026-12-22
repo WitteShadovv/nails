@@ -120,9 +120,7 @@ fn over(params: &[u8], below: DevNum) -> Option<Secret> {
 /// then make `d0` read-only and turn the hidden disk's I/O statistics on,
 /// which the tripwire counts. The top layer's number.
 pub fn map(k: &impl Kernel, crypt: &[Crypt], hidden: &Hidden, d0: DevNum) -> Result<DevNum, Why> {
-    if crypt.is_empty() {
-        return Err(Why::Map);
-    }
+    (!crypt.is_empty()).then_some(()).ok_or(Why::Map)?;
     let mut below = d0;
     for (at, layer) in crypt.iter().enumerate() {
         let top = at + 1 == crypt.len();

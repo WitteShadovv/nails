@@ -187,3 +187,40 @@ fn efi_noruntime_is_always_on_the_hidden_command_line() {
     let later = format!("{} efi=runtime", compose("", ""));
     assert!(check(&later).is_err());
 }
+
+/// A storage driver's parameter the hidden disk may need is carried, by its
+/// exact name (dashes read as underscores) and a value of plain bytes; any
+/// other word, a quoted value or an input driver's word is dropped.
+#[test]
+fn a_storage_drivers_parameter_is_carried_and_nothing_else() {
+    let decoy = "quiet usb-storage.quirks=152d:0578:u,0bc2:2322:u i8042.debug=1 \
+        i8042.unmask_kbd_data=1 libata.force=1.00:noncq,3.0:nolpm \
+        usbcore.quirks=\"046d:c52b:u\" nvme_core.io_timeout=4294967295 \
+        nvme_core.default_ps_max_latency_us=0 nvme_core.io_timeout=1x libata.force=NONCQ";
+    let line = compose(decoy, ",nvme,vmd");
+    let tail = line.strip_prefix(&format!("{HIDDEN},nvme,vmd ")).expect("the constant first");
+    assert_eq!(
+        tail,
+        "quiet usb-storage.quirks=152d:0578:u,0bc2:2322:u libata.force=1.00:noncq,3.0:nolpm \
+         nvme_core.io_timeout=4294967295 nvme_core.default_ps_max_latency_us=0"
+    );
+    assert_eq!(check(&line).unwrap(), ",nvme,vmd");
+    for dropped in ["i8042.debug=1", "i8042.unmask_kbd_data=1", "usbcore.quirks=\"046d:c52b:u\""] {
+        assert!(!is_carried(dropped), "{dropped}");
+        assert!(check(&format!("{line} {dropped}")).is_err(), "{dropped}");
+    }
+    assert!(!is_carried(&format!("nvme_core.io_timeout={}", "1".repeat(65))));
+    assert!(!is_carried("nvme_core.io_timeout="));
+    assert!(!is_carried("libata.force"));
+}
+
+#[test]
+fn a_modules_parameters_are_its_carried_words_without_its_name() {
+    let line = "quiet nvme-core.io_timeout=30 usb_storage.quirks=152d:0578:u nvme_core.x=1 \
+        usb-storage.quirks=0bc2:2322:u";
+    assert_eq!(params(line, "nvme-core"), "io_timeout=30");
+    assert_eq!(params(line, "nvme_core"), "io_timeout=30");
+    assert_eq!(params(line, "usb-storage"), "quirks=152d:0578:u quirks=0bc2:2322:u");
+    assert_eq!(params(line, "usb"), "");
+    assert_eq!(params(line, "uas"), "");
+}

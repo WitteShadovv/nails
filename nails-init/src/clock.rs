@@ -43,13 +43,11 @@ pub fn fresh(formed: u64, now: u64) -> bool {
 /// does a stale image ([`Why::Stale`]).
 pub fn check(k: &impl Kernel, conf: &Conf) -> Result<(), Why> {
     for path in &conf.rtc_modules {
-        k.load_module(&at(k, path)).map_err(|_| Why::Clock)?;
+        k.load_module(&at(k, path), "").map_err(|_| Why::Clock)?;
     }
     let time = k.rtc().map_err(|_| Why::Clock)?;
     let now = nails_fence::rtc::seconds(&time).ok_or(Why::Clock)?;
-    if !fresh(conf.rtc, now) {
-        return Err(Why::Stale);
-    }
+    fresh(conf.rtc, now).then_some(()).ok_or(Why::Stale)?;
     Ok(())
 }
 
