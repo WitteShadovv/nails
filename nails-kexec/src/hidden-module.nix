@@ -19,38 +19,126 @@
 # etc overlay and nixos-init are off, the file systems are this root alone,
 # there is no swap and no specialisation, the boot loader program is the
 # default, and the hook and the timers' mask are as set here.
-{ lib, ... }:
+#
+# The marker: where dconf is on (GNOME), the desktop, the lock screen and the
+# login screen show a striped image in the colour `nailsMarker.colour` names,
+# and GNOME's accent colour follows it. The image lies in this system's store
+# on the volume only. The keys are locked, so a user's `gsettings set` is
+# refused and a wallpaper change cannot erase the marker. A colour names
+# nothing, so the marker holds no words.
 {
-  boot = {
-    loader = {
-      grub.enable = lib.mkForce false;
-      systemd-boot.enable = lib.mkForce false;
-      generic-extlinux-compatible.enable = lib.mkForce false;
+  config,
+  lib,
+  pkgs,
+  ...
+}:
+let
+  # Dark colours, each with GNOME's nearest accent colour (GNOME 47+).
+  colours = {
+    teal = {
+      hex = "#0b4f4a";
+      accent = "teal";
     };
-    initrd.enable = lib.mkForce false;
-    resumeDevice = lib.mkForce "";
-  };
-  system = {
-    etc.overlay.enable = lib.mkForce false;
-    nixos-init.enable = lib.mkForce false;
-  };
-
-  # nails-init mounts it before stage 2 starts; NixOS needs to know of it.
-  # The highest priority there is: a configuration's own mkForce or
-  # mkVMOverride cannot replace or add to it. `init` also checks the result.
-  fileSystems = lib.mkOverride 0 {
-    "/" = {
-      device = "/dev/mapper/nails-root";
-      fsType = "ext4";
-      options = [ "nodiscard" ];
+    green = {
+      hex = "#1f4d22";
+      accent = "green";
+    };
+    blue = {
+      hex = "#1b3a63";
+      accent = "blue";
+    };
+    purple = {
+      hex = "#3d2459";
+      accent = "purple";
+    };
+    red = {
+      hex = "#5c1d1d";
+      accent = "red";
+    };
+    slate = {
+      hex = "#2e3440";
+      accent = "slate";
     };
   };
-  swapDevices = lib.mkOverride 0 [ ];
+  colour = colours.${config.nailsMarker.colour};
+  image = pkgs.writeText "marker.svg" ''
+    <svg xmlns="http://www.w3.org/2000/svg" width="1920" height="1080">
+      <defs>
+        <pattern id="p" width="96" height="96" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+          <rect width="96" height="96" fill="${colour.hex}"/>
+          <rect width="48" height="96" fill="#000000" fill-opacity="0.35"/>
+        </pattern>
+      </defs>
+      <rect width="1920" height="1080" fill="url(#p)"/>
+    </svg>
+  '';
+  uri = "file://${image}";
+  locked = settings: {
+    inherit settings;
+    locks = lib.flatten (
+      lib.mapAttrsToList (dir: keys: map (key: "/${dir}/${key}") (builtins.attrNames keys)) settings
+    );
+  };
+in
+{
+  options.nailsMarker.colour = lib.mkOption {
+    type = lib.types.enum (builtins.attrNames colours);
+    default = "teal";
+    description = "The colour of the marker the session shows on the desktop, the lock screen and the login screen.";
+  };
 
-  systemd.shutdown.nails-power-off = lib.mkForce "/usr/local/sbin/nails-init";
+  config = {
+    boot = {
+      loader = {
+        grub.enable = lib.mkForce false;
+        systemd-boot.enable = lib.mkForce false;
+        generic-extlinux-compatible.enable = lib.mkForce false;
+      };
+      initrd.enable = lib.mkForce false;
+      resumeDevice = lib.mkForce "";
+    };
+    system = {
+      etc.overlay.enable = lib.mkForce false;
+      nixos-init.enable = lib.mkForce false;
+    };
 
-  # No user manager runs a timer in the session. nails-init masks
-  # timers.target in /run/systemd/user, but NixOS installs the user unit in
-  # /etc/systemd/user, which outranks /run: the system masks it itself.
-  systemd.user.units."timers.target".enable = lib.mkForce false;
+    # nails-init mounts it before stage 2 starts; NixOS needs to know of it.
+    # The highest priority there is: a configuration's own mkForce or
+    # mkVMOverride cannot replace or add to it. `init` also checks the result.
+    fileSystems = lib.mkOverride 0 {
+      "/" = {
+        device = "/dev/mapper/nails-root";
+        fsType = "ext4";
+        options = [ "nodiscard" ];
+      };
+    };
+    swapDevices = lib.mkOverride 0 [ ];
+
+    systemd.shutdown.nails-power-off = lib.mkForce "/usr/local/sbin/nails-init";
+
+    # No user manager runs a timer in the session. nails-init masks
+    # timers.target in /run/systemd/user, but NixOS installs the user unit in
+    # /etc/systemd/user, which outranks /run: the system masks it itself.
+    systemd.user.units."timers.target".enable = lib.mkForce false;
+
+    programs.dconf.profiles = lib.mkIf config.programs.dconf.enable {
+      user.databases = [
+        (locked {
+          "org/gnome/desktop/background" = {
+            picture-uri = uri;
+            picture-uri-dark = uri;
+            picture-options = "zoom";
+            primary-color = colour.hex;
+          };
+          "org/gnome/desktop/screensaver" = {
+            picture-uri = uri;
+            picture-options = "zoom";
+            primary-color = colour.hex;
+          };
+          "org/gnome/desktop/interface".accent-color = colour.accent;
+        })
+      ];
+      gdm.databases = [ (locked { "org/gnome/login-screen".logo = "${image}"; }) ];
+    };
+  };
 }

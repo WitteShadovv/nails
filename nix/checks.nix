@@ -191,6 +191,9 @@ in
   # init's check on real configurations (evaluation only).
   kexec-init-check = import ./kexec-tests/init-check.nix { inherit pkgs; };
 
+  # The session marker the hidden module sets (evaluation only).
+  kexec-marker-check = import ./kexec-tests/marker-check.nix { inherit pkgs; };
+
   # The kexec preview's crates define no cargo feature: the nails-init that a
   # test builds is the one the RAM disk runs, with nothing a feature could
   # switch on in one build and off in the other.
