@@ -845,6 +845,54 @@ proof = ["kexec-clone-f44", "kexec-clone-f45"]
 note = "selinux_wrong (ci/kexec_distro.py:704) fails a cell on any denial outside its own list, a non-enforcing copy or a /run/keys relabel; unit-tested in ci/tests/test_kexec_distro.py::FedoraTest::test_each_release_takes_only_its_own_denials."
 
 [[claim]]
+id = "kx5-check-line-per-check-with-fix"
+doc = "docs/kexec-preview.md"
+anchor = "the check's identifier (the one `activate` would refuse with) and its text, and under each refusal a `fix:` line"
+kind = "rust-test"
+proof = ["nails-kexec/src/readiness_tests.rs::a_refusal_carries_its_id_text_and_remedy", "nails-kexec/src/readiness_tests.rs::every_refusal_the_report_can_give_has_a_remedy_of_its_own", "nails-kexec/src/readiness_tests.rs::a_kept_check_keeps_its_name_and_remediation"]
+note = "Unit tests of the Report lines and their rendering; no VM cell runs nails-kexec check."
+
+[[claim]]
+id = "kx5-check-exit-0-only-when-all-pass"
+doc = "docs/kexec-preview.md"
+anchor = "It exits 0 only when every check passed; a check it could not make because an earlier one refused counts against it."
+kind = "rust-test"
+proof = ["nails-kexec/src/readiness_tests.rs::only_ready_and_warning_lines_are_ready_and_a_skip_is_not"]
+note = "The test asserts is_ready() is false after a refusal or a skip; the exit-code mapping itself (nails-kexec/src/main.rs:147) has no test."
+
+[[claim]]
+id = "kx5-check-trial-load-only-on-clean-report"
+doc = "docs/kexec-preview.md"
+anchor = "but only when no check before it refused, and with Ctrl-C read between the steps"
+kind = "rust-test"
+proof = ["nails-kexec/src/readiness_tests.rs::the_trial_load_runs_only_on_a_clean_report", "nails-kexec/src/activate_tests.rs::a_set_cancel_stops_at_the_next_checkpoint", "nails-kexec/src/activate_tests.rs::sigint_and_sigterm_cancel_and_a_hangup_or_a_quit_does_not"]
+note = "The keyless RAM disk and the unload inside load::dry_run (nails-enter/src/load.rs:71) are not asserted by these tests."
+
+[[claim]]
+id = "kx5-check-journal-read-only-refused"
+doc = "docs/kexec-preview.md"
+anchor = "It reads the entry journal on the volume and does not write the attempt's line: a volume mounted read-only is refused instead."
+kind = "unproven"
+proof = []
+note = "Only the read_only() flag predicate is tested (nails-kexec/src/readiness_tests.rs:202); no test drives journal_checks (readiness.rs:401) to assert the read-only refusal or that no journal line is written."
+
+[[claim]]
+id = "kx5-check-pass-is-no-promise"
+doc = "docs/kexec-preview.md"
+anchor = "A pass is no promise: `activate` checks again, and what changes in between"
+kind = "residual"
+proof = []
+note = "States a limit of the check command: a pass does not guarantee activate will not refuse."
+
+[[claim]]
+id = "kx5-listener-fails-closed"
+doc = "docs/kexec-preview.md"
+anchor = "fails closed: any error but a device that went away powers off, and so does any end of the unit"
+kind = "kexec-cell"
+proof = ["kexec-fence-e17", "kexec-fence-e18"]
+note = "Cells e17/e18 kill and systemctl-stop nails-endings.service and expect a power-off within 6 s; the error path is unit-tested in nails-kexec/src/endings_tests.rs (listen_powers_off_on_an_error, only_a_device_that_went_away_is_no_error)."
+
+[[claim]]
 id = "rd-persistent-decoy-refused"
 doc = "README.md"
 anchor = "Activation refuses such a decoy unless you"
