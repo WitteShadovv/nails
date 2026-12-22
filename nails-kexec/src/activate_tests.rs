@@ -1274,3 +1274,18 @@ mod kernel_tests {
         });
     }
 }
+
+#[test]
+fn the_window_before_the_entry_is_judged_in_the_checks_and_the_marks_again_before_the_close() {
+    let source = include_str!("activate.rs");
+    let check = source.find("\nfn check(").expect("check");
+    let check_body = &source[check..check + source[check..].find("\n}\n").expect("its end")];
+    assert!(check_body.contains("refused.extend(pre_entry::check(volume.dev)?);"));
+    let enter = source.find("fn enter(").expect("enter");
+    let at = |call: &str| enter + source[enter..].find(call).expect(call);
+    assert!(at("check(&volume)?") < at("mute_crashes()?"), "every refusal before the mute");
+    assert!(at("check(&volume)?") < at("confirm(&decoy"));
+    let marks = at("pre_entry::marks(volume.dev)?");
+    assert!(at("confirm(&decoy") < marks, "the marks again after the question");
+    assert!(marks < at("close::close("), "and before the close");
+}
