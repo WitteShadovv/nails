@@ -50,8 +50,8 @@ pub fn keep_alarm(k: &impl Kernel) -> Result<(), Why> {
     }
 }
 
-/// The line said when a session's wake alarm was cleared, which the
-/// distribution cells read on the serial console.
+/// The line the kernel's log gets when a session's wake alarm was
+/// cleared, which the distribution cells read on the serial console.
 pub const ALARM_CLEARED: &str = "nails-init: wake alarm cleared";
 
 /// Clear a wake alarm the session set: one that differs from the kept one.
@@ -60,10 +60,13 @@ pub fn clear_alarm(k: &impl Kernel) {
     if let (Ok(now), Ok(kept)) = (std::fs::read(at(k, WAKEALARM)), std::fs::read(at(k, KEPT_ALARM)))
         && now != kept
     {
-        // A write that fails is not said; nothing else could clear it, and
-        // the power-off goes on.
+        // The kernel's log takes the line: under systemd-shutdown it alone
+        // reaches a console. Nothing else could clear the alarm or carry the
+        // line; the power-off goes on either way.
         if std::fs::write(at(k, WAKEALARM), "0").is_ok() {
-            k.say(ALARM_CLEARED);
+            match std::fs::write(at(k, "/dev/kmsg"), format!("<5>{ALARM_CLEARED}\n")) {
+                Ok(()) | Err(_) => {}
+            }
         }
     }
 }

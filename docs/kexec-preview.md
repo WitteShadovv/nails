@@ -792,7 +792,8 @@ posture would stop at after it:
   UPower on the decoy. In the session it checks the posture: the vendor and
   firmware-setting daemons are masked, the restorers' state directories are on
   tmpfs, and the wake alarm the entry found is kept. It sets a wake alarm, and
-  the power-off hook must say on the serial console that it cleared it.
+  the power-off hook must write to the kernel log, which reaches the serial
+  console, that it cleared it.
 - `nails-kexec/tests/boot_mounts.rs`: how `activate` reads the decoy's `/boot`
   under lockdown on real mounts (kernel lane), and an idle autofs that must not
   fire (real root, CI's `privileged-mounts` job).
