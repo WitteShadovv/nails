@@ -57,6 +57,34 @@ fn the_init_program_is_read_from_beside_the_program() {
 }
 
 #[test]
+fn the_init_program_beside_is_no_link_no_fifo_and_no_directory() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let elsewhere = dir.path().join("decoy-file");
+    std::fs::write(&elsewhere, b"decoy").expect("the file");
+    for (sub, make) in [
+        (
+            "link",
+            (|p: &std::path::Path, e: &std::path::Path| {
+                std::os::unix::fs::symlink(e, p).expect("a link")
+            }) as fn(&std::path::Path, &std::path::Path),
+        ),
+        ("fifo", |p, _| {
+            let mode = rustix::fs::Mode::from_raw_mode(0o600);
+            let fifo = rustix::fs::FileType::Fifo;
+            rustix::fs::mknodat(rustix::fs::CWD, p, fifo, mode, 0).expect("a FIFO");
+        }),
+        ("dir", |p, _| std::fs::create_dir(p).expect("a directory")),
+    ] {
+        let place = dir.path().join(sub);
+        std::fs::create_dir(&place).expect("a folder");
+        make(&place.join("nails-init"), &elsewhere);
+        // A FIFO would block here; the test ends instead.
+        let refused = init_beside(&place.join("prog")).expect_err(sub);
+        assert_eq!(refused.id, "init-missing", "{sub}");
+    }
+}
+
+#[test]
 fn settings_that_do_not_open_refuse() {
     let dir = tempfile::tempdir().expect("a directory");
     std::fs::create_dir_all(dir.path().join("etc/nails")).expect("the folder");

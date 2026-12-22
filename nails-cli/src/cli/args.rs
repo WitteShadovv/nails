@@ -682,7 +682,9 @@ WHAT IT CHANGES:
   order and every other key stay as they were. The new file is checked as
   `config validate` checks one, and replaces the old one at once. Nothing is
   written when it is not valid, when the file lies on another volume, or when
-  a link or another filesystem is on the way to it. Change settings inside a
+  a link or another filesystem is on the way to it. A nails kept in a folder
+  of its volume writes only once the file names that volume's mount point as
+  hidden_volume_root, and no edit moves that key away. Change settings inside a
   hidden session: the watcher and the sleep guard of a running session keep
   the settings it started with until the next activation. While a session
   runs or an activation enters one, the hidden volume root and the state

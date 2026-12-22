@@ -153,6 +153,26 @@ fn the_hash_file_is_root_s_alone() {
 }
 
 #[test]
+fn the_hash_is_never_written_through_a_link_of_the_volume() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("v");
+    let outside = dir.path().join("outside");
+    std::fs::create_dir_all(root.join("etc")).unwrap();
+    std::fs::create_dir(&outside).unwrap();
+    std::os::unix::fs::symlink(&outside, root.join("etc/nails")).unwrap();
+    assert!(write_hash(&root, "root", "$y$x").is_err());
+    assert_eq!(std::fs::read_dir(&outside).unwrap().count(), 0);
+    // Only the passwords' own directory is root's alone.
+    let fresh = tempfile::tempdir().unwrap();
+    write_hash(fresh.path(), "root", "$y$x").unwrap();
+    let mode = |p: &Path| {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::metadata(p).unwrap().permissions().mode() & 0o777
+    };
+    assert_eq!(mode(&fresh.path().join("etc")), 0o755);
+}
+
+#[test]
 fn the_shadow_is_read_and_a_missing_one_refuses() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("shadow");

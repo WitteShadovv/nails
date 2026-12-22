@@ -85,11 +85,27 @@ decoy's hooks and build machines. A flake's `nixConfig` is ignored.
 `init` then builds the
 system into the volume's own Nix store, sets the system profile there, and
 installs both programs at `/usr/local/sbin` with a link `/nails` to
-`nails-kexec`. Every file and directory it writes is resolved below the volume's
-top without following a link or leaving the mount: a link on the way, such as
-a planted `usr -> /`, refuses (`init-write` or `init-install`) instead of
-writing to the decoy. `/etc/static` and `/etc/systemd/system-shutdown` replace
-only a link of an earlier run; a file or directory there refuses and stays.
+`nails-kexec`. Every file and directory `init` itself writes (the wrapper
+flake, Nix's directories, both programs and the links) is resolved below the
+volume's top without following a link or leaving the mount: a link on the
+way, such as a planted `usr -> /`, refuses (`init-write` or `init-install`)
+instead of writing to the decoy. `nails-init` beside the program must be a
+regular file, not a link. `/etc/static` is replaced only when it is a link to
+a system's `etc` in the store, and `/etc/systemd/system-shutdown` only when it
+is the link to `/etc/static/systemd/system-shutdown`; a file, a directory or
+any other link there refuses and stays. Nix's own writes are not resolved
+that way: its store, its database and profiles under `nix/var/nix`, its logs
+and its caches follow a link planted inside them, and Nix then writes where
+that link points. Run `init` only on a volume you prepared yourself.
+
+`init` stops Nix with itself. While Nix runs, SIGINT, SIGTERM or SIGHUP to
+`init` alone (the interrupt key, systemd or `kill`) makes it send SIGTERM to
+Nix's process group, SIGKILL ten seconds later while Nix still runs and once
+more when Nix has ended, and refuse with `cancelled`; nothing is installed
+then. At any other time the three signals end `init` at once. Should `init`
+be killed, the kernel sends Nix SIGTERM. Nix runs in a background process
+group, so a prompt for a password of a flake input (ssh, git) does not reach
+the terminal: give such inputs without a prompt.
 
 On GNOME (any system with dconf on) the volume's system shows a marker: a
 striped image in one dark colour on the desktop, the lock screen and the login
@@ -124,9 +140,11 @@ in a folder of their own, such as `<mount>/engine/`, before you run `init`:
    engine takes `<mount>/engine` for the volume and refuses it as a folder.
    The engine's own `init` still writes `<mount>/config/nails.toml` and names
    `<mount>/nails` in the steps it prints: use the moved file and
-   `<mount>/engine/nails` instead. `config set` refuses in this layout, since
-   it judges the engine's folder: change a setting by editing
-   `<mount>/engine/config/nails.toml` inside a hidden session.
+   `<mount>/engine/nails` instead. `config set` from the folder writes
+   only once that file names the mount point as `hidden_volume_root`: until
+   then it refuses and says so. Set that one key by editing the file inside a
+   hidden session, and `config set` does the rest; it refuses an edit that
+   would move the key away.
 3. Change every command line, unit and shortcut that names `<mount>/nails` to
    `<mount>/engine/nails`. The operator guide's
    [panic unit](operator-guide.md#panic-switch) runs the RAM copy
