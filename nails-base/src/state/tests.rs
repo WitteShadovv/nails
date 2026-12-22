@@ -1603,6 +1603,7 @@ fn current_format_goldens() -> Vec<(&'static str, StateFile)> {
         last_activation: Some(LastActivation {
             duration_ms: 3210,
             finished_at,
+            setup_failure: None,
         }),
         last_modified,
         boot_id: Some("7c9e6679-7425-40de-944b-e07fc1f90ae7".to_string()),

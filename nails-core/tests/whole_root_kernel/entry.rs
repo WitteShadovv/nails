@@ -148,8 +148,8 @@ impl EntryHost for FakeHost {
     ) -> nails_core::Result<nails_core::session::store::KeepReport> {
         Err(NailsError::NixOSError("not in this test".into()))
     }
-    fn activate_hidden_system(&self, _: &Path, _: &Path) -> nails_core::Result<()> {
-        Ok(())
+    fn activate_hidden_system(&self, _: &Path, _: &Path) -> nails_core::Result<Option<String>> {
+        Ok(None)
     }
     fn kernel_settings(&self) -> Vec<KernelSetting> {
         let paths: Vec<&str> = self.helpers.iter().filter_map(|p| p.to_str()).collect();

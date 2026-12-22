@@ -540,6 +540,7 @@ impl World {
             plan: armed,
             decisions: Vec::new(),
             warnings: Vec::new(),
+            setup_failure: None,
         };
         manager
             .record_entry(&prepared, std::time::Duration::from_millis(1))

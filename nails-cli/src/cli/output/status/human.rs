@@ -214,6 +214,15 @@ pub(super) fn status_lines(
             nails_core::timing::format_duration(std::time::Duration::from_millis(last.duration_ms)),
             zone.stamp(last.finished_at)
         ));
+        if let Some(why) = &last.setup_failure {
+            out.push(style.marked(
+                Mark::Warn,
+                format!(
+                    "The hidden system's setup script (activate) failed at the last activation: \
+                     {why}. Some of the hidden system may not be set up (users, /etc, services)."
+                ),
+            ));
+        }
     }
     for reminder in &report.opsec_reminders {
         out.push(reminder.render(style));

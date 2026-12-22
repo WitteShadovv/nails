@@ -81,8 +81,8 @@ impl EntryHost for FakeEntryHost {
     ) -> Result<crate::session::store::KeepReport> {
         Err(NailsError::NixOSError("not in this test".into()))
     }
-    fn activate_hidden_system(&self, _: &Path, _: &Path) -> Result<()> {
-        Ok(())
+    fn activate_hidden_system(&self, _: &Path, _: &Path) -> Result<Option<String>> {
+        Ok(None)
     }
     fn drop_pending_switch(&self) -> bool {
         !self.switch_coming
@@ -1209,6 +1209,7 @@ fn entry_with(hidden_system: Option<&str>, decoy_system: Option<&str>) -> entry:
         plan,
         decisions: Vec::new(),
         warnings: Vec::new(),
+        setup_failure: None,
     }
 }
 
@@ -1216,10 +1217,11 @@ fn entry_with(hidden_system: Option<&str>, decoy_system: Option<&str>) -> entry:
 fn a_recorded_nixos_entry_keeps_both_generations_and_its_timing() {
     let dir = tempfile::tempdir().unwrap();
     let mut m = manager(dir.path());
-    let entry = entry_with(
+    let mut entry = entry_with(
         Some("/nix/store/bbb-nixos-system"),
         Some("/nix/store/aaa-nixos-system"),
     );
+    entry.setup_failure = Some("exited with status 4".into());
 
     m.record_entry(&entry, std::time::Duration::from_millis(1234))
         .unwrap();
@@ -1237,7 +1239,10 @@ fn a_recorded_nixos_entry_keeps_both_generations_and_its_timing() {
         state.decoy_system.as_deref(),
         Some("/nix/store/aaa-nixos-system")
     );
-    assert_eq!(state.last_activation.unwrap().duration_ms, 1234);
+    let last = state.last_activation.unwrap();
+    assert_eq!(last.duration_ms, 1234);
+    // A failed setup script stays for `status`.
+    assert_eq!(last.setup_failure.as_deref(), Some("exited with status 4"));
 }
 
 #[test]

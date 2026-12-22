@@ -590,6 +590,7 @@ fn times_are_shown_in_the_local_zone_with_their_offset() {
     active.last_activation = Some(nails_core::LastActivation {
         duration_ms: 10_960,
         finished_at: entered,
+        setup_failure: None,
     });
     let zone = Zone::fixed(2 * 3600).unwrap();
 
@@ -616,6 +617,7 @@ fn a_sub_second_activation_shows_its_tenths() {
     decoy.last_activation = Some(nails_core::LastActivation {
         duration_ms: 640,
         finished_at: Timestamp::parse_rfc3339("2026-10-14T19:41:59Z").unwrap(),
+        setup_failure: None,
     });
 
     let lines = status_lines(&decoy, false, plain(), &Zone::utc()).join("\n");
@@ -625,6 +627,33 @@ fn a_sub_second_activation_shows_its_tenths() {
         "{lines}"
     );
     assert!(!lines.contains("took 0s"), "{lines}");
+}
+
+/// A setup script that failed at the last activation is a warning in the
+/// report and stays in the JSON.
+#[test]
+fn a_failed_setup_script_is_a_warning() {
+    let mut active = report(Posture::Active, "hidden");
+    active.last_activation = Some(nails_core::LastActivation {
+        duration_ms: 640,
+        finished_at: Timestamp::parse_rfc3339("2026-10-14T19:41:59Z").unwrap(),
+        setup_failure: Some("exited with status 4".to_string()),
+    });
+
+    let lines = status_lines(&active, false, plain(), &Zone::utc()).join("\n");
+
+    assert!(
+        lines.contains(
+            "The hidden system's setup script (activate) failed at the last activation: \
+             exited with status 4."
+        ),
+        "{lines}"
+    );
+    let value = serde_json::to_value(status_envelope(&active)).unwrap();
+    assert_eq!(
+        value["data"]["last_activation"]["setup_failure"],
+        "exited with status 4"
+    );
 }
 
 /// The log lines of `status --details` are in the same zone as the report.

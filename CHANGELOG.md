@@ -27,6 +27,14 @@ of this changelog for that version becomes the release notes word for word, and
 - The window and its helper speak protocol 2; a window and a helper of different builds do not
   talk.
 
+### Fixed
+
+- The SELinux check no longer refuses NixOS with nixos-selinux, where `/etc/selinux/config` is a
+  link into the Nix store: it reads the file the link leads to and warns that a switch since the
+  boot may have changed it. A link anywhere else, or one whose file cannot be read, still fails.
+- A hidden NixOS system whose setup script (`activate`) fails is now a warning in the `activate`
+  output and in `nails status` until the next activation, not only a log line.
+
 ## [0.4.0-rc.1] - 2026-12-11
 
 ### Upgrade notes

@@ -182,8 +182,12 @@ fn c_path(path: &Path) -> Result<CString> {
 /// SIGHUP ignored: a Ctrl+C on the terminal reaches the whole foreground
 /// group, and an activation killed halfway would leave the hidden `/etc` half
 /// written. It runs to its end; the cancel takes effect at the next step.
+///
+/// A script that fails does not refuse the entry, as `nixos-enter` tolerates
+/// it too, but its failure comes back ([`setup_failure`]) for the operator to
+/// see: some of the hidden system may not be set up.
 #[allow(unsafe_code)]
-pub fn activate_in(root: &Path, system: &Path) -> Result<()> {
+pub fn activate_in(root: &Path, system: &Path) -> Result<Option<String>> {
     use std::os::unix::process::CommandExt;
     let activate = system.join("activate");
     let inner = root.join(activate.strip_prefix("/").unwrap_or(&activate));
@@ -242,14 +246,39 @@ pub fn activate_in(root: &Path, system: &Path) -> Result<()> {
         });
     }
     let output = command.output().map_err(|e| NailsError::io(&activate, e))?;
-    if !output.status.success() {
-        tracing::warn!(
-            status = ?output.status.code(),
-            stderr = %String::from_utf8_lossy(&output.stderr).lines().rev().take(5).collect::<Vec<_>>().join(" | "),
-            "the hidden system's activation reported errors (as nixos-enter tolerates)"
-        );
+    if output.status.success() {
+        return Ok(None);
     }
-    Ok(())
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    tracing::warn!(
+        status = ?output.status.code(),
+        stderr = %stderr.lines().rev().take(5).collect::<Vec<_>>().join(" | "),
+        "the hidden system's activation reported errors (as nixos-enter tolerates)"
+    );
+    Ok(Some(setup_failure(output.status.code(), &stderr)))
+}
+
+/// The most characters of the script's last line a failure quotes.
+const FAILURE_QUOTE: usize = 200;
+
+/// Why the hidden system's setup script (`activate`) failed: its exit status
+/// (or the signal that ended it) and its last non-empty line of output, cut
+/// to [`FAILURE_QUOTE`] characters.
+pub fn setup_failure(code: Option<i32>, stderr: &str) -> String {
+    let status = code.map_or_else(
+        || "was ended by a signal".to_string(),
+        |code| format!("exited with status {code}"),
+    );
+    match stderr.lines().map(str::trim).rfind(|l| !l.is_empty()) {
+        Some(last) => {
+            let mut quote: String = last.chars().take(FAILURE_QUOTE).collect();
+            if quote.len() < last.len() {
+                quote.push_str("...");
+            }
+            format!("{status}, last saying: {quote}")
+        }
+        None => status,
+    }
 }
 
 #[cfg(test)]
@@ -306,5 +335,22 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let error = activate_in(root.path(), Path::new("/nix/store/x-nixos-system")).unwrap_err();
         assert!(error.to_string().contains("no activate script"), "{error}");
+    }
+
+    #[test]
+    fn a_setup_failure_names_the_status_and_the_last_line() {
+        assert_eq!(
+            setup_failure(Some(4), "one\nwarning: two\n\n"),
+            "exited with status 4, last saying: warning: two"
+        );
+        assert_eq!(setup_failure(None, ""), "was ended by a signal");
+        let long = "x".repeat(FAILURE_QUOTE + 5);
+        assert_eq!(
+            setup_failure(Some(1), &long),
+            format!(
+                "exited with status 1, last saying: {}...",
+                "x".repeat(FAILURE_QUOTE)
+            )
+        );
     }
 }

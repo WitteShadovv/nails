@@ -141,8 +141,9 @@ pub trait EntryHost: GuardHost {
         system: &Path,
         record: &Path,
     ) -> Result<store::KeepReport>;
-    /// Activate `system` chrooted into `root`.
-    fn activate_hidden_system(&self, root: &Path, system: &Path) -> Result<()>;
+    /// Activate `system` chrooted into `root`; why its setup script failed,
+    /// where it did ([`nixos::activate_in`]).
+    fn activate_hidden_system(&self, root: &Path, system: &Path) -> Result<Option<String>>;
     /// The units PID 1 holds in the failed state now, recorded in the plan so
     /// the way back resets only the failures the session caused.
     fn failed_units(&self) -> Vec<String> {
@@ -278,7 +279,7 @@ impl EntryHost for RealEntryHost {
         store::keep_closure(store_root, &closure, record, &mounts)
     }
 
-    fn activate_hidden_system(&self, root: &Path, system: &Path) -> Result<()> {
+    fn activate_hidden_system(&self, root: &Path, system: &Path) -> Result<Option<String>> {
         nixos::activate_in(root, system)
     }
 }
@@ -338,6 +339,9 @@ pub struct Entry {
     pub decisions: Vec<Decision>,
     /// Things the operator should know (a hidden kernel mismatch).
     pub warnings: Vec<String>,
+    /// Why the hidden system's setup script failed, where it did: also among
+    /// the warnings, and kept for `status`.
+    pub setup_failure: Option<String>,
 }
 
 fn io(path: &Path, e: std::io::Error) -> NailsError {
@@ -666,7 +670,7 @@ fn build(
     };
     crate::cancel::checkpoint()?;
 
-    warnings.extend(hidden_build::build(
+    let built = hidden_build::build(
         paths,
         inputs,
         host,
@@ -674,7 +678,8 @@ fn build(
         &mut plan,
         &mut decided,
         &decoy_mounts,
-    )?);
+    )?;
+    warnings.extend(built.warnings);
     if inputs.builder.is_none() && !inputs.nixos {
         plan.hidden.init = fhs_init(&nextroot);
     }
@@ -746,6 +751,7 @@ fn build(
         plan,
         decisions: decided.decisions,
         warnings,
+        setup_failure: built.setup_failure,
     })
 }
 
