@@ -157,7 +157,9 @@ pub enum PlanData {
 }
 
 impl PlanData {
-    fn token(&self) -> &str {
+    /// The token the apply of this plan carries.
+    #[must_use]
+    pub fn token(&self) -> &str {
         match self {
             PlanData::Discard(data) => &data.token,
             PlanData::Activate(data) => &data.token,

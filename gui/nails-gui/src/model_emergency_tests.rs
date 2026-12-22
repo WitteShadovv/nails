@@ -108,7 +108,7 @@ fn firing_closes_an_open_question_without_answering_it() {
 fn the_page_of_a_deactivation_that_ends_keeps_it() {
     let mut model = hidden();
     deactivation_asked(&mut model);
-    assert_eq!(model.answer(true), Some(Ask::Apply));
+    assert!(matches!(model.answer(true), Some(Ask::Apply(_))));
     let page = model.page();
     assert_eq!(page.heading, text::ENDING);
     assert!(page.no_input, "nothing else acts");
@@ -321,7 +321,7 @@ fn without_its_helper_the_window_powers_off_whatever_the_setting() {
     let mut model = hidden();
     model.apply(settings_with(json!("reboot")));
     deactivation_asked(&mut model);
-    assert_eq!(model.answer(true), Some(Ask::Apply));
+    assert!(matches!(model.answer(true), Some(Ask::Apply(_))));
     model.apply(Update::Running(Kind::Apply));
     model.apply(Update::Ended(Failure::Lost { in_flight: true }));
     let page = model.page();
@@ -513,7 +513,7 @@ fn while_a_deactivation_powers_off_a_restart_powers_off_too() {
         // Asked, nothing is chosen yet.
         assert_eq!(model.emergency_finish(), (finish, None), "{spelling}");
         // Power Off: the plan is applied.
-        assert_eq!(model.answer(true), Some(Ask::Apply));
+        assert!(matches!(model.answer(true), Some(Ask::Apply(_))));
         let expected = (finish != Finish::PowerOff).then(|| powering_off.clone());
         let page = model.page();
         assert_eq!(page.description, text::POWERING_OFF);
