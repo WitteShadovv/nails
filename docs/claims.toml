@@ -872,9 +872,9 @@ note = "The keyless RAM disk and the unload inside load::dry_run (nails-enter/sr
 id = "kx5-check-journal-read-only-refused"
 doc = "docs/kexec-preview.md"
 anchor = "It reads the entry journal on the volume and does not write the attempt's line: a volume mounted read-only is refused instead."
-kind = "unproven"
-proof = []
-note = "Only the read_only() flag predicate is tested (nails-kexec/src/readiness_tests.rs:202); no test drives journal_checks (readiness.rs:401) to assert the read-only refusal or that no journal line is written."
+kind = "rust-test"
+proof = ["nails-kexec/src/readiness_tests.rs::the_journal_check_writes_nothing_and_refuses_a_volume_mounted_read_only"]
+note = "A kernel test: on a tmpfs volume the journal step passes and leaves the volume unchanged, and after a read-only remount it refuses with unreadable."
 
 [[claim]]
 id = "kx5-check-pass-is-no-promise"

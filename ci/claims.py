@@ -92,7 +92,7 @@ KINDS = (
 
 # How many rows are `unproven`. Lower it when a proof lands; raising it is an
 # edit a reviewer sees.
-UNPROVEN_PIN = 3
+UNPROVEN_PIN = 2
 
 FENCE = re.compile(r"^\s*(```|~~~)")
 LIST_ITEM = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+")
