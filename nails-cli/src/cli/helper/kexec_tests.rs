@@ -305,22 +305,99 @@ fn a_hang_up_stops_the_programs_children_too() {
     assert!(!mark.exists(), "a child of the stopped program went on");
 }
 
-/// However much a build prints, the answer keeps at most [`MAX_LINES`] lines
-/// of at most [`MAX_LINE`] bytes; every line still streams.
+/// However much a build prints, the answer keeps its first and last lines
+/// and every refusal between them, with a marker for what it left out;
+/// every line still streams.
 #[test]
-fn a_run_keeps_a_bounded_answer() {
+fn a_run_keeps_its_head_its_tail_and_every_refusal() {
     let (data, streamed) = within(|| {
-        let script = "i=0; while [ $i -lt 10050 ]; do echo x; i=$((i+1)); done; head -c 5000 /dev/zero | tr '\\0' y; echo";
-        let mut kept = Kept::default();
-        let data = match plan(stand_in(script), &mut kept, None) {
+        let script = "i=0; while [ $i -lt 20000 ]; do echo x$i; i=$((i+1)); done; \
+                      echo 'cannot build: in the middle (init-build)'; \
+                      i=0; while [ $i -lt 20000 ]; do echo y$i; i=$((i+1)); done; \
+                      echo 'cannot install the programs: x (init-install)'; exit 1";
+        let mut count = Count(0);
+        let data = match plan(stand_in(script), &mut count, None) {
             Ok(Planned::Ended(data)) => data,
             _ => panic!("planned"),
         };
-        (data, kept.0.len())
+        (data, count.0)
     });
-    assert_eq!(data.lines.len(), MAX_LINES);
-    assert_eq!(streamed, 10_051);
-    assert_eq!(data.code, Some(0));
+    assert_eq!(streamed, 40_002);
+    assert_eq!(data.code, Some(1));
+    let lines = &data.lines;
+    assert_eq!(lines.first().map(String::as_str), Some("x0"));
+    assert_eq!(
+        lines.last().map(String::as_str),
+        Some("cannot install the programs: x (init-install)"),
+        "the last line, a refusal, is kept"
+    );
+    assert!(
+        lines
+            .iter()
+            .any(|l| l == "cannot build: in the middle (init-build)")
+    );
+    assert!(
+        lines.iter().any(|l| l.ends_with("lines left out")),
+        "no marker"
+    );
+    assert!(lines.len() <= HEAD_LINES + TAIL_LINES + MIDDLE_REFUSALS + 1);
+}
+
+/// A sink that counts lines.
+struct Count(usize);
+
+impl EventSink for Count {
+    fn emit(&mut self, _: Event) {
+        self.0 += 1;
+    }
+}
+
+#[test]
+fn only_a_line_that_ends_in_an_identifier_is_a_refusal() {
+    assert!(has_refusal_id("cannot build: x (init-build)"));
+    assert!(has_refusal_id("x (12)"));
+    for not in ["x", "x ()", "x (Upper)", "x (a b)", "(x", "x (a)."] {
+        assert!(!has_refusal_id(not), "{not}");
+    }
+}
+
+/// The device and the kind of an entry, read on a real tree: a file, a link
+/// and nothing there; the device of a folder and of its file agree, and an
+/// unreadable path refuses.
+#[test]
+fn the_device_and_the_entry_are_read_without_following_links() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("file");
+    std::fs::write(&file, b"").unwrap();
+    let link = dir.path().join("nails");
+    std::os::unix::fs::symlink(&file, &link).unwrap();
+    assert_eq!(entry_of(&file), Ok(NailsEntry::Other));
+    assert_eq!(entry_of(dir.path()), Ok(NailsEntry::Other));
+    assert_eq!(entry_of(&link), Ok(NailsEntry::Link));
+    assert_eq!(entry_of(&dir.path().join("absent")), Ok(NailsEntry::Absent));
+    let own = std::fs::metadata(dir.path()).unwrap();
+    use std::os::unix::fs::MetadataExt;
+    assert_eq!(device_of(&file), Ok(own.dev()));
+    assert_eq!(device_of(dir.path()), Ok(own.dev()));
+    // /proc lies on a device of its own.
+    assert_ne!(
+        device_of(Path::new("/proc/self")).unwrap(),
+        device_of(Path::new("/")).unwrap()
+    );
+    assert!(device_of(&dir.path().join("absent")).is_err());
+    // A path under a file is no path at all.
+    assert!(entry_of(&file.join("x")).is_err());
+}
+
+/// The running engine's own check reads the real tree: the test binary does
+/// not lie at its mount's `nails`, so it passes, unless something else is at
+/// that mount's `nails`.
+#[test]
+fn the_engines_own_check_reads_the_real_tree() {
+    let engine = std::fs::canonicalize("/proc/self/exe").unwrap();
+    let root = mount_root_with(&engine, &device_of).unwrap();
+    let expected = init_refusal(&engine, &root, entry_of(&root.join("nails")).unwrap());
+    assert_eq!(engine_survives_init().err(), expected);
 }
 
 /// The guard: every test in these files that starts a process does it
