@@ -577,8 +577,20 @@ fn a_volume_is_full_under_the_floor_or_one_percent() {
     assert!(!full(Space { free: total / 100, total }));
 }
 
+/// What `f` returns, unless it runs longer than ten seconds: a loop that
+/// never ends fails its test rather than hang the run.
+fn within<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> T {
+    let (done, result) = std::sync::mpsc::channel();
+    std::thread::spawn(move || done.send(f()));
+    result.recv_timeout(std::time::Duration::from_secs(10)).expect("it ended in time")
+}
+
 #[test]
 fn progress_says_how_much_the_free_space_fell_until_stopped() {
+    within(progress_lines);
+}
+
+fn progress_lines() {
     use std::sync::Mutex;
     use std::sync::atomic::{AtomicU64, Ordering};
     let (stop, stopped) = std::sync::mpsc::channel::<()>();
@@ -608,6 +620,7 @@ fn init_refuses_a_small_volume_before_any_write_or_nix_run() {
     let mut sys = f.system();
     sys.space = Box::new(|_| Ok(Space { free: FLOOR - 1, total: FLOOR * 2 }));
     assert_eq!(f.run_on(&sys).unwrap_err().id, "init-space");
+    assert_eq!(has_store(&f.root).map_err(|r| r.id), Ok(false));
     sys.space = Box::new(|_| Err(io::Error::other("no statvfs")));
     let refused = f.run_on(&sys).unwrap_err();
     assert_eq!((refused.id, refused.text.contains("no statvfs")), ("init-space", true));
@@ -640,4 +653,18 @@ fn the_real_system_reads_the_space_every_ten_seconds() {
     let here = (real.space)(Path::new("/")).unwrap();
     assert!(here.total > 0 && here.free <= here.total);
     assert!((real.space)(Path::new("/nonexistent/volume")).is_err());
+}
+
+#[test]
+fn a_volume_that_holds_a_store_is_not_held_to_the_floor() {
+    let f = fake("end\\n", true);
+    std::fs::create_dir_all(f.root.join("nix/store")).unwrap();
+    assert_eq!(has_store(&f.root).map_err(|r| r.id), Ok(true));
+    let mut sys = f.system();
+    sys.space = Box::new(|_| Ok(Space { free: FLOOR - 1, total: FLOOR * 2 }));
+    assert_ne!(f.run_on(&sys).map_err(|r| r.id), Err("init-space"));
+    // A store that cannot be looked at refuses.
+    let file = f.root.join("file");
+    std::fs::write(&file, b"").unwrap();
+    assert_eq!(has_store(&file).map_err(|r| r.id), Err("init-space"));
 }
