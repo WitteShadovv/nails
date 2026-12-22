@@ -25,7 +25,7 @@ fn the_constant_holds_every_word_once_and_nothing_that_selects_output() {
             "intel_iommu=on",
             "iommu.passthrough=0",
             "iommu.strict=1",
-            "module_blacklist=nvidia,nvidia_drm,nvidia_modeset,nvidia_uvm,nouveau,\
+            "module_blacklist=nvidia,nvidia_drm,nvidia_modeset,nvidia_uvm,nouveau,nova_core,nova_drm,\
              firmware_attributes_class,gsmi",
         ]
     );
@@ -95,7 +95,7 @@ fn the_storage_forms_keep_the_nvme_and_vmd_drivers_unless_the_disk_needs_them() 
     assert_eq!(STORAGE, [",nvme,vmd", ",vmd", ""]);
     assert!(HIDDEN.ends_with(
         " module_blacklist=nvidia,nvidia_drm,nvidia_modeset,nvidia_uvm,\
-                              nouveau,firmware_attributes_class,gsmi"
+                              nouveau,nova_core,nova_drm,firmware_attributes_class,gsmi"
     ));
     for storage in STORAGE {
         let line = format!("{HIDDEN}{storage} console=ttyS0");
