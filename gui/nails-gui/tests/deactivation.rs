@@ -150,7 +150,10 @@ fn power_off_applies_the_plan_and_the_session_ends() {
         screen.press(Key::Tab);
     }
     screen.press(Key::Space);
-    assert_eq!(screen.asks(), vec![Ask::Apply], "no second plan");
+    assert!(
+        matches!(screen.asks().as_slice(), [Ask::Apply(_)]),
+        "no second plan"
+    );
     assert!(!screen.window.get_question_open());
     assert_ending(&screen);
     screen.update(Update::Running(Kind::Apply));
@@ -202,5 +205,5 @@ fn the_helpers_plan_asks_only_whether_to_power_off() {
     screen
         .find_with(text::POWER_OFF, AccessibleRole::Button)
         .invoke_accessible_default_action();
-    assert_eq!(screen.asks(), vec![Ask::Apply]);
+    assert!(matches!(screen.asks().as_slice(), [Ask::Apply(_)]));
 }

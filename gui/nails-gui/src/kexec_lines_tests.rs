@@ -100,25 +100,72 @@ fn only_exit_code_zero_passes() {
 
 /// A remedy names only controls the page has: the window's Emergency
 /// control does not show on the decoy, and the unload's button is
-/// "Unload and Power Off".
+/// "Unload and Power Off". Every "Use <Control>" counts, not the first only.
 #[test]
 fn every_remedy_names_only_controls_that_exist() {
+    let named = [crate::text::KEXEC_CANCEL_CONFIRM, crate::text::KEXEC_CHECK];
+    let exists = |control: &str| named.iter().any(|label| control.starts_with(label));
     for (id, remedy) in REMEDIES {
         assert!(!remedy.contains("Emergency"), "{id}: {remedy}");
         assert!(!remedy.contains("Cancel Loaded Kernel"), "{id}: {remedy}");
-        // A control is named as "Use <Title>"; "Use a volume …" names none.
-        let control = remedy
-            .split("Use ")
-            .nth(1)
-            .filter(|rest| rest.starts_with(|c: char| c.is_ascii_uppercase()));
-        if let Some(rest) = control {
-            let named = [crate::text::KEXEC_CANCEL_CONFIRM, crate::text::KEXEC_CHECK];
+        for control in named_controls(remedy) {
             assert!(
-                named.iter().any(|label| rest.starts_with(label)),
+                exists(control),
                 "{id} names a control the page lacks: {remedy}"
             );
         }
     }
+    // The second of two is read as well as the first.
+    let two = "Use Check first. Use Cancel Loaded Kernel then.";
+    let controls = named_controls(two);
+    assert_eq!(controls.len(), 2);
+    assert!(exists(controls[0]));
+    assert!(!exists(controls[1]));
+    assert!(named_controls("Use a volume with another mode.").is_empty());
+}
+
+/// The `end` remedy says to switch off by hand where the keys may be in
+/// memory, and to mount again only otherwise.
+#[test]
+fn the_end_remedy_puts_switching_off_first() {
+    assert_eq!(
+        remedy("end"),
+        Some(
+            "See the text. If it says the running kernel may hold the volume's keys, or that \
+             the power-off did not happen, switch this computer off by hand now with its power \
+             button. Otherwise the volume is closed: mount it again to try again."
+        )
+    );
+}
+
+/// The two phrases are the program's own: a reword there fails here, so it
+/// cannot bring Enter back silently.
+#[test]
+fn the_switch_off_phrases_are_the_programs_own() {
+    let power = include_str!("../../../nails-kexec/src/power.rs");
+    let finish = include_str!("../../../nails-kexec/src/finish.rs");
+    assert!(
+        power.contains(POWER_OFF_FAILED),
+        "power.rs no longer says it"
+    );
+    assert!(
+        finish.contains(KEYS_IN_MEMORY),
+        "finish.rs no longer says it"
+    );
+}
+
+/// Either phrase alone says to switch off.
+#[test]
+fn each_switch_off_phrase_alone_says_to_switch_off() {
+    assert!(says_switch_off(
+        "the guard is gone; the running kernel may hold the volume's keys by now"
+    ));
+    assert!(says_switch_off("the power-off did not happen: EIO"));
+    assert!(!says_switch_off("the volume's keys are in the table"));
+    let read = read(&lines(&[
+        "the running kernel may hold the volume's keys by now",
+    ]));
+    assert!(matches!(&read[0], Line::SwitchOff(_)), "{read:?}");
 }
 
 /// The states where the keys may be in memory say to switch off by hand,

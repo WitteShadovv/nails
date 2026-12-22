@@ -43,7 +43,7 @@ fn past_the_point() -> Model {
             token: "0".repeat(32),
         },
     )));
-    assert_eq!(model.answer(true), Some(Ask::Apply));
+    assert!(matches!(model.answer(true), Some(Ask::Apply(_))));
     model.apply(Update::Running(Kind::Apply));
     model.apply(Update::Event(Event::PointOfNoReturn));
     assert_eq!(model.page().heading, text::LOGGING_OUT);
@@ -67,7 +67,7 @@ fn ending() -> Model {
         powers_off_instead: None,
         token: "0".repeat(32),
     })));
-    assert_eq!(model.answer(true), Some(Ask::Apply));
+    assert!(matches!(model.answer(true), Some(Ask::Apply(_))));
     assert!(model.switch_pending());
     model
 }
