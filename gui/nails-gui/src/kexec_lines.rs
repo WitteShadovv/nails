@@ -82,6 +82,26 @@ pub const REMEDIES: &[(&str, &str)] = &[
         "The volume's range on the disk is not aligned as the entry needs. Recreate the volume with aligned offsets.",
     ),
     (
+        "clone-busy",
+        "Something on this system is changing it now: a package manager, an update or a lock the text names. Wait for it to end, then copy again.",
+    ),
+    (
+        "clone-image-based",
+        "This system is built from an image (ostree) and cannot be copied this way.",
+    ),
+    (
+        "clone-not-empty",
+        "The volume already holds files where the copy goes. Copy onto an empty volume, or move them aside.",
+    ),
+    (
+        "clone-password",
+        "The new password was not set: see the text. Type it twice the same, then copy again.",
+    ),
+    (
+        "clone-source",
+        "Something of this system cannot be copied as it is: see the text, fix it, then copy again.",
+    ),
+    (
         "copy",
         "The program could not run from a copy in memory. Start it from the volume itself, not through a link.",
     ),

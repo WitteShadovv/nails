@@ -46,9 +46,9 @@ mod args;
 pub use args::{
     ActivateArgs, ActivatePlanData, CheckArgs, ConfigChange, ConfigEditArgs, ConfigEditPlanData,
     ConfigShowArgs, DeactivateArgs, DeactivatePlanData, DiscardPlanArgs, DiscardPlanData,
-    EmergencyArgs, InitArgs, InitPlanData, KexecArgs, KexecInitArgs, KexecPlanData, KexecRunData,
-    PlanAdvisory, PowerOffInstead, RehearsePlantArgs, RehearseScanArgs, SettingArg, SettingValue,
-    Token, VerifyArgs,
+    EmergencyArgs, InitArgs, InitPlanData, KexecArgs, KexecCloneArgs, KexecInitArgs, KexecPlanData,
+    KexecRunData, PlanAdvisory, PowerOffInstead, RehearsePlantArgs, RehearseScanArgs, SettingArg,
+    SettingValue, Token, VerifyArgs,
 };
 
 /// The version of this protocol. A window and a helper talk only when theirs
@@ -181,6 +181,8 @@ pub enum Op {
     /// `nails-kexec init <flake directory>#<configuration>`, with each line
     /// streamed.
     KexecInit(KexecInitArgs),
+    /// `nails-kexec init --clone`, the password given on its input.
+    KexecClone(KexecCloneArgs),
 }
 
 impl Op {
@@ -215,6 +217,7 @@ impl Op {
             Op::KexecApply(_) => "kexec_apply",
             Op::KexecCancel => "kexec_cancel",
             Op::KexecInit(_) => "kexec_init",
+            Op::KexecClone(_) => "kexec_clone",
         }
     }
 
@@ -385,6 +388,7 @@ pub fn validate(op: &Op) -> Result<(), String> {
         Op::ConfigEditPlan(args) => valid_config_edit(args),
         Op::KexecPlan(args) => args.kernel.as_deref().map_or(Ok(()), valid_release),
         Op::KexecInit(args) => valid_init_source(&args.source),
+        Op::KexecClone(args) => valid_clone(args),
         Op::DiscardApply(token)
         | Op::ActivateApply(token)
         | Op::DeactivateApply(token)
@@ -641,6 +645,39 @@ fn valid_init_source(source: &str) -> Result<(), String> {
             .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b));
     if source.len() > MAX_SOURCE_BYTES || !dir_ok || !name_ok {
         return refused();
+    }
+    Ok(())
+}
+
+/// A clone's arguments as `nails-kexec init --clone` takes them: each
+/// folder one of [`args::CLONE_WITH`], once, and a password that is not
+/// empty, at most [`args::CLONE_PASSWORD_MAX`] bytes, with no line break and
+/// none of the bytes the program reads as a cancel (Ctrl+C, Ctrl+Z, Ctrl+\).
+fn valid_clone(args: &KexecCloneArgs) -> Result<(), String> {
+    let known = args
+        .with
+        .iter()
+        .all(|dir| args::CLONE_WITH.contains(&dir.as_str()));
+    let once = args
+        .with
+        .iter()
+        .enumerate()
+        .all(|(at, dir)| !args.with[..at].contains(dir));
+    if !known || !once {
+        return Err(format!(
+            "a clone adds only {}, each once",
+            args::CLONE_WITH.join(", ")
+        ));
+    }
+    let password = args.password.as_bytes();
+    let plain = password
+        .iter()
+        .all(|b| !matches!(b, b'\n' | b'\r' | 0 | 3 | 26 | 28));
+    if password.is_empty() || password.len() > args::CLONE_PASSWORD_MAX || !plain {
+        return Err(format!(
+            "a password is 1 to {} bytes, with no line break or control key",
+            args::CLONE_PASSWORD_MAX
+        ));
     }
     Ok(())
 }

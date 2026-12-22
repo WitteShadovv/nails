@@ -400,6 +400,52 @@ fn the_engines_own_check_reads_the_real_tree() {
     assert_eq!(engine_survives_init().err(), expected);
 }
 
+#[test]
+fn a_clone_takes_each_folder_after_its_own_with() {
+    assert_eq!(clone_args(&[]), ["init", "--clone"]);
+    let with = ["/opt".to_string(), "/var/lib/sss".to_string()];
+    assert_eq!(
+        clone_args(&with),
+        [
+            "init",
+            "--clone",
+            "--with",
+            "/opt",
+            "--with",
+            "/var/lib/sss"
+        ]
+    );
+    assert_eq!(clone_input("pw"), b"pw\npw\n");
+}
+
+/// The clone reads the password twice from its input, which then ends; the
+/// stand-in writes what it read where the test can see it.
+#[test]
+fn the_password_reaches_the_clone_on_its_input_and_nowhere_else() {
+    let dir = tempfile::tempdir().unwrap();
+    let got = dir.path().join("got");
+    let script = format!(
+        "read a; read b; printf '%s|%s' \"$a\" \"$b\" > {}; read c && exit 9; echo done",
+        got.display()
+    );
+    let (data, events) = within(move || {
+        let mut kept = Kept::default();
+        let data = match run_with_input(stand_in(&script), clone_input("s3cret"), &mut kept, None) {
+            Ok(Planned::Ended(data)) => data,
+            _ => panic!("asked"),
+        };
+        (data, kept.0)
+    });
+    assert_eq!(std::fs::read_to_string(&got).unwrap(), "s3cret|s3cret");
+    assert_eq!(
+        data.code,
+        Some(0),
+        "the input did not end after the two lines"
+    );
+    assert!(data.lines.iter().all(|line| !line.contains("s3cret")));
+    assert!(format!("{events:?}").find("s3cret").is_none());
+}
+
 /// The guard: every test in these files that starts a process does it
 /// inside [`within`], so none can hold a build server.
 #[test]
@@ -408,7 +454,13 @@ fn every_test_that_starts_a_process_has_a_deadline() {
         (
             "kexec_tests.rs",
             include_str!("kexec_tests.rs"),
-            &["plan(", "stand_in(", "asking(", "Command::new("],
+            &[
+                "plan(",
+                "stand_in(",
+                "asking(",
+                "Command::new(",
+                "run_with_input(",
+            ],
         ),
         (
             "ops_tests.rs",

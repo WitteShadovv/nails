@@ -160,6 +160,20 @@ fn shaped(op: &Op) -> bool {
                     .bytes()
                     .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
         }),
+        Op::KexecClone(args) => {
+            const WITH: [&str; 3] = ["/opt", "/usr/local", "/var/lib/sss"];
+            let p = args.password.as_bytes();
+            args.with.iter().all(|d| WITH.contains(&d.as_str()))
+                && args
+                    .with
+                    .iter()
+                    .enumerate()
+                    .all(|(at, d)| !args.with[..at].contains(d))
+                && !p.is_empty()
+                && p.len() <= 512
+                && p.iter()
+                    .all(|b| !matches!(b, b'\n' | b'\r' | 0 | 3 | 26 | 28))
+        }
         Op::DiscardApply(token)
         | Op::ActivateApply(token)
         | Op::DeactivateApply(token)

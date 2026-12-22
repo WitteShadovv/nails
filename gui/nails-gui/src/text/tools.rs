@@ -749,3 +749,52 @@ pub fn kexec_init_consequence(source: &str) -> String {
          kexec preview's guide: read it first."
     )
 }
+
+/// The row that copies the running system onto the volume, and its title.
+pub const KEXEC_CLONE: &str = "Copy This System onto the Volume";
+/// What it does, under its row.
+pub const KEXEC_CLONE_ROW: &str = "Copy this Debian, Ubuntu, Fedora or Arch system onto the \
+     volume, once, before the first Enter by Restart (preview).";
+/// What its page says.
+pub const KEXEC_CLONE_WHAT: &str = "Runs nails-kexec init --clone from the volume: it copies \
+     this system onto the volume and gives the copy's accounts a new password. It can take a \
+     long while.";
+/// The action that asks first.
+pub const KEXEC_CLONE_ACTION: &str = "Copy\u{2026}";
+/// Its question.
+pub const KEXEC_CLONE_QUESTION: &str = "Copy This System onto the Volume?";
+/// Its button.
+pub const KEXEC_CLONE_CONFIRM: &str = "Copy";
+/// While it runs.
+pub const KEXEC_COPYING: &str = "Copying this system onto the volume";
+/// It ended with code 0.
+pub const KEXEC_CLONE_DONE: &str = "The volume holds a copy of this system";
+/// It did not.
+pub const KEXEC_CLONE_FAILED: &str = "Not copied";
+/// The field of `--with`.
+pub const FIELD_KEXEC_WITH: &str = "Also copy (optional)";
+/// The line under it.
+pub const KEXEC_WITH_HINT: &str = "Any of /opt, /usr/local and /var/lib/sss, separated by spaces";
+/// The password field.
+pub const FIELD_KEXEC_PASSWORD: &str = "New password of the copy's accounts";
+/// The line under it.
+pub const KEXEC_PASSWORD_HINT: &str = "The copy keeps none of this system's passwords";
+/// The second password field.
+pub const FIELD_KEXEC_PASSWORD_AGAIN: &str = "The same again";
+/// The line under it when the two differ.
+pub const KEXEC_PASSWORDS_DIFFER: &str = "The two passwords differ";
+
+/// What the copy with the folders `with` does.
+#[must_use]
+pub fn kexec_clone_consequence(with: &[String]) -> String {
+    let added = if with.is_empty() {
+        String::new()
+    } else {
+        format!(" It adds {}.", with.join(", "))
+    };
+    format!(
+        "nails-kexec copies this system onto the volume and sets the new password for the \
+         copy's accounts.{added} What it cannot keep off this computer is listed in the kexec \
+         preview's guide: read it first."
+    )
+}

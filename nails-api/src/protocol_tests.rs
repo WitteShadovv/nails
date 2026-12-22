@@ -114,6 +114,10 @@ fn every_operation_round_trips_through_its_line() {
         Op::KexecInit(KexecInitArgs {
             source: "/etc/nixos#hidden".to_string(),
         }),
+        Op::KexecClone(KexecCloneArgs {
+            with: vec!["/opt".to_string()],
+            password: "correct horse".to_string(),
+        }),
     ];
     for (id, op) in ops.into_iter().enumerate() {
         let request = Request {
@@ -625,4 +629,36 @@ fn a_kexec_init_takes_only_an_absolute_flake_and_a_plain_name() {
     ] {
         assert!(init(refused).is_err(), "{refused:?} passed");
     }
+}
+
+/// A clone adds only the folders the program takes, each once, and a
+/// password the program can read; its `Debug` never shows the password.
+#[test]
+fn a_kexec_clone_takes_known_folders_and_a_plain_password() {
+    let clone = |with: &[&str], password: &str| {
+        validate(&Op::KexecClone(KexecCloneArgs {
+            with: with.iter().map(|dir| (*dir).to_string()).collect(),
+            password: password.to_string(),
+        }))
+    };
+    assert_eq!(clone(&[], "pw"), Ok(()));
+    assert_eq!(clone(&["/opt", "/usr/local", "/var/lib/sss"], "pw"), Ok(()));
+    assert_eq!(clone(&[], &"p".repeat(512)), Ok(()));
+    assert!(clone(&["/etc"], "pw").is_err());
+    assert!(clone(&["/opt", "/opt"], "pw").is_err());
+    assert!(clone(&["/opt/"], "pw").is_err());
+    for bad in [
+        "", "a\nb", "a\rb", "a\u{3}b", "a\u{1a}b", "a\u{1c}b", "a\0b",
+    ] {
+        assert!(clone(&[], bad).is_err(), "{bad:?}");
+    }
+    assert!(clone(&[], &"p".repeat(513)).is_err());
+    let shown = format!(
+        "{:?}",
+        Op::KexecClone(KexecCloneArgs {
+            with: Vec::new(),
+            password: "hunter2-secret".to_string(),
+        })
+    );
+    assert!(!shown.contains("hunter2-secret"), "{shown}");
 }

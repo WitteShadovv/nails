@@ -80,6 +80,8 @@ export component FieldRow {
     in-out property <string> text;
     // False while a dialog covers the field.
     in property <bool> reachable: true;
+    // Shown as dots: a password.
+    in property <bool> secret: false;
     // Called with the text each time it changes.
     callback edited(string);
 
@@ -109,6 +111,7 @@ export component FieldRow {
                 input := TextInput {
                     text <=> root.text;
                     single-line: true;
+                    input-type: root.secret ? InputType.password : InputType.text;
                     color: Adw.card-fg;
                     enabled: root.reachable;
                     accessible-label: root.label;

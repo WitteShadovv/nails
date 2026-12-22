@@ -201,6 +201,7 @@ impl Dispatch for Engine<'_> {
             },
             Op::KexecCancel => self.kexec_cancel(events),
             Op::KexecInit(args) => self.kexec_init(&args, events),
+            Op::KexecClone(args) => self.kexec_clone(&args, events),
             Op::Hello(_) => Answer::Refused(ProtocolError {
                 code: ErrorCode::Handshake,
                 message: "the hello was already given".to_string(),
@@ -214,6 +215,7 @@ const KEXEC_PLAN: &str = "kexec_plan";
 const KEXEC_APPLY: &str = "kexec_apply";
 const KEXEC_CANCEL: &str = "kexec_cancel";
 const KEXEC_INIT: &str = "kexec_init";
+const KEXEC_CLONE: &str = "kexec_clone";
 
 impl Engine<'_> {
     /// The program beside the engine, refused in a helper pkexec started:
@@ -299,6 +301,43 @@ impl Engine<'_> {
             events,
             Some(&token),
         )
+    }
+}
+
+impl Engine<'_> {
+    /// `nails-kexec init --clone`, the password on its input. Refused where
+    /// it would replace the engine, as `init` is; a hang-up stops it and
+    /// everything it started.
+    fn kexec_clone(
+        &self,
+        args: &nails_api::protocol::KexecCloneArgs,
+        mut events: EventOut,
+    ) -> Answer {
+        let program = match self.kexec_program(KEXEC_CLONE) {
+            Ok(program) => program,
+            Err(answer) => return answer,
+        };
+        if let Err(text) = kexec::engine_survives_init() {
+            let body = ErrorBody::new(KEXEC_CLONE, text);
+            return Answer::result(ExitStatus::Failed, &error_envelope(KEXEC_CLONE, body));
+        }
+        let token = CancelToken::new();
+        let _watch = self
+            .pipe
+            .as_ref()
+            .and_then(|pipe| super::hangup::HangupWatch::start(pipe, token.clone()));
+        let (line, _running_from) =
+            kexec::command(program, &kexec::clone_args(&args.with)).into_parts();
+        let input = kexec::clone_input(&args.password);
+        let text = match kexec::run_with_input(line, input, &mut events, Some(&token)) {
+            Ok(kexec::Planned::Ended(data)) => return kexec_answer(KEXEC_CLONE, data),
+            Ok(kexec::Planned::Asked(_)) => {
+                "the program asked a question it never asks".to_string()
+            }
+            Err(text) => text,
+        };
+        let body = ErrorBody::new(KEXEC_CLONE, text);
+        Answer::result(ExitStatus::Failed, &error_envelope(KEXEC_CLONE, body))
     }
 }
 
