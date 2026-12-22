@@ -7,14 +7,21 @@ use std::path::{Path, PathBuf};
 /// Where the child test finds its fake Nix.
 const DIR: &str = "NAILS_KEXEC_TEST_NIX_DIR";
 
-/// A fake Nix in `dir` that starts a grandchild, which would outlive it,
-/// writes both pids, and waits; `trap` is a line run first.
-fn fake(dir: &Path, trap: &str) -> PathBuf {
+/// A fake Nix in `dir` that starts a grandchild in its group, which would
+/// outlive it, writes both pids, and ends by itself after 20 s, so a test
+/// whose stop does not work fails instead of hanging. `trap` is a line run
+/// first, `grandchild` the grandchild's command.
+fn fake_with(dir: &Path, trap: &str, grandchild: &str) -> PathBuf {
     let body = format!(
-        "{trap}\nsleep 1000 &\necho $! > {d}/grandchild\necho $$ > {d}/nix\nwait\n",
+        "{trap}\n{grandchild} &\necho $! > {d}/grandchild\necho $$ > {d}/nix\nsleep 20\n",
         d = dir.display()
     );
     crate::tests_child::tool(dir, "nix", &body)
+}
+
+/// [`fake_with`] with a grandchild that keeps no output open.
+fn fake(dir: &Path, trap: &str) -> PathBuf {
+    fake_with(dir, trap, "sleep 1000 > /dev/null")
 }
 
 /// The pid written to `name` in `dir`, once it is there.
@@ -164,5 +171,115 @@ fn child_runs_nix() {
         let stop = Stop::install().unwrap();
         let ended = run(Command::new(dir.join("nix")), &stop);
         println!("ended: {ended:?}");
+    }
+}
+
+#[test]
+fn a_group_member_that_ignores_sigterm_ends_when_nix_ends_first() {
+    let dir = tempfile::tempdir().unwrap();
+    let nix = fake_with(dir.path(), "", "(trap '' TERM; sleep 1000) > /dev/null");
+    let stop = Stop::default();
+    let setter = stop.clone();
+    let path = dir.path().to_path_buf();
+    let thread = std::thread::spawn(move || {
+        let pids = (pid(&path, "nix"), pid(&path, "grandchild"));
+        setter.set();
+        pids
+    });
+    assert_eq!(run_with(Command::new(nix), &stop, GRACE), Ended::Stopped);
+    let (nix, grandchild) = thread.join().unwrap();
+    assert!(gone(nix));
+    let left = !gone(grandchild);
+    end(grandchild);
+    assert!(!left, "a member that ignores SIGTERM outlived the stop");
+}
+
+#[test]
+fn a_member_holding_the_output_after_nix_ended_does_not_keep_the_stop_out() {
+    let dir = tempfile::tempdir().unwrap();
+    let body = format!(
+        "sleep 1000 &\necho $! > {d}/grandchild\necho /nix/store/x\nexit 0\n",
+        d = dir.path().display()
+    );
+    let nix = crate::tests_child::tool(dir.path(), "nix", &body);
+    let stop = Stop::default();
+    let setter = stop.clone();
+    let path = dir.path().to_path_buf();
+    let thread = std::thread::spawn(move || {
+        let grandchild = pid(&path, "grandchild");
+        std::thread::sleep(Duration::from_millis(300));
+        setter.set();
+        grandchild
+    });
+    let started = Instant::now();
+    assert_eq!(run_with(Command::new(nix), &stop, GRACE), Ended::Stopped);
+    assert!(started.elapsed() < Duration::from_secs(5));
+    let grandchild = thread.join().unwrap();
+    let left = !gone(grandchild);
+    end(grandchild);
+    assert!(!left, "the member holding the output outlived the stop");
+}
+
+#[test]
+fn a_stop_before_nix_starts_starts_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let nix = fake(dir.path(), "");
+    let stop = Stop::default();
+    stop.set();
+    assert_eq!(run(Command::new(nix), &stop), Ended::Stopped);
+    assert!(std::fs::read_to_string(dir.path().join("grandchild")).is_err());
+}
+
+#[test]
+fn outside_a_run_a_signal_ends_init_at_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let init = child("nix_run::tests::child_waits_outside_a_run", dir.path());
+    pid(dir.path(), "ready");
+    let init_pid = rustix::process::Pid::from_child(&init);
+    rustix::process::kill_process(init_pid, rustix::process::Signal::TERM).unwrap();
+    let output = init.wait_with_output().unwrap();
+    use std::os::unix::process::ExitStatusExt;
+    assert_eq!(output.status.signal(), Some(15), "{output:?}");
+}
+
+#[test]
+#[ignore = "outside_a_run_a_signal_ends_init_at_once runs it in a child"]
+fn child_waits_outside_a_run() {
+    if crate::tests_child::is_child() {
+        let dir = PathBuf::from(std::env::var_os(DIR).unwrap());
+        let _stop = Stop::install().unwrap();
+        std::fs::write(dir.join("ready"), std::process::id().to_string()).unwrap();
+        std::thread::sleep(Duration::from_secs(20));
+        println!("still running");
+    }
+}
+
+/// A SIGTERM after the death signal is set and before exec ends the child,
+/// though it still holds the parent's handlers there.
+#[test]
+fn a_sigterm_between_the_death_signal_and_exec_ends_nix() {
+    let dir = tempfile::tempdir().unwrap();
+    let output =
+        child("nix_run::tests::child_raises_before_exec", dir.path()).wait_with_output().unwrap();
+    assert!(String::from_utf8_lossy(&output.stdout).contains("signal: Some(15)"), "{output:?}");
+}
+
+#[test]
+#[ignore = "a_sigterm_between_the_death_signal_and_exec_ends_nix runs it in a child"]
+fn child_raises_before_exec() {
+    if crate::tests_child::is_child() {
+        use std::os::unix::process::{CommandExt, ExitStatusExt};
+        let _stop = Stop::install().unwrap();
+        let mut command = Command::new("true");
+        own_group(&mut command);
+        // SAFETY: raise(3) is async-signal-safe.
+        unsafe {
+            command.pre_exec(|| {
+                libc::raise(libc::SIGTERM);
+                Ok(())
+            });
+        }
+        let status = command.status();
+        println!("signal: {:?}", status.ok().and_then(|status| status.signal()));
     }
 }

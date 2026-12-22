@@ -26,6 +26,7 @@ impl Gate for Beneath {
             name,
             mount_id: None,
             session: self.session.clone(),
+            named_root: false,
         })
     }
 }
@@ -1040,5 +1041,170 @@ mod kernel_tests {
                 edit_with(&gate, Some(&other.path().join("nails.toml")), &edit).unwrap_err();
             assert!(matches!(failure, Failure::OffVolume(_)), "{failure:?}");
         });
+    }
+}
+
+/// A volume mounted at a real directory as the mock shows it, the real
+/// mount ID given to it, with the engine in its folder `engine/`: the gate
+/// of that engine, the volume's root and the file beside the engine.
+struct Shared {
+    _dir: tempfile::TempDir,
+    fs: MockFilesystem,
+    paths: Paths,
+    root: PathBuf,
+    folder: PathBuf,
+    config: PathBuf,
+}
+
+impl Gate for Shared {
+    fn admit(&self, path: &Path) -> Result<Target, Failure> {
+        admit_engine(&self.fs, &self.paths, &self.folder, path)
+    }
+}
+
+fn shared(text: &str) -> Shared {
+    let (dir, _, Beneath { root, .. }) = volume();
+    let paths = machine(dir.path());
+    std::fs::write(root.join("state.json"), "{}").unwrap();
+    let folder = root.join("engine");
+    std::fs::create_dir_all(folder.join("config")).unwrap();
+    let config = folder.join("config/nails.toml");
+    std::fs::write(&config, text).unwrap();
+    let id = rustix::fs::statx(
+        rustix::fs::CWD,
+        &root,
+        rustix::fs::AtFlags::empty(),
+        rustix::fs::StatxFlags::MNT_ID,
+    )
+    .unwrap()
+    .stx_mnt_id;
+    let other = if id == 7 { 8 } else { 7 };
+    let shown = root.display().to_string();
+    let fs = MockFilesystem::new();
+    for path in [
+        shown.clone(),
+        format!("{shown}/state.json"),
+        format!("{shown}/engine"),
+    ] {
+        fs.mock_set_path_exists(&path, true);
+    }
+    fs.mock_set_device_id(Path::new("/"), 1);
+    fs.mock_set_device_id(&root, 42);
+    fs.mock_set_device_id(&folder, 42);
+    fs.mock_set_mount_table(&format!(
+        "{other} 0 8:1 / / rw - ext4 /dev/sda1 rw\n\
+         {id} {other} 253:0 / {shown} rw - ext4 /dev/mapper/data rw\n"
+    ));
+    Shared {
+        _dir: dir,
+        fs,
+        paths,
+        root,
+        folder,
+        config,
+    }
+}
+
+fn named(root: &Path) -> String {
+    format!("hidden_volume_root = {:?}\n", root.display().to_string())
+}
+
+#[test]
+fn an_engine_in_a_folder_edits_once_the_file_names_its_volume() {
+    let s = shared("");
+    let text = named(&s.root);
+    std::fs::write(&s.config, &text).unwrap();
+    let target = s.admit(&s.config).unwrap();
+    assert!(target.named_root);
+    assert_eq!(target.root, s.root);
+    edit_with(
+        &s,
+        Some(&s.config),
+        &[set("minimum_space_mb", Value::Integer(800))],
+    )
+    .unwrap();
+    assert_eq!(read(&s.config), format!("{text}minimum_space_mb = 800\n"));
+    // An edit that would lock config set out of the file is refused.
+    let away = edit_with(
+        &s,
+        Some(&s.config),
+        &[set("hidden_volume_root", string("/mnt/typo"))],
+    );
+    assert!(matches!(away, Err(Failure::Usage(_))), "{away:?}");
+    assert_eq!(read(&s.config), format!("{text}minimum_space_mb = 800\n"));
+}
+
+#[test]
+fn an_engine_in_a_folder_says_which_root_the_file_names() {
+    let s = shared("minimum_space_mb = 800\n");
+    let failure = s.admit(&s.config).unwrap_err();
+    let Failure::InFolder { named, .. } = &failure else {
+        panic!("{failure:?}")
+    };
+    assert_eq!(named, &None);
+    let message = failure.message();
+    assert!(message.contains("names no hidden_volume_root"), "{message}");
+    assert!(
+        message.contains(&format!("mounted at {}", s.root.display())),
+        "{message}"
+    );
+    assert_eq!(failure.code(), "not_separate_volume");
+    std::fs::write(&s.config, "hidden_volume_root = \"/mnt/elsewhere\"\n").unwrap();
+    let failure = s.admit(&s.config).unwrap_err();
+    assert!(
+        failure.message().contains("names /mnt/elsewhere"),
+        "{}",
+        failure.message()
+    );
+    // A file nails does not accept is refused in the loader's words.
+    std::fs::write(&s.config, "hidden_volume_root = [\n").unwrap();
+    let failure = s.admit(&s.config).unwrap_err();
+    assert!(matches!(failure, Failure::Invalid(_)), "{failure:?}");
+}
+
+#[test]
+fn a_file_off_the_engines_volume_is_refused_unread() {
+    let s = shared("");
+    let other = tempfile::tempdir().unwrap();
+    let elsewhere = other.path().join("nails.toml");
+    std::fs::write(&elsewhere, named(other.path())).unwrap();
+    let failure = s.admit(&elsewhere).unwrap_err();
+    assert!(matches!(failure, Failure::OffVolume(_)), "{failure:?}");
+}
+
+#[test]
+fn any_other_refusal_of_the_folder_keeps_its_own_words() {
+    let s = shared("");
+    // The engine's folder as the mock shows it: missing.
+    let missing = s.root.join("gone");
+    std::fs::create_dir_all(missing.join("config")).unwrap();
+    let path = missing.join("config/nails.toml");
+    let failure = admit_engine(&s.fs, &s.paths, &missing, &path).unwrap_err();
+    assert!(matches!(failure, Failure::Refused(_)), "{failure:?}");
+}
+
+#[test]
+fn an_engine_at_the_volumes_top_edits_whatever_root_the_file_names() {
+    let s = shared("");
+    let path = s.root.join("config/nails.toml");
+    std::fs::create_dir_all(s.root.join("config")).unwrap();
+    std::fs::write(&path, "hidden_volume_root = \"/mnt/data\"\n").unwrap();
+    let target = admit_engine(&s.fs, &s.paths, &s.root, &path).unwrap();
+    assert!(!target.named_root);
+    // The tempdir lives as long as the gate holds it.
+    let gate = Top(s);
+    edit_with(
+        &gate,
+        Some(&path),
+        &[set("hidden_volume_root", string("/mnt/other"))],
+    )
+    .unwrap();
+    assert_eq!(read(&path), "hidden_volume_root = \"/mnt/other\"\n");
+
+    struct Top(Shared);
+    impl Gate for Top {
+        fn admit(&self, path: &Path) -> Result<Target, Failure> {
+            admit_engine(&self.0.fs, &self.0.paths, &self.0.root, path)
+        }
     }
 }

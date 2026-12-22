@@ -349,6 +349,27 @@ proof = ["ci.yml#lint-misc"]
 note = "lint-misc runs nix flake check, which builds checks.kexec-init-check (nix/kexec-tests/init-check.nix) on real configurations; the etc overlay and nixos-init rows have no case there, and init_nixos_tests.rs only_an_empty_list_that_ends_passes_the_check covers the Rust side."
 
 [[claim]]
+id = "kx-init-writes-below-top"
+doc = "docs/kexec-preview.md"
+anchor = "is resolved below the volume's top without following a link or leaving the mount"
+kind = "rust-test"
+proof = ["nails-kexec/src/init_nixos_tests.rs::install_and_the_wrapper_never_write_through_a_link_of_the_volume", "nails-kexec/src/volume_files_tests.rs::directories_are_made_below_the_top_and_a_link_on_the_way_refuses"]
+
+[[claim]]
+id = "kx-init-replaces-only-own-links"
+doc = "docs/kexec-preview.md"
+anchor = "`/etc/static` is replaced only when it is a link to a system's `etc` in the store"
+kind = "rust-test"
+proof = ["nails-kexec/src/init_nixos_tests.rs::install_replaces_no_file_at_a_link_of_the_system", "nails-kexec/src/volume_files_tests.rs::a_link_replaces_only_a_link_of_ours", "nails-kexec/src/volume_files_tests.rs::a_file_moved_onto_the_name_meanwhile_is_never_lost"]
+
+[[claim]]
+id = "kx-init-signals-end-nix-group"
+doc = "docs/kexec-preview.md"
+anchor = "While Nix runs, SIGINT, SIGTERM or SIGHUP to `init` alone"
+kind = "rust-test"
+proof = ["nails-kexec/src/nix_run_tests.rs::a_sigterm_to_init_alone_ends_nix_and_its_grandchild", "nails-kexec/src/nix_run_tests.rs::a_group_member_that_ignores_sigterm_ends_when_nix_ends_first", "nails-kexec/src/nix_run_tests.rs::a_group_that_ignores_sigterm_gets_sigkill_after_the_grace", "nails-kexec/src/init_nixos_tests.rs::a_signal_stops_init_with_nix_before_anything_is_installed"]
+
+[[claim]]
 id = "kx-init-link-taken"
 doc = "docs/kexec-preview.md"
 anchor = "`init` refuses (`init-link-taken`) before it writes or builds anything when `/nails` on the volume is anything but that link"
@@ -364,11 +385,18 @@ proof = ["nails-core/src/manager/preflight_runner_tests.rs::every_gate_refusal_f
 note = "The attach gate's folder scene; the derivation of the root from the engine's folder is not tested in this layout."
 
 [[claim]]
-id = "kx-config-set-refuses-layout"
+id = "kx-config-set-needs-named-root"
 doc = "docs/kexec-preview.md"
-anchor = "`config set` refuses in this layout, since it judges the engine's folder"
+anchor = "`config set` from the folder writes only once that file names the mount point as `hidden_volume_root`"
 kind = "rust-test"
-proof = ["nails-core/src/app/config_edit_tests.rs::a_folder_that_is_no_volume_of_its_own_is_refused"]
+proof = ["nails-core/src/app/config_edit_tests.rs::an_engine_in_a_folder_says_which_root_the_file_names", "nails-core/src/app/config_edit_tests.rs::an_engine_in_a_folder_edits_once_the_file_names_its_volume"]
+
+[[claim]]
+id = "kx-config-set-keeps-named-root"
+doc = "docs/kexec-preview.md"
+anchor = "it refuses an edit that would move the key away"
+kind = "rust-test"
+proof = ["nails-core/src/app/config_edit_tests.rs::an_engine_in_a_folder_edits_once_the_file_names_its_volume"]
 
 [[claim]]
 id = "kx-failure-powers-off"

@@ -8,14 +8,18 @@
 //! file onto the decoy. Here every path is resolved from a descriptor of the
 //! volume's top with RESOLVE_BENEATH, RESOLVE_NO_XDEV and RESOLVE_NO_SYMLINKS:
 //! a link, a `..` or another mount on the way refuses, and nothing is
-//! followed. Each file is written under a new name and renamed into place in
-//! its directory, and a link replaces only a link.
+//! followed. Each file is written under a name of its own and renamed into
+//! place in its directory, and a link replaces only a link `init` would have
+//! made there. These are `init`'s own writes: Nix's store, state, logs and
+//! caches below these directories are Nix's, which follows a link it meets
+//! there.
 
 use rustix::fd::{AsFd, BorrowedFd, OwnedFd};
 use rustix::fs::{AtFlags, FileType, Mode, OFlags, RenameFlags, ResolveFlags};
 use rustix::io::Errno;
 use std::io;
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 /// The volume's top, held open.
 pub struct Top(OwnedFd);
@@ -33,11 +37,28 @@ fn beneath(dir: BorrowedFd<'_>, path: &str, flags: OFlags) -> io::Result<OwnedFd
     Ok(rustix::fs::openat2(dir, path, flags, Mode::from_raw_mode(mode), resolve)?)
 }
 
-/// What `name` in `dir` is, not following a link; `None` when it is absent.
-fn kind(dir: BorrowedFd<'_>, name: &str) -> io::Result<Option<FileType>> {
+/// What a name holds, not following a link.
+#[derive(Debug, PartialEq, Eq)]
+enum Look {
+    /// Nothing.
+    Absent,
+    /// A link, with its text.
+    Link(Vec<u8>),
+    /// Anything else.
+    Other(FileType),
+}
+
+/// What `name` in `dir` holds.
+fn look(dir: BorrowedFd<'_>, name: &str) -> io::Result<Look> {
+    match rustix::fs::readlinkat(dir, name, Vec::new()) {
+        Ok(text) => return Ok(Look::Link(text.into_bytes())),
+        Err(Errno::NOENT) => return Ok(Look::Absent),
+        Err(Errno::INVAL) => {}
+        Err(e) => return Err(e.into()),
+    }
     match rustix::fs::statat(dir, name, AtFlags::SYMLINK_NOFOLLOW) {
-        Ok(stat) => Ok(Some(FileType::from_raw_mode(stat.st_mode))),
-        Err(Errno::NOENT) => Ok(None),
+        Ok(stat) => Ok(Look::Other(FileType::from_raw_mode(stat.st_mode))),
+        Err(Errno::NOENT) => Ok(Look::Absent),
         Err(e) => Err(e.into()),
     }
 }
@@ -50,8 +71,25 @@ fn unlink_if_there(dir: BorrowedFd<'_>, name: &str) -> io::Result<()> {
     }
 }
 
+/// A name beside `name` that this process has not used before: a new file or
+/// link is made there exclusively, so nothing already there is ever removed
+/// or written through.
+fn spare(name: &str) -> String {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let n = NEXT.fetch_add(1, Ordering::Relaxed);
+    format!(".{name}.{}-{n}.new", rustix::process::getpid().as_raw_nonzero())
+}
+
 fn refused(what: &str) -> io::Error {
     io::Error::other(what.to_string())
+}
+
+/// Whether `text` is a link to a system's `etc`: `/nix/store/<one name>/etc`,
+/// as `init` writes it, or as a booted system's activation leaves it.
+pub fn store_etc(text: &[u8]) -> bool {
+    let Some(rest) = text.strip_prefix(b"/nix/store/") else { return false };
+    let Some(name) = rest.strip_suffix(b"/etc") else { return false };
+    !name.is_empty() && !name.contains(&b'/') && name != b"." && name != b".."
 }
 
 impl Top {
@@ -82,17 +120,21 @@ impl Top {
     }
 
     /// Write `bytes` with `mode` as `name` in the directory `rel`, through a
-    /// new file renamed over it.
+    /// new file of a name of its own renamed over it.
     pub fn write(&self, rel: &str, name: &str, bytes: &[u8], mode: u32) -> io::Result<()> {
         let dir = self.dir(rel)?;
-        let new = format!("{name}.new");
-        unlink_if_there(dir.as_fd(), &new)?;
+        let new = spare(name);
         let flags = OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL;
         let file = beneath(dir.as_fd(), &new, flags)?;
-        rustix::fs::fchmod(&file, Mode::from_raw_mode(mode))?;
-        io::Write::write_all(&mut std::fs::File::from(file), bytes)?;
-        rustix::fs::renameat(&dir, &new, &dir, name)?;
-        Ok(())
+        let written = rustix::fs::fchmod(&file, Mode::from_raw_mode(mode))
+            .map_err(io::Error::from)
+            .and_then(|()| io::Write::write_all(&mut std::fs::File::from(file), bytes))
+            .and_then(|()| rustix::fs::renameat(&dir, &new, &dir, name).map_err(io::Error::from));
+        if written.is_err() {
+            // The new name is this run's own: nothing else was there.
+            unlink_if_there(dir.as_fd(), &new)?;
+        }
+        written
     }
 
     /// Remove `name` from the directory `rel` when it is there; a directory
@@ -101,40 +143,82 @@ impl Top {
         unlink_if_there(self.dir(rel)?.as_fd(), name)
     }
 
-    /// Make `name` in the directory `rel` a link to `target`. Only a link is
-    /// replaced: a file, a directory or anything else there refuses and stays.
-    /// The new link is swapped with what is there (RENAME_EXCHANGE), so a file
-    /// that appeared after any look is swapped back, never lost.
-    pub fn put_link(&self, rel: &str, name: &str, target: &str) -> io::Result<()> {
+    /// Make `name` in the directory `rel` a link to `target`. Where a link is
+    /// already there, it is replaced only when `ours` accepts its text (one
+    /// that `init` or the system it installs writes there); anything else
+    /// refuses and stays. A missing name is made with symlink(2), which never
+    /// replaces. A link of ours is replaced by swapping a new link in
+    /// (RENAME_EXCHANGE) and removing what came out only when that is still a
+    /// link of ours: anything that took the name meanwhile is swapped back,
+    /// or, should that fail, left at the new link's name, which the refusal
+    /// names. Nothing is removed blind.
+    pub fn put_link(
+        &self,
+        rel: &str,
+        name: &str,
+        target: &str,
+        ours: fn(&[u8]) -> bool,
+    ) -> io::Result<()> {
         let dir = self.dir(rel)?;
-        let new = format!("{name}.new");
-        unlink_if_there(dir.as_fd(), &new)?;
+        if look(dir.as_fd(), name)? == Look::Absent {
+            match rustix::fs::symlinkat(target, &dir, name) {
+                Ok(()) => return Ok(()),
+                Err(Errno::EXIST) => {}
+                Err(e) => return Err(e.into()),
+            }
+        }
+        let foreign = || refused(&format!("{rel}/{name} holds no link init made, and stays"));
+        match look(dir.as_fd(), name)? {
+            Look::Link(text) if text == target.as_bytes() => return Ok(()),
+            Look::Link(text) if ours(&text) => {}
+            Look::Absent => return Err(refused(&format!("{rel}/{name} came and went"))),
+            Look::Link(_) | Look::Other(_) => return Err(foreign()),
+        }
+        let new = spare(name);
         rustix::fs::symlinkat(target, &dir, &new)?;
-        match rustix::fs::renameat_with(&dir, &new, &dir, name, RenameFlags::NOREPLACE) {
-            Ok(()) => return Ok(()),
-            Err(Errno::EXIST) => {}
-            Err(e) => return Err(e.into()),
+        let mine = |dir: &OwnedFd| -> io::Result<()> {
+            match look(dir.as_fd(), &new)? {
+                Look::Link(text) if text == target.as_bytes() => unlink_if_there(dir.as_fd(), &new),
+                _ => Ok(()),
+            }
+        };
+        if let Err(e) = rustix::fs::renameat_with(&dir, &new, &dir, name, RenameFlags::EXCHANGE) {
+            mine(&dir)?;
+            return Err(e.into());
         }
-        rustix::fs::renameat_with(&dir, &new, &dir, name, RenameFlags::EXCHANGE)?;
-        if kind(dir.as_fd(), &new)? == Some(FileType::Symlink) {
-            return unlink_if_there(dir.as_fd(), &new);
+        match look(dir.as_fd(), &new)? {
+            Look::Link(text) if ours(&text) => return unlink_if_there(dir.as_fd(), &new),
+            _ => {}
         }
-        rustix::fs::renameat_with(&dir, &new, &dir, name, RenameFlags::EXCHANGE)?;
-        unlink_if_there(dir.as_fd(), &new)?;
-        Err(refused(&format!("{rel}/{name} is no link, and init replaces only a link there")))
+        match rustix::fs::renameat_with(&dir, &new, &dir, name, RenameFlags::EXCHANGE) {
+            Ok(()) => {
+                mine(&dir)?;
+                Err(foreign())
+            }
+            Err(e) => Err(refused(&format!(
+                "{rel}/{name} changed while init replaced its link: what took the name now \
+                 lies at {rel}/{new} ({e})"
+            ))),
+        }
     }
 
-    /// Make the empty regular file `name` in the directory `rel` unless it is
-    /// there; anything else there refuses.
+    /// Make the empty regular file `name` in the directory `rel` unless one
+    /// is there; anything else there refuses. Nothing that is there is
+    /// opened.
     pub fn touch(&self, rel: &str, name: &str) -> io::Result<()> {
         let dir = self.dir(rel)?;
-        let flags = OFlags::WRONLY | OFlags::CREATE | OFlags::NONBLOCK;
-        let file = beneath(dir.as_fd(), name, flags)?;
-        let stat = rustix::fs::fstat(&file)?;
-        if FileType::from_raw_mode(stat.st_mode) != FileType::RegularFile {
-            return Err(refused(&format!("{rel}/{name} is no regular file")));
+        if look(dir.as_fd(), name)? == Look::Absent {
+            let flags = OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL;
+            match beneath(dir.as_fd(), name, flags) {
+                Ok(_) => return Ok(()),
+                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
+                Err(e) => return Err(e),
+            }
         }
-        Ok(())
+        match look(dir.as_fd(), name)? {
+            Look::Other(FileType::RegularFile) => Ok(()),
+            _ => Err(refused(&format!("{rel}/{name} is no regular file"))),
+        }
     }
 }
 

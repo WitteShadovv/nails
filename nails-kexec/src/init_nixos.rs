@@ -22,7 +22,10 @@
 //!    (`nix/var/nix/profiles/system`, the layout `nixos-install` makes);
 //! 4. this program, `nails-init` and the links a first boot needs.
 //!
-//! Every path Nix writes lies in the volume. Nix's evaluation copies sources
+//! Every path Nix is given lies in the volume. (Nix follows a link it meets
+//! below them, which a prepared volume could plant; `init`'s own writes are
+//! resolved below the volume's top, [`crate::volume_files`].) Nix's
+//! evaluation copies sources
 //! into its eval store, which is the `--store` unless set: it is set to the
 //! same store here, so a changed default cannot move it. Its caches and
 //! temporary files follow `HOME`, the XDG directories and `TMPDIR`, which
@@ -33,7 +36,7 @@
 use crate::Refusal;
 use crate::activate::say;
 use crate::nix_run::{self, Ended, Stop};
-use crate::volume_files::Top;
+use crate::volume_files::{Top, store_etc};
 use nails_enter::kernel::PROFILE;
 use std::ffi::OsString;
 use std::io;
@@ -333,9 +336,11 @@ pub fn install(root: &Path, origin: &Path, init: &[u8], top: &str) -> Result<(),
     volume.write(SBIN, "nails-kexec", &program, 0o755).map_err(write)?;
     volume.write(SBIN, "nails-init", init, 0o755).map_err(write)?;
     put_nails_link(root)?;
-    volume.put_link("etc", "static", &format!("{top}/etc")).map_err(write)?;
+    volume.put_link("etc", "static", &format!("{top}/etc"), store_etc).map_err(write)?;
+    // Always this one text, whatever the system.
     let hooks = "/etc/static/systemd/system-shutdown";
-    volume.put_link("etc/systemd", "system-shutdown", hooks).map_err(write)?;
+    let only_hooks: fn(&[u8]) -> bool = |text| text == b"/etc/static/systemd/system-shutdown";
+    volume.put_link("etc/systemd", "system-shutdown", hooks, only_hooks).map_err(write)?;
     volume.touch("etc", "NIXOS").map_err(write)?;
     Ok(())
 }
@@ -353,7 +358,7 @@ fn finished(ended: Ended, id: &'static str, what: &str) -> Result<String, Refusa
 }
 
 fn stopped() -> Refusal {
-    Refusal::new("cancelled", "stopped by a signal, and nix with it")
+    Refusal::new("cancelled", "stopped by a signal; nix's process group was ended")
 }
 
 /// `init`, for this program at `origin`, from the source `arg` names.

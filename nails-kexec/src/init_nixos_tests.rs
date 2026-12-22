@@ -697,6 +697,29 @@ fn install_replaces_no_file_at_a_link_of_the_system() {
         assert_eq!(refusal.id, "init-install", "{name}");
         assert_eq!(std::fs::read(root.join(name)).unwrap(), b"mine", "{name}");
     }
+    // A link init would not have made stays too, whatever it points at.
+    for (name, text) in [
+        ("etc/static", "/home/op/private"),
+        ("etc/static", "../somewhere"),
+        ("etc/systemd/system-shutdown", "/somewhere/else"),
+        ("etc/systemd/system-shutdown", "/etc/static/systemd/system-shutdown/"),
+    ] {
+        let (_dir, root, origin) = taken(|_| {});
+        std::fs::create_dir_all(root.join("etc/systemd")).unwrap();
+        std::os::unix::fs::symlink(text, root.join(name)).unwrap();
+        let refusal = install(&root, &origin, b"init program", "/nix/store/0-x").unwrap_err();
+        assert_eq!(refusal.id, "init-install", "{name} -> {text}");
+        assert_eq!(std::fs::read_link(root.join(name)).unwrap(), Path::new(text));
+    }
+    // A second init after the system booted: its activation's etc is ours.
+    let (_dir, root, origin) = taken(|_| {});
+    std::fs::create_dir_all(root.join("etc")).unwrap();
+    std::os::unix::fs::symlink("/nix/store/abc-etc/etc", root.join("etc/static")).unwrap();
+    install(&root, &origin, b"init program", "/nix/store/0-x").unwrap();
+    assert_eq!(
+        std::fs::read_link(root.join("etc/static")).unwrap(),
+        Path::new("/nix/store/0-x/etc")
+    );
 }
 
 #[test]
