@@ -18,7 +18,9 @@
 # test user's graphical session and its desktop shell, which it records with
 # a screenshot. Writes into <out-dir>:
 #
-#   <asset-name>          the image, a compressed qcow2 under 2 GiB
+#   <asset-name>          the image, a compressed qcow2, or for one of 2 GiB
+#                         and more its parts <asset-name>.partNN, each under
+#                         2 GiB (the manifest's "parts")
 #   <asset-name>.sha256   its SHA-256 in sha256sum's format
 #   <asset-name>.json     the manifest: the hash in Nix's SRI form, the size,
 #                         the pinned inputs, the session the check saw and the
@@ -168,13 +170,27 @@ verified=$(date +%s)
 echo "Compressing"
 qemu-img convert -c -O qcow2 -o compression_type=zstd "$work/disk.qcow2" "$out/$asset"
 size=$(stat -c %s "$out/$asset")
-limit=$((2 * 1024 * 1024 * 1024))
-[ "$size" -lt "$limit" ] || die "$asset is $size bytes, not under the 2 GiB release-asset limit"
 virtual=$(qemu-img info --output=json "$out/$asset" | jq -er '."virtual-size"')
-finished=$(date +%s)
-
 hex=$(sha256sum "$out/$asset" | cut -d' ' -f1)
 printf '%s  %s\n' "$hex" "$asset" >"$out/$asset.sha256"
+
+# A release asset must stay under 2 GiB. A desktop whose file system
+# compresses already (Fedora's btrfs) stays larger than that however qemu-img
+# compresses it, so such an image is published in parts of 1536 MiB,
+# <asset>.part00 and on, which `cat` joins into the file the .sha256 names.
+limit=$((2 * 1024 * 1024 * 1024))
+parts_json='[]'
+if [ "$size" -ge "$limit" ]; then
+  (cd "$out" && split -b 1536M -d -a 2 "$asset" "$asset.part")
+  rm "$out/$asset"
+  parts_json=$(cd "$out" && for part in "$asset".part*; do
+    jq -n --arg name "$part" --argjson size "$(stat -c %s "$part")" \
+      --arg sha256Hex "$(sha256sum "$part" | cut -d' ' -f1)" \
+      '{name: $name, size: $size, sha256Hex: $sha256Hex}'
+  done | jq -s .)
+  echo "Split $asset into $(jq length <<<"$parts_json") parts"
+fi
+finished=$(date +%s)
 sri=$(python3 -c 'import base64, sys; print("sha256-" + base64.b64encode(bytes.fromhex(sys.argv[1])).decode())' "$hex")
 fact() { sed -n "s/^$1=//p" "$logs/facts.txt" | head -n 1; }
 jq -n \
@@ -183,6 +199,7 @@ jq -n \
   --arg sha256Hex "$hex" \
   --argjson size "$size" \
   --argjson virtualSize "$virtual" \
+  --argjson parts "$parts_json" \
   --arg built "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
   --arg builder "${BUILDER_COMMIT:-}" \
   --arg kernel "$(fact kernel)" \
@@ -200,6 +217,7 @@ jq -n \
     sha256Hex: $sha256Hex,
     size: $size,
     virtualSize: $virtualSize,
+    parts: $parts,
     rootUsed: $rootUsed,
     built: $built,
     builderCommit: $builder,
