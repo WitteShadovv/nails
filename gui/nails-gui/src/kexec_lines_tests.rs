@@ -182,3 +182,22 @@ fn a_power_off_that_did_not_happen_says_to_switch_off() {
     assert!(matches!(&read[1], Line::SwitchOff(_)), "{read:?}");
     assert!(!switch_off(&self::lines(&["no IOMMU (iommu-off)"])));
 }
+
+/// Nix's and the builders' lines on the install's page are notes, whatever
+/// they look like; only the program's known refusals are refusals.
+#[test]
+fn the_install_reads_only_known_refusals_as_refusals() {
+    let read = read_init(&lines(&[
+        "trace: warning: x is deprecated",
+        "make: [Makefile:3: all] Error 1 (ignored)",
+        "trace: this module may hold the volume's keys in a file",
+        "cannot build: nix ended with 1 (init-build)",
+    ]));
+    assert!(matches!(&read[0], Line::Note(_)), "{read:?}");
+    assert!(matches!(&read[1], Line::Note(_)), "{read:?}");
+    assert!(matches!(&read[2], Line::Note(_)), "{read:?}");
+    assert!(
+        matches!(&read[3], Line::Refusal { id, .. } if id == "init-build"),
+        "{read:?}"
+    );
+}
