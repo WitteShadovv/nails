@@ -1136,8 +1136,10 @@ logind.
   `/etc/systemd/journald.conf.d/50-volatile.conf`. NAILS resolves the main
   file and every `journald.conf.d/*.conf` drop-in the way systemd does, so a
   drop-in that sets `Storage=persistent` is caught too.
-- Remove or disable `rsyslog` and any other syslog daemon if installed, and
-  turn `auditd` off for good if installed (`systemctl disable` and
+- Remove or disable `rsyslog` and any other syslog daemon if installed. Where
+  a socket starts it, as `syslog.socket` starts rsyslog on Ubuntu, mask both
+  (`sudo systemctl mask --now syslog.socket rsyslog.service`), or the socket
+  starts it again. Turn `auditd` off for good if installed (`systemctl disable` and
   `systemctl mask auditd.service`, then `auditctl --signal stop`; see
   [Fail closed](#fail-closed-activation-is-refused)).
 - Leave unattended-upgrades' `Unattended-Upgrade::InstallOnShutdown` off, or
@@ -1150,7 +1152,9 @@ logind.
 - Turn apport off (`sudo systemctl disable --now apport.service`), which sets
   `kernel.core_pattern` back to `core`: Ubuntu's images run it, and it logs the
   path and the command line of each crashing program to `/var/log/apport.log`
-  on the decoy disk, which `decoy-persistence` warns of.
+  on the decoy disk, which `decoy-persistence` warns of. The kexec preview's
+  `activate` refuses an active `apport.service` (`crash-reporter`), since apport
+  also keeps reports of kernel crashes on the disk.
 - If `systemd-coredump` is installed, set `Storage=none` and `ProcessSizeMax=0`
   under `[Coredump]` in a drop-in such as
   `/etc/systemd/coredump.conf.d/50-discard.conf`, and mask the hook apport
