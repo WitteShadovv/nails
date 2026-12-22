@@ -122,6 +122,18 @@ pub struct Mark {
     pub kind: &'static str,
     /// What it marks.
     pub on: On,
+    /// The inode it marks, for a mark on one file (`ino:`).
+    pub ino: Option<u64>,
+}
+
+/// The volume the marks are judged for: its device, and the inode of its
+/// mount's root directory.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Target {
+    /// The device it is mounted from.
+    pub dev: DevNum,
+    /// The inode of the directory at its mount point.
+    pub root_ino: u64,
 }
 
 /// An open file of a process.
@@ -244,7 +256,8 @@ pub fn fdinfo(text: &str) -> (u32, Option<i32>, Vec<Mark>) {
             // The group's own line (`flags:`, `event-flags:`).
             continue;
         }
-        marks.push(Mark { kind, on });
+        let ino = field(line, "ino").and_then(|ino| u64::from_str_radix(ino, 16).ok());
+        marks.push(Mark { kind, on, ino });
     }
     (flags, mnt_id, marks)
 }
@@ -331,15 +344,24 @@ pub fn judge_logs(processes: &[Process], inputs: &Inputs) -> Vec<Refusal> {
     refused
 }
 
-/// The marks among `processes` on the file system of the device `volume`.
-pub fn judge_marks(processes: &[Process], volume: DevNum) -> Vec<Refusal> {
-    const FIX: &str = "close that window, or end that program or stop it from watching the \
-                       volume (a file manager, an indexer, a scanner), then try again";
+/// The marks among `processes` on the file system of the volume `target`.
+///
+/// One mark passes: an inotify watch on the directory at the volume's mount
+/// point itself. A desktop's trash monitor (gvfsd-trash) puts one on the
+/// root of every mount it may read, which reports only a change of the
+/// names right in that directory, and the entry changes none. A watch on
+/// anything inside the volume, a fanotify mark of any kind and a mark on
+/// a mount that cannot be told all refuse.
+pub fn judge_marks(processes: &[Process], target: Target) -> Vec<Refusal> {
+    const FIX: &str = "close that window, end that program or stop it from watching the volume \
+                       (a file manager, an indexer, a scanner); the daily line in a private \
+                       mount namespace keeps the desktop from seeing the mount; then try again";
     let mut refused = Vec::new();
     for process in processes {
         let on_volume = |mark: &&Mark| match mark.on {
-            On::Device(dev) => dev == volume,
-            On::Mount(id) => process.mounts.get(&id).is_none_or(|(_, dev)| *dev == volume),
+            On::Device(dev) if dev != target.dev => false,
+            On::Device(_) => !(mark.kind == "inotify" && mark.ino == Some(target.root_ino)),
+            On::Mount(id) => process.mounts.get(&id).is_none_or(|(_, dev)| *dev == target.dev),
         };
         let mut marks = process.fds.iter().flat_map(|fd| &fd.marks);
         if let Some(mark) = marks.find(on_volume) {
@@ -637,10 +659,17 @@ fn saved_in(home: &Path) -> Result<Vec<PathBuf>, Refusal> {
 }
 
 /// The keyring files with a saved passphrase in the homes `passwd` (the
-/// text of `/etc/passwd`) names.
+/// text of `/etc/passwd`) names for root and for the users (uid 1000 and
+/// up). The system accounts have no keyrings, and their homes (`/bin`,
+/// `/sbin`) are often links.
 pub fn saved_passphrases(passwd: &str) -> Result<Vec<PathBuf>, Refusal> {
+    let person = |line: &&str| {
+        let uid = line.split(':').nth(2).and_then(|uid| uid.parse::<u32>().ok());
+        uid.is_some_and(|uid| uid == 0 || uid >= 1000)
+    };
     let homes: BTreeSet<&str> = passwd
         .lines()
+        .filter(person)
         .filter_map(|line| line.split(':').nth(5))
         .filter(|home| home.starts_with('/') && *home != "/")
         .collect();
@@ -657,24 +686,73 @@ fn fapolicyd_state(systemctl: Option<&Path>) -> Option<String> {
     tools::run_output(systemctl?, &args, TOOL_BUDGET)
 }
 
-/// The marks on the volume of the device `volume`, read now.
-pub fn marks(volume: DevNum) -> Result<Vec<Refusal>, Refusal> {
-    let processes = processes(Path::new("/proc"), &Inputs::default())?;
-    Ok(judge_marks(&processes, volume))
+/// Where the checks read the system: `/proc`, `/etc/passwd` and
+/// [`SMARTD_DIR`], with the `systemctl` to ask.
+#[derive(Debug, Clone)]
+pub struct Places {
+    /// The proc file system.
+    pub proc: PathBuf,
+    /// The password database.
+    pub passwd: PathBuf,
+    /// smartd's directory.
+    pub smartd: PathBuf,
+    /// systemctl, when found.
+    pub systemctl: Option<PathBuf>,
 }
 
-/// Every refusal of this module for the volume of the device `volume`.
-pub fn check(volume: DevNum) -> Result<Vec<Refusal>, Refusal> {
-    let read = |path: &str| std::fs::read_to_string(path).map_err(unreadable(path));
-    let inputs = inputs(&read("/proc/self/net/unix")?, &read("/proc/self/net/netlink")?);
-    let processes = processes(Path::new("/proc"), &inputs)?;
+impl Places {
+    /// This system's.
+    pub fn real() -> Self {
+        Self {
+            proc: PathBuf::from("/proc"),
+            passwd: PathBuf::from("/etc/passwd"),
+            smartd: PathBuf::from(SMARTD_DIR),
+            systemctl: tools::find(None, "systemctl"),
+        }
+    }
+}
+
+/// The volume mounted at `root` from the device `dev`, as the marks are
+/// judged for it.
+pub fn target(root: &Path, dev: DevNum) -> Result<Target, Refusal> {
+    let flags = OFlags::PATH | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+    let fd = rustix::fs::open(root, flags, Mode::empty())
+        .and_then(rustix::fs::fstat)
+        .map_err(io::Error::from)
+        .map_err(unreadable(root.display()))?;
+    Ok(Target { dev, root_ino: fd.st_ino })
+}
+
+/// The marks on the volume `target`, read now under `places`.
+pub fn marks_at(places: &Places, target: Target) -> Result<Vec<Refusal>, Refusal> {
+    let processes = processes(&places.proc, &Inputs::default())?;
+    Ok(judge_marks(&processes, target))
+}
+
+/// The marks on the volume `target`, read now.
+pub fn marks(target: Target) -> Result<Vec<Refusal>, Refusal> {
+    marks_at(&Places::real(), target)
+}
+
+/// Every refusal of this module for the volume `target`, read under
+/// `places`.
+pub fn check_at(places: &Places, target: Target) -> Result<Vec<Refusal>, Refusal> {
+    let read = |path: &Path| std::fs::read_to_string(path).map_err(unreadable(path.display()));
+    let net = places.proc.join("self/net");
+    let inputs = inputs(&read(&net.join("unix"))?, &read(&net.join("netlink"))?);
+    let processes = processes(&places.proc, &inputs)?;
     let mut refused = judge_logs(&processes, &inputs);
-    refused.extend(judge_marks(&processes, volume));
-    let systemctl = tools::find(None, "systemctl");
-    refused.extend(judge_fapolicyd(&processes, fapolicyd_state(systemctl.as_deref()).as_deref()));
-    refused.extend(judge_smartd(&processes, &attrlogs(Path::new(SMARTD_DIR))?));
-    refused.extend(judge_secrets(&saved_passphrases(&read("/etc/passwd")?)?));
+    refused.extend(judge_marks(&processes, target));
+    let state = fapolicyd_state(places.systemctl.as_deref());
+    refused.extend(judge_fapolicyd(&processes, state.as_deref()));
+    refused.extend(judge_smartd(&processes, &attrlogs(&places.smartd)?));
+    refused.extend(judge_secrets(&saved_passphrases(&read(&places.passwd)?)?));
     Ok(refused)
+}
+
+/// Every refusal of this module for the volume `target`.
+pub fn check(target: Target) -> Result<Vec<Refusal>, Refusal> {
+    check_at(&Places::real(), target)
 }
 
 #[cfg(test)]
