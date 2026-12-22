@@ -34,7 +34,10 @@ of this changelog for that version becomes the release notes word for word, and
   `/etc/xdg/nix/nix.conf`, `NIX_CONFIG` and remote builders (`/etc/nix/machines`) no longer
   apply, so a decoy `post-build-hook`, cache or builder cannot see the hidden system's store paths.
   A hidden build that relied on a substituter or builder set in the decoy's settings now builds
-  locally or from cache.nixos.org.
+  locally or from cache.nixos.org. The global flake registry is off (`flake-registry =`), so no
+  hidden build asks channels.nixos.org for it. A `name=flake:<id>` entry in `NIX_PATH`, as a
+  flake-built NixOS sets it, is resolved through the decoy's registry to its local path before a
+  channel build; an id pinned to nothing local refuses the build.
 
 ### Fixed
 
