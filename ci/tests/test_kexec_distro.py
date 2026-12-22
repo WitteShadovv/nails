@@ -74,7 +74,12 @@ class ProbeTest(unittest.TestCase):
         ubuntu = kexec_distro.wants(kexec_distro.DISTROS["kexec-clone-u2604"], decoy)
         self.assertEqual(
             ubuntu,
-            {"hostkey": "k", "lockdown": "integrity", "apparmor": "Y", "network": "yes"},
+            {
+                "hostkey": "k",
+                "lockdown": "integrity",
+                "apparmor": "Y",
+                "network": "yes",
+            },
         )
         sb = kexec_distro.wants(kexec_distro.DISTROS["kexec-clone-u2604-sb"], decoy)
         self.assertEqual(sb["lockdown"], "integrity")
