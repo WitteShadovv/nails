@@ -975,6 +975,13 @@ proof = ["kexec-fence-e17", "kexec-fence-e18"]
 note = "Cells e17/e18 kill and systemctl-stop nails-endings.service and expect a power-off within 6 s; the error path is unit-tested in nails-kexec/src/endings_tests.rs (listen_powers_off_on_an_error, only_a_device_that_went_away_is_no_error)."
 
 [[claim]]
+id = "kx-unfence-refusals"
+doc = "docs/kexec-preview.md"
+anchor = "It refuses a disk that was there at the start (`media-entry`)"
+kind = "rust-test"
+proof = ["nails-kexec/src/media_tests.rs::unfence_refuses_entry_disks_partitions_and_changed_identities", "nails-kexec/src/media_tests.rs::outside_a_session_every_verb_refuses"]
+
+[[claim]]
 id = "rd-persistent-decoy-refused"
 doc = "README.md"
 anchor = "Activation refuses such a decoy unless you"
