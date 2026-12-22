@@ -455,6 +455,18 @@
       "end": "end-lid",
       "within": 6,
       "kexec": true
+    },
+    "kexec-fence-e17": {
+      "like": "kexec-fence-f1",
+      "end": "end-listener-kill",
+      "within": 6,
+      "kexec": true
+    },
+    "kexec-fence-e18": {
+      "like": "kexec-fence-f1",
+      "end": "end-listener-stop",
+      "within": 6,
+      "kexec": true
     }
   },
   "flows": {

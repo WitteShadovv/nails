@@ -620,6 +620,18 @@ ATTACKS: tuple[Attack, ...] = (
         f"kill -USR1 $(cat {LID_PID})",
         "a lid's close powers off at once, with the desktop's lid lock held",
     ),
+    # The listener's own end: a plain kill and a stop are no failure for
+    # systemd, and must power off all the same (SuccessAction).
+    _end(
+        "end-listener-kill",
+        "kill $(systemctl show -P MainPID nails-endings.service)",
+        "a listener killed by SIGTERM powers off",
+    ),
+    _end(
+        "end-listener-stop",
+        "systemctl stop nails-endings.service",
+        "a listener stopped by systemctl powers off",
+    ),
 )
 
 
