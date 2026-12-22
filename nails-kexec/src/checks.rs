@@ -99,7 +99,9 @@ use nails_core::preflight::{
 use nails_core::{Filesystem, RealFilesystem, RuntimeEnv, TargetUser};
 use nails_enter::logind::Kill;
 use nails_teardown::whole_root::tools::{self, Outcome, TOOL_BUDGET};
+use std::io;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 /// The kept checks run after the copy in RAM starts, in order.
 pub const KEPT: [&str; 10] = [
@@ -595,6 +597,46 @@ pub fn disabled_source(cmdline: &str, sysctl_files: &[(PathBuf, String)]) -> Opt
 /// that did not come counts as active.
 pub fn active(systemctl: &Path, unit: &str) -> bool {
     tools::run(systemctl, &["is-active", "--quiet", unit], TOOL_BUDGET) != Outcome::Refused
+}
+
+/// How far the hardware clock may fall behind the time this program measures
+/// between its two readings: the whole seconds both readings drop, and a
+/// small correction of the clock by the running kernel.
+pub const CLOCK_SLACK: u64 = 2;
+
+/// The refusal of a hardware clock that did not read: `e` is why.
+pub fn clock_unread(e: &io::Error) -> Refusal {
+    let text = if e.raw_os_error() == Some(libc::EBUSY) {
+        "another program holds the hardware clock open (/dev/rtc0); end it, then try again"
+            .to_string()
+    } else {
+        format!("the hardware clock does not read (/dev/rtc0: {e})")
+    };
+    Refusal::new("clock", text)
+}
+
+/// The hardware clock's reading `now` as the configuration forms, against
+/// the reading `before` taken `elapsed` earlier, before the question: the
+/// reading the configuration carries. Refused when it does not read, when it
+/// reads earlier than `before`, and when the clock gained less than `elapsed`
+/// (in whole seconds) but [`CLOCK_SLACK`], as a clock that stands, runs slow
+/// or was set back does:
+/// the next start would take the image for younger than it is.
+pub fn formed(before: u64, elapsed: Duration, now: io::Result<u64>) -> Result<u64, Refusal> {
+    let now = now.map_err(|e| clock_unread(&e))?;
+    let behind = match now.checked_sub(before) {
+        Some(gained) => gained.saturating_add(CLOCK_SLACK) < elapsed.as_secs(),
+        None => true,
+    };
+    if behind {
+        let text = format!(
+            "the hardware clock moved from {before} to {now} in {} s: it stands, runs slow or was \
+             set back",
+            elapsed.as_secs()
+        );
+        return Err(Refusal::new("clock", text));
+    }
+    Ok(now)
 }
 
 #[cfg(test)]
