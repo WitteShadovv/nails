@@ -1,0 +1,24 @@
+tails-ferm.conf and tor-ferm.conf
+
+tails-ferm.conf is a byte-identical copy of Tails' packet filter rules:
+
+  project:  Tails, https://tails.net
+  file:     config/chroot_local-includes/etc/ferm/ferm.conf
+  source:   https://gitlab.tails.boum.org/tails/tails, tag 7.19.1
+  sha256:   20c0415f60532fcb4ee646e61a8df939e3bc40d16a9943a541135035fc90ea95
+  licence:  GNU General Public License, version 3 or (at your option) any
+            later version (GPL-3.0-or-later); see LICENSES/GPL-3.0-or-later.txt
+  copyright: Copyright (C) Tails developers <foundations@tails.net>
+
+The file carries no licence header of its own. Tails' README states that
+its source code is released under the GNU GPL, version 3 or above, and is
+Copyright (C) Tails developers; its COPYING file is the GPLv3 text.
+
+tor-ferm.conf is a modified version of tails-ferm.conf, made for NAILS on
+2026-12-22 and distributed under the same licence. The changes, and only
+these (nails-kexec/tests/tor_ferm.rs pins them):
+  - rows deleted that name users or interfaces a NAILS hidden system does
+    not have: _apt, proxy, nobody, tails-upgrade-frontend, htp,
+    tails-iuk-get-target-file, Debian-gdm, clearnet and the veth-*
+    interfaces, with the comments and blank lines of the deleted blocks;
+  - the user debian-tor renamed tor, the name of NixOS's tor user.
