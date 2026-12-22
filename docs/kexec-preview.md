@@ -184,10 +184,9 @@ copies the running system, one that is not NixOS, onto the volume as its
 hidden system. Prepare the volume as above, with an empty ext4 file system, and
 run `<mount>/nails-kexec init --clone` as root.
 
-An Arch clone is not complete yet: Arch's systemd (262) runs its shutdown
-without a verb, so `systemctl reboot` in the session restarts the machine warm
-instead of powering it off. That waits for the power-off hook's fix for an empty
-verb (pull request #359).
+Arch's systemd (262) runs a forced shutdown (`systemctl reboot -f`, `kexec -f`,
+`halt -f`) without a verb; the power-off hook powers the machine off for that
+too.
 
 It refuses without changing anything when the system is image-based
 (`/run/ostree-booted` or `/sysroot/ostree`: Silverblue, Kinoite, CoreOS, bootc
@@ -765,7 +764,10 @@ posture would stop at after it:
   Ubuntu 24.04 and 26.04 has no LOAD_KEXEC any more (its postinst deletes the
   line) and ships no unit, so it loads nothing at shutdown; the refusal stays
   for older packages.
-- `kexec-clone-arch` does the same with Arch's cloud image.
+- `kexec-clone-arch` does the same with Arch's cloud image, ending the session
+  with `systemctl reboot -f`; `kexec-clone-arch-kexec` and `kexec-clone-arch-halt`
+  end it with `kexec -f` and `halt -f`. Each must end in a power-off, and a
+  kernel booting again after the probe fails the cell as a restart.
 - `kexec-clone-f44` and
   `kexec-clone-f45` do the same as the Debian one with Fedora's cloud images, SELinux enforcing:
   they also need no denial in the copy's boot (the decoy's boot has none) and

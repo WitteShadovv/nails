@@ -23,6 +23,12 @@ GOOD = [
 
 
 class ProbeTest(unittest.TestCase):
+    def test_a_kernel_booting_after_the_probe_is_a_restart(self) -> None:
+        boot = "[    0.000000] Linux version 7.3.8-arch1-1 (linux@archlinux)"
+        self.assertFalse(kexec_distro.restarted([boot, *GOOD]))
+        self.assertTrue(kexec_distro.restarted([*GOOD, "reboot: Restarting", boot]))
+        self.assertFalse(kexec_distro.restarted([boot]))
+
     def test_a_good_session_passes(self) -> None:
         lines = ["boot noise", "PROBE begin", "PROBE state=starting", *GOOD]
         # A getty prompt may share a line with a probe line.

@@ -110,10 +110,25 @@ DISTROS: dict[str, dict[str, object]] = {
     # Arch has no stock Hetzner image: its own cloud image is the one place
     # an Arch decoy runs. pacman installs without upgrading (an upgraded
     # kernel would leave the running one without its modules).
+    # Arch's systemd runs a forced shutdown without a verb: each forced end
+    # of the session (reboot, kexec, halt) must still power the machine off.
     "kexec-clone-arch": {
         "image": ARCH,
         "packages": "cryptsetup perl",
         "arch": True,
+        "end": "reboot -f",
+    },
+    "kexec-clone-arch-kexec": {
+        "image": ARCH,
+        "packages": "cryptsetup perl",
+        "arch": True,
+        "end": "kexec -f",
+    },
+    "kexec-clone-arch-halt": {
+        "image": ARCH,
+        "packages": "cryptsetup perl",
+        "arch": True,
+        "end": "halt -f",
     },
     # Fedora's cloud images, SELinux enforcing: the newest image of each
     # release directory.
@@ -187,6 +202,7 @@ SPEC_KEYS = {
     "upgrade",
     "setup",
     "refuse",
+    "end",
 }
 
 OVMF = Path("/usr/share/OVMF")
@@ -245,7 +261,7 @@ if command -v getenforce > /dev/null; then
 fi
 out end
 sync
-systemctl poweroff
+systemctl ENDVERB
 """.replace("DECOY", DECOY_PASSWORD).replace("HIDDEN", HIDDEN_PASSWORD)
 
 UNIT = """[Unit]
@@ -651,6 +667,14 @@ ESCAPES = re.compile(
 )
 
 
+def restarted(lines: list[str]) -> bool:
+    """Whether a kernel booted again after the probe's last line: the
+    session's end restarted the machine instead of powering it off."""
+    ends = [i for i, line in enumerate(lines) if line.rstrip().endswith("PROBE end")]
+    after = lines[ends[-1] :] if ends else []
+    return any("Linux version" in line for line in after)
+
+
 def probe_results(lines: list[str]) -> dict[str, list[str]]:
     """The ``PROBE key=value`` lines from the last ``PROBE begin`` on, by key."""
     begin = max(
@@ -931,7 +955,7 @@ def cell(name: str, bins: Path, work: Path) -> None:
     vm.must("timedatectl set-local-rtc 1 && timedatectl set-timezone Asia/Tokyo")
     vm.must(
         f"set -e; install -m 755 /dev/stdin {MNT}/usr/local/sbin/cell-probe",
-        stdin=PROBE,
+        stdin=PROBE.replace("ENDVERB", str(spec.get("end", "poweroff"))),
     )
     vm.must(
         f"set -e; cat > {MNT}/etc/systemd/system/cell-probe.service; "
@@ -1004,6 +1028,10 @@ def cell(name: str, bins: Path, work: Path) -> None:
             raise CellFailed("QEMU ended before the guest powered off")
         if time.time() > end:
             raise CellFailed("the guest did not power off within 30 minutes")
+        if restarted(vm.lines[started:]):
+            raise CellFailed(
+                "the session's end restarted the machine instead of powering it off"
+            )
         if opened:
             continue
         try:
