@@ -987,22 +987,41 @@ setting: its flags choose. See
 ### Panic switch
 
 Because emergency acts immediately, a single key that starts it is the fastest
-panic button. The hazard is privilege escalation: the binary lives on the hidden
-volume and is runnable by your account, so **never give it a passwordless
-`sudo` rule**. Drive the panic switch through a root-owned systemd unit and a
-polkit rule scoped to that one unit, and define both **only in the hidden
-configuration** (the hidden NixOS generation, or the upper's `/etc` on Debian
-and Ubuntu) so the decoy carries no unit and nothing that names the tool:
+panic button. Two things decide how to wire it.
+
+- **Run the RAM copy, not the file on the volume.** At entry NAILS copies its
+  own binary to `/run/overlay-runtime/control`, on the decoy's `/run` tmpfs
+  (root-owned, mode 0700, in a directory of mode 0700), and the session's
+  watcher and sleep guard already run from there. A panic unit that runs
+  `<hidden-root>/nails` reads the hidden volume at the moment it matters most:
+  when that volume hangs, or its disk has been pulled out, the start hangs or
+  fails and nothing powers off. The emergency's hot path itself reads neither
+  the volume nor the configuration, so the RAM copy runs it in full.
+- **Never give the binary a passwordless `sudo` rule.** It is runnable by your
+  account, and such a rule is a privilege escalation. Drive the panic switch
+  through a root-owned systemd unit and a polkit rule scoped to that one unit,
+  and define both **only in the hidden configuration** (the hidden NixOS
+  generation, or the upper's `/etc` on Debian and Ubuntu) so the decoy carries
+  no unit and nothing that names the tool.
+
+The unit fails closed: where the RAM copy is not there, cannot start, fails or
+takes longer than its time limit, systemd itself powers off at once
+(`FailureAction=poweroff-immediate`), with no program read from any disk:
 
 ```nix
 # Root-owned one-shot emergency. Kill the hidden session, then power off to clear RAM.
 systemd.services.panic = {
   description = "Session teardown";
+  unitConfig = {
+    # Fail closed: a copy that is missing or fails, or a start that hangs,
+    # powers off from PID 1 directly.
+    FailureAction = "poweroff-immediate";
+  };
   serviceConfig = {
     Type = "oneshot";
-    # The engine's path: <hidden-root>/engine/nails on a volume that also
-    # holds the kexec preview, where /mnt/data/nails runs the preview.
-    ExecStart = "/mnt/data/nails emergency --poweroff";
+    # The RAM copy of the engine, on /run: never the file on the hidden volume.
+    ExecStart = "/run/overlay-runtime/control emergency --poweroff";
+    TimeoutStartSec = "30s";
   };
 };
 
@@ -1019,11 +1038,20 @@ security.polkit.extraConfig = ''
 '';
 ```
 
-Bind a key to `systemctl start panic.service`. Put `--reboot` in place of
-`--poweroff` for a full reboot instead, which does not clear RAM. Keep
-`<hidden-root>/nails` root-owned and not writable by any other account, or a
-root-run `ExecStart` is the same escalation the passwordless-sudo warning is
-about.
+Bind a key to `systemctl start panic.service`. For a full reboot instead, which
+does not clear RAM, put `--reboot` in place of `--poweroff` and
+`reboot-immediate` in place of `poweroff-immediate`. The path is the same
+wherever the engine lives on the volume (`<hidden-root>/nails`, or
+`<hidden-root>/engine/nails` beside the [kexec preview](kexec-preview.md)),
+since it names the copy the entry made. Keep `<hidden-root>/nails`
+root-owned and not writable by any other account: the RAM copy is made from
+it, so a file another account can replace is the same escalation the
+passwordless-sudo warning is about.
+
+The unit file, `systemctl` and the program that reads the key are part of the
+hidden system and may still have to be read from the volume the first time;
+where the volume hangs and the key does nothing, hold the power button, which
+always powers off.
 
 ---
 
