@@ -349,6 +349,21 @@ proof = ["ci.yml#lint-misc"]
 note = "lint-misc runs nix flake check, which builds checks.kexec-init-check (nix/kexec-tests/init-check.nix) on real configurations; the etc overlay and nixos-init rows have no case there, and init_nixos_tests.rs only_an_empty_list_that_ends_passes_the_check covers the Rust side."
 
 [[claim]]
+id = "kx-init-password-decoy"
+doc = "docs/kexec-preview.md"
+anchor = "A password that opens any account of the decoy's `/etc/shadow` is refused, and so is every password while the decoy has a hash this program cannot compare with"
+kind = "rust-test"
+proof = ["nails-kexec/src/password_tests.rs::a_password_is_taken_only_twice_the_same_not_empty_and_not_the_decoys", "nails-kexec/src/password_tests.rs::a_hash_the_verifier_cannot_read_is_not_taken_as_one_that_does_not_open", "nails-kexec/src/init_nixos_tests.rs::init_refuses_the_decoys_password_a_mismatch_and_no_answer_before_any_build"]
+
+[[claim]]
+id = "kx-init-jobs-back-on"
+doc = "docs/kexec-preview.md"
+anchor = "A configuration that turns one back on at a higher priority is refused, and so is a timer written directly as a unit"
+kind = "ci-job"
+proof = ["ci.yml#lint-misc"]
+note = "lint-misc runs nix flake check, which builds checks.kexec-init-check (nix/kexec-tests/init-check.nix): its cases turn the system and user timers back on at mkOverride 0 and write raw timer units, and each must be refused."
+
+[[claim]]
 id = "kx-init-link-taken"
 doc = "docs/kexec-preview.md"
 anchor = "`init` refuses (`init-link-taken`) before it writes or builds anything when `/nails` on the volume is anything but that link"
