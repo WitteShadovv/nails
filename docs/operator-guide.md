@@ -2527,6 +2527,23 @@ during the hours a hidden session ran, and so works against the decoy.
 The rule: keep the hidden session's network behaviour consistent with the
 decoy's, or do not route it through Tor.
 
+#### Tor mode of the kexec preview
+
+The unreleased [kexec preview](kexec-preview.md), which makes no safety claim,
+has an opt-in [Tor mode](kexec-preview.md#the-tor-mode) for its hidden session.
+The released tool does not have it. The line `network tor` in the volume's
+`etc/nails/kexec.conf`, followed by `nails-kexec init`, switches it on. Read this
+first:
+
+> Tor mode hides where you connect. It does not hide that you use Tor. Your internet provider and
+> the local network see that this computer talks to Tor, and when. If the decoy system never uses
+> Tor, Tor appears on your line only while a hidden session runs. That is a record outside this
+> computer which dates your sessions, and nothing NAILS does can remove it. Turn this mode on only
+> if the decoy also uses Tor regularly, in a way you can explain. Otherwise leave it off.
+>
+> This is not Tails. Browse with Tor Browser inside the session. The local network still sees this
+> computer's MAC address and name, and devices on it stay reachable without Tor.
+
 ### SSD wear-levelling
 
 SSDs distribute writes and keep spare blocks, so `shred`/`truncate`/`wipe` on an

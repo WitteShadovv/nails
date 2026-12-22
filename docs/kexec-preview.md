@@ -336,6 +336,85 @@ entry journal on the volume and does not write the attempt's line: a volume
 mounted read-only is refused instead. A pass is no promise: `activate` checks again, and what changes in
 between (a stick plugged in, a shutdown blocker) still refuses there.
 
+## The Tor mode
+
+The Tor mode is part of this unreleased preview and makes no safety claim. It is
+a network mode of the hidden session, off unless you switch it on.
+
+To switch it on, put this line in `etc/nails/kexec.conf` on the volume:
+
+```
+network tor
+```
+
+> Tor mode hides where you connect. It does not hide that you use Tor. Your internet provider and
+> the local network see that this computer talks to Tor, and when. If the decoy system never uses
+> Tor, Tor appears on your line only while a hidden session runs. That is a record outside this
+> computer which dates your sessions, and nothing NAILS does can remove it. Turn this mode on only
+> if the decoy also uses Tor regularly, in a way you can explain. Otherwise leave it off.
+>
+> This is not Tails. Browse with Tor Browser inside the session. The local network still sees this
+> computer's MAC address and name, and devices on it stay reachable without Tor.
+
+Then run `nails-kexec init` again, as in [Setting up a volume](#setting-up-a-volume).
+`activate` refuses when the line is there and the system it would boot was built
+without the mode. To switch the mode off, remove the line and run `init` again.
+
+### What it does
+
+The volume's system runs a local tor behind the packet filter of
+[Tails](https://tails.net). The filter rules do not depend on tor.
+
+- TCP from the desktop user, user id 1000, goes through tor. So do its name
+  lookups. It is the only torified user: its other traffic to the outside is
+  rejected, UDP included.
+- Root, system services and every other user get no outside network. Only tor
+  itself connects out. A name lookup by root is also answered through tor.
+- IPv6 is dropped, in and out. Only loopback traffic on one port passes.
+- Private IPv4 addresses (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`) stay
+  reachable in clear, for every user, except for DNS and NetBIOS names.
+- It fails closed. The rules load before the network is set up, and the computer
+  powers off when they do not load. While tor starts, or after it dies,
+  connections are refused and nothing leaves.
+
+The mode turns off the configuration's own firewall, nftables and
+systemd-resolved, and points `resolv.conf` at the local machine.
+
+The rules are Tails' `ferm.conf` (tag 7.19.1, GPL-3.0-or-later), vendored
+unchanged and installed with a pinned adaptation that deletes the rows of users
+and interfaces this system does not have and spells tor's user as NixOS does.
+[The notice](../nails-kexec/src/tails-ferm.NOTICE) lists the changes. Tails
+reviewed these rules for its own system, not for what your configuration runs.
+
+### What it does not do
+
+- No bridges or pluggable transports. On a network that blocks Tor the session
+  has no network.
+- No Tor Browser and none of its protection against fingerprinting. Another
+  browser sent through tor can be told apart.
+- No onion services of your own and no separate tor circuit for each program.
+- No exception for plain connections to the internet, such as for a sign-in page
+  of a Wi-Fi.
+- No second torified user. A desktop user with another user id gets no outside
+  network.
+- No time sync. The session keeps the hardware clock's time.
+- No Nix downloads inside the session, since root has no outside network.
+- No change to the MAC address or to the host name sent to the DHCP server.
+- No protection against root, or a program that may open packet sockets. Either
+  can get around the filter, as in Tails.
+
+### What it leaves behind
+
+- **Decoy disk:** the mode adds nothing to it. tor, ferm and the rules are in the
+  volume's own store. `init` downloads them over the decoy's connection, like
+  every other package of the volume's system.
+- **Volume:** tor's state in `/var/lib/tor` (its choice of entry relays with
+  dates, the cached network list and keys) and the filter's log lines about
+  rejected packets in the session's journal. Whoever can read the volume sees
+  that it uses Tor.
+- **Network:** your internet provider and the local network see Tor use and its
+  times. When the decoy uses Tor too, the line shows two sets of entry relays.
+
 ## How the entry ends
 
 `activate` asks once, closes the volume and puts the volume's keys into the RAM

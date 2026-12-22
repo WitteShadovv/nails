@@ -90,7 +90,10 @@ NAILS does not defend against:
   Whonix (see
   [What the hidden environment shares with the decoy](#what-the-hidden-environment-shares-with-the-decoy));
 - **network-provider logs**: anything an ISP, Wi-Fi operator, VPN provider or
-  other network observer records about the host's traffic;
+  other network observer records about the host's traffic. With the
+  [Tor mode](kexec-preview.md#the-tor-mode) of the unreleased kexec preview, the
+  ISP and the local network see Tor use and its times, which can date hidden
+  sessions if the decoy never uses Tor;
 - **remote-service records**: anything a server, cloud service or peer device
   holds about what the hidden session did (accounts, sync state, mail, messages,
   access logs);
