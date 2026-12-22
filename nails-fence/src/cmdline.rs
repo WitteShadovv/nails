@@ -75,14 +75,15 @@ pub fn is_output(word: &str) -> bool {
 }
 
 /// The carried words: a storage driver's parameter, by its name as the
-/// kernel reads it (dashes are underscores), and the bytes its value may
-/// hold (1 to 64 of them): no quote, no backslash, no space.
-pub const CARRIED: [(&str, &[u8]); 5] = [
-    ("usb_storage.quirks", LIST),
-    ("usbcore.quirks", LIST),
-    ("libata.force", LIST),
-    ("nvme_core.default_ps_max_latency_us", DIGITS),
-    ("nvme_core.io_timeout", DIGITS),
+/// kernel reads it (dashes are underscores), the bytes its value may hold
+/// (no quote, no backslash, no space) and their most: 9 digits keep a
+/// number inside the driver's range, so it never fails after the kexec.
+pub const CARRIED: [(&str, &[u8], usize); 5] = [
+    ("usb_storage.quirks", LIST, 64),
+    ("usbcore.quirks", LIST, 64),
+    ("libata.force", LIST, 64),
+    ("nvme_core.default_ps_max_latency_us", DIGITS, 9),
+    ("nvme_core.io_timeout", DIGITS, 9),
 ];
 const DIGITS: &[u8] = b"0123456789";
 /// Quirk and force lists: `046d:c52b:u,...`, `1.00:noncq,3gbps`.
@@ -93,9 +94,11 @@ const LIST: &[u8] = b"0123456789abcdefghijklmnopqrstuvwxyz:.,";
 fn carried(word: &str) -> Option<(String, &str)> {
     let (name, value) = word.split_once('=')?;
     let name = name.replace('-', "_");
-    let fits =
-        |set: &[u8]| (1..=64).contains(&value.len()) && value.bytes().all(|b| set.contains(&b));
-    CARRIED.iter().any(|(carried, set)| *carried == name && fits(set)).then_some((name, value))
+    let fits = |set: &[u8], most| {
+        (1..=most).contains(&value.len()) && value.bytes().all(|b| set.contains(&b))
+    };
+    let ok = CARRIED.iter().any(|&(carried, set, most)| carried == name && fits(set, most));
+    ok.then_some((name, value))
 }
 
 /// Whether the hidden command line carries the decoy's `word`.

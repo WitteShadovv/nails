@@ -851,8 +851,8 @@ fn the_attached_storage_is_judged_before_the_question_and_again_after_it() {
     let calls: Vec<usize> = body.match_indices("attached::check(").map(|(at, _)| at).collect();
     let at = |call: &str| body.find(call).expect(call);
     let [before, after] = calls.as_slice() else { panic!("two calls: {calls:?}") };
-    assert!(*before < at("confirm(&cmdline"));
-    assert!(at("confirm(&cmdline") < *after);
+    assert!(*before < at("confirm(&decoy"));
+    assert!(at("confirm(&decoy") < *after);
     assert!(*after < at("close::close("));
 }
 
@@ -861,7 +861,7 @@ fn the_graphics_are_judged_before_the_question_and_the_close() {
     let source = include_str!("activate.rs");
     let enter = source.find("fn enter(").expect("enter");
     let at = |call: &str| enter + source[enter..].find(call).expect(call);
-    assert!(at("gpu::check(") < at("confirm(&cmdline"));
+    assert!(at("gpu::check(") < at("confirm(&decoy"));
     assert!(at("gpu::check(") < at("close::close("));
 }
 
@@ -870,7 +870,7 @@ fn the_firmware_is_judged_before_the_question_and_the_close() {
     let source = include_str!("activate.rs");
     let enter = source.find("fn enter(").expect("enter");
     let at = |call: &str| enter + source[enter..].find(call).expect(call);
-    assert!(at("firmware::check(") < at("confirm(&cmdline"));
+    assert!(at("firmware::check(") < at("confirm(&decoy"));
     assert!(at("firmware::check(") < at("close::close("));
 }
 
@@ -1071,4 +1071,18 @@ fn an_nvidia_function_that_does_not_read_refuses() {
     assert_eq!(nvidia(dir.path()).expect_err("no address").id, "unreadable");
     let none = tempfile::tempdir().expect("a directory");
     assert_eq!(nvidia(none.path()).expect_err("no bus").id, "unreadable");
+}
+
+/// The listing reads the decoy's own command line: the composed hidden
+/// line has already dropped every word the listing must show.
+#[test]
+fn the_listing_names_the_decoys_dropped_words() {
+    let source = include_str!("activate.rs");
+    let enter = source.find("fn enter(").expect("enter");
+    let at = |call: &str| enter + source[enter..].find(call).expect(call);
+    assert!(at("let decoy = read(\"/proc/cmdline\")?;") < at("confirm(&decoy, &listed)?;"));
+    let decoy = "quiet mitigations=off nvme_core.io_timeout=30 i8042.debug=1";
+    let hidden = nails_fence::cmdline::compose(decoy, ",nvme,vmd");
+    assert_eq!(words::dropped_words(decoy), ["mitigations=off", "i8042.debug=1"]);
+    assert!(words::dropped_words(&hidden).iter().all(|w| !w.contains("i8042")));
 }

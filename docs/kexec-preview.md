@@ -288,9 +288,9 @@ the session comes back without the override, and the hidden kernel binds it.
 The next kernel boots with NAILS's own command line. Of the decoy's command
 line it keeps the words that only select output and these storage drivers'
 parameters: `usb_storage.quirks`, `usbcore.quirks`, `libata.force`,
-`nvme_core.default_ps_max_latency_us` and `nvme_core.io_timeout`, each with a
-value of 1 to 64 digits, lowercase letters, `:`, `.` and `,` (a quoted value is
-dropped). A built-in driver reads them from the command line, `nails-init`
+`nvme_core.default_ps_max_latency_us` and `nvme_core.io_timeout`. The first
+three take 1 to 64 digits, lowercase letters, `:`, `.` and `,`, the NVMe numbers
+1 to 9 digits; any other value (a quoted one too) is dropped. A built-in driver reads them from the command line, `nails-init`
 passes them to the modules it loads, and modprobe reads them for a later load.
 `activate` lists every other word it drops before it asks, the keyboard
 driver's (`i8042.debug`, `i8042.unmask_kbd_data`) among them.

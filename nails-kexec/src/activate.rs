@@ -648,10 +648,10 @@ fn vmd_bound(driver: &Path) -> Result<bool, Refusal> {
 }
 
 /// List what the next start does not carry, and ask the operator.
-fn confirm(cmdline: &str, modules: &[String]) -> Result<(), Refusal> {
+fn confirm(decoy: &str, modules: &[String]) -> Result<(), Refusal> {
     let options = words::options_in(&MODPROBE_DIRS, &words::module_names(modules))
         .map_err(unreadable("the modprobe settings"))?;
-    let dropped = words::dropped_words(cmdline);
+    let dropped = words::dropped_words(decoy);
     if !dropped.is_empty() || !options.is_empty() {
         say("The next start does not carry these start settings of this system:");
         dropped.iter().chain(&options).for_each(|setting| say(&format!("  {setting}")));
@@ -837,10 +837,9 @@ fn enter(origin: &Path, wanted: Option<&str>) -> Result<Ended, Refusal> {
     let mut ram_disk =
         Wiped(initrd::first(&init, &found.files).map_err(unreadable("the RAM disk"))?);
     drop(found.files);
-    let cmdline = nails_fence::cmdline::compose(
-        &read("/proc/cmdline")?,
-        storage(&words::module_names(&found.modules)),
-    );
+    let decoy = read("/proc/cmdline")?;
+    let cmdline =
+        nails_fence::cmdline::compose(&decoy, storage(&words::module_names(&found.modules)));
     cancel.checkpoint()?;
     load::dry_run(&k.image, &ram_disk, &cmdline)?;
     let busctl = tools::find(None, "busctl").ok_or_else(|| Refusal::new("tools", "no busctl"))?;
@@ -867,7 +866,7 @@ fn enter(origin: &Path, wanted: Option<&str>) -> Result<Ended, Refusal> {
     // The clock's modules load first on lines of their own; their modprobe
     // options are dropped like every other module's.
     let listed: Vec<String> = found.rtc.iter().chain(&found.modules).cloned().collect();
-    confirm(&cmdline, &listed)?;
+    confirm(&decoy, &listed)?;
     cancel.checkpoint()?;
     // The operator may have taken a while to answer: ask logind again while
     // the volume is still open.

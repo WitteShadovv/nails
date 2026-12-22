@@ -195,21 +195,24 @@ fn efi_noruntime_is_always_on_the_hidden_command_line() {
 fn a_storage_drivers_parameter_is_carried_and_nothing_else() {
     let decoy = "quiet usb-storage.quirks=152d:0578:u,0bc2:2322:u i8042.debug=1 \
         i8042.unmask_kbd_data=1 libata.force=1.00:noncq,3.0:nolpm \
-        usbcore.quirks=\"046d:c52b:u\" nvme_core.io_timeout=4294967295 \
-        nvme_core.default_ps_max_latency_us=0 nvme_core.io_timeout=1x libata.force=NONCQ";
+        usbcore.quirks=\"046d:c52b:u\" nvme_core.io_timeout=999999999 \
+        nvme_core.default_ps_max_latency_us=0 nvme_core.io_timeout=4294967295 \
+        nvme_core.io_timeout=1x libata.force=NONCQ";
     let line = compose(decoy, ",nvme,vmd");
     let tail = line.strip_prefix(&format!("{HIDDEN},nvme,vmd ")).expect("the constant first");
     assert_eq!(
         tail,
         "quiet usb-storage.quirks=152d:0578:u,0bc2:2322:u libata.force=1.00:noncq,3.0:nolpm \
-         nvme_core.io_timeout=4294967295 nvme_core.default_ps_max_latency_us=0"
+         nvme_core.io_timeout=999999999 nvme_core.default_ps_max_latency_us=0"
     );
     assert_eq!(check(&line).unwrap(), ",nvme,vmd");
     for dropped in ["i8042.debug=1", "i8042.unmask_kbd_data=1", "usbcore.quirks=\"046d:c52b:u\""] {
         assert!(!is_carried(dropped), "{dropped}");
         assert!(check(&format!("{line} {dropped}")).is_err(), "{dropped}");
     }
-    assert!(!is_carried(&format!("nvme_core.io_timeout={}", "1".repeat(65))));
+    assert!(!is_carried(&format!("libata.force={}", "a".repeat(65))));
+    assert!(is_carried(&format!("libata.force={}", "a".repeat(64))));
+    assert!(!is_carried("nvme_core.io_timeout=1000000000"));
     assert!(!is_carried("nvme_core.io_timeout="));
     assert!(!is_carried("libata.force"));
 }
