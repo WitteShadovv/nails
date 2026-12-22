@@ -4,7 +4,9 @@
 //! Where the window may open.
 //!
 //! In the hidden session everything the window writes lands on the hidden
-//! volume, so it always opens there. On the decoy it would run a toolkit
+//! volume, so it always opens there: the engine's hidden session, and a
+//! hidden session that `nails-kexec` entered, whose root is the volume
+//! itself ([`nails_api::kexec_session`]). On the decoy it would run a toolkit
 //! beside the decoy's own desktop, a larger trace surface than the CLI, so it
 //! opens only where two conditions hold:
 //!
@@ -63,7 +65,7 @@ pub(super) struct DecoyFacts {
 
 /// Let the window open, or refuse with every reason it does not.
 pub(super) fn admit(env: &RuntimeEnv, config: Option<&Path>, engine: &Path) -> Result<(), Refusal> {
-    if decoy_gate_waived(env) {
+    if decoy_gate_waived(env) || in_kexec_session() {
         return Ok(());
     }
     decide(&session_view(env, config), || decoy_facts(env), engine)
@@ -81,6 +83,17 @@ pub(super) fn decide(
         return Ok(());
     }
     decide_on_decoy(&facts(), ADMITTED_DESKTOPS, engine)
+}
+
+/// Whether `/` is the root of a hidden session that `nails-kexec` entered,
+/// read from the live mount table and sysfs. Anything unreadable reads as
+/// no: the decoy's gate, the stricter one.
+fn in_kexec_session() -> bool {
+    std::fs::read("/proc/self/mountinfo").is_ok_and(|mountinfo| {
+        nails_api::kexec_session::is_session(&mountinfo, &|major, minor| {
+            std::fs::read_to_string(nails_api::kexec_session::dm_name_path(major, minor)).ok()
+        })
+    })
 }
 
 /// Where this machine is, from the live mount table and the session plan

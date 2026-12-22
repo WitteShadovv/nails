@@ -48,7 +48,7 @@ pub use args::{
     ConfigShowArgs, DeactivateArgs, DeactivatePlanData, DiscardPlanArgs, DiscardPlanData,
     EmergencyArgs, InitArgs, InitPlanData, KexecArgs, KexecCloneArgs, KexecInitArgs, KexecPlanData,
     KexecRunData, PlanAdvisory, PowerOffInstead, RehearsePlantArgs, RehearseScanArgs, SettingArg,
-    SettingValue, Token, VerifyArgs,
+    SettingValue, Token, UnfenceArgs, VerifyArgs,
 };
 
 /// The version of this protocol. A window and a helper talk only when theirs
@@ -189,6 +189,16 @@ pub enum Op {
     /// The swap check `init --clone` makes before it asks for a password:
     /// the window takes no password while it fails.
     KexecSwapCheck,
+    /// `nails-kexec status`, in a hidden session that `nails-kexec` entered.
+    SessionStatus,
+    /// `nails-kexec deactivate`, in such a session: the power-off that ends
+    /// it. Any way it fails powers off at once.
+    SessionEnd,
+    /// `nails-kexec media`, in such a session: its whole disks.
+    SessionMedia,
+    /// `nails-kexec unfence <identity>`, in such a session: one disk plugged
+    /// in after the session started, opened to it.
+    SessionUnfence(UnfenceArgs),
 }
 
 impl Op {
@@ -226,6 +236,10 @@ impl Op {
             Op::KexecStatus => "kexec_status",
             Op::KexecClone(_) => "kexec_clone",
             Op::KexecSwapCheck => "kexec_swap_check",
+            Op::SessionStatus => "session_status",
+            Op::SessionEnd => "session_end",
+            Op::SessionMedia => "session_media",
+            Op::SessionUnfence(_) => "session_unfence",
         }
     }
 
@@ -397,6 +411,7 @@ pub fn validate(op: &Op) -> Result<(), String> {
         Op::KexecPlan(args) => args.kernel.as_deref().map_or(Ok(()), valid_release),
         Op::KexecInit(args) => valid_init_source(&args.source),
         Op::KexecClone(args) => valid_clone(args),
+        Op::SessionUnfence(args) => valid_identity(&args.identity),
         Op::DiscardApply(token)
         | Op::ActivateApply(token)
         | Op::DeactivateApply(token)
@@ -407,6 +422,9 @@ pub fn validate(op: &Op) -> Result<(), String> {
         | Op::KexecCancel
         | Op::KexecStatus
         | Op::KexecSwapCheck
+        | Op::SessionStatus
+        | Op::SessionEnd
+        | Op::SessionMedia
         | Op::ConfigPath
         | Op::ConfigValidate
         | Op::DeactivatePlan(_)
@@ -687,6 +705,25 @@ fn valid_clone(args: &KexecCloneArgs) -> Result<(), String> {
         return Err(format!(
             "a password is 1 to {} bytes, with no line break or control key",
             args::CLONE_PASSWORD_MAX
+        ));
+    }
+    Ok(())
+}
+
+/// The longest disk identity `unfence` takes.
+const MAX_IDENTITY_BYTES: usize = 64;
+
+/// A disk's identity as `nails-kexec media` prints it and `unfence` takes
+/// it: `<major>:<minor>:<diskseq>`, three decimal numbers.
+fn valid_identity(identity: &str) -> Result<(), String> {
+    let parts: Vec<&str> = identity.split(':').collect();
+    let numbers = parts.len() == 3
+        && parts
+            .iter()
+            .all(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit()));
+    if identity.len() > MAX_IDENTITY_BYTES || !numbers {
+        return Err(format!(
+            "a disk identity is <major>:<minor>:<sequence>, three decimal numbers, at most {MAX_IDENTITY_BYTES} bytes"
         ));
     }
     Ok(())

@@ -120,6 +120,12 @@ fn every_operation_round_trips_through_its_line() {
             password: "correct horse".to_string(), // pragma: allowlist secret
         }),
         Op::KexecSwapCheck,
+        Op::SessionStatus,
+        Op::SessionEnd,
+        Op::SessionMedia,
+        Op::SessionUnfence(UnfenceArgs {
+            identity: "8:16:42".to_string(),
+        }),
     ];
     for (id, op) in ops.into_iter().enumerate() {
         let request = Request {
@@ -435,6 +441,12 @@ fn only_an_apply_carries_a_token() {
             source: "/etc/nixos#a".to_string(),
         }),
         Op::KexecStatus,
+        Op::SessionStatus,
+        Op::SessionEnd,
+        Op::SessionMedia,
+        Op::SessionUnfence(UnfenceArgs {
+            identity: "8:16:42".to_string(),
+        }),
     ] {
         assert_eq!(op.apply_token(), None, "{op:?}");
     }
@@ -587,6 +599,36 @@ fn a_kexec_plan_takes_only_a_kernel_release() {
         assert!(plan(refused).is_err(), "{refused:?} passed");
     }
     assert!(plan(&"6".repeat(255)).is_ok());
+}
+
+/// `unfence` takes `<major>:<minor>:<diskseq>` and nothing else: never an
+/// option, a path or a word of its own.
+#[test]
+fn an_unfence_takes_only_a_disk_identity() {
+    let unfence = |identity: &str| {
+        validate(&Op::SessionUnfence(UnfenceArgs {
+            identity: identity.to_string(),
+        }))
+    };
+    for ok in ["8:16:42", "259:0:1", "0:0:0"] {
+        assert_eq!(unfence(ok), Ok(()), "{ok}");
+    }
+    let long = format!("8:16:{}", "1".repeat(60));
+    for refused in [
+        "",
+        "8:16",
+        "8:16:42:1",
+        "8::42",
+        "-8:16:42",
+        "8:16:4a",
+        "8:16:42\n",
+        "/dev/sdb",
+        "--all",
+        " 8:16:42",
+        long.as_str(),
+    ] {
+        assert!(unfence(refused).is_err(), "{refused:?} passed");
+    }
 }
 
 /// `init` takes `<absolute flake directory>#<name>` and nothing else.

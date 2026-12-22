@@ -180,10 +180,21 @@ fn shaped(op: &Op) -> bool {
         | Op::InitApply(token)
         | Op::ConfigEditApply(token)
         | Op::KexecApply(token) => token_ok(&token.token),
+        Op::SessionUnfence(args) => {
+            let parts: Vec<&str> = args.identity.split(':').collect();
+            args.identity.len() <= 64
+                && parts.len() == 3
+                && parts
+                    .iter()
+                    .all(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit()))
+        }
         Op::Status
         | Op::KexecCancel
         | Op::KexecStatus
         | Op::KexecSwapCheck
+        | Op::SessionStatus
+        | Op::SessionEnd
+        | Op::SessionMedia
         | Op::ConfigPath
         | Op::ConfigValidate
         | Op::DeactivatePlan(_)

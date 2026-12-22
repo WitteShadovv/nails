@@ -278,6 +278,44 @@ pub fn emergency_from_start(engine: Option<&Path>, mountinfo: Result<&[u8], &str
     }
 }
 
+/// Whether `/` is the root of a hidden session that `nails-kexec` entered,
+/// by the window's own reading of `mountinfo` and of sysfs
+/// ([`nails_api::kexec_session`]). Anything unreadable reads as no.
+#[must_use]
+pub fn kexec_session(mountinfo: Result<&[u8], &str>) -> bool {
+    mountinfo.is_ok_and(|mountinfo| {
+        nails_api::kexec_session::is_session(mountinfo, &|major, minor| {
+            std::fs::read_to_string(nails_api::kexec_session::dm_name_path(major, minor)).ok()
+        })
+    })
+}
+
+/// How the window reaches the helper in a hidden session that
+/// `nails-kexec` entered, whose root is the volume itself: from the menu
+/// entry, through pkexec, for an absolute engine (pkexec's lines land on the
+/// volume, as everything there does), or on the launcher's socket.
+#[must_use]
+pub fn decide_in_kexec_session(
+    engine: Option<PathBuf>,
+    launcher: Option<UnixStream>,
+    program: &Path,
+) -> Start {
+    match engine {
+        Some(engine) if engine.is_absolute() => Start::Pkexec { engine },
+        Some(engine) => refuse(Some(&engine)),
+        None => {
+            let beside = install_root(program).map(|root| engine_of(&root));
+            match launcher {
+                Some(stream) => Start::Launcher {
+                    stream,
+                    engine: beside,
+                },
+                None => refuse(beside.as_deref()),
+            }
+        }
+    }
+}
+
 fn refuse(engine: Option<&Path>) -> Start {
     Start::Refuse(format!(
         "The window opens from a terminal: {}",

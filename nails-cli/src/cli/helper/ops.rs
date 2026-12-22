@@ -35,7 +35,7 @@ use nails_core::reporter::{EventReporter, progress};
 use nails_core::{NailsError, ResetUpperPlan, RuntimeEnv};
 
 use super::session::{Answer, Dispatch, EventOut};
-use super::{kexec, maintain, switch};
+use super::{kexec, kexec_session, maintain, switch};
 use crate::cli::args::{ConfigCommand, RehearseStep};
 use crate::cli::commands;
 use crate::cli::output::envelope::{Envelope, ErrorBody, error_envelope};
@@ -79,6 +79,8 @@ pub(crate) struct Engine<'a> {
     /// The helper's end of the window's pipe, watched for a hangup while an
     /// activation runs. `None` where no pipe is watched (the unit tests).
     pub(super) pipe: Option<OwnedFd>,
+    /// What a hidden session that `nails-kexec` entered needs of the system.
+    pub(super) session: std::sync::Arc<dyn kexec_session::Seam>,
 }
 
 impl<'a> Engine<'a> {
@@ -90,6 +92,7 @@ impl<'a> Engine<'a> {
             config,
             pending: None,
             pipe: None,
+            session: std::sync::Arc::new(kexec_session::Real),
         }
     }
 
@@ -172,7 +175,11 @@ impl Dispatch for Engine<'_> {
                 Some(Planned::Deactivate(planned)) => switch::deactivate_apply(*planned),
                 _ => bad_token(),
             },
-            Op::Emergency(args) => switch::emergency(self.env, &args, self.config()),
+            // In a session `nails-kexec` entered, its own emergency, and
+            // the helper's power-off after it: the engine's knows no such
+            // session.
+            Op::Emergency(args) => kexec_session::emergency(self.session.as_ref(), &mut events)
+                .unwrap_or_else(|| switch::emergency(self.env, &args, self.config())),
             Op::Recover => switch::recover(self.env, self.config()),
             Op::Verify(args) => maintain::verify(self.env, &args, self.config()),
             Op::RehearseStatus => maintain::rehearse(self.env, RehearseStep::Status, self.config()),
@@ -204,6 +211,12 @@ impl Dispatch for Engine<'_> {
             Op::KexecStatus => self.kexec_status(events),
             Op::KexecClone(args) => self.kexec_clone(args, events),
             Op::KexecSwapCheck => self.kexec_swap_check(),
+            Op::SessionStatus => kexec_session::status(self.session.as_ref(), &mut events),
+            Op::SessionEnd => kexec_session::end(&self.session, &mut events),
+            Op::SessionMedia => kexec_session::media(self.session.as_ref(), &mut events),
+            Op::SessionUnfence(args) => {
+                kexec_session::unfence(self.session.as_ref(), &args, &mut events)
+            }
             Op::Hello(_) => Answer::Refused(ProtocolError {
                 code: ErrorCode::Handshake,
                 message: "the hello was already given".to_string(),
@@ -222,10 +235,11 @@ const KEXEC_CLONE: &str = "kexec_clone";
 const KEXEC_SWAP_CHECK: &str = "kexec_swap_check";
 
 impl Engine<'_> {
-    /// The program beside the engine, refused in a helper pkexec started:
-    /// an entry starts from the decoy, never from a hidden session.
+    /// The program beside the engine, refused in a helper pkexec started
+    /// and in a session `nails-kexec` entered: an entry starts from the
+    /// decoy, never from a hidden session.
     fn kexec_program(&self, command: &'static str) -> Result<crate::cli::trust::Trusted, Answer> {
-        if self.env.pkexec_uid.is_some() {
+        if self.env.pkexec_uid.is_some() || self.session.in_session() {
             let body = ErrorBody::new(command, "the kexec entry starts only from the decoy");
             return Err(Answer::result(
                 ExitStatus::Unsupported,

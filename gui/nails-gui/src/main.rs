@@ -110,12 +110,19 @@ fn main() -> ExitCode {
     } else {
         None
     };
-    let start = launch::decide(
-        engine,
-        launcher,
-        &program,
-        mountinfo.as_deref().map_err(Clone::clone),
-    );
+    // A hidden session that nails-kexec entered, by the window's own
+    // reading: its root is the volume, and its pages are that session's.
+    let kexec_session = launch::kexec_session(mountinfo.as_deref().map_err(String::as_str));
+    let start = if kexec_session {
+        launch::decide_in_kexec_session(engine, launcher, &program)
+    } else {
+        launch::decide(
+            engine,
+            launcher,
+            &program,
+            mountinfo.as_deref().map_err(Clone::clone),
+        )
+    };
     let (connect, engine) = match start {
         Start::Launcher { stream, engine } => (Connect::Stream(stream), engine),
         Start::Pkexec { engine } => {
@@ -152,11 +159,12 @@ fn main() -> ExitCode {
     // The window's own reading, which needs no helper: in a hidden session,
     // and where the mount table could not be read, it takes itself for one
     // from the start (its Emergency control, a hidden session's tools).
-    let in_hidden_session = launch::emergency_from_start(
-        engine.as_deref(),
-        mountinfo.as_deref().map_err(String::as_str),
-    );
-    match open(connect, engine, in_hidden_session) {
+    let in_hidden_session = kexec_session
+        || launch::emergency_from_start(
+            engine.as_deref(),
+            mountinfo.as_deref().map_err(String::as_str),
+        );
+    match open(connect, engine, in_hidden_session, kexec_session) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("The window could not open: {error}");
@@ -167,11 +175,13 @@ fn main() -> ExitCode {
 
 /// Open the window, start the worker on `connect`, and run until the window
 /// closes. `engine` is the engine the pages name; `in_hidden_session` whether
-/// the window runs in one.
+/// the window runs in one, `kexec_session` whether in one `nails-kexec`
+/// entered.
 fn open(
     connect: Connect,
     engine: Option<PathBuf>,
     in_hidden_session: bool,
+    kexec_session: bool,
 ) -> Result<(), slint::PlatformError> {
     let window = AppWindow::new()?;
     // The menu entry of a hidden session has this name, so the desktop puts
@@ -221,7 +231,8 @@ fn open(
         .is_some_and(|dir| dir.join("nails-kexec").is_file());
     let model = Model::new(engine, waits_for_password)
         .in_hidden_session(in_hidden_session)
-        .offering_kexec(kexec);
+        .in_kexec_session(kexec_session)
+        .offering_kexec(kexec && !kexec_session);
     let controller = Controller::new(&window, model, hooks);
     CONTROLLER.with(|slot| *slot.borrow_mut() = Some(controller));
     window.show()?;

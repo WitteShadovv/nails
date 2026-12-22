@@ -24,6 +24,7 @@ pub mod dto;
 pub mod envelope;
 pub mod events;
 pub mod exit;
+pub mod kexec_session;
 pub mod protocol;
 pub mod settings;
 pub mod trust;

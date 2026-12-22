@@ -97,6 +97,11 @@ impl Controller {
             for ask in self.model.apply(update) {
                 (self.hooks.ask)(ask);
             }
+            // Fail closed: an end of a session `nails-kexec` entered that
+            // failed fires the Emergency at once.
+            if let Some(finish) = self.model.take_fail_closed() {
+                (self.hooks.emergency)(finish);
+            }
         }
         if self.model.quits() {
             (self.hooks.close)();
