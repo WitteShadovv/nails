@@ -213,7 +213,9 @@ pub fn disks(places: &Places) -> Result<Vec<Disk>, Refusal> {
         match disk(places, &dir) {
             Ok(Some(disk)) => found.push(disk),
             Ok(None) => {}
-            Err(_) if !dir.join("dev").try_exists().map_err(|e| unreadable("disks", e))? => {}
+            Err(_)
+                if !nails_teardown::nomount::try_exists(&dir.join("dev"))
+                    .map_err(|e| unreadable("disks", e))? => {}
             Err(refusal) => return Err(refusal),
         }
     }
@@ -226,7 +228,9 @@ pub fn disks(places: &Places) -> Result<Vec<Disk>, Refusal> {
 fn disk(places: &Places, dir: &Path) -> Result<Option<Disk>, Refusal> {
     let sys = places.sysfs();
     let dev = Sysfs::dev_in(dir).map_err(|e| unreadable(&dir.display().to_string(), e))?;
-    if !dir.join("device").try_exists().map_err(|e| unreadable("disks", e))? {
+    if !nails_teardown::nomount::try_exists(&dir.join("device"))
+        .map_err(|e| unreadable("disks", e))?
+    {
         return Ok(None);
     }
     let sectors = sys.number(dev, "size").map_err(|e| unreadable(&format!("{dev}"), e))?;
@@ -252,12 +256,14 @@ fn partitions(places: &Places, id: Identity) -> Result<Vec<DevNum>, Refusal> {
         let entry = entry.map_err(fail)?;
         let path = entry.path();
         // A partition is a directory of its disk's, with a `partition` file.
-        if entry.file_type().map_err(fail)?.is_dir()
-            && path.join("partition").try_exists().map_err(fail)?
+        if nails_teardown::nomount::file_type(&path, false).map_err(fail)?
+            == Some(rustix::fs::FileType::Directory)
+            && nails_teardown::nomount::try_exists(&path.join("partition")).map_err(fail)?
         {
             match Sysfs::dev_in(&path) {
                 Ok(dev) => found.push(dev),
-                Err(_) if !path.join("dev").try_exists().map_err(fail)? => {}
+                Err(_)
+                    if !nails_teardown::nomount::try_exists(&path.join("dev")).map_err(fail)? => {}
                 Err(e) => return Err(fail(e)),
             }
         }
@@ -322,10 +328,10 @@ pub fn state(disk: &Disk, entry: u64, opened: &[Identity]) -> State {
 /// `media`: one line per disk, `media <identity> <state> <bytes> <name>`.
 pub fn media(places: &Places) -> Result<Vec<String>, Refusal> {
     let entry = session(places)?;
-    let opened = match std::fs::symlink_metadata(&places.list) {
-        Err(e) if e.kind() == io::ErrorKind::NotFound => Vec::new(),
+    let opened = match nails_teardown::nomount::file_type(&places.list, false) {
+        Ok(None) => Vec::new(),
         Err(e) => return Err(unreadable(LIST, e)),
-        Ok(_) => Opened::lock(&places.list).map_err(|e| unreadable(LIST, e))?.ids,
+        Ok(Some(_)) => Opened::lock(&places.list).map_err(|e| unreadable(LIST, e))?.ids,
     };
     let lines = disks(places)?
         .iter()
@@ -436,10 +442,10 @@ pub fn unfence(places: &Places, fence: &impl Fence, text: &str) -> Result<Vec<St
 /// nothing. An error here must power off (`main.rs`).
 pub fn refence(places: &Places, fence: &impl Fence) -> Result<(), Refusal> {
     let entry = session(places)?;
-    match std::fs::symlink_metadata(&places.list) {
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+    match nails_teardown::nomount::file_type(&places.list, false) {
+        Ok(None) => return Ok(()),
         Err(e) => return Err(unreadable(LIST, e)),
-        Ok(_) => {}
+        Ok(Some(_)) => {}
     }
     let mut opened = Opened::lock(&places.list).map_err(|e| unreadable(LIST, e))?;
     let ids = opened.ids.clone();
