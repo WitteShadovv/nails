@@ -510,8 +510,10 @@ ALLOWED = {
     "/var/log/btmp": "sshd's record of failed logins",
     "/var/lib/wtmpdb/wtmp.db": "Debian 13's login records, written per ssh login",
     "/var/lib/systemd/timesync/clock": "timesyncd stamps its clock file",
-    "/var/lib/landscape/landscape-sysinfo.cache": "Ubuntu's login message, per ssh login",
+    "/var/lib/landscape/landscape-sysinfo.cache": "Ubuntu's login message, per login",
     "/mnt/data": "the volume's mount point: what is listed there is the copy itself",
+    "/var/lib/lastlog": "Arch's login records' folder, per ssh login",
+    "/var/lib/lastlog/lastlog2.db": "Arch's login records, written per ssh login",
 }
 
 
@@ -663,7 +665,8 @@ def cell(name: str, bins: Path, work: Path) -> None:
         # refuses a disk swap), and no wait for NTP before time-sync.target,
         # which holds the boot where the runner gives no NTP.
         vm.must(
-            "set -e; sed -i 's/^GRUB_CMDLINE_LINUX_DEFAULT=\"/&intel_iommu=on /' "
+            "set -e; sed -i 's/^GRUB_CMDLINE_LINUX_DEFAULT=\"/"
+            "&intel_iommu=on console=ttyS0,115200 /' "
             "/etc/default/grub; grep -q intel_iommu=on /etc/default/grub; "
             "grub-mkconfig -o /boot/grub/grub.cfg; "
             "swapoff -a; sed -i '/\\sswap\\s/d' /etc/fstab; "
