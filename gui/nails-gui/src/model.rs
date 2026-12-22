@@ -864,7 +864,10 @@ impl Model {
                 }
                 // Check: every check before the question passed; the plan
                 // goes unanswered, so the program stops with the volume open.
+                // The withdrawal is in flight like any other until the
+                // worker says it is done.
                 self.plan_for = None;
+                self.kexec_in_flight = true;
                 return vec![Ask::Withdraw];
             }
             (Some(PlanFor::Tool), data) => {
