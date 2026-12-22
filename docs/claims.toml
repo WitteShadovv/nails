@@ -885,14 +885,6 @@ proof = []
 note = "States a limit of the check command: a pass does not guarantee activate will not refuse."
 
 [[claim]]
-id = "kx5-listener-fails-closed"
-doc = "docs/kexec-preview.md"
-anchor = "fails closed: any error but a device that went away powers off, and so does any end of the unit"
-kind = "kexec-cell"
-proof = ["kexec-fence-e17", "kexec-fence-e18"]
-note = "Cells e17/e18 kill and systemctl-stop nails-endings.service and expect a power-off within 6 s; the error path is unit-tested in nails-kexec/src/endings_tests.rs (listen_powers_off_on_an_error, only_a_device_that_went_away_is_no_error)."
-
-[[claim]]
 id = "rd-persistent-decoy-refused"
 doc = "README.md"
 anchor = "Activation refuses such a decoy unless you"
