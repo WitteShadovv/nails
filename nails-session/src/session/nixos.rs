@@ -11,7 +11,12 @@
 //!    (`nix build --store /run/nextroot`): the build reads the decoy store
 //!    through the overlay's lower and writes every new path, the database
 //!    included, into the overlay's upper on the hidden volume. Nothing reaches
-//!    the decoy's `/nix`; the evaluation cache goes to the hidden volume too;
+//!    the decoy's `/nix`; the evaluation cache goes to the hidden volume too.
+//!    Nix reads only the settings NAILS writes on the hidden volume
+//!    ([`settings_dir`]), never the decoy's `/etc/nix`, `/etc/xdg` or
+//!    `NIX_CONFIG`: a decoy hook would otherwise see every built path. The
+//!    store is local (`--store` a path, run as root): no daemon, whose
+//!    settings would be the decoy's, takes part;
 //! 2. runs the toplevel's `activate` chrooted into the next root, in a private
 //!    mount namespace with `/dev`, `/proc` and `/sys` bound and a **fresh tmpfs
 //!    at `/run`**, the way `nixos-enter` does. It writes the hidden `/etc`,
@@ -53,6 +58,20 @@ fn default_nixpkgs(caller_nix_path: bool, root_channel: &Path) -> Option<String>
         .then(|| format!("nixpkgs={}", root_channel.display()))
 }
 
+/// Where the settings Nix reads for the hidden system lie, under the hidden
+/// volume's cache directory (see [`nails_base::process::nix_settings`]).
+pub fn settings_dir(cache_dir: &Path) -> PathBuf {
+    cache_dir.join("nix-settings")
+}
+
+/// Write NAILS' Nix settings under `cache_dir` and return their directory.
+/// Fail-closed: no Nix run for the hidden system without them.
+pub fn write_settings(cache_dir: &Path) -> Result<PathBuf> {
+    let dir = settings_dir(cache_dir);
+    nails_base::process::nix_settings::write(&dir).map_err(|e| NailsError::io(&dir, e))?;
+    Ok(dir)
+}
+
 /// The kernel image a toplevel boots, to compare the hidden toplevel's kernel
 /// with the running one.
 pub fn kernel_of(store_root: &Path, system: &Path) -> Option<PathBuf> {
@@ -61,12 +80,14 @@ pub fn kernel_of(store_root: &Path, system: &Path) -> Option<PathBuf> {
 }
 
 /// Build the hidden toplevel described by `builder` into the store of the
-/// next root at `store_root`. Returns the toplevel's store path.
+/// next root at `store_root`, with the settings in `settings` (see
+/// [`write_settings`]) only. Returns the toplevel's store path.
 pub fn build_into(
     runner: &dyn ProcessRunner,
     builder: &NixOSBuilder,
     store_root: &Path,
     cache_dir: &Path,
+    settings: &Path,
 ) -> Result<PathBuf> {
     std::fs::create_dir_all(cache_dir).map_err(|e| NailsError::io(cache_dir, e))?;
     let store = store_root.to_string_lossy().into_owned();
@@ -115,6 +136,7 @@ pub fn build_into(
     }
     .set_env("XDG_CACHE_HOME", cache_dir)
     .set_env("HOME", cache_dir)
+    .nix_settings(settings)
     .allow_in_test_runtime();
     let (ok, stdout, stderr) = runner.run_streaming_text(
         &command,
@@ -299,6 +321,69 @@ mod tests {
             default_nixpkgs(false, &channel.path().join("missing")),
             None
         );
+    }
+
+    /// Records every command and fails it.
+    #[derive(Default)]
+    struct Recorder(std::cell::RefCell<Vec<String>>);
+
+    impl ProcessRunner for Recorder {
+        fn run(&self, command: &ProcessCommand) -> Result<std::process::Output> {
+            use std::os::unix::process::ExitStatusExt;
+            self.0.borrow_mut().push(format!("{command:?}"));
+            Ok(std::process::Output {
+                status: std::process::ExitStatus::from_raw(1 << 8),
+                stdout: Vec::new(),
+                stderr: b"error: recorded".to_vec(),
+            })
+        }
+    }
+
+    /// Every Nix run for the hidden system, the build in both modes, the
+    /// store check and the closure query, reads NAILS' settings on the hidden
+    /// volume only: the decoy's `/etc/nix`, `/etc/xdg` and `NIX_CONFIG` never.
+    #[test]
+    fn every_nix_run_for_the_hidden_system_reads_only_the_nails_settings() {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = dir.path().join("cache");
+        let settings = write_settings(&cache).unwrap();
+        assert_eq!(settings, cache.join("nix-settings"));
+        let conf = nails_base::process::nix_settings::file(&settings);
+        assert_eq!(
+            std::fs::read_to_string(&conf).unwrap(),
+            nails_base::process::nix_settings::NIX_CONF
+        );
+        let runner = Recorder::default();
+        let root = dir.path().join("nextroot");
+        let flake = NixOSBuilder::new_with_flake_ref("/etc/nixos#host".to_string());
+        let legacy = NixOSBuilder::new_legacy(PathBuf::from("/etc/nixos/configuration.nix"));
+        for builder in [flake, legacy] {
+            assert!(build_into(&runner, &builder, &root, &cache, &settings).is_err());
+        }
+        assert!(!super::super::store::forget_vanished(
+            &runner, &root, &settings
+        ));
+        assert!(
+            super::super::store::closure(&runner, &root, Path::new("/nix/store/x"), &settings)
+                .is_err()
+        );
+        let calls = runner.0.borrow();
+        assert_eq!(calls.len(), 4, "{calls:?}");
+        let dir_set = format!("(\"NIX_CONF_DIR\", {:?})", settings.as_os_str());
+        let files_set = format!("(\"NIX_USER_CONF_FILES\", {:?})", conf.as_os_str());
+        for call in calls.iter() {
+            assert!(call.contains(&dir_set), "{call}");
+            assert!(call.contains(&files_set), "{call}");
+            assert!(!call.contains("NIX_CONFIG"), "{call}");
+        }
+    }
+
+    #[test]
+    fn the_settings_are_refused_where_they_cannot_be_written() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("cache");
+        std::fs::write(&file, "").unwrap();
+        assert!(write_settings(&file).is_err());
     }
 
     #[test]

@@ -5,6 +5,7 @@
 
 pub mod hardening;
 pub mod host_commands;
+pub mod nix_settings;
 pub mod run;
 
 pub use run::{ProcessCommand, ProcessRunner, Program, RealProcessRunner, SYSTEM_TOOL_DIRS};

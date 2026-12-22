@@ -99,6 +99,9 @@ pub trait NixParser: Send + Sync + std::fmt::Debug {
     fn parse_file(&self, path: &Path) -> std::result::Result<(), String>;
 }
 
+/// The settings directory of the parse: none Nix could read.
+const NO_SETTINGS: &str = "/var/empty";
+
 /// Parses Nix files with `nix-instantiate --parse`.
 ///
 /// `--parse` lexes and parses the single named file only: it does not evaluate
@@ -115,9 +118,13 @@ impl NixParser for RealNixParser {
             return Ok(());
         }
 
+        // No settings at all: the decoy's (a `plugin-files` entry would load
+        // into this process and see the path) are never read. `/var/empty`
+        // is root's and empty, or absent, which Nix reads as no file.
         let command = ProcessCommand::tool("nix-instantiate")
             .arg("--parse")
-            .arg(path);
+            .arg(path)
+            .nix_settings(Path::new(NO_SETTINGS));
         match RealProcessRunner.run_text(&command) {
             Ok((true, _, _)) => Ok(()),
             Ok((false, _, stderr)) => {

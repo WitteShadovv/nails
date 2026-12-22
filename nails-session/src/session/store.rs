@@ -69,10 +69,13 @@ pub struct KeepReport {
     pub elapsed: Duration,
 }
 
-fn nix_store(store_root: &Path) -> ProcessCommand {
+/// `nix-store` on the next root's store, with the settings in `settings`
+/// only (see [`super::nixos::write_settings`]).
+fn nix_store(store_root: &Path, settings: &Path) -> ProcessCommand {
     ProcessCommand::caller_path("nix-store")
         .arg("--store")
         .arg(store_root)
+        .nix_settings(settings)
         .allow_in_test_runtime()
 }
 
@@ -80,8 +83,8 @@ fn nix_store(store_root: &Path) -> ProcessCommand {
 /// (`nix-store --verify`, without checking contents). Best-effort: returns
 /// whether it ran cleanly; a path that vanished while a present path still
 /// refers to it is reported by nix and left alone.
-pub fn forget_vanished(runner: &dyn ProcessRunner, store_root: &Path) -> bool {
-    let command = nix_store(store_root)
+pub fn forget_vanished(runner: &dyn ProcessRunner, store_root: &Path, settings: &Path) -> bool {
+    let command = nix_store(store_root, settings)
         .arg("--verify")
         .deadline(VERIFY_BUDGET);
     crate::reporter::progress::detail("nixos_build", "checking the hidden store database");
@@ -112,8 +115,9 @@ pub fn closure(
     runner: &dyn ProcessRunner,
     store_root: &Path,
     system: &Path,
+    settings: &Path,
 ) -> Result<Vec<PathBuf>> {
-    let command = nix_store(store_root)
+    let command = nix_store(store_root, settings)
         .args(["--query", "--requisites"])
         .arg(system);
     let (ok, stdout, stderr) = runner.run_text(&command)?;
