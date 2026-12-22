@@ -73,13 +73,17 @@ in a folder of their own, such as `<mount>/engine/`, before you run `init`:
 1. Move the engine to `<mount>/engine/nails` and put `nails-kexec` and
    `nails-init` beside it. The window's kexec entry runs the `nails-kexec`
    beside the engine, and `nails-kexec` reads the `nails-init` beside itself.
+   The window's own folder `gui/` moves too, to `<mount>/engine/gui/`:
+   `nails gui` looks for it beside the engine.
 2. The engine reads its configuration beside its own file, so move
    `<mount>/config/nails.toml` to `<mount>/engine/config/nails.toml` and set
    `hidden_volume_root` to the mount point in it. Without that setting the
    engine takes `<mount>/engine` for the volume and refuses it as a folder.
    The engine's own `init` still writes `<mount>/config/nails.toml` and names
    `<mount>/nails` in the steps it prints: use the moved file and
-   `<mount>/engine/nails` instead.
+   `<mount>/engine/nails` instead. `config set` refuses in this layout, since
+   it judges the engine's folder: change a setting by editing
+   `<mount>/engine/config/nails.toml` inside a hidden session.
 3. Change every command line, unit and shortcut that names `<mount>/nails` to
    `<mount>/engine/nails`, among them the operator guide's
    [panic unit](operator-guide.md#panic-switch).
