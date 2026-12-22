@@ -55,6 +55,8 @@ fn golden() -> BTreeMap<String, String> {
         "com.system76.PowerDaemon.service",
         "tuned.service",
         "tuned-ppd.service",
+        "snap.auto-cpufreq.service.service",
+        "asus-shutdown.service",
         "supergfxd.service",
         "system76-power.service",
         "auto-cpufreq.service",
@@ -328,4 +330,17 @@ fn rules_directories_resolve_inside_the_root_and_a_missing_set_or_an_odd_one_sto
     std::fs::write(odd.path().join("usr/lib/udev/rules.d"), "").unwrap();
     std::fs::create_dir_all(odd.path().join("lib/udev/rules.d")).unwrap();
     assert_eq!(mask_rules(odd.path(), run.path()), Err(Why::Posture));
+}
+
+#[test]
+fn a_rule_name_that_is_no_text_is_masked_by_its_own_bytes() {
+    use std::os::unix::ffi::OsStrExt;
+    let (root, run) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let rules = root.path().join("usr/local/lib/udev/rules.d");
+    std::fs::create_dir_all(&rules).unwrap();
+    let name = std::ffi::OsStr::from_bytes(b"85-tlp\xff.rules");
+    std::fs::write(rules.join(name), "").unwrap();
+    mask_rules(root.path(), run.path()).unwrap();
+    let mask = run.path().join("udev/rules.d").join(name);
+    assert_eq!(std::fs::read_link(mask).unwrap(), Path::new("/dev/null"));
 }

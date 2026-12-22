@@ -47,7 +47,15 @@
 //! nails-init (`systemctl poweroff -ff`, SysRq+O, a held power button)
 //! leave a session's alarm armed, and only `rtc0` is read.
 //! The vendor daemons' udev rules are masked too (`mask_rules`), so no
-//! device's event starts them or writes their settings.
+//! device's event starts them or writes their settings. Names are matched
+//! by the daemons' words anywhere in a rule's name, which errs toward
+//! masking (`60-outlp.rules` is masked too). Not covered: TLP's
+//! NetworkManager dispatcher script (tlp-rdw), which switches radios at a
+//! connection's change; NetworkManager has no directory in `/run` that
+//! outranks its own, and the radios' state lives in rfkill, whose restorer
+//! keeps its state on a tmpfs. A tmpfs mount that fails leaves its restorer
+//! reading the disk's state, and the tmpfs mounts are not tested under
+//! SELinux.
 //!
 //! The posture also starts the tripwire (the `nails-tripwire` crate) early
 //! in the session, through its unit and a link in `sysinit.target.wants`.
@@ -58,7 +66,9 @@
 use crate::exit::Why;
 use crate::tripwire::{self, RULE_DIRS, RULE_WORDS, TMPFS, mount_unit};
 use rustix::fs::{Mode, OFlags, ResolveFlags, openat2};
+use std::ffi::OsStr;
 use std::io;
+use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::symlink;
 use std::path::Path;
 
@@ -78,7 +88,7 @@ const MASKS: &str = "fwupd.service fwupd-refresh.service fwupd-refresh.timer \
     fprintd.service bolt.service timers.target tlp.service tlp-sleep.service tlp-pd.service \
     thinkfan.service asusd.service supergfxd.service system76-power.service \
     com.system76.PowerDaemon.service auto-cpufreq.service nbfc_service.service tuned.service \
-    tuned-ppd.service";
+    tuned-ppd.service snap.auto-cpufreq.service.service asus-shutdown.service";
 
 /// The units masked for every user manager, in `/run/systemd/user`.
 const USER_MASKS: [&str; 1] = ["timers.target"];
@@ -211,8 +221,10 @@ pub fn mask_rules(sysroot: &Path, run: &Path) -> Result<(), Why> {
         };
         read = true;
         for entry in rustix::fs::Dir::read_from(&fd).map_err(|_| Why::Posture)? {
-            let name = entry.map_err(|_| Why::Posture)?.file_name().to_string_lossy().into_owned();
-            let vendor = RULE_WORDS.iter().any(|word| name.to_lowercase().contains(word));
+            let name = OsStr::from_bytes(entry.map_err(|_| Why::Posture)?.file_name().to_bytes())
+                .to_owned();
+            let vendor =
+                RULE_WORDS.iter().any(|w| name.to_string_lossy().to_lowercase().contains(w));
             let linked = |n| masks.join(n).exists() || symlink("/dev/null", masks.join(n)).is_ok();
             if vendor && (dir.starts_with("etc/") || !linked(&name)) {
                 return Err(Why::Posture);
