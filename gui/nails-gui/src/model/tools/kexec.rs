@@ -24,7 +24,7 @@ use super::{Context, ToolKind, error_of, group, row, tool_page};
 use crate::client::{Answer, Plan};
 use crate::envelope;
 use crate::kexec_lines::{self, Line};
-use crate::model::{CheckView, Page, Question};
+use crate::model::{CheckView, Field, Group, Page, Question};
 use crate::text;
 use crate::worker::{Ask, Kind};
 
@@ -62,6 +62,10 @@ pub(crate) struct KexecEntry {
     lines: Vec<String>,
     /// How the last run came out.
     outcome: Option<Outcome>,
+    /// What `status` said last: its lines, or why it could not say.
+    status: Option<Result<Vec<String>, String>>,
+    /// The kernel release typed for `--kernel`; empty for the default.
+    kernel: String,
 }
 
 impl KexecEntry {
@@ -82,21 +86,70 @@ impl KexecEntry {
             text::KEXEC_ENTER => Mode::Enter,
             _ => return None,
         };
+        let args = self.args()?;
         self.mode = Some(mode);
         self.lines.clear();
         self.outcome = None;
-        Some(Ask::Plan(Plan::Kexec(KexecArgs::default())))
+        Some(Ask::Plan(Plan::Kexec(args)))
+    }
+
+    /// The `--kernel` field changed to `typed`.
+    pub(crate) fn edited(&mut self, typed: &str) {
+        typed.clone_into(&mut self.kernel);
+    }
+
+    /// The plan's arguments: `--kernel` with the release typed, when one is,
+    /// and only in a shape the helper takes.
+    fn args(&self) -> Option<KexecArgs> {
+        let release = self.kernel.trim();
+        let args = KexecArgs {
+            kernel: (!release.is_empty()).then(|| release.to_string()),
+        };
+        super::fits(&nails_api::protocol::Op::KexecPlan(args.clone())).then_some(args)
+    }
+
+    /// Take in what `status` answered.
+    pub(crate) fn status_answered(&mut self, answer: &Answer) {
+        self.status = Some(
+            match envelope::read::<KexecRunData>(&answer.envelope, "kexec_status") {
+                Ok(read) => match read.data {
+                    Some(data) if kexec_lines::passed(data.code) => Ok(data.lines),
+                    Some(data) => Err(data
+                        .lines
+                        .last()
+                        .cloned()
+                        .unwrap_or_else(|| text::kexec_failed(data.code))),
+                    None => Err(error_of(&answer.envelope)
+                        .map_or_else(|| text::NO_RESULT.to_string(), |(_, message)| message)),
+                },
+                Err(error) => Err(text::sentence(&error.0)),
+            },
+        );
+    }
+
+    /// Whether the status is read again after a run: not once the entry
+    /// handed over, nor when the page says to switch off.
+    pub(crate) fn reads_status_again(&self) -> bool {
+        let handed =
+            matches!(&self.outcome, Some(Outcome::Ended(code)) if kexec_lines::passed(*code));
+        !handed && !kexec_lines::switch_off(&self.lines)
+    }
+
+    /// Whether `status` said a kernel is loaded.
+    fn status_says_loaded(&self) -> bool {
+        matches!(&self.status, Some(Ok(lines))
+            if lines.iter().any(|line| line.starts_with(kexec_lines::STATUS_LOADED)))
     }
 
     /// Whether the page offers to unload a kernel an entry left loaded
     /// (`activate --cancel`): only when the last run refused because one is
     /// loaded (`kexec-loaded`), and nothing runs.
     pub(crate) fn offers_cancel(&self) -> bool {
-        self.mode.is_none()
-            && matches!(self.outcome, Some(Outcome::Ended(code)) if !kexec_lines::passed(code))
+        let refused_loaded = matches!(self.outcome, Some(Outcome::Ended(code)) if !kexec_lines::passed(code))
             && kexec_lines::read(&self.lines)
                 .iter()
-                .any(|line| matches!(line, Line::Refusal { id, .. } if id == "kexec-loaded"))
+                .any(|line| matches!(line, Line::Refusal { id, .. } if id == "kexec-loaded"));
+        self.mode.is_none() && (refused_loaded || self.status_says_loaded())
     }
 
     /// The plan holds at the question: its question for Enter, `None` for
@@ -201,6 +254,7 @@ impl KexecEntry {
             Some(Kind::Plan) => Some(text::KEXEC_CHECKING.to_string()),
             Some(Kind::Apply) => Some(text::KEXEC_ENTERING.to_string()),
             Some(Kind::KexecCancel) => Some(text::KEXEC_CANCELLING.to_string()),
+            Some(Kind::KexecStatus) => Some(text::KEXEC_READING_STATUS.to_string()),
             _ => None,
         };
         let handed =
@@ -222,9 +276,75 @@ impl KexecEntry {
                 text::KEXEC_ENTER
             });
             page.secondary = Some(text::KEXEC_CHECK);
+            page.field = Some(Field {
+                label: text::FIELD_KEXEC_KERNEL.to_string(),
+                text: self.kernel.clone(),
+                hint: if self.args().is_some() {
+                    text::KEXEC_KERNEL_HINT
+                } else {
+                    text::KEXEC_KERNEL_NOT_TAKEN
+                }
+                .to_string(),
+            });
+            page.action_locked = self.args().is_none();
+        }
+        if let Some(group) = self.status_group() {
+            page.groups.insert(0, group);
         }
         page
     }
+
+    /// The last entry and what is loaded, as `status` said it.
+    fn status_group(&self) -> Option<Group> {
+        let rows = match self.status.as_ref()? {
+            Ok(lines) => lines.iter().map(|line| status_row(line)).collect(),
+            Err(why) => vec![row(
+                CheckOutcome::Skipped,
+                text::SEVERITY_NOTE,
+                text::kexec_status_unread(why),
+                String::new(),
+            )],
+        };
+        group(text::GROUP_KEXEC_STATUS, rows)
+    }
+}
+
+/// One line of `status`, as a row: the kernel loaded or not, and the last
+/// entry, a warning when it did not arrive or left no record.
+fn status_row(line: &str) -> CheckView {
+    if line.starts_with(kexec_lines::STATUS_LOADED) {
+        return row(
+            CheckOutcome::Fail,
+            text::SEVERITY_WARN,
+            line.to_string(),
+            text::KEXEC_STATUS_LOADED_FIX.to_string(),
+        );
+    }
+    if line == kexec_lines::STATUS_NOT_LOADED {
+        return row(
+            CheckOutcome::Pass,
+            text::SEVERITY_NOTE,
+            line.to_string(),
+            String::new(),
+        );
+    }
+    if kexec_lines::STATUS_NO_ARRIVAL
+        .iter()
+        .any(|said| line.starts_with(said))
+    {
+        return row(
+            CheckOutcome::Warn,
+            text::SEVERITY_WARN,
+            line.to_string(),
+            text::KEXEC_STATUS_NO_ARRIVAL_FIX.to_string(),
+        );
+    }
+    row(
+        CheckOutcome::Skipped,
+        text::SEVERITY_NOTE,
+        line.to_string(),
+        String::new(),
+    )
 }
 
 /// The rows of `read`: the refusals, then every other line.
@@ -276,6 +396,12 @@ pub(super) fn rows(read: &[Line]) -> (Vec<CheckView>, Vec<CheckView>) {
                 text::SWITCH_OFF_WORD,
                 said.clone(),
                 text::KEXEC_SWITCH_OFF_WHAT.to_string(),
+            )),
+            Line::Note(note) if note.starts_with(kexec_lines::TRIAL) => refusals.push(row(
+                CheckOutcome::Warn,
+                text::SEVERITY_WARN,
+                note.clone(),
+                text::KEXEC_TRIAL_FIX.to_string(),
             )),
             Line::Note(note) => others.push(row(
                 CheckOutcome::Skipped,

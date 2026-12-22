@@ -879,9 +879,12 @@ impl Model {
     fn answered(&mut self, kind: Kind, value: &serde_json::Value) -> Vec<Ask> {
         match kind {
             // A tool's answer with no tool open to show it: nothing follows.
-            Kind::Verify | Kind::Rehearse | Kind::Config | Kind::KexecCancel | Kind::KexecInit => {
-                Vec::new()
-            }
+            Kind::Verify
+            | Kind::Rehearse
+            | Kind::Config
+            | Kind::KexecCancel
+            | Kind::KexecInit
+            | Kind::KexecStatus => Vec::new(),
             Kind::Status => match envelope::read::<StatusData>(value, "status") {
                 Ok(envelope) => {
                     self.status = envelope.data;

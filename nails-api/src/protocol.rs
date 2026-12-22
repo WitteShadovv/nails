@@ -181,6 +181,9 @@ pub enum Op {
     /// `nails-kexec init <flake directory>#<configuration>`, with each line
     /// streamed.
     KexecInit(KexecInitArgs),
+    /// `nails-kexec status`: the last entry, from the volume's entry
+    /// journal, and whether a kernel is loaded.
+    KexecStatus,
 }
 
 impl Op {
@@ -215,6 +218,7 @@ impl Op {
             Op::KexecApply(_) => "kexec_apply",
             Op::KexecCancel => "kexec_cancel",
             Op::KexecInit(_) => "kexec_init",
+            Op::KexecStatus => "kexec_status",
         }
     }
 
@@ -393,6 +397,7 @@ pub fn validate(op: &Op) -> Result<(), String> {
         | Op::KexecApply(token) => valid_token(&token.token),
         Op::Status
         | Op::KexecCancel
+        | Op::KexecStatus
         | Op::ConfigPath
         | Op::ConfigValidate
         | Op::DeactivatePlan(_)

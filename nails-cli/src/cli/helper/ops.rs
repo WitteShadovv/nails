@@ -201,6 +201,7 @@ impl Dispatch for Engine<'_> {
             },
             Op::KexecCancel => self.kexec_cancel(events),
             Op::KexecInit(args) => self.kexec_init(&args, events),
+            Op::KexecStatus => self.kexec_status(events),
             Op::Hello(_) => Answer::Refused(ProtocolError {
                 code: ErrorCode::Handshake,
                 message: "the hello was already given".to_string(),
@@ -214,6 +215,7 @@ const KEXEC_PLAN: &str = "kexec_plan";
 const KEXEC_APPLY: &str = "kexec_apply";
 const KEXEC_CANCEL: &str = "kexec_cancel";
 const KEXEC_INIT: &str = "kexec_init";
+const KEXEC_STATUS: &str = "kexec_status";
 
 impl Engine<'_> {
     /// The program beside the engine, refused in a helper pkexec started:
@@ -273,6 +275,15 @@ impl Engine<'_> {
         };
         let args = ["activate".to_string(), "--cancel".to_string()];
         kexec_run(KEXEC_CANCEL, program, &args, events, None)
+    }
+
+    /// `nails-kexec status`.
+    fn kexec_status(&self, events: EventOut) -> Answer {
+        let program = match self.kexec_program(KEXEC_STATUS) {
+            Ok(program) => program,
+            Err(answer) => return answer,
+        };
+        kexec_run(KEXEC_STATUS, program, &["status".to_string()], events, None)
     }
 
     /// `nails-kexec init <source>`. A hang-up of the window stops it and
