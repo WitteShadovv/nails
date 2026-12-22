@@ -451,6 +451,7 @@ const REFUSAL_IDS: &[&str] = &[
     "init-namespace",
     "init-option",
     "init-source",
+    "init-space",
     "init-version",
     "init-write",
     "iommu-off",
