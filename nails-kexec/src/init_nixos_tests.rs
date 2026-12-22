@@ -49,11 +49,11 @@ fn the_wrapper_flake_is_the_template_with_the_source_filled_in() {
     assert!(text.contains("own = operator.nixosConfigurations.\"laptop\";"), "{text}");
     assert!(text.contains("configuration = own.extendModules"), "{text}");
     assert!(text.contains("(import ./jobs.nix (import ./jobs-list.nix))"), "{text}");
-    assert!(text.contains("jobs = (import ./check.nix own).jobs;"), "{text}");
+    assert!(text.contains("inherit (import ./check.nix own) jobs;"), "{text}");
     assert!(text.contains("./module.nix"), "{text}");
     assert!(text.contains("(import ./passwords.nix (import ./accounts.nix))"), "{text}");
     assert!(text.contains("check = import ./check.nix configuration;"), "{text}");
-    assert!(text.contains("accounts = check.accounts;"), "{text}");
+    assert!(text.contains("inherit (check) optionsOn accounts;"), "{text}");
     assert!(!text.contains('@'), "every placeholder filled: {text}");
     assert_eq!(text, FLAKE.replace("@DIR@", "/etc/nixos").replace("@NAME@", "laptop"));
 }
