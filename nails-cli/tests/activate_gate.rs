@@ -218,6 +218,35 @@ fn the_override_never_covers_a_folder() {
     assert!(entries(&root).is_empty(), "{:?}", entries(&root));
 }
 
+/// The state file 0.2.0 wrote, captured from the shipped release (see
+/// nails-base/src/state/golden/released/), placed at `root`'s state path.
+fn write_state_from_0_2(root: &Path) {
+    let golden = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../nails-base/src/state/golden/released/v0.2.0.json");
+    std::fs::copy(golden, root.join("state.json")).expect("copy the 0.2.0 state file");
+}
+
+/// The new binary cannot verify a state file 0.2 wrote: `status` reports the
+/// state as unknown, and fails closed with exit 6.
+#[test]
+fn status_reports_a_state_file_from_0_2_as_unknown() {
+    let (_dir, root, config) = folder_root();
+    write_state_from_0_2(&root);
+    let output = nails(&config, &["status", "--color", "never"]);
+    assert_eq!(output.status.code(), Some(6), "{output:?}");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        stdout
+            .contains("State:              Unknown (the state file could not be read or trusted)"),
+        "{stdout}"
+    );
+    let output = nails(&config, &["status", "--json"]);
+    assert_eq!(output.status.code(), Some(6), "{output:?}");
+    let value = last_json(&output);
+    assert_eq!(value["ok"], false, "{value}");
+    assert_eq!(value["data"]["attention"], "record_unreadable", "{value}");
+}
+
 /// The cases that need a volume of its own at the root: each runs in an
 /// unprivileged user + mount namespace with tmpfs roots, and the binary it
 /// spawns inherits the namespace. Activation cannot get past its pre-flight
@@ -585,6 +614,33 @@ mod kernel_tests {
                 assert!(entries(target.path()).is_empty(), "{flags:?}");
                 assert_eq!(stamp(target.path()), before, "{flags:?}: probed");
             }
+        });
+    }
+
+    /// `activate` refuses a state file 0.2 wrote with exit 6 (`invalid_state`)
+    /// until the file is deleted: past the gate, under the lock, before its
+    /// pre-flight checks.
+    #[test]
+    fn activate_refuses_a_state_file_from_0_2_until_it_is_deleted() {
+        let _ = Rerun::new(test_path!(
+            activate_refuses_a_state_file_from_0_2_until_it_is_deleted
+        ))
+        .in_user_mount_ns()
+        .run(|| {
+            let volume = ScratchTmpfs::new("");
+            let dir = tempfile::tempdir().unwrap();
+            let config = config_for(dir.path(), volume.path());
+            write_state_from_0_2(volume.path());
+            let output = nails(&config, &["activate", "-y", "--overlay-only", "--json"]);
+            assert_eq!(output.status.code(), Some(6), "{output:?}");
+            let value = last_json(&output);
+            assert_eq!(value["error"]["code"], "invalid_state", "{value}");
+
+            std::fs::remove_file(volume.path().join("state.json")).unwrap();
+            let output = nails(&config, &["activate", "-y", "--overlay-only", "--json"]);
+            let value = last_json(&output);
+            assert_ne!(value["error"]["code"], "invalid_state", "{value}");
+            assert_ne!(output.status.code(), Some(6), "{output:?}");
         });
     }
 }

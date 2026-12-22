@@ -725,6 +725,12 @@ jobs:
       - name: Check the documentation
         run: nix shell --inputs-from . nixpkgs#lychee --command ./scripts/docs-check.sh
 
+      # Every security claim of the docs names the test that proves it
+      # (docs/claims.toml, ci/claims.py). The ci/tests suite runs the same
+      # check, so a renamed test fails the rust or lint-misc job as well.
+      - name: Check the claims register
+        run: python3 -m ci.claims
+
   # The release SBOM and VEX document, written and checked by the workflow
   # release.yml calls, but never attested. An SBOM that actions/attest would
   # refuse fails here, on main or on the pull request, instead of in a

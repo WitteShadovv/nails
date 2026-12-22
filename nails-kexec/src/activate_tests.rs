@@ -1233,3 +1233,44 @@ fn a_waiting_offline_update_is_seen_by_its_link_and_a_bad_root_refuses() {
     assert_eq!(refusal.id, "unreadable");
     assert!(!UPDATE_NOTE.to_lowercase().contains("other system"));
 }
+
+/// Real mounts in a user and mount namespace (the kernel lane).
+mod kernel_tests {
+    use super::*;
+    use nails_core::test_support::{Rerun, ScratchTmpfs};
+
+    #[test]
+    fn a_volume_mounted_read_only_refuses_the_entry_at_its_attempt() {
+        let _ = Rerun::new(nails_core::test_path!(
+            a_volume_mounted_read_only_refuses_the_entry_at_its_attempt
+        ))
+        .in_user_mount_ns()
+        .run(|| {
+            let volume = ScratchTmpfs::new("");
+            let key = journal::Key {
+                running: "6.12.41".into(),
+                entered: "6.18.2".into(),
+                firmware: "1.31.0".into(),
+            };
+            // Writable, the attempt is taken.
+            let root = File::open(volume.path()).expect("open the volume");
+            write_attempt(root.as_fd(), &key).expect("a writable volume takes the attempt");
+            drop(root);
+            nix::mount::mount(
+                None::<&str>,
+                volume.path(),
+                None::<&str>,
+                nix::mount::MsFlags::MS_REMOUNT | nix::mount::MsFlags::MS_RDONLY,
+                None::<&str>,
+            )
+            .expect("remount the volume read-only");
+            let root = File::open(volume.path()).expect("open the volume");
+            let refusal = write_attempt(root.as_fd(), &key).unwrap_err();
+            assert_eq!(refusal.id, "unreadable", "{}", refusal.text);
+            assert!(refusal.text.contains("entry journal"), "{}", refusal.text);
+            // Nothing was added to the journal.
+            let (past, _) = journal::read(root.as_fd()).expect("read the journal");
+            assert_eq!(past.matches("attempted").count(), 1, "{past}");
+        });
+    }
+}

@@ -240,6 +240,24 @@ owes one.
 - **VM:** the suites in `nix/e2e-tests`, as its README describes. When a captured
   format changes, refresh the fixture as the fixture README says.
 
+## The claims register
+
+`docs/claims.toml` ties each security claim of the docs to the test that
+proves it. A sentence of the threat model, the kexec preview, the README,
+`SECURITY.md` or the security validation page that says the code enforces,
+detects, refuses, prevents or guarantees something, fails closed or never
+writes, reads, mounts, opens, leaves or reaches something needs a row there:
+an exact piece of the sentence, the kind of proof (a Rust or Python test, a
+VM test, a kexec or distribution cell, the forensic oracle, a CI job, or a
+documented step on real hardware) and its name. A sentence that states a
+limit is registered as `residual`, one that nothing proves yet as `unproven`,
+and the number of those is pinned in `ci/claims.py`. `just claims-check`
+fails when a claim sentence has no row, a row's text is gone from its doc, or
+a row names a proof that does not exist; the `docs-check` job and the
+`ci/tests` suite run it. `python3 -m ci.claims --sentences` lists the claim
+sentences it finds. A new claim brings its row, and a renamed test its
+updated row.
+
 ## Mutation testing
 
 cargo-mutants changes the code one spot at a time and runs the tests again: a
