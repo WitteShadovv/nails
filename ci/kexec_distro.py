@@ -645,6 +645,12 @@ class CellFailed(Exception):
     """The cell failed, and why."""
 
 
+#: Terminal control sequences: CSI, OSC and two-byte escapes.
+ESCAPES = re.compile(
+    r"\x1b(\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(\x07|\x1b\\)|.)"
+)
+
+
 def probe_results(lines: list[str]) -> dict[str, list[str]]:
     """The ``PROBE key=value`` lines from the last ``PROBE begin`` on, by key."""
     begin = max(
@@ -655,6 +661,8 @@ def probe_results(lines: list[str]) -> dict[str, list[str]]:
     if begin is None:
         return found
     for line in lines[begin:]:
+        # systemd's terminal reset can land inside a line on the console.
+        line = ESCAPES.sub("", line)
         match = re.search(r"PROBE ([a-z-]+)(?:=(.*))?$", line)
         if match:
             found.setdefault(match.group(1), []).append((match.group(2) or "").strip())
