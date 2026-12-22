@@ -186,6 +186,9 @@ pub enum Op {
     KexecStatus,
     /// `nails-kexec init --clone`, the password given on its input.
     KexecClone(KexecCloneArgs),
+    /// The swap check `init --clone` makes before it asks for a password:
+    /// the window takes no password while it fails.
+    KexecSwapCheck,
 }
 
 impl Op {
@@ -222,6 +225,7 @@ impl Op {
             Op::KexecInit(_) => "kexec_init",
             Op::KexecStatus => "kexec_status",
             Op::KexecClone(_) => "kexec_clone",
+            Op::KexecSwapCheck => "kexec_swap_check",
         }
     }
 
@@ -402,6 +406,7 @@ pub fn validate(op: &Op) -> Result<(), String> {
         Op::Status
         | Op::KexecCancel
         | Op::KexecStatus
+        | Op::KexecSwapCheck
         | Op::ConfigPath
         | Op::ConfigValidate
         | Op::DeactivatePlan(_)

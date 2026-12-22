@@ -1011,13 +1011,12 @@ impl i_slint_core::platform::Platform for Backend {
         crate::wasm_input_helper::set_clipboard_text(text.into(), clipboard);
     }
 
+    // NAILS: the window never writes a clipboard. A copy or a mouse
+    // selection in a password field would put the clear text on the
+    // clipboard or the PRIMARY selection, where a clipboard manager may keep
+    // it on the decoy's disk. Paste still works.
     #[cfg(not(target_arch = "wasm32"))]
-    fn set_clipboard_text(&self, text: &str, clipboard: i_slint_core::platform::Clipboard) {
-        let mut pair = self.shared_data.clipboard.borrow_mut();
-        if let Some(clipboard) = clipboard::select_clipboard(&mut pair, clipboard) {
-            clipboard.set_contents(text.into()).ok();
-        }
-    }
+    fn set_clipboard_text(&self, _text: &str, _clipboard: i_slint_core::platform::Clipboard) {}
 
     #[cfg(target_arch = "wasm32")]
     fn clipboard_text(&self, clipboard: i_slint_core::platform::Clipboard) -> Option<String> {

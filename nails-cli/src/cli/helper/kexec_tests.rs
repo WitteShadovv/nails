@@ -421,7 +421,7 @@ fn a_clone_takes_each_folder_after_its_own_with() {
             "/var/lib/sss"
         ]
     );
-    assert_eq!(clone_input("pw"), b"pw\npw\n");
+    assert_eq!(clone_input(b"pw"), b"pw\npw\n");
 }
 
 /// The clone reads the password twice from its input, which then ends; the
@@ -436,7 +436,8 @@ fn the_password_reaches_the_clone_on_its_input_and_nowhere_else() {
     );
     let (data, events) = within(move || {
         let mut kept = Kept::default();
-        let data = match run_with_input(stand_in(&script), clone_input("s3cret"), &mut kept, None) {
+        let input = Wiped(clone_input(b"s3cret"));
+        let data = match run_with_input(stand_in(&script), input, &mut kept, None) {
             Ok(Planned::Ended(data)) => data,
             _ => panic!("asked"),
         };
@@ -450,6 +451,14 @@ fn the_password_reaches_the_clone_on_its_input_and_nowhere_else() {
     );
     assert!(data.lines.iter().all(|line| !line.contains("s3cret")));
     assert!(format!("{events:?}").find("s3cret").is_none());
+}
+
+/// Wiped bytes are zeros once wiped, which their drop does.
+#[test]
+fn wiped_bytes_are_zero_once_wiped() {
+    let mut wiped = Wiped(b"s3cret".to_vec());
+    wiped.wipe();
+    assert_eq!(wiped.0, [0; 6]);
 }
 
 /// The guard: every test in these files that starts a process does it

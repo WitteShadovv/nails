@@ -830,3 +830,11 @@ pub fn kexec_clone_consequence(with: &[String]) -> String {
          preview's guide: read it first."
     )
 }
+
+/// While the swap check runs, or before it answered.
+pub const KEXEC_SWAP_CHECKING: &str = "Checking for swap on a disk before a password is taken";
+/// The swap check refused.
+pub const KEXEC_SWAP_REFUSED: &str = "Swap on a disk could keep the password on this computer's \
+     disk, so the window takes none. Turn the swap off, then open this page again.";
+/// The group of the swap check's refusal.
+pub const GROUP_KEXEC_SWAP: &str = "Swap";

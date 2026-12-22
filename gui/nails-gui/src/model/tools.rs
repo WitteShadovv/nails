@@ -327,7 +327,12 @@ impl Model {
                 Some(Ask::KexecStatus),
             ),
             ToolKind::KexecInit => (Tool::KexecInit(kexec_init::KexecInit::default()), None),
-            ToolKind::KexecClone => (Tool::KexecClone(kexec_clone::KexecClone::default()), None),
+            // The swap check comes first: no password field shows while it
+            // fails, as the program asks for none then.
+            ToolKind::KexecClone => (
+                Tool::KexecClone(kexec_clone::KexecClone::default()),
+                Some(Ask::KexecSwapCheck),
+            ),
         };
         self.tool = Some(tool);
         first
@@ -636,7 +641,9 @@ impl Model {
             Kind::Verify | Kind::Rehearse => self.tool.is_some(),
             Kind::KexecCancel | Kind::KexecStatus => matches!(self.tool, Some(Tool::Kexec(_))),
             Kind::KexecInit => matches!(self.tool, Some(Tool::KexecInit(_))),
-            Kind::KexecClone => matches!(self.tool, Some(Tool::KexecClone(_))),
+            Kind::KexecClone | Kind::KexecSwapCheck => {
+                matches!(self.tool, Some(Tool::KexecClone(_)))
+            }
             // The settings the session reads for its Emergency control are
             // no answer of another tool's.
             Kind::Config => matches!(self.tool, Some(Tool::Settings(_))),
@@ -670,7 +677,12 @@ impl Model {
                 }
             }
             Some(Tool::KexecInit(init)) => init.answered(answer),
-            Some(Tool::KexecClone(clone)) => clone.answered(answer),
+            Some(Tool::KexecClone(clone)) => {
+                if kind == Kind::KexecSwapCheck {
+                    return clone.swap_answered(answer).into_iter().collect();
+                }
+                clone.answered(answer);
+            }
             Some(Tool::Settings(settings)) => return settings.answered(kind, answer),
             // The options ask the engine nothing.
             Some(Tool::Options(_)) | None => {}

@@ -80,3 +80,4 @@
 "/opt"
 "/usr/local"
 "/var/lib/sss"
+"kexec_swap_check"

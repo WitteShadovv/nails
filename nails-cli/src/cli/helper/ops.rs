@@ -202,7 +202,8 @@ impl Dispatch for Engine<'_> {
             Op::KexecCancel => self.kexec_cancel(events),
             Op::KexecInit(args) => self.kexec_init(&args, events),
             Op::KexecStatus => self.kexec_status(events),
-            Op::KexecClone(args) => self.kexec_clone(&args, events),
+            Op::KexecClone(args) => self.kexec_clone(args, events),
+            Op::KexecSwapCheck => self.kexec_swap_check(),
             Op::Hello(_) => Answer::Refused(ProtocolError {
                 code: ErrorCode::Handshake,
                 message: "the hello was already given".to_string(),
@@ -218,6 +219,7 @@ const KEXEC_CANCEL: &str = "kexec_cancel";
 const KEXEC_INIT: &str = "kexec_init";
 const KEXEC_STATUS: &str = "kexec_status";
 const KEXEC_CLONE: &str = "kexec_clone";
+const KEXEC_SWAP_CHECK: &str = "kexec_swap_check";
 
 impl Engine<'_> {
     /// The program beside the engine, refused in a helper pkexec started:
@@ -315,14 +317,53 @@ impl Engine<'_> {
 }
 
 impl Engine<'_> {
+    /// The swap check `init --clone` makes before it asks for the password,
+    /// the same check: the window shows no password field while it fails.
+    fn kexec_swap_check(&self) -> Answer {
+        use nails_core::preflight::{PreFlightCheck, SwapCheck};
+        if self.env.pkexec_uid.is_some() {
+            let body = ErrorBody::new(
+                KEXEC_SWAP_CHECK,
+                "the kexec entry starts only from the decoy",
+            );
+            return Answer::result(
+                ExitStatus::Unsupported,
+                &error_envelope(KEXEC_SWAP_CHECK, body),
+            );
+        }
+        let (code, lines) = match SwapCheck.run(&nails_core::RealFilesystem) {
+            Ok(result) if !result.is_fail() => (Some(0), vec![result.message().to_string()]),
+            Ok(result) => {
+                let mut lines = vec![format!("swap: refused: {}", result.message())];
+                lines.extend(result.remediation().map(str::to_string));
+                (Some(1), lines)
+            }
+            Err(e) => (
+                Some(1),
+                vec![format!("swap: refused: the check did not run: {e}")],
+            ),
+        };
+        kexec_answer(
+            KEXEC_SWAP_CHECK,
+            nails_api::protocol::KexecRunData { lines, code },
+        )
+    }
+
     /// `nails-kexec init --clone`, the password on its input. Refused where
     /// it would replace the engine, as `init` is; a hang-up stops it and
     /// everything it started.
     fn kexec_clone(
         &self,
-        args: &nails_api::protocol::KexecCloneArgs,
+        args: nails_api::protocol::KexecCloneArgs,
         mut events: EventOut,
     ) -> Answer {
+        let nails_api::protocol::KexecCloneArgs { with, password } = args;
+        // The password goes into the program's input now, and this copy of
+        // it is wiped at once, whatever happens next.
+        let input = {
+            let password = kexec::Wiped(password.into_bytes());
+            kexec::Wiped(kexec::clone_input(&password.0))
+        };
         let program = match self.kexec_program(KEXEC_CLONE) {
             Ok(program) => program,
             Err(answer) => return answer,
@@ -336,9 +377,7 @@ impl Engine<'_> {
             .pipe
             .as_ref()
             .and_then(|pipe| super::hangup::HangupWatch::start(pipe, token.clone()));
-        let (line, _running_from) =
-            kexec::command(program, &kexec::clone_args(&args.with)).into_parts();
-        let input = kexec::clone_input(&args.password);
+        let (line, _running_from) = kexec::command(program, &kexec::clone_args(&with)).into_parts();
         let text = match kexec::run_with_input(line, input, &mut events, Some(&token)) {
             Ok(kexec::Planned::Ended(data)) => return kexec_answer(KEXEC_CLONE, data),
             Ok(kexec::Planned::Asked(_)) => {
