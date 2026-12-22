@@ -7,10 +7,10 @@
 //! and every table read carries `DM_SECURE_DATA_FLAG`, so the kernel wipes
 //! its copies of a key, and the request buffer is zeroed when it is dropped.
 
-use crate::invalid;
 use crate::sys::{DM_HEADER, DmBuf};
 pub use crate::sys::{Secret, open_control as open};
 use crate::sysfs::DevNum;
+use crate::{invalid, refuse};
 use std::io;
 
 /// `DM_LIST_DEVICES_CMD`.
@@ -60,9 +60,10 @@ pub trait Control {
 /// A request naming the device `name`.
 fn named(name: &str, flags: u32) -> io::Result<Box<DmBuf>> {
     let bytes = name.as_bytes();
-    if bytes.is_empty() || bytes.len() >= 128 || bytes.contains(&0) || bytes.contains(&b'/') {
-        return Err(invalid(format!("device-mapper name {name:?}")));
-    }
+    refuse(
+        bytes.is_empty() || bytes.len() >= 128 || bytes.contains(&0) || bytes.contains(&b'/'),
+        format!("device-mapper name {name:?}"),
+    )?;
     let mut buf = DmBuf::new();
     buf.header.flags = flags;
     put(&mut buf.header.name, 0, bytes)?;
@@ -103,9 +104,7 @@ fn offset(bytes: [u8; 4]) -> io::Result<usize> {
 /// The data of a reply, as far as its header says it reaches: refused when
 /// it did not fit its buffer or reaches outside it.
 fn reply_data(buf: &DmBuf) -> io::Result<&[u8]> {
-    if buf.header.flags & BUFFER_FULL_FLAG != 0 {
-        return Err(invalid("a reply that did not fit its buffer"));
-    }
+    refuse(buf.header.flags & BUFFER_FULL_FLAG != 0, "a reply that did not fit its buffer")?;
     let end = usize::try_from(buf.header.data_size).map_err(invalid)?;
     let start = usize::try_from(buf.header.data_start).map_err(invalid)?;
     let data = |at: usize| at.checked_sub(DM_HEADER);
@@ -131,9 +130,10 @@ pub fn load(ctl: &impl Control, name: &str, targets: &[DmTarget], ro: bool) -> i
     let mut at = 0usize;
     for target in targets {
         let (kind, params) = (target.kind.as_bytes(), target.params.expose());
-        if kind.is_empty() || kind.len() >= 16 || kind.contains(&0) || params.contains(&0) {
-            return Err(invalid(format!("target {:?}", target.kind)));
-        }
+        refuse(
+            kind.is_empty() || kind.len() >= 16 || kind.contains(&0) || params.contains(&0),
+            format!("target {:?}", target.kind),
+        )?;
         let next = (SPEC + params.len() + 1).next_multiple_of(8);
         take(&buf.data, at, next).map_err(|_| invalid("a table larger than a request"))?;
         put(&mut buf.data, at, &target.start.to_ne_bytes())?;
@@ -183,9 +183,7 @@ pub fn parse_table(buf: &DmBuf) -> io::Result<Vec<DmTarget>> {
             params: Secret::new(text(data, at + SPEC)?.to_vec()),
         });
         let next = offset(word(spec, 20)?)?;
-        if next <= at {
-            return Err(invalid("a target that does not lead on"));
-        }
+        refuse(next <= at, "a target that does not lead on")?;
         at = next;
     }
     Ok(targets)
