@@ -26,7 +26,7 @@ fn only_the_pid_1_of_a_ram_disk_with_no_sysroot_runs_the_steps() {
         (Facts { root: None, ..PID1 }, Mode::Refuse),
         (Facts { no_sysroot: false, ..PID1 }, Mode::Refuse),
         (Facts { pid: 2, ..PID1 }, Mode::Refuse),
-        (Facts { pid: 2, shutdown: true, ..PID1 }, Mode::Refuse),
+        (Facts { pid: 2, shutdown: true, ..PID1 }, Mode::Hook(Verb::Other)),
     ];
     for (facts, want) in cases {
         assert_eq!(mode(&facts, &args(&["/init"])), want, "{facts:?}");
@@ -44,24 +44,42 @@ fn pid_1_ignores_the_words_the_kernel_passes_it() {
 }
 
 #[test]
-fn the_hook_starts_on_a_verb_while_pid_1_is_systemd_shutdown_only() {
-    let verbs = [
-        ("poweroff", Verb::PowerOff),
-        ("reboot", Verb::Reboot),
-        ("halt", Verb::Halt),
-        ("kexec", Verb::Kexec),
-    ];
-    for (word, verb) in verbs {
-        assert_eq!(mode(&HOOK, &args(&["hook", word])), Mode::Hook(verb));
-        let session = Facts { shutdown: false, ..HOOK };
-        assert_eq!(mode(&session, &args(&["hook", word])), Mode::Refuse);
-        assert_eq!(mode(&HOOK, &args(&["hook", word, "now"])), Mode::Refuse);
+fn the_hook_starts_only_while_pid_1_is_systemd_shutdown() {
+    let session = Facts { shutdown: false, ..HOOK };
+    for words in [&["hook", "poweroff"][..], &["hook", "reboot"], &["hook", ""], &["hook"], &[]] {
+        assert_eq!(mode(&session, &args(words)), Mode::Refuse, "{words:?}");
     }
-    for words in [&["hook"][..], &[], &["hook", "Poweroff"], &["hook", "suspend"], &["hook", ""]] {
-        assert_eq!(mode(&HOOK, &args(words)), Mode::Refuse, "{words:?}");
+}
+
+#[test]
+fn only_exactly_poweroff_leaves_the_power_off_to_systemd() {
+    assert_eq!(mode(&HOOK, &args(&["hook", "poweroff"])), Mode::Hook(Verb::PowerOff));
+}
+
+/// systemd 262.0 hands its hooks an empty verb: a reboot, a halt, a kexec
+/// and every verb the hook does not know power off, never restart.
+#[test]
+fn every_other_verb_shape_powers_off() {
+    let shapes: [&[&str]; 13] = [
+        &["hook", "reboot"],
+        &["hook", "halt"],
+        &["hook", "kexec"],
+        &["hook", ""],
+        &["hook"],
+        &[],
+        &["hook", "Poweroff"],
+        &["hook", "poweroff "],
+        &["hook", "suspend"],
+        &["hook", "poweroff", "now"],
+        &["hook", "", "poweroff"],
+        &["hook", "reboot", "poweroff"],
+        &["hook", "exit"],
+    ];
+    for words in shapes {
+        assert_eq!(mode(&HOOK, &args(words)), Mode::Hook(Verb::Other), "{words:?}");
     }
     let invalid = vec![OsString::from("hook"), OsString::from_vec(b"poweroff\xff".to_vec())];
-    assert_eq!(mode(&HOOK, &invalid), Mode::Refuse);
+    assert_eq!(mode(&HOOK, &invalid), Mode::Hook(Verb::Other));
 }
 
 #[test]
@@ -80,9 +98,11 @@ const SERVICE: Facts =
 #[test]
 fn the_tripwire_starts_only_on_its_word_as_a_child_of_pid_1() {
     assert_eq!(mode(&SERVICE, &args(&["nails-init", "tripwire"])), Mode::Tripwire);
+    // While PID 1 is systemd-shutdown it is the hook, never the tripwire.
+    let down = Facts { shutdown: true, ..SERVICE };
+    assert_eq!(mode(&down, &args(&["nails-init", "tripwire"])), Mode::Hook(Verb::Other));
     let cases = [
         (Facts { ppid: 2, ..SERVICE }, vec!["nails-init", "tripwire"]),
-        (Facts { shutdown: true, ..SERVICE }, vec!["nails-init", "tripwire"]),
         (Facts { pid: 1, ..SERVICE }, vec!["nails-init", "tripwire"]),
         (Facts { unit: false, ..SERVICE }, vec!["nails-init", "tripwire"]),
         (SERVICE, vec!["nails-init"]),

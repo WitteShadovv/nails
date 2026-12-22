@@ -4,13 +4,13 @@
 //! The power-off hook (invariants 7 and 8). systemd-shutdown runs every executable of
 //! its hook directory with its verb, after it has unmounted and detached
 //! what it could and before it powers off, reboots, halts or kexecs. The
-//! hidden root's hook is nails-init itself, so for every verb but
-//! `poweroff` it syncs and powers off at once: a forced reboot, a halt and
-//! a kexec that fails all end as a power-off does, and never hand the
-//! session's RAM to the decoy's boot. The sync is the one way out's, which
-//! waits at most [`crate::exit::SYNC_WAIT`]: a sync stuck on a dead mount
-//! would hold the hook until systemd-shutdown killed it and went on with
-//! its verb.
+//! hidden root's hook is nails-init itself, so for every verb but exactly
+//! `poweroff`, an empty or missing one included, it syncs and powers off at
+//! once: a forced reboot, a halt and a kexec all end as a power-off does,
+//! and never hand the session's RAM to the decoy's boot. The sync is the
+//! one way out's, which waits at most [`crate::exit::SYNC_WAIT`]: a sync
+//! stuck on a dead mount would hold the hook until systemd-shutdown killed
+//! it and went on with its verb.
 //!
 //! Before the switch nails-init compares the hidden root's `nails-init`,
 //! which the tripwire runs, and the hook the configuration names with

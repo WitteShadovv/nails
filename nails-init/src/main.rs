@@ -7,11 +7,12 @@
 //! the panic hook and runs the steps, the command line first, then the
 //! configuration and the image's age by the hardware clock, and every step
 //! that fails powers off. As systemd-shutdown's hook it powers off for
-//! every verb but `poweroff`. As the tripwire, a service of the hidden
-//! session, it watches the hidden disk's counters and powers off on an
-//! alarm (the `nails-tripwire` crate). Started any other way it prints one line and
-//! exits with status 2; a process that fakes the guard's facts inside
-//! namespaces of its own starts it only there (`guard.rs`).
+//! every verb but exactly `poweroff`, an empty or missing one included. As
+//! the tripwire, a service of the hidden session, it watches the hidden
+//! disk's counters and powers off on an alarm (the `nails-tripwire` crate).
+//! Started any other way it prints one line and exits with status 2; a
+//! process that fakes the guard's facts inside namespaces of its own starts
+//! it only there (`guard.rs`).
 //!
 //! This file is the kernel's side of the seam: [`Real`] makes each act on a
 //! device or on the kernel's state that the library decides. The library
@@ -94,10 +95,13 @@ impl Kernel for Real {
     }
 
     fn halt(&self) -> ! {
-        match rustix::system::reboot(RebootCommand::PowerOff) {
-            // reboot(2) returns only when it failed: wait for the power
-            // button, never for the decoy.
-            Ok(()) | Err(_) => {}
+        // reboot(2) returns only when it failed: halt, which never
+        // restarts either, then wait for the power button, never for the
+        // decoy.
+        for command in [RebootCommand::PowerOff, RebootCommand::Halt] {
+            match rustix::system::reboot(command) {
+                Ok(()) | Err(_) => {}
+            }
         }
         loop {
             std::thread::park();
