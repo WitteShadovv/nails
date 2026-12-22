@@ -95,7 +95,7 @@ pub const SOLID_LUKS_MD5: [u8; 16] = [
     0x1c, 0x72, 0x08, 0x7d, 0xc1, 0x21, 0x6c, 0x1a, 0xc8, 0x0a, 0x98, 0xa5, 0xb0, 0x76, 0x2b, 0x58,
 ];
 /// `AUTOFS_SUPER_MAGIC`.
-const AUTOFS: i64 = 0x0187;
+const AUTOFS: rustix::fs::FsWord = 0x0187;
 /// The largest keyring file read.
 const KEYRING_MAX: u64 = 64 << 20;
 
@@ -602,7 +602,7 @@ fn saved_in(home: &Path) -> Result<Vec<PathBuf>, Refusal> {
         _ => return Ok(Vec::new()),
     }
     let fs = rustix::fs::fstatfs(&fd).map_err(io::Error::from).map_err(&refuse)?;
-    if i64::from(fs.f_type) == AUTOFS {
+    if fs.f_type == AUTOFS {
         let text = format!(
             "{} is an automount that is not mounted, so its keyrings cannot be read without \
              mounting it; log in as its user once before, then try again",
