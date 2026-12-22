@@ -134,7 +134,10 @@ judges them as the mute would leave them, names a running abrt without stopping
 it, and names a crypt layer whose key is in the kernel keyring without
 refreshing it (the stack, disk and kernel checks are then not made). It does
 make the trial load and its unload, as `activate` does, with a RAM disk that
-holds no key. A pass is no promise: `activate` checks again, and what changes in
+holds no key, but only when no check before it refused, and with Ctrl-C read
+between the steps so the load never stays without its unload. It reads the
+entry journal on the volume and does not write the attempt's line: a volume
+mounted read-only is refused instead. A pass is no promise: `activate` checks again, and what changes in
 between (a stick plugged in, a shutdown blocker) still refuses there.
 
 ## How the entry ends

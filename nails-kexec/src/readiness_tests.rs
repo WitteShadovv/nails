@@ -169,3 +169,40 @@ fn the_crash_stores_are_judged_as_the_mute_leaves_them() {
     let oops = as_muted(store(None, None), "128".into());
     assert_eq!(crashlog::judge(&oops).map_err(|r| r.id), Err("crash-collector"));
 }
+
+#[test]
+fn the_trial_load_runs_only_on_a_clean_report() {
+    let mut clean = Report::default();
+    clean.ready("clock", "reads");
+    clean.warn("crash-reporter", "abrt runs");
+    let mut loads = 0;
+    trial(&mut clean, || {
+        loads += 1;
+        Ok(())
+    })
+    .expect("loaded");
+    assert_eq!(loads, 1);
+    assert_eq!(clean.0.last().map(|l| (l.mark, l.id.as_str())), Some((Mark::Ready, "kexec-load")));
+    for id in ["kexec-loaded", "kexec-limit"] {
+        let mut refused = Report::default();
+        refused.refused(&Refusal::new(id, "no"));
+        trial(&mut refused, || panic!("{id}: no trial load after a refusal")).expect("skipped");
+        let last = refused.0.last().map(|l| (l.mark, l.id.as_str()));
+        assert_eq!(last, Some((Mark::Skipped, "kexec-load")));
+    }
+    let mut skipped = Report::default();
+    skipped.skipped("stack", "init-missing");
+    trial(&mut skipped, || panic!("no trial load after a skip")).expect("skipped");
+    let mut failing = Report::default();
+    let refused = trial(&mut failing, || Err(Refusal::new("kexec-load", "refused")));
+    assert_eq!(refused.map_err(|r| r.id), Err("kexec-load"));
+}
+
+#[test]
+fn a_read_only_mount_is_told_apart() {
+    use rustix::fs::StatVfsMountFlags as F;
+    assert!(read_only(F::RDONLY));
+    assert!(read_only(F::RDONLY | F::NOSUID));
+    assert!(!read_only(F::NOSUID));
+    assert!(!read_only(F::empty()));
+}
