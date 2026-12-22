@@ -14,6 +14,9 @@
 //! read leaves the mode untold, and so does a copy that is not there where
 //! the guard runs from the runtime copy, as the session's unit runs it: the
 //! guard then does what both modes do ([`sleep_guard::run_untold_guard`]).
+//! In a session the guard is supervised: restarted whenever it ends, with a
+//! watchdog, and powered off when it cannot be restored
+//! ([`sleep_guard::supervision`]).
 
 use std::path::{Path, PathBuf};
 
@@ -69,6 +72,81 @@ fn from_runtime_copy(exe: std::io::Result<PathBuf>) -> bool {
     }
 }
 
+/// What a supervised start of the guard goes on to do.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Supervised {
+    /// Guard the session.
+    Run,
+    /// The guard cannot be restored: fail closed.
+    PowerOff,
+}
+
+/// What a start of the guard in a session goes on to do, by what recording
+/// it in the ledger gave: the first start and a restart guard the session,
+/// a restart also alerting the operator that the guard was down; a guard
+/// that keeps ending is lost and powers off. A ledger that cannot be written
+/// still guards: the protection matters more than its count.
+fn supervised_start(
+    recorded: std::io::Result<sleep_guard::supervision::Start>,
+    env: &nails_core::RuntimeEnv,
+) -> Supervised {
+    use sleep_guard::supervision::Start;
+    match recorded {
+        Ok(Start::First) => Supervised::Run,
+        Ok(Start::Restarted { before }) => {
+            tracing::warn!(
+                starts_before = before,
+                "The sleep guard had stopped and was started again"
+            );
+            let env = env.clone();
+            // The alert starts a program of the session, which may wait on
+            // its storage: never in the guard's way.
+            let _ = std::thread::Builder::new()
+                .name("restart-alert".to_string())
+                .spawn(move || {
+                    if let Err(e) =
+                        nails_core::notification::send_immediate(&restarted_alert(), &env)
+                    {
+                        tracing::warn!(error = %e, "Could not deliver the restart alert");
+                    }
+                });
+            Supervised::Run
+        }
+        Ok(Start::Lost { before }) => {
+            tracing::warn!(
+                starts_before = before,
+                "The sleep guard keeps stopping and cannot be restored; powering off"
+            );
+            Supervised::PowerOff
+        }
+        Err(e) => {
+            tracing::warn!(error = %e, "Could not record the sleep guard's start");
+            Supervised::Run
+        }
+    }
+}
+
+/// The alert for a guard started again: neutral, as every alert.
+fn restarted_alert() -> nails_core::notification::Notification {
+    nails_core::notification::Notification {
+        title: "Sleep protection restarted".to_string(),
+        body: "Sleep protection stopped for a moment and is back on. Do not suspend \
+               this machine."
+            .to_string(),
+        urgency: "critical".to_string(),
+        icon: Some("dialog-warning".to_string()),
+        created_at: nails_core::time::Timestamp::now().to_rfc3339(),
+    }
+}
+
+/// The time now in Unix seconds; 0 where the clock is before 1970.
+fn unix_now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
 /// Execute the sleep guard.
 ///
 /// Reads the mirrored configuration from the `/run` copy, then holds the logind
@@ -79,25 +157,58 @@ fn from_runtime_copy(exe: std::io::Result<PathBuf>) -> bool {
 /// not there in a session, it holds `block`'s inhibitors, and powers the
 /// machine off if a sleep starts anyway, as `teardown` does.
 ///
-/// Always exits [`ExitStatus::Ok`]: like the backend watcher, this is a
-/// best-effort safety net, so a missing copy or an unreachable bus is a logged
-/// no-op rather than an error dialog.
+/// Always exits [`ExitStatus::Ok`]. In a session its unit starts it again
+/// whenever it ends, and each start is recorded
+/// ([`sleep_guard::supervision`]): a restart is logged, alerted on the
+/// desktop and counted in `status`, and a guard that keeps ending (an
+/// unreachable bus, inhibitors logind refuses) is lost and powers off.
+/// Outside a session a missing copy or an unreachable bus is a logged no-op.
 pub fn execute(
     _settings: &OutputSettings,
     env: &nails_core::RuntimeEnv,
     config_override: Option<&Path>,
 ) -> ExitStatus {
     let filesystem = RealFilesystem;
+    let in_session = from_runtime_copy(std::env::current_exe());
+
+    // In a session the guard is supervised: a frozen guard stops pinging the
+    // watchdog and is restarted, and each start is recorded, so a restart is
+    // told and a guard that cannot be restored powers off.
+    if in_session {
+        sleep_guard::supervision::ping_watchdog();
+        let ledger =
+            sleep_guard::supervision::starts_path(Path::new(runtime_copy::RUNTIME_COPY_DIR));
+        match supervised_start(
+            sleep_guard::supervision::record_start(&ledger, unix_now()),
+            env,
+        ) {
+            Supervised::Run => {}
+            Supervised::PowerOff => {
+                super::emergency::run_hot_path_with(
+                    nails_teardown::whole_root::emergency::Finish::Poweroff,
+                );
+                return ExitStatus::Ok;
+            }
+        }
+    }
 
     // Prefer the configuration mirrored into the runtime copy; the real config
     // file lives on the hidden volume, which a teardown may be racing against.
     let guarding = guarding(
         runtime_copy::read_config_copy(&filesystem),
-        from_runtime_copy(std::env::current_exe()),
+        in_session,
         || super::load_config_or_defaults(config_override).into_config(),
     );
     match &guarding {
         Guarding::Mode(mode) if !mode.runs_guard() => {
+            if in_session {
+                // The unit restarts a guard that ends, and one that keeps
+                // ending powers off: one with nothing to guard waits instead.
+                tracing::debug!("Sleep policy runs no guard; waiting");
+                loop {
+                    std::thread::park();
+                }
+            }
             tracing::debug!("Sleep policy runs no guard; exiting");
             return ExitStatus::Ok;
         }
@@ -119,7 +230,6 @@ pub fn execute(
 
     tracing::info!(?guarding, ?lid, "Sleep guard started");
 
-    let _ = env;
     let on_prepare_for_sleep = || {
         tracing::warn!("The host is about to sleep; powering off instead");
         super::emergency::run_hot_path_with(
@@ -203,6 +313,43 @@ mod tests {
     #[test]
     fn a_copy_that_is_not_there_in_a_session_leaves_the_mode_untold() {
         names_the_copy(guarding(Ok(None), true, || panic!("not the defaults")));
+    }
+
+    fn env() -> nails_core::RuntimeEnv {
+        nails_core::RuntimeEnv::default()
+    }
+
+    /// The first start and a restart guard the session; a lost guard powers
+    /// off; a ledger that cannot be written still guards.
+    #[test]
+    fn a_supervised_start_guards_unless_the_guard_is_lost() {
+        use sleep_guard::supervision::Start;
+        assert_eq!(supervised_start(Ok(Start::First), &env()), Supervised::Run);
+        assert_eq!(
+            supervised_start(Ok(Start::Restarted { before: 1 }), &env()),
+            Supervised::Run
+        );
+        assert_eq!(
+            supervised_start(Ok(Start::Lost { before: 5 }), &env()),
+            Supervised::PowerOff
+        );
+        assert_eq!(
+            supervised_start(
+                Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied)),
+                &env()
+            ),
+            Supervised::Run
+        );
+    }
+
+    /// The restart alert names nothing about the tool or the session.
+    #[test]
+    fn the_restart_alert_is_neutral() {
+        let alert = restarted_alert();
+        let text = format!("{} {}", alert.title, alert.body).to_lowercase();
+        for word in ["nails", "hidden", "decoy", "emergency", "overlay", "guard"] {
+            assert!(!text.contains(word), "{word}: {text}");
+        }
     }
 
     /// The guard runs from the runtime copy where its binary is in the

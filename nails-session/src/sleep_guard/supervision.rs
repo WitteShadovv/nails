@@ -1,0 +1,273 @@
+// SPDX-FileCopyrightText: 2025-2026 WitteShadovv
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! Supervision of the sleep guard: it may not stop working unseen.
+//!
+//! The guard's unit restarts it whenever it ends (`Restart=always`) and
+//! never stops trying on its own (`StartLimitIntervalSec=0`), and a systemd
+//! watchdog kills and restarts a guard that is frozen ([`ping_watchdog`]).
+//! Each start of the guard in a session is recorded in a ledger in the
+//! runtime directory on `/run`, one line of Unix seconds per start
+//! ([`record_start`]), which [`judge`] reads:
+//!
+//! - the first start is the session's own;
+//! - every later one is a restart: the guard was down for a moment, and says
+//!   so (a desktop alert, and `status` shows how many);
+//! - more than [`RESTART_LIMIT`] starts within [`RESTART_WINDOW_SECS`] mean
+//!   the guard cannot be restored: it fails closed and powers off, as the
+//!   watcher and the guard do where they cannot run in their domain.
+//!
+//! A ledger that cannot be read or written does not stop the guard: the
+//! guard's protection matters more than its count.
+
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+/// The ledger's file name in the runtime directory. Neutral.
+pub const STARTS_NAME: &str = "power-starts";
+
+/// The window in which starts count towards [`RESTART_LIMIT`].
+pub const RESTART_WINDOW_SECS: u64 = 60;
+
+/// The most starts within [`RESTART_WINDOW_SECS`] before the guard counts
+/// as lost.
+pub const RESTART_LIMIT: usize = 5;
+
+/// What one start of the guard is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Start {
+    /// The session's first start of the guard.
+    First,
+    /// A start again after the guard ended: `before` starts came before it.
+    Restarted {
+        /// The starts before this one.
+        before: usize,
+    },
+    /// Too many starts too fast: the guard cannot be restored.
+    Lost {
+        /// The starts before this one.
+        before: usize,
+    },
+}
+
+/// The ledger in `runtime_dir`.
+pub fn starts_path(runtime_dir: &Path) -> PathBuf {
+    runtime_dir.join(STARTS_NAME)
+}
+
+/// The start times in a ledger's text; a line that is no number is skipped.
+pub fn parse(text: &str) -> Vec<u64> {
+    text.lines()
+        .filter_map(|line| line.trim().parse().ok())
+        .collect()
+}
+
+/// What a start at `now` is, after the starts `previous`.
+pub fn judge(previous: &[u64], now: u64) -> Start {
+    if previous.is_empty() {
+        return Start::First;
+    }
+    let before = previous.len();
+    let recent = previous
+        .iter()
+        .filter(|&&at| now.saturating_sub(at) < RESTART_WINDOW_SECS)
+        .count()
+        + 1;
+    if recent > RESTART_LIMIT {
+        Start::Lost { before }
+    } else {
+        Start::Restarted { before }
+    }
+}
+
+/// Record a start at `now` in the ledger at `path` and say what it is. A
+/// ledger that is not there yet is empty; the file is made private (0600).
+pub fn record_start(path: &Path, now: u64) -> io::Result<Start> {
+    use std::os::unix::fs::OpenOptionsExt;
+    let previous = match std::fs::read_to_string(path) {
+        Ok(text) => parse(&text),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Vec::new(),
+        Err(e) => return Err(e),
+    };
+    let start = judge(&previous, now);
+    let mut file = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .mode(0o600)
+        .open(path)?;
+    file.write_all(format!("{now}\n").as_bytes())?;
+    Ok(start)
+}
+
+/// How many times the guard was restarted in this session, by the ledger in
+/// `runtime_dir`: `None` where there is no ledger or it cannot be read.
+pub fn restarts(runtime_dir: &Path) -> Option<usize> {
+    let text = std::fs::read_to_string(starts_path(runtime_dir)).ok()?;
+    Some(parse(&text).len().saturating_sub(1))
+}
+
+/// How often to ping the watchdog for the `WATCHDOG_USEC` and `WATCHDOG_PID`
+/// systemd gives this process `pid`: half its timeout, or `None` where no
+/// watchdog is asked for this process.
+pub fn watchdog_interval(
+    usec: Option<&str>,
+    watchdog_pid: Option<&str>,
+    pid: u32,
+) -> Option<Duration> {
+    if let Some(watchdog_pid) = watchdog_pid
+        && watchdog_pid.trim().parse::<u32>().ok() != Some(pid)
+    {
+        return None;
+    }
+    let usec: u64 = usec?.trim().parse().ok().filter(|&usec| usec > 0)?;
+    Some(Duration::from_micros(usec / 2).max(Duration::from_millis(100)))
+}
+
+/// Ping the systemd watchdog of this process from a thread of its own, for
+/// as long as the process runs, where its unit asks for one (`WatchdogSec=`).
+/// A guard that is frozen (stopped, or wedged as a whole) stops pinging, and
+/// systemd kills it and starts it again.
+pub fn ping_watchdog() {
+    let usec = std::env::var("WATCHDOG_USEC").ok();
+    let pid = std::env::var("WATCHDOG_PID").ok();
+    let Some(every) = watchdog_interval(usec.as_deref(), pid.as_deref(), std::process::id()) else {
+        return;
+    };
+    let spawned = std::thread::Builder::new()
+        .name("watchdog".to_string())
+        .spawn(move || {
+            loop {
+                let sent = std::env::var_os("NOTIFY_SOCKET")
+                    .ok_or_else(|| io::Error::from(io::ErrorKind::NotFound))
+                    .and_then(|socket| notify(&socket, "WATCHDOG=1"));
+                if let Err(e) = sent {
+                    tracing::warn!(error = %e, "Could not ping the service watchdog");
+                }
+                std::thread::sleep(every);
+            }
+        });
+    if let Err(e) = spawned {
+        tracing::warn!(error = %e, "Could not start the service watchdog thread");
+    }
+}
+
+/// Send `state` to the service manager's notification socket `path`
+/// (`NOTIFY_SOCKET`; a leading `@` names an abstract socket).
+fn notify(path: &std::ffi::OsStr, state: &str) -> io::Result<()> {
+    use std::os::linux::net::SocketAddrExt;
+    use std::os::unix::net::{SocketAddr, UnixDatagram};
+    let bytes = path.as_encoded_bytes();
+    let addr = match bytes.strip_prefix(b"@") {
+        Some(name) => SocketAddr::from_abstract_name(name)?,
+        None => SocketAddr::from_pathname(Path::new(path))?,
+    };
+    let sent = UnixDatagram::unbound()?.send_to_addr(state.as_bytes(), &addr)?;
+    if sent != state.len() {
+        return Err(io::ErrorKind::WriteZero.into());
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_first_start_is_the_sessions_own() {
+        assert_eq!(judge(&[], 1000), Start::First);
+    }
+
+    #[test]
+    fn a_later_start_is_a_restart() {
+        assert_eq!(judge(&[1000], 1002), Start::Restarted { before: 1 });
+        // Old starts never add up to a loss.
+        let spread: Vec<u64> = (0..20).map(|i| i * RESTART_WINDOW_SECS).collect();
+        assert_eq!(
+            judge(&spread, 20 * RESTART_WINDOW_SECS),
+            Start::Restarted { before: 20 }
+        );
+    }
+
+    #[test]
+    fn too_many_starts_too_fast_lose_the_guard() {
+        let starts: Vec<u64> = (0..RESTART_LIMIT as u64).map(|i| 1000 + 2 * i).collect();
+        let now = 1000 + 2 * RESTART_LIMIT as u64;
+        assert_eq!(
+            judge(&starts, now),
+            Start::Lost {
+                before: RESTART_LIMIT
+            }
+        );
+        assert_eq!(
+            judge(&starts[1..], now),
+            Start::Restarted {
+                before: RESTART_LIMIT - 1
+            }
+        );
+    }
+
+    #[test]
+    fn the_ledger_records_each_start_and_counts_the_restarts() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(restarts(dir.path()), None);
+        let path = starts_path(dir.path());
+        assert_eq!(record_start(&path, 1000).unwrap(), Start::First);
+        assert_eq!(restarts(dir.path()), Some(0));
+        assert_eq!(
+            record_start(&path, 1500).unwrap(),
+            Start::Restarted { before: 1 }
+        );
+        assert_eq!(restarts(dir.path()), Some(1));
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(&path).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
+    }
+
+    #[test]
+    fn a_ledger_that_cannot_be_written_is_an_error() {
+        let path = Path::new("/nonexistent-dir-for-test").join(STARTS_NAME);
+        assert!(record_start(&path, 1).is_err());
+    }
+
+    #[test]
+    fn junk_lines_are_skipped() {
+        assert_eq!(parse("1\nx\n 3 \n\n"), [1, 3]);
+    }
+
+    #[test]
+    fn the_watchdog_pings_at_half_its_timeout_for_its_own_process() {
+        assert_eq!(
+            watchdog_interval(Some("30000000"), None, 7),
+            Some(Duration::from_secs(15))
+        );
+        assert_eq!(
+            watchdog_interval(Some("30000000"), Some("7"), 7),
+            Some(Duration::from_secs(15))
+        );
+        assert_eq!(watchdog_interval(Some("30000000"), Some("8"), 7), None);
+        assert_eq!(watchdog_interval(None, None, 7), None);
+        assert_eq!(watchdog_interval(Some("0"), None, 7), None);
+        assert_eq!(watchdog_interval(Some("junk"), None, 7), None);
+        assert_eq!(
+            watchdog_interval(Some("10"), None, 7),
+            Some(Duration::from_millis(100))
+        );
+    }
+
+    #[test]
+    fn the_watchdog_is_notified_over_the_socket() {
+        let dir = tempfile::tempdir().unwrap();
+        let socket = dir.path().join("notify");
+        let receiver = std::os::unix::net::UnixDatagram::bind(&socket).unwrap();
+        notify(socket.as_os_str(), "WATCHDOG=1").unwrap();
+        let mut buf = [0u8; 32];
+        let n = receiver.recv(&mut buf).unwrap();
+        assert_eq!(&buf[..n], b"WATCHDOG=1");
+    }
+
+    #[test]
+    fn the_ledger_name_is_neutral() {
+        assert!(!STARTS_NAME.to_ascii_lowercase().contains("nails"));
+    }
+}

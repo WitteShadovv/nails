@@ -497,9 +497,18 @@ impl<F: Filesystem> StatusCommand<F> {
             .canonicalize(hidden_root)
             .unwrap_or_else(|_| hidden_root.clone());
         let hidden_mount = top_mount_at(entries, &resolved);
-        let opsec_reminders = uptime
+        let mut opsec_reminders = uptime
             .map(|u| generate_opsec_reminders(u, self.config.show_opsec_reminders))
             .unwrap_or_default();
+        // A sleep guard that stopped in this session is shown whatever the
+        // reminder setting: a sleep while it was down kept the session in RAM.
+        if view.is_hidden()
+            && let Some(reminder) = guard_restart_reminder(
+                crate::sleep_guard::supervision::restarts(&self.paths.runtime()),
+            )
+        {
+            opsec_reminders.insert(0, reminder);
+        }
         // The decoy's records are read on the decoy alone, as the
         // decoy-persistence check reads them.
         let (persistence, kdump) = if view.is_hidden() {
@@ -574,6 +583,24 @@ impl<F: Filesystem> StatusCommand<F> {
             state: state_file.state,
         })
     }
+}
+
+/// The warning for a sleep guard restarted `restarts` times in this session
+/// (`None` where its record cannot be read): none where it never stopped.
+pub fn guard_restart_reminder(restarts: Option<usize>) -> Option<OpSecReminder> {
+    let restarts = restarts.filter(|&n| n > 0)?;
+    let times = if restarts == 1 {
+        "once".to_string()
+    } else {
+        format!("{restarts} times")
+    };
+    Some(OpSecReminder {
+        severity: ReminderSeverity::Warning,
+        message: format!(
+            "The sleep guard stopped {times} in this session and was started again; \
+             a sleep while it was down would have kept the session in RAM"
+        ),
+    })
 }
 
 /// Why NAILS cannot tell whether the decoy keeps a persistent journal or

@@ -741,3 +741,18 @@ fn a_mount_table_that_cannot_be_read_fails_the_report() {
             .is_ok()
     );
 }
+
+#[test]
+fn a_restarted_sleep_guard_is_a_warning_and_one_that_never_stopped_is_not() {
+    assert_eq!(guard_restart_reminder(None), None);
+    assert_eq!(guard_restart_reminder(Some(0)), None);
+    let once = guard_restart_reminder(Some(1)).unwrap();
+    assert_eq!(once.severity, ReminderSeverity::Warning);
+    assert!(once.message.contains("stopped once"), "{}", once.message);
+    let three = guard_restart_reminder(Some(3)).unwrap();
+    assert!(
+        three.message.contains("stopped 3 times"),
+        "{}",
+        three.message
+    );
+}
