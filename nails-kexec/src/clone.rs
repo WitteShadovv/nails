@@ -1063,11 +1063,13 @@ fn install(root: &Path, origin: &Path, init: &[u8]) -> Result<(), Refusal> {
     copy.link("nails", "usr/local/sbin/nails-kexec").map_err(&write)
 }
 
-/// What `activate` will ask of the copy.
+/// What `activate` will ask of the copy, its kernel's lockdown module
+/// ([`crate::kconfig`]) too.
 fn check(root: &Path, init: &[u8]) -> Result<(), Refusal> {
     let dir = std::fs::File::from(kernel::open_root(root).map_err(refused("clone-check"))?);
     use rustix::fd::AsFd;
-    let (_, start) = kernel::volume_kernel(dir.as_fd(), None)?;
+    let (k, start) = kernel::volume_kernel(dir.as_fd(), None)?;
+    crate::kconfig::check(dir.as_fd(), &k)?;
     crate::activate::check_hook(dir.as_fd(), init, kernel::hook_of(&start))
 }
 
