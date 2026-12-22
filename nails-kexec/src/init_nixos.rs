@@ -378,6 +378,79 @@ pub fn init(origin: &Path, arg: &str) -> Result<(), Refusal> {
     init_with(&System::real(), origin, arg)
 }
 
+/// The volume's space: what is free for this program, and its size, in bytes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Space {
+    /// Free for root.
+    pub free: u64,
+    /// The file system's size.
+    pub total: u64,
+}
+
+/// How `init` reads the space of the volume at a path.
+pub type ReadSpace = dyn Fn(&Path) -> io::Result<Space> + Send + Sync;
+
+/// The least free space `init` starts a build with: a NixOS system with a
+/// desktop takes several gigabytes, and a build that fills the volume
+/// halfway is a bad first hour (U4).
+pub const FLOOR: u64 = 8_000_000_000;
+
+/// Below this much free space, or 1% of the volume, a failed build is read
+/// as a full volume.
+pub const FULL: u64 = 256 << 20;
+
+/// How often the build's progress line comes.
+pub const EVERY: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// `bytes` for a person: megabytes below a gigabyte, else gigabytes with
+/// one decimal (decimal units, as disks are sold).
+pub fn size(bytes: u64) -> String {
+    if bytes < 1_000_000_000 {
+        format!("{} MB", bytes / 1_000_000)
+    } else {
+        let tenths = bytes / 100_000_000;
+        format!("{}.{} GB", tenths / 10, tenths % 10)
+    }
+}
+
+/// Refuse a volume with less than [`FLOOR`] free.
+pub fn enough(space: Space) -> Result<(), Refusal> {
+    if space.free < FLOOR {
+        return Err(Refusal::new(
+            "init-space",
+            format!(
+                "the volume has {} free; a system needs at least {}",
+                size(space.free),
+                size(FLOOR)
+            ),
+        ));
+    }
+    Ok(())
+}
+
+/// Whether `space` reads as a full volume.
+pub fn full(space: Space) -> bool {
+    space.free < FULL || space.free < space.total / 100
+}
+
+/// Until `stop` ends, every `every` say how much the free space read by
+/// `read` fell below `start`. A reading that fails skips that line only:
+/// the line is progress, it decides nothing.
+pub fn progress(
+    stop: &std::sync::mpsc::Receiver<()>,
+    every: std::time::Duration,
+    start: u64,
+    read: impl Fn() -> io::Result<u64>,
+    say: impl Fn(&str),
+) {
+    use std::sync::mpsc::RecvTimeoutError;
+    while let Err(RecvTimeoutError::Timeout) = stop.recv_timeout(every) {
+        if let Ok(now) = read() {
+            say(&format!("  {} so far", size(start.saturating_sub(now))));
+        }
+    }
+}
+
 /// How `init` finds the volume that holds the program at a path.
 pub type FindVolume = dyn Fn(&Path) -> Result<crate::volume::Volume, Refusal>;
 
@@ -395,6 +468,10 @@ pub struct System {
     pub isolate: fn(&mut Command),
     /// Where `nix` is looked up.
     pub path: Option<OsString>,
+    /// The space of the volume at a path.
+    pub space: Box<ReadSpace>,
+    /// How often the build's progress line comes.
+    pub every: std::time::Duration,
 }
 
 impl System {
@@ -407,8 +484,17 @@ impl System {
             crypt_only: Box::new(crypt_only),
             isolate: nails_teardown::noatime::spawn_without_access_times,
             path: std::env::var_os("PATH"),
+            space: Box::new(space),
+            every: EVERY,
         }
     }
+}
+
+/// The space of the file system at `path`, read by statvfs(2).
+fn space(path: &Path) -> io::Result<Space> {
+    let stat = rustix::fs::statvfs(path)?;
+    let free = stat.f_bfree.saturating_mul(stat.f_frsize);
+    Ok(Space { free, total: stat.f_blocks.saturating_mul(stat.f_frsize) })
 }
 
 /// No core file of this process or any child (Nix inherits the limit), no
@@ -458,18 +544,39 @@ fn init_on(root: &Path, origin: &Path, source: &Source, sys: &System) -> Result<
     let init = crate::volume::init_beside(origin)?;
     // Before anything is written or built: init never replaces the engine.
     link_slot(root)?;
+    let unread = |e: io::Error| {
+        Refusal::new("init-space", format!("cannot read the volume's free space: {e}"))
+    };
+    let start = (sys.space)(root).map_err(unread)?;
+    enough(start)?;
     write_wrapper(root, source, &nix)?;
-    say("evaluating the configuration");
+    say("1/3 Checking the configuration");
     let check = nix.command(&nix.eval_args(), path.clone());
     let listed =
         run(check).map_err(|e| Refusal::new("init-option", format!("cannot evaluate: {e}")))?;
     options_on(&listed)?;
-    say("building the system into the volume's store");
+    say(&format!("2/3 Building the system on the volume ({} free)", size(start.free)));
     let build = nix.command(&nix.build_args(), path);
-    let built = run(build).map_err(|e| Refusal::new("init-build", format!("cannot build: {e}")))?;
+    let built = std::thread::scope(|scope| {
+        let (stop, stopped) = std::sync::mpsc::channel::<()>();
+        let (space, every) = (&sys.space, sys.every);
+        let read = move || space(root).map(|now| now.free);
+        scope.spawn(move || progress(&stopped, every, start.free, read, say));
+        let built = run(build);
+        drop(stop);
+        built
+    });
+    let built = built.map_err(|e| match (sys.space)(root) {
+        Ok(now) if full(now) => Refusal::new(
+            "init-space",
+            format!("the volume ran out of space; it had {} free at the start", size(start.free)),
+        ),
+        Ok(_) | Err(_) => Refusal::new("init-build", format!("cannot build: {e}")),
+    })?;
     let top = toplevel(&built)?;
+    say("3/3 Installing the start files");
     install(root, origin, &init, &top)?;
-    say(&format!("done: {top}"));
+    say("Done.");
     Ok(())
 }
 
