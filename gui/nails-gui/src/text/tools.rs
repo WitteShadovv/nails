@@ -711,3 +711,41 @@ pub const KEXEC_SWITCH_OFF_WHAT: &str = "Hold the power button until this comput
 pub const SWITCH_OFF_WORD: &str = "Switch off";
 /// An answer that carried neither a result nor a reason.
 pub const NO_RESULT: &str = "The helper gave no result.";
+/// The row that opens the kexec preview's setup, and its page's title.
+pub const KEXEC_INIT: &str = "Install the Volume's System";
+/// What it does, under its row.
+pub const KEXEC_INIT_ROW: &str = "Install a NixOS configuration's system onto the volume, once, \
+     before the first Enter by Restart (preview).";
+/// What its page says.
+pub const KEXEC_INIT_WHAT: &str = "Runs nails-kexec init from the volume: it builds the \
+     configuration's system into the volume's own Nix store. It can take a long while.";
+/// The action that asks first.
+pub const KEXEC_INIT_ACTION: &str = "Install\u{2026}";
+/// Its question.
+pub const KEXEC_INIT_QUESTION: &str = "Install This System onto the Volume?";
+/// Its button.
+pub const KEXEC_INIT_CONFIRM: &str = "Install";
+/// While it runs.
+pub const KEXEC_INSTALLING: &str = "Building and installing the system";
+/// It ended with code 0.
+pub const KEXEC_INIT_DONE: &str = "The system is installed";
+/// It did not.
+pub const KEXEC_INIT_FAILED: &str = "Not installed";
+/// The field of the configuration.
+pub const FIELD_KEXEC_CONFIGURATION: &str = "NixOS configuration";
+/// The line under it.
+pub const KEXEC_CONFIGURATION_HINT: &str = "The flake's absolute folder, #, and the \
+     configuration's name, as /etc/nixos#hidden";
+/// The line under it when the window would not send it.
+pub const KEXEC_CONFIGURATION_NOT_TAKEN: &str = "Not one the window sends: an absolute folder, \
+     #, and a name of letters, digits, '.', '_' and '-'";
+
+/// What the install of `source` does.
+#[must_use]
+pub fn kexec_init_consequence(source: &str) -> String {
+    format!(
+        "nails-kexec builds the system of {source} into the volume and installs itself there. \
+         Each run adds a generation. What it cannot keep off this computer is listed in the \
+         kexec preview's guide: read it first."
+    )
+}
