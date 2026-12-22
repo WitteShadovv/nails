@@ -248,8 +248,8 @@ in
         {
           # The session's quick endings: `nails-kexec listen` powers off on the
           # chord (Ctrl+Alt+Backspace twice within two seconds) or a lid's
-          # close, and on any error of its own. It writes nothing and prints
-          # nothing. A listener that ends in any way, a failure, a start that
+          # close, and on any error of its own. It writes no file; a device it
+          # cannot read is left out with a line in the session's journal. A listener that ends in any way, a failure, a start that
           # did not happen, a `kill` or a `systemctl stop` alike, powers off
           # (FailureAction and SuccessAction). It has no default dependencies,
           # so an orderly shutdown (logind's own power-off on the same lid's
@@ -269,7 +269,7 @@ in
               ExecStart = lib.mkForce "/usr/local/sbin/nails-kexec listen";
               Restart = lib.mkForce "no";
               StandardOutput = lib.mkForce "null";
-              StandardError = lib.mkForce "null";
+              StandardError = lib.mkForce "journal";
             };
           };
         }
