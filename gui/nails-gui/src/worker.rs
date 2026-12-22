@@ -32,8 +32,8 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use nails_api::Event;
 use nails_api::protocol::{
-    CheckArgs, ConfigShowArgs, Hello, KexecInitArgs, Op, ProtocolError, RehearsePlantArgs,
-    RehearseScanArgs, VerifyArgs,
+    CheckArgs, ConfigShowArgs, Hello, KexecCloneArgs, KexecInitArgs, Op, ProtocolError,
+    RehearsePlantArgs, RehearseScanArgs, VerifyArgs,
 };
 
 use crate::client::{Answer, Client, ClientError, Plan, PlanAnswer, PlanData, Planned};
@@ -70,6 +70,8 @@ pub enum Ask {
     KexecInit(KexecInitArgs),
     /// `nails-kexec status`: the last entry and whether a kernel is loaded.
     KexecStatus,
+    /// `nails-kexec init --clone`: copy the running system onto the volume.
+    KexecClone(KexecCloneArgs),
 }
 
 /// One step of `nails rehearse`, each a request of its own: none of them
@@ -112,6 +114,8 @@ pub enum Kind {
     KexecInit,
     /// [`Ask::KexecStatus`].
     KexecStatus,
+    /// [`Ask::KexecClone`].
+    KexecClone,
     /// [`Ask::Verify`].
     Verify,
     /// [`Ask::Rehearse`].
@@ -416,6 +420,13 @@ fn serve(
         Ask::Verify(args) => call(client, Kind::Verify, Op::Verify(args), planned, report),
         Ask::KexecCancel => call(client, Kind::KexecCancel, Op::KexecCancel, planned, report),
         Ask::KexecStatus => call(client, Kind::KexecStatus, Op::KexecStatus, planned, report),
+        Ask::KexecClone(args) => call(
+            client,
+            Kind::KexecClone,
+            Op::KexecClone(args),
+            planned,
+            report,
+        ),
         Ask::KexecInit(args) => call(
             client,
             Kind::KexecInit,

@@ -367,3 +367,32 @@ pub struct KexecRunData {
     /// Its exit code.
     pub code: Option<i32>,
 }
+
+/// The folders `nails-kexec init --clone --with` may add.
+pub const CLONE_WITH: [&str; 3] = ["/opt", "/usr/local", "/var/lib/sss"];
+
+/// The longest password a clone takes, in bytes (`clone::PASSWORD_MAX`).
+pub const CLONE_PASSWORD_MAX: usize = 512;
+
+/// The arguments of `nails-kexec init --clone`: the folders to add, and the
+/// password the copy's accounts get, which the helper gives the program on
+/// its input when it asks. The password is never printed: this type's
+/// `Debug` leaves it out.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct KexecCloneArgs {
+    /// Each a folder of [`CLONE_WITH`], once.
+    #[serde(default)]
+    pub with: Vec<String>,
+    /// The new password of the copy's accounts.
+    pub password: String,
+}
+
+impl std::fmt::Debug for KexecCloneArgs {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("KexecCloneArgs")
+            .field("with", &self.with)
+            .field("password", &"<not shown>")
+            .finish()
+    }
+}
