@@ -20,6 +20,9 @@ name: CodeQL
 # so the default setup stays off (docs/ci.md, Maintainer settings checklist).
 
 on:
+  # The merge queue of next (docs/ci.md, The merge queue).
+  merge_group:
+    types: [checks_requested]
   pull_request:
     branches: [main, next]
   push:
@@ -31,7 +34,9 @@ on:
 
 permissions: {}
 
-# A new push supersedes a pull request's run; other runs always finish.
+# A new push supersedes a pull request's run; other runs always finish. A
+# merge group's ref is the queue's own branch, so it shares no group with a
+# pull request.
 concurrency:
   group: codeql-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
