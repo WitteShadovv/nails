@@ -249,6 +249,12 @@ let
       config.systemd.shutdown.nails-power-off = lib.mkOverride 0 "/bin/true";
       expected = "systemd.shutdown\nend\n";
     };
+    # Rules of the configuration's own at a higher priority drop the
+    # fence's revocation.
+    udev-rules = {
+      config.services.udev.extraRules = lib.mkOverride 0 "";
+      expected = "services.udev.extraRules\nend\n";
+    };
     # A loader whose switch cannot be read counts as on.
     unreadable-loader = {
       config = {

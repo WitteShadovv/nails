@@ -11,11 +11,14 @@
 //! emergency
 //! status
 //! listen
+//! media
+//! unfence <major>:<minor>:<diskseq>
 //! init <flake directory>#<configuration>
 //! init --clone [--with <directory>]...
 //! ```
 //!
-//! `guard` is the guard's own verb, which `activate` starts.
+//! `guard` is the guard's own verb, which `activate` starts, and `refence`
+//! the session udev's ([`crate::media`]).
 
 use std::ffi::OsString;
 
@@ -39,6 +42,12 @@ pub enum Verb {
     Guard,
     /// Show the last entry and whether a kernel is loaded.
     Status,
+    /// In a session: list the disks ([`crate::media`]).
+    Media,
+    /// In a session: open the disk of this identity.
+    Unfence { identity: String },
+    /// In a session: keep open only what still holds; udev's verb.
+    Refence,
     /// Install a NixOS configuration's system onto the volume
     /// ([`crate::init_nixos`]), from the flake reference given.
     Init { source: String },
@@ -48,7 +57,7 @@ pub enum Verb {
 }
 
 /// The usage line.
-pub const USAGE: &str = "usage: activate [--kernel <release>] | activate --cancel | check | deactivate | emergency | status | listen | init <flake directory>#<configuration> | init --clone [--with <directory>]...";
+pub const USAGE: &str = "usage: activate [--kernel <release>] | activate --cancel | check | deactivate | emergency | status | listen | media | unfence <major>:<minor>:<diskseq> | init <flake directory>#<configuration> | init --clone [--with <directory>]...";
 
 /// The verb the arguments after the program's name ask for, `None` for
 /// any other line.
@@ -76,6 +85,11 @@ pub fn parse(args: &[OsString]) -> Option<Verb> {
             }
             Some(Verb::Clone { with })
         }
+        ["media"] => Some(Verb::Media),
+        ["unfence", identity] if !identity.starts_with('-') => {
+            Some(Verb::Unfence { identity: (*identity).to_string() })
+        }
+        ["refence"] => Some(Verb::Refence),
         ["init", source] if !source.starts_with('-') => {
             Some(Verb::Init { source: (*source).to_string() })
         }

@@ -19,7 +19,10 @@
 
 use crate::devices::Majors;
 use crate::invalid;
-pub use crate::sys::{attach_device_program as attach, load_device_program as load};
+pub use crate::sys::{
+    attach_device_program as attach, attached_device_programs as attached,
+    device_program_by_id as by_id, load_device_program as load, replace_device_program as replace,
+};
 use crate::sysfs::DevNum;
 use std::io;
 
