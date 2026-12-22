@@ -57,6 +57,9 @@ name: Distro E2E
 # JSON artifact, the record of the matching nix/distro-tests/probe fixture.
 
 on:
+  # The merge queue of next (docs/ci.md, The merge queue).
+  merge_group:
+    types: [checks_requested]
   schedule:
     # Nightly at 03:41 UTC, after the NixOS suite's 02:17 run.
     - cron: "41 3 * * *"
@@ -140,7 +143,9 @@ concurrency:
   # keeps one waiting run per group, so a newer run replaces one that has not
   # started. A call counts as its caller's event. A dispatch of one suite waits
   # in a group of its own, so it neither waits for a run of all of them on the
-  # same ref nor replaces one.
+  # same ref nor replaces one. A merge group's event and ref
+  # (gh-readonly-queue/next/...) are its own, so it shares no group with a pull
+  # request's runs.
   group: distro-e2e-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}${{ inputs.suite && inputs.suite != 'all' && format('-{0}', inputs.suite) || '' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
@@ -167,7 +172,9 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          fetch-depth: 2 # the merge commit and both of its parents
+          # The merge commit and both of its parents; a merge group's base
+          # can lie any number of commits back, so it takes the history.
+          fetch-depth: ${{ github.event_name != 'merge_group' && 2 || 0 }}
           persist-credentials: false
 
       # The single path filter of the tier. It filters this workflow's own pull
@@ -190,12 +197,18 @@ jobs:
           SUITE_INPUT: ${{ inputs.suite }}
           RUNNER_INPUT: ${{ inputs.runner }}
           MAX_JOBS_INPUT: ${{ inputs.max-jobs }}
+          MERGE_GROUP_BASE: ${{ github.event.merge_group.base_sha }}
         run: |
           set -euo pipefail
           suites=${SUITE_INPUT:-}
           filtered=false
           if [ -z "$suites" ]; then
-            if [ "$EVENT_NAME" != pull_request ]; then
+            # A merge group is filtered like a push to an unlabelled pull
+            # request: it carries no labels.
+            if [ "$EVENT_NAME" = merge_group ]; then
+              filtered=true
+              suites="records refusal"
+            elif [ "$EVENT_NAME" != pull_request ]; then
               suites=all
             elif [ "$EVENT_ACTION" = labeled ] && [ "$EVENT_LABEL" = distro-e2e ]; then
               suites=all
@@ -223,7 +236,10 @@ jobs:
           if [ "$filtered" = true ]; then
             relevant='^(nails-api/|nails-base/|nails-core/|nails-cli/|nails-enter/Cargo\.toml$|nails-fence/Cargo\.toml$|nails-forensics/|nails-init/Cargo\.toml$|nails-kexec/Cargo\.toml$|nails-oracle/Cargo\.toml$|nails-platform/|nails-session/|nails-teardown/|nails-tripwire/Cargo\.toml$|\.cargo/|Cargo\.(toml|lock)$|rust-toolchain\.toml$|flake\.(nix|lock)$|nix/distro-tests/|nix/e2e-tests/py/|nix/e2e-tests/lib/(records\.py|disk-forensics\.nix|disk_forensics\.py)$|nix/e2e-tests/fixtures/indicators\.json$|ci/e2e/|\.github/actions/setup-nix/|\.github/workflows/distro-e2e\.yml$)'
             base=HEAD^1
-            if ! git rev-parse -q --verify "$base^{commit}" > /dev/null; then
+            if [ "$EVENT_NAME" = merge_group ]; then
+              base=$MERGE_GROUP_BASE # next before the group
+            fi
+            if [ -z "$base" ] || ! git rev-parse -q --verify "$base^{commit}" > /dev/null; then
               echo "Unknown base $base: every selected suite runs."
             else
               # --no-renames lists a moved file under its old path too. The

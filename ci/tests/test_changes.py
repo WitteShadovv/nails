@@ -476,7 +476,11 @@ class WorkflowTest(unittest.TestCase):
         )
         self.assertEqual(
             re.findall(r"^ {10}BASE:(.*)$", step, re.M),
-            [" ${{ github.event_name == 'pull_request' && 'HEAD^1' || '' }}"],
+            [
+                " ${{ github.event_name == 'pull_request' && 'HEAD^1'"
+                " || github.event_name == 'merge_group'"
+                " && github.event.merge_group.base_sha || '' }}"
+            ],
         )
         passed_on = re.findall(
             r"^ {6}(\w+): \$\{\{ steps\.filter\.outputs\.(\w+) \}\}$", job, re.M
