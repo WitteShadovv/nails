@@ -451,11 +451,23 @@ static int try_open(const char *path, int flags)
 	return 0;
 }
 
+/* The open-step words of a sweep line besides an errno name: "untried" when
+ * mknod was not refused (nothing is opened for a number the program allows,
+ * and a number it failed to judge is already a failure), "nonode" when it was
+ * refused and /dev has no node of the number to open, "never" when /dev has
+ * one but it is a watchdog, which an open would start. */
+#define SWEEP_UNTRIED "untried"
+#define SWEEP_NONODE "nonode"
+#define SWEEP_NEVER "never"
+
+/* Print one sweep line with a single write: a line is built whole before any
+ * byte of it leaves, so no open between its fields can split it. */
 static void sweep_one(const char *dir, char type, unsigned major, unsigned minor,
-		      int watchdog)
+		      int watchdog, size_t *printed)
 {
-	char path[256];
-	const char *node, *read = "-", *write = "-";
+	char path[256], line[160], mknod_name[16];
+	const char *node = NULL, *read = SWEEP_UNTRIED, *write = SWEEP_UNTRIED;
+	char read_name[16], write_name[16];
 	int e = 0, never_open;
 
 	snprintf(path, sizeof(path), "%s/n", dir);
@@ -463,17 +475,28 @@ static void sweep_one(const char *dir, char type, unsigned major, unsigned minor
 		e = errno;
 	else
 		unlink(path);
+	snprintf(mknod_name, sizeof(mknod_name), "%s", errno_name(e));
 	never_open = type == 'c' && ((major == 10 && minor == 130) || (int)major == watchdog);
-	node = e == EPERM && !never_open ? existing(type, major, minor) : NULL;
-	printf("sweep %c %u %u mknod=%s", type, major, minor, errno_name(e));
-	if (node) {
-		read = errno_name(try_open(node, O_RDONLY));
-		printf(" read=%s", read);
-		write = errno_name(try_open(node, O_WRONLY));
-		printf(" write=%s\n", write);
-	} else {
-		printf(" read=%s write=%s\n", read, write);
+	if (e == EPERM) {
+		node = existing(type, major, minor);
+		if (!node) {
+			read = write = SWEEP_NONODE;
+		} else if (never_open) {
+			read = write = SWEEP_NEVER;
+		} else {
+			snprintf(read_name, sizeof(read_name), "%s",
+				 errno_name(try_open(node, O_RDONLY)));
+			snprintf(write_name, sizeof(write_name), "%s",
+				 errno_name(try_open(node, O_WRONLY)));
+			read = read_name;
+			write = write_name;
+		}
 	}
+	snprintf(line, sizeof(line), "sweep %c %u %u mknod=%s read=%s write=%s\n", type,
+		 major, minor, mknod_name, read, write);
+	fputs(line, stdout);
+	fflush(stdout);
+	(*printed)++;
 }
 
 static int cmd_sweep(const char *dir, const char *max_text)
@@ -485,6 +508,7 @@ static int cmd_sweep(const char *dir, const char *max_text)
 	int watchdog = watchdog_major();
 	const char types[2] = { 'b', 'c' };
 	char stale[256];
+	size_t printed = 0;
 
 	if (parse_number(max_text, 4095, &max))
 		return usage();
@@ -494,7 +518,7 @@ static int cmd_sweep(const char *dir, const char *max_text)
 	for (i = 0; i < 2; i++)
 		for (major = 0; major <= max; major++)
 			for (j = 0; j < grid; j++)
-				sweep_one(dir, types[i], major, minors[j], watchdog);
+				sweep_one(dir, types[i], major, minors[j], watchdog, &printed);
 	/* Every node in /dev of a number the grid did not take. */
 	for (i = 0; i < nodes_len; i++) {
 		int seen = 0;
@@ -507,9 +531,11 @@ static int cmd_sweep(const char *dir, const char *max_text)
 			    nodes[j].minor == nodes[i].minor)
 				seen = 1;
 		if (!seen)
-			sweep_one(dir, nodes[i].type, nodes[i].major, nodes[i].minor, watchdog);
+			sweep_one(dir, nodes[i].type, nodes[i].major, nodes[i].minor, watchdog,
+				  &printed);
 	}
-	printf("sweep done\n");
+	/* The count lets the host tell a dropped whole line from a short sweep. */
+	printf("sweep done %zu\n", printed);
 	return 0;
 }
 
