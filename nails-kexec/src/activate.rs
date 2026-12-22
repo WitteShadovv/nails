@@ -522,6 +522,47 @@ pub fn others(class: &Path, own: &str) -> Result<Vec<String>, Refusal> {
     Ok(lines)
 }
 
+/// The NVIDIA functions nails-init keeps from every driver, each as a
+/// configuration `nobind` line: every `10de` display function (class
+/// `0x03`) and every `10de` audio function (class `0x0403`) on the slot of
+/// one. `sys` is the sysfs root (`/sys`). Whatever does not read refuses
+/// (`unreadable`).
+pub fn nvidia(sys: &Path) -> Result<Vec<String>, Refusal> {
+    let devices = sys.join("bus/pci/devices");
+    let refused = |what: &Path, e: io::Error| {
+        Refusal::new("unreadable", format!("cannot read {}: {e}", what.display()))
+    };
+    let mut found = Vec::new();
+    for entry in std::fs::read_dir(&devices).map_err(|e| refused(&devices, e))? {
+        let function = entry.map_err(|e| refused(&devices, e))?.path();
+        let read = |name: &str| match std::fs::read_to_string(function.join(name)) {
+            Ok(text) => Ok(text.trim().trim_start_matches("0x").to_string()),
+            Err(e) => Err(refused(&function.join(name), e)),
+        };
+        if read("vendor")? != "10de" {
+            continue;
+        }
+        let address = function.file_name().and_then(|a| a.to_str());
+        let Some(address) = address.filter(|a| iommu::is_pci_address(a)) else {
+            let why = io::Error::new(io::ErrorKind::InvalidData, "no PCI address");
+            return Err(refused(&function, why));
+        };
+        let slot = address.rsplit_once('.').map(|(slot, _)| slot.to_string());
+        found.push((address.to_string(), slot, read("class")?, read("device")?));
+    }
+    let display = |class: &str| class.starts_with("03");
+    let slots: Vec<_> = found.iter().filter(|f| display(&f.2)).map(|f| f.1.clone()).collect();
+    let mut lines: Vec<String> = found
+        .into_iter()
+        .filter(|(_, slot, class, _)| {
+            display(class) || (class.starts_with("0403") && slots.contains(slot))
+        })
+        .map(|(address, _, _, device)| format!("{address} 10de:{device}"))
+        .collect();
+    lines.sort();
+    Ok(lines)
+}
+
 /// Refuse a drive that keeps the event log unless the volume's settings
 /// accept it; the other NVMe drives' `nobind` lines ([`others`]).
 fn check_drive(
@@ -885,12 +926,13 @@ fn enter(origin: &Path, wanted: Option<&str>) -> Result<Ended, Refusal> {
     stack::refresh(&stack::keyring_layers(&sys, table, volume.dev)?, refresh_keyring)?;
     let stack = stack::read(&sys, table, volume.dev)?;
     let root = File::from(kernel::open_root(&volume.root).map_err(unreadable("the volume"))?);
-    let nobind = check_drive(&sys, stack.disk, &root)?;
+    let mut nobind = check_drive(&sys, stack.disk, &root)?;
     let settings = volume::settings(root.as_fd())?;
     header::check(&sys, stack.disk, stack.range.partition, &settings, close::read_first)?;
     attached::check(&sys, stack.disk)?;
     iommu::check(&sys.root, &sys.dir(stack.disk).map_err(unreadable("the disk's devices"))?)?;
     gpu::check(&sys.root)?;
+    nobind.extend(nvidia(&sys.root)?);
     let lockdown = read_opt("/sys/kernel/security/lockdown")?;
     let locked = kernel::lockdown_on(lockdown.as_deref(), securityfs())?;
     let (k, start, view) = pick(&root, locked, wanted, running_kernel)?;

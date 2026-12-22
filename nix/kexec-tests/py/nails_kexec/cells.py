@@ -18,6 +18,7 @@ nodes the hidden kernel names each drive by.
 from __future__ import annotations
 
 import json
+import re
 import shlex
 from dataclasses import dataclass
 from pathlib import Path
@@ -101,6 +102,27 @@ class Drive:
 
 
 @dataclass(frozen=True)
+class Function:
+    """A PCI function the cell's QEMU adds beside its drives, which the
+    configuration keeps from every driver (a ``nobind`` line)."""
+
+    #: QEMU's ``-device`` argument.
+    qemu: str
+    #: The address the guest gives it.
+    pci: str
+    #: Its ``vendor:device``, four hex digits each.
+    id: str
+
+    @property
+    def nobind(self) -> str:
+        return f"{self.pci} {self.id}"
+
+
+_PCI = re.compile(r"^0000:00:[0-1][0-9a-f]\.[0-7]$")
+_ID = re.compile(r"^[0-9a-f]{4}:[0-9a-f]{4}$")
+
+
+@dataclass(frozen=True)
 class Cell:
     name: str
     #: ``cell``, ``stop`` or ``end``.
@@ -135,6 +157,9 @@ class Cell:
     #: Whether the session leaves about 150 MB of unwritten data before it
     #: ends, so the end's sync takes a while: the tripwire must not alarm.
     dirty: bool = False
+    #: The PCI functions beside the drives that the configuration keeps
+    #: from every driver.
+    functions: tuple[Function, ...] = ()
 
     @property
     def hidden(self) -> Drive | None:
@@ -186,6 +211,10 @@ def parse(payload: dict[str, Any], layout: Layout) -> Lane:
             bool(raw.get("breach", False)),
             frozenset(raw.get("required") or ()),
             cpu=str(raw.get("cpu", "max")),
+            functions=tuple(
+                Function(str(f["qemu"]), str(f["pci"]), str(f["id"]))
+                for f in raw.get("functions") or ()
+            ),
         )
     for name, raw in payload.get("stops", {}).items():
         like = cells[raw["like"]]
@@ -278,6 +307,11 @@ def check(lane: Lane, layout: Layout) -> None:
             cell.hidden is None
         ):
             raise ValueError(f"{cell.name}: only no-hidden-disk lacks the hidden drive")
+        pcis = [f.pci for f in cell.functions]
+        if len(set(pcis)) != len(pcis) or not all(
+            _PCI.match(f.pci) and _ID.match(f.id) for f in cell.functions
+        ):
+            raise ValueError(f"{cell.name}: functions need distinct addresses and ids")
         if cell.within < 0:
             raise ValueError(f"{cell.name}: within must not be below zero")
         rows = {a.name: a for a in attacks.ATTACKS}
@@ -402,7 +436,8 @@ def start_command(
     """The QEMU command the driver starts the cell with (``create_machine``):
     the hidden kernel with the cell's initrd and command line, the hardware
     clock started at the lane's reading, each drive from ``images`` (by id)
-    with ``discard=unmap``, no default devices, and a pause at the guest's
+    with ``discard=unmap``, the cell's other PCI functions, no default
+    devices, and a pause at the guest's
     power-off so the window can be read; ``paused`` holds the first
     instruction until the window lets QEMU run (``-S``). The driver adds its
     sockets, ``-no-reboot`` and the serial console."""
@@ -436,6 +471,8 @@ def start_command(
             f"file={images[drive.id]},if=none,id={drive.id},format=qcow2,discard=unmap",
         ]
         argv += _device(drive, index)
+    for function in cell.functions:
+        argv += ["-device", function.qemu]
     return shlex.join(argv)
 
 

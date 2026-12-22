@@ -215,3 +215,53 @@ fn a_nobind_address_with_other_characters_stops_even_where_its_files_exist() {
     assert!(!written.exists());
     assert!(fake.log().is_empty());
 }
+
+/// The fake and configuration of [`nobind`] with an NVIDIA GPU at
+/// 0000:01:00.0 (10de:1f91) kept from every driver too.
+fn nvidia() -> (Fake, Conf) {
+    let (fake, mut conf) = nobind();
+    fake.put("/sys/bus/pci/devices/0000:01:00.0/vendor", "0x10de\n");
+    fake.put("/sys/bus/pci/devices/0000:01:00.0/device", "0x1f91\n");
+    fake.put("/sys/bus/pci/devices/0000:01:00.0/power/control", "on\n");
+    conf.nobind.push("0000:01:00.0 10de:1f91".to_string());
+    (fake, conf)
+}
+
+fn power_of(fake: &Fake, address: &str) -> Option<String> {
+    let path = fake.root().join(format!("sys/bus/pci/devices/{address}/power/control"));
+    std::fs::read_to_string(path).ok()
+}
+
+#[test]
+fn an_nvidia_function_may_sleep_and_another_nvme_drive_keeps_its_power() {
+    let (fake, conf) = nvidia();
+    load(&fake, &conf).unwrap();
+    let gpu = fake.root().join("sys/bus/pci/devices/0000:01:00.0/driver_override");
+    assert_eq!(std::fs::read_to_string(gpu).unwrap(), "none");
+    assert_eq!(power_of(&fake, "0000:01:00.0").as_deref(), Some("auto"));
+    assert_eq!(power_of(&fake, "0000:00:05.0"), None);
+    assert_eq!(fake.log(), LOADS);
+}
+
+#[test]
+fn an_nvidia_function_whose_power_control_does_not_take_auto_stops_before_any_module() {
+    let (fake, conf) = nvidia();
+    let control = fake.root().join("sys/bus/pci/devices/0000:01:00.0/power/control");
+    std::fs::remove_file(&control).unwrap();
+    std::fs::create_dir_all(&control).unwrap();
+    assert_eq!(load(&fake, &conf), Err(Why::Storage));
+    assert!(fake.log().is_empty());
+}
+
+#[test]
+fn a_nobind_function_with_a_driver_after_the_load_stops() {
+    for address in ["0000:00:05.0", "0000:01:00.0"] {
+        let (fake, conf) = nvidia();
+        let function = fake.root().join(format!("sys/bus/pci/devices/{address}"));
+        std::os::unix::fs::symlink("../../bus/pci/drivers/nouveau", function.join("driver"))
+            .unwrap();
+        assert_eq!(load(&fake, &conf), Err(Why::Storage), "{address}");
+        // The modules loaded: the check is the load's effect, after it.
+        assert_eq!(fake.log(), LOADS, "{address}");
+    }
+}

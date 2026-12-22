@@ -411,6 +411,18 @@ the NVIDIA GPU or its firmware is set to discrete graphics; set the firmware to
 hybrid or integrated graphics. The check reads the connector state the kernel
 reports, so it cannot tell an open lid from a shut one.
 
+The hidden system never drives an NVIDIA GPU. `activate` lists every NVIDIA
+display function, and the NVIDIA audio function on the same slot, in the
+configuration the same way as another NVMe drive (below): `nails-init` checks
+each one's vendor and device, writes `none` to its `driver_override` before it
+loads any module, and writes `auto` to its `power/control`, so the unbound GPU
+may sleep. After its modules load, every listed function must still have no
+driver; otherwise the entry stops with a power-off. The command line keeps
+`nouveau`, `nvidia`, `nvidia_drm`, `nvidia_modeset` and `nvidia_uvm` from
+loading as well. Other functions on the GPU's slot, such as a USB-C
+controller, are not kept unbound. Whether the GPU stays quiet through a
+session has not been measured on a real laptop yet.
+
 `activate` refuses a machine whose firmware keeps an event log that the
 kernel writes to (`firmware-log`): coreboot's flash event log, found as an
 SMBIOS type 15 structure with coreboot's header format (0x88) in the raw table

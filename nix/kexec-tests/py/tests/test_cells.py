@@ -18,7 +18,7 @@ class TableTest(unittest.TestCase):
     def test_the_checked_in_cells_hold(self) -> None:
         lane = cells.load(LAYOUT)
         kinds = sorted(c.kind for c in lane.cells.values())
-        self.assertEqual(kinds.count("cell"), 9)
+        self.assertEqual(kinds.count("cell"), 10)
         self.assertEqual(kinds.count("stop"), 12)
         self.assertEqual(kinds.count("end"), 14)
 
@@ -110,6 +110,39 @@ class NewCellsTest(unittest.TestCase):
         self.assertEqual(
             cells.modules(lane, f6)[1:4], ("xhci_pci", "usb_storage", "sd_mod")
         )
+
+    def test_the_dgpu_cell_adds_a_display_and_its_audio_on_one_slot(self) -> None:
+        lane = cells.load(LAYOUT)
+        f8 = lane.cells["kexec-fence-f8"]
+        self.assertEqual(
+            [f.nobind for f in f8.functions],
+            ["0000:00:06.0 1234:1111", "0000:00:06.1 8086:293e"],
+        )
+        argv = shlex.split(
+            cells.start_command(lane, f8, "q", "k", "i", {"hidden": "h"})
+        )
+        devices = [argv[i + 1] for i, a in enumerate(argv) if a == "-device"]
+        self.assertEqual(
+            devices[-2:],
+            [
+                "bochs-display,bus=pcie.0,addr=06.0,multifunction=on",
+                "ich9-intel-hda,bus=pcie.0,addr=06.1",
+            ],
+        )
+        self.assertEqual(lane.cells["kexec-fence-f1"].functions, ())
+
+    def test_a_function_needs_a_bus_zero_address_and_an_id_of_its_own(self) -> None:
+        for change in (
+            lambda f: f[0].update(pci="0000:01:00.0"),
+            lambda f: f[0].update(pci="00:06.0"),
+            lambda f: f[0].update(id="1234:111"),
+            lambda f: f[0].update(id="0x1234:1111"),
+            lambda f: f[1].update(pci="0000:00:06.0"),
+        ):
+            raw = copy.deepcopy(RAW)
+            change(raw["cells"]["kexec-fence-f8"]["functions"])
+            with self.assertRaises(ValueError):
+                cells.parse(raw, LAYOUT)
 
     def test_the_serpent_cell_boots_without_aes_ni_or_avx_and_lists_every_provider(
         self,

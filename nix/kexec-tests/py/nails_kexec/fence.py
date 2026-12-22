@@ -332,6 +332,9 @@ def targets(
             raise CellError(f"the NVMe functions {nvmes} are not the cell's drives")
         if unbound:
             found["decoy_nvme_pci"] = (nvmes or [])[0]
+    if cell.functions:
+        found["nobind_pci"] = " ".join(f.pci for f in cell.functions)
+        found["nobind_expect"] = "bochs snd_hda_intel" + " none" * len(cell.functions)
     hidden = cell.hidden
     if hidden is None:
         raise CellError(f"{cell.name}: no hidden drive")

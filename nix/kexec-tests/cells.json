@@ -258,6 +258,36 @@
         "root"
       ]
     },
+    "kexec-fence-f8": {
+      "kernel": "lts",
+      "stack": "luks2",
+      "drives": [
+        {
+          "id": "hidden",
+          "disk": "shared",
+          "bus": "virtio-blk",
+          "serial": "hidden",
+          "hidden": true
+        }
+      ],
+      "breach": false,
+      "required": [
+        "hidden-partition",
+        "nobind-unbound"
+      ],
+      "functions": [
+        {
+          "qemu": "bochs-display,bus=pcie.0,addr=06.0,multifunction=on",
+          "pci": "0000:00:06.0",
+          "id": "1234:1111"
+        },
+        {
+          "qemu": "ich9-intel-hda,bus=pcie.0,addr=06.1",
+          "pci": "0000:00:06.1",
+          "id": "8086:293e"
+        }
+      ]
+    },
     "kexec-fence-v1": {
       "kernel": "lts",
       "stack": "tcrypt-hidden",

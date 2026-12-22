@@ -112,7 +112,8 @@ pub struct Conf {
     /// The denied names this kernel has no provider of.
     pub noproviders: Vec<String>,
     /// The PCI functions `nails-init` keeps from every driver, each as
-    /// `<address> <vendor>:<device>` (an NVMe drive beside the hidden one).
+    /// `<address> <vendor>:<device>` (an NVMe drive beside the hidden one,
+    /// an NVIDIA GPU's display and audio functions).
     pub nobind: Vec<String>,
 }
 

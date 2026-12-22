@@ -85,7 +85,8 @@ pub enum Why {
     Panic,
     /// The command line's storage form does not fit the configuration's
     /// modules, or the NVMe driver, loaded, bound another controller than
-    /// one (invariant 9).
+    /// one (invariant 9), or a `nobind` function is not the entry's, did
+    /// not take its writes, or has a driver after the load.
     Storage,
     /// A disk of the configuration's capacity showed a range that differs
     /// for good: another layout, or other first bytes. A disk that is
