@@ -228,7 +228,8 @@ fn taken(make: fn(&Path)) -> (tempfile::TempDir, PathBuf, PathBuf) {
 /// still there unchanged.
 type Shape = (&'static str, fn(&Path), fn(&Path) -> bool);
 
-/// Each thing but init's own link at `<volume>/nails`.
+/// Each thing but init's own link at `<volume>/nails`. The FIFO comes last: a
+/// look that would open it blocks, and the shapes before it fail first.
 fn shapes() -> Vec<Shape> {
     use std::os::unix::fs::FileTypeExt;
     vec![
@@ -243,15 +244,6 @@ fn shapes() -> Vec<Shape> {
             |p| std::fs::symlink_metadata(p).unwrap().is_dir(),
         ),
         (
-            "a FIFO",
-            |p| {
-                let fifo = rustix::fs::FileType::Fifo;
-                let mode = rustix::fs::Mode::from(0o600);
-                rustix::fs::mknodat(rustix::fs::CWD, p, fifo, mode, 0).unwrap();
-            },
-            |p| std::fs::symlink_metadata(p).unwrap().file_type().is_fifo(),
-        ),
-        (
             "a link elsewhere",
             |p| std::os::unix::fs::symlink("engine/nails", p).unwrap(),
             |p| std::fs::read_link(p).unwrap() == Path::new("engine/nails"),
@@ -260,6 +252,15 @@ fn shapes() -> Vec<Shape> {
             "a link to the absolute program",
             |p| std::os::unix::fs::symlink("/usr/local/sbin/nails-kexec", p).unwrap(),
             |p| std::fs::read_link(p).unwrap() == Path::new("/usr/local/sbin/nails-kexec"),
+        ),
+        (
+            "a FIFO",
+            |p| {
+                let fifo = rustix::fs::FileType::Fifo;
+                let mode = rustix::fs::Mode::from(0o600);
+                rustix::fs::mknodat(rustix::fs::CWD, p, fifo, mode, 0).unwrap();
+            },
+            |p| std::fs::symlink_metadata(p).unwrap().file_type().is_fifo(),
         ),
     ]
 }
@@ -297,11 +298,15 @@ fn install_leaves_its_own_link_in_place() {
     use std::os::unix::fs::MetadataExt;
     let (_dir, root, origin) =
         taken(|p| std::os::unix::fs::symlink("usr/local/sbin/nails-kexec", p).unwrap());
-    let before = std::fs::symlink_metadata(root.join(LINK)).unwrap().ino();
+    // A descriptor on the link itself keeps its inode alive, so a link removed
+    // and made again cannot get the same number back.
+    let flags = rustix::fs::OFlags::PATH | rustix::fs::OFlags::NOFOLLOW;
+    let held = rustix::fs::open(root.join(LINK), flags, rustix::fs::Mode::empty()).unwrap();
+    let before = rustix::fs::fstat(&held).unwrap();
     assert!(link_slot(&root).unwrap());
     install(&root, &origin, b"init program", "/nix/store/0-x").unwrap();
-    let after = std::fs::symlink_metadata(root.join(LINK)).unwrap().ino();
-    assert_eq!(before, after, "the link was replaced");
+    let after = std::fs::symlink_metadata(root.join(LINK)).unwrap();
+    assert_eq!((before.st_dev, before.st_ino), (after.dev(), after.ino()), "the link was replaced");
     assert_eq!(std::fs::read_link(root.join(LINK)).unwrap(), Path::new(LINK_TARGET));
     assert_eq!(std::fs::read(root.join(LINK)).unwrap(), b"kexec program");
 }

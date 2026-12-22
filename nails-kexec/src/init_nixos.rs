@@ -289,7 +289,8 @@ pub const LINK_TARGET: &str = "usr/local/sbin/nails-kexec";
 /// is absent (`Ok(false)`). Anything else there refuses (`init-link-taken`):
 /// a regular file (the README keeps the engine at that path), a directory, a
 /// FIFO, a device or a link to somewhere else. Looked at through
-/// O_PATH|O_NOFOLLOW, so nothing is opened, followed or dated.
+/// O_PATH|O_NOFOLLOW, so nothing is opened for reading or followed; reading a
+/// link's target dates that link, which lies on the volume.
 pub fn link_slot(root: &Path) -> Result<bool, Refusal> {
     use rustix::fs::{FileType, Mode, OFlags};
     let path = root.join(LINK);
