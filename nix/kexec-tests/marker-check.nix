@@ -1,0 +1,60 @@
+# The session marker of hidden-module.nix (evaluation only): with dconf on,
+# the user's background, lock screen and accent colour and the login screen's
+# logo are set to the marker and every one of those keys is locked; the
+# colour follows the option; with dconf off the module sets no profile.
+{ pkgs }:
+let
+  inherit (pkgs) lib;
+  module = ../../nails-kexec/src/hidden-module.nix;
+  eval =
+    extra:
+    (import (pkgs.path + "/nixos/lib/eval-config.nix") {
+      system = null;
+      modules = [
+        {
+          nixpkgs.pkgs = pkgs;
+          system.stateVersion = "26.05";
+          documentation.enable = false;
+        }
+        module
+        extra
+      ];
+    }).config;
+  db = config: profile: builtins.head config.programs.dconf.profiles.${profile}.databases;
+  on = eval {
+    programs.dconf.enable = true;
+    nailsMarker.colour = "red";
+  };
+  user = db on "user";
+  gdm = db on "gdm";
+  keys = [
+    "/org/gnome/desktop/background/picture-uri"
+    "/org/gnome/desktop/background/picture-uri-dark"
+    "/org/gnome/desktop/background/picture-options"
+    "/org/gnome/desktop/background/primary-color"
+    "/org/gnome/desktop/screensaver/picture-uri"
+    "/org/gnome/desktop/screensaver/picture-options"
+    "/org/gnome/desktop/screensaver/primary-color"
+    "/org/gnome/desktop/interface/accent-color"
+  ];
+  background = user.settings."org/gnome/desktop/background";
+  rows = {
+    every-key-locked = lib.all (key: builtins.elem key user.locks) keys;
+    colour = background.primary-color == "#5c1d1d";
+    accent = user.settings."org/gnome/desktop/interface".accent-color == "red";
+    image-in-store = lib.hasPrefix "file:///nix/store/" background.picture-uri;
+    lock-screen = user.settings."org/gnome/desktop/screensaver".picture-uri == background.picture-uri;
+    logo-locked = builtins.elem "/org/gnome/login-screen/logo" gdm.locks;
+    logo = "file://${gdm.settings."org/gnome/login-screen".logo}" == background.picture-uri;
+    off = (eval { }).programs.dconf.profiles == { };
+  };
+  wrong = builtins.attrNames (lib.filterAttrs (_: ok: !ok) rows);
+in
+pkgs.runCommandLocal "kexec-marker-check" { } ''
+  wrong='${lib.concatStringsSep " " wrong}'
+  if [ -n "$wrong" ]; then
+    echo "the marker is wrong in: $wrong" >&2
+    exit 1
+  fi
+  touch "$out"
+''

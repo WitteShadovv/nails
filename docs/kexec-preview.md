@@ -87,6 +87,14 @@ system into the volume's own Nix store, sets the system profile there, and
 installs both programs at `/usr/local/sbin` with a link `/nails` to
 `nails-kexec`.
 
+On GNOME (any system with dconf on) the volume's system shows a marker: a
+striped image in one dark colour on the desktop, the lock screen and the login
+screen, with GNOME's accent colour to match. Pick the colour with
+`nailsMarker.colour` (`teal`, the default, `green`, `blue`, `purple`, `red` or
+`slate`). The image lives only in the volume's store, and the keys are locked,
+so a wallpaper change cannot remove it. If you do not see your colour, you are
+not in the volume's system. Other desktops get no marker yet.
+
 ### Sharing a volume with the engine
 
 `/nails` is the path where the [README](../README.md#installation) puts the
