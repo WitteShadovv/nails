@@ -33,6 +33,23 @@
   # pamtester.
   users.users.operator.isNormalUser = true;
   environment.systemPackages = [ pkgs.pamtester ];
+  # Jobs that run on their own, each leaving a marker when it runs: a backup
+  # every five seconds and a cron job every minute. init turns both off.
+  services.restic.backups.marker = {
+    repository = "/var/lib/kexec-restic";
+    passwordFile = "/etc/hostname";
+    initialize = true;
+    paths = [ "/etc/hostname" ];
+    backupPrepareCommand = "touch /root/kexec-marker-restic";
+    timerConfig = {
+      OnBootSec = "5s";
+      OnUnitActiveSec = "5s";
+    };
+  };
+  services.cron = {
+    enable = true;
+    systemCronJobs = [ "* * * * * root touch /root/kexec-marker-cron" ];
+  };
   documentation.enable = false;
   nix.enable = false;
 }
