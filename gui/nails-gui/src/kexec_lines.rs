@@ -315,6 +315,10 @@ pub const REMEDIES: &[(&str, &str)] = &[
         "A module could not be read. See the text.",
     ),
     (
+        "network-mode",
+        "The volume's system was built without its network setting. Run init again.",
+    ),
+    (
         "not-confirmed",
         "The entry was not confirmed. The volume is still open.",
     ),
