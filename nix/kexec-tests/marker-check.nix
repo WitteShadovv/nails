@@ -1,7 +1,8 @@
 # The session marker of hidden-module.nix (evaluation only): with dconf on,
 # the user's background, lock screen and accent colour and the login screen's
 # logo are set to the marker and every one of those keys is locked; the
-# colour follows the option; with dconf off the module sets no profile.
+# colour follows the option; with dconf off the module sets no profile. With
+# Plasma 6 on, the system holds the Plasma files, and only then.
 { pkgs }:
 let
   inherit (pkgs) lib;
@@ -25,6 +26,10 @@ let
     programs.dconf.enable = true;
     desktop.colour = "red";
   };
+  hasPlasma =
+    config:
+    lib.any (p: (p.name or "") == "plasma-marker") config.environment.systemPackages
+    && builtins.elem "/share/plasma" config.environment.pathsToLink;
   user = db on "user";
   gdm = db on "gdm";
   keys = [
@@ -49,6 +54,10 @@ let
     # over the login dialog.
     logo = lib.hasSuffix "-marker-logo.svg" gdm.settings."org/gnome/login-screen".logo;
     off = (eval { }).programs.dconf.profiles == { };
+    plasma = hasPlasma (eval {
+      services.desktopManager.plasma6.enable = true;
+    });
+    plasma-off = !(hasPlasma on);
   };
   wrong = builtins.attrNames (lib.filterAttrs (_: ok: !ok) rows);
 in

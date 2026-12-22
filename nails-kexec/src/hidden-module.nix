@@ -21,12 +21,12 @@
 # default, and the hook, the timers' mask and UPower's critical action and
 # levels are as set here.
 #
-# The marker: where dconf is on (GNOME), the desktop and the lock screen show
-# a striped pattern in the colour `desktop.colour` names, the login screen a
-# small tile of it (GNOME Shell draws the logo at its own size, above the
-# login dialog), and GNOME's accent colour follows it. The images lie in this
-# system's store on the volume only. The keys are locked, so a user's
-# `gsettings set` is refused and a wallpaper change cannot erase the marker. A
+# The marker: with GNOME (dconf on) or Plasma 6, the desktop and the lock
+# screen show a striped pattern in the colour `desktop.colour` names, GNOME's
+# login screen a small tile of it (GNOME Shell draws the logo at its own size,
+# above the login dialog), and the accent colour follows it. The images lie
+# in this system's store on the volume only. Every setting is locked (dconf
+# locks, KDE's Kiosk `[$i]`), so a wallpaper change cannot erase the marker. A
 # colour names nothing, so the marker holds no words.
 {
   config,
@@ -142,31 +142,38 @@ let
     DeviceRulesWithPort=${lib.boolToString usbguard.deviceRulesWithPort}
     AuditFilePath=/dev/null
   '';
-  # Dark colours, each with GNOME's nearest accent colour (GNOME 47+).
+  # Dark colours, each with GNOME's nearest accent colour (GNOME 47+) and the
+  # red, green and blue values KDE takes.
   colours = {
     teal = {
       hex = "#0b4f4a";
       accent = "teal";
+      rgb = "11,79,74";
     };
     green = {
       hex = "#1f4d22";
       accent = "green";
+      rgb = "31,77,34";
     };
     blue = {
       hex = "#1b3a63";
       accent = "blue";
+      rgb = "27,58,99";
     };
     purple = {
       hex = "#3d2459";
       accent = "purple";
+      rgb = "61,36,89";
     };
     red = {
       hex = "#5c1d1d";
       accent = "red";
+      rgb = "92,29,29";
     };
     slate = {
       hex = "#2e3440";
       accent = "slate";
+      rgb = "46,52,64";
     };
   };
   colour = colours.${config.desktop.colour};
@@ -186,6 +193,47 @@ let
   image = pattern "marker.svg" 1920 1080;
   logo = pattern "marker-logo.svg" 128 128;
   uri = "file://${image}";
+  # KDE Plasma: system-wide files in etc/xdg with KDE's Kiosk lock `[$i]`, so
+  # a user's own file cannot change these groups: the accent colour; the
+  # desktop held locked (no widget unlock, no "Configure Desktop and
+  # Wallpaper"); the lock screen's image. Plasma runs every update script in
+  # its shell's `contents/updates` once per user, at the first start too: this
+  # one sets the image on every desktop, which the lock then keeps.
+  plasma = pkgs.linkFarm "plasma-marker" [
+    {
+      name = "etc/xdg/kdeglobals";
+      path = pkgs.writeText "kdeglobals" ''
+        [General][$i]
+        AccentColor=${colour.rgb}
+        accentColorFromWallpaper=false
+
+        [KDE Action Restrictions][$i]
+        plasma/plasmashell/unlockedDesktop=false
+        plasma/allow_configure_when_locked=false
+      '';
+    }
+    {
+      name = "etc/xdg/kscreenlockerrc";
+      path = pkgs.writeText "kscreenlockerrc" ''
+        [Greeter][$i]
+        WallpaperPlugin=org.kde.image
+
+        [Greeter][Wallpaper][org.kde.image][General][$i]
+        Image=${uri}
+        PreviewImage=${uri}
+      '';
+    }
+    {
+      name = "share/plasma/shells/org.kde.plasma.desktop/contents/updates/marker.js";
+      path = pkgs.writeText "marker.js" ''
+        desktops().forEach(function (d) {
+          d.wallpaperPlugin = "org.kde.image";
+          d.currentConfigGroup = ["Wallpaper", "org.kde.image", "General"];
+          d.writeConfig("Image", "${uri}");
+        });
+      '';
+    }
+  ];
   locked = settings: {
     inherit settings;
     locks = lib.flatten (
@@ -319,6 +367,14 @@ in
         })
       ];
       gdm.databases = [ (locked { "org/gnome/login-screen".logo = "${logo}"; }) ];
+    };
+
+    environment = lib.mkIf config.services.desktopManager.plasma6.enable {
+      systemPackages = [ plasma ];
+      pathsToLink = [
+        "/etc/xdg"
+        "/share/plasma"
+      ];
     };
   };
 }
