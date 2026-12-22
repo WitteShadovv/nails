@@ -28,6 +28,46 @@ let
     }
     .${kernel};
 
+  # The lid cell's switch (fence.py, end-lid): a uinput device with SW_LID,
+  # closed as soon as it exists, as a docked laptop's lid is at boot;
+  # SIGUSR2 opens it, SIGUSR1 closes it. Its process id goes to /run.
+  lidSwitch = pkgs.writeScriptBin "kexec-lid" ''
+    #!${pkgs.python3}/bin/python3
+    import fcntl
+    import os
+    import signal
+    import struct
+
+    UI_SET_EVBIT = 0x40045564
+    UI_SET_SWBIT = 0x4004556D
+    UI_DEV_SETUP = 0x405C5503
+    UI_DEV_CREATE = 0x5501
+    EV_SYN, EV_SW, SW_LID, BUS_VIRTUAL = 0, 5, 0, 6
+
+    os.system("modprobe uinput")
+    fd = os.open("/dev/uinput", os.O_WRONLY | os.O_NONBLOCK)
+    fcntl.ioctl(fd, UI_SET_EVBIT, EV_SW)
+    fcntl.ioctl(fd, UI_SET_SWBIT, SW_LID)
+    fcntl.ioctl(
+        fd, UI_DEV_SETUP, struct.pack("<HHHH80sI", BUS_VIRTUAL, 1, 1, 1, b"Lid Switch", 0)
+    )
+    fcntl.ioctl(fd, UI_DEV_CREATE)
+
+
+    def emit(value):
+        for kind, code, val in ((EV_SW, SW_LID, value), (EV_SYN, 0, 0)):
+            os.write(fd, struct.pack("<qqHHi", 0, 0, kind, code, val))
+
+
+    emit(1)
+    signal.signal(signal.SIGUSR1, lambda *_: emit(1))
+    signal.signal(signal.SIGUSR2, lambda *_: emit(0))
+    with open("/run/kexec-lid.pid", "w") as pid:
+        pid.write(f"{os.getpid()}\n")
+    while True:
+        signal.pause()
+  '';
+
   system = import (nixpkgs + "/nixos/lib/eval-config.nix") {
     system = null;
     modules = [
@@ -60,6 +100,7 @@ let
         nix.enable = false;
         environment.systemPackages = [
           probe
+          lidSwitch
           pkgs.bpftools
           pkgs.util-linux
         ];

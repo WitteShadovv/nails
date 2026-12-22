@@ -20,7 +20,7 @@ class TableTest(unittest.TestCase):
         kinds = sorted(c.kind for c in lane.cells.values())
         self.assertEqual(kinds.count("cell"), 10)
         self.assertEqual(kinds.count("stop"), 12)
-        self.assertEqual(kinds.count("end"), 14)
+        self.assertEqual(kinds.count("end"), 16)
 
     def test_every_end_row_has_its_cell(self) -> None:
         lane = cells.load(LAYOUT)
@@ -195,6 +195,13 @@ class NewCellsTest(unittest.TestCase):
         self.assertEqual(e14.end_row, "end-poweroff")
         self.assertTrue(e14.dirty)
         self.assertFalse(lane.cells["kexec-fence-e1"].dirty)
+
+    def test_e15_and_e16_are_the_quick_endings_within_six_seconds(self) -> None:
+        lane = cells.load(LAYOUT)
+        e15 = lane.cells["kexec-fence-e15"]
+        self.assertEqual((e15.kind, e15.end_row, e15.within), ("end", "end-chord", 6.0))
+        e16 = lane.cells["kexec-fence-e16"]
+        self.assertEqual((e16.kind, e16.end_row, e16.within), ("end", "end-lid", 6.0))
 
     def test_a_bound_below_zero_is_refused(self) -> None:
         raw = copy.deepcopy(RAW)
