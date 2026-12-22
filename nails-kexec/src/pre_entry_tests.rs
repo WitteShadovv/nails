@@ -479,6 +479,7 @@ fn check_at_runs_every_check_over_the_system_it_reads() {
             "log-audit",
             "log-journal",
             "log-syslog",
+            "mount-elsewhere",
             "secret-store",
             "smartd-log",
             "watch-mark"
