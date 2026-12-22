@@ -811,6 +811,9 @@ def cell(name: str, bins: Path, work: Path) -> None:
         ).strip(),
     }
     eject_seed(vm, qmp)
+    # The session window starts at the kernel's kexec line, a notice, which
+    # Arch's default console level hides.
+    vm.must("dmesg -n 8")
     if spec.get("refuse"):
         if wrong := setup_verdict(moved):
             raise CellFailed("; ".join(wrong))
