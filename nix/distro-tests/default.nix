@@ -186,6 +186,10 @@ let
   gateSet = import ./fedora-gate.nix { inherit self pkgs nix-vm-test; };
   # The drivers of Arch's admission gate ("arch-boxes-gate"), the same kind.
   archGateSet = import ./arch-gate.nix { inherit self pkgs nix-vm-test; };
+  # The power-off hook's reboot cells ("fedora-45-hook-reboot"): nails-init
+  # as the shutdown hook on each stock image, where `systemctl reboot` must
+  # power off. Host drivers of the staged suite too.
+  hookSet = import ./power-off-hook.nix { inherit self pkgs nix-vm-test; };
 
   # The real btrfs decoy images of the forensic oracle, keyed
   # "<name>-oracle-images": a host driver too, run by the oracle real-image
@@ -225,7 +229,8 @@ let
       // driverTimeouts refusalSet refusalName
       // stagedTimeouts
       // gateSet.timeouts
-      // archGateSet.timeouts;
+      // archGateSet.timeouts
+      // hookSet.timeouts;
     # Probe name -> its attribute, for every probe a run can boot.
     probes = lib.genAttrs probeSet.runnable probeName;
     # Distribution -> its records scenario's attribute, and each access-time
@@ -238,9 +243,9 @@ let
     # Staged scenario name -> its attribute (stagedImages).
     staged = stagedTable;
     # Staged driver name -> its attribute (the same name), for every driver of
-    # the admission gates of Fedora and Arch a run can boot: host drivers of
-    # the staged suite.
-    stagedDrivers = lib.genAttrs (gateSet.runnable ++ archGateSet.runnable) lib.id;
+    # the admission gates of Fedora and Arch and every hook reboot cell a run
+    # can boot: host drivers of the staged suite.
+    stagedDrivers = lib.genAttrs (gateSet.runnable ++ archGateSet.runnable ++ hookSet.runnable) lib.id;
   };
 
   # Every entry reduced to the derivation path of a minimal VM test, so the
@@ -274,6 +279,7 @@ tests
 // stagedScenarios
 // gateSet.drivers
 // archGateSet.drivers
+// hookSet.drivers
 // oracleImages
 // {
   _metadata = metadata;

@@ -443,6 +443,7 @@ in
         nix/distro-tests/py/distro_checks.py \
         nix/distro-tests/py/fedora_gate.py \
         nix/distro-tests/py/fedora_rpms.py \
+        nix/distro-tests/py/hook_reboot.py \
         nix/distro-tests/py/power_off.py \
         nix/distro-tests/py/probe_facts.py \
         nix/distro-tests/py/selinux_gate.py \
@@ -453,6 +454,7 @@ in
         nix/distro-tests/py/tests/test_distro_checks.py \
         nix/distro-tests/py/tests/test_fedora_gate.py \
         nix/distro-tests/py/tests/test_fedora_rpms.py \
+        nix/distro-tests/py/tests/test_hook_reboot.py \
         nix/distro-tests/py/tests/test_power_off.py \
         nix/distro-tests/py/tests/test_probe_facts.py \
         nix/distro-tests/py/tests/test_selinux_gate.py
