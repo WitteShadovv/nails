@@ -296,15 +296,22 @@ pub fn formed(before: u64, elapsed: Duration, now: io::Result<u64>) -> Result<u6
 /// The decoy kernel's crash stores muted, and its crash reporters stopped
 /// or refused.
 fn mute_crashes() -> Result<(), Refusal> {
-    let facts = crashlog::mute(Path::new("/sys"), Path::new("/proc")).map_err(|e| {
+    mute_stores(Path::new("/sys"), Path::new("/proc"))?;
+    let systemctl = tools::find(None, "systemctl")
+        .ok_or_else(|| Refusal::new("crash-reporter", "no systemctl"))?;
+    reporters(&systemctl, "/proc/sys/kernel/dmesg_restrict")
+}
+
+/// The crash stores below the sysfs and procfs `sys` and `proc` muted, and
+/// the facts read back judged.
+fn mute_stores(sys: &Path, proc: &Path) -> Result<(), Refusal> {
+    let facts = crashlog::mute(sys, proc).map_err(|e| {
         Refusal::new("crash-collector", format!("the crash store did not take the mute: {e}"))
     })?;
     if let Some(note) = crashlog::judge(&facts)? {
         say(note);
     }
-    let systemctl = tools::find(None, "systemctl")
-        .ok_or_else(|| Refusal::new("crash-reporter", "no systemctl"))?;
-    reporters(&systemctl, "/proc/sys/kernel/dmesg_restrict")
+    Ok(())
 }
 
 /// The crash reporters, by `systemctl`: apport refuses, kerneloops refuses
@@ -369,6 +376,12 @@ fn refresh_keyring(name: &str) -> io::Result<bool> {
     let input = io::stdin().as_fd().try_clone_to_owned()?;
     let (mut command, terminal) = refresh_command(&cryptsetup, name, input);
     nails_teardown::noatime::spawn_without_access_times(&mut command);
+    refreshed(&mut command, terminal)
+}
+
+/// Whether the refresh `command` succeeded; one that failed without a
+/// `terminal` to ask on is an error.
+fn refreshed(command: &mut std::process::Command, terminal: bool) -> io::Result<bool> {
     if command.status()?.success() {
         return Ok(true);
     }
@@ -582,6 +595,14 @@ fn confirm(cmdline: &str, modules: &[String]) -> Result<(), Refusal> {
     Ok(())
 }
 
+/// The entry's attempt with `key` written to the journal under the
+/// volume's root `root`; a write that fails refuses.
+fn write_attempt(root: rustix::fd::BorrowedFd<'_>, key: &journal::Key) -> Result<(), Refusal> {
+    journal::attempt(root, key).map_err(|e| {
+        Refusal::new("unreadable", format!("cannot write the entry journal on the volume: {e}"))
+    })
+}
+
 /// The refusal of a step after the close, which failed with an error.
 fn closed(what: &'static str) -> impl Fn(io::Error) -> Refusal {
     move |e| {
@@ -790,9 +811,7 @@ fn enter(origin: &Path, wanted: Option<&str>) -> Result<Ended, Refusal> {
     let names: Vec<String> = stack.layers.iter().rev().map(|layer| layer.name.clone()).collect();
     // The last write to the volume: the entry's attempt, which the session
     // completes with its arrival. A volume mounted read-only refuses here.
-    journal::attempt(root.as_fd(), &key).map_err(|e| {
-        Refusal::new("unreadable", format!("cannot write the entry journal on the volume: {e}"))
-    })?;
+    write_attempt(root.as_fd(), &key)?;
     drop(root);
     close::close(&ctl, &volume.root, &names)?;
     let handed = (|| -> Result<(), Refusal> {
@@ -840,3 +859,7 @@ fn enter(origin: &Path, wanted: Option<&str>) -> Result<Ended, Refusal> {
 #[cfg(test)]
 #[path = "activate_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "entry_faults_tests.rs"]
+mod entry_faults_tests;
