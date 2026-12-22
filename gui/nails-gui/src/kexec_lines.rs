@@ -210,6 +210,10 @@ pub const REMEDIES: &[(&str, &str)] = &[
         "The configuration reference is not one set up takes. See the text.",
     ),
     (
+        "init-space",
+        "The volume has too little free space to install the system, or it could not be read. See the text.",
+    ),
+    (
         "init-version",
         "nails-init on the volume is not the version this program boots. Copy both from one build.",
     ),
