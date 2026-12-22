@@ -93,7 +93,13 @@ fn only_a_configuration_the_helper_takes_unlocks_the_install() {
         model.page().action_locked,
         "an empty field installs nothing"
     );
-    for refused in ["etc/nixos#a", "/etc/nixos", "/etc/nixos#-a", "/etc/../x#a"] {
+    for refused in [
+        "etc/nixos#a",
+        "/etc/nixos",
+        "/etc/nixos#-a",
+        "/etc/../x#a",
+        "/home/me/my flake#x",
+    ] {
         model.edited(refused);
         let page = model.page();
         assert!(page.action_locked, "{refused}");
@@ -135,6 +141,15 @@ fn a_refused_install_shows_each_refusal_with_its_remedy() {
     model.apply(Update::Event(Event::KexecLine {
         text: "building".to_string(),
     }));
+    // The line shows while the build runs, before any answer.
+    let notes: Vec<String> = model
+        .page()
+        .groups
+        .iter()
+        .filter(|group| group.title == text::GROUP_KEXEC_LINES)
+        .flat_map(|group| group.rows.iter().map(|row| row.message.clone()))
+        .collect();
+    assert_eq!(notes, ["building"]);
     model.apply(answered(
         Kind::KexecInit,
         ended(
@@ -196,5 +211,30 @@ fn a_hidden_session_never_installs() {
     assert_eq!(model.page().action, None);
     assert_eq!(model.tool_action(text::KEXEC_INIT_ACTION), None);
     assert!(model.page().question.is_none());
-    assert_eq!(model.kexec_init_start(), None);
+    let args = KexecInitArgs {
+        source: "/etc/nixos#hidden".to_string(),
+    };
+    assert_eq!(model.kexec_init_start(args), None);
+}
+
+/// The yes installs the source its question showed, even when the field
+/// changed behind the dialog; a second install waits for the first.
+#[test]
+fn the_install_runs_the_source_its_question_showed_once() {
+    let mut model = opened();
+    model.edited("/etc/nixos#shown");
+    model.action();
+    model.edited("/etc/nixos#other");
+    assert_eq!(
+        model.answer(true),
+        Some(Ask::KexecInit(KexecInitArgs {
+            source: "/etc/nixos#shown".to_string()
+        }))
+    );
+    // No second question, and no second install, before the first answers.
+    assert_eq!(model.page().action, None);
+    assert_eq!(model.tool_action(text::KEXEC_INIT_ACTION), None);
+    assert!(model.page().question.is_none());
+    model.apply(answered(Kind::KexecInit, ended(Some(1), &[])));
+    assert_eq!(model.page().action, Some(text::KEXEC_INIT_ACTION));
 }

@@ -612,27 +612,33 @@ const MAX_RELEASE_BYTES: usize = 255;
 /// The longest flake reference `init` takes from a window.
 const MAX_SOURCE_BYTES: usize = 1024;
 
-/// A source as `nails-kexec init` takes it from a window:
-/// `<absolute flake directory>#<configuration>`, with no control character,
-/// a directory that names no `..` and is not an option, and a configuration
-/// name of letters, digits, `.`, `_` and `-` that does not start with `-`.
+/// A source as `nails-kexec init` takes it (`Source::parse` there, the same
+/// rule): `<absolute flake directory>#<configuration>`, the directory of
+/// plain parts of letters, digits and `/._+-` (one trailing `/` aside), the
+/// name of letters, digits and `._-` not starting with `-`.
 fn valid_init_source(source: &str) -> Result<(), String> {
     let refused = || {
         Err(format!(
             "a configuration is <absolute flake directory>#<name>, at most {MAX_SOURCE_BYTES} bytes"
         ))
     };
-    let Some((dir, name)) = source.rsplit_once('#') else {
+    let Some((dir, name)) = source.split_once('#') else {
         return refused();
     };
-    let dir_ok = dir.starts_with('/')
-        && !dir.chars().any(|c| c.is_control() || c == '#')
-        && !dir.split('/').any(|part| part == "..");
+    let dir = dir
+        .strip_suffix('/')
+        .filter(|d| !d.is_empty())
+        .unwrap_or(dir);
+    let dir_ok = dir.strip_prefix('/').is_some_and(|rest| {
+        dir.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"/._+-".contains(&b))
+            && rest.split('/').all(|part| !matches!(part, "" | "." | ".."))
+    });
     let name_ok = !name.is_empty()
         && !name.starts_with('-')
         && name
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'));
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b));
     if source.len() > MAX_SOURCE_BYTES || !dir_ok || !name_ok {
         return refused();
     }

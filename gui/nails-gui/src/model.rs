@@ -305,8 +305,9 @@ enum Asking {
     AllowStorage { typed: String },
     /// Whether to unload the kernel an entry left loaded, and power off.
     KexecCancel,
-    /// Whether to install the volume's system from the configuration typed.
-    KexecInit,
+    /// Whether to install the volume's system from this configuration, the
+    /// one the question showed.
+    KexecInit(nails_api::protocol::KexecInitArgs),
 }
 
 /// What the window knows of the session.
@@ -601,11 +602,11 @@ impl Model {
                 self.scan_same_boot()
             }
             Some(Asking::KexecCancel) => confirmed.then_some(Ask::KexecCancel),
-            Some(Asking::KexecInit) => {
+            Some(Asking::KexecInit(args)) => {
                 if !confirmed {
                     return None;
                 }
-                self.kexec_init_start()
+                self.kexec_init_start(args)
             }
             Some(Asking::AllowStorage { typed }) => {
                 if !(confirmed && activation::is_the_word(&typed)) {

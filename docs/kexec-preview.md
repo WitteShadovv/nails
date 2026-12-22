@@ -53,11 +53,6 @@ effect, since the system has no initrd. The configuration's `nix.settings` and
 `/etc/nix/nix.conf` and build machines, so in the session its Nix uses the
 decoy's hooks and build machines. A flake's `nixConfig` is ignored.
 
-The window's page "Install the Volume's System" runs the same `init` through
-its helper. It refuses when the window's engine lies at `<volume>/nails`,
-which `init` replaces with a link to `nails-kexec`: keep the window's files in
-a folder of their own on the volume.
-
 `init` then builds the
 system into the volume's own Nix store, sets the system profile there, and
 installs both programs at `/usr/local/sbin` with a link `/nails` to
@@ -120,6 +115,19 @@ add to `/root/.ssh/known_hosts`. When Nix crashes, systemd-coredump writes
 `init` turns core files off for itself and Nix, but a crash handler that
 ignores that limit still stores the core on the decoy's disk. Each run adds a profile generation, and Nix's
 caches and the wrapper flake stay in the volume.
+
+Whoever can write the flake directory decides what runs as root in the
+volume's system, and can have `init` read any file root can read into the
+volume's store (a `path:` input). Keep the flake where only root writes.
+
+The window's page "Install the Volume's System" runs the same `init` through
+its helper, for a source of the shape `init` takes. It refuses when
+`<volume>/nails` is anything but a link: the window's engine there would be
+replaced, and a folder there would stop the install after the build. Keep the
+window's files in a folder of their own, not one named `nails`. Closing the
+window stops the install and every build it started. A stopped install
+leaves a partly filled store and maybe a new profile generation; running it
+again repairs it, as every step of `init` can run again.
 
 Not yet covered by `init`: a separate login password, the drive check that
 `activate` makes, the rule for timers and cron jobs, and UPower's critical
