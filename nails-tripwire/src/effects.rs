@@ -14,9 +14,11 @@
 //! 5. No device is in the firmware-attributes class.
 //! 6. Every nvmem device refuses writes: `force_ro` 1, which nails-init
 //!    set before the switch and the tripwire sets on a device that came
-//!    later (a module such as `thunderbolt` loads after the switch), or a
-//!    device the kernel made read-only. The row fails only when a device
-//!    stays writable.
+//!    later (a module such as `thunderbolt` loads after the switch), or,
+//!    on a kernel without `force_ro` (before 6.9; Ubuntu 24.04's 6.8), an
+//!    `nvmem` file with no write bit, which they clear the same way. sysfs
+//!    refuses an open for writing of a file with no write bit, to root
+//!    too. The row fails only when a device stays writable.
 //! 7. No more NVMe functions are bound than at the tripwire's start.
 //!
 //! And the session must arrive: a process of a user (a real UID from 1000
@@ -109,14 +111,10 @@ pub fn check(w: &impl Watch, base: &Baseline, nvme: usize) -> Result<(), Alarm> 
 
 /// Whether every nvmem device below `dir` refuses writes.
 pub fn nvmem_read_only(dir: &Path) -> io::Result<bool> {
-    for name in names(dir)? {
-        let device = dir.join(name);
+    for device in names(dir)?.into_iter().map(|name| dir.join(name)) {
         let ro = match std::fs::read_to_string(device.join("force_ro")) {
             Ok(text) => text.trim() == "1",
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                let mode = std::fs::metadata(device.join("nvmem"))?.permissions().mode();
-                mode & 0o222 == 0
-            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => mode(&device)? & 0o222 == 0,
             Err(error) => return Err(error),
         };
         if !ro {
@@ -126,19 +124,28 @@ pub fn nvmem_read_only(dir: &Path) -> io::Result<bool> {
     Ok(true)
 }
 
-/// Turn every nvmem device below `dir` read-only where it can be: write 1
-/// to each `force_ro` that does not read 1.
+/// Turn every nvmem device below `dir` read-only: write 1 to each
+/// `force_ro` that does not read 1, and where a kernel has no `force_ro`,
+/// clear the write bits of the device's `nvmem` file.
 pub fn force_nvmem_read_only(dir: &Path) -> io::Result<()> {
-    for name in names(dir)? {
-        let path = dir.join(name).join("force_ro");
+    for device in names(dir)?.into_iter().map(|name| dir.join(name)) {
+        let path = device.join("force_ro");
         match std::fs::read_to_string(&path) {
             Ok(text) if text.trim() == "1" => {}
             Ok(_) => std::fs::write(&path, "1")?,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                let bits = std::fs::Permissions::from_mode(mode(&device)? & !0o222);
+                std::fs::set_permissions(device.join("nvmem"), bits)?;
+            }
             Err(error) => return Err(error),
         }
     }
     Ok(())
+}
+
+/// The mode of an nvmem device's `nvmem` file.
+fn mode(device: &Path) -> io::Result<u32> {
+    Ok(std::fs::metadata(device.join("nvmem"))?.permissions().mode())
 }
 
 /// Whether a user's process runs in a login session: a real UID in
