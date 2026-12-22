@@ -238,12 +238,42 @@ in
       # A USBGuard the configuration enables also reads the rule that allows
       # the volume's disk (volumeRule above).
       # Only when it is on: no unit at all otherwise.
-      services = lib.mkIf usbguard.enable {
-        usbguard.serviceConfig = {
-          ExecStartPre = [ "+${volumeRule}" ];
-          ExecStart = lib.mkForce "${usbguard.package}/bin/usbguard-daemon -P -k -c ${daemonConf}";
-        };
-      };
+      services = lib.mkMerge [
+        (lib.mkIf usbguard.enable {
+          usbguard.serviceConfig = {
+            ExecStartPre = [ "+${volumeRule}" ];
+            ExecStart = lib.mkForce "${usbguard.package}/bin/usbguard-daemon -P -k -c ${daemonConf}";
+          };
+        })
+        {
+          # The session's quick endings: `nails-kexec listen` powers off on the
+          # chord (Ctrl+Alt+Backspace twice within two seconds) or a lid's
+          # close, and on any error of its own. It writes nothing and prints
+          # nothing. A listener that ends in any way, a failure, a start that
+          # did not happen, a `kill` or a `systemctl stop` alike, powers off
+          # (FailureAction and SuccessAction). It has no default dependencies,
+          # so an orderly shutdown (logind's own power-off on the same lid's
+          # close among them) never stops it: its power-off and the sync
+          # before it go on to the end, and the chord still works while a
+          # shutdown hangs.
+          nails-endings = {
+            enable = lib.mkForce true;
+            description = "Power off on the chord or a lid's close";
+            wantedBy = lib.mkForce [ "multi-user.target" ];
+            unitConfig = {
+              DefaultDependencies = lib.mkForce false;
+              FailureAction = lib.mkForce "poweroff-force";
+              SuccessAction = lib.mkForce "poweroff-force";
+            };
+            serviceConfig = {
+              ExecStart = lib.mkForce "/usr/local/sbin/nails-kexec listen";
+              Restart = lib.mkForce "no";
+              StandardOutput = lib.mkForce "null";
+              StandardError = lib.mkForce "null";
+            };
+          };
+        }
+      ];
     };
 
     # A USB disk takes no stop at the power-off unless sd manages its shutdown,
