@@ -5,7 +5,7 @@
 //! without both sections, or with a line that is not `<major> <name>`, is an
 //! error.
 
-use crate::invalid;
+use crate::{invalid, refuse};
 use std::io;
 
 /// The registered majors of each section, in the file's order.
@@ -35,9 +35,7 @@ impl Majors {
 fn section(text: &str) -> io::Result<Vec<(u32, String)>> {
     let line = |line: &str| {
         let (major, name) = line.trim_start().split_once(' ').ok_or_else(|| invalid(line))?;
-        if name.is_empty() || name.contains(char::is_whitespace) {
-            return Err(invalid(line));
-        }
+        refuse(name.is_empty() || name.contains(char::is_whitespace), line)?;
         Ok((major.parse().map_err(|_| invalid(line))?, name.to_string()))
     };
     text.lines().map(line).collect()

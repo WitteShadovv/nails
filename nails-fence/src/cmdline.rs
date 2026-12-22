@@ -40,7 +40,7 @@
 //! a key built into the kernel, so their modules still load. A Nix profile
 //! boots without it: its out-of-tree modules carry no signature.
 
-use crate::invalid;
+use crate::{invalid, refuse};
 use std::io;
 
 /// The words every hidden kernel boots with, in this order.
@@ -103,9 +103,7 @@ pub fn check(actual: &str) -> io::Result<(&'static str, bool)> {
     let mut words = actual.split_ascii_whitespace().peekable();
     let (head, last) = HIDDEN.rsplit_once(' ').ok_or_else(|| invalid(HIDDEN))?;
     for want in head.split(' ') {
-        if words.next() != Some(want) {
-            return Err(invalid(format!("a command line without {want}")));
-        }
+        refuse(words.next() != Some(want), format!("a command line without {want}"))?;
     }
     let end = words.next().and_then(|word| word.strip_prefix(last));
     let storage = STORAGE.into_iter().find(|storage| end == Some(*storage));
