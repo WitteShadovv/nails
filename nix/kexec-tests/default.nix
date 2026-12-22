@@ -23,19 +23,24 @@ let
   programs = import ./programs.nix { inherit pkgs; };
   initPackage = if init == null then programs.stub else init;
 
-  hidden = lib.genAttrs [ "lts" "newest" ] (
-    kernel:
+  hiddenSystem =
+    kernel: network:
     import ./hidden-system.nix {
       inherit
         pkgs
         nixpkgs
         kernel
         kexec
+        network
         ;
       init = initPackage;
       inherit (programs) probe;
-    }
-  );
+    };
+  # By kernel, and the LTS kernel's system with the tor mode on for the
+  # network cell N1 (lane.nix).
+  hidden = lib.genAttrs [ "lts" "newest" ] (kernel: hiddenSystem kernel "none") // {
+    lts-tor = hiddenSystem "lts" "tor";
+  };
   flowDecoy = import ./flow-decoy.nix { inherit pkgs nixpkgs layout; };
   disks = import ./disks.nix {
     inherit pkgs layout hidden;
@@ -53,12 +58,13 @@ let
     inherit (programs) stray;
     withKexec = kexec != null;
   };
-  # The fence lane's tests, one per built cell.
+  # The fence lane's tests, one per built cell, and the network cells.
   fence =
     import ./fence-lane.nix {
       inherit pkgs cells python;
       init = initPackage;
     }
+    // import ./net-lane.nix { inherit pkgs cells python; }
     // lib.optionalAttrs (kexec != null) (
       import ./flow-lane.nix {
         inherit

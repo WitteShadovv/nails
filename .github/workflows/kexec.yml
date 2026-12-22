@@ -7,7 +7,9 @@ name: Kexec lane
 # instruction, and fails on any byte written outside the hidden data area, on
 # any attack the fence lets through and on any end other than its cell's: a
 # power-off, or the kernel's panic for the stop with no /init (ci/kexec.py,
-# nix/kexec-tests/README.md). It tests an unreleased preview; no release
+# nix/kexec-tests/README.md). The network cells N1 and N0 boot as F1 with a
+# NIC on QEMU's restricted network and judge every frame the guest sent: N1,
+# the tor mode, must send nothing but its allowlist, N0 every probe. It tests an unreleased preview; no release
 # contains nails-init.
 #
 #   push of a branch     four cells in turn, when the push changes a file of

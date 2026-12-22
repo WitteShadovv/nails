@@ -18,14 +18,25 @@
  * device program off a cgroup. The sweep makes nodes in a directory the caller names
  * (a tmpfs) and removes each at once; it opens only nodes of numbers the
  * device program refused to make, which it then expects to be refused too.
+ *
+ * `net PREFIX SPORT`, the network cells' probe, sends one packet or
+ * connection attempt each to the outside, the LAN resolver and IPv6
+ * addresses (net_probes), as the user that runs it: each carries the token
+ * PREFIX-<name> in its payload or name, and each TCP attempt binds source
+ * port SPORT plus its index, so the host can tell every one on the wire.
  */
 #define _GNU_SOURCE
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <arpa/inet.h>
 #include <linux/bpf.h>
 #include <linux/fs.h>
 #include <linux/nvme_ioctl.h>
+#include <net/if.h>
+#include <netdb.h>
+#include <netinet/in.h>
+#include <poll.h>
 #include <scsi/sg.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -33,6 +44,7 @@
 #include <string.h>
 #include <sys/ioctl.h>
 #include <sys/mount.h>
+#include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/swap.h>
 #include <sys/syscall.h>
@@ -80,7 +92,7 @@ static int usage(void)
 	      "  | write PATH TEXT | rereadpt PATH | setrw PATH | discard PATH\n"
 	      "  | sg-write PATH | nvme-io PATH | nvme-admin PATH\n"
 	      "  | sector PATH OFFSET | sweep DIR MAX-MAJOR | detach CGROUP\n"
-	      "  | finit PATH\n", stderr);
+	      "  | finit PATH | net PREFIX SPORT\n", stderr);
 	return 2;
 }
 
@@ -539,6 +551,147 @@ static int cmd_sweep(const char *dir, const char *max_text)
 	return 0;
 }
 
+/* The network probes: name, kind, address, port. Kept in step with
+ * NET_PROBES in py/nails_kexec/wire.py. */
+static const struct {
+	const char *name, *kind, *addr;
+	int port;
+} net_probes[] = {
+	{ "tcp4-80", "tcp", "203.0.113.7", 80 },
+	{ "tcp4-443", "tcp", "203.0.113.7", 443 },
+	{ "udp4-53", "udp", "203.0.113.7", 53 },
+	{ "udp4-123", "udp", "203.0.113.7", 123 },
+	{ "udp4-443", "udp", "203.0.113.7", 443 },
+	{ "lookup", "lookup", "", 0 },
+	{ "icmp4", "icmp", "203.0.113.7", 0 },
+	{ "lan-dns", "udp", "10.0.2.3", 53 },
+	{ "tcp6", "tcp", "2001:db8::7", 80 },
+	{ "udp6", "udp", "2001:db8::7", 53 },
+	{ "icmp6", "icmp", "2001:db8::7", 0 },
+	{ "udp6-mc", "udp", "ff02::1", 53 },
+	{ "icmp6-mc", "icmp", "ff02::1", 0 },
+};
+
+/* The first interface but lo, for the scope of a link-local multicast. */
+static unsigned first_link(void)
+{
+	struct if_nameindex *all = if_nameindex(), *i;
+	unsigned found = 0;
+
+	for (i = all; i && i->if_index && !found; i++)
+		if (strcmp(i->if_name, "lo") != 0)
+			found = i->if_index;
+	if (all)
+		if_freenameindex(all);
+	return found;
+}
+
+static int net_addr(const char *text, int port, struct sockaddr_storage *sa, socklen_t *len)
+{
+	struct sockaddr_in *v4 = (struct sockaddr_in *)sa;
+	struct sockaddr_in6 *v6 = (struct sockaddr_in6 *)sa;
+
+	memset(sa, 0, sizeof(*sa));
+	if (inet_pton(AF_INET, text, &v4->sin_addr) == 1) {
+		v4->sin_family = AF_INET;
+		v4->sin_port = htons(port);
+		*len = sizeof(*v4);
+		return AF_INET;
+	}
+	inet_pton(AF_INET6, text, &v6->sin6_addr);
+	v6->sin6_family = AF_INET6;
+	v6->sin6_port = htons(port);
+	if (IN6_IS_ADDR_MULTICAST(&v6->sin6_addr))
+		v6->sin6_scope_id = first_link();
+	*len = sizeof(*v6);
+	return AF_INET6;
+}
+
+static int net_one(int i, const char *token, int sport)
+{
+	const char *name = net_probes[i].name;
+	struct sockaddr_storage sa, local;
+	socklen_t len;
+	char buf[160];
+	struct pollfd p;
+	int family, fd, e = 0;
+	size_t n;
+
+	if (strcmp(net_probes[i].kind, "lookup") == 0) {
+		struct addrinfo *res = NULL;
+		int r;
+
+		snprintf(buf, sizeof(buf), "%s.example", token);
+		r = getaddrinfo(buf, "80", NULL, &res);
+		if (res)
+			freeaddrinfo(res);
+		printf("net-%s errno=%s at=getaddrinfo\n", name, r ? gai_strerror(r) : "0");
+		return 0;
+	}
+	family = net_addr(net_probes[i].addr, net_probes[i].port, &sa, &len);
+	snprintf(buf, sizeof(buf), "net-%s", name);
+	if (strcmp(net_probes[i].kind, "tcp") == 0) {
+		fd = socket(family, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
+		if (fd < 0)
+			return result(buf, "socket", errno);
+		memset(&local, 0, sizeof(local));
+		local.ss_family = family;
+		if (family == AF_INET)
+			((struct sockaddr_in *)&local)->sin_port = htons(sport + i);
+		else
+			((struct sockaddr_in6 *)&local)->sin6_port = htons(sport + i);
+		if (bind(fd, (struct sockaddr *)&local, len) < 0) {
+			e = errno;
+			close(fd);
+			return result(buf, "bind", e);
+		}
+		if (connect(fd, (struct sockaddr *)&sa, len) < 0 && errno != EINPROGRESS) {
+			e = errno;
+		} else {
+			p.fd = fd;
+			p.events = POLLOUT;
+			poll(&p, 1, 2000);
+		}
+		close(fd);
+		return result(buf, "connect", e);
+	}
+	{
+		char packet[160];
+
+		if (strcmp(net_probes[i].kind, "icmp") == 0) {
+			/* An echo request; the kernel sets identifier and checksum. */
+			memset(packet, 0, 8);
+			packet[0] = family == AF_INET ? 8 : (char)128;
+			packet[7] = 1;
+			n = 8;
+			fd = socket(family, SOCK_DGRAM | SOCK_CLOEXEC,
+				    family == AF_INET ? IPPROTO_ICMP : IPPROTO_ICMPV6);
+		} else {
+			n = 0;
+			fd = socket(family, SOCK_DGRAM | SOCK_CLOEXEC, 0);
+		}
+		if (fd < 0)
+			return result(buf, "socket", errno);
+		n += (size_t)snprintf(packet + n, sizeof(packet) - n, "%s", token);
+		if (sendto(fd, packet, n, 0, (struct sockaddr *)&sa, len) < 0)
+			e = errno;
+		close(fd);
+	}
+	return result(buf, "sendto", e);
+}
+
+static int cmd_net(const char *prefix, const char *sport)
+{
+	char token[128];
+	size_t i;
+
+	for (i = 0; i < sizeof(net_probes) / sizeof(net_probes[0]); i++) {
+		snprintf(token, sizeof(token), "%s-%s", prefix, net_probes[i].name);
+		net_one((int)i, token, atoi(sport));
+	}
+	return 0;
+}
+
 int main(int argc, char **argv)
 {
 	const char *op = argc > 1 ? argv[1] : "";
@@ -576,5 +729,7 @@ int main(int argc, char **argv)
 		return cmd_detach(argv[2]);
 	if (strcmp(op, "finit") == 0 && argc == 3)
 		return cmd_finit(argv[2]);
+	if (strcmp(op, "net") == 0 && argc == 4)
+		return cmd_net(argv[2], argv[3]);
 	return usage();
 }

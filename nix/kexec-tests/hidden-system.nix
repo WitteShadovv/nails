@@ -19,8 +19,12 @@
   # installed hidden root has it, or null.
   kexec ? null,
   probe,
+  # The network mode the system is built with (tor-module.nix): "tor" for
+  # the network cell N1, "none" for every other cell.
+  network ? "none",
 }:
 let
+  inherit (pkgs) lib;
   kernelPackages =
     {
       lts = pkgs.linuxPackages_6_12;
@@ -32,6 +36,7 @@ let
     system = null;
     modules = [
       ../../nails-kexec/src/hidden-module.nix
+      ../../nails-kexec/src/tor-module.nix
       (nixpkgs + "/nixos/modules/testing/test-instrumentation.nix")
       (nixpkgs + "/nixos/modules/profiles/qemu-guest.nix")
       {
@@ -53,6 +58,9 @@ let
         ];
         documentation.enable = false;
         nix.enable = false;
+        nails.network = network;
+        # The network cells' probe sends ICMP echoes as every user.
+        boot.kernel.sysctl."net.ipv4.ping_group_range" = "0 2147483647";
         environment.systemPackages = [
           probe
           pkgs.bpftools
@@ -65,6 +73,15 @@ let
       # And a unit whose stop never ends, which only the cell that tests a
       # hung power-off starts, and an NFS server of the guest's own, which
       # only the cells that end with a hung mount start (fence.py).
+      # The tor mode's cell: one directory authority and one fallback at an
+      # address QEMU's restricted network never answers, so tor never
+      # bootstraps and the whole run is the state "tor is starting".
+      (lib.mkIf (network == "tor") {
+        services.tor.settings = {
+          DirAuthority = "nailstest orport=9001 no-v2 v3ident=0123456789ABCDEF0123456789ABCDEF01234567 203.0.113.10:9030 89ABCDEF0123456789ABCDEF0123456789ABCDEF";
+          FallbackDir = "203.0.113.10:9030 orport=9001 id=89ABCDEF0123456789ABCDEF0123456789ABCDEF";
+        };
+      })
       (
         { pkgs, lib, ... }:
         {
@@ -78,8 +95,10 @@ let
             enable = true;
             systemCronJobs = [ "* * * * * root touch /root/kexec-marker-cron" ];
           };
+          # uid 1000: the one user the tor mode sends through tor.
           users.users.kexec = {
             isNormalUser = true;
+            uid = 1000;
             linger = true;
           };
           systemd = {

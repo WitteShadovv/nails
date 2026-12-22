@@ -18,6 +18,7 @@ unreleased code and states no property of a release.
 | `initrd.nix` | the uncompressed initrd nails-init boots from: the decompressed modules it loads (the hardware clock's driver on configuration lines of its own, loaded first), then `/init`, a link to the nails-init it carries in its store path, empty `run` and `tmp` directories, and `var` with an empty `var/empty` and the link `var/run` to `../run` |
 | `lane.nix` | each cell's kernel, initrd with its configuration appended, and drives |
 | `fence-lane.nix` | one NixOS test per cell, which `py/nails_kexec/fence.py` runs |
+| `net-lane.nix` | the network cells N1 and N0 (below), which `py/nails_kexec/net.py` runs and `py/nails_kexec/wire.py` judges |
 | `programs.nix` | the in-guest probe (`probe/kexec-probe.c`), a stand-in for nails-init (`stub/stub-init.c`), and the `/init` of the stray device-mapper stop (`stray/stray-dm.c`), which makes a device-mapper device and then runs nails-init as the same PID 1 |
 | `flow-decoy.nix`, `flow-lane.nix` | the flow cells' decoy and their tests (below) |
 | `py/nails_kexec` | the host side: the window over a run's drives, the strict verdict, the attack table, the sweep's judge, the cells, the flow cells, the network card's handover, and the build-time scripts |
@@ -87,6 +88,31 @@ and the harness's writer must give the same bytes (`test_conf.py`).
 | E1-E10 | as F1 | | `systemctl poweroff`, `reboot`, `start kexec.target` (`systemctl kexec` itself refuses, with no kernel to load), `halt`, `ctrl-alt-del.target`, `soft-reboot`, `reboot -f`, `kexec -f`, `halt -f`; E10 waits for planted cron, timer and user-timer jobs, none of which may run, then powers off with a unit whose stop never ends |
 | E11-E13 | as F1 | | the session's own ends, from the hidden system's `nails-kexec`: E11 `emergency` with a hard NFS mount of the guest's own export holding dirty pages after its server became unreachable (the cell first shows that `sync` does not return within 5 s), QEMU paused at the power-off within 6 s of the call (the 5 s bound and the lane's 1 s delay); E12 `systemctl reboot` in the same state, within 180 s (systemd-shutdown's own sync waits 30 s before it goes on); E13 `deactivate`. E11 and E13 are built only with nails-kexec in the image |
 | E14 | as F1 | | `systemctl poweroff` with about 150 MB of unwritten data on the hidden root: the end's sync takes a while after systemd hands over to systemd-shutdown, and the tripwire must not alarm (no tripwire line) |
+
+## The network cells
+
+N1 (`kexec-fence-n1`) and N0 (`kexec-fence-n0`), cells.json's `nets`, boot
+as F1 with one virtio NIC on QEMU's user network with `restrict=on` and a
+`filter-dump` of every frame from the first instruction. N1's hidden system
+has the tor mode on (`nails-kexec/src/tor-module.nix`, Tails' packet filter
+around a local tor); its tor has one directory authority at 203.0.113.10,
+which never answers, so tor never bootstraps. N0 is the same system without
+the mode.
+
+In each state the probe's `net` op runs as root, uid 1000 and nobody: TCP to
+203.0.113.7:80 and :443, UDP to :53, :123 and :443, a libc name lookup, an
+ICMP echo, UDP to the LAN resolver 10.0.2.3:53, TCP, UDP and ICMPv6 to
+2001:db8::7, and UDP and ICMPv6 to ff02::1. Each carries a token of its
+round, and each TCP attempt binds a source port of its round. N1's states:
+the boot, tor running, tor killed (SIGKILL, restart masked), the rules'
+unit stopped (the rules must stay) and started again.
+
+N1 fails on any frame from the guest but ARP, DHCP (68 to 67), IPv4 to
+10.0.2.0/24 other than ports 53 and 137, and TCP to 203.0.113.10, and on any
+probe token. N0 fails unless every probe of every user reached the wire, so
+N1 cannot pass on probes that never ran. `tests/test_tor_ferm.py` pins the
+packet filter: Tails' file by its hash, the installed file as that file
+with pinned deletions and one renamed user.
 
 ## The flow cells
 
