@@ -421,6 +421,8 @@ fn only_root_and_the_users_homes_are_looked_into() {
 fn tripping_system(dir: &Path) -> Places {
     let proc = dir.join("proc");
     std::fs::create_dir_all(proc.join("self/net")).unwrap();
+    std::fs::create_dir_all(proc.join("self/ns")).unwrap();
+    symlink("mnt:[4026532001]", proc.join("self/ns/mnt")).unwrap();
     std::fs::write(proc.join("self/net/unix"), UNIX).unwrap();
     std::fs::write(proc.join("self/net/netlink"), NETLINK).unwrap();
     let mountinfo = "20 1 8:2 / / rw - ext4 /dev/sda2 rw\n21 1 0:25 / /run rw - tmpfs tmpfs rw\n";
@@ -445,6 +447,10 @@ fn tripping_system(dir: &Path) -> Places {
     let mark = "pos:\t0\nflags:\t02000000\nmnt_id:\t15\ninotify wd:1 ino:9 sdev:fd00003 mask:1 ignored_mask:0\n";
     fake_process(&proc, 40, "tracker", &[(3, "anon_inode:inotify", mark)], mountinfo);
     fake_process(&proc, 9, "fapolicyd", &[], mountinfo);
+    let first = format!("{mountinfo}30 20 253:3 / /media/u/data rw - ext4 /dev/dm-3 rw\n");
+    fake_process(&proc, 1, "systemd", &[], &first);
+    std::fs::create_dir_all(proc.join("1/ns")).unwrap();
+    symlink("mnt:[4026531841]", proc.join("1/ns/mnt")).unwrap();
     let smartd = dir.join("smartmontools");
     std::fs::create_dir_all(&smartd).unwrap();
     std::fs::write(smartd.join("attrlog.X.ata.csv"), "").unwrap();
@@ -487,8 +493,12 @@ fn a_clean_system_passes_check_at() {
     let dir = tempfile::tempdir().unwrap();
     let proc = dir.path().join("proc");
     std::fs::create_dir_all(proc.join("self/net")).unwrap();
+    std::fs::create_dir_all(proc.join("self/ns")).unwrap();
     std::fs::write(proc.join("self/net/unix"), UNIX).unwrap();
     std::fs::write(proc.join("self/net/netlink"), NETLINK).unwrap();
+    symlink("mnt:[4026531841]", proc.join("self/ns/mnt")).unwrap();
+    std::fs::create_dir_all(proc.join("1/ns")).unwrap();
+    symlink("mnt:[4026531841]", proc.join("1/ns/mnt")).unwrap();
     let passwd = dir.path().join("passwd");
     std::fs::write(&passwd, "root:x:0:0::/nonexistent-root:/bin/sh\n").unwrap();
     let systemctl = dir.path().join("systemctl");
@@ -498,4 +508,17 @@ fn a_clean_system_passes_check_at() {
         Places { proc, passwd, smartd: dir.path().join("none"), systemctl: Some(systemctl) };
     assert!(check_at(&places, TARGET).unwrap().is_empty());
     assert!(marks_at(&places, TARGET).unwrap().is_empty());
+}
+
+#[test]
+fn a_mount_in_the_first_namespace_refuses_only_from_another_namespace() {
+    let entries = nails_teardown::mountinfo::parse_mountinfo(
+        "20 1 8:2 / / rw - ext4 /dev/sda2 rw\n30 20 253:3 / /media/u/data rw - ext4 /dev/dm-3 rw\n",
+    );
+    let refused = judge_elsewhere("mnt:[2]", "mnt:[1]", &entries, VOLUME).unwrap();
+    assert_eq!(refused.id, "mount-elsewhere");
+    assert!(refused.text.contains("/media/u/data"));
+    assert!(judge_elsewhere("mnt:[1]", "mnt:[1]", &entries, VOLUME).is_none());
+    let other = DevNum { major: 253, minor: 9 };
+    assert!(judge_elsewhere("mnt:[2]", "mnt:[1]", &entries, other).is_none());
 }

@@ -66,17 +66,27 @@ start `activate` in it, all in one line:
 ```bash
 sudo unshare --mount --propagation private sh -c 'mkdir -p /run/data &&
   cryptsetup open --type tcrypt --tcrypt-hidden --hash sha512 --cipher aes /dev/sdX2 data &&
-  mount -o noatime /dev/mapper/data /run/data && /run/data/nails-kexec activate'
+  mount -o noatime /dev/mapper/data /run/data && /run/data/nails-kexec activate
+  umount /run/data 2>/dev/null; cryptsetup close data 2>/dev/null'
 ```
 
-The mount exists only in that namespace: the desktop's file manager and
-its indexers never see it, and it ends with the namespace if anything stops
-halfway. `/run` is RAM, so the mount point leaves
-nothing on a disk. Give `--hash` and `--cipher` the ones the volume was made
-with (VeraCrypt's defaults are SHA-512 and AES): without them, `cryptsetup`
-tries every hash and every cipher chain on the header, which takes long.
-VeraCrypt's own tool (`veracrypt --text --mount`) opens the volume as well.
-Use the mapping name and mount point you chose, kept neutral.
+The mount exists only in that namespace, so the desktop's file manager and
+its indexers do not see it. The mapping does not: device-mapper has no
+namespaces, so `/dev/mapper/data` is visible to the whole system, udisks
+included. The last line closes it again after any refusal, and the line can
+then be run again. After an entry, it finds nothing left to close. `/run` is
+RAM, so the mount point leaves nothing on a disk.
+
+Turn the desktop's automount of encrypted and removable disks off long
+before the first unlock. If the desktop mounts the mapping anyway, it does
+so in the system's first mount namespace, which `activate` inside the line
+cannot see as its own: it refuses then (`mount-elsewhere`).
+
+Give `--hash` and `--cipher` the ones the volume was made with (VeraCrypt's
+defaults are SHA-512 and AES). Without them, `cryptsetup` tries every hash
+and every cipher chain on the header, which takes a long time. VeraCrypt's
+own tool (`veracrypt --text --mount`) opens the volume as well. Use the
+mapping name and mount point you chose, kept neutral.
 
 ### Before the entry
 
@@ -90,7 +100,11 @@ while the volume is still open, with a reason and the fix:
   others off, then restart before you unlock the volume.
 - `watch-mark`: a program watches the volume's file system (an inotify or
   fanotify mark: a file manager window, an indexer, `clamonacc`, an EDR
-  agent). Checked again after the question.
+  agent). An inotify watch on the mount point directory alone passes: a
+  desktop's trash monitor puts one on every mount. Checked again after the
+  question.
+- `mount-elsewhere`: started in a mount namespace of its own, `activate`
+  finds the volume also mounted in the system's first namespace.
 - `fapolicyd`: fapolicyd runs or starts at boot. Turn it off for good
   (`systemctl disable --now fapolicyd`) and restart before the unlock; do
   not stop it after the mount.

@@ -466,6 +466,7 @@ const REFUSAL_IDS: &[&str] = &[
     "module-missing",
     "module-name",
     "module-unreadable",
+    "mount-elsewhere",
     "not-confirmed",
     "nvme-other",
     "pid-namespace",
