@@ -729,6 +729,37 @@ kind = "rust-test"
 proof = ["nails-fence/src/cmdline_tests.rs::a_clone_boots_locked_down_and_a_nix_profile_does_not", "nails-init/src/steps_tests.rs::the_kernel_is_locked_down_exactly_for_an_init_that_is_no_nix_profile_s", "nails-init/src/steps_tests.rs::a_clone_stops_unless_its_kernel_is_in_lockdown"]
 
 [[claim]]
+id = "kx-tor-activate-refuses-unbuilt-mode"
+doc = "docs/kexec-preview.md"
+anchor = "`activate` refuses when the line is there and the system it would boot was built"
+kind = "rust-test"
+proof = ["nails-kexec/src/network_tests.rs::the_mode_needs_a_system_whose_marker_names_it"]
+
+[[claim]]
+id = "kx-tor-clone-refuses"
+doc = "docs/kexec-preview.md"
+anchor = "The mode exists only for a NixOS system that `init` builds"
+kind = "rust-test"
+proof = ["nails-kexec/src/network_tests.rs::a_system_without_the_marker_reads_as_none_and_an_unreadable_one_refuses", "nails-kexec/src/network_tests.rs::the_mode_needs_a_system_whose_marker_names_it"]
+note = "A clone has no marker, so activate reads none and refuses the line."
+
+[[claim]]
+id = "kx-tor-fails-closed"
+doc = "docs/kexec-preview.md"
+anchor = "It fails closed."
+kind = "kexec-cell"
+proof = ["kexec-fence-n1", "kexec-fence-n1-newest"]
+note = "N1 judges every frame the guest sends from the first instruction, tor never bootstrapping; nails-kexec/src/init-check.nix refuses a configuration without the unit's FailureAction=poweroff and its order before basic.target."
+
+[[claim]]
+id = "kx-tor-nothing-leaves-without-tor"
+doc = "docs/kexec-preview.md"
+anchor = "While tor starts, or after it dies, connections are refused and nothing leaves."
+kind = "kexec-cell"
+proof = ["kexec-fence-n1", "kexec-fence-n1-newest"]
+note = "N1's states: the boot, tor running but never bootstrapped, tor killed, the rules' unit stopped and started again."
+
+[[claim]]
 id = "kx2-kernel-lockdown-lsm-config"
 doc = "docs/kexec-preview.md"
 anchor = "refuse (`kernel-lockdown-lsm`) a clone's kernel whose own configuration in the volume"
