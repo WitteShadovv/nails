@@ -181,10 +181,11 @@ pub trait Kernel {
     ) -> io::Result<()>;
     /// Move the mount at `from`, with every mount below it, to `to`.
     fn move_mount(&self, from: &Path, to: &Path) -> io::Result<()>;
-    /// `finit_module(2)` of the module file at `path`, with no parameters.
+    /// `finit_module(2)` of the module file at `path`, with the parameters
+    /// `params` (`name=value` words).
     /// An error with an OS code is the kernel's answer; a file that does not
     /// open is an error of kind `NotFound` with none.
-    fn load_module(&self, path: &Path) -> io::Result<()>;
+    fn load_module(&self, path: &Path, params: &str) -> io::Result<()>;
     /// Make the node `name` of the block (or character) device `dev` in
     /// `dir`: its path.
     fn node(&self, dir: &Path, name: &str, block: bool, dev: DevNum) -> io::Result<PathBuf>;

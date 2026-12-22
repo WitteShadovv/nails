@@ -39,6 +39,14 @@
 //! module. Debian, Ubuntu, Fedora and Arch sign their kernels' modules with
 //! a key built into the kernel, so their modules still load. A Nix profile
 //! boots without it: its out-of-tree modules carry no signature.
+//!
+//! The decoy's words that set a storage driver's parameter the hidden disk
+//! may need are carried too ([`CARRIED`]): exact parameter names, each
+//! with a value grammar, so a quote or any other word is dropped. A built-in
+//! driver reads them from the command line, a module modprobe loads later
+//! from `/proc/cmdline`, and one nails-init loads gets them as its load
+//! parameters ([`params`]). No input driver's word is carried
+//! (`i8042.debug` and `i8042.unmask_kbd_data` would log keystrokes).
 
 use crate::{invalid, refuse};
 use std::io;
@@ -83,13 +91,56 @@ pub fn is_output(word: &str) -> bool {
     plain(digits) && digits.chars().all(|c| c.is_ascii_digit()) && options.is_none_or(plain)
 }
 
+/// The carried words: a storage driver's parameter, by its name as the
+/// kernel reads it (dashes are underscores), the bytes its value may hold
+/// (no quote, no backslash, no space) and their most: 9 digits keep a
+/// number inside the driver's range, so it never fails after the kexec.
+pub const CARRIED: [(&str, &[u8], usize); 5] = [
+    ("usb_storage.quirks", LIST, 64),
+    ("usbcore.quirks", LIST, 64),
+    ("libata.force", LIST, 64),
+    ("nvme_core.default_ps_max_latency_us", DIGITS, 9),
+    ("nvme_core.io_timeout", DIGITS, 9),
+];
+const DIGITS: &[u8] = b"0123456789";
+/// Quirk and force lists: `046d:c52b:u,...`, `1.00:noncq,3gbps`.
+const LIST: &[u8] = b"0123456789abcdefghijklmnopqrstuvwxyz:.,";
+
+/// The name of `word`'s parameter as the kernel reads it and its value,
+/// when `word` is carried.
+fn carried(word: &str) -> Option<(String, &str)> {
+    let (name, value) = word.split_once('=')?;
+    let name = name.replace('-', "_");
+    let fits = |set: &[u8], most| {
+        (1..=most).contains(&value.len()) && value.bytes().all(|b| set.contains(&b))
+    };
+    let ok = CARRIED.iter().any(|&(carried, set, most)| carried == name && fits(set, most));
+    ok.then_some((name, value))
+}
+
+/// Whether the hidden command line carries the decoy's `word`.
+pub fn is_carried(word: &str) -> bool {
+    carried(word).is_some()
+}
+
+/// The load parameters of the module `module` from the carried words of
+/// `cmdline`, as `finit_module` takes them.
+pub fn params(cmdline: &str, module: &str) -> String {
+    let own = format!("{}.", module.replace('-', "_"));
+    let param = |word| {
+        carried(word)
+            .and_then(|(name, value)| Some(format!("{}={value}", name.strip_prefix(&own)?)))
+    };
+    cmdline.split_ascii_whitespace().filter_map(param).collect::<Vec<_>>().join(" ")
+}
+
 /// The hidden command line for a decoy booted with `decoy`, a hidden disk
 /// that needs the storage form `storage`, one of [`STORAGE`], and a hidden
 /// system that starts `init`: the constant, [`LOCKDOWN`] where
-/// [`locks_down`] says so, then the decoy's output words in their order,
+/// [`locks_down`] says so, then the decoy's output and carried words in their order,
 /// and no other word.
 pub fn compose(decoy: &str, storage: &str, init: &str) -> String {
-    let output = decoy.split_ascii_whitespace().filter(|word| is_output(word));
+    let output = decoy.split_ascii_whitespace().filter(|word| is_output(word) || is_carried(word));
     let constant = format!("{HIDDEN}{storage}");
     let lockdown = locks_down(init).then_some(LOCKDOWN);
     std::iter::once(constant.as_str()).chain(lockdown).chain(output).collect::<Vec<_>>().join(" ")
@@ -97,7 +148,7 @@ pub fn compose(decoy: &str, storage: &str, init: &str) -> String {
 
 /// Refuse a command line (as `/proc/cmdline` holds it) that is not the
 /// constant's words in order, its last in one of the storage forms, then
-/// [`LOCKDOWN`] or not, followed by output words only. The storage form it
+/// [`LOCKDOWN`] or not, followed by output and carried words only. The storage form it
 /// has, and whether it has [`LOCKDOWN`].
 pub fn check(actual: &str) -> io::Result<(&'static str, bool)> {
     let mut words = actual.split_ascii_whitespace().peekable();
@@ -109,7 +160,7 @@ pub fn check(actual: &str) -> io::Result<(&'static str, bool)> {
     let storage = STORAGE.into_iter().find(|storage| end == Some(*storage));
     let storage = storage.ok_or_else(|| invalid(format!("a command line without {last}")))?;
     let lockdown = words.next_if_eq(&LOCKDOWN).is_some();
-    match words.find(|word| !is_output(word)) {
+    match words.find(|word| !is_output(word) && !is_carried(word)) {
         Some(word) => Err(invalid(format!("the command-line word {word}"))),
         None => Ok((storage, lockdown)),
     }

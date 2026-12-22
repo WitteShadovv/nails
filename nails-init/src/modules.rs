@@ -42,11 +42,13 @@ pub fn compressed(path: &Path) -> bool {
 /// Whether a `module` line of `conf` loads the module `name`: a file
 /// `<name>.ko`, compressed or not (`nvme-core.ko` is not `nvme`).
 pub fn loads(conf: &Conf, name: &str) -> bool {
-    let stem = |path: &String| {
-        let file = Path::new(path).file_name().and_then(|file| file.to_str());
-        file.and_then(|file| file.split_once(".ko")).map(|(stem, _)| stem.to_string())
-    };
-    conf.modules.iter().any(|path| stem(path).as_deref() == Some(name))
+    conf.modules.iter().any(|path| stem(path) == name)
+}
+
+/// The module name of the file at `path`, `<name>.ko` compressed or not.
+fn stem(path: &str) -> &str {
+    let file = Path::new(path).file_name().and_then(|file| file.to_str());
+    file.and_then(|file| file.split_once(".ko")).map_or("", |(stem, _)| stem)
 }
 
 /// The storage form (`nails_fence::cmdline::STORAGE`) the configuration's
@@ -78,7 +80,8 @@ fn function<'a>(k: &impl Kernel, line: &'a str) -> Result<(PathBuf, &'a str), Wh
 /// after the load). An NVIDIA function (`10de`) also gets `auto` in its
 /// `power/control`, so the GPU may sleep; another NVMe drive's power is
 /// left as it was. Then load each `module` line, then each `provider`
-/// line, in order. A module
+/// line, in order, each with the parameters the command line carries for
+/// it. A module
 /// already loaded, with no device to drive, or missing a symbol of one with
 /// none, is fine; any other error, and a file that does not open, stops at
 /// its line. Then every `nobind` function must still have no driver, and
@@ -95,11 +98,11 @@ pub fn load(k: &impl Kernel, conf: &Conf) -> Result<(), Why> {
     let fine = |e: &std::io::Error| {
         matches!(e.raw_os_error(), Some(libc::EEXIST | libc::ENODEV | libc::ENOENT))
     };
+    let cmdline = std::fs::read_to_string(at(k, "/proc/cmdline")).map_err(|_| Why::Cmdline)?;
     for (line, path) in conf.modules.iter().chain(&conf.providers).enumerate() {
-        stop_if(
-            k.load_module(&at(k, path)).as_ref().is_err_and(|e| !fine(e)),
-            Why::Module(line + 1),
-        )?;
+        let params = nails_fence::cmdline::params(&cmdline, stem(path));
+        let loaded = k.load_module(&at(k, path), &params);
+        stop_if(loaded.as_ref().is_err_and(|e| !fine(e)), Why::Module(line + 1))?;
     }
     for line in &conf.nobind {
         let look = statx(CWD, function(k, line)?.0.join("driver"), SYSROOT_LOOK, StatxFlags::TYPE);

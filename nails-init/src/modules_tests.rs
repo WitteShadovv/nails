@@ -12,8 +12,15 @@ const LOADS: [&str; 3] = [
 
 /// A fake whose /proc/devices is a kernel's after its providers loaded.
 fn fake() -> Fake {
-    let fake = Fake::new();
+    let fake = bare();
     fake.put("/proc/devices", capture("nixos-6.12/proc-devices-providers"));
+    fake
+}
+
+/// A fake with the hidden command line only.
+fn bare() -> Fake {
+    let fake = Fake::new();
+    fake.put("/proc/cmdline", format!("{},nvme,vmd quiet\n", nails_fence::cmdline::HIDDEN));
     fake
 }
 
@@ -101,7 +108,7 @@ fn any_other_error_stops_at_its_line() {
 
 #[test]
 fn a_denied_name_with_a_provider_must_be_registered() {
-    let fake = Fake::new();
+    let fake = bare();
     fake.put("/proc/devices", capture("nixos-6.12/proc-devices-boot"));
     assert_eq!(load(&fake, &conf()), Err(Why::Names));
     let mut none = conf();
@@ -109,7 +116,7 @@ fn a_denied_name_with_a_provider_must_be_registered() {
     none.noproviders = unregistered.iter().map(|name| name.to_string()).collect();
     load(&fake, &none).unwrap();
     for (name, _) in nails_fence::providers::PROVIDERS {
-        let fake = Fake::new();
+        let fake = bare();
         let devices = capture("nixos-6.12/proc-devices-providers");
         let others = devices.lines().filter(|line| !line.ends_with(&format!(" {name}")));
         fake.put("/proc/devices", others.map(|line| format!("{line}\n")).collect::<String>());
@@ -122,7 +129,7 @@ fn a_denied_name_with_a_provider_must_be_registered() {
 
 #[test]
 fn an_unreadable_proc_devices_stops() {
-    let fake = Fake::new();
+    let fake = bare();
     assert_eq!(load(&fake, &conf()), Err(Why::Names));
     fake.put("/proc/devices", "Character devices:\n  1 mem\n");
     assert_eq!(load(&fake, &conf()), Err(Why::Names));
@@ -264,4 +271,26 @@ fn a_nobind_function_with_a_driver_after_the_load_stops() {
         // The modules loaded: the check is the load's effect, after it.
         assert_eq!(fake.log(), LOADS, "{address}");
     }
+}
+
+#[test]
+fn a_module_gets_the_parameters_the_command_line_carries_for_it() {
+    let fake = fake();
+    let line = format!(
+        "{} nvme-core.io_timeout=255 nvme_core.default_ps_max_latency_us=0 libata.force=noncq\n",
+        nails_fence::cmdline::HIDDEN
+    );
+    fake.put("/proc/cmdline", line);
+    load(&fake, &conf()).unwrap();
+    let mut want = LOADS.map(String::from);
+    want[2] = format!("{} io_timeout=255 default_ps_max_latency_us=0", LOADS[2]);
+    assert_eq!(fake.log(), want);
+}
+
+#[test]
+fn an_unreadable_command_line_stops_before_any_module() {
+    let fake = fake();
+    std::fs::remove_file(at(&fake, "/proc/cmdline")).unwrap();
+    assert_eq!(load(&fake, &conf()), Err(Why::Cmdline));
+    assert!(fake.log().iter().all(|line| !line.starts_with("module ")));
 }
