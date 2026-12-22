@@ -175,7 +175,7 @@ fn a_choice_asks_with_its_value_before_and_after_and_saves_only_on_save() {
     screen.asks();
     screen.update(planned("config-edit-plan"));
     press(&screen, text::SAVE);
-    assert_eq!(screen.asks(), vec![Ask::Apply]);
+    assert!(matches!(screen.asks().as_slice(), [Ask::Apply(_)]));
     screen.update(Update::Running(Kind::Apply));
     assert!(screen.shows(text::SAVING));
     screen.update(answered(Kind::Apply, 0, fixture("config-edit-apply")));

@@ -192,7 +192,7 @@ fn a_plan_waits_for_its_apply_which_carries_its_token() {
         Update::Planned(PlanData::Discard(data)) => assert_eq!(data.target, "/srv/notes"),
         other => panic!("{other:?}"),
     }
-    window.ask(Ask::Apply);
+    window.ask(Ask::Apply(token()));
     assert_eq!(window.next(), Update::Running(Kind::Apply));
     assert!(matches!(window.next(), Update::Answered(Kind::Apply, _)));
     drop(window);
@@ -211,7 +211,7 @@ fn a_withdrawn_plan_is_dropped_with_a_status_request_and_never_applied() {
     assert_eq!(window.next(), Update::Running(Kind::Status));
     assert!(matches!(window.next(), Update::Answered(Kind::Status, _)));
     // An apply after the withdrawal finds no plan.
-    window.ask(Ask::Apply);
+    window.ask(Ask::Apply(token()));
     assert_eq!(window.next(), Update::Withdrawn);
     drop(window);
     let ops: Vec<Op> = helper.requests().into_iter().map(|r| r.op).collect();
@@ -228,7 +228,7 @@ fn another_request_after_a_plan_withdraws_it() {
     window.ask(Ask::Status);
     assert_eq!(window.next(), Update::Running(Kind::Status));
     assert!(matches!(window.next(), Update::Answered(Kind::Status, _)));
-    window.ask(Ask::Apply);
+    window.ask(Ask::Apply(token()));
     assert_eq!(window.next(), Update::Withdrawn);
     drop(window);
     assert_eq!(helper.requests().len(), 3);
@@ -380,7 +380,7 @@ fn activation_helper(apply: fn(u64) -> Vec<Act>) -> (Window, FakeHelper) {
         window.next(),
         Update::Planned(PlanData::Activate(_))
     ));
-    window.ask(Ask::Apply);
+    window.ask(Ask::Apply(token()));
     assert_eq!(window.next(), Update::Running(Kind::Apply));
     (window, helper)
 }
@@ -501,4 +501,31 @@ fn a_recovery_is_running_and_then_answered() {
     drop(window);
     let ops: Vec<Op> = helper.requests().into_iter().map(|r| r.op).collect();
     assert_eq!(ops, vec![Op::Hello(ours()), Op::Recover]);
+}
+
+/// An apply with another token than the plan's applies nothing: the plan is
+/// dropped and the helper's withdrawn by a status request.
+#[test]
+fn an_apply_for_another_plan_applies_nothing() {
+    let (window, helper) = discard_helper();
+    window.ask(discard());
+    assert_eq!(window.next(), Update::Running(Kind::Plan));
+    assert!(matches!(window.next(), Update::Planned(_)));
+    window.ask(Ask::Apply("f".repeat(32)));
+    assert_eq!(window.next(), Update::Withdrawn);
+    assert_eq!(window.next(), Update::Running(Kind::Status));
+    assert!(matches!(window.next(), Update::Answered(Kind::Status, _)));
+    drop(window);
+    let ops: Vec<Op> = helper.requests().into_iter().map(|r| r.op).collect();
+    assert!(ops.iter().all(|op| op.apply_token().is_none()), "{ops:?}");
+}
+
+/// A withdrawal with no plan held still reports that it is done.
+#[test]
+fn a_withdrawal_with_no_plan_reports_it_is_done() {
+    let (window, helper) = discard_helper();
+    window.ask(Ask::Withdraw);
+    assert_eq!(window.next(), Update::Withdrawn);
+    drop(window);
+    assert_eq!(helper.requests().len(), 1, "only the hello");
 }

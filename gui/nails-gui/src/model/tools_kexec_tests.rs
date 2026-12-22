@@ -118,7 +118,7 @@ fn enter_asks_the_programs_question_after_its_lines_and_applies_only_on_yes() {
     assert!(question.destructive);
     // Nothing but the answer moves the page while the question waits.
     assert_eq!(model.action(), None);
-    assert_eq!(model.answer(true), Some(Ask::Apply));
+    assert!(matches!(model.answer(true), Some(Ask::Apply(_))));
 }
 
 #[test]
@@ -208,7 +208,7 @@ fn only_exit_code_zero_reads_as_entered() {
     let mut model = opened();
     plan_asked(model.action());
     model.apply(holds(&[]));
-    assert_eq!(model.answer(true), Some(Ask::Apply));
+    assert!(matches!(model.answer(true), Some(Ask::Apply(_))));
     model.apply(Update::Running(Kind::Apply));
     assert_eq!(model.page().busy.as_deref(), Some(text::KEXEC_ENTERING));
     model.apply(answered(Kind::Apply, ended("kexec_apply", Some(0), &[])));
@@ -408,7 +408,7 @@ fn when_the_keys_may_be_in_memory_switching_off_is_the_only_instruction() {
     let mut model = opened();
     plan_asked(model.action());
     model.apply(holds(&[]));
-    assert_eq!(model.answer(true), Some(Ask::Apply));
+    assert!(matches!(model.answer(true), Some(Ask::Apply(_))));
     model.apply(answered(
         Kind::Apply,
         ended(
@@ -473,4 +473,66 @@ fn an_answer_with_neither_result_nor_reason_claims_nothing() {
         json!({"schema_version": 2, "command": "kexec_plan", "ok": false}),
     ));
     assert_eq!(model.page().note, text::NO_RESULT);
+}
+
+/// The token of the plan [`holds`] gives.
+fn shown() -> String {
+    "ab".repeat(16)
+}
+
+#[test]
+fn the_yes_applies_only_the_plan_whose_question_showed() {
+    let mut model = opened();
+    plan_asked(model.action());
+    model.apply(holds(&[]));
+    assert_eq!(model.answer(true), Some(Ask::Apply(shown())));
+}
+
+#[test]
+fn an_answer_with_nothing_asked_applies_and_withdraws_nothing() {
+    let mut model = opened();
+    assert_eq!(model.answer(true), None);
+    assert_eq!(model.answer(false), None);
+}
+
+/// Enter, then Back, a row and Enter again before the worker's first
+/// report: nothing but the first plan goes out.
+#[test]
+fn a_kexec_request_in_flight_holds_the_whole_page() {
+    let mut model = opened();
+    plan_asked(model.action());
+    assert_eq!(model.back(), None);
+    assert_eq!(model.escape(), None);
+    assert_eq!(model.action(), None);
+    assert_eq!(model.secondary(), None);
+    assert_eq!(model.open(0), None);
+    assert_eq!(model.tool_action(text::KEXEC_ENTER), None);
+    // The plan's answer frees the page again.
+    model.apply(holds(&[]));
+    assert!(model.page().question.is_some());
+}
+
+/// A withdrawal that found no plan still frees Enter and Check.
+#[test]
+fn a_withdrawal_that_found_no_plan_frees_the_page() {
+    let mut model = opened();
+    plan_asked(model.action());
+    model.apply(holds(&[]));
+    assert_eq!(model.answer(false), Some(Ask::Withdraw));
+    assert_eq!(model.action(), None, "the withdrawal is in flight");
+    model.apply(Update::Withdrawn);
+    assert_eq!(model.page().action, Some(text::KEXEC_ENTER));
+    plan_asked(model.action());
+}
+
+/// A second Unload cannot follow the first before its answer, so it can
+/// never replace the page the first one leaves.
+#[test]
+fn a_second_unload_waits_for_the_first() {
+    let mut model = left_loaded();
+    model.action();
+    assert_eq!(model.answer(true), Some(Ask::KexecCancel));
+    assert_eq!(model.action(), None);
+    assert!(model.page().question.is_none());
+    assert_eq!(model.tool_action(text::KEXEC_CANCEL), None);
 }

@@ -256,7 +256,7 @@ fn a_choice_plans_its_change_asks_with_before_and_after_and_applies_its_token() 
     assert_eq!(question.confirm, text::SAVE);
     assert_eq!(model.choose(1), None, "not while it asks");
 
-    assert_eq!(model.answer(true), Some(Ask::Apply));
+    assert!(matches!(model.answer(true), Some(Ask::Apply(_))));
     model.apply(Update::Running(Kind::Apply));
     assert_eq!(model.page().busy.as_deref(), Some(text::SAVING));
     assert_eq!(

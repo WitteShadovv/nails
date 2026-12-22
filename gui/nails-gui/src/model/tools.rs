@@ -282,7 +282,7 @@ impl Model {
     /// Open the tool of the session page's row `index`, and return what it
     /// asks for first.
     pub fn open(&mut self, index: usize) -> Option<Ask> {
-        if self.question.is_some() || self.running.is_some() {
+        if self.question.is_some() || self.running.is_some() || self.kexec_in_flight {
             return None;
         }
         let link = self.page().links.into_iter().nth(index)?;
@@ -309,7 +309,7 @@ impl Model {
     /// Leave the open tool for the session's page, once nothing runs and no
     /// question waits, and ask for the status that brings it up to date.
     pub fn back(&mut self) -> Option<Ask> {
-        if self.question.is_some() || self.running.is_some() {
+        if self.question.is_some() || self.running.is_some() || self.kexec_in_flight {
             return None;
         }
         // A setting's page goes back to the list of settings first, and the
@@ -418,8 +418,9 @@ impl Model {
 
     /// What the page's second action does, while the page has one.
     pub fn secondary(&mut self) -> Option<Effect> {
-        // A question that waits holds the page.
-        if self.question.is_some() {
+        // A question that waits holds the page, and so does a kexec request
+        // not answered yet.
+        if self.question.is_some() || self.kexec_in_flight {
             return None;
         }
         let label = self.page().secondary?;
@@ -465,6 +466,9 @@ impl Model {
 
     /// What the open tool's action `label` does.
     pub(super) fn tool_action(&mut self, label: &str) -> Option<Effect> {
+        if self.kexec_in_flight {
+            return None;
+        }
         if matches!(label, text::ALLOW_FOR_SET_UP | text::ALLOW_FOR_DISCARD) {
             // The hidden volume on this computer's storage, allowed for the
             // next plan only behind the word.
@@ -527,7 +531,7 @@ impl Model {
         if matches!(ask, Ask::Plan(_)) {
             self.plan_for = Some(PlanFor::Tool);
         }
-        Some(Effect::Ask(ask))
+        self.track_kexec(Some(ask)).map(Effect::Ask)
     }
 
     /// The plan of the set up or the discard again, the hidden volume on this

@@ -88,7 +88,7 @@ fn activating(screen: &Screen) {
     screen
         .find_with(text::LOG_OUT_AND_ACTIVATE, AccessibleRole::Button)
         .invoke_accessible_default_action();
-    assert_eq!(screen.asks(), vec![Ask::Apply]);
+    assert!(matches!(screen.asks().as_slice(), [Ask::Apply(_)]));
     screen.update(Update::Running(Kind::Apply));
 }
 

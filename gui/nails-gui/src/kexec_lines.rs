@@ -403,11 +403,30 @@ fn check_parts(line: &str) -> Option<(&str, bool, &str)> {
         .map(|message| (name, false, message))
 }
 
+/// What `nails-kexec` prints when its power-off returned (`power.rs`, and
+/// the guard's verb); a test reads the program's source for it.
+pub const POWER_OFF_FAILED: &str = "the power-off did not happen";
+
+/// What `nails-kexec` prints from the final load on, when the running kernel
+/// may hold the keys (`finish.rs`); a test reads the source for it.
+pub const KEYS_IN_MEMORY: &str = "may hold the volume's keys";
+
+/// The controls a remedy names, as "Use <Control>": each text after a
+/// "Use " that starts with a capital letter ("Use a volume" names none).
+#[must_use]
+pub fn named_controls(remedy: &str) -> Vec<&str> {
+    remedy
+        .split("Use ")
+        .skip(1)
+        .filter(|rest| rest.starts_with(|c: char| c.is_ascii_uppercase()))
+        .collect()
+}
+
 /// Whether `line` says the keys may be in memory or the power-off did not
 /// happen: then the only safe step is to switch the computer off by hand.
 #[must_use]
 pub fn says_switch_off(line: &str) -> bool {
-    line.contains("the power-off did not happen") || line.contains("may hold the volume's keys")
+    line.contains(POWER_OFF_FAILED) || line.contains(KEYS_IN_MEMORY)
 }
 
 /// Whether any of `lines` says so ([`says_switch_off`]).

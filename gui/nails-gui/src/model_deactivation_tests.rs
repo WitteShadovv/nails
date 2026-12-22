@@ -139,7 +139,10 @@ fn the_question_names_the_engines_warnings_after_the_consequence() {
 fn power_off_applies_the_plan_and_the_page_ends_with_the_session() {
     let mut model = hidden();
     asked(&mut model, &[]);
-    assert_eq!(model.answer(true), Some(Ask::Apply), "no second plan");
+    assert!(
+        matches!(model.answer(true), Some(Ask::Apply(_))),
+        "no second plan"
+    );
     let page = model.page();
     assert!(page.question.is_none());
     assert_eq!(page.heading, text::ENDING);
