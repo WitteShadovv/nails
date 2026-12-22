@@ -28,11 +28,9 @@ fn each_row_fails_on_its_own_effect() {
         (4, |w| put(w, "sys/kernel/kexec_loaded", "1\n")),
         (4, |w| put(w, "proc/sys/kernel/kexec_load_disabled", "0\n")),
         (5, |w| put(w, "sys/class/firmware-attributes/dell-wmi-sysman/x", "")),
-        (6, |w| {
-            put(w, "sys/bus/nvmem/devices/eeprom0/nvmem", "");
-            let nvmem = w.dir.path().join("sys/bus/nvmem/devices/eeprom0/nvmem");
-            std::fs::set_permissions(nvmem, std::fs::Permissions::from_mode(0o600)).unwrap();
-        }),
+        // A device with neither force_ro nor an nvmem file cannot be made
+        // read-only.
+        (6, |w| put(w, "sys/bus/nvmem/devices/eeprom0/x", "")),
         (7, |w| put(w, "sys/bus/pci/drivers/nvme/0000:01:00.0", "")),
     ];
     for (want, spoil) in cases {
@@ -67,10 +65,16 @@ fn nvmem_is_read_only_by_force_ro_or_by_its_mode() {
     std::fs::create_dir(&b).unwrap();
     std::fs::write(b.join("nvmem"), "").unwrap();
     std::fs::set_permissions(b.join("nvmem"), std::fs::Permissions::from_mode(0o644)).unwrap();
-    force_nvmem_read_only(dir.path()).unwrap();
     assert!(!nvmem_read_only(dir.path()).unwrap());
-    std::fs::set_permissions(b.join("nvmem"), std::fs::Permissions::from_mode(0o444)).unwrap();
+    // A kernel without force_ro (6.8): the write bits go, the rest stays.
+    force_nvmem_read_only(dir.path()).unwrap();
+    let mode = std::fs::metadata(b.join("nvmem")).unwrap().permissions().mode();
+    assert_eq!(mode & 0o777, 0o444);
     assert!(nvmem_read_only(dir.path()).unwrap());
+    std::fs::set_permissions(b.join("nvmem"), std::fs::Permissions::from_mode(0o600)).unwrap();
+    force_nvmem_read_only(dir.path()).unwrap();
+    let mode = std::fs::metadata(b.join("nvmem")).unwrap().permissions().mode();
+    assert_eq!(mode & 0o777, 0o400);
     std::fs::remove_file(b.join("nvmem")).unwrap();
     assert!(nvmem_read_only(dir.path()).is_err());
 }
@@ -117,10 +121,16 @@ fn a_device_that_comes_later_is_forced_and_one_that_stays_writable_alarms() {
     assert_eq!(check(&w, &base(), 0), Ok(()));
     let forced = w.dir.path().join("sys/bus/nvmem/devices/nvm_non_active0/force_ro");
     assert_eq!(std::fs::read_to_string(forced).unwrap().trim(), "1");
+    // A late device on a kernel without force_ro loses its write bits.
     let w = World::new(1, None);
     put(&w, "sys/bus/nvmem/devices/eeprom0/nvmem", "");
     let nvmem = w.dir.path().join("sys/bus/nvmem/devices/eeprom0/nvmem");
     std::fs::set_permissions(&nvmem, std::fs::Permissions::from_mode(0o600)).unwrap();
+    assert_eq!(check(&w, &base(), 0), Ok(()));
+    assert_eq!(std::fs::metadata(&nvmem).unwrap().permissions().mode() & 0o777, 0o400);
+    // One that stays writable alarms: neither force_ro nor an nvmem file.
+    let w = World::new(1, None);
+    put(&w, "sys/bus/nvmem/devices/eeprom1/x", "");
     assert_eq!(check(&w, &base(), 0), Err(Alarm::Effect(6)));
 }
 
