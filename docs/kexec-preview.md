@@ -107,14 +107,16 @@ be killed, the kernel sends Nix SIGTERM. Nix runs in a background process
 group, so a prompt for a password of a flake input (ssh, git) does not reach
 the terminal: give such inputs without a prompt.
 
-On GNOME (any system with dconf on) the volume's system shows a marker: a
-striped image in one dark colour on the desktop, the lock screen and the login
-screen (a small tile there), with GNOME's accent colour to match. Pick the
-colour with `desktop.colour` (`teal`, the default, `green`, `blue`, `purple`,
-`red` or `slate`). Set it only in a configuration kept on the volume, or leave
-the default: a configuration on the decoy should hold nothing that only the
-volume's system understands. The image lives only in the volume's store, and the keys are locked,
-so a wallpaper change cannot remove it. If you do not see your colour, you are
+On GNOME (any system with dconf on) and on Plasma 6 the volume's system
+shows a marker: a striped image in one dark colour on the desktop and the
+lock screen, with the accent colour to match. GNOME's login screen shows a
+small tile of it. Pick the colour with `desktop.colour` (`teal`, the default,
+`green`, `blue`, `purple`, `red` or `slate`). Set it only in a configuration
+kept on the volume, or leave the default: a configuration on the decoy should
+hold nothing that only the volume's system understands. The image lives only
+in the volume's store, and the settings are locked (dconf locks on GNOME,
+KDE's Kiosk locks on Plasma, where the desktop's widgets stay locked too), so
+a wallpaper change cannot remove it. If you do not see your colour, you are
 not in the volume's system. Other desktops get no marker yet.
 
 ### Sharing a volume with the engine
