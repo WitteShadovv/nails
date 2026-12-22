@@ -33,7 +33,9 @@
 //!    `/var/lib` is created empty with its owner and mode, so a program that
 //!    misses its state fails visibly;
 //! 3. the homes: each account's home under `/home` (and root's) empty but
-//!    for `/etc/skel`;
+//!    for `/etc/skel`; then the session marker ([`crate::marker`]): where the
+//!    copy has GNOME or KDE Plasma, a locked dark teal pattern on its desktop,
+//!    lock and login screens, written only inside the copy;
 //! 4. the passwords: every hash of the copy's shadow and gshadow files and
 //!    their backups is removed and `security/opasswd` emptied (the decoy's
 //!    passwords never open the hidden system), and one new password, asked
@@ -515,7 +517,7 @@ fn check_source(from: &Path, release: &str, plan: &Plan) -> Result<(), Refusal> 
 
 /// A command with a clean environment: tar and chpasswd must not take
 /// options from the caller's (`TAR_OPTIONS`).
-fn clean(program: &str) -> Command {
+pub(crate) fn clean(program: &str) -> Command {
     let mut command = Command::new(program);
     command.env_clear().env("PATH", "/usr/sbin:/usr/bin").env("LC_ALL", "C");
     command
@@ -626,6 +628,15 @@ impl InRoot {
             done = next;
         }
         self.at(&done, OFlags::RDONLY | OFlags::DIRECTORY)
+    }
+
+    /// Whether `rel` is there (its links followed inside the copy).
+    pub fn exists(&self, rel: &str) -> io::Result<bool> {
+        match self.at(rel, rustix::fs::OFlags::PATH) {
+            Ok(_) => Ok(true),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
+            Err(e) => Err(e),
+        }
     }
 
     /// The file `rel`'s bytes, `None` where it does not exist.
@@ -990,6 +1001,7 @@ pub fn init(origin: &Path, with: &[String]) -> Result<(), Refusal> {
     let read = |path: &str| std::fs::read_to_string(root.join(path)).map_err(refused("clone-copy"));
     let accounts = accounts(&read("etc/passwd")?);
     homes(tar, &root, &accounts).map_err(refused("clone-copy"))?;
+    crate::marker::apply(&root, crate::marker::DCONF).map_err(refused("clone-copy"))?;
     lock_and_set(&root, &accounts)?;
     install(&root, origin, &init)?;
     same_usr_time(Path::new("/usr"), &root.join("usr")).map_err(refused("clone-copy"))?;
