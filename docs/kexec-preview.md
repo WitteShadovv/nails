@@ -927,12 +927,20 @@ policy plus the opened disks, takes the old one's place (`BPF_F_REPLACE`),
 which stays on any failure. `unfence` acts only where the root cgroup holds
 exactly one device program; no unit test reaches that rule, it needs a
 kernel. The opened identities are kept in `/run`
-(RAM). At every block device's add and remove, the session's udev runs
-`nails-kexec refence` and waits for it: it keeps open only the opened disks
-still there with the same identity, with their partitions present then, and
-powers off when it cannot change the program. Between the kernel's removal of
-an opened disk and that run, a disk that takes the freed number is open: the
-tripwire does not yet compare the identity behind each open number.
+(RAM). nails-init's posture writes, for every family, a udev rule into
+`/run/udev/rules.d` that only asks systemd for an instance of
+`nails-refence@.service` per block device, and that unit into `/run`. The unit
+is bound to the device, so `nails-kexec refence` runs at the device's add and
+again when it is removed, as a systemd service outside udevd's seccomp filter:
+it keeps open only the opened disks still there with the same identity, with
+their partitions present then, and powers off when it cannot change the
+program. The unit itself powers off (`FailureAction=poweroff-force`) when
+`refence` fails. `unfence` refuses while the rule or the unit is missing in
+`/run` (`media-revoke`). A rule of the same name in the volume system's
+`/etc/udev/rules.d` outranks `/run` and is not checked. Between the kernel's
+removal of an opened disk and that run, a disk that takes the freed number is
+open: the tripwire does not yet compare the identity behind each open number.
+No VM cell covers `media`, `unfence` or `refence` yet.
 
 ## The window in the volume's system
 

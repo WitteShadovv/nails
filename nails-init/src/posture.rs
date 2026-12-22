@@ -93,6 +93,31 @@ JobTimeoutSec=30s
 JobTimeoutAction=poweroff-force
 ";
 
+/// The fence's revocation, for every family: udev only asks systemd for an
+/// instance of [`REFENCE_UNIT`] per block device, which binds to the
+/// device's unit, so `nails-kexec refence` runs at its add and again at its
+/// removal, outside udevd's seccomp filter, and any failure powers off.
+pub const REFENCE_RULE: (&str, &str) = (
+    "udev/rules.d/90-nails-refence.rules",
+    "SUBSYSTEM==\"block\", TAG+=\"systemd\", ENV{SYSTEMD_WANTS}+=\"nails-refence@%k.service\"\n",
+);
+
+/// The instance unit the rule starts.
+pub const REFENCE_UNIT: (&str, &str) = (
+    "systemd/system.control/nails-refence@.service",
+    "[Unit]
+DefaultDependencies=no
+BindsTo=dev-%i.device
+After=dev-%i.device
+FailureAction=poweroff-force
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/nails-kexec refence
+ExecStop=/usr/local/sbin/nails-kexec refence
+",
+);
+
 /// The drop-ins, each `zz-nails.conf` in its directory below `/run`, so it
 /// sorts after the hidden system's own.
 const DROP_INS: [(&str, &str); 4] = [
@@ -163,6 +188,10 @@ pub fn write(run: &Path) -> Result<(), Why> {
         for (dir, text) in DROP_INS {
             std::fs::create_dir_all(run.join(dir))?;
             std::fs::write(run.join(dir).join("zz-nails.conf"), text)?;
+        }
+        std::fs::create_dir_all(run.join("udev/rules.d"))?;
+        for (path, text) in [REFENCE_RULE, REFENCE_UNIT] {
+            std::fs::write(run.join(path), text)?;
         }
         Ok(())
     };

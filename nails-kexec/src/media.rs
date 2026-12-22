@@ -101,6 +101,9 @@ pub struct Places {
     pub list: PathBuf,
     /// The number of the device `/` is mounted from.
     pub root: DevNum,
+    /// `/run`, where nails-init's posture writes the revocation's rule and
+    /// unit ([`REVOCATION`]).
+    pub run: PathBuf,
 }
 
 impl Places {
@@ -113,6 +116,7 @@ impl Places {
             devices: PathBuf::from("/proc/devices"),
             list: PathBuf::from(LIST),
             root: DevNum::from_raw(stat.st_dev),
+            run: PathBuf::from("/run"),
         })
     }
 
@@ -377,6 +381,29 @@ pub fn policy(places: &Places, open: &[DevNum]) -> Result<Policy, Refusal> {
     Ok(policy)
 }
 
+/// The revocation's rule and unit below `/run`, which nails-init's posture
+/// writes (`nails-init/src/posture.rs`, `REFENCE_RULE` and `REFENCE_UNIT`; a
+/// test holds the two equal): udev asks systemd for a `refence` per block
+/// device, bound to the device, so it runs again at the removal, outside
+/// udevd's seccomp filter, and a failure powers off.
+pub const REVOCATION: [&str; 2] =
+    ["udev/rules.d/90-nails-refence.rules", "systemd/system.control/nails-refence@.service"];
+
+/// Refuse unless the revocation is in place: without it a removed disk's
+/// number would stay open for the next disk there.
+fn revocation(places: &Places) -> Result<(), Refusal> {
+    for path in REVOCATION {
+        let file = nails_teardown::nomount::file_type(&places.run.join(path), false);
+        if !matches!(file, Ok(Some(rustix::fs::FileType::RegularFile))) {
+            return Err(Refusal::new(
+                "media-revoke",
+                format!("the revocation is not in place: /run/{path} is missing"),
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// The warning `unfence` prints once the disk is open.
 pub const WARNING: &str = "warning: files saved on this disk leave this session: anyone who reads the disk later reads them";
 
@@ -384,6 +411,7 @@ pub const WARNING: &str = "warning: files saved on this disk leave this session:
 /// the session and still hold that identity; the words to print.
 pub fn unfence(places: &Places, fence: &impl Fence, text: &str) -> Result<Vec<String>, Refusal> {
     let entry = session(places)?;
+    revocation(places)?;
     let Some(id) = Identity::parse(text) else {
         return Err(Refusal::new(
             "media-identity",

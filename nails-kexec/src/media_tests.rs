@@ -26,6 +26,11 @@ impl Fake {
         let root = fake.device("dm-1", "252:1", 10, false);
         std::fs::create_dir(root.join("dm")).expect("dm");
         std::fs::write(root.join("dm/name"), "nails-root\n").expect("dm name");
+        for path in REVOCATION {
+            let path = fake.dir.path().join("run").join(path);
+            std::fs::create_dir_all(path.parent().expect("a folder")).expect("run");
+            std::fs::write(path, "").expect("the revocation");
+        }
         fake.device("sda", "8:0", 3, true);
         let stick = fake.device("sdb", "8:16", 12, true);
         std::fs::write(stick.join("device/vendor"), "ACME    \n").expect("vendor");
@@ -74,6 +79,7 @@ impl Fake {
             devices: self.dir.path().join("devices"),
             list: self.dir.path().join("fence-open"),
             root: DevNum { major: 252, minor: 1 },
+            run: self.dir.path().join("run"),
         }
     }
 
@@ -272,4 +278,26 @@ fn a_refence_that_fails_in_a_session_powers_off() {
     let power = Off::default();
     refence_or_off(&fake.places(), &Recorder::default(), &power).expect_err("refused");
     assert_eq!(*power.acts.lock().expect("acts"), ["sync", "power-off"]);
+}
+
+#[test]
+fn unfence_refuses_without_the_revocation_in_place() {
+    for gone in REVOCATION {
+        let fake = Fake::session();
+        std::fs::remove_file(fake.places().run.join(gone)).expect("remove");
+        let recorder = Recorder::default();
+        let refusal = unfence(&fake.places(), &recorder, "8:16:12").expect_err("refused");
+        assert_eq!(refusal.id, "media-revoke", "{gone}");
+        assert!(recorder.policies.borrow().is_empty());
+    }
+}
+
+#[test]
+fn the_revocation_is_the_one_nails_init_writes() {
+    let posture = include_str!("../../nails-init/src/posture.rs");
+    for path in REVOCATION {
+        assert!(posture.contains(&format!("\"{path}\"")), "{path}");
+    }
+    assert!(posture.contains("ExecStop=/usr/local/sbin/nails-kexec refence"));
+    assert!(posture.contains("FailureAction=poweroff-force"));
 }
