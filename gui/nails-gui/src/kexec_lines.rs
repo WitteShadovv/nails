@@ -74,6 +74,22 @@ pub const REMEDIES: &[(&str, &str)] = &[
         "The hardware clock did not read or did not move as expected. Make sure nothing holds /dev/rtc0 and that no clock sync runs, then try again.",
     ),
     (
+        "clone-busy",
+        "The system is changing its own files, for example during an update. Let it finish, then install again. See the text.",
+    ),
+    (
+        "clone-not-empty",
+        "The volume already holds other files where the copy would go. See the text.",
+    ),
+    (
+        "clone-password",
+        "The password for the copy's accounts was not set. Install again and type the same password twice.",
+    ),
+    (
+        "clone-source",
+        "This system cannot be copied as it is. See the text.",
+    ),
+    (
         "close",
         "The volume could not be closed. Close every program that uses it, then mount it again and try again.",
     ),
@@ -222,6 +238,10 @@ pub const REMEDIES: &[(&str, &str)] = &[
         "Kernel lockdown stands in the way. See the text.",
     ),
     (
+        "kernel-lockdown-lsm",
+        "The copy's kernel would not start the lockdown module. See the text.",
+    ),
+    (
         "kernel-modules",
         "The volume's kernel lacks modules the entry needs. See the text.",
     ),
@@ -357,6 +377,10 @@ pub const REMEDIES: &[(&str, &str)] = &[
     (
         "unreadable",
         "Something the checks need could not be read. See the text: a check that cannot read refuses.",
+    ),
+    (
+        "visible-header",
+        "The volume has a header that shows it is encrypted. See the text for the line that accepts this.",
     ),
     (
         "vmd",
