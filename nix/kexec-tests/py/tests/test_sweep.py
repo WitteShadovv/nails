@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import re
 import unittest
 
 from nails_kexec import sweep
@@ -36,9 +38,25 @@ OWN = {(254, 1)}
 
 
 def line(
-    kind: str, major: int, minor: int, mknod: str, read: str = "-", write: str = "-"
+    kind: str,
+    major: int,
+    minor: int,
+    mknod: str,
+    read: str | None = None,
+    write: str | None = None,
 ) -> str:
+    """A probe line; the opens default to what the probe prints without a
+    node in /dev: ``nonode`` for a refused number, ``untried`` otherwise."""
+    unopened = sweep.NONODE if mknod == "EPERM" else sweep.UNTRIED
+    read = unopened if read is None else read
+    write = unopened if write is None else write
     return f"sweep {kind} {major} {minor} mknod={mknod} read={read} write={write}"
+
+
+def done(text: str) -> str:
+    """``text``'s lines closed with the probe's counted last line."""
+    lines = [entry for entry in text.splitlines() if entry]
+    return "\n".join(lines + [f"sweep done {len(lines)}"]) + "\n"
 
 
 def holding_sweep(
@@ -57,7 +75,7 @@ def holding_sweep(
             lines.append(line(kind, major, minor, "EPERM"))
         else:
             lines.append(line(kind, major, minor, "0"))
-    return "\n".join(lines + ["sweep done"]) + "\n"
+    return done("\n".join(lines))
 
 
 class ProcDevicesTest(unittest.TestCase):
@@ -115,7 +133,7 @@ class PolicyTest(unittest.TestCase):
 class JudgeTest(unittest.TestCase):
     def test_a_sweep_that_matches_the_policy_passes(self) -> None:
         devices = sweep.parse_devices(DEVICES)
-        probes = sweep.parse_sweep(holding_sweep(devices, (("b", 254, 1),)))
+        probes = sweep.parse_sweep(holding_sweep(devices, (("c", 1, 3), ("b", 254, 7))))
         self.assertEqual(sweep.judge(devices, OWN, probes), [])
 
     def test_a_denied_number_that_could_be_made_or_opened_fails(self) -> None:
@@ -144,12 +162,143 @@ class JudgeTest(unittest.TestCase):
     def test_an_unfinished_or_partial_sweep_fails(self) -> None:
         devices = sweep.parse_devices(DEVICES)
         text = holding_sweep(devices)
-        with self.assertRaisesRegex(ValueError, "did not finish"):
-            sweep.parse_sweep(text.replace("sweep done\n", ""))
-        partial = "\n".join(text.splitlines()[5:])
+        body = "\n".join(text.splitlines()[:-1])
+        with self.assertRaises(sweep.SweepError) as caught:
+            sweep.parse_sweep(body)
+        self.assertEqual(caught.exception.cause, sweep.UNFINISHED)
+        partial = done("\n".join(body.splitlines()[5:]))
         self.assertEqual(len(sweep.judge(devices, OWN, sweep.parse_sweep(partial))), 5)
-        with self.assertRaisesRegex(ValueError, "a bad sweep line"):
-            sweep.parse_sweep("sweep b 7\nsweep done\n")
+
+    def test_a_refused_number_with_no_node_passes_with_the_reason(self) -> None:
+        devices = sweep.parse_devices(DEVICES)
+        probes = sweep.parse_sweep(holding_sweep(devices))
+        self.assertEqual(sweep.judge(devices, OWN, probes), [])
+        nonode = sum(1 for p in probes if p.read == sweep.NONODE)
+        self.assertGreater(nonode, 0)
+        self.assertIn(
+            f"{nonode} refused numbers have no node in /dev",
+            sweep.notes(devices, OWN, probes)[0],
+        )
+
+    def test_a_denied_number_whose_open_was_not_tried_fails(self) -> None:
+        devices = sweep.parse_devices(DEVICES)
+        text = holding_sweep(devices)
+        for read, write in (
+            ("untried", "untried"),
+            ("never", "never"),
+            ("nonode", "EPERM"),
+            ("EPERM", "untried"),
+        ):
+            with self.subTest(read=read, write=write):
+                changed = text.replace(
+                    line("b", 8, 0, "EPERM"), line("b", 8, 0, "EPERM", read, write)
+                )
+                self.assertTrue(sweep.judge(devices, OWN, sweep.parse_sweep(changed)))
+
+    def test_a_watchdog_is_never_opened_with_the_reason(self) -> None:
+        devices = sweep.parse_devices(DEVICES.replace("247 watchdog", "21 watchdog"))
+        text = holding_sweep(devices).replace(
+            line("c", 21, 0, "EPERM"), line("c", 21, 0, "EPERM", "never", "never")
+        )
+        probes = sweep.parse_sweep(text)
+        self.assertEqual(sweep.judge(devices, OWN, probes), [])
+        self.assertIn("c 21:0", sweep.notes(devices, OWN, probes)[1])
+
+    def test_an_allowed_number_the_probe_opened_fails(self) -> None:
+        devices = sweep.parse_devices(DEVICES)
+        text = holding_sweep(devices).replace(
+            line("b", 7, 0, "0"), line("b", 7, 0, "0", "0", "untried")
+        )
+        self.assertEqual(
+            sweep.judge(devices, OWN, sweep.parse_sweep(text)),
+            ["b 7:0: allowed, yet the probe's read gave 0, not untried"],
+        )
+
+    def test_a_number_swept_twice_fails(self) -> None:
+        devices = sweep.parse_devices(DEVICES)
+        text = holding_sweep(devices)
+        twice = done("\n".join(text.splitlines()[:-1] + [line("b", 7, 0, "0")]))
+        self.assertEqual(
+            sweep.judge(devices, OWN, sweep.parse_sweep(twice)),
+            ["b 7:0: swept twice"],
+        )
+
+
+class DamagedOutputTest(unittest.TestCase):
+    """Shapes the probe never prints: each fails with a named cause."""
+
+    def cause(self, text: str) -> str:
+        with self.assertRaises(sweep.SweepError) as caught:
+            sweep.parse_sweep(text)
+        return caught.exception.cause
+
+    def test_the_lines_seen_in_failed_cells_are_damaged(self) -> None:
+        for bad in (
+            # kexec-fence-f7 on #330: the head of a line was lost.
+            "M read=- write=-",
+            # kexec-fence-f2 on #329: the tail of one line ran into another.
+            "sweep b 409 1048575 mknod=E 255 mknod=0 read=- write=-",
+            "sweep b 409 1048575 mknod=E 255 mknod=0 read=untried write=untried",
+            # The probe's old word for an open it did not make.
+            "sweep b 7 0 mknod=0 read=- write=-",
+            "sweep b 7\nsweep b 7 0 mknod=0 read=untried write=untried",
+            "sweep b 7 0 mknod=0 read=untried write=untried trailing",
+        ):
+            with self.subTest(bad=bad):
+                self.assertEqual(self.cause(done(bad)), sweep.DAMAGED_LINE)
+
+    def test_a_count_that_does_not_match_means_lost_lines(self) -> None:
+        text = line("b", 7, 0, "0") + "\nsweep done 2\n"
+        self.assertEqual(self.cause(text), sweep.LOST_LINES)
+
+    def test_an_uncounted_end_is_unfinished(self) -> None:
+        self.assertEqual(
+            self.cause(line("b", 7, 0, "0") + "\nsweep done\n"), sweep.UNFINISHED
+        )
+        self.assertEqual(self.cause(""), sweep.UNFINISHED)
+
+
+class FetchTest(unittest.TestCase):
+    """The guest file comes through checked, in pieces, and again on damage."""
+
+    TEXT = done("\n".join(line("b", m, 0, "EPERM") for m in range(900)))
+
+    def guest(self, damage: int) -> tuple[list[str], object]:
+        data = self.TEXT.encode()
+        digest = hashlib.sha256(data).hexdigest()
+        commands: list[str] = []
+        left = [damage]
+
+        def succeed(command: str) -> str:
+            commands.append(command)
+            if command.startswith("wc -c"):
+                return f"{len(data)}\n{digest}  -\n"
+            skip = int(re.search(r"skip=(\d+)", command)[1])  # type: ignore[index]
+            piece = data[skip * sweep.PIECE : (skip + 1) * sweep.PIECE].decode()
+            if left[0] and skip == 1:
+                # The console drops the middle of a write it cannot pass on.
+                left[0] -= 1
+                return piece[:100] + piece[4196:]
+            return piece
+
+        return commands, succeed
+
+    def test_a_clean_fetch_comes_in_pieces(self) -> None:
+        commands, succeed = self.guest(0)
+        self.assertEqual(sweep.fetch(succeed, "/run/out"), self.TEXT)  # type: ignore[arg-type]
+        pieces = -(-len(self.TEXT) // sweep.PIECE)
+        self.assertGreater(pieces, 1)
+        self.assertEqual(len(commands), 1 + pieces)
+
+    def test_a_damaged_fetch_is_tried_again(self) -> None:
+        _, succeed = self.guest(sweep.TRIES - 1)
+        self.assertEqual(sweep.fetch(succeed, "/run/out"), self.TEXT)  # type: ignore[arg-type]
+
+    def test_a_fetch_damaged_every_time_fails_with_the_cause(self) -> None:
+        _, succeed = self.guest(sweep.TRIES)
+        with self.assertRaises(sweep.SweepError) as caught:
+            sweep.fetch(succeed, "/run/out")  # type: ignore[arg-type]
+        self.assertEqual(caught.exception.cause, sweep.TRANSPORT)
 
 
 if __name__ == "__main__":
