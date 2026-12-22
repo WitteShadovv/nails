@@ -233,6 +233,8 @@ pub struct Page {
     pub switch_first: bool,
     /// The fields that follow the switch, two at most.
     pub more_fields: Vec<Field>,
+    /// The fields of `more_fields` hold a password: shown as dots.
+    pub more_fields_secret: bool,
     /// The page has Back, to the session's page.
     pub back: bool,
     /// A second action beside the main one, as a plain button.
@@ -308,6 +310,9 @@ enum Asking {
     /// Whether to install the volume's system from this configuration, the
     /// one the question showed.
     KexecInit(nails_api::protocol::KexecInitArgs),
+    /// Whether to copy this system with these arguments, the ones the
+    /// question showed.
+    KexecClone(nails_api::protocol::KexecCloneArgs),
 }
 
 /// What the window knows of the session.
@@ -491,7 +496,11 @@ impl Model {
                 self.running = None;
                 if matches!(
                     kind,
-                    Kind::Plan | Kind::Apply | Kind::KexecCancel | Kind::KexecInit
+                    Kind::Plan
+                        | Kind::Apply
+                        | Kind::KexecCancel
+                        | Kind::KexecInit
+                        | Kind::KexecClone
                 ) {
                     self.kexec_in_flight = false;
                 }
@@ -573,7 +582,10 @@ impl Model {
         if let Some(ask) = &ask
             && (matches!(
                 ask,
-                Ask::Plan(Plan::Kexec(_)) | Ask::KexecCancel | Ask::KexecInit(_)
+                Ask::Plan(Plan::Kexec(_))
+                    | Ask::KexecCancel
+                    | Ask::KexecInit(_)
+                    | Ask::KexecClone(_)
             ) || (kexec_tool && matches!(ask, Ask::Apply(_) | Ask::Withdraw)))
         {
             self.kexec_in_flight = true;
@@ -602,6 +614,12 @@ impl Model {
                 self.scan_same_boot()
             }
             Some(Asking::KexecCancel) => confirmed.then_some(Ask::KexecCancel),
+            Some(Asking::KexecClone(args)) => {
+                if !confirmed {
+                    return None;
+                }
+                self.kexec_clone_start(args)
+            }
             Some(Asking::KexecInit(args)) => {
                 if !confirmed {
                     return None;
@@ -884,7 +902,8 @@ impl Model {
             | Kind::Config
             | Kind::KexecCancel
             | Kind::KexecInit
-            | Kind::KexecStatus => Vec::new(),
+            | Kind::KexecStatus
+            | Kind::KexecClone => Vec::new(),
             Kind::Status => match envelope::read::<StatusData>(value, "status") {
                 Ok(envelope) => {
                     self.status = envelope.data;

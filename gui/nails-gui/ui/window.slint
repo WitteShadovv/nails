@@ -97,6 +97,8 @@ export component AppWindow inherits Window {
     in property <bool> switch-on;
     // The switch comes before the field, as it says what the fields take.
     in property <bool> switch-first;
+    // The two fields after the switch hold a password, shown as dots.
+    in property <bool> more-fields-secret;
     in property <string> field2-label;
     in-out property <string> field2-text;
     in property <string> field2-hint;
@@ -326,6 +328,7 @@ export component AppWindow inherits Window {
                             label: root.field2-label;
                             hint: root.field2-hint;
                             text <=> root.field2-text;
+                            secret: root.more-fields-secret;
                             reachable: root.reachable;
                             edited(text) => {
                                 root.field2-edited(text);
@@ -336,6 +339,7 @@ export component AppWindow inherits Window {
                             label: root.field3-label;
                             hint: root.field3-hint;
                             text <=> root.field3-text;
+                            secret: root.more-fields-secret;
                             reachable: root.reachable;
                             edited(text) => {
                                 root.field3-edited(text);

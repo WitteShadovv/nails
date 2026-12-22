@@ -457,6 +457,7 @@ fn draw_tools(window: &AppWindow, page: &Page) {
         || window.get_field_text(),
         |text| window.set_field_text(text),
     );
+    window.set_more_fields_secret(page.more_fields_secret);
     draw_field(
         page.more_fields.first(),
         |label, hint| {

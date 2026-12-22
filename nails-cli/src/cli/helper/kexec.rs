@@ -182,6 +182,52 @@ pub(crate) fn cancel_args() -> Vec<String> {
     vec!["activate".to_string(), "--cancel".to_string()]
 }
 
+/// The arguments of `init --clone` for the folders `with`.
+pub(crate) fn clone_args(with: &[String]) -> Vec<String> {
+    let mut line = vec!["init".to_string(), "--clone".to_string()];
+    for dir in with {
+        line.extend(["--with".to_string(), dir.clone()]);
+    }
+    line
+}
+
+/// What the clone reads on its input when it asks for the password: the
+/// password, then the same again, each on a line of its own.
+pub(crate) fn clone_input(password: &str) -> Vec<u8> {
+    let mut input = Vec::with_capacity(2 * (password.len() + 1));
+    for _ in 0..2 {
+        input.extend_from_slice(password.as_bytes());
+        input.push(b'\n');
+    }
+    input
+}
+
+/// Run `command` to its end with `input` written to its input first, which
+/// then closes: a verb that asks nothing but reads `input`, so a question
+/// is not its own. The copy of `input` is wiped once written.
+pub(crate) fn run_with_input(
+    command: Command,
+    mut input: Vec<u8>,
+    events: &mut impl EventSink,
+    cancel: Option<&CancelToken>,
+) -> Result<Planned, String> {
+    let mut run = Run::start(command)?;
+    if let Some(stdin) = run.stdin.as_mut() {
+        drop(stdin.write_all(&input).and_then(|()| stdin.flush()));
+    }
+    input.fill(0);
+    std::hint::black_box(&input);
+    drop(run.stdin.take());
+    let mut seen = Kept::default();
+    if run.until_question(events, &mut seen, cancel) {
+        return Ok(Planned::Asked(Box::new(Asked {
+            run,
+            lines: seen.into_lines(),
+        })));
+    }
+    Ok(Planned::Ended(run.finish(events, seen)))
+}
+
 /// The arguments of `init` for `source`.
 pub(crate) fn init_args(source: &str) -> Vec<String> {
     vec!["init".to_string(), source.to_string()]
