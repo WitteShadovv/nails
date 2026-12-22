@@ -96,7 +96,7 @@ fn a_wake_alarm_the_session_set_is_cleared_at_the_power_off() {
     run(&fake, Verb::PowerOff);
     assert_eq!(std::fs::read_to_string(at(&fake, WAKEALARM)).unwrap(), "1800000000\n");
     // One the session set is cleared, for every verb.
-    for verb in [Verb::PowerOff, Verb::Reboot] {
+    for verb in [Verb::PowerOff, Verb::Other] {
         let fake = Fake::new();
         fake.put(WAKEALARM, "\n");
         std::fs::create_dir_all(at(&fake, "/run")).unwrap();
