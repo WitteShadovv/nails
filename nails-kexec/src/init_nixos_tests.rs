@@ -47,8 +47,8 @@ fn the_wrapper_flake_is_the_template_with_the_source_filled_in() {
     let text = flake(&source());
     assert!(text.contains("inputs.operator.url = \"path:/etc/nixos\";"), "{text}");
     assert!(text.contains("operator.nixosConfigurations.\"laptop\".extendModules"), "{text}");
-    assert!(text.contains("modules = [ ./module.nix ];"), "{text}");
-    assert!(text.contains("optionsOn = import ./check.nix configuration;"), "{text}");
+    assert!(text.contains("./module.nix\n"), "{text}");
+    assert!(text.contains("optionsOn = import ./check.nix configuration settings;"), "{text}");
     assert!(!text.contains('@'), "every placeholder filled: {text}");
     assert_eq!(text, FLAKE.replace("@DIR@", "/etc/nixos").replace("@NAME@", "laptop"));
 }
