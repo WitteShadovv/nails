@@ -14,13 +14,17 @@ CELLS = Path(__file__).resolve().parents[2] / "cells.json"
 
 
 class FakeMachine:
-    def __init__(self) -> None:
+    """As the NixOS test driver's machine: ``execute`` returns the
+    command's status only when asked to check it, and -1 otherwise."""
+
+    def __init__(self, status: int = 0) -> None:
         self.commands: list[str] = []
         self.logs: list[str] = []
+        self.status = status
 
     def execute(self, command: str, check_return: bool = True) -> tuple[int, str]:
         self.commands.append(command)
-        return 0, "net-tcp4-80 errno=0 at=connect\n"
+        return (self.status if check_return else -1), "net-tcp4-80 errno=0\n"
 
     def log(self, text: str) -> None:
         self.logs.append(text)
@@ -77,6 +81,20 @@ class NetTest(unittest.TestCase):
         # ci/e2e/run.py never retries a log with these (KEXEC_WINDOW_MARKS).
         self.assertTrue(net.WINDOW_OPENED.startswith("kexec oracle: window opened"))
         self.assertTrue(net.FINDING.startswith("kexec oracle: finding"))
+
+    def test_rules_hold_reads_the_real_status(self) -> None:
+        failures: list[str] = []
+        net._rules_hold(FakeMachine(0), failures, "s")
+        self.assertEqual(failures, [])
+        net._rules_hold(FakeMachine(1), failures, "s")
+        self.assertEqual(len(failures), len(net.POLICIES))
+
+    def test_routes_pin_the_gateway(self) -> None:
+        joined = " && ".join(net.ROUTES)
+        self.assertIn("ip route replace default via 10.0.2.2", joined)
+        self.assertIn("ip -6 route replace default via fec0::2", joined)
+        self.assertIn(net.GATEWAY_MAC, joined)
+        self.assertIn("nameserver 10.0.2.3", net.RESOLVER)
 
     def test_inputs_load(self) -> None:
         raw: dict[str, Any] = {
