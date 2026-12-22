@@ -1,0 +1,101 @@
+name: Secure Boot weekly
+
+# Every cell of the kexec lane that boots with Secure Boot on, once a week,
+# on next and on main: it dispatches kexec.yml with cells=secure-boot on each
+# branch that has the lane (ci/kexec.py selects the cells; a lane without
+# one runs none and says so). GitHub runs a schedule only on the default
+# branch, so this workflow on main starts both, as next-nightly.yml does.
+#
+# The runs stay off the pull requests' lanes: Sunday morning, after the
+# nightly runs of next and the weekend's scheduled tasks, and each run takes
+# at most two runners at a time (kexec.yml), so the account's concurrent job
+# limit keeps room for pull requests. A dispatch of kexec.yml waits behind a
+# kexec run of the same branch that is still going (its concurrency group).
+# A red run opens or comments on the 'CI red: Secure Boot cells (<branch>)'
+# issue and a green one closes it (kexec.yml's report-status job); this
+# workflow itself reports only a failure to start the runs.
+
+on:
+  schedule:
+    # Sundays at 07:29 UTC.
+    - cron: "29 7 * * 0"
+  # Starts the same runs by hand.
+  workflow_dispatch:
+
+permissions: {}
+
+# A run takes seconds; a second one waits for it.
+concurrency:
+  group: secure-boot-weekly
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  dispatch:
+    name: Start the Secure Boot cells
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    permissions:
+      actions: write # dispatch kexec.yml on next and main
+
+    steps:
+      # A branch runs the cells when it exists and holds kexec.yml: gh api
+      # answers 404 for a branch or file that is not there, and any other
+      # failure of the look fails the run.
+      - name: Start the runs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          started=()
+          for branch in next main; do
+            status=0
+            err=$(gh api "repos/$GH_REPO/contents/.github/workflows/kexec.yml?ref=$branch" --silent 2>&1) || status=$?
+            if [ "$status" != 0 ]; then
+              if grep -q "HTTP 404" <<< "$err"; then
+                echo "No kexec.yml on $branch: nothing to start there."
+                continue
+              fi
+              echo "::error::Looking for kexec.yml on $branch failed: $err"
+              exit 1
+            fi
+            gh workflow run kexec.yml --ref "$branch" -f cells=secure-boot
+            started+=("\`$branch\`")
+          done
+          {
+            echo "## Secure Boot cells"
+            echo
+            if [ ${#started[@]} -eq 0 ]; then
+              echo "No branch has the kexec lane; nothing started."
+            else
+              echo "Started \`kexec.yml\` with \`cells=secure-boot\` on ${started[*]}."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  # A failure to start the runs opens or comments on the 'CI red: Secure
+  # Boot weekly' issue, and a later run that starts them closes it.
+  report-status:
+    name: Report status
+    needs: dispatch
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write # open, comment on and close the tracking issue
+
+    steps:
+      - name: Checkout the report action
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/actions/report-status
+
+      - name: Report status
+        uses: ./.github/actions/report-status
+        with:
+          needs: ${{ toJSON(needs) }}
