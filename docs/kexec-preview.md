@@ -349,6 +349,19 @@ services: the operator decides. Names are printed escaped. Not read: a home's
 `~/.config/autostart` and `~/.config/systemd/user`, and the vendor units' own
 wants links. A client whose name holds none of the words is not named.
 
+`activate` also refuses, before the volume closes, what the session's
+posture would stop at after it:
+
+- a udev rule of a firmware-setting daemon (TLP, thinkfan, asusd and the
+  like) in the `/etc/udev/rules.d` of the system that boots, which the
+  session's masks in `/run` cannot outrank. On NixOS every rule is there:
+  turn off `services.tlp` (or the nixos-hardware option that turns it on)
+  and run `nixos-rebuild boot`;
+- a system with none of the udev rules directories;
+- a `/etc/systemd/system.control` entry that names a unit the posture masks
+  or a tmpfs unit it writes;
+- a wake alarm that cannot be read.
+
 ## Its tests
 
 - The unit tests of the four crates: `cargo test -p nails-kexec -p nails-enter

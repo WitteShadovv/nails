@@ -344,3 +344,18 @@ fn a_rule_name_that_is_no_text_is_masked_by_its_own_bytes() {
     let mask = run.path().join("udev/rules.d").join(name);
     assert_eq!(std::fs::read_link(mask).unwrap(), Path::new("/dev/null"));
 }
+
+#[test]
+fn on_nixos_the_profiles_rules_rank_as_etc() {
+    let (root, run) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let udev = root.path().join("store/sys/etc/udev/rules.d");
+    std::fs::create_dir_all(&udev).unwrap();
+    std::fs::write(udev.join("60-block.rules"), "").unwrap();
+    std::fs::create_dir_all(root.path().join("nix/var/nix/profiles")).unwrap();
+    std::os::unix::fs::symlink("/store/sys", root.path().join("nix/var/nix/profiles/system"))
+        .unwrap();
+    // A root that never booted: no /etc, the profile's rules read.
+    mask_rules(root.path(), run.path()).unwrap();
+    std::fs::write(udev.join("85-tlp.rules"), "").unwrap();
+    assert_eq!(mask_rules(root.path(), run.path()), Err(Why::Posture));
+}

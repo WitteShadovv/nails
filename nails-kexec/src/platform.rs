@@ -21,7 +21,7 @@
 //!   [`REACHING`]'s words is not named.
 
 use crate::Refusal;
-use nails_tripwire::{RULE_DIRS, RULE_WORDS, TMPFS, mount_unit};
+use nails_tripwire::{MASKS, RULE_DIRS, RULE_WORDS, TMPFS, mount_unit};
 use rustix::fd::{BorrowedFd, OwnedFd};
 use rustix::fs::{Dir, FileType, OFlags};
 use std::io;
@@ -93,10 +93,7 @@ pub const REACHING: [&str; 25] = [
     "tailscale",
 ];
 
-/// The NixOS system profile's `/etc`: the one the hidden system boots, where
-/// the volume's `/etc` is what its last boot left (and a volume `init`
-/// installed has none until it first boots).
-pub const PROFILE_ETC: &str = "nix/var/nix/profiles/system/etc";
+pub use nails_tripwire::PROFILE_ETC;
 
 /// The `/etc` of the system the volume boots: [`PROFILE_ETC`] on a volume
 /// with a NixOS system profile, else `etc`.
@@ -175,42 +172,54 @@ fn names_at(root: BorrowedFd<'_>, path: &str) -> io::Result<Option<Vec<String>>>
 }
 
 /// Refuse before the volume closes what the session's posture would stop
-/// at after it: a vendor daemon's udev rule in the volume's
-/// `/etc/udev/rules.d`, which the posture's masks in `/run` cannot outrank
+/// at after it: a vendor daemon's udev rule in the `/etc/udev/rules.d` of
+/// the system that boots ([`system_etc`]), which the posture's masks in `/run` cannot outrank
 /// (on NixOS every rule is there), a system with none of the udev rules
-/// directories, a `system.control` that names a tmpfs unit the posture
-/// writes, and a wake alarm at `wakealarm` that cannot be read.
+/// directories, a `system.control` that names a unit the posture masks or
+/// a tmpfs unit it writes, and a wake alarm at `wakealarm` that cannot be read.
 pub fn check_posture(root: BorrowedFd<'_>, wakealarm: &Path) -> Result<(), Refusal> {
     let refuse = |text: String| Refusal::new("platform", text);
     let unread =
         |what: &str, e: io::Error| refuse(format!("cannot read {what} on the volume: {e}"));
+    let etc = system_etc(root).map_err(|e| unread(PROFILE_ETC, e))?;
     let mut found = false;
-    for dir in RULE_DIRS {
-        let Some(names) = names_at(root, dir).map_err(|e| unread(dir, e))? else { continue };
+    for rank in RULE_DIRS {
+        let dir =
+            rank.strip_prefix("etc/").map_or(rank.to_string(), |rest| format!("{etc}/{rest}"));
+        let Some(names) = names_at(root, &dir).map_err(|e| unread(&dir, e))? else { continue };
         found = true;
         let vendor = names.iter().find(|n| RULE_WORDS.iter().any(|w| n.to_lowercase().contains(w)));
-        if let Some(name) = vendor.filter(|_| dir.starts_with("etc/")) {
+        if let Some(name) = vendor.filter(|_| rank.starts_with("etc/")) {
             let name = name.escape_debug();
             return Err(refuse(format!(
                 "the volume's system has the udev rule /{dir}/{name} of a daemon that writes \
-                 settings the firmware keeps: turn that service off in the volume's system"
+                 settings the firmware keeps: turn that service off in the volume's system \
+                 and rebuild it (on NixOS: services.tlp.enable = false for TLP, or turn off \
+                 the nixos-hardware option that enables it, then nixos-rebuild boot)"
             )));
         }
     }
     if !found {
         return Err(refuse("the volume's system has no udev rules directory".into()));
     }
-    let control = "etc/systemd/system.control";
-    let names = names_at(root, control).map_err(|e| unread(control, e))?.unwrap_or_default();
-    let units: Vec<String> = TMPFS.split_whitespace().map(mount_unit).collect();
+    let units: Vec<String> = TMPFS
+        .split_whitespace()
+        .map(mount_unit)
+        .chain(MASKS.split_whitespace().map(String::from))
+        .collect();
     let taken = |n: &String| {
         n == "local-fs.target.wants" || units.iter().any(|u| *n == *u || *n == format!("{u}.d"))
     };
-    if let Some(name) = names.iter().find(|n| taken(n)) {
-        let name = name.escape_debug();
-        return Err(refuse(format!(
-            "the volume's /{control} names {name}, which the session writes"
-        )));
+    for control in
+        ["etc/systemd/system.control".to_string(), format!("{etc}/systemd/system.control")]
+    {
+        let names = names_at(root, &control).map_err(|e| unread(&control, e))?.unwrap_or_default();
+        if let Some(name) = names.iter().find(|n| taken(n)) {
+            let name = name.escape_debug();
+            return Err(refuse(format!(
+                "the volume's /{control} names {name}, which the session writes"
+            )));
+        }
     }
     match std::fs::read(wakealarm) {
         Err(e) if e.kind() != io::ErrorKind::NotFound => {

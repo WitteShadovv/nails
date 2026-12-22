@@ -64,7 +64,7 @@
 //! makes every end through systemd a power-off.
 
 use crate::exit::Why;
-use crate::tripwire::{self, RULE_DIRS, RULE_WORDS, TMPFS, mount_unit};
+use crate::tripwire::{self, MASKS, PROFILE_ETC, RULE_DIRS, RULE_WORDS, TMPFS, mount_unit};
 use rustix::fs::{Mode, OFlags, ResolveFlags, openat2};
 use std::ffi::OsStr;
 use std::io;
@@ -75,20 +75,6 @@ use std::path::Path;
 /// The reboot-like targets, each a copy of [`POWEROFF`].
 const TARGETS: [&str; 5] =
     ["reboot.target", "kexec.target", "halt.target", "soft-reboot.target", "ctrl-alt-del.target"];
-
-/// The units masked for the system manager, separated by blanks: noise
-/// against the fence, state the fence cannot see, and daemons that write
-/// settings the firmware or the embedded controller keeps (charge
-/// thresholds, fan curves, graphics modes, power profiles of vendor tools).
-/// The module docs give each group.
-const MASKS: &str = "fwupd.service fwupd-refresh.service fwupd-refresh.timer \
-    fwupd-offline-update.service smartd.service smartmontools.service kdump.service \
-    kdump-tools.service blk-availability.service multipathd.service multipathd.socket \
-    cron.service crond.service cronie.service anacron.service anacron.timer atd.service \
-    fprintd.service bolt.service timers.target tlp.service tlp-sleep.service tlp-pd.service \
-    thinkfan.service asusd.service supergfxd.service system76-power.service \
-    com.system76.PowerDaemon.service auto-cpufreq.service nbfc_service.service tuned.service \
-    tuned-ppd.service snap.auto-cpufreq.service.service asus-shutdown.service";
 
 /// The units masked for every user manager, in `/run/systemd/user`.
 const USER_MASKS: [&str; 1] = ["timers.target"];
@@ -205,17 +191,25 @@ pub fn refuse_masks(sysroot: &Path) -> Result<(), Why> {
 /// a word of [`RULE_WORDS`], by a link to `/dev/null` of the same name in
 /// `run`'s `udev/rules.d`, which outranks `/usr/lib` and `/lib`. The
 /// directories are looked up inside the hidden root, so NixOS's absolute
-/// links (`/etc/udev/rules.d` to `/etc/static`) resolve there. A rule of
-/// such a name in the hidden root's `/etc/udev/rules.d`, which outranks
-/// `/run`, stops the entry, and so does a root with none of the three
-/// directories; `activate` refuses both before the volume closes.
+/// links resolve there. On NixOS the `/etc` read is the system profile's
+/// ([`PROFILE_ETC`]): the system that boots, where the root's `/etc` is
+/// the last boot's or, before a first boot, missing. A rule of such a name
+/// in that `/etc/udev/rules.d`, which outranks `/run`, stops the entry, and
+/// so does a root with none of the directories; `activate` refuses both
+/// before the volume closes.
 pub fn mask_rules(sysroot: &Path, run: &Path) -> Result<(), Why> {
     let (root, masks) = (open_root(sysroot)?, run.join("udev/rules.d"));
     std::fs::create_dir_all(&masks).map_err(|_| Why::Posture)?;
-    let mut read = false;
-    for dir in RULE_DIRS {
-        let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC;
-        let fd = match openat2(&root, dir, flags, Mode::empty(), ResolveFlags::IN_ROOT) {
+    let (mut read, flags) = (false, OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC);
+    // On NixOS the system that boots keeps its rules in its profile.
+    let etc = match openat2(&root, PROFILE_ETC, flags, Mode::empty(), ResolveFlags::IN_ROOT) {
+        Err(rustix::io::Errno::NOENT) => "etc",
+        profile => profile.map(|_| PROFILE_ETC).map_err(|_| Why::Posture)?,
+    };
+    for rank in RULE_DIRS {
+        let dir =
+            rank.strip_prefix("etc/").map_or(rank.to_string(), |rest| format!("{etc}/{rest}"));
+        let fd = match openat2(&root, &dir, flags, Mode::empty(), ResolveFlags::IN_ROOT) {
             Err(rustix::io::Errno::NOENT) => continue,
             fd => fd.map_err(|_| Why::Posture)?,
         };
@@ -226,7 +220,7 @@ pub fn mask_rules(sysroot: &Path, run: &Path) -> Result<(), Why> {
             let vendor =
                 RULE_WORDS.iter().any(|w| name.to_string_lossy().to_lowercase().contains(w));
             let linked = |n| masks.join(n).exists() || symlink("/dev/null", masks.join(n)).is_ok();
-            if vendor && (dir.starts_with("etc/") || !linked(&name)) {
+            if vendor && (rank.starts_with("etc/") || !linked(&name)) {
                 return Err(Why::Posture);
             }
         }
