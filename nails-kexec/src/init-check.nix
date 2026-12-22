@@ -5,6 +5,9 @@
 # set it. `accounts`: the accounts that get a password of their own, one per
 # line: root, every normal user, and every user with a password set in any
 # way, so that no password of the decoy's configuration carries over.
+# `jobs` (read on the operator's own configuration): the jobs that would run
+# on their own, one per line, `timer <name>`, `user-timer <name>` or
+# `daemon <cron|fcron|atd>`; `jobsList` the timers' names for init-jobs.nix.
 configuration:
 let
   inherit (configuration) config options;
@@ -38,6 +41,16 @@ let
   accounts = builtins.filter (
     name: name == "root" || users.${name}.isNormalUser || passwordSet users.${name}
   ) (builtins.attrNames users);
+  enabled = attrs: builtins.attrNames (lib.filterAttrs (_: unit: unit.enable) attrs);
+  jobsList = {
+    timers = enabled config.systemd.timers;
+    userTimers = enabled config.systemd.user.timers;
+  };
+  daemons = builtins.filter (name: config.services.${name}.enable) [
+    "cron"
+    "fcron"
+    "atd"
+  ];
   # Each account's password is init's file alone.
   ownPassword =
     name:
@@ -76,11 +89,20 @@ let
         || "${config.systemd.shutdown.nails-power-off}" != "/usr/local/sbin/nails-init";
       "systemd.user.units.timers.target" = config.systemd.user.units."timers.target".enable;
       "users.users.<name>.hashedPasswordFile" = !(builtins.all ownPassword accounts);
-    };
+      "systemd.timers" = jobsList.timers != [ ];
+      "systemd.user.timers" = jobsList.userTimers != [ ];
+    }
+    // lib.genAttrs (map (name: "services.${name}.enable") daemons) (_: true);
 in
 {
   optionsOn =
     lib.concatMapStrings (name: name + "\n") (builtins.attrNames (lib.filterAttrs (_: on: on) wrong))
     + "end\n";
   accounts = lib.concatMapStrings (name: name + "\n") accounts;
+  inherit jobsList;
+  jobs = lib.concatMapStrings (line: line + "\n") (
+    map (name: "timer ${name}") jobsList.timers
+    ++ map (name: "user-timer ${name}") jobsList.userTimers
+    ++ map (name: "daemon ${name}") daemons
+  );
 }
