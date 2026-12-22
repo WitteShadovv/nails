@@ -55,9 +55,11 @@ pub fn fits(wanted: Network, marker: Option<&str>) -> Result<(), Refusal> {
 /// What the mode does not hide, shown with the mode's row.
 pub const WARNING: &[&str] = &[
     "Tor mode hides where you connect. It does not hide that you use Tor. Your internet provider",
-    "and the local network see that this computer talks to Tor, and when. If the decoy system",
-    "never uses Tor, Tor appears on your line only while a session runs: a record outside this",
-    "computer which dates your sessions, and which nothing on this computer can remove.",
+    "and the local network see that this computer talks to Tor, and when. If the computer's",
+    "everyday system never uses Tor, Tor appears on your line only while a session runs: a",
+    "record outside this computer which dates your sessions, and which nothing on this computer",
+    "can remove. Turn this mode on only if the everyday system also uses Tor regularly, in a way",
+    "you can explain. Otherwise leave it off.",
     "This is not Tails. Browse with Tor Browser inside the session. The local network still sees",
     "this computer's MAC address and name, and devices on it stay reachable without Tor.",
 ];

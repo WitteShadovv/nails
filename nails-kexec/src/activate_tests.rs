@@ -894,9 +894,8 @@ fn the_header_is_judged_on_the_volume_partition_before_the_question_and_the_clos
     let source = include_str!("activate.rs");
     let enter = source.find("fn enter(").expect("enter");
     let at = |call: &str| enter + source[enter..].find(call).expect(call);
-    let call =
-        "header::check(&sys, stack.disk, stack.range.partition, &settings, close::read_first)?";
-    assert!(at("let settings = volume::settings(root.as_fd())?;") < at(call));
+    let call = "header::check(&sys, stack.disk, stack.range.partition, &text, close::read_first)?";
+    assert!(at("let text = volume::settings(root.as_fd())?;") < at(call));
     assert!(at(call) < at("confirm(&decoy"));
     assert!(at(call) < at("close::close("));
 }
