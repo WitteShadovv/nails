@@ -16,16 +16,10 @@
 //! a fake that records each act, so a test sees every power action and every
 //! block and device-mapper request instead of making it.
 
-use nails_fence::program::Policy;
-use nails_fence::rtc::RtcTime;
-use nails_fence::sys::DmBuf;
-use nails_fence::sysfs::DevNum;
+use nails_fence::{program::Policy, rtc::RtcTime, sys::DmBuf, sysfs::DevNum};
 use rustix::mount::MountFlags;
-use std::fmt;
-use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::mpsc;
-use std::time::Duration;
+use std::{fmt, io, sync::mpsc, time::Duration};
 
 /// How long a power-off waits for `sync()` before it powers off anyway.
 pub const SYNC_WAIT: Duration = Duration::from_secs(1);

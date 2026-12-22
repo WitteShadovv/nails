@@ -25,8 +25,7 @@ use nails_fence::program::{self, DENIED_NAMES};
 use nails_fence::sys::DmBuf;
 use nails_fence::sysfs::DevNum;
 use rustix::mount::MountFlags;
-use std::io;
-use std::path::PathBuf;
+use std::{io, path::PathBuf};
 
 /// The name of the top crypt layer: the session's root, the one block
 /// device of the session's own.

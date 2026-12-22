@@ -20,8 +20,7 @@ use crate::{at, modules, node, sysfs};
 use nails_fence::conf::{Conf, MATCH};
 use nails_fence::range::{self, HiddenRange, Span};
 use nails_fence::sysfs::{DevNum, Sysfs};
-use std::io;
-use std::time::Duration;
+use std::{io, time::Duration};
 
 /// How often, and how many times, nails-init looks: every 100 ms for 60 s.
 const POLL: Duration = Duration::from_millis(100);

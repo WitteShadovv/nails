@@ -69,11 +69,7 @@
 use crate::exit::{Why, stop_if};
 use crate::tripwire::{self, MASKS, PROFILE_ETC, RULE_DIRS, RULE_WORDS, TMPFS, mount_unit};
 use rustix::fs::{AtFlags, CWD, Mode, OFlags, ResolveFlags, StatxFlags, openat2, statx};
-use std::ffi::OsStr;
-use std::io;
-use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::symlink;
-use std::path::Path;
+use std::{ffi::OsStr, io, os::unix::ffi::OsStrExt, os::unix::fs::symlink, path::Path};
 
 /// The reboot-like targets, each a copy of [`POWEROFF`].
 const TARGETS: [&str; 5] =
