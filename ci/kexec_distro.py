@@ -525,6 +525,10 @@ IDLE_EXIT = re.compile(
 )
 
 
+#: Ubuntu's activity records, which sysstat's timer writes every ten minutes.
+SYSSTAT = re.compile(r"^/var/log/sysstat/sa[0-9]{2}$")
+
+
 def snapshot(text: str) -> dict[str, str]:
     """A snapshot's entries: each path and its two times."""
     out: dict[str, str] = {}
@@ -548,6 +552,7 @@ def setup_verdict(paths: set[str]) -> list[str]:
     idle = {path for path in paths if IDLE_EXIT.match(path)}
     if idle:
         idle.add("/var/tmp")
+    idle |= {path for path in paths if SYSSTAT.match(path)}
     left = sorted(path for path in paths if path not in ALLOWED and path not in idle)
     if left:
         return [f"init --clone changed on the decoy: {', '.join(left[:20])}"]
