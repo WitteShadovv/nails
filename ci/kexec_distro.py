@@ -129,9 +129,11 @@ DISTROS: dict[str, dict[str, object]] = {
         "fedora": True,
         "denials": journal_denials("systemd_oomd_t"),
     },
+    # The cloud image's 6.8 kernel keeps pci_stub in linux-modules-extra,
+    # and activate refuses a kernel with no stub (module-missing).
     "kexec-clone-u2404": {
         "image": NOBLE,
-        "packages": UBUNTU_PACKAGES,
+        "packages": UBUNTU_PACKAGES + " linux-modules-extra-$(uname -r)",
         "ubuntu": True,
     },
     "kexec-clone-u2604": {
