@@ -294,3 +294,76 @@ fn an_unreadable_command_line_stops_before_any_module() {
     assert_eq!(load(&fake, &conf()), Err(Why::Cmdline));
     assert!(fake.log().iter().all(|line| !line.starts_with("module ")));
 }
+
+/// The fake and configuration of [`nvidia`] with the GPU's USB-C function
+/// at 0000:01:00.2 (10de:1ada), which the entry did not list: one that
+/// came after the entry, or that it never saw.
+fn late() -> (Fake, Conf, PathBuf) {
+    let (fake, conf) = nvidia();
+    fake.put("/sys/bus/pci/devices/0000:01:00.2/vendor", "0x10de\n");
+    let function = fake.root().join("sys/bus/pci/devices/0000:01:00.2");
+    (fake, conf, function)
+}
+
+#[test]
+fn an_nvidia_function_the_entry_did_not_list_with_any_driver_but_the_stub_or_xhci_stops() {
+    for driver in
+        ["snd_hda_intel", "nvidia-gpu-i2c", "nvidiafb", "nvidia-gpu", "nouveau", "nova-core"]
+    {
+        let (fake, conf, function) = late();
+        let target = format!("../../../bus/pci/drivers/{driver}");
+        std::os::unix::fs::symlink(target, function.join("driver")).unwrap();
+        assert_eq!(load(&fake, &conf), Err(Why::Storage), "{driver}");
+        assert_eq!(fake.log(), LOADS, "{driver}");
+    }
+}
+
+#[test]
+fn an_nvidia_function_held_by_the_stub_or_by_none_goes_on() {
+    for driver in ["pci-stub", "xhci_hcd"] {
+        let (fake, conf, function) = late();
+        load(&fake, &conf).unwrap();
+        let target = format!("../../../bus/pci/drivers/{driver}");
+        std::os::unix::fs::symlink(target, function.join("driver")).unwrap();
+        load(&fake, &conf).unwrap();
+    }
+}
+
+#[test]
+fn a_listed_nvidia_function_the_built_in_stub_took_is_unbound_and_must_end_with_none() {
+    // The fake keeps the link after the unbind, as a kernel that refused it
+    // would: the check after the load then stops.
+    let (fake, conf) = nvidia();
+    fake.put("/sys/bus/pci/drivers/pci-stub/unbind", "");
+    let listed = fake.root().join("sys/bus/pci/devices/0000:01:00.0/driver");
+    std::os::unix::fs::symlink("../../drivers/pci-stub", &listed).unwrap();
+    assert_eq!(load(&fake, &conf), Err(Why::Storage));
+    let unbind = fake.root().join("sys/bus/pci/drivers/pci-stub/unbind");
+    assert_eq!(std::fs::read_to_string(unbind).unwrap(), "0000:01:00.0");
+    assert_eq!(fake.log(), LOADS);
+    // Another driver is not the stub's to leave: no unbind, and a stop.
+    let (fake, conf) = nvidia();
+    let listed = fake.root().join("sys/bus/pci/devices/0000:01:00.0/driver");
+    std::os::unix::fs::symlink("../../drivers/nouveau", &listed).unwrap();
+    assert_eq!(load(&fake, &conf), Err(Why::Storage));
+}
+
+#[test]
+fn the_stub_holds_no_function_of_another_vendor_and_an_unreadable_vendor_stops() {
+    let (fake, conf) = nvidia();
+    let nvme = fake.root().join("sys/bus/pci/devices/0000:00:05.0/driver");
+    std::os::unix::fs::symlink("../../../bus/pci/drivers/pci-stub", nvme).unwrap();
+    assert_eq!(load(&fake, &conf), Err(Why::Storage));
+    let (fake, conf, function) = late();
+    std::fs::remove_file(function.join("vendor")).unwrap();
+    assert_eq!(load(&fake, &conf), Err(Why::Storage));
+}
+
+#[test]
+fn the_stub_gets_the_claim_of_every_nvidia_function_as_its_ids() {
+    let fake = fake();
+    let mut conf = conf();
+    conf.modules.insert(0, "/lib/modules/pci-stub.ko.xz".to_string());
+    load(&fake, &conf).unwrap();
+    assert_eq!(fake.log()[0], "module lib/modules/pci-stub.ko.xz ids=10de:ffffffff");
+}

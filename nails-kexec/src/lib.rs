@@ -90,6 +90,7 @@ pub mod platform;
 pub mod power;
 pub mod report;
 pub mod selinux;
+pub mod stub;
 pub mod volume;
 pub mod words;
 

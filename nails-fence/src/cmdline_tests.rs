@@ -25,6 +25,7 @@ fn the_constant_holds_every_word_once_and_nothing_that_selects_output() {
             "intel_iommu=on",
             "iommu.passthrough=0",
             "iommu.strict=1",
+            "pci_stub.ids=10de:ffffffff",
             "module_blacklist=nvidia,nvidia_drm,nvidia_modeset,nvidia_uvm,nouveau,nova_core,nova_drm,\
              firmware_attributes_class,gsmi",
         ]
@@ -258,4 +259,19 @@ fn a_modules_parameters_are_its_carried_words_without_its_name() {
     assert_eq!(params(line, "usb-storage"), "quirks=152d:0578:u quirks=0bc2:2322:u");
     assert_eq!(params(line, "usb"), "");
     assert_eq!(params(line, "uas"), "");
+}
+
+#[test]
+fn the_claim_gives_every_nvidia_function_to_the_stub_and_its_module_its_ids() {
+    // Vendor 10de, any device (PCI_ANY_ID): a function that comes after the
+    // entry, or that the entry never saw, is the stub's too.
+    assert_eq!(CLAIM, "pci_stub.ids=10de:ffffffff");
+    assert_eq!(HIDDEN.split_ascii_whitespace().filter(|word| *word == CLAIM).count(), 1);
+    let line = format!("{HIDDEN},nvme,vmd console=ttyS0");
+    assert_eq!(params(&line, "pci-stub"), "ids=10de:ffffffff");
+    assert_eq!(params(&line, "pci_stub"), "ids=10de:ffffffff");
+    assert_eq!(params(&line, "pci_pf_stub"), "");
+    // Only the constant's word: the decoy's own ids are never carried.
+    assert!(!is_carried("pci_stub.ids=8086:ffffffff"));
+    assert_eq!(params("pci_stub.ids=8086:ffffffff", "pci_stub"), "");
 }
