@@ -24,6 +24,9 @@ class InitCellTest(unittest.TestCase):
         self.assertEqual(init_cell.done_line(out), "/nix/store/b")
         self.assertIsNone(init_cell.done_line("cannot build\n"))
 
+    def test_answers_type_each_password_twice(self) -> None:
+        self.assertEqual(init_cell.answers("p", ("a", "b")), "p\np\np\np\n")
+
     def test_beyond_idle(self) -> None:
         self.assertEqual(init_cell.beyond_idle({"a"}, {"a", "b"}), [])
         self.assertEqual(

@@ -82,7 +82,7 @@ let
             python
             kexec
             ;
-          hidden = hidden;
+          inherit hidden;
           init = initPackage;
         }
       ) (lib.filterAttrs (_: flow: flow.init or false) (lane.flows or { }))
