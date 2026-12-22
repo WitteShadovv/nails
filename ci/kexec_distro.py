@@ -510,6 +510,7 @@ ALLOWED = {
     "/var/log/btmp": "sshd's record of failed logins",
     "/var/lib/wtmpdb/wtmp.db": "Debian 13's login records, written per ssh login",
     "/var/lib/systemd/timesync/clock": "timesyncd stamps its clock file",
+    "/var/lib/landscape/landscape-sysinfo.cache": "Ubuntu's login message, per ssh login",
     "/mnt/data": "the volume's mount point: what is listed there is the copy itself",
 }
 
