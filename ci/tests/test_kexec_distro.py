@@ -85,6 +85,39 @@ class ProbeTest(unittest.TestCase):
         self.assertEqual(sb["lockdown"], "integrity")
         self.assertEqual(sb["release"], "7.0.0-44-generic")
 
+    def test_the_posture_cell_wants_the_masks_tmpfs_and_alarm(self) -> None:
+        decoy = {"hostkey": "k", "release": "6.12.0"}
+        spec = kexec_distro.DISTROS["kexec-clone-d13-posture"]
+        want = kexec_distro.wants(spec, decoy)
+        self.assertEqual(
+            {k: want[k] for k in ("unmasked", "untmpfs", "kept-alarm", "alarm-set")},
+            {"unmasked": "", "untmpfs": "", "kept-alarm": "yes", "alarm-set": "yes"},
+        )
+        self.assertIn("power-profiles-daemon", str(spec["packages"]))
+        good = [*GOOD, "PROBE unmasked=", "PROBE untmpfs=", "PROBE kept-alarm=yes"]
+        good += ["PROBE alarm-set=yes", "PROBE hostkey=k", "PROBE lockdown=integrity"]
+        found = kexec_distro.probe_results(good)
+        self.assertEqual(kexec_distro.verdict(found, want), [])
+        bad = [*good, "PROBE unmasked=power-profiles-daemon.service,"]
+        wrong = kexec_distro.verdict(kexec_distro.probe_results(bad), want)
+        self.assertTrue(any(w.startswith("unmasked=") for w in wrong), wrong)
+        # The probe checks every masked unit and every tmpfs directory.
+        self.assertIn("power-profiles-daemon.service tlp.service", kexec_distro.PROBE)
+        self.assertIn("/var/lib/upower", kexec_distro.PROBE)
+        self.assertNotIn("MASKED", kexec_distro.PROBE)
+        # A plain cell wants none of it.
+        plain = kexec_distro.wants(kexec_distro.DISTROS["kexec-clone-d13"], decoy)
+        self.assertNotIn("unmasked", plain)
+
+    def test_the_hook_must_clear_the_alarm_after_the_probe(self) -> None:
+        cleared = kexec_distro.ALARM_CLEARED
+        self.assertEqual(
+            kexec_distro.alarm_wrong(["PROBE end", f"[ 9.1] {cleared}"]), []
+        )
+        self.assertTrue(kexec_distro.alarm_wrong(["PROBE end"]))
+        self.assertTrue(kexec_distro.alarm_wrong([cleared, "PROBE end"]))
+        self.assertTrue(kexec_distro.alarm_wrong([]))
+
     def test_a_refusal_cell_wants_its_refusal_and_a_failed_activate(self) -> None:
         good = (
             "a line\nthe volume's system has no modules (kernel-modules)\n"

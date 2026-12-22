@@ -95,6 +95,7 @@ fn a_wake_alarm_the_session_set_is_cleared_at_the_power_off() {
     keep_alarm(&fake).unwrap();
     run(&fake, Verb::PowerOff);
     assert_eq!(std::fs::read_to_string(at(&fake, WAKEALARM)).unwrap(), "1800000000\n");
+    assert!(!fake.log().iter().any(|line| line.contains(ALARM_CLEARED)));
     // One the session set is cleared, for every verb.
     for verb in [Verb::PowerOff, Verb::Other] {
         let fake = Fake::new();
@@ -108,6 +109,7 @@ fn a_wake_alarm_the_session_set_is_cleared_at_the_power_off() {
             halts(&fake, || run(&fake, verb));
         }
         assert_eq!(std::fs::read_to_string(at(&fake, WAKEALARM)).unwrap(), "0", "{verb:?}");
+        assert!(fake.log().contains(&format!("say {ALARM_CLEARED}")), "{verb:?}");
     }
 }
 
