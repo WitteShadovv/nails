@@ -105,6 +105,7 @@ pub mod report;
 pub mod selinux;
 pub mod stub;
 pub mod volume;
+pub mod volume_files;
 pub mod words;
 
 #[cfg(test)]

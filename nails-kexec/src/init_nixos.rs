@@ -46,6 +46,7 @@
 
 use crate::Refusal;
 use crate::activate::say;
+use crate::volume_files::Top;
 use nails_enter::kernel::PROFILE;
 use nails_fence::sysfs::DevNum;
 use std::ffi::OsString;
@@ -361,54 +362,32 @@ fn install_failed(e: io::Error) -> Refusal {
 /// make Nix's directories.
 pub fn write_wrapper(root: &Path, source: &Source, nix: &Nix) -> Result<(), Refusal> {
     let write = write_failed;
-    let wrapper = root.join(WRAPPER);
-    std::fs::create_dir_all(&wrapper).map_err(write)?;
-    std::fs::write(wrapper.join("flake.nix"), flake(source)).map_err(write)?;
-    std::fs::write(wrapper.join("module.nix"), MODULE).map_err(write)?;
-    std::fs::write(wrapper.join("check.nix"), CHECK).map_err(write)?;
-    std::fs::write(wrapper.join("passwords.nix"), PASSWORDS).map_err(write)?;
-    std::fs::write(wrapper.join("jobs.nix"), JOBS).map_err(write)?;
+    let volume = Top::open(root).map_err(write)?;
+    volume.write(WRAPPER, "flake.nix", flake(source).as_bytes(), 0o644).map_err(write)?;
+    volume.write(WRAPPER, "module.nix", MODULE.as_bytes(), 0o644).map_err(write)?;
+    volume.write(WRAPPER, "check.nix", CHECK.as_bytes(), 0o644).map_err(write)?;
+    volume.write(WRAPPER, "passwords.nix", PASSWORDS.as_bytes(), 0o644).map_err(write)?;
+    volume.write(WRAPPER, "jobs.nix", JOBS.as_bytes(), 0o644).map_err(write)?;
     // No account and no job yet: the first evaluations list them.
-    std::fs::write(wrapper.join("accounts.nix"), "[ ]\n").map_err(write)?;
-    std::fs::write(wrapper.join("jobs-list.nix"), Jobs::default().nix()).map_err(write)?;
+    volume.write(WRAPPER, "accounts.nix", b"[ ]\n", 0o644).map_err(write)?;
+    let jobs = Jobs::default().nix();
+    volume.write(WRAPPER, "jobs-list.nix", jobs.as_bytes(), 0o644).map_err(write)?;
     // The lock of an earlier run pins the configuration as it was then. The
     // check writes a new one, which the build then reads: both see the same.
-    match std::fs::remove_file(wrapper.join("flake.lock")) {
-        Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(write(e)),
-        Ok(()) | Err(_) => {}
-    }
+    volume.remove(WRAPPER, "flake.lock").map_err(write)?;
     for (name, dir) in nix.env() {
-        if name != "NIX_USER_CONF_FILES" {
-            std::fs::create_dir_all(dir).map_err(write)?;
+        if name == "NIX_USER_CONF_FILES" {
+            continue;
         }
+        let rel = dir
+            .strip_prefix(root)
+            .map_err(|_| write(io::Error::other("a directory of Nix lies outside the volume")))?;
+        volume.dir(&rel.to_string_lossy()).map_err(write)?;
     }
     // The settings, whole, replacing whatever an earlier run or anyone else
     // left there.
-    let conf = root.join(STATE).join("conf/nix.conf");
-    put_file(&conf, NIX_CONF.as_bytes(), 0o644).map_err(write)
-}
-
-/// Write `bytes` to `path` with mode 0755, through a new file renamed over it.
-pub(crate) fn put_program(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    put_file(path, bytes, 0o755)
-}
-
-/// Write `bytes` to `path` with `mode`, through a new file renamed over it.
-fn put_file(path: &Path, bytes: &[u8], mode: u32) -> io::Result<()> {
-    use std::os::unix::fs::PermissionsExt;
-    let new = path.with_extension("new");
-    std::fs::write(&new, bytes)?;
-    std::fs::set_permissions(&new, std::fs::Permissions::from_mode(mode))?;
-    std::fs::rename(&new, path)
-}
-
-/// Make `path` a link to `target`, replacing what is there.
-pub(crate) fn put_link(path: &Path, target: &str) -> io::Result<()> {
-    match std::fs::remove_file(path) {
-        Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
-        Ok(()) | Err(_) => {}
-    }
-    std::os::unix::fs::symlink(target, path)
+    let conf = format!("{STATE}/conf");
+    volume.write(&conf, "nix.conf", NIX_CONF.as_bytes(), 0o644).map_err(write)
 }
 
 /// The link at the volume's top that runs this program: `<volume>/nails`.
@@ -478,16 +457,14 @@ pub fn install(root: &Path, origin: &Path, init: &[u8], top: &str) -> Result<(),
     let write = install_failed;
     link_slot(root)?;
     let program = std::fs::read(origin).map_err(write)?;
-    let sbin = root.join(SBIN);
-    std::fs::create_dir_all(&sbin).map_err(write)?;
-    std::fs::create_dir_all(root.join("etc/systemd")).map_err(write)?;
-    put_program(&sbin.join("nails-kexec"), &program).map_err(write)?;
-    put_program(&sbin.join("nails-init"), init).map_err(write)?;
+    let volume = Top::open(root).map_err(write)?;
+    volume.write(SBIN, "nails-kexec", &program, 0o755).map_err(write)?;
+    volume.write(SBIN, "nails-init", init, 0o755).map_err(write)?;
     put_nails_link(root)?;
-    put_link(&root.join("etc/static"), &format!("{top}/etc")).map_err(write)?;
+    volume.put_link("etc", "static", &format!("{top}/etc")).map_err(write)?;
     let hooks = "/etc/static/systemd/system-shutdown";
-    put_link(&root.join("etc/systemd/system-shutdown"), hooks).map_err(write)?;
-    std::fs::write(root.join("etc/NIXOS"), b"").map_err(write)?;
+    volume.put_link("etc/systemd", "system-shutdown", hooks).map_err(write)?;
+    volume.touch("etc", "NIXOS").map_err(write)?;
     Ok(())
 }
 
@@ -741,8 +718,9 @@ fn passwords(root: &Path, accounts: &[String], sys: &System) -> Result<(), Refus
     for (name, hash) in hashes {
         password::write_hash(root, name, &hash)?;
     }
-    let list = root.join(WRAPPER).join("accounts.nix");
-    std::fs::write(list, password::nix_list(accounts)).map_err(write_failed)
+    let list = password::nix_list(accounts);
+    let volume = Top::open(root).map_err(write_failed)?;
+    volume.write(WRAPPER, "accounts.nix", list.as_bytes(), 0o644).map_err(write_failed)
 }
 
 /// `init`'s steps on the volume at `root`.
@@ -770,7 +748,8 @@ fn init_on(root: &Path, origin: &Path, source: &Source, sys: &System) -> Result<
     for line in jobs.said() {
         say(&line);
     }
-    std::fs::write(root.join(WRAPPER).join("jobs-list.nix"), jobs.nix()).map_err(write_failed)?;
+    let volume = Top::open(root).map_err(write_failed)?;
+    volume.write(WRAPPER, "jobs-list.nix", jobs.nix().as_bytes(), 0o644).map_err(write_failed)?;
     say("reading the configuration's accounts");
     let listed = run(nix.command(&nix.accounts_args(), path.clone()))
         .map_err(|e| Refusal::new("init-password", format!("cannot evaluate: {e}")))?;

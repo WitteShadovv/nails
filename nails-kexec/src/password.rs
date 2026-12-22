@@ -260,22 +260,13 @@ pub fn nix_list(names: &[String]) -> String {
 /// Write `hash` as `name`'s file in the volume at `root`, readable by root
 /// alone.
 pub fn write_hash(root: &Path, name: &str, hash: &str) -> Result<(), Refusal> {
-    use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
     let fail = |e: io::Error| refused(format!("cannot write the password's hash: {e}"));
-    let dir = root.join(DIR);
-    std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&dir).map_err(fail)?;
-    let path = dir.join(name);
-    let new = dir.join(format!(".{name}.new"));
-    let mut file = std::fs::OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(true)
-        .mode(0o600)
-        .open(&new)
-        .map_err(fail)?;
-    io::Write::write_all(&mut file, format!("{hash}\n").as_bytes()).map_err(fail)?;
-    file.sync_all().map_err(fail)?;
-    std::fs::rename(&new, &path).map_err(fail)
+    // Resolved below the volume's top, as every write of init: no link on
+    // the way, the directory root's alone, the file written whole and
+    // flushed under a name of its own, then renamed over the old one.
+    let volume = crate::volume_files::Top::open(root).map_err(fail)?;
+    volume.dir_with_mode(DIR, 0o700).map_err(fail)?;
+    volume.write(DIR, name, format!("{hash}\n").as_bytes(), 0o600).map_err(fail)
 }
 
 #[cfg(test)]
