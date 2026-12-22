@@ -262,6 +262,11 @@ not build the module in (`CONFIG_SECURITY_LOCKDOWN_LSM=y`) and start it
 (`CONFIG_SECURITY_LOCKDOWN_LSM_EARLY=y`, or `lockdown` in `CONFIG_LSM`). A
 volume without a configuration passes that check: Arch's kernel packages ship
 none (only its headers do), and the session's own check decides.
+`init --clone` makes this check after the copy: when it refuses, the copy is
+complete but cannot be entered, so fix the kernel, empty the volume and clone
+again. It checks the copy's own newest kernel, so on a decoy in lockdown, where
+`activate` boots the running kernel instead, a newer installed kernel without
+the module makes `init --clone` refuse although `activate` would enter.
 
 Debian, Ubuntu, Fedora and Arch sign their kernels' own modules with a key built
 into the kernel, so those load. A module from outside the kernel's package does

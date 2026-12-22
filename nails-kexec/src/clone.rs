@@ -1069,7 +1069,13 @@ fn check(root: &Path, init: &[u8]) -> Result<(), Refusal> {
     let dir = std::fs::File::from(kernel::open_root(root).map_err(refused("clone-check"))?);
     use rustix::fd::AsFd;
     let (k, start) = kernel::volume_kernel(dir.as_fd(), None)?;
-    crate::kconfig::check(dir.as_fd(), &k)?;
+    crate::kconfig::check(dir.as_fd(), &k).map_err(|refusal| {
+        let text = format!(
+            "{}; the copy is complete but cannot be entered: fix its kernel, empty the volume and run init --clone again",
+            refusal.text
+        );
+        Refusal::new(refusal.id, text)
+    })?;
     crate::activate::check_hook(dir.as_fd(), init, kernel::hook_of(&start))
 }
 
