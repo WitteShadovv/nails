@@ -14,7 +14,9 @@
 //!    from the flake directory (always as a `path:` input, so no other tool
 //!    reads the directory) and adds the module the volume's system needs
 //!    ([`MODULE`]): no boot loader, no initrd, no file system or swap but
-//!    the volume's root, the power-off hook;
+//!    the volume's root, the power-off hook; and the network mode's module
+//!    ([`TOR_MODULE`]), set by `settings.nix` to the mode the volume's
+//!    settings ask for ([`crate::settings`]);
 //! 2. the evaluation of the operator's own configuration lists the jobs that
 //!    would run on their own in the session: every timer, the system's and
 //!    the users', and cron, fcron and at. `init` names each with its reason
@@ -29,8 +31,9 @@
 //!    the etc overlay and nixos-init on, the file systems other than the
 //!    volume's root alone, a swap, a specialisation, a boot loader program,
 //!    the hook or the timers' mask changed, a password not `init`'s, a
-//!    job turned back on, or UPower's critical action or levels changed. Any
-//!    one refuses;
+//!    job turned back on, UPower's critical action or levels changed, a
+//!    network mode other than the settings', and with the mode on every
+//!    setting it makes. Any one refuses;
 //! 5. the build, into the volume's own store, with the profile set
 //!    (`nix/var/nix/profiles/system`, the layout `nixos-install` makes);
 //! 6. this program, `nails-init` and the links a first boot needs.
@@ -50,6 +53,7 @@
 use crate::Refusal;
 use crate::activate::say;
 use crate::nix_run::{self, Ended, Stop};
+use crate::settings::{self, Network};
 use crate::volume_files::{Top, store_etc};
 use nails_enter::kernel::PROFILE;
 use nails_fence::sysfs::DevNum;
@@ -69,6 +73,13 @@ pub const PASSWORDS: &str = include_str!("init-passwords.nix");
 
 /// The module that turns the configuration's jobs off, beside the wrapper.
 pub const JOBS: &str = include_str!("init-jobs.nix");
+
+/// The network mode's module, imported always and inert unless the
+/// settings turn it on, and the packet filter's rules it loads.
+pub const TOR_MODULE: &str = include_str!("tor-module.nix");
+
+/// The packet filter's rules [`TOR_MODULE`] reads beside itself.
+pub const TOR_FERM: &str = include_str!("tor-ferm.conf");
 
 /// The wrapper flake, with `@DIR@` and `@NAME@` to fill in.
 pub const FLAKE: &str = include_str!("init-flake.nix");
@@ -137,6 +148,12 @@ impl Source {
 /// The wrapper flake's text for `source`.
 pub fn flake(source: &Source) -> String {
     FLAKE.replace("@DIR@", &source.dir.to_string_lossy()).replace("@NAME@", &source.name)
+}
+
+/// The `settings.nix` beside the wrapper flake: what the volume's settings
+/// ask of the system, which the flake sets and the check compares.
+pub fn settings_nix(network: Network) -> String {
+    format!("{{ network = \"{}\"; }}\n", network.name())
 }
 
 /// The check's output: the settings that are on, one per line, and a last
@@ -362,14 +379,23 @@ fn install_failed(e: io::Error) -> Refusal {
     Refusal::new("init-install", format!("cannot install the programs: {e}"))
 }
 
-/// Write the wrapper flake and its module, drop an earlier run's lock, and
-/// make Nix's directories.
-pub fn write_wrapper(root: &Path, source: &Source, nix: &Nix) -> Result<(), Refusal> {
+/// Write the wrapper flake, its modules (the network mode's set to
+/// `network`), drop an earlier run's lock, and make Nix's directories.
+pub fn write_wrapper(
+    root: &Path,
+    source: &Source,
+    nix: &Nix,
+    network: Network,
+) -> Result<(), Refusal> {
     let write = write_failed;
     let volume = Top::open(root).map_err(write)?;
     volume.write(WRAPPER, "flake.nix", flake(source).as_bytes(), 0o644).map_err(write)?;
     volume.write(WRAPPER, "module.nix", MODULE.as_bytes(), 0o644).map_err(write)?;
     volume.write(WRAPPER, "check.nix", CHECK.as_bytes(), 0o644).map_err(write)?;
+    volume.write(WRAPPER, "tor-module.nix", TOR_MODULE.as_bytes(), 0o644).map_err(write)?;
+    volume.write(WRAPPER, "tor-ferm.conf", TOR_FERM.as_bytes(), 0o644).map_err(write)?;
+    let settings = settings_nix(network);
+    volume.write(WRAPPER, "settings.nix", settings.as_bytes(), 0o644).map_err(write)?;
     volume.write(WRAPPER, "passwords.nix", PASSWORDS.as_bytes(), 0o644).map_err(write)?;
     volume.write(WRAPPER, "jobs.nix", JOBS.as_bytes(), 0o644).map_err(write)?;
     // No account and no job yet: the first evaluations list them.
@@ -759,7 +785,11 @@ fn init_on(
     if !has_store(root)? {
         enough(start)?;
     }
-    write_wrapper(root, source, &nix)?;
+    let dir = nails_enter::kernel::open_root(root).map_err(|e| {
+        Refusal::new("settings-unreadable", format!("cannot read the volume's settings: {e}"))
+    })?;
+    let network = settings::read(&crate::volume::settings(rustix::fd::AsFd::as_fd(&dir))?)?.network;
+    write_wrapper(root, source, &nix, network)?;
     say("reading the configuration's jobs");
     let listing = nix.command(&nix.jobs_args(), path.clone());
     let listed = finished(nix_run::run(listing, stop), "init-jobs", "cannot evaluate")?;

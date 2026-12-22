@@ -1,7 +1,8 @@
 # The check `nails-kexec init` runs (nails-kexec/src/init-check.nix), on
-# real configurations extended with the module the way init extends them:
+# real configurations extended with the modules the way init extends them:
 # a plain configuration passes, and one that undoes each setting at every
-# priority a configuration can use is named row by row. Evaluation only.
+# priority a configuration can use is named row by row, with the network
+# mode off and on. Evaluation only.
 { pkgs }:
 let
   inherit (pkgs) lib;
@@ -9,13 +10,18 @@ let
   module = ../../nails-kexec/src/hidden-module.nix;
   passwords = import ../../nails-kexec/src/init-passwords.nix;
   jobsModule = import ../../nails-kexec/src/init-jobs.nix;
+  torModule = ../../nails-kexec/src/tor-module.nix;
+  # The settings init writes beside the check, with the mode off.
+  off = {
+    network = "none";
+  };
   # The configuration as the operator wrote it, and as init extends it: the
   # jobs it turns off are those the operator's own evaluation lists.
   # Each case's settings join the operator's and init's modules, as one
   # configuration.
   operator = base { };
   eval =
-    extra:
+    network: extra:
     operator.extendModules {
       modules = [
         extra
@@ -25,7 +31,9 @@ let
           "root"
           "svc"
         ])
-        (jobsModule (check operator).jobsList)
+        (jobsModule (check operator off).jobsList)
+        torModule
+        { nails.network = network; }
       ];
     };
   base =
@@ -248,13 +256,298 @@ let
       };
       expected = "boot.loader.broken.enable\nend\n";
     };
+    # The network mode: on, a plain configuration passes; the configuration
+    # cannot turn it off or on against the settings.
+    tor-plain = {
+      network = "tor";
+      config = {
+        networking.firewall.enable = true;
+        services.resolved.enable = true;
+      };
+      expected = "end\n";
+    };
+    tor-off = {
+      network = "tor";
+      config.nails.network = lib.mkOverride 0 "none";
+      expected = "nails.network\nend\n";
+    };
+    tor-on = {
+      config.nails.network = lib.mkForce "tor";
+      expected = "nails.network\nend\n";
+    };
+    tor-undone = {
+      network = "tor";
+      config = {
+        networking = {
+          firewall.enable = lib.mkOverride 0 true;
+          nftables.enable = lib.mkOverride 0 true;
+        };
+        environment.etc."resolv.conf".text = lib.mkOverride 0 "nameserver 10.0.2.3\n";
+        services = {
+          resolved.enable = lib.mkOverride 0 true;
+          ferm.config = lib.mkOverride 0 "";
+          tor.settings = {
+            SOCKSPort = lib.mkOverride 0 [ 9050 ];
+            TransPort = lib.mkOverride 0 [
+              {
+                addr = "0.0.0.0";
+                port = 9040;
+              }
+            ];
+            DNSPort = lib.mkOverride 0 [ ];
+          };
+        };
+        systemd.services.ferm = {
+          serviceConfig = {
+            ExecStart = lib.mkOverride 0 "/bin/true";
+            ExecStopPost = "/bin/true";
+          };
+          unitConfig.FailureAction = lib.mkOverride 0 "none";
+        };
+      };
+      expected = lib.concatMapStrings (row: row + "\n") [
+        "environment.etc.resolv.conf"
+        "networking.firewall.enable"
+        "networking.nftables.enable"
+        "services.ferm"
+        "services.resolved.enable"
+        "services.tor.settings.DNSPort"
+        "services.tor.settings.SOCKSPort"
+        "services.tor.settings.TransPort"
+        "systemd.services.ferm.serviceConfig.ExecStart"
+        "systemd.services.ferm.serviceConfig.ExecStop"
+        "systemd.services.ferm.unitConfig.FailureAction"
+        "end"
+      ];
+    };
+    tor-order = {
+      network = "tor";
+      config.systemd.services.ferm = {
+        unitConfig.DefaultDependencies = lib.mkOverride 0 true;
+        before = lib.mkOverride 0 [ "network-pre.target" ];
+        requiredBy = lib.mkOverride 0 [ ];
+      };
+      expected = lib.concatMapStrings (row: row + "\n") [
+        "systemd.services.ferm.before"
+        "systemd.services.ferm.requiredBy"
+        "systemd.services.ferm.unitConfig.DefaultDependencies"
+        "end"
+      ];
+    };
+    # Each guest, interface beside the stack or forwarding alone: the filter
+    # would not judge their traffic. With the mode off they pass.
+    docker-without-the-mode = {
+      config.virtualisation.docker.enable = true;
+      expected = "end\n";
+    };
+    tor-docker = {
+      network = "tor";
+      config = {
+        virtualisation.docker.enable = true;
+      };
+      expected = "boot.kernel.sysctl.forwarding\nvirtualisation\nend\n";
+    };
+    tor-podman = {
+      network = "tor";
+      config = {
+        virtualisation.podman.enable = true;
+      };
+      expected = "systemd.timers\nsystemd.units: podman-prune.timer\nvirtualisation\nend\n";
+    };
+    tor-containerd = {
+      network = "tor";
+      config = {
+        virtualisation.containerd.enable = true;
+      };
+      expected = "virtualisation\nend\n";
+    };
+    tor-cri-o = {
+      network = "tor";
+      config = {
+        virtualisation.cri-o.enable = true;
+      };
+      expected = "virtualisation\nend\n";
+    };
+    tor-libvirtd = {
+      network = "tor";
+      config = {
+        virtualisation.libvirtd.enable = true;
+      };
+      expected = "virtualisation\nend\n";
+    };
+    tor-incus = {
+      network = "tor";
+      config = {
+        virtualisation.incus.enable = true;
+      };
+      expected = "virtualisation\nend\n";
+    };
+    tor-lxc = {
+      network = "tor";
+      config = {
+        virtualisation.lxc.enable = true;
+      };
+      expected = "virtualisation\nend\n";
+    };
+    tor-virtualbox = {
+      network = "tor";
+      config = {
+        virtualisation.virtualbox.host.enable = true;
+      };
+      expected = "virtualisation\nend\n";
+    };
+    tor-vmware = {
+      network = "tor";
+      config = {
+        virtualisation.vmware.host.enable = true;
+      };
+      expected = "virtualisation\nend\n";
+    };
+    tor-waydroid = {
+      network = "tor";
+      config = {
+        virtualisation.waydroid.enable = true;
+      };
+      expected = "virtualisation\nend\n";
+    };
+    tor-k3s = {
+      network = "tor";
+      config = {
+        services.k3s.enable = true;
+      };
+      expected = "virtualisation\nend\n";
+    };
+    tor-container = {
+      network = "tor";
+      config = {
+        containers.c.config = { };
+      };
+      expected = "containers\nend\n";
+    };
+    tor-bridge = {
+      network = "tor";
+      config = {
+        networking.bridges.br0.interfaces = [ ];
+      };
+      expected = "networking.interfaces.beside\nend\n";
+    };
+    tor-macvlan = {
+      network = "tor";
+      config = {
+        networking.macvlans.mv0.interface = "eth0";
+      };
+      expected = "networking.interfaces.beside\nend\n";
+    };
+    tor-netdev = {
+      network = "tor";
+      config = {
+        systemd.network.netdevs.br0.netdevConfig = {
+          Kind = "bridge";
+          Name = "br0";
+        };
+      };
+      expected = "networking.interfaces.beside\nend\n";
+    };
+    tor-nspawn = {
+      network = "tor";
+      config = {
+        systemd.nspawn.c.networkConfig.MACVLAN = "eth0";
+      };
+      expected = "networking.interfaces.beside\nend\n";
+    };
+    tor-nm-bridge = {
+      network = "tor";
+      config = {
+        networking.networkmanager.ensureProfiles.profiles.br0.connection = {
+          id = "br0";
+          type = "bridge";
+        };
+      };
+      expected = "networking.interfaces.beside\nend\n";
+    };
+    tor-nat = {
+      network = "tor";
+      config = {
+        networking.nat.enable = true;
+      };
+      expected = "boot.kernel.sysctl.forwarding\nnetworking.nat.enable\nend\n";
+    };
+    tor-ip-forward = {
+      network = "tor";
+      config = {
+        boot.kernel.sysctl."net.ipv4.ip_forward" = 1;
+      };
+      expected = "boot.kernel.sysctl.forwarding\nend\n";
+    };
+    tor-v4-forwarding = {
+      network = "tor";
+      config = {
+        boot.kernel.sysctl."net.ipv4.conf.all.forwarding" = true;
+      };
+      expected = "boot.kernel.sysctl.forwarding\nend\n";
+    };
+    tor-v6-forwarding = {
+      network = "tor";
+      config = {
+        boot.kernel.sysctl."net.ipv6.conf.all.forwarding" = "1";
+      };
+      expected = "boot.kernel.sysctl.forwarding\nend\n";
+    };
+    tor-default-forwarding = {
+      network = "tor";
+      config = {
+        boot.kernel.sysctl."net.ipv4.conf.default.forwarding" = 1;
+      };
+      expected = "boot.kernel.sysctl.forwarding\nend\n";
+    };
+    tor-networkd-forward = {
+      network = "tor";
+      config = {
+        systemd.network.networks.lan = {
+          matchConfig.Name = "eth0";
+          networkConfig.IPMasquerade = "ipv4";
+        };
+      };
+      expected = "boot.kernel.sysctl.forwarding\nend\n";
+    };
+    tor-no-unforward = {
+      network = "tor";
+      config = {
+        systemd.services.no-forwarding.requiredBy = lib.mkOverride 0 [ ];
+      };
+      expected = "systemd.services.no-forwarding\nend\n";
+    };
+    tor-stop = {
+      network = "tor";
+      config.systemd.services.ferm.serviceConfig.ExecStop = lib.mkOverride 0 "/bin/true";
+      expected = "systemd.services.ferm.serviceConfig.ExecStop\nend\n";
+    };
+    tor-gone = {
+      network = "tor";
+      config = {
+        services.ferm.enable = lib.mkOverride 0 false;
+        services.tor.enable = lib.mkOverride 0 false;
+      };
+      expected = lib.concatMapStrings (row: row + "\n") [
+        "services.ferm"
+        "services.tor"
+        "systemd.services.ferm.serviceConfig.ExecStart"
+        "end"
+      ];
+    };
   };
-  wrong = lib.filterAttrs (_: case: (check (eval case.config)).optionsOn != case.expected) cases;
+  answer =
+    case:
+    let
+      network = case.network or "none";
+    in
+    (check (eval network case.config) { inherit network; }).optionsOn;
+  wrong = lib.filterAttrs (_: case: answer case != case.expected) cases;
   # The accounts the check lists: root, the normal user and the user with a
   # password, not a system user without one.
-  listed = (check (eval { })).accounts;
+  listed = (check (eval "none" { }) off).accounts;
   # The jobs the operator's own configuration runs, as init names them.
-  inherit (check operator) jobs;
+  inherit (check operator off) jobs;
   jobsNamed =
     lib.hasInfix "timer restic-backups-remote\n" jobs
     && lib.hasInfix "user-timer sync\n" jobs

@@ -33,7 +33,8 @@
 //!      configuration, if the volume has one, starts the lockdown module, the
 //!      volume's nails-init and power-off hook (executable copies of the
 //!      nails-init it boots), and the modules it needs, the hardware clock's
-//!      driver first, which that kernel must have;
+//!      driver first, which that kernel must have; a system built without
+//!      the network mode the volume's settings ask for refuses ([`network`]);
 //!   6. the RAM disk with `nails-init` and the modules, in a memory file;
 //!   7. a trial load of the kernel, and every other refusal it can know, while
 //!      the volume is still open; the start settings it will not carry are
@@ -67,6 +68,10 @@
 //!   ([`endings`]).
 //! - `init` installs the system of a NixOS configuration onto the volume,
 //!   once, before the first `activate` ([`init_nixos`]).
+//! - `status` shows the last entry and whether a kernel is loaded; inside a
+//!   session whose system runs a network mode, first that mode, whether its
+//!   packet filter loaded and whether tor runs ([`network`]).
+//! - The volume's settings file is read by [`settings`].
 //! - [`selinux`] says how a copied system with SELinux is labelled before
 //!   its first start; `init` uses it once it copies such a system.
 //!
@@ -101,6 +106,7 @@ pub mod init_nixos;
 pub mod journal;
 pub mod kconfig;
 pub mod marker;
+pub mod network;
 pub mod nix_run;
 pub mod offer;
 pub mod password;
@@ -110,6 +116,7 @@ pub mod pre_entry;
 pub mod readiness;
 pub mod report;
 pub mod selinux;
+pub mod settings;
 pub mod stub;
 pub mod volume;
 pub mod volume_files;
