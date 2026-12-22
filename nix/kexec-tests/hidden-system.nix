@@ -32,6 +32,11 @@ let
     system = null;
     modules = [
       ../../nails-kexec/src/hidden-module.nix
+      # Without nails-kexec in the image the listener could not start, and
+      # its unit would power the guest off: the image without one has none.
+      (pkgs.lib.mkIf (kexec == null) {
+        systemd.services.nails-endings.enable = pkgs.lib.mkOverride 0 false;
+      })
       (nixpkgs + "/nixos/modules/testing/test-instrumentation.nix")
       (nixpkgs + "/nixos/modules/profiles/qemu-guest.nix")
       {

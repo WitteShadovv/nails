@@ -49,6 +49,10 @@
 //!   after unloading it: one left by an entry that stopped holds the keys.
 //! - `deactivate` asks systemd to power off; `emergency` powers off at once
 //!   after a sync bounded to about a second ([`power`]).
+//! - `listen` runs in the session, started by a unit of the session's
+//!   system, and powers off the same way on the chord (Ctrl+Alt+Backspace
+//!   twice within two seconds) or a lid's close, and on any error
+//!   ([`endings`]).
 //! - `init` installs the system of a NixOS configuration onto the volume,
 //!   once, before the first `activate` ([`init_nixos`]).
 //! - [`selinux`] says how a copied system with SELinux is labelled before
@@ -73,6 +77,7 @@
 pub mod activate;
 pub mod checks;
 pub mod cli;
+pub mod endings;
 pub mod finish;
 pub mod firmware;
 pub mod guard;

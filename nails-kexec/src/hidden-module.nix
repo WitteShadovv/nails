@@ -47,10 +47,30 @@
   };
   swapDevices = lib.mkOverride 0 [ ];
 
-  systemd.shutdown.nails-power-off = lib.mkForce "/usr/local/sbin/nails-init";
+  systemd = {
+    shutdown.nails-power-off = lib.mkForce "/usr/local/sbin/nails-init";
 
-  # No user manager runs a timer in the session. nails-init masks
-  # timers.target in /run/systemd/user, but NixOS installs the user unit in
-  # /etc/systemd/user, which outranks /run: the system masks it itself.
-  systemd.user.units."timers.target".enable = lib.mkForce false;
+    # No user manager runs a timer in the session. nails-init masks
+    # timers.target in /run/systemd/user, but NixOS installs the user unit in
+    # /etc/systemd/user, which outranks /run: the system masks it itself.
+    user.units."timers.target".enable = lib.mkForce false;
+
+    # The session's quick endings: `nails-kexec listen` powers off on the
+    # chord (Ctrl+Alt+Backspace twice within two seconds) or a lid's close,
+    # and on any error of its own. It writes nothing and prints nothing. A
+    # listener that ends or does not start at all powers off too: it ends
+    # only after a power-off that returned. A stop at shutdown is no failure.
+    services.nails-endings = {
+      enable = lib.mkForce true;
+      description = "Power off on the chord or a lid's close";
+      wantedBy = lib.mkForce [ "multi-user.target" ];
+      unitConfig.FailureAction = lib.mkForce "poweroff-force";
+      serviceConfig = {
+        ExecStart = lib.mkForce "/usr/local/sbin/nails-kexec listen";
+        Restart = lib.mkForce "no";
+        StandardOutput = lib.mkForce "null";
+        StandardError = lib.mkForce "null";
+      };
+    };
+  };
 }

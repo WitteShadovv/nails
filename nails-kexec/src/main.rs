@@ -8,7 +8,7 @@ use nails_kexec::activate::{self, say};
 use nails_kexec::cli::{self, Verb};
 use nails_kexec::finish::Ended;
 use nails_kexec::power::{self, Real};
-use nails_kexec::{Refusal, checks, volume};
+use nails_kexec::{Refusal, checks, endings, volume};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -29,6 +29,12 @@ fn main() -> ExitCode {
         }),
         Verb::Deactivate => power::deactivate(),
         Verb::Emergency => Err(Refusal::new("emergency", power::panic_off(&Real).to_string())),
+        Verb::Listen => root().and_then(|()| {
+            let mut devices = endings::Devices::new(Path::new(endings::INPUT_DIR));
+            let error = endings::listen(&mut devices, &Real);
+            let text = format!("the power-off did not happen: {error}; hold the power button");
+            Err(Refusal::new("ending", text))
+        }),
         Verb::Guard => match nails_kexec::guard::run() {
             End::Left | End::Clean => Ok(()),
             End::PowerOff => Err(Refusal::new("guard", "the power-off did not happen")),

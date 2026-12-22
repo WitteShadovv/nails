@@ -95,6 +95,14 @@ let
       config.fileSystems = lib.mkOverride 0 { "/".autoResize = true; };
       expected = "fileSystems\nend\n";
     };
+    endings-off = {
+      config.systemd.services.nails-endings.enable = lib.mkOverride 0 false;
+      expected = "systemd.services.nails-endings\nend\n";
+    };
+    endings-command = {
+      config.systemd.services.nails-endings.serviceConfig.ExecStart = lib.mkOverride 0 "/bin/true";
+      expected = "systemd.services.nails-endings\nend\n";
+    };
     hook-target = {
       config.systemd.shutdown.nails-power-off = lib.mkOverride 0 "/bin/true";
       expected = "systemd.shutdown\nend\n";

@@ -428,6 +428,7 @@ const REFUSAL_IDS: &[&str] = &[
     "drive-log",
     "emergency",
     "end",
+    "ending",
     "firmware-log",
     "guard",
     "hardware-watchdog",

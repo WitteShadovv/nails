@@ -9,6 +9,7 @@
 //! deactivate
 //! emergency
 //! status
+//! listen
 //! init <flake directory>#<configuration>
 //! ```
 //!
@@ -27,6 +28,9 @@ pub enum Verb {
     Deactivate,
     /// Power off at once.
     Emergency,
+    /// Power off at once on the chord or a lid's close
+    /// ([`crate::endings`]), in the session.
+    Listen,
     /// The guard.
     Guard,
     /// Show the last entry and whether a kernel is loaded.
@@ -37,7 +41,7 @@ pub enum Verb {
 }
 
 /// The usage line.
-pub const USAGE: &str = "usage: activate [--kernel <release>] | activate --cancel | deactivate | emergency | status | init <flake directory>#<configuration>";
+pub const USAGE: &str = "usage: activate [--kernel <release>] | activate --cancel | deactivate | emergency | status | listen | init <flake directory>#<configuration>";
 
 /// The verb the arguments after the program's name ask for, `None` for
 /// any other line.
@@ -51,6 +55,7 @@ pub fn parse(args: &[OsString]) -> Option<Verb> {
         ["activate", "--cancel"] => Some(Verb::Cancel),
         ["deactivate"] => Some(Verb::Deactivate),
         ["emergency"] => Some(Verb::Emergency),
+        ["listen"] => Some(Verb::Listen),
         ["guard"] => Some(Verb::Guard),
         ["status"] => Some(Verb::Status),
         ["init", source] if !source.starts_with('-') => {

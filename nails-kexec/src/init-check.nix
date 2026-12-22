@@ -50,6 +50,16 @@ let
         builtins.attrNames config.systemd.shutdown != [ "nails-power-off" ]
         || "${config.systemd.shutdown.nails-power-off}" != "/usr/local/sbin/nails-init";
       "systemd.user.units.timers.target" = config.systemd.user.units."timers.target".enable;
+      # The listener of the chord and the lid, started and powering off on
+      # its failure.
+      "systemd.services.nails-endings" =
+        let
+          unit = config.systemd.services.nails-endings;
+        in
+        !unit.enable
+        || unit.serviceConfig.ExecStart != "/usr/local/sbin/nails-kexec listen"
+        || !(builtins.elem "multi-user.target" unit.wantedBy)
+        || (unit.unitConfig.FailureAction or null) != "poweroff-force";
     };
 in
 lib.concatMapStrings (name: name + "\n") (builtins.attrNames (lib.filterAttrs (_: on: on) wrong))

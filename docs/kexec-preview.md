@@ -294,6 +294,29 @@ The interrupt key (`Ctrl-C`) stops `activate` at its next step: before the
 final load as a refusal, from it on as a power-off. The quit key (`Ctrl-\`)
 does nothing.
 
+### Ending the session at once
+
+In the session, `nails-kexec listen` runs from its start, as a unit of the
+session's system (the module `init` adds). It powers the computer off at once,
+after a sync of at most a second, on:
+
+- the chord: Ctrl+Alt+Backspace pressed twice within two seconds on one
+  keyboard, at the desktop, the lock screen or a text console;
+- a lid that closes. A lid that is closed already when the session starts (a
+  laptop on a dock) ends nothing until it opens and closes again.
+
+It reads the kernel's input devices, masked in the kernel to those five keys
+and the lid switch, so it sees no other key and works under any desktop. It
+fails closed: any error but a device that went away powers off, and so does
+the unit's own failure. It writes nothing.
+
+The card to keep: "the chord. If the screen is not dark within 3 seconds, hold
+the power button." Holding the power button leaves the firmware's own record of
+a forced power-off, and both systems note at their next start that they were
+not shut down properly. Still owed: the chord over QMP at the desktop, the lock
+screen and a text console, and the lid through uinput on GNOME and KDE, with a
+dock present.
+
 ### What this does not cover
 
 - `activate` killed (SIGKILL, the out-of-memory killer) between the close and
