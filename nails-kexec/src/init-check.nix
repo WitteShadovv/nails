@@ -110,6 +110,16 @@ let
         );
       "systemd.timers" = jobsList.timers != [ ];
       "systemd.user.timers" = jobsList.userTimers != [ ];
+      # The listener of the chord and the lid, started and powering off on
+      # its failure.
+      "systemd.services.nails-endings" =
+        let
+          unit = config.systemd.services.nails-endings;
+        in
+        !unit.enable
+        || unit.serviceConfig.ExecStart != "/usr/local/sbin/nails-kexec listen"
+        || !(builtins.elem "multi-user.target" unit.wantedBy)
+        || (unit.unitConfig.FailureAction or null) != "poweroff-force";
     }
     // lib.genAttrs (map (name: "services.${name}.enable") daemons) (_: true)
     // lib.genAttrs rawTimers (_: true);
