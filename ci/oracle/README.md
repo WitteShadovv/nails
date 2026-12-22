@@ -6,8 +6,13 @@ could find? The verdict tool is the `nails-oracle` crate; this directory holds
 its input policy files and `run-scan.sh`, the scan that feeds it.
 
 The oracle runs in CI are in `.github/workflows/oracle-real-nightly.yml`. Every
-night it images real ext4 decoy roots in the `oracle-images` E2E test, runs
-`run-scan.sh` over them in `ORACLE_IMAGES_DIR` mode and renders the verdict,
+night it images real ext4 decoy roots in two E2E tests, `oracle-images` over
+a LUKS2 hidden volume and `oracle-images-veracrypt` over a VeraCrypt hidden
+volume opened with `cryptsetup open --type tcrypt --veracrypt --tcrypt-hidden`
+(the configuration the threat model's
+[evaluation scope](../../docs/threat-model.md#evaluation-scope) names, on a
+disk-backed decoy root), runs `run-scan.sh` over each in `ORACLE_IMAGES_DIR`
+mode and renders its verdict,
 its `scan-btrfs` job runs `run-scan.sh` over the synthetic btrfs images
 `make-sample-images.sh` builds, and its `produce-btrfs` and `scan-btrfs-real`
 jobs image three real btrfs decoys, Fedora 44, Fedora 45 and arch-boxes, and
@@ -571,7 +576,8 @@ widen into a blanket residue exemption.
 Keep these in step with what `make-sample-images.sh` and `run-scan.sh` plant.
 
 The real images also carry session data the oracle must **not** find: inside
-the hidden session the e2e test (`nix/e2e-tests/tests/forensic/13-oracle-images.nix`)
+the hidden session the e2e tests (`nix/e2e-tests/lib/oracle-images.nix`, run as
+`forensic/13-oracle-images.nix` and `forensic/14-oracle-images-veracrypt.nix`)
 writes an address and a URL under `session.oracle.example` into a file, syncs
 it to disk and deletes it, then checks the bytes are still on the hidden
 volume's block device. If a regression put the session's writes on the decoy
