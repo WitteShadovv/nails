@@ -789,7 +789,10 @@ posture would stop at after it:
   systemd-oomd's alone on Fedora 45; any other, or the same one from another
   service, fails it, and so does a journal that cannot be read. The probe looks once,
   when the system is up: denials at shutdown, where the power-off hook
-  runs, are not looked at.
+  runs, are not looked at. As on Arch, each ends the session with
+  `systemctl reboot -f`, and `kexec-clone-f44-kexec`, `kexec-clone-f44-halt`,
+  `kexec-clone-f45-kexec` and `kexec-clone-f45-halt` end it with `kexec -f`
+  and `halt -f`: each must end in a power-off.
 - `nails-kexec/tests/boot_mounts.rs`: how `activate` reads the decoy's `/boot`
   under lockdown on real mounts (kernel lane), and an idle autofs that must not
   fire (real root, CI's `privileged-mounts` job).
