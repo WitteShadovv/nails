@@ -19,13 +19,17 @@
 //!   refreshed, and the checks that read the stack are then not made;
 //! - the trial load is made, as `activate` makes it: a load of the kernel
 //!   and the RAM disk without the configuration, which holds no key, and
-//!   its unload.
+//!   its unload; but only when no check before it refused, and with
+//!   SIGINT and SIGTERM read as a cancel between the steps, as in
+//!   `activate`, so the load never stays without its unload;
+//! - the entry journal is read, and the line `activate` appends is not
+//!   written: a volume mounted read-only refuses instead.
 //!
 //! The report fails closed: a check that refused, and one that was not
 //! made because an earlier one refused, both mean "not ready".
 
 use crate::activate::{self, read_opt, unreadable};
-use crate::{Refusal, checks, firmware, volume};
+use crate::{Cancel, Refusal, checks, firmware, journal, volume};
 use nails_core::preflight::CheckResult;
 use nails_enter::{attached, clock, close, crashlog, gpu, initrd, iommu, kernel, load, stack};
 use nails_fence::sys;
@@ -235,6 +239,8 @@ pub fn remedy(id: &str) -> &'static str {
         "kexec-load" => "use a kernel this computer's Secure Boot and lockdown accept",
         "close-align" => "the disk's layout does not read: check the partition table",
         "tools" => "install systemd's busctl and systemctl",
+        "signals" => "run the check from a terminal where it may handle its signals",
+        "cancelled" => "the check was stopped by a signal: run it again",
         "shutdown-blockers" | "shutdown-under-way" => {
             "close the program that holds the shutdown back, or wait until the shutdown or sleep is over"
         }
@@ -282,6 +288,7 @@ fn volume_checks(
     root_dir: &Path,
     dev: nails_fence::sysfs::DevNum,
     init: &[u8],
+    cancel: &Cancel,
 ) -> Result<(), Refusal> {
     let sys = Sysfs { root: PathBuf::from("/sys") };
     let ctl = sys::open_control().map_err(unreadable("the device-mapper control"))?;
@@ -313,10 +320,16 @@ fn volume_checks(
         &activate::read("/proc/cmdline")?,
         activate::storage(&crate::words::module_names(&found.modules)),
     );
-    load::dry_run(&k.image, &ram_disk, &cmdline)?;
-    report.ready("kexec-load", "the running kernel took the trial load, and it was undone");
+    // The trial load changes the kernel's state: only on a clean report so
+    // far, as `activate` reaches it only past every check before it. A
+    // refused `kexec-loaded` or `kexec-limit` would otherwise free an image
+    // left loaded, or spend the decoy's load count.
+    cancel.checkpoint()?;
+    trial(report, || load::dry_run(&k.image, &ram_disk, &cmdline))?;
+    cancel.checkpoint()?;
     close::check_alignment(&sys, stack.disk, stack.range.start)?;
     report.ready("close-align", "the volume's range lies on whole blocks");
+    journal_checks(report, &root, &k.release)?;
     let listed: Vec<String> = found.rtc.iter().chain(&found.modules).cloned().collect();
     let dropped =
         crate::words::dropped(&cmdline, &listed).map_err(unreadable("the modprobe settings"))?;
@@ -329,9 +342,71 @@ fn volume_checks(
     Ok(())
 }
 
+/// The trial load `load`, made only when no line of `report` so far
+/// refused or was left out; otherwise a skipped line.
+pub fn trial(
+    report: &mut Report,
+    load: impl FnOnce() -> Result<(), Refusal>,
+) -> Result<(), Refusal> {
+    if report.is_ready() {
+        load()?;
+        report.ready("kexec-load", "the running kernel took the trial load, and it was undone");
+    } else {
+        report.skipped("kexec-load", "an earlier check");
+    }
+    Ok(())
+}
+
+/// The entry journal on the volume, as `activate` reads it before its
+/// question, and whether the volume would take the attempt's line, which
+/// the report does not write: a volume mounted read-only refuses.
+fn journal_checks(report: &mut Report, root: &File, entered: &str) -> Result<(), Refusal> {
+    let (past, skipped) =
+        journal::read(rustix::fd::AsFd::as_fd(root)).map_err(unreadable("the entry journal"))?;
+    if let Some(line) = journal::about_skipped(skipped) {
+        report.warn("journal", &line);
+    }
+    match journal::about_last(&past) {
+        Some(line) => report.warn("journal", &line),
+        None => report.ready("journal", "the entry journal reads"),
+    }
+    let key = journal::Key {
+        running: activate::read("/proc/sys/kernel/osrelease")?,
+        entered: entered.to_string(),
+        firmware: read_opt("/sys/class/dmi/id/bios_version")?.unwrap_or_default(),
+    };
+    if !journal::known(&past, &key) {
+        report.warn("journal", journal::TRIAL);
+    }
+    let flags = rustix::fs::fstatvfs(root).map_err(|e| unreadable("the volume")(e.into()))?.f_flag;
+    if read_only(flags) {
+        return Err(Refusal::new(
+            "unreadable",
+            "the volume is mounted read-only, and the entry writes its journal there: mount it read-write",
+        ));
+    }
+    report.ready("journal-write", "the volume is mounted read-write for the entry's journal line, which the check does not write");
+    Ok(())
+}
+
+/// Whether the mount flags `flags` say read-only.
+pub fn read_only(flags: rustix::fs::StatVfsMountFlags) -> bool {
+    flags.contains(rustix::fs::StatVfsMountFlags::RDONLY)
+}
+
 /// The report for the program whose file is `origin`, started as `arg0`.
 pub fn run(origin: &Path, arg0: &OsStr) -> Report {
     let mut report = Report::default();
+    // SIGINT and SIGTERM become a flag read between the steps, as in
+    // `activate`, so the trial load and its unload always come as a pair.
+    let cancel = match Cancel::install() {
+        Ok(cancel) => cancel,
+        Err(refusal) => {
+            report.refused(&refusal);
+            report.skipped("every other check", refusal.id);
+            return report;
+        }
+    };
     // The stack's tables hold the keys: kept in RAM and out of dumps, as in
     // `activate`.
     if let Err(e) = nails_enter::memfd::harden() {
@@ -375,7 +450,7 @@ pub fn run(origin: &Path, arg0: &OsStr) -> Report {
         report.skipped("stack, disk and kernel", "init-missing");
         return report;
     };
-    if let Err(refusal) = volume_checks(&mut report, &volume.root, volume.dev, &init) {
+    if let Err(refusal) = volume_checks(&mut report, &volume.root, volume.dev, &init, &cancel) {
         report.refused(&refusal);
         report.skipped("the checks after it", refusal.id);
         return report;
