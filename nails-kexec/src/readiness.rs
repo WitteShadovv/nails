@@ -407,7 +407,8 @@ fn journal_checks(report: &mut Report, root: &File, entered: &str) -> Result<(),
         firmware: read_opt("/sys/class/dmi/id/bios_version")?.unwrap_or_default(),
     };
     // The lines `activate` says before its question, as notes.
-    let notices = crate::report::notices(rustix::fd::AsFd::as_fd(root), &past, skipped, &key)?;
+    let notices =
+        crate::report::notices(rustix::fd::AsFd::as_fd(root), &past, skipped, &key, false)?;
     if notices.is_empty() {
         report.ready("journal", "the entry journal reads");
     }

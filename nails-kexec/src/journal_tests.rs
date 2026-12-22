@@ -46,14 +46,10 @@ fn after_an_entry_that_did_not_arrive_the_last_one_that_did_is_named() {
     );
     assert_eq!(last_arrived_kernel(&text).as_deref(), Some("6.18.2"));
     let said = about_last(&text).unwrap();
-    assert!(said.contains("did not reach"), "{said}");
-    assert!(said.ends_with("--kernel 6.18.2 is the last one that arrived"), "{said}");
+    assert_eq!(said, "The last start did not finish. Kernel 6.18.2 worked before.");
     let silent = format!("{text}{}", attempted("6.19.1"));
-    assert!(about_last(&silent).unwrap().contains("left no record"));
-    assert_eq!(
-        about_last(&attempted("6.19.0")).unwrap(),
-        "the last entry left no record of reaching its session; no earlier entry arrived"
-    );
+    assert_eq!(about_last(&silent), Some(said));
+    assert_eq!(about_last(&attempted("6.19.0")).unwrap(), "The last start did not finish.");
     assert_eq!(about_last(&format!("{}arrived display=1 wifi=1\n", attempted("6.18.2"))), None);
     assert_eq!(about_last(""), None);
 }
@@ -135,16 +131,17 @@ fn a_journal_that_cannot_be_read_is_an_error() {
 #[test]
 fn the_texts_say_wait_never_hold() {
     assert!(TRIAL.contains("wait"));
-    assert!(TRIAL.contains("never hold"));
+    assert!(TRIAL.contains("Do not hold the power button before that"));
+    assert!(TRIAL.contains("about ten minutes"));
 }
 
 #[test]
 fn status_names_the_last_entry_and_a_loaded_kernel() {
-    assert_eq!(status("", false), ["no entry yet", "no kernel is loaded"]);
+    assert_eq!(status("", false), ["No start yet.", "No kernel is loaded."]);
     let arrived = format!("{}arrived display=1 wifi=0\n", attempted("6.18.2"));
-    assert_eq!(status(&arrived, false)[0], "the last entry arrived (display=1 wifi=0)");
+    assert_eq!(status(&arrived, false)[0], "The last start finished (display=1 wifi=0).");
     let none = format!("{arrived}{}no-arrival\n", attempted("6.19.0"));
-    assert!(status(&none, true)[0].contains("--kernel 6.18.2"));
+    assert!(status(&none, true)[0].contains("Kernel 6.18.2"));
     assert!(status(&none, true)[1].contains("activate --cancel"));
 }
 
@@ -201,12 +198,65 @@ fn an_absolute_link_resolves_inside_the_volume() {
 #[test]
 fn the_journals_text_reaches_the_terminal_escaped() {
     let text = format!("{}arrived display=1 \u{1b}[2J\n", attempted("6.18.2"));
-    assert_eq!(status(&text, false)[0], "the last entry arrived (display=1 \\u{1b}[2J)");
+    assert_eq!(status(&text, false)[0], "The last start finished (display=1 \\u{1b}[2J).");
     let key = Key { entered: "6.18\u{7}".into(), ..key("x") };
     let none = format!(
         "attempted {}\narrived display=1 wifi=1\n{}no-arrival\n",
         key.words(),
         attempted("6.19.0")
     );
-    assert!(about_last(&none).unwrap().contains("--kernel 6.18\\u{7}"));
+    assert!(about_last(&none).unwrap().contains("Kernel 6.18\\u{7}"));
+}
+
+#[test]
+fn the_kernel_that_arrived_last_is_offered_only_after_a_start_that_did_not_finish() {
+    let arrived = format!("{}arrived display=1 wifi=1\n", attempted("6.18.2"));
+    // The last start finished, or none was made: nothing to offer.
+    assert_eq!(offer(&arrived, "6.19.0"), None);
+    assert_eq!(offer("", "6.19.0"), None);
+    // It did not finish: the release that arrived, unless it is the one picked.
+    let none = format!("{arrived}{}no-arrival\n", attempted("6.19.0"));
+    assert_eq!(offer(&none, "6.19.0").as_deref(), Some("6.18.2"));
+    assert_eq!(offer(&none, "6.18.2"), None);
+    let silent = format!("{arrived}{}", attempted("6.19.0"));
+    assert_eq!(offer(&silent, "6.19.0").as_deref(), Some("6.18.2"));
+    // No start ever arrived: nothing to offer.
+    assert_eq!(offer(&attempted("6.19.0"), "6.18.2"), None);
+}
+
+#[test]
+fn a_failed_kernel_is_judged_by_its_own_newest_start() {
+    // 6.19.0 failed, the offered 6.18.2 arrived after it: the last entry
+    // arrived, but 6.19.0, picked again by default, is still offered against.
+    let arrived = |r| format!("{}arrived display=1 wifi=1\n", attempted(r));
+    let text =
+        format!("{}{}no-arrival\n{}", arrived("6.18.2"), attempted("6.19.0"), arrived("6.18.2"));
+    assert!(failed(&text, "6.19.0"));
+    assert!(!failed(&text, "6.18.2"));
+    assert_eq!(offer(&text, "6.19.0").as_deref(), Some("6.18.2"));
+    assert_eq!(about_picked("6.19.0"), "The last start with kernel 6.19.0 did not finish.");
+    // It was seen, so it is no first start, though it never arrived.
+    assert!(seen(&text, &key("6.19.0")) && !known(&text, &key("6.19.0")));
+    assert!(!seen(&text, &key("6.20.0")));
+    // Once 6.19.0 arrives, its earlier failure no longer counts.
+    let later = format!("{text}{}", arrived("6.19.0"));
+    assert!(!failed(&later, "6.19.0"));
+    assert_eq!(offer(&later, "6.19.0"), None);
+    // A kernel never started has not failed.
+    assert!(!failed(&text, "6.20.0"));
+}
+
+#[test]
+fn the_offer_asks_once_and_takes_an_empty_answer_as_yes() {
+    assert_eq!(
+        offer_question("6.19.0", "6.18.2"),
+        "The last start with kernel 6.19.0 did not finish. Start with kernel 6.18.2, which worked before? [Y/n]"
+    );
+    assert!(offer_question("6.19\u{1b}", "6.18\u{1b}").matches("\\u{1b}").count() == 2);
+    for yes in ["", "\n", "y\n", "Y", "yes", " YES \n"] {
+        assert!(accepts(yes), "{yes:?}");
+    }
+    for no in ["n", "no\n", "N", "yess", "x"] {
+        assert!(!accepts(no), "{no:?}");
+    }
 }

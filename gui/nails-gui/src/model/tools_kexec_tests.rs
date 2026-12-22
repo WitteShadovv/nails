@@ -553,15 +553,15 @@ fn the_last_entry_shows_as_status_says_it() {
     model.apply(status(
         Some(0),
         &[
-            "the last entry did not reach its session; --kernel 6.12.1 is the last one that arrived",
-            "no kernel is loaded",
+            "The last start did not finish. Kernel 6.12.1 worked before.",
+            "No kernel is loaded.",
         ],
     ));
     let rows = rows(&model, text::GROUP_KEXEC_STATUS);
     assert_eq!(rows.len(), 2, "{rows:?}");
     assert_eq!(rows[0].0, text::SEVERITY_WARN);
     assert_eq!(rows[0].2, text::KEXEC_STATUS_NO_ARRIVAL_FIX);
-    assert_eq!(rows[1].1, "no kernel is loaded");
+    assert_eq!(rows[1].1, "No kernel is loaded.");
     assert_eq!(model.page().action, Some(text::KEXEC_ENTER));
 }
 
@@ -571,8 +571,8 @@ fn a_kernel_status_says_is_loaded_offers_the_unload() {
     model.apply(status(
         Some(0),
         &[
-            "no entry yet",
-            "a kernel is loaded: activate --cancel unloads it and powers off",
+            "No start yet.",
+            "A kernel is loaded: activate --cancel unloads it and turns the computer off.",
         ],
     ));
     assert_eq!(model.page().action, Some(text::KEXEC_CANCEL));
@@ -645,7 +645,7 @@ fn a_trial_entry_shows_as_a_warning_with_its_advice() {
             "kexec_plan",
             Some(1),
             &[
-                "this is the first entry with this kernel and firmware: if the screen stays dark, wait",
+                "First start with this kernel and firmware. If the screen stays dark, wait",
                 "no IOMMU (iommu-off)",
             ],
         ),
@@ -670,12 +670,12 @@ fn a_trial_entry_shows_as_a_warning_with_its_advice() {
 fn the_status_lines_show_once() {
     let mut model = opened();
     model.apply(Update::Running(Kind::KexecStatus));
-    for line in ["no entry yet", "no kernel is loaded"] {
+    for line in ["No start yet.", "No kernel is loaded."] {
         model.apply(Update::Event(Event::KexecLine {
             text: line.to_string(),
         }));
     }
-    model.apply(status(Some(0), &["no entry yet", "no kernel is loaded"]));
+    model.apply(status(Some(0), &["No start yet.", "No kernel is loaded."]));
     assert_eq!(rows(&model, text::GROUP_KEXEC_STATUS).len(), 2);
     let lines = rows(&model, text::GROUP_KEXEC_LINES);
     assert!(
@@ -692,8 +692,8 @@ fn a_release_not_taken_does_not_lock_the_unload() {
     model.apply(status(
         Some(0),
         &[
-            "no entry yet",
-            "a kernel is loaded: activate --cancel unloads it and powers off",
+            "No start yet.",
+            "A kernel is loaded: activate --cancel unloads it and turns the computer off.",
         ],
     ));
     model.edited("6.12/1");

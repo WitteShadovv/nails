@@ -16,7 +16,9 @@
 //!
 //! The next `activate` reads the journal and says, in one sentence each,
 //! what the last entry did and, after one that did not arrive, which
-//! `--kernel` arrived last. `status` shows the last entry.
+//! kernel arrived last; when that is not the kernel it would boot and no
+//! `--kernel` was given, it offers that kernel once. `status` shows the
+//! last entry.
 //!
 //! Every name is looked up through the volume's root with `RESOLVE_IN_ROOT`,
 //! so no link on the volume leads a read or the write onto another disk.
@@ -47,16 +49,21 @@ impl Key {
     /// The key's words in a journal line. A value holds no blank: each blank
     /// becomes `_`, an empty value `-`.
     pub fn words(&self) -> String {
-        let word = |value: &str| match value.trim() {
-            "" => "-".to_string(),
-            value => value.split_whitespace().collect::<Vec<_>>().join("_"),
-        };
         format!(
             "running={} entered={} firmware={}",
             word(&self.running),
             word(&self.entered),
             word(&self.firmware)
         )
+    }
+}
+
+/// A value's word in a journal line: each blank becomes `_`, an empty
+/// value `-`.
+fn word(value: &str) -> String {
+    match value.trim() {
+        "" => "-".to_string(),
+        value => value.split_whitespace().collect::<Vec<_>>().join("_"),
     }
 }
 
@@ -113,6 +120,20 @@ fn entered_of(key: &str) -> Option<String> {
     key.split_whitespace().find_map(|word| word.strip_prefix("entered=")).map(String::from)
 }
 
+/// Whether the newest entry with the kernel `release` did not arrive.
+pub fn failed(text: &str, release: &str) -> bool {
+    let release = word(release);
+    let newest =
+        entries(text).into_iter().rev().find(|(key, _)| entered_of(key) == Some(release.clone()));
+    matches!(newest, Some((_, Last::NoArrival | Last::Unknown)))
+}
+
+/// Whether any entry, arrived or not, had the key `key`.
+pub fn seen(text: &str, key: &Key) -> bool {
+    let words = key.words();
+    entries(text).iter().any(|(k, _)| *k == words)
+}
+
 /// Whether an entry on `key` arrived before.
 pub fn known(text: &str, key: &Key) -> bool {
     let words = key.words();
@@ -123,39 +144,65 @@ pub fn known(text: &str, key: &Key) -> bool {
 pub fn about_last(text: &str) -> Option<String> {
     match last(text) {
         Last::None | Last::Arrived(_) => None,
-        state => {
-            let why = if state == Last::NoArrival {
-                "the last entry did not reach its session"
-            } else {
-                "the last entry left no record of reaching its session"
-            };
-            Some(match last_arrived_kernel(text) {
-                Some(release) => {
-                    let release = release.escape_debug();
-                    format!("{why}; --kernel {release} is the last one that arrived")
-                }
-                None => format!("{why}; no earlier entry arrived"),
-            })
-        }
+        _ => Some(match last_arrived_kernel(text) {
+            Some(release) => {
+                let release = release.escape_debug();
+                format!("The last start did not finish. Kernel {release} worked before.")
+            }
+            None => "The last start did not finish.".to_string(),
+        }),
     }
 }
 
+/// The release to offer when the newest entry with `picked`, the kernel
+/// this entry would boot, did not arrive: the newest other kernel that
+/// arrived (U27).
+pub fn offer(text: &str, picked: &str) -> Option<String> {
+    if !failed(text, picked) {
+        return None;
+    }
+    let picked = word(picked);
+    entries(text).into_iter().rev().find_map(|(key, last)| match last {
+        Last::Arrived(_) => entered_of(&key).filter(|release| *release != picked),
+        _ => None,
+    })
+}
+
+/// The sentence for a picked kernel whose last start did not finish.
+pub fn about_picked(picked: &str) -> String {
+    format!("The last start with kernel {} did not finish.", picked.escape_debug())
+}
+
+/// The question for the offer of `release` instead of `picked`.
+pub fn offer_question(picked: &str, release: &str) -> String {
+    format!(
+        "{} Start with kernel {}, which worked before? [Y/n]",
+        about_picked(picked),
+        release.escape_debug()
+    )
+}
+
+/// Whether `answer` takes the offer: empty, `y` or `yes`, in any case.
+pub fn accepts(answer: &str) -> bool {
+    matches!(answer.trim().to_ascii_lowercase().as_str(), "" | "y" | "yes")
+}
+
 /// The sentence for an entry on a new key.
-pub const TRIAL: &str = "this is the first entry with this kernel and firmware: if the screen stays dark, wait, it powers off by itself within ten minutes; never hold the power button";
+pub const TRIAL: &str = "First start with this kernel and firmware. If the screen stays dark, wait: the computer turns off by itself within about ten minutes. Do not hold the power button before that.";
 
 /// What `status` says: the last entry, and whether a kernel is loaded. The
 /// journal's own text is escaped, so no byte of it reaches the terminal as
 /// a control.
 pub fn status(text: &str, loaded: bool) -> Vec<String> {
     let entry = match last(text) {
-        Last::None => "no entry yet".to_string(),
-        Last::Arrived(rest) => format!("the last entry arrived ({})", rest.escape_debug()),
+        Last::None => "No start yet.".to_string(),
+        Last::Arrived(rest) => format!("The last start finished ({}).", rest.escape_debug()),
         Last::NoArrival | Last::Unknown => about_last(text).unwrap_or_default(),
     };
     let kernel = if loaded {
-        "a kernel is loaded: activate --cancel unloads it and powers off"
+        "A kernel is loaded: activate --cancel unloads it and turns the computer off."
     } else {
-        "no kernel is loaded"
+        "No kernel is loaded."
     };
     vec![entry, kernel.to_string()]
 }
