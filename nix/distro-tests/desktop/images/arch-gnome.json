@@ -1,0 +1,39 @@
+{
+  "family": "arch-gnome",
+  "kind": "cloud",
+  "os": "arch",
+  "release": "rolling",
+  "desktop": "gnome",
+  "base": {
+    "name": "Arch-Linux-x86_64-cloudimg-20261215.640028.qcow2",
+    "url": "https://geo.mirror.pkgbuild.com/images/v20261215.640028/Arch-Linux-x86_64-cloudimg-20261215.640028.qcow2",
+    "hash": "sha256-PeHeAS950aH3sGviRVY/NwdPAlAjYQFkGePcs15kyyk="
+  },
+  "packages": {
+    "manager": "pacman",
+    "snapshot": "2026-12-15",
+    "server": "https://archive.archlinux.org/repos/2026/12/15/$repo/os/$arch",
+    "install": [
+      "gnome",
+      "gdm",
+      "networkmanager"
+    ],
+    "exclude": []
+  },
+  "hostname": "archlinux",
+  "user": {
+    "name": "testuser",
+    "password": "testuser",
+    "groups": [
+      "wheel"
+    ]
+  },
+  "session": {
+    "displayManager": "gdm",
+    "process": "gnome-shell"
+  },
+  "disk": {
+    "size": "20G"
+  },
+  "memory": 4096
+}

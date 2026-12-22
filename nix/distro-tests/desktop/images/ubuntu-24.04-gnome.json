@@ -1,0 +1,55 @@
+{
+  "family": "ubuntu-24.04-gnome",
+  "kind": "cloud",
+  "os": "ubuntu",
+  "release": "24.04",
+  "desktop": "gnome",
+  "base": {
+    "name": "ubuntu-24.04-server-cloudimg-amd64-20261213.img",
+    "url": "https://cloud-images.ubuntu.com/releases/noble/release-20261213/ubuntu-24.04-server-cloudimg-amd64.img",
+    "hash": "sha256-zoqs/FHcomKO34eQEzbyHQRDu5lh2FI+cn8z12wsd+I="
+  },
+  "packages": {
+    "manager": "apt",
+    "snapshot": "20261215T000000Z",
+    "keyring": "/usr/share/keyrings/ubuntu-archive-keyring.gpg",
+    "sources": [
+      {
+        "uri": "https://snapshot.ubuntu.com/ubuntu/20261215T000000Z/",
+        "suites": "noble noble-updates noble-security",
+        "components": "main restricted universe multiverse"
+      }
+    ],
+    "install": [
+      "ubuntu-desktop-minimal",
+      "linux-generic"
+    ],
+    "exclude": [
+      "firefox",
+      "thunderbird"
+    ]
+  },
+  "hostname": "ubuntu",
+  "user": {
+    "name": "testuser",
+    "password": "testuser",
+    "groups": [
+      "adm",
+      "sudo",
+      "audio",
+      "dip",
+      "video",
+      "plugdev",
+      "users",
+      "lpadmin"
+    ]
+  },
+  "session": {
+    "displayManager": "gdm",
+    "process": "gnome-shell"
+  },
+  "disk": {
+    "size": "20G"
+  },
+  "memory": 4096
+}

@@ -40,7 +40,7 @@ repos:
     rev: 01886c8a910c64595c47f186ca1ffc0b77fa5458 # frozen: v1.5.0 # pragma: allowlist secret
     hooks:
       - id: detect-secrets
-        exclude: (.*\.lock|^fuzz/seeds/.*|^nails-base/src/state/golden/.*|^nix/distro-tests/images\.json$|^nix/distro-tests/arch-install/inputs\.json$|^nix/distro-tests/rpms/[^/]+\.json$|^ci/tests/test_distro_images\.py$|^docs/assets/screenshots/status-json\.txt$)$
+        exclude: (.*\.lock|^fuzz/seeds/.*|^nails-base/src/state/golden/.*|^nix/distro-tests/images\.json$|^nix/distro-tests/arch-install/inputs\.json$|^nix/distro-tests/desktop/images/[^/]+\.json$|^nix/distro-tests/rpms/[^/]+\.json$|^ci/tests/test_distro_images\.py$|^docs/assets/screenshots/status-json\.txt$)$
         # Pinned: an unpinned PyPI release would run on the developer machine.
         additional_dependencies: ["pyyaml==6.0.3", "gibberish-detector==0.1.1"]
 

@@ -1,0 +1,46 @@
+{
+  "family": "fedora-44-gnome",
+  "kind": "cloud",
+  "os": "fedora",
+  "release": "44",
+  "desktop": "gnome",
+  "base": {
+    "name": "Fedora-Cloud-Base-Generic-44-1.7.x86_64.qcow2",
+    "url": "https://download.fedoraproject.org/pub/fedora/linux/releases/44/Cloud/x86_64/images/Fedora-Cloud-Base-Generic-44-1.7.x86_64.qcow2",
+    "hash": "sha256-KGgP5bNxpaguv0OjGSbghqFo5ZlJ0DlpxQk+cHH5C38="
+  },
+  "packages": {
+    "manager": "dnf",
+    "snapshot": "releases/44",
+    "repos": [
+      {
+        "id": "fedora-release",
+        "baseurl": "https://download.fedoraproject.org/pub/fedora/linux/releases/44/Everything/x86_64/os/",
+        "gpgkey": "file:///etc/pki/rpm-gpg/RPM-GPG-KEY-fedora-44-x86_64"
+      }
+    ],
+    "install": [
+      "@workstation-product-environment"
+    ],
+    "exclude": [
+      "libreoffice*",
+      "gnome-boxes"
+    ]
+  },
+  "hostname": "fedora",
+  "user": {
+    "name": "testuser",
+    "password": "testuser",
+    "groups": [
+      "wheel"
+    ]
+  },
+  "session": {
+    "displayManager": "gdm",
+    "process": "gnome-shell"
+  },
+  "disk": {
+    "size": "20G"
+  },
+  "memory": 4096
+}
