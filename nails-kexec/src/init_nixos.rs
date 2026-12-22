@@ -428,6 +428,19 @@ pub fn enough(space: Space) -> Result<(), Refusal> {
     Ok(())
 }
 
+/// Whether the volume at `root` holds a Nix store already, looked at
+/// without following a link. Any error but its absence refuses.
+pub fn has_store(root: &Path) -> Result<bool, Refusal> {
+    let flags = rustix::fs::AtFlags::SYMLINK_NOFOLLOW;
+    match rustix::fs::statat(rustix::fs::CWD, root.join("nix/store"), flags) {
+        Ok(_) => Ok(true),
+        Err(rustix::io::Errno::NOENT) => Ok(false),
+        Err(e) => {
+            Err(Refusal::new("init-space", format!("cannot look for the volume's store: {e}")))
+        }
+    }
+}
+
 /// Whether `space` reads as a full volume.
 pub fn full(space: Space) -> bool {
     space.free < FULL || space.free < space.total / 100
@@ -548,7 +561,11 @@ fn init_on(root: &Path, origin: &Path, source: &Source, sys: &System) -> Result<
         Refusal::new("init-space", format!("cannot read the volume's free space: {e}"))
     };
     let start = (sys.space)(root).map_err(unread)?;
-    enough(start)?;
+    // The floor is for a first build: a volume that holds a store already
+    // needs only what a rebuild adds.
+    if !has_store(root)? {
+        enough(start)?;
+    }
     write_wrapper(root, source, &nix)?;
     say("1/3 Checking the configuration");
     let check = nix.command(&nix.eval_args(), path.clone());
