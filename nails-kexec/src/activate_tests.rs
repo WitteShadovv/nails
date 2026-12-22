@@ -5,6 +5,7 @@ use super::*;
 use crate::tests_child::{child, is_child, tool};
 use std::os::fd::FromRawFd;
 use std::os::unix::ffi::OsStrExt;
+use std::time::Duration;
 
 #[test]
 fn the_storage_form_is_the_one_nails_init_reads() {
@@ -921,7 +922,7 @@ fn ran(command: &mut std::process::Command) -> bool {
     for _ in 0..100 {
         match command.status() {
             Err(e) if e.kind() == io::ErrorKind::ExecutableFileBusy => {
-                std::thread::sleep(std::time::Duration::from_millis(20));
+                std::thread::sleep(Duration::from_millis(20));
             }
             status => return status.expect("it ran").success(),
         }
