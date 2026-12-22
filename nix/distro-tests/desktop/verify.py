@@ -22,6 +22,7 @@ from __future__ import annotations
 import argparse
 import base64
 import json
+import re
 import socket
 import subprocess
 import sys
@@ -67,6 +68,13 @@ printf 'NAILS-CHECK-END\n'
 """
 
 
+#: Terminal escapes (colours, titles, the OSC 3008 context marks of newer
+#: systemd) that would split a prompt like "$ " on the line.
+ESCAPES = re.compile(
+    rb"\x1b(?:\[[0-9;?]*[A-Za-z]|\][^\x07\x1b]*(?:\x07|\x1b\\)|P[^\x1b]*\x1b\\)"
+)
+
+
 class Serial:
     """The guest's serial line over a Unix socket, with everything it says
     kept in a log file."""
@@ -93,6 +101,7 @@ class Serial:
         """Wait for ``needle`` in what came since the last wait."""
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
+            self.buffer = ESCAPES.sub(b"", self.buffer)
             index = self.buffer.find(needle)
             if index >= 0:
                 self.consumed = self.buffer[:index]
@@ -226,8 +235,11 @@ def check(serial: Serial, user: dict, process: str) -> dict | None:
         return None
     raw: dict[str, str] = {}
     for line in serial.consumed.decode(errors="replace").splitlines():
-        if line.startswith("NAILS-CHECK ") and "=" in line:
-            key, _, value = line[len("NAILS-CHECK ") :].partition("=")
+        # Anything the terminal printed before the mark on the same line
+        # (an escape the pattern missed) is no part of it.
+        mark = line.find("NAILS-CHECK ")
+        if mark >= 0 and "=" in line[mark:]:
+            key, _, value = line[mark + len("NAILS-CHECK ") :].partition("=")
             raw[key] = value.strip()
     if "kernel" not in raw:
         return None
