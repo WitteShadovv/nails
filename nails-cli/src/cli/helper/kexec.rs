@@ -264,7 +264,7 @@ impl Run {
     /// [`GRACE`] SIGKILL. Every line until the end goes to `events` and
     /// `seen`. The output ends only once every process of the group that
     /// held it is gone, so this returns with nothing of the run left.
-    fn stop(&mut self, events: &mut impl EventSink, seen: &mut Vec<String>) {
+    fn stop(&mut self, events: &mut impl EventSink, seen: &mut Kept) {
         drop(self.stdin.take());
         for signal in [Signal::SIGINT, Signal::SIGTERM, Signal::SIGKILL] {
             self.signal_group(signal);
@@ -288,7 +288,7 @@ impl Run {
     fn until_question(
         &mut self,
         events: &mut impl EventSink,
-        seen: &mut Vec<String>,
+        seen: &mut Kept,
         cancel: Option<&CancelToken>,
     ) -> bool {
         loop {
@@ -310,14 +310,17 @@ impl Run {
     }
 
     /// Close the input, stream what is left, and wait for the end.
-    fn finish(&mut self, events: &mut impl EventSink, mut seen: Vec<String>) -> KexecRunData {
+    fn finish(&mut self, events: &mut impl EventSink, mut seen: Kept) -> KexecRunData {
         drop(self.stdin.take());
         while let Ok(line) = self.lines.recv() {
             keep(events, &mut seen, line);
         }
         // A wait that fails reads as no exit code: never as a pass.
         let code = self.child.wait().ok().and_then(|status| status.code());
-        KexecRunData { lines: seen, code }
+        KexecRunData {
+            lines: seen.into_lines(),
+            code,
+        }
     }
 
     /// Answer `yes`, then stream until the end. A write that fails leaves the
@@ -326,23 +329,87 @@ impl Run {
         if let Some(stdin) = self.stdin.as_mut() {
             drop(stdin.write_all(b"yes\n").and_then(|()| stdin.flush()));
         }
-        self.finish(events, Vec::new())
+        self.finish(events, Kept::default())
     }
 }
 
 /// The longest line kept, in bytes; the rest of a longer one is dropped.
 const MAX_LINE: usize = 4096;
 
-/// The most lines a run keeps for its answer; all of them still stream.
-const MAX_LINES: usize = 10_000;
+/// The first and the last lines a run keeps for its answer, each; every
+/// line still streams.
+const HEAD_LINES: usize = 5_000;
+const TAIL_LINES: usize = 5_000;
 
-/// Stream `line` and keep it, up to [`MAX_LINES`]: the answer then stays far
-/// below the window's frame limit however much a build prints.
-fn keep(events: &mut impl EventSink, seen: &mut Vec<String>, line: String) {
-    events.emit(Event::KexecLine { text: line.clone() });
-    if seen.len() < MAX_LINES {
-        seen.push(line);
+/// The most lines from between the head and the tail that are kept because
+/// they carry a refusal identifier.
+const MIDDLE_REFUSALS: usize = 1_000;
+
+/// Whether `line` ends like a refusal of `nails-kexec`, `<text> (<id>)`.
+pub(crate) fn has_refusal_id(line: &str) -> bool {
+    line.strip_suffix(')')
+        .and_then(|rest| rest.rfind(" (").map(|open| &rest[open + 2..]))
+        .is_some_and(|id| {
+            !id.is_empty()
+                && id
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+        })
+}
+
+/// The lines a run keeps for its answer: the first [`HEAD_LINES`], the last
+/// [`TAIL_LINES`], and from between them every line that carries a refusal
+/// identifier, up to [`MIDDLE_REFUSALS`]; a marker says how many were left
+/// out. However much a build prints, the answer stays far below the
+/// window's frame limit, and its end, where a refusal stands, is kept.
+#[derive(Debug, Default)]
+pub(crate) struct Kept {
+    head: Vec<String>,
+    tail: std::collections::VecDeque<String>,
+    middle: Vec<String>,
+    left_out: usize,
+}
+
+impl Kept {
+    /// Keep `line`.
+    pub(crate) fn push(&mut self, line: String) {
+        if self.head.len() < HEAD_LINES {
+            self.head.push(line);
+            return;
+        }
+        self.tail.push_back(line);
+        if self.tail.len() > TAIL_LINES
+            && let Some(out) = self.tail.pop_front()
+        {
+            if has_refusal_id(&out) && self.middle.len() < MIDDLE_REFUSALS {
+                self.middle.push(out);
+            } else {
+                self.left_out += 1;
+            }
+        }
     }
+
+    /// The lines kept so far, the head first.
+    pub(crate) fn lines(&self) -> Vec<String> {
+        let mut lines = self.head.clone();
+        if self.left_out > 0 {
+            lines.push(format!("\u{2026} {} lines left out", self.left_out));
+        }
+        lines.extend(self.middle.iter().cloned());
+        lines.extend(self.tail.iter().cloned());
+        lines
+    }
+
+    /// [`Kept::lines`], taken.
+    pub(crate) fn into_lines(self) -> Vec<String> {
+        self.lines()
+    }
+}
+
+/// Stream `line` and keep it ([`Kept`]).
+fn keep(events: &mut impl EventSink, seen: &mut Kept, line: String) {
+    events.emit(Event::KexecLine { text: line.clone() });
+    seen.push(line);
 }
 
 /// A plan's end: the program waits on its question, or it ended before it.
@@ -383,9 +450,12 @@ pub(crate) fn plan(
     cancel: Option<&CancelToken>,
 ) -> Result<Planned, String> {
     let mut run = Run::start(command)?;
-    let mut seen = Vec::new();
+    let mut seen = Kept::default();
     if run.until_question(events, &mut seen, cancel) {
-        return Ok(Planned::Asked(Box::new(Asked { run, lines: seen })));
+        return Ok(Planned::Asked(Box::new(Asked {
+            run,
+            lines: seen.into_lines(),
+        })));
     }
     Ok(Planned::Ended(run.finish(events, seen)))
 }

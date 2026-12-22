@@ -121,10 +121,10 @@ volume's system, and can have `init` read any file root can read into the
 volume's store (a `path:` input). Keep the flake where only root writes.
 
 The window's page "Install the Volume's System" runs the same `init` through
-its helper, for a source of the shape `init` takes. It refuses when
-`<volume>/nails` is anything but a link: the window's engine there would be
-replaced, and a folder there would stop the install after the build. Keep the
-window's files in a folder of their own, not one named `nails`. Closing the
+its helper, for a source of the shape `init` takes. Like `init` itself
+(`init-link-taken`), it refuses when `<volume>/nails` is anything but the link
+`init` makes, and it does so before the build starts: keep the window's files
+in a folder of their own, as the steps above say (`<mount>/engine/`). Closing the
 window stops the install and every build it started. A stopped install
 leaves a partly filled store and maybe a new profile generation; running it
 again repairs it, as every step of `init` can run again.
