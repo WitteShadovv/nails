@@ -96,7 +96,7 @@ use nails_core::preflight::{
     IncrementalHistoryFlushCheck, InspectedShell, LocateDatabaseCheck, OuterVolumeCheck,
     PreFlightCheck, PreFlightRegistry, SwapCheck, UpgradeRunCheck,
 };
-use nails_core::{Filesystem, RealFilesystem};
+use nails_core::{Filesystem, RealFilesystem, RuntimeEnv, TargetUser};
 use nails_enter::logind::Kill;
 use nails_teardown::whole_root::tools::{self, Outcome, TOOL_BUDGET};
 use std::path::{Path, PathBuf};
@@ -168,6 +168,19 @@ pub fn before_copy(root: &Path, caller: Option<&std::ffi::OsStr>) -> CheckResult
         Ok(result) => result,
         Err(e) => CheckResult::fail(format!("the check did not run: {e}")),
     }
+}
+
+/// The kept checks' results for the volume at `root`, each by its name, on
+/// this system and with the shell the operator typed into.
+pub fn kept(root: &Path) -> Result<Vec<(String, CheckResult)>, Refusal> {
+    let platform = nails_core::platform::detect_platform(&RealFilesystem);
+    let platform =
+        platform.map_err(|e| Refusal::new("platform", format!("cannot tell this system: {e}")))?;
+    let operator = TargetUser::resolve_with(&RuntimeEnv::from_process_env()).ok();
+    let shell = InspectedShell::typed(operator.as_ref())
+        .or_else(|| operator.as_ref().map(InspectedShell::login));
+    let registry = registry(root, platform.config_layer().is_some(), shell);
+    Ok(registry.run_all_detailed(&RealFilesystem).0)
 }
 
 /// Print each result of `results` that is not a pass, and refuse when one

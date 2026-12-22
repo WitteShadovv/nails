@@ -316,6 +316,22 @@ tar reads it is copied as tar found it, but a file removed between `init`'s walk
 and tar's read (a program that writes through a temporary name, as snapd or
 NetworkManager do) fails the copy after it has begun: make a new file system on
 the volume and run `init --clone` again, best with such programs stopped.
+### Checking before you try
+
+`nails-kexec check`, run as root from the volume like `activate`, makes every
+check `activate` makes before the close and enters nothing. It prints one line
+per check: `ready`, `warning`, `refused` or `skipped`, the check's identifier
+(the one `activate` would refuse with) and its text, and under each refusal a
+`fix:` line with what to do. It exits 0 only when every check passed; a check
+it could not make because an earlier one refused counts against it.
+
+It changes nothing `activate` would change: it reads the crash stores and
+judges them as the mute would leave them, names a running abrt without stopping
+it, and names a crypt layer whose key is in the kernel keyring without
+refreshing it (the stack, disk and kernel checks are then not made). It does
+make the trial load and its unload, as `activate` does, with a RAM disk that
+holds no key. A pass is no promise: `activate` checks again, and what changes in
+between (a stick plugged in, a shutdown blocker) still refuses there.
 
 ## How the entry ends
 

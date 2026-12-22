@@ -79,6 +79,16 @@ pub fn module_names(paths: &[String]) -> Vec<String> {
     paths.iter().filter_map(name).collect()
 }
 
+/// The start settings of this system the next start does not carry: the
+/// command line's words `decoy` drops and the modprobe options of
+/// `modules`.
+pub fn dropped(decoy: &str, modules: &[String]) -> io::Result<Vec<String>> {
+    let options = options_in(&MODPROBE_DIRS, &module_names(modules))?;
+    let mut dropped = dropped_words(decoy);
+    dropped.extend(options);
+    Ok(dropped)
+}
+
 #[cfg(test)]
 #[path = "words_tests.rs"]
 mod tests;

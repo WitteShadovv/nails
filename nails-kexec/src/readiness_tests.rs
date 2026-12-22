@@ -1,0 +1,171 @@
+// SPDX-FileCopyrightText: 2025-2026 WitteShadovv
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+use super::*;
+
+/// The identifiers a check of the report can refuse with.
+const CHECKED: &[&str] = &[
+    "root",
+    "memory",
+    "volume-mount",
+    "copy",
+    "binary-location",
+    "init-missing",
+    "init-version",
+    "platform",
+    "unreadable",
+    "kexec-disabled",
+    "kexec-loaded",
+    "crash-kernel",
+    "kexec-limit",
+    "load-kexec",
+    "kexec-target",
+    "watchdog",
+    "hardware-watchdog",
+    "pid-namespace",
+    "unit",
+    "clock",
+    "firmware-log",
+    "crash-collector",
+    "crash-reporter",
+    "crypt-keyring",
+    "crypt-cipher",
+    "crypt-feature",
+    "crypt-iv",
+    "stack-disk",
+    "stack-not-crypt",
+    "stack-unreadable",
+    "drive",
+    "drive-log",
+    "settings-line",
+    "settings-unreadable",
+    "nvme-other",
+    "storage-attached",
+    "storage-unreadable",
+    "disk-tunnel",
+    "iommu-off",
+    "display-no-reset",
+    "display-nvidia-only",
+    "kernel-lockdown",
+    "kernel-release",
+    "kernel-none",
+    "kernel-header",
+    "kernel-modules",
+    "kernel-init",
+    "kernel-unreadable",
+    "kernel-hook",
+    "kernel-storage",
+    "disk-driver",
+    "module-missing",
+    "module-name",
+    "module-unreadable",
+    "vmd",
+    "kexec-load",
+    "kexec-unload",
+    "close-align",
+    "tools",
+    "shutdown-blockers",
+    "shutdown-under-way",
+];
+
+#[test]
+fn every_refusal_the_report_can_give_has_a_remedy_of_its_own() {
+    let fallback = remedy("no-such-check");
+    for id in CHECKED {
+        assert_ne!(remedy(id), fallback, "{id} has no remedy");
+        assert!(!remedy(id).is_empty(), "{id}");
+    }
+}
+
+#[test]
+fn a_refusal_carries_its_id_text_and_remedy() {
+    let mut report = Report::default();
+    report.refused(&Refusal::new("crash-kernel", "a crash kernel is loaded"));
+    let line = &report.0[0];
+    assert_eq!(line.mark, Mark::Refused);
+    assert_eq!(line.id, "crash-kernel");
+    assert_eq!(line.text, "a crash kernel is loaded");
+    assert_eq!(line.remedy.as_deref(), Some(remedy("crash-kernel")));
+    let shown = report.render();
+    assert!(shown.contains("refused  crash-kernel: a crash kernel is loaded\n"), "{shown}");
+    assert!(shown.contains(&format!("fix: {}\n", remedy("crash-kernel"))), "{shown}");
+    assert!(
+        shown.ends_with(
+            "Not ready: 1 refused, 0 not checked. Fix the first refusal, then check again.\n"
+        ),
+        "{shown}"
+    );
+}
+
+#[test]
+fn only_ready_and_warning_lines_are_ready_and_a_skip_is_not() {
+    let mut report = Report::default();
+    assert!(report.is_ready(), "an empty report has nothing against it");
+    report.ready("clock", "the hardware clock reads");
+    report.warn("crash-reporter", "abrt runs");
+    assert!(report.is_ready());
+    assert!(report.render().ends_with(
+        "Ready: every check passed; `activate` may still refuse on what changes before it runs.\n"
+    ));
+    let mut skipped = Report::default();
+    skipped.ready("clock", "reads");
+    skipped.skipped("the checks after it", "stack-disk");
+    assert!(!skipped.is_ready(), "a check not made fails closed");
+    assert_eq!(skipped.0[1].text, "not checked, since stack-disk refused");
+    assert!(skipped.render().contains("Not ready: 0 refused, 1 not checked."));
+    let mut refused = Report::default();
+    refused.refused(&Refusal::new("clock", "no"));
+    assert!(!refused.is_ready());
+}
+
+#[test]
+fn a_step_is_ready_with_its_text_or_the_refusal() {
+    let mut report = Report::default();
+    assert_eq!(report.step("clock", "reads", Ok::<_, Refusal>(7)), Some(7));
+    assert_eq!(report.step::<u8>("clock", "reads", Err(Refusal::new("clock", "busy"))), None);
+    let marks: Vec<_> = report.0.iter().map(|l| (l.mark, l.text.as_str())).collect();
+    assert_eq!(marks, [(Mark::Ready, "reads"), (Mark::Refused, "busy")]);
+}
+
+#[test]
+fn a_kept_check_keeps_its_name_and_remediation() {
+    let mut report = Report::default();
+    report.kept("locate-db", &CheckResult::fail_with("a database", "turn it off"));
+    report.kept("history", &CheckResult::Warn("a history".into()));
+    report.kept("layer", &CheckResult::skipped("no layer"));
+    report.kept("shell", &CheckResult::Pass("fine".into()));
+    report.kept("other", &CheckResult::fail("bad"));
+    let lines: Vec<_> =
+        report.0.iter().map(|l| (l.mark, l.id.as_str(), l.remedy.as_deref())).collect();
+    assert_eq!(
+        lines,
+        [
+            (Mark::Refused, "locate-db", Some("turn it off")),
+            (Mark::Warning, "history", None),
+            (Mark::Warning, "layer", None),
+            (Mark::Ready, "shell", None),
+            (Mark::Refused, "other", Some(remedy("other"))),
+        ]
+    );
+}
+
+#[test]
+fn the_crash_stores_are_judged_as_the_mute_leaves_them() {
+    let store = |backend: Option<&str>, efi: Option<&str>| crash_store::Facts {
+        kmsg_bytes: backend.map(|_| "10240".into()),
+        backend: backend.map(String::from),
+        console_size: Some("4096".into()),
+        efi_disable: efi.map(String::from),
+    };
+    let muted = as_muted(store(Some("efi_pstore"), Some("N")), "0\n".into());
+    assert_eq!(muted.kmsg_bytes.as_deref(), Some("0"));
+    assert_eq!(muted.efi_disable.as_deref(), Some("Y"));
+    assert_eq!(muted.tainted, "0\n");
+    assert_eq!(crashlog::judge(&muted), Ok(None));
+    let none = as_muted(store(None, None), "0".into());
+    assert_eq!((none.kmsg_bytes, none.efi_disable), (None, None));
+    let ramoops = as_muted(store(Some("ramoops"), None), "0".into());
+    assert_eq!(crashlog::judge(&ramoops).map_err(|r| r.id), Err("crash-collector"));
+    let oops = as_muted(store(None, None), "128".into());
+    assert_eq!(crashlog::judge(&oops).map_err(|r| r.id), Err("crash-collector"));
+}
