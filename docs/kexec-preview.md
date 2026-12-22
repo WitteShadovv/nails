@@ -182,8 +182,11 @@ window stops the install and every build it started. A stopped install
 leaves a partly filled store and maybe a new profile generation; running it
 again repairs it, as every step of `init` can run again.
 
-Not yet covered by `init`: the drive check that `activate` makes, the rule for
-timers and cron jobs, and UPower's critical battery action. The kexec lane's
+`init` makes the drive check `activate` makes, before it writes anything: a
+drive that keeps the persistent event log needs its `accept-drive-log` line in
+the volume's settings file (`etc/nails/kexec.conf`) already at setup.
+
+Not yet covered by `init`: the rule for timers and cron jobs, and UPower's critical battery action. The kexec lane's
 init cell (`kexec-init-n1`) runs `init` as root in a test decoy and boots what
 it installed.
 
