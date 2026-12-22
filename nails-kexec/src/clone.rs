@@ -825,7 +825,9 @@ pub fn encrypt_method(text: &str) -> Result<&'static str, String> {
 /// Fedora 45's PAM fails in a `--root` copy). Each line goes to its input
 /// straight from the names and the one buffer.
 fn set_passwords(root: &Path, names: &[String], password: &Clear) -> io::Result<()> {
-    let defs = std::fs::read_to_string(root.join("etc/login.defs"))?;
+    let defs = InRoot::open(root)?.read("etc/login.defs")?;
+    let defs = defs.ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "no etc/login.defs"))?;
+    let defs = String::from_utf8(defs).map_err(io::Error::other)?;
     let method = encrypt_method(&defs).map_err(io::Error::other)?;
     let mut command = clean(CHPASSWD);
     command.args(["-c", method, "--root"]).arg(root);

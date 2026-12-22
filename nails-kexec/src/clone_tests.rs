@@ -828,3 +828,35 @@ fn an_image_based_system_is_refused() {
     std::fs::write(root.path().join("run"), "").expect("run as a file");
     assert!(image_based(root.path()).is_err(), "a mark that cannot be looked at");
 }
+
+#[test]
+fn init_installs_keeps_the_usr_time_relabels_and_then_checks() {
+    let source = include_str!("clone.rs");
+    let at = |text: &str| source.find(text).unwrap_or_else(|| panic!("{text}"));
+    let steps = [
+        "install(&root, origin, &init)?;",
+        "same_usr_time(Path::new(\"/usr\"), &root.join(\"usr\"))",
+        "crate::selinux::relabel(&root)?;",
+        "check(&root, &init)?;",
+    ];
+    let places: Vec<usize> = steps.iter().map(|step| at(step)).collect();
+    assert!(places.windows(2).all(|pair| pair[0] < pair[1]), "{places:?}");
+    for step in steps {
+        assert_eq!(source.matches(step).count(), 1, "{step}");
+    }
+}
+
+#[test]
+fn login_defs_is_read_inside_the_copy() {
+    let root = tempfile::tempdir().expect("a directory");
+    let outside = tempfile::tempdir().expect("a directory");
+    std::fs::write(outside.path().join("login.defs"), "ENCRYPT_METHOD YESCRYPT\n").expect("write");
+    std::fs::create_dir(root.path().join("etc")).expect("etc");
+    std::os::unix::fs::symlink(
+        outside.path().join("login.defs"),
+        root.path().join("etc/login.defs"),
+    )
+    .expect("a link out of the copy");
+    let names = ["op".to_string()];
+    assert!(set_passwords(root.path(), &names, &Clear::new()).is_err(), "a link is not followed");
+}

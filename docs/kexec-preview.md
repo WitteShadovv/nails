@@ -443,8 +443,9 @@ does nothing.
   `init_t` or `kernel_t`, the label the socket has when an initrd's systemd
   makes it before the policy is loaded. The entry starts the copy's systemd
   without an initrd, so systemd makes the socket after the load, with
-  journald's label. The cells accept exactly these two denials; any other,
-  or the same one from another service, fails them. The probe looks once,
+  journald's label. Each cell accepts exactly its own: both on Fedora 44,
+  systemd-oomd's alone on Fedora 45; any other, or the same one from another
+  service, fails it, and so does a journal that cannot be read. The probe looks once,
   when the system is up: denials at shutdown, where the power-off hook
   runs, are not looked at.
 - `nails-kexec/tests/boot_mounts.rs`: how `activate` reads the decoy's `/boot`

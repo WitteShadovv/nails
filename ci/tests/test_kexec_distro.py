@@ -121,6 +121,22 @@ class ProbeTest(unittest.TestCase):
             )
         )
 
+    def test_each_release_takes_only_its_own_denials(self) -> None:
+        issue = OOMD.replace("systemd_oomd_t", "systemd_ssh_issue_t")
+        base = [*GOOD, "PROBE selinux=Enforcing", "PROBE keys-relabel=0"]
+        probe = [*base, "PROBE avc=1", f"PROBE avc-line={issue}"]
+        f45 = kexec_distro.DISTROS["kexec-clone-f45"]["denials"]
+        f44 = kexec_distro.DISTROS["kexec-clone-f44"]["denials"]
+        found = kexec_distro.probe_results(probe)
+        self.assertTrue(kexec_distro.verdict(found, True, f45))  # type: ignore[arg-type]
+        self.assertEqual(kexec_distro.verdict(found, True, f44), [])  # type: ignore[arg-type]
+
+    def test_a_journal_that_cannot_be_read_fails(self) -> None:
+        probe = [*GOOD, "PROBE selinux=Enforcing", "PROBE keys-relabel=0"]
+        probe += ["PROBE avc=0", "PROBE journal-failed=yes"]
+        wrong = kexec_distro.verdict(kexec_distro.probe_results(probe), True)
+        self.assertIn("the journal could not be read", wrong)
+
     def test_the_newest_image_is_taken(self) -> None:
         pattern = kexec_distro.DISTROS["kexec-clone-f44"]["pattern"]
         listing = (

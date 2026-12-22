@@ -52,6 +52,21 @@ DEBIAN_IOMMU = (
     "> /etc/default/grub.d/50-iommu.cfg; update-grub"
 )
 
+
+def journal_denials(*sources: str) -> frozenset[tuple[str, str, str, str, str]]:
+    """The journal-socket denials of ``sources``."""
+    return frozenset(
+        (
+            source,
+            "syslogd_t",
+            "unix_dgram_socket",
+            "sendto",
+            "/run/systemd/journal/socket",
+        )
+        for source in sources
+    )
+
+
 #: Each cell's image (a fixed URL, or the newest file of a release directory
 #: whose name matches ``pattern``), how its packages are installed, and
 #: whether it runs SELinux. Debian's generic image is used, not the cloud
@@ -72,6 +87,7 @@ DISTROS: dict[str, dict[str, object]] = {
         " && ! systemctl is-active -q sssd.service sssd-kcm.socket",
         "iommu": "grubby --update-kernel=ALL --args=intel_iommu=on",
         "selinux": True,
+        "denials": journal_denials("systemd_oomd_t", "systemd_ssh_issue_t"),
     },
     "kexec-clone-f45": {
         "index": "https://download.fedoraproject.org/pub/fedora/linux/releases/45/Cloud/x86_64/images/",
@@ -81,6 +97,7 @@ DISTROS: dict[str, dict[str, object]] = {
         " && ! systemctl is-active -q sssd.service sssd-kcm.socket",
         "iommu": "grubby --update-kernel=ALL --args=intel_iommu=on",
         "selinux": True,
+        "denials": journal_denials("systemd_oomd_t"),
     },
 }
 
@@ -117,11 +134,11 @@ if command -v getenforce > /dev/null; then
   # ring buffer or the journal (journald reads the audit socket; the
   # copy runs no auditd). Lost audit lines fail the cell too.
   dmesg 2>/dev/null | grep -q 'audit_lost\|printk limit exceeded' && out audit-lost=yes
-  denials() {
-    dmesg 2>/dev/null
-    journalctl -b -o cat 2>/dev/null
-  }
-  denials | grep 'avc: *denied' | sort -u > /run/cell-avc || true
+  # The journal holds denials dmesg lost: a journal that cannot be read
+  # fails the cell rather than passing it with none.
+  journalctl -b -o cat > /run/cell-journal 2>/dev/null || out journal-failed=yes
+  { dmesg 2>/dev/null; cat /run/cell-journal; } |
+    grep 'avc: *denied' | sort -u > /run/cell-avc || true
   out avc=$(wc -l < /run/cell-avc)
   while read -r line; do out avc-line="$line"; done < /run/cell-avc
   out keys-relabel=$(restorecon -nRv /run/keys 2>&1 | wc -l)
@@ -441,10 +458,9 @@ def probe_results(lines: list[str]) -> dict[str, list[str]]:
 #: made it before the policy was loaded. Without an initrd systemd makes it
 #: after the load, with journald's label (docs/kexec-preview.md, limits).
 #: Each is (source type, target type, class, permission, path).
-KNOWN_DENIALS = {
-    (source, "syslogd_t", "unix_dgram_socket", "sendto", "/run/systemd/journal/socket")
-    for source in ("systemd_oomd_t", "systemd_ssh_issue_t")
-}
+#: Each release's own: Fedora 44's cloud image shows both, Fedora 45's only
+#: systemd-oomd's.
+KNOWN_DENIALS = journal_denials("systemd_oomd_t", "systemd_ssh_issue_t")
 
 
 def denial(line: str) -> tuple[str, str, str, str, str] | None:
@@ -469,7 +485,11 @@ def denial(line: str) -> tuple[str, str, str, str, str] | None:
     )
 
 
-def verdict(found: dict[str, list[str]], selinux: bool = False) -> list[str]:
+def verdict(
+    found: dict[str, list[str]],
+    selinux: bool = False,
+    known: frozenset[tuple[str, str, str, str, str]] = KNOWN_DENIALS,
+) -> list[str]:
     """What the probe's results fail on: empty when the cell passes. A cell
     with ``selinux`` also needs it enforcing, no denial in the hidden
     system's whole boot but the :data:`KNOWN_DENIALS` (its decoy boots with
@@ -495,9 +515,9 @@ def verdict(found: dict[str, list[str]], selinux: bool = False) -> list[str]:
         lines = found.get("avc-line", [])
         if found.get("avc") != [str(len(lines))]:
             wrong.append(f"avc={found.get('avc')} for {len(lines)} lines")
-        wrong += [
-            f"denial {line}" for line in lines if denial(line) not in KNOWN_DENIALS
-        ]
+        wrong += [f"denial {line}" for line in lines if denial(line) not in known]
+        if "journal-failed" in found:
+            wrong.append("the journal could not be read")
         if "audit-lost" in found:
             wrong.append("audit lines were lost")
     if "end" not in found:
@@ -548,8 +568,7 @@ def cell(name: str, bins: Path, work: Path) -> None:
     time.sleep(20)
     vm.wait_ssh(900)
     vm.must(
-        "test -n \"$(ls -A /sys/class/iommu)\" "
-        "&& grep -qw intel_iommu=on /proc/cmdline"
+        'test -n "$(ls -A /sys/class/iommu)" && grep -qw intel_iommu=on /proc/cmdline'
     )
     if spec["selinux"]:
         # The decoy's own boot is the baseline: it has no denial.
@@ -632,7 +651,8 @@ def cell(name: str, bins: Path, work: Path) -> None:
     found = probe_results(vm.lines[started:])
     (work / "probe.json").write_text(json.dumps(found, indent=1))
     log("probe", json.dumps(found))
-    wrong = verdict(found, bool(spec["selinux"]))
+    known = spec.get("denials", KNOWN_DENIALS)
+    wrong = verdict(found, bool(spec["selinux"]), known)  # type: ignore[arg-type]
     if wrong:
         raise CellFailed("; ".join(wrong))
 
