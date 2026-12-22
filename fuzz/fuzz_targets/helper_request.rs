@@ -168,6 +168,7 @@ fn shaped(op: &Op) -> bool {
         | Op::KexecApply(token) => token_ok(&token.token),
         Op::Status
         | Op::KexecCancel
+        | Op::KexecStatus
         | Op::ConfigPath
         | Op::ConfigValidate
         | Op::DeactivatePlan(_)

@@ -114,6 +114,7 @@ fn every_operation_round_trips_through_its_line() {
         Op::KexecInit(KexecInitArgs {
             source: "/etc/nixos#hidden".to_string(),
         }),
+        Op::KexecStatus,
     ];
     for (id, op) in ops.into_iter().enumerate() {
         let request = Request {
@@ -428,6 +429,7 @@ fn only_an_apply_carries_a_token() {
         Op::KexecInit(KexecInitArgs {
             source: "/etc/nixos#a".to_string(),
         }),
+        Op::KexecStatus,
     ] {
         assert_eq!(op.apply_token(), None, "{op:?}");
     }

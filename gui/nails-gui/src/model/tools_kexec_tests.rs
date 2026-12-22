@@ -47,7 +47,8 @@ fn opened() -> Model {
         .iter()
         .position(|link| link.tool == ToolKind::Kexec)
         .expect("Enter by Restart is offered on the decoy");
-    assert_eq!(model.open(index), None);
+    // The page reads the entry journal first.
+    assert_eq!(model.open(index), Some(Ask::KexecStatus));
     assert_eq!(model.page().view, View::Tool(ToolKind::Kexec));
     model
 }
@@ -535,4 +536,123 @@ fn a_second_unload_waits_for_the_first() {
     assert_eq!(model.action(), None);
     assert!(model.page().question.is_none());
     assert_eq!(model.tool_action(text::KEXEC_CANCEL), None);
+}
+
+fn status(code: Option<i32>, lines: &[&str]) -> Update {
+    answered(Kind::KexecStatus, ended("kexec_status", code, lines))
+}
+
+#[test]
+fn the_last_entry_shows_as_status_says_it() {
+    let mut model = opened();
+    model.apply(Update::Running(Kind::KexecStatus));
+    assert_eq!(
+        model.page().busy.as_deref(),
+        Some(text::KEXEC_READING_STATUS)
+    );
+    model.apply(status(
+        Some(0),
+        &[
+            "the last entry did not reach its session; --kernel 6.12.1 is the last one that arrived",
+            "no kernel is loaded",
+        ],
+    ));
+    let rows = rows(&model, text::GROUP_KEXEC_STATUS);
+    assert_eq!(rows.len(), 2, "{rows:?}");
+    assert_eq!(rows[0].0, text::SEVERITY_WARN);
+    assert_eq!(rows[0].2, text::KEXEC_STATUS_NO_ARRIVAL_FIX);
+    assert_eq!(rows[1].1, "no kernel is loaded");
+    assert_eq!(model.page().action, Some(text::KEXEC_ENTER));
+}
+
+#[test]
+fn a_kernel_status_says_is_loaded_offers_the_unload() {
+    let mut model = opened();
+    model.apply(status(
+        Some(0),
+        &[
+            "no entry yet",
+            "a kernel is loaded: activate --cancel unloads it and powers off",
+        ],
+    ));
+    assert_eq!(model.page().action, Some(text::KEXEC_CANCEL));
+    let rows = rows(&model, text::GROUP_KEXEC_STATUS);
+    assert_eq!(rows[1].2, text::KEXEC_STATUS_LOADED_FIX);
+}
+
+#[test]
+fn a_status_that_could_not_be_read_says_so_and_offers_nothing_more() {
+    let mut model = opened();
+    model.apply(status(
+        Some(1),
+        &["cannot read the entry journal: the entry journal is not a regular file (unreadable)"],
+    ));
+    let rows = rows(&model, text::GROUP_KEXEC_STATUS);
+    assert_eq!(rows.len(), 1);
+    assert!(
+        rows[0].1.starts_with("The entry journal could not be read"),
+        "{rows:?}"
+    );
+    // An unread status offers no unload: only a refusal or status does.
+    assert_eq!(model.page().action, Some(text::KEXEC_ENTER));
+}
+
+#[test]
+fn each_run_reads_the_status_again_unless_the_computer_goes_down() {
+    let mut model = opened();
+    plan_asked(model.secondary());
+    let asks = model.apply(answered(
+        Kind::Plan,
+        ended("kexec_plan", Some(1), &["no IOMMU (iommu-off)"]),
+    ));
+    assert_eq!(asks, [Ask::KexecStatus]);
+
+    let mut model = opened();
+    plan_asked(model.action());
+    model.apply(holds(&[]));
+    assert!(matches!(model.answer(true), Some(Ask::Apply(_))));
+    let asks = model.apply(answered(Kind::Apply, ended("kexec_apply", Some(0), &[])));
+    assert!(asks.is_empty(), "{asks:?}");
+}
+
+#[test]
+fn a_kernel_release_typed_goes_with_the_plan_in_the_shape_the_helper_takes() {
+    let mut model = opened();
+    model.edited("6.12.1");
+    assert_eq!(
+        model.action(),
+        Some(Effect::Ask(Ask::Plan(Plan::Kexec(KexecArgs {
+            kernel: Some("6.12.1".to_string())
+        }))))
+    );
+    let mut model = opened();
+    for refused in ["-x", "6.12/1", "6 12"] {
+        model.edited(refused);
+        let page = model.page();
+        assert!(page.action_locked, "{refused}");
+        assert_eq!(page.field.unwrap().hint, text::KEXEC_KERNEL_NOT_TAKEN);
+        assert_eq!(model.action(), None, "{refused}");
+    }
+}
+
+#[test]
+fn a_trial_entry_shows_as_a_warning_with_its_advice() {
+    let mut model = opened();
+    plan_asked(model.secondary());
+    model.apply(answered(
+        Kind::Plan,
+        ended(
+            "kexec_plan",
+            Some(1),
+            &[
+                "this is the first entry with this kernel and firmware: if the screen stays dark, wait",
+                "no IOMMU (iommu-off)",
+            ],
+        ),
+    ));
+    let refusals = rows(&model, text::GROUP_REFUSALS);
+    assert!(
+        refusals.iter().any(|row| row.2 == text::KEXEC_TRIAL_FIX),
+        "{refusals:?}"
+    );
 }

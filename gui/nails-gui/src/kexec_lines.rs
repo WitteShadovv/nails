@@ -407,6 +407,24 @@ fn check_parts(line: &str) -> Option<(&str, bool, &str)> {
         .map(|message| (name, false, message))
 }
 
+/// What `status` says when a kernel is loaded (`journal.rs`; a test reads
+/// the source).
+pub const STATUS_LOADED: &str = "a kernel is loaded";
+
+/// What `status` says when none is.
+pub const STATUS_NOT_LOADED: &str = "no kernel is loaded";
+
+/// How `status` and `activate` begin the sentence of a last entry that did
+/// not reach its session, or left no record of it.
+pub const STATUS_NO_ARRIVAL: [&str; 2] = [
+    "the last entry did not reach its session",
+    "the last entry left no record of reaching its session",
+];
+
+/// How `activate` begins the sentence of an entry on a kernel and firmware
+/// no earlier entry arrived with.
+pub const TRIAL: &str = "this is the first entry with this kernel and firmware";
+
 /// What `nails-kexec` prints when its power-off returned (`power.rs`, and
 /// the guard's verb); a test reads the program's source for it.
 pub const POWER_OFF_FAILED: &str = "the power-off did not happen";

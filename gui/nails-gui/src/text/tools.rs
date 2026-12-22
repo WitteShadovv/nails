@@ -749,3 +749,34 @@ pub fn kexec_init_consequence(source: &str) -> String {
          kexec preview's guide: read it first."
     )
 }
+
+/// The group of what `status` said.
+pub const GROUP_KEXEC_STATUS: &str = "Last Entry";
+/// While `status` runs.
+pub const KEXEC_READING_STATUS: &str = "Reading the entry journal";
+/// What to do about a kernel left loaded.
+pub const KEXEC_STATUS_LOADED_FIX: &str = "It may hold the volume's keys. Use Unload and Power \
+     Off, which powers this computer off.";
+/// What to do after an entry that did not arrive.
+pub const KEXEC_STATUS_NO_ARRIVAL_FIX: &str = "Enter with the kernel release the sentence names, \
+     typed into the kernel field, or check the volume's system first.";
+/// What to do on a trial entry.
+pub const KEXEC_TRIAL_FIX: &str = "If the screen stays dark after the restart, wait: the \
+     volume's system powers off by itself within ten minutes. Never hold the power button.";
+/// The field of `--kernel`.
+pub const FIELD_KEXEC_KERNEL: &str = "Kernel release (optional)";
+/// The line under it.
+pub const KEXEC_KERNEL_HINT: &str = "Empty for the volume's default kernel, or a release such \
+     as 6.12.30";
+/// The line under it when the window would not send it.
+pub const KEXEC_KERNEL_NOT_TAKEN: &str = "Not a release nails-kexec takes: printable \
+     characters, no '/', not starting with '-'";
+
+/// The status could not be read: `why`.
+#[must_use]
+pub fn kexec_status_unread(why: &str) -> String {
+    format!(
+        "The entry journal could not be read: {}",
+        crate::text::sentence(why)
+    )
+}

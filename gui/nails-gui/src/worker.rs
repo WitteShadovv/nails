@@ -68,6 +68,8 @@ pub enum Ask {
     /// `nails-kexec init`: install a NixOS configuration's system onto the
     /// volume.
     KexecInit(KexecInitArgs),
+    /// `nails-kexec status`: the last entry and whether a kernel is loaded.
+    KexecStatus,
 }
 
 /// One step of `nails rehearse`, each a request of its own: none of them
@@ -108,6 +110,8 @@ pub enum Kind {
     KexecCancel,
     /// [`Ask::KexecInit`].
     KexecInit,
+    /// [`Ask::KexecStatus`].
+    KexecStatus,
     /// [`Ask::Verify`].
     Verify,
     /// [`Ask::Rehearse`].
@@ -411,6 +415,7 @@ fn serve(
         Ask::Recover => call(client, Kind::Recover, Op::Recover, planned, report),
         Ask::Verify(args) => call(client, Kind::Verify, Op::Verify(args), planned, report),
         Ask::KexecCancel => call(client, Kind::KexecCancel, Op::KexecCancel, planned, report),
+        Ask::KexecStatus => call(client, Kind::KexecStatus, Op::KexecStatus, planned, report),
         Ask::KexecInit(args) => call(
             client,
             Kind::KexecInit,
