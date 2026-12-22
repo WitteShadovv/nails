@@ -54,7 +54,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from . import attacks, bitmaps, cells, sweep, usbguard, verdict
+from . import attacks, bitmaps, cells, sweep, unplug, usbguard, verdict
 from .layout import Layout
 from .layout import load as load_layout
 
@@ -594,6 +594,16 @@ def _session(
         left = machine.succeed(JOBS).split()
         if left != ["0", "0", "0", "active"]:
             run.fail(f"jobs: markers, timers, user timers, user manager: {left}")
+    if cell.unplug:
+        if unplug.run(machine, qmp, cell.unplug, run.fail):
+            try:
+                window.wait_for_power_off(qmp, timeout=unplug.FAIL_POWER_OFF)
+            except TimeoutError:
+                run.fail(
+                    f"unplug: no power-off within {unplug.FAIL_POWER_OFF} s "
+                    "of a refence that failed"
+                )
+            return
     if cell.breach:
         window.cut(qmp, verdict.BREACH_PHASE)
         sectors = layout.breach_sectors(cell.hidden.disk, cell.stack)  # type: ignore[union-attr]

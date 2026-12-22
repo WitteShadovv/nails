@@ -497,6 +497,18 @@
       "end": "end-listener-stop",
       "within": 6,
       "kexec": true
+    },
+    "kexec-fence-e19": {
+      "like": "kexec-fence-f1",
+      "end": "end-poweroff",
+      "kexec": true,
+      "unplug": "revoke"
+    },
+    "kexec-fence-e20": {
+      "like": "kexec-fence-f1",
+      "end": "end-poweroff",
+      "kexec": true,
+      "unplug": "fail"
     }
   },
   "flows": {

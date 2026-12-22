@@ -940,7 +940,9 @@ program. The unit itself powers off (`FailureAction=poweroff-force`) when
 `/etc/udev/rules.d` outranks `/run` and is not checked. Between the kernel's
 removal of an opened disk and that run, a disk that takes the freed number is
 open: the tripwire does not yet compare the identity behind each open number.
-No VM cell covers `media`, `unfence` or `refence` yet.
+The kexec lane's cells E19 and E20 plug and unplug a disk in a session: a
+second disk on a freed number is refused again, and a `refence` that fails
+powers off.
 
 ## The window in the volume's system
 
