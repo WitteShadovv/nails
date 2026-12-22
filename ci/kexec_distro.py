@@ -71,10 +71,22 @@ RESOLUTE = (
     "https://cloud-images.ubuntu.com/resolute/current/"
     "resolute-server-cloudimg-amd64.img"
 )
+ARCH = (
+    "https://geo.mirror.pkgbuild.com/images/latest/"
+    "Arch-Linux-x86_64-cloudimg.qcow2"
+)
 DISTROS: dict[str, dict[str, object]] = {
     "kexec-clone-d13": {
         "image": "https://cloud.debian.org/images/cloud/trixie/latest/debian-13-generic-amd64.qcow2",
         "packages": "cryptsetup perl python3-gi",
+    },
+    # Arch has no stock Hetzner image: its own cloud image is the one place
+    # an Arch decoy runs. pacman installs without upgrading (an upgraded
+    # kernel would leave the running one without its modules).
+    "kexec-clone-arch": {
+        "image": ARCH,
+        "packages": "cryptsetup perl",
+        "arch": True,
     },
     "kexec-clone-u2404": {"image": NOBLE, "packages": UBUNTU_PACKAGES, "ubuntu": True},
     "kexec-clone-u2604": {
@@ -112,7 +124,16 @@ DISTROS: dict[str, dict[str, object]] = {
 }
 
 #: The keys a cell may have.
-SPEC_KEYS = {"image", "packages", "ubuntu", "secure_boot", "upgrade", "setup", "refuse"}
+SPEC_KEYS = {
+    "image",
+    "packages",
+    "ubuntu",
+    "arch",
+    "secure_boot",
+    "upgrade",
+    "setup",
+    "refuse",
+}
 
 OVMF = Path("/usr/share/OVMF")
 DECOY_PASSWORD = "decoy-pw-1"
@@ -555,14 +576,15 @@ def probe_results(lines: list[str]) -> dict[str, list[str]]:
 def wants(spec: dict[str, object], decoy: dict[str, str]) -> dict[str, str]:
     """What a cell wants of the probe beyond :func:`verdict`'s own, by the
     decoy's ``hostkey`` and running ``release``: the decoy's SSH host key
-    always (cloud-init does not run again in the copy), AppArmor on and the
-    network up on Ubuntu, and under Secure Boot lockdown and the decoy's
-    own kernel."""
-    out = {"hostkey": decoy["hostkey"]}
+    always (cloud-init does not run again in the copy), lockdown at
+    integrity always (every clone boots with ``lockdown=integrity``), AppArmor
+    on and the network up on Ubuntu, and under Secure Boot the decoy's own
+    kernel."""
+    out = {"hostkey": decoy["hostkey"], "lockdown": "integrity"}
     if spec.get("ubuntu"):
         out |= {"apparmor": "Y", "network": "yes"}
     if spec.get("secure_boot"):
-        out |= {"lockdown": "integrity", "release": decoy["release"]}
+        out |= {"release": decoy["release"]}
     return out
 
 
@@ -623,17 +645,30 @@ def cell(name: str, bins: Path, work: Path) -> None:
     qmp.call("block-dirty-bitmap-add", node="d0", name=BITMAP, granularity=65536)
     vm.wait_ssh(900)
     vm.must("cloud-init status --wait || true", 1200)
-    vm.must(
-        "export DEBIAN_FRONTEND=noninteractive; apt-get -q update && "
-        f"apt-get -q install -y {spec['packages']}",
-        1800,
-    )
-    # The decoy's kernel turns the IOMMU on (activate refuses without one).
-    vm.must(
-        "set -e; mkdir -p /etc/default/grub.d; "
-        "echo 'GRUB_CMDLINE_LINUX=\"$GRUB_CMDLINE_LINUX intel_iommu=on\"' "
-        "> /etc/default/grub.d/50-iommu.cfg; update-grub"
-    )
+    if spec.get("arch"):
+        vm.must(f"pacman -Sy --noconfirm --needed {spec['packages']}", 1800)
+        # The IOMMU through GRUB, as on Debian; no swap file (the clone
+        # refuses a disk swap), and no wait for NTP before time-sync.target,
+        # which holds the boot where the runner gives no NTP.
+        vm.must(
+            "set -e; sed -i 's/^GRUB_CMDLINE_LINUX_DEFAULT=\"/&intel_iommu=on /' "
+            "/etc/default/grub; grep -q intel_iommu=on /etc/default/grub; "
+            "grub-mkconfig -o /boot/grub/grub.cfg; "
+            "swapoff -a; sed -i '/\\sswap\\s/d' /etc/fstab; "
+            "systemctl disable --quiet systemd-time-wait-sync.service"
+        )
+    else:
+        vm.must(
+            "export DEBIAN_FRONTEND=noninteractive; apt-get -q update && "
+            f"apt-get -q install -y {spec['packages']}",
+            1800,
+        )
+        # The decoy's kernel turns the IOMMU on (activate refuses without one).
+        vm.must(
+            "set -e; mkdir -p /etc/default/grub.d; "
+            "echo 'GRUB_CMDLINE_LINUX=\"$GRUB_CMDLINE_LINUX intel_iommu=on\"' "
+            "> /etc/default/grub.d/50-iommu.cfg; update-grub"
+        )
     vm.ssh("systemctl reboot", timeout=30)
     time.sleep(20)
     vm.wait_ssh(900)
@@ -709,6 +744,7 @@ def cell(name: str, bins: Path, work: Path) -> None:
     )
     vm.must(
         f"set -e; cat > {MNT}/etc/systemd/system/cell-probe.service; "
+        f"mkdir -p {MNT}/etc/systemd/system/multi-user.target.wants; "
         "ln -s ../cell-probe.service "
         f"{MNT}/etc/systemd/system/multi-user.target.wants/cell-probe.service; "
         f"touch {MNT}/etc/cell-marker; sync",
