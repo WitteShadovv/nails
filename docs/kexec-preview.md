@@ -924,8 +924,9 @@ never (the NVMe drives the entry keeps unbound).
 
 The fence changes in one step: a new device program, for the session's
 policy plus the opened disks, takes the old one's place (`BPF_F_REPLACE`),
-which stays on any failure. A root cgroup with any other number of device
-programs than one refuses. The opened identities are kept in `/run`
+which stays on any failure. `unfence` acts only where the root cgroup holds
+exactly one device program; no unit test reaches that rule, it needs a
+kernel. The opened identities are kept in `/run`
 (RAM). At every block device's add and remove, the session's udev runs
 `nails-kexec refence` and waits for it: it keeps open only the opened disks
 still there with the same identity, with their partitions present then, and
