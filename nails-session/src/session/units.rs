@@ -21,13 +21,38 @@ use std::path::Path;
 /// The watcher's unit name.
 pub const WATCH_UNIT: &str = "overlay-runtime-monitor.service";
 
-fn unit(name: String, description: &str, argument: &str) -> RuntimeUnit {
+/// How systemd keeps a unit running.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Supervised {
+    /// Not restarted: the watcher, which ends only on purpose.
+    No,
+    /// The sleep guard: restarted whenever it ends, never given up by
+    /// systemd (the guard gives itself up and powers off, see
+    /// [`crate::sleep_guard::supervision`]), and killed and restarted by the
+    /// watchdog where it stops pinging.
+    Always,
+}
+
+/// The sleep guard's watchdog timeout.
+pub const GUARD_WATCHDOG_SECS: u64 = 30;
+
+fn unit(name: String, description: &str, argument: &str, supervised: Supervised) -> RuntimeUnit {
     let binary = Path::new(RUNTIME_DIR).join(BINARY_NAME);
+    let (unit_extra, restart) = match supervised {
+        Supervised::No => (String::new(), "Restart=no\n".to_string()),
+        Supervised::Always => (
+            "StartLimitIntervalSec=0\n".to_string(),
+            format!(
+                "Restart=always\nRestartSec=2\nWatchdogSec={GUARD_WATCHDOG_SECS}\n\
+                 NotifyAccess=main\n"
+            ),
+        ),
+    };
     RuntimeUnit {
         name,
         content: format!(
-            "[Unit]\nDescription={description}\n\n[Service]\nExecStart={} {argument}\n\
-             Restart=no\nStandardOutput=null\nStandardError=null\nLimitCORE=0\n",
+            "[Unit]\nDescription={description}\n{unit_extra}\n[Service]\nExecStart={} {argument}\n\
+             {restart}StandardOutput=null\nStandardError=null\nLimitCORE=0\n",
             binary.display()
         ),
         wanted_by: vec!["multi-user.target".to_string()],
@@ -43,6 +68,7 @@ pub fn session_units(config: &Config) -> Vec<RuntimeUnit> {
             WATCH_UNIT.to_string(),
             "Overlay runtime monitor",
             "watch",
+            Supervised::No,
         ));
     }
     if config.sleep_policy.mode.runs_guard() {
@@ -50,6 +76,7 @@ pub fn session_units(config: &Config) -> Vec<RuntimeUnit> {
             format!("{}.service", crate::sleep_guard::SLEEP_GUARD_UNIT_NAME),
             "Overlay runtime power policy",
             "sleep-guard",
+            Supervised::Always,
         ));
     }
     units
@@ -80,6 +107,33 @@ mod tests {
             );
             assert_eq!(unit.wanted_by, ["multi-user.target"]);
         }
+        // The watcher is not restarted; the sleep guard always is, with a
+        // watchdog, and systemd never gives it up.
+        assert!(
+            units[0].content.contains("Restart=no\n"),
+            "{}",
+            units[0].content
+        );
+        assert!(
+            !units[0].content.contains("Watchdog"),
+            "{}",
+            units[0].content
+        );
+        for line in [
+            "StartLimitIntervalSec=0\n",
+            "Restart=always\n",
+            "RestartSec=2\n",
+            "WatchdogSec=30\n",
+            "NotifyAccess=main\n",
+        ] {
+            assert!(
+                units[1].content.contains(line),
+                "{line}: {}",
+                units[1].content
+            );
+        }
+        let unit_section = units[1].content.split("[Service]").next().unwrap();
+        assert!(unit_section.contains("StartLimitIntervalSec=0"));
         config.backend_watch.enabled = false;
         config.sleep_policy.mode = SleepPolicyMode::Warn;
         assert_eq!(

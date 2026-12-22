@@ -56,6 +56,8 @@
 use crate::config::SleepPolicyMode;
 use crate::{NailsError, Result};
 
+pub mod supervision;
+
 /// Transient systemd unit name for the sleep guard.
 ///
 /// Neutral for the same reason as the runtime-copy names: it shows up in

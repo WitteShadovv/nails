@@ -264,6 +264,22 @@ in
         assert "inhibitor" in out.lower(), out
         machine.fail(f"test -e {MARKER}")
 
+    with subtest("block: a guard that is killed starts again, and counts the restart"):
+        pid = machine.succeed(f"systemctl show -P MainPID {GUARD}").strip()
+        machine.succeed(f"kill -KILL {pid}")
+        machine.wait_until_succeeds(
+            f"systemctl is-active {GUARD} && "
+            f"test \"$(systemctl show -P MainPID {GUARD})\" != {pid}",
+            timeout=30,
+        )
+        machine.wait_until_succeeds(
+            "busctl --json=short call org.freedesktop.login1 /org/freedesktop/login1 "
+            "org.freedesktop.login1.Manager ListInhibitors | grep -q handle-lid-switch",
+            timeout=60,
+        )
+        starts = machine.succeed("cat /run/overlay-runtime/power-starts").split()
+        assert len(starts) == 2, starts
+
     with subtest("block: stopping the guard releases both inhibitors"):
         machine.succeed(f"systemctl stop {GUARD}")
         machine.wait_until_succeeds(

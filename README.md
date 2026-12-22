@@ -568,9 +568,11 @@ object is the `data` of a one-line versioned envelope (`schema_version` 2);
   [operator guide](docs/operator-guide.md#remote-state-and-sync-clients).
 - **A clean `nails verify` is evidence, not proof.** It checks for known
   artifacts and lists what it did not check.
-- **Panic button:** bind a key to a root-owned unit that runs
-  `nails emergency`, defined only in the hidden configuration. Never
-  give the binary a passwordless `sudo` rule. See the
+- **Panic button:** bind a key to a root-owned unit that runs the RAM
+  copy, `/run/overlay-runtime/control emergency --poweroff`, never the binary
+  on the hidden volume, and powers off when that fails. Define it only in the
+  hidden configuration, and never give the binary a passwordless `sudo` rule.
+  See the
   [operator guide](docs/operator-guide.md#panic-switch).
 
 <details>

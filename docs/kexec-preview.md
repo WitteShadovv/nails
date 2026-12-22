@@ -124,14 +124,17 @@ in a folder of their own, such as `<mount>/engine/`, before you run `init`:
    it judges the engine's folder: change a setting by editing
    `<mount>/engine/config/nails.toml` inside a hidden session.
 3. Change every command line, unit and shortcut that names `<mount>/nails` to
-   `<mount>/engine/nails`, among them the operator guide's
-   [panic unit](operator-guide.md#panic-switch).
+   `<mount>/engine/nails`. The operator guide's
+   [panic unit](operator-guide.md#panic-switch) runs the RAM copy
+   `/run/overlay-runtime/control` and needs no change; an older one that names
+   `<mount>/nails` does.
 4. Run `<mount>/engine/nails-kexec init /etc/nixos#<name>`.
 
 After `init`, `<mount>/nails` runs `nails-kexec`, whose `activate`,
 `deactivate` and `emergency` are other commands under the engine's names. A
-command line left at `<mount>/nails` no longer reaches the engine: the panic
-unit's `emergency --poweroff` would print a usage line and power nothing off,
+command line left at `<mount>/nails` no longer reaches the engine: a panic
+unit of an older guide that still runs `<mount>/nails emergency --poweroff`
+would print a usage line and power nothing off,
 `deactivate` would be a plain power-off and `activate` the kexec entry.
 
 Nix runs with the volume as its working directory and with its store,
