@@ -151,9 +151,14 @@ configuration in the volume (the first of `/usr/lib/modules/<release>/config`,
 not build the module in (`CONFIG_SECURITY_LOCKDOWN_LSM=y`) and start it
 (`CONFIG_SECURITY_LOCKDOWN_LSM_EARLY=y`, or `lockdown` in `CONFIG_LSM`). A
 volume without a configuration passes that check: Arch's kernel packages ship
-none (only its headers do), and the session's own check decides. Debian, Ubuntu, Fedora and Arch sign their kernels' modules
-with a key built into the kernel, so those load. A module built on the machine
-(DKMS) carries no such signature and does not load in a clone.
+none (only its headers do), and the session's own check decides.
+
+Debian, Ubuntu, Fedora and Arch sign their kernels' own modules with a key built
+into the kernel, so those load. A module from outside the kernel's package does
+not: one built on the machine (DKMS), and packaged ones such as Arch's
+`nvidia-open`, carry no such signature and do not load in a clone. A hybrid
+laptop's discrete NVIDIA graphics stays off there (`activate` already refuses a
+machine whose only display needs NVIDIA).
 
 What the clone cannot keep off the system: started through `sudo`, the command
 line goes into the journal and the shell's history. A file that changes while
