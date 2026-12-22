@@ -5,8 +5,10 @@
 # makes a system that boots only through nails-init) and is read from QEMU's
 # screendump, pixel by pixel, in the default colour (teal):
 #
-#   GNOME   the GDM greeter shows the logo as a small tile, under a fifth of
-#           the screen, so it cannot cover the login dialog; after the login
+#   GNOME   the GDM greeter shows the logo as a small tile (GNOME Shell 50
+#           draws it 48 px high: 2304 pixels), at least 1000 teal pixels
+#           and under a fifth of the screen, so it cannot cover the login
+#           dialog; after the login
 #           the desktop, and then the lock screen, are mostly teal
 #   Plasma  the desktop (autologin) and the lock screen are mostly teal
 #
@@ -131,7 +133,7 @@ in
 
         def logo_shown(_last):
             teal, share = teal_share(gnome, "gnome-greeter")
-            return teal >= 4000 and share <= 0.2
+            return teal >= 1000 and share <= 0.2
 
         retry(logo_shown, 240)
         gnome.screenshot("gnome-greeter")
