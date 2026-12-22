@@ -62,12 +62,15 @@ class PlanError(Exception):
 
 
 def cells(path: Path = CELLS_JSON) -> list[str]:
-    """The names of the lane's cells, sorted: every cell, stop, end and
-    flow of ``cells.json`` but a stop marked pending, and with the lane's
-    own file the distribution cells."""
+    """The names of the lane's cells, sorted: every cell, stop, end, network
+    cell and flow of ``cells.json`` but a stop marked pending, and with the
+    lane's own file the distribution cells."""
     lane = json.loads(path.read_text(encoding="utf-8"))
     names = (
-        list(lane["cells"]) + list(lane.get("ends", {})) + list(lane.get("flows", {}))
+        list(lane["cells"])
+        + list(lane.get("ends", {}))
+        + list(lane.get("nets", {}))
+        + list(lane.get("flows", {}))
     )
     names += [n for n, raw in lane.get("stops", {}).items() if not raw.get("pending")]
     if path == CELLS_JSON:

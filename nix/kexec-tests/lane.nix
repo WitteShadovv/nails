@@ -62,10 +62,15 @@ let
         drives = drivesOf raw;
       }
     ) lane.stops
-    // lib.mapAttrs (_: raw: (like raw) // raw // { kind = "end"; }) lane.ends;
+    // lib.mapAttrs (_: raw: (like raw) // raw // { kind = "end"; }) lane.ends
+    // lib.mapAttrs (_: raw: (like raw) // raw // { kind = "net"; }) (lane.nets or { });
   # A cell marked kexec runs the hidden system's nails-kexec, which only an
   # image built with one carries.
   built = lib.filterAttrs (_: cell: !(cell ? pending) && (withKexec || !(cell.kexec or false))) all;
+
+  # The hidden system a cell boots, by kernel: a network cell in the tor
+  # mode boots that kernel's system with the mode on (default.nix).
+  system = cell: if cell.network or "none" == "tor" then "${cell.kernel}-tor" else cell.kernel;
 
   hiddenOf = cell: lib.findFirst (d: d.hidden) null cell.drives;
   # The drive whose driver chain the initrd carries: the hidden one, or the
@@ -89,7 +94,13 @@ let
   diskOf =
     cell: drive:
     disks.disk (
-      { name = drive.disk; } // lib.optionalAttrs drive.hidden { inherit (cell) stack kernel; }
+      {
+        name = drive.disk;
+      }
+      // lib.optionalAttrs drive.hidden {
+        inherit (cell) stack;
+        kernel = system cell;
+      }
     );
 
   # The hidden volume the configuration names: the cell's own, or for a
@@ -108,7 +119,8 @@ let
     {
       inherit shape;
       volume = disks.volume {
-        inherit (cell) stack kernel;
+        inherit (cell) stack;
+        kernel = system cell;
         inherit sectors;
       };
     };
@@ -139,7 +151,7 @@ let
     cell:
     import ./initrd.nix {
       inherit pkgs init;
-      hidden = hidden.${cell.kernel};
+      hidden = hidden.${system cell};
       rtc =
         if cell.stop or "" == "no-clock-driver" then "" else lib.concatStringsSep "|" lane.modules.rtc;
       roots = roots cell;
@@ -162,7 +174,8 @@ let
       whole = cell.stop or "" == "whole-disk-on-partitioned";
       shared = disks.disk {
         name = shape;
-        inherit (cell) stack kernel;
+        inherit (cell) stack;
+        kernel = system cell;
       };
       spec = {
         inherit (lane)
@@ -225,7 +238,9 @@ let
           "cat ${base.initrd}/initrd";
     in
     {
-      inherit (hidden.${cell.kernel}) kernel;
+      inherit (hidden.${system cell}) kernel;
+      inherit (cell) kind;
+      network = cell.network or "none";
       inherit (base) modules;
       conf = configuration;
       initrd = pkgs.runCommand "kexec-initrd-${name}" { } ''

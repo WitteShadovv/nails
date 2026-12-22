@@ -381,8 +381,9 @@ in
 
   # The kexec harness's host-side package (nix/kexec-tests/py): the strict
   # verdict, the window over a run's drives, the attack table, the sweep's
-  # judge, the cells and the build-time scripts, unit-tested, linted and
-  # typed with no VM. It imports the block-write oracle's core from
+  # judge, the cells, the network cells' wire judge, the tor mode's pinned
+  # packet filter (its diff against Tails' file) and the build-time
+  # scripts, unit-tested, linted and typed with no VM. It imports the block-write oracle's core from
   # nix/e2e-tests/py, so that package is an input too, read and never
   # changed, and its configuration writer is checked against nails-fence's
   # golden file and its table of crypt parameters taken and refused.
@@ -396,6 +397,9 @@ in
       ../nails-fence/tests/fixtures/crypt-params.txt
       ../nails-kexec/tests/fixtures/entry.conf
       ../nails-kexec/tests/fixtures/entry-inputs.txt
+      ../nails-kexec/src/tails-ferm.conf
+      ../nails-kexec/src/tor-ferm.conf
+      ../nails-kexec/src/tails-ferm.NOTICE
       ../pyproject.toml
     ];
     tools = [
