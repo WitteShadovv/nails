@@ -562,14 +562,36 @@ fn vmd_bound(driver: &Path) -> Result<bool, Refusal> {
     Ok(false)
 }
 
+/// The link a pending offline update leaves at the root of a system
+/// (PackageKit's, read by systemd's system-update generator).
+pub const SYSTEM_UPDATE: &str = "system-update";
+
+/// Whether the system under the volume's root `root` has an offline update
+/// waiting: its link, looked at without following it. Any error but its
+/// absence refuses.
+pub fn update_waiting(root: rustix::fd::BorrowedFd<'_>) -> Result<bool, Refusal> {
+    match rustix::fs::statat(root, SYSTEM_UPDATE, rustix::fs::AtFlags::SYMLINK_NOFOLLOW) {
+        Ok(_) => Ok(true),
+        Err(rustix::io::Errno::NOENT) => Ok(false),
+        Err(e) => Err(unreadable("the volume's update link")(e.into())),
+    }
+}
+
+/// What the operator is told when an update waits: it installs at the
+/// next start, whose end then powers off.
+pub const UPDATE_NOTE: &str = "An update is waiting. It installs during this start, then the computer turns off. Start again after that.";
+
 /// List what the next start does not carry, and ask the operator.
-fn confirm(cmdline: &str, modules: &[String]) -> Result<(), Refusal> {
+fn confirm(cmdline: &str, modules: &[String], update: bool) -> Result<(), Refusal> {
     let options = words::options_in(&MODPROBE_DIRS, &words::module_names(modules))
         .map_err(unreadable("the modprobe settings"))?;
     let dropped = words::dropped_words(cmdline);
     if !dropped.is_empty() || !options.is_empty() {
         say("The next start does not carry these start settings of this system:");
         dropped.iter().chain(&options).for_each(|setting| say(&format!("  {setting}")));
+    }
+    if update {
+        say(UPDATE_NOTE);
     }
     say("This system shuts down now and the volume closes. Type yes to go on:");
     let mut answer = String::new();
@@ -780,7 +802,8 @@ fn enter(origin: &Path, wanted: Option<&str>) -> Result<Ended, Refusal> {
     // The clock's modules load first on lines of their own; their modprobe
     // options are dropped like every other module's.
     let listed: Vec<String> = found.rtc.iter().chain(&found.modules).cloned().collect();
-    confirm(&cmdline, &listed)?;
+    let update = update_waiting(root.as_fd())?;
+    confirm(&cmdline, &listed, update)?;
     cancel.checkpoint()?;
     // The operator may have taken a while to answer: ask logind again while
     // the volume is still open.

@@ -169,16 +169,72 @@ pub fn report(results: &[(String, CheckResult)]) -> Result<(), Refusal> {
         }
         if result.is_fail() || result.is_warn() {
             let mark = if result.is_fail() { "refused" } else { "warning" };
-            eprintln!("{name}: {mark}: {}", result.message());
+            eprintln!("{}", plain(&format!("{name}: {mark}: {}", result.message())));
             if let Some(fix) = result.remediation() {
-                eprintln!("{fix}");
+                eprintln!("{}", plain(fix));
             }
         }
     }
     match failed.as_slice() {
         [] => Ok(()),
-        names => Err(Refusal::new("kept-check", format!("refused by {}", names.join(", ")))),
+        names => {
+            Err(Refusal::new("kept-check", plain(&format!("refused by {}", names.join(", ")))))
+        }
     }
+}
+
+/// The words of the kept checks' texts, which are the soft-reboot entry's,
+/// that would name on the decoy's terminal what the entry is for, longest
+/// first, each with the plain word said instead.
+pub const PLAIN: [(&str, &str); 15] = [
+    ("both the outer and the hidden VeraCrypt volume", "both VeraCrypt volumes"),
+    ("a hidden environment", "a system"),
+    ("A database written while", "A database made while"),
+    (", or pass --allow-persistent-decoy to allow the risk for this run", ""),
+    (" Records written before the overlays are mounted may survive on the decoy disk.", ""),
+    ("hidden volume root", "volume"),
+    ("hidden volume", "volume"),
+    ("hidden-volume", "volume"),
+    ("hidden root", "volume"),
+    ("hidden binary", "program"),
+    ("hidden session", "session"),
+    ("hidden storage", "such storage"),
+    ("decoy disk", "system disk"),
+    ("decoy", "system"),
+    ("nails", "this program"),
+];
+
+/// Words no line of the report may hold after [`PLAIN`]'s.
+pub const WITHHELD: [&str; 6] =
+    ["other system", "hidden", "protected", "written", "nails", "decoy"];
+
+/// `text` with [`PLAIN`]'s words, in any case, replaced. A text that still
+/// holds a word of [`WITHHELD`] (a path the operator chose, a word the
+/// table lacks) is not shown: only its first word, the check's name, is.
+pub fn plain(text: &str) -> String {
+    let mut out = text.to_string();
+    for (word, instead) in PLAIN {
+        let mut done = String::new();
+        let mut rest = out.as_str();
+        while let Some(at) = rest.to_ascii_lowercase().find(word) {
+            done.push_str(rest.get(..at).unwrap_or_default());
+            done.push_str(instead);
+            rest = rest.get(at + word.len()..).unwrap_or_default();
+        }
+        done.push_str(rest);
+        out = done;
+    }
+    let lower = out.to_ascii_lowercase();
+    if WITHHELD.iter().any(|word| lower.contains(word)) {
+        let first = out.split(':').next().unwrap_or_default();
+        let first = if WITHHELD.iter().any(|w| first.to_ascii_lowercase().contains(w)) {
+            "check"
+        } else {
+            first
+        };
+        return format!("{first}: details not shown");
+    }
+    out
 }
 
 /// logind's shutdown blockers, by the `busctl` found.

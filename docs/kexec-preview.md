@@ -123,7 +123,9 @@ battery action. The setup has no test cell yet.
 ## How the entry ends
 
 `activate` asks once, closes the volume and puts the volume's keys into the RAM
-disk of the kernel it loads. From there it ends in one of three ways.
+disk of the kernel it loads. When the volume's system has an offline update
+waiting (its `/system-update` link), the question says so first: the update
+installs during that start, and the computer then turns off. From there it ends in one of three ways.
 
 - **A refusal, up to the final load.** `activate` overwrites the RAM disk and
   stops. The running system keeps running, with the volume closed. (Should a
@@ -372,10 +374,13 @@ graphics firmware version.
   dependencies, their `unsafe` code, their code-line budgets, the shapes their
   code may not use, the one NVMe command they send), the pinned refusal
   identifiers of `nails-kexec` and `nails-enter`, and a check of their texts
-  against a list of denied words. That text check covers the string literals of
-  `nails-enter` and `nails-kexec`. The kept checks print the texts of
-  `nails-core`, which go to the operator's terminal only on a refusal or a
-  warning. `nails-core/tests/crate_graph.rs`: the
+  against a list of denied words (among them `nails`, `hidden` and `decoy`).
+  That text check covers the string literals of `nails-enter` and
+  `nails-kexec`, read across lines. The kept checks' texts come from
+  `nails-core`; `activate` prints them with those words replaced by plain ones,
+  and a text that still holds one shows only the check's name. A test of
+  `nails-kexec` holds the replacements to every text of the kept checks'
+  sources. `nails-core/tests/crate_graph.rs`: the
   crates' place in the dependency graph.
 - `nails-fence/tests/kernel_facts.rs`: kernel facts that need root, run by
   CI's `fence-kernel` job.
