@@ -384,3 +384,93 @@ fn a_hidden_session_never_unloads() {
     assert_eq!(model.tool_action(text::KEXEC_CANCEL), None);
     assert!(model.page().question.is_none());
 }
+
+#[test]
+fn an_unload_that_found_no_kernel_says_nothing_shut_down() {
+    let mut model = left_loaded();
+    model.action();
+    assert_eq!(model.answer(true), Some(Ask::KexecCancel));
+    model.apply(answered(
+        Kind::KexecCancel,
+        ended("kexec_cancel", Some(0), &[]),
+    ));
+    let page = model.page();
+    assert_eq!(page.heading, text::KEXEC_NOTHING_LOADED);
+    assert_eq!(page.note, text::KEXEC_NOTHING_LOADED_WHAT);
+    assert!(!page.urgent);
+    // The decoy's page as before: Enter and Check, no Unload.
+    assert_eq!(page.action, Some(text::KEXEC_ENTER));
+    assert_eq!(page.secondary, Some(text::KEXEC_CHECK));
+}
+
+#[test]
+fn when_the_keys_may_be_in_memory_switching_off_is_the_only_instruction() {
+    let mut model = opened();
+    plan_asked(model.action());
+    model.apply(holds(&[]));
+    assert_eq!(model.answer(true), Some(Ask::Apply));
+    model.apply(answered(
+        Kind::Apply,
+        ended(
+            "kexec_apply",
+            Some(1),
+            &[
+                "the guard is gone; the running kernel may hold the volume's keys by now (end)",
+                "the power-off did not happen: EIO; switch this computer off by hand",
+            ],
+        ),
+    ));
+    let page = model.page();
+    assert_eq!(page.heading, text::KEXEC_SWITCH_OFF);
+    assert!(page.urgent);
+    assert_eq!(
+        page.action, None,
+        "Enter offered while the keys may be in memory"
+    );
+    assert_eq!(page.secondary, None);
+    let refusals = rows(&model, text::GROUP_REFUSALS);
+    assert!(
+        refusals.iter().any(|row| row.0 == text::SWITCH_OFF_WORD),
+        "{refusals:?}"
+    );
+    assert!(rows(&model, text::GROUP_KEXEC_LINES).is_empty());
+}
+
+#[test]
+fn a_second_press_before_the_first_answer_asks_for_nothing() {
+    let mut model = opened();
+    plan_asked(model.action());
+    assert_eq!(model.action(), None);
+    assert_eq!(model.secondary(), None);
+}
+
+#[test]
+fn a_hidden_session_never_checks_or_enters() {
+    let mut model = opened().in_hidden_session(true);
+    assert_eq!(model.tool_action(text::KEXEC_ENTER), None);
+    assert_eq!(model.tool_action(text::KEXEC_CHECK), None);
+    assert!(model.page().question.is_none());
+}
+
+#[test]
+fn a_refusal_with_no_line_names_its_exit() {
+    assert_eq!(
+        text::kexec_failed(Some(1)),
+        "nails-kexec ended with code 1."
+    );
+    assert_eq!(
+        text::kexec_failed(None),
+        "nails-kexec was ended by a signal."
+    );
+}
+
+#[test]
+fn an_answer_with_neither_result_nor_reason_claims_nothing() {
+    let mut model = opened();
+    plan_asked(model.secondary());
+    model.apply(answered(
+        Kind::Plan,
+        json!({"schema_version": 2, "command": "kexec_plan", "ok": false}),
+    ));
+    assert_eq!(model.page().note, text::NO_RESULT);
+}
