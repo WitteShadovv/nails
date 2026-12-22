@@ -13,7 +13,7 @@ use nails_enter::drive::SETTINGS;
 use nails_enter::kernel::open_in;
 use nails_fence::sysfs::DevNum;
 use nails_teardown::mountinfo::MountEntry;
-use rustix::fd::BorrowedFd;
+use rustix::fd::{BorrowedFd, OwnedFd};
 use rustix::fs::OFlags;
 use std::fs::File;
 use std::io::{self, Read};
@@ -62,15 +62,30 @@ pub fn of_program(origin: &Path) -> Result<Volume, Refusal> {
     find(&entries, origin, DevNum::from_raw(stat.st_dev))
 }
 
-/// The `nails-init` beside the program at `origin`, read whole.
+/// The `nails-init` beside the program at `origin`, read whole. It must be
+/// a regular file: looked at through O_PATH|O_NOFOLLOW first, so neither a
+/// link (which could lead to the decoy's files) nor a FIFO (which would
+/// block) is opened, then read with O_NOFOLLOW, O_NONBLOCK and O_NOATIME and
+/// looked at again.
 pub fn init_beside(origin: &Path) -> Result<Vec<u8>, Refusal> {
     let path = origin.with_file_name("nails-init");
+    let missing =
+        |e: io::Error| Refusal::new("init-missing", format!("cannot read the init program: {e}"));
+    let regular = |flags: OFlags| -> Result<OwnedFd, Refusal> {
+        let flags = flags | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+        let fd = rustix::fs::open(&path, flags, rustix::fs::Mode::empty())
+            .map_err(|e| missing(e.into()))?;
+        let stat = rustix::fs::fstat(&fd).map_err(|e| missing(e.into()))?;
+        if rustix::fs::FileType::from_raw_mode(stat.st_mode) != rustix::fs::FileType::RegularFile {
+            return Err(Refusal::new("init-missing", "the init program is no regular file"));
+        }
+        Ok(fd)
+    };
+    regular(OFlags::PATH)?;
+    let fd = regular(OFlags::RDONLY | OFlags::NONBLOCK | OFlags::NOATIME)?;
     let mut bytes = Vec::new();
-    let read = File::open(&path).and_then(|mut file| file.read_to_end(&mut bytes));
-    match read {
-        Ok(_) => Ok(bytes),
-        Err(e) => Err(Refusal::new("init-missing", format!("cannot read the init program: {e}"))),
-    }
+    File::from(fd).read_to_end(&mut bytes).map_err(missing)?;
+    Ok(bytes)
 }
 
 /// The text of the volume's settings file; empty when it has none.

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 use super::*;
-use std::os::unix::fs::{FileTypeExt, PermissionsExt, symlink};
+use std::os::unix::fs::{FileTypeExt, MetadataExt, PermissionsExt, symlink};
 use std::path::PathBuf;
 
 /// A volume's top `v` and a directory `outside` beside it, which stands for
@@ -59,7 +59,7 @@ fn a_file_is_written_whole_with_its_mode_and_replaces_only_its_own_name() {
     assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o755);
     top.write("etc", "f", b"x", 0o644).unwrap();
     assert_eq!(std::fs::metadata(root.join("etc/f")).unwrap().permissions().mode() & 0o777, 0o644);
-    assert!(!root.join("usr/local/sbin/p.new").exists());
+    assert_eq!(names(&root.join("usr/local/sbin")), ["p"]);
     // A link at the name is replaced, not written through.
     let target = outside.join("t");
     std::fs::write(&target, b"decoy").unwrap();
@@ -67,26 +67,46 @@ fn a_file_is_written_whole_with_its_mode_and_replaces_only_its_own_name() {
     top.write("etc", "l", b"mine", 0o644).unwrap();
     assert_eq!(std::fs::read(&target).unwrap(), b"decoy");
     assert!(std::fs::symlink_metadata(root.join("etc/l")).unwrap().is_file());
-    // A link at the new name is not written through either.
+    // A link or a file at a name like the new one's is left alone.
     symlink(&target, root.join("etc/m.new")).unwrap();
+    std::fs::write(root.join("etc/.m.new"), b"kept").unwrap();
     top.write("etc", "m", b"mine", 0o644).unwrap();
     assert_eq!(std::fs::read(&target).unwrap(), b"decoy");
+    assert_eq!(std::fs::read(root.join("etc/.m.new")).unwrap(), b"kept");
+    assert!(std::fs::symlink_metadata(root.join("etc/m.new")).unwrap().is_symlink());
     // A link on the way refuses.
     symlink(&outside, root.join("lib")).unwrap();
     assert!(top.write("lib", "x", b"x", 0o644).is_err());
     assert_eq!(std::fs::read_dir(&outside).unwrap().count(), 1);
 }
 
+/// Accepts a link to a system's `etc`, as `init` passes for `etc/static`.
+const OURS: fn(&[u8]) -> bool = store_etc;
+
+/// The names in `dir`, sorted.
+fn names(dir: &Path) -> Vec<String> {
+    let mut names: Vec<String> = std::fs::read_dir(dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    names.sort();
+    names
+}
+
 #[test]
-fn a_link_replaces_only_a_link() {
+fn a_link_replaces_only_a_link_of_ours() {
     let (_dir, root, outside, top) = volume();
-    top.put_link("etc", "static", "/nix/store/a-x/etc").unwrap();
+    top.put_link("etc", "static", "/nix/store/a-x/etc", OURS).unwrap();
     let link = root.join("etc/static");
     assert_eq!(std::fs::read_link(&link).unwrap(), Path::new("/nix/store/a-x/etc"));
-    top.put_link("etc", "static", "/nix/store/b-x/etc").unwrap();
+    top.put_link("etc", "static", "/nix/store/b-x/etc", OURS).unwrap();
     assert_eq!(std::fs::read_link(&link).unwrap(), Path::new("/nix/store/b-x/etc"));
-    assert!(!root.join("etc/static.new").exists());
-    let shapes: [Shape; 3] = [
+    // An equal link is left as it is.
+    let before = std::fs::symlink_metadata(&link).unwrap().ino();
+    top.put_link("etc", "static", "/nix/store/b-x/etc", OURS).unwrap();
+    assert_eq!(std::fs::symlink_metadata(&link).unwrap().ino(), before);
+    assert_eq!(names(&root.join("etc")), ["static"]);
+    let shapes: [Shape; 6] = [
         (
             "a file",
             |p| std::fs::write(p, b"mine").unwrap(),
@@ -97,19 +117,113 @@ fn a_link_replaces_only_a_link() {
             |p| std::fs::create_dir(p).unwrap(),
             |p| std::fs::symlink_metadata(p).unwrap().is_dir(),
         ),
+        (
+            "a link elsewhere",
+            |p| symlink("/home/op/notes", p).unwrap(),
+            |p| std::fs::read_link(p).unwrap() == Path::new("/home/op/notes"),
+        ),
+        (
+            "a relative link",
+            |p| symlink("../somewhere", p).unwrap(),
+            |p| std::fs::read_link(p).unwrap() == Path::new("../somewhere"),
+        ),
+        (
+            "a link below a store path",
+            |p| symlink("/nix/store/a-x/etc/x", p).unwrap(),
+            |p| std::fs::read_link(p).unwrap() == Path::new("/nix/store/a-x/etc/x"),
+        ),
         ("a FIFO", fifo, |p| std::fs::symlink_metadata(p).unwrap().file_type().is_fifo()),
     ];
     for (what, make, intact) in shapes {
         let name = what.replace(' ', "-");
         let path = root.join("etc").join(&name);
         make(&path);
-        assert!(top.put_link("etc", &name, "/x").is_err(), "{what}");
+        assert!(top.put_link("etc", &name, "/nix/store/c-x/etc", OURS).is_err(), "{what}");
         assert!(intact(&path), "{what} was changed");
-        assert!(!root.join("etc").join(format!("{name}.new")).exists(), "{what}");
     }
+    // A file at a name like a new one's is never removed.
+    std::fs::write(root.join("etc/static.new"), b"mine").unwrap();
+    top.put_link("etc", "static", "/nix/store/d-x/etc", OURS).unwrap();
+    assert_eq!(std::fs::read(root.join("etc/static.new")).unwrap(), b"mine");
+    let left: Vec<String> =
+        names(&root.join("etc")).into_iter().filter(|n| n.starts_with('.')).collect();
+    assert!(left.is_empty(), "{left:?}");
     symlink(&outside, root.join("run")).unwrap();
-    assert!(top.put_link("run", "l", "/x").is_err());
+    assert!(top.put_link("run", "l", "/x", OURS).is_err());
     assert!(empty(&outside));
+}
+
+#[test]
+fn only_a_system_etc_in_the_store_is_ours() {
+    for text in ["/nix/store/abc-nixos-system-x/etc", "/nix/store/abc-etc/etc"] {
+        assert!(store_etc(text.as_bytes()), "{text}");
+    }
+    for text in [
+        "/nix/store//etc",
+        "/nix/store/../etc",
+        "/nix/store/./etc",
+        "/nix/store/a/b/etc",
+        "/nix/store/a/etc/",
+        "/nix/store/a/etcx",
+        "nix/store/a/etc",
+        "/home/op/notes",
+        "",
+    ] {
+        assert!(!store_etc(text.as_bytes()), "{text}");
+    }
+}
+
+/// A thread moves a file of its own onto the name and takes the name back,
+/// over and over, while the link is put there: the file is never lost.
+#[test]
+fn a_file_moved_onto_the_name_meanwhile_is_never_lost() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let (_dir, root, _outside, top) = volume();
+    let etc = root.join("etc");
+    top.put_link("etc", "static", "/nix/store/a-x/etc", OURS).unwrap();
+    let done = Arc::new(AtomicBool::new(false));
+    let racer = {
+        let (etc, done) = (etc.clone(), Arc::clone(&done));
+        std::thread::spawn(move || {
+            let mut lost = Vec::new();
+            let mut rounds = 0u32;
+            while !done.load(Ordering::SeqCst) {
+                rounds += 1;
+                let mine = etc.join(format!("f{rounds}"));
+                std::fs::write(&mine, rounds.to_string()).unwrap();
+                if std::fs::rename(&mine, etc.join("static")).is_err() {
+                    continue;
+                }
+                let back = etc.join(format!("b{rounds}"));
+                if std::fs::rename(etc.join("static"), &back).is_err() {
+                    // The name is gone: the file must lie somewhere in etc.
+                }
+                // Names come and go while this looks: a link put_link
+                // removes is no file of this thread's.
+                let found = std::fs::read_dir(&etc).unwrap().flatten().any(|entry| {
+                    let path = entry.path();
+                    std::fs::symlink_metadata(&path).is_ok_and(|meta| meta.is_file())
+                        && std::fs::read_to_string(&path).is_ok_and(|t| t == rounds.to_string())
+                });
+                if !found {
+                    lost.push(rounds);
+                }
+            }
+            (rounds, lost)
+        })
+    };
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    let mut n = 0u32;
+    while std::time::Instant::now() < until {
+        n += 1;
+        let target = format!("/nix/store/{n}-x/etc");
+        let _either = top.put_link("etc", "static", &target, OURS);
+    }
+    done.store(true, Ordering::SeqCst);
+    let (rounds, lost) = racer.join().unwrap();
+    assert!(rounds > 10, "{rounds}");
+    assert!(lost.is_empty(), "lost {} of {rounds}: {lost:?}", lost.len());
 }
 
 #[test]
@@ -177,4 +291,24 @@ fn a_path_is_resolved_beneath_the_top_through_no_link() {
     std::fs::write(root.join("f"), b"").unwrap();
     assert!(top.dir("f/x").is_err());
     assert!(Top::open(&root.join("f")).is_err());
+}
+
+/// Directories are held by O_PATH: a directory this user may enter and
+/// write but not list still takes a new one.
+#[test]
+fn a_directory_without_read_permission_is_still_made_into() {
+    if rustix::process::geteuid().is_root() {
+        return;
+    }
+    let (_dir, root, _outside, top) = volume();
+    std::fs::create_dir(root.join("a")).unwrap();
+    let no_read = std::fs::Permissions::from_mode(0o311);
+    std::fs::set_permissions(root.join("a"), no_read.clone()).unwrap();
+    std::fs::set_permissions(&root, no_read).unwrap();
+    let made = top.dir("a/b").map(drop);
+    let open = std::fs::Permissions::from_mode(0o755);
+    std::fs::set_permissions(&root, open.clone()).unwrap();
+    std::fs::set_permissions(root.join("a"), open).unwrap();
+    made.unwrap();
+    assert!(root.join("a/b").is_dir());
 }

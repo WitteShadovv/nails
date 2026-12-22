@@ -109,7 +109,14 @@ command line would land in the decoy's journal.
   which the kernel checks as it opens the path. A `--config` file anywhere
   else, the decoy's included, a link at the file or on the way to it, a file
   with a second name (a hard link), and a filesystem mounted inside the volume
-  are refused (exit 4), and nothing is read or written.
+  are refused (exit 4), and nothing is read or written. A `nails` kept in a
+  folder of its volume (as when the volume also holds the
+  [kexec preview](kexec-preview.md#sharing-a-volume-with-the-engine)) is
+  refused as a folder, unless the configuration beside it, read through the
+  volume's mount, names that volume's mount point as `hidden_volume_root`:
+  then the volume is judged and the file written, and an edit that would move
+  that key elsewhere is refused (exit 2), since `config set` could no longer
+  reach the file. Set the key by hand inside a hidden session the first time.
 - While a hidden session runs, while an activation is entering one and
   while an interrupted entry is left behind, `hidden_volume_root` and
   `state_file_path` point only where the session recorded them when it began

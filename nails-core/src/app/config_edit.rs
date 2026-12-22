@@ -10,7 +10,11 @@
 //!
 //! - a volume the attach gate refuses ([`HiddenRoot::assess`]): the directory
 //!   the running `nails` lies in must be a volume of its own, and in a hidden
-//!   session the volume the session entered with;
+//!   session the volume the session entered with. A `nails` in a folder of a
+//!   volume the gate takes is admitted for that volume only when the file,
+//!   read through that volume's mount, names its mount point as the hidden
+//!   volume root, and an edit may not move that key away
+//!   ([`admit_engine`]);
 //! - a volume without a NAILS layout: neither its state file nor its
 //!   configuration is there;
 //! - a file anywhere but beneath that directory: a `--config` path elsewhere,
@@ -70,6 +74,17 @@ pub enum Failure {
     Usage(String),
     /// The attach gate refused the volume the engine runs from.
     Refused(Box<Refusal>),
+    /// nails lies in a folder of a volume the attach gate takes, and the
+    /// configuration does not name that volume's mount point as the hidden
+    /// volume root.
+    InFolder {
+        /// The gate's refusal of the folder: a folder on that mount.
+        refusal: Box<Refusal>,
+        /// The configuration file.
+        config: PathBuf,
+        /// The root the file names, if it names one.
+        named: Option<PathBuf>,
+    },
     /// The file is not a plain file on the volume the engine runs from.
     OffVolume(String),
     /// The volume holds neither a state file nor a configuration.
@@ -97,7 +112,7 @@ impl Failure {
     pub fn code(&self) -> &'static str {
         match self {
             Failure::Usage(_) => "usage",
-            Failure::Refused(refusal) => refusal.code(),
+            Failure::Refused(refusal) | Failure::InFolder { refusal, .. } => refusal.code(),
             Failure::OffVolume(_) => "config_off_volume",
             Failure::NoLayout(_) => "no_layout",
             Failure::SessionPaths(_) => "session_paths",
@@ -114,6 +129,7 @@ impl Failure {
         match self {
             Failure::Usage(_) => ExitStatus::Usage,
             Failure::Refused(_)
+            | Failure::InFolder { .. }
             | Failure::OffVolume(_)
             | Failure::NoLayout(_)
             | Failure::SessionPaths(_) => ExitStatus::PreflightRefused,
@@ -146,6 +162,29 @@ impl Failure {
         match self {
             Failure::Usage(message) => message.clone(),
             Failure::Refused(refusal) => refusal.message(),
+            Failure::InFolder {
+                refusal,
+                config,
+                named,
+            } => {
+                let mount = match &refusal.kind {
+                    crate::hidden_root::RefusalKind::NotAMountPoint { mount_point } => {
+                        mount_point.display().to_string()
+                    }
+                    _ => "its volume".to_string(),
+                };
+                let names = match named {
+                    Some(named) => format!("names {} as hidden_volume_root", named.display()),
+                    None => "names no hidden_volume_root".to_string(),
+                };
+                format!(
+                    "nails lies in {}, a folder of the volume mounted at {mount}, and {} {names}. \
+                     To change settings from there, set hidden_volume_root to {mount} in that \
+                     file, by hand inside a hidden session. Nothing was written.",
+                    refusal.root.display(),
+                    config.display()
+                )
+            }
             Failure::OffVolume(reason) => format!(
                 "{reason}: a setting is written only to the configuration beside nails on its \
                  volume. Nothing was written."
@@ -196,6 +235,9 @@ pub(crate) struct Target {
     /// The hidden session on this machine, if one runs, is entering or was
     /// left behind.
     session: Option<Session>,
+    /// Admitted for the root the file names, the mount point of the volume
+    /// nails lies in a folder of: an edit must keep that root.
+    named_root: bool,
 }
 
 impl Target {
@@ -249,14 +291,86 @@ pub(crate) trait Gate {
 }
 
 /// The gate of a running engine: the volume of the directory the running
-/// `nails` lies in, as the attach gate judges it.
+/// `nails` lies in, as the attach gate judges it, or the volume that
+/// directory is a folder of, when the file names its mount point as the
+/// hidden volume root ([`admit_engine`]).
 struct EngineGate;
 
 impl Gate for EngineGate {
     fn admit(&self, path: &Path) -> Result<Target, Failure> {
-        let root = engine_root()?;
-        admit(&RealFilesystem, &Paths::system(), &root, path)
+        let folder = engine_root()?;
+        admit_engine(&RealFilesystem, &Paths::system(), &folder, path)
     }
+}
+
+/// [`EngineGate`]'s judgement for an engine in `folder`. The folder is
+/// judged first, as the volume's root by default. Only when the gate finds
+/// it a folder of a volume it takes is the file read, through that volume's
+/// mount, and the volume admitted when the file names its mount point as the
+/// root. Any other refusal stands as it is.
+pub(crate) fn admit_engine<F: Filesystem>(
+    fs: &F,
+    paths: &Paths,
+    folder: &Path,
+    path: &Path,
+) -> Result<Target, Failure> {
+    let refusal = match admit(fs, paths, folder, path) {
+        Err(Failure::Refused(refusal)) => refusal,
+        other => return other,
+    };
+    let crate::hidden_root::RefusalKind::NotAMountPoint { mount_point } = &refusal.kind else {
+        return Err(Failure::Refused(refusal));
+    };
+    let mount_point = mount_point.clone();
+    match HiddenRoot::assess(fs, &mount_point) {
+        Ok(Assessment::Attached | Assessment::Warned(_)) => {}
+        Ok(Assessment::Refused(_)) | Err(_) => return Err(Failure::Refused(refusal)),
+    }
+    match root_named_in(fs, &mount_point, path)? {
+        Some(named) if named == mount_point => {
+            let mut target = admit(fs, paths, &mount_point, path)?;
+            target.named_root = true;
+            Ok(target)
+        }
+        named => Err(Failure::InFolder {
+            refusal,
+            config: path.to_path_buf(),
+            named,
+        }),
+    }
+}
+
+/// The hidden volume root the configuration at `path` names, read through the
+/// mount at `mount_point` the gate took: `None` when the file is missing or
+/// names none. A file nails does not accept is refused in the loader's words.
+fn root_named_in<F: Filesystem>(
+    fs: &F,
+    mount_point: &Path,
+    path: &Path,
+) -> Result<Option<PathBuf>, Failure> {
+    let (dir, name) = beneath(mount_point, path)?;
+    let table = fs.mount_table().map_err(Failure::Read)?;
+    let mount_id =
+        top_mount_at(&table, mount_point).and_then(|mount| u64::try_from(mount.mount_id).ok());
+    let pinned =
+        PinnedDir::open(mount_point, &dir, mount_id).map_err(pin_failure(Failure::Read))?;
+    let Some(file) = pinned
+        .read(&name, MAX_FILE_BYTES)
+        .map_err(pin_failure(Failure::Read))?
+    else {
+        return Ok(None);
+    };
+    let text = std::str::from_utf8(&file.bytes).map_err(|_| {
+        Failure::Invalid(NailsError::ConfigError(format!(
+            "invalid config {}: not UTF-8 text",
+            path.display()
+        )))
+    })?;
+    let loaded = LoadedConfig::parse(path, text).map_err(Failure::Invalid)?;
+    Ok(
+        (loaded.source("hidden_volume_root") == crate::ValueSource::File)
+            .then_some(loaded.config.hidden_volume_root),
+    )
 }
 
 /// The directory the running `nails` lies in, its links resolved.
@@ -312,6 +426,7 @@ pub(crate) fn admit<F: Filesystem>(
         name,
         mount_id,
         session: Session::of(&view, paths),
+        named_root: false,
     })
 }
 
@@ -568,6 +683,15 @@ fn plan_in(
     };
     let edited = edit::apply(text, edits).map_err(|error| edit_failure(&path, text, error))?;
     let checked = LoadedConfig::parse(&path, &edited.text).map_err(Failure::Invalid)?;
+    if target.named_root && checked.config.hidden_volume_root != target.root {
+        return Err(Failure::Usage(format!(
+            "nails lies in a folder of the volume mounted at {}, which the file names as \
+             hidden_volume_root; after this edit config set could no longer change the file. \
+             Change that key by hand inside a hidden session if you mean it. Nothing was \
+             written.",
+            target.root.display()
+        )));
+    }
     if let Some(session) = &target.session {
         session_paths(
             &path,

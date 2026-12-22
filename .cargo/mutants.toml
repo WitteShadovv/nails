@@ -60,6 +60,15 @@ exclude_re = [
     # same flags.
     'nails-kexec/src/volume_files\.rs:\d+:\d+: replace \| with \^ in (beneath|Top::open|Top::dir|Top::write|Top::touch)$',
 
+    # root_set_in opens the configuration with `NOFOLLOW | NONBLOCK`, two
+    # distinct bits, so `^` in place of the `|` passes the same flags.
+    'nails-core/src/app/config_edit\.rs:\d+:\d+: replace \| with \^ in root_set_in$',
+
+    # root_set_in reads only a regular file. Without that check a directory
+    # fails the read, and a FIFO (opened non-blocking) or a device gives no
+    # configuration that sets a root: each still answers None.
+    'nails-core/src/app/config_edit\.rs:\d+:\d+: replace match guard meta\.is_file\(\) with true in root_set_in$',
+
     # same_mount looks both paths up with `SYMLINK_NOFOLLOW | NO_AUTOMOUNT`,
     # two distinct bits, so `^` in place of the `|` passes the same flags.
     'nails-session/src/session/kernel_modules/read\.rs:\d+:\d+: replace \| with \^ in same_mount$',
