@@ -514,6 +514,14 @@ ALLOWED = {
 }
 
 
+#: The private /var/tmp of systemd-timedated, which systemd removes when the
+#: service exits idle (cloud-init started it at boot). Its removal also
+#: changes /var/tmp's own times.
+IDLE_EXIT = re.compile(
+    r"^/var/tmp/systemd-private-[0-9a-f]+-systemd-timedated\.service-"
+)
+
+
 def snapshot(text: str) -> dict[str, str]:
     """A snapshot's entries: each path and its two times."""
     out: dict[str, str] = {}
@@ -534,7 +542,10 @@ def setup_verdict(paths: set[str]) -> list[str]:
     """The setup window: no file of the decoy changes while init --clone
     runs but those [`ALLOWED`] names, which the cell's own logins and the
     decoy's clock service write."""
-    left = sorted(path for path in paths if path not in ALLOWED)
+    idle = {path for path in paths if IDLE_EXIT.match(path)}
+    if idle:
+        idle.add("/var/tmp")
+    left = sorted(path for path in paths if path not in ALLOWED and path not in idle)
     if left:
         return [f"init --clone changed on the decoy: {', '.join(left[:20])}"]
     return []
