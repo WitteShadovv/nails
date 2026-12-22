@@ -47,6 +47,10 @@
 //!      wipes nothing.
 //! - `activate --cancel` powers the machine off when a kernel is loaded,
 //!   after unloading it: one left by an entry that stopped holds the keys.
+//! - `check` runs `activate`'s checks before the close and enters nothing:
+//!   each result is printed with its identifier, its text and, for a
+//!   refusal, what to do ([`readiness`]). It exits 0 only when every check
+//!   passed.
 //! - `deactivate` asks systemd to power off; `emergency` powers off at once
 //!   after a sync bounded to about a second ([`power`]).
 //! - `init` installs the system of a NixOS configuration onto the volume,
@@ -79,6 +83,7 @@ pub mod guard;
 pub mod init_nixos;
 pub mod journal;
 pub mod power;
+pub mod readiness;
 pub mod selinux;
 pub mod volume;
 pub mod words;

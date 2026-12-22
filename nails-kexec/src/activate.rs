@@ -9,7 +9,7 @@ use crate::checks::{self, Facts};
 use crate::finish::{self, Ended, Machine};
 use crate::words::{self, MODPROBE_DIRS, SYSCTL_DIRS, SYSTEM_CONF_DIRS};
 use crate::{Cancel, Refusal, firmware, guard, journal, volume};
-use nails_core::preflight::InspectedShell;
+use nails_core::preflight::{CheckResult, InspectedShell};
 use nails_core::{RealFilesystem, RuntimeEnv, TargetUser};
 use nails_enter::guard::Seen;
 use nails_enter::modules::{self, Found, Index};
@@ -76,7 +76,7 @@ pub fn check_hook(
 /// detached copy of its mounts, each `noatime` (no access time changes, a
 /// separate `/boot` read but an automount never triggered), and that copy,
 /// which its modules are read through too.
-fn running_kernel(wanted: Option<&str>) -> Result<(kernel::Kernel, File), Refusal> {
+pub(crate) fn running_kernel(wanted: Option<&str>) -> Result<(kernel::Kernel, File), Refusal> {
     let view = nails_teardown::noatime::quiet_copy(Path::new("/")).ok_or_else(|| {
         Refusal::new(
             "kernel-lockdown",
@@ -128,7 +128,7 @@ pub fn pick(
 }
 
 /// Whether securityfs is mounted at `/sys/kernel/security`.
-fn securityfs() -> bool {
+pub(crate) fn securityfs() -> bool {
     securityfs_at(Path::new("/sys/kernel/security"))
 }
 
@@ -140,7 +140,7 @@ pub fn securityfs_at(path: &Path) -> bool {
 }
 
 /// A file's text, `None` when it does not exist.
-fn read_opt(path: &str) -> Result<Option<String>, Refusal> {
+pub(crate) fn read_opt(path: &str) -> Result<Option<String>, Refusal> {
     match std::fs::read_to_string(path) {
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
         Err(e) => Err(Refusal::new("unreadable", format!("cannot read {path}: {e}"))),
@@ -148,12 +148,12 @@ fn read_opt(path: &str) -> Result<Option<String>, Refusal> {
     }
 }
 
-fn read(path: &str) -> Result<String, Refusal> {
+pub(crate) fn read(path: &str) -> Result<String, Refusal> {
     let missing = || Refusal::new("unreadable", format!("cannot read {path}: it does not exist"));
     read_opt(path)?.ok_or_else(missing)
 }
 
-fn unreadable(what: &str) -> impl Fn(io::Error) -> Refusal + '_ {
+pub(crate) fn unreadable(what: &str) -> impl Fn(io::Error) -> Refusal + '_ {
     move |e| Refusal::new("unreadable", format!("cannot read {what}: {e}"))
 }
 
@@ -175,6 +175,14 @@ fn login_of(cgroup: &str, busctl: Option<&Path>) -> Option<checks::Login> {
 
 /// The kept checks, the kexec facts and where the entry runs.
 fn check(root: &Path) -> Result<(), Refusal> {
+    checks::report(&kept(root)?)?;
+    let refused = judged()?;
+    refused.iter().for_each(|refusal| say(&refusal.to_string()));
+    refused.into_iter().next().map_or(Ok(()), Err)
+}
+
+/// The kept checks' results for the volume at `root`, each by its name.
+pub(crate) fn kept(root: &Path) -> Result<Vec<(String, CheckResult)>, Refusal> {
     let platform = nails_core::platform::detect_platform(&RealFilesystem);
     let platform =
         platform.map_err(|e| Refusal::new("platform", format!("cannot tell this system: {e}")))?;
@@ -182,7 +190,12 @@ fn check(root: &Path) -> Result<(), Refusal> {
     let shell = InspectedShell::typed(operator.as_ref())
         .or_else(|| operator.as_ref().map(InspectedShell::login));
     let registry = checks::registry(root, platform.config_layer().is_some(), shell);
-    checks::report(&registry.run_all_detailed(&RealFilesystem).0)?;
+    Ok(registry.run_all_detailed(&RealFilesystem).0)
+}
+
+/// Every refusal the kexec facts and the unit the entry runs in give: none
+/// when it may go on. A fact that does not read refuses on its own.
+pub(crate) fn judged() -> Result<Vec<Refusal>, Refusal> {
     let cmdline = read("/proc/cmdline")?;
     let load_disabled = read("/proc/sys/kernel/kexec_load_disabled")?;
     let mut sysctl = Vec::new();
@@ -210,8 +223,7 @@ fn check(root: &Path) -> Result<(), Refusal> {
     let cgroup = read("/proc/self/cgroup")?;
     let login = login_of(&cgroup, tools::find(None, "busctl").as_deref());
     refused.extend(checks::judge_unit(&cgroup, login.as_ref()));
-    refused.iter().for_each(|refusal| say(&refusal.to_string()));
-    refused.into_iter().next().map_or(Ok(()), Err)
+    Ok(refused)
 }
 
 /// What stands in the way of logind's reboot that can be known before it
@@ -244,7 +256,7 @@ pub fn ready_from(
 
 /// [`ready_from`], asked of logind (`busctl`) and systemd (`systemctl`) now,
 /// with systemd's own state first, as the guard looks.
-fn ready(busctl: &Path, systemctl: Option<&Path>) -> Result<(), Refusal> {
+pub(crate) fn ready(busctl: &Path, systemctl: Option<&Path>) -> Result<(), Refusal> {
     let state = || {
         let args = ["is-system-running"];
         tools::run_output_any_status(systemctl?, &args, tools::TOOL_BUDGET)
@@ -304,13 +316,18 @@ fn mute_crashes() -> Result<(), Refusal> {
     }
     let systemctl = tools::find(None, "systemctl")
         .ok_or_else(|| Refusal::new("crash-reporter", "no systemctl"))?;
-    reporters(&systemctl, "/proc/sys/kernel/dmesg_restrict")
+    reporters(&systemctl, "/proc/sys/kernel/dmesg_restrict", true).map(drop)
 }
 
 /// The crash reporters, by `systemctl`: apport refuses, kerneloops refuses
 /// unless the file `dmesg_restrict` keeps the kernel log from other users,
-/// and abrt is stopped or refuses.
-fn reporters(systemctl: &Path, dmesg_restrict: &str) -> Result<(), Refusal> {
+/// and abrt is stopped or refuses. Without `stop` (the readiness report)
+/// a running abrt is left as it is and named in the note this answers.
+pub(crate) fn reporters(
+    systemctl: &Path,
+    dmesg_restrict: &str,
+    stop: bool,
+) -> Result<Option<&'static str>, Refusal> {
     let refused = |text: &str| Refusal::new("crash-reporter", text);
     if checks::active(systemctl, "apport.service") {
         return Err(refused(
@@ -323,6 +340,9 @@ fn reporters(systemctl: &Path, dmesg_restrict: &str) -> Result<(), Refusal> {
     }
     for unit in ["abrtd.service", "abrt-oops.service"] {
         if checks::active(systemctl, unit) {
+            if !stop {
+                return Ok(Some(ABRT_NOTE));
+            }
             let stopped =
                 tools::run(systemctl, &["stop", unit], tools::TOOL_BUDGET) == Outcome::Done;
             if !stopped || checks::active(systemctl, unit) {
@@ -330,8 +350,11 @@ fn reporters(systemctl: &Path, dmesg_restrict: &str) -> Result<(), Refusal> {
             }
         }
     }
-    Ok(())
+    Ok(None)
 }
+
+/// What the readiness report says of a running abrt, which `activate` stops.
+pub const ABRT_NOTE: &str = "abrt runs; the entry stops it, and refuses if it does not stop";
 
 /// `cryptsetup refresh --disable-keyring -- <name>` by `cryptsetup`, and
 /// whether it may ask for a passphrase. It reads one from `input` (this
@@ -380,7 +403,11 @@ fn refresh_keyring(name: &str) -> io::Result<bool> {
 
 /// Refuse a drive that keeps the event log unless the volume's settings
 /// accept it, and an NVMe drive beside another.
-fn check_drive(sys: &Sysfs, disk: nails_fence::sysfs::DevNum, root: &File) -> Result<(), Refusal> {
+pub(crate) fn check_drive(
+    sys: &Sysfs,
+    disk: nails_fence::sysfs::DevNum,
+    root: &File,
+) -> Result<(), Refusal> {
     let refused = |text: String| Refusal::new("drive", text);
     let controller = drive::controller(sys, disk)
         .map_err(|e| refused(format!("cannot tell the disk's drive: {e}")))?;
@@ -417,19 +444,19 @@ pub fn storage(names: &[String]) -> &'static str {
 /// The modules: the configuration's `rtcmodule`, `module` and `provider`
 /// paths in the RAM disk, the denied names without a provider, and the
 /// files with their places in the RAM disk.
-struct Modules {
-    rtc: Vec<String>,
-    modules: Vec<String>,
-    providers: Vec<String>,
-    noproviders: Vec<String>,
-    files: Vec<(String, Vec<u8>)>,
+pub(crate) struct Modules {
+    pub(crate) rtc: Vec<String>,
+    pub(crate) modules: Vec<String>,
+    pub(crate) providers: Vec<String>,
+    pub(crate) noproviders: Vec<String>,
+    pub(crate) files: Vec<(String, Vec<u8>)>,
 }
 
 /// Resolve the modules the session needs in the kernel's tree: first the
 /// hardware clock's driver, which nails-init loads before any other module
 /// to read the clock, and which the volume's kernel must have; then the
 /// rest, without the clock's.
-fn resolve(
+pub(crate) fn resolve(
     root: &File,
     sys: &Sysfs,
     k: &kernel::Kernel,
@@ -562,14 +589,23 @@ fn vmd_bound(driver: &Path) -> Result<bool, Refusal> {
     Ok(false)
 }
 
-/// List what the next start does not carry, and ask the operator.
-fn confirm(cmdline: &str, modules: &[String]) -> Result<(), Refusal> {
+/// The start settings of this system the next start does not carry: the
+/// command line's words `cmdline` drops and the modprobe options of
+/// `modules`.
+pub(crate) fn dropped(cmdline: &str, modules: &[String]) -> Result<Vec<String>, Refusal> {
     let options = words::options_in(&MODPROBE_DIRS, &words::module_names(modules))
         .map_err(unreadable("the modprobe settings"))?;
-    let dropped = words::dropped_words(cmdline);
-    if !dropped.is_empty() || !options.is_empty() {
+    let mut dropped = words::dropped_words(cmdline);
+    dropped.extend(options);
+    Ok(dropped)
+}
+
+/// List what the next start does not carry, and ask the operator.
+fn confirm(cmdline: &str, modules: &[String]) -> Result<(), Refusal> {
+    let dropped = dropped(cmdline, modules)?;
+    if !dropped.is_empty() {
         say("The next start does not carry these start settings of this system:");
-        dropped.iter().chain(&options).for_each(|setting| say(&format!("  {setting}")));
+        dropped.iter().for_each(|setting| say(&format!("  {setting}")));
     }
     say("This system shuts down now and the volume closes. Type yes to go on:");
     let mut answer = String::new();

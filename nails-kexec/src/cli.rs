@@ -6,6 +6,7 @@
 //! ```text
 //! activate [--kernel <release>]
 //! activate --cancel
+//! check
 //! deactivate
 //! emergency
 //! status
@@ -23,6 +24,8 @@ pub enum Verb {
     Activate { kernel: Option<String> },
     /// Unload a kernel left loaded, and power off: it may hold the keys.
     Cancel,
+    /// The readiness report: `activate`'s checks, without entering.
+    Check,
     /// Power off through systemd.
     Deactivate,
     /// Power off at once.
@@ -37,7 +40,7 @@ pub enum Verb {
 }
 
 /// The usage line.
-pub const USAGE: &str = "usage: activate [--kernel <release>] | activate --cancel | deactivate | emergency | status | init <flake directory>#<configuration>";
+pub const USAGE: &str = "usage: activate [--kernel <release>] | activate --cancel | check | deactivate | emergency | status | init <flake directory>#<configuration>";
 
 /// The verb the arguments after the program's name ask for, `None` for
 /// any other line.
@@ -49,6 +52,7 @@ pub fn parse(args: &[OsString]) -> Option<Verb> {
             Some(Verb::Activate { kernel: Some((*release).to_string()) })
         }
         ["activate", "--cancel"] => Some(Verb::Cancel),
+        ["check"] => Some(Verb::Check),
         ["deactivate"] => Some(Verb::Deactivate),
         ["emergency"] => Some(Verb::Emergency),
         ["guard"] => Some(Verb::Guard),
