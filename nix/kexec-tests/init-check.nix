@@ -103,6 +103,14 @@ let
       config.systemd.services.nails-endings.serviceConfig.ExecStart = lib.mkOverride 0 "/bin/true";
       expected = "systemd.services.nails-endings\nend\n";
     };
+    endings-stop = {
+      config.systemd.services.nails-endings.unitConfig.SuccessAction = lib.mkOverride 0 "none";
+      expected = "systemd.services.nails-endings\nend\n";
+    };
+    endings-dependencies = {
+      config.systemd.services.nails-endings.unitConfig.DefaultDependencies = lib.mkOverride 0 true;
+      expected = "systemd.services.nails-endings\nend\n";
+    };
     hook-target = {
       config.systemd.shutdown.nails-power-off = lib.mkOverride 0 "/bin/true";
       expected = "systemd.shutdown\nend\n";

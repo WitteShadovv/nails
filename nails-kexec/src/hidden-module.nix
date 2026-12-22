@@ -58,13 +58,21 @@
     # The session's quick endings: `nails-kexec listen` powers off on the
     # chord (Ctrl+Alt+Backspace twice within two seconds) or a lid's close,
     # and on any error of its own. It writes nothing and prints nothing. A
-    # listener that ends or does not start at all powers off too: it ends
-    # only after a power-off that returned. A stop at shutdown is no failure.
+    # listener that ends in any way, a failure, a start that did not happen,
+    # a `kill` or a `systemctl stop` alike, powers off (FailureAction and
+    # SuccessAction). It has no default dependencies, so an orderly shutdown
+    # (logind's own power-off on the same lid's close among them) never stops
+    # it: its power-off and the sync before it go on to the end, and the chord
+    # still works while a shutdown hangs.
     services.nails-endings = {
       enable = lib.mkForce true;
       description = "Power off on the chord or a lid's close";
       wantedBy = lib.mkForce [ "multi-user.target" ];
-      unitConfig.FailureAction = lib.mkForce "poweroff-force";
+      unitConfig = {
+        DefaultDependencies = lib.mkForce false;
+        FailureAction = lib.mkForce "poweroff-force";
+        SuccessAction = lib.mkForce "poweroff-force";
+      };
       serviceConfig = {
         ExecStart = lib.mkForce "/usr/local/sbin/nails-kexec listen";
         Restart = lib.mkForce "no";

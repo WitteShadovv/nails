@@ -308,7 +308,10 @@ after a sync of at most a second, on:
 It reads the kernel's input devices, masked in the kernel to those five keys
 and the lid switch, so it sees no other key and works under any desktop. It
 fails closed: any error but a device that went away powers off, and so does
-the unit's own failure. It writes nothing.
+any end of the unit, a failure, a `kill` or a `systemctl stop` alike. The unit
+has no default dependencies, so an orderly shutdown never stops it: when logind
+powers off on the same lid's close, the listener's own power-off still goes on.
+It writes nothing.
 
 The card to keep: "the chord. If the screen is not dark within 3 seconds, hold
 the power button." Holding the power button leaves the firmware's own record of
