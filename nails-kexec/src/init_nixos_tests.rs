@@ -213,6 +213,124 @@ fn install_from_the_installed_copy_keeps_it() {
     assert_eq!(std::fs::read(sbin.join("nails-init")).unwrap(), b"init program");
 }
 
+/// A volume with this program beside it, and `<volume>/nails` made by `make`.
+fn taken(make: fn(&Path)) -> (tempfile::TempDir, PathBuf, PathBuf) {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("v");
+    std::fs::create_dir(&root).unwrap();
+    let origin = dir.path().join("nails-kexec");
+    std::fs::write(&origin, b"kexec program").unwrap();
+    make(&root.join(LINK));
+    (dir, root, origin)
+}
+
+/// A thing at `<volume>/nails`: its name, how to make it, and whether it is
+/// still there unchanged.
+type Shape = (&'static str, fn(&Path), fn(&Path) -> bool);
+
+/// Each thing but init's own link at `<volume>/nails`.
+fn shapes() -> Vec<Shape> {
+    use std::os::unix::fs::FileTypeExt;
+    vec![
+        (
+            "the engine",
+            |p| std::fs::write(p, b"engine").unwrap(),
+            |p| std::fs::read(p).unwrap() == b"engine",
+        ),
+        (
+            "a directory",
+            |p| std::fs::create_dir(p).unwrap(),
+            |p| std::fs::symlink_metadata(p).unwrap().is_dir(),
+        ),
+        (
+            "a FIFO",
+            |p| {
+                let fifo = rustix::fs::FileType::Fifo;
+                let mode = rustix::fs::Mode::from(0o600);
+                rustix::fs::mknodat(rustix::fs::CWD, p, fifo, mode, 0).unwrap();
+            },
+            |p| std::fs::symlink_metadata(p).unwrap().file_type().is_fifo(),
+        ),
+        (
+            "a link elsewhere",
+            |p| std::os::unix::fs::symlink("engine/nails", p).unwrap(),
+            |p| std::fs::read_link(p).unwrap() == Path::new("engine/nails"),
+        ),
+        (
+            "a link to the absolute program",
+            |p| std::os::unix::fs::symlink("/usr/local/sbin/nails-kexec", p).unwrap(),
+            |p| std::fs::read_link(p).unwrap() == Path::new("/usr/local/sbin/nails-kexec"),
+        ),
+    ]
+}
+
+#[test]
+fn install_refuses_to_replace_anything_at_nails_but_its_own_link() {
+    for (what, make, intact) in shapes() {
+        let (_dir, root, origin) = taken(make);
+        let refusal = install(&root, &origin, b"init program", "/nix/store/0-x").unwrap_err();
+        assert_eq!(refusal.id, "init-link-taken", "{what}: {refusal}");
+        assert!(refusal.text.contains("folder of its own"), "{what}: {refusal}");
+        assert!(!refusal.text.to_lowercase().contains("nails"), "{refusal}");
+        assert!(intact(&root.join(LINK)), "{what} was changed");
+        // Refused before anything was written.
+        assert!(!root.join(SBIN).exists(), "{what}");
+        assert!(!root.join("etc").exists(), "{what}");
+    }
+}
+
+#[test]
+fn init_refuses_a_taken_nails_before_any_write_or_nix_run() {
+    for (what, make, intact) in shapes() {
+        let f = fake("end\\n", true);
+        make(&f.root.join(LINK));
+        assert_eq!(f.run().unwrap_err().id, "init-link-taken", "{what}");
+        assert_eq!(f.log(), "", "{what}");
+        assert!(!f.root.join(WRAPPER).exists(), "{what}");
+        assert!(!f.root.join(SBIN).exists(), "{what}");
+        assert!(intact(&f.root.join(LINK)), "{what} was changed");
+    }
+}
+
+#[test]
+fn install_leaves_its_own_link_in_place() {
+    use std::os::unix::fs::MetadataExt;
+    let (_dir, root, origin) =
+        taken(|p| std::os::unix::fs::symlink("usr/local/sbin/nails-kexec", p).unwrap());
+    let before = std::fs::symlink_metadata(root.join(LINK)).unwrap().ino();
+    assert!(link_slot(&root).unwrap());
+    install(&root, &origin, b"init program", "/nix/store/0-x").unwrap();
+    let after = std::fs::symlink_metadata(root.join(LINK)).unwrap().ino();
+    assert_eq!(before, after, "the link was replaced");
+    assert_eq!(std::fs::read_link(root.join(LINK)).unwrap(), Path::new(LINK_TARGET));
+    assert_eq!(std::fs::read(root.join(LINK)).unwrap(), b"kexec program");
+}
+
+#[test]
+fn a_name_that_appears_after_the_look_is_never_replaced() {
+    // create_link runs once the look found the name free: what appeared in
+    // between passes only when it is init's own link.
+    for (what, make, intact) in shapes() {
+        let (_dir, root, _) = taken(make);
+        assert_eq!(create_link(&root).unwrap_err().id, "init-link-taken", "{what}");
+        assert!(intact(&root.join(LINK)), "{what} was changed");
+    }
+    let (_dir, root, _) =
+        taken(|p| std::os::unix::fs::symlink("usr/local/sbin/nails-kexec", p).unwrap());
+    create_link(&root).unwrap();
+    assert_eq!(std::fs::read_link(root.join(LINK)).unwrap(), Path::new(LINK_TARGET));
+}
+
+#[test]
+fn link_slot_reads_an_absent_name_as_free_and_refuses_an_unreadable_one() {
+    let dir = tempfile::tempdir().unwrap();
+    assert!(!link_slot(dir.path()).unwrap());
+    // A path through a regular file cannot be looked at: refused, not free.
+    let file = dir.path().join("f");
+    std::fs::write(&file, b"").unwrap();
+    assert_eq!(link_slot(&file).unwrap_err().id, "init-install");
+}
+
 /// A volume, this program and nails-init on it, and a fake `nix` that logs
 /// its working directory, the names of its environment and its arguments,
 /// then answers `eval` with `eval_out` (or fails, for `FAIL`) and `build`

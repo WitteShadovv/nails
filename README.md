@@ -326,6 +326,11 @@ supported; [docs/distribution.md](docs/distribution.md) explains why.
    sudo install -m0755 /path/to/verified/nails /mnt/data/nails
    ```
 
+   The unreleased kexec preview's `nails-kexec init` makes `/mnt/data/nails`
+   a link of its own and refuses a volume where that path holds the engine.
+   To try it on the same volume, keep the engine in a folder of its own, as
+   [docs/kexec-preview.md](docs/kexec-preview.md#setting-up-a-volume) says.
+
    `/dev/sdX2` stands for the partition, or the whole drive, that holds the
    volume. A hidden volume in a container file does not activate, not even on
    a drive of its own; [docs/backends.md](docs/backends.md) has the commands
