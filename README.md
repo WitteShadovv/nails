@@ -843,6 +843,7 @@ The full index is [docs/README.md](docs/README.md). The essentials:
 - [Storage backends](docs/backends.md): which backends work and the hazards of each
 - [Configuration](docs/configuration.md) and [CLI](docs/cli.md) reference
 - [Verify a release](docs/verify-release.md)
+- [Kexec preview setup](docs/kexec-setup.md): per-distribution steps for the unreleased kexec entry
 - [Architecture](docs/architecture.md): why the session takes the whole root,
   the crates and the runtime layers
 - [Project site](https://nails.run), [changelog](CHANGELOG.md),
