@@ -288,3 +288,140 @@ fn a_fifo_config_refuses_and_does_not_hang() {
     .expect("a FIFO");
     assert!(refusal(root.path()).text.contains("no regular file"));
 }
+
+/// A stand-in `setfiles` in `dir` that writes its arguments to `args` and
+/// ends with `rc`.
+fn fake_setfiles(dir: &Path, rc: i32) -> PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    let program = dir.join("setfiles");
+    let script = format!("#!/bin/sh\nprintf '%s\\n' \"$@\" > {}/args\nexit {rc}\n", dir.display());
+    fs::write(&program, script).expect("the stand-in");
+    fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).expect("its mode");
+    program
+}
+
+/// [`relabel_with`] the stand-in at `setfiles`, again while another test
+/// thread's fork still holds the just written stand-in open for writing
+/// (ETXTBSY), as happens when tests run in parallel.
+fn relabel_fake(root: &Path, setfiles: &Path) -> Result<(), Refusal> {
+    for _ in 0..50 {
+        match relabel_with(root, || Some(setfiles.to_path_buf())) {
+            Err(e) if e.text.contains("Text file busy") => {
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            other => return other,
+        }
+    }
+    panic!("the stand-in stayed busy");
+}
+
+#[test]
+fn relabel_runs_setfiles_on_the_copy() {
+    let root = root_with(Some(FEDORA), true);
+    let bin = tempfile::tempdir().expect("a temporary directory");
+    let setfiles = fake_setfiles(bin.path(), 0);
+    assert_eq!(relabel_fake(root.path(), &setfiles), Ok(()));
+    let args = fs::read_to_string(bin.path().join("args")).expect("setfiles ran");
+    let spec = root.path().join(spec_path("targeted"));
+    let want: Vec<String> = setfiles_args(root.path(), &spec)
+        .iter()
+        .map(|a| a.to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(args.lines().collect::<Vec<_>>(), want);
+}
+
+#[test]
+fn relabel_without_selinux_runs_nothing() {
+    for root in [
+        tempfile::tempdir().expect("a temporary directory"),
+        root_with(Some("SELINUX=disabled\n"), false),
+    ] {
+        let looked = std::cell::Cell::new(false);
+        let find = || {
+            looked.set(true);
+            None
+        };
+        assert_eq!(relabel_with(root.path(), find), Ok(()));
+        assert!(!looked.get(), "no setfiles is looked for");
+    }
+}
+
+#[test]
+fn relabel_refuses_without_setfiles_or_when_it_fails() {
+    let root = root_with(Some(FEDORA), true);
+    let refused = relabel_with(root.path(), || None).expect_err("a refusal");
+    assert_eq!(refused.id, "selinux");
+    assert!(refused.text.contains("no setfiles"), "{}", refused.text);
+
+    let bin = tempfile::tempdir().expect("a temporary directory");
+    let setfiles = fake_setfiles(bin.path(), 255);
+    let refused = relabel_fake(root.path(), &setfiles).expect_err("a refusal");
+    assert!(refused.text.contains("not labelled"), "{}", refused.text);
+
+    let gone = bin.path().join("gone");
+    let refused = relabel_with(root.path(), || Some(gone)).expect_err("a refusal");
+    assert!(refused.text.contains("cannot run"), "{}", refused.text);
+
+    let root = root_with(Some(FEDORA), false);
+    let refused =
+        relabel_with(root.path(), || Some(PathBuf::from("/bin/true"))).expect_err("a refusal");
+    assert!(refused.text.contains("is missing"), "{}", refused.text);
+}
+
+#[test]
+fn without_selinux_the_domain_is_left_alone() {
+    let dir = tempfile::tempdir().expect("a temporary directory");
+    let exec = dir.path().join("exec");
+    let mut command = std::process::Command::new("true");
+    let gone = dir.path().join("enforce");
+    assert!(!same_domain_with(&gone, &dir.path().join("current"), &exec, &mut command).unwrap());
+    assert!(command.status().unwrap().success());
+    assert!(!exec.exists(), "nothing written");
+}
+
+#[test]
+fn with_selinux_the_program_starts_in_the_current_domain() {
+    let dir = tempfile::tempdir().expect("a temporary directory");
+    let (enforce, current, exec) =
+        (dir.path().join("enforce"), dir.path().join("current"), dir.path().join("exec"));
+    fs::write(&enforce, "1").unwrap();
+    fs::write(&current, "unconfined_u:unconfined_r:unconfined_t:s0-s0:c0.c1023\0").unwrap();
+    fs::write(&exec, "").unwrap();
+    let mut command = std::process::Command::new("true");
+    assert!(same_domain_with(&enforce, &current, &exec, &mut command).unwrap());
+    assert!(command.status().unwrap().success());
+    assert_eq!(
+        fs::read_to_string(&exec).unwrap(),
+        "unconfined_u:unconfined_r:unconfined_t:s0-s0:c0.c1023"
+    );
+
+    // The domain cannot be set: the program never starts.
+    let mut command = std::process::Command::new("true");
+    let nowhere = dir.path().join("none/exec");
+    same_domain_with(&enforce, &current, &nowhere, &mut command).unwrap();
+    assert!(command.status().is_err());
+
+    // No context, or one that cannot be read: a refusal.
+    fs::write(&current, "").unwrap();
+    let mut command = std::process::Command::new("true");
+    assert!(same_domain_with(&enforce, &current, &exec, &mut command).is_err());
+    let mut command = std::process::Command::new("true");
+    assert!(same_domain_with(&enforce, &dir.path().join("x"), &exec, &mut command).is_err());
+    // enforce that is not missing but unreadable as a path: a refusal.
+    let mut command = std::process::Command::new("true");
+    let bad = enforce.join("below-a-file");
+    assert!(same_domain_with(&bad, &current, &exec, &mut command).is_err());
+}
+
+#[test]
+fn the_domain_is_set_exactly_where_selinux_runs() {
+    let mut command = std::process::Command::new("true");
+    let runs = Path::new(ENFORCE).exists();
+    assert_eq!(same_domain(&mut command).ok(), Some(runs));
+}
+
+#[test]
+fn relabel_reads_the_copy_s_rule() {
+    let root = root_with(Some("SELINUX=sometimes\n"), true);
+    assert_eq!(relabel(root.path()).expect_err("a refusal").id, "selinux");
+}
