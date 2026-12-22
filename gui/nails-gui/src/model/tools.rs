@@ -886,5 +886,7 @@ mod kexec_init_tests;
 #[cfg(test)]
 #[path = "tools_kexec_clone_tests.rs"]
 mod kexec_clone_tests;
+
+#[cfg(test)]
 #[path = "tools_session_tests.rs"]
 mod session_tests;
