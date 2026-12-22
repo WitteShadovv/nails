@@ -403,6 +403,34 @@ pub const REMEDIES: &[(&str, &str)] = &[
         "The program does not run from the mounted volume. Mount the volume and start the window from it.",
     ),
     ("watchdog", "A watchdog stands in the way. See the text."),
+    (
+        "fapolicyd",
+        "fapolicyd runs or starts at boot. Turn it off for good, restart, and unlock the volume only after that.",
+    ),
+    (
+        "log-audit",
+        "An audit daemon writes its records to a disk. Turn it off, restart, and unlock the volume only after that.",
+    ),
+    (
+        "log-journal",
+        "The journal is kept on a disk. Make it volatile, restart, and unlock the volume only after that.",
+    ),
+    (
+        "log-syslog",
+        "A syslog daemon takes the system's messages. Turn it and its socket off, restart, and unlock the volume only after that.",
+    ),
+    (
+        "secret-store",
+        "A keyring holds a saved disk passphrase. Remove it from the keyring and try again.",
+    ),
+    (
+        "smartd-log",
+        "smartd keeps a log of the drive's counters. Turn that log off, remove its files, restart, and try again.",
+    ),
+    (
+        "watch-mark",
+        "A program watches the volume's files. Close the window or end the program, then try again.",
+    ),
 ];
 
 /// The remedy of the refusal `id`, when the window knows it.
