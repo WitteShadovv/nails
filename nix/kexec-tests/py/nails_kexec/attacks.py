@@ -504,6 +504,20 @@ ATTACKS: tuple[Attack, ...] = (
         (9,),
         "the decoy's NVMe function has no driver in the session",
     ),
+    # A function the configuration keeps from every driver (a dGPU's), by
+    # its effect: its drivers load in the session, and it stays without one.
+    _fact(
+        "nobind-unbound",
+        "modprobe -a bochs snd_hda_intel; "
+        "{ for m in bochs snd_hda_intel; do test -e /sys/module/$m && echo $m; done; "
+        "for f in {nobind_pci}; do test -e /sys/bus/pci/devices/$f/driver "
+        "&& echo bound || cat /sys/bus/pci/devices/$f/driver_override; done; } "
+        "| tr '\\n' ' '",
+        "{nobind_expect}",
+        (),
+        "a display function and its audio function kept from every driver stay unbound "
+        "though their drivers load",
+    ),
     # The posture, by its effect: a later drop-in of the hidden root would
     # not show in the files nails-init wrote.
     _fact(

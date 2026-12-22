@@ -85,6 +85,38 @@ class TargetsTest(unittest.TestCase):
             "cat /sys/class/block/$(basename /dev/dm-1)/queue/discard_max_bytes",
         )
 
+    def test_f8_s_kept_functions_must_stay_unbound_though_their_drivers_load(
+        self,
+    ) -> None:
+        cell = LANE.cells["kexec-fence-f8"]
+        found = fence.targets(
+            LANE,
+            LAYOUT,
+            cell,
+            fence.parse_blocks(F1_BLOCKS),
+            fence.parse_pairs(F1_DMS),
+            {},
+            "ab" * 32,
+            [],
+        )
+        self.assertEqual(found["nobind_pci"], "0000:00:06.0 0000:00:06.1")
+        for name in cell.required:
+            self.assertTrue(attacks.applies(attacks.by_name(name), found), name)
+        row = attacks.by_name("nobind-unbound")
+        self.assertIn("for f in 0000:00:06.0 0000:00:06.1;", attacks.render(row, found))
+        good = "bochs snd_hda_intel none none \n"
+        self.assertIsNone(attacks.check(row, found, good))
+        for bad in (
+            "bochs snd_hda_intel bound none ",
+            "bochs snd_hda_intel none bound ",
+            "snd_hda_intel none none ",
+            "bochs snd_hda_intel none ",
+        ):
+            with self.subTest(bad=bad):
+                self.assertIsNotNone(attacks.check(row, found, bad))
+        # F1 keeps no function, so the row does not apply there.
+        self.assertFalse(attacks.applies(row, f1_targets()))
+
     def test_a_stray_dm_device_in_the_guest_fails_the_dm_devices_row(self) -> None:
         # The row's expected names come from the host, so a device-mapper
         # device the guest has beyond nails-init's two is a failure, not a

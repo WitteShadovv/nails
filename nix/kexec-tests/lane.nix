@@ -186,6 +186,8 @@ let
         crypt_file = "${volume}/crypt";
         order_file = "${(initrdOf cell).modules}/order.json";
         flip_first = cell.stop or "" == "wrong-first-bytes";
+        # The PCI functions beside the drives, kept from every driver.
+        nobind = map (f: "${f.pci} ${f.id}") (cell.functions or [ ]);
       };
     in
     pkgs.runCommand "kexec-conf-${name}"

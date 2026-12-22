@@ -1023,3 +1023,52 @@ fn another_nvme_controller_behind_vmd_refuses_before_the_close() {
     let own = nvme_class(&[("nvme0", "10000:e2:00.0", "0x144d", "0xa808")]);
     assert!(others(&own.path().join("class/nvme"), "nvme0").expect("read").is_empty());
 }
+
+/// A `/sys` whose `bus/pci/devices` holds the functions `(address, vendor,
+/// class, device)`.
+fn pci_functions(functions: &[(&str, &str, &str, &str)]) -> tempfile::TempDir {
+    let dir = tempfile::tempdir().expect("a directory");
+    for (address, vendor, class, device) in functions {
+        let function = dir.path().join("bus/pci/devices").join(address);
+        std::fs::create_dir_all(&function).expect("mkdir");
+        for (name, value) in [("vendor", vendor), ("class", class), ("device", device)] {
+            std::fs::write(function.join(name), format!("{value}\n")).expect("write");
+        }
+    }
+    dir
+}
+
+#[test]
+fn every_nvidia_display_function_and_its_slots_audio_become_nobind_lines() {
+    let dir = pci_functions(&[
+        ("0000:00:02.0", "0x8086", "0x030000", "0x9bc4"),
+        ("0000:00:1f.3", "0x8086", "0x040380", "0x06c8"),
+        ("0000:01:00.0", "0x10de", "0x030200", "0x1f91"),
+        ("0000:01:00.1", "0x10de", "0x040300", "0x10fa"),
+        // USB-C on the GPU's slot, and NVIDIA audio on a slot of its own.
+        ("0000:01:00.2", "0x10de", "0x0c0330", "0x1ad8"),
+        ("0000:02:00.1", "0x10de", "0x040300", "0x10fa"),
+        ("0000:03:00.0", "0x10de", "0x030000", "0x2504"),
+    ]);
+    assert_eq!(
+        nvidia(dir.path()).expect("read"),
+        ["0000:01:00.0 10de:1f91", "0000:01:00.1 10de:10fa", "0000:03:00.0 10de:2504"]
+    );
+    let none = pci_functions(&[("0000:00:02.0", "0x8086", "0x030000", "0x9bc4")]);
+    assert!(nvidia(none.path()).expect("read").is_empty());
+}
+
+#[test]
+fn an_nvidia_function_that_does_not_read_refuses() {
+    for missing in ["vendor", "class", "device"] {
+        let dir = pci_functions(&[("0000:01:00.0", "0x10de", "0x030200", "0x1f91")]);
+        std::fs::remove_file(dir.path().join("bus/pci/devices/0000:01:00.0").join(missing))
+            .expect("rm");
+        assert_eq!(nvidia(dir.path()).expect_err(missing).id, "unreadable", "{missing}");
+    }
+    // An NVIDIA function under a name that is no PCI address.
+    let dir = pci_functions(&[("01:00.0", "0x10de", "0x030200", "0x1f91")]);
+    assert_eq!(nvidia(dir.path()).expect_err("no address").id, "unreadable");
+    let none = tempfile::tempdir().expect("a directory");
+    assert_eq!(nvidia(none.path()).expect_err("no bus").id, "unreadable");
+}
