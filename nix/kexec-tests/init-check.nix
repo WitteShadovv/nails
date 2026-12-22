@@ -192,6 +192,23 @@ let
         "end"
       ];
     };
+    # Guests whose traffic the filter would not judge.
+    tor-guests = {
+      network = "tor";
+      config = {
+        virtualisation.docker.enable = true;
+        networking.bridges.br0.interfaces = [ ];
+        networking.nat.enable = true;
+        boot.kernel.sysctl."net.ipv4.ip_forward" = 1;
+      };
+      expected = lib.concatMapStrings (row: row + "\n") [
+        "boot.kernel.sysctl.forwarding"
+        "networking.bridges"
+        "networking.nat.enable"
+        "virtualisation"
+        "end"
+      ];
+    };
     tor-stop = {
       network = "tor";
       config.systemd.services.ferm.serviceConfig.ExecStop = lib.mkOverride 0 "/bin/true";

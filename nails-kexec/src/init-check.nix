@@ -57,8 +57,9 @@ let
     // lib.optionalAttrs (config.nails.network == "tor") tor;
   # The network mode's rows, read only with the mode on: the packet filter
   # loads Tails' rules before the network, a failed load powers off and
-  # nothing unloads them; no other firewall or resolver; tor's three ports
-  # where the rules send the traffic.
+  # nothing unloads them; no other firewall or resolver; no container
+  # engine, hypervisor, bridge or forwarding; tor's three ports where the
+  # rules send the traffic.
   ferm = config.systemd.services.ferm;
   service = ferm.serviceConfig;
   stops = lib.filterAttrs (
@@ -68,6 +69,73 @@ let
       "ExecStopPost"
     ]
   ) service;
+  # Whether the option at `path` is on; one this NixOS does not have is off,
+  # one that cannot be read is on.
+  optOn =
+    path:
+    let
+      t = tried (lib.attrByPath path false config == true);
+    in
+    !t.success || t.value;
+  # Forwarding the packet filter does not judge: container engines and
+  # hypervisors put their own ACCEPT rows in FORWARD or bridge guests past
+  # the tables, so their traffic would leave in clear.
+  guests = [
+    [
+      "virtualisation"
+      "docker"
+      "enable"
+    ]
+    [
+      "virtualisation"
+      "podman"
+      "enable"
+    ]
+    [
+      "virtualisation"
+      "libvirtd"
+      "enable"
+    ]
+    [
+      "virtualisation"
+      "incus"
+      "enable"
+    ]
+    [
+      "virtualisation"
+      "lxd"
+      "enable"
+    ]
+    [
+      "virtualisation"
+      "lxc"
+      "enable"
+    ]
+    [
+      "virtualisation"
+      "virtualbox"
+      "host"
+      "enable"
+    ]
+    [
+      "virtualisation"
+      "waydroid"
+      "enable"
+    ]
+  ];
+  sysctl = config.boot.kernel.sysctl;
+  forwards =
+    name:
+    let
+      t = tried (
+        builtins.elem (sysctl.${name} or 0) [
+          true
+          1
+          "1"
+        ]
+      );
+    in
+    !t.success || t.value;
   # A port list of one entry, on the loopback address at `port`.
   onlyAt =
     port: list:
@@ -108,6 +176,14 @@ let
       ]);
     "networking.firewall.enable" = config.networking.firewall.enable;
     "networking.nftables.enable" = config.networking.nftables.enable;
+    "virtualisation" = lib.any optOn guests || config.containers != { };
+    "networking.bridges" = config.networking.bridges != { };
+    "networking.nat.enable" = config.networking.nat.enable;
+    "boot.kernel.sysctl.forwarding" = lib.any forwards [
+      "net.ipv4.ip_forward"
+      "net.ipv4.conf.all.forwarding"
+      "net.ipv6.conf.all.forwarding"
+    ];
     "services.resolved.enable" = config.services.resolved.enable;
     "environment.etc.resolv.conf" =
       config.environment.etc."resolv.conf".text != "nameserver 127.0.0.1\n";
