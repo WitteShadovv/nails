@@ -334,6 +334,15 @@ pub struct KexecArgs {
     pub kernel: Option<String>,
 }
 
+/// The arguments of `nails-kexec init`: the NixOS configuration whose
+/// system it installs onto the volume.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct KexecInitArgs {
+    /// `<flake directory>#<configuration>`, the directory absolute.
+    pub source: String,
+}
+
 /// What the plan half of a kexec entry answers: `nails-kexec activate` ran up
 /// to its question and waits for the answer, which only the apply carrying
 /// `token` gives.
