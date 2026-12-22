@@ -679,7 +679,8 @@ def chord(qmp: Any) -> None:
 
 
 def _alive(machine: Any, what: str) -> list[str]:
-    status, _ = machine.execute("true", check_return=False, timeout=10)
+    # With check_return=False the driver returns -1 whatever happened.
+    status, _ = machine.execute("true", timeout=dt.timedelta(seconds=10))
     return [] if status == 0 else [f"{what}: the guest no longer answers"]
 
 
@@ -708,7 +709,13 @@ LOGIND_FACTS: tuple[tuple[str, tuple[str, ...]], ...] = (
         "org.freedesktop.login1.Manager CanSuspendThenHibernate",
         NO_SLEEP,
     ),
-    ("systemctl suspend >/dev/null 2>&1; echo $?", ("1",)),
+    # The driver runs every command under `set -e`: the refusal is read as
+    # a word, not as `$?` after a command that already ended the shell.
+    (
+        "if systemctl suspend >/dev/null 2>&1; "
+        "then echo suspended; else echo refused; fi",
+        ("refused",),
+    ),
 )
 #: The lock GNOME's gsd-power and KDE's PowerDevil take, so that logind
 #: leaves the lid to them; held, the power-off can only be the listener's.
@@ -740,7 +747,7 @@ def prepare_lid(machine: Any, qmp: Any) -> list[str]:
     failures: list[str] = []
     _listening(machine)
     for command, wants in LOGIND_FACTS:
-        _, out = machine.execute(command, check_return=False)
+        _, out = machine.execute(command)
         if out.strip() not in wants:
             failures.append(f"logind: {command} printed {out.strip()!r}, not {wants!r}")
     machine.succeed(DESKTOP_LID_LOCK)
