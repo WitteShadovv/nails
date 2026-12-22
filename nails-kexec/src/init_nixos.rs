@@ -279,17 +279,78 @@ fn put_link(path: &Path, target: &str) -> io::Result<()> {
     std::os::unix::fs::symlink(target, path)
 }
 
+/// The link at the volume's top that runs this program: `<volume>/nails`.
+pub const LINK: &str = "nails";
+
+/// Where [`LINK`] points, relative to the volume's top.
+pub const LINK_TARGET: &str = "usr/local/sbin/nails-kexec";
+
+/// Whether `<root>/nails` already is the link `init` writes (`Ok(true)`) or
+/// is absent (`Ok(false)`). Anything else there refuses (`init-link-taken`):
+/// a regular file (the README keeps the engine at that path), a directory, a
+/// FIFO, a device or a link to somewhere else. Looked at through
+/// O_PATH|O_NOFOLLOW, so nothing is opened, followed or dated.
+pub fn link_slot(root: &Path) -> Result<bool, Refusal> {
+    use rustix::fs::{FileType, Mode, OFlags};
+    let path = root.join(LINK);
+    let unreadable = |e: rustix::io::Errno| install_failed(io::Error::from(e));
+    let flags = OFlags::PATH | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+    let fd = match rustix::fs::open(&path, flags, Mode::empty()) {
+        Ok(fd) => fd,
+        Err(rustix::io::Errno::NOENT) => return Ok(false),
+        Err(e) => return Err(unreadable(e)),
+    };
+    let stat = rustix::fs::fstat(&fd).map_err(unreadable)?;
+    if FileType::from_raw_mode(stat.st_mode) == FileType::Symlink {
+        let target = rustix::fs::readlinkat(&fd, "", Vec::new()).map_err(unreadable)?;
+        if target.as_bytes() == LINK_TARGET.as_bytes() {
+            return Ok(true);
+        }
+    }
+    // The text names neither the link nor what may sit there: refusals reach
+    // the decoy's terminal. docs/kexec-preview.md names both under this id.
+    Err(Refusal::new(
+        "init-link-taken",
+        "the volume's top already holds something under the name of this program's link, \
+         which init would replace: another program, a directory, a FIFO or another link.\n\
+         Keep that program in a folder of its own on the volume, or remove it yourself, \
+         then run init again",
+    ))
+}
+
+/// Make `<root>/nails` the link to this program, never replacing anything:
+/// symlink(2) creates the name or fails with EEXIST, so a file that appears
+/// after [`link_slot`] looked is never removed or overwritten.
+fn put_nails_link(root: &Path) -> Result<(), Refusal> {
+    if link_slot(root)? {
+        return Ok(());
+    }
+    create_link(root)
+}
+
+/// The write of [`put_nails_link`] after its look found the name free.
+fn create_link(root: &Path) -> Result<(), Refusal> {
+    match rustix::fs::symlink(LINK_TARGET, root.join(LINK)) {
+        Ok(()) => Ok(()),
+        // Something appeared between the look and the write: only the link
+        // itself passes.
+        Err(rustix::io::Errno::EXIST) if link_slot(root)? => Ok(()),
+        Err(e) => Err(install_failed(e.into())),
+    }
+}
+
 /// Put this program (at `origin`) and the `nails-init` beside it into the
 /// volume at `root` (`init` is that file's bytes), and the links of the system `top`'s first boot.
 pub fn install(root: &Path, origin: &Path, init: &[u8], top: &str) -> Result<(), Refusal> {
     let write = install_failed;
+    link_slot(root)?;
     let program = std::fs::read(origin).map_err(write)?;
     let sbin = root.join(SBIN);
     std::fs::create_dir_all(&sbin).map_err(write)?;
     std::fs::create_dir_all(root.join("etc/systemd")).map_err(write)?;
     put_program(&sbin.join("nails-kexec"), &program).map_err(write)?;
     put_program(&sbin.join("nails-init"), init).map_err(write)?;
-    put_link(&root.join("nails"), "usr/local/sbin/nails-kexec").map_err(write)?;
+    put_nails_link(root)?;
     put_link(&root.join("etc/static"), &format!("{top}/etc")).map_err(write)?;
     let hooks = "/etc/static/systemd/system-shutdown";
     put_link(&root.join("etc/systemd/system-shutdown"), hooks).map_err(write)?;
@@ -394,6 +455,8 @@ fn init_on(root: &Path, origin: &Path, source: &Source, sys: &System) -> Result<
     nix.isolate = sys.isolate;
     let path = sys.path.clone();
     let init = crate::volume::init_beside(origin)?;
+    // Before anything is written or built: init never replaces the engine.
+    link_slot(root)?;
     write_wrapper(root, source, &nix)?;
     say("evaluating the configuration");
     let check = nix.command(&nix.eval_args(), path.clone());

@@ -419,6 +419,7 @@ const REFUSAL_IDS: &[&str] = &[
     "hardware-watchdog",
     "init-build",
     "init-install",
+    "init-link-taken",
     "init-missing",
     "init-namespace",
     "init-option",

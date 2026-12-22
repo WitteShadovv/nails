@@ -58,6 +58,16 @@ system into the volume's own Nix store, sets the system profile there, and
 installs both programs at `/usr/local/sbin` with a link `/nails` to
 `nails-kexec`.
 
+`/nails` is the path where the [README](../README.md#installation) puts the
+NAILS engine, so the two programs cannot share it. `init` refuses
+(`init-link-taken`) before it writes or builds anything when `/nails` on the
+volume is anything but that link: a file (such as the engine), a directory, a
+FIFO or a link to somewhere else. It never replaces one: the link is made by
+symlink(2), which fails when the name exists. On a volume that holds both, keep
+the engine in a folder of its own, such as `<mount>/engine/nails`; the engine
+then finds its configuration in `<mount>/engine/config/nails.toml`, which must
+set `hidden_volume_root` to the mount point.
+
 Nix runs with the volume as its working directory and with its store,
 evaluation store, state directory, caches and temporary files on the volume,
 and reading the configuration changes no access time. It reads its settings
