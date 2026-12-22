@@ -103,11 +103,14 @@ fn every_store_cache_and_temporary_path_lies_in_the_volume() {
             "XDG_STATE_HOME",
             "TMPDIR",
             "NIX_CONF_DIR",
+            "NIX_USER_CONF_FILES",
             "NIX_STATE_DIR"
         ]
     );
     assert!(env.contains(&("NIX_STATE_DIR", PathBuf::from("/mnt/v/nix/var/nix"))));
     assert!(env.contains(&("NIX_CONF_DIR", PathBuf::from("/mnt/v/etc/nails/init-state/conf"))));
+    let files = PathBuf::from("/mnt/v/etc/nails/init-state/conf/nix.conf");
+    assert!(env.contains(&("NIX_USER_CONF_FILES", files)));
     let stores = ["--store", "local?root=/mnt/v", "--eval-store", "local?root=/mnt/v"];
     for args in [nix.eval_args(), nix.build_args()] {
         assert!(args.windows(4).any(|w| w == stores), "{args:?}");
@@ -139,7 +142,7 @@ fn the_command_carries_only_the_path_and_the_volume_paths() {
         .get_envs()
         .map(|(k, v)| (k.to_string_lossy().into(), v.map(|v| v.to_string_lossy().into())))
         .collect();
-    assert_eq!(envs.len(), 9, "{envs:?}");
+    assert_eq!(envs.len(), 10, "{envs:?}");
     assert_eq!(command.get_current_dir(), Some(Path::new("/mnt/v")));
     assert!(envs.contains(&("PATH".into(), Some("/run/current-system/sw/bin".into()))));
     assert!(envs.contains(&("TMPDIR".into(), Some("/mnt/v/etc/nails/init-state/tmp".into()))));
@@ -167,8 +170,12 @@ fn writing_the_wrapper_makes_its_directory_and_the_state_directories() {
     assert_eq!(std::fs::read_to_string(wrapper.join("flake.nix")).unwrap(), flake(&source()));
     assert_eq!(std::fs::read_to_string(wrapper.join("module.nix")).unwrap(), MODULE);
     assert_eq!(std::fs::read_to_string(wrapper.join("check.nix")).unwrap(), CHECK);
-    for (_, path) in nix.env() {
-        assert!(path.is_dir(), "{}", path.display());
+    for (name, path) in nix.env() {
+        if name == "NIX_USER_CONF_FILES" {
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), NIX_CONF);
+        } else {
+            assert!(path.is_dir(), "{}", path.display());
+        }
     }
     // Again: a second run overwrites, and drops the lock of the first.
     std::fs::write(wrapper.join("flake.lock"), "{}").unwrap();
@@ -453,6 +460,7 @@ fn init_runs_nix_in_the_volume_with_only_the_volume_paths() {
         "XDG_STATE_HOME",
         "TMPDIR",
         "NIX_CONF_DIR",
+        "NIX_USER_CONF_FILES",
         "NIX_STATE_DIR",
         "PATH",
         "ISOLATED",
@@ -468,6 +476,7 @@ fn init_runs_nix_in_the_volume_with_only_the_volume_paths() {
     for set in [
         format!("env:NIX_STATE_DIR={root}/nix/var/nix"),
         format!("env:NIX_CONF_DIR={root}/etc/nails/init-state/conf"),
+        format!("env:NIX_USER_CONF_FILES={root}/etc/nails/init-state/conf/nix.conf"),
         format!("env:HOME={root}/etc/nails/init-state/home"),
         format!("env:TMPDIR={root}/etc/nails/init-state/tmp"),
     ] {
@@ -478,9 +487,10 @@ fn init_runs_nix_in_the_volume_with_only_the_volume_paths() {
     assert!(log.contains("--no-link"), "{log}");
     assert_eq!(log.matches("--option auto-allocate-uids true").count(), 4, "{log}");
     assert!(log.find(" eval ").unwrap() < log.find(" build ").unwrap(), "{log}");
-    // The volume's settings empty.
+    // The volume's settings NAILS' alone.
     let conf = f.root.join("etc/nails/init-state/conf");
-    assert_eq!(std::fs::read_dir(conf).unwrap().count(), 0);
+    assert_eq!(std::fs::read_dir(&conf).unwrap().count(), 1);
+    assert_eq!(std::fs::read_to_string(conf.join("nix.conf")).unwrap(), NIX_CONF);
     assert_eq!(std::fs::read(f.root.join(SBIN).join("nails-init")).unwrap(), b"init program");
 }
 
@@ -847,3 +857,6 @@ fn an_unreadable_decoy_hash_refuses_before_any_password_is_asked() {
     sys.ask = Box::new(|_| panic!("asked for a password"));
     assert_eq!(f.run_on(&sys).unwrap_err().id, "init-password");
 }
+
+#[path = "init_nixos_real_tests.rs"]
+mod real;

@@ -40,7 +40,8 @@
 //! same store here, so a changed default cannot move it. Its caches and
 //! temporary files follow `HOME`, the XDG directories and `TMPDIR`, which
 //! all point into the volume, and the environment is otherwise empty but
-//! for `PATH`. Nix runs in a mount namespace whose mounts keep no access
+//! for `PATH`. Its settings are the [`NIX_CONF`] this program writes in the
+//! volume, never the decoy's `/etc/nix`, `/etc/xdg` or `NIX_CONFIG`. Nix runs in a mount namespace whose mounts keep no access
 //! times, so reading the configuration dates nothing.
 
 use crate::Refusal;
@@ -72,6 +73,11 @@ pub const WRAPPER: &str = "etc/nails/init";
 
 /// Nix's home, caches and temporary files in the volume.
 pub const STATE: &str = "etc/nails/init-state";
+
+/// The settings Nix reads, written into its settings directory in the volume
+/// before every run: Nix's defaults but for no remote builders and as many
+/// jobs as cores.
+pub const NIX_CONF: &str = "builders =\nmax-jobs = auto\n";
 
 /// Where both programs lie in the volume.
 pub const SBIN: &str = "usr/local/sbin";
@@ -258,9 +264,14 @@ impl Nix {
     /// The variables that place Nix's home, caches, temporary files, state
     /// and settings. As root Nix locks its build users in its own state
     /// directory, which `--store` does not move, and reads its settings from
-    /// `NIX_CONF_DIR`: the decoy's settings could run a hook, add sandbox
-    /// paths, move the build directory or send the build to other machines.
-    /// Here the state is the volume's and the settings directory is empty.
+    /// `NIX_CONF_DIR`, and then from `NIX_USER_CONF_FILES`, or when that is
+    /// unset from `nix/nix.conf` under every `XDG_CONFIG_DIRS` entry, which is
+    /// the decoy's `/etc/xdg` when unset. The decoy's settings could run a
+    /// hook that sees every built path, add sandbox paths, move the build
+    /// directory or send the build to other machines. Here the state is the
+    /// volume's, and both name only the [`NIX_CONF`] in the volume's settings
+    /// directory. The store is local, with no daemon, whose settings would be
+    /// the decoy's.
     pub fn env(&self) -> Vec<(&'static str, PathBuf)> {
         let state = self.root.join(STATE);
         let names =
@@ -270,6 +281,7 @@ impl Nix {
             names.into_iter().zip(dirs).map(|(name, dir)| (name, state.join(dir))).collect();
         env.push(("TMPDIR", state.join("tmp")));
         env.push(("NIX_CONF_DIR", state.join("conf")));
+        env.push(("NIX_USER_CONF_FILES", state.join("conf/nix.conf")));
         env.push(("NIX_STATE_DIR", self.root.join("nix/var/nix")));
         env
     }
@@ -364,18 +376,28 @@ pub fn write_wrapper(root: &Path, source: &Source, nix: &Nix) -> Result<(), Refu
         Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(write(e)),
         Ok(()) | Err(_) => {}
     }
-    for (_, dir) in nix.env() {
-        std::fs::create_dir_all(dir).map_err(write)?;
+    for (name, dir) in nix.env() {
+        if name != "NIX_USER_CONF_FILES" {
+            std::fs::create_dir_all(dir).map_err(write)?;
+        }
     }
-    Ok(())
+    // The settings, whole, replacing whatever an earlier run or anyone else
+    // left there.
+    let conf = root.join(STATE).join("conf/nix.conf");
+    put_file(&conf, NIX_CONF.as_bytes(), 0o644).map_err(write)
 }
 
 /// Write `bytes` to `path` with mode 0755, through a new file renamed over it.
 pub(crate) fn put_program(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    put_file(path, bytes, 0o755)
+}
+
+/// Write `bytes` to `path` with `mode`, through a new file renamed over it.
+fn put_file(path: &Path, bytes: &[u8], mode: u32) -> io::Result<()> {
     use std::os::unix::fs::PermissionsExt;
     let new = path.with_extension("new");
     std::fs::write(&new, bytes)?;
-    std::fs::set_permissions(&new, std::fs::Permissions::from_mode(0o755))?;
+    std::fs::set_permissions(&new, std::fs::Permissions::from_mode(mode))?;
     std::fs::rename(&new, path)
 }
 

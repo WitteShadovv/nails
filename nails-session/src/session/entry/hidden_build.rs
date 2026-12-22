@@ -73,7 +73,8 @@ pub(super) fn build(
     activation_step(ActivationPhase::KeepClosure, true);
     // Before anything runs from it: the decoy may garbage-collect its store
     // before the next session, so the closure is kept on the hidden volume.
-    let kept = host.keep_hidden_closure(&nextroot, &system, &layout.store_kept())?;
+    let kept =
+        host.keep_hidden_closure(&nextroot, &system, &layout.store_kept(), &layout.cache())?;
     tracing::debug!(
         paths = kept.paths,
         copied = kept.copied,

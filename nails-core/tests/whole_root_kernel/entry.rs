@@ -145,6 +145,7 @@ impl EntryHost for FakeHost {
         _: &Path,
         _: &Path,
         _: &Path,
+        _: &Path,
     ) -> nails_core::Result<nails_core::session::store::KeepReport> {
         Err(NailsError::NixOSError("not in this test".into()))
     }
