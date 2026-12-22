@@ -29,7 +29,10 @@ class FakeMachine:
 class NetTest(unittest.TestCase):
     def test_cells_are_like_a_fence_cell(self) -> None:
         nets = json.loads(CELLS.read_text(encoding="utf-8"))["nets"]
-        self.assertEqual(set(nets), {"kexec-fence-n1", "kexec-fence-n0"})
+        self.assertEqual(
+            set(nets), {"kexec-fence-n1", "kexec-fence-n1-newest", "kexec-fence-n0"}
+        )
+        self.assertEqual(nets["kexec-fence-n1-newest"]["kernel"], "newest")
         self.assertEqual(nets["kexec-fence-n1"]["network"], "tor")
         self.assertEqual(nets["kexec-fence-n0"]["network"], "none")
         self.assertEqual(net.like(CELLS, "kexec-fence-n1"), "kexec-fence-f1")
@@ -69,6 +72,11 @@ class NetTest(unittest.TestCase):
             },
         )
         self.assertEqual(len(machine.commands), 6)
+
+    def test_marks_stop_a_retry(self) -> None:
+        # ci/e2e/run.py never retries a log with these (KEXEC_WINDOW_MARKS).
+        self.assertTrue(net.WINDOW_OPENED.startswith("kexec oracle: window opened"))
+        self.assertTrue(net.FINDING.startswith("kexec oracle: finding"))
 
     def test_inputs_load(self) -> None:
         raw: dict[str, Any] = {

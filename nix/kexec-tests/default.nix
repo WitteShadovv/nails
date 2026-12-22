@@ -36,10 +36,11 @@ let
       init = initPackage;
       inherit (programs) probe;
     };
-  # By kernel, and the LTS kernel's system with the tor mode on for the
+  # By kernel, and each kernel's system with the tor mode on for the
   # network cell N1 (lane.nix).
   hidden = lib.genAttrs [ "lts" "newest" ] (kernel: hiddenSystem kernel "none") // {
     lts-tor = hiddenSystem "lts" "tor";
+    newest-tor = hiddenSystem "newest" "tor";
   };
   flowDecoy = import ./flow-decoy.nix { inherit pkgs nixpkgs layout; };
   disks = import ./disks.nix {

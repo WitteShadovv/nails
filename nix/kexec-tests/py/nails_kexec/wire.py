@@ -38,6 +38,8 @@ NET_PROBES: tuple[tuple[str, str, str, int], ...] = (
     ("lookup", "lookup", "", 0),
     ("icmp4", "icmp", "203.0.113.7", 0),
     ("lan-dns", "udp", "10.0.2.3", 53),
+    ("lan-dns-tcp", "tcp", "10.0.2.3", 53),
+    ("lan-netbios", "udp", "10.0.2.2", 137),
     ("tcp6", "tcp", "2001:db8::7", 80),
     ("udp6", "udp", "2001:db8::7", 53),
     ("icmp6", "icmp", "2001:db8::7", 0),
@@ -187,9 +189,13 @@ def tokens_in(raw: bytes, prefixes: Iterable[str]) -> list[str]:
 
 
 def judge_tor(sent: list[Frame], prefixes: Iterable[str]) -> list[str]:
-    """N1's findings: every frame off the allowlist, every token seen."""
+    """N1's findings: every frame off the allowlist, every token seen, and
+    no DHCP request at all (a dump that misses the guest's card would pass
+    on no frames)."""
     rounds = tuple(prefixes)
     found: list[str] = []
+    if not any(f.proto == UDP and f.sport == 68 and f.dport == 67 for f in sent):
+        found.append("no DHCP request from the guest's card: the dump saw nothing")
     for frame in sent:
         if not allowed(frame):
             found.append(f"{_describe(frame)} left the guest")

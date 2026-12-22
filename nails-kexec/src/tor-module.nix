@@ -1,6 +1,7 @@
 # The hidden session's Tor mode: Tails' packet filter (tor-ferm.conf, the
 # rules of tails-ferm.conf with the rows of users and interfaces this system
-# does not have deleted, nails-kexec/tests/tor_ferm.rs) around a local tor.
+# does not have deleted, nix/kexec-tests/py/tests/test_tor_ferm.py) around
+# a local tor.
 # Every system of a volume imports this module; it does nothing unless
 # `nails.network` is "tor", which `init` sets from the volume's settings
 # (`network tor` in etc/nails/kexec.conf).
@@ -9,13 +10,41 @@
 # uid 1000's TCP is redirected to tor's TransPort and its DNS to tor's
 # DNSPort, the LAN stays reachable in clear but for DNS and NetBIOS, IPv6 is
 # dropped whole. While tor starts, or after it dies, the redirect meets a
-# closed port and nothing leaves. Three wiring points are this module's, not
-# Tails': the rules load before network-pre.target and a failed load powers
-# off (no rules, no session); the unit has no stop action, since NixOS's
-# flushes the rules (`ferm -F`); no other firewall, resolver or DHCP hook
-# may change the rules or resolv.conf.
-{ config, lib, ... }:
+# closed port and nothing leaves. The wiring is this module's, not Tails':
+# - the rules load before basic.target, without default dependencies, so
+#   every unit with them (dhcpcd, wpa_supplicant) starts after the rules,
+#   and before network-pre.target for networkd and NetworkManager; both
+#   targets require the unit, and a failed load powers off (no rules, no
+#   session);
+# - the unit has no stop action, since NixOS's flushes the rules
+#   (`ferm -F`);
+# - ferm loads through the nftables-backed iptables tools: kernels from
+#   6.17 on have no legacy xtables tables, and ferm prefers the legacy
+#   tools wherever it finds them;
+# - no other firewall, resolver or DHCP hook may change the rules or
+#   resolv.conf.
+#
+# Known limit: NixOS's name service cache daemon (nsncd) runs as its own
+# user, which Tails' rules give no DNS, so libc name lookups fail in the
+# mode; programs that resolve through tor's SOCKS port (Tor Browser) work.
+{
+  config,
+  lib,
+  pkgs,
+  ...
+}:
 let
+  # The iptables tools under their plain names, each the nftables-backed
+  # one, and no legacy tool beside them.
+  iptablesNft = pkgs.runCommand "iptables-nft-only" { } ''
+    mkdir -p $out/bin
+    for family in iptables ip6tables; do
+      for verb in "" -restore -save; do
+        ln -s ${pkgs.iptables}/bin/$family-nft$verb $out/bin/$family$verb
+      done
+    done
+  '';
+
   # tor's ports as Tails' torrc has them, so the rules need no port edits.
   isolated = port: {
     addr = "127.0.0.1";
@@ -36,9 +65,24 @@ in
 
   config = lib.mkIf (config.nails.network == "tor") {
     systemd.services.ferm = {
-      unitConfig.FailureAction = "poweroff";
+      unitConfig = {
+        DefaultDependencies = false;
+        FailureAction = "poweroff";
+      };
+      before = [
+        "basic.target"
+        "network-pre.target"
+        "shutdown.target"
+      ];
+      conflicts = [ "shutdown.target" ];
+      wantedBy = [ "basic.target" ];
+      requiredBy = [
+        "basic.target"
+        "network-pre.target"
+      ];
       serviceConfig.ExecStop = lib.mkForce [ ];
     };
+    environment.systemPackages = [ iptablesNft ];
 
     networking = {
       firewall.enable = lib.mkForce false;
@@ -58,6 +102,7 @@ in
     services = {
       ferm = {
         enable = true;
+        package = pkgs.ferm.override { iptables = iptablesNft; };
         config = builtins.readFile ./tor-ferm.conf;
       };
       resolved.enable = lib.mkForce false;

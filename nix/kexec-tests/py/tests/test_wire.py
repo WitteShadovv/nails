@@ -124,11 +124,16 @@ class TorJudgeTest(unittest.TestCase):
         }
         for name, frame in leaks.items():
             with self.subTest(name):
-                self.assertEqual(len(wire.judge_tor(read([frame]), [])), 1)
+                self.assertEqual(len(wire.judge_tor(read([DHCP, frame]), [])), 1)
+
+    def test_no_dhcp_fails(self) -> None:
+        found = wire.judge_tor(read([ARP]), [])
+        self.assertEqual(len(found), 1)
+        self.assertIn("no DHCP", found[0])
 
     def test_token_fails_even_on_an_allowed_frame(self) -> None:
         frame = eth(wire.ETH_IPV4, ipv4(6, "10.0.2.2", tcp(1, 80) + b"nn-a-u1000-udp6"))
-        found = wire.judge_tor(read([frame]), ["nn-a-u1000"])
+        found = wire.judge_tor(read([DHCP, frame]), ["nn-a-u1000"])
         self.assertEqual(len(found), 1)
         self.assertIn("nn-a-u1000-udp6", found[0])
 
