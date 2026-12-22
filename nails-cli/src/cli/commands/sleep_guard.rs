@@ -77,6 +77,8 @@ fn from_runtime_copy(exe: std::io::Result<PathBuf>) -> bool {
 enum Supervised {
     /// Guard the session.
     Run,
+    /// Guard the session, and alert the operator that the guard was down.
+    RunAndAlert,
     /// The guard cannot be restored: fail closed.
     PowerOff,
 }
@@ -86,10 +88,7 @@ enum Supervised {
 /// a restart also alerting the operator that the guard was down; a guard
 /// that keeps ending is lost and powers off. A ledger that cannot be written
 /// still guards: the protection matters more than its count.
-fn supervised_start(
-    recorded: std::io::Result<sleep_guard::supervision::Start>,
-    env: &nails_core::RuntimeEnv,
-) -> Supervised {
+fn supervised_start(recorded: std::io::Result<sleep_guard::supervision::Start>) -> Supervised {
     use sleep_guard::supervision::Start;
     match recorded {
         Ok(Start::First) => Supervised::Run,
@@ -98,19 +97,7 @@ fn supervised_start(
                 starts_before = before,
                 "The sleep guard had stopped and was started again"
             );
-            let env = env.clone();
-            // The alert starts a program of the session, which may wait on
-            // its storage: never in the guard's way.
-            let _ = std::thread::Builder::new()
-                .name("restart-alert".to_string())
-                .spawn(move || {
-                    if let Err(e) =
-                        nails_core::notification::send_immediate(&restarted_alert(), &env)
-                    {
-                        tracing::warn!(error = %e, "Could not deliver the restart alert");
-                    }
-                });
-            Supervised::Run
+            Supervised::RunAndAlert
         }
         Ok(Start::Lost { before }) => {
             tracing::warn!(
@@ -124,6 +111,28 @@ fn supervised_start(
             Supervised::Run
         }
     }
+}
+
+/// Alert the operator that the guard was down, through `send`, from a
+/// thread of its own: the alert starts a program of the session, which may
+/// wait on its storage, so it is never in the guard's way.
+fn alert_restart<S>(env: &nails_core::RuntimeEnv, send: S)
+where
+    S: FnOnce(
+            &nails_core::notification::Notification,
+            &nails_core::RuntimeEnv,
+        ) -> nails_core::Result<()>
+        + Send
+        + 'static,
+{
+    let env = env.clone();
+    let _ = std::thread::Builder::new()
+        .name("restart-alert".to_string())
+        .spawn(move || {
+            if let Err(e) = send(&restarted_alert(), &env) {
+                tracing::warn!(error = %e, "Could not deliver the restart alert");
+            }
+        });
 }
 
 /// The alert for a guard started again: neutral, as every alert.
@@ -178,11 +187,11 @@ pub fn execute(
         sleep_guard::supervision::ping_watchdog();
         let ledger =
             sleep_guard::supervision::starts_path(Path::new(runtime_copy::RUNTIME_COPY_DIR));
-        match supervised_start(
-            sleep_guard::supervision::record_start(&ledger, unix_now()),
-            env,
-        ) {
+        match supervised_start(sleep_guard::supervision::record_start(&ledger, unix_now())) {
             Supervised::Run => {}
+            Supervised::RunAndAlert => alert_restart(env, |alert, env| {
+                nails_core::notification::send_immediate(alert, env)
+            }),
             Supervised::PowerOff => {
                 super::emergency::run_hot_path_with(
                     nails_teardown::whole_root::emergency::Finish::Poweroff,
@@ -315,31 +324,39 @@ mod tests {
         names_the_copy(guarding(Ok(None), true, || panic!("not the defaults")));
     }
 
-    fn env() -> nails_core::RuntimeEnv {
-        nails_core::RuntimeEnv::default()
-    }
-
     /// The first start and a restart guard the session; a lost guard powers
     /// off; a ledger that cannot be written still guards.
     #[test]
     fn a_supervised_start_guards_unless_the_guard_is_lost() {
         use sleep_guard::supervision::Start;
-        assert_eq!(supervised_start(Ok(Start::First), &env()), Supervised::Run);
+        assert_eq!(supervised_start(Ok(Start::First)), Supervised::Run);
         assert_eq!(
-            supervised_start(Ok(Start::Restarted { before: 1 }), &env()),
-            Supervised::Run
+            supervised_start(Ok(Start::Restarted { before: 1 })),
+            Supervised::RunAndAlert
         );
         assert_eq!(
-            supervised_start(Ok(Start::Lost { before: 5 }), &env()),
+            supervised_start(Ok(Start::Lost { before: 5 })),
             Supervised::PowerOff
         );
         assert_eq!(
-            supervised_start(
-                Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied)),
-                &env()
-            ),
+            supervised_start(Err(std::io::Error::from(
+                std::io::ErrorKind::PermissionDenied
+            ))),
             Supervised::Run
         );
+    }
+
+    /// The restart alert goes through the sender it is given, once, and
+    /// never reaches the host here.
+    #[test]
+    fn the_restart_alert_goes_through_the_given_sender() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        alert_restart(&nails_core::RuntimeEnv::default(), move |alert, _env| {
+            tx.send(alert.title.clone()).unwrap();
+            Ok(())
+        });
+        let title = rx.recv_timeout(std::time::Duration::from_secs(10)).unwrap();
+        assert_eq!(title, "Sleep protection restarted");
     }
 
     /// The restart alert names nothing about the tool or the session.
