@@ -744,6 +744,14 @@ proof = ["nails-kexec/src/network_tests.rs::a_system_without_the_marker_reads_as
 note = "A clone has no marker, so activate reads none and refuses the line."
 
 [[claim]]
+id = "kx-tor-refuses-guests-and-forwarding"
+doc = "docs/kexec-preview.md"
+anchor = "The mode also refuses container engines, hypervisors, bridges and other"
+kind = "ci-job"
+proof = ["ci.yml#lint-misc"]
+note = "lint-misc runs nix flake check, which builds checks.kexec-init-check (nix/kexec-tests/init-check.nix) with one case per engine, interface kind and forwarding switch, each alone."
+
+[[claim]]
 id = "kx-tor-fails-closed"
 doc = "docs/kexec-preview.md"
 anchor = "It fails closed."

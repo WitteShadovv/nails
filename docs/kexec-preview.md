@@ -386,6 +386,15 @@ and interfaces this system does not have and spells tor's user as NixOS does.
 [The notice](../nails-kexec/src/tails-ferm.NOTICE) lists the changes. Tails
 reviewed these rules for its own system, not for what your configuration runs.
 
+Never rebuild the system inside the session (`nixos-rebuild switch`). A
+configuration that loads other rules replaces the filter at once, and the
+session runs in clear until it ends. Change the configuration on the decoy
+and run `init` again.
+
+The mode also refuses container engines, hypervisors, bridges and other
+interfaces beside the network stack, and forwarding: their traffic would
+pass the filter.
+
 ### Known limit: name lookups
 
 Ordinary name lookups do not work in the mode. NixOS sends every lookup of
