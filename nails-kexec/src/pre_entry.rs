@@ -1,0 +1,682 @@
+// SPDX-FileCopyrightText: 2025-2026 WitteShadovv
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! The checks of the window before the entry that read what runs now, not
+//! what a unit's name or a setting promises. Each refusal comes while the
+//! volume is still open, says what it found and what to do, and has an
+//! identifier of its own:
+//!
+//! - `log-journal`: the journal daemon, the holder of the journal's own
+//!   socket, holds a file open for writing on a file system that is no RAM
+//!   file system ([`VOLATILE`]): a persistent journal records the entry and
+//!   the shutdown.
+//! - `log-syslog`: a syslog daemon runs. Its fact is one of: a process holds
+//!   the socket the journal forwards to (`/run/systemd/journal/syslog`,
+//!   systemd's own listener counts, since the daemon starts on the first
+//!   message); a process other than the journal and systemd holds the
+//!   `/dev/log` socket; or a process other than the journal reads a journal
+//!   file while it holds a file open for writing on a disk (rsyslog's
+//!   `imjournal`).
+//! - `log-audit`: a process other than the journal and systemd holds an
+//!   audit netlink socket and a file open for writing on a disk.
+//! - `watch-mark`: an inotify or fanotify mark on the volume's file system:
+//!   on one of its files, on the file system, or on a mount of it. A file
+//!   manager's window, an indexer, `clamonacc` and EDR agents each hold one,
+//!   and each would read the volume's names or files into the decoy's
+//!   memory and its logs.
+//! - `fapolicyd`: fapolicyd runs, or systemd starts it at boot. It sees
+//!   every file opened after the unlock and may log it, so it must be off
+//!   for good before the unlock: stopping it after the mount comes too late.
+//! - `smartd-log`: smartd keeps a log of the drive's counters (attribute
+//!   files `attrlog.*` in [`SMARTD_DIR`], or a running smartd that names
+//!   one with `-A`): the decoy's next start appends a row whose written-data
+//!   counter moved by what no decoy record explains.
+//! - `secret-store`: a saved passphrase in a user's keyring: GNOME's
+//!   keyring files hold the attribute name of gvfs's LUKS passwords
+//!   (`gvfs-luks-uuid`, of the schema `org.gnome.GVfs.Luks.Password`) in
+//!   clear, and KWallet's files the MD5 of each folder's name (the folder
+//!   `SolidLuks`). A home's keyring is looked into with `O_NOATIME`,
+//!   never across a mount, and a home on an unmounted automount refuses.
+//!
+//! What these checks do not see: a logger in a network namespace of its
+//! own (the sockets are read from this one's), a daemon that closes its
+//! log file between writes and holds none of the inputs above, keyrings
+//! of other formats (libsecret's own file, KeePassXC), and a mark held by
+//! a process that ended between the reading and the close.
+
+use crate::Refusal;
+use nails_fence::sysfs::DevNum;
+use nails_teardown::mountinfo::{self, MountEntry};
+use nails_teardown::noatime::with_noatime;
+use nails_teardown::whole_root::tools::{self, TOOL_BUDGET};
+use rustix::fs::{Mode, OFlags, ResolveFlags};
+use rustix::io::Errno;
+use std::collections::{BTreeMap, BTreeSet};
+use std::ffi::OsStr;
+use std::io::{self, Read};
+use std::os::fd::{AsFd, OwnedFd};
+use std::os::unix::ffi::OsStrExt;
+use std::path::{Path, PathBuf};
+
+/// The journal's own socket: its holder, other than systemd, is the journal.
+pub const JOURNAL_SOCKET: &str = "/run/systemd/journal/socket";
+/// The socket the journal forwards to a syslog daemon.
+pub const SYSLOG_SOCKET: &str = "/run/systemd/journal/syslog";
+/// The syslog sockets programs write to.
+pub const DEV_LOG: [&str; 2] = ["/dev/log", "/run/systemd/journal/dev-log"];
+/// `NETLINK_AUDIT`.
+pub const NETLINK_AUDIT: u32 = 9;
+/// The file systems that keep nothing past a power-off.
+pub const VOLATILE: [&str; 17] = [
+    "tmpfs",
+    "ramfs",
+    "devtmpfs",
+    "proc",
+    "sysfs",
+    "devpts",
+    "mqueue",
+    "cgroup",
+    "cgroup2",
+    "securityfs",
+    "debugfs",
+    "tracefs",
+    "bpf",
+    "configfs",
+    "hugetlbfs",
+    "fusectl",
+    "binfmt_misc",
+];
+/// Where smartd keeps its attribute logs.
+pub const SMARTD_DIR: &str = "/var/lib/smartmontools";
+/// The attribute name of gvfs's LUKS passwords in a GNOME keyring file.
+pub const GVFS_LUKS: &[u8] = b"gvfs-luks-uuid";
+/// The MD5 of `SolidLuks`, the KWallet folder of saved LUKS passwords.
+pub const SOLID_LUKS_MD5: [u8; 16] = [
+    0x1c, 0x72, 0x08, 0x7d, 0xc1, 0x21, 0x6c, 0x1a, 0xc8, 0x0a, 0x98, 0xa5, 0xb0, 0x76, 0x2b, 0x58,
+];
+/// `AUTOFS_SUPER_MAGIC`.
+const AUTOFS: i64 = 0x0187;
+/// The largest keyring file read.
+const KEYRING_MAX: u64 = 64 << 20;
+
+const LATER: &str = "then restart this computer, and unlock the volume only after that";
+
+/// A refusal's text with its remedy.
+fn with_fix(text: String, fix: &str) -> String {
+    format!("{text}; {fix}")
+}
+
+/// What is watched: a file system by its device, or a mount by its id.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum On {
+    /// A file of the file system, or the whole of it.
+    Device(DevNum),
+    /// A mount, by its id in the holder's mount table.
+    Mount(i32),
+}
+
+/// A mark, as its holder's `fdinfo` shows it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Mark {
+    /// `inotify` or `fanotify`.
+    pub kind: &'static str,
+    /// What it marks.
+    pub on: On,
+}
+
+/// An open file of a process.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Fd {
+    /// The link's target.
+    pub target: String,
+    /// The open flags (`fdinfo`'s `flags`).
+    pub flags: u32,
+    /// The mount it is on (`fdinfo`'s `mnt_id`).
+    pub mnt_id: Option<i32>,
+    /// Its marks, for an inotify or fanotify descriptor.
+    pub marks: Vec<Mark>,
+}
+
+/// A process, as `/proc` shows it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Process {
+    /// Its pid.
+    pub pid: u32,
+    /// Its program's file name, or its `comm` for a kernel thread.
+    pub name: String,
+    /// Its arguments.
+    pub cmdline: Vec<String>,
+    /// Its open files.
+    pub fds: Vec<Fd>,
+    /// Its mount table by id: the file system type and the device, read only
+    /// for a process the checks judge.
+    pub mounts: BTreeMap<i32, (String, DevNum)>,
+}
+
+/// The sockets that carry logs, by inode.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Inputs {
+    /// Unix sockets bound to a log path, with the path.
+    pub unix: BTreeMap<u64, String>,
+    /// Audit netlink sockets.
+    pub audit: BTreeSet<u64>,
+}
+
+impl Inputs {
+    /// The log paths `process` holds the sockets of.
+    fn paths(&self, process: &Process) -> BTreeSet<&str> {
+        process
+            .fds
+            .iter()
+            .filter_map(|fd| socket_inode(&fd.target))
+            .filter_map(|inode| self.unix.get(&inode).map(String::as_str))
+            .collect()
+    }
+
+    /// Whether `process` holds an audit socket.
+    fn audit(&self, process: &Process) -> bool {
+        let mut inodes = process.fds.iter().filter_map(|fd| socket_inode(&fd.target));
+        inodes.any(|inode| self.audit.contains(&inode))
+    }
+}
+
+/// The inode of a socket's link target, `socket:[<inode>]`.
+pub fn socket_inode(target: &str) -> Option<u64> {
+    target.strip_prefix("socket:[")?.strip_suffix(']')?.parse().ok()
+}
+
+/// The log sockets in `unix` (the text of `/proc/net/unix`) and `netlink`
+/// (of `/proc/net/netlink`).
+pub fn inputs(unix: &str, netlink: &str) -> Inputs {
+    let mut found = Inputs::default();
+    for line in unix.lines().skip(1) {
+        let fields: Vec<&str> = line.split_ascii_whitespace().collect();
+        let (Some(inode), Some(path)) = (fields.get(6), fields.get(7)) else { continue };
+        let logs = DEV_LOG.contains(path) || [JOURNAL_SOCKET, SYSLOG_SOCKET].contains(path);
+        if let (true, Ok(inode)) = (logs, inode.parse()) {
+            found.unix.insert(inode, (*path).to_owned());
+        }
+    }
+    for line in netlink.lines().skip(1) {
+        let fields: Vec<&str> = line.split_ascii_whitespace().collect();
+        let audit = fields.get(1).and_then(|eth| eth.parse::<u32>().ok()) == Some(NETLINK_AUDIT);
+        if let (true, Some(Ok(inode))) = (audit, fields.last().map(|i| i.parse())) {
+            found.audit.insert(inode);
+        }
+    }
+    found
+}
+
+/// The kernel's device number in `fdinfo` (`MAJOR << 20 | MINOR`), in hex.
+fn kernel_dev(hex: &str) -> Option<DevNum> {
+    let raw = u32::from_str_radix(hex, 16).ok()?;
+    Some(DevNum { major: raw >> 20, minor: raw & 0xf_ffff })
+}
+
+/// The value of `key:` among the words of `line`.
+fn field<'a>(line: &'a str, key: &str) -> Option<&'a str> {
+    line.split_ascii_whitespace().find_map(|word| word.strip_prefix(key)?.strip_prefix(':'))
+}
+
+/// The value of the line `key:` of an `fdinfo` text.
+fn general<'a>(text: &'a str, key: &str) -> Option<&'a str> {
+    text.lines().find_map(|line| Some(line.strip_prefix(key)?.strip_prefix(':')?.trim()))
+}
+
+/// The flags, the mount and the marks of an `fdinfo` text. Flags that do not
+/// parse count as a file open for writing, and a mark line that does not
+/// parse as a mark on an unknown mount (`-1`): both refuse.
+pub fn fdinfo(text: &str) -> (u32, Option<i32>, Vec<Mark>) {
+    let flags = general(text, "flags").and_then(|v| u32::from_str_radix(v, 8).ok());
+    let flags = flags.unwrap_or(0o2);
+    let mnt_id = general(text, "mnt_id").and_then(|v| v.parse().ok());
+    let mut marks = Vec::new();
+    for line in text.lines() {
+        let kind = match line.split_ascii_whitespace().next() {
+            Some("inotify") => "inotify",
+            Some("fanotify") => "fanotify",
+            _ => continue,
+        };
+        let device = field(line, "sdev").and_then(kernel_dev).map(On::Device);
+        let mount = field(line, "mnt_id").and_then(|id| i32::from_str_radix(id, 16).ok());
+        let on = device.or(mount.map(On::Mount)).unwrap_or(On::Mount(-1));
+        if kind == "fanotify" && field(line, "flags").is_some() {
+            // The group's own line (`flags:`, `event-flags:`).
+            continue;
+        }
+        marks.push(Mark { kind, on });
+    }
+    (flags, mnt_id, marks)
+}
+
+/// The mount table of a `mountinfo` text, by id.
+pub fn mounts(entries: &[MountEntry]) -> BTreeMap<i32, (String, DevNum)> {
+    let parse = |entry: &MountEntry| {
+        Some((entry.mount_id, (entry.fstype.clone(), DevNum::parse(&entry.dev).ok()?)))
+    };
+    entries.iter().filter_map(parse).collect()
+}
+
+/// The files `process` holds open for writing on a file system that keeps
+/// them past a power-off; a file on a mount not in its table counts.
+fn disk_files(process: &Process) -> Vec<&str> {
+    let on_disk = |fd: &&Fd| {
+        let volatile = fd.mnt_id.and_then(|id| process.mounts.get(&id));
+        let volatile = volatile.is_some_and(|(fstype, _)| VOLATILE.contains(&fstype.as_str()));
+        fd.target.starts_with('/')
+            && !fd.target.starts_with("/memfd:")
+            && fd.flags & 0o3 != 0
+            && !volatile
+    };
+    process.fds.iter().filter(on_disk).map(|fd| fd.target.as_str()).collect()
+}
+
+/// Whether `process` reads a journal file.
+fn reads_journal(process: &Process) -> bool {
+    process.fds.iter().any(|fd| {
+        let target = fd.target.trim_end_matches(" (deleted)");
+        target.ends_with(".journal") || target.ends_with(".journal~")
+    })
+}
+
+/// Why `process` keeps a log on a disk, by the log sockets it holds
+/// (`inputs`): an identifier and a text.
+fn logger(process: &Process, inputs: &Inputs) -> Option<(&'static str, String)> {
+    let held = inputs.paths(process);
+    let files = disk_files(process);
+    let who = format!("{} (process {})", process.name, process.pid);
+    let first = files.first().copied();
+    if held.contains(SYSLOG_SOCKET) {
+        let text = format!("{who} takes the messages the journal forwards to a syslog daemon");
+        return Some(("log-syslog", text));
+    }
+    // systemd holds the journal's sockets for the journal.
+    if process.pid == 1 {
+        return None;
+    }
+    if held.contains(JOURNAL_SOCKET) {
+        return first
+            .map(|file| ("log-journal", format!("{who} keeps the journal on a disk ({file})")));
+    }
+    if DEV_LOG.iter().any(|path| held.contains(path)) {
+        return Some(("log-syslog", format!("{who} takes the messages sent to /dev/log")));
+    }
+    let file = first?;
+    if reads_journal(process) {
+        return Some((
+            "log-syslog",
+            format!("{who} reads the journal and writes to a disk ({file})"),
+        ));
+    }
+    inputs.audit(process).then(|| {
+        ("log-audit", format!("{who} reads the audit records and writes to a disk ({file})"))
+    })
+}
+
+/// The loggers among `processes` that keep a record on a disk.
+pub fn judge_logs(processes: &[Process], inputs: &Inputs) -> Vec<Refusal> {
+    const JOURNAL_FIX: &str = "set Storage=volatile in journald's settings (journald.conf or a \
+                               drop-in), then restart this computer, and unlock the volume only \
+                               after that";
+    let syslog_fix = format!("stop and disable that program and its socket, {LATER}");
+    let audit_fix = format!("stop and disable the audit daemon, {LATER}");
+    let mut refused = Vec::new();
+    for (id, text) in processes.iter().filter_map(|process| logger(process, inputs)) {
+        refused.push(match id {
+            "log-journal" => Refusal::new("log-journal", with_fix(text, JOURNAL_FIX)),
+            "log-audit" => Refusal::new("log-audit", with_fix(text, &audit_fix)),
+            _ => Refusal::new("log-syslog", with_fix(text, &syslog_fix)),
+        });
+    }
+    refused
+}
+
+/// The marks among `processes` on the file system of the device `volume`.
+pub fn judge_marks(processes: &[Process], volume: DevNum) -> Vec<Refusal> {
+    const FIX: &str = "close that window, or end that program or stop it from watching the \
+                       volume (a file manager, an indexer, a scanner), then try again";
+    let mut refused = Vec::new();
+    for process in processes {
+        let on_volume = |mark: &&Mark| match mark.on {
+            On::Device(dev) => dev == volume,
+            On::Mount(id) => process.mounts.get(&id).is_none_or(|(_, dev)| *dev == volume),
+        };
+        let mut marks = process.fds.iter().flat_map(|fd| &fd.marks);
+        if let Some(mark) = marks.find(on_volume) {
+            let text = format!(
+                "{} (process {}) watches the volume's file system (an {} mark)",
+                process.name, process.pid, mark.kind
+            );
+            refused.push(Refusal::new("watch-mark", with_fix(text, FIX)));
+        }
+    }
+    refused
+}
+
+/// fapolicyd among `processes`, or `unit_state` (its unit's
+/// `UnitFileState`, `None` when systemd did not answer) other than off.
+pub fn judge_fapolicyd(processes: &[Process], unit_state: Option<&str>) -> Option<Refusal> {
+    let fix = format!("turn it off for good (systemctl disable --now fapolicyd), {LATER}");
+    let off = |state: &str| matches!(state.trim(), "" | "disabled" | "masked" | "masked-runtime");
+    let text = if let Some(p) = processes.iter().find(|p| p.name == "fapolicyd") {
+        format!("fapolicyd (process {}) runs and sees every file opened", p.pid)
+    } else {
+        match unit_state {
+            Some(state) if off(state) => return None,
+            Some(state) => format!("systemd starts fapolicyd at boot ({})", state.trim()),
+            None => "systemd does not say whether it starts fapolicyd".to_owned(),
+        }
+    };
+    Some(Refusal::new("fapolicyd", with_fix(text, &fix)))
+}
+
+/// The attribute log prefix of a smartd command line, `-A` or
+/// `--attributelog`.
+pub fn attribute_log(cmdline: &[String]) -> Option<&str> {
+    let mut words = cmdline.iter().skip(1).map(String::as_str);
+    while let Some(word) = words.next() {
+        if let Some(value) = word.strip_prefix("--attributelog=") {
+            return Some(value);
+        }
+        if word == "-A" || word == "--attributelog" {
+            return words.next();
+        }
+        if let Some(value) = word.strip_prefix("-A").filter(|v| !v.is_empty()) {
+            return Some(value);
+        }
+    }
+    None
+}
+
+/// smartd's attribute log: a running smartd that names one, or the files
+/// `attrlogs` in [`SMARTD_DIR`] unless a running smartd turns the log off.
+pub fn judge_smartd(processes: &[Process], attrlogs: &[String]) -> Option<Refusal> {
+    let fix = format!(
+        "turn smartd's attribute log off (its option -A -) and remove the attrlog files in \
+         {SMARTD_DIR}, {LATER}"
+    );
+    let smartd: Vec<&Process> = processes.iter().filter(|p| p.name == "smartd").collect();
+    let named = smartd.iter().find_map(|p| attribute_log(&p.cmdline).filter(|v| *v != "-"));
+    let off = !smartd.is_empty() && smartd.iter().all(|p| attribute_log(&p.cmdline) == Some("-"));
+    let text = match (named, attrlogs.first()) {
+        (Some(prefix), _) => format!("smartd keeps a log of the drive's counters ({prefix}*)"),
+        (None, Some(file)) if !off => {
+            format!("smartd keeps a log of the drive's counters ({SMARTD_DIR}/{file})")
+        }
+        _ => return None,
+    };
+    Some(Refusal::new("smartd-log", with_fix(text, &fix)))
+}
+
+/// The refusal of the keyring files `saved`, which hold a saved passphrase.
+pub fn judge_secrets(saved: &[PathBuf]) -> Option<Refusal> {
+    let first = saved.first()?;
+    let text =
+        format!("a keyring holds a saved passphrase of an encrypted disk ({})", first.display());
+    let fix = "remove it in the keyring's manager (Passwords and Keys, or KWallet), and do not \
+               let the desktop remember this volume's passphrase, then try again";
+    Some(Refusal::new("secret-store", with_fix(text, fix)))
+}
+
+fn unreadable(what: impl std::fmt::Display) -> impl Fn(io::Error) -> Refusal {
+    move |e| {
+        let text =
+            format!("cannot read {what}: {e}; try again, and if it repeats, find what holds it");
+        Refusal::new("unreadable", text)
+    }
+}
+
+/// Whether `e` says the file or the process is gone.
+fn gone(e: &io::Error) -> bool {
+    matches!(e.raw_os_error(), Some(libc::ENOENT | libc::ESRCH))
+}
+
+/// A process from `proc` (`/proc`), `None` when it ended while read; with
+/// its mount table when `wanted` says so of what it holds.
+fn process(
+    proc: &Path,
+    pid: u32,
+    wanted: impl Fn(&Process) -> bool,
+) -> Result<Option<Process>, Refusal> {
+    let dir = proc.join(pid.to_string());
+    let read = |name: &str| match std::fs::read(dir.join(name)) {
+        Err(e) if gone(&e) => Ok(None),
+        bytes => bytes.map(Some).map_err(unreadable(dir.join(name).display())),
+    };
+    let Some(comm) = read("comm")? else { return Ok(None) };
+    let Some(cmdline) = read("cmdline")? else { return Ok(None) };
+    let exe = match std::fs::read_link(dir.join("exe")) {
+        Ok(link) => link.file_name().map(|n| n.to_string_lossy().into_owned()),
+        Err(_) => None,
+    };
+    let name = exe.map_or_else(
+        || String::from_utf8_lossy(&comm).trim().to_owned(),
+        |n| n.trim_end_matches(" (deleted)").to_owned(),
+    );
+    let cmdline = cmdline
+        .split(|b| *b == 0)
+        .filter(|w| !w.is_empty())
+        .map(|w| String::from_utf8_lossy(w).into_owned())
+        .collect();
+    let entries = match std::fs::read_dir(dir.join("fd")) {
+        Err(e) if gone(&e) => return Ok(None),
+        entries => entries.map_err(unreadable(dir.join("fd").display()))?,
+    };
+    let mut fds = Vec::new();
+    for entry in entries {
+        let entry = entry.map_err(unreadable(dir.join("fd").display()))?;
+        let target = match std::fs::read_link(entry.path()) {
+            Err(e) if gone(&e) => continue,
+            link => link.map_err(unreadable(entry.path().display()))?,
+        };
+        let target = target.as_os_str().to_string_lossy().into_owned();
+        let info_path = dir.join("fdinfo").join(entry.file_name());
+        let info = match std::fs::read_to_string(&info_path) {
+            Err(e) if gone(&e) => continue,
+            text => text.map_err(unreadable(info_path.display()))?,
+        };
+        let (flags, mnt_id, marks) = fdinfo(&info);
+        fds.push(Fd { target, flags, mnt_id, marks });
+    }
+    let mut process = Process { pid, name, cmdline, fds, mounts: BTreeMap::new() };
+    if wanted(&process) {
+        let at = dir.join("mountinfo");
+        match mountinfo::read_mountinfo_at(&at) {
+            Err(e) if gone(&e) => return Ok(None),
+            entries => process.mounts = mounts(&entries.map_err(unreadable(at.display()))?),
+        }
+    }
+    Ok(Some(process))
+}
+
+/// Every process under `proc`, the kernel's threads and this one left out.
+pub fn processes(proc: &Path, inputs: &Inputs) -> Result<Vec<Process>, Refusal> {
+    let own = std::process::id();
+    let entries = std::fs::read_dir(proc).map_err(unreadable(proc.display()))?;
+    let mut found = Vec::new();
+    for entry in entries {
+        let entry = entry.map_err(unreadable(proc.display()))?;
+        let Some(pid) = entry.file_name().to_str().and_then(|n| n.parse::<u32>().ok()) else {
+            continue;
+        };
+        if pid == own {
+            continue;
+        }
+        let wanted = |p: &Process| {
+            p.fds.iter().any(|fd| !fd.marks.is_empty())
+                || !inputs.paths(p).is_empty()
+                || inputs.audit(p)
+                || reads_journal(p)
+        };
+        found.extend(process(proc, pid, wanted)?);
+    }
+    Ok(found)
+}
+
+/// `openat2` beneath `dir`, never across a mount or through a link, with
+/// `O_NOATIME`.
+fn beneath(dir: impl AsFd, path: &Path, flags: OFlags) -> io::Result<OwnedFd> {
+    let resolve = ResolveFlags::BENEATH
+        | ResolveFlags::NO_XDEV
+        | ResolveFlags::NO_MAGICLINKS
+        | ResolveFlags::NO_SYMLINKS;
+    let dir = dir.as_fd();
+    let open = |more: OFlags| {
+        let flags = flags | more | OFlags::CLOEXEC | OFlags::NOFOLLOW;
+        rustix::fs::openat2(dir, path, flags, Mode::empty(), resolve)
+    };
+    with_noatime(open).map_err(io::Error::from)
+}
+
+/// The names in the directory `dir` that `keep` keeps; none when it does not
+/// exist.
+fn names(
+    dir: impl AsFd,
+    path: &Path,
+    keep: impl Fn(&[u8]) -> bool,
+) -> io::Result<Vec<std::ffi::OsString>> {
+    let fd = match beneath(dir, path, OFlags::RDONLY | OFlags::DIRECTORY) {
+        Err(e) if e.raw_os_error() == Some(libc::ENOENT) => return Ok(Vec::new()),
+        fd => fd?,
+    };
+    let mut found = Vec::new();
+    for entry in rustix::fs::Dir::new(fd)? {
+        let entry = entry?;
+        let name = entry.file_name().to_bytes();
+        if keep(name) {
+            found.push(OsStr::from_bytes(name).to_owned());
+        }
+    }
+    Ok(found)
+}
+
+/// The attribute log files in `dir` ([`SMARTD_DIR`]).
+pub fn attrlogs(dir: &Path) -> Result<Vec<String>, Refusal> {
+    let root = match rustix::fs::open(dir, OFlags::PATH | OFlags::CLOEXEC, Mode::empty()) {
+        Err(Errno::NOENT) => return Ok(Vec::new()),
+        root => root.map_err(io::Error::from).map_err(unreadable(dir.display()))?,
+    };
+    let found = names(&root, Path::new("."), |name| name.starts_with(b"attrlog."))
+        .map_err(unreadable(dir.display()))?;
+    Ok(found.into_iter().map(|n| n.to_string_lossy().into_owned()).collect())
+}
+
+/// Where each keyring kind keeps its files under a home, the files' ending,
+/// and what a saved passphrase leaves in them in clear.
+const KEYRINGS: [(&str, &str, &[u8]); 2] = [
+    (".local/share/keyrings", ".keyring", GVFS_LUKS),
+    (".local/share/kwalletd", ".kwl", &SOLID_LUKS_MD5),
+];
+
+/// Whether `haystack` holds `needle`.
+fn holds(haystack: &[u8], needle: &[u8]) -> bool {
+    haystack.windows(needle.len()).any(|window| window == needle)
+}
+
+/// The refusal of a home whose keyrings cannot be looked into.
+fn unlooked(home: &Path) -> impl Fn(io::Error) -> Refusal + '_ {
+    move |e| {
+        let text = format!(
+            "cannot look into the keyrings of {} ({e}): no link and no mount on the way is \
+             followed; replace the link by its directory, or have root read it, then try again",
+            home.display()
+        );
+        Refusal::new("secret-store", text)
+    }
+}
+
+/// The keyring files with a saved passphrase in the home `home`.
+fn saved_in(home: &Path) -> Result<Vec<PathBuf>, Refusal> {
+    let refuse = unlooked(home);
+    let flags = OFlags::PATH | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+    let fd = match rustix::fs::open(home, flags, Mode::empty()) {
+        Err(Errno::NOENT | Errno::NOTDIR) => return Ok(Vec::new()),
+        fd => fd.map_err(io::Error::from).map_err(&refuse)?,
+    };
+    let kind = rustix::fs::fstat(&fd).map_err(io::Error::from).map_err(&refuse)?;
+    match rustix::fs::FileType::from_raw_mode(kind.st_mode) {
+        rustix::fs::FileType::Directory => {}
+        rustix::fs::FileType::Symlink => {
+            return Err(refuse(io::Error::from_raw_os_error(libc::ELOOP)));
+        }
+        _ => return Ok(Vec::new()),
+    }
+    let fs = rustix::fs::fstatfs(&fd).map_err(io::Error::from).map_err(&refuse)?;
+    if i64::from(fs.f_type) == AUTOFS {
+        let text = format!(
+            "{} is an automount that is not mounted, so its keyrings cannot be read without \
+             mounting it; log in as its user once before, then try again",
+            home.display()
+        );
+        return Err(Refusal::new("secret-store", text));
+    }
+    let mut found = Vec::new();
+    for (dir, ending, needle) in KEYRINGS {
+        let files = names(&fd, Path::new(dir), |name| name.ends_with(ending.as_bytes()));
+        let files = match files {
+            Err(e) if e.raw_os_error() == Some(libc::ENOTDIR) => continue,
+            files => files.map_err(&refuse)?,
+        };
+        for file in files {
+            let path = Path::new(dir).join(&file);
+            let file = beneath(&fd, &path, OFlags::RDONLY).map_err(&refuse)?;
+            let stat = rustix::fs::fstat(&file).map_err(io::Error::from).map_err(&refuse)?;
+            if rustix::fs::FileType::from_raw_mode(stat.st_mode)
+                != rustix::fs::FileType::RegularFile
+            {
+                continue;
+            }
+            let mut bytes = Vec::new();
+            std::fs::File::from(file).take(KEYRING_MAX).read_to_end(&mut bytes).map_err(&refuse)?;
+            if holds(&bytes, needle) {
+                found.push(home.join(path));
+            }
+        }
+    }
+    Ok(found)
+}
+
+/// The keyring files with a saved passphrase in the homes `passwd` (the
+/// text of `/etc/passwd`) names.
+pub fn saved_passphrases(passwd: &str) -> Result<Vec<PathBuf>, Refusal> {
+    let homes: BTreeSet<&str> = passwd
+        .lines()
+        .filter_map(|line| line.split(':').nth(5))
+        .filter(|home| home.starts_with('/') && *home != "/")
+        .collect();
+    let mut found = Vec::new();
+    for home in homes {
+        found.extend(saved_in(Path::new(home))?);
+    }
+    Ok(found)
+}
+
+/// fapolicyd's `UnitFileState`, asked of `systemctl`.
+fn fapolicyd_state(systemctl: Option<&Path>) -> Option<String> {
+    let args = ["show", "--property=UnitFileState", "--value", "fapolicyd.service"];
+    tools::run_output(systemctl?, &args, TOOL_BUDGET)
+}
+
+/// The marks on the volume of the device `volume`, read now.
+pub fn marks(volume: DevNum) -> Result<Vec<Refusal>, Refusal> {
+    let processes = processes(Path::new("/proc"), &Inputs::default())?;
+    Ok(judge_marks(&processes, volume))
+}
+
+/// Every refusal of this module for the volume of the device `volume`.
+pub fn check(volume: DevNum) -> Result<Vec<Refusal>, Refusal> {
+    let read = |path: &str| std::fs::read_to_string(path).map_err(unreadable(path));
+    let inputs = inputs(&read("/proc/self/net/unix")?, &read("/proc/self/net/netlink")?);
+    let processes = processes(Path::new("/proc"), &inputs)?;
+    let mut refused = judge_logs(&processes, &inputs);
+    refused.extend(judge_marks(&processes, volume));
+    let systemctl = tools::find(None, "systemctl");
+    refused.extend(judge_fapolicyd(&processes, fapolicyd_state(systemctl.as_deref()).as_deref()));
+    refused.extend(judge_smartd(&processes, &attrlogs(Path::new(SMARTD_DIR))?));
+    refused.extend(judge_secrets(&saved_passphrases(&read("/etc/passwd")?)?));
+    Ok(refused)
+}
+
+#[cfg(test)]
+#[path = "pre_entry_tests.rs"]
+mod tests;

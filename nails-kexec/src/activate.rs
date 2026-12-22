@@ -8,7 +8,7 @@
 use crate::checks::{self, Facts};
 use crate::finish::{self, Ended, Machine};
 use crate::words::{self, MODPROBE_DIRS, SYSCTL_DIRS, SYSTEM_CONF_DIRS};
-use crate::{Cancel, Refusal, firmware, guard, journal, volume};
+use crate::{Cancel, Refusal, firmware, guard, journal, pre_entry, volume};
 use nails_core::preflight::InspectedShell;
 use nails_core::{RealFilesystem, RuntimeEnv, TargetUser};
 use nails_enter::guard::Seen;
@@ -173,8 +173,10 @@ fn login_of(cgroup: &str, busctl: Option<&Path>) -> Option<checks::Login> {
     Some(checks::Login { user, kill: logind::kill(busctl)? })
 }
 
-/// The kept checks, the kexec facts and where the entry runs.
-fn check(root: &Path) -> Result<(), Refusal> {
+/// The kept checks, the kexec facts, where the entry runs, and the checks
+/// of the window before the entry ([`pre_entry`]) for the volume `volume`.
+fn check(volume: &volume::Volume) -> Result<(), Refusal> {
+    let root = volume.root.as_path();
     let platform = nails_core::platform::detect_platform(&RealFilesystem);
     let platform =
         platform.map_err(|e| Refusal::new("platform", format!("cannot tell this system: {e}")))?;
@@ -210,6 +212,7 @@ fn check(root: &Path) -> Result<(), Refusal> {
     let cgroup = read("/proc/self/cgroup")?;
     let login = login_of(&cgroup, tools::find(None, "busctl").as_deref());
     refused.extend(checks::judge_unit(&cgroup, login.as_ref()));
+    refused.extend(pre_entry::check(volume.dev)?);
     refused.iter().for_each(|refusal| say(&refusal.to_string()));
     refused.into_iter().next().map_or(Ok(()), Err)
 }
@@ -716,7 +719,7 @@ fn enter(origin: &Path, wanted: Option<&str>) -> Result<Ended, Refusal> {
     let volume = volume::of_program(origin)?;
     let init = volume::init_beside(origin)?;
     initrd::check_init(&init)?;
-    check(&volume.root)?;
+    check(&volume)?;
     // The first reading, to know now that the clock reads, since nails-init
     // powers off when it cannot read it, and to see it move by the time the
     // configuration forms.
@@ -785,8 +788,12 @@ fn enter(origin: &Path, wanted: Option<&str>) -> Result<Ended, Refusal> {
     // The operator may have taken a while to answer: ask logind again while
     // the volume is still open.
     ready(&busctl, systemctl.as_deref())?;
-    // A disk plugged in while the operator read the question.
+    // A disk plugged in, or a window opened on the volume, while the
+    // operator read the question.
     attached::check(&sys, stack.disk)?;
+    if let Some(mark) = pre_entry::marks(volume.dev)?.into_iter().next() {
+        return Err(mark);
+    }
     let names: Vec<String> = stack.layers.iter().rev().map(|layer| layer.name.clone()).collect();
     // The last write to the volume: the entry's attempt, which the session
     // completes with its arrival. A volume mounted read-only refuses here.

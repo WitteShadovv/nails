@@ -1,0 +1,389 @@
+// SPDX-FileCopyrightText: 2025-2026 WitteShadovv
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+use super::*;
+use std::os::unix::fs::symlink;
+
+const VOLUME: DevNum = DevNum { major: 253, minor: 3 };
+
+fn ids(refused: &[Refusal]) -> Vec<&'static str> {
+    refused.iter().map(|r| r.id).collect()
+}
+
+fn fd(target: &str, flags: u32, mnt_id: Option<i32>) -> Fd {
+    Fd { target: target.into(), flags, mnt_id, marks: Vec::new() }
+}
+
+fn proc_with(pid: u32, name: &str, fds: Vec<Fd>) -> Process {
+    let mut mounts = BTreeMap::new();
+    mounts.insert(20, ("ext4".to_owned(), DevNum { major: 8, minor: 2 }));
+    mounts.insert(21, ("tmpfs".to_owned(), DevNum { major: 0, minor: 25 }));
+    mounts.insert(22, ("ext4".to_owned(), VOLUME));
+    Process { pid, name: name.into(), cmdline: vec![name.into()], fds, mounts }
+}
+
+const UNIX: &str = "\
+Num       RefCount Protocol Flags    Type St Inode Path
+0000000000000000: 00000002 00000000 00010000 0001 01 101 /run/systemd/journal/socket
+0000000000000000: 00000002 00000000 00010000 0002 01 102 /run/systemd/journal/dev-log
+0000000000000000: 00000002 00000000 00010000 0002 01 103 /run/systemd/journal/syslog
+0000000000000000: 00000002 00000000 00010000 0001 01 104 /run/dbus/system_bus_socket
+0000000000000000: 00000003 00000000 00000000 0001 03 105
+";
+
+const NETLINK: &str = "\
+sk               Eth Pid        Groups   Rmem     Wmem     Dump  Locks    Drops    Inode
+0000000000000000 0   1          00000000 0        0        0     2        0        201
+0000000000000000 9   612        00000000 0        0        0     2        0        202
+";
+
+#[test]
+fn the_log_sockets_are_read_by_path_and_the_audit_ones_by_protocol() {
+    let found = inputs(UNIX, NETLINK);
+    let unix: Vec<(u64, &str)> = found.unix.iter().map(|(i, p)| (*i, p.as_str())).collect();
+    assert_eq!(
+        unix,
+        [(101, JOURNAL_SOCKET), (102, "/run/systemd/journal/dev-log"), (103, SYSLOG_SOCKET)]
+    );
+    assert_eq!(found.audit.into_iter().collect::<Vec<_>>(), [202]);
+    assert_eq!(socket_inode("socket:[42]"), Some(42));
+    assert_eq!(socket_inode("pipe:[42]"), None);
+}
+
+#[test]
+fn fdinfo_gives_the_flags_the_mount_and_each_mark() {
+    let text = "pos:\t0\nflags:\t02100002\nmnt_id:\t31\nino:\t12\n\
+                inotify wd:1 ino:2 sdev:fd00003 mask:fce ignored_mask:0\n";
+    let (flags, mnt_id, marks) = fdinfo(text);
+    assert_eq!(flags, 0o2100002);
+    assert_eq!(mnt_id, Some(31));
+    assert_eq!(marks, [Mark { kind: "inotify", on: On::Device(VOLUME) }]);
+    let text = "pos:\t0\nflags:\t02\nmnt_id:\t15\n\
+                fanotify flags:10 event-flags:0\n\
+                fanotify mnt_id:1f mflags:0 mask:1 ignored_mask:0\n\
+                fanotify sdev:800002 mflags:0 mask:1 ignored_mask:0\n\
+                fanotify ino:5 sdev:800002 mflags:0 mask:1 ignored_mask:0\n\
+                fanotify mflags:0 mask:1\n";
+    let (_, mnt_id, marks) = fdinfo(text);
+    assert_eq!(mnt_id, Some(15));
+    let disk = On::Device(DevNum { major: 8, minor: 2 });
+    let ons: Vec<On> = marks.iter().map(|m| m.on).collect();
+    assert_eq!(ons, [On::Mount(0x1f), disk, disk, On::Mount(-1)]);
+    // No flags line: counted as open for writing.
+    assert_eq!(fdinfo("pos:\t0\n").0 & 0o3, 0o2);
+}
+
+#[test]
+fn a_persistent_journal_refuses_and_one_in_ram_does_not() {
+    let inputs = inputs(UNIX, NETLINK);
+    let on_disk = proc_with(
+        300,
+        "systemd-journald",
+        vec![
+            fd("socket:[101]", 0o2, None),
+            fd("/var/log/journal/ab/system.journal", 0o100002, Some(20)),
+        ],
+    );
+    let refused = judge_logs(&[on_disk], &inputs);
+    assert_eq!(ids(&refused), ["log-journal"]);
+    assert!(refused[0].text.contains("/var/log/journal/ab/system.journal"));
+    assert!(refused[0].text.contains("Storage=volatile"));
+    let in_ram = proc_with(
+        300,
+        "systemd-journald",
+        vec![
+            fd("socket:[101]", 0o2, None),
+            fd("/run/log/journal/ab/system.journal", 0o100002, Some(21)),
+            fd("/memfd:data (deleted)", 0o2, Some(99)),
+            fd("/var/log/journal/ab/old.journal", 0o100000, Some(20)),
+        ],
+    );
+    assert!(judge_logs(&[in_ram], &inputs).is_empty());
+}
+
+#[test]
+fn a_file_on_a_mount_not_in_the_table_counts_as_on_a_disk() {
+    let inputs = inputs(UNIX, NETLINK);
+    let journald = proc_with(
+        300,
+        "systemd-journald",
+        vec![fd("socket:[101]", 0o2, None), fd("/x/system.journal", 0o2, Some(77))],
+    );
+    assert_eq!(ids(&judge_logs(&[journald], &inputs)), ["log-journal"]);
+}
+
+#[test]
+fn systemd_holding_the_journal_sockets_passes_and_the_syslog_listener_refuses() {
+    let inputs = inputs(UNIX, NETLINK);
+    let systemd = proc_with(
+        1,
+        "systemd",
+        vec![
+            fd("socket:[101]", 0o2, None),
+            fd("socket:[102]", 0o2, None),
+            fd("socket:[201]", 0, None),
+        ],
+    );
+    assert!(judge_logs(std::slice::from_ref(&systemd), &inputs).is_empty());
+    let mut listening = systemd;
+    listening.fds.push(fd("socket:[103]", 0o2, None));
+    assert_eq!(ids(&judge_logs(&[listening], &inputs)), ["log-syslog"]);
+}
+
+#[test]
+fn a_syslog_daemon_is_told_by_dev_log_or_by_reading_the_journal() {
+    let inputs = inputs(UNIX, NETLINK);
+    let rsyslog = proc_with(400, "rsyslogd", vec![fd("socket:[102]", 0o2, None)]);
+    assert_eq!(ids(&judge_logs(&[rsyslog], &inputs)), ["log-syslog"]);
+    let imjournal = proc_with(
+        401,
+        "rsyslogd",
+        vec![
+            fd("/run/log/journal/ab/system.journal", 0o100000, Some(21)),
+            fd("/var/log/messages", 0o102001, Some(20)),
+        ],
+    );
+    assert_eq!(ids(&judge_logs(&[imjournal], &inputs)), ["log-syslog"]);
+    let reader = proc_with(
+        402,
+        "journalctl",
+        vec![
+            fd("/run/log/journal/ab/system.journal", 0o100000, Some(21)),
+            fd("/dev/pts/0", 0o2, Some(21)),
+        ],
+    );
+    assert!(judge_logs(&[reader], &inputs).is_empty());
+}
+
+#[test]
+fn an_audit_reader_that_writes_to_a_disk_refuses() {
+    let inputs = inputs(UNIX, NETLINK);
+    let auditd = proc_with(
+        612,
+        "auditd",
+        vec![fd("socket:[202]", 0o2, None), fd("/var/log/audit/audit.log", 0o102001, Some(20))],
+    );
+    let refused = judge_logs(&[auditd], &inputs);
+    assert_eq!(ids(&refused), ["log-audit"]);
+    let sender =
+        proc_with(700, "sshd", vec![fd("socket:[202]", 0o2, None), fd("/dev/null", 0o2, Some(21))]);
+    assert!(judge_logs(&[sender], &inputs).is_empty());
+}
+
+fn watcher(pid: u32, on: On) -> Process {
+    let mut f = fd("anon_inode:inotify", 0, Some(1));
+    f.marks.push(Mark { kind: "inotify", on });
+    proc_with(pid, "nautilus", vec![f])
+}
+
+#[test]
+fn a_mark_on_the_volume_refuses_by_device_or_by_mount() {
+    assert_eq!(ids(&judge_marks(&[watcher(5, On::Device(VOLUME))], VOLUME)), ["watch-mark"]);
+    assert_eq!(ids(&judge_marks(&[watcher(5, On::Mount(22))], VOLUME)), ["watch-mark"]);
+    let refused = judge_marks(&[watcher(5, On::Mount(-1))], VOLUME);
+    assert_eq!(ids(&refused), ["watch-mark"], "an unknown mount refuses");
+    assert!(refused[0].text.contains("nautilus (process 5)"));
+    let elsewhere =
+        [watcher(5, On::Device(DevNum { major: 8, minor: 2 })), watcher(6, On::Mount(20))];
+    assert!(judge_marks(&elsewhere, VOLUME).is_empty());
+}
+
+#[test]
+fn fapolicyd_refuses_when_it_runs_or_starts_at_boot() {
+    let running = proc_with(9, "fapolicyd", Vec::new());
+    assert_eq!(
+        ids(&judge_fapolicyd(&[running], Some("disabled")).into_iter().collect::<Vec<_>>()),
+        ["fapolicyd"]
+    );
+    assert!(judge_fapolicyd(&[], Some("enabled\n")).is_some());
+    assert!(judge_fapolicyd(&[], Some("static")).is_some());
+    assert!(judge_fapolicyd(&[], None).is_some(), "no answer refuses");
+    for off in ["", "\n", "disabled", "masked"] {
+        assert!(judge_fapolicyd(&[], Some(off)).is_none(), "{off:?}");
+    }
+}
+
+fn smartd(args: &[&str]) -> Process {
+    let mut p = proc_with(50, "smartd", Vec::new());
+    p.cmdline = std::iter::once("smartd").chain(args.iter().copied()).map(String::from).collect();
+    p
+}
+
+#[test]
+fn smartd_s_attribute_log_option_is_read_in_each_form() {
+    let log = |args: &[&str]| attribute_log(&smartd(args).cmdline).map(str::to_owned);
+    assert_eq!(log(&["-n", "standby"]), None);
+    assert_eq!(log(&["-A", "-"]).as_deref(), Some("-"));
+    assert_eq!(log(&["-A/var/x."]).as_deref(), Some("/var/x."));
+    assert_eq!(log(&["--attributelog=-"]).as_deref(), Some("-"));
+    assert_eq!(log(&["--attributelog", "/a."]).as_deref(), Some("/a."));
+}
+
+#[test]
+fn an_attribute_log_refuses_unless_smartd_turns_it_off() {
+    let files = ["attrlog.X-123.ata.csv".to_owned()];
+    assert!(judge_smartd(&[], &[]).is_none());
+    assert!(judge_smartd(&[smartd(&[])], &[]).is_none());
+    assert_eq!(judge_smartd(&[], &files).map(|r| r.id), Some("smartd-log"));
+    assert!(judge_smartd(&[smartd(&[])], &files).is_some());
+    assert!(judge_smartd(&[smartd(&["-A", "-"])], &files).is_none());
+    assert!(judge_smartd(&[smartd(&["-A", "/srv/log."])], &[]).is_some());
+}
+
+#[test]
+fn the_attribute_logs_are_listed_and_a_missing_directory_has_none() {
+    let dir = tempfile::tempdir().unwrap();
+    assert!(attrlogs(&dir.path().join("none")).unwrap().is_empty());
+    std::fs::write(dir.path().join("attrlog.A.ata.csv"), "x").unwrap();
+    std::fs::write(dir.path().join("smartd.A.ata.state"), "x").unwrap();
+    assert_eq!(attrlogs(dir.path()).unwrap(), ["attrlog.A.ata.csv"]);
+}
+
+#[test]
+fn the_kwallet_needle_is_the_md5_of_its_folder_name() {
+    // md5("SolidLuks"), as `printf SolidLuks | md5sum` prints it.
+    let hex: String = SOLID_LUKS_MD5.iter().map(|b| format!("{b:02x}")).collect();
+    assert_eq!(hex, "1c72087dc1216c1ac80a98a5b0762b58"); // pragma: allowlist secret
+}
+
+fn passwd(homes: &[&Path]) -> String {
+    homes
+        .iter()
+        .enumerate()
+        .map(|(i, home)| format!("u{i}:x:{}:{}::{}:/bin/sh\n", 1000 + i, 1000 + i, home.display()))
+        .collect()
+}
+
+#[test]
+fn a_saved_passphrase_in_a_gnome_or_kde_keyring_is_found() {
+    let dir = tempfile::tempdir().unwrap();
+    let gnome = dir.path().join("gnome");
+    let kde = dir.path().join("kde");
+    let clean = dir.path().join("clean");
+    std::fs::create_dir_all(gnome.join(".local/share/keyrings")).unwrap();
+    std::fs::create_dir_all(kde.join(".local/share/kwalletd")).unwrap();
+    std::fs::create_dir_all(clean.join(".local/share/keyrings")).unwrap();
+    let mut keyring = b"GnomeKeyring\n\r\0\n....".to_vec();
+    keyring.extend_from_slice(b"\0\0\0\x0egvfs-luks-uuid\0\0\0\0");
+    std::fs::write(gnome.join(".local/share/keyrings/login.keyring"), &keyring).unwrap();
+    let mut wallet = b"KWALLET\n\r\0\r\n".to_vec();
+    wallet.extend_from_slice(&SOLID_LUKS_MD5);
+    std::fs::write(kde.join(".local/share/kwalletd/kdewallet.kwl"), &wallet).unwrap();
+    std::fs::write(
+        clean.join(".local/share/keyrings/login.keyring"),
+        b"GnomeKeyring\n\r\0\nxdg:schema",
+    )
+    .unwrap();
+    let missing = dir.path().join("missing");
+    let found = saved_passphrases(&passwd(&[&gnome, &kde, &clean, &missing])).unwrap();
+    assert_eq!(
+        found,
+        [
+            gnome.join(".local/share/keyrings/login.keyring"),
+            kde.join(".local/share/kwalletd/kdewallet.kwl")
+        ]
+    );
+    let refused = judge_secrets(&found).unwrap();
+    assert_eq!(refused.id, "secret-store");
+    assert!(judge_secrets(&[]).is_none());
+}
+
+#[test]
+fn a_home_that_is_a_link_or_a_keyring_reached_through_one_refuses() {
+    let dir = tempfile::tempdir().unwrap();
+    let real = dir.path().join("real");
+    std::fs::create_dir_all(real.join(".local/share/keyrings")).unwrap();
+    let link = dir.path().join("link");
+    symlink(&real, &link).unwrap();
+    let refused = saved_passphrases(&passwd(&[&link])).unwrap_err();
+    assert_eq!(refused.id, "secret-store");
+    let through = dir.path().join("through");
+    std::fs::create_dir_all(through.join(".local")).unwrap();
+    symlink(real.join(".local/share"), through.join(".local/share")).unwrap();
+    assert_eq!(saved_passphrases(&passwd(&[&through])).unwrap_err().id, "secret-store");
+}
+
+/// A fake `/proc` entry for `pid`, with `fds` as (number, link, fdinfo).
+fn fake_process(proc: &Path, pid: u32, comm: &str, fds: &[(u32, &str, &str)], mountinfo: &str) {
+    let dir = proc.join(pid.to_string());
+    std::fs::create_dir_all(dir.join("fd")).unwrap();
+    std::fs::create_dir_all(dir.join("fdinfo")).unwrap();
+    std::fs::write(dir.join("comm"), format!("{comm}\n")).unwrap();
+    std::fs::write(dir.join("cmdline"), format!("{comm}\0-A\0-\0")).unwrap();
+    std::fs::write(dir.join("mountinfo"), mountinfo).unwrap();
+    for (n, link, info) in fds {
+        symlink(link, dir.join("fd").join(n.to_string())).unwrap();
+        std::fs::write(dir.join("fdinfo").join(n.to_string()), info).unwrap();
+    }
+}
+
+#[test]
+fn the_processes_are_read_from_proc_with_mounts_only_where_judged() {
+    let proc = tempfile::tempdir().unwrap();
+    let mountinfo = "22 1 253:3 / /mnt rw,relatime shared:1 - ext4 /dev/dm-3 rw\n";
+    let mark = "pos:\t0\nflags:\t02000000\nmnt_id:\t15\ninotify wd:1 ino:2 sdev:fd00003 mask:1 ignored_mask:0\n";
+    fake_process(proc.path(), 40, "tracker", &[(3, "anon_inode:inotify", mark)], mountinfo);
+    fake_process(
+        proc.path(),
+        41,
+        "bash",
+        &[(0, "/dev/pts/0", "pos:\t0\nflags:\t02\nmnt_id:\t5\n")],
+        mountinfo,
+    );
+    std::fs::create_dir_all(proc.path().join("self")).unwrap();
+    let mut found = processes(proc.path(), &Inputs::default()).unwrap();
+    found.sort_by_key(|p| p.pid);
+    assert_eq!(found.len(), 2);
+    assert_eq!(found[0].name, "tracker");
+    assert_eq!(found[0].cmdline, ["tracker", "-A", "-"]);
+    assert_eq!(found[0].mounts.get(&22), Some(&("ext4".to_owned(), VOLUME)));
+    assert!(found[1].mounts.is_empty(), "a process not judged keeps no mount table");
+    assert_eq!(found[1].fds[0].flags, 0o2);
+    assert_eq!(ids(&judge_marks(&found, VOLUME)), ["watch-mark"]);
+}
+
+#[test]
+fn a_process_that_ended_while_read_is_left_out_and_an_unreadable_one_refuses() {
+    let proc = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(proc.path().join("70")).unwrap();
+    assert!(processes(proc.path(), &Inputs::default()).unwrap().is_empty());
+    let dir = proc.path().join("71");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("comm"), "x\n").unwrap();
+    std::fs::write(dir.join("cmdline"), "x\0").unwrap();
+    std::fs::write(dir.join("fd"), "not a directory").unwrap();
+    assert_eq!(processes(proc.path(), &Inputs::default()).unwrap_err().id, "unreadable");
+}
+
+#[test]
+fn every_refusal_says_what_to_do() {
+    let inputs = inputs(UNIX, NETLINK);
+    let mut refused = judge_logs(
+        &[
+            proc_with(2, "j", vec![fd("socket:[101]", 0, None), fd("/var/j.journal", 2, Some(20))]),
+            proc_with(3, "s", vec![fd("socket:[103]", 0, None)]),
+            proc_with(4, "a", vec![fd("socket:[202]", 0, None), fd("/var/a", 2, Some(20))]),
+        ],
+        &inputs,
+    );
+    refused.extend(judge_marks(&[watcher(5, On::Device(VOLUME))], VOLUME));
+    refused.extend(judge_fapolicyd(&[], Some("enabled")));
+    refused.extend(judge_smartd(&[], &["attrlog.x".into()]));
+    refused.extend(judge_secrets(&[PathBuf::from("/home/u/.local/share/keyrings/login.keyring")]));
+    assert_eq!(
+        ids(&refused),
+        [
+            "log-journal",
+            "log-syslog",
+            "log-audit",
+            "watch-mark",
+            "fapolicyd",
+            "smartd-log",
+            "secret-store"
+        ]
+    );
+    for refusal in &refused {
+        let (_, fix) = refusal.text.split_once("; ").expect("a remedy after the finding");
+        assert!(fix.contains("then"), "{}: {fix}", refusal.id);
+    }
+}
