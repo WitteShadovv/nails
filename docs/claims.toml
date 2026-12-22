@@ -559,9 +559,8 @@ proof = ["nails-kexec/src/checks_tests.rs::each_kexec_fact_refuses_with_its_own_
 id = "kx-readonly-volume-refused"
 doc = "docs/kexec-preview.md"
 anchor = "A volume mounted read-only cannot take it, and the entry is refused there"
-kind = "unproven"
-proof = []
-note = "activate.rs:793 maps a failed journal::attempt to an `unreadable` refusal, but no test mounts the volume read-only or asserts that activate refuses when the attempt cannot be written (journal_tests only checks attempt errors on a directory in the journal's place)."
+kind = "rust-test"
+proof = ["nails-kexec/src/activate_tests.rs::a_volume_mounted_read_only_refuses_the_entry_at_its_attempt"]
 
 [[claim]]
 id = "kx-flow-cells-declined-entries"
@@ -895,9 +894,8 @@ proof = ["nails-cli/src/cli/output/activate_tests.rs::a_preflight_refusal_lists_
 id = "rd-old-state-file-refused"
 doc = "README.md"
 anchor = "reports the state as unknown and `activate` refuses (exit 6) until you delete"
-kind = "unproven"
-proof = []
-note = "Tests show an unverifiable record reads as unknown and blocks activation (nails-base/src/state/tests.rs::test_missing_integrity_digest_rejected, nails-core/src/manager/session_model_tests.rs::an_unreadable_record_on_the_decoy_blocks_activation_until_recover), but none loads a state file 0.2 wrote or asserts that activate exits 6."
+kind = "rust-test"
+proof = ["nails-cli/tests/activate_gate.rs::status_reports_a_state_file_from_0_2_as_unknown", "nails-cli/tests/activate_gate.rs::activate_refuses_a_state_file_from_0_2_until_it_is_deleted"]
 
 [[claim]]
 id = "rd-no-warranty"

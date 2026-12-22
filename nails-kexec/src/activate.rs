@@ -804,6 +804,14 @@ fn configuration(
     }
 }
 
+/// Write the entry's attempt to the journal on the volume at `root`. A
+/// volume mounted read-only cannot take it, and the entry is refused there.
+fn write_attempt(root: rustix::fd::BorrowedFd<'_>, key: &journal::Key) -> Result<(), Refusal> {
+    journal::attempt(root, key).map_err(|e| {
+        Refusal::new("unreadable", format!("cannot write the entry journal on the volume: {e}"))
+    })
+}
+
 /// `activate` from the copy in RAM made from the file `origin`, with the
 /// kernel release `wanted`.
 pub fn activate(origin: &Path, wanted: Option<&str>) -> Ended {
@@ -901,9 +909,7 @@ fn enter(origin: &Path, wanted: Option<&str>) -> Result<Ended, Refusal> {
     let names: Vec<String> = stack.layers.iter().rev().map(|layer| layer.name.clone()).collect();
     // The last write to the volume: the entry's attempt, which the session
     // completes with its arrival. A volume mounted read-only refuses here.
-    journal::attempt(root.as_fd(), &key).map_err(|e| {
-        Refusal::new("unreadable", format!("cannot write the entry journal on the volume: {e}"))
-    })?;
+    write_attempt(root.as_fd(), &key)?;
     drop(root);
     close::close(&ctl, &volume.root, &names)?;
     let handed = (|| -> Result<(), Refusal> {
