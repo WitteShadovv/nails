@@ -151,7 +151,8 @@ pub trait Kernel {
     fn say(&self, line: &str);
     /// The kernel's `sync()`, as a job [`halt`] runs on a thread of its own.
     fn sync(&self) -> SyncJob;
-    /// `reboot(RB_POWER_OFF)`, with no sync, then wait for ever.
+    /// `reboot(RB_POWER_OFF)`, then `reboot(RB_HALT_SYSTEM)` if that returned,
+    /// with no sync, then wait for ever.
     fn halt(&self) -> !;
     /// `mount(2)` of `source`, a filesystem of type `fstype`, on `target`.
     fn mount(

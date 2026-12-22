@@ -4,11 +4,12 @@
 //! The guard, the first statement of `main` (invariant 2). nails-init acts only as
 //! the PID 1 of a RAM disk: the kernel started it from the initrd, `/` is
 //! the initramfs (a ramfs or a tmpfs) and nothing is at `/sysroot` yet. Its
-//! power-off hook mode starts only on systemd-shutdown's verb and only while
-//! PID 1 is systemd-shutdown, which runs its hooks from a helper process of
-//! its own; during the session PID 1 is systemd. Started any other way it
-//! prints one line and exits 2. The guard only reads, so a refusal has
-//! changed nothing.
+//! power-off hook mode starts only while PID 1 is systemd-shutdown, which
+//! runs its hooks from a helper process of its own; during the session PID 1
+//! is systemd. There every verb but exactly `poweroff` powers off, a
+//! missing, empty or unknown one included: systemd 262.0 hands its hooks an
+//! empty verb. Started any other way it prints one line and exits 2. The
+//! guard only reads, so a refusal has changed nothing.
 //!
 //! The guard trusts what the kernel shows the process, and a process can
 //! fake that inside user, PID and mount namespaces of its own: be their
@@ -49,17 +50,14 @@ pub fn is_shutdown(comm: &str) -> bool {
     comm.trim_end_matches('\n') == SHUTDOWN
 }
 
-/// The verbs systemd-shutdown passes its hooks.
+/// The verb systemd-shutdown passes its hooks, as the hook reads it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Verb {
-    /// `poweroff`.
+    /// Exactly `poweroff`.
     PowerOff,
-    /// `reboot`.
-    Reboot,
-    /// `halt`.
-    Halt,
-    /// `kexec`.
-    Kexec,
+    /// Anything else: `reboot`, `halt`, `kexec`, an empty, unknown or
+    /// missing verb.
+    Other,
 }
 
 /// What nails-init does.
@@ -83,16 +81,12 @@ pub fn mode(facts: &Facts, args: &[OsString]) -> Mode {
         let ram = matches!(facts.root, Some(RAMFS | TMPFS));
         return if ram && facts.no_sysroot { Mode::Init(Booted::new()) } else { Mode::Refuse };
     }
-    let word = match args {
-        [_, word] if facts.shutdown => word.to_str(),
-        _ => None,
-    };
-    match word {
-        Some("poweroff") => Mode::Hook(Verb::PowerOff),
-        Some("reboot") => Mode::Hook(Verb::Reboot),
-        Some("halt") => Mode::Hook(Verb::Halt),
-        Some("kexec") => Mode::Hook(Verb::Kexec),
-        _ => Mode::Refuse,
+    if !facts.shutdown {
+        return Mode::Refuse;
+    }
+    match args {
+        [_, word] if word == "poweroff" => Mode::Hook(Verb::PowerOff),
+        _ => Mode::Hook(Verb::Other),
     }
 }
 
