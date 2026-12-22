@@ -8,8 +8,8 @@
 #   GNOME   the GDM greeter shows the logo as a small tile (GNOME Shell 50
 #           draws it 48 px high: 2304 pixels), at least 1000 teal pixels
 #           and under a fifth of the screen, so it cannot cover the login
-#           dialog; after the login
-#           the desktop, and then the lock screen, are mostly teal
+#           dialog; a second boot logs in by itself, and its desktop and
+#           then its lock screen are mostly teal
 #   Plasma  the desktop (autologin) and the lock screen are mostly teal
 #
 # A pixel counts as teal when green and blue both exceed red by 15 and stay
@@ -45,42 +45,59 @@ in
 {
   name = "session-marker-screendump";
   meta.tags = [ "session" ];
-  # Two desktops booted one after the other.
-  globalTimeout = 1500;
+  # Three boots one after the other.
+  globalTimeout = 1800;
 
-  nodes.gnome = {
-    imports = [
-      markerOnly
-      user
-    ];
-    services = {
-      displayManager.gdm.enable = true;
-      desktopManager.gnome.enable = true;
-    };
-    # A name field instead of the user list, so the login is two lines typed.
-    programs.dconf.profiles.gdm.databases = [
-      { settings."org/gnome/login-screen".disable-user-list = true; }
-    ];
-  };
-
-  nodes.plasma = {
-    imports = [
-      markerOnly
-      user
-    ];
-    services = {
-      displayManager = {
-        sddm.enable = true;
-        sddm.wayland.enable = true;
-        defaultSession = "plasma";
-        autoLogin = {
-          enable = true;
-          user = "alice";
-        };
+  nodes = {
+    # The greeter without a login, and then a second boot with autologin:
+    # typing a login into the greeter raced with its prompt.
+    greeter = {
+      imports = [
+        markerOnly
+        user
+      ];
+      services = {
+        displayManager.gdm.enable = true;
+        desktopManager.gnome.enable = true;
       };
-      desktopManager.plasma6.enable = true;
     };
-    environment.plasma6.excludePackages = [ pkgs.kdePackages.plasma-welcome ];
+
+    gnome = {
+      imports = [
+        markerOnly
+        user
+      ];
+      services = {
+        displayManager = {
+          gdm.enable = true;
+          autoLogin = {
+            enable = true;
+            user = "alice";
+          };
+        };
+        desktopManager.gnome.enable = true;
+      };
+    };
+
+    plasma = {
+      imports = [
+        markerOnly
+        user
+      ];
+      services = {
+        displayManager = {
+          sddm.enable = true;
+          sddm.wayland.enable = true;
+          defaultSession = "plasma";
+          autoLogin = {
+            enable = true;
+            user = "alice";
+          };
+        };
+        desktopManager.plasma6.enable = true;
+      };
+      environment.plasma6.excludePackages = [ pkgs.kdePackages.plasma-welcome ];
+    };
   };
 
   testScript = ''
@@ -126,26 +143,30 @@ in
 
 
     with subtest("GNOME: a small logo on the greeter"):
-        gnome.start()
-        gnome.wait_for_unit("display-manager.service")
+        greeter.start()
+        greeter.wait_for_unit("display-manager.service")
         # The greeter runs as gdm or, on newer GDM, as gdm-greeter.
-        gnome.wait_until_succeeds("pgrep -f gnome-shell", timeout=240)
+        greeter.wait_until_succeeds("pgrep -f gnome-shell", timeout=240)
 
         def logo_shown(_last):
-            teal, share = teal_share(gnome, "gnome-greeter")
+            teal, share = teal_share(greeter, "gnome-greeter")
             return teal >= 1000 and share <= 0.2
 
         retry(logo_shown, 240)
-        gnome.screenshot("gnome-greeter")
+        greeter.screenshot("gnome-greeter")
+        greeter.shutdown()
 
     with subtest("GNOME: the desktop after the login"):
-        gnome.send_chars("alice\n")
-        gnome.wait_until_succeeds("pgrep -f 'pam/gdm-password'", timeout=120)
-        gnome.send_chars("marker\n")
-        gnome.wait_until_succeeds("pgrep -u alice gnome-shell", timeout=240)
-        # GNOME starts in the overview; leave it.
-        gnome.send_key("esc")
-        wait_for_teal(gnome, "gnome-desktop", 0.6)
+        gnome.start()
+        gnome.wait_for_unit("display-manager.service")
+        gnome.wait_until_succeeds("pgrep -u alice gnome-shell", timeout=300)
+        # GNOME starts in the overview; leave it once the shell takes keys.
+        def desktop_shown(_last):
+            gnome.send_key("esc")
+            return teal_share(gnome, "gnome-desktop")[1] >= 0.6
+
+        retry(desktop_shown, 240)
+        gnome.screenshot("gnome-desktop")
 
     with subtest("GNOME: the lock screen"):
         gnome.succeed("loginctl lock-sessions")
