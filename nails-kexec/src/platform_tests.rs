@@ -289,9 +289,12 @@ fn a_rebuild_that_turns_tlp_on_is_refused_though_the_last_boots_etc_is_clean() {
 #[test]
 fn a_mask_name_in_system_control_refuses_and_another_name_passes() {
     let none = std::path::Path::new("/nonexistent/wakealarm");
-    for (name, refused) in
-        [("tlp.service", true), ("tuned.service.d", true), ("other.service", false)]
-    {
+    for (name, refused) in [
+        ("tlp.service", true),
+        ("tuned.service.d", true),
+        ("power-profiles-daemon.service", true),
+        ("other.service", false),
+    ] {
         let volume = udev_volume("usr/lib/udev/rules.d", "60-block.rules");
         let control = volume.path().join("etc/systemd/system.control");
         std::fs::create_dir_all(&control).unwrap();

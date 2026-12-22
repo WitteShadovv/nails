@@ -29,16 +29,19 @@
 //! sysstat's collector, still runs), jobs that may copy files to other
 //! machines; fprintd and bolt write enrolment records into the
 //! fingerprint reader and the Thunderbolt controller; vendor daemons (TLP,
-//! thinkfan, asusd, supergfxd, system76-power, auto-cpufreq, NBFC) write
-//! charge thresholds, fan curves and graphics modes that the firmware or
-//! the embedded controller keeps after the power-off. A hidden root's
+//! thinkfan, asusd, supergfxd, system76-power, auto-cpufreq, NBFC, tuned,
+//! power-profiles-daemon) write charge thresholds, fan curves, graphics
+//! modes and platform profiles that the firmware or the embedded controller
+//! keeps after the power-off. A hidden root's
 //! `/etc/systemd/user` outranks `/run/systemd/user`, so a system that
 //! installs `timers.target` there must mask it itself.
 //!
 //! The restorers that put hardware settings back at each start keep their
 //! state on a tmpfs each (backlight, radio switches, the power profile,
 //! UPower's charge thresholds): the session starts from what the hardware
-//! holds now, and none of it outlives the session. The RTC wake alarm the
+//! holds now, and none of it outlives the session. The tmpfs only stops a
+//! restore: power-profiles-daemon also writes the platform profile at every
+//! start, so it is masked too. The RTC wake alarm the
 //! entry found is kept in `/run`, and the power-off hook clears an alarm
 //! the session set (`hook.rs`), and so does every other power-off of
 //! nails-init and the tripwire. The clear turns the alarm's interrupt off;

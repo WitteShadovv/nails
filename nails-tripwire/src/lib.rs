@@ -140,7 +140,7 @@ pub const RULE_WORDS: [&str; 8] =
 /// The units masked for the system manager, separated by blanks: noise
 /// against the fence, state the fence cannot see, and daemons that write
 /// settings the firmware or the embedded controller keeps (charge
-/// thresholds, fan curves, graphics modes, power profiles of vendor tools).
+/// thresholds, fan curves, graphics modes, platform profiles).
 /// The module docs give each group.
 pub const MASKS: &str = "fwupd.service fwupd-refresh.service fwupd-refresh.timer \
     fwupd-offline-update.service smartd.service smartmontools.service kdump.service \
@@ -149,7 +149,8 @@ pub const MASKS: &str = "fwupd.service fwupd-refresh.service fwupd-refresh.timer
     fprintd.service bolt.service timers.target tlp.service tlp-sleep.service tlp-pd.service \
     thinkfan.service asusd.service supergfxd.service system76-power.service \
     com.system76.PowerDaemon.service auto-cpufreq.service nbfc_service.service tuned.service \
-    tuned-ppd.service snap.auto-cpufreq.service.service asus-shutdown.service";
+    tuned-ppd.service power-profiles-daemon.service snap.auto-cpufreq.service.service \
+    asus-shutdown.service";
 
 /// The NixOS system profile's `/etc`, the one the hidden system boots: the
 /// root's `/etc` is what its last boot left, and a root that never booted

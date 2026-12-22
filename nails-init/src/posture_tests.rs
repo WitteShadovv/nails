@@ -55,6 +55,7 @@ fn golden() -> BTreeMap<String, String> {
         "com.system76.PowerDaemon.service",
         "tuned.service",
         "tuned-ppd.service",
+        "power-profiles-daemon.service",
         "snap.auto-cpufreq.service.service",
         "asus-shutdown.service",
         "supergfxd.service",
