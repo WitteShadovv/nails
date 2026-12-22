@@ -27,6 +27,9 @@ hidden session instead (see [Updating NAILS](operator-guide.md#updating-nails)).
   to mount them, and mounting writes to the decoy disk (ext4, for one, records when and where it
   was last mounted).
 
+Before you choose the volume's passphrase, read
+[Passphrase strength](operator-guide.md#passphrase-strength).
+
 ## 1. Start Tails
 
 Start Tails, on another computer if the hidden volume is on an external drive: then the first

@@ -14,7 +14,7 @@ Read these before relying on NAILS, in roughly this order.
 | [Threat model](threat-model.md) | The adversary, the assumptions, what is out of scope, the residual channels and what was evaluated. The only place the threat model is written down. |
 | [Decoy requirements](decoy-requirements.md) | What the decoy must and must not keep (amnesic journal, no syslog or swap, lid switch, shell history), how to set it up per platform, and the full residue catalog. |
 | [Storage backends](backends.md) | Which hidden-volume backends work, how to open each, and their deniability hazards (discards, timestamps, copy-on-write). |
-| [Operator guide](operator-guide.md) | The whole workflow by where each step runs, ending a session (deactivate, emergency, recover), the panic switch, the recovery runbook and the honest limits. |
+| [Operator guide](operator-guide.md) | The whole workflow by where each step runs, ending a session (deactivate, emergency, recover), the panic switch, the recovery runbook, the honest limits and [advice](operator-guide.md#advice-for-you) on returned laptops, passphrases and backups. |
 | [Verify a release](verify-release.md) | Checking a downloaded release (checksum and provenance) without leaving a trace on the decoy. |
 | [First install from Tails](install-from-tails.md) | Installing NAILS for the first time from Tails, a live system that keeps nothing, and why its VeraCrypt volume must use PBKDF2. |
 | [Distribution channels](distribution.md) | Why the only install path is a verified binary on the hidden volume. |
