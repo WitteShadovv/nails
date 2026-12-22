@@ -279,6 +279,9 @@ in
   # itself, nails-platform's family.rs.
   ci-python = lint "ci-python" {
     files = fs.unions [
+      # The claims register's test reads the documents and every test it
+      # names as a proof, so the whole tree.
+      ../.
       ../ci
       ../pyproject.toml
       ../deny.toml
