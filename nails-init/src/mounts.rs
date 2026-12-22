@@ -23,12 +23,17 @@ pub const NAILS: &str = "/run/nails";
 /// it relabels `/run` itself but not the filesystems mounted below it, so
 /// the ramfs `/run/keys` would keep the label every file of a RAM
 /// filesystem gets before a policy is loaded (`tmpfs_t`, not the policy's
-/// `var_run_t`). Only `/run/keys` is asked for: it is the hidden system's
+/// `var_run_t`). The clock step ([`crate::zone::apply`]) also writes
+/// `/etc/localtime` and `/etc/adjtime` anew at every entry, before a policy
+/// is loaded, so they would carry no label (`unlabeled_t`, which chronyd,
+/// hostnamed and sshd may not read): they are asked for too, and get the
+/// policy's (`locale_t`, `adjtime_t`). `/run/keys` is the hidden system's
 /// own directory, where its services keep keys. [`NAILS`] is nails-init's,
 /// mode 0700, used by nails-init alone (also at power-off, unconfined), so
 /// its pre-policy label matters to no service. A system without SELinux
 /// never reads the file; it stays in `/run`, which is RAM.
-pub const RELABEL: (&str, &str) = ("/run/systemd/relabel-extra.d/nails.relabel", "/run/keys\n");
+pub const RELABEL: (&str, &str) =
+    ("/run/systemd/relabel-extra.d/nails.relabel", "/run/keys\n/etc/localtime\n/etc/adjtime\n");
 
 /// The filesystems that move into the hidden root, in this order.
 const MOVED: [&str; 4] = ["/dev", "/proc", "/sys", "/run"];

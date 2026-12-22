@@ -740,7 +740,9 @@ posture would stop at after it:
 - `kexec-clone-f44` and
   `kexec-clone-f45` do the same as the Debian one with Fedora's cloud images, SELinux enforcing:
   they also need no denial in the copy's boot (the decoy's boot has none) and
-  `/run/keys` labelled as the copy's policy says, with one named limit:
+  `/run/keys`, `/etc/localtime` and `/etc/adjtime` (which the clock step
+  writes anew at each entry) labelled as the copy's policy says, with one
+  named limit:
   systemd-oomd and systemd-ssh-issue may not send to the journal's socket
   (`sendto` to `syslogd_t` on `/run/systemd/journal/socket`), so their log
   lines are lost where those domains enforce (Fedora 45's oomd; on Fedora 44
