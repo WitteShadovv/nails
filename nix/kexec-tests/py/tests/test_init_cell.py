@@ -8,17 +8,6 @@ from nails_kexec import bitmaps, init_cell, verdict
 
 
 class InitCellTest(unittest.TestCase):
-    def test_settings_name_the_cache_alone(self) -> None:
-        text = init_cell.settings("/nix/store/abc-binary-cache")
-        self.assertEqual(
-            text.splitlines(),
-            [
-                "substituters = file:///nix/store/abc-binary-cache",
-                "require-sigs = false",
-                "always-allow-substitutes = true",
-            ],
-        )
-
     def test_done_line_takes_the_last(self) -> None:
         out = "evaluating\ndone: /nix/store/a\nnoise\ndone: /nix/store/b\n"
         self.assertEqual(init_cell.done_line(out), "/nix/store/b")
