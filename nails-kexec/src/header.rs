@@ -19,8 +19,7 @@ use std::path::{Path, PathBuf};
 /// The settings line that accepts a visible header.
 pub const ACCEPT: &str = "accept-visible-header";
 
-/// The settings `text` without its [`ACCEPT`] lines: what the drive's own
-/// settings reader (`nails_enter::drive::accepted`) reads.
+/// The settings `text` without its [`ACCEPT`] lines.
 pub fn without_accept(text: &str) -> String {
     text.lines().filter(|line| line.trim() != ACCEPT).map(|line| format!("{line}\n")).collect()
 }

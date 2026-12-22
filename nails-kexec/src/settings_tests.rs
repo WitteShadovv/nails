@@ -1,0 +1,51 @@
+// SPDX-FileCopyrightText: 2025-2026 WitteShadovv
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+use super::*;
+
+#[test]
+fn the_settings_accept_by_serial_and_refuse_any_other_line() {
+    let text = "# settings\n\naccept-drive-log S1\n  accept-drive-log S2  \n";
+    let read_back = read(text).expect("read");
+    assert_eq!(read_back.serials, ["S1", "S2"]);
+    assert_eq!(read_back.network, Network::None);
+    assert_eq!(read("").expect("read"), Settings::default());
+    for bad in [
+        "accept-drive-log",
+        "accept-drive-log S1 S2",
+        "accept-drive-logs S1",
+        "yes",
+        "network",
+        "network none",
+        "network tor now",
+        "network Tor",
+        "networks tor",
+    ] {
+        assert_eq!(read(bad).expect_err(bad).id, "settings-line", "{bad}");
+    }
+}
+
+#[test]
+fn the_network_line_turns_the_mode_on_beside_the_drive_lines() {
+    let text = "accept-drive-log S1\n  network   tor \n# network none\n";
+    let read_back = read(text).expect("read");
+    assert_eq!(read_back.network, Network::Tor);
+    assert_eq!(read_back.serials, ["S1"]);
+    assert_eq!(read("network tor\nnetwork tor\n").expect("twice").network, Network::Tor);
+}
+
+#[test]
+fn the_modes_are_named_as_the_module_names_them() {
+    assert_eq!(Network::None.name(), "none");
+    assert_eq!(Network::Tor.name(), "tor");
+    assert_eq!(Network::default(), Network::None);
+}
+
+#[test]
+fn the_visible_header_line_is_left_to_the_header_check() {
+    let text = format!("{}\naccept-drive-log S1\nnetwork tor\n", crate::header::ACCEPT);
+    let read_back = read(&text).expect("read");
+    assert_eq!(read_back.serials, ["S1"]);
+    assert_eq!(read_back.network, Network::Tor);
+    assert!(read(&format!("{} S1\n", crate::header::ACCEPT)).is_err());
+}

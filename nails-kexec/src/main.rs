@@ -9,6 +9,7 @@ use nails_kexec::cli::{self, Verb};
 use nails_kexec::finish::Ended;
 use nails_kexec::power::{self, Real};
 use nails_kexec::{Refusal, checks, endings, volume};
+use nails_teardown::whole_root::tools;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -41,6 +42,16 @@ fn main() -> ExitCode {
             End::PowerOff => Err(Refusal::new("guard", "the power-off did not happen")),
         },
         Verb::Status => root().and_then(|()| {
+            // Inside a session first: the rest reads the volume from the decoy.
+            let systemctl = tools::find(None, "systemctl");
+            let active = |unit: &str| {
+                systemctl.as_deref().is_some_and(|systemctl| {
+                    let args = ["is-active", "--quiet", unit];
+                    tools::run(systemctl, &args, tools::TOOL_BUDGET) == tools::Outcome::Done
+                })
+            };
+            let rows = nails_kexec::network::running_status(Path::new("/"), active)?;
+            rows.iter().for_each(|line| say(line));
             let origin = std::fs::canonicalize(memfd::SELF_EXE).map_err(|e| {
                 Refusal::new("copy", format!("cannot read this program's file: {e}"))
             })?;

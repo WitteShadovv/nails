@@ -123,8 +123,9 @@ fn the_drive_reader_never_sees_the_accept_line() {
     // Only a line that is the word alone goes: the drive reader judges the rest.
     let mixed = format!("{ACCEPT} accept-drive-log S2\n");
     assert_eq!(without_accept(&mixed), mixed);
-    let read = nails_enter::drive::accepted(&without_accept(&text)).expect("read");
-    assert_eq!(read, ["S1"]);
+    // The settings reader takes the accept line and reads the serials.
+    let read = crate::settings::read(&text).expect("read");
+    assert_eq!(read.serials, ["S1"]);
 }
 
 #[test]

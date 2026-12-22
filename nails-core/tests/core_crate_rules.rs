@@ -486,6 +486,7 @@ const REFUSAL_IDS: &[&str] = &[
     "module-missing",
     "module-name",
     "module-unreadable",
+    "network-mode",
     "not-confirmed",
     "nvme-other",
     "pid-namespace",
@@ -558,6 +559,9 @@ const NOT_PRINTED: &[&str] = &[
     "nails-kexec",
     "nails",
     "usr/local/sbin/nails-kexec",
+    // The network mode's marker in the volume's system, read and never
+    // named.
+    "etc/nails/network-mode",
 ];
 
 /// The production files of the decoy side.
