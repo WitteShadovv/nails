@@ -748,6 +748,11 @@ def cell(name: str, bins: Path, work: Path) -> None:
     (work / "setup-window.txt").write_text("\n".join(sorted(moved)) + "\n")
     log("setup window", f"{len(moved)} entries changed: {sorted(moved)[:20]}")
     # A clock convention the clone did not take: activate must carry it.
+    # Switched while running, the kernel still writes UTC into the hardware
+    # clock while NTP holds it synced (it learns "local" at boot only), and
+    # the entry rightly refuses a clock that moves. Setting the time by hand
+    # ends that sync.
+    vm.must('timedatectl set-ntp false && date -s "@$(date +%s)"')
     vm.must("timedatectl set-local-rtc 1 && timedatectl set-timezone Asia/Tokyo")
     vm.must(
         f"set -e; install -m 755 /dev/stdin {MNT}/usr/local/sbin/cell-probe",
