@@ -44,7 +44,7 @@
 use crate::Refusal;
 use rustix::fs::{AtFlags, FileType, Mode as Perm, OFlags, ResolveFlags};
 use std::ffi::OsString;
-use std::io::Read;
+use std::io::{self, Read};
 use std::os::fd::OwnedFd;
 use std::path::{Path, PathBuf};
 
@@ -210,6 +210,92 @@ fn entries(fd: &OwnedFd, path: &Path) -> Result<Vec<(String, bool)>, Refusal> {
         out.push((name, FileType::from_raw_mode(stat.st_mode) == FileType::Directory));
     }
     Ok(out)
+}
+
+/// The files that say whether SELinux runs, what this process's domain is
+/// and which domain its next program starts in.
+const ENFORCE: &str = "/sys/fs/selinux/enforce";
+const CURRENT: &str = "/proc/thread-self/attr/current";
+const EXEC: &str = "/proc/thread-self/attr/exec";
+
+/// Start `command`'s program in this process's own SELinux domain, where
+/// SELinux runs: as `runcon` with the current context. The policy moves
+/// `chpasswd` into `passwd_t`, which may not search the copy's root, still
+/// unlabelled (`unlabeled_t`) until the relabel: `chpasswd --root` ends
+/// "unable to chroot ... Permission denied" (Fedora 44, enforcing; a
+/// dontaudit rule keeps it out of the audit log). On a copy whose `shadow`
+/// carries another label it can fail on the write instead, with a denial
+/// in the decoy's audit log. The copy's passwords are this program's own
+/// work, done by root. Without SELinux nothing changes; an error refuses. It says
+/// whether the domain was set.
+pub fn same_domain(command: &mut std::process::Command) -> io::Result<bool> {
+    same_domain_with(Path::new(ENFORCE), Path::new(CURRENT), Path::new(EXEC), command)
+}
+
+fn same_domain_with(
+    enforce: &Path,
+    current: &Path,
+    exec: &Path,
+    command: &mut std::process::Command,
+) -> io::Result<bool> {
+    use std::os::unix::process::CommandExt;
+    if nails_teardown::nomount::file_type(enforce, false)?.is_none() {
+        return Ok(false);
+    }
+    let context = std::fs::read(current)?;
+    let context: Vec<u8> = context.strip_suffix(b"\0").unwrap_or(&context).to_vec();
+    let context = context.strip_suffix(b"\n").unwrap_or(&context).to_vec();
+    if context.is_empty() || context.contains(&0) {
+        return Err(io::Error::other("no SELinux context for this process"));
+    }
+    let exec = std::ffi::CString::new(exec.as_os_str().as_encoded_bytes())
+        .map_err(|_| io::Error::other("a path with a NUL"))?;
+    // SAFETY: the closure runs in the child between fork and exec. It calls
+    // only open(2), write(2) and close(2) on values made before the fork,
+    // all async-signal-safe, with no allocation.
+    #[allow(unsafe_code)]
+    unsafe {
+        command.pre_exec(move || {
+            let fd = libc::open(exec.as_ptr(), libc::O_WRONLY | libc::O_CLOEXEC);
+            if fd < 0 {
+                return Err(io::Error::last_os_error());
+            }
+            let wrote = libc::write(fd, context.as_ptr().cast(), context.len());
+            let error = io::Error::last_os_error();
+            libc::close(fd);
+            if wrote != context.len() as isize {
+                return Err(error);
+            }
+            Ok(())
+        });
+    }
+    Ok(true)
+}
+
+/// Label the copy at `root` before its first start, as its own policy
+/// says, with this system's `setfiles`; nothing when the copy has no
+/// SELinux or turns it off.
+pub fn relabel(root: &Path) -> Result<(), Refusal> {
+    relabel_with(root, || nails_teardown::whole_root::tools::find(None, "setfiles"))
+}
+
+/// [`relabel`] with the `setfiles` that `find` names, looked for only when
+/// the copy needs labels. It runs without access times, as the copy's `tar`
+/// does, and anything but its success refuses.
+fn relabel_with(root: &Path, find: impl FnOnce() -> Option<PathBuf>) -> Result<(), Refusal> {
+    let Some(spec) = relabel_spec(root)? else { return Ok(()) };
+    let setfiles = find()
+        .ok_or_else(|| refused("the copy uses SELinux and this system has no setfiles".into()))?;
+    let mut command = std::process::Command::new(&setfiles);
+    command.args(setfiles_args(root, &spec)).stdin(std::process::Stdio::null());
+    nails_teardown::noatime::spawn_without_access_times(&mut command);
+    let status =
+        command.status().map_err(|e| refused(format!("cannot run {}: {e}", setfiles.display())))?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(refused(format!("setfiles ended with {status}: the copy is not labelled")))
+    }
 }
 
 /// The file contexts to label the copy at `root` with, or `None` when the

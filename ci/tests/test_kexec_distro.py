@@ -142,5 +142,70 @@ class WindowTest(unittest.TestCase):
         self.assertTrue(kexec_distro.session_verdict(0, None), "never opened")
 
 
+OOMD = (
+    'avc:  denied  { sendto } for  pid=312 comm="systemd-oomd" '
+    'path="/run/systemd/journal/socket" '
+    "scontext=system_u:system_r:systemd_oomd_t:s0 "
+    "tcontext=system_u:system_r:syslogd_t:s0 "
+    "tclass=unix_dgram_socket permissive=0"
+)
+ISSUE = OOMD.replace("systemd_oomd_t", "systemd_ssh_issue_t")
+
+
+def fedora(*lines: str, extra: tuple[str, ...] = ()) -> dict[str, list[str]]:
+    """A Fedora probe with the denial ``lines``."""
+    probe = ["PROBE begin", "PROBE selinux=Enforcing", "PROBE keys-relabel=0"]
+    probe += [f"PROBE avc={len(lines)}", *extra]
+    probe += [f"PROBE avc-line=[    3.6] audit: {x}" for x in lines]
+    return kexec_distro.probe_results(probe)
+
+
+class FedoraTest(unittest.TestCase):
+    def test_only_the_known_denials_pass(self) -> None:
+        self.assertEqual(kexec_distro.selinux_wrong(fedora(OOMD, ISSUE)), [])
+        for other in [
+            OOMD.replace("systemd_oomd_t", "systemd_hwdb_t"),
+            OOMD.replace("syslogd_t", "init_t"),
+            OOMD.replace("sendto", "write"),
+            OOMD.replace("unix_dgram_socket", "unix_stream_socket"),
+            OOMD.replace("/run/systemd/journal/socket", "/dev/log"),
+            "something avc:  denied that does not read",
+            "avc:  denied  { read } for comm=x " + OOMD,
+        ]:
+            wrong = kexec_distro.selinux_wrong(fedora(OOMD, other))
+            self.assertTrue(any(w.startswith("denial") for w in wrong), other)
+
+    def test_each_release_takes_only_its_own_denials(self) -> None:
+        f44 = kexec_distro.DISTROS["kexec-clone-f44"]["denials"]
+        f45 = kexec_distro.DISTROS["kexec-clone-f45"]["denials"]
+        self.assertEqual(kexec_distro.selinux_wrong(fedora(ISSUE), f44), [])  # type: ignore[arg-type]
+        self.assertTrue(kexec_distro.selinux_wrong(fedora(ISSUE), f45))  # type: ignore[arg-type]
+
+    def test_every_doubt_fails(self) -> None:
+        for extra, word in [
+            (("PROBE journal-failed=yes",), "the journal could not be read"),
+            (("PROBE audit-lost=yes",), "audit lines were lost"),
+        ]:
+            self.assertIn(word, kexec_distro.selinux_wrong(fedora(extra=extra)))
+        wrong = kexec_distro.selinux_wrong(kexec_distro.probe_results(["PROBE begin"]))
+        self.assertEqual(len(wrong), 3, wrong)
+        probe = fedora(OOMD)
+        probe["avc"] = ["2"]
+        self.assertTrue(kexec_distro.selinux_wrong(probe))
+
+    def test_the_newest_image_is_taken(self) -> None:
+        pattern = str(kexec_distro.DISTROS["kexec-clone-f44"]["pattern"])
+        listing = (
+            '<a href="Fedora-Cloud-Base-Generic-44-1.6.x86_64.qcow2">x</a>'
+            '<a href="Fedora-Cloud-Base-Generic-44-1.7.x86_64.qcow2">x</a>'
+            '<a href="Fedora-Cloud-Base-Generic-44-1.7.x86_64.raw.xz">x</a>'
+        )
+        self.assertEqual(
+            kexec_distro.newest(listing, pattern),
+            "Fedora-Cloud-Base-Generic-44-1.7.x86_64.qcow2",
+        )
+        self.assertIsNone(kexec_distro.newest("nothing", pattern))
+
+
 if __name__ == "__main__":
     unittest.main()

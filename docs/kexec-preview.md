@@ -162,7 +162,12 @@ Not yet covered by `init`: a separate login password, the drive check that
 `activate` makes, the rule for timers and cron jobs, and UPower's critical
 battery action. The setup has no test cell yet.
 
-## Cloning a Debian, Ubuntu or Arch system
+## Cloning a Debian, Ubuntu, Fedora or Arch system
+
+What `activate` asks of a Fedora decoy (a volatile journal, no auditd, no
+plocate, sssd and core dumps) is listed under "Fedora" in
+`docs/decoy-requirements.md`; it also needs `intel_iommu=on` on an Intel
+machine.
 
 `nails-kexec init --clone [--with /opt] [--with /usr/local] [--with /var/lib/sss]`
 copies the running system, one that is not NixOS, onto the volume as its
@@ -174,7 +179,10 @@ without a verb, so `systemctl reboot` in the session restarts the machine warm
 instead of powering it off. That waits for the power-off hook's fix for an empty
 verb (pull request #359).
 
-It refuses without changing anything when the volume is not dm-crypt or not
+It refuses without changing anything when the system is image-based
+(`/run/ostree-booted` or `/sysroot/ostree`: Silverblue, Kinoite, CoreOS, bootc
+images, whose `/home`, `/root`, `/opt` and `/srv` are links and would be copied
+in part), when the volume is not dm-crypt or not
 empty, when a lock of dpkg or rpm (at `/var/lib/rpm` or `/usr/lib/sysimage/rpm`) is
 held or pacman's `db.lck` exists (a package manager at work; the kernel is asked
 for the locks, so it works on btrfs too) or snapd runs (it holds its state for as
@@ -207,14 +215,14 @@ file system, and the system's own GNU tar (`/usr/bin/tar`) then reads exactly
 that list, without recursion of its own. tar runs on both sides in a mount
 namespace whose mounts keep no access time, with a clean environment, with extended attributes, ACLs, file capabilities,
 sparse files and numeric owners (no SELinux labels). Copied: `/usr` without
-`/usr/local`, `/etc` without `fstab` and `crypttab`, `/boot` without `grub` and
-`efi`, the merged-usr links, and these state directories of `/var/lib`: the
+`/usr/local`, `/etc` without `fstab` and `crypttab`, `/boot` without `grub`,
+Fedora's `grub2` and `loader` (its boot entries) and `efi`, the merged-usr links, and these state directories of `/var/lib`: the
 package databases (`dpkg`, `apt`, `ucf`, `pacman`), NetworkManager, iwd, dhcpcd,
 Bluetooth,
 AccountsService, the display managers (`gdm3`, `gdm`, `lightdm`, `sddm`), flatpak,
 snapd, polkit, colord, cloud-init's (so it does not run again as on a new
 machine, with new SSH host keys), and systemd's without its random seed, coredumps and
-pstore. `/opt`, `/usr/local` and `/var/lib/sss` are copied only with `--with`,
+pstore. `/var/.updated`, systemd's stamp that `/var` matches `/usr`, is copied too, and the copy's `/usr` keeps the system's modification time after the copy's own writes, so the copy's first start runs no update units. `/opt`, `/usr/local` and `/var/lib/sss` are copied only with `--with`,
 since agents of an employer's device management often live there. Every other
 directory of `/`, `/var` and `/var/lib` is created empty with its owner and mode,
 and the homes of root and the normal accounts are empty but for `/etc/skel`.
@@ -223,12 +231,20 @@ Every password hash of the copy's `shadow` and `gshadow` and of their backups
 (`shadow-`, `gshadow-`) is removed and `security/opasswd` emptied, so no password
 of the system opens the copy. One new password, asked twice without echo
 (Ctrl+C cancels), is set for root and every normal account with `chpasswd -c
-YESCRYPT --root`, which hashes it itself: no PAM runs, so even with the kernel's
+<method> --root` with the copy's `ENCRYPT_METHOD` from its `login.defs`
+(yescrypt, SHA-512 or SHA-256; anything else refuses). That is the copy's own
+setting, but not always what its `passwd` does: Ubuntu 24.04 and Debian 12 say
+`SHA512` there while their `passwd` hashes with yescrypt through PAM, so their
+copies get SHA-512 hashes (on the encrypted volume). chpasswd hashes it itself and runs in the
+caller's own SELinux domain: no PAM runs, so even with the kernel's
 audit on no record of a password change reaches the system. The password is held
 in one fixed buffer of this program's locked memory and wiped after use. Root
 gets it even where the system's root account is locked; an account whose home is
 not under `/home` gets it and no home. It is asked after the copy, so a typo means
-a new file system and a new copy. A new password that equals the system's is not
+a new file system and a new copy. Two refusals also come after the copy and
+leave a written volume, which the next run refuses as not empty: a
+`login.defs` without a hash method it takes, and a copy whose SELinux
+configuration it cannot read for certain. A new password that equals the system's is not
 refused yet. `nails-init` goes to `/usr/local/sbin` and, as the
 power-off hook, to `/usr/lib/systemd/system-shutdown`, the directory
 systemd-shutdown runs on these systems (NixOS's runs `/etc/systemd/system-shutdown`).
@@ -241,7 +257,11 @@ own). A dual-boot computer whose clock keeps local time therefore keeps it acros
 a session. A NixOS hidden system is not changed: give its configuration the decoy's
 `time.hardwareClockInLocalTime` and `time.timeZone`, or the session keeps the
 hardware clock as its configuration says. Where the copy's `adjtime` is a link or
-cannot be written, `nails-init` stops (25) before the switch. Last,
+cannot be written, `nails-init` stops (25) before the switch. A copy whose
+`/etc/selinux/config` does not turn SELinux off is labelled next with its own
+policy's file contexts by the system's `setfiles` (`setfiles -F -r <root>
+<contexts> <root>`), so the files made on the volume carry labels too; a
+configuration it cannot read for certain refuses. Last,
 `init` makes the check `activate` makes: a kernel with its module index, systemd,
 and the hook. No initrd is made, so mkinitcpio or dracut need not be there:
 `nails-init` is the RAM disk.
@@ -690,6 +710,26 @@ posture would stop at after it:
   line) and ships no unit, so it loads nothing at shutdown; the refusal stays
   for older packages.
 - `kexec-clone-arch` does the same with Arch's cloud image.
+- `kexec-clone-f44` and
+  `kexec-clone-f45` do the same as the Debian one with Fedora's cloud images, SELinux enforcing:
+  they also need no denial in the copy's boot (the decoy's boot has none) and
+  `/run/keys` labelled as the copy's policy says, with one named limit:
+  systemd-oomd and systemd-ssh-issue may not send to the journal's socket
+  (`sendto` to `syslogd_t` on `/run/systemd/journal/socket`), so their log
+  lines are lost where those domains enforce (Fedora 45's oomd; on Fedora 44
+  both are permissive and log). These two are the ones the cloud images run:
+  23 to 25 domains of Fedora's policy, by version, are in the same position
+  (among them systemd-hwdb, systemd-notify, tuned-ppd, iio-sensor-proxy and
+  GNOME Remote Desktop), so a desktop copy will likely log more denials of
+  this kind. Fedora's policy lets them send only to a socket labelled
+  `init_t` or `kernel_t`, the label the socket has when an initrd's systemd
+  makes it before the policy is loaded. The entry starts the copy's systemd
+  without an initrd, so systemd makes the socket after the load, with
+  journald's label. Each cell accepts exactly its own: both on Fedora 44,
+  systemd-oomd's alone on Fedora 45; any other, or the same one from another
+  service, fails it, and so does a journal that cannot be read. The probe looks once,
+  when the system is up: denials at shutdown, where the power-off hook
+  runs, are not looked at.
 - `nails-kexec/tests/boot_mounts.rs`: how `activate` reads the decoy's `/boot`
   under lockdown on real mounts (kernel lane), and an idle autofs that must not
   fire (real root, CI's `privileged-mounts` job).
