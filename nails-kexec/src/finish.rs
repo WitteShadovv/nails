@@ -69,7 +69,8 @@ use std::io;
 pub trait Machine {
     /// Whether a SIGINT or SIGTERM arrived.
     fn cancelled(&self) -> bool;
-    /// SIGKILL the interactive shells, the newest first.
+    /// SIGKILL the interactive shells, the newest first, then their
+    /// terminals ([`crate::terminals`]).
     fn kill_shells(&mut self);
     /// Start the guard and wait for it to report in.
     fn start_guard(&mut self) -> io::Result<()>;

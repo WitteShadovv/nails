@@ -58,6 +58,54 @@ system into the volume's own Nix store, sets the system profile there, and
 installs both programs at `/usr/local/sbin` with a link `/nails` to
 `nails-kexec`.
 
+### Each day: the line that opens the volume
+
+Open and mount the volume in a mount namespace of its own, under `/run`, and
+start `activate` in it, all in one line:
+
+```bash
+sudo unshare --mount --propagation private sh -c 'mkdir -p /run/data &&
+  cryptsetup open --type tcrypt --tcrypt-hidden --hash sha512 --cipher aes /dev/sdX2 data &&
+  mount -o noatime /dev/mapper/data /run/data && /run/data/nails-kexec activate'
+```
+
+The mount exists only in that namespace: the desktop's file manager and
+its indexers never see it, and it ends with the namespace if anything stops
+halfway. `/run` is RAM, so the mount point leaves
+nothing on a disk. Give `--hash` and `--cipher` the ones the volume was made
+with (VeraCrypt's defaults are SHA-512 and AES): without them, `cryptsetup`
+tries every hash and every cipher chain on the header, which takes long.
+VeraCrypt's own tool (`veracrypt --text --mount`) opens the volume as well.
+Use the mapping name and mount point you chose, kept neutral.
+
+### Before the entry
+
+Besides the kept checks, `activate` looks at what runs now and refuses,
+while the volume is still open, with a reason and the fix:
+
+- `log-journal`, `log-syslog`, `log-audit`: a journal kept on a disk, a
+  syslog daemon (one that takes the journal's forwarded messages or
+  `/dev/log`, or reads the journal and writes to a disk), or an audit
+  daemon that writes to a disk. Make the journal volatile and turn the
+  others off, then restart before you unlock the volume.
+- `watch-mark`: a program watches the volume's file system (an inotify or
+  fanotify mark: a file manager window, an indexer, `clamonacc`, an EDR
+  agent). Checked again after the question.
+- `fapolicyd`: fapolicyd runs or starts at boot. Turn it off for good
+  (`systemctl disable --now fapolicyd`) and restart before the unlock; do
+  not stop it after the mount.
+- `smartd-log`: smartd keeps an attribute log (`attrlog.*` in
+  `/var/lib/smartmontools`, or `-A` on its command line). Give it `-A -`
+  and remove the files.
+- `secret-store`: a user's keyring holds a saved passphrase of an encrypted
+  disk (GNOME's keyring with gvfs's entry, KWallet's `SolidLuks` folder).
+  Remove it, and never let the desktop remember the volume's passphrase.
+
+On battery, `activate` warns when UPower keeps a charge history
+(`/var/lib/upower/history-*`): the time away shows there as a gap. Connect
+the charger. At the end, the terminal each killed shell ran in is killed
+too, so it cannot save a session or its scrollback on the way out.
+
 ### Sharing a volume with the engine
 
 `/nails` is the path where the [README](../README.md#installation) puts the

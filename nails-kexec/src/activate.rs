@@ -8,7 +8,7 @@
 use crate::checks::{self, Facts};
 use crate::finish::{self, Ended, Machine};
 use crate::words::{self, MODPROBE_DIRS, SYSCTL_DIRS, SYSTEM_CONF_DIRS};
-use crate::{Cancel, Refusal, firmware, guard, journal, pre_entry, volume};
+use crate::{Cancel, Refusal, battery, firmware, guard, journal, pre_entry, volume};
 use nails_core::preflight::InspectedShell;
 use nails_core::{RealFilesystem, RuntimeEnv, TargetUser};
 use nails_enter::guard::Seen;
@@ -644,7 +644,7 @@ impl Machine for Real<'_> {
         self.cancel.is_set()
     }
     fn kill_shells(&mut self) {
-        drop(nails_teardown::shells::kill_interactive_shells_newest_first());
+        drop(crate::terminals::kill_shells_and_terminals());
     }
     fn start_guard(&mut self) -> io::Result<()> {
         self.guard = Some(guard::spawn()?);
@@ -726,6 +726,9 @@ fn enter(origin: &Path, wanted: Option<&str>) -> Result<Ended, Refusal> {
     let before = clock::read(Path::new(clock::RTC)).map_err(|e| clock_unread(&e))?;
     let read_at = Instant::now();
     if let Some(note) = firmware::check(Path::new("/sys"))? {
+        say(&note);
+    }
+    if let Some(note) = battery::check() {
         say(&note);
     }
     cancel.checkpoint()?;

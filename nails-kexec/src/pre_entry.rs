@@ -572,15 +572,21 @@ fn names(
     Ok(found)
 }
 
-/// The attribute log files in `dir` ([`SMARTD_DIR`]).
-pub fn attrlogs(dir: &Path) -> Result<Vec<String>, Refusal> {
+/// The names in `dir` that start with `prefix`, read with `O_NOATIME`;
+/// none when it does not exist.
+pub fn names_with(dir: &Path, prefix: &[u8]) -> Result<Vec<String>, Refusal> {
     let root = match rustix::fs::open(dir, OFlags::PATH | OFlags::CLOEXEC, Mode::empty()) {
         Err(Errno::NOENT) => return Ok(Vec::new()),
         root => root.map_err(io::Error::from).map_err(unreadable(dir.display()))?,
     };
-    let found = names(&root, Path::new("."), |name| name.starts_with(b"attrlog."))
+    let found = names(&root, Path::new("."), |name| name.starts_with(prefix))
         .map_err(unreadable(dir.display()))?;
     Ok(found.into_iter().map(|n| n.to_string_lossy().into_owned()).collect())
+}
+
+/// The attribute log files in `dir` ([`SMARTD_DIR`]).
+pub fn attrlogs(dir: &Path) -> Result<Vec<String>, Refusal> {
+    names_with(dir, b"attrlog.")
 }
 
 /// Where each keyring kind keeps its files under a home, the files' ending,

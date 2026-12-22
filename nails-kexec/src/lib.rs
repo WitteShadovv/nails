@@ -22,7 +22,8 @@
 //!      ([`pre_entry`]): no journal, syslog or audit daemon that keeps a
 //!      log on a disk, no inotify or fanotify mark on the volume's file
 //!      system, no fapolicyd, no smartd attribute log, no saved passphrase
-//!      in a user's keyring; then a first reading of the hardware clock, which must read;
+//!      in a user's keyring; a warning on battery while UPower keeps a
+//!      charge history ([`battery`]); then a first reading of the hardware clock, which must read;
 //!   3. the decoy kernel's crash stores muted;
 //!   4. the volume's crypt stack and its range on the disk, and the drive's
 //!      event log (refused unless accepted for that drive);
@@ -43,7 +44,8 @@
 //!      reading, which must have moved with the time since the first,
 //!      appended to the RAM disk, and the kernel's ring buffer emptied;
 //!   9. the end ([`finish`]): the guard started and its report
-//!      awaited, the operator's shells killed, the guard looked at, the final
+//!      awaited, the operator's shells killed and their terminals with them
+//!      ([`terminals`]), the guard looked at, the final
 //!      load, every network function let go, the shells killed again, the
 //!      guard looked at again, and logind asked for the reboot that kexecs.
 //!      Up to the final load a way out refuses and the decoy keeps running;
@@ -76,6 +78,7 @@
 )]
 
 pub mod activate;
+pub mod battery;
 pub mod checks;
 pub mod cli;
 pub mod finish;
@@ -86,6 +89,7 @@ pub mod journal;
 pub mod power;
 pub mod pre_entry;
 pub mod selinux;
+pub mod terminals;
 pub mod volume;
 pub mod words;
 
