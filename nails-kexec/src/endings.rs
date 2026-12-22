@@ -18,11 +18,16 @@
 //! and the lid switch: no other key ever reaches this process. Devices that
 //! have neither are closed again. No directory yet (before udev) is no
 //! device yet. The directory is read again each
-//! [`RESCAN`], for a keyboard plugged in later. It writes nothing: no file,
-//! no log line, and the sync before the power-off is the only write it causes.
+//! [`RESCAN`], for a keyboard plugged in later. It writes no file of its own:
+//! a left-out device's line goes to the journal, and the sync before the power-off is the only write it causes.
 //!
-//! It fails closed. Every error but a device that went away (the kernel's
-//! `ENODEV`, `ENOENT` or `ENXIO`) ends in the power-off: a listener that
+//! A device it cannot open or read is left out, with a line on standard
+//! error, and the others still count: one odd device (an ACPI button, a
+//! touchpad that refuses a request) must not end the session.
+//!
+//! It fails closed otherwise. Every error of the directory or the wait (the
+//! kernel's `ENODEV`, `ENOENT` and `ENXIO` of a device that went away aside)
+//! ends in the power-off: a listener that
 //! could not read would leave the chord dead without a sign. A lost event
 //! (`SYN_DROPPED`) reads the lid's state again, and a lid found closed that
 //! was open counts as its edge. The unit's own failure, a start that did not
@@ -168,6 +173,15 @@ pub fn listen<I: Inputs, P: Power + Clone + Send + 'static>(
     }
 }
 
+/// Say on standard error that the device `name` is left out, because of `e`.
+fn skipped(name: &std::ffi::OsStr, e: &io::Error) {
+    use std::io::Write;
+    let line = format!("input device {} left out: {e}", name.to_string_lossy().escape_debug());
+    match writeln!(io::stderr(), "{line}") {
+        Ok(()) | Err(_) => {}
+    }
+}
+
 /// Whether `e` says the device went away.
 pub fn gone(e: &io::Error) -> bool {
     matches!(e.raw_os_error(), Some(libc::ENODEV | libc::ENOENT | libc::ENXIO))
@@ -242,8 +256,19 @@ fn bits(fd: &File, kind: u8, len: usize) -> io::Result<Vec<u8>> {
     Ok(map)
 }
 
+/// The mask bitmap `codes` padded with zeros to whole `long`s: the kernel
+/// refuses (EINVAL) a mask whose size is not a multiple of `sizeof(long)`
+/// (evdev's `bits_from_user`), as the type and switch masks would be.
+pub fn mask_bytes(codes: &[u8]) -> Vec<u8> {
+    let word = std::mem::size_of::<libc::c_long>();
+    let mut padded = codes.to_vec();
+    padded.resize(codes.len().div_ceil(word) * word, 0);
+    padded
+}
+
 /// `EVIOCSMASK`: only the codes `codes` of `kind` reach this reader.
-fn mask(fd: &File, kind: u16, codes: &mut [u8]) -> io::Result<()> {
+fn mask(fd: &File, kind: u16, codes: &[u8]) -> io::Result<()> {
+    let mut codes = mask_bytes(codes);
     let mut mask = InputMask {
         kind: u32::from(kind),
         codes_size: u32::try_from(codes.len()).map_err(io::Error::other)?,
@@ -274,10 +299,10 @@ fn ready(fd: &File) -> io::Result<Option<Option<bool>>> {
     if !keys && !lid {
         return Ok(None);
     }
-    mask(fd, EV_SYN, &mut bitmap(EV_BYTES, &[EV_SYN, EV_KEY, EV_SW]))?;
+    mask(fd, EV_SYN, &bitmap(EV_BYTES, &[EV_SYN, EV_KEY, EV_SW]))?;
     let wanted: Vec<u16> = CTRL.into_iter().chain(ALT).chain([KEY_BACKSPACE]).collect();
-    mask(fd, EV_KEY, &mut bitmap(KEY_BYTES, &wanted))?;
-    mask(fd, EV_SW, &mut bitmap(SW_BYTES, &[SW_LID]))?;
+    mask(fd, EV_KEY, &bitmap(KEY_BYTES, &wanted))?;
+    mask(fd, EV_SW, &bitmap(SW_BYTES, &[SW_LID]))?;
     Ok(Some(if lid { Some(lid_closed(fd)?) } else { None }))
 }
 
@@ -347,7 +372,12 @@ impl Devices {
                     self.passed.insert(name);
                 }
                 Err(e) if gone(&e) => {}
-                Err(e) => return Err(e),
+                Err(e) => {
+                    // A device this program cannot read is left out, and
+                    // said: it ends nothing, the others still do.
+                    skipped(&name, &e);
+                    self.passed.insert(name);
+                }
             }
         }
         Ok(())
@@ -412,12 +442,18 @@ impl Inputs for Devices {
             }
             match Self::drain(*dev, fd, &mut seen) {
                 Ok(()) => {}
-                Err(e) if gone(&e) => gone_names.push((name.clone(), *dev)),
-                Err(e) => return Err(e),
+                Err(e) if gone(&e) => gone_names.push((name.clone(), *dev, false)),
+                Err(e) => {
+                    skipped(name, &e);
+                    gone_names.push((name.clone(), *dev, true));
+                }
             }
         }
-        for (name, dev) in gone_names {
+        for (name, dev, skip) in gone_names {
             self.open.remove(&name);
+            if skip {
+                self.passed.insert(name);
+            }
             seen.push(Seen::Gone { dev });
         }
         Ok(seen)

@@ -244,16 +244,16 @@ fn the_mask_struct_is_the_kernels() {
 }
 
 /// A directory that holds no event device: nothing is opened, and a later
-/// device that is not one (a FIFO named like one) is refused, not skipped.
+/// device that cannot be read (a file named like one) is left out.
 #[test]
-fn devices_read_the_directory_and_refuse_what_is_no_device() {
+fn devices_read_the_directory_and_leave_out_what_is_no_device() {
     let dir = tempfile::tempdir().expect("a directory");
     std::fs::write(dir.path().join("mice"), b"").expect("write");
     let mut devices = Devices::new(dir.path());
     assert_eq!(devices.next().expect("an empty read"), []);
     std::fs::write(dir.path().join("event0"), b"").expect("write");
     devices.scanned = None;
-    assert!(devices.next().is_err(), "a regular file named event0 is refused");
+    assert_eq!(devices.next().expect("left out"), [], "a regular file named event0 is left out");
     let mut file = Devices::new(&dir.path().join("mice"));
     assert!(file.next().is_err(), "a file in the directory's place is refused");
 }
@@ -273,5 +273,55 @@ fn devices_wait_for_a_directory_that_is_not_there_yet() {
     std::fs::create_dir(&input).expect("mkdir");
     std::fs::write(input.join("event0"), b"").expect("write");
     devices.scanned = None;
-    assert!(devices.next().is_err(), "the directory is read once it appears");
+    assert_eq!(devices.next().expect("read"), []);
+    assert!(devices.passed.contains(std::ffi::OsStr::new("event0")), "read once it appears");
+}
+
+#[test]
+fn every_mask_is_whole_longs_as_the_kernel_takes_it() {
+    let word = std::mem::size_of::<libc::c_long>();
+    for (codes, len) in [(EV_BYTES, 8), (SW_BYTES, 8), (KEY_BYTES, 96)] {
+        let bytes = bitmap(codes, &[0]);
+        let padded = mask_bytes(&bytes);
+        assert_eq!(padded.len(), len, "{codes} bytes");
+        assert_eq!(padded.len() % word, 0);
+        assert_eq!(padded.get(..codes), Some(&bytes[..]), "the codes kept");
+        assert!(padded.iter().skip(codes).all(|b| *b == 0), "zeros after them");
+    }
+}
+
+/// A power button present from the start (an EV_KEY device without the
+/// chord's keys or a lid, as ACPI's LNXPWRBN is) and its key end nothing.
+#[test]
+fn a_power_button_at_the_start_ends_nothing() {
+    let at = Instant::now();
+    let power = Seen::State { dev: 1, lid: None };
+    let press = key(1, 116, 1, at);
+    let release = key(1, 116, 0, at);
+    assert!(!ends([power, press, release]));
+    let fake = Fake::default();
+    let mut script = Script {
+        batches: VecDeque::from([
+            Ok(vec![power]),
+            Ok(vec![press, release]),
+            Ok(chord(2, at)),
+            Ok(chord(2, at)),
+        ]),
+        calls: 0,
+    };
+    listen(&mut script, &fake);
+    assert_eq!(script.calls, 4, "the power-off comes at the second chord");
+}
+
+/// A device that cannot be readied (here a file, whose ioctl fails) is left
+/// out and not fatal; the listener goes on.
+#[test]
+fn a_device_that_cannot_be_read_is_left_out() {
+    let dir = tempfile::tempdir().expect("a directory");
+    std::fs::write(dir.path().join("event0"), b"").expect("write");
+    let mut devices = Devices::new(dir.path());
+    assert_eq!(devices.next().expect("left out, not fatal"), []);
+    assert!(devices.passed.contains(std::ffi::OsStr::new("event0")));
+    devices.scanned = None;
+    assert_eq!(devices.next().expect("not tried again"), []);
 }
