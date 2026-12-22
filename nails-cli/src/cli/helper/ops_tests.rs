@@ -5,6 +5,19 @@ use super::*;
 use crate::cli::helper::session::FrameWriter;
 use nails_api::protocol::Token;
 
+/// The test password named `name` in `tests/fixtures/passwords.txt`, read at
+/// run time, so no password is a literal in the code.
+fn fixture_password(name: &str) -> String {
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/passwords.txt");
+    let text = std::fs::read_to_string(path).unwrap();
+    let line = text
+        .lines()
+        .filter(|l| !l.starts_with('#'))
+        .find_map(|l| l.strip_prefix(name)?.strip_prefix(' '));
+    line.unwrap_or_else(|| panic!("no password {name} in {path}"))
+        .to_string()
+}
+
 /// A scratch configuration whose hidden root is a plain directory (no mount
 /// point, so the attach gate refuses it).
 fn scratch_config() -> (tempfile::TempDir, PathBuf) {
@@ -331,7 +344,7 @@ fn a_helper_pkexec_started_refuses_every_kexec_operation() {
         Op::KexecStatus,
         Op::KexecClone(nails_api::protocol::KexecCloneArgs {
             with: Vec::new(),
-            password: "pw".to_string(), // pragma: allowlist secret
+            password: fixture_password("short"),
         }),
         Op::KexecSwapCheck,
     ] {

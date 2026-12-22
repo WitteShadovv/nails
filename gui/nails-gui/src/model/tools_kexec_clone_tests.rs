@@ -13,6 +13,19 @@ use crate::client::Answer;
 use crate::model::View;
 use crate::worker::{Ask, Kind, Update};
 
+/// The test password named `name` in `tests/fixtures/passwords.txt`, read at
+/// run time, so no password is a literal in the code.
+fn fixture_password(name: &str) -> String {
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/passwords.txt");
+    let text = std::fs::read_to_string(path).unwrap();
+    let line = text
+        .lines()
+        .filter(|l| !l.starts_with('#'))
+        .find_map(|l| l.strip_prefix(name)?.strip_prefix(' '));
+    line.unwrap_or_else(|| panic!("no password {name} in {path}"))
+        .to_string()
+}
+
 fn answered(kind: Kind, envelope: Value) -> Update {
     let exit = u8::from(envelope["ok"] != true);
     Update::Answered(kind, Answer { exit, envelope })
@@ -88,26 +101,42 @@ fn the_password_fields_show_dots_and_must_match() {
     assert!(page.more_fields_secret);
     assert_eq!(page.more_fields.len(), 2);
     assert!(page.action_locked, "an empty password copies nothing");
-    typed(&mut model, "", "pw1", "pw2");
+    typed(
+        &mut model,
+        "",
+        &fixture_password("first"),
+        &fixture_password("second"),
+    );
     let page = model.page();
     assert!(page.action_locked);
     assert_eq!(page.more_fields[1].hint, text::KEXEC_PASSWORDS_DIFFER);
     assert_eq!(model.action(), None);
     assert!(model.page().question.is_none());
-    typed(&mut model, "/etc", "pw", "pw");
+    typed(
+        &mut model,
+        "/etc",
+        &fixture_password("short"),
+        &fixture_password("short"),
+    );
     assert!(model.page().action_locked, "a folder --with does not take");
-    typed(&mut model, "/opt /var/lib/sss", "pw", "pw");
+    typed(
+        &mut model,
+        "/opt /var/lib/sss",
+        &fixture_password("short"),
+        &fixture_password("short"),
+    );
     assert!(!model.page().action_locked);
 }
 
 #[test]
 fn the_copy_asks_first_and_sends_what_its_question_showed_once() {
     let mut model = opened();
-    typed(&mut model, "/opt", "s3cret", "s3cret");
+    let secret = fixture_password("copy");
+    typed(&mut model, "/opt", &secret, &secret);
     assert_eq!(model.action(), None, "the action only asks");
     let question = model.page().question.expect("its question");
     assert!(question.body.contains("/opt"));
-    assert!(!question.body.contains("s3cret"));
+    assert!(!question.body.contains(&secret));
     assert_eq!(model.answer(false), None);
     model.action();
     model.edited("/usr/local");
@@ -119,7 +148,7 @@ fn the_copy_asks_first_and_sends_what_its_question_showed_once() {
         model.apply(swap(true)),
         [Ask::KexecClone(KexecCloneArgs {
             with: vec!["/opt".to_string()],
-            password: "s3cret".to_string(), // pragma: allowlist secret
+            password: secret.clone(),
         })]
     );
 }
@@ -127,7 +156,12 @@ fn the_copy_asks_first_and_sends_what_its_question_showed_once() {
 #[test]
 fn a_refused_copy_shows_its_refusal_with_its_remedy_and_only_zero_copies() {
     let mut model = opened();
-    typed(&mut model, "", "pw", "pw");
+    typed(
+        &mut model,
+        "",
+        &fixture_password("short"),
+        &fixture_password("short"),
+    );
     assert!(matches!(confirmed(&mut model), Some(Ask::KexecClone(_))));
     model.apply(answered(
         Kind::KexecClone,
@@ -149,12 +183,17 @@ fn a_refused_copy_shows_its_refusal_with_its_remedy_and_only_zero_copies() {
 #[test]
 fn a_hidden_session_never_copies() {
     let mut model = opened().in_hidden_session(true);
-    typed(&mut model, "", "pw", "pw");
+    typed(
+        &mut model,
+        "",
+        &fixture_password("short"),
+        &fixture_password("short"),
+    );
     assert_eq!(model.page().action, None);
     assert_eq!(model.tool_action(text::KEXEC_CLONE_ACTION), None);
     let args = KexecCloneArgs {
         with: Vec::new(),
-        password: "pw".to_string(), // pragma: allowlist secret
+        password: fixture_password("short"),
     };
     assert_eq!(model.kexec_clone_start(args), None);
 }
@@ -195,7 +234,12 @@ fn no_password_field_shows_while_swap_is_on_a_disk() {
 #[test]
 fn a_swap_check_that_fails_at_the_confirm_drops_the_copy() {
     let mut model = opened();
-    typed(&mut model, "", "s3cret", "s3cret");
+    typed(
+        &mut model,
+        "",
+        &fixture_password("copy"),
+        &fixture_password("copy"),
+    );
     model.action();
     assert_eq!(model.answer(true), Some(Ask::KexecSwapCheck));
     assert!(
@@ -210,7 +254,12 @@ fn a_swap_check_that_fails_at_the_confirm_drops_the_copy() {
 #[test]
 fn the_password_fields_are_empty_after_a_copy() {
     let mut model = opened();
-    typed(&mut model, "", "s3cret", "s3cret");
+    typed(
+        &mut model,
+        "",
+        &fixture_password("copy"),
+        &fixture_password("copy"),
+    );
     confirmed(&mut model);
     model.apply(answered(
         Kind::KexecClone,
@@ -228,7 +277,7 @@ fn the_password_fields_are_empty_after_a_copy() {
 
 #[test]
 fn wipe_empties_the_text() {
-    let mut text = "s3cret".to_string();
+    let mut text = fixture_password("copy");
     kexec_clone::wipe(&mut text);
     assert!(text.is_empty());
 }
