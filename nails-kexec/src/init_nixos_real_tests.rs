@@ -36,7 +36,7 @@ fn real_nix_does_not_honour_a_hostile_nix_conf_in_the_decoy_places() {
     std::fs::write(hostile.join("nix/nix.conf"), text).unwrap();
     let mut nix = Nix::new(&root).unwrap();
     nix.isolate = no_isolation;
-    write_wrapper(&root, &source(), &nix).unwrap();
+    write_wrapper(&root, &source(), &nix, crate::settings::Network::None).unwrap();
     let args: Vec<String> = ["--extra-experimental-features", "nix-command", "config", "show"]
         .map(str::to_string)
         .to_vec();
