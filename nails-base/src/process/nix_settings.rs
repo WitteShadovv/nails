@@ -18,8 +18,19 @@
 //! that same file, so no other file is read. `NIX_CONFIG` never reaches the
 //! child: the runner starts it from a cleared environment.
 //!
-//! The settings are Nix's defaults but for two: no remote builders, even
-//! should the default `machines` file appear, and as many build jobs as cores.
+//! The settings are Nix's defaults but for three: no remote builders, even
+//! should the default `machines` file appear, no global flake registry (it
+//! would be fetched from channels.nixos.org; the `flakes` feature is on so
+//! Nix knows that setting, and the hidden builds turn it on anyway), and as
+//! many build jobs as cores.
+//!
+//! A flake-built decoy sets `NIX_PATH=nixpkgs=flake:nixpkgs`. Such an entry
+//! needs the `flakes` feature and the decoy's registry, which these settings
+//! do not give Nix. [`resolve_nix_path`] turns each `name=flake:<id>` entry
+//! into `name=<path>` first, with the path the decoy's own registry
+//! ([`DECOY_REGISTRIES`]) pins the id to, as the decoy's Nix would resolve it.
+//! An id the registries do not pin to a local path refuses: Nix would fetch
+//! it from the network.
 
 use super::ProcessCommand;
 use std::io;
@@ -31,6 +42,8 @@ pub const FILE: &str = "nix.conf";
 /// The settings NAILS gives Nix for the hidden system.
 pub const NIX_CONF: &str = "# Written by NAILS for the hidden system: Nix reads no other settings.\n\
                             builders =\n\
+                            extra-experimental-features = flakes\n\
+                            flake-registry =\n\
                             max-jobs = auto\n";
 
 /// The settings file in `dir`.
@@ -58,6 +71,91 @@ pub fn env(dir: &Path) -> [(&'static str, PathBuf); 2] {
         ("NIX_CONF_DIR", dir.to_path_buf()),
         ("NIX_USER_CONF_FILES", file(dir)),
     ]
+}
+
+/// The flake registries the decoy's Nix reads as root, the user registry
+/// first, as Nix orders them.
+pub const DECOY_REGISTRIES: &[&str] =
+    &["/root/.config/nix/registry.json", "/etc/nix/registry.json"];
+
+/// The local path the first of `files` that knows the flake id `id` pins it
+/// to. A missing file is skipped; an unreadable one, an entry that names no
+/// absolute local path, or no entry at all refuses with the reason.
+pub fn registry_path(files: &[&Path], id: &str) -> Result<PathBuf, String> {
+    for file in files {
+        let text = match std::fs::read_to_string(file) {
+            Ok(text) => text,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+            Err(e) => return Err(format!("cannot read {}: {e}", file.display())),
+        };
+        let registry: serde_json::Value = serde_json::from_str(&text)
+            .map_err(|e| format!("cannot read {}: {e}", file.display()))?;
+        let flakes = registry.get("flakes").and_then(|f| f.as_array());
+        let entry = flakes.into_iter().flatten().find(|entry| {
+            let from = &entry["from"];
+            from["type"] == "indirect" && from["id"] == id && from.get("ref").is_none()
+        });
+        let Some(entry) = entry else { continue };
+        let to = &entry["to"];
+        return match (to["type"].as_str(), to["path"].as_str()) {
+            (Some("path"), Some(path)) if path.starts_with('/') => Ok(PathBuf::from(path)),
+            _ => Err(format!(
+                "{} pins flake:{id} to no local path, and Nix would fetch it",
+                file.display()
+            )),
+        };
+    }
+    Err(format!("no flake registry pins flake:{id} to a local path"))
+}
+
+/// Split `NIX_PATH` the way Nix does: at `:`, but not inside a `flake:` or
+/// `channel:` value or after an `http`/`https` scheme.
+fn nix_path_entries(nix_path: &str) -> Vec<String> {
+    let mut entries: Vec<String> = Vec::new();
+    let mut joining = false;
+    for piece in nix_path.split(':') {
+        match entries.last_mut() {
+            Some(last) if joining => {
+                last.push(':');
+                last.push_str(piece);
+            }
+            _ => entries.push(piece.to_string()),
+        }
+        let value = entries
+            .last()
+            .map_or("", |e| e.rsplit_once('=').map_or(e.as_str(), |(_, v)| v));
+        joining = matches!(value, "flake" | "channel" | "http" | "https");
+    }
+    entries
+}
+
+/// `nix_path` with each `name=flake:<id>` entry replaced by `name=<path>`, the
+/// path `lookup` gives for `<id>`. A `flake:` entry without a name, or one
+/// whose value is not a plain id, refuses.
+pub fn resolve_nix_path(
+    nix_path: &str,
+    lookup: impl Fn(&str) -> Result<PathBuf, String>,
+) -> Result<String, String> {
+    let mut resolved = Vec::new();
+    for entry in nix_path_entries(nix_path) {
+        let (name, value) = entry.split_once('=').unwrap_or(("", entry.as_str()));
+        let Some(id) = value.strip_prefix("flake:") else {
+            resolved.push(entry);
+            continue;
+        };
+        let plain = !id.is_empty()
+            && id
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"-_".contains(&b));
+        if name.is_empty() || !plain {
+            return Err(format!(
+                "NIX_PATH entry {entry} names a flake NAILS cannot resolve locally; \
+                 give it as name=/nix/store/... instead"
+            ));
+        }
+        resolved.push(format!("{name}={}", lookup(id)?.display()));
+    }
+    Ok(resolved.join(":"))
 }
 
 impl ProcessCommand {
