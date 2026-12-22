@@ -358,7 +358,8 @@ network tor
 
 Then run `nails-kexec init` again, as in [Setting up a volume](#setting-up-a-volume).
 `activate` refuses when the line is there and the system it would boot was built
-without the mode. To switch the mode off, remove the line and run `init` again.
+without the mode. The mode exists only for a NixOS system that `init`
+builds: with a cloned system, `activate` refuses the line. To switch the mode off, remove the line and run `init` again.
 
 ### What it does
 
