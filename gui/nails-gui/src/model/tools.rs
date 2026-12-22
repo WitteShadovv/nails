@@ -676,6 +676,11 @@ impl Model {
 
     /// A line `nails-kexec` printed, for the open tool.
     pub(super) fn kexec_line(&mut self, line: &str) {
+        // `status` streams its lines too; they show in their own group,
+        // from its answer, and nowhere else.
+        if self.running == Some(Kind::KexecStatus) {
+            return;
+        }
         match &mut self.tool {
             Some(Tool::Kexec(entry)) => entry.line(line),
             Some(Tool::KexecInit(init)) => init.line(line),

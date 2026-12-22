@@ -172,6 +172,16 @@ pub(crate) fn engine_survives_init() -> Result<(), String> {
     engine_survives_init_at(&engine, &device_of, &entry_of)
 }
 
+/// The arguments of `status`.
+pub(crate) fn status_args() -> Vec<String> {
+    vec!["status".to_string()]
+}
+
+/// The arguments of `activate --cancel`.
+pub(crate) fn cancel_args() -> Vec<String> {
+    vec!["activate".to_string(), "--cancel".to_string()]
+}
+
 /// The arguments of `init` for `source`.
 pub(crate) fn init_args(source: &str) -> Vec<String> {
     vec!["init".to_string(), source.to_string()]

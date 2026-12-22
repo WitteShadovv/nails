@@ -286,7 +286,9 @@ impl KexecEntry {
                 }
                 .to_string(),
             });
-            page.action_locked = self.args().is_none();
+            // The kernel field matters for Enter only: a kernel left loaded
+            // can be unloaded whatever the field holds.
+            page.action_locked = !self.offers_cancel() && self.args().is_none();
         }
         if let Some(group) = self.status_group() {
             page.groups.insert(0, group);
@@ -397,7 +399,7 @@ pub(super) fn rows(read: &[Line]) -> (Vec<CheckView>, Vec<CheckView>) {
                 said.clone(),
                 text::KEXEC_SWITCH_OFF_WHAT.to_string(),
             )),
-            Line::Note(note) if note.starts_with(kexec_lines::TRIAL) => refusals.push(row(
+            Line::Note(note) if note.starts_with(kexec_lines::TRIAL) => others.push(row(
                 CheckOutcome::Warn,
                 text::SEVERITY_WARN,
                 note.clone(),
