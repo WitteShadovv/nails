@@ -120,7 +120,9 @@ pub fn accept(account: &str, first: &Secret, second: &Secret, shadow: &str) -> R
 /// hash this program cannot compare with: no answer could be taken.
 pub fn comparable(shadow: &str) -> Result<(), Refusal> {
     for (name, hash) in decoy_hashes(shadow) {
-        if opens(b"", hash).is_none() {
+        // Any word tells whether the verifier reads the hash; the hash's own
+        // text is at hand and is no password.
+        if opens(hash.as_bytes(), hash).is_none() {
             return Err(refused(format!(
                 "the decoy's account {name} has a password hash this program cannot \
                  compare with (yescrypt, SHA-512 or SHA-256 crypt only)"
@@ -278,4 +280,4 @@ pub fn write_hash(root: &Path, name: &str, hash: &str) -> Result<(), Refusal> {
 
 #[cfg(test)]
 #[path = "password_tests.rs"]
-mod tests;
+pub(crate) mod tests;
