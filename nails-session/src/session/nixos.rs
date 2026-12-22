@@ -34,6 +34,7 @@
 use crate::error::{NailsError, Result};
 use crate::nixos::NixOSBuilder;
 use crate::process::{ProcessCommand, ProcessRunner};
+use nails_base::process::nix_settings;
 use std::ffi::CString;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
@@ -70,6 +71,15 @@ pub fn write_settings(cache_dir: &Path) -> Result<PathBuf> {
     let dir = settings_dir(cache_dir);
     nails_base::process::nix_settings::write(&dir).map_err(|e| NailsError::io(&dir, e))?;
     Ok(dir)
+}
+
+/// The caller's `NIX_PATH`, when it holds one that is not empty.
+fn caller_nix_path() -> Option<String> {
+    nails_base::runtime_env::current()
+        .inherited
+        .iter()
+        .find(|(key, value)| *key == "NIX_PATH" && !value.is_empty())
+        .map(|(_, value)| value.to_string_lossy().into_owned())
 }
 
 /// The kernel image a toplevel boots, to compare the hidden toplevel's kernel
@@ -122,11 +132,31 @@ pub fn build_into(
                     "--no-out-link",
                 ])
                 .arg("-I")
-                .arg(format!("nixos-config={}", in_root.display()))
-                .allow_env("NIX_PATH");
-            let caller_nix_path = nails_base::runtime_env::current().inherited.has("NIX_PATH");
+                .arg(format!("nixos-config={}", in_root.display()));
+            // The caller's search path, its `flake:` entries resolved through
+            // the decoy's registry: Nix runs without the decoy's settings,
+            // so it could not resolve them itself (see `nix_settings`).
+            let caller_nix_path = caller_nix_path();
+            let command = match &caller_nix_path {
+                Some(nix_path) => {
+                    let registries: Vec<&Path> = nix_settings::DECOY_REGISTRIES
+                        .iter()
+                        .map(Path::new)
+                        .collect();
+                    let resolved = nix_settings::resolve_nix_path(nix_path, |id| {
+                        nix_settings::registry_path(&registries, id)
+                    })
+                    .map_err(|e| {
+                        NailsError::NixOSError(format!(
+                            "building the hidden NixOS system needs its search path: {e}"
+                        ))
+                    })?;
+                    command.set_env("NIX_PATH", resolved)
+                }
+                None => command,
+            };
             match default_nixpkgs(
-                caller_nix_path,
+                caller_nix_path.is_some(),
                 Path::new(nails_base::constants::NIXOS_ROOT_CHANNEL),
             ) {
                 Some(nixpkgs) => command.arg("-I").arg(nixpkgs),

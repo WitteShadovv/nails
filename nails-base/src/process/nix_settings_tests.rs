@@ -104,3 +104,121 @@ fn real_nix_does_not_honour_a_hostile_nix_conf_under_the_nails_settings() {
         assert!(!shown(isolated, "substituters").contains("evil"));
     }
 }
+
+/// A registry as NixOS writes it for a flake-built system.
+fn registry(dir: &Path, id: &str, to: &str) -> PathBuf {
+    let file = dir.join(format!("{id}-registry.json"));
+    let text = format!(
+        r#"{{"version":2,"flakes":[{{"exact":true,"from":{{"id":"{id}","type":"indirect"}},"to":{to}}}]}}"#
+    );
+    std::fs::write(&file, text).unwrap();
+    file
+}
+
+#[test]
+fn the_search_path_is_split_as_nix_splits_it() {
+    assert_eq!(
+        nix_path_entries("nixpkgs=flake:nixpkgs:/a/b:x=https://h.example/t.tgz:flake:y"),
+        [
+            "nixpkgs=flake:nixpkgs",
+            "/a/b",
+            "x=https://h.example/t.tgz",
+            "flake:y"
+        ]
+    );
+    assert_eq!(
+        nix_path_entries("a=channel:nixos-26.05"),
+        ["a=channel:nixos-26.05"]
+    );
+}
+
+#[test]
+fn flake_entries_resolve_to_the_registry_path_and_the_rest_stays() {
+    let lookup = |id: &str| match id {
+        "nixpkgs" => Ok(PathBuf::from("/nix/store/abc-source")),
+        other => Err(format!("no {other}")),
+    };
+    assert_eq!(
+        resolve_nix_path("nixpkgs=flake:nixpkgs:/etc/x:y=/z", lookup).unwrap(),
+        "nixpkgs=/nix/store/abc-source:/etc/x:y=/z"
+    );
+    assert_eq!(
+        resolve_nix_path("a=flake:other", lookup).unwrap_err(),
+        "no other"
+    );
+    for refused in ["flake:nixpkgs", "n=flake:github:NixOS/nixpkgs", "n=flake:"] {
+        assert!(resolve_nix_path(refused, lookup).is_err(), "{refused}");
+    }
+}
+
+#[test]
+fn the_registry_gives_a_local_path_or_refuses() {
+    let dir = tempfile::tempdir().unwrap();
+    let local = registry(
+        dir.path(),
+        "nixpkgs",
+        r#"{"path":"/nix/store/abc-source","type":"path"}"#,
+    );
+    let remote = registry(
+        dir.path(),
+        "remote",
+        r#"{"owner":"o","repo":"r","type":"github"}"#,
+    );
+    let missing = dir.path().join("missing.json");
+    let bad = dir.path().join("bad.json");
+    std::fs::write(&bad, "{").unwrap();
+    let files = [missing.as_path(), local.as_path(), remote.as_path()];
+    assert_eq!(
+        registry_path(&files, "nixpkgs").unwrap(),
+        PathBuf::from("/nix/store/abc-source")
+    );
+    assert!(
+        registry_path(&files, "remote")
+            .unwrap_err()
+            .contains("fetch")
+    );
+    assert!(
+        registry_path(&files, "absent")
+            .unwrap_err()
+            .contains("no flake registry")
+    );
+    assert!(registry_path(&[bad.as_path(), local.as_path()], "nixpkgs").is_err());
+}
+
+/// A flake-built decoy's `NIX_PATH=nixpkgs=flake:nixpkgs` does not resolve
+/// under NAILS' settings (and reaches no network registry); resolved through
+/// the decoy's registry first, the real Nix finds `<nixpkgs/nixos>` there.
+#[test]
+fn real_nix_finds_nixpkgs_through_a_resolved_flake_search_path() {
+    let Some(path) = caller_nix() else {
+        eprintln!("skipped: no nix on PATH");
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let pkgs = dir.path().join("pkgs");
+    std::fs::create_dir_all(pkgs.join("nixos")).unwrap();
+    std::fs::write(pkgs.join("nixos/default.nix"), "{ }").unwrap();
+    let to = format!(r#"{{"path":"{}","type":"path"}}"#, pkgs.display());
+    let file = registry(dir.path(), "nixpkgs", &to);
+    let ours = dir.path().join("ours");
+    write(&ours).unwrap();
+    let find = |nix_path: &str| {
+        let command = ProcessCommand::caller_path("nix-instantiate")
+            .search_path(path.clone())
+            .args(["--find-file", "nixpkgs/nixos"])
+            .set_env("HOME", dir.path())
+            .set_env("NIX_PATH", nix_path)
+            .nix_settings(&ours)
+            .allow_in_test_runtime();
+        RealProcessRunner.run_text(&command).unwrap()
+    };
+    let (ok, _, stderr) = find("nixpkgs=flake:nixpkgs");
+    assert!(!ok, "an unresolved flake entry must not resolve: {stderr}");
+    let resolved = resolve_nix_path("nixpkgs=flake:nixpkgs", |id| {
+        registry_path(&[file.as_path()], id)
+    })
+    .unwrap();
+    let (ok, stdout, stderr) = find(&resolved);
+    assert!(ok, "{stderr}");
+    assert_eq!(stdout.trim(), pkgs.join("nixos").display().to_string());
+}

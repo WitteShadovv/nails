@@ -75,9 +75,10 @@ pub const WRAPPER: &str = "etc/nails/init";
 pub const STATE: &str = "etc/nails/init-state";
 
 /// The settings Nix reads, written into its settings directory in the volume
-/// before every run: Nix's defaults but for no remote builders and as many
-/// jobs as cores.
-pub const NIX_CONF: &str = "builders =\nmax-jobs = auto\n";
+/// before every run: Nix's defaults but for no remote builders, no global
+/// flake registry (fetched from channels.nixos.org) and as many jobs as cores.
+pub const NIX_CONF: &str =
+    "builders =\nextra-experimental-features = flakes\nflake-registry =\nmax-jobs = auto\n";
 
 /// Where both programs lie in the volume.
 pub const SBIN: &str = "usr/local/sbin";
