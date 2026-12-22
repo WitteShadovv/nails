@@ -23,6 +23,7 @@
   "locate-database": 110,
   "nix-store-placement": 33,
   "oracle-images": 363,
+  "oracle-images-veracrypt": 441,
   "overlay-discard": 37,
   "performance-validation": 42,
   "permissions-security": 23,

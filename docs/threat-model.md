@@ -946,16 +946,21 @@ store database's `db.sqlite-shm`, `temproots`).
 
 The forensic claims rest on this configuration:
 
-- a NixOS decoy with a **tmpfs root** and only `/persist` (plus the Nix store)
-  on disk (the whole-root session refuses an impermanent root like this, so
-  this evaluation predates it and must be repeated on a disk-backed decoy
-  root);
+- a NixOS decoy with a **disk-backed ext4 root**;
 - **no swap**, and volatile journald;
 - a **VeraCrypt hidden volume** with ext4 inside, opened with
-  `cryptsetup open --type tcrypt --tcrypt-hidden`, as the hidden backend;
+  `cryptsetup open --type tcrypt --veracrypt --tcrypt-hidden`, as the hidden
+  backend;
 - **dead-disk analysis** of the powered-off decoy disk image.
 
-That full configuration was evaluated manually, once. The automated E2E
+It was first evaluated manually, once, on a decoy with a tmpfs root and only
+`/persist` (plus the Nix store) on disk, which the whole-root session now
+refuses. The nightly forensic oracle repeats it on the configuration above:
+its `oracle-images-veracrypt` E2E test images the decoy disk powered off
+before a session, after a plain control reboot and after a whole-root session
+over such a volume, and the scan of those images (restore carve,
+bulk_extractor and the plaso timeline) fails the run on anything but a clean
+verdict ([ci/oracle/README.md](../ci/oracle/README.md)). The automated E2E
 disk-image checks cover NixOS VMs with a **LUKS2/ext4** hidden backend and, in
 the VeraCrypt backend test, a **VeraCrypt hidden volume** opened with
 `cryptsetup`, plus the Debian 13, Ubuntu 24.04 and Ubuntu 26.04 smoke runs.
