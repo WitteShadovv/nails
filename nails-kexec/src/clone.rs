@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! `init --clone [--with <dir>]...`: copy the running system, one that is
-//! not NixOS (Debian, Ubuntu, Arch), onto the volume as its hidden system, once,
-//! before the first `activate`.
+//! not NixOS (Debian, Ubuntu, Fedora, Arch), onto the volume as its hidden
+//! system, once, before the first `activate`.
 //!
 //! The volume is prepared as for `init` with a configuration: dm-crypt over
 //! a partition or a whole disk, unlocked, an empty ext4 file system mounted,
@@ -25,7 +25,8 @@
 //!    --xattrs-include='*' --acls --sparse --one-file-system
 //!    --numeric-owner`, no `--selinux`). Copied: `/usr` (without
 //!    `/usr/local`), `/etc` (without `fstab` and `crypttab`), `/boot`
-//!    (without `grub` and `efi`, which disarms every boot loader script),
+//!    (without `grub`, Fedora's `grub2` and `loader` entries, and `efi`, which
+//!    disarms every boot loader script),
 //!    the merged-usr links, and from `/var/lib` a closed list of state
 //!    directories ([`VAR_LIB`]). `/opt`, `/usr/local` and `/var/lib/sss`
 //!    only with `--with`. Every other directory of `/`, `/var` and
@@ -37,10 +38,14 @@
 //!    their backups is removed and `security/opasswd` emptied (the decoy's
 //!    passwords never open the hidden system), and one new password, asked
 //!    twice into one fixed buffer, is set for root and every normal account
-//!    with `chpasswd -c YESCRYPT --root` (no PAM, so no audit record);
+//!    with `chpasswd -c <the copy's ENCRYPT_METHOD> --root` (no PAM, so no
+//!    audit record);
 //! 5. this program and `nails-init` into the volume, and `nails-init` as the
 //!    power-off hook where the copy's systemd-shutdown runs it;
-//! 6. the check `activate` makes: a kernel with its module index, systemd as
+//! 6. the labels: a copy that uses SELinux is labelled by its own policy
+//!    with this system's `setfiles` ([`crate::selinux`]), so the files made
+//!    on the volume carry labels too;
+//! 7. the check `activate` makes: a kernel with its module index, systemd as
 //!    the init, the hook.
 //!
 //! The clock and the time zone are the decoy's, copied with `/etc`
@@ -92,10 +97,12 @@ pub const VAR_LIB: [&str; 19] = [
 pub const OPTIONAL: [&str; 3] = ["/opt", "/usr/local", "/var/lib/sss"];
 
 /// What the copy leaves out, as tar matches it from `/`.
-pub const EXCLUDED: [&str; 7] = [
+pub const EXCLUDED: [&str; 9] = [
     "etc/fstab",
     "etc/crypttab",
     "boot/grub",
+    "boot/grub2",
+    "boot/loader",
     "boot/efi",
     "var/lib/systemd/random-seed",
     "var/lib/systemd/coredump",
@@ -210,7 +217,10 @@ pub fn plan(
         }
     }
     for (name, kind) in var {
-        if matches!(kind, Kind::Dir | Kind::Link) {
+        // `.updated` is systemd's stamp that `/var` is up to date with
+        // `/usr`: without it the copy's first start runs the update units
+        // (hwdb, journal catalog) again.
+        if matches!(kind, Kind::Dir | Kind::Link) || (name == ".updated" && *kind == Kind::Other) {
             out.alone.push(format!("var/{name}"));
         }
     }
@@ -803,14 +813,21 @@ fn ask(prompt: &str, clear: &mut Clear) -> io::Result<()> {
 }
 
 /// Set `password` for `names` in the copy at `root` with `chpasswd
-/// --root`, which hashes it with yescrypt itself (`-c YESCRYPT`, no PAM,
-/// so no audit record of a password change reaches the decoy). Each line
-/// goes to its input straight from the names and the one buffer.
+/// --root`, which hashes it itself with the copy's `ENCRYPT_METHOD`
+/// ([`encrypt_method`]), the way that distribution's own tools hash (`-c`:
+/// no PAM, so no audit record of a password change reaches the decoy; and
+/// Fedora 45's PAM fails in a `--root` copy). Each line goes to its input
+/// straight from the names and the one buffer.
 fn set_passwords(root: &Path, names: &[String], password: &Clear) -> io::Result<()> {
+    let defs = InRoot::open(root)?.read("etc/login.defs")?;
+    let defs = defs.ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "no etc/login.defs"))?;
+    let defs = String::from_utf8(defs).map_err(io::Error::other)?;
+    let method = encrypt_method(&defs).map_err(io::Error::other)?;
     let mut command = clean(CHPASSWD);
-    command.args(["-c", "YESCRYPT", "--root"]).arg(root);
+    command.args(["-c", method, "--root"]).arg(root);
     command.stdin(Stdio::piped()).stdout(Stdio::null());
     spawn_without_access_times(&mut command);
+    crate::selinux::same_domain(&mut command)?;
     let mut child = command.spawn()?;
     let mut input = child.stdin.take().ok_or_else(|| io::Error::other("no pipe"))?;
     let written = names.iter().try_for_each(|name| {
@@ -942,6 +959,7 @@ pub fn init(origin: &Path, with: &[String]) -> Result<(), Refusal> {
             format!("--with takes /opt, /usr/local or /var/lib/sss, not {dir}"),
         ));
     }
+    image_based(Path::new("/"))?;
     crate::init_nixos::harden()
         .map_err(|e| Refusal::new("memory", format!("cannot lock this program's memory: {e}")))?;
     if !nails_teardown::noatime::may_spawn_without_access_times() {
@@ -974,6 +992,8 @@ pub fn init(origin: &Path, with: &[String]) -> Result<(), Refusal> {
     homes(tar, &root, &accounts).map_err(refused("clone-copy"))?;
     lock_and_set(&root, &accounts)?;
     install(&root, origin, &init)?;
+    same_usr_time(Path::new("/usr"), &root.join("usr")).map_err(refused("clone-copy"))?;
+    crate::selinux::relabel(&root)?;
     check(&root, &init)?;
     say("done: the volume holds a copy of this system");
     Ok(())
@@ -1078,6 +1098,10 @@ fn check(root: &Path, init: &[u8]) -> Result<(), Refusal> {
     })?;
     crate::activate::check_hook(dir.as_fd(), init, kernel::hook_of(&start))
 }
+
+#[path = "clone_system.rs"]
+mod system;
+pub use system::{IMAGE_BASED, encrypt_method, image_based, same_usr_time};
 
 #[cfg(test)]
 #[path = "clone_tests.rs"]

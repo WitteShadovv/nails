@@ -151,7 +151,15 @@ fn the_reading_tar_reads_only_the_walked_list_with_rd31s_flags() {
 
 #[test]
 fn the_exclusions_cover_what_lies_below() {
-    for path in ["etc/fstab", "boot/grub", "boot/grub/grub.cfg", "boot/efi/EFI", "usr/local/bin"] {
+    for path in [
+        "etc/fstab",
+        "boot/grub",
+        "boot/grub/grub.cfg",
+        "boot/grub2/grubenv",
+        "boot/loader/entries/x.conf",
+        "boot/efi/EFI",
+        "usr/local/bin",
+    ] {
         assert!(excluded(path, false), "{path}");
     }
     for path in ["etc/fstab.d", "boot/grubby", "usr/localx", "usr/lib"] {
@@ -807,4 +815,112 @@ fn an_arch_copy_keeps_pacman_s_database() {
         "var/lib/systemd",
     ];
     assert_eq!(plan.trees, want);
+}
+
+#[test]
+fn the_hash_method_is_the_copy_s_and_strong() {
+    assert_eq!(encrypt_method("# c\nENCRYPT_METHOD YESCRYPT\n"), Ok("YESCRYPT"));
+    assert_eq!(encrypt_method("ENCRYPT_METHOD\tSHA512\n"), Ok("SHA512"));
+    assert_eq!(encrypt_method("ENCRYPT_METHOD SHA256"), Ok("SHA256"));
+    for text in [
+        "",
+        "# ENCRYPT_METHOD YESCRYPT\n",
+        "ENCRYPT_METHOD DES\n",
+        "ENCRYPT_METHOD MD5\n",
+        "ENCRYPT_METHOD\n",
+        "ENCRYPT_METHOD yescrypt\n",
+        "ENCRYPT_METHOD YESCRYPT x\n",
+        "ENCRYPT_METHOD YESCRYPT\nENCRYPT_METHOD SHA512\n",
+    ] {
+        assert!(encrypt_method(text).is_err(), "{text:?}");
+    }
+}
+
+#[test]
+fn var_s_update_stamp_is_copied_and_no_other_file_of_var() {
+    let var = [
+        (".updated".to_string(), Kind::Other),
+        ("stray".to_string(), Kind::Other),
+        ("cache".to_string(), Kind::Dir),
+    ];
+    let plan = plan(&[], &var, &[], &[]);
+    assert!(plan.alone.contains(&"var/.updated".to_string()), "{plan:?}");
+    assert!(!plan.alone.iter().any(|p| p == "var/stray"), "{plan:?}");
+}
+
+#[test]
+fn passwords_need_the_copy_s_strong_hash_method() {
+    let root = tempfile::tempdir().expect("a temporary directory");
+    let names = ["op".to_string()];
+    assert!(set_passwords(root.path(), &names, &Clear::new()).is_err(), "no login.defs");
+    std::fs::create_dir(root.path().join("etc")).expect("etc");
+    std::fs::write(root.path().join("etc/login.defs"), "ENCRYPT_METHOD DES\n").expect("login.defs");
+    let refused = set_passwords(root.path(), &names, &Clear::new()).expect_err("DES refuses");
+    assert!(refused.to_string().contains("ENCRYPT_METHOD DES"), "{refused}");
+}
+
+#[test]
+fn the_copy_s_usr_keeps_this_system_s_time() {
+    let dir = tempfile::tempdir().expect("a temporary directory");
+    let (from, to) = (dir.path().join("from"), dir.path().join("to"));
+    std::fs::create_dir(&from).expect("from");
+    std::fs::create_dir(&to).expect("to");
+    let old = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000_123);
+    std::fs::File::open(&from).expect("open").set_modified(old).expect("an old time");
+    std::fs::write(to.join("new"), "").expect("a write into to");
+    same_usr_time(&from, &to).expect("set");
+    assert_eq!(std::fs::metadata(&to).unwrap().modified().unwrap(), old);
+    assert!(same_usr_time(&dir.path().join("gone"), &to).is_err());
+}
+
+#[test]
+fn an_image_based_system_is_refused() {
+    let root = tempfile::tempdir().expect("a directory");
+    assert!(image_based(root.path()).is_ok());
+    for mark in IMAGE_BASED {
+        let root = tempfile::tempdir().expect("a directory");
+        let at = root.path().join(mark);
+        std::fs::create_dir_all(at.parent().expect("a parent")).expect("mkdir");
+        std::fs::write(&at, "").expect("the mark");
+        assert_eq!(
+            image_based(root.path()).expect_err("refused").id,
+            "clone-image-based",
+            "{mark}"
+        );
+    }
+    let root = tempfile::tempdir().expect("a directory");
+    std::fs::write(root.path().join("run"), "").expect("run as a file");
+    assert!(image_based(root.path()).is_err(), "a mark that cannot be looked at");
+}
+
+#[test]
+fn init_installs_keeps_the_usr_time_relabels_and_then_checks() {
+    let source = include_str!("clone.rs");
+    let at = |text: &str| source.find(text).unwrap_or_else(|| panic!("{text}"));
+    let steps = [
+        "install(&root, origin, &init)?;",
+        "same_usr_time(Path::new(\"/usr\"), &root.join(\"usr\"))",
+        "crate::selinux::relabel(&root)?;",
+        "check(&root, &init)?;",
+    ];
+    let places: Vec<usize> = steps.iter().map(|step| at(step)).collect();
+    assert!(places.windows(2).all(|pair| pair[0] < pair[1]), "{places:?}");
+    for step in steps {
+        assert_eq!(source.matches(step).count(), 1, "{step}");
+    }
+}
+
+#[test]
+fn login_defs_is_read_inside_the_copy() {
+    let root = tempfile::tempdir().expect("a directory");
+    let outside = tempfile::tempdir().expect("a directory");
+    std::fs::write(outside.path().join("login.defs"), "ENCRYPT_METHOD YESCRYPT\n").expect("write");
+    std::fs::create_dir(root.path().join("etc")).expect("etc");
+    std::os::unix::fs::symlink(
+        outside.path().join("login.defs"),
+        root.path().join("etc/login.defs"),
+    )
+    .expect("a link out of the copy");
+    let names = ["op".to_string()];
+    assert!(set_passwords(root.path(), &names, &Clear::new()).is_err(), "a link is not followed");
 }

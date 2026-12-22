@@ -71,10 +71,34 @@ RESOLUTE = (
     "https://cloud-images.ubuntu.com/resolute/current/"
     "resolute-server-cloudimg-amd64.img"
 )
-ARCH = (
-    "https://geo.mirror.pkgbuild.com/images/latest/"
-    "Arch-Linux-x86_64-cloudimg.qcow2"
-)
+ARCH = "https://geo.mirror.pkgbuild.com/images/latest/Arch-Linux-x86_64-cloudimg.qcow2"
+FEDORA = "https://download.fedoraproject.org/pub/fedora/linux/releases/{}/Cloud/x86_64/images/"
+FEDORA_PACKAGES = "cryptsetup perl-interpreter tar policycoreutils"
+
+
+def journal_denials(*sources: str) -> frozenset[tuple[str, str, str, str, str]]:
+    """The journal-socket denials of ``sources``."""
+    return frozenset(
+        (
+            source,
+            "syslogd_t",
+            "unix_dgram_socket",
+            "sendto",
+            "/run/systemd/journal/socket",
+        )
+        for source in sources
+    )
+
+
+#: The denials a Fedora copy's boot may show, and no others: services the
+#: policy lets send only to a journal socket labelled ``init_t`` or
+#: ``kernel_t``, which is the label the socket has when an initrd's systemd
+#: made it before the policy was loaded. Without an initrd systemd makes it
+#: after the load, with journald's label (docs/kexec-preview.md, limits).
+#: Each is (source type, target type, class, permission, path). Each Fedora
+#: cell names its own: Fedora 44's cloud image shows both, 45's only oomd's.
+KNOWN_DENIALS = journal_denials("systemd_oomd_t", "systemd_ssh_issue_t")
+
 # "pending" keeps a cell out of the lane: the u2404 cells wait for the fix of
 # nails-init's stop 17 on kernel 6.8 (no nvmem force_ro, so the posture check
 # refuses), a bug of the tripwire's effect rows.
@@ -90,6 +114,22 @@ DISTROS: dict[str, dict[str, object]] = {
         "image": ARCH,
         "packages": "cryptsetup perl",
         "arch": True,
+    },
+    # Fedora's cloud images, SELinux enforcing: the newest image of each
+    # release directory.
+    "kexec-clone-f44": {
+        "index": FEDORA.format(44),
+        "pattern": r"Fedora-Cloud-Base-Generic-44-[0-9.]+\.x86_64\.qcow2",
+        "packages": FEDORA_PACKAGES,
+        "fedora": True,
+        "denials": journal_denials("systemd_oomd_t", "systemd_ssh_issue_t"),
+    },
+    "kexec-clone-f45": {
+        "index": FEDORA.format(45),
+        "pattern": r"Fedora-Cloud-Base-Generic-45-[0-9.]+\.x86_64\.qcow2",
+        "packages": FEDORA_PACKAGES,
+        "fedora": True,
+        "denials": journal_denials("systemd_oomd_t"),
     },
     "kexec-clone-u2404": {
         "pending": True,
@@ -136,6 +176,10 @@ DISTROS: dict[str, dict[str, object]] = {
 SPEC_KEYS = {
     "pending",
     "image",
+    "index",
+    "pattern",
+    "fedora",
+    "denials",
     "packages",
     "ubuntu",
     "arch",
@@ -185,6 +229,19 @@ else
 fi
 out decoy-password=$(check DECOY)
 out hidden-password=$(check HIDDEN)
+if command -v getenforce > /dev/null; then
+  out selinux=$(getenforce)
+  # Denials from the whole boot: the kernel's ring buffer and the journal
+  # (journald reads the audit socket; the copy runs no auditd). A journal
+  # that cannot be read, or lost audit lines, fail the cell.
+  dmesg 2>/dev/null | grep -q 'audit_lost\|printk limit exceeded' && out audit-lost=yes
+  journalctl -b -o cat > /run/cell-journal 2>/dev/null || out journal-failed=yes
+  { dmesg 2>/dev/null; cat /run/cell-journal; } |
+    grep 'avc: *denied' | sort -u > /run/cell-avc || true
+  out avc=$(wc -l < /run/cell-avc)
+  while read -r line; do out avc-line="$line"; done < /run/cell-avc
+  out keys-relabel=$(restorecon -nRv /run/keys 2>&1 | wc -l)
+fi
 out end
 sync
 systemctl poweroff
@@ -521,6 +578,8 @@ ALLOWED = {
     "/var/lib/wtmpdb/wtmp.db": "Debian 13's login records, written per ssh login",
     "/var/lib/systemd/timesync/clock": "timesyncd stamps its clock file",
     "/var/lib/landscape/landscape-sysinfo.cache": "Ubuntu's login message, per login",
+    "/var/lib/lastlog/lastlog2.db": "Fedora's login records, written per ssh login",
+    "/var/lib/chrony/drift": "Fedora's chronyd writes its drift",
     "/mnt/data": "the volume's mount point: what is listed there is the copy itself",
     "/var/lib/lastlog": "Arch's login records' folder, per ssh login",
     "/var/lib/lastlog/lastlog2.db": "Arch's login records, written per ssh login",
@@ -602,6 +661,71 @@ def probe_results(lines: list[str]) -> dict[str, list[str]]:
     return found
 
 
+def newest(listing: str, pattern: str) -> str | None:
+    """The last name in sort order that matches ``pattern`` in a directory
+    listing, or ``None``."""
+    names = sorted(set(re.findall(pattern, listing)))
+    return names[-1] if names else None
+
+
+def image_url(spec: dict[str, object]) -> str:
+    """The URL of a cell's image: fixed, or found in its release directory."""
+    if "image" in spec:
+        return str(spec["image"])
+    index = str(spec["index"])
+    listing = run(["curl", "-fsSL", "--retry", "3", index], capture_output=True).stdout
+    name = newest(listing, str(spec["pattern"]))
+    if name is None:
+        raise CellFailed(f"no image in {index}")
+    return index + name
+
+
+def denial(line: str) -> tuple[str, str, str, str, str] | None:
+    """A denial line read as (source type, target type, class, permission,
+    path), or ``None`` when it does not read as one."""
+    match = re.search(
+        r"denied\s+\{ (?P<perm>[a-z_]+) \}.*?"
+        r' path="?(?P<path>[^" ]+)"?.*?'
+        r" scontext=[^: ]+:[^: ]+:(?P<source>[^: ]+):\S*"
+        r" tcontext=[^: ]+:[^: ]+:(?P<target>[^: ]+):\S*"
+        r" tclass=(?P<tclass>\S+)",
+        line,
+    )
+    if not match or line.count("denied") != 1:
+        return None
+    return (
+        match["source"],
+        match["target"],
+        match["tclass"],
+        match["perm"],
+        match["path"],
+    )
+
+
+def selinux_wrong(
+    found: dict[str, list[str]],
+    known: frozenset[tuple[str, str, str, str, str]] = KNOWN_DENIALS,
+) -> list[str]:
+    """What a Fedora cell's probe fails on beyond :func:`verdict`'s own:
+    SELinux enforcing, no denial in the copy's boot but ``known`` (its decoy
+    boots with none), a readable journal, no lost audit line and
+    ``/run/keys`` labelled as the policy says."""
+    wrong = [
+        f"{key}={found.get(key)} (want {value})"
+        for key, value in {"selinux": "Enforcing", "keys-relabel": "0"}.items()
+        if found.get(key) != [value]
+    ]
+    lines = found.get("avc-line", [])
+    if found.get("avc") != [str(len(lines))]:
+        wrong.append(f"avc={found.get('avc')} for {len(lines)} lines")
+    wrong += [f"denial {line}" for line in lines if denial(line) not in known]
+    if "journal-failed" in found:
+        wrong.append("the journal could not be read")
+    if "audit-lost" in found:
+        wrong.append("audit lines were lost")
+    return wrong
+
+
 def wants(spec: dict[str, object], decoy: dict[str, str]) -> dict[str, str]:
     """What a cell wants of the probe beyond :func:`verdict`'s own, by the
     decoy's ``hostkey`` and running ``release``: the decoy's SSH host key
@@ -662,10 +786,11 @@ def cell(name: str, bins: Path, work: Path) -> None:
     spec = DISTROS[name]
     work.mkdir(parents=True, exist_ok=True)
     image = work / "base.qcow2"
-    run(["curl", "-fsSL", "--retry", "3", "-o", str(image), str(spec["image"])])
+    url = image_url(spec)
+    run(["curl", "-fsSL", "--retry", "3", "-o", str(image), url])
     log(
         "image",
-        spec["image"],
+        url,
         run(["sha256sum", str(image)], capture_output=True).stdout.split()[0],
     )
     vm = VM(work, image, bool(spec.get("secure_boot")))
@@ -674,7 +799,16 @@ def cell(name: str, bins: Path, work: Path) -> None:
     qmp.call("block-dirty-bitmap-add", node="d0", name=BITMAP, granularity=65536)
     vm.wait_ssh(900)
     vm.must("cloud-init status --wait || true", 1200)
-    if spec.get("arch"):
+    if spec.get("fedora"):
+        # No sssd (a warning of decoy-persistence) and the IOMMU through
+        # grubby.
+        vm.must(f"dnf -y -q install {spec['packages']}", 1800)
+        vm.must(
+            "systemctl disable --now sssd.service sssd-kcm.socket >/dev/null 2>&1; "
+            "! systemctl is-active -q sssd.service sssd-kcm.socket && "
+            "grubby --update-kernel=ALL --args=intel_iommu=on"
+        )
+    elif spec.get("arch"):
         vm.must(f"pacman -Sy --noconfirm --needed {spec['packages']}", 1800)
         # The IOMMU through GRUB, as on Debian; no swap file (the clone
         # refuses a disk swap), and no wait for NTP before time-sync.target,
@@ -703,11 +837,21 @@ def cell(name: str, bins: Path, work: Path) -> None:
     time.sleep(20)
     vm.wait_ssh(900)
     vm.must(
-        "test -n \"$(ls -A /sys/class/iommu)\" "
-        "&& grep -qw intel_iommu=on /proc/cmdline"
+        'test -n "$(ls -A /sys/class/iommu)" && grep -qw intel_iommu=on /proc/cmdline'
     )
     if spec.get("secure_boot"):
         vm.must("grep -q '\\[integrity\\]' /sys/kernel/security/lockdown")
+    if spec.get("fedora"):
+        # The decoy's own boot is the baseline: enforcing, no denial. No
+        # audit log on the decoy's disk (activate refuses an active auditd):
+        # denials then reach the kernel log and the journal.
+        vm.must('test "$(getenforce)" = Enforcing')
+        vm.must("! { dmesg; journalctl -b -o cat; } | grep 'avc: *denied'")
+        vm.must(
+            "systemctl mask auditd && auditctl --signal stop && "
+            "for i in $(seq 30); do pgrep -x auditd || break; sleep 1; done; "
+            "! pgrep -x auditd"
+        )
     # A decoy as NAILS asks for one: a journal in RAM only, no syslog daemon,
     # no core dumps on disk (docs/decoy-requirements.md), set before the
     # volume is made. Ubuntu's cloud images run rsyslog (socket-activated):
@@ -871,6 +1015,11 @@ def cell(name: str, bins: Path, work: Path) -> None:
     log("probe", json.dumps(found))
     wrong = (
         verdict(found, wants(spec, decoy))
+        + (
+            selinux_wrong(found, spec.get("denials", KNOWN_DENIALS))  # type: ignore[arg-type]
+            if spec.get("fedora")
+            else []
+        )
         + setup_verdict(moved)
         + session_verdict(session, opened[0] if opened else None)
     )
