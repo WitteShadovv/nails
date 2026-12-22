@@ -23,6 +23,9 @@
   init,
 }:
 let
+  # mkpasswd -m yescrypt of the decoy's password.
+  decoyPassword = "decoy-pass";
+  decoyHash = "$y$j9T$RUKAk59GJzIqv3KCLQGQa/$NaaU0pT01waSJjxRwLsJ92UyR0G.fDFm/xTnOPMSNM1";
   operator = pkgs.runCommand "kexec-init-operator" { } ''
     mkdir $out
     cp ${./init-operator.nix} $out/configuration.nix
@@ -49,12 +52,18 @@ let
       modules = [
         ./init-operator.nix
         ../../nails-kexec/src/hidden-module.nix
+        (import ../../nails-kexec/src/init-passwords.nix [
+          "operator"
+          "root"
+        ])
       ];
     }).config.system.build.toplevel;
   cache = pkgs.mkBinaryCache { rootPaths = [ expected ]; };
   decoy = import ./flow-decoy.nix {
     inherit pkgs nixpkgs layout;
     extra = {
+      # The decoy's root password, "${decoyPassword}", which init must refuse.
+      users.users.root.hashedPassword = pkgs.lib.mkForce decoyHash;
       environment.systemPackages = [
         pkgs.nix
         pkgs.e2fsprogs
@@ -96,6 +105,8 @@ let
         kexec = "${kexec}/bin/nails-kexec";
         nails_init = "${init}/bin/nails-init";
         expected = "${expected}";
+        decoy_password = decoyPassword;
+        decoy_hash = decoyHash;
       };
     }
   );

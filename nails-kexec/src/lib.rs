@@ -96,6 +96,7 @@ pub mod init_nixos;
 pub mod journal;
 pub mod kconfig;
 pub mod offer;
+pub mod password;
 pub mod platform;
 pub mod power;
 pub mod pre_entry;

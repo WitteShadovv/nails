@@ -37,6 +37,9 @@ nails-fence = { path = "../nails-fence" }
 nails-teardown = { path = "../nails-teardown" }
 nails-tripwire = { path = "../nails-tripwire" }
 rustix = { workspace = true, features = ["event", "fs", "process", "stdio", "system", "termios"] }
+# The hidden accounts' password hashes, and the decoy's to compare with.
+sha-crypt = "0.6"
+yescrypt = "0.1"
 signal-hook = { workspace = true }
 
 [dev-dependencies]
