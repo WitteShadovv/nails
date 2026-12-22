@@ -99,13 +99,9 @@ class Init:
         )
 
 
-def done_line(output: str) -> str | None:
-    """The system ``init`` named on its last ``done:`` line."""
-    found = None
-    for line in output.splitlines():
-        if line.startswith("done: "):
-            found = line.removeprefix("done: ").strip()
-    return found
+def said_done(output: str) -> bool:
+    """Whether ``init`` ended by saying ``Done.``."""
+    return "Done." in output.splitlines()
 
 
 def answers(password: str, accounts: tuple[str, ...] = ACCOUNTS) -> str:
@@ -223,10 +219,14 @@ def setup(
     after_setup = machine.succeed(GROUPS).splitlines()
     said = f"{bitmaps.MARK}: init:"
     log(f"{said} init took {took:.0f} s and ended {status}")
-    named = done_line(output)
-    if status != 0 or named is None:
+    if status != 0 or not said_done(output):
         failures.append(f"init ended {status} without done")
-    elif named != init.expected:
+    # The system it installed is where the volume's /etc/static leads.
+    elif (
+        named := machine.succeed(f"readlink {flow.MNT}/etc/static")
+        .strip()
+        .removesuffix("/etc")
+    ) != init.expected:
         failures.append(f"init built {named}, not the host's {init.expected}")
     failures += [
         f"init did not say {said!r}" for said in TURNED_OFF if said not in output
