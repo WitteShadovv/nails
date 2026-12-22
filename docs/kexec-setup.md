@@ -270,6 +270,9 @@ sudo /mnt/data/nails-kexec init --clone
   `--with /usr/local`, `--with /var/lib/sss`.
 - `/etc` is copied, apart from `fstab` and `crypttab`, so the copy has the
   decoy's host name, network settings and SSH host keys.
+- On GNOME and KDE Plasma the copy shows a locked dark teal pattern on the
+  desktop, the lock screen and the login screen, so you can tell it from the
+  decoy at a glance.
 - If it fails after copying began, make a new file system on the volume and
   run it again.
 

@@ -100,6 +100,7 @@ pub mod header;
 pub mod init_nixos;
 pub mod journal;
 pub mod kconfig;
+pub mod marker;
 pub mod nix_run;
 pub mod offer;
 pub mod password;
