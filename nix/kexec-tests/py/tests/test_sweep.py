@@ -283,6 +283,42 @@ class FetchTest(unittest.TestCase):
 
         return commands, succeed
 
+    def changed(self, bad_summary: int = 0, same_length: int = 0) -> object:
+        """A guest whose summary loses digits, or whose second piece comes
+        with the right length but other bytes, the first so many times."""
+        data = self.TEXT.encode()
+        digest = hashlib.sha256(data).hexdigest()
+        left = {"summary": bad_summary, "piece": same_length}
+
+        def succeed(command: str) -> str:
+            if command.startswith("wc -c"):
+                if left["summary"]:
+                    left["summary"] -= 1
+                    return f"{len(data)}\n{digest[:60]}  -\n"
+                return f"{len(data)}\n{digest}  -\n"
+            skip = int(re.search(r"skip=(\d+)", command)[1])  # type: ignore[index]
+            piece = data[skip * sweep.PIECE : (skip + 1) * sweep.PIECE].decode()
+            if left["piece"] and skip == 1:
+                left["piece"] -= 1
+                return piece.replace("EPERM", "EPERN", 1)
+            return piece
+
+        return succeed
+
+    def test_a_piece_of_the_right_length_but_other_bytes_is_refused(self) -> None:
+        with self.assertRaises(sweep.SweepError) as caught:
+            sweep.fetch(self.changed(same_length=sweep.TRIES), "/run/out")  # type: ignore[arg-type]
+        self.assertEqual(caught.exception.cause, sweep.TRANSPORT)
+        succeed = self.changed(same_length=sweep.TRIES - 1)
+        self.assertEqual(sweep.fetch(succeed, "/run/out"), self.TEXT)  # type: ignore[arg-type]
+
+    def test_a_damaged_summary_is_tried_again(self) -> None:
+        succeed = self.changed(bad_summary=sweep.TRIES - 1)
+        self.assertEqual(sweep.fetch(succeed, "/run/out"), self.TEXT)  # type: ignore[arg-type]
+        with self.assertRaises(sweep.SweepError) as caught:
+            sweep.fetch(self.changed(bad_summary=sweep.TRIES), "/run/out")  # type: ignore[arg-type]
+        self.assertEqual(caught.exception.cause, sweep.TRANSPORT)
+
     def test_a_clean_fetch_comes_in_pieces(self) -> None:
         commands, succeed = self.guest(0)
         self.assertEqual(sweep.fetch(succeed, "/run/out"), self.TEXT)  # type: ignore[arg-type]
