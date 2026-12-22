@@ -578,11 +578,10 @@ ALLOWED = {
     "/var/lib/wtmpdb/wtmp.db": "Debian 13's login records, written per ssh login",
     "/var/lib/systemd/timesync/clock": "timesyncd stamps its clock file",
     "/var/lib/landscape/landscape-sysinfo.cache": "Ubuntu's login message, per login",
-    "/var/lib/lastlog/lastlog2.db": "Fedora's login records, written per ssh login",
+    "/var/lib/lastlog/lastlog2.db": "Fedora's and Arch's login records, per ssh login",
     "/var/lib/chrony/drift": "Fedora's chronyd writes its drift",
     "/mnt/data": "the volume's mount point: what is listed there is the copy itself",
     "/var/lib/lastlog": "Arch's login records' folder, per ssh login",
-    "/var/lib/lastlog/lastlog2.db": "Arch's login records, written per ssh login",
 }
 
 
