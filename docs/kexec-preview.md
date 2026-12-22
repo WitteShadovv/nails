@@ -416,8 +416,10 @@ Before its confirmation `activate`, and `status` too, name what the volume's
 system starts that may reach other machines: sync and backup clients,
 remote access, device management and endpoint agents. They are matched by
 name, with a list of words, in the wants links of `/etc/systemd/system` and
-`/etc/systemd/user` and in the autostart entries of `/etc/xdg/autostart` and,
-on NixOS, of the system profile. The posture masks scheduled jobs, not these
+`/etc/systemd/user` and in the autostart entries of `/etc/xdg/autostart`. On
+NixOS these are read in the system profile, which is the system that boots;
+the volume's `/etc` is what its last boot left, and a volume `init` installed
+has none until it first boots. The posture masks scheduled jobs, not these
 services: the operator decides. Names are printed escaped. Not read: a home's
 `~/.config/autostart` and `~/.config/systemd/user`, and the vendor units' own
 wants links. A client whose name holds none of the words is not named.

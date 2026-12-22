@@ -91,13 +91,29 @@ pub const REACHING: [&str; 25] = [
     "tailscale",
 ];
 
-/// The directories whose entries start something: the system's and the
-/// users' `*.wants` links in `/etc`, and the desktop's autostart entries,
-/// in `/etc` and, on NixOS, in the system profile.
+/// The NixOS system profile's `/etc`: the one the hidden system boots, where
+/// the volume's `/etc` is what its last boot left (and a volume `init`
+/// installed has none until it first boots).
+pub const PROFILE_ETC: &str = "nix/var/nix/profiles/system/etc";
+
+/// The `/etc` of the system the volume boots: [`PROFILE_ETC`] on a volume
+/// with a NixOS system profile, else `etc`.
+pub fn system_etc(root: BorrowedFd<'_>) -> io::Result<&'static str> {
+    match open_dir(root, PROFILE_ETC) {
+        Ok(_) => Ok(PROFILE_ETC),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok("etc"),
+        Err(error) => Err(error),
+    }
+}
+
+/// The directories whose entries start something, below the system's
+/// `/etc` ([`system_etc`]): the system's and the users' `*.wants` links and
+/// the desktop's autostart entries; on NixOS also the system profile's
+/// packages' autostart entries.
 const STARTERS: [&str; 4] = [
-    "etc/systemd/system",
-    "etc/systemd/user",
-    "etc/xdg/autostart",
+    "{etc}/systemd/system",
+    "{etc}/systemd/user",
+    "{etc}/xdg/autostart",
     "nix/var/nix/profiles/system/sw/etc/xdg/autostart",
 ];
 
@@ -125,8 +141,9 @@ fn entries(dir: &OwnedFd) -> io::Result<Vec<(String, bool)>> {
 /// The names below the volume's root `root` of what its system starts that
 /// matches [`REACHING`], sorted and once each.
 pub fn reaching(root: BorrowedFd<'_>) -> io::Result<Vec<String>> {
-    let mut found = Vec::new();
-    for dir in STARTERS {
+    let (etc, mut found) = (system_etc(root)?, Vec::new());
+    for dir in STARTERS.map(|dir| dir.replace("{etc}", etc)) {
+        let dir = dir.as_str();
         let fd = match open_dir(root, dir) {
             Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
             fd => fd?,
