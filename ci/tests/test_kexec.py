@@ -169,6 +169,15 @@ class PullRequestScopeTest(unittest.TestCase):
         )
 
     def select(self, changed: str, labelled: str = "false") -> str:
+        return self.outputs(changed, labelled)["run"]
+
+    def outputs(
+        self,
+        changed: str,
+        labelled: str = "false",
+        event: str = "pull_request",
+        cells: str = "",
+    ) -> dict[str, str]:
         with tempfile.TemporaryDirectory() as tmp:
             repo = Path(tmp)
 
@@ -203,9 +212,9 @@ class PullRequestScopeTest(unittest.TestCase):
                 cwd=repo,
                 env={
                     **os.environ,
-                    "EVENT_NAME": "pull_request",
+                    "EVENT_NAME": event,
                     "LABELLED": labelled,
-                    "CELLS_INPUT": "",
+                    "CELLS_INPUT": cells,
                     "RUN_NUMBER": "1",
                     "GITHUB_OUTPUT": str(output),
                     "GITHUB_STEP_SUMMARY": str(repo / "summary"),
@@ -218,7 +227,7 @@ class PullRequestScopeTest(unittest.TestCase):
             )
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             lines = output.read_text(encoding="utf-8").splitlines()
-            return dict(line.partition("=")[::2] for line in lines)["run"]
+            return dict(line.partition("=")[::2] for line in lines)
 
     def test_a_change_to_the_lane_runs_every_cell(self) -> None:
         self.assertEqual(self.select("nails-init/src/main.rs"), "true")
@@ -227,3 +236,76 @@ class PullRequestScopeTest(unittest.TestCase):
     def test_another_change_runs_none_without_the_label(self) -> None:
         self.assertEqual(self.select("docs/ci.md"), "false")
         self.assertEqual(self.select("docs/ci.md", labelled="true"), "true")
+
+    def test_the_secure_boot_run_takes_two_runners_at_most(self) -> None:
+        names = kexec.secure_boot()
+        got = self.outputs("docs/ci.md", event="workflow_dispatch", cells="secure-boot")
+        if names:
+            self.assertEqual(got["run"], "true")
+            self.assertEqual(got["max-parallel"], "2")
+        else:
+            self.assertEqual(got, {"run": "false"})
+        other = self.outputs(
+            "docs/ci.md", event="workflow_dispatch", cells="kexec-fence-f1"
+        )
+        self.assertEqual(other["run"], "true")
+        self.assertEqual(other["max-parallel"], "256")
+
+
+class SecureBootTest(unittest.TestCase):
+    """The cells that boot with Secure Boot on, for the weekly run."""
+
+    def test_the_marked_cells_of_a_file_of_its_own(self) -> None:
+        lane = {
+            "cells": {"kexec-a": {"secure_boot": True}, "kexec-b": {}},
+            "stops": {
+                "kexec-c": {"secure_boot": True, "pending": "why"},
+                "kexec-d": {"secure_boot": False},
+            },
+            "flows": {"kexec-flow-e": {"secure_boot": True}},
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "cells.json"
+            path.write_text(json.dumps(lane), encoding="utf-8")
+            self.assertEqual(kexec.secure_boot(path), ["kexec-a", "kexec-flow-e"])
+
+    def test_the_lane_s_secure_boot_cells_are_its_cells(self) -> None:
+        names = kexec.secure_boot()
+        self.assertEqual(names, sorted(names))
+        self.assertLessEqual(set(names), set(kexec.cells()))
+
+    def test_secure_boot_selects_them_and_may_select_none(self) -> None:
+        names = ["kexec-a", "kexec-b", "kexec-c"]
+        self.assertEqual(
+            kexec.select(["secure-boot"], names, 0, lambda: ["kexec-c", "kexec-a"]),
+            ["kexec-c", "kexec-a"],
+        )
+        self.assertEqual(kexec.select(["secure-boot"], names, 0, list), [])
+        with self.assertRaises(kexec.PlanError):
+            kexec.select(["secure-boot", "kexec-a"], names, 0, list)
+
+
+WEEKLY = kexec.REPO_ROOT / ".github" / "workflows" / "secure-boot-weekly.yml"
+
+
+class WeeklyWorkflowTest(unittest.TestCase):
+    """secure-boot-weekly.yml starts the Secure Boot cells once a week."""
+
+    def test_a_weekly_schedule_that_dispatches_the_secure_boot_cells(self) -> None:
+        text = WEEKLY.read_text(encoding="utf-8")
+        crons = re.findall(r'^    - cron: "([^"]+)"$', text, re.M)
+        self.assertEqual(len(crons), 1)
+        minute, hour, day, month, weekday = crons[0].split()
+        self.assertEqual((day, month), ("*", "*"))
+        self.assertRegex(weekday, r"^[0-6]$")
+        self.assertIn("gh workflow run kexec.yml", text)
+        self.assertIn("-f cells=secure-boot", text)
+
+    def test_the_lane_reports_a_red_secure_boot_run(self) -> None:
+        text = WORKFLOW.read_text(encoding="utf-8")
+        report = text.partition("\n  report-status:\n")[2]
+        self.assertIn("inputs.cells == 'secure-boot'", report)
+        self.assertIn("./.github/actions/report-status", report)
+        self.assertIn(
+            "max-parallel: ${{ fromJSON(needs.plan.outputs.max-parallel) }}", text
+        )

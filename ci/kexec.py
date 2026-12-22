@@ -6,10 +6,14 @@ strict oracle. The kexec workflow runs every cell on a pull request's final
 head (the ``kexec`` label) and nightly on next, and four rotating cells on
 other pushes, in jobs of at most :data:`CELLS_PER_JOB` cells:
 
-    python3 -m ci.kexec plan all|rotating|CELL... [--key N] [--format FORMAT]
+    python3 -m ci.kexec plan all|rotating|secure-boot|CELL... [--key N]
+        [--format FORMAT]
     python3 -m ci.kexec run CELL... [--retries N] [--job-timeout MIN]
         [--log-dir DIR] [--summary FILE] [--heading TEXT] [--github]
 
+``secure-boot`` takes every cell that boots with Secure Boot on (a cell of
+``cells.json`` or a distribution cell marked ``secure_boot``), the set a
+weekly run takes (secure-boot-weekly.yml); it may be empty.
 ``rotating`` takes :data:`ROTATING` cells in a row of the sorted lane,
 starting where the key (the workflow's run number) puts it, so successive
 runs walk the whole lane. ``run`` builds the cells as ``python3 -m ci.e2e
@@ -21,6 +25,8 @@ window opened.
 from __future__ import annotations
 
 import argparse
+import importlib
+import importlib.util
 import json
 import sys
 from collections.abc import Callable, Mapping, Sequence
@@ -71,6 +77,24 @@ def cells(path: Path = CELLS_JSON) -> list[str]:
     return sorted(names)
 
 
+def secure_boot(path: Path = CELLS_JSON) -> list[str]:
+    """The lane's cells that boot with Secure Boot on, sorted: each entry of
+    ``cells.json`` with a true ``secure_boot``, and with the lane's own file
+    each distribution cell whose spec says so (``ci/kexec_distro.py``, when
+    the lane has one)."""
+    lane = json.loads(path.read_text(encoding="utf-8"))
+    names = [
+        name
+        for section in ("cells", "stops", "ends", "flows")
+        for name, raw in lane.get(section, {}).items()
+        if raw.get("secure_boot") is True and not raw.get("pending")
+    ]
+    if path == CELLS_JSON and importlib.util.find_spec("ci.kexec_distro") is not None:
+        distros = getattr(importlib.import_module("ci.kexec_distro"), "DISTROS", {})
+        names += [n for n, spec in distros.items() if spec.get("secure_boot") is True]
+    return sorted(set(names))
+
+
 def rotating(names: Sequence[str], key: int, count: int = ROTATING) -> list[str]:
     """``count`` cells of ``names`` in a row, from the ``key``-th group of
     ``count``, wrapping round: run ``key`` + 1 takes the next ``count``."""
@@ -80,17 +104,25 @@ def rotating(names: Sequence[str], key: int, count: int = ROTATING) -> list[str]
     return [names[(start + i) % len(names)] for i in range(min(count, len(names)))]
 
 
-def select(spec: Sequence[str], names: Sequence[str], key: int) -> list[str]:
-    """The cells ``spec`` asks for: ``all``, ``rotating`` or cell names."""
+def select(
+    spec: Sequence[str],
+    names: Sequence[str],
+    key: int,
+    secure: Callable[[], list[str]] = secure_boot,
+) -> list[str]:
+    """The cells ``spec`` asks for: ``all``, ``rotating``, ``secure-boot``
+    (``secure``'s cells of ``names``) or cell names."""
     words = [w for item in spec for w in item.replace(",", " ").split()]
     if words == ["all"]:
         return list(names)
     if words == ["rotating"]:
         return rotating(names, key)
+    if words == ["secure-boot"]:
+        return [name for name in secure() if name in names]
     unknown = sorted(set(words) - set(names))
     if not words or unknown:
         raise PlanError(
-            "name all, rotating or cells of the lane"
+            "name all, rotating, secure-boot or cells of the lane"
             + (f"; no such cell: {', '.join(unknown)}" if unknown else "")
         )
     return list(dict.fromkeys(words))
@@ -185,7 +217,9 @@ def build_parser() -> argparse.ArgumentParser:
     )
     commands = parser.add_subparsers(dest="command", required=True)
     plan = commands.add_parser("plan", help="the cells to run")
-    plan.add_argument("cells", nargs="+", help="all, rotating or cell names")
+    plan.add_argument(
+        "cells", nargs="+", help="all, rotating, secure-boot or cell names"
+    )
     plan.add_argument("--key", type=int, default=0, help="the rotation's run number")
     plan.add_argument("--format", choices=("lines", "github-matrix"), default="lines")
     plan.set_defaults(handler=_plan)

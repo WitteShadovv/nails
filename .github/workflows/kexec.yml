@@ -15,8 +15,11 @@ name: Kexec lane
 #   pull request         every cell, when the change touches a path of the
 #   to main or next      push filter or the pull request has the 'kexec'
 #                        label; otherwise nothing, and kexec-result says so
-#   dispatch             every cell, four in turn, or the cells named;
-#                        next-nightly.yml dispatches every cell on next
+#   dispatch             every cell, four in turn, the Secure Boot cells
+#                        or the cells named; next-nightly.yml dispatches
+#                        every cell on next, secure-boot-weekly.yml the
+#                        Secure Boot cells, at most two jobs at a time, and
+#                        a red one of those runs opens a tracking issue
 #
 # A failed cell runs again at most once, and only when its log shows that no
 # oracle window opened: a run with a finding or an oracle error is never
@@ -57,8 +60,9 @@ on:
     inputs:
       cells:
         description: >-
-          all, rotating (four cells in turn) or the names of cells, separated
-          by spaces
+          all, rotating (four cells in turn), secure-boot (every cell that
+          boots with Secure Boot on) or the names of cells, separated by
+          spaces
         type: string
         default: all
 
@@ -85,6 +89,7 @@ jobs:
     outputs:
       run: ${{ steps.select.outputs.run }}
       matrix: ${{ steps.select.outputs.matrix }}
+      max-parallel: ${{ steps.select.outputs.max-parallel }}
 
     steps:
       - name: Checkout repository
@@ -135,9 +140,23 @@ jobs:
           fi
           read -ra spec <<< "$cells"
           matrix=$(python3 -m ci.kexec plan "${spec[@]}" --key "$RUN_NUMBER" --format github-matrix)
+          if [ "$(jq '.include | length' <<< "$matrix")" = 0 ]; then
+            # Only secure-boot may select nothing: the lane has no such cell.
+            echo "run=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::The lane has no cell for '$cells'; nothing ran."
+            exit 0
+          fi
+          # The weekly Secure Boot run takes at most two runners at a time,
+          # so it never crowds the pull requests' lanes out of the
+          # account's concurrent jobs; every other run takes what it needs.
+          parallel=256
+          if [ "$cells" = secure-boot ]; then
+            parallel=2
+          fi
           {
             echo "run=true"
             echo "matrix=$matrix"
+            echo "max-parallel=$parallel"
           } >> "$GITHUB_OUTPUT"
           {
             echo "## Kexec lane ($cells)"
@@ -159,6 +178,7 @@ jobs:
     timeout-minutes: 90
     strategy:
       fail-fast: false
+      max-parallel: ${{ fromJSON(needs.plan.outputs.max-parallel) }}
       matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
 
     steps:
@@ -258,3 +278,30 @@ jobs:
             exit 1
           fi
           echo "Every kexec cell passed."
+
+  # The weekly Secure Boot run (secure-boot-weekly.yml) is one nobody
+  # watches: a red one opens or comments on the 'CI red: Secure Boot cells
+  # (<branch>)' issue, and a green one closes it. Other runs report nothing
+  # here.
+  report-status:
+    name: Report status
+    needs: [plan, cell, kexec-result]
+    if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && inputs.cells == 'secure-boot' }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write # open, comment on and close the tracking issue
+
+    steps:
+      - name: Checkout the report action
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/actions/report-status
+
+      - name: Report status
+        uses: ./.github/actions/report-status
+        with:
+          needs: ${{ toJSON(needs) }}
+          title: "CI red: Secure Boot cells"
