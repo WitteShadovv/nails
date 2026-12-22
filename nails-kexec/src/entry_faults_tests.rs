@@ -113,6 +113,14 @@ const FAULTS: &[Row] = &[
     ("stack::read(&sys, table, volume.dev)?", "the device-mapper tables", "order only", "-", None),
     ("unreadable(\"the volume\"))?", "the volume's root", "order only", "unreadable", None),
     ("check_drive(&sys, stack.disk, &root)?", "the NVMe drive", "order only", "drive", None),
+    ("settings::read(&text)?", "the settings' lines", "order only", "settings-line", None),
+    (
+        "network::fits(",
+        "the booted system's network-mode marker",
+        "order only",
+        "network-mode",
+        None,
+    ),
     (
         "volume::settings(root.as_fd())?",
         "the volume's settings file",
