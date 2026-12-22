@@ -143,16 +143,22 @@ fn shaped(op: &Op) -> bool {
                 && !release.contains('/')
                 && release.chars().all(|c| c.is_ascii_graphic())
         }),
-        Op::KexecInit(args) => args.source.rsplit_once('#').is_some_and(|(dir, name)| {
+        Op::KexecInit(args) => args.source.split_once('#').is_some_and(|(dir, name)| {
+            let dir = dir
+                .strip_suffix('/')
+                .filter(|d| !d.is_empty())
+                .unwrap_or(dir);
             args.source.len() <= 1024
-                && dir.starts_with('/')
-                && !dir.chars().any(|c| c.is_control() || c == '#')
-                && !dir.split('/').any(|part| part == "..")
+                && dir.strip_prefix('/').is_some_and(|rest| {
+                    dir.bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b"/._+-".contains(&b))
+                        && rest.split('/').all(|part| !matches!(part, "" | "." | ".."))
+                })
                 && !name.is_empty()
                 && !name.starts_with('-')
                 && name
-                    .chars()
-                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
         }),
         Op::DiscardApply(token)
         | Op::ActivateApply(token)

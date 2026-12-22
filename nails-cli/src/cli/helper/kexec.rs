@@ -9,7 +9,7 @@
 //! the program and every directory above it belong to root and nobody else
 //! can write them ([`judge`]). It opens the file without following a link and
 //! executes that open file, so the file it judged is the file that runs. The
-//! window names no path, and an entry starts only from the decoy: a helper
+//! window names no program, and an entry starts only from the decoy: a helper
 //! that pkexec started (a hidden session) refuses.
 //!
 //! The entry is one child process behind the plan's single-use token. The
@@ -23,13 +23,20 @@
 //! has passed. Whether the run passed is read from its exit code alone: no
 //! text it prints can turn a failure into a pass.
 //!
-//! A hang-up of the window during the plan sends the program SIGINT, as the
-//! operator's Ctrl+C would, and closes its input; it stops at its next step,
-//! or at the read it waits on, with the volume open.
+//! A hang-up of the window during the plan stops the program and everything
+//! it started, as the operator's Ctrl+C would: its input closes, and its
+//! process group gets SIGINT, then SIGTERM and SIGKILL if it has not ended.
+//! It stops at its next step, or at the read it waits on, with the volume
+//! open.
+//!
+//! The same runner serves `activate --cancel` and `init <source>`, whose
+//! source the window names: the helper takes only the shape `init` itself
+//! takes (`nails_api::protocol::validate`).
 //! The apply gives no such stop: from the final load on, a cancel is a
 //! power-off.
 
 use std::io::{BufRead, BufReader, Write};
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
@@ -66,22 +73,47 @@ pub(crate) fn beside_engine() -> Result<Trusted, String> {
     Trusted::open(&dir.join(PROGRAM), 0)
 }
 
-/// Whether `nails-kexec init` would replace the engine at `engine` on the
-/// volume mounted at `root`: init makes `<root>/nails` a link to
-/// `nails-kexec`.
-pub(crate) fn init_replaces(engine: &Path, root: &Path) -> bool {
-    engine == root.join("nails")
+/// What `<root>/nails` is, read without following a link.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum NailsEntry {
+    /// Nothing is there.
+    Absent,
+    /// A link (as an earlier init left it).
+    Link,
+    /// Anything else: a file (the engine, say) or a folder.
+    Other,
 }
 
-/// The mount that holds `path`: its highest directory on the same device.
-fn mount_root(path: &Path) -> Result<PathBuf, String> {
-    use nix::fcntl::AT_FDCWD;
-    use nix::sys::stat::fstatat;
-    let device = |p: &Path| {
-        fstatat(AT_FDCWD, p, crate::cli::trust::LOOK)
-            .map(|stat| stat.st_dev)
-            .map_err(|e| format!("{} cannot be read: {e}", p.display()))
-    };
+/// Why `nails-kexec init` may not run on the volume mounted at `root` while
+/// the window's engine is `engine`: init makes `<root>/nails` a link to
+/// `nails-kexec`, so anything but a link there would be replaced (the
+/// engine itself) or would stop the install after the whole build (a
+/// folder).
+pub(crate) fn init_refusal(engine: &Path, root: &Path, nails: NailsEntry) -> Option<String> {
+    let at = root.join("nails");
+    if engine == at {
+        return Some(format!(
+            "init would replace {} with a link to {PROGRAM}: keep the window's engine in a \
+             folder of its own on the volume (not one named nails), or run {PROGRAM} init from \
+             a terminal",
+            engine.display()
+        ));
+    }
+    if nails == NailsEntry::Other {
+        return Some(format!(
+            "init makes {} a link to {PROGRAM}, and something else is there: move it aside first",
+            at.display()
+        ));
+    }
+    None
+}
+
+/// The mount that holds `path`: its highest directory on the same device,
+/// as `device` reads each.
+pub(crate) fn mount_root_with(
+    path: &Path,
+    device: &dyn Fn(&Path) -> Result<u64, String>,
+) -> Result<PathBuf, String> {
     let dev = device(path)?;
     let mut root = path.to_path_buf();
     while let Some(parent) = root.parent() {
@@ -93,20 +125,56 @@ fn mount_root(path: &Path) -> Result<PathBuf, String> {
     Ok(root)
 }
 
-/// Refuse an init that would replace the running engine, the window's own
-/// helper, with a link to `nails-kexec`.
+/// The device of `path`, read without following a link or firing an
+/// automount.
+fn device_of(path: &Path) -> Result<u64, String> {
+    use nix::fcntl::AT_FDCWD;
+    use nix::sys::stat::fstatat;
+    fstatat(AT_FDCWD, path, crate::cli::trust::LOOK)
+        .map(|stat| stat.st_dev)
+        .map_err(|e| format!("{} cannot be read: {e}", path.display()))
+}
+
+/// What is at `path`, read without following a link.
+fn entry_of(path: &Path) -> Result<NailsEntry, String> {
+    use nix::fcntl::AT_FDCWD;
+    use nix::sys::stat::fstatat;
+    match fstatat(AT_FDCWD, path, crate::cli::trust::LOOK) {
+        Err(nix::errno::Errno::ENOENT) => Ok(NailsEntry::Absent),
+        Err(e) => Err(format!("{} cannot be read: {e}", path.display())),
+        Ok(stat) if stat.st_mode & libc_mode::S_IFMT == libc_mode::S_IFLNK => Ok(NailsEntry::Link),
+        Ok(_) => Ok(NailsEntry::Other),
+    }
+}
+
+/// The file-type bits of a mode.
+mod libc_mode {
+    pub(super) const S_IFMT: u32 = 0o170_000;
+    pub(super) const S_IFLNK: u32 = 0o120_000;
+}
+
+/// Refuse an init that would replace the engine, as [`init_refusal`] says,
+/// for the engine at `engine` and the readers given.
+pub(crate) fn engine_survives_init_at(
+    engine: &Path,
+    device: &dyn Fn(&Path) -> Result<u64, String>,
+    entry: &dyn Fn(&Path) -> Result<NailsEntry, String>,
+) -> Result<(), String> {
+    let root = mount_root_with(engine, device)?;
+    let nails = entry(&root.join("nails"))?;
+    init_refusal(engine, &root, nails).map_or(Ok(()), Err)
+}
+
+/// [`engine_survives_init_at`] for the running engine.
 pub(crate) fn engine_survives_init() -> Result<(), String> {
     let engine = std::fs::canonicalize("/proc/self/exe")
         .map_err(|e| format!("the engine's own file cannot be read: {e}"))?;
-    let root = mount_root(&engine)?;
-    if init_replaces(&engine, &root) {
-        return Err(format!(
-            "init would replace {} with a link to {PROGRAM}: keep the window's engine in a \
-             folder of its own on the volume, or run {PROGRAM} init from a terminal",
-            engine.display()
-        ));
-    }
-    Ok(())
+    engine_survives_init_at(&engine, &device_of, &entry_of)
+}
+
+/// The arguments of `init` for `source`.
+pub(crate) fn init_args(source: &str) -> Vec<String> {
+    vec!["init".to_string(), source.to_string()]
 }
 
 /// The command that runs `program` with `args`, from `/`; it holds the
@@ -142,7 +210,11 @@ impl Run {
         let second = writer
             .try_clone()
             .map_err(|e| format!("no pipe for {PROGRAM}: {e}"))?;
+        // A group of its own: a stop reaches the program and every child it
+        // started (Nix's builds), as a terminal's Ctrl+C reaches its whole
+        // foreground group.
         command
+            .process_group(0)
             .stdin(Stdio::piped())
             .stdout(Stdio::from(writer))
             .stderr(Stdio::from(second));
@@ -158,7 +230,8 @@ impl Run {
             .name("kexec-lines".to_string())
             .spawn(move || {
                 for line in BufReader::new(reader).split(b'\n') {
-                    let Ok(line) = line else { break };
+                    let Ok(mut line) = line else { break };
+                    line.truncate(MAX_LINE);
                     if send
                         .send(String::from_utf8_lossy(&line).into_owned())
                         .is_err()
@@ -175,19 +248,39 @@ impl Run {
         })
     }
 
-    /// Ask the program to stop at its next step, as Ctrl+C would, and close
-    /// its input: a program that waits on a read (a question it asked in
-    /// other words than [`QUESTION`]) then reads its end, takes it as no
-    /// answer, and refuses. A signal alone does not end that read.
-    fn interrupt(&mut self) {
-        drop(self.stdin.take());
-        let pid = i32::try_from(self.child.id()).map(Pid::from_raw);
-        if let Ok(pid) = pid {
-            // A program already gone needs no stop.
-            match kill(pid, Signal::SIGINT) {
+    /// Send `signal` to the program's whole group. A group already gone
+    /// needs nothing.
+    fn signal_group(&self, signal: Signal) {
+        if let Ok(pid) = i32::try_from(self.child.id()) {
+            match kill(Pid::from_raw(-pid), signal) {
                 Ok(()) | Err(_) => {}
             }
         }
+    }
+
+    /// Stop the program and everything it started, as Ctrl+C would: close
+    /// its input (a read it waits on ends), SIGINT to its group, then, when
+    /// the output has not ended after [`GRACE`], SIGTERM, and after another
+    /// [`GRACE`] SIGKILL. Every line until the end goes to `events` and
+    /// `seen`. The output ends only once every process of the group that
+    /// held it is gone, so this returns with nothing of the run left.
+    fn stop(&mut self, events: &mut impl EventSink, seen: &mut Vec<String>) {
+        drop(self.stdin.take());
+        for signal in [Signal::SIGINT, Signal::SIGTERM, Signal::SIGKILL] {
+            self.signal_group(signal);
+            let deadline = std::time::Instant::now() + GRACE;
+            while std::time::Instant::now() < deadline {
+                match self.lines.recv_timeout(LOOK) {
+                    Ok(line) => keep(events, seen, line),
+                    Err(RecvTimeoutError::Timeout) => {}
+                    Err(RecvTimeoutError::Disconnected) => {
+                        tracing::info!(?signal, "{PROGRAM} stopped");
+                        return;
+                    }
+                }
+            }
+        }
+        tracing::warn!("{PROGRAM}'s output did not end after SIGKILL to its group");
     }
 
     /// Stream lines into `events` and `seen` until the question (`true`) or
@@ -198,19 +291,17 @@ impl Run {
         seen: &mut Vec<String>,
         cancel: Option<&CancelToken>,
     ) -> bool {
-        let mut interrupted = false;
         loop {
-            if !interrupted && cancel.is_some_and(CancelToken::is_cancelled) {
-                interrupted = true;
-                self.interrupt();
+            if cancel.is_some_and(CancelToken::is_cancelled) {
+                self.stop(events, seen);
+                return false;
             }
             match self.lines.recv_timeout(LOOK) {
                 Ok(line) => {
                     if line == QUESTION {
                         return true;
                     }
-                    events.emit(Event::KexecLine { text: line.clone() });
-                    seen.push(line);
+                    keep(events, seen, line);
                 }
                 Err(RecvTimeoutError::Timeout) => {}
                 Err(RecvTimeoutError::Disconnected) => return false,
@@ -222,8 +313,7 @@ impl Run {
     fn finish(&mut self, events: &mut impl EventSink, mut seen: Vec<String>) -> KexecRunData {
         drop(self.stdin.take());
         while let Ok(line) = self.lines.recv() {
-            events.emit(Event::KexecLine { text: line.clone() });
-            seen.push(line);
+            keep(events, &mut seen, line);
         }
         // A wait that fails reads as no exit code: never as a pass.
         let code = self.child.wait().ok().and_then(|status| status.code());
@@ -237,6 +327,21 @@ impl Run {
             drop(stdin.write_all(b"yes\n").and_then(|()| stdin.flush()));
         }
         self.finish(events, Vec::new())
+    }
+}
+
+/// The longest line kept, in bytes; the rest of a longer one is dropped.
+const MAX_LINE: usize = 4096;
+
+/// The most lines a run keeps for its answer; all of them still stream.
+const MAX_LINES: usize = 10_000;
+
+/// Stream `line` and keep it, up to [`MAX_LINES`]: the answer then stays far
+/// below the window's frame limit however much a build prints.
+fn keep(events: &mut impl EventSink, seen: &mut Vec<String>, line: String) {
+    events.emit(Event::KexecLine { text: line.clone() });
+    if seen.len() < MAX_LINES {
+        seen.push(line);
     }
 }
 
@@ -296,7 +401,7 @@ impl Drop for Run {
         loop {
             // The deadline holds however much the program still prints.
             if std::time::Instant::now() >= deadline {
-                drop(self.child.kill());
+                self.signal_group(Signal::SIGKILL);
                 break;
             }
             match self.lines.recv_timeout(LOOK) {
@@ -307,6 +412,13 @@ impl Drop for Run {
         drop(self.child.wait());
     }
 }
+
+/// How long a stopped program's group has after each signal.
+#[cfg(not(test))]
+const GRACE: Duration = Duration::from_secs(5);
+/// The same, short in tests.
+#[cfg(test)]
+const GRACE: Duration = Duration::from_millis(500);
 
 /// How long a withdrawn plan's program has to end after its input closed.
 #[cfg(not(test))]

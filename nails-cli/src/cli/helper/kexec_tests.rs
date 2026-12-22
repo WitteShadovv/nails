@@ -213,23 +213,114 @@ fn a_withdrawn_program_that_keeps_printing_is_ended() {
     assert!(ended < std::time::Duration::from_secs(10), "{ended:?}");
 }
 
-/// Init makes `<volume>/nails` a link to nails-kexec: an engine there would
-/// be replaced, one in a folder of its own would not.
-#[test]
-fn init_is_refused_where_it_would_replace_the_engine() {
-    let root = Path::new("/mnt/v");
-    assert!(init_replaces(Path::new("/mnt/v/nails"), root));
-    assert!(!init_replaces(Path::new("/mnt/v/window/nails"), root));
-    assert!(!init_replaces(Path::new("/mnt/v/nails-kexec"), root));
+/// A device reader over a map of paths: `/mnt/v` and below on device 2,
+/// the rest on device 1, `/broken` unreadable.
+fn devices(path: &Path) -> Result<u64, String> {
+    if path.starts_with("/broken") {
+        return Err(format!("{} cannot be read", path.display()));
+    }
+    Ok(if path.starts_with("/mnt/v") { 2 } else { 1 })
 }
 
-/// The mount root of a test's own file is found by device, and is a
-/// directory above it.
 #[test]
 fn the_mount_root_is_the_highest_directory_on_the_same_device() {
+    let root = mount_root_with(Path::new("/mnt/v/w/nails"), &devices).unwrap();
+    assert_eq!(root, Path::new("/mnt/v"));
+    assert_eq!(
+        mount_root_with(Path::new("/srv/nails"), &devices).unwrap(),
+        Path::new("/")
+    );
+    assert!(mount_root_with(Path::new("/broken/v/nails"), &devices).is_err());
+}
+
+/// Init makes `<volume>/nails` a link to nails-kexec: an engine there would
+/// be replaced, a folder there stops the install after the build, a link or
+/// nothing there is what init expects.
+#[test]
+fn init_is_refused_where_it_would_replace_the_engine_or_meet_a_folder() {
+    let entry = |kind: NailsEntry| move |_: &Path| -> Result<NailsEntry, String> { Ok(kind) };
+    let engine_at_root = Path::new("/mnt/v/nails");
+    let engine_in_folder = Path::new("/mnt/v/window/nails");
+    let error =
+        engine_survives_init_at(engine_at_root, &devices, &entry(NailsEntry::Other)).unwrap_err();
+    assert!(error.contains("would replace /mnt/v/nails"), "{error}");
+    for fine in [NailsEntry::Absent, NailsEntry::Link] {
+        assert_eq!(
+            engine_survives_init_at(engine_in_folder, &devices, &entry(fine)),
+            Ok(()),
+            "{fine:?}"
+        );
+    }
+    let error =
+        engine_survives_init_at(engine_in_folder, &devices, &entry(NailsEntry::Other)).unwrap_err();
+    assert!(error.contains("move it aside"), "{error}");
+    let unreadable = |_: &Path| -> Result<NailsEntry, String> { Err("unreadable".to_string()) };
+    assert!(engine_survives_init_at(engine_in_folder, &devices, &unreadable).is_err());
+    assert!(
+        engine_survives_init_at(
+            Path::new("/broken/nails"),
+            &devices,
+            &entry(NailsEntry::Absent)
+        )
+        .is_err()
+    );
+}
+
+#[test]
+fn init_takes_the_source_as_its_one_argument() {
+    assert_eq!(
+        init_args("/etc/nixos#hidden"),
+        ["init", "/etc/nixos#hidden"]
+    );
+}
+
+/// A hang-up stops the program and every child it started: a child that
+/// ignores SIGINT and SIGTERM and holds the output is ended by SIGKILL to
+/// the group, and never gets to its later write.
+#[test]
+fn a_hang_up_stops_the_programs_children_too() {
     let dir = tempfile::tempdir().unwrap();
-    let root = mount_root(dir.path()).unwrap();
-    assert!(dir.path().starts_with(&root), "{root:?}");
+    let mark = dir.path().join("mark");
+    let script = format!(
+        "echo started; sh -c 'trap \"\" INT TERM; sleep 2; touch {}; sleep 30'; echo never",
+        mark.display()
+    );
+    let (data, took) = within(move || {
+        let token = trips_after(std::time::Duration::from_millis(300));
+        let begun = std::time::Instant::now();
+        let data = match plan(stand_in(&script), &mut Kept::default(), Some(&token)) {
+            Ok(Planned::Ended(data)) => data,
+            _ => panic!("the stopped program planned"),
+        };
+        (data, begun.elapsed())
+    });
+    assert!(took < std::time::Duration::from_secs(10), "{took:?}");
+    assert_ne!(data.code, Some(0));
+    assert!(
+        !data.lines.contains(&"never".to_string()),
+        "{:?}",
+        data.lines
+    );
+    std::thread::sleep(std::time::Duration::from_secs(3));
+    assert!(!mark.exists(), "a child of the stopped program went on");
+}
+
+/// However much a build prints, the answer keeps at most [`MAX_LINES`] lines
+/// of at most [`MAX_LINE`] bytes; every line still streams.
+#[test]
+fn a_run_keeps_a_bounded_answer() {
+    let (data, streamed) = within(|| {
+        let script = "i=0; while [ $i -lt 10050 ]; do echo x; i=$((i+1)); done; head -c 5000 /dev/zero | tr '\\0' y; echo";
+        let mut kept = Kept::default();
+        let data = match plan(stand_in(script), &mut kept, None) {
+            Ok(Planned::Ended(data)) => data,
+            _ => panic!("planned"),
+        };
+        (data, kept.0.len())
+    });
+    assert_eq!(data.lines.len(), MAX_LINES);
+    assert_eq!(streamed, 10_051);
+    assert_eq!(data.code, Some(0));
 }
 
 /// The guard: every test in these files that starts a process does it
