@@ -364,9 +364,10 @@ fn fake(eval_out: &str, with_init: bool) -> Fake {
          {{ echo \"cwd=$(pwd)\"; env | sed 's/^/env:/'; echo \"args=$*\"; }} >> {log}\n\
          case \" $* \" in\n\
          *\" eval \"*) [ '{eval_out}' = FAIL ] && {{ echo end; exit 1; }}; printf '{eval_out}' ;;\n\
-         *\" build \"*) touch result; echo /nix/store/0123abcd-nixos-system-x ;;\n\
+         *\" build \"*) [ -e {root}/failbuild ] && exit 1; touch result; echo /nix/store/0123abcd-nixos-system-x ;;\n\
          esac\n",
-        log = log.display()
+        log = log.display(),
+        root = root.display()
     );
     let nix = bin.join("nix");
     std::fs::write(&nix, script).unwrap();
@@ -400,6 +401,8 @@ impl Fake {
                 self.bin.display(),
                 std::env::var("PATH").unwrap_or_default()
             ))),
+            space: Box::new(|_| Ok(Space { free: 20_000_000_000, total: 100_000_000_000 })),
+            every: EVERY,
         }
     }
     fn run_on(&self, sys: &System) -> Result<(), Refusal> {
@@ -540,4 +543,101 @@ fn child_inits() {
         let core = rustix::process::getrlimit(rustix::process::Resource::Core);
         assert_eq!((core.current, core.maximum), (Some(0), Some(0)));
     }
+}
+
+#[test]
+fn sizes_read_in_megabytes_then_gigabytes_with_one_decimal() {
+    assert_eq!(size(0), "0 MB");
+    assert_eq!(size(350_000_000), "350 MB");
+    assert_eq!(size(999_999_999), "999 MB");
+    assert_eq!(size(1_000_000_000), "1.0 GB");
+    assert_eq!(size(2_450_000_000), "2.4 GB");
+    assert_eq!(size(FLOOR), "8.0 GB");
+}
+
+#[test]
+fn a_volume_below_the_floor_is_refused_with_its_free_space() {
+    let at = |free| enough(Space { free, total: 100_000_000_000 });
+    assert!(at(FLOOR).is_ok());
+    let refused = at(FLOOR - 1).unwrap_err();
+    assert_eq!(refused.id, "init-space");
+    assert_eq!(refused.text, "the volume has 7.9 GB free; a system needs at least 8.0 GB");
+    assert_eq!(
+        at(3_100_000_000).unwrap_err().text.split(';').next(),
+        Some("the volume has 3.1 GB free")
+    );
+}
+
+#[test]
+fn a_volume_is_full_under_the_floor_or_one_percent() {
+    let total = 100_000_000_000;
+    assert!(full(Space { free: FULL - 1, total: 1 }));
+    assert!(!full(Space { free: FULL, total: FULL }));
+    assert!(full(Space { free: total / 100 - 1, total }));
+    assert!(!full(Space { free: total / 100, total }));
+}
+
+#[test]
+fn progress_says_how_much_the_free_space_fell_until_stopped() {
+    use std::sync::Mutex;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    let (stop, stopped) = std::sync::mpsc::channel::<()>();
+    let free = AtomicU64::new(10_000_000_000);
+    let lines = Mutex::new(Vec::new());
+    let read = || {
+        let now = free.fetch_sub(1_200_000_000, Ordering::SeqCst) - 1_200_000_000;
+        if now < 7_000_000_000 {
+            stop.send(()).unwrap();
+            return Err(io::Error::other("skipped"));
+        }
+        Ok(now)
+    };
+    progress(&stopped, std::time::Duration::from_millis(1), 10_000_000_000, read, |line| {
+        lines.lock().unwrap().push(line.to_string())
+    });
+    assert_eq!(*lines.lock().unwrap(), ["  1.2 GB so far", "  2.4 GB so far"]);
+    // A closed channel ends it too.
+    let (stop, stopped) = std::sync::mpsc::channel::<()>();
+    drop(stop);
+    progress(&stopped, std::time::Duration::from_secs(3600), 0, || Ok(0), |_| panic!("a line"));
+}
+
+#[test]
+fn init_refuses_a_small_volume_before_any_write_or_nix_run() {
+    let f = fake("end\\n", true);
+    let mut sys = f.system();
+    sys.space = Box::new(|_| Ok(Space { free: FLOOR - 1, total: FLOOR * 2 }));
+    assert_eq!(f.run_on(&sys).unwrap_err().id, "init-space");
+    sys.space = Box::new(|_| Err(io::Error::other("no statvfs")));
+    let refused = f.run_on(&sys).unwrap_err();
+    assert_eq!((refused.id, refused.text.contains("no statvfs")), ("init-space", true));
+    assert_eq!(f.log(), "");
+    assert!(!f.root.join(WRAPPER).exists());
+}
+
+#[test]
+fn a_failed_build_on_a_full_volume_says_the_space_ran_out() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let f = fake("end\\n", true);
+    std::fs::write(f.root.join("failbuild"), b"").unwrap();
+    assert_eq!(f.run().unwrap_err().id, "init-build");
+    let mut sys = f.system();
+    let first = AtomicBool::new(true);
+    sys.space = Box::new(move |_| {
+        let free = if first.swap(false, Ordering::SeqCst) { 9_500_000_000 } else { 1 };
+        Ok(Space { free, total: 20_000_000_000 })
+    });
+    let refused = f.run_on(&sys).unwrap_err();
+    assert_eq!(refused.id, "init-space");
+    assert_eq!(refused.text, "the volume ran out of space; it had 9.5 GB free at the start");
+    assert!(!f.root.join(SBIN).exists());
+}
+
+#[test]
+fn the_real_system_reads_the_space_every_ten_seconds() {
+    let real = System::real();
+    assert_eq!(real.every, std::time::Duration::from_secs(10));
+    let here = (real.space)(Path::new("/")).unwrap();
+    assert!(here.total > 0 && here.free <= here.total);
+    assert!((real.space)(Path::new("/nonexistent/volume")).is_err());
 }
