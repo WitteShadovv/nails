@@ -61,6 +61,10 @@ let
           };
           # Jobs that run on their own: a backup's timer, a user's timer, a
           # cron job and at.
+          systemd.user.timers.sync = {
+            wantedBy = [ "timers.target" ];
+            timerConfig.OnCalendar = "hourly";
+          };
           services = {
             restic.backups.remote = {
               repository = "sftp:backup@host:/repo";
@@ -79,10 +83,6 @@ let
               allowRiskyCriticalPowerAction = true;
               percentageAction = 3;
             };
-          };
-          systemd.user.timers.sync = {
-            wantedBy = [ "timers.target" ];
-            timerConfig.OnCalendar = "hourly";
           };
         }
         extra
