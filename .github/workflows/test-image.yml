@@ -126,6 +126,7 @@ jobs:
           name: ${{ inputs.family }}-image
           path: |
             ${{ runner.temp }}/image/*.qcow2
+            ${{ runner.temp }}/image/*.qcow2.part*
             ${{ runner.temp }}/image/*.qcow2.sha256
             ${{ runner.temp }}/image/*.qcow2.json
           retention-days: 3
@@ -170,10 +171,26 @@ jobs:
           SHA256_HEX: ${{ needs.build.outputs.sha256-hex }}
         working-directory: ${{ runner.temp }}/image
         run: |
-          sha256sum -c "$ASSET.sha256"
-          [ "$(sha256sum "$ASSET" | cut -d' ' -f1)" = "$SHA256_HEX" ]
-          size=$(stat -c %s "$ASSET")
-          [ "$size" -lt $((2 * 1024 * 1024 * 1024)) ]
+          # An image of 2 GiB or more comes in parts (the manifest's
+          # "parts"): each is checked against the manifest and the parts
+          # joined against the build's hash, and each must stay under the
+          # 2 GiB release-asset limit.
+          jq -r '.parts[]?.name' "$ASSET.json" > "$RUNNER_TEMP/parts"
+          if [ -s "$RUNNER_TEMP/parts" ]; then
+            jq -r '.parts[] | "\(.sha256Hex)  \(.name)"' "$ASSET.json" | sha256sum -c
+            mapfile -t parts < "$RUNNER_TEMP/parts"
+            hex=$(cat "${parts[@]}" | sha256sum | cut -d' ' -f1)
+            [ "$hex" = "$SHA256_HEX" ]
+            [ "$(cut -d' ' -f1 "$ASSET.sha256")" = "$SHA256_HEX" ]
+            cp "$RUNNER_TEMP/parts" "$RUNNER_TEMP/files"
+          else
+            sha256sum -c "$ASSET.sha256"
+            [ "$(sha256sum "$ASSET" | cut -d' ' -f1)" = "$SHA256_HEX" ]
+            echo "$ASSET" > "$RUNNER_TEMP/files"
+          fi
+          while read -r file; do
+            [ "$(stat -c %s "$file")" -lt $((2 * 1024 * 1024 * 1024)) ]
+          done < "$RUNNER_TEMP/files"
           cp "$ASSET.json" "$FAMILY-latest.json"
 
       # The assets a prune must keep: the one each images.json of main, next
@@ -254,15 +271,17 @@ jobs:
           # alone keeps the build's name) only when no protected ref pins it,
           # and only when that is known.
           list_assets
-          if awk -F '\t' -v n="$ASSET" '$2 == n { found = 1 } END { exit !found }' "$RUNNER_TEMP/assets"; then
+          # A build is in the release when its manifest is.
+          if awk -F '\t' -v n="$ASSET.json" '$2 == n { found = 1 } END { exit !found }' "$RUNNER_TEMP/assets"; then
             if [ "$PINS_COMPLETE" != yes ] || grep -qxF "$ASSET" "$RUNNER_TEMP/pinned"; then
               echo "::error::$ASSET is in the release already and is pinned, or the pins could not all be read; it is not replaced."
               exit 1
             fi
             echo "Replacing $ASSET, which no images.json pins."
           fi
+          mapfile -t files < "$RUNNER_TEMP/files"
           gh release upload "$RELEASE_TAG" --repo "$ASSETS_REPO" --clobber \
-            "$ASSET" "$ASSET.sha256" "$ASSET.json"
+            "${files[@]}" "$ASSET.sha256" "$ASSET.json"
           gh release upload "$RELEASE_TAG" --repo "$ASSETS_REPO" --clobber \
             "$FAMILY-latest.json"
 
@@ -273,18 +292,18 @@ jobs:
             exit 0
           fi
           list_assets
-          grep -P '\t'"$FAMILY"'-[^\t]+\.qcow2\t' "$RUNNER_TEMP/assets" \
-            | sort -t "$(printf '\t')" -k3,3r | cut -f2 > "$RUNNER_TEMP/builds" || true
+          # One build per manifest, whether its image is one file or parts.
+          grep -P '\t'"$FAMILY"'-[^\t]+\.qcow2\.json\t' "$RUNNER_TEMP/assets" \
+            | sort -t "$(printf '\t')" -k3,3r | cut -f2 | sed 's/\.json$//' > "$RUNNER_TEMP/builds" || true
           tail -n +"$((KEEP_BUILDS + 1))" "$RUNNER_TEMP/builds" | while read -r build; do
             if [ "$build" = "$ASSET" ] || grep -qxF "$build" "$RUNNER_TEMP/pinned"; then
               continue
             fi
-            for name in "$build" "$build.sha256" "$build.json"; do
-              id=$(awk -F '\t' -v n="$name" '$2 == n { print $1 }' "$RUNNER_TEMP/assets")
-              if [ -n "$id" ]; then
-                echo "Deleting $name"
-                gh api -X DELETE "repos/$ASSETS_REPO/releases/assets/$id"
-              fi
+            awk -F '\t' -v b="$build" \
+              '$2 == b || $2 == b ".sha256" || $2 == b ".json" || index($2, b ".part") == 1 { print $1 "\t" $2 }' \
+              "$RUNNER_TEMP/assets" | while IFS="$(printf '\t')" read -r id name; do
+              echo "Deleting $name"
+              gh api -X DELETE "repos/$ASSETS_REPO/releases/assets/$id"
             done
           done
 
@@ -303,13 +322,22 @@ jobs:
         run: |
           base="https://github.com/$ASSETS_REPO/releases/download/$RELEASE_TAG"
           cd "$RUNNER_TEMP"
-          curl -fsSL --retry 5 -o "$ASSET" "$base/$ASSET"
+          curl -fsSL --retry 5 -o latest.json "$base/$FAMILY-latest.json"
+          mapfile -t parts < <(jq -r '.parts[]?.name' latest.json)
+          if [ "${#parts[@]}" -gt 0 ]; then
+            for part in "${parts[@]}"; do
+              curl -fsSL --retry 5 -o "$part" "$base/$part"
+            done
+            cat "${parts[@]}" > "$ASSET"
+            rm "${parts[@]}"
+          else
+            curl -fsSL --retry 5 -o "$ASSET" "$base/$ASSET"
+          fi
           hex=$(sha256sum "$ASSET" | cut -d' ' -f1)
           if [ "$hex" != "$SHA256_HEX" ]; then
             echo "::error::The published $ASSET has SHA-256 $hex, the build $SHA256_HEX."
             exit 1
           fi
-          curl -fsSL --retry 5 -o latest.json "$base/$FAMILY-latest.json"
           [ "$(jq -r .asset latest.json)" = "$ASSET" ]
           [ "$(jq -r .sha256 latest.json)" = "$SHA256" ]
           {

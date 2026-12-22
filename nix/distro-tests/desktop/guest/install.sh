@@ -163,12 +163,25 @@ dnf_install() {
   # down costs a retry, not the build. dnf5 also reads repositories from
   # /usr/share/dnf5/repos.d, so every other repository is turned off by name.
   rm -f /etc/yum.repos.d/*.repo
+  ls /etc/pki/rpm-gpg/
   python3 - "$image" >/etc/yum.repos.d/nails-release.repo <<'PY'
+import glob
 import json
+import os
 import sys
 
 image = json.load(open(sys.argv[1]))
+release = image["release"]
 for repo in image["packages"]["repos"]:
+    # The key file the image names, or what the image's fedora-gpg-keys
+    # ships for the release under another name (Fedora 45's cloud image has
+    # no RPM-GPG-KEY-fedora-45-x86_64).
+    keys = [repo["gpgkey"].removeprefix("file://")]
+    keys += sorted(glob.glob(f"/etc/pki/rpm-gpg/RPM-GPG-KEY-fedora-{release}*"))
+    keys = list(dict.fromkeys(k for k in keys if os.path.exists(k)))
+    if not keys:
+        sys.exit(f"no key for Fedora {release} in /etc/pki/rpm-gpg")
+    repo["gpgkey"] = " ".join("file://" + k for k in keys)
     print(f"[{repo['id']}]")
     print(f"name={repo['id']}")
     print(f"metalink={repo['metalink']}")
