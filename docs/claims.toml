@@ -500,6 +500,14 @@ kind = "rust-test"
 proof = ["nails-enter/src/gpu_tests.rs::the_xps_with_its_panel_on_the_igpu_passes", "nails-enter/src/gpu_tests.rs::a_monitor_on_the_nvidia_card_alone_refuses", "nails-enter/src/gpu_tests.rs::a_desktop_with_only_an_nvidia_vga_card_refuses"]
 
 [[claim]]
+id = "kx-pci-stub-first"
+doc = "docs/kexec-preview.md"
+anchor = "refuses (`kernel-pci-stub`) a kernel whose stub is a module"
+kind = "rust-test"
+proof = ["nails-kexec/src/stub_tests.rs::a_stub_module_beside_a_built_in_driver_of_an_nvidia_function_refuses", "nails-init/src/modules_tests.rs::an_nvidia_function_the_entry_did_not_list_with_any_driver_but_the_stub_or_xhci_stops"]
+note = "A kernel with no stub refuses module-missing because activate resolves pci_stub as a required module (Index::closure)."
+
+[[claim]]
 id = "kx-display-fb-usb-not-counted"
 doc = "docs/kexec-preview.md"
 anchor = "A display on a firmware framebuffer or on USB does not count, and an NVIDIA computer with no display connected is refused too"
