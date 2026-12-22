@@ -206,3 +206,62 @@ fn a_read_only_mount_is_told_apart() {
     assert!(!read_only(F::NOSUID));
     assert!(!read_only(F::empty()));
 }
+
+/// Tests that mount a tmpfs in a user and mount namespace.
+mod kernel_tests {
+    use super::*;
+    use nails_core::test_support::{Rerun, ScratchTmpfs};
+
+    /// The names and contents of the files at the top of `dir`.
+    fn files(dir: &Path) -> Vec<(std::ffi::OsString, Vec<u8>)> {
+        let mut all: Vec<_> = std::fs::read_dir(dir)
+            .expect("list the volume")
+            .map(|entry| {
+                let entry = entry.expect("an entry");
+                let bytes = std::fs::read(entry.path()).unwrap_or_default();
+                (entry.file_name(), bytes)
+            })
+            .collect();
+        all.sort();
+        all
+    }
+
+    #[test]
+    fn the_journal_check_writes_nothing_and_refuses_a_volume_mounted_read_only() {
+        let _ = Rerun::new(nails_core::test_path!(
+            the_journal_check_writes_nothing_and_refuses_a_volume_mounted_read_only
+        ))
+        .in_user_mount_ns()
+        .run(|| {
+            let volume = ScratchTmpfs::new("");
+            // Writable: the journal reads, the write is judged possible, and
+            // the check leaves the volume as it found it.
+            let before = files(volume.path());
+            let root = File::open(volume.path()).expect("open the volume");
+            let mut report = Report::default();
+            journal_checks(&mut report, &root, "6.18.2").expect("a writable volume passes");
+            assert!(
+                report.0.iter().any(|l| l.id == "journal-write" && l.mark == Mark::Ready),
+                "{report:?}"
+            );
+            assert_eq!(files(volume.path()), before, "the check wrote to the volume");
+            drop(root);
+            nix::mount::mount(
+                None::<&str>,
+                volume.path(),
+                None::<&str>,
+                nix::mount::MsFlags::MS_REMOUNT | nix::mount::MsFlags::MS_RDONLY,
+                None::<&str>,
+            )
+            .expect("remount the volume read-only");
+            // Read-only: refused, as `activate` would refuse at its attempt.
+            let root = File::open(volume.path()).expect("open the volume");
+            let mut report = Report::default();
+            let refusal = journal_checks(&mut report, &root, "6.18.2").unwrap_err();
+            assert_eq!(refusal.id, "unreadable", "{}", refusal.text);
+            assert!(refusal.text.contains("read-only"), "{}", refusal.text);
+            assert!(!report.0.iter().any(|l| l.id == "journal-write"), "{report:?}");
+            assert_eq!(files(volume.path()), before);
+        });
+    }
+}
