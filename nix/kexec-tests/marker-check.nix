@@ -23,7 +23,7 @@ let
   db = config: profile: builtins.head config.programs.dconf.profiles.${profile}.databases;
   on = eval {
     programs.dconf.enable = true;
-    nailsMarker.colour = "red";
+    desktop.colour = "red";
   };
   user = db on "user";
   gdm = db on "gdm";
@@ -45,7 +45,9 @@ let
     image-in-store = lib.hasPrefix "file:///nix/store/" background.picture-uri;
     lock-screen = user.settings."org/gnome/desktop/screensaver".picture-uri == background.picture-uri;
     logo-locked = builtins.elem "/org/gnome/login-screen/logo" gdm.locks;
-    logo = "file://${gdm.settings."org/gnome/login-screen".logo}" == background.picture-uri;
+    # A small tile of its own: GNOME Shell draws the logo at its own size,
+    # over the login dialog.
+    logo = lib.hasSuffix "-marker-logo.svg" gdm.settings."org/gnome/login-screen".logo;
     off = (eval { }).programs.dconf.profiles == { };
   };
   wrong = builtins.attrNames (lib.filterAttrs (_: ok: !ok) rows);
