@@ -164,10 +164,17 @@ const FAULTS: &[Row] = &[
     ),
     ("kernel::lockdown_on(", "the lockdown text", "order only", "-", None),
     (
-        "pick(&root, locked, wanted, running_kernel)?",
+        "let picked = pick(&root, locked, wanted, running_kernel)?",
         "the volume's kernel",
         "order only",
         "-",
+        None,
+    ),
+    (
+        "offer::kernel(&root, (locked, wanted), &past, picked, running_kernel)?",
+        "standard input, for the offer",
+        "no answer",
+        "not-confirmed",
         None,
     ),
     (

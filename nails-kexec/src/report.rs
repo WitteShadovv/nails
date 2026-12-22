@@ -13,16 +13,21 @@ fn unreadable(what: &str) -> impl Fn(std::io::Error) -> Refusal + '_ {
 }
 
 /// The lines `activate` says before its question, for an entry on `key`
-/// with the journal `past` and `skipped` lines of it no text.
+/// with the journal `past` and `skipped` lines of it no text. With `told`
+/// the picked kernel's own sentence or offer already said how the last
+/// start went.
 pub fn notices(
     root: BorrowedFd<'_>,
     past: &str,
     skipped: usize,
     key: &journal::Key,
+    told: bool,
 ) -> Result<Vec<String>, Refusal> {
     let mut lines: Vec<String> = journal::about_skipped(skipped).into_iter().collect();
-    lines.extend(journal::about_last(past));
-    if !journal::known(past, key) {
+    if !told {
+        lines.extend(journal::about_last(past));
+    }
+    if !journal::seen(past, key) {
         lines.push(journal::TRIAL.to_string());
     }
     let reaching = platform::reaching(root).map_err(unreadable("the started services"))?;

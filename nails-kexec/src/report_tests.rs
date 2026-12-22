@@ -22,10 +22,10 @@ fn key() -> journal::Key {
 fn the_notices_name_the_reaching_services_and_a_first_entry() {
     let dir = volume();
     let root = File::open(dir.path()).unwrap();
-    let lines = notices(root.as_fd(), "", 0, &key()).unwrap();
+    let lines = notices(root.as_fd(), "", 0, &key(), false).unwrap();
     assert_eq!(lines[0], journal::TRIAL);
     assert!(lines[1].ends_with("other machines: syncthing@alice.service"), "{lines:?}");
-    let lines = notices(root.as_fd(), "", 2, &key()).unwrap();
+    let lines = notices(root.as_fd(), "", 2, &key(), false).unwrap();
     assert!(lines[0].contains("2 line(s)"), "{lines:?}");
 }
 
@@ -34,7 +34,7 @@ fn status_names_the_entry_the_kernel_and_the_reaching_services() {
     let dir = volume();
     let root = File::open(dir.path()).unwrap();
     let lines = status(root.as_fd(), true).unwrap();
-    assert_eq!(lines[0], "no entry yet");
+    assert_eq!(lines[0], "No start yet.");
     assert!(lines[1].contains("activate --cancel"));
     assert!(lines[2].ends_with("syncthing@alice.service"), "{lines:?}");
 }
@@ -45,6 +45,6 @@ fn an_unreadable_starter_refuses_both() {
     std::fs::create_dir_all(dir.path().join("etc/systemd")).unwrap();
     std::fs::write(dir.path().join("etc/systemd/system"), "").unwrap();
     let root = File::open(dir.path()).unwrap();
-    assert_eq!(notices(root.as_fd(), "", 0, &key()).unwrap_err().id, "unreadable");
+    assert_eq!(notices(root.as_fd(), "", 0, &key(), false).unwrap_err().id, "unreadable");
     assert_eq!(status(root.as_fd(), false).unwrap_err().id, "unreadable");
 }

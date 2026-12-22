@@ -10,7 +10,7 @@ pub use crate::checks::{CLOCK_SLACK, clock_unread, formed};
 use crate::finish::{self, Ended, Machine};
 use crate::words::{self, SYSCTL_DIRS, SYSTEM_CONF_DIRS};
 use crate::{
-    Cancel, Refusal, firmware, guard, header, journal, platform, pre_entry, report, volume,
+    Cancel, Refusal, firmware, guard, header, journal, offer, platform, pre_entry, report, volume,
 };
 use nails_enter::guard::Seen;
 use nails_enter::modules::{self, Found, Index};
@@ -954,7 +954,10 @@ fn enter(origin: &Path, wanted: Option<&str>) -> Result<Ended, Refusal> {
     nobind.extend(nvidia(&sys.root)?);
     let lockdown = read_opt("/sys/kernel/security/lockdown")?;
     let locked = kernel::lockdown_on(lockdown.as_deref(), securityfs())?;
-    let (k, start, view) = pick(&root, locked, wanted, running_kernel)?;
+    let (past, skipped) = journal::read(root.as_fd()).map_err(unreadable("the entry journal"))?;
+    let picked = pick(&root, locked, wanted, running_kernel)?;
+    let ((k, start, view), told) =
+        offer::kernel(&root, (locked, wanted), &past, picked, running_kernel)?;
     clone_lockdown(root.as_fd(), &k, &start, locked)?;
     let hook = kernel::hook_of(&start);
     check_hook(root.as_fd(), &init, hook)?;
@@ -984,13 +987,14 @@ fn enter(origin: &Path, wanted: Option<&str>) -> Result<Ended, Refusal> {
         .find(|(dev, _)| *dev == stack.disk);
     let node = Path::new("/dev")
         .join(node.ok_or_else(|| Refusal::new("unreadable", "the disk has no name"))?.1);
-    let (past, skipped) = journal::read(root.as_fd()).map_err(unreadable("the entry journal"))?;
     let key = journal::Key {
         running: read("/proc/sys/kernel/osrelease")?,
         entered: k.release.clone(),
         firmware: read_opt("/sys/class/dmi/id/bios_version")?.unwrap_or_default(),
     };
-    report::notices(root.as_fd(), &past, skipped, &key)?.iter().for_each(|line| say(line));
+    // The picked kernel's own sentence or offer already said how the last
+    // start went.
+    report::notices(root.as_fd(), &past, skipped, &key, told)?.iter().for_each(|line| say(line));
     platform::check_posture(root.as_fd(), Path::new("/sys/class/rtc/rtc0/wakealarm"))?;
     // The clock's modules load first on lines of their own; their modprobe
     // options are dropped like every other module's.
