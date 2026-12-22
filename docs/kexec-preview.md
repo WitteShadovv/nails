@@ -910,7 +910,9 @@ plugged in later included. As root in the session:
   the session started, `fenced` or `unfenced` for one that came later. The
   name is the disk's vendor and model in printable ASCII, or `-`.
 - `nails-kexec unfence <identity>` opens that disk and its partitions to the
-  session's programs, and warns that files saved on it leave the session. It
+  session's programs, makes their nodes in `/dev` (the kernel's devtmpfs made
+  none while the fence denied them) and asks udev to take them in again, and
+  warns that files saved on it leave the session. It
   refuses a disk that was there at the start (`media-entry`), a partition
   (`media-partition`), an identity no disk holds now (`media-changed`) and any
   use outside a session (`not-session`).

@@ -104,6 +104,8 @@ pub struct Places {
     /// `/run`, where nails-init's posture writes the revocation's rule and
     /// unit ([`REVOCATION`]).
     pub run: PathBuf,
+    /// `/dev`, where `unfence` makes the opened disk's nodes.
+    pub dev: PathBuf,
 }
 
 impl Places {
@@ -117,6 +119,7 @@ impl Places {
             list: PathBuf::from(LIST),
             root: DevNum::from_raw(stat.st_dev),
             run: PathBuf::from("/run"),
+            dev: PathBuf::from("/dev"),
         })
     }
 
@@ -130,6 +133,11 @@ pub trait Fence {
     /// Put the program of `policy` in the place of the one device program
     /// attached to the cgroup2 root.
     fn replace(&self, policy: &Policy) -> io::Result<()>;
+    /// Make the block node `path` of `dev`, root's only, unless one is
+    /// there. The kernel's devtmpfs makes no node of a disk plugged in
+    /// while the fence denied it (its `mknod` passes the device program
+    /// too), so `unfence` makes it.
+    fn node(&self, path: &Path, dev: DevNum) -> io::Result<()>;
 }
 
 /// The running kernel's fence.
@@ -150,6 +158,40 @@ impl Fence for Real {
         let new = program::load(&program::program(policy)?)?;
         program::replace(&new, &old, cgroup)
     }
+
+    fn node(&self, path: &Path, dev: DevNum) -> io::Result<()> {
+        use rustix::fs::{CWD, FileType, Mode, makedev, mknodat};
+        let made = mknodat(
+            CWD,
+            path,
+            FileType::BlockDevice,
+            Mode::from_raw_mode(0o600),
+            makedev(dev.major, dev.minor),
+        );
+        match made {
+            Ok(()) | Err(rustix::io::Errno::EXIST) => Ok(()),
+            Err(e) => Err(e.into()),
+        }
+    }
+}
+
+/// Make the node in `/dev` of each of `numbers` (an opened disk and its
+/// partitions), named as the kernel names it, and ask udev to take each in
+/// again (`change`), so its rules give the node its owner and links and a
+/// desktop's disk service sees the disk.
+fn nodes(places: &Places, fence: &impl Fence, numbers: &[DevNum]) -> io::Result<()> {
+    for dev in numbers {
+        let sys = places.sys.join("dev/block").join(dev.to_string());
+        let target = std::fs::read_link(&sys)?;
+        let name = target
+            .file_name()
+            .and_then(|name| name.to_str())
+            .ok_or_else(|| io::Error::other(format!("{dev} has no name")))?
+            .replace('!', "/");
+        fence.node(&places.dev.join(name), *dev)?;
+        std::fs::write(sys.join("uevent"), "change")?;
+    }
+    Ok(())
 }
 
 /// An unreadable fact, as a refusal.
@@ -462,6 +504,9 @@ pub fn unfence(places: &Places, fence: &impl Fence, text: &str) -> Result<Vec<St
             ),
         ));
     }
+    nodes(places, fence, &numbers).map_err(|e| {
+        Refusal::new("media-node", format!("{id} is open, but its node in /dev was not made: {e}"))
+    })?;
     Ok(vec![format!("{id} {}", disk.name), WARNING.to_string()])
 }
 
@@ -482,6 +527,11 @@ pub fn refence(places: &Places, fence: &impl Fence) -> Result<(), Refusal> {
     fence
         .replace(&policy)
         .map_err(|e| Refusal::new("media-fence", format!("the fence did not change: {e}")))?;
+    // A partition that came after the unfence has no node either. A node
+    // that cannot be made leaves the fence as it is: no power-off.
+    match nodes(places, fence, &numbers) {
+        Ok(()) | Err(_) => {}
+    }
     opened.store(&kept).map_err(|e| unreadable(LIST, e))
 }
 
