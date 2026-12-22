@@ -249,8 +249,12 @@ fn partitions(places: &Places, id: Identity) -> Result<Vec<DevNum>, Refusal> {
     };
     let mut found = Vec::new();
     for entry in std::fs::read_dir(&dir).map_err(fail)? {
-        let path = entry.map_err(fail)?.path();
-        if path.join("partition").try_exists().map_err(fail)? {
+        let entry = entry.map_err(fail)?;
+        let path = entry.path();
+        // A partition is a directory of its disk's, with a `partition` file.
+        if entry.file_type().map_err(fail)?.is_dir()
+            && path.join("partition").try_exists().map_err(fail)?
+        {
             match Sysfs::dev_in(&path) {
                 Ok(dev) => found.push(dev),
                 Err(_) if !path.join("dev").try_exists().map_err(fail)? => {}

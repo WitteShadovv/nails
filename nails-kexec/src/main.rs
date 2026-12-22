@@ -62,9 +62,9 @@ fn main() -> ExitCode {
             words.iter().for_each(|line| say(line));
             Ok(())
         }),
-        Verb::Refence => {
-            Places::running().and_then(|places| media::refence_or_off(&places, &media::Real, &Real))
-        }
+        Verb::Refence => root()
+            .and_then(|()| Places::running())
+            .and_then(|places| media::refence_or_off(&places, &media::Real, &Real)),
         Verb::Init { source } => root().and_then(|()| {
             let origin = std::fs::canonicalize(memfd::SELF_EXE).map_err(|e| {
                 Refusal::new("copy", format!("cannot read this program's file: {e}"))
