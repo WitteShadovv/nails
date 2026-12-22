@@ -178,7 +178,7 @@ fn only_yes_goes_on() {
 #[ignore = "only_yes_goes_on runs it in a child"]
 fn child_confirms() {
     if is_child() {
-        confirm("quiet", &[]).expect("confirmed");
+        confirm("quiet", &[], true).expect("confirmed");
     }
 }
 
@@ -195,7 +195,7 @@ fn what_the_next_start_does_not_carry_is_listed_before_the_question() {
 #[ignore = "what_the_next_start_does_not_carry_is_listed_before_the_question runs it in a child"]
 fn child_lists_what_is_dropped() {
     if is_child() {
-        let refused = confirm("quiet mitigations=off", &[]).expect_err("not confirmed");
+        let refused = confirm("quiet mitigations=off", &[], false).expect_err("not confirmed");
         assert_eq!(refused.id, "not-confirmed");
     }
 }
