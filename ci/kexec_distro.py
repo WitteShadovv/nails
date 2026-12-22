@@ -131,13 +131,31 @@ DISTROS: dict[str, dict[str, object]] = {
         "end": "halt -f",
     },
     # Fedora's cloud images, SELinux enforcing: the newest image of each
-    # release directory.
+    # release directory. As on Arch, each forced end of the session
+    # (reboot, kexec, halt) must still power the machine off.
     "kexec-clone-f44": {
         "index": FEDORA.format(44),
         "pattern": r"Fedora-Cloud-Base-Generic-44-[0-9.]+\.x86_64\.qcow2",
         "packages": FEDORA_PACKAGES,
         "fedora": True,
         "denials": journal_denials("systemd_oomd_t", "systemd_ssh_issue_t"),
+        "end": "reboot -f",
+    },
+    "kexec-clone-f44-kexec": {
+        "index": FEDORA.format(44),
+        "pattern": r"Fedora-Cloud-Base-Generic-44-[0-9.]+\.x86_64\.qcow2",
+        "packages": FEDORA_PACKAGES,
+        "fedora": True,
+        "denials": journal_denials("systemd_oomd_t", "systemd_ssh_issue_t"),
+        "end": "kexec -f",
+    },
+    "kexec-clone-f44-halt": {
+        "index": FEDORA.format(44),
+        "pattern": r"Fedora-Cloud-Base-Generic-44-[0-9.]+\.x86_64\.qcow2",
+        "packages": FEDORA_PACKAGES,
+        "fedora": True,
+        "denials": journal_denials("systemd_oomd_t", "systemd_ssh_issue_t"),
+        "end": "halt -f",
     },
     "kexec-clone-f45": {
         "index": FEDORA.format(45),
@@ -145,6 +163,23 @@ DISTROS: dict[str, dict[str, object]] = {
         "packages": FEDORA_PACKAGES,
         "fedora": True,
         "denials": journal_denials("systemd_oomd_t"),
+        "end": "reboot -f",
+    },
+    "kexec-clone-f45-kexec": {
+        "index": FEDORA.format(45),
+        "pattern": r"Fedora-Cloud-Base-Generic-45-[0-9.]+\.x86_64\.qcow2",
+        "packages": FEDORA_PACKAGES,
+        "fedora": True,
+        "denials": journal_denials("systemd_oomd_t"),
+        "end": "kexec -f",
+    },
+    "kexec-clone-f45-halt": {
+        "index": FEDORA.format(45),
+        "pattern": r"Fedora-Cloud-Base-Generic-45-[0-9.]+\.x86_64\.qcow2",
+        "packages": FEDORA_PACKAGES,
+        "fedora": True,
+        "denials": journal_denials("systemd_oomd_t"),
+        "end": "halt -f",
     },
     # The session's posture (M2a) on a cloned Debian 13 root: the decoy runs
     # power-profiles-daemon and UPower, and the session must hold them,
@@ -713,9 +748,7 @@ class CellFailed(Exception):
 
 
 #: Terminal control sequences: CSI, OSC and two-byte escapes.
-ESCAPES = re.compile(
-    r"\x1b(\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(\x07|\x1b\\)|.)"
-)
+ESCAPES = re.compile(r"\x1b(\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(\x07|\x1b\\)|.)")
 
 
 def restarted(lines: list[str]) -> bool:

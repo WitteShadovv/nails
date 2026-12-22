@@ -849,7 +849,10 @@ posture would stop at after it:
   systemd-oomd's alone on Fedora 45; any other, or the same one from another
   service, fails it, and so does a journal that cannot be read. The probe looks once,
   when the system is up: denials at shutdown, where the power-off hook
-  runs, are not looked at.
+  runs, are not looked at. As on Arch, each ends the session with
+  `systemctl reboot -f`, and `kexec-clone-f44-kexec`, `kexec-clone-f44-halt`,
+  `kexec-clone-f45-kexec` and `kexec-clone-f45-halt` end it with `kexec -f`
+  and `halt -f`: each must end in a power-off.
 - `kexec-clone-d13-posture` is the Debian cell with power-profiles-daemon and
   UPower on the decoy. In the session it checks the posture: the vendor and
   firmware-setting daemons are masked, the restorers' state directories are on
