@@ -514,10 +514,11 @@ impl Model {
             let hidden = self.context().hidden;
             if let Some(Tool::KexecInit(init)) = &self.tool
                 && !hidden
+                && !init.pending()
                 && let Some(args) = init.args()
             {
-                self.asking = Some(super::Asking::KexecInit);
                 self.question = Some(kexec_init::question(&args));
+                self.asking = Some(super::Asking::KexecInit(args));
             }
             return None;
         }
@@ -667,12 +668,15 @@ impl Model {
     }
 
     /// The install that the question confirmed: never in a hidden session.
-    pub(super) fn kexec_init_start(&mut self) -> Option<Ask> {
+    pub(super) fn kexec_init_start(
+        &mut self,
+        args: nails_api::protocol::KexecInitArgs,
+    ) -> Option<Ask> {
         if self.context().hidden {
             return None;
         }
         match &mut self.tool {
-            Some(Tool::KexecInit(init)) => init.start(),
+            Some(Tool::KexecInit(init)) => init.start(args),
             _ => None,
         }
     }

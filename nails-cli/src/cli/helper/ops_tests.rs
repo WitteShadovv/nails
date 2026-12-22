@@ -325,6 +325,9 @@ fn a_helper_pkexec_started_refuses_every_kexec_operation() {
     for op in [
         Op::KexecPlan(nails_api::protocol::KexecArgs::default()),
         Op::KexecCancel,
+        Op::KexecInit(nails_api::protocol::KexecInitArgs {
+            source: "/etc/nixos#hidden".to_string(),
+        }),
     ] {
         let (exit, envelope) = result(engine.run(op, events()));
         assert_eq!(exit, ExitStatus::Unsupported, "{envelope}");
