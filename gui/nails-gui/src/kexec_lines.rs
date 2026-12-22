@@ -190,6 +190,10 @@ pub const REMEDIES: &[(&str, &str)] = &[
         "The volume's system could not be installed. See the text.",
     ),
     (
+        "init-jobs",
+        "The configuration runs a job on its own that set up cannot name or turn off. See the text.",
+    ),
+    (
         "init-link-taken",
         "Something is already at the volume's top under the name nails, which init makes its link. Keep the window's engine and nails-kexec in a folder of their own, such as <volume>/engine/, or move it aside, then install again.",
     ),
@@ -204,6 +208,10 @@ pub const REMEDIES: &[(&str, &str)] = &[
     (
         "init-option",
         "The configuration turns on something the volume's system may not have. See the text.",
+    ),
+    (
+        "init-password",
+        "A password for the volume's system was not taken. Choose one that opens no account of this computer and type it twice the same.",
     ),
     (
         "init-source",
