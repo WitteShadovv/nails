@@ -184,3 +184,20 @@ class SataStandbyTest(unittest.TestCase):
         )
         self.assertIn(f"ide-hd,bus=ahci.1,drive={flow.SATA_DECOY}", command)
         self.assertIn("ide_bus_exec_cmd", command)
+
+
+class UsbStopTest(unittest.TestCase):
+    """A USB standby cell traces SCSI commands and has no SATA decoy disk."""
+
+    def test_the_usb_cell_traces_scsi_and_adds_no_sata_disk(self) -> None:
+        raw = dict(RaidDiskTest.RAW, hidden_bus="usb-uas", hidden_disk="/h")
+        raw["standby"] = True
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "inputs.json"
+            path.write_text(json.dumps(raw), encoding="utf-8")
+            inputs = Inputs.load(path)
+        command = flow.start_command(
+            inputs, Path("/d"), Path("/v"), None, Path("/w/t"), hidden_disk=Path("/h")
+        )
+        self.assertIn("scsi_req_parsed", command)
+        self.assertNotIn(flow.SATA_DECOY, command)
