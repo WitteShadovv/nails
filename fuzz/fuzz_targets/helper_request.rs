@@ -143,6 +143,17 @@ fn shaped(op: &Op) -> bool {
                 && !release.contains('/')
                 && release.chars().all(|c| c.is_ascii_graphic())
         }),
+        Op::KexecInit(args) => args.source.rsplit_once('#').is_some_and(|(dir, name)| {
+            args.source.len() <= 1024
+                && dir.starts_with('/')
+                && !dir.chars().any(|c| c.is_control() || c == '#')
+                && !dir.split('/').any(|part| part == "..")
+                && !name.is_empty()
+                && !name.starts_with('-')
+                && name
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+        }),
         Op::DiscardApply(token)
         | Op::ActivateApply(token)
         | Op::DeactivateApply(token)

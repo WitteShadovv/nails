@@ -111,6 +111,9 @@ fn every_operation_round_trips_through_its_line() {
         }),
         Op::KexecApply(Token { token: token() }),
         Op::KexecCancel,
+        Op::KexecInit(KexecInitArgs {
+            source: "/etc/nixos#hidden".to_string(),
+        }),
     ];
     for (id, op) in ops.into_iter().enumerate() {
         let request = Request {
@@ -422,6 +425,9 @@ fn only_an_apply_carries_a_token() {
         Op::Emergency(EmergencyArgs::default()),
         Op::KexecPlan(KexecArgs::default()),
         Op::KexecCancel,
+        Op::KexecInit(KexecInitArgs {
+            source: "/etc/nixos#a".to_string(),
+        }),
     ] {
         assert_eq!(op.apply_token(), None, "{op:?}");
     }
@@ -574,4 +580,34 @@ fn a_kexec_plan_takes_only_a_kernel_release() {
         assert!(plan(refused).is_err(), "{refused:?} passed");
     }
     assert!(plan(&"6".repeat(255)).is_ok());
+}
+
+/// `init` takes `<absolute flake directory>#<name>` and nothing else.
+#[test]
+fn a_kexec_init_takes_only_an_absolute_flake_and_a_plain_name() {
+    let init = |source: &str| {
+        validate(&Op::KexecInit(KexecInitArgs {
+            source: source.to_string(),
+        }))
+    };
+    for ok in ["/etc/nixos#hidden", "/mnt/v/flake#host-1.x_y"] {
+        assert_eq!(init(ok), Ok(()), "{ok}");
+    }
+    let long = format!("/{}#a", "d".repeat(1024));
+    for refused in [
+        "",
+        "/etc/nixos",
+        "etc/nixos#a",
+        "-x#a",
+        "/etc/nixos#",
+        "/etc/nixos#-a",
+        "/etc/nixos#a b",
+        "/etc/nixos#a/b",
+        "/etc/../root#a",
+        "/etc/nix\nos#a",
+        "/a#b#c",
+        long.as_str(),
+    ] {
+        assert!(init(refused).is_err(), "{refused:?} passed");
+    }
 }
