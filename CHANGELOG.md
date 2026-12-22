@@ -32,7 +32,8 @@ of this changelog for that version becomes the release notes word for word, and
 - The operator guide's panic unit runs the RAM copy, `/run/overlay-runtime/control emergency
   --poweroff`, instead of the binary on the hidden volume, so it works when that volume hangs or is
   pulled out, and powers off from PID 1 (`FailureAction=poweroff-immediate`) when the copy is missing,
-  fails or hangs. Replace a panic unit made from an older guide.
+  fails or hangs (killed after 30 seconds). A second small unit keeps it loaded from boot, so a press
+  reads no unit file from the volume. Replace a panic unit made from an older guide.
 - The sleep guard is started again whenever it ends, with a watchdog. Each restart raises a desktop
   alert and a warning in `status`; a guard that keeps ending powers off.
 

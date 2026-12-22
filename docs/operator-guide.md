@@ -995,8 +995,10 @@ panic button. Two things decide how to wire it.
   watcher and sleep guard already run from there. A panic unit that runs
   `<hidden-root>/nails` reads the hidden volume at the moment it matters most:
   when that volume hangs, or its disk has been pulled out, the start hangs or
-  fails and nothing powers off. The emergency's hot path itself reads neither
-  the volume nor the configuration, so the RAM copy runs it in full.
+  fails and nothing powers off. The emergency's hot path reads neither the
+  configuration nor the state file. It starts `systemctl` from the session's
+  root to queue the power-off, which is usually in RAM already; where that
+  cannot start, it asks the kernel for the power-off directly.
 - **Never give the binary a passwordless `sudo` rule.** It is runnable by your
   account, and such a rule is a privilege escalation. Drive the panic switch
   through a root-owned systemd unit and a polkit rule scoped to that one unit,
@@ -1004,9 +1006,24 @@ panic button. Two things decide how to wire it.
   generation, or the upper's `/etc` on Debian and Ubuntu) so the decoy carries
   no unit and nothing that names the tool.
 
-The unit fails closed: where the RAM copy is not there, cannot start, fails or
-takes longer than its time limit, systemd itself powers off at once
-(`FailureAction=poweroff-immediate`), with no program read from any disk:
+The unit fails closed: where the RAM copy is not there, cannot start or fails,
+systemd itself powers off (`FailureAction=poweroff-immediate`), with no program
+read from any disk. A start that runs past its 30 seconds is killed at once
+(`TimeoutStartFailureMode=kill`; the emergency ignores the gentler SIGTERM on
+purpose) and fails the same way. `poweroff-immediate` makes PID 1 call
+`sync()` before it cuts the power: data still waiting for a volume that hangs
+holds it up until the kernel gives that device up, while a disk that was
+pulled out fails at once. A healthy press that is still running after the
+5-second stop limit is killed too and ends the same way, without the orderly
+shutdown, which is fine for a panic button.
+
+PID 1 reads a unit file only when something first names the unit. Nothing
+names `panic.service` until the key is pressed, so without help the first
+press, which is every real press, reads the unit file from the hidden root,
+on the volume: with the disk pulled out that read fails, the unit never loads,
+and `FailureAction` never fires. The small `panic-loaded` unit below starts
+at boot and names `panic.service` (`Before=`), so PID 1 loads it at boot and a
+press reads no unit file:
 
 ```nix
 # Root-owned one-shot emergency. Kill the hidden session, then power off to clear RAM.
@@ -1022,6 +1039,20 @@ systemd.services.panic = {
     # The RAM copy of the engine, on /run: never the file on the hidden volume.
     ExecStart = "/run/overlay-runtime/control emergency --poweroff";
     TimeoutStartSec = "30s";
+    # The emergency ignores SIGTERM: kill a start past its limit at once.
+    TimeoutStartFailureMode = "kill";
+    TimeoutStopSec = "5s";
+  };
+};
+
+# Keeps panic.service loaded in PID 1 from boot, so a press reads no unit file.
+systemd.services.panic-loaded = {
+  description = "Session teardown readiness";
+  wantedBy = [ "multi-user.target" ];
+  before = [ "panic.service" ];
+  serviceConfig = {
+    Type = "oneshot";
+    RemainAfterExit = true;
   };
 };
 
@@ -1048,10 +1079,12 @@ root-owned and not writable by any other account: the RAM copy is made from
 it, so a file another account can replace is the same escalation the
 passwordless-sudo warning is about.
 
-The unit file, `systemctl` and the program that reads the key are part of the
-hidden system and may still have to be read from the volume the first time;
-where the volume hangs and the key does nothing, hold the power button, which
-always powers off.
+Check after a boot of the hidden system that `systemctl list-units --all`
+lists `panic.service` (`systemctl status` or `show` would load it themselves
+and prove nothing). `systemctl` and the program that reads the key are part of
+the hidden system and come from RAM only where they were used before; where
+the volume hangs and the key does nothing, hold the power button, which always
+powers off.
 
 ---
 
