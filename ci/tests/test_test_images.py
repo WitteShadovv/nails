@@ -76,7 +76,10 @@ class PlanTest(unittest.TestCase):
             self.assertEqual(set(entry), {"family", "builder", "version", "title"})
             self.assertNotIn("/", entry["version"])
         nixos = self.known["nixos-gnome"]
-        self.assertEqual(nixos["builder"], "desktop-image-builders.nixos-gnome")
+        self.assertEqual(nixos["builder"], 'desktop-image-builders."nixos-gnome"')
+        ubuntu = self.known["ubuntu-24.04-gnome"]
+        quoted = 'desktop-image-builders."ubuntu-24.04-gnome"'
+        self.assertEqual(ubuntu["builder"], quoted)
 
     def test_main_prints_one_json_line(self) -> None:
         out = io.StringIO()

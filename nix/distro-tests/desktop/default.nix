@@ -2,7 +2,7 @@
 # KDE), which no upstream publishes. One
 # builder per file of images/:
 #
-#   nix run .#desktop-image-builders.<image> -- <out-dir> <asset-name>
+#   nix run .#desktop-image-builders."<image>" -- <out-dir> <asset-name>
 #
 # A cloud image ("kind": "cloud") starts from the distribution's cloud image,
 # pinned by hash, and installs the desktop from the package snapshot the file

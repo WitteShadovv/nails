@@ -158,7 +158,10 @@ EOF
 dnf_install() {
   # Fedora keeps no dated snapshots, but a release's own tree never changes
   # after the release: the image installs from it alone, without the updates
-  # repository, so every build gets the same packages.
+  # repository, so every build gets the same packages. The metalink of the
+  # release repository lists every mirror of that tree, so one mirror that is
+  # down costs a retry, not the build. dnf5 also reads repositories from
+  # /usr/share/dnf5/repos.d, so every other repository is turned off by name.
   rm -f /etc/yum.repos.d/*.repo
   python3 - "$image" >/etc/yum.repos.d/nails-release.repo <<'PY'
 import json
@@ -168,7 +171,7 @@ image = json.load(open(sys.argv[1]))
 for repo in image["packages"]["repos"]:
     print(f"[{repo['id']}]")
     print(f"name={repo['id']}")
-    print(f"baseurl={repo['baseurl']}")
+    print(f"metalink={repo['metalink']}")
     print("enabled=1")
     print("gpgcheck=1")
     print(f"gpgkey={repo['gpgkey']}")
@@ -177,7 +180,14 @@ for repo in image["packages"]["repos"]:
 PY
   cat /etc/yum.repos.d/nails-release.repo
 
-  local install=() exclude=() opts=(-y --setopt=retries=10 --setopt=timeout=120)
+  local install=() exclude=() repos=()
+  mapfile -t repos < <(python3 -c 'import json, sys
+for repo in json.load(open(sys.argv[1]))["packages"]["repos"]:
+    print(repo["id"])' "$image")
+  local opts=(-y --setopt=retries=10 --setopt=timeout=120 "--disablerepo=*")
+  for repo in "${repos[@]}"; do
+    opts+=("--enablerepo=$repo")
+  done
   mapfile -t install < <(get packages.install)
   mapfile -t exclude < <(get packages.exclude)
   for pattern in "${exclude[@]}"; do
