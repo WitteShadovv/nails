@@ -8,7 +8,7 @@
 //! hidden kernel's `modules.builtin` and `modules.dep`, as modprobe does,
 //! and `nails-init` loads every one before it builds the program.
 
-use crate::invalid;
+use crate::{invalid, refuse};
 use std::io;
 
 /// Each denied name with a provider, and the module that registers it at
@@ -42,9 +42,7 @@ pub enum Provider {
 fn module_name(path: &str) -> io::Result<String> {
     let file = path.rsplit('/').next().ok_or_else(|| invalid(path))?;
     let (stem, rest) = file.split_once(".ko").ok_or_else(|| invalid(path))?;
-    if stem.is_empty() || !["", ".xz", ".zst", ".gz"].contains(&rest) {
-        return Err(invalid(path));
-    }
+    refuse(stem.is_empty() || !["", ".xz", ".zst", ".gz"].contains(&rest), path)?;
     Ok(stem.replace('-', "_"))
 }
 

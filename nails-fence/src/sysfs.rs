@@ -5,7 +5,7 @@
 //! that fails is an error: nothing here turns an unreadable attribute into a
 //! default.
 
-use crate::invalid;
+use crate::{invalid, refuse};
 use std::fmt;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -40,9 +40,7 @@ impl DevNum {
     /// The kernel's 32-bit encoding (`new_encode_dev`), which device-mapper
     /// reads and writes: 12 bits of major, 20 of minor.
     pub fn encode(self) -> io::Result<u64> {
-        if self.major >= 1 << 12 || self.minor >= 1 << 20 {
-            return Err(invalid(self));
-        }
+        refuse(self.major >= 1 << 12 || self.minor >= 1 << 20, self)?;
         let (major, minor) = (u64::from(self.major), u64::from(self.minor));
         Ok((minor & 0xff) | (major << 8) | ((minor & !0xff) << 12))
     }

@@ -32,7 +32,7 @@
 //! disk's (invariant 9). It stays one word, since a second
 //! `module_blacklist=` would replace the first.
 
-use crate::invalid;
+use crate::{invalid, refuse};
 use std::io;
 
 /// The words every hidden kernel boots with, in this order.
@@ -82,9 +82,7 @@ pub fn check(actual: &str) -> io::Result<&'static str> {
     let mut words = actual.split_ascii_whitespace();
     let (head, last) = HIDDEN.rsplit_once(' ').ok_or_else(|| invalid(HIDDEN))?;
     for want in head.split(' ') {
-        if words.next() != Some(want) {
-            return Err(invalid(format!("a command line without {want}")));
-        }
+        refuse(words.next() != Some(want), format!("a command line without {want}"))?;
     }
     let end = words.next().and_then(|word| word.strip_prefix(last));
     let storage = STORAGE.into_iter().find(|storage| end == Some(*storage));

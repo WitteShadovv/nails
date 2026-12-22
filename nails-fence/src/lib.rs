@@ -76,3 +76,8 @@ use std::io;
 pub(crate) fn invalid(what: impl fmt::Display) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, format!("unexpected: {what}"))
 }
+
+/// The error of [`invalid`] when `bad`.
+pub(crate) fn refuse(bad: bool, what: impl fmt::Display) -> io::Result<()> {
+    if bad { Err(invalid(what)) } else { Ok(()) }
+}

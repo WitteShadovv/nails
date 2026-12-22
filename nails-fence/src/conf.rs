@@ -35,8 +35,8 @@
 //! error names a crypt line's text.
 
 use crate::dm::Secret;
-use crate::invalid;
 use crate::providers::PROVIDERS;
+use crate::{invalid, refuse};
 use std::io;
 
 /// The bytes of the range's start that `nails-init` compares.
@@ -121,9 +121,7 @@ pub struct Conf {
 /// buffer holds without moving.
 fn line(out: &mut Vec<u8>, key: &str, values: &[&[u8]]) -> io::Result<()> {
     let len = key.len() + values.iter().map(|value| value.len() + 1).sum::<usize>() + 1;
-    if out.len() + len > LIMIT {
-        return Err(invalid("a configuration over its size"));
-    }
+    refuse(out.len() + len > LIMIT, "a configuration over its size")?;
     out.extend_from_slice(key.as_bytes());
     for value in values {
         out.push(b' ');
@@ -199,9 +197,10 @@ fn crypt(value: &str) -> io::Result<Crypt> {
     };
     let words: Vec<&str> = params.split(' ').collect();
     let plain = params.bytes().all(|b| b == b' ' || (b.is_ascii_graphic() && b != b'\\'));
-    if !plain || words.contains(&"") || !words.get(4..).is_some_and(options) {
-        return Err(invalid("a crypt feature"));
-    }
+    refuse(
+        !plain || words.contains(&"") || !words.get(4..).is_some_and(options),
+        "a crypt feature",
+    )?;
     let (start, len) = (number(start)?, number(len)?);
     let params = Secret::new(params.as_bytes().to_vec());
     Ok(Crypt { start, len, params })
@@ -249,9 +248,10 @@ pub fn parse(bytes: &[u8]) -> io::Result<Conf> {
     let last = text.strip_suffix('\n').and_then(|body| body.rsplit_once('\n'));
     let (head, end) = last.ok_or_else(|| invalid("no end line"))?;
     let end = number(value(end, "end").ok_or_else(|| invalid("no end line"))?)?;
-    if usize::try_from(end).map_err(invalid)? != head.len() + 1 {
-        return Err(invalid("a length that does not match"));
-    }
+    refuse(
+        usize::try_from(end).map_err(invalid)? != head.len() + 1,
+        "a length that does not match",
+    )?;
     let mut lines = Lines(head.split('\n').peekable());
     (lines.one("nails.conf")? == "2").then_some(()).ok_or_else(|| invalid("an unknown version"))?;
     let session = unhex(lines.one("session")?, 16)?;
@@ -263,18 +263,17 @@ pub fn parse(bytes: &[u8]) -> io::Result<Conf> {
     let partition = u32::try_from(partition).map_err(invalid)?;
     let first = unhex(lines.one("match")?, MATCH)?;
     let crypt: Vec<Crypt> = lines.all("crypt").into_iter().map(crypt).collect::<io::Result<_>>()?;
-    if crypt.is_empty() || lines.one("fs")? != "ext4" {
-        return Err(invalid("no crypt layer or no ext4"));
-    }
+    refuse(crypt.is_empty() || lines.one("fs")? != "ext4", "no crypt layer or no ext4")?;
     let (init, hook) = (path(lines.one("init")?)?, path(lines.one("hook")?)?);
     let rtc_modules = lines.paths("rtcmodule")?;
     let (modules, providers) = (lines.paths("module")?, lines.paths("provider")?);
     let noproviders: Vec<String> = lines.all("noprovider").into_iter().map(String::from).collect();
     let nobind: Vec<String> = lines.all("nobind").into_iter().map(String::from).collect();
     let denied = |name: &String| PROVIDERS.iter().any(|(denied, _)| denied == name);
-    if !noproviders.iter().all(denied) || lines.0.next().is_some() {
-        return Err(invalid("an unknown noprovider or a line out of place"));
-    }
+    refuse(
+        !noproviders.iter().all(denied) || lines.0.next().is_some(),
+        "an unknown noprovider or a line out of place",
+    )?;
     Ok(Conf {
         session: session.try_into().map_err(|_| invalid("session"))?,
         rtc,
