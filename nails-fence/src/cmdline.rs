@@ -48,7 +48,7 @@ pub const HIDDEN: &str = "efi=noruntime erst_disable init_on_free=1 \
     sysctl.kernel.kexec_load_disabled=1 nohibernate raid=noautodetect luks=no fstab=no \
     systemd.gpt_auto=0 systemd.restore_state=0 pstore.backend=none panic=0 oops=panic \
     intel_iommu=on iommu.passthrough=0 iommu.strict=1 \
-    module_blacklist=nvidia,nvidia_drm,nvidia_modeset,nvidia_uvm,nouveau,\
+    module_blacklist=nvidia,nvidia_drm,nvidia_modeset,nvidia_uvm,nouveau,nova_core,nova_drm,\
     firmware_attributes_class,gsmi";
 
 /// The ends the constant's last word may have: both drivers kept from

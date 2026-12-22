@@ -418,8 +418,8 @@ each one's vendor and device, writes `none` to its `driver_override` before it
 loads any module, and writes `auto` to its `power/control`, so the unbound GPU
 may sleep. After its modules load, every listed function must still have no
 driver; otherwise the entry stops with a power-off. The command line keeps
-`nouveau`, `nvidia`, `nvidia_drm`, `nvidia_modeset` and `nvidia_uvm` from
-loading as well. Other functions on the GPU's slot, such as a USB-C
+`nouveau`, `nova_core`, `nova_drm`, `nvidia`, `nvidia_drm`, `nvidia_modeset`
+and `nvidia_uvm` from loading as well. Other functions on the GPU's slot, such as a USB-C
 controller, are not kept unbound. Whether the GPU stays quiet through a
 session has not been measured on a real laptop yet.
 
