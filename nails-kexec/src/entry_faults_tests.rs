@@ -217,6 +217,13 @@ const FAULTS: &[Row] = &[
         "unreadable",
         Some("an_entry_journal_that_does_not_read_or_write_refuses"),
     ),
+    (
+        "write_attempt(root.as_fd(), &key)?",
+        "the entry journal's write",
+        "ENOSPC",
+        "unreadable",
+        Some("an_entry_journal_on_a_full_filesystem_refuses"),
+    ),
 ];
 
 /// `enter`'s body up to the close.
@@ -570,4 +577,27 @@ fn a_logind_that_does_not_answer_refuses_before_the_close() {
     );
     let slow = tool(dir.path(), "slow", &script);
     assert_eq!(ready(&slow, Some(&systemctl)).expect_err("overrun").id, "shutdown-under-way");
+}
+
+/// A full filesystem, on a real kernel: a tmpfs of one page in a user and
+/// mount namespace.
+mod kernel_tests {
+    use super::*;
+    use nails_core::test_path;
+    use nails_core::test_support::{Rerun, ScratchTmpfs};
+
+    #[test]
+    fn an_entry_journal_on_a_full_filesystem_refuses() {
+        let _ = Rerun::new(test_path!(an_entry_journal_on_a_full_filesystem_refuses))
+            .in_user_mount_ns()
+            .run(|| {
+                let tmpfs = ScratchTmpfs::new("size=4k");
+                std::fs::write(tmpfs.path().join("filler"), [0u8; 4096]).expect("fill");
+                let root = File::open(tmpfs.path()).expect("the root");
+                let refusal = write_attempt(root.as_fd(), &key()).expect_err("ENOSPC");
+                assert_eq!(refusal.id, "unreadable");
+                let enospc = io::Error::from_raw_os_error(libc::ENOSPC).to_string();
+                assert!(refusal.text.contains(&enospc), "{refusal}");
+            });
+    }
 }
