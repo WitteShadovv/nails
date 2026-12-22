@@ -29,7 +29,7 @@
 //! made because an earlier one refused, both mean "not ready".
 
 use crate::activate::{self, read_opt, unreadable};
-use crate::{Cancel, Refusal, checks, firmware, journal, volume};
+use crate::{Cancel, Refusal, checks, firmware, header, journal, platform, volume};
 use nails_core::preflight::CheckResult;
 use nails_enter::{attached, clock, close, crashlog, gpu, initrd, iommu, kernel, load, stack};
 use nails_fence::sys;
@@ -239,6 +239,25 @@ pub fn remedy(id: &str) -> &'static str {
         "kexec-load" => "use a kernel this computer's Secure Boot and lockdown accept",
         "close-align" => "the disk's layout does not read: check the partition table",
         "tools" => "install systemd's busctl and systemctl",
+        "fapolicyd" => {
+            "turn fapolicyd off for good, restart, and unlock the volume only after that"
+        }
+        "log-audit" => "turn the audit daemon off, restart, and unlock the volume only after that",
+        "log-journal" => {
+            "make the journal volatile, restart, and unlock the volume only after that"
+        }
+        "log-syslog" => {
+            "turn the syslog daemon and its socket off, restart, and unlock the volume only after that"
+        }
+        "secret-store" => "remove the saved disk passphrase from the keyring",
+        "smartd-log" => "turn smartd's attribute log off, remove its files and restart",
+        "watch-mark" => "close the window or end the program that watches the volume's files",
+        "visible-header" => {
+            "accept the header in the volume's settings as the text says, or use a volume with no header on the disk"
+        }
+        "kernel-lockdown-lsm" => {
+            "install a kernel in the volume's system that starts the lockdown module"
+        }
         "signals" => "run the check from a terminal where it may handle its signals",
         "cancelled" => "the check was stopped by a signal: run it again",
         "shutdown-blockers" | "shutdown-under-way" => {
@@ -301,25 +320,36 @@ fn volume_checks(
     let root = File::from(kernel::open_root(root_dir).map_err(unreadable("the volume"))?);
     activate::check_drive(&sys, stack.disk, &root)?;
     report.ready("drive", "the disk's drive keeps no event log the settings do not accept");
+    let settings = volume::settings(rustix::fd::AsFd::as_fd(&root))?;
+    header::check(&sys, stack.disk, stack.range.partition, &settings, close::read_first)?;
+    report
+        .ready("header", "the volume's partition starts with no header the settings do not accept");
     attached::check(&sys, stack.disk)?;
     report.ready("storage-attached", "no other disk or stick is attached");
     iommu::check(&sys.root, &sys.dir(stack.disk).map_err(unreadable("the disk's devices"))?)?;
     report.ready("iommu-off", "the IOMMU guards the disk");
+    gpu::check(&sys.root)?;
+    activate::nvidia(&sys.root)?;
+    report.ready("display", "the display can start again warm");
     let lockdown = read_opt("/sys/kernel/security/lockdown")?;
     let locked = kernel::lockdown_on(lockdown.as_deref(), activate::securityfs())?;
     let (k, start, view) = activate::pick(&root, locked, None, activate::running_kernel)?;
-    report.ready("kernel", &format!("kernel {} with its init {start}", k.release));
+    activate::clone_lockdown(rustix::fd::AsFd::as_fd(&root), &k, &start, locked)?;
+    report.ready("kernel", &format!("kernel {} with its init {start}", k.release.escape_debug()));
     activate::check_hook(rustix::fd::AsFd::as_fd(&root), init, kernel::hook_of(&start))?;
     report.ready("kernel-hook", "the volume's start program and power-off hook match");
-    let found =
+    let clock = activate::clock_for(&start, activate::decoy_clock)?;
+    let mut found =
         activate::resolve(view.as_ref().unwrap_or(&root), &sys, &k, &stack.layers, stack.disk)?;
     drop(view);
     report.ready("modules", &format!("{} modules found", found.files.len()));
+    if let Some(line) = clock {
+        found.files.push((activate::CLOCK_FILE.into(), line.into_bytes()));
+    }
     let ram_disk = initrd::first(init, &found.files).map_err(unreadable("the RAM disk"))?;
-    let cmdline = nails_fence::cmdline::compose(
-        &activate::read("/proc/cmdline")?,
-        activate::storage(&crate::words::module_names(&found.modules)),
-    );
+    let decoy = activate::read("/proc/cmdline")?;
+    let modules = crate::words::module_names(&found.modules);
+    let cmdline = nails_fence::cmdline::compose(&decoy, activate::storage(&modules), &start);
     // The trial load changes the kernel's state: only on a clean report so
     // far, as `activate` reaches it only past every check before it. A
     // refused `kexec-loaded` or `kexec-limit` would otherwise free an image
@@ -330,9 +360,17 @@ fn volume_checks(
     close::check_alignment(&sys, stack.disk, stack.range.start)?;
     report.ready("close-align", "the volume's range lies on whole blocks");
     journal_checks(report, &root, &k.release)?;
+    platform::check_posture(
+        rustix::fd::AsFd::as_fd(&root),
+        Path::new("/sys/class/rtc/rtc0/wakealarm"),
+    )?;
+    report.ready("platform", "the volume's system holds nothing the session's posture cannot stop");
+    if activate::update_waiting(rustix::fd::AsFd::as_fd(&root))? {
+        report.warn("update", activate::UPDATE_NOTE);
+    }
     let listed: Vec<String> = found.rtc.iter().chain(&found.modules).cloned().collect();
     let dropped =
-        crate::words::dropped(&cmdline, &listed).map_err(unreadable("the modprobe settings"))?;
+        crate::words::dropped(&decoy, &listed).map_err(unreadable("the modprobe settings"))?;
     if dropped.is_empty() {
         report.ready("start-settings", "every start setting carries over");
     } else {
@@ -363,21 +401,17 @@ pub fn trial(
 fn journal_checks(report: &mut Report, root: &File, entered: &str) -> Result<(), Refusal> {
     let (past, skipped) =
         journal::read(rustix::fd::AsFd::as_fd(root)).map_err(unreadable("the entry journal"))?;
-    if let Some(line) = journal::about_skipped(skipped) {
-        report.warn("journal", &line);
-    }
-    match journal::about_last(&past) {
-        Some(line) => report.warn("journal", &line),
-        None => report.ready("journal", "the entry journal reads"),
-    }
     let key = journal::Key {
         running: activate::read("/proc/sys/kernel/osrelease")?,
         entered: entered.to_string(),
         firmware: read_opt("/sys/class/dmi/id/bios_version")?.unwrap_or_default(),
     };
-    if !journal::known(&past, &key) {
-        report.warn("journal", journal::TRIAL);
+    // The lines `activate` says before its question, as notes.
+    let notices = crate::report::notices(rustix::fd::AsFd::as_fd(root), &past, skipped, &key)?;
+    if notices.is_empty() {
+        report.ready("journal", "the entry journal reads");
     }
+    notices.iter().for_each(|line| report.warn("journal", line));
     let flags = rustix::fs::fstatvfs(root).map_err(|e| unreadable("the volume")(e.into()))?.f_flag;
     if read_only(flags) {
         return Err(Refusal::new(
@@ -437,6 +471,15 @@ pub fn run(origin: &Path, arg0: &OsStr) -> Report {
         Ok(refused) => refused.iter().for_each(|refusal| report.refused(refusal)),
         Err(refusal) => report.refused(&refusal),
     }
+    // The window before the entry, judged as `activate` judges it with the
+    // kexec facts.
+    match crate::pre_entry::target(&volume.root, volume.dev).and_then(crate::pre_entry::check) {
+        Ok(refused) if refused.is_empty() => {
+            report.ready("pre-entry", "nothing that runs now would record the entry");
+        }
+        Ok(refused) => refused.iter().for_each(|refusal| report.refused(refusal)),
+        Err(refusal) => report.refused(&refusal),
+    }
     let read = clock::read(Path::new(clock::RTC)).map_err(|e| activate::clock_unread(&e));
     report.step("clock", "the hardware clock reads", read);
     match firmware::check(Path::new("/sys")) {
@@ -445,7 +488,6 @@ pub fn run(origin: &Path, arg0: &OsStr) -> Report {
         Err(refusal) => report.refused(&refusal),
     }
     crashes(&mut report);
-    report.step("display", "the display can start again warm", gpu::check(Path::new("/sys")));
     let Some(init) = init else {
         report.skipped("stack, disk and kernel", "init-missing");
         return report;
