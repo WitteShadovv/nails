@@ -113,6 +113,7 @@ fn entry(warnings: Vec<String>) -> Entry {
             },
         ],
         warnings,
+        setup_failure: None,
     }
 }
 

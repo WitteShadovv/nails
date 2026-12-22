@@ -607,6 +607,7 @@ fn status_reports_the_last_activation_duration() {
         last_activation: Some(nails_core::LastActivation {
             duration_ms: 92_000,
             finished_at: fixed_instant(),
+            setup_failure: None,
         }),
         ..StateFile::default()
     };

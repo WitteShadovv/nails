@@ -146,6 +146,11 @@ pub struct LastActivation {
     pub duration_ms: u64,
     /// When the activation committed to Active.
     pub finished_at: Timestamp,
+    /// Why the hidden NixOS system's setup script (`activate`) failed during
+    /// that activation, where it did. The session started regardless, as
+    /// `nixos-enter` tolerates it, so `nails status` shows it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub setup_failure: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

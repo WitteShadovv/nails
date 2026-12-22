@@ -34,6 +34,8 @@ struct BuildHost {
     fstab: String,
     kept: Cell<bool>,
     activated: Cell<bool>,
+    /// Why the setup script fails, where it does.
+    setup_failure: Option<String>,
 }
 
 impl BuildHost {
@@ -43,6 +45,7 @@ impl BuildHost {
             fstab,
             kept: Cell::new(false),
             activated: Cell::new(false),
+            setup_failure: None,
         }
     }
 }
@@ -114,11 +117,11 @@ impl EntryHost for BuildHost {
     }
     /// What the activation writes into the root upper: the link to the
     /// toplevel's etc and the fstab read through it.
-    fn activate_hidden_system(&self, root: &Path, system: &Path) -> Result<()> {
+    fn activate_hidden_system(&self, root: &Path, system: &Path) -> Result<Option<String>> {
         self.activated.set(true);
         std::os::unix::fs::symlink(system.join("etc"), root.join("etc/static")).unwrap();
         std::fs::write(root.join("etc/fstab"), &self.fstab).unwrap();
-        Ok(())
+        Ok(self.setup_failure.clone())
     }
     fn kernel_settings(&self) -> Vec<KernelSetting> {
         self.host.kernel_settings()
@@ -203,9 +206,47 @@ fn a_build_whose_fstab_the_policy_accepts_is_activated() {
         let entry = entry::prepare(&paths, &inputs, &host).expect("the entry");
         assert!(host.kept.get() && host.activated.get());
         assert_eq!(entry.plan.hidden.system.as_deref(), Some(Path::new(SYSTEM)));
+        assert_eq!(entry.setup_failure, None);
+        assert!(
+            !entry.warnings.iter().any(|w| w.contains("setup script")),
+            "{:?}",
+            entry.warnings
+        );
         assert!(
             std::fs::symlink_metadata(Layout::new(hidden).upper().join("etc/static")).is_ok(),
             "the activation wrote into the root upper"
+        );
+        entry::rollback(&paths);
+    });
+}
+
+#[test]
+fn a_failed_setup_script_is_a_warning_the_entry_keeps() {
+    let _ = Rerun::new(test_path!(
+        a_failed_setup_script_is_a_warning_the_entry_keeps
+    ))
+    .in_user_mount_ns()
+    .run(|| {
+        let world = World::new();
+        let hidden = world.hidden_path();
+        let builder = NixOSBuilder::new(hidden.join("nixos"));
+        let mut inputs = world.inputs();
+        inputs.nixos = true;
+        inputs.builder = Some(&builder);
+        let mut host = BuildHost::new("/dev/vda2 / ext4 defaults 0 1\n".to_string());
+        host.setup_failure = Some("exited with status 4, last saying: boom".to_string());
+        let paths = world.paths();
+        let entry = entry::prepare(&paths, &inputs, &host).expect("the entry goes on");
+        assert_eq!(
+            entry.setup_failure.as_deref(),
+            Some("exited with status 4, last saying: boom")
+        );
+        assert!(
+            entry.warnings.iter().any(|w| w.starts_with(
+                "the hidden system's setup script (activate) failed: exited with status 4"
+            )),
+            "{:?}",
+            entry.warnings
         );
         entry::rollback(&paths);
     });
