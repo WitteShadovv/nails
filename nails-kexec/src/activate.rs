@@ -603,6 +603,18 @@ fn write_attempt(root: rustix::fd::BorrowedFd<'_>, key: &journal::Key) -> Result
     })
 }
 
+/// Ask `question` and read one answer; whether it takes the offer
+/// ([`journal::accepts`]). No answer refuses, with the volume still open.
+fn ask(question: &str) -> Result<bool, Refusal> {
+    say(question);
+    let mut answer = String::new();
+    match io::stdin().read_line(&mut answer) {
+        Ok(0) => Err(Refusal::new("not-confirmed", "no answer; the volume is still open")),
+        Ok(_) => Ok(journal::accepts(&answer)),
+        Err(e) => Err(Refusal::new("not-confirmed", format!("no answer: {e}"))),
+    }
+}
+
 /// The refusal of a step after the close, which failed with an error.
 fn closed(what: &'static str) -> impl Fn(io::Error) -> Refusal {
     move |e| {
@@ -761,7 +773,33 @@ fn enter(origin: &Path, wanted: Option<&str>) -> Result<Ended, Refusal> {
     gpu::check(&sys.root)?;
     let lockdown = read_opt("/sys/kernel/security/lockdown")?;
     let locked = kernel::lockdown_on(lockdown.as_deref(), securityfs())?;
-    let (k, start, view) = pick(&root, locked, wanted, running_kernel)?;
+    let (past, skipped) = journal::read(root.as_fd()).map_err(unreadable("the entry journal"))?;
+    journal::about_skipped(skipped).iter().for_each(|line| say(line));
+    let (mut k, mut start, mut view) = pick(&root, locked, wanted, running_kernel)?;
+    // When the newest start with the picked kernel did not finish, the
+    // newest other kernel that arrived is offered once, unless one was asked
+    // for, and only when it can boot here: a volume that no longer holds it,
+    // or a Nix profile with one kernel, refuses it, and then there is no
+    // offer and the picked kernel stays. In lockdown only the running
+    // release can boot, so there is nothing to offer.
+    let failed = journal::failed(&past, &k.release);
+    let offered = match journal::offer(&past, &k.release) {
+        Some(release) if wanted.is_none() && !locked => {
+            match pick(&root, locked, Some(&release), running_kernel) {
+                Ok(other) => Some((release, other)),
+                Err(_) => None,
+            }
+        }
+        _ => None,
+    };
+    let told = failed || offered.is_some();
+    if let Some((release, other)) = offered {
+        if ask(&journal::offer_question(&k.release, &release))? {
+            (k, start, view) = other;
+        }
+    } else if failed {
+        say(&journal::about_picked(&k.release));
+    }
     let hook = kernel::hook_of(&start);
     check_hook(root.as_fd(), &init, hook)?;
     let found = resolve(view.as_ref().unwrap_or(&root), &sys, &k, &stack.layers, stack.disk)?;
@@ -787,15 +825,16 @@ fn enter(origin: &Path, wanted: Option<&str>) -> Result<Ended, Refusal> {
         .find(|(dev, _)| *dev == stack.disk);
     let node = Path::new("/dev")
         .join(node.ok_or_else(|| Refusal::new("unreadable", "the disk has no name"))?.1);
-    let (past, skipped) = journal::read(root.as_fd()).map_err(unreadable("the entry journal"))?;
-    journal::about_skipped(skipped).iter().for_each(|line| say(line));
     let key = journal::Key {
         running: read("/proc/sys/kernel/osrelease")?,
         entered: k.release.clone(),
         firmware: read_opt("/sys/class/dmi/id/bios_version")?.unwrap_or_default(),
     };
-    journal::about_last(&past).iter().for_each(|line| say(line));
-    if !journal::known(&past, &key) {
+    // The picked kernel's own sentence or offer already said it.
+    if !told {
+        journal::about_last(&past).iter().for_each(|line| say(line));
+    }
+    if !journal::seen(&past, &key) {
         say(journal::TRIAL);
     }
     // The clock's modules load first on lines of their own; their modprobe

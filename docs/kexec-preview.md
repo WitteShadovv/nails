@@ -352,10 +352,16 @@ and the session adds one:
   session. When none comes within ten minutes, it appends `no-arrival` and
   powers off. A user who waits at the login screen that long is powered off
   too.
-- Before its confirmation, the next `activate` says when the last entry did
-  not arrive or left no record, and names the `--kernel` of the last entry
-  that did. On a key no earlier entry arrived with, it announces a trial:
-  wait, the session powers off by itself; never hold the power button.
+- Before its confirmation, the next `activate` judges the kernel it would
+  boot by that kernel's own newest entry. When that one did not arrive, it
+  says so and, without `--kernel` and outside lockdown, offers once the newest
+  other kernel that arrived (`[Y/n]`, Enter takes it), but only when that
+  kernel can boot from the volume. A Nix profile boots its one kernel, and a
+  removed kernel cannot boot, so there is no offer then. Otherwise it says when
+  the last entry did not arrive. On a key with no entry at all it announces a
+  trial: wait, the computer turns off by itself within about ten minutes; do
+  not hold the power button before that. A kernel that hangs before the
+  session starts never turns off by itself.
 - `status` shows the last entry, and whether a kernel is loaded.
 
 Every name of the journal is looked up inside the volume's root, so no link
