@@ -10,7 +10,8 @@ pub use crate::checks::{CLOCK_SLACK, clock_unread, formed};
 use crate::finish::{self, Ended, Machine};
 use crate::words::{self, SYSCTL_DIRS, SYSTEM_CONF_DIRS};
 use crate::{
-    Cancel, Refusal, firmware, guard, header, journal, platform, pre_entry, report, volume,
+    Cancel, Refusal, firmware, guard, header, journal, network, platform, pre_entry, report,
+    settings, volume,
 };
 use nails_enter::guard::Seen;
 use nails_enter::modules::{self, Found, Index};
@@ -557,7 +558,7 @@ pub(crate) fn check_drive(
         .map_err(|e| refused(format!("the drive did not answer: {e}")))?;
     let found = drive::parse_identify(&page)
         .ok_or_else(|| refused("the drive's answer does not read".into()))?;
-    let accepted = drive::accepted(&header::without_accept(&volume::settings(root.as_fd())?))?;
+    let accepted = settings::read(&volume::settings(root.as_fd())?)?.serials;
     drive::check(Some(&found), &accepted)?;
     Ok(nobind)
 }
@@ -932,9 +933,11 @@ fn enter(origin: &Path, wanted: Option<&str>) -> Result<Ended, Refusal> {
     stack::refresh(&stack::keyring_layers(&sys, table, volume.dev)?, refresh_keyring)?;
     let stack = stack::read(&sys, table, volume.dev)?;
     let root = File::from(kernel::open_root(&volume.root).map_err(unreadable("the volume"))?);
+    let text = volume::settings(root.as_fd())?;
+    // Read whole on every disk, so a line this version does not read refuses.
+    let settings = settings::read(&text)?;
     let mut nobind = check_drive(&sys, stack.disk, &root)?;
-    let settings = volume::settings(root.as_fd())?;
-    header::check(&sys, stack.disk, stack.range.partition, &settings, close::read_first)?;
+    header::check(&sys, stack.disk, stack.range.partition, &text, close::read_first)?;
     attached::check(&sys, stack.disk)?;
     iommu::check(&sys.root, &sys.dir(stack.disk).map_err(unreadable("the disk's devices"))?)?;
     gpu::check(&sys.root)?;
@@ -943,6 +946,9 @@ fn enter(origin: &Path, wanted: Option<&str>) -> Result<Ended, Refusal> {
     let locked = kernel::lockdown_on(lockdown.as_deref(), securityfs())?;
     let (k, start, view) = pick(&root, locked, wanted, running_kernel)?;
     clone_lockdown(root.as_fd(), &k, &start, locked)?;
+    if settings.network != settings::Network::None {
+        network::fits(settings.network, network::marker_of(root.as_fd(), &start)?.as_deref())?;
+    }
     let hook = kernel::hook_of(&start);
     check_hook(root.as_fd(), &init, hook)?;
     let clock = clock_for(&start, decoy_clock)?;

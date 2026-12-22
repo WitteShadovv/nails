@@ -1,14 +1,16 @@
 # The check `nails-kexec init` runs (nails-kexec/src/init-check.nix), on
-# real configurations extended with the module the way init extends them:
+# real configurations extended with the modules the way init extends them:
 # a plain configuration passes, and one that undoes each setting at every
-# priority a configuration can use is named row by row. Evaluation only.
+# priority a configuration can use is named row by row, with the network
+# mode off and on. Evaluation only.
 { pkgs }:
 let
   inherit (pkgs) lib;
   check = import ../../nails-kexec/src/init-check.nix;
   module = ../../nails-kexec/src/hidden-module.nix;
+  torModule = ../../nails-kexec/src/tor-module.nix;
   eval =
-    extra:
+    network: extra:
     (import (pkgs.path + "/nixos/lib/eval-config.nix") {
       system = null;
       modules = [
@@ -30,7 +32,13 @@ let
         extra
       ];
     }).extendModules
-      { modules = [ module ]; };
+      {
+        modules = [
+          module
+          torModule
+          { nails.network = network; }
+        ];
+      };
   cases = {
     # mkForce and mkVMOverride lose to the module.
     plain = {
@@ -106,8 +114,96 @@ let
       };
       expected = "boot.loader.broken.enable\nend\n";
     };
+    # The network mode: on, a plain configuration passes; the configuration
+    # cannot turn it off or on against the settings.
+    tor-plain = {
+      network = "tor";
+      config = {
+        networking.firewall.enable = true;
+        services.resolved.enable = true;
+      };
+      expected = "end\n";
+    };
+    tor-off = {
+      network = "tor";
+      config.nails.network = lib.mkOverride 0 "none";
+      expected = "nails.network\nend\n";
+    };
+    tor-on = {
+      config.nails.network = lib.mkForce "tor";
+      expected = "nails.network\nend\n";
+    };
+    tor-undone = {
+      network = "tor";
+      config = {
+        networking = {
+          firewall.enable = lib.mkOverride 0 true;
+          nftables.enable = lib.mkOverride 0 true;
+        };
+        environment.etc."resolv.conf".text = lib.mkOverride 0 "nameserver 10.0.2.3\n";
+        services = {
+          resolved.enable = lib.mkOverride 0 true;
+          ferm.config = lib.mkOverride 0 "";
+          tor.settings = {
+            SOCKSPort = lib.mkOverride 0 [ 9050 ];
+            TransPort = lib.mkOverride 0 [
+              {
+                addr = "0.0.0.0";
+                port = 9040;
+              }
+            ];
+            DNSPort = lib.mkOverride 0 [ ];
+          };
+        };
+        systemd.services.ferm = {
+          serviceConfig = {
+            ExecStart = lib.mkOverride 0 "/bin/true";
+            ExecStopPost = "/bin/true";
+          };
+          unitConfig.FailureAction = lib.mkOverride 0 "none";
+        };
+      };
+      expected = lib.concatMapStrings (row: row + "\n") [
+        "environment.etc.resolv.conf"
+        "networking.firewall.enable"
+        "networking.nftables.enable"
+        "services.ferm"
+        "services.resolved.enable"
+        "services.tor.settings.DNSPort"
+        "services.tor.settings.SOCKSPort"
+        "services.tor.settings.TransPort"
+        "systemd.services.ferm.serviceConfig.ExecStart"
+        "systemd.services.ferm.serviceConfig.ExecStop"
+        "systemd.services.ferm.unitConfig.FailureAction"
+        "end"
+      ];
+    };
+    tor-stop = {
+      network = "tor";
+      config.systemd.services.ferm.serviceConfig.ExecStop = lib.mkOverride 0 "/bin/true";
+      expected = "systemd.services.ferm.serviceConfig.ExecStop\nend\n";
+    };
+    tor-gone = {
+      network = "tor";
+      config = {
+        services.ferm.enable = lib.mkOverride 0 false;
+        services.tor.enable = lib.mkOverride 0 false;
+      };
+      expected = lib.concatMapStrings (row: row + "\n") [
+        "services.ferm"
+        "services.tor"
+        "systemd.services.ferm.serviceConfig.ExecStart"
+        "end"
+      ];
+    };
   };
-  wrong = lib.filterAttrs (_: case: check (eval case.config) != case.expected) cases;
+  answer =
+    case:
+    let
+      network = case.network or "none";
+    in
+    check (eval network case.config) { inherit network; };
+  wrong = lib.filterAttrs (_: case: answer case != case.expected) cases;
 in
 pkgs.runCommandLocal "kexec-init-check" { } ''
   wrong='${lib.concatStringsSep " " (builtins.attrNames wrong)}'

@@ -8,7 +8,8 @@
 //! the drive over seconds after the decoy shut down, and for how long. The
 //! entry onto such a drive goes on only when the volume's settings accept
 //! that record for this very drive, by its serial number: a line
-//! `accept-drive-log <serial>` in the settings file. Another drive, or none
+//! `accept-drive-log <serial>` in the settings file (read by nails-kexec's
+//! `settings`). Another drive, or none
 //! accepted, refuses. A drive without the log, and a disk that is no NVMe
 //! drive, enter.
 //!
@@ -86,25 +87,6 @@ pub fn controller(sys: &Sysfs, disk: DevNum) -> io::Result<Option<(PathBuf, DevN
         .ok_or_else(|| io::Error::other("a controller name"))?;
     let dev = Sysfs::dev_in(&controller)?;
     Ok(Some((Path::new("/dev").join(name), dev)))
-}
-
-/// The serial numbers whose drive-log record the settings `text` accept.
-/// Blank lines and `#` lines are skipped; any other line refuses.
-pub fn accepted(text: &str) -> Result<Vec<String>, Refusal> {
-    let mut serials = Vec::new();
-    for line in
-        text.lines().map(str::trim).filter(|line| !line.is_empty() && !line.starts_with('#'))
-    {
-        match line.split_ascii_whitespace().collect::<Vec<_>>().as_slice() {
-            ["accept-drive-log", serial] => serials.push((*serial).to_string()),
-            _ => {
-                let text =
-                    format!("the volume's settings hold a line this version does not read: {line}");
-                return Err(Refusal::new("settings-line", text));
-            }
-        }
-    }
-    Ok(serials)
 }
 
 /// Refuse a drive that keeps the event log unless `accepted` names its

@@ -1,0 +1,69 @@
+// SPDX-FileCopyrightText: 2025-2026 WitteShadovv
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! The volume's settings file ([`nails_enter::drive::SETTINGS`]), one
+//! setting per line; blank lines and `#` lines are skipped, and any other
+//! line refuses, so an older version never ignores a setting it does not
+//! read:
+//!
+//! - `accept-drive-log <serial>`: the drive with that serial number may keep
+//!   its persistent event log ([`nails_enter::drive`]);
+//! - `network tor`: the volume's system runs the network mode its module
+//!   ([`crate::init_nixos::TOR_MODULE`]) sets up. `init` builds the system
+//!   with it, and `activate` refuses a system built without it.
+
+use crate::Refusal;
+
+/// The network mode the settings ask for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Network {
+    /// The configuration's own network.
+    #[default]
+    None,
+    /// Every connection through a local tor, behind its packet filter.
+    Tor,
+}
+
+impl Network {
+    /// The mode's name, as the module's option and its marker spell it.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::None => "none",
+            Self::Tor => "tor",
+        }
+    }
+}
+
+/// What the settings file says.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Settings {
+    /// The serial numbers whose drive-log record is accepted.
+    pub serials: Vec<String>,
+    /// The network mode.
+    pub network: Network,
+}
+
+/// The settings `text` holds.
+pub fn read(text: &str) -> Result<Settings, Refusal> {
+    let mut settings = Settings::default();
+    for line in
+        text.lines().map(str::trim).filter(|line| !line.is_empty() && !line.starts_with('#'))
+    {
+        match line.split_ascii_whitespace().collect::<Vec<_>>().as_slice() {
+            ["accept-drive-log", serial] => settings.serials.push((*serial).to_string()),
+            ["network", "tor"] => settings.network = Network::Tor,
+            // Read by `header::check` from the whole text.
+            [crate::header::ACCEPT] => {}
+            _ => {
+                let text =
+                    format!("the volume's settings hold a line this version does not read: {line}");
+                return Err(Refusal::new("settings-line", text));
+            }
+        }
+    }
+    Ok(settings)
+}
+
+#[cfg(test)]
+#[path = "settings_tests.rs"]
+mod tests;

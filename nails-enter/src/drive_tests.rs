@@ -53,16 +53,6 @@ fn only_a_logging_drive_not_accepted_by_its_serial_refuses() {
     assert_eq!(other.id, "drive-log");
 }
 
-#[test]
-fn the_settings_accept_by_serial_and_refuse_any_other_line() {
-    let text = "# settings\n\naccept-drive-log S1\n  accept-drive-log S2  \n";
-    assert_eq!(accepted(text).expect("read"), ["S1", "S2"]);
-    assert_eq!(accepted("").expect("read"), Vec::<String>::new());
-    for bad in ["accept-drive-log", "accept-drive-log S1 S2", "accept-drive-logs S1", "yes"] {
-        assert_eq!(accepted(bad).expect_err(bad).id, "settings-line");
-    }
-}
-
 /// A sysfs tree with an NVMe namespace on its controller, one shared
 /// through a subsystem, and a virtio disk.
 fn sysfs() -> (tempfile::TempDir, Sysfs) {

@@ -12,12 +12,15 @@
 //!    from the flake directory (always as a `path:` input, so no other tool
 //!    reads the directory) and adds the module the volume's system needs
 //!    ([`MODULE`]): no boot loader, no initrd, no file system or swap but
-//!    the volume's root, the power-off hook;
+//!    the volume's root, the power-off hook; and the network mode's module
+//!    ([`TOR_MODULE`]), set by `settings.nix` to the mode the volume's
+//!    settings ask for ([`crate::settings`]);
 //! 2. the evaluation lists the settings that differ from the module's
 //!    ([`CHECK`]): every boot loader the configuration knows, the initrd,
 //!    the etc overlay and nixos-init on, the file systems other than the
 //!    volume's root alone, a swap, a specialisation, a boot loader program,
-//!    the hook or the timers' mask changed. Any one refuses;
+//!    the hook or the timers' mask changed, a network mode other than the
+//!    settings', and with the mode on every setting it makes. Any one refuses;
 //! 3. the build, into the volume's own store, with the profile set
 //!    (`nix/var/nix/profiles/system`, the layout `nixos-install` makes);
 //! 4. this program, `nails-init` and the links a first boot needs.
@@ -32,6 +35,7 @@
 
 use crate::Refusal;
 use crate::activate::say;
+use crate::settings::{self, Network};
 use nails_enter::kernel::PROFILE;
 use std::ffi::OsString;
 use std::io;
@@ -43,6 +47,13 @@ pub const MODULE: &str = include_str!("hidden-module.nix");
 
 /// The check of the evaluated configuration, beside the wrapper flake.
 pub const CHECK: &str = include_str!("init-check.nix");
+
+/// The network mode's module, imported always and inert unless the
+/// settings turn it on, and the packet filter's rules it loads.
+pub const TOR_MODULE: &str = include_str!("tor-module.nix");
+
+/// The packet filter's rules [`TOR_MODULE`] reads beside itself.
+pub const TOR_FERM: &str = include_str!("tor-ferm.conf");
 
 /// The wrapper flake, with `@DIR@` and `@NAME@` to fill in.
 pub const FLAKE: &str = include_str!("init-flake.nix");
@@ -105,6 +116,12 @@ impl Source {
 /// The wrapper flake's text for `source`.
 pub fn flake(source: &Source) -> String {
     FLAKE.replace("@DIR@", &source.dir.to_string_lossy()).replace("@NAME@", &source.name)
+}
+
+/// The `settings.nix` beside the wrapper flake: what the volume's settings
+/// ask of the system, which the flake sets and the check compares.
+pub fn settings_nix(network: Network) -> String {
+    format!("{{ network = \"{}\"; }}\n", network.name())
 }
 
 /// The check's output: the settings that are on, one per line, and a last
@@ -240,14 +257,22 @@ fn install_failed(e: io::Error) -> Refusal {
     Refusal::new("init-install", format!("cannot install the programs: {e}"))
 }
 
-/// Write the wrapper flake and its module, drop an earlier run's lock, and
-/// make Nix's directories.
-pub fn write_wrapper(root: &Path, source: &Source, nix: &Nix) -> Result<(), Refusal> {
+/// Write the wrapper flake, its modules (the network mode's set to
+/// `network`), drop an earlier run's lock, and make Nix's directories.
+pub fn write_wrapper(
+    root: &Path,
+    source: &Source,
+    nix: &Nix,
+    network: Network,
+) -> Result<(), Refusal> {
     let write = write_failed;
     let wrapper = root.join(WRAPPER);
     std::fs::create_dir_all(&wrapper).map_err(write)?;
     std::fs::write(wrapper.join("flake.nix"), flake(source)).map_err(write)?;
     std::fs::write(wrapper.join("module.nix"), MODULE).map_err(write)?;
+    std::fs::write(wrapper.join("tor-module.nix"), TOR_MODULE).map_err(write)?;
+    std::fs::write(wrapper.join("tor-ferm.conf"), TOR_FERM).map_err(write)?;
+    std::fs::write(wrapper.join("settings.nix"), settings_nix(network)).map_err(write)?;
     std::fs::write(wrapper.join("check.nix"), CHECK).map_err(write)?;
     // The lock of an earlier run pins the configuration as it was then. The
     // check writes a new one, which the build then reads: both see the same.
@@ -566,7 +591,11 @@ fn init_on(root: &Path, origin: &Path, source: &Source, sys: &System) -> Result<
     if !has_store(root)? {
         enough(start)?;
     }
-    write_wrapper(root, source, &nix)?;
+    let dir = nails_enter::kernel::open_root(root).map_err(|e| {
+        Refusal::new("settings-unreadable", format!("cannot read the volume's settings: {e}"))
+    })?;
+    let network = settings::read(&crate::volume::settings(rustix::fd::AsFd::as_fd(&dir))?)?.network;
+    write_wrapper(root, source, &nix, network)?;
     say("1/3 Checking the configuration");
     let check = nix.command(&nix.eval_args(), path.clone());
     let listed =
