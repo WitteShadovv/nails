@@ -248,3 +248,61 @@ fn no_rules_directory_a_taken_unit_or_an_unread_alarm_refuses() {
     std::fs::write(alarm.path().join("wakealarm"), "").unwrap();
     assert!(check_posture(fd.as_fd(), &alarm.path().join("wakealarm")).is_ok());
 }
+
+/// A NixOS volume as init installs it: no /etc, the system profile an
+/// absolute link into the store, holding `rules` in its udev directory.
+fn nixos_volume(rules: &[&str]) -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    let udev = dir.path().join("nix/store/abc-system/etc/udev/rules.d");
+    std::fs::create_dir_all(&udev).unwrap();
+    for rule in rules {
+        std::fs::write(udev.join(rule), "").unwrap();
+    }
+    let profiles = dir.path().join("nix/var/nix/profiles");
+    std::fs::create_dir_all(&profiles).unwrap();
+    std::os::unix::fs::symlink("/nix/store/abc-system", profiles.join("system")).unwrap();
+    dir
+}
+
+#[test]
+fn a_nixos_volume_that_never_booted_is_read_in_its_profile() {
+    let none = std::path::Path::new("/nonexistent/wakealarm");
+    let volume = nixos_volume(&["99-systemd.rules"]);
+    let fd = File::open(volume.path()).unwrap();
+    assert!(check_posture(fd.as_fd(), none).is_ok());
+    let volume = nixos_volume(&["85-tlp.rules"]);
+    let fd = File::open(volume.path()).unwrap();
+    let refused = check_posture(fd.as_fd(), none).unwrap_err();
+    assert!(refused.text.contains("85-tlp.rules"), "{}", refused.text);
+    assert!(refused.text.contains("services.tlp.enable = false"), "{}", refused.text);
+}
+
+#[test]
+fn a_rebuild_that_turns_tlp_on_is_refused_though_the_last_boots_etc_is_clean() {
+    let volume = nixos_volume(&["85-tlp.rules"]);
+    std::fs::create_dir_all(volume.path().join("etc/udev/rules.d")).unwrap();
+    let fd = File::open(volume.path()).unwrap();
+    let none = std::path::Path::new("/nonexistent/wakealarm");
+    assert!(check_posture(fd.as_fd(), none).is_err());
+}
+
+#[test]
+fn a_mask_name_in_system_control_refuses_and_another_name_passes() {
+    let none = std::path::Path::new("/nonexistent/wakealarm");
+    for (name, refused) in
+        [("tlp.service", true), ("tuned.service.d", true), ("other.service", false)]
+    {
+        let volume = udev_volume("usr/lib/udev/rules.d", "60-block.rules");
+        let control = volume.path().join("etc/systemd/system.control");
+        std::fs::create_dir_all(&control).unwrap();
+        std::fs::write(control.join(name), "").unwrap();
+        let fd = File::open(volume.path()).unwrap();
+        assert_eq!(check_posture(fd.as_fd(), none).is_err(), refused, "{name}");
+    }
+    // A system.control that cannot be read refuses.
+    let volume = udev_volume("usr/lib/udev/rules.d", "60-block.rules");
+    std::fs::create_dir_all(volume.path().join("etc/systemd")).unwrap();
+    std::fs::write(volume.path().join("etc/systemd/system.control"), "").unwrap();
+    let fd = File::open(volume.path()).unwrap();
+    assert!(check_posture(fd.as_fd(), none).unwrap_err().text.contains("cannot read"));
+}
