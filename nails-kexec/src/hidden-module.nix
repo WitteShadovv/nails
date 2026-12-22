@@ -18,8 +18,8 @@
 # refuses unless every boot loader the configuration knows, the initrd, the
 # etc overlay and nixos-init are off, the file systems are this root alone,
 # there is no swap and no specialisation, the boot loader program is the
-# default, and the hook, the timers' mask, the udev rule and UPower's
-# critical action and levels are as set here.
+# default, and the hook, the timers' mask and UPower's critical action and
+# levels are as set here.
 #
 # The marker: where dconf is on (GNOME), the desktop and the lock screen show
 # a striped pattern in the colour `desktop.colour` names, the login screen a
@@ -281,16 +281,9 @@ in
     # sub-drivers or uas) gets the stop (SYNCHRONIZE CACHE, then START STOP
     # UNIT). The match is sd disks alone. The fence keeps every other disk
     # read-only, and a stop writes no block.
-    #
-    # The fence's revocation: at every block device's add and remove, udev
-    # runs nails-kexec refence and waits for it, which keeps open only the
-    # disks `unfence` opened that are still there with the same identity
-    # (and their partitions), and powers off when it cannot. udevd holds a
-    # later event for the same device until this one's programs finished.
     services = {
       udev.extraRules = ''
         ACTION=="add", SUBSYSTEM=="scsi_disk", SUBSYSTEMS=="usb", ATTR{manage_shutdown}="1"
-        ACTION=="add|remove", SUBSYSTEM=="block", RUN+="/usr/local/sbin/nails-kexec refence"
       '';
 
       # Where the configuration runs UPower: at a critical battery the system

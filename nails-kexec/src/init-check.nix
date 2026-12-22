@@ -97,10 +97,6 @@ let
         || "${config.systemd.shutdown.nails-power-off}" != "/usr/local/sbin/nails-init";
       "systemd.user.units.timers.target" = config.systemd.user.units."timers.target".enable;
       "users.users.<name>.hashedPasswordFile" = !(builtins.all ownPassword accounts);
-      # The fence's revocation (hidden-module.nix): a configuration that
-      # replaced the rules with its own lost it.
-      "services.udev.extraRules" =
-        !lib.hasInfix ''RUN+="/usr/local/sbin/nails-kexec refence"'' config.services.udev.extraRules;
       "services.upower" =
         let
           up = config.services.upower;

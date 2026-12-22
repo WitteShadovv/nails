@@ -479,6 +479,10 @@ pub const REMEDIES: &[(&str, &str)] = &[
         "not-session",
         "This works only in the session that Enter by Restart started, whose root is the volume.",
     ),
+    (
+        "media-revoke",
+        "The session cannot close a disk again once it is unplugged, so no disk opens. Restart into the volume's system with a nails-init that writes the revocation.",
+    ),
 ];
 
 /// The remedy of the refusal `id`, when the window knows it.

@@ -112,6 +112,20 @@ fn golden() -> BTreeMap<String, String> {
     for (dir, text) in drop_ins {
         files.insert(format!("{dir}/zz-nails.conf"), text.to_string());
     }
+    files.insert(
+        "udev/rules.d/90-nails-refence.rules".to_string(),
+        "SUBSYSTEM==\"block\", TAG+=\"systemd\", \
+         ENV{SYSTEMD_WANTS}+=\"nails-refence@%k.service\"\n"
+            .to_string(),
+    );
+    files.insert(
+        format!("{control}/nails-refence@.service"),
+        "[Unit]\nDefaultDependencies=no\nBindsTo=dev-%i.device\nAfter=dev-%i.device\n\
+         FailureAction=poweroff-force\n[Service]\nType=oneshot\nRemainAfterExit=yes\n\
+         ExecStart=/usr/local/sbin/nails-kexec refence\n\
+         ExecStop=/usr/local/sbin/nails-kexec refence\n"
+            .to_string(),
+    );
     files
 }
 
