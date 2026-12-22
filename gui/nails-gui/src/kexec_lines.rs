@@ -447,6 +447,38 @@ pub const REMEDIES: &[(&str, &str)] = &[
         "watch-mark",
         "A program watches the volume's files. Close the window or end the program, then try again.",
     ),
+    (
+        "media-changed",
+        "The disk on that number is not the one listed. Use Look Again, then open it from the new list.",
+    ),
+    (
+        "media-entry",
+        "This disk was present when the session started, so it never opens to the session. Use a disk plugged in after the start.",
+    ),
+    (
+        "media-fence",
+        "The session's fence did not change, so the disk stays closed. See the text; if it says the power-off returned, switch the computer off by hand now.",
+    ),
+    (
+        "media-identity",
+        "That is no disk identity. Use Look Again and open a disk from the list.",
+    ),
+    (
+        "media-partition",
+        "That is a partition. Open its whole disk instead.",
+    ),
+    (
+        "media-unreadable",
+        "The session's disks could not be read. See the text.",
+    ),
+    (
+        "no-diskseq",
+        "This kernel numbers no disk, so no disk can be told from another. Removable media need Linux 5.15 or later in the volume's system.",
+    ),
+    (
+        "not-session",
+        "This works only in the session that Enter by Restart started, whose root is the volume.",
+    ),
 ];
 
 /// The remedy of the refusal `id`, when the window knows it.

@@ -100,10 +100,15 @@ fn only_exit_code_zero_passes() {
 
 /// A remedy names only controls the page has: the window's Emergency
 /// control does not show on the decoy, and the unload's button is
-/// "Unload and Power Off". Every "Use <Control>" counts, not the first only.
+/// "Unload and Power Off". Removable Media's refusals name its Look Again.
+/// Every "Use <Control>" counts, not the first only.
 #[test]
 fn every_remedy_names_only_controls_that_exist() {
-    let named = [crate::text::KEXEC_CANCEL_CONFIRM, crate::text::KEXEC_CHECK];
+    let named = [
+        crate::text::KEXEC_CANCEL_CONFIRM,
+        crate::text::KEXEC_CHECK,
+        crate::text::SESSION_MEDIA_AGAIN,
+    ];
     let exists = |control: &str| named.iter().any(|label| control.starts_with(label));
     for (id, remedy) in REMEDIES {
         assert!(!remedy.contains("Emergency"), "{id}: {remedy}");
