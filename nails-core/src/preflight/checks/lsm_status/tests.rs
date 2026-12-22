@@ -1065,7 +1065,10 @@ fn a_store_link_warns_instead_of_failing() {
 
 #[test]
 fn a_store_link_warns_through_the_check() {
-    // NixOS with nixos-selinux, enforcing the targeted policy.
+    // NixOS with nixos-selinux: its module writes /etc/selinux/config through
+    // environment.etc (a link into the store, through /etc/static), with
+    // SELINUXTYPE=targeted by default, Fedora's targeted policy unmodified.
+    // That host passes the policy check and only warns about the link.
     let fs = MockFilesystem::new();
     fs.mock_set_file_content(host_facts::LSM_LIST, SELINUX_LSMS);
     fs.mock_set_file_content("/proc/self/mounts", SELINUX_MOUNTS);
