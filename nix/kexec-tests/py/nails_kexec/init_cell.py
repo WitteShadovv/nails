@@ -6,9 +6,9 @@ Two boots of the decoy, each under a window over every writable drive:
 1. The setup. In the decoy's own boot (``decoy-up``, not judged) the test
    unlocks the volume, makes an empty ext4 on it, mounts it, puts nails-kexec
    and nails-init on it and copies the operator's flake directory to
-   ``/etc/nixos``, as an operator does. It also writes the volume's Nix
-   settings, which name the binary cache of the host's expected system as the
-   only substituter. Then ``setup``: ``init /etc/nixos#host``, which must end
+   ``/etc/nixos``, as an operator does. It also copies the host's expected
+   system into the volume's store, from a binary cache on the decoy. Then
+   ``setup``: ``init /etc/nixos#host``, which must end
    ``done`` with the host's expected system. Then ``idle``: the decoy left
    alone as long as ``setup`` took. What ``setup`` wrote outside the hidden
    data area, by file and metadata class, must be no more than ``idle`` wrote
@@ -99,17 +99,6 @@ class Init:
         )
 
 
-def settings(cache: str) -> str:
-    """The volume's Nix settings: the cache as the only substituter, its
-    paths unsigned, and every path taken from it, also one Nix would rather
-    build locally."""
-    return (
-        f"substituters = file://{cache}\n"
-        "require-sigs = false\n"
-        "always-allow-substitutes = true\n"
-    )
-
-
 def done_line(output: str) -> str | None:
     """The system ``init`` named on its last ``done:`` line."""
     found = None
@@ -159,11 +148,17 @@ def _prepare(machine: Any, layout: Any, init: Init) -> None:
         f"mount /dev/mapper/volume {mnt}",
         # The volume is smaller than init's free-space floor for a first
         # build (nails-kexec's ``init_nixos::FLOOR``; unit tests cover it).
-        # A volume that holds a store is not held to the floor.
-        f"mkdir -p {mnt}/usr/local/sbin {mnt}/{CONF} {mnt}/nix/store",
+        # The copy below gives it a store, and such a volume is not held to
+        # the floor.
+        f"mkdir -p {mnt}/usr/local/sbin {mnt}/{CONF}",
         f"install -m 0755 {init.kexec} {mnt}/usr/local/sbin/nails-kexec",
         f"install -m 0755 {init.nails_init} {mnt}/usr/local/sbin/nails-init",
-        f"printf %s {shlex.quote(settings(init.cache))} > {mnt}/{CONF}/nix.conf",
+        # init writes the volume's Nix settings itself, over any that are
+        # there, so no substituter can be named to it. The host's expected
+        # system is put into the volume's store instead: init has nothing to
+        # build or fetch, and must still name exactly this system.
+        "nix --extra-experimental-features nix-command copy --no-check-sigs "
+        f"--from file://{init.cache} --to 'local?root={mnt}' {init.expected}",
         f"rm -rf {OPERATOR}",
         f"cp -r --no-preserve=mode {init.operator} {OPERATOR}",
         # The harness's own tools the setup runs around init, run once

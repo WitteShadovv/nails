@@ -1,14 +1,14 @@
-# The init cell: the real `nails-kexec init` as root in the decoy, on an
-# volume with an empty store, from an operator's flake directory (init-operator.nix), then
-# one session of the system it installed.
+# The init cell: the real `nails-kexec init` as root in the decoy, on a
+# volume whose store holds the expected system, from an operator's flake
+# directory (init-operator.nix), then one session of the system it installed.
 #
 # The decoy carries the operator's flake, the harness's nixpkgs it names,
 # nails-kexec, nails-init and a binary cache of the system the host expects
 # init to build: the configuration extended with hidden-module.nix, which is
-# what init's wrapper flake evaluates. The cell gives Nix that cache as its
-# only substituter through the volume's own Nix settings directory, so the
-# guest builds nothing and needs no network, and init must name exactly the
-# host's system. py/nails_kexec/init_cell.py runs it.
+# what init's wrapper flake evaluates. The cell copies that system from the
+# cache into the volume's store before init runs, so the guest builds nothing
+# and needs no network, and init must name exactly
+# the host's system. py/nails_kexec/init_cell.py runs it.
 {
   pkgs,
   nixpkgs,
