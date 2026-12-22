@@ -61,10 +61,11 @@ const CORES: &[Core] = &[
     // path's size then, with the session's posture, plus about 5%.
     // Raised to 1,300 for the clone path (#312), the hook's verbs (#359),
     // the profile reading (#332, #337) and nomount (#338).
+    // 1,310 for the /run/keys relabel request of an SELinux copy (#329).
     Core {
         name: "nails-init",
         dependencies: &["libc", "nails-fence", "nails-tripwire", "rustix"],
-        budget: 1_300,
+        budget: 1_310,
     },
     // The session's tripwire, a process of its own that nails-init's binary
     // starts: its own crate and budget, so nails-init's number stays the
