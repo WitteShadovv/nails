@@ -18,7 +18,11 @@
 //!   2. the kept checks of the decoy, the kexec facts and where it runs
 //!      ([`checks`]): in the computer's first process namespace, and in a
 //!      systemd scope that does not stop when the operator's shell ends;
-//!      then a first reading of the hardware clock, which must read;
+//!      and the window before the entry judged by what runs now
+//!      ([`pre_entry`]): no journal, syslog or audit daemon that keeps a
+//!      log on a disk, no inotify or fanotify mark on the volume's file
+//!      system, no fapolicyd, no smartd attribute log, no saved passphrase
+//!      in a user's keyring; then a first reading of the hardware clock, which must read;
 //!   3. the decoy kernel's crash stores muted;
 //!   4. the volume's crypt stack and its range on the disk, the drive's
 //!      event log (refused unless accepted for that drive) and a LUKS or
@@ -34,7 +38,8 @@
 //!   7. a trial load of the kernel, and every other refusal it can know, while
 //!      the volume is still open; the start settings it will not carry are
 //!      listed, the operator confirms, and logind is asked once more whether
-//!      anything stands in the way of the reboot;
+//!      anything stands in the way of the reboot, the attached disks and
+//!      the marks on the volume's file system are judged again;
 //!   8. the close: flush, unmount, the crypt layers removed, the range's first
 //!      bytes read past the cache; logind asked a last time; then the
 //!      configuration, with the keys and the hardware clock's second
@@ -88,6 +93,7 @@ pub mod journal;
 pub mod kconfig;
 pub mod platform;
 pub mod power;
+pub mod pre_entry;
 pub mod report;
 pub mod selinux;
 pub mod stub;
