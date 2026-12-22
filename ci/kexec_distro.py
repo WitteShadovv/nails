@@ -212,8 +212,9 @@ POSTURE_TMPFS = (
     "/var/lib/systemd/backlight /var/lib/systemd/rfkill "
     "/var/lib/power-profiles-daemon /var/lib/upower"
 )
-#: What the power-off hook says when it cleared a wake alarm the session
-#: set (nails-init's ``hook::ALARM_CLEARED``).
+#: What the power-off hook writes to the kernel's log, which reaches the
+#: serial console, when it cleared a wake alarm the session set
+#: (nails-init's ``hook::ALARM_CLEARED``).
 ALARM_CLEARED = "nails-init: wake alarm cleared"
 
 OVMF = Path("/usr/share/OVMF")
