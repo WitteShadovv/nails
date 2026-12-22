@@ -417,6 +417,7 @@ impl Fake {
             crypt_only: Box::new(Ok),
             drive: Box::new(|_, _| Ok(())),
             isolate: mark,
+            signals: Box::new(|| Ok(Stop::default())),
             path: Some(OsString::from(format!(
                 "{}:{}",
                 self.bin.display(),
@@ -888,4 +889,20 @@ fn install_replaces_no_file_at_a_link_of_the_system() {
         assert_eq!(refusal.id, "init-install", "{name}");
         assert_eq!(std::fs::read(root.join(name)).unwrap(), b"mine", "{name}");
     }
+}
+
+#[test]
+fn a_signal_stops_init_with_nix_before_anything_is_installed() {
+    let f = fake("end\\n", true);
+    let mut sys = f.system();
+    sys.signals = Box::new(|| {
+        let stop = Stop::default();
+        stop.set();
+        Ok(stop)
+    });
+    assert_eq!(f.run_on(&sys).unwrap_err().id, "cancelled");
+    assert!(!f.root.join(SBIN).exists());
+    let mut sys = f.system();
+    sys.signals = Box::new(|| Err(io::Error::other("no handler")));
+    assert_eq!(f.run_on(&sys).unwrap_err().id, "signals");
 }
