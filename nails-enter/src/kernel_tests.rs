@@ -621,7 +621,7 @@ fn an_arch_volume_boots_the_image_its_release_names() {
         &[(ARCH, ARCH_HEADER), (lts, lts_header)],
     );
     for etc in ["etc/mkinitcpio.conf", "etc/mkinitcpio.d", "etc/dracut.conf"] {
-        assert!(!dir.path().join(etc).exists());
+        assert!(!nails_teardown::nomount::exists(&dir.path().join(etc)));
     }
     let (kernel, init) = started_by(dir.path(), None).expect("the kernel");
     assert_eq!((kernel.release.as_str(), init.as_str()), (ARCH, FHS_INIT));
