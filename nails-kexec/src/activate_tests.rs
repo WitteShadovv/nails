@@ -1211,7 +1211,7 @@ fn the_listing_names_the_decoys_dropped_words() {
     let source = include_str!("activate.rs");
     let enter = source.find("fn enter(").expect("enter");
     let at = |call: &str| enter + source[enter..].find(call).expect(call);
-    assert!(at("let decoy = read(\"/proc/cmdline\")?;") < at("confirm(&decoy, &listed)?;"));
+    assert!(at("let decoy = read(\"/proc/cmdline\")?;") < at("confirm(&decoy, &listed, update)?;"));
     let decoy = "quiet mitigations=off nvme_core.io_timeout=30 i8042.debug=1";
     let hidden =
         nails_fence::cmdline::compose(decoy, ",nvme,vmd", nails_fence::cmdline::PROFILE_INIT);
