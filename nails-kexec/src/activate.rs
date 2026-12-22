@@ -358,15 +358,22 @@ pub(crate) fn ready(busctl: &Path, systemctl: Option<&Path>) -> Result<(), Refus
 /// The decoy kernel's crash stores muted, and its crash reporters stopped
 /// or refused.
 fn mute_crashes() -> Result<(), Refusal> {
-    let facts = crashlog::mute(Path::new("/sys"), Path::new("/proc")).map_err(|e| {
+    mute_stores(Path::new("/sys"), Path::new("/proc"))?;
+    let systemctl = tools::find(None, "systemctl")
+        .ok_or_else(|| Refusal::new("crash-reporter", "no systemctl"))?;
+    reporters(&systemctl, "/proc/sys/kernel/dmesg_restrict", true).map(drop)
+}
+
+/// The crash stores below the sysfs and procfs `sys` and `proc` muted, and
+/// the facts read back judged.
+fn mute_stores(sys: &Path, proc: &Path) -> Result<(), Refusal> {
+    let facts = crashlog::mute(sys, proc).map_err(|e| {
         Refusal::new("crash-collector", format!("the crash store did not take the mute: {e}"))
     })?;
     if let Some(note) = crashlog::judge(&facts)? {
         say(note);
     }
-    let systemctl = tools::find(None, "systemctl")
-        .ok_or_else(|| Refusal::new("crash-reporter", "no systemctl"))?;
-    reporters(&systemctl, "/proc/sys/kernel/dmesg_restrict", true).map(drop)
+    Ok(())
 }
 
 /// The crash reporters, by `systemctl`: apport refuses, kerneloops refuses
@@ -442,6 +449,12 @@ fn refresh_keyring(name: &str) -> io::Result<bool> {
     let input = io::stdin().as_fd().try_clone_to_owned()?;
     let (mut command, terminal) = refresh_command(&cryptsetup, name, input);
     nails_teardown::noatime::spawn_without_access_times(&mut command);
+    refreshed(&mut command, terminal)
+}
+
+/// Whether the refresh `command` succeeded; one that failed without a
+/// `terminal` to ask on is an error.
+fn refreshed(command: &mut std::process::Command, terminal: bool) -> io::Result<bool> {
     if command.status()?.success() {
         return Ok(true);
     }
@@ -1046,3 +1059,7 @@ fn enter(origin: &Path, wanted: Option<&str>) -> Result<Ended, Refusal> {
 #[cfg(test)]
 #[path = "activate_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "entry_faults_tests.rs"]
+mod entry_faults_tests;
