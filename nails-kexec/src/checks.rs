@@ -631,7 +631,8 @@ pub fn formed(before: u64, elapsed: Duration, now: io::Result<u64>) -> Result<u6
     if behind {
         let text = format!(
             "the hardware clock moved from {before} to {now} in {} s: it stands, runs slow or was \
-             set back",
+             set back. If the clock setting changed between UTC and local time since this \
+             computer started, restart it once, then try again",
             elapsed.as_secs()
         );
         return Err(Refusal::new("clock", text));

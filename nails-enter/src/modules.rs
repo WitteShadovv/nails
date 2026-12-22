@@ -297,7 +297,11 @@ impl Index {
         let (mut seen, mut out) = (BTreeSet::new(), Vec::new());
         for (name, required) in needs {
             self.need(name, *required, &mut seen, &mut out).map_err(|e| {
-                let text = format!("the kernel to boot has no module for {e}");
+                let text = format!(
+                    "the kernel to boot has no module for {e}; install the distribution's \
+                     extra kernel modules for that kernel (on Ubuntu the package \
+                     linux-modules-extra-<kernel version>), then try again"
+                );
                 Refusal::new("module-missing", text)
             })?;
         }

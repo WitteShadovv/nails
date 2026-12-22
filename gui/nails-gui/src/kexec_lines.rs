@@ -71,7 +71,7 @@ pub const REMEDIES: &[(&str, &str)] = &[
     ),
     (
         "clock",
-        "The hardware clock did not read or did not move as expected. Make sure nothing holds /dev/rtc0 and that no clock sync runs, then try again.",
+        "The hardware clock did not read or did not move as expected. Make sure nothing holds /dev/rtc0 and that no clock sync runs, then try again. If the clock setting changed between UTC and local time, restart the computer once first.",
     ),
     (
         "clone-busy",
@@ -316,7 +316,7 @@ pub const REMEDIES: &[(&str, &str)] = &[
     ),
     (
         "module-missing",
-        "A module the entry needs is missing from the volume's kernel. See the text.",
+        "A module the entry needs is missing from the volume's kernel. Install the distribution's extra kernel modules for that kernel (on Ubuntu linux-modules-extra-<kernel version>), then try again.",
     ),
     (
         "module-name",

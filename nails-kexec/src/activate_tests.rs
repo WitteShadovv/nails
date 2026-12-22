@@ -725,6 +725,7 @@ fn the_formed_reading_must_have_moved_with_the_time_since_the_first() {
         let refused = formed(1000, secs(elapsed), Ok(now)).expect_err("behind");
         assert_eq!(refused.id, "clock", "{elapsed} {now}");
         assert!(refused.text.contains(&format!("in {elapsed} s")), "{refused}");
+        assert!(refused.text.contains("restart it once"), "{refused}");
     }
     // No overflow at the ends of the range.
     assert_eq!(formed(u64::MAX, secs(u64::MAX), Ok(u64::MAX)).expect_err("behind").id, "clock");

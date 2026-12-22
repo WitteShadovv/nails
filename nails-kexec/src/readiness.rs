@@ -233,7 +233,11 @@ pub fn remedy(id: &str) -> &'static str {
             "install the kernel and its modules the text names into the volume's system"
         }
         "kernel-hook" => "run `init` again so the volume holds copies of this start program",
-        "kernel-storage" | "disk-driver" | "module-missing" | "module-name" | "vmd" => {
+        "module-missing" => {
+            "install the distribution's extra kernel modules for that kernel (on Ubuntu \
+             linux-modules-extra-<kernel version>), then check again"
+        }
+        "kernel-storage" | "disk-driver" | "module-name" | "vmd" => {
             "build the volume's kernel with the drivers the text names as modules"
         }
         "kexec-load" => "use a kernel this computer's Secure Boot and lockdown accept",
