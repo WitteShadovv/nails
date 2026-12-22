@@ -44,6 +44,10 @@ pub enum Line {
         /// Its remedy, from the line after it.
         remedy: Option<String>,
     },
+    /// A line that says this computer must be switched off by hand now: the
+    /// program's power-off did not happen, or the running kernel may hold
+    /// the volume's keys.
+    SwitchOff(String),
     /// Any other line, as printed.
     Note(String),
 }
@@ -59,7 +63,7 @@ pub fn passed(code: Option<i32>) -> bool {
 pub const REMEDIES: &[(&str, &str)] = &[
     (
         "cancel",
-        "Nothing was loaded or no loaded kernel could be read. If an entry stopped halfway, use Emergency.",
+        "See the text. If it says the power-off did not happen, switch this computer off by hand now with its power button. If it cannot tell whether a kernel is loaded, power off with the power button or with sudo <volume>/nails-kexec emergency in a terminal.",
     ),
     (
         "cancelled",
@@ -111,7 +115,7 @@ pub const REMEDIES: &[(&str, &str)] = &[
     ),
     (
         "deactivate",
-        "The power-off through systemd did not start. Use Emergency.",
+        "The power-off through systemd did not start. Switch this computer off by hand with its power button.",
     ),
     (
         "disk-driver",
@@ -143,7 +147,7 @@ pub const REMEDIES: &[(&str, &str)] = &[
     ),
     (
         "end",
-        "A step after the close failed. The volume is closed: mount it again to try again.",
+        "See the text. If it says the running kernel may hold the volume's keys, or that the power-off did not happen, switch this computer off by hand now with its power button. Otherwise the volume is closed: mount it again to try again.",
     ),
     (
         "firmware-log",
@@ -248,7 +252,7 @@ pub const REMEDIES: &[(&str, &str)] = &[
     ("kexec-load", "The kernel did not load. See the text."),
     (
         "kexec-loaded",
-        "A kernel is already loaded. Use Cancel Loaded Kernel, which powers off.",
+        "A kernel an earlier entry left loaded may hold the volume's keys. Use Unload and Power Off, which powers this computer off.",
     ),
     (
         "kexec-target",
@@ -403,6 +407,19 @@ fn check_parts(line: &str) -> Option<(&str, bool, &str)> {
         .map(|message| (name, false, message))
 }
 
+/// Whether `line` says the keys may be in memory or the power-off did not
+/// happen: then the only safe step is to switch the computer off by hand.
+#[must_use]
+pub fn says_switch_off(line: &str) -> bool {
+    line.contains("the power-off did not happen") || line.contains("may hold the volume's keys")
+}
+
+/// Whether any of `lines` says so ([`says_switch_off`]).
+#[must_use]
+pub fn switch_off(lines: &[String]) -> bool {
+    lines.iter().any(|line| says_switch_off(line))
+}
+
 /// Read `lines`, in order. A kept check takes the line after it as its
 /// remedy when that line is no line of another shape.
 #[must_use]
@@ -427,6 +444,10 @@ pub fn read(lines: &[String]) -> Vec<Line> {
                 },
                 None => Line::Unknown(line.clone()),
             });
+            continue;
+        }
+        if says_switch_off(line) {
+            out.push(Line::SwitchOff(line.clone()));
             continue;
         }
         if let Some(Line::Check {

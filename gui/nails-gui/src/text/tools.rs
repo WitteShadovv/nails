@@ -625,8 +625,10 @@ pub const KEXEC_ROW: &str = "Check this computer, then shut it down and start th
      system (preview).";
 /// What its page says.
 pub const KEXEC_WHAT: &str = "Runs nails-kexec activate from the volume. Check runs every check \
-     up to the question and stops there. Enter asks the same question the command asks, then \
-     closes the volume and shuts this system down.";
+     up to the question and stops there; like the command, it mutes this system's crash stores, \
+     stops a crash reporter (abrt) where one runs, and refreshes crypt layers that open by \
+     token. Enter asks the same question the command asks, then closes the volume and shuts \
+     this system down.";
 /// The action that runs the checks alone.
 pub const KEXEC_CHECK: &str = "Check";
 /// The action that runs the checks and asks.
@@ -694,3 +696,18 @@ pub const KEXEC_CANCEL_WHAT: &str = "A kernel an earlier entry left loaded may h
 pub const KEXEC_CANCEL_CONFIRM: &str = "Unload and Power Off";
 /// While it runs.
 pub const KEXEC_CANCELLING: &str = "Unloading and powering off";
+
+/// An Unload found no kernel loaded.
+pub const KEXEC_NOTHING_LOADED: &str = "No kernel was loaded";
+/// What that means.
+pub const KEXEC_NOTHING_LOADED_WHAT: &str = "Nothing was unloaded and this computer stays on. \
+     The volume is still open.";
+/// The keys may be in memory, or a power-off did not happen.
+pub const KEXEC_SWITCH_OFF: &str = "Switch This Computer Off Now";
+/// What to do.
+pub const KEXEC_SWITCH_OFF_WHAT: &str = "Hold the power button until this computer is off. The \
+     running kernel may hold the volume's keys, and its power-off did not happen.";
+/// The word of a line that says to switch off by hand.
+pub const SWITCH_OFF_WORD: &str = "Switch off";
+/// An answer that carried neither a result nor a reason.
+pub const NO_RESULT: &str = "The helper gave no result.";
