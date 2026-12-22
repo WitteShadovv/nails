@@ -297,17 +297,18 @@ impl Index {
         let (mut seen, mut out) = (BTreeSet::new(), Vec::new());
         for (name, required) in needs {
             self.need(name, *required, &mut seen, &mut out).map_err(|e| {
-                let text = format!(
-                    "the kernel to boot has no module for {e}; install the distribution's \
-                     extra kernel modules for that kernel (on Ubuntu the package \
-                     linux-modules-extra-<kernel version>), then try again"
-                );
+                let text = format!("the kernel to boot has no module for {e}; {EXTRA_MODULES}");
                 Refusal::new("module-missing", text)
             })?;
         }
         Ok(out)
     }
 }
+
+/// The remedy of a kernel without a module the entry needs: some
+/// distributions ship the rarer modules in a package of their own.
+const EXTRA_MODULES: &str =
+    "install the distribution's extra kernel modules package for that kernel, then try again";
 
 /// Drivers that are never modules. `modules.builtin` lists only the
 /// built-in drivers of tristate options, so a driver whose option is a
