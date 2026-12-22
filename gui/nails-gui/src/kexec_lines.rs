@@ -254,6 +254,10 @@ pub const REMEDIES: &[(&str, &str)] = &[
         "No kernel was found on the volume. Set the volume up again.",
     ),
     (
+        "kernel-pci-stub",
+        "The volume's kernel would let a late NVIDIA device get a driver. Use a kernel that builds pci-stub in. See the text.",
+    ),
+    (
         "kernel-release",
         "The kernel release asked for is not on the volume, or there is more than one to choose from. Name one that is there.",
     ),
