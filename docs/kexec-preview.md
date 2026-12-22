@@ -433,16 +433,38 @@ the NVIDIA GPU or its firmware is set to discrete graphics; set the firmware to
 hybrid or integrated graphics. The check reads the connector state the kernel
 reports, so it cannot tell an open lid from a shut one.
 
-The hidden system never drives an NVIDIA GPU. `activate` lists every NVIDIA
+The hidden system drives no NVIDIA PCI function. `activate` lists every NVIDIA
 display function, and the NVIDIA audio function on the same slot, in the
 configuration the same way as another NVMe drive (below): `nails-init` checks
 each one's vendor and device, writes `none` to its `driver_override` before it
 loads any module, and writes `auto` to its `power/control`, so the unbound GPU
-may sleep. After its modules load, every listed function must still have no
-driver; otherwise the entry stops with a power-off. The command line keeps
-`nouveau`, `nova_core`, `nova_drm`, `nvidia`, `nvidia_drm`, `nvidia_modeset`
-and `nvidia_uvm` from loading as well. Other functions on the GPU's slot, such as a USB-C
-controller, are not kept unbound. Whether the GPU stays quiet through a
+may sleep. The command line keeps `nouveau`, `nova_core`, `nova_drm`, `nvidia`,
+`nvidia_drm`, `nvidia_modeset` and `nvidia_uvm` from loading as well.
+
+Every other NVIDIA function, whenever it appears, goes to `pci-stub`, a driver
+that drives nothing: the command line holds `pci_stub.ids=10de:ffffffff`
+(vendor NVIDIA, any device). That covers the GPU's other functions (the USB-C
+controller that `xhci_pci` and, through `i2c_nvidia_gpu`, UCSI would take), a
+GPU that a switching tool had removed from the bus in the decoy and the hidden
+kernel finds again, a function back from a `remove` and `rescan`, and a
+Thunderbolt eGPU plugged in during the session. The kernel offers a new PCI
+function to its drivers in the order they registered and the first match
+binds it, so the stub has to register first: built into the kernel it does,
+since the PCI drivers start before the USB, graphics and sound ones; as a
+module `nails-init` loads it before any other PCI driver, with the same IDs.
+`activate` refuses (`kernel-pci-stub`) a kernel whose stub is a module while
+`nouveau`, `nova_core`, `nvidia`, `nvidiafb`, `rivafb`, `snd_hda_intel` or
+`i2c_nvidia_gpu` is built in, and a kernel with no stub at all
+(`module-missing`; Ubuntu 24.04's 6.8 kernel ships it in
+`linux-modules-extra`). On a kernel with `xhci_pci` built in and the stub a
+module (Ubuntu's kernels from 6.17), the GPU's USB-C controller keeps its USB
+driver, as before; its UCSI function still goes to the stub. A listed function
+that a built-in stub took at the kernel's scan is unbound from it, so the
+override keeps it unbound and the GPU may sleep. After its modules load, every
+listed function must have no driver, and every other NVIDIA function none, the
+stub or the USB driver of a USB-C controller; otherwise the entry stops with a
+power-off. A function the stub holds keeps its power on, so a GPU slot with
+such a function does not sleep. Whether the GPU stays quiet through a
 session has not been measured on a real laptop yet.
 
 `activate` refuses a machine whose firmware keeps an event log that the

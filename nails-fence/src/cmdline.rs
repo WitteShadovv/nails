@@ -26,6 +26,17 @@
 //! firmware settings through it can load) and Google's SMI firmware
 //! variables.
 //!
+//! [`CLAIM`] gives every NVIDIA PCI function (vendor `10de`, any device) to
+//! `pci-stub`, a driver that drives nothing, whenever the function comes:
+//! at the kernel's scan, at a rescan, or hot-plugged. The PCI core offers a
+//! new function to the drivers in the order they registered, and a match
+//! binds it, so the stub wins over every driver that registers after it:
+//! built in, it registers before every other device driver that could match
+//! (`drivers/pci` links first); as a module, nails-init loads it before any
+//! other. The entry refuses a kernel whose stub is a module while a driver
+//! that matches an NVIDIA function is built in. A function nails-init
+//! keeps from every driver (`nobind`) stays unbound.
+//!
 //! The `module_blacklist=` word ends in the storage form ([`STORAGE`]): the
 //! NVMe driver and the VMD driver stay unloaded unless the hidden disk needs
 //! them, so the hidden kernel binds no NVMe controller but the hidden
@@ -55,9 +66,13 @@ use std::io;
 pub const HIDDEN: &str = "efi=noruntime erst_disable init_on_free=1 \
     sysctl.kernel.kexec_load_disabled=1 nohibernate raid=noautodetect luks=no fstab=no \
     systemd.gpt_auto=0 systemd.restore_state=0 pstore.backend=none panic=0 oops=panic \
-    intel_iommu=on iommu.passthrough=0 iommu.strict=1 \
+    intel_iommu=on iommu.passthrough=0 iommu.strict=1 pci_stub.ids=10de:ffffffff \
     module_blacklist=nvidia,nvidia_drm,nvidia_modeset,nvidia_uvm,nouveau,nova_core,nova_drm,\
     firmware_attributes_class,gsmi";
+
+/// The word that gives every NVIDIA function to `pci-stub` (a word of
+/// [`HIDDEN`]).
+pub const CLAIM: &str = "pci_stub.ids=10de:ffffffff";
 
 /// The ends the constant's last word may have: both drivers kept from
 /// loading (the hidden disk is no NVMe drive), the VMD driver only (an NVMe
@@ -124,11 +139,13 @@ pub fn is_carried(word: &str) -> bool {
 }
 
 /// The load parameters of the module `module` from the carried words of
-/// `cmdline`, as `finit_module` takes them.
+/// `cmdline` and its [`CLAIM`], as `finit_module` takes them.
 pub fn params(cmdline: &str, module: &str) -> String {
     let own = format!("{}.", module.replace('-', "_"));
-    let param = |word| {
+    let param = |word: &str| {
+        let claim = || CLAIM.split_once('=').filter(|_| word == CLAIM).map(|(n, v)| (n.into(), v));
         carried(word)
+            .or_else(claim)
             .and_then(|(name, value)| Some(format!("{}={value}", name.strip_prefix(&own)?)))
     };
     cmdline.split_ascii_whitespace().filter_map(param).collect::<Vec<_>>().join(" ")

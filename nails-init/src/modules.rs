@@ -74,18 +74,31 @@ fn function<'a>(k: &impl Kernel, line: &'a str) -> Result<(PathBuf, &'a str), Wh
     (found.replace("0x", "") == id).then_some((dir, id)).ok_or(Why::Storage)
 }
 
+/// Whether the PCI function at `dir` has no driver, or one of `allowed`.
+fn held(dir: &Path, allowed: &[&str]) -> bool {
+    match std::fs::read_link(dir.join("driver")) {
+        Err(e) => e.kind() == std::io::ErrorKind::NotFound,
+        Ok(driver) => driver.file_name().is_some_and(|name| allowed.iter().any(|a| name == *a)),
+    }
+}
+
 /// Keep each `nobind` PCI function from every driver first: its vendor and
 /// device must be the entry's, then its `driver_override` is `none`, before
 /// any module can bind it (invariant 9; the bound controllers are counted
 /// after the load). An NVIDIA function (`10de`) also gets `auto` in its
-/// `power/control`, so the GPU may sleep; another NVMe drive's power is
-/// left as it was. Then load each `module` line, then each `provider`
+/// `power/control`, so the GPU may sleep, and leaves a built-in stub that
+/// took it at the kernel's scan (`unbind`, which the override then keeps);
+/// another NVMe drive's power is left as it was. Then load each `module` line, then each `provider`
 /// line, in order, each with the parameters the command line carries for
 /// it. A module
 /// already loaded, with no device to drive, or missing a symbol of one with
 /// none, is fine; any other error, and a file that does not open, stops at
-/// its line. Then every `nobind` function must still have no driver, and
-/// every denied name but the configuration's
+/// its line (`pci-stub` first, which the entry lists so and which gets the
+/// command line's claim of every NVIDIA function). Then every `nobind`
+/// function must still have no driver, every other NVIDIA function
+/// (`10de`) none, the stub or `xhci_hcd` (a USB-C controller, which a
+/// built-in `xhci_pci` takes before the stub module), and every denied name but the
+/// configuration's
 /// `noprovider` ones must be in `/proc/devices`.
 pub fn load(k: &impl Kernel, conf: &Conf) -> Result<(), Why> {
     for line in &conf.nobind {
@@ -93,6 +106,10 @@ pub fn load(k: &impl Kernel, conf: &Conf) -> Result<(), Why> {
         std::fs::write(dir.join("driver_override"), "none").map_err(|_| Why::Storage)?;
         if id.starts_with("10de:") {
             std::fs::write(dir.join("power/control"), "auto").map_err(|_| Why::Storage)?;
+            if !held(&dir, &[]) && held(&dir, &["pci-stub"]) {
+                let address = dir.file_name().ok_or(Why::Storage)?.as_encoded_bytes();
+                std::fs::write(dir.join("driver/unbind"), address).map_err(|_| Why::Storage)?;
+            }
         }
     }
     let fine = |e: &std::io::Error| {
@@ -107,6 +124,13 @@ pub fn load(k: &impl Kernel, conf: &Conf) -> Result<(), Why> {
     for line in &conf.nobind {
         let look = statx(CWD, function(k, line)?.0.join("driver"), SYSROOT_LOOK, StatxFlags::TYPE);
         stop_if(!matches!(look, Err(rustix::io::Errno::NOENT)), Why::Storage)?;
+    }
+    let devices = std::fs::read_dir(at(k, "/sys/bus/pci/devices")).map_err(|_| Why::Storage)?;
+    for entry in devices {
+        let dir = entry.map_err(|_| Why::Storage)?.path();
+        let vendor = std::fs::read_to_string(dir.join("vendor")).map_err(|_| Why::Storage)?;
+        let held = held(&dir, &["pci-stub", "xhci_hcd"]);
+        stop_if(vendor.trim() == "0x10de" && !held, Why::Storage)?;
     }
     let majors = majors(k).map_err(|_| Why::Names)?;
     let missing = PROVIDERS.iter().any(|(name, _)| {

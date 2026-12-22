@@ -51,11 +51,12 @@ const CORES: &[Core] = &[
     // home for unsafe code, and the tripwire's signal block and wait
     // (block_term, wait_term) need it. 1,140 for the lockdown a clone boots
     // with, 1,155 for the carried command-line words' table and grammar (at
-    // most 1,160 was allowed), after a refactor freed 8 lines first.
+    // most 1,160 was allowed), after a refactor freed 8 lines first. 1,160
+    // (the limit allowed) for the claim of every NVIDIA function by pci-stub.
     Core {
         name: "nails-fence",
         dependencies: &["libc", "rustix"],
-        budget: 1_155,
+        budget: 1_160,
     },
     // Lowered from 1,500 when the tripwire moved to its own crate: the init
     // path's size then, with the session's posture, plus about 5%.
@@ -461,6 +462,7 @@ const REFUSAL_IDS: &[&str] = &[
     "kernel-lockdown-lsm",
     "kernel-modules",
     "kernel-none",
+    "kernel-pci-stub",
     "kernel-release",
     "kernel-storage",
     "kernel-unreadable",

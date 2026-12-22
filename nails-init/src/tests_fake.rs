@@ -60,6 +60,8 @@ pub(crate) struct Fake {
 impl Fake {
     pub(crate) fn new() -> Self {
         let dir = tempfile::tempdir().unwrap();
+        // A kernel's PCI functions, none to begin with.
+        std::fs::create_dir_all(dir.path().join("sys/bus/pci/devices")).unwrap();
         let (log, failing) = (Mutex::new(Vec::new()), Mutex::new(Vec::new()));
         let (nodes, content) = (Mutex::default(), Mutex::default());
         let sleeps = Mutex::new((0, None));

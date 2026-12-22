@@ -654,11 +654,14 @@ fn resolve(
             "the volume's kernel has the NVMe or VMD driver built in, which this version cannot keep unused",
         ));
     }
+    crate::stub::first(&index)?;
     let dir = sys.dir(disk).map_err(unreadable("the disk's devices"))?;
     let chain = modules::disk_chain(Path::new("/sys/devices"), &dir)
         .map_err(unreadable("the disk's drivers"))?;
     index.disk_drivers(&chain)?;
-    let mut needs = chain;
+    // The stub first, before any driver that could take an NVIDIA function.
+    let mut needs = vec![("pci_stub".to_string(), true)];
+    needs.extend(chain);
     needs.push(("zram".into(), false));
     for layer in layers {
         needs.extend(modules::crypto_needs(&layer.cipher)?);
