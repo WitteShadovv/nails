@@ -225,9 +225,9 @@ pub const WITHHELD: [&str; 6] =
 pub fn plain(text: &str) -> String {
     let mut out = text.to_string();
     for (word, instead) in PLAIN {
-        let mut done = String::new();
+        let (word, mut done) = (word.to_ascii_lowercase(), String::new());
         let mut rest = out.as_str();
-        while let Some(at) = rest.to_ascii_lowercase().find(word) {
+        while let Some(at) = rest.to_ascii_lowercase().find(&word) {
             done.push_str(rest.get(..at).unwrap_or_default());
             done.push_str(instead);
             rest = rest.get(at + word.len()..).unwrap_or_default();
