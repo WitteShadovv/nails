@@ -257,6 +257,26 @@ fn the_hook_goes_where_the_copys_systemd_runs_it_and_passes_activates_check() {
     assert_eq!(check(volume.path(), b"init bytes").err().map(|r| r.id), Some("kernel-init"));
 }
 
+/// `init --clone` refuses a copy whose kernel configuration would not start
+/// the lockdown module, as `activate` would, before the first entry.
+#[test]
+fn the_copy_s_kernel_must_start_the_lockdown_module() {
+    let volume = copied_system();
+    let origin = volume.path().join("nails-kexec");
+    std::fs::write(&origin, b"program").expect("write");
+    install(volume.path(), &origin, b"init bytes").expect("installed");
+    assert!(check(volume.path(), b"init bytes").is_ok(), "no configuration passes");
+    let boot = volume.path().join("boot");
+    let release = std::fs::read_dir(&boot).expect("boot").find_map(|entry| {
+        let name = entry.expect("an entry").file_name().into_string().expect("a name");
+        name.strip_prefix("vmlinuz-").map(str::to_string)
+    });
+    let config = boot.join(format!("config-{}", release.expect("a kernel")));
+    std::fs::write(&config, "# CONFIG_SECURITY_LOCKDOWN_LSM is not set\n").expect("write");
+    let refused = check(volume.path(), b"init bytes").err().map(|r| r.id);
+    assert_eq!(refused, Some("kernel-lockdown-lsm"));
+}
+
 #[test]
 fn an_automount_point_is_told_without_mounting_it() {
     // No automount can be made here; a plain directory and a missing path.
