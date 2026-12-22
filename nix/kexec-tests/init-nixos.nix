@@ -1,5 +1,5 @@
 # The init cell: the real `nails-kexec init` as root in the decoy, on an
-# empty volume, from an operator's flake directory (init-operator.nix), then
+# volume with an empty store, from an operator's flake directory (init-operator.nix), then
 # one session of the system it installed.
 #
 # The decoy carries the operator's flake, the harness's nixpkgs it names,
