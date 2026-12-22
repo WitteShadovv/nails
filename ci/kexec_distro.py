@@ -131,6 +131,15 @@ DISTROS: dict[str, dict[str, object]] = {
         "fedora": True,
         "denials": journal_denials("systemd_oomd_t"),
     },
+    # The session's posture (M2a) on a cloned Debian 13 root: the decoy runs
+    # power-profiles-daemon and UPower, and the session must hold them,
+    # with the firmware-setting daemons, masked, the restorers' state on
+    # tmpfs, and clear the wake alarm it set at its power-off.
+    "kexec-clone-d13-posture": {
+        "image": "https://cloud.debian.org/images/cloud/trixie/latest/debian-13-generic-amd64.qcow2",
+        "packages": "cryptsetup perl python3-gi power-profiles-daemon upower",
+        "posture": True,
+    },
     "kexec-clone-u2404": {
         "pending": True,
         "image": NOBLE,
@@ -187,14 +196,33 @@ SPEC_KEYS = {
     "upgrade",
     "setup",
     "refuse",
+    "posture",
 }
+
+#: The units the session masks that write settings the firmware or the
+#: embedded controller keeps (a subset of nails-tripwire's ``MASKS``).
+POSTURE_MASKED = (
+    "power-profiles-daemon.service tlp.service thinkfan.service asusd.service "
+    "supergfxd.service system76-power.service auto-cpufreq.service "
+    "nbfc_service.service tuned.service tuned-ppd.service fwupd.service"
+)
+#: The restorers' state directories, each on a tmpfs in the session
+#: (nails-tripwire's ``TMPFS``).
+POSTURE_TMPFS = (
+    "/var/lib/systemd/backlight /var/lib/systemd/rfkill "
+    "/var/lib/power-profiles-daemon /var/lib/upower"
+)
+#: What the power-off hook says when it cleared a wake alarm the session
+#: set (nails-init's ``hook::ALARM_CLEARED``).
+ALARM_CLEARED = "nails-init: wake alarm cleared"
 
 OVMF = Path("/usr/share/OVMF")
 DECOY_PASSWORD = "decoy-pw-1"
 HIDDEN_PASSWORD = "hidden-pw-2"
 MNT = "/mnt/data"
 
-PROBE = r"""#!/bin/sh
+PROBE = (
+    r"""#!/bin/sh
 # The cell's probe, in the clone only.
 out() { printf '\nPROBE %s\n' "$*" > /dev/ttyS0; }
 [ -e /etc/cell-marker ] || exit 0
@@ -227,6 +255,24 @@ if [ -n "$(ls /run/systemd/network/*netplan* 2>/dev/null)" ] &&
 else
   out network=no
 fi
+# The session's posture, in the posture cell only: the masks, the
+# restorers on tmpfs, and a wake alarm set here, which the power-off hook
+# must clear.
+if [ -e /etc/cell-posture ]; then
+  out unmasked=$(for u in MASKED; do
+    [ "$(systemctl show -P LoadState "$u")" = masked ] || printf '%s,' "$u"
+  done)
+  out untmpfs=$(for p in TMPFS; do
+    [ "$(findmnt -n -o FSTYPE -M "$p")" = tmpfs ] || printf '%s,' "$p"
+  done)
+  if [ -e /run/nails-wakealarm ]; then out kept-alarm=yes; else out kept-alarm=no; fi
+  echo +3600 > /sys/class/rtc/rtc0/wakealarm
+  if [ -n "$(cat /sys/class/rtc/rtc0/wakealarm)" ]; then
+    out alarm-set=yes
+  else
+    out alarm-set=no
+  fi
+fi
 out decoy-password=$(check DECOY)
 out hidden-password=$(check HIDDEN)
 if command -v getenforce > /dev/null; then
@@ -246,7 +292,11 @@ fi
 out end
 sync
 systemctl poweroff
-""".replace("DECOY", DECOY_PASSWORD).replace("HIDDEN", HIDDEN_PASSWORD)
+""".replace("DECOY", DECOY_PASSWORD)
+    .replace("HIDDEN", HIDDEN_PASSWORD)
+    .replace("MASKED", POSTURE_MASKED)
+    .replace("in TMPFS", "in " + POSTURE_TMPFS)
+)
 
 UNIT = """[Unit]
 Description=kexec cell probe
@@ -750,7 +800,19 @@ def wants(spec: dict[str, object], decoy: dict[str, str]) -> dict[str, str]:
         out |= {"apparmor": "Y", "network": "yes"}
     if spec.get("secure_boot"):
         out |= {"release": decoy["release"]}
+    if spec.get("posture"):
+        out |= {"unmasked": "", "untmpfs": "", "kept-alarm": "yes", "alarm-set": "yes"}
     return out
+
+
+def alarm_wrong(lines: list[str]) -> list[str]:
+    """What a posture cell's serial lines fail on: the power-off hook must
+    say it cleared the wake alarm the probe set, after the probe's end."""
+    ends = [i for i, line in enumerate(lines) if line.rstrip().endswith("PROBE end")]
+    after = lines[ends[-1] :] if ends else []
+    if not any(ALARM_CLEARED in line for line in after):
+        return ["the wake alarm the session set was not cleared at the power-off"]
+    return []
 
 
 def refusal_wrong(output: str, refusal: str) -> list[str]:
@@ -938,7 +1000,9 @@ def cell(name: str, bins: Path, work: Path) -> None:
         f"mkdir -p {MNT}/etc/systemd/system/multi-user.target.wants; "
         "ln -s ../cell-probe.service "
         f"{MNT}/etc/systemd/system/multi-user.target.wants/cell-probe.service; "
-        f"touch {MNT}/etc/cell-marker; sync",
+        f"touch {MNT}/etc/cell-marker; "
+        + (f"touch {MNT}/etc/cell-posture; " if spec.get("posture") else "")
+        + "sync",
         stdin=UNIT,
     )
     # The volume has a LUKS header on its partition: activate asks the
@@ -1034,6 +1098,7 @@ def cell(name: str, bins: Path, work: Path) -> None:
         )
         + setup_verdict(moved)
         + session_verdict(session, opened[0] if opened else None)
+        + (alarm_wrong(vm.lines[started:]) if spec.get("posture") else [])
     )
     if wrong:
         raise CellFailed("; ".join(wrong))

@@ -50,6 +50,10 @@ pub fn keep_alarm(k: &impl Kernel) -> Result<(), Why> {
     }
 }
 
+/// The line said when a session's wake alarm was cleared, which the
+/// distribution cells read on the serial console.
+pub const ALARM_CLEARED: &str = "nails-init: wake alarm cleared";
+
 /// Clear a wake alarm the session set: one that differs from the kept one.
 /// The power-off goes on whatever this finds.
 pub fn clear_alarm(k: &impl Kernel) {
@@ -57,8 +61,9 @@ pub fn clear_alarm(k: &impl Kernel) {
         && now != kept
     {
         match std::fs::write(at(k, WAKEALARM), "0") {
+            Ok(()) => k.say(ALARM_CLEARED),
             // Nothing else could clear it; the power-off goes on.
-            Ok(()) | Err(_) => {}
+            Err(_) => {}
         }
     }
 }
