@@ -486,7 +486,9 @@ when it does not read, when it reads earlier than the first reading, or when
 it moved less than the time `activate` measured since the first reading, by
 more than two seconds: a clock that stands, runs slow or
 was set back would make the kernel it loads look younger to `nails-init` than
-it is.
+it is. A clock switched between UTC and local time without a restart reads
+that way too, since the running kernel keeps writing UTC to it: restart once
+after changing that setting.
 
 `activate` refuses while a disk that can be unplugged holds media and is not
 the volume's own disk (`storage-attached`). That covers a disk on USB or

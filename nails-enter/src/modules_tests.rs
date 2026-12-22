@@ -176,6 +176,7 @@ fn a_required_name_the_kernel_lacks_refuses_and_an_optional_one_is_skipped() {
     let refused = index.closure(&needs(&["crypto-serpent"])).expect_err("refused");
     assert_eq!(refused.id, "module-missing");
     assert!(refused.text.contains("crypto-serpent"), "{}", refused.text);
+    assert!(refused.text.contains("linux-modules-extra-"), "{}", refused.text);
     let optional = [("crypto-xts(aes)".to_string(), false), ("zram".to_string(), false)];
     assert_eq!(index.closure(&optional).expect("nothing needed"), Vec::<String>::new());
 }
