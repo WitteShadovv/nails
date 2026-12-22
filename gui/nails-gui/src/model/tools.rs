@@ -310,7 +310,11 @@ impl Model {
                 (Tool::Settings(settings), Some(first))
             }
             ToolKind::Options => (Tool::Options(self.options.clone()), None),
-            ToolKind::Kexec => (Tool::Kexec(kexec::KexecEntry::default()), None),
+            // The page reads the entry journal first, as `status` does.
+            ToolKind::Kexec => (
+                Tool::Kexec(kexec::KexecEntry::default()),
+                Some(Ask::KexecStatus),
+            ),
             ToolKind::KexecInit => (Tool::KexecInit(kexec_init::KexecInit::default()), None),
         };
         self.tool = Some(tool);
@@ -374,6 +378,7 @@ impl Model {
             Some(Tool::Verify(verify)) => verify.edited(typed),
             Some(Tool::SetUp(set_up)) => set_up.edited(typed),
             Some(Tool::KexecInit(init)) => init.edited(typed),
+            Some(Tool::Kexec(entry)) => entry.edited(typed),
             Some(Tool::Options(options)) => options.edited(typed),
             _ => {}
         }
@@ -594,7 +599,7 @@ impl Model {
     pub(super) fn answers_tool(&self, kind: Kind) -> bool {
         match kind {
             Kind::Verify | Kind::Rehearse => self.tool.is_some(),
-            Kind::KexecCancel => matches!(self.tool, Some(Tool::Kexec(_))),
+            Kind::KexecCancel | Kind::KexecStatus => matches!(self.tool, Some(Tool::Kexec(_))),
             Kind::KexecInit => matches!(self.tool, Some(Tool::KexecInit(_))),
             // The settings the session reads for its Emergency control are
             // no answer of another tool's.
@@ -616,7 +621,18 @@ impl Model {
             Some(Tool::Rehearsal(rehearsal)) => rehearsal.answered(answer),
             Some(Tool::Discard(discard)) => discard.answered(kind, answer),
             Some(Tool::SetUp(set_up)) => set_up.answered(kind, answer),
-            Some(Tool::Kexec(entry)) => entry.answered(kind, answer),
+            Some(Tool::Kexec(entry)) => {
+                if kind == Kind::KexecStatus {
+                    entry.status_answered(answer);
+                    return Vec::new();
+                }
+                entry.answered(kind, answer);
+                // Each run can change the journal or what is loaded: read
+                // the status again, unless the computer is going down.
+                if entry.reads_status_again() {
+                    return vec![Ask::KexecStatus];
+                }
+            }
             Some(Tool::KexecInit(init)) => init.answered(answer),
             Some(Tool::Settings(settings)) => return settings.answered(kind, answer),
             // The options ask the engine nothing.

@@ -201,3 +201,18 @@ fn the_install_reads_only_known_refusals_as_refusals() {
         "{read:?}"
     );
 }
+
+/// The status and trial phrases the page reads are the program's own.
+#[test]
+fn the_status_phrases_are_the_programs_own() {
+    let journal = include_str!("../../../nails-kexec/src/journal.rs");
+    for phrase in [STATUS_LOADED, STATUS_NOT_LOADED, TRIAL]
+        .into_iter()
+        .chain(STATUS_NO_ARRIVAL)
+    {
+        assert!(
+            journal.contains(phrase),
+            "journal.rs no longer says {phrase:?}"
+        );
+    }
+}
