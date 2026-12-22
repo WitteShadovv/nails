@@ -50,6 +50,11 @@ exclude_re = [
     # distinct, so `^` in place of a `|` between them makes the same set.
     'nails-forensics/src/residue_catalog/mod\.rs:\d+:\d+: replace \| with \^$',
 
+    # link_slot looks at the volume's link with `PATH | NOFOLLOW | CLOEXEC`,
+    # three distinct bits, so `^` in place of either `|` opens with the same
+    # flags.
+    'nails-kexec/src/init_nixos\.rs:\d+:\d+: replace \| with \^ in link_slot$',
+
     # same_mount looks both paths up with `SYMLINK_NOFOLLOW | NO_AUTOMOUNT`,
     # two distinct bits, so `^` in place of the `|` passes the same flags.
     'nails-session/src/session/kernel_modules/read\.rs:\d+:\d+: replace \| with \^ in same_mount$',
