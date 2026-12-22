@@ -921,7 +921,7 @@ fn install_and_the_wrapper_never_write_through_a_link_of_the_volume() {
         std::os::unix::fs::symlink(&outside, &path).unwrap();
         let installed = install(&root, &origin, b"init program", "/nix/store/0-x");
         let nix = Nix::new(&root).unwrap();
-        let wrapped = write_wrapper(&root, &source(), &nix);
+        let wrapped = write_wrapper(&root, &source(), &nix, crate::settings::Network::None);
         assert!(installed.is_err() || wrapped.is_err(), "{planted}");
         assert_eq!(std::fs::read_dir(&outside).unwrap().count(), 0, "{planted}");
     }
