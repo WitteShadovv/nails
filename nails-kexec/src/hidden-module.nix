@@ -20,12 +20,13 @@
 # there is no swap and no specialisation, the boot loader program is the
 # default, and the hook and the timers' mask are as set here.
 #
-# The marker: where dconf is on (GNOME), the desktop, the lock screen and the
-# login screen show a striped image in the colour `nailsMarker.colour` names,
-# and GNOME's accent colour follows it. The image lies in this system's store
-# on the volume only. The keys are locked, so a user's `gsettings set` is
-# refused and a wallpaper change cannot erase the marker. A colour names
-# nothing, so the marker holds no words.
+# The marker: where dconf is on (GNOME), the desktop and the lock screen show
+# a striped pattern in the colour `desktop.colour` names, the login screen a
+# small tile of it (GNOME Shell draws the logo at its own size, above the
+# login dialog), and GNOME's accent colour follows it. The images lie in this
+# system's store on the volume only. The keys are locked, so a user's
+# `gsettings set` is refused and a wallpaper change cannot erase the marker. A
+# colour names nothing, so the marker holds no words.
 {
   config,
   lib,
@@ -167,18 +168,22 @@ let
       accent = "slate";
     };
   };
-  colour = colours.${config.nailsMarker.colour};
-  image = pkgs.writeText "marker.svg" ''
-    <svg xmlns="http://www.w3.org/2000/svg" width="1920" height="1080">
-      <defs>
-        <pattern id="p" width="96" height="96" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
-          <rect width="96" height="96" fill="${colour.hex}"/>
-          <rect width="48" height="96" fill="#000000" fill-opacity="0.35"/>
-        </pattern>
-      </defs>
-      <rect width="1920" height="1080" fill="url(#p)"/>
-    </svg>
-  '';
+  colour = colours.${config.desktop.colour};
+  pattern =
+    name: width: height:
+    pkgs.writeText name ''
+      <svg xmlns="http://www.w3.org/2000/svg" width="${toString width}" height="${toString height}">
+        <defs>
+          <pattern id="p" width="96" height="96" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+            <rect width="96" height="96" fill="${colour.hex}"/>
+            <rect width="48" height="96" fill="#000000" fill-opacity="0.35"/>
+          </pattern>
+        </defs>
+        <rect width="${toString width}" height="${toString height}" fill="url(#p)"/>
+      </svg>
+    '';
+  image = pattern "marker.svg" 1920 1080;
+  logo = pattern "marker-logo.svg" 128 128;
   uri = "file://${image}";
   locked = settings: {
     inherit settings;
@@ -188,7 +193,7 @@ let
   };
 in
 {
-  options.nailsMarker.colour = lib.mkOption {
+  options.desktop.colour = lib.mkOption {
     type = lib.types.enum (builtins.attrNames colours);
     default = "teal";
     description = "The colour of the marker the session shows on the desktop, the lock screen and the login screen.";
@@ -266,7 +271,7 @@ in
           "org/gnome/desktop/interface".accent-color = colour.accent;
         })
       ];
-      gdm.databases = [ (locked { "org/gnome/login-screen".logo = "${image}"; }) ];
+      gdm.databases = [ (locked { "org/gnome/login-screen".logo = "${logo}"; }) ];
     };
   };
 }
