@@ -91,7 +91,11 @@ def secure_boot(path: Path = CELLS_JSON) -> list[str]:
     ]
     if path == CELLS_JSON and importlib.util.find_spec("ci.kexec_distro") is not None:
         distros = getattr(importlib.import_module("ci.kexec_distro"), "DISTROS", {})
-        names += [n for n, spec in distros.items() if spec.get("secure_boot") is True]
+        names += [
+            n
+            for n, spec in distros.items()
+            if spec.get("secure_boot") is True and not spec.get("pending")
+        ]
     return sorted(set(names))
 
 
