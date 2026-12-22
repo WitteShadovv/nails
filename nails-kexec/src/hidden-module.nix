@@ -27,20 +27,49 @@
 }:
 let
   usbguard = config.services.usbguard;
+  # The operator's rule file as NixOS's daemon settings name it, and the
+  # operator's rule folder where this NixOS has the option (newer ones do).
+  ruleFile =
+    if usbguard.rules != null then
+      pkgs.writeText "usbguard-rules" usbguard.rules
+    else
+      usbguard.ruleFile;
+  ruleFolder = usbguard.ruleFolder or null;
   # The rule USBGuard needs for the volume's disk on USB: at its start it
   # judges every device on the bus, and with the upstream default rule set
   # (none, implicit block) it would block the disk the root lies on. This
-  # script runs before the daemon, walks from the root's mapping down to the
+  # script runs before the daemon, walks from the root's device down to the
   # disks under it and up to each USB device above them (the disk and any hub
   # between it and the controller), and allows exactly those: by vendor and
   # product id, serial and port. Every other device is judged by the
-  # configuration's rules. It never fails: without it the daemon would not
-  # start and judge nothing.
+  # configuration's rules.
+  #
+  # The daemon reads that rule first (its RuleFile) and then the operator's
+  # rules, through links in a folder of its own: the rule file, then each
+  # file of the operator's rule folder, in their order. So the operator's
+  # last file stays the daemon's last rule set, the one where a rule added
+  # over USBGuard's IPC (append-rule, allow-device -p) is kept, and the
+  # daemon writes it through the link as before. The volume's rule file
+  # lies in USBGuard's state directory, which the daemon may write: it saves
+  # every rule set whenever it saves one.
+  #
+  # It never fails: without it the daemon would not start and judge nothing.
   volumeRule = pkgs.writeShellScript "nails-usbguard-volume" ''
     PATH=${pkgs.coreutils}/bin
+    own=/var/lib/usbguard/nails-volume.conf
     dir=/run/nails-usbguard/rules.d
-    mkdir -p "$dir"
+    mkdir -p /var/lib/usbguard "$dir"
     chmod 0700 /run/nails-usbguard "$dir"
+    rm -f "$dir"/*
+    file=${lib.escapeShellArg (toString ruleFile)}
+    [ -e "$file" ] || touch "$file"
+    ln -s "$file" "$dir/0-rules.conf"
+    folder=${lib.escapeShellArg (if ruleFolder == null then "" else toString ruleFolder)}
+    if [ -n "$folder" ] && [ -d "$folder" ]; then
+      for each in "$folder"/*; do
+        [ -f "$each" ] && ln -s "$each" "$dir/1-$(basename "$each")"
+      done
+    fi
     rules=
     # The root's device by its number, from the mount table: udev may have
     # made no /dev/mapper link for it.
@@ -82,16 +111,15 @@ let
         at=$(dirname "$at")
       done
     done
-    printf '%s' "$rules" > "$dir/50-nails-volume.conf"
+    printf '%s' "$rules" > "$own"
+    chmod 0600 "$own"
     echo "nails: USBGuard allows the volume's USB devices (root $root): ''${rules:-none}"
-    chmod 0600 "$dir/50-nails-volume.conf"
   '';
-  # The daemon's settings as the NixOS module writes them (kept in step
-  # with nixpkgs' services/security/usbguard.nix), with the folder above.
+  # The daemon's settings as the NixOS module writes them, with the two rule
+  # sources above. kexec-usbguard-check compares the rest with NixOS's own
+  # settings, so a setting a newer NixOS adds fails that check.
   daemonConf = pkgs.writeText "usbguard-daemon-conf" ''
-    RuleFile=${
-      if usbguard.rules != null then pkgs.writeText "usbguard-rules" usbguard.rules else usbguard.ruleFile
-    }
+    RuleFile=/var/lib/usbguard/nails-volume.conf
     RuleFolder=/run/nails-usbguard/rules.d/
     ImplicitPolicyTarget=${usbguard.implicitPolicyTarget}
     PresentDevicePolicy=${usbguard.presentDevicePolicy}
@@ -143,9 +171,12 @@ in
 
     # A USBGuard the configuration enables also reads the rule that allows
     # the volume's disk (volumeRule above).
-    services.usbguard.serviceConfig = lib.mkIf usbguard.enable {
-      ExecStartPre = [ "+${volumeRule}" ];
-      ExecStart = lib.mkForce "${usbguard.package}/bin/usbguard-daemon -P -k -c ${daemonConf}";
+    # Only when it is on: no unit at all otherwise.
+    services = lib.mkIf usbguard.enable {
+      usbguard.serviceConfig = {
+        ExecStartPre = [ "+${volumeRule}" ];
+        ExecStart = lib.mkForce "${usbguard.package}/bin/usbguard-daemon -P -k -c ${daemonConf}";
+      };
     };
   };
 

@@ -46,7 +46,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from . import attacks, bitmaps, cells, sweep, verdict
+from . import attacks, bitmaps, cells, sweep, usbguard, verdict
 from .layout import Layout
 from .layout import load as load_layout
 
@@ -452,6 +452,11 @@ def _session(
         return
     machine.connect()
     machine.wait_for_unit("multi-user.target")
+    if cell.hidden is not None and cell.hidden.bus == "usb":
+        _, guard = machine.execute(usbguard.COMMAND, check_return=False)
+        machine.log(f"kexec USBGuard: {guard.strip()}")
+        for failure in usbguard.judge(guard):
+            run.fail(f"USBGuard: {failure}")
     nodes = cells.guest_nodes(cell).values()
     shown = [f"/sys/class/block/{node.removeprefix('/dev/')}" for node in nodes]
     machine.wait_until_succeeds(f"ls {shlex.join(shown)}", timeout=DRIVES)

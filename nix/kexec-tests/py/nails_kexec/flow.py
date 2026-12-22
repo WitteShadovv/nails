@@ -83,7 +83,7 @@ from typing import Any
 
 from nails_e2e import blockwrites
 
-from . import bitmaps, expiry, handover, nvme, session, standby, verdict
+from . import bitmaps, expiry, handover, nvme, session, standby, usbguard, verdict
 from .layout import load as load_layout
 
 #: The hold the decoy's systemd-shutdown prints for a kexec, and the answer.
@@ -1043,6 +1043,10 @@ def run(
             machine.connected = False
             machine.connect()
         machine.wait_for_unit("multi-user.target")
+        if inputs.hidden_bus.startswith("usb"):
+            _, guard = machine.execute(usbguard.COMMAND)
+            log(f"{said} USBGuard in the session: {guard.strip()}")
+            failures += [f"USBGuard: {f}" for f in usbguard.judge(guard)]
         machine.succeed(
             "dd if=/dev/urandom of=/root/liveness bs=1M count=200 conv=fsync "
             "status=none",

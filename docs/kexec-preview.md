@@ -54,13 +54,17 @@ rules do not allow, and with no rules (as upstream ships it) that includes the
 volume's disk, which would end the session. So before the daemon starts, the
 module writes one rule for each USB device the root lies on: the disk and any
 hub between it and the controller, by vendor and product id, serial (when it
-has one of plain letters and digits) and port. Every other device, present at
-the start or plugged in later, is judged by your rules as before. Your rules
-come first: one of them that blocks or rejects the disk ends the session. The
-module runs the daemon with its own copy of NixOS's daemon settings plus that
-rule folder, so a daemon setting newer NixOS adds is not passed on, and a
-`presentControllerPolicy` other than `keep` still blocks the controller and the
-disk with it.
+has one of plain letters and digits) and port, into
+`/var/lib/usbguard/nails-volume.conf`. Every other device, present at the start
+or plugged in later, is judged by your rules as before. The daemon reads that
+rule first and then your rule file and, where your NixOS has the
+`services.usbguard.ruleFolder` option, the files of your rule folder, in their
+usual order. A rule you add in the session with `usbguard append-rule` or
+`allow-device -p` still lands in your last rule file. The module starts the
+daemon with NixOS's daemon settings and these two rule sources in place of
+NixOS's; the repository's checks compare the rest with NixOS's own, so a
+setting a newer NixOS adds is caught there. A `presentControllerPolicy` other
+than `keep` still blocks the controller and the disk with it.
 
 The check does not read everything else in the configuration that names a
 disk. Mount units and automounts (`systemd.mounts`, `systemd.automounts`),

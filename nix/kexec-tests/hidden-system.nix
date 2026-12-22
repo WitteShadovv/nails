@@ -43,13 +43,14 @@ let
         # judges is blocked: the USB cells' volume disk lives only by the
         # rule hidden-module.nix adds for it. The rule lets the fence cells'
         # late USB decoy disk (serial "late", kexec-fence-f4) reach the
-        # kernel, so the fence is what denies it there, not USBGuard.
-        services.usbguard = {
-          enable = true;
-          rules = ''
-            allow id 46f4:0001 serial "late"
-          '';
-        };
+        # kernel, so the fence is what denies it there, not USBGuard. The
+        # rule file is NixOS's default, one the daemon may write, so the
+        # cells can check that a rule added over IPC lands in it
+        # (py/nails_kexec/usbguard.py).
+        services.usbguard.enable = true;
+        systemd.tmpfiles.rules = [
+          ''f /var/lib/usbguard/rules.conf 0600 root root - allow id 46f4:0001 serial "late"\n''
+        ];
         documentation.enable = false;
         nix.enable = false;
         environment.systemPackages = [
