@@ -147,3 +147,20 @@ SPDX-FileCopyrightText = [
     "2022 The Zcash developers",
 ]
 SPDX-License-Identifier = "Apache-2.0 WITH LLVM-exception AND (Apache-2.0 OR MIT) AND Apache-2.0 AND MPL-2.0"
+
+# The tor mode's packet filter: tails-ferm.conf is Tails' own ferm.conf
+# (config/chroot_local-includes/etc/ferm/ferm.conf of tails/tails, tag
+# 7.19.1), copied unchanged; the file has no header, and Tails releases its
+# source under GPL-3.0-or-later (its README; COPYING is the GPLv3 text).
+# tor-ferm.conf is that file with rows deleted and one user renamed, as
+# nails-kexec/src/tails-ferm.NOTICE states. Below the catch-all: the last
+# matching annotation wins.
+[[annotations]]
+path = "nails-kexec/src/tails-ferm.conf"
+SPDX-FileCopyrightText = "Tails developers <foundations@tails.net>"
+SPDX-License-Identifier = "GPL-3.0-or-later"
+
+[[annotations]]
+path = "nails-kexec/src/tor-ferm.conf"
+SPDX-FileCopyrightText = ["Tails developers <foundations@tails.net>", "2026 WitteShadovv"]
+SPDX-License-Identifier = "GPL-3.0-or-later"
