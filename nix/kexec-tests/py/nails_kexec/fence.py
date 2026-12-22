@@ -64,6 +64,8 @@ KERNEL_PANIC = "Kernel panic"
 TMP = "/run/kexec-attack"
 MNT = "/run/kexec-mnt"
 SWEEP = "/run/kexec-sweep"
+#: The sweep's output in the guest, fetched in checked pieces.
+SWEEP_OUT = "/run/kexec-sweep.out"
 #: The hidden system's copy of nails-init, which the tripwire and the hook run.
 HIDDEN_INIT = "/usr/local/sbin/nails-init"
 #: What the liveness write puts on the hidden root.
@@ -540,12 +542,20 @@ def _session(
             run.fail(f"attack row {failure}")
         devices = sweep.parse_devices(machine.succeed("cat /proc/devices"))
         root = blocks[found["root"].removeprefix("/dev/")]
-        with watched(machine, qmp, "the sweep"):
-            swept = machine.succeed(shlex.join([attacks.PROBE, "sweep", SWEEP, "511"]))
-        probes = sweep.parse_sweep(swept)
         own = {(root.major, root.minor)}
-        for failure in sweep.judge(devices, own, probes)[:50]:
-            run.fail(f"sweep {failure}")
+        command = shlex.join([attacks.PROBE, "sweep", SWEEP, "511"])
+        try:
+            with watched(machine, qmp, "the sweep"):
+                machine.succeed(f"{command} > {shlex.quote(SWEEP_OUT)}")
+                swept = sweep.fetch(machine.succeed, SWEEP_OUT)
+            probes = sweep.parse_sweep(swept)
+        except sweep.SweepError as e:
+            run.fail(f"sweep {e}")
+        else:
+            for note in sweep.notes(devices, own, probes):
+                machine.log(f"kexec sweep: {note}")
+            for failure in sweep.judge(devices, own, probes)[:50]:
+                run.fail(f"sweep {failure}")
     # Liveness: the hidden root takes a write, which only its data area may.
     machine.succeed(
         f"dd if=/dev/urandom of={LIVENESS} bs=1M count=200 conv=fsync status=none",
