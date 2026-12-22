@@ -72,6 +72,13 @@ let
               systemCronJobs = [ "* * * * * root true" ];
             };
             atd.enable = true;
+            # UPower as a laptop has it, with its own critical action.
+            upower = {
+              enable = true;
+              criticalPowerAction = "Hibernate";
+              allowRiskyCriticalPowerAction = true;
+              percentageAction = 3;
+            };
           };
           systemd.user.timers.sync = {
             wantedBy = [ "timers.target" ];
@@ -169,6 +176,18 @@ let
         "systemd.user.timers"
         "end"
       ];
+    };
+    # UPower's critical action or levels set back.
+    upower-back = {
+      config.services.upower = {
+        criticalPowerAction = lib.mkOverride 0 "Hibernate";
+        percentageAction = lib.mkOverride 0 3;
+      };
+      expected = "services.upower\nend\n";
+    };
+    upower-levels = {
+      config.services.upower.percentageCritical = lib.mkOverride 0 4;
+      expected = "services.upower\nend\n";
     };
     root-options = {
       config.fileSystems = lib.mkOverride 0 { "/".options = [ "discard" ]; };
