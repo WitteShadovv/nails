@@ -132,6 +132,10 @@ The full adversary, assumptions, residual channels and evaluation scope are in
 [docs/threat-model.md](docs/threat-model.md). It is the only place the threat
 model is written down; read it before relying on NAILS.
 
+Read also the operator guide's
+[advice for you](docs/operator-guide.md#advice-for-you): returned laptops, typing
+the passphrase, its strength, and backups.
+
 ## Requirements
 
 | Requirement | Notes |
