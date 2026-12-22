@@ -60,7 +60,11 @@
 //! when the file changed since the boot, by its change time against the boot
 //! time in `/proc/stat`, to the second, or when that cannot be told (the file
 //! is a symbolic link, or a time cannot be read): SELinux may then run another
-//! policy than the one the file names now. The level of this process is
+//! policy than the one the file names now. One link is followed: where the
+//! file is a link that leads to a readable file in the Nix store, as NixOS
+//! with nixos-selinux makes it, the file it leads to is read and the check
+//! warns that a switch since the boot may have pointed the link at another
+//! configuration. Any other link, and one whose target cannot be read, fails. The level of this process is
 //! checked too: every context of Fedora's targeted policy has a level, whose
 //! one sensitivity is `s0`, so a context without a level, or with another
 //! sensitivity, as a multi-level (MLS) policy gives, fails whatever the
@@ -164,6 +168,10 @@ const UNLOADED: &str = "kernel";
 
 /// Where the kernel gives the time it booted (`btime`).
 const PROC_STAT: &str = "/proc/stat";
+
+/// The Nix store, whose files never change once written: the one place a
+/// link at `/etc/selinux/config` may lead to.
+const NIX_STORE: &str = "/nix/store";
 
 /// The SELinux domain one kind of NAILS's processes from its copy in `/run`
 /// runs in: those systemd starts, or the disk guard udev starts
@@ -372,6 +380,10 @@ enum ConfigAge {
     Changed,
     /// Which of the two cannot be told, for the reason given.
     Unknown(String),
+    /// It is a link that leads to this readable file in the Nix store. That
+    /// file never changes, but the link may have been pointed at another one
+    /// since the boot, by a switch to another NixOS generation.
+    StoreLink(std::path::PathBuf),
 }
 
 impl ConfigAge {
@@ -385,13 +397,7 @@ impl ConfigAge {
         let config = Path::new(SELINUX_CONFIG);
         match fs.is_symlink(config) {
             Ok(false) => {}
-            Ok(true) => {
-                return Self::Unknown(
-                    "it is a symbolic link, and NAILS does not follow when what it leads to \
-                     changed"
-                        .to_string(),
-                );
-            }
+            Ok(true) => return Self::store_link(fs, config),
             Err(e) => return Self::Unknown(format!("it cannot be looked up: {e}")),
         }
         let changed = match fs.change_time(config) {
@@ -414,6 +420,38 @@ impl ConfigAge {
             Self::Changed
         } else {
             Self::Older
+        }
+    }
+}
+
+impl ConfigAge {
+    /// What a link at `config` leads to: [`ConfigAge::StoreLink`] where every
+    /// link on the way resolved to a readable file inside the Nix store,
+    /// [`ConfigAge::Unknown`] otherwise, as the change of anything else would
+    /// not show on the link.
+    fn store_link<F: Filesystem>(fs: &F, config: &Path) -> Self {
+        let target = match fs.canonicalize(config) {
+            Ok(target) => target,
+            Err(e) => {
+                return Self::Unknown(format!(
+                    "it is a symbolic link that cannot be followed: {e}"
+                ));
+            }
+        };
+        let store = Path::new(NIX_STORE);
+        if !target.starts_with(store) || target == store {
+            return Self::Unknown(format!(
+                "it is a symbolic link to {}, outside {NIX_STORE}, and NAILS does not follow \
+                 when what it leads to changed",
+                target.display()
+            ));
+        }
+        match fs.read_file_bytes(&target) {
+            Ok(_) => Self::StoreLink(target),
+            Err(e) => Self::Unknown(format!(
+                "it is a symbolic link to {}, which cannot be read: {e}",
+                target.display()
+            )),
         }
     }
 }
@@ -678,7 +716,10 @@ fn running(
             "{SELINUX_CONFIG} could not be read or names no policy (SELINUXTYPE=), so the \
              policy SELinux runs cannot be told."
         )),
-        Some(TARGETED) => fails.extend(age_finding(&facts.config_age)),
+        Some(TARGETED) => match &facts.config_age {
+            ConfigAge::StoreLink(target) => warns.push(store_link_finding(target)),
+            age => fails.extend(age_finding(age)),
+        },
         Some(policy) => fails.push(format!(
             "{SELINUX_CONFIG} names the {policy:?} policy (SELINUXTYPE=): this check takes \
              only the targeted policy, and NAILS is untested under any other."
@@ -840,7 +881,7 @@ fn passed(process: &str, systemd: Counted<'_>, udev: Counted<'_>, lsms: &str) ->
 /// policy, last changed, where SELinux may run another policy than that.
 fn age_finding(age: &ConfigAge) -> Option<String> {
     match age {
-        ConfigAge::Older => None,
+        ConfigAge::Older | ConfigAge::StoreLink(_) => None,
         ConfigAge::Changed => Some(format!(
             "{SELINUX_CONFIG} changed after this boot (its change time is not before the boot \
              time in {PROC_STAT}), so SELinux may run another policy than the targeted one it \
@@ -851,6 +892,18 @@ fn age_finding(age: &ConfigAge) -> Option<String> {
              whether SELinux runs the targeted policy it names cannot be told either."
         )),
     }
+}
+
+/// The warning where `/etc/selinux/config` is a link into the Nix store
+/// that leads to `target`.
+fn store_link_finding(target: &Path) -> String {
+    format!(
+        "{SELINUX_CONFIG} is a link to {}, in the Nix store, and NAILS read the targeted \
+         policy there. Whether the link changed after this boot cannot be told: a switch to \
+         another NixOS generation since then may have pointed it at another configuration than \
+         the one SELinux loaded. A reboot loads the one it names.",
+        target.display()
+    )
 }
 
 /// The finding on the level of this process's `context`, where it shows a

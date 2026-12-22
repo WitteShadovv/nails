@@ -952,6 +952,133 @@ fn a_configuration_behind_a_link_has_no_age_to_tell() {
     }
 }
 
+/// The store file NixOS with nixos-selinux links `/etc/selinux/config` to,
+/// through `/etc/static`.
+const STORE_CONFIG: &str = "/nix/store/0000000000000000000000000000000-etc/etc/selinux/config";
+
+/// A host whose `/etc/selinux/config` links, through `/etc/static`, to
+/// [`STORE_CONFIG`] (with `content`, where it is readable).
+fn store_linked(fs: &MockFilesystem, content: Option<&str>) {
+    fs.mock_set_file_content(PROC_STAT, STAT);
+    fs.create_symlink(
+        Path::new("/nix/store/0000000000000000000000000000000-etc/etc"),
+        Path::new("/etc/static"),
+    )
+    .unwrap();
+    fs.create_symlink(
+        Path::new("/etc/static/selinux/config"),
+        Path::new(SELINUX_CONFIG),
+    )
+    .unwrap();
+    if let Some(content) = content {
+        fs.mock_set_file_content(STORE_CONFIG, content);
+    }
+}
+
+#[test]
+fn a_configuration_linked_into_the_nix_store_is_followed() {
+    let fs = MockFilesystem::new();
+    store_linked(&fs, Some("SELINUX=enforcing\nSELINUXTYPE=targeted\n"));
+    assert_eq!(
+        ConfigAge::read(&fs),
+        ConfigAge::StoreLink(STORE_CONFIG.into())
+    );
+}
+
+#[test]
+fn a_store_link_whose_target_cannot_be_read_has_no_age_to_tell() {
+    let fs = MockFilesystem::new();
+    store_linked(&fs, None);
+    match ConfigAge::read(&fs) {
+        ConfigAge::Unknown(why) => {
+            assert!(why.contains("cannot be read"), "{why}");
+            assert!(why.contains(STORE_CONFIG), "{why}");
+        }
+        other => panic!("expected an untold age, got {other:?}"),
+    }
+}
+
+#[test]
+fn a_link_outside_the_nix_store_has_no_age_to_tell() {
+    for target in [
+        "/etc/selinux/config.real",
+        "/nix/store",
+        "/nix/storefront/config",
+    ] {
+        let fs = MockFilesystem::new();
+        fs.mock_set_file_content(PROC_STAT, STAT);
+        fs.mock_set_file_content(target, "SELINUX=enforcing\nSELINUXTYPE=targeted\n");
+        fs.create_symlink(Path::new(target), Path::new(SELINUX_CONFIG))
+            .unwrap();
+        match ConfigAge::read(&fs) {
+            ConfigAge::Unknown(why) => assert!(why.contains("outside /nix/store"), "{why}"),
+            other => panic!("{target}: expected an untold age, got {other:?}"),
+        }
+    }
+    // A link that leaves the store through `..` resolves outside it.
+    let fs = MockFilesystem::new();
+    fs.create_symlink(
+        Path::new("/nix/store/../../etc/shadow"),
+        Path::new(SELINUX_CONFIG),
+    )
+    .unwrap();
+    assert!(matches!(ConfigAge::read(&fs), ConfigAge::Unknown(_)));
+}
+
+#[test]
+fn a_link_that_cannot_be_followed_has_no_age_to_tell() {
+    let fs = MockFilesystem::new();
+    fs.create_symlink(
+        Path::new("/nix/store/x-etc/config"),
+        Path::new(SELINUX_CONFIG),
+    )
+    .unwrap();
+    fs.mock_fail_only(
+        Path::new(SELINUX_CONFIG),
+        crate::filesystem::MockLookup::Canonicalize,
+        crate::filesystem::MockFailure::Io(std::io::ErrorKind::PermissionDenied),
+    );
+    match ConfigAge::read(&fs) {
+        ConfigAge::Unknown(why) => assert!(why.contains("cannot be followed"), "{why}"),
+        other => panic!("expected an untold age, got {other:?}"),
+    }
+}
+
+#[test]
+fn a_store_link_warns_instead_of_failing() {
+    let mut facts = enforcing(UNCONFINED_LOGIN);
+    facts.config_age = ConfigAge::StoreLink(STORE_CONFIG.into());
+    let result = judge(&facts, &known_units());
+    assert!(result.is_warn(), "{result:?}");
+    assert!(
+        result.message().starts_with(&format!(
+            "/etc/selinux/config is a link to {STORE_CONFIG}, in the Nix store"
+        )),
+        "{result:?}"
+    );
+    assert!(
+        result
+            .message()
+            .contains("A reboot loads the one it names.")
+    );
+}
+
+#[test]
+fn a_store_link_warns_through_the_check() {
+    // NixOS with nixos-selinux, enforcing the targeted policy.
+    let fs = MockFilesystem::new();
+    fs.mock_set_file_content(host_facts::LSM_LIST, SELINUX_LSMS);
+    fs.mock_set_file_content("/proc/self/mounts", SELINUX_MOUNTS);
+    fs.mock_set_file_content(SELINUX_ENFORCE, "1");
+    fs.mock_set_file_content(PROCESS_LABEL, &format!("{UNCONFINED_LOGIN}\0"));
+    store_linked(&fs, Some("SELINUX=enforcing\nSELINUXTYPE=targeted\n"));
+    // The mock reads no file through a link; the real read follows it.
+    fs.mock_set_file_content(SELINUX_CONFIG, "SELINUX=enforcing\nSELINUXTYPE=targeted\n");
+    let result = run_on(&fs, known_units());
+    assert!(result.is_warn(), "{result:?}");
+    assert!(result.message().contains("in the Nix store"), "{result:?}");
+}
+
 #[test]
 fn a_configuration_that_changed_since_the_boot_fails_through_the_check() {
     // The whole check, on a host that enforces the targeted policy: the
