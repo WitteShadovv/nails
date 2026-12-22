@@ -170,6 +170,10 @@ pub const REMEDIES: &[(&str, &str)] = &[
         "See the text. If it says the running kernel may hold the volume's keys, or that the power-off did not happen, switch this computer off by hand now with its power button. Otherwise the volume is closed: mount it again to try again.",
     ),
     (
+        "ending",
+        "The session's quick power-off did not happen. Hold the power button until the computer is off.",
+    ),
+    (
         "firmware-log",
         "The firmware keeps an event log that dates every start. The entry cannot run on this computer.",
     ),
