@@ -125,12 +125,10 @@ pub fn load(k: &impl Kernel, conf: &Conf) -> Result<(), Why> {
         let look = statx(CWD, function(k, line)?.0.join("driver"), SYSROOT_LOOK, StatxFlags::TYPE);
         stop_if(!matches!(look, Err(rustix::io::Errno::NOENT)), Why::Storage)?;
     }
-    let devices = std::fs::read_dir(at(k, "/sys/bus/pci/devices")).map_err(|_| Why::Storage)?;
-    for entry in devices {
+    for entry in std::fs::read_dir(at(k, "/sys/bus/pci/devices")).map_err(|_| Why::Storage)? {
         let dir = entry.map_err(|_| Why::Storage)?.path();
         let vendor = std::fs::read_to_string(dir.join("vendor")).map_err(|_| Why::Storage)?;
-        let held = held(&dir, &["pci-stub", "xhci_hcd"]);
-        stop_if(vendor.trim() == "0x10de" && !held, Why::Storage)?;
+        stop_if(vendor.trim() == "0x10de" && !held(&dir, &["pci-stub", "xhci_hcd"]), Why::Storage)?;
     }
     let majors = majors(k).map_err(|_| Why::Names)?;
     let missing = PROVIDERS.iter().any(|(name, _)| {
