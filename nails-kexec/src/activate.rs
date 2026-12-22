@@ -161,7 +161,7 @@ pub fn clock_from(adjtime: Option<&str>, localtime: Option<&str>) -> String {
 /// The decoy's clock convention, read through a detached `noatime` copy of
 /// its `/etc`, so that reading the link and the file changes no access
 /// time.
-fn decoy_clock() -> Result<String, Refusal> {
+pub(crate) fn decoy_clock() -> Result<String, Refusal> {
     let view = nails_teardown::noatime::quiet_copy(Path::new("/etc")).ok_or_else(|| {
         Refusal::new(
             "unreadable",
