@@ -48,6 +48,18 @@ pub(crate) struct KexecClone {
     outcome: Option<Outcome>,
     /// A copy was asked for and has not answered yet.
     pending: bool,
+    /// The swap check's answer: passed, or its lines.
+    swap: Option<Result<(), Vec<String>>>,
+    /// The copy confirmed, waiting for the swap check again just before it
+    /// goes.
+    awaiting: Option<KexecCloneArgs>,
+}
+
+/// Overwrite `text`'s bytes with zeros, then empty it.
+pub(crate) fn wipe(text: &mut String) {
+    let mut bytes = std::mem::take(text).into_bytes();
+    bytes.fill(0);
+    std::hint::black_box(&bytes);
 }
 
 impl std::fmt::Debug for KexecClone {
@@ -69,11 +81,13 @@ impl KexecClone {
 
     /// Password field `index` (0 the password, 1 the same again) changed.
     pub(crate) fn edited_more(&mut self, index: usize, typed: &str) {
-        match index {
-            0 => typed.clone_into(&mut self.password),
-            1 => typed.clone_into(&mut self.again),
-            _ => {}
-        }
+        let field = match index {
+            0 => &mut self.password,
+            1 => &mut self.again,
+            _ => return,
+        };
+        wipe(field);
+        field.push_str(typed);
     }
 
     /// A line the program printed.
@@ -89,7 +103,7 @@ impl KexecClone {
     /// The arguments for what is typed, once the passwords match and the
     /// helper would take them.
     pub(crate) fn args(&self) -> Option<KexecCloneArgs> {
-        if self.password != self.again {
+        if self.swap != Some(Ok(())) || self.password != self.again {
             return None;
         }
         let args = KexecCloneArgs {
@@ -106,11 +120,47 @@ impl KexecClone {
             return None;
         }
         self.pending = true;
-        self.password.clear();
-        self.again.clear();
+        wipe(&mut self.password);
+        wipe(&mut self.again);
         self.lines.clear();
         self.outcome = None;
-        Some(Ask::KexecClone(args))
+        // The swap check runs again right before the password goes.
+        self.awaiting = Some(args);
+        Some(Ask::KexecSwapCheck)
+    }
+
+    /// Take in the swap check's answer: the copy waiting on it goes when it
+    /// passed, and is dropped, its password wiped, when it did not.
+    pub(crate) fn swap_answered(&mut self, answer: &Answer) -> Option<Ask> {
+        let lines = match envelope::read::<KexecRunData>(&answer.envelope, "kexec_swap_check") {
+            Ok(read) => read.data.map_or_else(
+                || {
+                    vec![
+                        error_of(&answer.envelope)
+                            .map_or_else(|| text::NO_RESULT.to_string(), |(_, message)| message),
+                    ]
+                },
+                |data| {
+                    if kexec_lines::passed(data.code) {
+                        Vec::new()
+                    } else {
+                        data.lines
+                    }
+                },
+            ),
+            Err(error) => vec![text::sentence(&error.0)],
+        };
+        let passed = lines.is_empty();
+        self.swap = Some(if passed { Ok(()) } else { Err(lines) });
+        let awaiting = self.awaiting.take();
+        if passed {
+            return awaiting.map(Ask::KexecClone);
+        }
+        if let Some(mut args) = awaiting {
+            wipe(&mut args.password);
+            self.pending = false;
+        }
+        None
     }
 
     /// Take in the copy's answer.
@@ -163,8 +213,25 @@ impl KexecClone {
         .flatten()
         .collect();
         page.busy = (cx.running == Some(Kind::KexecClone)).then(|| text::KEXEC_COPYING.to_string());
-        // Never in a hidden session, by either reading: fail closed.
-        if !cx.hidden && !self.pending {
+        match &self.swap {
+            None => page.note = text::KEXEC_SWAP_CHECKING.to_string(),
+            Some(Err(lines)) => {
+                page.urgent = true;
+                page.note = text::KEXEC_SWAP_REFUSED.to_string();
+                let (refusals, _) = rows(&kexec_lines::read(lines));
+                if let Some(swap) = group(text::GROUP_KEXEC_SWAP, refusals) {
+                    page.groups.insert(0, swap);
+                }
+            }
+            Some(Ok(())) => {}
+        }
+        page.busy = page.busy.or_else(|| {
+            (cx.running == Some(Kind::KexecSwapCheck))
+                .then(|| text::KEXEC_SWAP_CHECKING.to_string())
+        });
+        // Never in a hidden session, by either reading: fail closed. No
+        // password is taken until the swap check passed.
+        if !cx.hidden && !self.pending && self.swap == Some(Ok(())) {
             page.action = Some(text::KEXEC_CLONE_ACTION);
             page.action_locked = self.args().is_none();
             page.field = Some(Field {

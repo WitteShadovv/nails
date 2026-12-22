@@ -624,3 +624,70 @@ fn set_up_asks_first_and_lists_each_part_it_wrote() {
     press(&screen, text::BACK);
     assert_eq!(screen.asks(), vec![Ask::Status]);
 }
+
+/// The clone page of a decoy whose swap check passed.
+fn clone_page() -> Screen {
+    let model =
+        nails_gui::model::Model::new(Some(std::path::PathBuf::from("/mnt/data/nails")), false)
+            .offering_kexec(true);
+    let screen = Screen::with(model);
+    screen.tall();
+    screen.update(Update::Connected(ours()));
+    screen.update(status("decoy"));
+    screen.update(answered(
+        Kind::Check,
+        0,
+        json!({"schema_version": 2, "command": "check", "ok": true, "data": {
+            "ready": true, "checks": [], "summary": {"passed": 3, "warnings": 0, "failed": 0}}}),
+    ));
+    screen.asks();
+    press(&screen, text::KEXEC_CLONE);
+    screen.update(answered(
+        Kind::KexecSwapCheck,
+        0,
+        json!({"schema_version": 2, "command": "kexec_swap_check", "ok": true,
+            "data": {"lines": ["no swap on a disk"], "code": 0}}),
+    ));
+    screen
+}
+
+/// Hold Control and press `key`.
+fn chord(screen: &Screen, key: &str) {
+    use slint::ComponentHandle;
+    use slint::platform::WindowEvent;
+    let control: slint::SharedString = Key::Control.into();
+    let key: slint::SharedString = key.into();
+    let window = screen.window.window();
+    window.dispatch_event(WindowEvent::KeyPressed {
+        text: control.clone(),
+    });
+    window.dispatch_event(WindowEvent::KeyPressed { text: key.clone() });
+    window.dispatch_event(WindowEvent::KeyReleased { text: key });
+    window.dispatch_event(WindowEvent::KeyReleased { text: control });
+}
+
+/// What is typed into a password field never reaches the clipboard: select
+/// all, copy and cut there, then paste into the folders field, which shows
+/// what the clipboard holds.
+#[test]
+fn a_password_typed_never_reaches_the_clipboard() {
+    let screen = clone_page();
+    type_into(&screen, text::FIELD_KEXEC_PASSWORD, "s3cret-pw");
+    chord(&screen, "a");
+    chord(&screen, "c");
+    chord(&screen, "x");
+    type_into(&screen, text::FIELD_KEXEC_WITH, "");
+    chord(&screen, "v");
+    let with = screen.find_with(text::FIELD_KEXEC_WITH, AccessibleRole::TextInput);
+    let pasted = with.accessible_value().unwrap_or_default();
+    assert!(!pasted.contains("s3cret-pw"), "{pasted:?}");
+}
+
+/// The window draws the password fields as dots.
+#[test]
+fn the_password_fields_are_drawn_as_secret() {
+    let screen = clone_page();
+    assert!(screen.window.get_more_fields_secret());
+    screen.find_with(text::FIELD_KEXEC_PASSWORD, AccessibleRole::TextInput);
+    screen.find_with(text::FIELD_KEXEC_PASSWORD_AGAIN, AccessibleRole::TextInput);
+}

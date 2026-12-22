@@ -183,6 +183,7 @@ fn shaped(op: &Op) -> bool {
         Op::Status
         | Op::KexecCancel
         | Op::KexecStatus
+        | Op::KexecSwapCheck
         | Op::ConfigPath
         | Op::ConfigValidate
         | Op::DeactivatePlan(_)

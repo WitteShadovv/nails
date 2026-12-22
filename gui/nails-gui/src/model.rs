@@ -903,7 +903,8 @@ impl Model {
             | Kind::KexecCancel
             | Kind::KexecInit
             | Kind::KexecStatus
-            | Kind::KexecClone => Vec::new(),
+            | Kind::KexecClone
+            | Kind::KexecSwapCheck => Vec::new(),
             Kind::Status => match envelope::read::<StatusData>(value, "status") {
                 Ok(envelope) => {
                     self.status = envelope.data;

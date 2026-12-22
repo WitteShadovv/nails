@@ -6,6 +6,8 @@ pub trait ClipboardProvider {
     fn get_contents(
         &mut self,
     ) -> Result<String, Box<dyn std::error::Error + Send + Sync + 'static>>;
+    // NAILS: no longer called; the window writes no clipboard.
+    #[allow(dead_code)]
     fn set_contents(
         &mut self,
         contents: String,

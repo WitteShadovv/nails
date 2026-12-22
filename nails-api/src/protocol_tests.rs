@@ -117,8 +117,9 @@ fn every_operation_round_trips_through_its_line() {
         Op::KexecStatus,
         Op::KexecClone(KexecCloneArgs {
             with: vec!["/opt".to_string()],
-            password: "correct horse".to_string(),
+            password: "correct horse".to_string(), // pragma: allowlist secret
         }),
+        Op::KexecSwapCheck,
     ];
     for (id, op) in ops.into_iter().enumerate() {
         let request = Request {

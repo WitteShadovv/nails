@@ -37,9 +37,42 @@ fn opened() -> Model {
         .iter()
         .position(|link| link.tool == ToolKind::KexecClone)
         .expect("the copy is offered on the decoy");
-    assert_eq!(model.open(index), None);
+    // The swap check comes first.
+    assert_eq!(model.open(index), Some(Ask::KexecSwapCheck));
     assert_eq!(model.page().view, View::Tool(ToolKind::KexecClone));
+    assert!(
+        model.page().more_fields.is_empty(),
+        "a password field before the swap check"
+    );
+    assert!(model.apply(swap(true)).is_empty());
     model
+}
+
+fn swap(passed: bool) -> Update {
+    let (code, lines) = if passed {
+        (0, json!(["no swap on a disk"]))
+    } else {
+        (
+            1,
+            json!([
+                "swap: refused: swap is on /dev/sda2",
+                "Turn it off with swapoff."
+            ]),
+        )
+    };
+    answered(
+        Kind::KexecSwapCheck,
+        json!({"schema_version": 2, "command": "kexec_swap_check", "ok": passed,
+            "data": {"lines": lines, "code": code}}),
+    )
+}
+
+/// Confirm the copy: the swap check runs again, and the copy goes only
+/// when it passed.
+fn confirmed(model: &mut Model) -> Option<Ask> {
+    model.action();
+    assert_eq!(model.answer(true), Some(Ask::KexecSwapCheck));
+    model.apply(swap(true)).into_iter().next()
 }
 
 fn typed(model: &mut Model, with: &str, password: &str, again: &str) {
@@ -78,25 +111,24 @@ fn the_copy_asks_first_and_sends_what_its_question_showed_once() {
     assert_eq!(model.answer(false), None);
     model.action();
     model.edited("/usr/local");
-    assert_eq!(
-        model.answer(true),
-        Some(Ask::KexecClone(KexecCloneArgs {
-            with: vec!["/opt".to_string()],
-            password: "s3cret".to_string(),
-        }))
-    );
-    // The window forgets the password, and asks for no second copy.
+    assert_eq!(model.answer(true), Some(Ask::KexecSwapCheck));
+    // The window forgets the password at once, and asks for no second copy.
     assert_eq!(model.page().action, None);
     assert_eq!(model.tool_action(text::KEXEC_CLONE_ACTION), None);
-    assert!(!format!("{model:?}").contains("s3cret"));
+    assert_eq!(
+        model.apply(swap(true)),
+        [Ask::KexecClone(KexecCloneArgs {
+            with: vec!["/opt".to_string()],
+            password: "s3cret".to_string(), // pragma: allowlist secret
+        })]
+    );
 }
 
 #[test]
 fn a_refused_copy_shows_its_refusal_with_its_remedy_and_only_zero_copies() {
     let mut model = opened();
     typed(&mut model, "", "pw", "pw");
-    model.action();
-    model.answer(true);
+    assert!(matches!(confirmed(&mut model), Some(Ask::KexecClone(_))));
     model.apply(answered(
         Kind::KexecClone,
         json!({"schema_version": 2, "command": "kexec_clone", "ok": false,
@@ -125,4 +157,78 @@ fn a_hidden_session_never_copies() {
         password: "pw".to_string(), // pragma: allowlist secret
     };
     assert_eq!(model.kexec_clone_start(args), None);
+}
+
+/// While swap is on a disk the page takes no password, as the program asks
+/// for none then.
+#[test]
+fn no_password_field_shows_while_swap_is_on_a_disk() {
+    let mut model = Model::new(Some(PathBuf::from("/mnt/data/nails")), false).offering_kexec(true);
+    model.apply(Update::Connected(crate::client::ours()));
+    model.apply(answered(
+        Kind::Status,
+        json!({"schema_version": 2, "command": "status", "ok": true, "data": {
+            "place": "decoy", "attention": null, "hidden_root": "/mnt/data"}}),
+    ));
+    model.apply(answered(
+        Kind::Check,
+        json!({"schema_version": 2, "command": "check", "ok": true, "data": {
+            "ready": true, "checks": [], "summary": {"passed": 3, "warnings": 0, "failed": 0}}}),
+    ));
+    let index = model
+        .page()
+        .links
+        .iter()
+        .position(|link| link.tool == ToolKind::KexecClone)
+        .unwrap();
+    model.open(index);
+    model.apply(swap(false));
+    let page = model.page();
+    assert!(page.more_fields.is_empty());
+    assert_eq!(page.action, None);
+    assert_eq!(page.note, text::KEXEC_SWAP_REFUSED);
+    assert_eq!(model.tool_action(text::KEXEC_CLONE_ACTION), None);
+}
+
+/// Swap turned on between the confirm and the copy: the copy never goes,
+/// and the password is gone from the page.
+#[test]
+fn a_swap_check_that_fails_at_the_confirm_drops_the_copy() {
+    let mut model = opened();
+    typed(&mut model, "", "s3cret", "s3cret");
+    model.action();
+    assert_eq!(model.answer(true), Some(Ask::KexecSwapCheck));
+    assert!(
+        model.apply(swap(false)).is_empty(),
+        "the copy went with swap on"
+    );
+    assert!(model.page().more_fields.is_empty());
+}
+
+/// After a copy the password fields are empty again: the window keeps no
+/// password once the copy is asked for.
+#[test]
+fn the_password_fields_are_empty_after_a_copy() {
+    let mut model = opened();
+    typed(&mut model, "", "s3cret", "s3cret");
+    confirmed(&mut model);
+    model.apply(answered(
+        Kind::KexecClone,
+        json!({"schema_version": 2, "command": "kexec_clone", "ok": false,
+            "data": {"lines": ["x (clone-busy)"], "code": 1}}),
+    ));
+    let page = model.page();
+    assert_eq!(page.more_fields.len(), 2);
+    assert!(
+        page.more_fields.iter().all(|field| field.text.is_empty()),
+        "{:?}",
+        page.more_fields
+    );
+}
+
+#[test]
+fn wipe_empties_the_text() {
+    let mut text = "s3cret".to_string();
+    kexec_clone::wipe(&mut text);
+    assert!(text.is_empty());
 }

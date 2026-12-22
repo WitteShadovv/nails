@@ -72,6 +72,8 @@ pub enum Ask {
     KexecStatus,
     /// `nails-kexec init --clone`: copy the running system onto the volume.
     KexecClone(KexecCloneArgs),
+    /// The swap check `init --clone` makes before it asks for a password.
+    KexecSwapCheck,
 }
 
 /// One step of `nails rehearse`, each a request of its own: none of them
@@ -116,6 +118,8 @@ pub enum Kind {
     KexecStatus,
     /// [`Ask::KexecClone`].
     KexecClone,
+    /// [`Ask::KexecSwapCheck`].
+    KexecSwapCheck,
     /// [`Ask::Verify`].
     Verify,
     /// [`Ask::Rehearse`].
@@ -420,6 +424,13 @@ fn serve(
         Ask::Verify(args) => call(client, Kind::Verify, Op::Verify(args), planned, report),
         Ask::KexecCancel => call(client, Kind::KexecCancel, Op::KexecCancel, planned, report),
         Ask::KexecStatus => call(client, Kind::KexecStatus, Op::KexecStatus, planned, report),
+        Ask::KexecSwapCheck => call(
+            client,
+            Kind::KexecSwapCheck,
+            Op::KexecSwapCheck,
+            planned,
+            report,
+        ),
         Ask::KexecClone(args) => call(
             client,
             Kind::KexecClone,

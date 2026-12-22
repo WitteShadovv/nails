@@ -73,7 +73,7 @@ export component WordEntry {
 // label above what is typed, and a line under the card that says what the
 // field takes. Its label names it for a screen reader, and what is typed is
 // its value. Return in it does nothing: the page's button acts, never the
-// field. It holds no secret.
+// field. A field marked secret shows dots and gives nothing to a copy.
 export component FieldRow {
     in property <string> label;
     in property <string> hint;
@@ -108,23 +108,46 @@ export component FieldRow {
                     accessible-role: none;
                 }
 
-                input := TextInput {
-                    text <=> root.text;
-                    single-line: true;
-                    input-type: root.secret ? InputType.password : InputType.text;
-                    color: Adw.card-fg;
-                    enabled: root.reachable;
-                    accessible-label: root.label;
-                    edited => {
-                        root.edited(self.text);
+                // A password field never hands its text to a copy or a cut:
+                // the keys are taken here before the field sees them. (The
+                // window's backend writes no clipboard at all either.)
+                FocusScope {
+                    focus-on-click: false;
+                    focus-on-tab-navigation: false;
+                    capture-key-pressed(event) => {
+                        if (root.secret && event.modifiers.control
+                            && (event.text == "c" || event.text == "C"
+                                || event.text == "x" || event.text == "X")) {
+                            return accept;
+                        }
+                        return reject;
                     }
-                    // Return never acts from the field.
-                    accepted => { }
-                    changed has-focus => {
-                        if (self.has-focus) {
-                            Adw.focused-label = root.label;
-                        } else if (Adw.focused-label == root.label) {
-                            Adw.focused-label = "";
+
+                    // A layout, so the scope takes the input's size, as
+                    // the input alone took before.
+                    VerticalLayout {
+                        padding: 0;
+                        spacing: 0;
+
+                        input := TextInput {
+                            text <=> root.text;
+                            single-line: true;
+                            input-type: root.secret ? InputType.password : InputType.text;
+                            color: Adw.card-fg;
+                            enabled: root.reachable;
+                            accessible-label: root.label;
+                            edited => {
+                                root.edited(self.text);
+                            }
+                            // Return never acts from the field.
+                            accepted => { }
+                            changed has-focus => {
+                                if (self.has-focus) {
+                                    Adw.focused-label = root.label;
+                                } else if (Adw.focused-label == root.label) {
+                                    Adw.focused-label = "";
+                                }
+                            }
                         }
                     }
                 }
