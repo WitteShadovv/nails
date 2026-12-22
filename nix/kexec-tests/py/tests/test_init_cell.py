@@ -8,10 +8,9 @@ from nails_kexec import bitmaps, init_cell, verdict
 
 
 class InitCellTest(unittest.TestCase):
-    def test_done_line_takes_the_last(self) -> None:
-        out = "evaluating\ndone: /nix/store/a\nnoise\ndone: /nix/store/b\n"
-        self.assertEqual(init_cell.done_line(out), "/nix/store/b")
-        self.assertIsNone(init_cell.done_line("cannot build\n"))
+    def test_done_is_a_line_of_its_own(self) -> None:
+        self.assertTrue(init_cell.said_done("3/3 Installing the start files\nDone.\n"))
+        self.assertFalse(init_cell.said_done("cannot build: not Done.\n"))
 
     def test_answers_type_each_password_twice(self) -> None:
         self.assertEqual(init_cell.answers("p", ("a", "b")), "p\np\np\np\n")
