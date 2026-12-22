@@ -139,3 +139,45 @@ fn no_file_is_no_convention_and_a_file_that_does_not_read_stops() {
     std::fs::create_dir(ram.path().join("clock")).expect("a directory where the file belongs");
     assert_eq!(read(ram.path()), Err(Why::Zone));
 }
+
+#[test]
+fn a_relative_link_out_of_the_root_stays_inside_it() {
+    let outer = tempfile::tempdir().expect("a directory");
+    let (root, outside) = (outer.path().join("root"), outer.path().join("outside"));
+    std::fs::create_dir(&root).expect("mkdir");
+    std::fs::create_dir(&outside).expect("mkdir");
+    std::fs::write(outside.join("adjtime"), "keep").expect("write");
+    symlink("../outside", root.join("etc")).expect("symlink");
+    let applied = apply(&root, Some(&Clock { local: true, zone: None }));
+    assert_eq!(std::fs::read_to_string(outside.join("adjtime")).expect("read"), "keep");
+    assert_eq!(applied, Err(Why::Zone));
+}
+
+#[test]
+fn names_resolve_inside_the_root_on_one_mount_without_magic_links() {
+    assert_eq!(
+        resolve(),
+        ResolveFlags::IN_ROOT | ResolveFlags::NO_MAGICLINKS | ResolveFlags::NO_XDEV
+    );
+}
+
+#[test]
+fn a_fifo_as_adjtime_stops_without_waiting_for_a_writer() {
+    use rustix::fs::{CWD, FileType, mknodat};
+    let root = sysroot();
+    let adjtime = root.path().join("etc/adjtime");
+    std::fs::remove_file(&adjtime).expect("unlink");
+    mknodat(CWD, &adjtime, FileType::Fifo, Mode::from_raw_mode(0o600), 0).expect("mkfifo");
+    assert_eq!(apply(root.path(), Some(&Clock { local: true, zone: None })), Err(Why::Zone));
+}
+
+#[test]
+fn a_link_in_the_new_adjtimes_place_is_not_written_through() {
+    let root = sysroot();
+    let outside = tempfile::tempdir().expect("a directory");
+    let victim = outside.path().join("victim");
+    std::fs::write(&victim, "keep").expect("write");
+    symlink(&victim, root.path().join("etc/adjtime.nails")).expect("symlink");
+    assert_eq!(apply(root.path(), Some(&Clock { local: true, zone: None })), Err(Why::Zone));
+    assert_eq!(std::fs::read_to_string(&victim).expect("read"), "keep");
+}
