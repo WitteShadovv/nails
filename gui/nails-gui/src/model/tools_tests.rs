@@ -1359,7 +1359,7 @@ fn a_discard_asks_for_a_full_path_and_says_exactly_what_goes() {
     assert_eq!(question.confirm, text::DELETE);
     assert_eq!(question.prompt, None, "no warning, no word to type");
 
-    assert_eq!(model.answer(true), Some(Ask::Apply));
+    assert!(matches!(model.answer(true), Some(Ask::Apply(_))));
     model.apply(Update::Running(Kind::Apply));
     assert_eq!(model.page().busy.as_deref(), Some(text::DELETING));
     model.apply(answered(Kind::Apply, 0, discarded("/etc/apt", &removals)));
@@ -1402,7 +1402,10 @@ fn a_discard_that_takes_a_home_or_nix_asks_for_the_folder_typed() {
         assert!(model.page().question.unwrap().locked);
         model.typed(&format!(" {target}/ "));
         assert!(!model.page().question.unwrap().locked, "{target}");
-        assert_eq!(model.answer(true), Some(Ask::Apply), "{target}");
+        assert!(
+            matches!(model.answer(true), Some(Ask::Apply(_))),
+            "{target}"
+        );
     }
     let mut model = decoy();
     open(&mut model, ToolKind::Discard);
@@ -1949,7 +1952,7 @@ fn set_up_plans_asks_and_lists_each_part_it_wrote() {
         ]
     );
     assert!(!question.destructive);
-    assert_eq!(model.answer(true), Some(Ask::Apply));
+    assert!(matches!(model.answer(true), Some(Ask::Apply(_))));
     model.apply(Update::Running(Kind::Apply));
     assert_eq!(model.page().busy.as_deref(), Some(text::SETTING_UP));
     model.apply(answered(

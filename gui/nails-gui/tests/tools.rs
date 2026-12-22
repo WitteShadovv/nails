@@ -532,7 +532,7 @@ fn a_discard_of_a_home_lists_what_goes_and_waits_for_the_folder_typed() {
     screen.type_text("/home");
     assert_eq!(delete.accessible_enabled(), Some(true));
     delete.invoke_accessible_default_action();
-    assert_eq!(screen.asks(), vec![Ask::Apply]);
+    assert!(matches!(screen.asks().as_slice(), [Ask::Apply(_)]));
     screen.update(Update::Running(Kind::Apply));
     assert!(screen.shows(text::DELETING));
     screen.update(answered(
@@ -609,7 +609,7 @@ fn set_up_asks_first_and_lists_each_part_it_wrote() {
     );
     assert_eq!(screen.focused(), "Cancel", "the focus starts on Cancel");
     press(&screen, text::SET_UP_CONFIRM);
-    assert_eq!(screen.asks(), vec![Ask::Apply]);
+    assert!(matches!(screen.asks().as_slice(), [Ask::Apply(_)]));
     screen.update(answered(
         Kind::Apply,
         0,

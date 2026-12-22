@@ -67,7 +67,7 @@ fn activating(model: &mut Model) {
     ));
     model.apply(Update::Running(Kind::Plan));
     model.apply(plan(None, None, false));
-    assert_eq!(model.answer(true), Some(Ask::Apply));
+    assert!(matches!(model.answer(true), Some(Ask::Apply(_))));
     model.apply(Update::Running(Kind::Apply));
 }
 
