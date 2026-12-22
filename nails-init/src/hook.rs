@@ -60,10 +60,10 @@ pub fn clear_alarm(k: &impl Kernel) {
     if let (Ok(now), Ok(kept)) = (std::fs::read(at(k, WAKEALARM)), std::fs::read(at(k, KEPT_ALARM)))
         && now != kept
     {
-        match std::fs::write(at(k, WAKEALARM), "0") {
-            Ok(()) => k.say(ALARM_CLEARED),
-            // Nothing else could clear it; the power-off goes on.
-            Err(_) => {}
+        // A write that fails is not said; nothing else could clear it, and
+        // the power-off goes on.
+        if std::fs::write(at(k, WAKEALARM), "0").is_ok() {
+            k.say(ALARM_CLEARED);
         }
     }
 }
