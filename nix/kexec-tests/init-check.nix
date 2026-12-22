@@ -178,6 +178,20 @@ let
         "end"
       ];
     };
+    tor-order = {
+      network = "tor";
+      config.systemd.services.ferm = {
+        unitConfig.DefaultDependencies = lib.mkOverride 0 true;
+        before = lib.mkOverride 0 [ "network-pre.target" ];
+        requiredBy = lib.mkOverride 0 [ ];
+      };
+      expected = lib.concatMapStrings (row: row + "\n") [
+        "systemd.services.ferm.before"
+        "systemd.services.ferm.requiredBy"
+        "systemd.services.ferm.unitConfig.DefaultDependencies"
+        "end"
+      ];
+    };
     tor-stop = {
       network = "tor";
       config.systemd.services.ferm.serviceConfig.ExecStop = lib.mkOverride 0 "/bin/true";

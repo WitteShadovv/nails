@@ -91,6 +91,21 @@ let
     );
     "systemd.services.ferm.unitConfig.FailureAction" =
       (ferm.unitConfig.FailureAction or null) != "poweroff";
+    # Before basic.target without default dependencies, required by it and
+    # by network-pre.target: no unit with default dependencies starts
+    # before the rules.
+    "systemd.services.ferm.unitConfig.DefaultDependencies" =
+      (ferm.unitConfig.DefaultDependencies or true) != false;
+    "systemd.services.ferm.before" =
+      !(lib.all (t: builtins.elem t ferm.before) [
+        "basic.target"
+        "network-pre.target"
+      ]);
+    "systemd.services.ferm.requiredBy" =
+      !(lib.all (t: builtins.elem t ferm.requiredBy) [
+        "basic.target"
+        "network-pre.target"
+      ]);
     "networking.firewall.enable" = config.networking.firewall.enable;
     "networking.nftables.enable" = config.networking.nftables.enable;
     "services.resolved.enable" = config.services.resolved.enable;
