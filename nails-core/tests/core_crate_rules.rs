@@ -491,6 +491,7 @@ const REFUSAL_IDS: &[&str] = &[
     "media-entry",
     "media-fence",
     "media-identity",
+    "media-node",
     "media-partition",
     "media-revoke",
     "media-unreadable",

@@ -483,6 +483,10 @@ pub const REMEDIES: &[(&str, &str)] = &[
         "media-revoke",
         "The session cannot close a disk again once it is unplugged, so no disk opens. Restart into the volume's system with a nails-init that writes the revocation.",
     ),
+    (
+        "media-node",
+        "The disk is open to the session, but its device node was not made. See the text, then unplug it and plug it in again.",
+    ),
 ];
 
 /// The remedy of the refusal `id`, when the window knows it.

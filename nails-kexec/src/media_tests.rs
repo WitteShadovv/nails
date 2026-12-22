@@ -80,6 +80,7 @@ impl Fake {
             list: self.dir.path().join("fence-open"),
             root: DevNum { major: 252, minor: 1 },
             run: self.dir.path().join("run"),
+            dev: self.dir.path().join("dev"),
         }
     }
 
@@ -93,6 +94,7 @@ impl Fake {
 struct Recorder {
     fail: bool,
     policies: RefCell<Vec<Policy>>,
+    nodes: RefCell<Vec<(PathBuf, DevNum)>>,
 }
 
 impl Fence for Recorder {
@@ -101,6 +103,11 @@ impl Fence for Recorder {
             return Err(io::Error::other("refused"));
         }
         self.policies.borrow_mut().push(policy.clone());
+        Ok(())
+    }
+
+    fn node(&self, path: &Path, dev: DevNum) -> io::Result<()> {
+        self.nodes.borrow_mut().push((path.to_path_buf(), dev));
         Ok(())
     }
 }
@@ -300,4 +307,31 @@ fn the_revocation_is_the_one_nails_init_writes() {
     }
     assert!(posture.contains("ExecStop=/usr/local/sbin/nails-kexec refence"));
     assert!(posture.contains("FailureAction=poweroff-force"));
+}
+
+#[test]
+fn unfence_makes_the_nodes_devtmpfs_could_not_and_asks_udev_again() {
+    let fake = Fake::session();
+    let recorder = Recorder::default();
+    unfence(&fake.places(), &recorder, "8:16:12").expect("opened");
+    let dev = fake.places().dev;
+    assert_eq!(
+        *recorder.nodes.borrow(),
+        [
+            (dev.join("sdb"), DevNum { major: 8, minor: 16 }),
+            (dev.join("sdb1"), DevNum { major: 8, minor: 17 }),
+        ]
+    );
+    let uevent = fake.sys().join("dev/block/8:16/uevent");
+    assert_eq!(std::fs::read_to_string(uevent).expect("uevent"), "change");
+}
+
+#[test]
+fn a_refused_unfence_makes_no_node() {
+    let fake = Fake::session();
+    let recorder = Recorder::default();
+    let _ = unfence(&fake.places(), &recorder, "8:0:3").expect_err("an entry disk");
+    let failing = Recorder { fail: true, ..Recorder::default() };
+    let _ = unfence(&fake.places(), &failing, "8:16:12").expect_err("no fence change");
+    assert!(recorder.nodes.borrow().is_empty() && failing.nodes.borrow().is_empty());
 }

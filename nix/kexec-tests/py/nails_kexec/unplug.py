@@ -89,6 +89,18 @@ def write_open(name: str, dev: str) -> str:
     )
 
 
+def product_write(name: str) -> str:
+    """The guest command that writes one block through ``/dev/<name>``, the
+    node ``unfence`` makes (it must be a block node: a missing one would
+    make a file)."""
+    node = shlex.quote(f"/dev/{name}")
+    return (
+        f"(test -b {node} || {{ echo no-node; exit 1; }}; "
+        f"dd if=/dev/zero of={node} bs=4096 count=1 "
+        "oflag=direct conv=notrunc status=none 2>&1); echo rc=$?"
+    )
+
+
 def refused(out: str) -> bool:
     """Whether the fence refused the ``mknod`` or the open (EPERM)."""
     return "Operation not permitted" in out and "rc=0" not in out
@@ -128,6 +140,10 @@ def run(
     _, out = machine.execute(write_open(name, dev))
     if not refused(out):
         fail(f"unplug: a new stick's write open was not refused: {out.strip()}")
+    # Fail closed: the kernel's devtmpfs made no node while the fence denied.
+    status, _ = machine.execute(f"test -e /dev/{shlex.quote(name)}")
+    if status == 0:
+        fail(f"unplug: /dev/{name} exists before the unfence")
     _, media = machine.execute(f"{KEXEC} media 2>&1")
     machine.log(f"kexec unplug media: {media.strip()}")
     if f"media {first} fenced " not in media:
@@ -138,9 +154,10 @@ def run(
     if status != 0:
         fail(f"unplug: unfence {first} ended with {status}")
         return False
-    _, out = machine.execute(write_open(name, dev))
+    # The product's path: the node unfence made, as a desktop opens it.
+    _, out = machine.execute(product_write(name))
     if "rc=0" not in out:
-        fail(f"unplug: the unfenced stick's write open failed: {out.strip()}")
+        fail(f"unplug: writing /dev/{name} after the unfence failed: {out.strip()}")
     if mode == "fail":
         machine.succeed(f"printf 'no identity\\n' > {LIST}")
     qmp.send("device_del", {"id": "stick"})
@@ -169,4 +186,8 @@ def run(
     _, out = machine.execute(write_open(second, again.rsplit(":", 1)[0]))
     if not refused(out):
         fail(f"unplug: the freed number's second stick was not refused: {out.strip()}")
+    # The first stick's node, left in /dev, leads to the fenced number now.
+    _, out = machine.execute(product_write(second))
+    if "rc=0" in out:
+        fail(f"unplug: /dev/{second} wrote to the second stick: {out.strip()}")
     return False
