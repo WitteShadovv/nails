@@ -1056,3 +1056,20 @@ fn a_clone_kernel_without_the_lockdown_module_is_refused_early() {
         .expect("write");
     assert!(clone_lockdown(root.as_fd(), &k, &start, false).is_ok());
 }
+
+/// The early lockdown refusal is called in `enter` right after the kernel
+/// is picked, before the question and the close, and the command line is
+/// composed for the init that kernel starts, not for a fixed one.
+#[test]
+fn the_clone_lockdown_check_runs_before_the_question_and_the_close() {
+    let source = include_str!("activate.rs");
+    let enter = source.find("fn enter(").expect("enter");
+    let at = |call: &str| enter + source[enter..].find(call).expect(call);
+    let call = at("clone_lockdown(root.as_fd(), &k, &start, locked)?;");
+    assert!(at("pick(&root, locked") < call);
+    assert!(call < at("confirm(&cmdline"));
+    assert!(call < at("close::close("));
+    let compose = &source[at("nails_fence::cmdline::compose(")..];
+    let compose = &compose[..compose.find(");").expect("its end")];
+    assert!(compose.ends_with("&start,\n    "), "{compose:?}");
+}
