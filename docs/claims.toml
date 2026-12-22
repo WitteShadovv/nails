@@ -307,7 +307,7 @@ note = "Part of the known-gaps list: describes what the fence does not reach for
 [[claim]]
 id = "tm-impermanent-root-refused"
 doc = "docs/threat-model.md"
-anchor = "the whole-root session refuses an impermanent root like this"
+anchor = "on a decoy with a tmpfs root and only `/persist` (plus the Nix store) on disk, which the whole-root session now refuses"
 kind = "e2e-test"
 proof = ["impermanent-decoy"]
 
