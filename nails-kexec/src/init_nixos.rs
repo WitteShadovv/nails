@@ -32,6 +32,7 @@
 
 use crate::Refusal;
 use crate::activate::say;
+use crate::volume_files::Top;
 use nails_enter::kernel::PROFILE;
 use std::ffi::OsString;
 use std::io;
@@ -244,39 +245,20 @@ fn install_failed(e: io::Error) -> Refusal {
 /// make Nix's directories.
 pub fn write_wrapper(root: &Path, source: &Source, nix: &Nix) -> Result<(), Refusal> {
     let write = write_failed;
-    let wrapper = root.join(WRAPPER);
-    std::fs::create_dir_all(&wrapper).map_err(write)?;
-    std::fs::write(wrapper.join("flake.nix"), flake(source)).map_err(write)?;
-    std::fs::write(wrapper.join("module.nix"), MODULE).map_err(write)?;
-    std::fs::write(wrapper.join("check.nix"), CHECK).map_err(write)?;
+    let volume = Top::open(root).map_err(write)?;
+    volume.write(WRAPPER, "flake.nix", flake(source).as_bytes(), 0o644).map_err(write)?;
+    volume.write(WRAPPER, "module.nix", MODULE.as_bytes(), 0o644).map_err(write)?;
+    volume.write(WRAPPER, "check.nix", CHECK.as_bytes(), 0o644).map_err(write)?;
     // The lock of an earlier run pins the configuration as it was then. The
     // check writes a new one, which the build then reads: both see the same.
-    match std::fs::remove_file(wrapper.join("flake.lock")) {
-        Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(write(e)),
-        Ok(()) | Err(_) => {}
-    }
+    volume.remove(WRAPPER, "flake.lock").map_err(write)?;
     for (_, dir) in nix.env() {
-        std::fs::create_dir_all(dir).map_err(write)?;
+        let rel = dir
+            .strip_prefix(root)
+            .map_err(|_| write(io::Error::other("a directory of Nix lies outside the volume")))?;
+        volume.dir(&rel.to_string_lossy()).map_err(write)?;
     }
     Ok(())
-}
-
-/// Write `bytes` to `path` with mode 0755, through a new file renamed over it.
-pub(crate) fn put_program(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    use std::os::unix::fs::PermissionsExt;
-    let new = path.with_extension("new");
-    std::fs::write(&new, bytes)?;
-    std::fs::set_permissions(&new, std::fs::Permissions::from_mode(0o755))?;
-    std::fs::rename(&new, path)
-}
-
-/// Make `path` a link to `target`, replacing what is there.
-pub(crate) fn put_link(path: &Path, target: &str) -> io::Result<()> {
-    match std::fs::remove_file(path) {
-        Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
-        Ok(()) | Err(_) => {}
-    }
-    std::os::unix::fs::symlink(target, path)
 }
 
 /// The link at the volume's top that runs this program: `<volume>/nails`.
@@ -346,16 +328,14 @@ pub fn install(root: &Path, origin: &Path, init: &[u8], top: &str) -> Result<(),
     let write = install_failed;
     link_slot(root)?;
     let program = std::fs::read(origin).map_err(write)?;
-    let sbin = root.join(SBIN);
-    std::fs::create_dir_all(&sbin).map_err(write)?;
-    std::fs::create_dir_all(root.join("etc/systemd")).map_err(write)?;
-    put_program(&sbin.join("nails-kexec"), &program).map_err(write)?;
-    put_program(&sbin.join("nails-init"), init).map_err(write)?;
+    let volume = Top::open(root).map_err(write)?;
+    volume.write(SBIN, "nails-kexec", &program, 0o755).map_err(write)?;
+    volume.write(SBIN, "nails-init", init, 0o755).map_err(write)?;
     put_nails_link(root)?;
-    put_link(&root.join("etc/static"), &format!("{top}/etc")).map_err(write)?;
+    volume.put_link("etc", "static", &format!("{top}/etc")).map_err(write)?;
     let hooks = "/etc/static/systemd/system-shutdown";
-    put_link(&root.join("etc/systemd/system-shutdown"), hooks).map_err(write)?;
-    std::fs::write(root.join("etc/NIXOS"), b"").map_err(write)?;
+    volume.put_link("etc/systemd", "system-shutdown", hooks).map_err(write)?;
+    volume.touch("etc", "NIXOS").map_err(write)?;
     Ok(())
 }
 

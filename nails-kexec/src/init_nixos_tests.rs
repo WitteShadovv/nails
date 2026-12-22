@@ -668,3 +668,32 @@ fn a_volume_that_holds_a_store_is_not_held_to_the_floor() {
     std::fs::write(&file, b"").unwrap();
     assert_eq!(has_store(&file).map_err(|r| r.id), Err("init-space"));
 }
+
+#[test]
+fn install_and_the_wrapper_never_write_through_a_link_of_the_volume() {
+    for planted in ["usr", "usr/local", "etc", "etc/systemd", "etc/nails"] {
+        let (dir, root, origin) = taken(|_| {});
+        let outside = dir.path().join("outside");
+        std::fs::create_dir(&outside).unwrap();
+        let path = root.join(planted);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::os::unix::fs::symlink(&outside, &path).unwrap();
+        let installed = install(&root, &origin, b"init program", "/nix/store/0-x");
+        let nix = Nix::new(&root).unwrap();
+        let wrapped = write_wrapper(&root, &source(), &nix);
+        assert!(installed.is_err() || wrapped.is_err(), "{planted}");
+        assert_eq!(std::fs::read_dir(&outside).unwrap().count(), 0, "{planted}");
+    }
+}
+
+#[test]
+fn install_replaces_no_file_at_a_link_of_the_system() {
+    for name in ["etc/static", "etc/systemd/system-shutdown"] {
+        let (_dir, root, origin) = taken(|_| {});
+        std::fs::create_dir_all(root.join("etc/systemd")).unwrap();
+        std::fs::write(root.join(name), b"mine").unwrap();
+        let refusal = install(&root, &origin, b"init program", "/nix/store/0-x").unwrap_err();
+        assert_eq!(refusal.id, "init-install", "{name}");
+        assert_eq!(std::fs::read(root.join(name)).unwrap(), b"mine", "{name}");
+    }
+}

@@ -85,7 +85,11 @@ decoy's hooks and build machines. A flake's `nixConfig` is ignored.
 `init` then builds the
 system into the volume's own Nix store, sets the system profile there, and
 installs both programs at `/usr/local/sbin` with a link `/nails` to
-`nails-kexec`.
+`nails-kexec`. Every file and directory it writes is resolved below the volume's
+top without following a link or leaving the mount: a link on the way, such as
+a planted `usr -> /`, refuses (`init-write` or `init-install`) instead of
+writing to the decoy. `/etc/static` and `/etc/systemd/system-shutdown` replace
+only a link of an earlier run; a file or directory there refuses and stays.
 
 On GNOME (any system with dconf on) the volume's system shows a marker: a
 striped image in one dark colour on the desktop, the lock screen and the login
