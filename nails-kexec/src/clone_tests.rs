@@ -274,8 +274,9 @@ fn the_copy_s_kernel_must_start_the_lockdown_module() {
     });
     let config = boot.join(format!("config-{}", release.expect("a kernel")));
     std::fs::write(&config, "# CONFIG_SECURITY_LOCKDOWN_LSM is not set\n").expect("write");
-    let refused = check(volume.path(), b"init bytes").err().map(|r| r.id);
-    assert_eq!(refused, Some("kernel-lockdown-lsm"));
+    let refused = check(volume.path(), b"init bytes").expect_err("refused");
+    assert_eq!(refused.id, "kernel-lockdown-lsm");
+    assert!(refused.text.contains("run init --clone again"), "{}", refused.text);
 }
 
 #[test]
