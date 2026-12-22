@@ -111,7 +111,7 @@ impl EntryHost for BuildHost {
         );
         Ok(PathBuf::from(SYSTEM))
     }
-    fn keep_hidden_closure(&self, _: &Path, _: &Path, _: &Path) -> Result<KeepReport> {
+    fn keep_hidden_closure(&self, _: &Path, _: &Path, _: &Path, _: &Path) -> Result<KeepReport> {
         self.kept.set(true);
         Ok(KeepReport::default())
     }

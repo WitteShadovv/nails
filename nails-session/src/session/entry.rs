@@ -134,12 +134,14 @@ pub trait EntryHost: GuardHost {
     ) -> Result<PathBuf>;
     /// Copy the closure of `system` that the store under `store_root` still
     /// reads from the decoy store onto the hidden volume (see
-    /// [`super::store`]); `record` lists the paths kept before.
+    /// [`super::store`]); `record` lists the paths kept before. Nix reads
+    /// the settings under `cache` only ([`nixos::write_settings`]).
     fn keep_hidden_closure(
         &self,
         store_root: &Path,
         system: &Path,
         record: &Path,
+        cache: &Path,
     ) -> Result<store::KeepReport>;
     /// Activate `system` chrooted into `root`; why its setup script failed,
     /// where it did ([`nixos::activate_in`]).
@@ -264,8 +266,9 @@ impl EntryHost for RealEntryHost {
         cache: &Path,
     ) -> Result<PathBuf> {
         let runner = crate::process::RealProcessRunner;
-        store::forget_vanished(&runner, store_root);
-        nixos::build_into(&runner, builder, store_root, cache)
+        let settings = nixos::write_settings(cache)?;
+        store::forget_vanished(&runner, store_root, &settings);
+        nixos::build_into(&runner, builder, store_root, cache, &settings)
     }
 
     fn keep_hidden_closure(
@@ -273,8 +276,11 @@ impl EntryHost for RealEntryHost {
         store_root: &Path,
         system: &Path,
         record: &Path,
+        cache: &Path,
     ) -> Result<store::KeepReport> {
-        let closure = store::closure(&crate::process::RealProcessRunner, store_root, system)?;
+        let settings = nixos::write_settings(cache)?;
+        let runner = crate::process::RealProcessRunner;
+        let closure = store::closure(&runner, store_root, system, &settings)?;
         let mounts = read_mountinfo().map_err(|e| io(Path::new("/proc/self/mountinfo"), e))?;
         store::keep_closure(store_root, &closure, record, &mounts)
     }

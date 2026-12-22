@@ -78,6 +78,7 @@ impl EntryHost for FakeEntryHost {
         _: &Path,
         _: &Path,
         _: &Path,
+        _: &Path,
     ) -> Result<crate::session::store::KeepReport> {
         Err(NailsError::NixOSError("not in this test".into()))
     }

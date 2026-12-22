@@ -27,6 +27,15 @@ of this changelog for that version becomes the release notes word for word, and
 - The window and its helper speak protocol 2; a window and a helper of different builds do not
   talk.
 
+### Security
+
+- Nix builds, checks and parses the hidden system with NAILS' settings only, written on the hidden
+  volume, on the soft-reboot entry and in `nails-kexec init` alike. The decoy's `/etc/nix/nix.conf`,
+  `/etc/xdg/nix/nix.conf`, `NIX_CONFIG` and remote builders (`/etc/nix/machines`) no longer
+  apply, so a decoy `post-build-hook`, cache or builder cannot see the hidden system's store paths.
+  A hidden build that relied on a substituter or builder set in the decoy's settings now builds
+  locally or from cache.nixos.org.
+
 ### Fixed
 
 - The SELinux check no longer refuses NixOS with nixos-selinux, where `/etc/selinux/config` is a
