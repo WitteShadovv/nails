@@ -327,9 +327,11 @@ supported; [docs/distribution.md](docs/distribution.md) explains why.
    ```
 
    The unreleased kexec preview's `nails-kexec init` makes `/mnt/data/nails`
-   a link of its own and refuses a volume where that path holds the engine.
-   To try it on the same volume, keep the engine in a folder of its own, as
-   [docs/kexec-preview.md](docs/kexec-preview.md#setting-up-a-volume) says.
+   a link to itself and refuses a volume where that path holds the engine.
+   To try it on the same volume, move the engine into a folder of its own
+   first and change every command and unit that names `/mnt/data/nails`, as
+   [docs/kexec-preview.md](docs/kexec-preview.md#sharing-a-volume-with-the-engine)
+   says: afterwards that path runs the preview, not the engine.
 
    `/dev/sdX2` stands for the partition, or the whole drive, that holds the
    volume. A hidden volume in a container file does not activate, not even on
