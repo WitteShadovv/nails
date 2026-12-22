@@ -719,3 +719,24 @@ fn no_status_is_read_once_the_page_says_switch_off() {
     ));
     assert!(asks.is_empty(), "{asks:?}");
 }
+
+/// Back is held after a yes, and after the withdrawal a Check sends by
+/// itself, until the worker answers: a late Withdrawn can then never end a
+/// plan the person asked for after it.
+#[test]
+fn back_is_held_while_an_apply_or_a_checks_withdrawal_runs() {
+    let mut model = opened();
+    plan_asked(model.action());
+    model.apply(holds(&[]));
+    assert_eq!(model.answer(true), Some(Ask::Apply(shown())));
+    assert_eq!(model.back(), None);
+
+    let mut model = opened();
+    plan_asked(model.secondary());
+    assert_eq!(model.apply(holds(&[])), [Ask::Withdraw]);
+    assert_eq!(model.back(), None);
+    assert_eq!(model.action(), None);
+    model.apply(Update::Withdrawn);
+    assert_eq!(model.page().heading, text::KEXEC_CHECKED);
+    plan_asked(model.action());
+}
