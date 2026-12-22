@@ -97,3 +97,41 @@ fn only_exit_code_zero_passes() {
         assert!(!passed(code), "{code:?}");
     }
 }
+
+/// A remedy names only controls the page has: the window's Emergency
+/// control does not show on the decoy, and the unload's button is
+/// "Unload and Power Off".
+#[test]
+fn every_remedy_names_only_controls_that_exist() {
+    for (id, remedy) in REMEDIES {
+        assert!(!remedy.contains("Emergency"), "{id}: {remedy}");
+        assert!(!remedy.contains("Cancel Loaded Kernel"), "{id}: {remedy}");
+        // A control is named as "Use <Title>"; "Use a volume …" names none.
+        let control = remedy
+            .split("Use ")
+            .nth(1)
+            .filter(|rest| rest.starts_with(|c: char| c.is_ascii_uppercase()));
+        if let Some(rest) = control {
+            let named = [crate::text::KEXEC_CANCEL_CONFIRM, crate::text::KEXEC_CHECK];
+            assert!(
+                named.iter().any(|label| rest.starts_with(label)),
+                "{id} names a control the page lacks: {remedy}"
+            );
+        }
+    }
+}
+
+/// The states where the keys may be in memory say to switch off by hand,
+/// as a refusal, not a note.
+#[test]
+fn a_power_off_that_did_not_happen_says_to_switch_off() {
+    let lines = lines(&[
+        "the guard is gone; the running kernel may hold the volume's keys by now (end)",
+        "the power-off did not happen: EIO; switch this computer off by hand",
+    ]);
+    assert!(switch_off(&lines));
+    let read = read(&lines);
+    assert!(matches!(&read[0], Line::Refusal { id, .. } if id == "end"));
+    assert!(matches!(&read[1], Line::SwitchOff(_)), "{read:?}");
+    assert!(!switch_off(&self::lines(&["no IOMMU (iommu-off)"])));
+}

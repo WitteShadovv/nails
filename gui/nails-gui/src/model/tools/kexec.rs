@@ -46,6 +46,9 @@ pub(crate) enum Outcome {
     Ended(Option<i32>),
     /// Not confirmed: the plan was withdrawn.
     NotConfirmed,
+    /// An Unload found no kernel loaded: nothing was unloaded, nothing
+    /// powered off.
+    NothingLoaded,
     /// The helper refused or failed, in its words.
     Failed(String),
 }
@@ -69,6 +72,11 @@ impl KexecEntry {
 
     /// The ask for `label`, the page's action.
     pub(crate) fn action(&mut self, label: &str) -> Option<Ask> {
+        // One run at a time: a second press before the first one's answer
+        // asks for nothing, so a yes never meets a plan it did not see.
+        if self.mode.is_some() {
+            return None;
+        }
         let mode = match label {
             text::KEXEC_CHECK => Mode::Check,
             text::KEXEC_ENTER => Mode::Enter,
@@ -121,24 +129,29 @@ impl KexecEntry {
             Kind::KexecCancel => "kexec_cancel",
             _ => "kexec_plan",
         };
-        self.outcome =
-            Some(
-                match envelope::read::<KexecRunData>(&answer.envelope, command) {
-                    Ok(read) => match read.data {
-                        Some(data) => {
-                            if kind != Kind::Apply || !data.lines.is_empty() {
-                                self.lines = data.lines;
-                            }
+        self.outcome = Some(
+            match envelope::read::<KexecRunData>(&answer.envelope, command) {
+                Ok(read) => match read.data {
+                    Some(data) => {
+                        if kind != Kind::Apply || !data.lines.is_empty() {
+                            self.lines = data.lines;
+                        }
+                        // `--cancel` ends with 0 only when no kernel was
+                        // loaded: it unloaded nothing and stays on.
+                        if kind == Kind::KexecCancel && kexec_lines::passed(data.code) {
+                            Outcome::NothingLoaded
+                        } else {
                             Outcome::Ended(data.code)
                         }
-                        None => Outcome::Failed(error_of(&answer.envelope).map_or_else(
-                            || text::NOTHING_CHANGED.to_string(),
-                            |(_, message)| message,
-                        )),
-                    },
-                    Err(error) => Outcome::Failed(text::sentence(&error.0)),
+                    }
+                    None => Outcome::Failed(
+                        error_of(&answer.envelope)
+                            .map_or_else(|| text::NO_RESULT.to_string(), |(_, message)| message),
+                    ),
                 },
-            );
+                Err(error) => Outcome::Failed(text::sentence(&error.0)),
+            },
+        );
     }
 
     /// The page.
@@ -161,6 +174,10 @@ impl KexecEntry {
                 if refusals.is_empty() {
                     page.note = text::kexec_failed(*code);
                 }
+            }
+            Some(Outcome::NothingLoaded) => {
+                page.heading = text::KEXEC_NOTHING_LOADED.to_string();
+                page.note = text::KEXEC_NOTHING_LOADED_WHAT.to_string();
             }
             Some(Outcome::NotConfirmed) => {
                 page.heading = text::KEXEC_REFUSED.to_string();
@@ -188,8 +205,16 @@ impl KexecEntry {
         };
         let handed =
             matches!(&self.outcome, Some(Outcome::Ended(code)) if kexec_lines::passed(*code));
+        // The keys may be in memory, or a power-off did not happen: switching
+        // off by hand is the one instruction, and nothing else is offered.
+        let switch_off = kexec_lines::switch_off(&self.lines);
+        if switch_off {
+            page.heading = text::KEXEC_SWITCH_OFF.to_string();
+            page.note = text::KEXEC_SWITCH_OFF_WHAT.to_string();
+            page.urgent = true;
+        }
         // Never in a hidden session, by either reading: fail closed.
-        if !cx.hidden && !handed {
+        if !cx.hidden && !handed && !switch_off {
             // A kernel left loaded refuses every entry until it is unloaded.
             page.action = Some(if self.offers_cancel() {
                 text::KEXEC_CANCEL
@@ -245,6 +270,12 @@ fn rows(read: &[Line]) -> (Vec<CheckView>, Vec<CheckView>) {
                 text::SEVERITY_WARN,
                 text::kexec_refusal(name, message),
                 remedy.clone().unwrap_or_default(),
+            )),
+            Line::SwitchOff(said) => refusals.push(row(
+                CheckOutcome::Fail,
+                text::SWITCH_OFF_WORD,
+                said.clone(),
+                text::KEXEC_SWITCH_OFF_WHAT.to_string(),
             )),
             Line::Note(note) => others.push(row(
                 CheckOutcome::Skipped,
