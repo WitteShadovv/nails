@@ -25,9 +25,11 @@
 //! layers mapped (stop 11) and the hidden root mounted (stop 15).
 
 use crate::exit::{Kernel, Why, stop_if};
+use crate::guard::SYSROOT_LOOK;
 use crate::{at, majors};
 use nails_fence::conf::Conf;
 use nails_fence::providers::PROVIDERS;
+use rustix::fs::{CWD, StatxFlags, statx};
 use std::path::{Path, PathBuf};
 
 /// Whether the module file at `path` is compressed, which the kernel then
@@ -100,10 +102,8 @@ pub fn load(k: &impl Kernel, conf: &Conf) -> Result<(), Why> {
         )?;
     }
     for line in &conf.nobind {
-        match std::fs::symlink_metadata(function(k, line)?.0.join("driver")) {
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            _ => return Err(Why::Storage),
-        }
+        let look = statx(CWD, function(k, line)?.0.join("driver"), SYSROOT_LOOK, StatxFlags::TYPE);
+        stop_if(!matches!(look, Err(rustix::io::Errno::NOENT)), Why::Storage)?;
     }
     let majors = majors(k).map_err(|_| Why::Names)?;
     let missing = PROVIDERS.iter().any(|(name, _)| {
