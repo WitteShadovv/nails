@@ -989,6 +989,13 @@ kind = "rust-test"
 proof = ["nails-kexec/src/media_tests.rs::unfence_refuses_without_the_revocation_in_place", "nails-kexec/src/media_tests.rs::the_revocation_is_the_one_nails_init_writes", "nails-init/src/posture_tests.rs::the_posture_is_exactly_the_golden_files"]
 
 [[claim]]
+id = "kx-unplug-cells"
+doc = "docs/kexec-preview.md"
+anchor = "The kexec lane's cells E19 and E20 plug and unplug a disk in a session"
+kind = "kexec-cell"
+proof = ["kexec-fence-e19", "kexec-fence-e20"]
+
+[[claim]]
 id = "rd-persistent-decoy-refused"
 doc = "README.md"
 anchor = "Activation refuses such a decoy unless you"

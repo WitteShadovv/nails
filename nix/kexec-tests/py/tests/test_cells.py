@@ -8,7 +8,7 @@ import shlex
 import unittest
 from typing import Any
 
-from nails_kexec import attacks, cells, layout
+from nails_kexec import attacks, cells, layout, unplug
 
 LAYOUT = layout.load()
 RAW: dict[str, Any] = json.loads(cells.CELLS.read_text(encoding="utf-8"))
@@ -20,7 +20,7 @@ class TableTest(unittest.TestCase):
         kinds = sorted(c.kind for c in lane.cells.values())
         self.assertEqual(kinds.count("cell"), 10)
         self.assertEqual(kinds.count("stop"), 12)
-        self.assertEqual(kinds.count("end"), 18)
+        self.assertEqual(kinds.count("end"), 20)
 
     def test_every_end_row_has_its_cell(self) -> None:
         lane = cells.load(LAYOUT)
@@ -28,7 +28,8 @@ class TableTest(unittest.TestCase):
         used = [c.end_row for c in lane.cells.values() if c.kind == "end"]
         self.assertEqual(sorted(set(used)), sorted(ends))
         # E14 ends as E1 does, with dirty data left for the end's sync.
-        self.assertEqual(used.count("end-poweroff"), 2)
+        # E19 and E20 end so too, after their unplug steps.
+        self.assertEqual(used.count("end-poweroff"), 4)
 
     def test_names_start_with_the_strict_prefix_of_the_runner(self) -> None:
         # ci/e2e/run.py keeps every test named kexec-* under the strict rule.
@@ -195,6 +196,32 @@ class NewCellsTest(unittest.TestCase):
         self.assertEqual(e14.end_row, "end-poweroff")
         self.assertTrue(e14.dirty)
         self.assertFalse(lane.cells["kexec-fence-e1"].dirty)
+        self.assertEqual(lane.cells["kexec-fence-e19"].unplug, "revoke")
+        self.assertEqual(lane.cells["kexec-fence-e20"].unplug, "fail")
+        self.assertEqual(lane.cells["kexec-fence-e1"].unplug, "")
+
+    def test_only_an_unplug_cell_gets_the_root_port(self) -> None:
+        lane = cells.load(LAYOUT)
+        images = {"hidden": "h"}
+
+        def command(name: str) -> str:
+            cell = lane.cells[name]
+            return cells.start_command(lane, cell, "q", "k", "i", images)
+
+        self.assertIn(unplug.PORT_DEVICE, command("kexec-fence-e19"))
+        self.assertNotIn("pcie-root-port", command("kexec-fence-e1"))
+
+    def test_an_unknown_unplug_is_refused(self) -> None:
+        raw = copy.deepcopy(RAW)
+        raw["ends"]["kexec-fence-e19"]["unplug"] = "maybe"
+        with self.assertRaises(ValueError):
+            cells.parse(raw, LAYOUT)
+
+    def test_the_fence_refuses_a_write_open_by_eperm_only(self) -> None:
+        eperm = "dd: failed to open '/dev/vdb': Operation not permitted\nrc=1"
+        self.assertTrue(unplug.refused(eperm))
+        self.assertFalse(unplug.refused("rc=0"))
+        self.assertFalse(unplug.refused("dd: No such device\nrc=1"))
 
     def test_e15_and_e16_are_the_quick_endings_within_six_seconds(self) -> None:
         lane = cells.load(LAYOUT)

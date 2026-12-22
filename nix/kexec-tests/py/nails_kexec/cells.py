@@ -24,7 +24,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from . import attacks
+from . import attacks, unplug
 from .layout import Extent, Layout
 from .verdict import GUEST_SHUTDOWN, PANIC, Expect
 
@@ -160,6 +160,9 @@ class Cell:
     #: The PCI functions beside the drives that the configuration keeps
     #: from every driver.
     functions: tuple[Function, ...] = ()
+    #: The unplug steps (:mod:`nails_kexec.unplug`): ``revoke``, ``fail``,
+    #: or "" for none. A cell with them gets a root port for hot-plug.
+    unplug: str = ""
 
     @property
     def hidden(self) -> Drive | None:
@@ -249,6 +252,7 @@ def parse(payload: dict[str, Any], layout: Layout) -> Lane:
             hung_mount=bool(raw.get("hung_mount", False)),
             within=float(raw.get("within", 0)),
             dirty=bool(raw.get("dirty", False)),
+            unplug=str(raw.get("unplug", "")),
         )
     lane = Lane(
         str(payload["cmdline"]),
@@ -294,6 +298,8 @@ def check(lane: Lane, layout: Layout) -> None:
             raise ValueError(f"{cell.name}: two hidden drives")
         if cell.kind != "stop" and cell.hidden is None:
             raise ValueError(f"{cell.name}: no hidden drive")
+        if cell.unplug not in ("", "revoke", "fail"):
+            raise ValueError(f"{cell.name}: an unknown unplug {cell.unplug!r}")
         if cell.kind == "stop" and cell.stop not in STOPS:
             raise ValueError(f"{cell.name}: an unknown stop {cell.stop!r}")
         if cell.kind == "stop" and cell.end != PANIC and cell.stop not in STOP_LINES:
@@ -473,6 +479,8 @@ def start_command(
         argv += _device(drive, index)
     for function in cell.functions:
         argv += ["-device", function.qemu]
+    if cell.unplug:
+        argv += ["-device", unplug.PORT_DEVICE]
     return shlex.join(argv)
 
 
