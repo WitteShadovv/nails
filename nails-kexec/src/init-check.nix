@@ -1,7 +1,10 @@
 # The check `nails-kexec init` runs on the evaluated configuration (the
-# operator's, extended with hidden-module.nix): one line per setting that is
-# on or differs from the module's, then a last line `end`. Read from the
-# evaluated result, whatever priority set it.
+# operator's, extended with hidden-module.nix and init-passwords.nix).
+# `optionsOn`: one line per setting that is on or differs from the module's,
+# then a last line `end`. Read from the evaluated result, whatever priority
+# set it. `accounts`: the accounts that get a password of their own, one per
+# line: root, every normal user, and every user with a password set in any
+# way, so that no password of the decoy's configuration carries over.
 configuration:
 let
   inherit (configuration) config options;
@@ -24,6 +27,28 @@ let
     !t.success || t.value;
   loaders = lib.filterAttrs isLoader config.boot.loader;
   root = config.fileSystems."/";
+  users = config.users.users;
+  passwordSet =
+    user:
+    user.hashedPassword != null
+    || user.password != null
+    || user.hashedPasswordFile != null
+    || user.initialPassword != null
+    || user.initialHashedPassword != null;
+  accounts = builtins.filter (
+    name: name == "root" || users.${name}.isNormalUser || passwordSet users.${name}
+  ) (builtins.attrNames users);
+  # Each account's password is init's file alone.
+  ownPassword =
+    name:
+    let
+      user = users.${name};
+    in
+    user.hashedPasswordFile == "/etc/nails/passwords/${name}"
+    && user.hashedPassword == null
+    && user.password == null
+    && user.initialPassword == null
+    && user.initialHashedPassword == null;
   wrong =
     lib.mapAttrs' (name: value: lib.nameValuePair "boot.loader.${name}.enable" (isOn value)) loaders
     // {
@@ -50,7 +75,12 @@ let
         builtins.attrNames config.systemd.shutdown != [ "nails-power-off" ]
         || "${config.systemd.shutdown.nails-power-off}" != "/usr/local/sbin/nails-init";
       "systemd.user.units.timers.target" = config.systemd.user.units."timers.target".enable;
+      "users.users.<name>.hashedPasswordFile" = !(builtins.all ownPassword accounts);
     };
 in
-lib.concatMapStrings (name: name + "\n") (builtins.attrNames (lib.filterAttrs (_: on: on) wrong))
-+ "end\n"
+{
+  optionsOn =
+    lib.concatMapStrings (name: name + "\n") (builtins.attrNames (lib.filterAttrs (_: on: on) wrong))
+    + "end\n";
+  accounts = lib.concatMapStrings (name: name + "\n") accounts;
+}
