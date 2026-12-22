@@ -181,7 +181,7 @@ fn return_on_the_confirming_button_applies_the_plan() {
     ask_question(&screen);
     assert_eq!(screen.walk(Key::Tab, 1), ["Discard"]);
     screen.press(Key::Return);
-    assert_eq!(screen.asks(), vec![Ask::Apply]);
+    assert!(matches!(screen.asks().as_slice(), [Ask::Apply(_)]));
     assert!(!screen.window.get_question_open());
 }
 

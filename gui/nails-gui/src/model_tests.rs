@@ -587,7 +587,7 @@ fn a_plan_asks_its_question_once_it_holds_and_the_answer_applies_or_withdraws_it
     );
     assert!(question.destructive);
 
-    assert_eq!(model.answer(true), Some(Ask::Apply));
+    assert!(matches!(model.answer(true), Some(Ask::Apply(_))));
     assert_eq!(model.page().question, None);
     model.apply(Update::Running(Kind::Apply));
     let follow = model.apply(answered(

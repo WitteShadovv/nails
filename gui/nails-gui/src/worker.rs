@@ -57,8 +57,9 @@ pub enum Ask {
     ConfigShow,
     /// The plan of an operation the engine confirms first.
     Plan(Plan),
-    /// Apply the plan that waits.
-    Apply,
+    /// Apply the plan that waits, when it is the plan with this token: the
+    /// one whose question the person answered.
+    Apply(String),
     /// Drop the plan that waits.
     Withdraw,
     /// `nails-kexec activate --cancel`: unload a kernel an entry left
@@ -426,13 +427,19 @@ fn serve(
             }
             Ok(())
         }
-        Ask::Apply => match planned.take() {
-            Some(ready) => {
+        Ask::Apply(token) => match planned.take() {
+            Some(ready) if ready.data().token() == token => {
                 report(Update::Running(Kind::Apply));
                 let mut events = |event| report(Update::Event(event));
                 let answer = client.apply(ready, &mut events)?;
                 report(Update::Answered(Kind::Apply, answer));
                 Ok(())
+            }
+            // Another plan than the one confirmed: it is dropped, and the
+            // helper's withdrawn by the status that follows.
+            Some(_) => {
+                report(Update::Withdrawn);
+                call(client, Kind::Status, Op::Status, planned, report)
             }
             None => {
                 report(Update::Withdrawn);
@@ -445,6 +452,10 @@ fn serve(
                 // Any request withdraws the helper's plan; a status one
                 // also brings the page up to date.
                 call(client, Kind::Status, Op::Status, planned, report)?;
+            } else {
+                // Nothing to withdraw: the window still learns that the
+                // withdrawal is done, so nothing waits for it.
+                report(Update::Withdrawn);
             }
             Ok(())
         }

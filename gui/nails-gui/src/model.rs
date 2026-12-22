@@ -337,6 +337,14 @@ pub struct Model {
     /// Whether the window runs in a hidden session, by its own reading of
     /// the mount table: the Emergency control shows from the start then.
     in_hidden_session: bool,
+    /// The token of the plan whose question shows: the only plan a yes
+    /// applies.
+    shown_token: Option<String>,
+    /// A kexec request (a plan, its apply or withdrawal, an unload, an
+    /// install) went to the worker and has not been answered: nothing else
+    /// of the page acts until it is, however long the window's thread
+    /// stalled before the worker's first report.
+    pub(crate) kexec_in_flight: bool,
     /// Whether `nails-kexec` lies beside the engine, so the decoy's page
     /// offers Enter by Restart (the kexec preview).
     pub(crate) kexec_offered: bool,
@@ -382,6 +390,8 @@ impl Model {
             hung_up: false,
             in_hidden_session: false,
             kexec_offered: false,
+            shown_token: None,
+            kexec_in_flight: false,
             emergency_fired: None,
             emergency_setting: emergency_setting::Chosen::NotRead,
             settings_asked: false,
@@ -476,6 +486,9 @@ impl Model {
             }
             Update::Answered(kind, answer) => {
                 self.running = None;
+                if matches!(kind, Kind::Plan | Kind::Apply | Kind::KexecCancel) {
+                    self.kexec_in_flight = false;
+                }
                 if kind == Kind::Config {
                     // Every read of the settings says how the Emergency
                     // control ends the session, a tool's read included.
@@ -488,10 +501,15 @@ impl Model {
             }
             Update::Planned(data) => {
                 self.running = None;
+                if matches!(data, PlanData::Kexec(_)) {
+                    self.kexec_in_flight = false;
+                }
                 self.planned(&data)
             }
             Update::Withdrawn => {
                 self.running = None;
+                self.kexec_in_flight = false;
+                self.shown_token = None;
                 self.close_question();
                 self.tool_withdrawn();
                 let activation = matches!(self.plan_for, Some(PlanFor::Activation));
@@ -510,6 +528,7 @@ impl Model {
             }
             Update::Ended(failure) => {
                 self.running = None;
+                self.kexec_in_flight = false;
                 self.helper_gone = true;
                 if matches!(self.activation, Some(Activation::PastThePoint))
                     || self.deactivation.is_some()
@@ -538,6 +557,24 @@ impl Model {
         if self.emergency_fired.is_some() {
             return None;
         }
+        let ask = self.answer_asked(confirmed);
+        self.track_kexec(ask)
+    }
+
+    /// Mark `ask` as a kexec request in flight when it is one.
+    pub(crate) fn track_kexec(&mut self, ask: Option<Ask>) -> Option<Ask> {
+        let kexec_tool = self.open_tool() == Some(tools::ToolKind::Kexec);
+        if let Some(ask) = &ask
+            && (matches!(ask, Ask::Plan(Plan::Kexec(_)) | Ask::KexecCancel)
+                || (kexec_tool && matches!(ask, Ask::Apply(_) | Ask::Withdraw)))
+        {
+            self.kexec_in_flight = true;
+        }
+        ask
+    }
+
+    /// [`Model::answer`] before it is tracked.
+    fn answer_asked(&mut self, confirmed: bool) -> Option<Ask> {
         self.question = None;
         match self.asking.take() {
             Some(Asking::Allow { risk, typed }) => {
@@ -567,7 +604,8 @@ impl Model {
                 let typed_it = word.is_none_or(|word| tools::is_the_folder(&word, &typed));
                 self.answer_plan(confirmed && typed_it)
             }
-            None => self.answer_plan(confirmed),
+            // Nothing was asked: no answer applies or withdraws anything.
+            None => None,
         }
     }
 
@@ -580,19 +618,25 @@ impl Model {
             if activation {
                 self.forget_allowed();
             }
+            self.shown_token = None;
             return Some(Ask::Withdraw);
         }
+        // Only the plan whose question showed: with no such plan, nothing.
+        let token = self.shown_token.take()?;
         if activation {
             self.activation = Some(Activation::started());
         }
         if matches!(self.plan_for, Some(PlanFor::Deactivation)) {
             self.deactivation = Some(Deactivation::default());
         }
-        Some(Ask::Apply)
+        Some(Ask::Apply(token))
     }
 
     /// What the page's main action does, while the page has one.
     pub fn action(&mut self) -> Option<Effect> {
+        if self.kexec_in_flight {
+            return None;
+        }
         let page = self.page();
         if page.action_locked {
             return None;
@@ -753,6 +797,7 @@ impl Model {
     }
 
     fn planned(&mut self, data: &PlanData) -> Vec<Ask> {
+        self.shown_token = Some(data.token().to_string());
         let question = match (self.plan_for, data) {
             (Some(PlanFor::Activation), PlanData::Activate(plan)) => {
                 let in_decoy_home = match &self.check {
