@@ -212,7 +212,7 @@ fn check(volume: &volume::Volume) -> Result<(), Refusal> {
     let cgroup = read("/proc/self/cgroup")?;
     let login = login_of(&cgroup, tools::find(None, "busctl").as_deref());
     refused.extend(checks::judge_unit(&cgroup, login.as_ref()));
-    refused.extend(pre_entry::check(volume.dev)?);
+    refused.extend(pre_entry::check(pre_entry::target(root, volume.dev)?)?);
     refused.iter().for_each(|refusal| say(&refusal.to_string()));
     refused.into_iter().next().map_or(Ok(()), Err)
 }
@@ -791,7 +791,8 @@ fn enter(origin: &Path, wanted: Option<&str>) -> Result<Ended, Refusal> {
     // A disk plugged in, or a window opened on the volume, while the
     // operator read the question.
     attached::check(&sys, stack.disk)?;
-    if let Some(mark) = pre_entry::marks(volume.dev)?.into_iter().next() {
+    let target = pre_entry::target(&volume.root, volume.dev)?;
+    if let Some(mark) = pre_entry::marks(target)?.into_iter().next() {
         return Err(mark);
     }
     let names: Vec<String> = stack.layers.iter().rev().map(|layer| layer.name.clone()).collect();

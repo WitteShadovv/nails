@@ -5,6 +5,7 @@ use super::*;
 use std::os::unix::fs::symlink;
 
 const VOLUME: DevNum = DevNum { major: 253, minor: 3 };
+const TARGET: Target = Target { dev: VOLUME, root_ino: 2 };
 
 fn ids(refused: &[Refusal]) -> Vec<&'static str> {
     refused.iter().map(|r| r.id).collect()
@@ -57,7 +58,7 @@ fn fdinfo_gives_the_flags_the_mount_and_each_mark() {
     let (flags, mnt_id, marks) = fdinfo(text);
     assert_eq!(flags, 0o2100002);
     assert_eq!(mnt_id, Some(31));
-    assert_eq!(marks, [Mark { kind: "inotify", on: On::Device(VOLUME) }]);
+    assert_eq!(marks, [Mark { kind: "inotify", on: On::Device(VOLUME), ino: Some(2) }]);
     let text = "pos:\t0\nflags:\t02\nmnt_id:\t15\n\
                 fanotify flags:10 event-flags:0\n\
                 fanotify mnt_id:1f mflags:0 mask:1 ignored_mask:0\n\
@@ -172,20 +173,20 @@ fn an_audit_reader_that_writes_to_a_disk_refuses() {
 
 fn watcher(pid: u32, on: On) -> Process {
     let mut f = fd("anon_inode:inotify", 0, Some(1));
-    f.marks.push(Mark { kind: "inotify", on });
+    f.marks.push(Mark { kind: "inotify", on, ino: Some(5) });
     proc_with(pid, "nautilus", vec![f])
 }
 
 #[test]
 fn a_mark_on_the_volume_refuses_by_device_or_by_mount() {
-    assert_eq!(ids(&judge_marks(&[watcher(5, On::Device(VOLUME))], VOLUME)), ["watch-mark"]);
-    assert_eq!(ids(&judge_marks(&[watcher(5, On::Mount(22))], VOLUME)), ["watch-mark"]);
-    let refused = judge_marks(&[watcher(5, On::Mount(-1))], VOLUME);
+    assert_eq!(ids(&judge_marks(&[watcher(5, On::Device(VOLUME))], TARGET)), ["watch-mark"]);
+    assert_eq!(ids(&judge_marks(&[watcher(5, On::Mount(22))], TARGET)), ["watch-mark"]);
+    let refused = judge_marks(&[watcher(5, On::Mount(-1))], TARGET);
     assert_eq!(ids(&refused), ["watch-mark"], "an unknown mount refuses");
     assert!(refused[0].text.contains("nautilus (process 5)"));
     let elsewhere =
         [watcher(5, On::Device(DevNum { major: 8, minor: 2 })), watcher(6, On::Mount(20))];
-    assert!(judge_marks(&elsewhere, VOLUME).is_empty());
+    assert!(judge_marks(&elsewhere, TARGET).is_empty());
 }
 
 #[test]
@@ -321,7 +322,7 @@ fn fake_process(proc: &Path, pid: u32, comm: &str, fds: &[(u32, &str, &str)], mo
 fn the_processes_are_read_from_proc_with_mounts_only_where_judged() {
     let proc = tempfile::tempdir().unwrap();
     let mountinfo = "22 1 253:3 / /mnt rw,relatime shared:1 - ext4 /dev/dm-3 rw\n";
-    let mark = "pos:\t0\nflags:\t02000000\nmnt_id:\t15\ninotify wd:1 ino:2 sdev:fd00003 mask:1 ignored_mask:0\n";
+    let mark = "pos:\t0\nflags:\t02000000\nmnt_id:\t15\ninotify wd:1 ino:7 sdev:fd00003 mask:1 ignored_mask:0\n";
     fake_process(proc.path(), 40, "tracker", &[(3, "anon_inode:inotify", mark)], mountinfo);
     fake_process(
         proc.path(),
@@ -339,7 +340,7 @@ fn the_processes_are_read_from_proc_with_mounts_only_where_judged() {
     assert_eq!(found[0].mounts.get(&22), Some(&("ext4".to_owned(), VOLUME)));
     assert!(found[1].mounts.is_empty(), "a process not judged keeps no mount table");
     assert_eq!(found[1].fds[0].flags, 0o2);
-    assert_eq!(ids(&judge_marks(&found, VOLUME)), ["watch-mark"]);
+    assert_eq!(ids(&judge_marks(&found, TARGET)), ["watch-mark"]);
 }
 
 #[test]
@@ -366,7 +367,7 @@ fn every_refusal_says_what_to_do() {
         ],
         &inputs,
     );
-    refused.extend(judge_marks(&[watcher(5, On::Device(VOLUME))], VOLUME));
+    refused.extend(judge_marks(&[watcher(5, On::Device(VOLUME))], TARGET));
     refused.extend(judge_fapolicyd(&[], Some("enabled")));
     refused.extend(judge_smartd(&[], &["attrlog.x".into()]));
     refused.extend(judge_secrets(&[PathBuf::from("/home/u/.local/share/keyrings/login.keyring")]));
@@ -386,4 +387,115 @@ fn every_refusal_says_what_to_do() {
         let (_, fix) = refusal.text.split_once("; ").expect("a remedy after the finding");
         assert!(fix.contains("then"), "{}: {fix}", refusal.id);
     }
+}
+
+#[test]
+fn a_watch_on_the_mount_point_alone_passes_and_one_inside_or_a_fanotify_one_refuses() {
+    let root = |kind: &'static str, ino: u64| {
+        let mut f = fd("anon_inode:x", 0, Some(1));
+        f.marks.push(Mark { kind, on: On::Device(VOLUME), ino: Some(ino) });
+        proc_with(8, "gvfsd-trash", vec![f])
+    };
+    assert!(judge_marks(&[root("inotify", 2)], TARGET).is_empty(), "the trash monitor's watch");
+    assert_eq!(ids(&judge_marks(&[root("inotify", 12)], TARGET)), ["watch-mark"]);
+    assert_eq!(ids(&judge_marks(&[root("fanotify", 2)], TARGET)), ["watch-mark"]);
+}
+
+#[test]
+fn only_root_and_the_users_homes_are_looked_into() {
+    let dir = tempfile::tempdir().unwrap();
+    let real = dir.path().join("real");
+    std::fs::create_dir_all(&real).unwrap();
+    let link = dir.path().join("bin");
+    symlink(&real, &link).unwrap();
+    // A system account whose home is a link, as bin's /bin is on a merged /usr.
+    let system = format!("bin:x:2:2:bin:{}:/usr/sbin/nologin\n", link.display());
+    assert!(saved_passphrases(&system).unwrap().is_empty());
+    let root = format!("root:x:0:0:root:{}:/bin/sh\n", link.display());
+    assert_eq!(saved_passphrases(&root).unwrap_err().id, "secret-store");
+    let user = format!("u:x:1000:1000::{}:/bin/sh\n", link.display());
+    assert_eq!(saved_passphrases(&user).unwrap_err().id, "secret-store");
+}
+
+/// A fake system that trips every check of [`check_at`].
+fn tripping_system(dir: &Path) -> Places {
+    let proc = dir.join("proc");
+    std::fs::create_dir_all(proc.join("self/net")).unwrap();
+    std::fs::write(proc.join("self/net/unix"), UNIX).unwrap();
+    std::fs::write(proc.join("self/net/netlink"), NETLINK).unwrap();
+    let mountinfo = "20 1 8:2 / / rw - ext4 /dev/sda2 rw\n21 1 0:25 / /run rw - tmpfs tmpfs rw\n";
+    let info = |flags: &str, mnt: u32| format!("pos:\t0\nflags:\t{flags}\nmnt_id:\t{mnt}\n");
+    let journal = info("0100002", 20);
+    fake_process(
+        &proc,
+        300,
+        "systemd-journald",
+        &[(3, "socket:[101]", &info("02", 9)), (4, "/var/log/journal/a/system.journal", &journal)],
+        mountinfo,
+    );
+    fake_process(&proc, 400, "rsyslogd", &[(3, "socket:[102]", &info("02", 9))], mountinfo);
+    let audit_log = info("0102001", 20);
+    fake_process(
+        &proc,
+        612,
+        "auditd",
+        &[(3, "socket:[202]", &info("02", 9)), (4, "/var/log/audit/audit.log", &audit_log)],
+        mountinfo,
+    );
+    let mark = "pos:\t0\nflags:\t02000000\nmnt_id:\t15\ninotify wd:1 ino:9 sdev:fd00003 mask:1 ignored_mask:0\n";
+    fake_process(&proc, 40, "tracker", &[(3, "anon_inode:inotify", mark)], mountinfo);
+    fake_process(&proc, 9, "fapolicyd", &[], mountinfo);
+    let smartd = dir.join("smartmontools");
+    std::fs::create_dir_all(&smartd).unwrap();
+    std::fs::write(smartd.join("attrlog.X.ata.csv"), "").unwrap();
+    let home = dir.join("home");
+    std::fs::create_dir_all(home.join(".local/share/keyrings")).unwrap();
+    std::fs::write(home.join(".local/share/keyrings/login.keyring"), GVFS_LUKS).unwrap();
+    let passwd = dir.join("passwd");
+    std::fs::write(&passwd, passwd_text(&home)).unwrap();
+    Places { proc, passwd, smartd, systemctl: None }
+}
+
+fn passwd_text(home: &Path) -> String {
+    format!("u:x:1000:1000::{}:/bin/sh\n", home.display())
+}
+
+#[test]
+fn check_at_runs_every_check_over_the_system_it_reads() {
+    let dir = tempfile::tempdir().unwrap();
+    let places = tripping_system(dir.path());
+    let mut found = ids(&check_at(&places, TARGET).unwrap());
+    found.sort_unstable();
+    assert_eq!(
+        found,
+        [
+            "fapolicyd",
+            "log-audit",
+            "log-journal",
+            "log-syslog",
+            "secret-store",
+            "smartd-log",
+            "watch-mark"
+        ]
+    );
+    assert_eq!(ids(&marks_at(&places, TARGET).unwrap()), ["watch-mark"]);
+}
+
+#[test]
+fn a_clean_system_passes_check_at() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let proc = dir.path().join("proc");
+    std::fs::create_dir_all(proc.join("self/net")).unwrap();
+    std::fs::write(proc.join("self/net/unix"), UNIX).unwrap();
+    std::fs::write(proc.join("self/net/netlink"), NETLINK).unwrap();
+    let passwd = dir.path().join("passwd");
+    std::fs::write(&passwd, "root:x:0:0::/nonexistent-root:/bin/sh\n").unwrap();
+    let systemctl = dir.path().join("systemctl");
+    std::fs::write(&systemctl, "#!/bin/sh\necho disabled\n").unwrap();
+    std::fs::set_permissions(&systemctl, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let places =
+        Places { proc, passwd, smartd: dir.path().join("none"), systemctl: Some(systemctl) };
+    assert!(check_at(&places, TARGET).unwrap().is_empty());
+    assert!(marks_at(&places, TARGET).unwrap().is_empty());
 }
