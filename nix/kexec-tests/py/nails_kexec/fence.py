@@ -611,11 +611,19 @@ def _session(
     if cell.dirty:
         machine.succeed(DIRTY)
     end = attacks.by_name(cell.end_row)
-    # Detached, so the shell's own end cannot cut the command.
-    machine.execute(
-        f"(sleep 1; {end.argv[0]}) </dev/null >/dev/console 2>&1 &",
-        check_return=False,
-    )
+    if end.name in QUICK:
+        for failure in QUICK[end.name](machine, qmp):
+            run.fail(failure)
+    if end.argv[0] == attacks.CHORD:
+        chord(qmp)
+        time.sleep(CHORD_GAP)
+        chord(qmp)
+    else:
+        # Detached, so the shell's own end cannot cut the command.
+        machine.execute(
+            f"(sleep 1; {end.argv[0]}) </dev/null >/dev/console 2>&1 &",
+            check_return=False,
+        )
     window.wait_for_power_off(qmp, timeout=power_off_bound(cell))
     alarms = tripwire_alarms(_console_after_power_off(machine))
     if alarms:
@@ -632,6 +640,108 @@ def _console_after_power_off(machine: Any) -> str:
 def tripwire_alarms(console: str) -> list[str]:
     """The tripwire's alarm numbers in the console log, in order."""
     return TRIPWIRE_LINE.findall(console)
+
+
+#: The chord's keys, as QMP's send-key names them: pressed in this order and
+#: released after QEMU's hold time.
+CHORD_KEYS = ("ctrl", "alt", "backspace")
+#: The gap between the two chords of the end, well inside the two seconds,
+#: and the wait after a single chord, well outside them.
+CHORD_GAP = 0.5
+CHORD_ALONE = 3.0
+#: How long the listener takes at most to open a device that appeared: its
+#: rescan is a second.
+LISTENER_RESCAN = 3.0
+
+
+def chord(qmp: Any) -> None:
+    """Ctrl+Alt+Backspace on the guest's keyboard, over QMP."""
+    keys = [{"type": "qcode", "data": key} for key in CHORD_KEYS]
+    qmp.send("send-key", {"keys": keys})
+
+
+def _alive(machine: Any, what: str) -> list[str]:
+    status, _ = machine.execute("true", check_return=False, timeout=10)
+    return [] if status == 0 else [f"{what}: the guest no longer answers"]
+
+
+#: What logind and the desktop's lid handling must show before the lid row:
+#: the lid powers off (or is ignored by a holder of the lid's lock, as GNOME's
+#: and KDE's power managers hold it), and no sleep can be asked for, by
+#: logind or a desktop, so nothing suspends before the listener acts.
+LOGIND = (
+    "busctl get-property org.freedesktop.login1 /org/freedesktop/login1 "
+    "org.freedesktop.login1.Manager"
+)
+LOGIND_FACTS = (
+    (f"{LOGIND} HandleLidSwitch", 's "poweroff"'),
+    (f"{LOGIND} HandleLidSwitchExternalPower", 's "poweroff"'),
+    (
+        "busctl call org.freedesktop.login1 /org/freedesktop/login1 "
+        "org.freedesktop.login1.Manager CanSuspend",
+        's "na"',
+    ),
+    (
+        "busctl call org.freedesktop.login1 /org/freedesktop/login1 "
+        "org.freedesktop.login1.Manager CanSuspendThenHibernate",
+        's "na"',
+    ),
+    ("systemctl suspend >/dev/null 2>&1; echo $?", "1"),
+)
+#: The lock GNOME's gsd-power and KDE's PowerDevil take, so that logind
+#: leaves the lid to them; held, the power-off can only be the listener's.
+DESKTOP_LID_LOCK = (
+    "(setsid systemd-inhibit --what=handle-lid-switch --who=desktop "
+    "--why=lid --mode=block sleep infinity </dev/null >/dev/null 2>&1 &)"
+)
+
+
+def _listening(machine: Any) -> None:
+    machine.wait_until_succeeds("systemctl is-active nails-endings.service", timeout=60)
+
+
+def prepare_chord(machine: Any, qmp: Any) -> list[str]:
+    """The listener runs on a keyboard, and one chord alone ends nothing."""
+    _listening(machine)
+    machine.wait_until_succeeds(
+        "grep -q '^H: Handlers=.*kbd.*event' /proc/bus/input/devices", timeout=60
+    )
+    time.sleep(LISTENER_RESCAN)
+    chord(qmp)
+    time.sleep(CHORD_ALONE)
+    return _alive(machine, "one chord")
+
+
+def prepare_lid(machine: Any, qmp: Any) -> list[str]:
+    """logind cannot suspend, the desktop's lid lock is held, and a lid closed
+    from its start, then opened, ends nothing."""
+    failures: list[str] = []
+    _listening(machine)
+    for command, want in LOGIND_FACTS:
+        _, out = machine.execute(command, check_return=False)
+        if out.strip() != want:
+            failures.append(f"logind: {command} printed {out.strip()!r}, not {want!r}")
+    machine.succeed(DESKTOP_LID_LOCK)
+    machine.wait_until_succeeds(
+        "systemd-inhibit --list --no-legend | grep -q handle-lid-switch", timeout=30
+    )
+    machine.succeed(
+        f"(setsid {attacks.LID_SWITCH} </dev/null >/dev/console 2>&1 &)",
+    )
+    machine.wait_until_succeeds(f"test -s {attacks.LID_PID}", timeout=30)
+    time.sleep(LISTENER_RESCAN)
+    failures += _alive(machine, "a lid closed from its start")
+    machine.succeed(f"kill -USR2 $(cat {attacks.LID_PID})")
+    time.sleep(LISTENER_RESCAN)
+    failures += _alive(machine, "a lid that opened")
+    return failures
+
+
+#: What each quick ending's cell does before its end row.
+QUICK: dict[str, Callable[[Any, Any], list[str]]] = {
+    "end-chord": prepare_chord,
+    "end-lid": prepare_lid,
+}
 
 
 def _overlays(qemu_img: str, images: dict[str, str], work: Path) -> dict[str, Path]:

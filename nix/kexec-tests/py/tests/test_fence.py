@@ -330,3 +330,85 @@ class EndTest(unittest.TestCase):
         self.assertFalse(fence.hung("Dirty: 0 kB\nreturned\n"))
         self.assertFalse(fence.hung("hung\nreturned"))
         self.assertFalse(fence.hung(""))
+
+
+class QuickEndingTest(unittest.TestCase):
+    class Qmp:
+        def __init__(self) -> None:
+            self.sent: list[tuple[str, Any]] = []
+
+        def send(self, command: str, args: Any = None) -> Any:
+            self.sent.append((command, args))
+            return {}
+
+    class Machine:
+        def __init__(self, answers: dict[str, str], alive: bool = True) -> None:
+            self.answers = answers
+            self.alive = alive
+            self.ran: list[str] = []
+
+        def execute(self, command: str, check_return: bool = True, timeout: int = 0):
+            self.ran.append(command)
+            if command == "true":
+                return (0 if self.alive else 1, "")
+            return (0, self.answers.get(command, ""))
+
+        def succeed(self, *commands: str) -> str:
+            self.ran.extend(commands)
+            return ""
+
+        def wait_until_succeeds(self, command: str, timeout: int = 0) -> str:
+            self.ran.append(command)
+            return ""
+
+    def setUp(self) -> None:
+        self.sleep = fence.time.sleep
+        fence.time.sleep = lambda _: None
+
+    def tearDown(self) -> None:
+        fence.time.sleep = self.sleep
+
+    def test_the_chord_is_ctrl_alt_backspace_over_qmp(self) -> None:
+        qmp = self.Qmp()
+        fence.chord(qmp)
+        keys = [{"type": "qcode", "data": k} for k in ("ctrl", "alt", "backspace")]
+        self.assertEqual(qmp.sent, [("send-key", {"keys": keys})])
+        self.assertLess(fence.CHORD_GAP, 2.0)
+        self.assertGreater(fence.CHORD_ALONE, 2.0)
+        self.assertEqual(attacks.by_name("end-chord").argv, (attacks.CHORD,))
+
+    def test_one_chord_that_ends_the_guest_fails_the_cell(self) -> None:
+        qmp = self.Qmp()
+        self.assertEqual(fence.prepare_chord(self.Machine({}), qmp), [])
+        self.assertEqual(len(qmp.sent), 1)
+        failed = fence.prepare_chord(self.Machine({}, alive=False), self.Qmp())
+        self.assertEqual(failed, ["one chord: the guest no longer answers"])
+
+    def test_the_lid_needs_logind_unable_to_suspend_and_the_desktop_lock(self) -> None:
+        good = dict(fence.LOGIND_FACTS)
+        machine = self.Machine(good)
+        self.assertEqual(fence.prepare_lid(machine, self.Qmp()), [])
+        self.assertIn(fence.DESKTOP_LID_LOCK, machine.ran)
+        self.assertLess(
+            machine.ran.index(fence.DESKTOP_LID_LOCK),
+            next(
+                i
+                for i, c in enumerate(machine.ran)
+                if "kexec-lid" in c and "setsid" in c
+            ),
+        )
+        self.assertIn(f"kill -USR2 $(cat {attacks.LID_PID})", machine.ran)
+        for command, _ in fence.LOGIND_FACTS:
+            bad = dict(good)
+            bad[command] = 's "suspend"'
+            failed = fence.prepare_lid(self.Machine(bad), self.Qmp())
+            self.assertEqual(len(failed), 1, command)
+            self.assertIn(command, failed[0])
+        dead = fence.prepare_lid(self.Machine(good, alive=False), self.Qmp())
+        self.assertEqual(len(dead), 2)
+
+    def test_the_lid_row_closes_the_switch(self) -> None:
+        self.assertEqual(
+            attacks.by_name("end-lid").argv, (f"kill -USR1 $(cat {attacks.LID_PID})",)
+        )
+        self.assertEqual(set(fence.QUICK), {"end-chord", "end-lid"})
