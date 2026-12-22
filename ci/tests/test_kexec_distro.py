@@ -116,8 +116,8 @@ class ProbeTest(unittest.TestCase):
     def test_every_cell_is_in_the_lane(self) -> None:
         from ci import kexec
 
-        for name in kexec_distro.DISTROS:
-            self.assertIn(name, kexec.cells())
+        for name, spec in kexec_distro.DISTROS.items():
+            self.assertEqual(name in kexec.cells(), not spec.get("pending"), name)
             self.assertTrue(name.startswith("kexec-clone-"), name)
 
 

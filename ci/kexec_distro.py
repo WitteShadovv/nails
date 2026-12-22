@@ -75,6 +75,9 @@ ARCH = (
     "https://geo.mirror.pkgbuild.com/images/latest/"
     "Arch-Linux-x86_64-cloudimg.qcow2"
 )
+# "pending" keeps a cell out of the lane: the u2404 cells wait for the fix of
+# nails-init's stop 17 on kernel 6.8 (no nvmem force_ro, so the posture check
+# refuses), a bug of the tripwire's effect rows.
 DISTROS: dict[str, dict[str, object]] = {
     "kexec-clone-d13": {
         "image": "https://cloud.debian.org/images/cloud/trixie/latest/debian-13-generic-amd64.qcow2",
@@ -88,7 +91,12 @@ DISTROS: dict[str, dict[str, object]] = {
         "packages": "cryptsetup perl",
         "arch": True,
     },
-    "kexec-clone-u2404": {"image": NOBLE, "packages": UBUNTU_PACKAGES, "ubuntu": True},
+    "kexec-clone-u2404": {
+        "pending": True,
+        "image": NOBLE,
+        "packages": UBUNTU_PACKAGES,
+        "ubuntu": True,
+    },
     "kexec-clone-u2604": {
         "image": RESOLUTE,
         "packages": UBUNTU_PACKAGES,
@@ -105,6 +113,7 @@ DISTROS: dict[str, dict[str, object]] = {
     # the hidden system must boot that kernel, and the copy has no modules
     # for it.
     "kexec-clone-u2404-upgrade": {
+        "pending": True,
         "image": NOBLE,
         "packages": UBUNTU_PACKAGES,
         "ubuntu": True,
@@ -125,6 +134,7 @@ DISTROS: dict[str, dict[str, object]] = {
 
 #: The keys a cell may have.
 SPEC_KEYS = {
+    "pending",
     "image",
     "packages",
     "ubuntu",

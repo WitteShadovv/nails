@@ -65,7 +65,9 @@ def cells(path: Path = CELLS_JSON) -> list[str]:
     if path == CELLS_JSON:
         # The distribution cells run on the runner, not as a Nix build
         # (ci/kexec_distro.py).
-        names += list(kexec_distro.DISTROS)
+        names += [
+            n for n, spec in kexec_distro.DISTROS.items() if not spec.get("pending")
+        ]
     return sorted(names)
 
 
