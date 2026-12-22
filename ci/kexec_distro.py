@@ -750,6 +750,12 @@ def cell(name: str, bins: Path, work: Path) -> None:
         f"touch {MNT}/etc/cell-marker; sync",
         stdin=UNIT,
     )
+    # The volume has a LUKS header on its partition: activate asks the
+    # settings to accept that (visible-header).
+    vm.must(
+        f"set -e; mkdir -p {MNT}/etc/nails; "
+        f"echo accept-visible-header >> {MNT}/etc/nails/kexec.conf; sync"
+    )
     if spec.get("setup"):
         vm.must(str(spec["setup"]))
     if spec.get("upgrade"):
