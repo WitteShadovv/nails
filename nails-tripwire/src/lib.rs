@@ -137,8 +137,10 @@ pub fn mount_unit(path: &str) -> String {
 pub const RULE_WORDS: [&str; 8] =
     ["tlp", "asusd", "supergfxd", "system76", "thinkfan", "nbfc", "cpufreq", "tuned"];
 
-/// The hidden root's udev rules directories, by rank from the lowest.
-pub const RULE_DIRS: [&str; 3] = ["usr/lib/udev/rules.d", "lib/udev/rules.d", "etc/udev/rules.d"];
+/// The hidden root's udev rules directories, by rank from the lowest. The
+/// session's masks in `/run` outrank all but `/etc`.
+pub const RULE_DIRS: [&str; 4] =
+    ["usr/lib/udev/rules.d", "lib/udev/rules.d", "usr/local/lib/udev/rules.d", "etc/udev/rules.d"];
 
 /// How long the tripwire waits between samples.
 pub const TICK: Duration = Duration::from_secs(1);
