@@ -75,7 +75,8 @@ const CORES: &[Core] = &[
     Core {
         name: "nails-tripwire",
         dependencies: &["libc", "nails-fence"],
-        budget: 482,
+        // +13 for nvmem write bits on every kernel and the compat files.
+        budget: 495,
     },
     // The entry's decoy side reads nails-teardown's leaf modules (the
     // mountinfo parser, the process and shell readers, the bounded tool

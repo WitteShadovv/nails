@@ -188,3 +188,44 @@ fn the_arrival_names_a_bound_display_and_wifi_and_is_recorded() {
     let text = std::fs::read_to_string(w.dir.path().join("var/lib/entry/journal")).unwrap();
     assert!(text.ends_with("firmware=c\n\narrived display=1 wifi=1\n"));
 }
+
+#[test]
+fn force_ro_alone_is_not_enough_and_the_write_bits_go_on_every_kernel() {
+    // 6.11.0 to 6.12.4 show force_ro 1 and still write.
+    let dir = tempfile::tempdir().unwrap();
+    let a = dir.path().join("a");
+    std::fs::create_dir(&a).unwrap();
+    std::fs::write(a.join("force_ro"), "1\n").unwrap();
+    std::fs::write(a.join("nvmem"), "").unwrap();
+    std::fs::set_permissions(a.join("nvmem"), std::fs::Permissions::from_mode(0o600)).unwrap();
+    assert!(!nvmem_read_only(dir.path()).unwrap());
+    force_nvmem_read_only(dir.path()).unwrap();
+    assert_eq!(std::fs::metadata(a.join("nvmem")).unwrap().permissions().mode() & 0o777, 0o400);
+    assert!(nvmem_read_only(dir.path()).unwrap());
+}
+
+#[test]
+fn the_parents_compat_eeprom_and_fram_files_lose_their_write_bits() {
+    // /sys/bus/nvmem/devices/0-00500 links to the at24 device's child; the
+    // at24 device keeps its old eeprom file beside it.
+    let root = tempfile::tempdir().unwrap();
+    let parent = root.path().join("devices/0-0050");
+    std::fs::create_dir_all(parent.join("0-00500")).unwrap();
+    for file in ["0-00500/nvmem", "eeprom", "fram"] {
+        std::fs::write(parent.join(file), "").unwrap();
+        std::fs::set_permissions(parent.join(file), std::fs::Permissions::from_mode(0o600))
+            .unwrap();
+    }
+    let bus = root.path().join("bus");
+    std::fs::create_dir(&bus).unwrap();
+    std::os::unix::fs::symlink("../devices/0-0050/0-00500", bus.join("0-00500")).unwrap();
+    std::fs::set_permissions(parent.join("0-00500/nvmem"), std::fs::Permissions::from_mode(0o400))
+        .unwrap();
+    assert!(!nvmem_read_only(&bus).unwrap());
+    force_nvmem_read_only(&bus).unwrap();
+    for file in ["0-00500/nvmem", "eeprom", "fram"] {
+        let mode = std::fs::metadata(parent.join(file)).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o400, "{file}");
+    }
+    assert!(nvmem_read_only(&bus).unwrap());
+}
