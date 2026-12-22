@@ -48,7 +48,7 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 tracing = { workspace = true }
 tracing-subscriber = { workspace = true }
-nix = { workspace = true, features = ["fs", "user", "poll", "signal"] }
+nix = { workspace = true, features = ["fs", "user", "poll", "signal", "reboot"] }
 
 # The stable machine-readable contract types: the `--json` envelope, the error
 # body, the exit-code table and the result/DTO payloads.

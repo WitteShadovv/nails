@@ -22,6 +22,9 @@ use crate::worker::{Failure, Kind};
 
 impl Model {
     pub(super) fn session_page(&self) -> Page {
+        if self.in_kexec_session {
+            return self.kexec_session_page();
+        }
         let Some(status) = &self.status else {
             return match &self.status_error {
                 Some(error) => self.status_failed_page(error),

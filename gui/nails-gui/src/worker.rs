@@ -33,7 +33,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use nails_api::Event;
 use nails_api::protocol::{
     CheckArgs, ConfigShowArgs, Hello, KexecCloneArgs, KexecInitArgs, Op, ProtocolError,
-    RehearsePlantArgs, RehearseScanArgs, VerifyArgs,
+    RehearsePlantArgs, RehearseScanArgs, UnfenceArgs, VerifyArgs,
 };
 
 use crate::client::{Answer, Client, ClientError, Plan, PlanAnswer, PlanData, Planned};
@@ -74,6 +74,38 @@ pub enum Ask {
     KexecClone(KexecCloneArgs),
     /// The swap check `init --clone` makes before it asks for a password.
     KexecSwapCheck,
+    /// A verb of a hidden session that `nails-kexec` entered.
+    Session(SessionAsk),
+}
+
+/// A verb of a hidden session that `nails-kexec` entered, each a request of
+/// its own.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SessionAsk {
+    /// `nails-kexec status`.
+    Status,
+    /// `nails-kexec deactivate`: the power-off that ends the session.
+    End,
+    /// `nails-kexec media`: the session's whole disks.
+    Media,
+    /// `nails-kexec unfence <identity>`.
+    Unfence(String),
+}
+
+impl SessionAsk {
+    /// The request's kind and operation.
+    #[must_use]
+    pub fn op(self) -> (Kind, Op) {
+        match self {
+            SessionAsk::Status => (Kind::SessionStatus, Op::SessionStatus),
+            SessionAsk::End => (Kind::SessionEnd, Op::SessionEnd),
+            SessionAsk::Media => (Kind::SessionMedia, Op::SessionMedia),
+            SessionAsk::Unfence(identity) => (
+                Kind::SessionUnfence,
+                Op::SessionUnfence(UnfenceArgs { identity }),
+            ),
+        }
+    }
 }
 
 /// One step of `nails rehearse`, each a request of its own: none of them
@@ -120,6 +152,14 @@ pub enum Kind {
     KexecClone,
     /// [`Ask::KexecSwapCheck`].
     KexecSwapCheck,
+    /// [`SessionAsk::Status`].
+    SessionStatus,
+    /// [`SessionAsk::End`].
+    SessionEnd,
+    /// [`SessionAsk::Media`].
+    SessionMedia,
+    /// [`SessionAsk::Unfence`].
+    SessionUnfence,
     /// [`Ask::Verify`].
     Verify,
     /// [`Ask::Rehearse`].
@@ -446,6 +486,10 @@ fn serve(
             report,
         ),
         Ask::Rehearse(step) => call(client, Kind::Rehearse, step.op(), planned, report),
+        Ask::Session(ask) => {
+            let (kind, op) = ask.op();
+            call(client, kind, op, planned, report)
+        }
         Ask::ConfigShow => call(
             client,
             Kind::Config,

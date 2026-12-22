@@ -51,6 +51,7 @@ mod kexec_clone;
 mod kexec_init;
 pub mod options;
 mod rehearsal;
+pub(crate) mod session;
 mod settings;
 mod verify;
 
@@ -77,6 +78,12 @@ pub enum ToolKind {
     KexecInit,
     /// Copy the running system onto the volume, for kexec.
     KexecClone,
+    /// End a hidden session that `nails-kexec` entered: the power-off.
+    SessionEnd,
+    /// Its Emergency: the power-off at once.
+    SessionEmergency,
+    /// Its removable media: a disk plugged in since the start, opened.
+    Media,
 }
 
 impl ToolKind {
@@ -99,6 +106,14 @@ impl ToolKind {
         }
     }
 
+    /// The tools of a hidden session that `nails-kexec` entered, in their
+    /// order: none of the engine's.
+    pub const SESSION: [ToolKind; 3] = [
+        ToolKind::SessionEnd,
+        ToolKind::SessionEmergency,
+        ToolKind::Media,
+    ];
+
     /// The row's title, which is the tool page's too.
     #[must_use]
     pub fn title(self) -> &'static str {
@@ -112,6 +127,9 @@ impl ToolKind {
             ToolKind::Kexec => text::KEXEC,
             ToolKind::KexecInit => text::KEXEC_INIT,
             ToolKind::KexecClone => text::KEXEC_CLONE,
+            ToolKind::SessionEnd => text::SESSION_END,
+            ToolKind::SessionEmergency => text::SESSION_EMERGENCY,
+            ToolKind::Media => text::SESSION_MEDIA,
         }
     }
 
@@ -128,6 +146,9 @@ impl ToolKind {
             ToolKind::Kexec => text::KEXEC_ROW,
             ToolKind::KexecInit => text::KEXEC_INIT_ROW,
             ToolKind::KexecClone => text::KEXEC_CLONE_ROW,
+            ToolKind::SessionEnd => text::SESSION_END_ROW,
+            ToolKind::SessionEmergency => text::SESSION_EMERGENCY_ROW,
+            ToolKind::Media => text::SESSION_MEDIA_ROW,
         }
     }
 }
@@ -155,6 +176,9 @@ pub(super) enum Tool {
     Kexec(kexec::KexecEntry),
     KexecInit(kexec_init::KexecInit),
     KexecClone(kexec_clone::KexecClone),
+    SessionEnd(session::End),
+    SessionEmergency,
+    Media(session::Media),
 }
 
 impl Tool {
@@ -169,6 +193,9 @@ impl Tool {
             Tool::Kexec(_) => ToolKind::Kexec,
             Tool::KexecInit(_) => ToolKind::KexecInit,
             Tool::KexecClone(_) => ToolKind::KexecClone,
+            Tool::SessionEnd(_) => ToolKind::SessionEnd,
+            Tool::SessionEmergency => ToolKind::SessionEmergency,
+            Tool::Media(_) => ToolKind::Media,
         }
     }
 }
@@ -280,6 +307,16 @@ impl Model {
     /// a hidden session where the window's own reading says it runs in one,
     /// whatever the status says.
     pub(super) fn links(&self, place: Place) -> Vec<Link> {
+        if self.in_kexec_session {
+            return ToolKind::SESSION
+                .iter()
+                .map(|&tool| Link {
+                    tool,
+                    title: tool.title().to_string(),
+                    subtitle: tool.what().to_string(),
+                })
+                .collect();
+        }
         let place = match place {
             Place::Decoy if self.in_hidden_session => Place::Hidden,
             place => place,
@@ -333,6 +370,18 @@ impl Model {
                 Tool::KexecClone(kexec_clone::KexecClone::default()),
                 Some(Ask::KexecSwapCheck),
             ),
+            // A session's pages only where the window reads one.
+            ToolKind::SessionEnd | ToolKind::SessionEmergency | ToolKind::Media
+                if !self.in_kexec_session =>
+            {
+                return None;
+            }
+            ToolKind::SessionEnd => (Tool::SessionEnd(session::End::default()), None),
+            ToolKind::SessionEmergency => (Tool::SessionEmergency, None),
+            ToolKind::Media => {
+                let (media, first) = session::Media::open();
+                (Tool::Media(media), Some(first))
+            }
         };
         self.tool = Some(tool);
         first
@@ -361,6 +410,10 @@ impl Model {
         {
             return None;
         }
+        // A power-off that began never goes back.
+        if matches!(&self.tool, Some(Tool::SessionEnd(end)) if !end.offers()) {
+            return None;
+        }
         let tool = self.tool.take()?;
         let changed = match &tool {
             Tool::Discard(discard) => discard.changed(),
@@ -375,7 +428,10 @@ impl Model {
             | Tool::Settings(_)
             | Tool::Kexec(_)
             | Tool::KexecInit(_)
-            | Tool::KexecClone(_) => false,
+            | Tool::KexecClone(_)
+            | Tool::SessionEmergency
+            | Tool::Media(_) => false,
+            Tool::SessionEnd(_) => false,
             // Options that changed change what the check finds.
             Tool::Options(options) => {
                 let changed = options.effective() != self.options.effective();
@@ -387,7 +443,7 @@ impl Model {
             // What the check found may have changed with it.
             self.check = super::Check::NotRun;
         }
-        Some(Ask::Status)
+        Some(self.status_ask())
     }
 
     /// What the person typed so far into the open tool's field.
@@ -435,6 +491,15 @@ impl Model {
             return None;
         }
         let hidden = self.context().hidden;
+        if let Some(Tool::Media(media)) = &self.tool {
+            if self.kexec_in_flight {
+                return None;
+            }
+            let (disk, question) = media.choose(index)?;
+            self.asking = Some(super::Asking::Unfence(disk.identity));
+            self.question = Some(question);
+            return None;
+        }
         match &mut self.tool {
             Some(Tool::Verify(verify)) => {
                 verify.choose(index);
@@ -503,6 +568,9 @@ impl Model {
             Tool::Kexec(entry) => entry.page(&cx),
             Tool::KexecClone(clone) => clone.page(&cx),
             Tool::KexecInit(init) => init.page(&cx),
+            Tool::SessionEnd(end) => end.page(cx.running),
+            Tool::SessionEmergency => session::emergency_page(),
+            Tool::Media(media) => media.page(cx.running),
         })
     }
 
@@ -534,6 +602,24 @@ impl Model {
                     typed: String::new(),
                 });
                 self.question = Some(question);
+            }
+            return None;
+        }
+        if label == text::SESSION_POWER_OFF {
+            // The power-off asks first, and only in a session the window
+            // reads as one.
+            if self.in_kexec_session
+                && matches!(&self.tool, Some(Tool::SessionEnd(end)) if end.offers())
+            {
+                self.asking = Some(super::Asking::SessionEnd);
+                self.question = Some(session::End::question());
+            }
+            return None;
+        }
+        if label == text::SESSION_EMERGENCY_NOW {
+            // As the control: at once, no question.
+            if matches!(self.tool, Some(Tool::SessionEmergency)) {
+                return self.emergency();
             }
             return None;
         }
@@ -598,7 +684,10 @@ impl Model {
             | Tool::KexecInit(_)
             | Tool::KexecClone(_) => None,
             Tool::Settings(settings) => settings.action(label, hidden),
-            Tool::Options(_) => None,
+            Tool::Media(_) if self.in_kexec_session => session::Media::action(label),
+            Tool::Options(_) | Tool::SessionEnd(_) | Tool::SessionEmergency | Tool::Media(_) => {
+                None
+            }
         }?;
         if matches!(ask, Ask::Plan(_)) {
             self.plan_for = Some(PlanFor::Tool);
@@ -644,6 +733,9 @@ impl Model {
             Kind::KexecClone | Kind::KexecSwapCheck => {
                 matches!(self.tool, Some(Tool::KexecClone(_)))
             }
+            Kind::SessionEnd => matches!(self.tool, Some(Tool::SessionEnd(_))),
+            Kind::SessionMedia | Kind::SessionUnfence => matches!(self.tool, Some(Tool::Media(_))),
+            Kind::SessionStatus => false,
             // The settings the session reads for its Emergency control are
             // no answer of another tool's.
             Kind::Config => matches!(self.tool, Some(Tool::Settings(_))),
@@ -684,8 +776,10 @@ impl Model {
                 clone.answered(answer);
             }
             Some(Tool::Settings(settings)) => return settings.answered(kind, answer),
-            // The options ask the engine nothing.
-            Some(Tool::Options(_)) | None => {}
+            Some(Tool::SessionEnd(end)) => end.answered(answer),
+            Some(Tool::Media(media)) => return media.answered(kind, answer),
+            // The options and the Emergency page ask the engine nothing.
+            Some(Tool::Options(_) | Tool::SessionEmergency) | None => {}
         }
         Vec::new()
     }
@@ -792,3 +886,5 @@ mod kexec_init_tests;
 #[cfg(test)]
 #[path = "tools_kexec_clone_tests.rs"]
 mod kexec_clone_tests;
+#[path = "tools_session_tests.rs"]
+mod session_tests;

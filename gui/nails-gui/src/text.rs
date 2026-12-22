@@ -15,9 +15,11 @@ use std::path::Path;
 use crate::emergency::Finish;
 use crate::launch;
 
+mod session;
 mod settings;
 mod tools;
 
+pub use session::*;
 pub use settings::*;
 pub use tools::*;
 

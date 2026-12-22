@@ -343,6 +343,15 @@ pub struct KexecInitArgs {
     pub source: String,
 }
 
+/// The arguments of `nails-kexec unfence`: the identity of the disk, as
+/// `nails-kexec media` printed it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct UnfenceArgs {
+    /// `<major>:<minor>:<diskseq>`.
+    pub identity: String,
+}
+
 /// What the plan half of a kexec entry answers: `nails-kexec activate` ran up
 /// to its question and waits for the answer, which only the apply carrying
 /// `token` gives.

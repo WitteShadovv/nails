@@ -410,3 +410,37 @@ fn an_engine_root_does_not_own_alone_is_not_handed_to_pkexec() {
     assert!(error.starts_with(&dir.display().to_string()), "{error}");
     assert!(absent.is_err());
 }
+
+#[test]
+fn in_a_kexec_session_the_menu_entry_gets_pkexec_and_the_launcher_its_socket() {
+    let engine = PathBuf::from("/engine/nails");
+    assert!(matches!(
+        decide_in_kexec_session(Some(engine.clone()), None, &program("/engine")),
+        Start::Pkexec { engine: named } if named == engine
+    ));
+    assert!(matches!(
+        decide_in_kexec_session(
+            Some(PathBuf::from("engine/nails")),
+            None,
+            &program("/engine")
+        ),
+        Start::Refuse(_)
+    ));
+    let (stream, _other) = UnixStream::pair().unwrap();
+    assert!(matches!(
+        decide_in_kexec_session(None, Some(stream), &program("/engine")),
+        Start::Launcher { engine: Some(beside), .. } if beside == engine
+    ));
+    assert!(matches!(
+        decide_in_kexec_session(None, None, &program("/engine")),
+        Start::Refuse(_)
+    ));
+}
+
+#[test]
+fn an_unreadable_mount_table_is_no_kexec_session() {
+    assert!(!kexec_session(Err("Permission denied")));
+    // This test host's own root is never the session's.
+    let mountinfo = std::fs::read("/proc/self/mountinfo").unwrap();
+    assert!(!kexec_session(Ok(&mountinfo)));
+}

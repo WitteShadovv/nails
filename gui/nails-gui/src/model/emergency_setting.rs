@@ -106,6 +106,10 @@ impl Model {
     /// The finish the Emergency control fires with now, and why it is a
     /// power-off where the setting does not ask for one.
     pub(super) fn emergency_finish(&self) -> (Finish, Option<Instead>) {
+        // A session `nails-kexec` entered ends only by a power-off.
+        if self.in_kexec_session {
+            return (Finish::PowerOff, None);
+        }
         let instead = if self.helper_gone || matches!(self.stage, Stage::Ended(_) | Stage::Over(_))
         {
             Instead::NoHelper

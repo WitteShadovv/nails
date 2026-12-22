@@ -48,6 +48,7 @@ use crate::worker::{Ask, Failure, Kind, Update};
 pub mod activation;
 pub mod deactivation;
 mod emergency_setting;
+mod kexec_session;
 mod pages;
 pub mod tools;
 
@@ -313,6 +314,10 @@ enum Asking {
     /// Whether to copy this system with these arguments, the ones the
     /// question showed.
     KexecClone(nails_api::protocol::KexecCloneArgs),
+    /// Whether to end a session `nails-kexec` entered: the power-off.
+    SessionEnd,
+    /// Whether to open the disk of this identity to such a session.
+    Unfence(String),
 }
 
 /// What the window knows of the session.
@@ -367,6 +372,14 @@ pub struct Model {
     helper_gone: bool,
     /// The switch whose page shows did not come within [`SWITCH_OVERDUE`].
     switch_overdue: bool,
+    /// Whether the window runs in a hidden session that `nails-kexec`
+    /// entered, by its own reading: its pages are that session's.
+    in_kexec_session: bool,
+    /// That session's status, as `nails-kexec status` last gave it.
+    session_status: Option<tools::session::Ran>,
+    /// An end of that session failed: the window fires its own Emergency
+    /// at once ([`Model::take_fail_closed`]).
+    fail_closed: bool,
 }
 
 impl Model {
@@ -405,6 +418,9 @@ impl Model {
             settings_asked: false,
             helper_gone: false,
             switch_overdue: false,
+            in_kexec_session: false,
+            session_status: None,
+            fail_closed: false,
         }
     }
 
@@ -471,6 +487,12 @@ impl Model {
 
     /// Take in `update` and return the asks that follow from it.
     pub fn apply(&mut self, update: Update) -> Vec<Ask> {
+        let asks = self.apply_update(update);
+        self.in_session_terms(asks)
+    }
+
+    /// [`Model::apply`] before a session's asks are put in its terms.
+    fn apply_update(&mut self, update: Update) -> Vec<Ask> {
         if matches!(self.stage, Stage::Over(_)) || self.emergency_fired.is_some() {
             // The window hung up and has its answer, or the emergency fired:
             // nothing comes after it.
@@ -479,7 +501,7 @@ impl Model {
         match update {
             Update::Connected(_) => {
                 self.stage = Stage::Connected;
-                vec![Ask::Status]
+                vec![self.status_ask()]
             }
             Update::Running(kind) => {
                 self.running = Some(kind);
@@ -501,9 +523,14 @@ impl Model {
                         | Kind::KexecCancel
                         | Kind::KexecInit
                         | Kind::KexecClone
+                        | Kind::SessionStatus
+                        | Kind::SessionEnd
+                        | Kind::SessionMedia
+                        | Kind::SessionUnfence
                 ) {
                     self.kexec_in_flight = false;
                 }
+                self.end_answered(kind, &answer);
                 if kind == Kind::Config {
                     // Every read of the settings says how the Emergency
                     // control ends the session, a tool's read included.
@@ -542,6 +569,11 @@ impl Model {
                 Vec::new()
             }
             Update::Ended(failure) => {
+                if self.running == Some(Kind::SessionEnd) {
+                    // The helper went before it answered the end: the
+                    // window powers off its own way too.
+                    self.fail_closed = true;
+                }
                 self.running = None;
                 self.kexec_in_flight = false;
                 self.helper_gone = true;
@@ -586,6 +618,7 @@ impl Model {
                     | Ask::KexecCancel
                     | Ask::KexecInit(_)
                     | Ask::KexecClone(_)
+                    | Ask::Session(_)
             ) || (kexec_tool && matches!(ask, Ask::Apply(_) | Ask::Withdraw)))
         {
             self.kexec_in_flight = true;
@@ -620,6 +653,8 @@ impl Model {
                 }
                 self.kexec_clone_start(args)
             }
+            Some(Asking::SessionEnd) => self.session_end(confirmed),
+            Some(Asking::Unfence(identity)) => self.session_unfence(confirmed, identity),
             Some(Asking::KexecInit(args)) => {
                 if !confirmed {
                     return None;
@@ -907,7 +942,17 @@ impl Model {
             | Kind::KexecInit
             | Kind::KexecStatus
             | Kind::KexecClone
-            | Kind::KexecSwapCheck => Vec::new(),
+            | Kind::KexecSwapCheck
+            | Kind::SessionEnd
+            | Kind::SessionMedia
+            | Kind::SessionUnfence => Vec::new(),
+            Kind::SessionStatus => {
+                self.session_status_answered(value);
+                Vec::new()
+            }
+            // The engine's status says nothing of a session `nails-kexec`
+            // entered.
+            Kind::Status if self.in_kexec_session => Vec::new(),
             Kind::Status => match envelope::read::<StatusData>(value, "status") {
                 Ok(envelope) => {
                     self.status = envelope.data;

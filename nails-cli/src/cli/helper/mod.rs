@@ -25,6 +25,7 @@
 
 mod hangup;
 mod kexec;
+mod kexec_session;
 mod maintain;
 mod ops;
 mod reader;

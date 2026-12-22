@@ -933,6 +933,31 @@ powers off when it cannot change the program. Between the kernel's removal of
 an opened disk and that run, a disk that takes the freed number is open: the
 tripwire does not yet compare the identity behind each open number.
 
+## The window in the volume's system
+
+Inside a session the entry started, the window (`sudo /engine/nails gui` in a
+terminal of the session, or `<window> --engine /engine/nails` through pkexec,
+for an engine kept in `<mount>/engine/` as above) has four pages of that
+session's and none of the engine's. Both the window and its helper first read
+that `/` is ext4 on the device-mapper device `nails-root`, as `nails-init`
+mounts it; where either reads anything else, none of the pages runs.
+
+- **The session's page** shows `nails-kexec status`, each refusal with its
+  identifier, its text and its remedy.
+- **End Session** asks first, then runs `nails-kexec deactivate`. Where that
+  cannot start or ends with any code but 0, the helper runs `nails-kexec
+  emergency` and then powers off itself, and the window fires its Emergency
+  too. Where it began, the helper powers off at once if the session still runs
+  a minute later.
+- **Emergency** and the window's Emergency control run `nails-kexec emergency`
+  and power off at once; the helper powers off itself if that returns.
+- **Removable Media** lists the disks `nails-kexec media` prints and opens one
+  plugged in since the session started, after a question that says what is
+  written there leaves the session, with `nails-kexec unfence`.
+
+The window does not yet install a menu entry or a polkit action of its own in
+the volume's system; open it from a terminal of the session.
+
 ## Its tests
 
 - The unit tests of the four crates: `cargo test -p nails-kexec -p nails-enter
