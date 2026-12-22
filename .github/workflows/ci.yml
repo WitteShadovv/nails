@@ -11,6 +11,9 @@ name: CI
 # jobs locally; the E2E suite has its own workflow and required check.
 
 on:
+  # The merge queue of next (docs/ci.md, The merge queue).
+  merge_group:
+    types: [checks_requested]
   pull_request:
     branches: [main, next]
   push:
@@ -23,7 +26,9 @@ permissions:
 concurrency:
   group: ci-${{ github.event.pull_request.number || github.ref }}
   # A new push supersedes a pull request's run; runs on main and next always
-  # finish.
+  # finish. A merge-group run has no pull request number: its ref is the
+  # queue's own gh-readonly-queue/next/... branch, so it never shares a group
+  # with the pull request's runs, and it is never cancelled.
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 # rust-cache hashes every CARGO* and RUST* variable into its key, so the
@@ -38,7 +43,8 @@ defaults:
 
 jobs:
   # The path rules live in ci/changes.py. A pull request is compared with the
-  # first parent of its merge commit; every other event runs everything.
+  # first parent of its merge commit, a merge group with the base of the
+  # queue (next before the group); every other event runs everything.
   changes:
     name: changes
     runs-on: ubuntu-26.04
@@ -59,13 +65,15 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          fetch-depth: 2 # the merge commit and both of its parents
+          # The merge commit and both of its parents; a merge group's base
+          # can lie any number of commits back, so it takes the history.
+          fetch-depth: ${{ github.event_name != 'merge_group' && 2 || 0 }}
           persist-credentials: false
 
       - name: Select the jobs this change needs
         id: filter
         env:
-          BASE: ${{ github.event_name == 'pull_request' && 'HEAD^1' || '' }}
+          BASE: ${{ github.event_name == 'pull_request' && 'HEAD^1' || github.event_name == 'merge_group' && github.event.merge_group.base_sha || '' }}
         run: python3 -m ci.changes ${BASE:+--base "$BASE"} >> "$GITHUB_OUTPUT"
 
   # `just fmt-check` also checks the fuzz crate and the side workspaces, `just
@@ -398,15 +406,15 @@ jobs:
 
       # Advisories, yanks and the ignore expiry change with the calendar, not
       # with the change: they gate only a pull request that changes a lock or
-      # a cargo-deny policy. Pushes and every other pull request leave them to
+      # a cargo-deny policy (or a merge group holding one). Pushes and every other pull request leave them to
       # the weekly advisories task of scheduled.yml, which reports into the
       # advisory issue.
       - name: Check advisories and yanks
-        if: github.event_name == 'pull_request' && needs.changes.outputs.lock == 'true'
+        if: (github.event_name == 'pull_request' || github.event_name == 'merge_group') && needs.changes.outputs.lock == 'true'
         run: just deny advisories
 
       - name: Check deny.toml ignore expiry
-        if: github.event_name == 'pull_request' && needs.changes.outputs.lock == 'true'
+        if: (github.event_name == 'pull_request' || github.event_name == 'merge_group') && needs.changes.outputs.lock == 'true'
         run: python3 ci/deny_ignores.py
 
   # The supply-chain gate of both workspaces: cargo-vet fails on a third-party
@@ -692,7 +700,7 @@ jobs:
 
       - name: Run the commit-stage hooks
         env:
-          BEFORE: ${{ github.event_name == 'pull_request' && 'HEAD^1' || github.event.before }}
+          BEFORE: ${{ github.event_name == 'pull_request' && 'HEAD^1' || github.event_name == 'merge_group' && github.event.merge_group.base_sha || github.event.before }}
         run: |
           set -euo pipefail
           if [ -n "$BEFORE" ] && git rev-parse -q --verify "$BEFORE^{commit}" > /dev/null; then

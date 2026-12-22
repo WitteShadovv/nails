@@ -207,11 +207,15 @@ The archinstall image (the `arch-install` entry of `nix/distro-tests/images.json
 
 ### Post-merge contract and the red-main rule
 
-Merge queues are not available for a repository owned by a personal account, so the full E2E suite cannot gate the merge itself. A post-merge contract stands in for it:
+The merge queue of `next` (below) runs only the affected selection, so the full E2E suite gates no merge. A post-merge contract stands in for it:
 
 - Every pull request runs the **affected** E2E selection; the `full-e2e` label forces the whole suite on a pull request before merge when a change is broad.
 - Push to `main` runs the whole suite (`all`), substituting unchanged tests from the cache, and the **nightly** run executes every driver from scratch. A **release** boots every test on its tag, without the cache.
 - A failed `main` or nightly run opens a `ci-red` tracking issue. **Red-main rule:** revert or quarantine the cause within 24 hours; a failure that is an advisory rather than a regression gets an `advisory` issue triaged within 7 days.
+
+### The merge queue of `next`
+
+Pull requests into `next` merge through a merge queue. Once a pull request's checks have passed, it joins the queue; the queue rebases it onto `next` and the entries before it, on a branch of its own (`gh-readonly-queue/next/...`), and the required workflows run there on the `merge_group` event: `ci.yml`, `e2e.yml`, `kexec.yml`, `distro-e2e.yml`, `codeql.yml` and `pr-title.yml`. Their planners compare the group with `next` before it (the event's `base_sha`) instead of with `HEAD^1`, and select what an unlabelled pull request of the same change would: a merge group carries no labels, so the `full-e2e`, `kexec` and `distro-e2e` labels do not reach it. An unknown base runs everything. `pr-title` passes a merge group without reading a title, since each title was checked on its pull request. A merge group runs in a concurrency group of its own, so it neither cancels nor is cancelled by its pull request's runs, and its Nix jobs read the binary cache but do not push to it. The queue merges an entry only when every required check of its group passed, so authors no longer rebase their pull requests onto `next` before a merge.
 
 ### The integration branch `next`
 
@@ -389,7 +393,7 @@ A commit runs only the fast, offline pre-commit hooks (formatting, Rust file siz
 GitHub settings that the workflows assume but cannot set themselves:
 
 - **Required checks.** The `main` branch ruleset requires `gate` (from `ci.yml`), `e2e-result` (from `e2e.yml`) and `pr-title` (from `pr-title.yml`). Make `e2e-result` required only after it has been green for about two weeks.
-- **`next`.** While the integration branch exists, a ruleset of its own targets `next`. It requires the same checks as the ruleset for `main`, each from GitHub Actions, blocks deletion and force pushes, and has no bypass list, so a commit becomes the tip of `next` only once its checks have passed in a pull request. To rebase `next` onto `main`, a maintainer turns the ruleset off for that one push.
+- **`next`.** While the integration branch exists, a ruleset of its own targets `next`. It requires the same checks as the ruleset for `main`, each from GitHub Actions, blocks deletion and force pushes, and has no bypass list, so a commit becomes the tip of `next` only once its checks have passed in a pull request. Its merge queue rule rebases, merges a group only when every entry is green, and builds up to five entries at once ([The merge queue of `next`](#the-merge-queue-of-next)). To rebase `next` onto `main`, a maintainer turns the ruleset off for that one push.
 - **Tag ruleset.** Protect `v*` tags to annotated tags only, and enable immutable releases.
 - **Environments.** `dependency-updates` holds `DEPENDENCY_UPDATE_TOKEN` and needs no required reviewers. The `hetzner-pr` and `hetzner` environments are no longer used: delete them, with the `hetzner` environment's secrets `HCLOUD_TOKEN`, `HCLOUD_SSH_KEY_ID` and `RUNNER_REGISTRATION`.
 - **Secrets.** `CACHIX_AUTH_TOKEN` as an Actions secret (see [Setting up the cache](#setting-up-the-cache)); never add it as a Dependabot secret. `NAILS_TEST_IMAGES_TOKEN` as an Actions secret: a fine-grained token with Contents read and write on `WitteShadovv/nails-test-images` alone, the assets repository `test-images.yml` publishes to.

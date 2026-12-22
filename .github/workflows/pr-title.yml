@@ -10,6 +10,9 @@ name: PR Title
 # and .gitmessage document the scopes the project uses.
 
 on:
+  # The merge queue of next (docs/ci.md, The merge queue).
+  merge_group:
+    types: [checks_requested]
   pull_request:
     types:
       - opened
@@ -20,9 +23,11 @@ on:
 permissions:
   contents: read
 
+# A merge group has no pull request number; its ref, the queue's own
+# gh-readonly-queue/next/... branch, keeps each group in a group of its own.
 concurrency:
-  group: pr-title-${{ github.event.pull_request.number }}
-  cancel-in-progress: true
+  group: pr-title-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   # The job name is the required-check context; keep it short like `gate` and
@@ -34,7 +39,15 @@ jobs:
     permissions:
       pull-requests: read
     steps:
+      # The queue requires pr-title of the merge group too. The titles were
+      # checked on their pull requests, and editing one re-runs that check,
+      # so the merge group's run passes without a title to read.
+      - name: Pass a merge group
+        if: github.event_name == 'merge_group'
+        run: echo "The pull request runs checked the titles of this merge group."
+
       - name: Check the title against the Conventional Commits grammar
+        if: github.event_name == 'pull_request'
         uses: amannn/action-semantic-pull-request@66e72920af32222769c386d81f89656ebcb6d6d5 # v6.1.4
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

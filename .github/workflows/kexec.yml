@@ -28,6 +28,9 @@ name: Kexec lane
 # retried (ci/e2e/run.py). kexec-result is the status of a run.
 
 on:
+  # The merge queue of next (docs/ci.md, The merge queue).
+  merge_group:
+    types: [checks_requested]
   push:
     branches-ignore: [main]
     # What the cells are mainly built from: the crates of the entry, the
@@ -75,7 +78,9 @@ concurrency:
   # A new push supersedes the cells of the push before it, and a pull
   # request's runs share a group: a new push or label cancels the run in
   # progress, and the newest run reports kexec-result. A dispatch, the nightly one included, waits instead; GitHub keeps one
-  # waiting run a group, so a third dispatch cancels the one that waits.
+  # waiting run a group, so a third dispatch cancels the one that waits. A
+  # merge group's event and ref (gh-readonly-queue/next/...) are its own, so
+  # it shares no group with a pull request's runs.
   group: kexec-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' }}
 
@@ -97,7 +102,9 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          fetch-depth: 2 # the merge commit and both of its parents
+          # The merge commit and both of its parents; a merge group's base
+          # can lie any number of commits back, so it takes the history.
+          fetch-depth: ${{ github.event_name != 'merge_group' && 2 || 0 }}
           persist-credentials: false
 
       # A pull request runs every cell when its change touches a path of the
@@ -112,18 +119,24 @@ jobs:
           LABELLED: ${{ contains(github.event.pull_request.labels.*.name, 'kexec') }}
           CELLS_INPUT: ${{ inputs.cells }}
           RUN_NUMBER: ${{ github.run_number }}
+          MERGE_GROUP_BASE: ${{ github.event.merge_group.base_sha }}
         run: |
           set -euo pipefail
           cells=
           case "$EVENT_NAME" in
             workflow_dispatch) cells=${CELLS_INPUT:-all} ;;
             push) cells=rotating ;;
-            pull_request)
+            pull_request | merge_group)
               relevant='^(nails-enter/|nails-fence/|nails-init/|nails-kexec/|nails-tripwire/|nix/kexec-tests/|nix/e2e-tests/py/|ci/kexec\.py$|ci/kexec_distro\.py$|ci/e2e/run\.py$|flake\.nix$|flake\.lock$|Cargo\.lock$|rust-toolchain\.toml$|\.github/workflows/kexec\.yml$|\.github/actions/setup-nix/)'
+              # A merge group is compared with next before the group, and
+              # carries no labels.
               base=HEAD^1
+              if [ "$EVENT_NAME" = merge_group ]; then
+                base=$MERGE_GROUP_BASE
+              fi
               if [ "$LABELLED" = true ]; then
                 cells=all
-              elif ! git rev-parse -q --verify "$base^{commit}" > /dev/null; then
+              elif [ -z "$base" ] || ! git rev-parse -q --verify "$base^{commit}" > /dev/null; then
                 echo "Unknown base $base: every cell runs."
                 cells=all
               else

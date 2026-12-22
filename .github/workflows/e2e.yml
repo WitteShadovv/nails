@@ -34,6 +34,9 @@ name: E2E
 # to require; it is green when the path filter found nothing to test.
 
 on:
+  # The merge queue of next (docs/ci.md, The merge queue).
+  merge_group:
+    types: [checks_requested]
   pull_request:
     branches: [main, next]
     # 'labeled' lets the full-e2e label take effect without a new push. Any
@@ -109,6 +112,8 @@ permissions:
 
 concurrency:
   group: e2e-${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}${{ inputs.report-status && '-report' || '' }}
+  # A merge group's ref is the queue's own gh-readonly-queue/next/... branch
+  # and its event its own, so it shares no group with a pull request's runs.
   # A new push supersedes a pull request's run; runs on main and next always
   # finish, because each one fills the cache for the run after it. A
   # dispatched run that reports, such as the nightly run of next, waits in a
@@ -163,6 +168,7 @@ jobs:
           CACHE_INPUT: ${{ inputs.cache }}
           FULL_LABEL: ${{ contains(github.event.pull_request.labels.*.name, 'full-e2e') }}
           PUSH_BEFORE: ${{ github.event.before }}
+          MERGE_GROUP_BASE: ${{ github.event.merge_group.base_sha }}
         run: |
           set -euo pipefail
 
@@ -172,6 +178,9 @@ jobs:
               schedule) mode=execute ;;
               push) mode=all ;;
               pull_request) if [ "$FULL_LABEL" = true ]; then mode=all; else mode=affected; fi ;;
+              # A merge group carries no labels: it runs what an unlabelled
+              # pull request of the same change runs.
+              merge_group) mode=affected ;;
               *) mode=ci ;;
             esac
           fi
@@ -182,14 +191,15 @@ jobs:
 
           case "$EVENT_NAME" in
             pull_request) base=HEAD^1 ;; # first parent of the PR merge commit
+            merge_group) base=$MERGE_GROUP_BASE ;; # next before the group
             push) base=$PUSH_BEFORE ;;
             *) base=origin/main ;;
           esac
-          if ! git rev-parse -q --verify "$base^{commit}" > /dev/null; then
+          if [ -z "$base" ] || ! git rev-parse -q --verify "$base^{commit}" > /dev/null; then
             base=
           fi
 
-          if [ -z "$MODE_INPUT" ] && { [ "$EVENT_NAME" = pull_request ] || [ "$EVENT_NAME" = push ]; }; then
+          if [ -z "$MODE_INPUT" ] && { [ "$EVENT_NAME" = pull_request ] || [ "$EVENT_NAME" = merge_group ] || [ "$EVENT_NAME" = push ]; }; then
             relevant='^(nails-api/|nails-base/|nails-core/|nails-cli/|nails-enter/Cargo\.toml$|nails-fence/Cargo\.toml$|nails-forensics/|nails-init/Cargo\.toml$|nails-kexec/Cargo\.toml$|nails-oracle/Cargo\.toml$|nails-platform/|nails-session/|nails-teardown/|nails-tripwire/Cargo\.toml$|\.cargo/|nix/|ci/e2e/|\.github/actions/setup-nix/|\.github/workflows/e2e\.yml$|scripts/run-e2e-tests\.sh$|flake\.(nix|lock)$|Cargo\.(toml|lock)$|rust-toolchain\.toml$)'
             # An unknown base (new branch, force push) counts as a change.
             if [ -n "$base" ] && ! git diff --name-only "$base" HEAD | grep -qE "$relevant"; then
