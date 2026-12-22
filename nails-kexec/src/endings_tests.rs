@@ -254,6 +254,24 @@ fn devices_read_the_directory_and_refuse_what_is_no_device() {
     std::fs::write(dir.path().join("event0"), b"").expect("write");
     devices.scanned = None;
     assert!(devices.next().is_err(), "a regular file named event0 is refused");
-    let mut missing = Devices::new(&dir.path().join("none"));
-    assert!(missing.next().is_err(), "a missing directory is refused");
+    let mut file = Devices::new(&dir.path().join("mice"));
+    assert!(file.next().is_err(), "a file in the directory's place is refused");
+}
+
+/// No input directory yet (the unit starts before udev and the first input
+/// driver) is no device yet: the listener waits, and finds the devices once
+/// the directory appears.
+#[test]
+fn devices_wait_for_a_directory_that_is_not_there_yet() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let input = dir.path().join("input");
+    let mut devices = Devices::new(&input);
+    for _ in 0..2 {
+        devices.scanned = None;
+        assert_eq!(devices.next().expect("no directory is no device"), []);
+    }
+    std::fs::create_dir(&input).expect("mkdir");
+    std::fs::write(input.join("event0"), b"").expect("write");
+    devices.scanned = None;
+    assert!(devices.next().is_err(), "the directory is read once it appears");
 }

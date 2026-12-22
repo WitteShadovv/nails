@@ -16,7 +16,8 @@
 //! opened read-only, without access times, not grabbed (the desktop still
 //! gets every key), and masked in the kernel (`EVIOCSMASK`) to the five keys
 //! and the lid switch: no other key ever reaches this process. Devices that
-//! have neither are closed again. The directory is read again each
+//! have neither are closed again. No directory yet (before udev) is no
+//! device yet. The directory is read again each
 //! [`RESCAN`], for a keyboard plugged in later. It writes nothing: no file,
 //! no log line, and the sync before the power-off is the only write it causes.
 //!
@@ -304,7 +305,14 @@ impl Devices {
     /// Open the devices that appeared, forget those that went.
     fn rescan(&mut self, seen: &mut Vec<Seen>) -> io::Result<()> {
         let mut names = BTreeSet::new();
-        for entry in std::fs::read_dir(&self.dir)? {
+        // No directory yet is no device yet: the unit starts before udev
+        // and the first input driver, so it waits for them as for a
+        // keyboard plugged in later. Any other error refuses.
+        let entries = match std::fs::read_dir(&self.dir) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => None,
+            entries => Some(entries?),
+        };
+        for entry in entries.into_iter().flatten() {
             let name = entry?.file_name();
             if name.as_encoded_bytes().starts_with(b"event") {
                 names.insert(name);
