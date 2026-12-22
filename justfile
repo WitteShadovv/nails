@@ -436,6 +436,11 @@ e2e-disk-forensics:
 docs-check:
     python3 ci/docs_check.py
 
+# Fail when a security claim of the docs has no row in docs/claims.toml, a row
+# no longer matches its doc, or a row names a test that does not exist.
+claims-check:
+    python3 -m ci.claims
+
 # --- Flaky-test detection ---
 
 # Surface flaky, order- or timing-dependent tests (set SHUFFLE_SEED to replay).
