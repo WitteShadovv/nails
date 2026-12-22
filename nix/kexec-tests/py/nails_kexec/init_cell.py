@@ -211,7 +211,7 @@ def setup(
     # The decoy's password, then two that differ: each refused for its own
     # reason.
     refusals = (
-        (answers(init.decoy_password), "opens the decoy's account root"),
+        (answers(init.decoy_password), "opens this computer's account root"),
         ("a\nb\n", "differ"),
     )
     for lines, reason in refusals:
