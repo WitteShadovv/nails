@@ -180,6 +180,22 @@ an idle automount point (mount it first), and when the
 system has no systemd at `/usr/lib/systemd/systemd` or no image and module index
 of its running kernel.
 
+On a default Ubuntu 24.04 or 26.04 the clone and the entry refuse until the
+system is prepared as [the decoy requirements](decoy-requirements.md) ask. Each
+refusal names its fix:
+- `init --clone` refuses while snapd runs (`clone-busy`).
+- `activate` refuses rsyslog (`decoy-persistence`); mask its socket with it,
+  `systemctl mask --now syslog.socket rsyslog.service`.
+- `activate` refuses an active apport (`crash-reporter`);
+  `systemctl disable --now apport.service`.
+- `activate` refuses an armed kdump-tools (`decoy-persistence`). Ubuntu's
+  Server and Desktop installs arm it from 24.10; its cloud images do not ship it.
+- `activate` refuses unattended-upgrades while its daily run holds the lock
+  (`unattended-upgrade-run`: wait for it), or with `InstallOnShutdown` on
+  (`decoy-persistence`).
+- `activate` refuses plocate while its updatedb units are not masked
+  (`locate-database`): `apt purge plocate`, or mask its timer and service.
+
 `init` first walks every entry the copy will read, directories opened
 without changing their access time, entering no automount point and no other
 file system, and the system's own GNU tar (`/usr/bin/tar`) then reads exactly

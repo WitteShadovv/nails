@@ -1106,7 +1106,8 @@ impl Blockers {
             fixes.push(
                 "make the decoy amnesic (Storage=volatile for journald, set in journald.conf or \
                  a journald.conf.d/*.conf drop-in; no active syslog daemon, such as rsyslog, \
-                 syslog-ng or a syslogd)"
+                 syslog-ng or a syslogd; where a socket starts it, as syslog.socket starts \
+                 rsyslog on Ubuntu, mask both: systemctl mask --now syslog.socket rsyslog.service)"
                     .to_string(),
             );
         }
