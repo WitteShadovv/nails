@@ -26,7 +26,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 /// What turns the IOMMU on, for the operator.
-const FIX: &str = "add intel_iommu=on to the decoy's kernel command line (on AMD: \
+const FIX: &str = "add intel_iommu=on to this system's kernel command line (on AMD: \
                    amd_iommu=force_isolation), because without it a kernel that is off by \
                    default leaves devices in passthrough even when the firmware turned VT-d \
                    on; turn on VT-d (on AMD: the IOMMU) in the firmware's settings, and do \

@@ -502,7 +502,14 @@ const REFUSAL_IDS: &[&str] = &[
 
 /// Words no text of the decoy side may hold, in any case: what the entry is
 /// for, and the tool's name.
-const DENIED: &[&str] = &["other system", "hidden", "protected", "written", "nails"];
+const DENIED: &[&str] = &[
+    "other system",
+    "hidden",
+    "protected",
+    "written",
+    "nails",
+    "decoy",
+];
 
 /// The decoy side's string literals that are no text it prints, each with
 /// why.
@@ -522,8 +529,11 @@ const NOT_PRINTED: &[&str] = &[
     // one beside this program and never named.
     "/usr/local/sbin/nails-init",
     // A kept check's identifier, pinned against nails-core's registry, whose
-    // checks and texts are the soft-reboot entry's.
+    // checks and texts are the soft-reboot entry's. The report prints these
+    // and the checks' texts through `checks::plain`, which a test of
+    // nails-kexec holds to these words.
     "hidden-volume",
+    "decoy-persistence",
     // `init`'s files in the volume, written and never named: the shared
     // module's source file, the wrapper flake's and Nix's directories, the
     // program's own file name and its link.
@@ -549,40 +559,118 @@ fn decoy_side_files() -> Vec<PathBuf> {
     files
 }
 
-/// The string literals of `text`, outside comments and character literals.
+/// The string literals of `text`, outside comments and character literals:
+/// plain, byte and raw strings, read across lines, with a line's
+/// continuation (`\` before the line break) and the escapes taken as the
+/// compiler takes them, so a word split over two source lines is still
+/// seen whole.
 fn string_literals(text: &str) -> Vec<String> {
+    let chars: Vec<char> = text.chars().collect();
+    let at = |i: usize| chars.get(i).copied();
     let mut found = Vec::new();
-    for line in text.lines() {
-        let mut chars = line.chars().peekable();
-        while let Some(c) = chars.next() {
-            match c {
-                '/' if chars.peek() == Some(&'/') => break,
-                '\'' => {
-                    let rest: String = chars.clone().take(3).collect();
-                    let skip = if rest.starts_with('\\') {
-                        rest.find('\'').map_or(0, |end| end + 1).max(3)
-                    } else if rest.chars().nth(1) == Some('\'') {
-                        2
-                    } else {
-                        0
-                    };
-                    for _ in 0..skip {
-                        chars.next();
-                    }
+    let mut i = 0;
+    while let Some(c) = at(i) {
+        let ident_before = i > 0 && at(i - 1).is_some_and(|p| p.is_alphanumeric() || p == '_');
+        match c {
+            '/' if at(i + 1) == Some('/') => {
+                while at(i).is_some_and(|c| c != '\n') {
+                    i += 1;
                 }
-                '"' => {
+            }
+            '/' if at(i + 1) == Some('*') => {
+                i += 2;
+                while at(i).is_some() && !(at(i) == Some('*') && at(i + 1) == Some('/')) {
+                    i += 1;
+                }
+                i += 2;
+            }
+            '\'' => {
+                // A character literal ('x', '\n', '\'', '\u{..}'), or a
+                // lifetime, which has no closing quote.
+                if at(i + 1) == Some('\\') {
+                    i += 2;
+                    while at(i + 1).is_some_and(|c| c != '\'') {
+                        i += 1;
+                    }
+                    i += 2;
+                } else if at(i + 2) == Some('\'') {
+                    i += 3;
+                } else {
+                    i += 1;
+                }
+            }
+            'r' | 'b' if !ident_before => {
+                // r"..", r#".."#, br"..": raw; b"..": a byte string.
+                let mut j = i + 1;
+                if c == 'b' && at(j) == Some('r') {
+                    j += 1;
+                }
+                let raw = c == 'r' || j == i + 2;
+                let mut hashes = 0;
+                while raw && at(j) == Some('#') {
+                    hashes += 1;
+                    j += 1;
+                }
+                if at(j) != Some('"') {
+                    i += 1;
+                } else if raw {
                     let mut literal = String::new();
-                    while let Some(c) = chars.next() {
-                        match c {
-                            '\\' => literal.extend(chars.next()),
-                            '"' => break,
-                            c => literal.push(c),
+                    j += 1;
+                    loop {
+                        match at(j) {
+                            None => break,
+                            Some('"') if (1..=hashes).all(|k| at(j + k) == Some('#')) => {
+                                j += 1 + hashes;
+                                break;
+                            }
+                            Some(c) => literal.push(c),
                         }
+                        j += 1;
                     }
                     found.push(literal);
+                    i = j;
+                } else {
+                    i = j;
                 }
-                _ => {}
             }
+            '"' => {
+                let mut literal = String::new();
+                i += 1;
+                while let Some(c) = at(i) {
+                    i += 1;
+                    match c {
+                        '"' => break,
+                        '\\' => {
+                            let escaped = at(i);
+                            i += 1;
+                            match escaped {
+                                Some('\n') => {
+                                    while at(i).is_some_and(char::is_whitespace) {
+                                        i += 1;
+                                    }
+                                }
+                                Some('n') => literal.push('\n'),
+                                Some('t') => literal.push('\t'),
+                                Some('r') => literal.push('\r'),
+                                Some('0') => literal.push('\0'),
+                                Some('x') => i += 2,
+                                Some('u') => {
+                                    while at(i).is_some_and(|c| c != '}') {
+                                        i += 1;
+                                    }
+                                    i += 1;
+                                }
+                                Some(other) => literal.push(other),
+                                None => {}
+                            }
+                        }
+                        c => literal.push(c),
+                    }
+                }
+                found.push(literal);
+                continue;
+            }
+            _ => i += 1,
         }
     }
     found
@@ -627,7 +715,7 @@ fn kexec_refusal_ids_are_pinned() {
 fn decoy_visible_strings_name_nothing_denied() {
     let mut named = Vec::new();
     for path in decoy_side_files() {
-        let text = std::fs::read_to_string(&path).expect("a source file");
+        let text = without_word_tables(&std::fs::read_to_string(&path).expect("a source file"));
         for literal in string_literals(&text) {
             let lower = literal.to_lowercase();
             if NOT_PRINTED.contains(&literal.as_str()) {
@@ -639,6 +727,39 @@ fn decoy_visible_strings_name_nothing_denied() {
         }
     }
     assert!(named.is_empty(), "{named:#?}");
+}
+
+/// The tables of `nails-kexec`'s checks that name the denied words to
+/// replace or withhold them in the kept checks' texts: no text it prints.
+const WORD_TABLES: &[&str] = &["pub const PLAIN:", "pub const WITHHELD:"];
+
+/// `text` without the [`WORD_TABLES`], each up to its closing `];`.
+fn without_word_tables(text: &str) -> String {
+    let mut text = text.to_string();
+    for table in WORD_TABLES {
+        if let Some(start) = text.find(table) {
+            let end = text[start..]
+                .find("];")
+                .map_or(text.len(), |end| start + end + 2);
+            text.replace_range(start..end, "");
+        }
+    }
+    text
+}
+
+#[test]
+fn the_string_scanner_reads_across_lines_and_raw_strings() {
+    let text = "let a = \"one \\\n         two\\n\"; /* \"block\" */\n\
+                let b = r#\"say \"hi\"\"#; let c = br\"raw\"; let d = b\"bytes\";\n\
+                let e = b'x'; let f = '\\u{41}'; let g = \"after\";\n";
+    assert_eq!(
+        string_literals(text),
+        ["one two\n", "say \"hi\"", "raw", "bytes", "after"]
+    );
+    let split = "say(\"the hid\\\n    den one\")";
+    assert_eq!(string_literals(split), ["the hidden one"]);
+    let tables = "pub const PLAIN: [(&str, &str); 1] = [(\"nails\", \"x\")];\nsay(\"y\");";
+    assert_eq!(string_literals(&without_word_tables(tables)), ["y"]);
 }
 
 #[test]
