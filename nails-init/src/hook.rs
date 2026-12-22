@@ -18,7 +18,7 @@
 //! code that started it.
 
 use crate::at;
-use crate::exit::{self, Kernel, Why};
+use crate::exit::{self, Kernel, Why, stop_if};
 use crate::guard::Verb;
 use rustix::fs::{Mode, OFlags, ResolveFlags};
 use std::fs::File;
@@ -78,9 +78,7 @@ pub fn same_binary(k: &impl Kernel, sysroot: &Path, hook: &str) -> Result<(), Wh
         let mut bytes = Vec::new();
         let file = file.map_err(|_| Why::Binary)?;
         File::from(file).read_to_end(&mut bytes).map_err(|_| Why::Binary)?;
-        if bytes != init {
-            return Err(Why::Binary);
-        }
+        stop_if(bytes != init, Why::Binary)?;
     }
     Ok(())
 }

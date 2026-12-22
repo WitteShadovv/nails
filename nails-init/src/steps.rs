@@ -46,7 +46,7 @@
 //! ```
 
 use crate::disk::{self, Hidden};
-use crate::exit::{Kernel, Why};
+use crate::exit::{Kernel, Why, stop_if};
 use crate::tripwire::effects;
 use crate::{at, clock, fence, hook, modules, mounts, posture, switch};
 use nails_fence::cmdline;
@@ -118,9 +118,7 @@ pub fn check(k: &impl Kernel, _: Booted) -> Result<Checked, Why> {
     let line = std::fs::read_to_string(at(k, "/proc/cmdline")).map_err(|_| Why::Cmdline)?;
     let storage = cmdline::check(&line).map_err(|_| Why::Cmdline)?;
     let release = std::fs::read_to_string(at(k, "/proc/sys/kernel/osrelease"));
-    if !matches!(release.as_deref().map(at_least_6_3), Ok(true)) {
-        return Err(Why::Kernel);
-    }
+    stop_if(!matches!(release.as_deref().map(at_least_6_3), Ok(true)), Why::Kernel)?;
     Ok(Checked(storage))
 }
 
@@ -148,12 +146,8 @@ pub fn configure(k: &impl Kernel, Checked(line): Checked) -> Result<Configured, 
     let bytes = Secret::new(std::fs::read(&path).map_err(|_| Why::Conf)?);
     std::fs::remove_file(&path).map_err(|_| Why::Conf)?;
     let conf = conf::parse(bytes.expose()).map_err(|_| Why::Conf)?;
-    if modules::storage(&conf) != line.0 {
-        return Err(Why::Storage);
-    }
-    if cmdline::locks_down(&conf.init) != line.1 || line.1 && !locked(k) {
-        return Err(Why::Cmdline);
-    }
+    stop_if(modules::storage(&conf) != line.0, Why::Storage)?;
+    stop_if(cmdline::locks_down(&conf.init) != line.1 || line.1 && !locked(k), Why::Cmdline)?;
     Ok(Configured(conf))
 }
 
@@ -243,9 +237,7 @@ pub fn root(k: &impl Kernel, Baselined(session): Baselined) -> Result<Rooted, Wh
     posture::refuse_drop_ins(&sysroot)?;
     let nvmem = at(k, "/sys/bus/nvmem/devices");
     effects::force_nvmem_read_only(&nvmem).map_err(|_| Why::Posture)?;
-    if !matches!(effects::nvmem_read_only(&nvmem), Ok(true)) {
-        return Err(Why::Posture);
-    }
+    stop_if(!matches!(effects::nvmem_read_only(&nvmem), Ok(true)), Why::Posture)?;
     hook::keep_alarm(k)?;
     posture::mask_rules(&sysroot, &at(k, "/run"))?;
     posture::write(&at(k, "/run"))?;

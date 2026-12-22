@@ -34,6 +34,11 @@ pub const SYNC_WAIT: Duration = Duration::from_secs(1);
 /// return.
 pub type SyncJob = Box<dyn FnOnce() + Send>;
 
+/// `Err(why)` when `bad`.
+pub fn stop_if(bad: bool, why: Why) -> Result<(), Why> {
+    if bad { Err(why) } else { Ok(()) }
+}
+
 /// Why nails-init stops. The console line names only its number, so it
 /// tells an onlooker nothing about the hidden volume.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

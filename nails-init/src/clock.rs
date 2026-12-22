@@ -15,7 +15,7 @@
 //! which nothing read at run time lengthens or shortens.
 
 use crate::at;
-use crate::exit::{Kernel, Why};
+use crate::exit::{Kernel, Why, stop_if};
 use nails_fence::conf::Conf;
 
 /// The longest an image may wait between its formation and this check, by
@@ -47,9 +47,7 @@ pub fn check(k: &impl Kernel, conf: &Conf) -> Result<(), Why> {
     }
     let time = k.rtc().map_err(|_| Why::Clock)?;
     let now = nails_fence::rtc::seconds(&time).ok_or(Why::Clock)?;
-    if !fresh(conf.rtc, now) {
-        return Err(Why::Stale);
-    }
+    stop_if(!fresh(conf.rtc, now), Why::Stale)?;
     Ok(())
 }
 
