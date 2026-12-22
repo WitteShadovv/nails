@@ -717,7 +717,11 @@ fn init_writes_each_accounts_hash_and_the_list_before_the_check() {
     for name in ["root", "op"] {
         let text = std::fs::read_to_string(f.root.join(crate::password::DIR).join(name)).unwrap();
         let hash = text.trim_end();
-        assert_eq!(crate::password::opens(b"hidden", hash), Some(true), "{name}");
+        assert_eq!(
+            crate::password::opens(&crate::password::tests::typed("hidden"), hash),
+            Some(true),
+            "{name}"
+        );
         assert!(!text.contains("hidden"));
     }
     let list = std::fs::read_to_string(f.root.join(WRAPPER).join("accounts.nix")).unwrap();

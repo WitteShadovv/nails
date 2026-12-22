@@ -7,6 +7,18 @@ use super::*;
 const YESCRYPT: &str = "$y$j9T$RUKAk59GJzIqv3KCLQGQa/$NaaU0pT01waSJjxRwLsJ92UyR0G.fDFm/xTnOPMSNM1";
 const SHA512: &str = "$6$tU7z6MvpP6FzrY4J$HCVUFdecmKYqoCMV2H6u7HwYsZy.bS9NfV3Bui2TJZiWC0ryuwzZwA0C90xwc6iHYmLRsDTRwIKTj2SnRr3bq0";
 
+/// The test password named `name` in `tests/fixtures/passwords.txt`. Read at
+/// run time, so no password is a literal in the code.
+pub(crate) fn typed(name: &str) -> Vec<u8> {
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/passwords.txt");
+    let text = std::fs::read_to_string(path).unwrap();
+    let line = text
+        .lines()
+        .filter(|l| !l.starts_with('#'))
+        .find_map(|l| l.strip_prefix(name)?.strip_prefix(' '));
+    line.unwrap_or_else(|| panic!("no password {name} in {path}")).as_bytes().to_vec()
+}
+
 fn secret(text: &str) -> Secret {
     Secret::new(text.as_bytes().to_vec())
 }
@@ -27,11 +39,11 @@ fn only_fields_with_a_hash_are_the_decoys_and_a_lock_is_taken_off() {
 #[test]
 fn libxcrypt_hashes_are_checked() {
     for hash in [YESCRYPT, SHA512] {
-        assert_eq!(opens(b"decoy-pass", hash), Some(true), "{hash}");
-        assert_eq!(opens(b"decoy-pas", hash), Some(false), "{hash}");
+        assert_eq!(opens(&typed("decoy"), hash), Some(true), "{hash}");
+        assert_eq!(opens(&typed("near"), hash), Some(false), "{hash}");
     }
-    assert_eq!(opens(b"decoy-pass", "$1$abc$def"), None);
-    assert_eq!(opens(b"decoy-pass", "abcdefghijklm"), None);
+    assert_eq!(opens(&typed("decoy"), "$1$abc$def"), None);
+    assert_eq!(opens(&typed("decoy"), "abcdefghijklm"), None);
 }
 
 // libxcrypt's crypt(3) of "decoy-pass" with salts the Rust verifiers do not
@@ -45,8 +57,8 @@ const ODD: [&str; 3] = [
 #[test]
 fn a_hash_the_verifier_cannot_read_is_not_taken_as_one_that_does_not_open() {
     for hash in ODD {
-        assert_eq!(opens(b"decoy-pass", hash), None, "{hash}");
-        assert_eq!(opens(b"other", hash), None, "{hash}");
+        assert_eq!(opens(&typed("decoy"), hash), None, "{hash}");
+        assert_eq!(opens(&typed("other"), hash), None, "{hash}");
         let refusal = accept("root", &secret("decoy-pass"), &secret("decoy-pass"), &shadow(hash));
         assert_eq!(refusal.unwrap_err().id, "init-password", "{hash}");
         assert_eq!(comparable(&shadow(hash)).unwrap_err().id, "init-password", "{hash}");
@@ -69,24 +81,24 @@ fn a_password_is_taken_only_twice_the_same_not_empty_and_not_the_decoys() {
         let refusal = accept("root", &secret("decoy-pass"), &secret("decoy-pass"), &decoy);
         let refusal = refusal.unwrap_err();
         assert_eq!(refusal.id, "init-password");
-        assert!(refusal.text.contains("decoy's account root"), "{}", refusal.text);
+        assert!(refusal.text.contains("decoy's account root"));
         assert!(!refusal.text.contains("decoy-pass"), "the clear text is never said");
     }
     let decoy = shadow(YESCRYPT);
     let differ = accept("op", &secret("a"), &secret("b"), &decoy).unwrap_err();
-    assert!(differ.text.contains("differ"), "{}", differ.text);
+    assert!(differ.text.contains("differ"));
     let empty = accept("op", &secret(""), &secret(""), &decoy).unwrap_err();
-    assert!(empty.text.contains("empty"), "{}", empty.text);
+    assert!(empty.text.contains("empty"));
     let unknown = accept("op", &secret("x"), &secret("x"), &shadow("$1$abc$def")).unwrap_err();
-    assert!(unknown.text.contains("cannot"), "{}", unknown.text);
+    assert!(unknown.text.contains("cannot"));
 }
 
 #[test]
 fn the_written_hash_is_yescrypt_and_opens_with_the_password_only() {
     let made = hash(&secret("hidden")).unwrap();
     assert!(made.starts_with("$y$"), "{made}");
-    assert_eq!(opens(b"hidden", &made), Some(true));
-    assert_eq!(opens(b"decoy-pass", &made), Some(false));
+    assert_eq!(opens(&typed("hidden"), &made), Some(true));
+    assert_eq!(opens(&typed("decoy"), &made), Some(false));
     assert_ne!(made, hash(&secret("hidden")).unwrap(), "a salt of its own each time");
 }
 
@@ -257,9 +269,5 @@ fn the_shadow_is_opened_without_dating_its_access() {
     }
     assert!(std::fs::read_to_string(passwd).is_ok());
     let refusal = read_shadow(passwd).unwrap_err();
-    assert!(
-        refusal.text.contains("ermission") || refusal.text.contains("not permitted"),
-        "{}",
-        refusal.text
-    );
+    assert!(refusal.text.contains("ermission") || refusal.text.contains("not permitted"));
 }
