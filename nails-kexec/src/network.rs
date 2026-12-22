@@ -69,10 +69,14 @@ pub const WARNING: &[&str] = &[
 /// unit is active (`rules`) and whether tor's is (`tor`).
 pub fn status(marker: Option<&str>, rules: bool, tor: bool) -> Vec<String> {
     let Some(mode) = marker.map(str::trim) else { return Vec::new() };
-    let rules = if rules { "loaded" } else { "NOT loaded: nothing leaves" };
-    let tor = if tor { "running" } else { "not running: nothing leaves" };
-    let mut rows =
-        vec![format!("network mode {}: packet filter {rules}, tor {tor}", mode.escape_debug())];
+    // The units' states, not the rules themselves: root can flush the rules
+    // under an active unit, and a stopped unit leaves them in place.
+    let rules = if rules { "active" } else { "not active" };
+    let tor = if tor { "running" } else { "not running" };
+    let mut rows = vec![format!(
+        "network mode {}: packet filter unit {rules}, tor {tor}",
+        mode.escape_debug()
+    )];
     rows.extend(WARNING.iter().map(|line| (*line).to_string()));
     rows
 }

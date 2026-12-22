@@ -71,13 +71,10 @@ fn a_system_without_the_marker_reads_as_none_and_an_unreadable_one_refuses() {
 #[test]
 fn status_inside_a_session_shows_the_mode_its_filter_and_tor() {
     let rows = status(Some("tor\n"), true, true);
-    assert_eq!(rows[0], "network mode tor: packet filter loaded, tor running");
+    assert_eq!(rows[0], "network mode tor: packet filter unit active, tor running");
     assert_eq!(rows[1..], WARNING.iter().map(|line| line.to_string()).collect::<Vec<_>>()[..]);
     let rows = status(Some("tor\n"), false, false);
-    assert_eq!(
-        rows[0],
-        "network mode tor: packet filter NOT loaded: nothing leaves, tor not running: nothing leaves"
-    );
+    assert_eq!(rows[0], "network mode tor: packet filter unit not active, tor not running");
     // The marker's text is escaped.
     assert!(status(Some("t\u{1b}r"), true, true)[0].contains("t\\u{1b}r"));
 }
@@ -101,9 +98,9 @@ fn status_reads_the_running_marker_and_asks_for_both_units() {
     std::fs::create_dir_all(dir.path().join("etc/nails")).expect("etc");
     std::fs::write(dir.path().join(MARKER), "tor\n").expect("the marker");
     let rows = running_status(dir.path(), |unit| unit == "ferm.service").expect("read");
-    assert_eq!(rows[0], "network mode tor: packet filter loaded, tor not running: nothing leaves");
+    assert_eq!(rows[0], "network mode tor: packet filter unit active, tor not running");
     let rows = running_status(dir.path(), |unit| unit == "tor.service").expect("read");
-    assert_eq!(rows[0], "network mode tor: packet filter NOT loaded: nothing leaves, tor running");
+    assert_eq!(rows[0], "network mode tor: packet filter unit not active, tor running");
     std::fs::remove_file(dir.path().join(MARKER)).expect("removed");
     std::fs::create_dir(dir.path().join(MARKER)).expect("a directory");
     assert_eq!(running_status(dir.path(), |_| true).expect_err("a directory").id, "unreadable");

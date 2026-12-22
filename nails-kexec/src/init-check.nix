@@ -71,71 +71,98 @@ let
   ) service;
   # Whether the option at `path` is on; one this NixOS does not have is off,
   # one that cannot be read is on.
+  # Whether the option at `path` is on. An option this NixOS does not
+  # declare (never added, or removed: a removed option has no `enable`
+  # below it) is off; a declared one that cannot be read is on.
   optOn =
     path:
     let
-      t = tried (lib.attrByPath path false config == true);
+      t = tried (lib.getAttrFromPath path config == true);
     in
-    !t.success || t.value;
-  # Forwarding the packet filter does not judge: container engines and
-  # hypervisors put their own ACCEPT rows in FORWARD or bridge guests past
-  # the tables, so their traffic would leave in clear.
-  guests = [
-    [
-      "virtualisation"
-      "docker"
-      "enable"
-    ]
-    [
-      "virtualisation"
-      "podman"
-      "enable"
-    ]
-    [
-      "virtualisation"
-      "libvirtd"
-      "enable"
-    ]
-    [
-      "virtualisation"
-      "incus"
-      "enable"
-    ]
-    [
-      "virtualisation"
-      "lxd"
-      "enable"
-    ]
-    [
-      "virtualisation"
-      "lxc"
-      "enable"
-    ]
-    [
-      "virtualisation"
-      "virtualbox"
-      "host"
-      "enable"
-    ]
-    [
-      "virtualisation"
-      "waydroid"
-      "enable"
-    ]
+    lib.hasAttrByPath path options && (!t.success || t.value);
+  # Container engines, cluster runtimes and hypervisors: they put their own
+  # ACCEPT rows into the shared FORWARD chain, or bridge guests onto the
+  # card past the tables, so their traffic would leave in clear.
+  guests = map (lib.splitString ".") [
+    "virtualisation.docker.enable"
+    "virtualisation.podman.enable"
+    "virtualisation.containerd.enable"
+    "virtualisation.cri-o.enable"
+    "virtualisation.libvirtd.enable"
+    "virtualisation.incus.enable"
+    "virtualisation.lxc.enable"
+    # Removed from the pinned nixpkgs, read should it come back.
+    "virtualisation.multipass.enable"
+    "virtualisation.virtualbox.host.enable"
+    "virtualisation.vmware.host.enable"
+    "virtualisation.waydroid.enable"
+    "services.k3s.enable"
+    "services.kubernetes.kubelet.enable"
   ];
-  sysctl = config.boot.kernel.sysctl;
-  forwards =
-    name:
+  # Interfaces that put frames on the wire beside the host's stack.
+  sideKinds = [
+    "bridge"
+    "macvlan"
+    "macvtap"
+    "ipvlan"
+    "ipvtap"
+  ];
+  anyOf = f: attrs: lib.any f (builtins.attrValues attrs);
+  readable =
+    value:
     let
-      t = tried (
-        builtins.elem (sysctl.${name} or 0) [
-          true
-          1
-          "1"
-        ]
-      );
+      t = tried value;
     in
     !t.success || t.value;
+  beside = readable (
+    config.networking.bridges != { }
+    || config.networking.macvlans != { }
+    || (config.networking.vswitches or { }) != { }
+    || anyOf (
+      d: builtins.elem (lib.toLower (d.netdevConfig.Kind or "")) sideKinds
+    ) config.systemd.network.netdevs
+    || anyOf (
+      n:
+      lib.any (k: (n.networkConfig or { }) ? ${k}) [
+        "MACVLAN"
+        "IPVLAN"
+        "Bridge"
+        "Interface"
+      ]
+    ) config.systemd.nspawn
+    || anyOf (
+      p: builtins.elem (lib.toLower (p.connection.type or "")) (sideKinds ++ [ "ovs-bridge" ])
+    ) (config.networking.networkmanager.ensureProfiles.profiles or { })
+  );
+  # Any forwarding the configuration turns on: a sysctl of any spelling
+  # that names forwarding, or networkd's own switches.
+  truthy =
+    v:
+    builtins.elem v [
+      true
+      1
+      "1"
+      "yes"
+      "true"
+      "ipv4"
+      "ipv6"
+    ];
+  forwarding = readable (
+    lib.any (
+      name:
+      (lib.hasInfix "forwarding" name || lib.hasInfix "ip_forward" name)
+      && truthy config.boot.kernel.sysctl.${name}
+    ) (builtins.attrNames config.boot.kernel.sysctl)
+    || anyOf (
+      n:
+      lib.any (k: truthy (n.networkConfig.${k} or false)) [
+        "IPForward"
+        "IPv4Forwarding"
+        "IPv6Forwarding"
+        "IPMasquerade"
+      ]
+    ) config.systemd.network.networks
+  );
   # A port list of one entry, on the loopback address at `port`.
   onlyAt =
     port: list:
@@ -176,14 +203,20 @@ let
       ]);
     "networking.firewall.enable" = config.networking.firewall.enable;
     "networking.nftables.enable" = config.networking.nftables.enable;
-    "virtualisation" = lib.any optOn guests || config.containers != { };
-    "networking.bridges" = config.networking.bridges != { };
+    "virtualisation" = lib.any optOn guests;
+    "containers" = readable (config.containers != { });
+    "networking.interfaces.beside" = beside;
     "networking.nat.enable" = config.networking.nat.enable;
-    "boot.kernel.sysctl.forwarding" = lib.any forwards [
-      "net.ipv4.ip_forward"
-      "net.ipv4.conf.all.forwarding"
-      "net.ipv6.conf.all.forwarding"
-    ];
+    "systemd.services.no-forwarding" =
+      let
+        unit = config.systemd.services.no-forwarding or { };
+      in
+      !(unit.enable or false)
+      || !(lib.all (t: builtins.elem t (unit.requiredBy or [ ])) [
+        "basic.target"
+        "network-pre.target"
+      ]);
+    "boot.kernel.sysctl.forwarding" = forwarding;
     "services.resolved.enable" = config.services.resolved.enable;
     "environment.etc.resolv.conf" =
       config.environment.etc."resolv.conf".text != "nameserver 127.0.0.1\n";

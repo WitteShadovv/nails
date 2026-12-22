@@ -21,6 +21,7 @@
 # - ferm loads through the nftables-backed iptables tools: kernels from
 #   6.17 on have no legacy xtables tables, and ferm prefers the legacy
 #   tools wherever it finds them;
+# - forwarding is switched off at runtime before basic.target;
 # - no other firewall, resolver or DHCP hook may change the rules or
 #   resolv.conf.
 #
@@ -83,6 +84,37 @@ in
       serviceConfig.ExecStop = lib.mkForce [ ];
     };
     environment.systemPackages = [ iptablesNft ];
+    # No forwarding at runtime, whatever set it: without it a bridged or
+    # routed guest cannot route out past the rules. After the sysctl unit,
+    # before anything that could start a guest; a failure powers off.
+    systemd.services.no-forwarding = {
+      unitConfig = {
+        DefaultDependencies = false;
+        FailureAction = "poweroff";
+      };
+      after = [ "systemd-sysctl.service" ];
+      before = [
+        "basic.target"
+        "network-pre.target"
+        "shutdown.target"
+      ];
+      conflicts = [ "shutdown.target" ];
+      wantedBy = [ "basic.target" ];
+      requiredBy = [
+        "basic.target"
+        "network-pre.target"
+      ];
+      serviceConfig = {
+        Type = "oneshot";
+        RemainAfterExit = true;
+      };
+      script = ''
+        for f in /proc/sys/net/ipv4/ip_forward /proc/sys/net/ipv4/conf/*/forwarding \
+          /proc/sys/net/ipv6/conf/*/forwarding; do
+          echo 0 > "$f"
+        done
+      '';
+    };
 
     networking = {
       firewall.enable = lib.mkForce false;

@@ -900,6 +900,21 @@ fn the_header_is_judged_on_the_volume_partition_before_the_question_and_the_clos
     assert!(at(call) < at("close::close("));
 }
 
+#[test]
+fn the_settings_are_read_whole_and_the_network_mode_judged_before_the_question() {
+    let source = include_str!("activate.rs");
+    let enter = source.find("fn enter(").expect("enter");
+    let at = |call: &str| enter + source[enter..].find(call).expect(call);
+    let read = "let settings = settings::read(&text)?;";
+    let fits = "network::fits(settings.network, network::marker_of(root.as_fd(), &start)?";
+    assert!(at("let text = volume::settings(root.as_fd())?;") < at(read));
+    assert!(at(read) < at("check_drive(&sys, stack.disk, &root)?"));
+    assert!(at("pick(&root, locked, wanted, running_kernel)?") < at(fits));
+    assert!(at("if settings.network != settings::Network::None") < at(fits));
+    assert!(at(fits) < at("confirm(&decoy"));
+    assert!(at(fits) < at("close::close("));
+}
+
 /// A fake cryptsetup in a directory of its own: it exits 0 when its
 /// standard input is `want`, `/dev/pts/*` for a terminal, and 1 otherwise.
 fn fake_cryptsetup(want: &str) -> (tempfile::TempDir, PathBuf) {
