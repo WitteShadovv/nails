@@ -365,9 +365,8 @@ without the mode. To switch the mode off, remove the line and run `init` again.
 The volume's system runs a local tor behind the packet filter of
 [Tails](https://tails.net). The filter rules do not depend on tor.
 
-- TCP from the desktop user, user id 1000, goes through tor. So do its name
-  lookups. It is the only torified user: its other traffic to the outside is
-  rejected, UDP included.
+- TCP from the desktop user, user id 1000, goes through tor. It is the only
+  torified user: its other traffic to the outside is rejected, UDP included.
 - Root, system services and every other user get no outside network. Only tor
   itself connects out. A name lookup by root is also answered through tor.
 - IPv6 is dropped, in and out. Only loopback traffic on one port passes.
@@ -385,6 +384,13 @@ unchanged and installed with a pinned adaptation that deletes the rows of users
 and interfaces this system does not have and spells tor's user as NixOS does.
 [The notice](../nails-kexec/src/tails-ferm.NOTICE) lists the changes. Tails
 reviewed these rules for its own system, not for what your configuration runs.
+
+### Known limit: name lookups
+
+Ordinary name lookups do not work in the mode. NixOS sends every lookup of
+the C library through its name service cache daemon, which runs as its own
+user, and Tails' rules give that user no DNS. Programs that resolve names
+through tor's SOCKS port, as Tor Browser does, work.
 
 ### What it does not do
 
