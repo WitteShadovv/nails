@@ -46,13 +46,14 @@
 
 use crate::Refusal;
 use crate::activate::say;
+use crate::nix_run::{self, Ended, Stop};
 use crate::volume_files::Top;
 use nails_enter::kernel::PROFILE;
 use nails_fence::sysfs::DevNum;
 use std::ffi::OsString;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Command;
 
 /// The module the volume's system gets, shared with the test harness.
 pub const MODULE: &str = include_str!("hidden-module.nix");
@@ -468,18 +469,20 @@ pub fn install(root: &Path, origin: &Path, init: &[u8], top: &str) -> Result<(),
     Ok(())
 }
 
-/// Run `command`, its messages to the operator, and return what it printed
-/// on its standard output, or why it failed.
-fn run(mut command: Command) -> Result<String, String> {
-    let output = command
-        .stdin(Stdio::null())
-        .stderr(Stdio::inherit())
-        .output()
-        .map_err(|e| format!("cannot start nix: {e}"))?;
-    if !output.status.success() {
-        return Err(format!("nix ended with {}", output.status));
+/// What a run of Nix printed, or the refusal `id` saying `what` failed.
+fn finished(ended: Ended, id: &'static str, what: &str) -> Result<String, Refusal> {
+    match ended {
+        Ended::Done(out) => Ok(out),
+        Ended::Failed(why) => {
+            let text = format!("{what}: {why}");
+            Err(Refusal::new(id, text))
+        }
+        Ended::Stopped => Err(stopped()),
     }
-    String::from_utf8(output.stdout).map_err(|_| "nix printed no text".to_string())
+}
+
+fn stopped() -> Refusal {
+    Refusal::new("cancelled", "stopped by a signal, and nix with it")
 }
 
 /// `init`, for this program at `origin`, from the source `arg` names.
@@ -608,6 +611,8 @@ pub struct System {
     pub ask: Box<crate::password::Ask>,
     /// The decoy's `/etc/shadow`.
     pub shadow: PathBuf,
+    /// Read SIGINT, SIGTERM and SIGHUP into a flag ([`Stop::install`]).
+    pub signals: Box<dyn Fn() -> io::Result<Stop>>,
 }
 
 impl System {
@@ -625,6 +630,7 @@ impl System {
             every: EVERY,
             ask: Box::new(crate::password::ask),
             shadow: PathBuf::from("/etc/shadow"),
+            signals: Box::new(Stop::install),
         }
     }
 }
@@ -652,6 +658,8 @@ pub(crate) fn harden() -> io::Result<()> {
 pub fn init_with(sys: &System, origin: &Path, arg: &str) -> Result<(), Refusal> {
     (sys.harden)()
         .map_err(|e| Refusal::new("memory", format!("cannot lock this program's memory: {e}")))?;
+    let stop = (sys.signals)()
+        .map_err(|e| Refusal::new("signals", format!("cannot handle signals: {e}")))?;
     let source = Source::parse(arg)?;
     if !(sys.may_isolate)() {
         return Err(Refusal::new(
@@ -662,7 +670,7 @@ pub fn init_with(sys: &System, origin: &Path, arg: &str) -> Result<(), Refusal> 
     let volume = (sys.volume)(origin)?;
     let disk = (sys.crypt_only)(volume.dev)?;
     (sys.drive)(disk, &volume.root)?;
-    init_on(&volume.root, origin, &source, sys)
+    init_on(&volume.root, origin, &source, sys, &stop)
 }
 
 /// Refuse unless the volume's device `dev` is dm-crypt over a partition or
@@ -724,7 +732,13 @@ fn passwords(root: &Path, accounts: &[String], sys: &System) -> Result<(), Refus
 }
 
 /// `init`'s steps on the volume at `root`.
-fn init_on(root: &Path, origin: &Path, source: &Source, sys: &System) -> Result<(), Refusal> {
+fn init_on(
+    root: &Path,
+    origin: &Path,
+    source: &Source,
+    sys: &System,
+    stop: &Stop,
+) -> Result<(), Refusal> {
     let mut nix = Nix::new(root)?;
     nix.isolate = sys.isolate;
     let path = sys.path.clone();
@@ -742,8 +756,8 @@ fn init_on(root: &Path, origin: &Path, source: &Source, sys: &System) -> Result<
     }
     write_wrapper(root, source, &nix)?;
     say("reading the configuration's jobs");
-    let listed = run(nix.command(&nix.jobs_args(), path.clone()))
-        .map_err(|e| Refusal::new("init-jobs", format!("cannot evaluate: {e}")))?;
+    let listing = nix.command(&nix.jobs_args(), path.clone());
+    let listed = finished(nix_run::run(listing, stop), "init-jobs", "cannot evaluate")?;
     let jobs = Jobs::parse(&listed)?;
     for line in jobs.said() {
         say(&line);
@@ -751,34 +765,48 @@ fn init_on(root: &Path, origin: &Path, source: &Source, sys: &System) -> Result<
     let volume = Top::open(root).map_err(write_failed)?;
     volume.write(WRAPPER, "jobs-list.nix", jobs.nix().as_bytes(), 0o644).map_err(write_failed)?;
     say("reading the configuration's accounts");
-    let listed = run(nix.command(&nix.accounts_args(), path.clone()))
-        .map_err(|e| Refusal::new("init-password", format!("cannot evaluate: {e}")))?;
+    let listing = nix.command(&nix.accounts_args(), path.clone());
+    let listed = finished(nix_run::run(listing, stop), "init-password", "cannot evaluate")?;
     let accounts = crate::password::accounts(&listed)?;
     passwords(root, &accounts, sys)?;
     say("1/3 Checking the configuration");
     let check = nix.command(&nix.eval_args(), path.clone());
-    let listed =
-        run(check).map_err(|e| Refusal::new("init-option", format!("cannot evaluate: {e}")))?;
+    let listed = finished(nix_run::run(check, stop), "init-option", "cannot evaluate")?;
     options_on(&listed)?;
     say(&format!("2/3 Building the system on the volume ({} free)", size(start.free)));
     let build = nix.command(&nix.build_args(), path);
     let built = std::thread::scope(|scope| {
-        let (stop, stopped) = std::sync::mpsc::channel::<()>();
+        let (done, stopped) = std::sync::mpsc::channel::<()>();
         let (space, every) = (&sys.space, sys.every);
         let read = move || space(root).map(|now| now.free);
         scope.spawn(move || progress(&stopped, every, start.free, read, say));
-        let built = run(build);
-        drop(stop);
+        let built = nix_run::run(build, stop);
+        drop(done);
         built
     });
-    let built = built.map_err(|e| match (sys.space)(root) {
-        Ok(now) if full(now) => Refusal::new(
-            "init-space",
-            format!("the volume ran out of space; it had {} free at the start", size(start.free)),
-        ),
-        Ok(_) | Err(_) => Refusal::new("init-build", format!("cannot build: {e}")),
-    })?;
+    let built = match built {
+        Ended::Done(out) => out,
+        Ended::Stopped => return Err(stopped()),
+        Ended::Failed(e) => {
+            return Err(match (sys.space)(root) {
+                Ok(now) if full(now) => Refusal::new(
+                    "init-space",
+                    format!(
+                        "the volume ran out of space; it had {} free at the start",
+                        size(start.free)
+                    ),
+                ),
+                Ok(_) | Err(_) => {
+                    let text = format!("cannot build: {e}");
+                    Refusal::new("init-build", text)
+                }
+            });
+        }
+    };
     let top = toplevel(&built)?;
+    if stop.is_set() {
+        return Err(stopped());
+    }
     say("3/3 Installing the start files");
     install(root, origin, &init, &top)?;
     say("Done.");
