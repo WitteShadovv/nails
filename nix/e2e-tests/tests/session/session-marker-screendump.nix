@@ -1,0 +1,164 @@
+# The volume system's session marker, seen on the screen (hidden-module.nix).
+#
+# Each desktop boots with the marker part of the hidden module (its options
+# and its `programs` and `environment` settings; the rest of that module
+# makes a system that boots only through nails-init) and is read from QEMU's
+# screendump, pixel by pixel, in the default colour (teal):
+#
+#   GNOME   the GDM greeter shows the logo as a small tile, under a fifth of
+#           the screen, so it cannot cover the login dialog; after the login
+#           the desktop, and then the lock screen, are mostly teal
+#   Plasma  the desktop (autologin) and the lock screen are mostly teal
+#
+# A pixel counts as teal when green and blue both exceed red by 15 and stay
+# within 20 of each other: both stripes of the pattern pass, and so do they
+# blurred or dimmed (GNOME's overview and lock screen); GNOME's grey and
+# Plasma's blue default wallpapers do not. The screenshots are kept in the
+# test's output.
+{ pkgs, ... }:
+let
+  module = ../../../../nails-kexec/src/hidden-module.nix;
+  # The module system passes a function only the arguments it names.
+  markerOnly = pkgs.lib.setFunctionArgs (
+    args:
+    let
+      hidden = import module args;
+    in
+    {
+      inherit (hidden) options;
+      config = { inherit (hidden.config) programs environment; };
+    }
+  ) (pkgs.lib.functionArgs (import module));
+
+  user = {
+    users.users.alice = {
+      isNormalUser = true;
+      password = "marker";
+      uid = 1000;
+    };
+    virtualisation.memorySize = 3072;
+    virtualisation.cores = 2;
+  };
+in
+{
+  name = "session-marker-screendump";
+  meta.tags = [ "session" ];
+  # Two desktops booted one after the other.
+  globalTimeout = 1500;
+
+  nodes.gnome = {
+    imports = [
+      markerOnly
+      user
+    ];
+    services = {
+      displayManager.gdm.enable = true;
+      desktopManager.gnome.enable = true;
+    };
+    # A name field instead of the user list, so the login is two lines typed.
+    programs.dconf.profiles.gdm.databases = [
+      { settings."org/gnome/login-screen".disable-user-list = true; }
+    ];
+  };
+
+  nodes.plasma = {
+    imports = [
+      markerOnly
+      user
+    ];
+    services = {
+      displayManager = {
+        sddm.enable = true;
+        sddm.wayland.enable = true;
+        defaultSession = "plasma";
+        autoLogin = {
+          enable = true;
+          user = "alice";
+        };
+      };
+      desktopManager.plasma6.enable = true;
+    };
+    environment.plasma6.excludePackages = [ pkgs.kdePackages.plasma-welcome ];
+  };
+
+  testScript = ''
+    import os
+
+
+    def teal_share(machine, name):
+        """The share of teal pixels on the screen now; keeps the screen as <name>.ppm."""
+        path = os.path.join(machine.out_dir, f"{name}.ppm")
+        machine.send_monitor_command(f"screendump {path}")
+        with open(path, "rb") as f:
+            data = f.read()
+        # P6 header: magic, width, height, maximum, each followed by white space.
+        fields = []
+        pos = 0
+        while len(fields) < 4:
+            while data[pos : pos + 1].isspace():
+                pos += 1
+            start = pos
+            while not data[pos : pos + 1].isspace():
+                pos += 1
+            fields.append(data[start:pos])
+        pos += 1
+        assert fields[0] == b"P6" and fields[3] == b"255", fields
+        width, height = int(fields[1]), int(fields[2])
+        pixels = data[pos : pos + 3 * width * height]
+        teal = 0
+        for i in range(0, len(pixels), 3):
+            r, g, b = pixels[i], pixels[i + 1], pixels[i + 2]
+            if g >= r + 15 and b >= r + 15 and abs(g - b) <= 20:
+                teal += 1
+        share = teal / (width * height)
+        print(f"{name}: {width}x{height}, teal {teal} pixels ({share:.3f})")
+        return teal, share
+
+
+    def wait_for_teal(machine, name, at_least):
+        def mostly_teal(_last):
+            return teal_share(machine, name)[1] >= at_least
+
+        retry(mostly_teal, 240)
+        machine.screenshot(name)
+
+
+    with subtest("GNOME: a small logo on the greeter"):
+        gnome.start()
+        gnome.wait_for_unit("display-manager.service")
+        gnome.wait_until_succeeds("pgrep -u gdm gnome-shell")
+
+        def logo_shown(_last):
+            teal, share = teal_share(gnome, "gnome-greeter")
+            return teal >= 4000 and share <= 0.2
+
+        retry(logo_shown, 240)
+        gnome.screenshot("gnome-greeter")
+
+    with subtest("GNOME: the desktop after the login"):
+        gnome.send_chars("alice\n")
+        gnome.wait_until_succeeds("pgrep -f 'pam/gdm-password'")
+        gnome.send_chars("marker\n")
+        gnome.wait_until_succeeds("pgrep -u alice gnome-shell")
+        # GNOME starts in the overview; leave it.
+        gnome.send_key("esc")
+        wait_for_teal(gnome, "gnome-desktop", 0.6)
+
+    with subtest("GNOME: the lock screen"):
+        gnome.succeed("loginctl lock-sessions")
+        wait_for_teal(gnome, "gnome-lock", 0.6)
+        gnome.shutdown()
+
+    with subtest("Plasma: the desktop"):
+        plasma.start()
+        plasma.wait_for_unit("display-manager.service")
+        plasma.wait_until_succeeds("pgrep -u alice plasmashell")
+        wait_for_teal(plasma, "plasma-desktop", 0.6)
+
+    with subtest("Plasma: the lock screen"):
+        plasma.succeed("loginctl lock-sessions")
+        plasma.wait_until_succeeds("pgrep kscreenlocker_g")
+        wait_for_teal(plasma, "plasma-lock", 0.6)
+        plasma.shutdown()
+  '';
+}
