@@ -52,7 +52,8 @@ while :; do
       break
     fi
   done
-  shell=$(pgrep -u "$user" -x PROCESS | head -n 1)
+  # NixOS runs the shell as .gnome-shell-wrapped.
+  shell=$(pgrep -u "$user" -f '(^|/)\.?PROCESS(-wrapped)?( |$)' | head -n 1)
   if [ -n "$graphical" ] && [ -n "$shell" ]; then break; fi
   [ "$(date +%s)" -lt "$deadline" ] || break
   sleep 5

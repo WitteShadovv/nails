@@ -25,7 +25,8 @@
     "exclude": [
       "libreoffice*",
       "calligra*",
-      "unoconv"
+      "unoconv",
+      "plasma-setup"
     ]
   },
   "hostname": "fedora",
