@@ -41,6 +41,8 @@ pub(crate) struct KexecInit {
     lines: Vec<String>,
     /// How the last install came out.
     outcome: Option<Outcome>,
+    /// An install was asked for and has not answered yet.
+    pending: bool,
 }
 
 impl KexecInit {
@@ -62,9 +64,18 @@ impl KexecInit {
         fits(&Op::KexecInit(args.clone())).then_some(args)
     }
 
-    /// The install the question confirmed; it starts with no lines.
-    pub(crate) fn start(&mut self) -> Option<Ask> {
-        let args = self.args()?;
+    /// Whether an install is asked for and not answered yet.
+    pub(crate) fn pending(&self) -> bool {
+        self.pending
+    }
+
+    /// The install the question confirmed, of the source it showed (`args`);
+    /// it starts with no lines. One at a time.
+    pub(crate) fn start(&mut self, args: KexecInitArgs) -> Option<Ask> {
+        if self.pending {
+            return None;
+        }
+        self.pending = true;
         self.lines.clear();
         self.outcome = None;
         Some(Ask::KexecInit(args))
@@ -72,6 +83,7 @@ impl KexecInit {
 
     /// Take in the install's answer.
     pub(crate) fn answered(&mut self, answer: &Answer) {
+        self.pending = false;
         self.outcome = Some(
             match envelope::read::<KexecRunData>(&answer.envelope, "kexec_init") {
                 Ok(read) => match read.data {
@@ -92,7 +104,7 @@ impl KexecInit {
     /// The page.
     pub(crate) fn page(&self, cx: &Context) -> Page {
         let mut page = tool_page(ToolKind::KexecInit, text::KEXEC_INIT_WHAT);
-        let (refusals, others) = rows(&kexec_lines::read(&self.lines));
+        let (refusals, others) = rows(&kexec_lines::read_init(&self.lines));
         match &self.outcome {
             Some(Outcome::Ended(code)) if kexec_lines::passed(*code) => {
                 page.heading = text::KEXEC_INIT_DONE.to_string();
@@ -121,7 +133,7 @@ impl KexecInit {
         page.busy =
             (cx.running == Some(Kind::KexecInit)).then(|| text::KEXEC_INSTALLING.to_string());
         // Never in a hidden session, by either reading: fail closed.
-        if !cx.hidden {
+        if !cx.hidden && !self.pending {
             page.action = Some(text::KEXEC_INIT_ACTION);
             page.action_locked = self.args().is_none();
             page.field = Some(Field {

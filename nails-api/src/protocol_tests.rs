@@ -590,10 +590,18 @@ fn a_kexec_init_takes_only_an_absolute_flake_and_a_plain_name() {
             source: source.to_string(),
         }))
     };
-    for ok in ["/etc/nixos#hidden", "/mnt/v/flake#host-1.x_y"] {
+    let edge = format!("/{}#a", "d".repeat(1021));
+    assert_eq!(edge.len(), 1024);
+    for ok in [
+        "/etc/nixos#hidden",
+        "/mnt/v/flake#host-1.x_y",
+        "/etc/nixos/#a",
+        "/a+b#c",
+        edge.as_str(),
+    ] {
         assert_eq!(init(ok), Ok(()), "{ok}");
     }
-    let long = format!("/{}#a", "d".repeat(1024));
+    let long = format!("/{}#a", "d".repeat(1022));
     for refused in [
         "",
         "/etc/nixos",
@@ -606,6 +614,13 @@ fn a_kexec_init_takes_only_an_absolute_flake_and_a_plain_name() {
         "/etc/../root#a",
         "/etc/nix\nos#a",
         "/a#b#c",
+        "/#a",
+        "/home/me/my flake#x",
+        "/etc/nixos?dir=x#a",
+        "/etc/./nixos#a",
+        "/etc//nixos#a",
+        "/etc/ni$os#a",
+        "/etc/n\u{e9}#a",
         long.as_str(),
     ] {
         assert!(init(refused).is_err(), "{refused:?} passed");

@@ -737,8 +737,8 @@ pub const FIELD_KEXEC_CONFIGURATION: &str = "NixOS configuration";
 pub const KEXEC_CONFIGURATION_HINT: &str = "The flake's absolute folder, #, and the \
      configuration's name, as /etc/nixos#hidden";
 /// The line under it when the window would not send it.
-pub const KEXEC_CONFIGURATION_NOT_TAKEN: &str = "Not one the window sends: an absolute folder, \
-     #, and a name of letters, digits, '.', '_' and '-'";
+pub const KEXEC_CONFIGURATION_NOT_TAKEN: &str = "Not one nails-kexec takes: an absolute folder of \
+     letters, digits and / . _ + -, then #, then a name of letters, digits and . _ -";
 
 /// What the install of `source` does.
 #[must_use]

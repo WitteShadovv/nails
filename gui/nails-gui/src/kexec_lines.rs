@@ -422,6 +422,27 @@ pub fn named_controls(remedy: &str) -> Vec<&str> {
         .collect()
 }
 
+/// Read the lines of `nails-kexec init`, which carry Nix's and the
+/// builders' own output: only a refusal with an identifier the window knows
+/// is read as one; every other line, whatever it looks like, is a note.
+#[must_use]
+pub fn read_init(lines: &[String]) -> Vec<Line> {
+    lines
+        .iter()
+        .map(|line| {
+            let known = refusal_parts(line).and_then(|(text, id)| Some((text, id, remedy(id)?)));
+            match known {
+                Some((text, id, remedy)) => Line::Refusal {
+                    id: id.to_string(),
+                    text: text.to_string(),
+                    remedy,
+                },
+                None => Line::Note(line.clone()),
+            }
+        })
+        .collect()
+}
+
 /// Whether `line` says the keys may be in memory or the power-off did not
 /// happen: then the only safe step is to switch the computer off by hand.
 #[must_use]

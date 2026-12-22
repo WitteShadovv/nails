@@ -275,8 +275,8 @@ impl Engine<'_> {
         kexec_run(KEXEC_CANCEL, program, &args, events, None)
     }
 
-    /// `nails-kexec init <source>`. A hang-up of the window stops it, as
-    /// Ctrl+C would. Refused where the init would replace the engine itself
+    /// `nails-kexec init <source>`. A hang-up of the window stops it and
+    /// everything it started, as Ctrl+C would. Refused where the init would replace the engine itself
     /// (`<volume>/nails`, which it makes a link to `nails-kexec`).
     fn kexec_init(&self, args: &nails_api::protocol::KexecInitArgs, events: EventOut) -> Answer {
         let program = match self.kexec_program(KEXEC_INIT) {
@@ -292,8 +292,13 @@ impl Engine<'_> {
             .pipe
             .as_ref()
             .and_then(|pipe| super::hangup::HangupWatch::start(pipe, token.clone()));
-        let line = ["init".to_string(), args.source.clone()];
-        kexec_run(KEXEC_INIT, program, &line, events, Some(&token))
+        kexec_run(
+            KEXEC_INIT,
+            program,
+            &kexec::init_args(&args.source),
+            events,
+            Some(&token),
+        )
     }
 }
 
