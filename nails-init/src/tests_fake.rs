@@ -328,8 +328,9 @@ impl Kernel for Fake {
         self.try_act(format!("move {} {}", self.rel(from), self.rel(to)))
     }
 
-    fn load_module(&self, path: &Path) -> io::Result<()> {
-        self.try_act(format!("module {}", self.rel(path)))
+    fn load_module(&self, path: &Path, params: &str) -> io::Result<()> {
+        let params = if params.is_empty() { String::new() } else { format!(" {params}") };
+        self.try_act(format!("module {}{params}", self.rel(path)))
     }
 
     fn node(&self, dir: &Path, name: &str, block: bool, dev: DevNum) -> io::Result<PathBuf> {

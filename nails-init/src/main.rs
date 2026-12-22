@@ -126,12 +126,12 @@ impl Kernel for Real {
         Ok(rustix::mount::mount_move(from, to)?)
     }
 
-    fn load_module(&self, path: &Path) -> io::Result<()> {
+    fn load_module(&self, path: &Path, params: &str) -> io::Result<()> {
         let file = rustix::fs::open(path, OFlags::RDONLY | OFlags::CLOEXEC, Perm::empty());
         let file = file.map_err(|_| io::Error::from(io::ErrorKind::NotFound))?;
         // MODULE_INIT_COMPRESSED_FILE: the kernel decompresses the file.
         let flags = if nails_init::modules::compressed(path) { 4 } else { 0 };
-        Ok(rustix::system::finit_module(&file, c"", flags)?)
+        Ok(rustix::system::finit_module(&file, &CString::new(params)?, flags)?)
     }
 
     fn node(&self, dir: &Path, name: &str, block: bool, dev: DevNum) -> io::Result<PathBuf> {

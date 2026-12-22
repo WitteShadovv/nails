@@ -50,11 +50,12 @@ const CORES: &[Core] = &[
     // Raised from 1,100 to 1,130 as an exception: this crate is the only
     // home for unsafe code, and the tripwire's signal block and wait
     // (block_term, wait_term) need it. 1,140 for the lockdown a clone boots
-    // with.
+    // with, 1,155 for the carried command-line words' table and grammar (at
+    // most 1,160 was allowed), after a refactor freed 8 lines first.
     Core {
         name: "nails-fence",
         dependencies: &["libc", "rustix"],
-        budget: 1_140,
+        budget: 1_155,
     },
     // Lowered from 1,500 when the tripwire moved to its own crate: the init
     // path's size then, with the session's posture, plus about 5%.
