@@ -1,0 +1,32 @@
+<!-- SPDX-FileCopyrightText: 2025-2026 WitteShadovv -->
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- Social preview for the GitHub repository, 1280x640. social-preview.png is
+     rendered from this file (see README.md in this directory). Its text repeats
+     the README banner's line and the alpha status the README states. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 640" width="1280" height="640" role="img" aria-label="NAILS: a hidden session on a decoy Linux system, entered with a soft-reboot. Alpha software, GPL-3.0-or-later.">
+  <rect width="1280" height="640" fill="#0b4f4a"/>
+  <rect y="560" width="1280" height="80" fill="#000000" fill-opacity="0.25"/>
+  <svg x="110" y="150" width="300" height="300" viewBox="0 0 64 64">
+    <defs>
+      <linearGradient id="sp-fade" x1="0" y1="34" x2="0" y2="46" gradientUnits="userSpaceOnUse">
+        <stop offset="0" stop-color="#eef6f5"/>
+        <stop offset="1" stop-color="#5f948e"/>
+      </linearGradient>
+    </defs>
+    <g fill="none" stroke="url(#sp-fade)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M32 30H47M41.5 30L45.7 34.2M41.5 30L45.7 25.8M32 30L39.5 17M36.8 21.8L42.5 20.2M36.8 21.8L35.2 16M32 30L24.5 17M27.2 21.8L28.8 16M27.2 21.8L21.5 20.2M32 30H17M22.5 30L18.3 25.8M22.5 30L18.3 34.2M32 30L24.5 43M27.2 38.2L21.5 39.8M27.2 38.2L28.8 44M32 30L39.5 43M36.8 38.2L35.2 44M36.8 38.2L42.5 39.8"/>
+    </g>
+    <g fill="url(#sp-fade)">
+      <rect x="23" y="5" width="18" height="5" rx="2"/>
+      <rect x="30.5" y="9" width="3" height="44"/>
+      <path d="M30.5 52.5h3L32 60z"/>
+    </g>
+  </svg>
+  <g font-family="system-ui, -apple-system, 'Segoe UI', 'DejaVu Sans', Helvetica, Arial, sans-serif">
+    <text x="460" y="268" font-size="124" font-weight="600" letter-spacing="14" fill="#f2f8f7">NAILS</text>
+    <line x1="464" y1="306" x2="1170" y2="306" stroke="#5f948e" stroke-width="2"/>
+    <text x="464" y="364" font-size="32" fill="#d6ebe8">A hidden session on a decoy Linux system,</text>
+    <text x="464" y="408" font-size="32" fill="#d6ebe8">entered with a soft-reboot.</text>
+    <text x="110" y="610" font-size="26" fill="#b5d3cf">Alpha security software · GPL-3.0-or-later · nails.run</text>
+  </g>
+</svg>
