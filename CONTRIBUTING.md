@@ -10,6 +10,7 @@ Maintainers may decline changes that weaken the documented safety posture, broad
 
 ## Ways to Contribute
 
+- try NAILS on your distribution and file a distribution report (a throwaway VM is fine)
 - fix bugs
 - improve documentation
 - propose focused features
@@ -45,6 +46,7 @@ Additional tools may be required for specific CI-parity or release-parity checks
 ```bash
 git clone https://github.com/WitteShadovv/nails.git
 cd nails
+git switch next   # pull requests branch from next, not main
 
 # Recommended: use the pinned development environment
 nix develop
@@ -171,11 +173,15 @@ pull request ([docs/ci.md](docs/ci.md#the-integration-branch-next)).
    tested it, and whether the change touches the threat model or a claim.
 6. Link related issues.
 
-Three checks are required before a pull request can merge: `gate` (the jobs of
-`ci.yml`), `e2e-result` (the VM tests the change affects) and `pr-title`. Other
-lanes, such as the distribution VM tests, fuzzing, mutation testing and CodeQL,
-run when the change touches what they cover; [docs/ci.md](docs/ci.md#test-and-ci-tiers)
-lists them. No job of `ci.yml` writes to the pull request, so a pull request from
+Three checks are required before a pull request can merge: `gate` (the main CI
+check, made of the jobs of `ci.yml`), `e2e-result` (the VM tests the change
+affects) and `pr-title`. Code scanning results from CodeQL (`codeql.yml`) must
+be in as well. Other jobs run as follows: CodeQL runs on every pull request;
+mutation testing of the diff runs on every pull request into `next` and never
+blocks it; fuzzing runs when fuzzed code changes; the distribution records and
+refusal jobs run when what they are built from changes, and the distribution
+smoke tests need the `distro-e2e` label. [docs/ci.md](docs/ci.md#test-and-ci-tiers)
+lists them all. No job of `ci.yml` writes to the pull request, so a pull request from
 a fork runs the same gate.
 
 If you skipped the Nix development shell during implementation, verify the final
