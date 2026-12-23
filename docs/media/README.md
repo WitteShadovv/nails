@@ -5,7 +5,7 @@ mockup.
 
 | File | What it is | Made by |
 |---|---|---|
-| `demo.gif` | Not made yet. Seven screenshots of one session in a NixOS test VM, shown in turn | the `media-readme-demo` VM test, then `ffmpeg` |
+| `demo.gif` | Seven screenshots of one session in a NixOS test VM, shown in turn | the `media-readme-demo` VM test, then `ffmpeg` |
 | `window.png` | Three pages of the window side by side | the window's golden-image test, then ImageMagick |
 
 ## `demo.gif`
@@ -38,12 +38,14 @@ animation, three seconds a frame, with one palette for all of them:
 
 ```bash
 ffmpeg -framerate 1/3 -pattern_type glob -i 'demo-out/0*.png' \
-  -vf "scale=800:-1:flags=lanczos,split[a][b];[a]palettegen=max_colors=128[p];[b][p]paletteuse=dither=none" \
+  -vf "split[a][b];[a]palettegen=max_colors=128:stats_mode=full[p];[b][p]paletteuse=dither=none" \
   -loop 0 docs/media/demo.gif
 ```
 
-The frames of the file in this folder come from the run named in the commit
-that added it.
+The file in this folder was made with that command, at the VM's 1280 by 800,
+from the `media-readme-demo` artifact of E2E run
+[51411425942](https://github.com/WitteShadovv/nails/actions/runs/51411425942)
+(dispatched with `media` on 2026-12-23; GitHub keeps the artifact 14 days).
 
 ## `window.png`
 
