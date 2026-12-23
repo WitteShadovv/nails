@@ -280,12 +280,8 @@ pub fn execute(
         }
     };
     let guarded = match guarding {
-        Guarding::Mode(mode) => {
-            sleep_guard::run_guard(mode, lid, report, on_prepare_for_sleep)
-        }
-        Guarding::Untold(_) => {
-            sleep_guard::run_untold_guard(lid, report, on_prepare_for_sleep)
-        }
+        Guarding::Mode(mode) => sleep_guard::run_guard(mode, lid, report, on_prepare_for_sleep),
+        Guarding::Untold(_) => sleep_guard::run_untold_guard(lid, report, on_prepare_for_sleep),
     };
     report();
     if let Err(e) = guarded {
