@@ -994,6 +994,37 @@ fn a_read_in_the_copy_gives_the_files_bytes_and_follows_no_link() {
 }
 
 #[test]
+fn a_look_in_the_copy_fails_on_an_error_other_than_a_missing_name() {
+    let dir = links();
+    let copy = InRoot::open(dir.path()).expect("open");
+    assert!(copy.exists("f").expect("looked"));
+    assert!(!copy.exists("missing").expect("looked"));
+    let through_a_file = copy.exists("f/x").expect_err("a file is on the way");
+    assert_eq!(through_a_file.kind(), std::io::ErrorKind::NotADirectory);
+}
+
+/// The walk to a directory only looks at the directories on its way
+/// (`O_PATH`): one this user may not read is no obstacle. Root reads every
+/// directory, so the test proves nothing there and is skipped.
+#[test]
+fn a_directory_on_the_way_needs_no_read_permission() {
+    use std::os::unix::fs::PermissionsExt;
+    if rustix::process::geteuid().is_root() {
+        return;
+    }
+    let dir = links();
+    let closed = dir.path().join("d");
+    std::fs::set_permissions(&closed, std::fs::Permissions::from_mode(0o300)).expect("chmod");
+    let copy = InRoot::open(dir.path()).expect("open");
+    let made = copy.dir("d/made");
+    let found = copy.dir("d/made");
+    std::fs::set_permissions(&closed, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    made.expect("made below a directory this user cannot read");
+    found.expect("found below a directory this user cannot read");
+    assert!(dir.path().join("d/made").is_dir());
+}
+
+#[test]
 fn a_write_that_does_not_keep_takes_the_new_mode() {
     use std::os::unix::fs::PermissionsExt;
     let dir = links();
