@@ -1054,6 +1054,8 @@ systemd.services.panic-loaded = {
   serviceConfig = {
     Type = "oneshot";
     RemainAfterExit = true;
+    # systemd refuses a service with no ExecStart=; this one does nothing.
+    ExecStart = "/run/current-system/sw/bin/true";
   };
 };
 
