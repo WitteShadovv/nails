@@ -1,18 +1,22 @@
 // The tor mode's rule for NetworkManager (tor-module.nix). A user who may
-// add or change a connection profile can bridge the wired card to a tap
-// device of its own, redirect frames with a tc action, share a connection
-// or set the host name and DHCP options sent in clear: the frames of a
-// bridge or a tc redirect never meet the packet filter. So every request
-// of NetworkManager from anyone but root needs the administrator's
-// password, except the actions below, which only switch radios and
-// networks on or off, scan, or activate a profile that already exists.
-// The file sorts before NixOS's own rules (10-nixos.rules), whose rule
-// for the networkmanager group says yes to every NetworkManager action.
+// add, change or apply a connection profile can bridge the wired card to a
+// tap device of its own, redirect frames with a tc action, share a
+// connection, or put chosen bytes in the DHCP host name and client id,
+// which leave in clear: bridged and redirected frames never meet the
+// packet filter. Applying changes to an active device (Reapply, as
+// `nmcli device modify` does) needs only network-control, the action that
+// also activates and deactivates profiles, and polkit is told nothing that
+// tells the two apart. So every request of NetworkManager from anyone but
+// root needs the administrator's password, network-control and Wi-Fi
+// scans (whose requests can name the networks a probe asks for) included.
+// Free are only the switches below, which turn radios, networking,
+// statistics and the connectivity check on or off; NetworkManager still
+// connects on its own to the networks that have a profile.
+// The file sorts before NixOS's own rules (10-nixos.rules), whose rule for
+// the networkmanager group says yes to every NetworkManager action.
 polkit.addRule(function (action, subject) {
   var prefix = "org.freedesktop.NetworkManager.";
   var free = [
-    "network-control",
-    "wifi.scan",
     "enable-disable-network",
     "enable-disable-wifi",
     "enable-disable-wwan",

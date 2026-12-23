@@ -208,8 +208,8 @@ fn the_wrapper_imports_both_modules_and_sets_the_mode_from_settings_nix() {
     assert!(CHECK.contains("\"nails.network\" = config.nails.network != settings.network;"));
     // The module reads its rules beside itself, where init writes them.
     assert!(TOR_MODULE.contains("builtins.readFile ./tor-ferm.conf"));
-    assert!(TOR_MODULE.contains("builtins.readFile ./tor-polkit.rules"));
-    assert!(CHECK.contains("builtins.readFile ./tor-polkit.rules"));
+    assert!(TOR_MODULE.contains("= ./tor-polkit.rules;"));
+    assert!(CHECK.contains("\"${./tor-polkit.rules}\""));
     assert!(TOR_MODULE.contains("\"nails/network-mode\".text = \"tor\\n\";"));
     assert_eq!(settings_nix(Network::Tor), "{ network = \"tor\"; }\n");
 }

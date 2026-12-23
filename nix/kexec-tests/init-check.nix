@@ -528,10 +528,68 @@ let
         lib.mkOverride 0 false;
       expected = "environment.etc.polkit-1/rules.d\nend\n";
     };
-    tor-polkit-changed = {
+    tor-polkit-source = {
       network = "tor";
-      config.environment.etc."polkit-1/rules.d/00-nails-tor-network.rules".text = lib.mkOverride 0 "";
+      config.environment.etc."polkit-1/rules.d/00-nails-tor-network.rules".source = lib.mkOverride 0 (
+        pkgs.writeText "other.rules" ""
+      );
       expected = "environment.etc.polkit-1/rules.d\nend\n";
+    };
+    tor-polkit-target = {
+      network = "tor";
+      config.environment.etc."zz-own-rule" = {
+        text = "";
+        target = "polkit-1/rules.d/00-a.rules";
+      };
+      expected = "environment.etc.polkit-1/rules.d\nend\n";
+    };
+    tor-polkit-moved = {
+      network = "tor";
+      config.environment.etc."polkit-1/rules.d/00-nails-tor-network.rules".target =
+        lib.mkOverride 0 "polkit-1/rules.d/99-nails.rules";
+      expected = "environment.etc.polkit-1/rules.d\nend\n";
+    };
+    tor-polkit-dir = {
+      network = "tor";
+      config.environment.etc."own-rules" = {
+        source = pkgs.writeTextDir "00-a.rules" "";
+        target = "polkit-1//rules.d/";
+      };
+      expected = "environment.etc.polkit-1/rules.d\nend\n";
+    };
+    tor-etc-up = {
+      network = "tor";
+      config.environment.etc."own".text = "";
+      config.environment.etc."own".target = "x/../polkit-1/rules.d/00-a.rules";
+      expected = "environment.etc.target\nend\n";
+    };
+    tor-resolv-source = {
+      network = "tor";
+      config.environment.etc."resolv.conf".source = lib.mkOverride 0 (
+        pkgs.writeText "resolv" "nameserver 10.0.2.3\n"
+      );
+      expected = "environment.etc.resolv.conf\nend\n";
+    };
+    tor-resolv-target = {
+      network = "tor";
+      config.environment.etc."own-resolver" = {
+        text = "nameserver 10.0.2.3\n";
+        target = "./resolv.conf";
+      };
+      expected = "environment.etc.resolv.conf\nend\n";
+    };
+    tor-nm-conf-d-target = {
+      network = "tor";
+      config.environment.etc."own-nm" = {
+        text = "";
+        target = "NetworkManager/conf.d/90-own.conf";
+      };
+      expected = "environment.etc.NetworkManager/conf.d\nend\n";
+    };
+    tor-unforward-failure = {
+      network = "tor";
+      config.systemd.services.no-forwarding.unitConfig.FailureAction = lib.mkOverride 0 "none";
+      expected = "systemd.services.no-forwarding\nend\n";
     };
     tor-polkit-before = {
       network = "tor";
