@@ -21,27 +21,32 @@ from the SVGs; edit the SVG and render again.
 
 ## Colours
 
+The table gives the main colours only. The wordmarks and the preview also use
+a few lighter and darker shades of the same teal for text and for the faded
+end of the mark; the SVGs hold the exact values.
+
 | Colour | Hex | Where it comes from |
 |---|---|---|
 | Dark teal | `#0b4f4a` | The session marker colour, `TEAL` in `nails-kexec/src/marker.rs`, and the default `teal` of `desktop.colour` in `nails-kexec/src/hidden-module.nix`. |
 | Light teal | `#d6ebe8`, `#eef6f5` | Text and the top of the mark on dark teal. |
-| Mid teal | `#5f948e` | The faded end of the mark and the rule under the name. |
+| Mid teal | `#5f948e` | The faded end of the mark on the tile and the preview. |
 
-The brand uses the marker's colour but not its diagonal stripes. In the
-[kexec preview](../../kexec-preview.md), which is unreleased, the striped image
-is what a hidden session with GNOME or KDE Plasma shows on its desktop, lock
-screen and login screen (`nails-kexec/src/marker.rs`). Keeping the stripes out
-of the brand keeps that picture tied to the session only. The hidden NixOS
-volume system lets you pick another marker colour with `desktop.colour`; a clone
-of the decoy (`nails-kexec init --clone`) always uses teal.
+These files use the marker's dark teal on purpose, so they differ from the
+slate blue README banner and docs logo in `docs/assets/`. They never use the
+marker's diagonal stripes: stripes mean a hidden session. In the
+[kexec preview](../../kexec-preview.md) (unreleased), a hidden session shows a
+striped image in this colour on its desktop and lock screen, where it runs
+GNOME, or KDE Plasma on a clone of the decoy. Under GDM the login screen shows a
+small tile of it (`nails-kexec/src/marker.rs`, `nails-kexec/src/hidden-module.nix`).
 
 ## Text in the images
 
 The SVGs set their text in the viewer's system sans-serif font, so the
 wordmarks can look slightly different from one system to the next. The PNGs
 were rendered with DejaVu Sans. Keep any text you add true: the preview repeats
-the README banner's line and the alpha status the README states. If the project
-leaves alpha or changes its licence, change the preview with it.
+the README banner's line and the alpha status the README states. Check both
+again when the README changes, and if the project leaves alpha or changes its
+licence, change the preview with it.
 
 ## Rendering the PNGs
 
@@ -58,7 +63,7 @@ lists only that font) to get the same letters as the committed PNG.
 
 ## Setting the social preview
 
-GitHub has no file in the repository for this. A maintainer uploads
+GitHub cannot read the social preview from the repository. A maintainer uploads
 `social-preview.png` by hand under the repository's Settings, General, Social
 preview. GitHub's
 [guide](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/customizing-your-repositorys-social-media-preview)
@@ -66,5 +71,5 @@ recommends 1280 x 640 pixels.
 
 ## Licence
 
-Like the rest of the tree, these files are under GPL-3.0-or-later (see
-`REUSE.toml`).
+These files are under GPL-3.0-or-later, like most of the tree; each SVG carries
+its SPDX header and `REUSE.toml` covers the PNGs.
