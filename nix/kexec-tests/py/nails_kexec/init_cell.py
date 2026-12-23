@@ -284,7 +284,7 @@ def session(
     try:
         flow._open(machine, layout)
         machine.succeed(
-            f"printf '# written by the harness\\n' > {flow.MNT}/etc/nails/kexec.conf",
+            f"printf {flow._settings(inputs.stack)} > {flow.MNT}/etc/nails/kexec.conf",
             "sync",
         )
         boot.window.cut(boot.qmp, verdict.DECOY_DOWN_PHASE)
