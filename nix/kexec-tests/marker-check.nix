@@ -2,7 +2,8 @@
 # the user's background, lock screen and accent colour and the login screen's
 # logo are set to the marker and every one of those keys is locked; the
 # colour follows the option; with dconf off the module sets no profile. With
-# Plasma 6 on, the system holds the Plasma files, and only then.
+# Plasma 6 on, the system holds the Plasma files, and only then; the update
+# script lies on XDG_DATA_DIRS, not in the system path.
 { pkgs }:
 let
   inherit (pkgs) lib;
@@ -29,7 +30,12 @@ let
   hasPlasma =
     config:
     lib.any (p: (p.name or "") == "plasma-marker") config.environment.systemPackages
-    && builtins.elem "/share/plasma" config.environment.pathsToLink;
+    && lib.any (d: lib.hasSuffix "-plasma-marker-update/share" d) (
+      lib.toList config.environment.sessionVariables.XDG_DATA_DIRS or [ ]
+    )
+    # The update script outside the system path keeps the shell's directory
+    # whole, so the screen locker loads its lock screen.
+    && !(builtins.elem "/share/plasma" config.environment.pathsToLink);
   user = db on "user";
   gdm = db on "gdm";
   keys = [
