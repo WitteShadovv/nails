@@ -10,6 +10,9 @@ for, what it does and does not protect against, Secure Boot, which
 distributions it runs on, and how its approach differs from Tails, Qubes OS,
 Whonix and a VeraCrypt hidden operating system.
 
+To see NAILS work without risking a real machine, start with
+[Try NAILS in a virtual machine](try-it.md).
+
 ## Operators
 
 Read these before relying on NAILS, in roughly this order.
@@ -47,6 +50,7 @@ Read these before relying on NAILS, in roughly this order.
 | [Contributing](../CONTRIBUTING.md) | Setup, the test tiers in brief, conventions, sign-off. |
 | [Development guide](development-guide.md) | The crate layering, the test tiers in detail, tests and the process environment, the root-only tests. |
 | [Testing strategy](testing-strategy.md) | Which test tier covers what, and the mock policy. |
+| [Try NAILS in a virtual machine](try-it.md) | Running a whole session in the project's own VM tests, and what a VM run does and does not show. |
 | [VM test suite](../nix/e2e-tests/README.md) | The NixOS VM tests: running, writing and sharding them, and the Debian and Ubuntu tests. |
 | [The kexec preview](kexec-preview.md) | An unreleased preview with no safety claim, and the tests it has. |
 | [Installing the kexec entry](kexec-install.md) | The preview's install steps per distribution (NixOS, Debian, Ubuntu, Fedora, Arch), what the decoy needs, the settings file and the first entry. |
