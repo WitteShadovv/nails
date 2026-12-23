@@ -70,7 +70,7 @@ the window (`<root>/gui/bin/session`, as the calling user) on one socket pair.
 Its prompt comes back at once. In a hidden session the window always opens. On
 the decoy it opens only where the decoy keeps no persistent record and the
 desktop's trace test has passed; no desktop has passed yet. With `--json` it
-reports the two process ids. [docs/gui.md](gui.md) describes every page.
+reports the two process ids. [docs/gui.md](gui.md) describes the window.
 
 ## `nails-kexec` (preview)
 
