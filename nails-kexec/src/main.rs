@@ -45,12 +45,7 @@ fn main() -> ExitCode {
         Verb::Status => root().and_then(|()| {
             // Inside a session first: the rest reads the volume from the decoy.
             let systemctl = tools::find(None, "systemctl");
-            let active = |unit: &str| {
-                systemctl.as_deref().is_some_and(|systemctl| {
-                    let args = ["is-active", "--quiet", unit];
-                    tools::run(systemctl, &args, tools::TOOL_BUDGET) == tools::Outcome::Done
-                })
-            };
+            let active = |unit: &str| unit_active(systemctl.as_deref(), unit);
             let rows = nails_kexec::network::running_status(Path::new("/"), active)?;
             rows.iter().for_each(|line| say(line));
             let origin = std::fs::canonicalize(memfd::SELF_EXE).map_err(|e| {
@@ -99,6 +94,14 @@ fn main() -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+/// Whether `systemctl` says `unit` is active; without it, not.
+fn unit_active(systemctl: Option<&Path>, unit: &str) -> bool {
+    systemctl.is_some_and(|systemctl| {
+        let args = ["is-active", "--quiet", unit];
+        tools::run(systemctl, &args, tools::TOOL_BUDGET) == tools::Outcome::Done
+    })
 }
 
 /// Refuse unless the process runs as root.
@@ -171,3 +174,7 @@ fn check(arg0: &OsString) -> ExitCode {
     let shown = std::io::Write::write_all(&mut std::io::stdout(), report.render().as_bytes());
     if report.is_ready() && shown.is_ok() { ExitCode::SUCCESS } else { ExitCode::FAILURE }
 }
+
+#[cfg(test)]
+#[path = "main_tests.rs"]
+mod tests;

@@ -1,0 +1,46 @@
+// SPDX-FileCopyrightText: 2025-2026 WitteShadovv
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! What the binary does before it may change anything: the refusals a run
+//! without root meets, and the question whether a unit is active. The tests
+//! that enter a verb return early as root, where the verb would go on.
+
+use super::*;
+use nails_teardown::test_support::write_executable;
+
+fn is_root() -> bool {
+    rustix::process::geteuid().is_root()
+}
+
+/// `ExitCode` has no equality: its debug form tells the codes apart.
+fn code(code: ExitCode) -> String {
+    format!("{code:?}")
+}
+
+#[test]
+fn only_root_passes_the_root_check() {
+    assert_eq!(root().map_err(|r| r.id), if is_root() { Ok(()) } else { Err("root") });
+}
+
+#[test]
+fn activate_and_check_fail_without_root() {
+    if is_root() {
+        return;
+    }
+    let arg0 = OsString::from("nails-kexec");
+    let refused = before_copy(&arg0, &[]);
+    assert!(matches!(&refused, Ended::Refused(r) if r.id == "root"), "not refused for root");
+    assert_eq!(code(activate(&arg0, &[], None)), code(ExitCode::FAILURE));
+    assert_eq!(code(check(&arg0)), code(ExitCode::FAILURE));
+}
+
+#[test]
+fn a_unit_is_active_only_where_systemctl_says_so() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let systemctl = dir.path().join("systemctl");
+    let script = "#!/bin/sh\n[ \"$*\" = \"is-active --quiet up.service\" ]\n";
+    write_executable(&systemctl, script, 0o755);
+    assert!(unit_active(Some(&systemctl), "up.service"));
+    assert!(!unit_active(Some(&systemctl), "down.service"));
+    assert!(!unit_active(None, "up.service"), "no systemctl");
+}
