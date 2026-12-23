@@ -4,19 +4,66 @@ Short answers, with links to the documents that hold the details. The
 [threat model](threat-model.md) is the only place the threat model is written
 down. Where this page and the threat model differ, the threat model is right.
 
+This page describes the current development branch, `next`. The newest
+release, v0.3.0-rc.3, is a pre-release and differs in three ways that matter
+here: `deactivate` soft-reboots back to the decoy instead of powering off,
+there is no write fence, and Fedora is refused. [CHANGELOG.md](../CHANGELOG.md)
+lists every change since that release.
+
+**Start here**
+
+- [What does NAILS do?](#what-does-nails-do)
+- [Is it ready to rely on?](#is-it-ready-to-rely-on)
 - [Is NAILS for me?](#is-nails-for-me)
-- [What does NAILS do, in one paragraph?](#what-does-nails-do-in-one-paragraph)
+- [How do I try it?](#how-do-i-try-it)
+
+**Protection**
+
 - [What does it protect against?](#what-does-it-protect-against)
 - [What does it not protect against?](#what-does-it-not-protect-against)
 - [Does NAILS encrypt my data?](#does-nails-encrypt-my-data)
 - [My laptop was taken and given back. What now?](#my-laptop-was-taken-and-given-back-what-now)
+
+**Compatibility**
+
 - [Does it work with Secure Boot?](#does-it-work-with-secure-boot)
 - [Which distributions does it run on?](#which-distributions-does-it-run-on)
 - [Has it been tested on real hardware?](#has-it-been-tested-on-real-hardware)
+
+**Other tools**
+
 - [How does its approach differ from Tails, Qubes OS, Whonix and VeraCrypt?](#how-does-its-approach-differ-from-tails-qubes-os-whonix-and-veracrypt)
 - [Can I use NAILS together with those tools?](#can-i-use-nails-together-with-those-tools)
+
+**Status**
+
 - [What is the kexec preview?](#what-is-the-kexec-preview)
-- [Is it ready to rely on?](#is-it-ready-to-rely-on)
+
+## What does NAILS do?
+
+Your normal installed system, called the decoy, stays as it is. When you want
+to, you start a second, hidden session from it. Everything the hidden session
+changes is saved to a separate encrypted volume that you unlock yourself, not
+to the decoy's disk. Ending the hidden session powers the machine off, and the
+next power-on boots the decoy as usual.
+
+In more detail: `nails activate` starts the same system again with
+`systemctl soft-reboot`, which restarts all programs but keeps the running
+kernel. The new session runs inside an overlay, a layered filesystem whose
+writable layer sits on the hidden volume. Everything the hidden session writes
+through the decoy's filesystems lands there. NAILS itself, its configuration
+and its data also live on the hidden volume, not on the decoy. The
+[architecture overview](architecture.md) explains why it works this way and
+what that costs.
+
+## Is it ready to rely on?
+
+Not without your own testing. NAILS is alpha software. Interfaces and workflows
+can still change between releases. The forensic claims hold only on the
+[evaluated configuration](threat-model.md#evaluation-scope) and under the
+threat model's [assumptions](threat-model.md#assumptions). Before you rely on
+it, test your exact hardware, storage backend, activation path and recovery
+steps, and run `nails rehearse` on the real machine.
 
 ## Is NAILS for me?
 
@@ -25,10 +72,10 @@ NAILS may fit if all of these are true:
 - You run Linux on a laptop or desktop that you control.
 - Your worry is someone who takes the powered-off machine, copies its disks
   and looks for signs that you used a hidden environment. They may also make
-  you unlock the normal system (the decoy) once.
-- You can keep the decoy amnesic: its journal in RAM, no syslog or audit
-  daemon, no disk swap. [Decoy requirements](decoy-requirements.md) says how,
-  per distribution.
+  you unlock the decoy once.
+- You can keep the decoy amnesic, which means it keeps no record of its own
+  use on disk: its journal in RAM, no syslog or audit daemon, no disk swap.
+  [Decoy requirements](decoy-requirements.md) says how, per distribution.
 - You can put the hidden volume on storage of its own, prepared on another
   computer or from a live system such as Tails.
 - You are willing to rehearse the setup on your own machine before you rely
@@ -36,26 +83,32 @@ NAILS may fit if all of these are true:
 
 NAILS is probably not for you if:
 
-- you need anonymity on the network. NAILS routes nothing through Tor, and the
-  hidden session uses the decoy's IP address, hostname and MAC addresses;
+- you need anonymity on the network. NAILS routes nothing through Tor. The
+  hidden session uses the decoy's IP address, hostname, MAC addresses,
+  machine-id and network profiles, and by default the decoy's user accounts
+  and homes;
 - your risk is someone who reaches the running machine, or who can make you
   reveal the hidden volume's passphrase;
 - you want to use it on a phone or a cloud server. Both are
   [non-goals](../README.md#non-goals);
-- you want a tool with a stable release behind it. NAILS is alpha software
-  (see [Is it ready to rely on?](#is-it-ready-to-rely-on)).
+- you want a tool with a stable release behind it (see
+  [Is it ready to rely on?](#is-it-ready-to-rely-on)).
 
-## What does NAILS do, in one paragraph?
+## How do I try it?
 
-There are two environments on one machine: the decoy, which is your normal
-installed system, and a hidden session. `nails activate` starts the same system
-again with `systemctl soft-reboot`, inside an overlay whose writable layer sits
-on a hidden volume that you unlocked yourself. Everything the hidden session
-writes through the decoy's filesystems lands on the hidden volume. The session
-always ends in a power-off, and the next power-on boots the decoy as usual.
-NAILS itself, its configuration and its data live on the hidden volume, not on
-the decoy. The [architecture overview](architecture.md) explains why it works
-this way and what that costs.
+1. Check the [requirements](../README.md#requirements) for your distribution,
+   decoy and storage.
+2. Download a release and check it as
+   [Verifying a release](verify-release.md) describes.
+3. Prepare the hidden volume and install NAILS on it from outside the decoy,
+   for example with [First install from Tails](install-from-tails.md).
+4. Follow the [operator guide](operator-guide.md) for the decoy setup and the
+   first session.
+5. Run `nails check` on the decoy before the first entry, and
+   `nails rehearse` to test the setup on your own machine
+   ([Rehearsing before you rely on it](operator-guide.md#rehearsing-before-you-rely-on-it)).
+
+The [CLI reference](cli.md) lists every command.
 
 ## What does it protect against?
 
@@ -67,9 +120,16 @@ correctly prepared decoy:
   on the hidden volume, not on the decoy disk;
 - nothing on the decoy starts the hidden session: no boot entry, initrd change,
   unit or binary (the [invariant](threat-model.md#invariant));
-- the decoy's disks are read-only in the kernel for the whole session (the
-  [write fence](threat-model.md#the-write-fence)), so a program NAILS does not
-  know of gets an error instead of writing to them.
+- on `next`, not yet in a release: the disks the decoy has mounted at entry,
+  their partitions and the devices stacked on them are read-only in the kernel
+  for the whole session (the [write fence](threat-model.md#the-write-fence)).
+  A program NAILS does not know of gets an error instead of writing to them.
+
+These claims are evaluated on one configuration (see
+[evaluation scope](threat-model.md#evaluation-scope)): a NixOS decoy with an
+ext4 root, no swap, volatile journald and a VeraCrypt hidden volume. Other
+setups are covered by smoke and gate runs, and claims outside that scope are
+unverified.
 
 A short list of [residual channels](threat-model.md#residual-channels) goes
 around the overlay. Each one is bounded by an assumption or documented as a
@@ -133,42 +193,45 @@ The short version:
 
 ## Does it work with Secure Boot?
 
-For the released tool, yes. The session is entered with a soft-reboot, which
-restarts userspace on the kernel that is already running and loads no new
-kernel. Secure Boot does not affect it (see
+Yes, for the soft-reboot entry. A soft-reboot restarts programs on the kernel
+that is already running and loads no new kernel, so Secure Boot does not affect
+it (see
 [What has not been validated on hardware](operator-guide.md#what-has-not-been-validated-on-hardware)).
-NAILS does not change boot entries, ESP files or EFI variables; VM tests compare
-them before and after a session (the [invariant](threat-model.md#invariant)).
+NAILS does not change boot entries, the files on the EFI system partition or
+the firmware's EFI variables. VM tests compare them before and after a session
+(the [invariant](threat-model.md#invariant)).
 
-The [kexec preview](#what-is-the-kexec-preview) does load a kernel. Under
-Secure Boot or kernel lockdown a cloned system runs the decoy's own running
-kernel, so after a kernel update on the decoy `activate` can refuse until the
-copy has modules for it. CI runs an Ubuntu 26.04 clone with Secure Boot on in a
-virtual machine. See
-[Setting up the kexec entry](kexec-setup.md#what-the-hidden-session-looks-like).
+The [kexec preview](#what-is-the-kexec-preview) does load a kernel. Its Secure
+Boot limits are in [Setting up the kexec entry](kexec-setup.md).
 
 ## Which distributions does it run on?
 
-The released tool, per the [platform matrix](../README.md#requirements):
+On `next`, per the [platform matrix](../README.md#requirements). The newest
+pre-release, v0.3.0-rc.3, refuses Fedora.
 
 | Distribution | Status |
 |---|---|
 | NixOS | Supported, with a hidden NixOS configuration if you want one |
-| Debian 13 | Supported |
-| Ubuntu 24.04 and 26.04 | Supported |
+| Debian 13 | Supported, with the merged-`/usr` layout |
+| Ubuntu 24.04 and 26.04 | Supported. On 26.04, chrony and CUPS fail inside the hidden session |
 | Fedora 44 and 45, Cloud edition | Provisional, until a run on real hardware has passed |
 | Later Debian, Ubuntu or Fedora releases, other Fedora editions | Run with a warning that NAILS has not been tested on them |
+| Debian 12, Ubuntu 22.04, Fedora before 44 | Refused: systemd too old, or below the supported release |
 | Arch and other distributions | Refused for now; see the [roadmap](../ROADMAP.md) |
 | Image-based systems (ostree) and hosts without systemd | Refused |
+
+Derivatives such as Linux Mint, Nobara and Ultramarine have rules of their own;
+the platform matrix in the README lists them.
 
 Every host needs systemd 254 or newer and Linux 6.1 or newer. The decoy root
 must be on a block device (ext4, xfs, btrfs or f2fs), not on tmpfs, ZFS or an
 overlay.
 
-The kexec preview has its own table in
-[Setting up the kexec entry](kexec-setup.md). Today only its NixOS path is on
-the `next` branch. The Debian, Ubuntu, Fedora and Arch paths wait for pull
-requests that are not merged yet.
+The kexec preview has its own requirements, in
+[Setting up the kexec entry](kexec-setup.md). On `next` it can make the hidden
+system from a NixOS configuration, or clone a Debian, Ubuntu, Fedora or Arch
+decoy with `init --clone`. None of that is released, and it is tested only in
+virtual machines.
 
 ## Has it been tested on real hardware?
 
@@ -187,11 +250,19 @@ Rehearse on your own machine before you rely on it.
 They solve different problems, and each is described here from its own
 documentation. This is a comparison of approaches, not of quality.
 
+| Tool | How you start it | Main goal |
+|---|---|---|
+| Tails | A live system from a USB stick | Leave no trace on the computer, and send internet traffic through Tor |
+| Qubes OS | An installed operating system | Isolate parts of the running system in virtual machines |
+| Whonix | Two virtual machines | Anonymity on the network, through Tor |
+| VeraCrypt hidden operating system | A password at VeraCrypt's boot loader | A hidden Windows system next to a decoy system |
+| NAILS | A command on the running decoy | Keep the hidden session's traces off the decoy's disk |
+
 **Tails** is a live system you start from a USB stick instead of the installed
 system. Its [about page](https://tails.net/about/) says it "always starts
-empty and leaves no trace when you leave", that "all connections to the
-Internet go through the Tor network", and that you can keep some files in an
-encrypted Persistent Storage on the stick. Its
+empty and leaves no trace when you leave". The same page says that what you do
+on the internet from Tails goes through the Tor network, and that you can keep
+some files in an encrypted Persistent Storage on the stick. Its
 [warnings](https://tails.net/doc/about/warnings/index.en.html) say it "makes it
 clear that you are using Tor and probably Tails".
 NAILS works the other way round: the hidden session is your installed system,
@@ -219,7 +290,8 @@ uses the decoy's own connection and network identity.
 VeraCrypt volume", next to a decoy operating system. You choose between them by
 the password you type at the VeraCrypt boot loader. While the hidden system
 runs, VeraCrypt makes local unencrypted filesystems and non-hidden VeraCrypt
-volumes read-only. NAILS is the closest in goal. The differences in approach:
+volumes read-only. Its goal is the closest to NAILS. The differences in
+approach:
 
 - NAILS is for Linux. The hidden session is the decoy's own system started
   again on an overlay, not a second installed system.
@@ -227,7 +299,8 @@ volumes read-only. NAILS is the closest in goal. The differences in approach:
   does, and you enter the hidden session from the running decoy.
 - NAILS uses a VeraCrypt hidden volume (or LUKS2) as its storage, so
   VeraCrypt's own requirements for hidden volumes still apply.
-- The decoy's disks are made read-only in the kernel during the session (the
+- On `next`, not yet in a release, the disks the decoy has mounted at entry are
+  read-only in the kernel during the session (the
   [write fence](threat-model.md#the-write-fence)), which is a similar idea to
   VeraCrypt's read-only rule.
 
@@ -248,23 +321,12 @@ Yes, in some ways:
 ## What is the kexec preview?
 
 `nails-kexec` is a second way to enter a hidden session: it boots a separate
-system from the hidden volume by kexec, instead of an overlay on the decoy. It
-is an unreleased preview. No release contains it, and it makes no safety
-claim; the threat model describes the released tool only. Read
-[the kexec preview](kexec-preview.md) for how it works and what it does not
-cover, and [Setting up the kexec entry](kexec-setup.md) for the steps per
-distribution.
-
-## Is it ready to rely on?
-
-NAILS is released as alpha software. Interfaces and workflows can still change
-between releases. The forensic claims hold only on the
-[evaluated configuration](threat-model.md#evaluation-scope) and under the
-threat model's [assumptions](threat-model.md#assumptions). Before you rely on
-it, test your exact hardware, storage backend, activation path and recovery
-steps, and run `nails rehearse` on the real machine. The
-[operator guide](operator-guide.md) walks through all of it, and the
-[CLI reference](cli.md) lists every command.
+system from the hidden volume by kexec (loading a new kernel from the running
+one), instead of an overlay on the decoy. It is an unreleased preview. No
+release contains it, and it makes no safety claim; the threat model describes
+the soft-reboot entry only. Read [the kexec preview](kexec-preview.md) for how
+it works and what it does not cover, and
+[Setting up the kexec entry](kexec-setup.md) for the steps per distribution.
 
 If something does not work as these docs say, see [SUPPORT.md](../SUPPORT.md).
 Report security problems as [SECURITY.md](../SECURITY.md) describes.
