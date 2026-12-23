@@ -203,7 +203,7 @@ pub(super) fn host_systemd_major() -> Option<u32> {
     if runtime_safety::should_skip_host_interaction() {
         return None;
     }
-    nails_session::session::systemd::running_version(&crate::process::RealProcessRunner)
+    crate::process::systemd_version::running_version(&crate::process::RealProcessRunner)
 }
 
 /// Parse the effective `Storage=` value from one journald configuration text.

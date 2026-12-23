@@ -19,7 +19,7 @@ use nails_teardown::whole_root::runtime_units::RuntimeUnit;
 use std::path::Path;
 
 /// The watcher's unit name.
-pub const WATCH_UNIT: &str = "overlay-runtime-monitor.service";
+pub use nails_base::session_units::WATCH_UNIT;
 
 /// How systemd keeps a unit running.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -7,7 +7,7 @@
 //! session's root overlay.
 
 use super::*;
-use crate::session::units::WATCH_UNIT;
+use crate::session_units::WATCH_UNIT;
 use nails_teardown::mountinfo::{MountEntry, parse_mountinfo, parse_overlay_opts, top_mount_at};
 use nails_teardown::whole_root::disk_guard::{RULE_DIR, RULE_NAME};
 use nails_teardown::whole_root::nextroot::NEXTROOT;
@@ -363,7 +363,7 @@ impl<F: Filesystem> Verifier<F> {
         }
         let session_units = [
             WATCH_UNIT.to_string(),
-            format!("{}.service", crate::sleep_guard::SLEEP_GUARD_UNIT_NAME),
+            format!("{}.service", crate::session_units::SLEEP_GUARD_UNIT_NAME),
         ];
         let mut findings = Vec::new();
         for path in self.filesystem.list_directory(dir).unwrap_or_default() {

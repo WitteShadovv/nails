@@ -25,7 +25,7 @@ const GRAPH: &[(&str, &[&str])] = &[
     ("nails-api", &[]),
     // Reaches `nails-api` for the typed progress events its reporter adapter
     // produces; `nails-api` carries no NAILS dependency, so this adds no cycle.
-    ("nails-base", &["nails-api", "nails-teardown"]),
+    ("nails-base", &["nails-api", "nails-sys", "nails-teardown"]),
     ("nails-platform", &["nails-base"]),
     (
         "nails-session",
@@ -33,12 +33,7 @@ const GRAPH: &[(&str, &[&str])] = &[
     ),
     (
         "nails-forensics",
-        &[
-            "nails-base",
-            "nails-platform",
-            "nails-session",
-            "nails-teardown",
-        ],
+        &["nails-base", "nails-platform", "nails-teardown"],
     ),
     (
         "nails-core",

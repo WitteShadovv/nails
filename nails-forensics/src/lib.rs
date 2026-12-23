@@ -23,16 +23,17 @@
 // This crate's unit tests never reach the host, like the base crate's own.
 nails_base::unit_test_mode!();
 
-// The foundation, platform and session modules the code below reaches
+// The foundation and platform modules the code below reaches
 // through `crate::` paths.
 use nails_base::{
     Filesystem, HiddenRoot, NailsError, RealFilesystem, Result, RuntimeEnv, SystemState, TargetUser,
 };
 #[cfg(test)]
 use nails_base::{MockFilesystem, kernel_fixtures, test_path, test_support};
-use nails_base::{artifacts, config, filesystem, hidden_root, notification, process, state};
+use nails_base::{
+    artifacts, config, filesystem, hidden_root, notification, process, session_units, state,
+};
 use nails_platform::platform;
-use nails_session::{session, sleep_guard};
 
 // Read-only raw-device, layout and tree readers for the forensic self-checks
 pub mod forensic;

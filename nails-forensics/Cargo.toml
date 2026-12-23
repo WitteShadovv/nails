@@ -25,7 +25,6 @@ path = "src/lib.rs"
 test-hooks = [
     "nails-base/test-hooks",
     "nails-platform/test-hooks",
-    "nails-session/test-hooks",
 ]
 # The test fixtures of the crates below, for this crate's test builds, and
 # its own disk images with a partition table (forensic::layout::images) for
@@ -33,18 +32,16 @@ test-hooks = [
 test-support = [
     "nails-base/test-support",
     "nails-platform/test-support",
-    "nails-session/test-support",
 ]
 
 # The dependency boundary of this crate: it only reads. It uses the session's
-# probes and unit names and nails-teardown's readers (the plan format, the
+# unit names (in nails-base) and nails-teardown's readers (the plan format, the
 # mountinfo parser, the next-root and drop-in paths), never the code that
 # enters, leaves or tears down a session, and never the orchestration in
 # nails-core. The `boundary` test enforces both.
 [dependencies]
 nails-base = { path = "../nails-base" }
 nails-platform = { path = "../nails-platform" }
-nails-session = { path = "../nails-session" }
 nails-teardown = { path = "../nails-teardown" }
 hex = { workspace = true }
 # Fast substring search for the raw-device canary scan (already in the tree

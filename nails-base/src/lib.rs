@@ -95,6 +95,9 @@ pub mod fstab;
 // The lines of a configuration file as systemd reads them.
 pub mod systemd_lines;
 
+// The names of the hidden session's own units.
+pub mod session_units;
+
 // The stack of block devices under a filesystem, read from sysfs.
 pub mod blockdev;
 

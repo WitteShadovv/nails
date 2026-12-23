@@ -102,7 +102,6 @@ flowchart TD
     core --> base[nails-base]
     core --> teardown
     core --> api
-    forensics --> session
     forensics --> platform
     forensics --> base
     forensics --> teardown
@@ -111,6 +110,7 @@ flowchart TD
     session --> teardown
     platform --> base
     base --> teardown
+    base --> sys
     base --> api
     teardown --> sys[nails-sys]
     init[nails-init] --> fence[nails-fence]

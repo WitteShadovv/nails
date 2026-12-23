@@ -7,8 +7,9 @@
 //! the session plan's format, the mount table and the session's unit names.
 //! It must never reach the code that enters, leaves or tears down a session:
 //! a verify run that could unmount, kill or soft-reboot would change the very
-//! state it reports on. This test lists every item of `nails-teardown` and
-//! `nails-session` the crate may name; anything else fails it.
+//! state it reports on. This test lists every item of `nails-teardown` the
+//! crate may name; anything else fails it. The session's unit names come from
+//! nails-base, and no source names `nails-session` at all.
 
 // Tests look at their own temporary directories, never at the decoy.
 #![allow(clippy::disallowed_methods)]
@@ -42,15 +43,6 @@ const TEARDOWN_ALLOWED: &[&str] = &[
     "whole_root::transition::STOP_GUARD_NAME",
     "whole_root::transition::runtime_guards",
     "whole_root::transition::stop_guard_dir",
-];
-
-/// The items of nails-session this crate may use. The crate root imports the
-/// `session` and `sleep_guard` modules (and nothing else of nails-session),
-/// so the code names them as `crate::session::…` and `crate::sleep_guard::…`.
-const SESSION_ALLOWED: &[&str] = &[
-    "session::probe::*",
-    "session::units::WATCH_UNIT",
-    "sleep_guard::SLEEP_GUARD_UNIT_NAME",
 ];
 
 fn src() -> PathBuf {
@@ -137,28 +129,25 @@ fn only_the_teardown_readers_are_used() {
 }
 
 #[test]
-fn only_the_session_probes_and_unit_names_are_used() {
-    let mut found = uses("crate::session::", "session::");
-    found.extend(uses("crate::sleep_guard::", "sleep_guard::"));
-    assert_allowed(&found, SESSION_ALLOWED);
+fn no_source_names_the_session_crate() {
+    for prefix in [
+        "nails_session::",
+        "crate::session::",
+        "crate::sleep_guard::",
+    ] {
+        let found = uses(prefix, "");
+        assert!(found.is_empty(), "{prefix} is named: {found:?}");
+    }
 }
 
 #[test]
-fn the_crate_root_imports_only_the_session_and_sleep_guard_modules() {
-    let found = uses("nails_session::", "");
-    assert!(!found.is_empty(), "no use found: the scan is broken");
-    for (file, path) in found {
-        assert_eq!(
-            file,
-            src().join("lib.rs"),
-            "{} names nails_session",
-            file.display()
-        );
-        assert!(
-            ["session", "sleep_guard"].contains(&path.as_str()),
-            "the crate root imports nails_session::{path}"
-        );
-    }
+fn the_manifest_does_not_name_the_session_crate() {
+    let manifest = Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
+    let text = std::fs::read_to_string(manifest).unwrap();
+    assert!(
+        !text.contains("nails-session"),
+        "Cargo.toml names nails-session"
+    );
 }
 
 #[test]
