@@ -86,8 +86,9 @@ enum Supervised {
 /// What a start of the guard in a session goes on to do, by what recording
 /// it in the ledger gave: the first start and a restart guard the session,
 /// a restart also alerting the operator that the guard was down; a guard
-/// that keeps ending is lost and powers off. A ledger that cannot be written
-/// still guards: the protection matters more than its count.
+/// that keeps ending is lost and powers off. A ledger that cannot be read or
+/// written fails closed the same way: without its count, a guard that keeps
+/// ending would be restarted for ever.
 fn supervised_start(recorded: std::io::Result<sleep_guard::supervision::Start>) -> Supervised {
     use sleep_guard::supervision::Start;
     match recorded {
@@ -107,8 +108,11 @@ fn supervised_start(recorded: std::io::Result<sleep_guard::supervision::Start>) 
             Supervised::PowerOff
         }
         Err(e) => {
-            tracing::warn!(error = %e, "Could not record the sleep guard's start");
-            Supervised::Run
+            tracing::warn!(
+                error = %e,
+                "Could not record the sleep guard's start; powering off"
+            );
+            Supervised::PowerOff
         }
     }
 }
@@ -325,7 +329,7 @@ mod tests {
     }
 
     /// The first start and a restart guard the session; a lost guard powers
-    /// off; a ledger that cannot be written still guards.
+    /// off, and so does a ledger that cannot be read or written.
     #[test]
     fn a_supervised_start_guards_unless_the_guard_is_lost() {
         use sleep_guard::supervision::Start;
@@ -342,8 +346,40 @@ mod tests {
             supervised_start(Err(std::io::Error::from(
                 std::io::ErrorKind::PermissionDenied
             ))),
-            Supervised::Run
+            Supervised::PowerOff
         );
+    }
+
+    /// A full `/run`: the ledger's write fails, at the first start or a later
+    /// one, and the guard powers off instead of being restarted uncounted.
+    #[test]
+    fn a_ledger_write_error_powers_off() {
+        use sleep_guard::supervision::{record_start, record_start_with, starts_path};
+        let full = |_: &Path, _: &str| Err(std::io::Error::from_raw_os_error(nix::libc::ENOSPC));
+        let dir = tempfile::tempdir().unwrap();
+        let ledger = starts_path(dir.path());
+        assert_eq!(
+            supervised_start(record_start_with(&ledger, 1000, full)),
+            Supervised::PowerOff
+        );
+        record_start(&ledger, 1000).unwrap();
+        assert_eq!(
+            supervised_start(record_start_with(&ledger, 1002, full)),
+            Supervised::PowerOff
+        );
+    }
+
+    /// A guard that ends at once is started again every `RestartSec` (2 s):
+    /// the loop ends in a power-off after at most `RESTART_LIMIT` restarts.
+    #[test]
+    fn the_restart_loop_is_bounded() {
+        use sleep_guard::supervision::{RESTART_LIMIT, record_start, starts_path};
+        let dir = tempfile::tempdir().unwrap();
+        let ledger = starts_path(dir.path());
+        let power_off = (0..100u64).position(|n| {
+            supervised_start(record_start(&ledger, 1000 + 2 * n)) == Supervised::PowerOff
+        });
+        assert_eq!(power_off, Some(RESTART_LIMIT));
     }
 
     /// The restart alert goes through the sender it is given, once, and
