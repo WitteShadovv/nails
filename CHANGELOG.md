@@ -41,6 +41,9 @@ of this changelog for that version becomes the release notes word for word, and
 
 ### Fixed
 
+- Activation still refuses when the system manager does not answer in time about the units of the
+  switch (`switch-units`), and now says to try again when the computer is less busy, not to remove a
+  setting.
 - The SELinux check no longer refuses NixOS with nixos-selinux, where `/etc/selinux/config` is a
   link into the Nix store: it reads the file the link leads to and warns that a switch since the
   boot may have changed it. A link anywhere else, or one whose file cannot be read, still fails.

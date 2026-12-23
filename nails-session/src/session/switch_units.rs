@@ -85,9 +85,12 @@
 
 use super::guards::{GuardHost, SWITCH_STEP_UNIT, timespan_usec};
 use crate::error::{NailsError, Result};
+use nails_teardown::whole_root::tools::{self, NoOutput};
 use nails_teardown::whole_root::transition;
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
+use std::time::Duration;
 
 /// The targets `systemd-soft-reboot.service` requires.
 pub const SWITCH_TARGETS: [&str; 3] = ["shutdown.target", "umount.target", "final.target"];
@@ -197,6 +200,23 @@ pub fn switch_units_args() -> Vec<String> {
     args.extend(SWITCH_TARGETS.iter().map(|target| (*target).to_string()));
     args.push("*".to_string());
     args
+}
+
+/// Why the listing is missing where `systemctl` overran its budget.
+const UNANSWERED: &str = "the system manager did not answer in time";
+
+/// What `program args…` lists within `budget`, `program` being `systemctl`
+/// and `args` [`switch_units_args`] ([`GuardHost::switch_units`]).
+pub(crate) fn listing_of(program: &Path, args: &[&str], budget: Duration) -> Result<String> {
+    tools::run_output_within(program, args, budget).map_err(|why| {
+        NailsError::InvalidState(
+            match why {
+                NoOutput::Overran => UNANSWERED,
+                NoOutput::Failed => "systemctl show failed",
+            }
+            .to_string(),
+        )
+    })
 }
 
 /// A unit as the listing has it: its `Name=value` pairs.
@@ -682,9 +702,14 @@ pub fn check_switch_units(host: &(impl GuardHost + ?Sized)) -> Result<()> {
     let listing = match host.switch_units() {
         Ok(listing) => listing,
         Err(NailsError::InvalidState(why)) => {
+            let fix = if why == UNANSWERED {
+                "Activate again when the computer is less busy".to_string()
+            } else {
+                remove_setting(SWITCH_STEP_UNIT)
+            };
             return Err(refusal(
                 format!("the units of the switch could not be read: {why}"),
-                remove_setting(SWITCH_STEP_UNIT),
+                fix,
             ));
         }
         Err(other) => return Err(other),
