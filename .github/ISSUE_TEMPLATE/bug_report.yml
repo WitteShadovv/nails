@@ -72,10 +72,10 @@ body:
   - type: dropdown
     id: entry
     attributes:
-      label: Which entry
-      description: The kexec entry is an unreleased preview; reports about it are welcome.
+      label: Which program did you use
+      description: nails-kexec is an unreleased preview; reports about it are welcome. If you do not know, pick Not sure.
       options:
-        - nails (the released tool)
+        - nails (the main tool)
         - nails-kexec (the unreleased kexec preview)
         - Not sure
     validations:
