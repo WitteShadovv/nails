@@ -2149,7 +2149,16 @@ uptime points to use the decoy does not account for.
   of that boot.
 - **SMART power-on hours.** The drive counts the hours it is powered, in
   firmware. No software can change or hide this; a decoy that is used normally
-  keeps its logged uptime plausible.
+  keeps its logged uptime plausible. smartd can write the counters to the
+  decoy disk with a time: its attribute log (`-A`, files `attrlog.*`) adds a
+  dated row at each check, and its saved state (`-s`, files `smartd.*.state`
+  and the previous copy `*.state~`) is rewritten when it starts and stops and
+  after a check that found an important change. Either gives an examiner the
+  drive's hours and power cycles at a known time, so the hours since then that
+  the decoy's records do not explain measure the session. `nails-kexec` refuses the entry (`smartd-log`) while
+  `/var/lib/smartmontools` holds either kind of file or a running smartd names
+  a place for one: start smartd with `-A -` and `-s -`, remove those files and
+  restart.
 
 If `/var` is on a wiped-on-boot tmpfs, the first three are wiped at every boot
 anyway. `verify` reports their timestamps as notes, so you can see what an
