@@ -5,6 +5,9 @@
 {
   pkgs,
   nails,
+  nails-release,
+  nails-gui-bundle,
+  guiFontsConf,
   e2eMetadata,
   distroImages,
   kexecTests,
@@ -220,36 +223,87 @@ in
       touch "$out"
     '';
 
-  # The released binary must carry none of the test-only hook strings (the
-  # test-detection env vars, the reboot/systemctl path overrides, the
-  # unsafe-ops opt-in, the build-directory heuristic or the backdoor
-  # exemption), which compile only under the non-default `test-hooks` feature,
-  # and no window helper or launcher, which compile only under the non-default
-  # `gui` feature. The release build enables neither; this asserts it over the
-  # shipped artifact (the `nails-e2e` package carries the hooks on purpose and
-  # is not checked here).
-  nails-release-hygiene = pkgs.runCommandLocal "nails-release-hygiene" { } ''
-    forbidden='NAILS_TEST_|NAILS_SYSTEMCTL_PATH|NAILS_REBOOT_PATH|NAILS_SYSTEMD_RUN_PATH|NAILS_UNSAFE_REAL_OPS|/target/debug|/target/release|llvm-cov-target|backdoor'
-    if LC_ALL=C grep -a -E -q "$forbidden" ${nails}/bin/nails; then
-      echo "release binary contains test-only hook strings:" >&2
-      LC_ALL=C grep -a -E -o "$forbidden" ${nails}/bin/nails | sort -u >&2 || true
-      exit 1
-    fi
-    # The window's root helper and its launcher are built only with the `gui`
-    # feature, which the release build never enables: the shipped binary must
-    # refuse both commands as unknown ones (a usage error, exit 2) without
-    # reading its stdin.
-    for command in "helper --stdio" "gui"; do
-      status=0
-      # shellcheck disable=SC2086
-      ${nails}/bin/nails --no-log-file $command < /dev/null > /dev/null 2>&1 || status=$?
-      if [ "$status" != 2 ]; then
-        echo "release binary did not refuse '$command' (exit $status, expected 2)" >&2
-        exit 1
-      fi
-    done
-    touch "$out"
-  '';
+  # The release archive, as it ships: the engine and the window's bundle.
+  #
+  # Neither may carry a test-only hook string (the test-detection env vars,
+  # the reboot/systemctl path overrides, the unsafe-ops opt-in, the
+  # build-directory heuristic or the backdoor exemption), which compile only
+  # under the non-default `test-hooks` feature; the release build never
+  # enables it (the `nails-e2e` package carries the hooks on purpose and is
+  # not checked here).
+  #
+  # The engine carries the window's launcher and root helper (the `gui`
+  # feature), since the archive carries the window: both are commands of it,
+  # not usage errors (exit 2), and the helper does not wait on a closed
+  # standard input. The launcher's gate still refuses the window on a decoy
+  # desktop whose trace test has not passed (ADMITTED_DESKTOPS in
+  # nails-cli/src/cli/gui/gate.rs), before it starts anything: on this build
+  # machine, a decoy to the engine, it refuses an untested desktop.
+  #
+  # The archive's window is the bundle beside the engine, where `nails gui`
+  # looks for it: gui/bin/session and the rest of nails-gui-bundle, file for
+  # file, and the archive's engine is the one the release publishes.
+  nails-release-hygiene =
+    pkgs.runCommandLocal "nails-release-hygiene"
+      {
+        nativeBuildInputs = [
+          pkgs.gnutar
+          pkgs.gzip
+          pkgs.jq
+        ];
+      }
+      ''
+        set -euo pipefail
+        tar -xzf ${nails-release}/nails-*.tar.gz
+        dir=$(echo nails-*/)
+        dir=''${dir%/}
+        cmp ${nails-release}/nails "$dir/nails"
+        cmp ${nails}/bin/nails "$dir/nails"
+        diff -r ${nails-gui-bundle}/gui "$dir/gui"
+        [ -x "$dir/gui/bin/session" ] || { echo "the archive has no gui/bin/session" >&2; exit 1; }
+
+        forbidden='NAILS_TEST_|NAILS_SYSTEMCTL_PATH|NAILS_REBOOT_PATH|NAILS_SYSTEMD_RUN_PATH|NAILS_UNSAFE_REAL_OPS|/target/debug|/target/release|llvm-cov-target|backdoor'
+        for file in "$dir/nails" "$dir/gui/bin/session" "$dir/gui/libexec/session"; do
+          if LC_ALL=C grep -a -E -q "$forbidden" "$file"; then
+            echo "$file contains test-only hook strings:" >&2
+            LC_ALL=C grep -a -E -o "$forbidden" "$file" | sort -u >&2 || true
+            exit 1
+          fi
+        done
+
+        for command in "helper --stdio" "gui"; do
+          status=0
+          # shellcheck disable=SC2086
+          timeout 30 "$dir/nails" --no-log-file $command < /dev/null > /dev/null 2>&1 || status=$?
+          case "$status" in
+            2) echo "the release binary refused '$command' as unknown (exit 2)" >&2; exit 1 ;;
+            124) echo "the release binary's '$command' did not end on a closed standard input" >&2; exit 1 ;;
+          esac
+        done
+
+        status=0
+        XDG_CURRENT_DESKTOP=NAILS-UNTESTED timeout 30 "$dir/nails" --json --no-log-file gui \
+          < /dev/null > gui.json 2> /dev/null || status=$?
+        code=$(jq -r '.error.code // empty' gui.json)
+        case "$code" in
+          desktop_untested | decoy_persistent | no_operator) ;;
+          *)
+            echo "the release binary's gui on an untested desktop: exit $status, code '$code'" >&2
+            cat gui.json >&2
+            exit 1
+            ;;
+        esac
+        echo "gui on an untested desktop: refused ($code)"
+        touch "$out"
+      '';
+
+  # The window's bundle is self-contained and starts as the launcher starts it
+  # (nix/gui-bundle/check.nix).
+  gui-bundle = import ./gui-bundle/check.nix {
+    inherit pkgs;
+    bundle = nails-gui-bundle;
+    fontsConf = guiFontsConf;
+  };
 
   # The cheap Python gate: the ci/ package's unittest suite, ruff and a
   # non-strict mypy, exactly what `just ci-python` runs locally. It is seconds,

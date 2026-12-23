@@ -184,6 +184,37 @@ fn the_window_program_lies_beside_the_engine() {
 }
 
 #[test]
+fn every_file_of_a_bundle_is_judged_with_its_entry() {
+    let dir = tempfile::tempdir().unwrap();
+    let gui = dir.path().join("gui");
+    let entry = gui.join("bin/session");
+    std::fs::create_dir_all(entry.parent().unwrap()).unwrap();
+    std::fs::write(&entry, "").unwrap();
+    // A window installed as one file has nothing else to judge.
+    assert_eq!(
+        bundle_files(&entry).unwrap(),
+        Vec::<std::path::PathBuf>::new()
+    );
+
+    std::fs::create_dir_all(gui.join("libexec")).unwrap();
+    std::fs::create_dir_all(gui.join("lib")).unwrap();
+    std::fs::write(gui.join("libexec/session"), "").unwrap();
+    std::fs::write(gui.join("lib/ld-linux-x86-64.so.2"), "").unwrap();
+    std::fs::write(gui.join("lib/libc.so.6"), "").unwrap();
+    // A link is listed too, and the judgement refuses it.
+    std::os::unix::fs::symlink("/etc/passwd", gui.join("lib/libX11.so.6")).unwrap();
+    assert_eq!(
+        bundle_files(&entry).unwrap(),
+        vec![
+            gui.join("lib/ld-linux-x86-64.so.2"),
+            gui.join("lib/libX11.so.6"),
+            gui.join("lib/libc.so.6"),
+            gui.join("libexec/session"),
+        ]
+    );
+}
+
+#[test]
 fn an_activation_writes_the_hidden_launcher_only_beside_a_window() {
     let dir = tempfile::tempdir().unwrap();
     let engine = dir.path().join("nails");

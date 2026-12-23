@@ -54,6 +54,15 @@ pub(crate) const COMMAND: &str = "gui";
 /// accessibility tool show.
 const WINDOW_PROGRAM: &str = "gui/bin/session";
 
+/// In a bundle, the window's program, relative to its `gui/` directory: the
+/// entry `gui/bin/session` starts it with the bundle's loader
+/// (`nix/gui-bundle/entry.c`).
+const BUNDLE_PROGRAM: &str = "libexec/session";
+
+/// In a bundle, the directory of the loader and the libraries, relative to
+/// its `gui/` directory.
+const BUNDLE_LIBRARIES: &str = "lib";
+
 /// Why the window did not open: the exit status and the error to report.
 #[derive(Debug)]
 pub(crate) struct Refusal {
@@ -216,7 +225,41 @@ fn trusted_files(engine: &Path, program: &Path, waived: bool) -> Result<Helper, 
         .map_err(|e| untrusted(format!("{} cannot be read: {e}", program.display())))?;
     let helper = crate::cli::trust::Trusted::open(&engine, 0).map_err(untrusted)?;
     crate::cli::trust::Trusted::open(&program, 0).map_err(untrusted)?;
+    for file in bundle_files(&program).map_err(untrusted)? {
+        crate::cli::trust::Trusted::open(&file, 0).map_err(untrusted)?;
+    }
     Ok(Helper::Judged(helper.into_command()))
+}
+
+/// The other files of the window's bundle, given its entry `program`
+/// (`<gui>/bin/session`, every link resolved): the window's program
+/// (`<gui>/libexec/session`) and every entry of `<gui>/lib`, its loader and
+/// the libraries the loader maps. Each runs in the window, which holds the
+/// helper's pipe, so each is judged as the entry is. A window installed as
+/// one file has none of them.
+fn bundle_files(program: &Path) -> Result<Vec<PathBuf>, String> {
+    let Some(gui) = program.parent().and_then(Path::parent) else {
+        return Ok(Vec::new());
+    };
+    let mut files = Vec::new();
+    let window = gui.join(BUNDLE_PROGRAM);
+    if std::fs::symlink_metadata(&window).is_ok() {
+        files.push(window);
+    }
+    let lib = gui.join(BUNDLE_LIBRARIES);
+    match std::fs::read_dir(&lib) {
+        Ok(entries) => {
+            for entry in entries {
+                let entry =
+                    entry.map_err(|e| format!("{} cannot be listed: {e}", lib.display()))?;
+                files.push(entry.path());
+            }
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(format!("{} cannot be listed: {error}", lib.display())),
+    }
+    files.sort();
+    Ok(files)
 }
 
 /// How the helper starts: from the engine's judged open file, which the
