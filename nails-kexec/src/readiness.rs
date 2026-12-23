@@ -216,7 +216,10 @@ pub fn remedy(id: &str) -> &'static str {
         "stack-disk" | "stack-not-crypt" => {
             "mount the volume from its crypt layer on a partition or a whole disk, with nothing else between"
         }
-        "drive" | "drive-log" => {
+        "drive" => {
+            "see why the volume's NVMe drive could not be identified or opened, or did not answer, and check again"
+        }
+        "drive-log" => {
             "accept the drive's event log in the volume's settings as the text says, or use another disk"
         }
         "settings-line" => "correct the line of the volume's settings the text names",

@@ -41,7 +41,8 @@ of this changelog for that version becomes the release notes word for word, and
 
 ### Fixed
 
-- The window's advice for the `drive` and `vmd` refusals now says what they refuse.
+- The advice for the `drive` refusal, in the window and in the CLI report, and for `vmd` in the window,
+  now says what they refuse.
 - Activation still refuses when the system manager does not answer in time about the units of the
   switch (`switch-units`), and now says to try again when the computer is less busy, not to remove a
   setting.
