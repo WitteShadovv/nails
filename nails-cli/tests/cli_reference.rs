@@ -167,7 +167,7 @@ fn cli_markdown_reference_is_current() {
     check_or_regenerate("docs/cli.md", &render_markdown());
 }
 
-/// The README's `nails -h` capture, `docs/assets/screenshots/help.txt`: its
+/// The `nails -h` capture of docs/using-nails.md, `docs/assets/screenshots/help.txt`: its
 /// body (below the `---` that ends the front matter) is the short help as
 /// clap renders it. `render-terminal-svg.py --check` compares each SVG with
 /// its capture only, so without this the capture would drift from the help.

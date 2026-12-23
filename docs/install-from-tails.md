@@ -54,11 +54,12 @@ its UUID when it has none. The commands below use `/media/amnesia/data`; put in 
 
 ## 3. Download the release
 
-This page and the rest of the NAILS documentation describe NAILS 0.4.0. Until 0.4.0 is released, it
-exists only as release candidates, named `v0.4.0-rc.N` and marked *Pre-release* on the
-[Releases page](https://github.com/WitteShadovv/nails/releases); the newest one can lack changes
-the documentation already describes, which [CHANGELOG.md](../CHANGELOG.md) lists under
-*Unreleased*. Until then the release marked *Latest* is 0.2.0, the current stable release (see
+This page and the rest of the NAILS documentation describe NAILS 0.4.0, which is not released yet,
+and no 0.4.0 release candidate is published. The newest pre-release on the
+[Releases page](https://github.com/WitteShadovv/nails/releases) is 0.3.0-rc.3, which lacks the
+changes [CHANGELOG.md](../CHANGELOG.md) lists for 0.4.0-rc.1 and under *Unreleased*: among them,
+it goes back to the decoy at `deactivate` instead of powering off, and it has no write fence. Until
+then the release marked *Latest* is 0.2.0, the current stable release (see
 [SECURITY.md](../SECURITY.md#supported-versions)). It is the earlier per-directory live-overlay
 design for NixOS, which this documentation does not describe. Its own documentation, including how
 to check its provenance, is at the [v0.2.0 tag](https://github.com/WitteShadovv/nails/tree/v0.2.0);

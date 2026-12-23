@@ -320,7 +320,7 @@ mod tests {
             "{}",
             super::config_error_line(&error)
         );
-        // The README's own quick start, run without sudo: the line keeps the
+        // The quick start of docs/using-nails.md, run without sudo: the line keeps the
         // configuration it named.
         let invocation: Vec<std::ffi::OsString> = [
             "--config",

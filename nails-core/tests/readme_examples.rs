@@ -1,18 +1,23 @@
 // SPDX-FileCopyrightText: 2025-2026 WitteShadovv
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! Keeps the configuration snippets in README.md runnable.
+//! Keeps the configuration snippets in README.md and docs/using-nails.md
+//! runnable.
 //!
-//! The README's Quick start shows a `nails.toml` example. If a key is renamed
-//! or the loader is made stricter, a stale example would send operators to a
-//! configuration that no longer parses. Every ```toml``` block in the README is
-//! therefore loaded through the real, strict loader here.
+//! The README and the quick start in docs/using-nails.md show `nails.toml`
+//! examples. If a key is renamed or the loader is made stricter, a stale
+//! example would send operators to a configuration that no longer parses.
+//! Every ```toml``` block in both files is therefore loaded through the real,
+//! strict loader here.
 
 use std::io::Write;
 
 use nails_core::config::Config;
 
-const README: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../README.md");
+const DOCS: [&str; 2] = [
+    concat!(env!("CARGO_MANIFEST_DIR"), "/../README.md"),
+    concat!(env!("CARGO_MANIFEST_DIR"), "/../docs/using-nails.md"),
+];
 
 /// Extract the body of every ```toml fenced block in `markdown`.
 fn toml_blocks(markdown: &str) -> Vec<String> {
@@ -37,22 +42,24 @@ fn toml_blocks(markdown: &str) -> Vec<String> {
 
 #[test]
 fn readme_toml_examples_parse_with_the_strict_loader() {
-    let markdown =
-        std::fs::read_to_string(README).unwrap_or_else(|e| panic!("cannot read {README}: {e}"));
-    let blocks = toml_blocks(&markdown);
+    for doc in DOCS {
+        let markdown =
+            std::fs::read_to_string(doc).unwrap_or_else(|e| panic!("cannot read {doc}: {e}"));
+        let blocks = toml_blocks(&markdown);
 
-    assert!(
-        !blocks.is_empty(),
-        "README.md should show at least one nails.toml example"
-    );
+        assert!(
+            !blocks.is_empty(),
+            "{doc} should show at least one nails.toml example"
+        );
 
-    for block in blocks {
-        let mut file = tempfile::NamedTempFile::new().expect("temp file");
-        file.write_all(block.as_bytes()).expect("write example");
-        Config::load(file.path()).unwrap_or_else(|e| {
-            panic!(
-                "a README nails.toml example does not parse with the strict loader: {e}\n\n{block}"
-            )
-        });
+        for block in blocks {
+            let mut file = tempfile::NamedTempFile::new().expect("temp file");
+            file.write_all(block.as_bytes()).expect("write example");
+            Config::load(file.path()).unwrap_or_else(|e| {
+                panic!(
+                    "a nails.toml example in {doc} does not parse with the strict loader: {e}\n\n{block}"
+                )
+            });
+        }
     }
 }

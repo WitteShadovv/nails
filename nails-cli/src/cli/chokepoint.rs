@@ -153,9 +153,10 @@ mod tests {
 
     /// A panic after the command printed its envelope adds no second one: that
     /// envelope stays as it is, `ok: true` included, and the exit is 1. The
-    /// trade-off is accepted, and the README's exit codes and JSON output
-    /// section says so: a second line would break the one-envelope contract,
-    /// and the result the envelope reports was established before the panic.
+    /// trade-off is accepted, and the exit codes and JSON output section of
+    /// docs/using-nails.md says so: a second line would break the
+    /// one-envelope contract, and the result the envelope reports was
+    /// established before the panic.
     #[test]
     fn a_panic_after_the_envelope_adds_none() {
         let output = run_subprocess("after-the-envelope");
