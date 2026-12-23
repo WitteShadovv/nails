@@ -342,15 +342,14 @@ let
     );
     "boot.kernel.sysctl.forwarding" = forwarding;
     "services.resolved.enable" = config.services.resolved.enable;
-    # The text, the file itself (its source) and its place, with no other
-    # entry landing there.
+    # The file itself (its source, which a text of higher priority would
+    # replace) and its place, with no other entry landing there.
     "environment.etc.resolv.conf" = readable (
       let
         entry = config.environment.etc."resolv.conf";
         text = "nameserver 127.0.0.1\n";
       in
-      entry.text != text
-      || !entry.enable
+      !entry.enable
       || targetOf entry != "resolv.conf"
       || "${entry.source}" != "${configuration.pkgs.writeText "nails-tor-resolv.conf" text}"
       || lib.any (t: t == "resolv.conf") (

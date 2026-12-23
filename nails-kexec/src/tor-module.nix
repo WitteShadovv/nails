@@ -160,10 +160,9 @@ in
       # By source, which init-check.nix compares: the store path of the
       # file beside this one.
       "polkit-1/rules.d/00-nails-tor-network.rules".source = ./tor-polkit.rules;
-      "resolv.conf" = {
-        text = lib.mkForce resolvText;
-        source = lib.mkForce (pkgs.writeText "nails-tor-resolv.conf" resolvText);
-      };
+      # By source alone: a forced text would force the source NixOS
+      # derives from it too, and the two would clash.
+      "resolv.conf".source = lib.mkForce (pkgs.writeText "nails-tor-resolv.conf" resolvText);
       # The marker `activate` looks for in the profile it boots: a volume
       # whose settings ask for the mode boots only a system built with it.
       "nails/network-mode".text = "tor\n";
