@@ -2,8 +2,11 @@
 
 NAILS has a window, a graphical front end in `gui/nails-gui`. It is not part of
 a release yet: `nails gui` is built only with the `gui` cargo feature and is
-hidden from `nails --help`. This page says what each of its pages does, as the
-code on `next` does it. The pages for the kexec entry belong to the
+hidden from `nails --help`. This page says how it opens, what its main page on
+the decoy shows, and what its kexec pages do, as the code on `next` does it. The
+engine's own pages (Verify, Rehearsal, Discard Hidden Changes, Set Up Hidden
+Volume, Activation Options) and its pages in the engine's hidden session are
+not described here yet. The pages for the kexec entry belong to the
 [kexec preview](kexec-preview.md), which is unreleased and makes no safety
 claim.
 
@@ -25,8 +28,10 @@ holds the engine (for example `/mnt/data`). The launcher:
    on the two ends of one socket pair.
 
 The prompt comes back at once. The window and the helper start sessions of
-their own, so you can close the terminal. At the start they compare versions,
-and a window of another release is refused.
+their own, so you can close the terminal. (Enter by Restart still refuses with
+`unit` where the terminal's systemd unit could stop it halfway: start the
+launcher from a console or ssh login, or with `systemd-run --scope`.) At the
+start they compare versions, and a window of another release is refused.
 
 Where the window opens:
 
@@ -60,10 +65,11 @@ Copy).
 
 ## The main page on the decoy
 
-The main page is the engine's status and its check: **Ready** or **Not
-Ready**, with every failure and its fix, then the warnings. The passed checks
-are counted, not listed. A failure you may accept for one activation offers
-that. The main action is **Activate** when the check passed, or **Check
+The main page is the engine's status and its check: **Ready to Activate** or
+**Not Ready to Activate** (**Check Failed** when the check could not run), with
+every failure and its fix, then the warnings. The passed checks are counted,
+not listed. A failure you may accept for one activation offers that. The main
+action is **Activate…**, which asks first, when the check passed, or **Check
 Again**. After an interrupted activation the page offers **Clean Up**, and
 when the state record cannot be read it offers **Reset Record**. Both run
 `nails recover`.
@@ -116,9 +122,10 @@ once, before the first Enter by Restart.
   password only when both match. The helper gives it to the program on its
   input, never on its command line. Once the copy is asked for, the window
   forgets the password.
-- Before it takes a password, the page checks for swap on a disk. If there is
-  any, the page takes no password: swap could keep it on this computer's
-  disk. Turn the swap off and open the page again.
+- Before it takes a password, the page runs the engine's swap check. Where it
+  fails (swap on a disk, a zram backed by a disk, or hibernation set up), the
+  page takes no password: it could end up on this computer's disk. Turn that
+  off and open the page again.
 - **Copy…** asks first. Exit code 0 shows **The volume holds a copy of this
   system**; anything else shows **Not copied** with the refusals.
 
@@ -130,8 +137,8 @@ Runs `nails-kexec activate` from the volume: it checks this computer, then
 closes the volume, shuts this system down and starts the volume's system.
 
 - **Kernel release (optional)**: empty for the volume's default kernel, or a
-  release such as `6.12.30` (sent as `--kernel`). It may not contain `/` or
-  start with `-`.
+  release such as `6.12.30` (sent as `--kernel`). It must be printable
+  characters, may not contain `/`, and may not start with `-`.
 - **Check** runs every check up to the program's question and stops there.
   Like the command, it mutes this system's crash stores, stops a crash
   reporter (abrt) where one runs, and refreshes crypt layers that open by
@@ -250,8 +257,9 @@ number is below that of `nails-root`.
 
 A line that says the power-off did not happen, or that the running kernel may
 hold the volume's keys, is marked **Switch off**: hold the power button until
-the computer is off. For `init`, whose lines carry Nix's own output, only a
-refusal with a known identifier counts as one; every other line is a note.
+the computer is off. For `init` and `init --clone`, whose lines carry the
+builders' own output, only a refusal with a known identifier counts as one;
+every other line is a note.
 
 A run with no readable refusal that still ended with a code other than 0 shows
 as refused, with its code (or that a signal ended it).
@@ -374,11 +382,12 @@ detail. This is what the window tells you for each one:
 
 A volume's system that `nails-kexec` installed or copied shows a marker, so you
 can tell at a glance that you are in it: a striped image in one dark colour on
-the desktop and the lock screen, a small tile of it as the login screen's logo,
-and the desktop's accent colour to match. The marker holds no words, only a
-colour. It is written into the volume's system only, never onto the decoy, and
-its settings are locked so a wallpaper change cannot remove it. If you do not
-see your colour, you are not in the volume's system.
+the desktop and the lock screen, the desktop's accent colour to match, and on
+GNOME a small tile of it as the login screen's logo. The marker holds no words,
+only a colour. It is written into the volume's system only, never onto the
+decoy, and its settings are locked so a wallpaper change cannot remove it. It
+is a reminder, not a proof: anyone can give the decoy a wallpaper of the same
+colour.
 
 - **Installed NixOS system** (`init`): where dconf is on (GNOME). Choose the
   colour with the NixOS option `desktop.colour`: `teal` (the default), `green`,

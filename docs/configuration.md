@@ -1041,7 +1041,7 @@ read stops it with `settings-unreadable`.
 |---|---|
 | `accept-drive-log <serial>` | The NVMe drive with that serial number may keep its persistent event log. Without it, such a drive stops the entry (`drive-log`). One line per drive. |
 | `accept-visible-header` | Enter a volume whose partition or disk starts with a LUKS or BitLocker header, which shows anyone who reads the disk that an encrypted volume is there. Without it, such a volume stops the entry (`visible-header`). |
-| `network tor` | The volume's system sends every connection through a local Tor, behind its packet filter. `nails-kexec init` builds the system with it, so run `init` again after you add it; `activate` stops a system built without it (`network-mode`). Read [The Tor mode](kexec-preview.md#the-tor-mode) first: the mode has its own risks. |
+| `network tor` | The volume's system sends every connection through a local Tor, behind its packet filter. `nails-kexec init` builds the system with it, so run `init` again after you add it; `activate` stops a system built without it (`network-mode`). Only a NixOS system that `init` builds has the mode: with a copied system (`init --clone`), `activate` stops on the line. Read [The Tor mode](kexec-preview.md#the-tor-mode) first: the mode has its own risks. |
 
 A NixOS configuration that `init` installs has one more option of the preview's
 own, `desktop.colour`: the colour of the [session marker](gui.md#the-session-marker)
