@@ -735,14 +735,23 @@ fn set_passwords(
 /// [`MARKERS`] there. A directory on the way to one that is an idle
 /// automount point refuses, unmounted ([`way_in`]).
 pub fn check_idle(root: &Path) -> Result<(), Refusal> {
+    check_idle_by(root, || nails_sys::noatime::quiet_copy(root))
+}
+
+/// [`check_idle`], with `quiet` giving the copy of the mounts at `root`
+/// that a lock behind a link is opened through ([`open_lock`]).
+fn check_idle_by(
+    root: &Path,
+    quiet: impl Fn() -> Option<rustix::fd::OwnedFd>,
+) -> Result<(), Refusal> {
     let at = |path: &str| root.join(path.trim_start_matches('/'));
     let mut locks = Vec::new();
     for (path, text) in LOCKS {
         if way_in(root, path)? {
-            locks.push((at(path), text));
+            locks.push((path.trim_start_matches('/'), text));
         }
     }
-    check_idle_in(&locks)?;
+    check_idle_in(root, &locks, quiet)?;
     for (path, text) in MARKERS {
         if !way_in(root, path)? {
             continue;
@@ -790,27 +799,66 @@ fn way_in_by(
     Ok(true)
 }
 
-/// Refuse unless no file of `paths` is locked by another open file, saying
-/// the text paired with a held one: each is opened read-only (without
-/// changing its access time) and the kernel asked. A missing file is no
-/// lock; any other error refuses.
-fn check_idle_in(paths: &[(PathBuf, &str)]) -> Result<(), Refusal> {
-    use rustix::fs::{Mode, OFlags};
-    for (path, busy) in paths {
-        let flags = OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
-        let opened = nails_sys::noatime::with_noatime(|extra| {
-            rustix::fs::open(path, flags | extra, Mode::empty())
-        });
-        let fd = match opened {
-            Ok(fd) => fd,
-            Err(rustix::io::Errno::NOENT) => continue,
-            Err(e) => return Err(refused("clone-busy")(e.into())),
+/// Refuse unless no file of `paths` (each below `root`) is locked by
+/// another open file, saying the text paired with a held one: each is
+/// opened read-only without changing an access time ([`open_lock`]) and the
+/// kernel asked. A missing file is no lock; any other error refuses.
+fn check_idle_in(
+    root: &Path,
+    paths: &[(&str, &str)],
+    quiet: impl Fn() -> Option<rustix::fd::OwnedFd>,
+) -> Result<(), Refusal> {
+    for (rel, busy) in paths {
+        let fd = match open_lock(root, rel, &quiet) {
+            Ok(Some(fd)) => fd,
+            Ok(None) => continue,
+            Err(e) => return Err(refused("clone-busy")(e)),
         };
         if lock_held(&fd).map_err(refused("clone-busy"))? {
             return Err(Refusal::new("clone-busy", *busy));
         }
     }
     Ok(())
+}
+
+/// The file `rel` below `root`, open read-only with `O_NOATIME`, `None`
+/// where it does not exist. No link on the way is followed: following one
+/// stamps that link's access time, and Fedora's `/var/lib/rpm` is a link to
+/// `/usr/lib/sysimage/rpm`. A path with a link on the way is opened again
+/// through `quiet`'s copy of the mounts at `root`, every one `noatime`
+/// ([`nails_sys::noatime::quiet_copy`]), where following it stamps
+/// nothing, and refused where there is no such copy. The file itself is
+/// never followed: a lock file that is a link refuses.
+fn open_lock(
+    root: &Path,
+    rel: &str,
+    quiet: &impl Fn() -> Option<rustix::fd::OwnedFd>,
+) -> io::Result<Option<rustix::fd::OwnedFd>> {
+    use rustix::fs::{Mode, OFlags, ResolveFlags};
+    let flags = OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+    let at = |dir: &rustix::fd::OwnedFd, how: ResolveFlags| {
+        nails_sys::noatime::with_noatime(|extra| {
+            rustix::fs::openat2(dir, rel, flags | extra, Mode::empty(), how)
+        })
+    };
+    let top = OFlags::PATH | OFlags::DIRECTORY | OFlags::CLOEXEC;
+    let dir = rustix::fs::open(root, top, Mode::empty())?;
+    let opened = match at(&dir, ResolveFlags::NO_SYMLINKS | ResolveFlags::NO_MAGICLINKS) {
+        Err(rustix::io::Errno::LOOP) => {
+            let view = quiet().ok_or_else(|| {
+                io::Error::other(format!(
+                    "/{rel} lies behind a link, which cannot be followed without changing its access time"
+                ))
+            })?;
+            at(&view, ResolveFlags::IN_ROOT | ResolveFlags::NO_MAGICLINKS)
+        }
+        other => other,
+    };
+    match opened {
+        Ok(fd) => Ok(Some(fd)),
+        Err(rustix::io::Errno::NOENT) => Ok(None),
+        Err(e) => Err(e.into()),
+    }
 }
 
 /// Whether another open file holds a lock on the file open as `fd`: an
@@ -877,6 +925,10 @@ fn init_by(
     crate::init_nixos::crypt_only(volume.dev)?;
     let root = volume.root.clone();
     check_empty(&root)?;
+    // Before anything is copied or asked: the clone never replaces the
+    // engine, or anything else, at the volume's `nails` (init-link-taken).
+    let top = crate::volume_files::Top::open(&root).map_err(refused("init-install"))?;
+    crate::init_nixos::link_slot(&top)?;
     // A disk swap could take the pages that hold the new password (here and
     // in chpasswd): refused as activate refuses it, before anything is written.
     crate::checks::swap_on(&nails_core::RealFilesystem)?;
@@ -999,25 +1051,74 @@ fn for_clone(refusal: Refusal) -> Refusal {
     Refusal::new("clone-password", refusal.text)
 }
 
-/// This program, `nails-init` (bytes `init`) and the hook into the copy.
+/// This program, `nails-init` (bytes `init`) and the hook into the copy,
+/// each root's.
 fn install(root: &Path, origin: &Path, init: &[u8]) -> Result<(), Refusal> {
+    install_as(root, origin, init, (0, 0))
+}
+
+/// [`install`] with `owner` (`(uid, gid)`) in root's place, which a test
+/// without root can give.
+///
+/// The directories it writes into (`usr/local`, `usr/local/sbin` and the
+/// hook's) are made `owner`'s with mode 0755 whatever they were, a
+/// `--with /usr/local` copied from an account's own directory included:
+/// another account that may write one could replace the programs root runs
+/// at the next `activate`, or add a hook systemd-shutdown runs. Every
+/// directory above them, the copy's root included, is refused unless it is
+/// `owner`'s and neither its group nor others may write it, since its owner
+/// could move the whole way aside. Nothing is written before both.
+fn install_as(
+    root: &Path,
+    origin: &Path,
+    init: &[u8],
+    (uid, gid): (u32, u32),
+) -> Result<(), Refusal> {
     let write = refused("init-install");
     let program = std::fs::read(origin).map_err(&write)?;
     let copy = InRoot::open(root).map_err(&write)?;
-    // Root's own modes whatever the caller's umask: a directory others may
-    // write would let them replace the hook or add one systemd-shutdown runs.
     let hooks =
         kernel::FHS_HOOK.trim_start_matches('/').rsplit_once('/').map_or("", |(dir, _)| dir);
-    for dir in ["usr/local", crate::init_nixos::SBIN, hooks] {
+    let ours = ["usr/local", crate::init_nixos::SBIN, hooks];
+    let mut above = vec![String::new()];
+    for dir in ours {
+        let parts: Vec<&str> = dir.split('/').collect();
+        above.extend((1..parts.len()).filter_map(|n| parts.get(..n)).map(|way| way.join("/")));
+    }
+    above.sort();
+    above.dedup();
+    for rel in above.iter().filter(|rel| !ours.contains(&rel.as_str())) {
+        let stat =
+            rustix::fs::fstat(copy.dir(rel).map_err(&write)?).map_err(|e| write(e.into()))?;
+        if stat.st_uid != uid || stat.st_mode & 0o022 != 0 {
+            let shown = format!("/{rel}");
+            return Err(Refusal::new(
+                "init-install",
+                format!(
+                    "{shown} in the copy belongs to another account or others may write it, \
+                     so they could replace the programs root runs from below it: make it \
+                     root's with mode 0755 (chown root:root, chmod 0755) on this system, or \
+                     on the volume's top for /, then empty the volume and run init --clone again"
+                ),
+            ));
+        }
+    }
+    // Root's own owner and modes whatever the copy held and the caller's umask.
+    for dir in ours {
         let fd = copy.dir(dir).map_err(&write)?;
+        std::os::unix::fs::fchown(&fd, Some(uid), Some(gid)).map_err(&write)?;
         rustix::fs::fchmod(&fd, rustix::fs::Mode::from_raw_mode(0o755))
             .map_err(|e| write(e.into()))?;
     }
     let sbin = crate::init_nixos::SBIN;
-    copy.write(&[sbin, "nails-kexec"].join("/"), &program, 0o755, false).map_err(&write)?;
-    copy.write(&[sbin, "nails-init"].join("/"), init, 0o755, false).map_err(&write)?;
-    copy.write(kernel::FHS_HOOK.trim_start_matches('/'), init, 0o755, false).map_err(&write)?;
-    copy.link("nails", "usr/local/sbin/nails-kexec").map_err(&write)
+    let owner = (uid, gid);
+    copy.write_owned(&[sbin, "nails-kexec"].join("/"), &program, 0o755, owner).map_err(&write)?;
+    copy.write_owned(&[sbin, "nails-init"].join("/"), init, 0o755, owner).map_err(&write)?;
+    let hook = kernel::FHS_HOOK.trim_start_matches('/');
+    copy.write_owned(hook, init, 0o755, owner).map_err(&write)?;
+    // symlink(2) alone, never over a name that is there (init-link-taken).
+    let top = crate::volume_files::Top::open(root).map_err(&write)?;
+    crate::init_nixos::put_nails_link(&top)
 }
 
 /// What `activate` will ask of the copy, its kernel's lockdown module
