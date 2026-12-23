@@ -453,23 +453,76 @@ fn gone(e: &io::Error) -> bool {
     matches!(e.raw_os_error(), Some(libc::ENOENT | libc::ESRCH))
 }
 
-/// Whether reading the mount table in `dir` (`/proc/<pid>`) failed because
-/// the process ended: gone, or `EINVAL` from a process that is exiting (the
-/// kernel has dropped its namespaces) or a zombie. `EINVAL` from a process
-/// that still runs is no such end and stays a refusal.
-fn mounts_gone(e: &io::Error, dir: &Path) -> bool {
-    if gone(e) {
-        return true;
-    }
-    if e.raw_os_error() != Some(libc::EINVAL) {
-        return false;
-    }
+/// Whether the `stat` in `dir` shows an ended task (zombie or dead); `None`
+/// where that `stat` is gone.
+fn ended(dir: &Path) -> io::Result<Option<bool>> {
     match std::fs::read_to_string(dir.join("stat")) {
-        Err(e) => gone(&e),
-        Ok(stat) => stat
-            .rsplit_once(')')
-            .and_then(|(_, rest)| rest.trim_start().chars().next())
-            .is_some_and(|state| matches!(state, 'Z' | 'X' | 'x')),
+        Err(e) if gone(&e) => Ok(None),
+        Err(e) => Err(e),
+        Ok(stat) => Ok(Some(
+            stat.rsplit_once(')')
+                .and_then(|(_, rest)| rest.trim_start().chars().next())
+                .is_some_and(|state| matches!(state, 'Z' | 'X' | 'x')),
+        )),
+    }
+}
+
+/// What an `EINVAL` from the mount table of the process in `dir`
+/// (`/proc/<pid>`) means.
+#[derive(Debug, PartialEq, Eq)]
+enum Ending {
+    /// The process ended: every task of it is a zombie, dead or gone.
+    Gone,
+    /// The leader ended but this task of it still runs and holds the
+    /// mounts: its own mount table is read instead.
+    Task(PathBuf),
+    /// The leader still runs: the `EINVAL` is no end, and stays a refusal.
+    Live,
+}
+
+/// Why the mount table of the process in `dir` failed with `EINVAL`: an
+/// exiting process has dropped its namespaces, and so has a leader that
+/// ended (`pthread_exit`) while other threads of it run on.
+fn ending(dir: &Path) -> io::Result<Ending> {
+    match ended(dir)? {
+        None => return Ok(Ending::Gone),
+        Some(false) => return Ok(Ending::Live),
+        Some(true) => {}
+    }
+    let tasks = match std::fs::read_dir(dir.join("task")) {
+        Err(e) if gone(&e) => return Ok(Ending::Gone),
+        tasks => tasks?,
+    };
+    for task in tasks {
+        let task = task?.path();
+        if ended(&task)? == Some(false) {
+            return Ok(Ending::Task(task));
+        }
+    }
+    Ok(Ending::Gone)
+}
+
+/// The mount table of the process in `dir` (`/proc/<pid>`), read with
+/// `read`; `None` when the process ended. On `EINVAL` from a leader that
+/// ended while a thread of it runs, that thread's table.
+fn table(
+    dir: &Path,
+    read: impl Fn(&Path) -> io::Result<Vec<MountEntry>>,
+) -> Result<Option<Vec<MountEntry>>, Refusal> {
+    let at = dir.join("mountinfo");
+    match read(&at) {
+        Err(e) if gone(&e) => Ok(None),
+        Err(e) if e.raw_os_error() == Some(libc::EINVAL) => {
+            match ending(dir).map_err(unreadable(dir.join("task").display()))? {
+                Ending::Gone => Ok(None),
+                Ending::Live => Err(unreadable(at.display())(e)),
+                Ending::Task(task) => {
+                    let at = task.join("mountinfo");
+                    read(&at).map(Some).map_err(unreadable(at.display()))
+                }
+            }
+        }
+        entries => entries.map(Some).map_err(unreadable(at.display())),
     }
 }
 
@@ -522,10 +575,9 @@ fn process(
     }
     let mut process = Process { pid, name, cmdline, fds, mounts: BTreeMap::new() };
     if wanted(&process) {
-        let at = dir.join("mountinfo");
-        match mountinfo::read_mountinfo_at(&at) {
-            Err(e) if mounts_gone(&e, &dir) => return Ok(None),
-            entries => process.mounts = mounts(&entries.map_err(unreadable(at.display()))?),
+        match table(&dir, mountinfo::read_mountinfo_at)? {
+            None => return Ok(None),
+            Some(entries) => process.mounts = mounts(&entries),
         }
     }
     Ok(Some(process))
