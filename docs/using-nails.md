@@ -4,7 +4,7 @@ This page is the reference for the engine, `nails`, as it is on `next`
 (0.4.0, not released yet): what it needs, how to install it, the quick start,
 what each step does, the safety notes and the commands. The
 [README](../README.md) is the short version. The kexec entry, an unreleased
-preview, has its own guide: [kexec-setup.md](kexec-setup.md).
+preview, has its own guide: [kexec-install.md](kexec-install.md).
 
 **Contents:** [Requirements](#requirements) · [Installation](#installation) ·
 [Quick start](#quick-start) · [The session lifecycle](#the-session-lifecycle) ·
@@ -544,9 +544,29 @@ The binary lives on the hidden volume, so every invocation uses its full path.
 | `discard <PATH>` | decoy | Delete a path's hidden copy from the hidden root's upper |
 | `config path\|show\|validate` | either | Locate, inspect or check the configuration file |
 | `completions <SHELL>` | either | Print a shell completion script |
+| `gui` | hidden session | Open the window (preview, built only with the `gui` feature; see [gui.md](gui.md)) |
 
 The full reference, generated from the code, is [cli.md](cli.md) (also
 shipped as the `nails.1` man page).
+
+The unreleased kexec preview (design A, see
+[kexec-preview.md](kexec-preview.md)) is a program of its own,
+`nails-kexec`, run from the volume as `sudo <volume>/nails-kexec <verb>`:
+
+| Command | Where | Purpose |
+|---|---|---|
+| `init <flake directory>#<configuration>` | decoy | Install a NixOS configuration's system onto the volume |
+| `init --clone [--with <directory>]...` | decoy | Copy this Debian, Ubuntu, Fedora or Arch system onto the volume |
+| `check` | decoy | Report whether `activate` would go on, without entering |
+| `activate [--kernel <release>]` | decoy | Close the volume, shut down and start the volume's system |
+| `activate --cancel` | decoy | Unload a kernel an earlier entry left loaded and power off |
+| `status` | either | The last entry and whether a kernel is loaded |
+| `deactivate` | session | Power off through the orderly shutdown |
+| `emergency` | session | Power off at once |
+| `media` | session | List the disks and whether each is open to the session |
+| `unfence <major>:<minor>:<diskseq>` | session | Open a disk plugged in during the session. Under repair: [do not use it yet](kexec-preview.md#removable-media-in-a-session) |
+
+[cli.md](cli.md#nails-kexec-preview) has every verb.
 
 ### `nails -h`
 
