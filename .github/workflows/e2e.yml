@@ -86,6 +86,12 @@ on:
           as a release run does
         type: boolean
         default: true
+      media:
+        description: >-
+          Run only the media test media-readme-demo and upload its
+          screenshots (the README's animation); no other test runs
+        type: boolean
+        default: false
   workflow_call:
     inputs:
       mode:
@@ -166,6 +172,7 @@ jobs:
           MAX_SHARDS_INPUT: ${{ inputs.max-shards }}
           TESTS_INPUT: ${{ inputs.tests }}
           CACHE_INPUT: ${{ inputs.cache }}
+          MEDIA_INPUT: ${{ inputs.media }}
           FULL_LABEL: ${{ contains(github.event.pull_request.labels.*.name, 'full-e2e') }}
           PUSH_BEFORE: ${{ github.event.before }}
           MERGE_GROUP_BASE: ${{ github.event.merge_group.base_sha }}
@@ -197,6 +204,12 @@ jobs:
           esac
           if [ -z "$base" ] || ! git rev-parse -q --verify "$base^{commit}" > /dev/null; then
             base=
+          fi
+
+          # A media run boots its one test in the media job instead.
+          if [ "${MEDIA_INPUT:-false}" = true ]; then
+            echo "Media run: the media job runs media-readme-demo alone."
+            mode=skip
           fi
 
           if [ -z "$MODE_INPUT" ] && { [ "$EVENT_NAME" = pull_request ] || [ "$EVENT_NAME" = merge_group ] || [ "$EVENT_NAME" = push ]; }; then
@@ -452,6 +465,46 @@ jobs:
           name: e2e-logs-shard-${{ matrix.index }}
           path: ${{ runner.temp }}/e2e-logs/
           if-no-files-found: ignore
+          retention-days: 14
+
+  # The README's animation: on demand only, the media test media-readme-demo
+  # (nix/e2e-tests/tests/media/), whose screenshots are its deliverable. Its
+  # driver runs outside the Nix sandbox, as in execute mode, so its output
+  # directory is kept and uploaded; docs/media/README.md says how the frames
+  # become the animation.
+  media:
+    name: Media
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.media }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      # install-nix-action (inside setup-nix) opens /dev/kvm to the runner
+      # user on hosted runners.
+      - name: Set up Nix
+        uses: ./.github/actions/setup-nix
+        with:
+          cache: true
+
+      - name: Run media-readme-demo
+        run: |
+          set -euo pipefail
+          nix build -L .#legacyPackages.x86_64-linux.e2e.media-readme-demo.driver -o "$RUNNER_TEMP/demo-driver"
+          mkdir -p "$RUNNER_TEMP/media-out" "$RUNNER_TEMP/media-tmp"
+          TMPDIR="$RUNNER_TEMP/media-tmp" "$RUNNER_TEMP/demo-driver/bin/nixos-test-driver" \
+            --output_directory "$RUNNER_TEMP/media-out"
+
+      - name: Upload the screenshots
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: media-readme-demo
+          path: ${{ runner.temp }}/media-out/*.png
+          if-no-files-found: error
           retention-days: 14
 
   # Informational: timing thresholds on shared runners are noisy, so a red

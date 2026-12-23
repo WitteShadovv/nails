@@ -189,6 +189,7 @@ Use only:
 - `state`
 - `contract`
 - `research` (design-decision spikes under `tests/research/`: in no other group and not in `all`; see [Research spikes](#research-spikes-testsresearch))
+- `media` (the README's screenshots, under `tests/media/`: in no other group and not in `all`, on demand only; see [Media tests](#media-tests-testsmedia))
 - `soak` (hours-long endurance tests under `tests/soak/`: in no other group and not in `all`; see [Soak tests](#soak-tests-testssoak))
 
 ## Running tests
@@ -610,6 +611,23 @@ on the `CI red: Soak` issue.
   is the first soft-reboot of its boot: the re-entry hang within one boot,
   which only paired, repeated activations under parallel-VM host load ever
   exposed, can no longer happen through NAILS.
+
+## Media tests (`tests/media/`)
+
+A test whose deliverable is the README's screenshots lives under
+`tests/media/` and carries the `media` tag; `default.nix` asserts that the two
+go together. Like a soak test it builds like any test
+(`nix build .#legacyPackages.x86_64-linux.e2e.<name> -L`, or the whole
+`e2e.media` link farm) but is not a leaf test: it is in no tag group, not in
+`ci` or `all`, not in the shards or `--affected`, not a runner target, and
+needs no entry in `shard-durations.json`. It runs on demand only: a dispatch of
+the E2E workflow with the `media` input runs it alone in the Media job and
+uploads its screenshots. It still asserts every step it shows.
+
+- `media-readme-demo`: one session on a graphical decoy, typed in its
+  terminal (`check`, `activate`, `status`, the window, `deactivate`), with a
+  screenshot at each step; [docs/media/README.md](../../docs/media/README.md)
+  turns them into the README's animation.
 
 ## Research spikes (`tests/research/`)
 

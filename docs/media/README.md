@@ -5,13 +5,13 @@ mockup.
 
 | File | What it is | Made by |
 |---|---|---|
-| `demo.gif` | Not made yet. Seven screenshots of one session in a NixOS test VM, shown in turn | the `session-readme-demo` VM test, then `ffmpeg` |
+| `demo.gif` | Not made yet. Seven screenshots of one session in a NixOS test VM, shown in turn | the `media-readme-demo` VM test, then `ffmpeg` |
 | `window.png` | Three pages of the window side by side | the window's golden-image test, then ImageMagick |
 
 ## `demo.gif`
 
-The `session-readme-demo` VM test
-(`nix/e2e-tests/tests/session/session-readme-demo.nix`) boots the graphical
+The `media-readme-demo` VM test
+(`nix/e2e-tests/tests/media/media-readme-demo.nix`) boots the graphical
 test VM (lightdm, icewm, a terminal), types the README's commands into the
 terminal and takes a screenshot at each step with QEMU's screen dump. The test
 asserts each step, so a frame cannot show a step that did not happen: the
@@ -20,12 +20,15 @@ hidden root after `activate`, `place` hidden in `status`, the power-off after
 set up off screen, and `activate` runs with `--overlay-only`, which leaves out
 the hidden NixOS build to keep the run short.
 
-Run it and keep the screenshots. It needs KVM: under QEMU's emulation the
-graphical VM is so slow that `systemctl show` of every loaded unit overruns
-the 30 seconds the `switch-units` check gives it, and activation refuses.
+It is a media test: it runs on demand only, never in CI's groups. On GitHub,
+dispatch the E2E workflow with the `media` input; its Media job runs the test
+alone and uploads the screenshots as the `media-readme-demo` artifact. Locally,
+with KVM (under QEMU's emulation the graphical VM is so slow that `systemctl
+show` of every loaded unit overruns the 30 seconds the `switch-units` check
+gives it, and activation refuses):
 
 ```bash
-nix build -L .#legacyPackages.x86_64-linux.e2e.session-readme-demo.driver -o demo-driver
+nix build -L .#legacyPackages.x86_64-linux.e2e.media-readme-demo.driver -o demo-driver
 mkdir demo-out
 ./demo-driver/bin/nixos-test-driver --output_directory "$PWD/demo-out"
 ```

@@ -81,6 +81,13 @@ let
   soakTag = "soak";
   soakDir = toString testsRoot + "/soak/";
 
+  # Media tests (tests/media/, tag `media`) make the README's screenshots: the
+  # same kind of non-leaf target, out of `all`, the tag groups, the CI shards
+  # and `--affected`. They run on demand only (the E2E workflow's `media`
+  # input), and their deliverable is the screenshots, not a verdict alone.
+  mediaTag = "media";
+  mediaDir = toString testsRoot + "/media/";
+
   rawSpecPairs = map (path: {
     inherit path;
     spec = import path { inherit self pkgs nixpkgs; };
@@ -90,6 +97,7 @@ let
 
   isResearch = spec: lib.elem researchTag (spec.meta.tags or [ ]);
   isSoak = spec: lib.elem soakTag (spec.meta.tags or [ ]);
+  isMedia = spec: lib.elem mediaTag (spec.meta.tags or [ ]);
 
   _assertResearchLayout = lib.all (
     pair:
@@ -108,6 +116,15 @@ let
     lib.assertMsg (
       inSoakDir == isSoak pair.spec
     ) "E2E test ${pair.spec.name}: the `${soakTag}` tag and the tests/soak/ directory must go together"
+  ) rawSpecPairs;
+
+  _assertMediaLayout = lib.all (
+    pair:
+    let
+      inMediaDir = lib.hasPrefix mediaDir (toString pair.path);
+    in
+    lib.assertMsg (inMediaDir == isMedia pair.spec)
+      "E2E test ${pair.spec.name}: the `${mediaTag}` tag and the tests/media/ directory must go together"
   ) rawSpecPairs;
 
   _assertUniqueNames =
@@ -258,9 +275,10 @@ let
     ) rawSpecs
   );
 
-  leafSpecs = lib.filter (spec: !isResearch spec && !isSoak spec) rawSpecs;
+  leafSpecs = lib.filter (spec: !isResearch spec && !isSoak spec && !isMedia spec) rawSpecs;
   researchNames = map (spec: spec.name) (lib.filter isResearch rawSpecs);
   soakNames = map (spec: spec.name) (lib.filter isSoak rawSpecs);
+  mediaNames = map (spec: spec.name) (lib.filter isMedia rawSpecs);
 
   metadata = builtins.listToAttrs (
     map (
@@ -272,7 +290,7 @@ let
     ) leafSpecs
   );
 
-  testNames = builtins.attrNames (removeAttrs tests (researchNames ++ soakNames));
+  testNames = builtins.attrNames (removeAttrs tests (researchNames ++ soakNames ++ mediaNames));
 
   linkFarmForNames =
     groupName: names:
@@ -333,6 +351,7 @@ let
   groups = lib.mapAttrs linkFarmForNames groupMembers // {
     ${researchTag} = linkFarmForNames researchTag researchNames;
     ${soakTag} = linkFarmForNames soakTag soakNames;
+    ${mediaTag} = linkFarmForNames mediaTag mediaNames;
   };
 
   # Tests and groups share one attribute set, and the runner resolves a name
@@ -347,19 +366,22 @@ in
 builtins.seq _assertUniqueNames (
   builtins.seq _assertResearchLayout (
     builtins.seq _assertSoakLayout (
-      builtins.seq _assertAliases (
-        builtins.seq _assertNoShadowedGroups (
-          tests
-          // aliasTests
-          // groups
-          // {
-            _groups = groupMembers;
-            _meta = metadata;
-            _testNames = testNames;
-            _aliases = aliases;
-            _researchTargets = researchNames ++ [ researchTag ];
-            _soakTargets = soakNames ++ [ soakTag ];
-          }
+      builtins.seq _assertMediaLayout (
+        builtins.seq _assertAliases (
+          builtins.seq _assertNoShadowedGroups (
+            tests
+            // aliasTests
+            // groups
+            // {
+              _groups = groupMembers;
+              _meta = metadata;
+              _testNames = testNames;
+              _aliases = aliases;
+              _researchTargets = researchNames ++ [ researchTag ];
+              _soakTargets = soakNames ++ [ soakTag ];
+              _mediaTargets = mediaNames ++ [ mediaTag ];
+            }
+          )
         )
       )
     )
