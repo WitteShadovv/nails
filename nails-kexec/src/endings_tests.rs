@@ -17,6 +17,7 @@ impl Power for Fake {
         self.0.lock().expect("the acts").push("power-off");
         io::Error::other("fake")
     }
+    fn clear_alarm(&self) {}
 }
 
 /// Batches of what the devices show, then an error once they run out.
@@ -243,13 +244,31 @@ fn the_mask_struct_is_the_kernels() {
     assert_eq!(rustix::ioctl::opcode::write::<InputMask>(b'E', 0x93) & 0xffff, 0x4593);
 }
 
+/// A stand-in for sysfs that says the device `name` has the key bitmap
+/// `key` and the switch bitmap `sw`, as the kernel prints them.
+fn sys(devices: &mut Devices, root: &Path, name: &str, key: &str, sw: &str) {
+    let caps = root.join(name).join("device/capabilities");
+    std::fs::create_dir_all(&caps).expect("mkdir");
+    std::fs::write(caps.join("key"), format!("{key}\n")).expect("write");
+    std::fs::write(caps.join("sw"), format!("{sw}\n")).expect("write");
+    devices.sys = root.to_path_buf();
+}
+
+/// Whether `devices` left the device `name` out.
+fn passed(devices: &Devices, name: &str) -> bool {
+    devices.passed.iter().any(|(n, _)| n == std::ffi::OsStr::new(name))
+}
+
 /// A directory that holds no event device: nothing is opened, and a later
-/// device that cannot be read (a file named like one) is left out.
+/// device that cannot be read (a file named like one) and that has neither
+/// the chord's keys nor a lid is left out.
 #[test]
 fn devices_read_the_directory_and_leave_out_what_is_no_device() {
-    let dir = tempfile::tempdir().expect("a directory");
+    let (dir, sysfs) =
+        (tempfile::tempdir().expect("a directory"), tempfile::tempdir().expect("sys"));
     std::fs::write(dir.path().join("mice"), b"").expect("write");
     let mut devices = Devices::new(dir.path());
+    sys(&mut devices, sysfs.path(), "event0", "0", "0");
     assert_eq!(devices.next().expect("an empty read"), []);
     std::fs::write(dir.path().join("event0"), b"").expect("write");
     devices.scanned = None;
@@ -266,6 +285,7 @@ fn devices_wait_for_a_directory_that_is_not_there_yet() {
     let dir = tempfile::tempdir().expect("a directory");
     let input = dir.path().join("input");
     let mut devices = Devices::new(&input);
+    sys(&mut devices, &dir.path().join("sys"), "event0", "0", "0");
     for _ in 0..2 {
         devices.scanned = None;
         assert_eq!(devices.next().expect("no directory is no device"), []);
@@ -274,7 +294,7 @@ fn devices_wait_for_a_directory_that_is_not_there_yet() {
     std::fs::write(input.join("event0"), b"").expect("write");
     devices.scanned = None;
     assert_eq!(devices.next().expect("read"), []);
-    assert!(devices.passed.contains(std::ffi::OsStr::new("event0")), "read once it appears");
+    assert!(passed(&devices, "event0"), "read once it appears");
 }
 
 #[test]
@@ -322,17 +342,193 @@ fn a_power_button_at_the_start_ends_nothing() {
     assert_eq!(script.calls, 4, "the power-off comes at the second chord");
 }
 
-/// A device that cannot be readied (here a file, whose ioctl fails) is left
-/// out and not fatal; the listener goes on.
+/// A device that cannot be readied (here a file, whose ioctl fails) and that
+/// the kernel says has neither the chord's keys nor a lid (an ACPI button, a
+/// touchpad) is left out and not fatal; the listener goes on.
 #[test]
-fn a_device_that_cannot_be_read_is_left_out() {
-    let dir = tempfile::tempdir().expect("a directory");
+fn a_device_that_cannot_be_read_and_ends_nothing_is_left_out() {
+    let (dir, sysfs) =
+        (tempfile::tempdir().expect("a directory"), tempfile::tempdir().expect("sys"));
     std::fs::write(dir.path().join("event0"), b"").expect("write");
     let mut devices = Devices::new(dir.path());
+    // A power button's keys (KEY_POWER, 116) and a tablet-mode switch (1).
+    sys(&mut devices, sysfs.path(), "event0", "10000000000000 0", "2");
     assert_eq!(devices.next().expect("left out, not fatal"), []);
-    assert!(devices.passed.contains(std::ffi::OsStr::new("event0")));
+    assert!(passed(&devices, "event0"));
     devices.scanned = None;
     assert_eq!(devices.next().expect("not tried again"), []);
+}
+
+/// The listener fails closed on the real devices: a keyboard (Backspace in
+/// its key bitmap) or a lid that cannot be read, and a device whose sysfs
+/// entry cannot be read, power the machine off, through the real `Devices`
+/// and `listen`.
+#[test]
+fn a_keyboard_or_a_lid_that_cannot_be_read_powers_off() {
+    // A keyboard's bitmap as the kernel prints it, Backspace (14) set.
+    let keyboard = "1000000000007 ff9f207ac14057ff febeffdfffefffff fffffffffffffffe";
+    for (key, sw) in [(keyboard, "0"), ("0", "1"), ("", "")] {
+        let (dir, sysfs) =
+            (tempfile::tempdir().expect("a directory"), tempfile::tempdir().expect("sys"));
+        std::fs::write(dir.path().join("event3"), b"").expect("write");
+        let mut devices = Devices::new(dir.path());
+        if key.is_empty() {
+            devices.sys = sysfs.path().to_path_buf();
+        } else {
+            sys(&mut devices, sysfs.path(), "event3", key, sw);
+        }
+        let error = devices.next().expect_err("a device that ends something");
+        assert!(error.to_string().contains("event3"), "{error}");
+        let fake = Fake::default();
+        let mut devices = Devices { scanned: None, ..devices };
+        listen(&mut devices, &fake);
+        assert_eq!(*fake.0.lock().expect("the acts"), ["sync", "power-off"], "{key:?} {sw:?}");
+    }
+}
+
+/// A device whose node went away before its sysfs entry was read is no
+/// error: it went, as a device unplugged during its open does.
+#[test]
+fn a_device_gone_before_its_sysfs_entry_is_read_is_no_error() {
+    let (dir, sysfs) =
+        (tempfile::tempdir().expect("a directory"), tempfile::tempdir().expect("sys"));
+    let mut devices = Devices::new(dir.path());
+    devices.sys = sysfs.path().to_path_buf();
+    assert_eq!(devices.ends_something(std::ffi::OsStr::new("event9")), None);
+    std::fs::write(dir.path().join("event9"), b"").expect("write");
+    assert_eq!(devices.ends_something(std::ffi::OsStr::new("event9")), Some(true));
+}
+
+/// A device left out is not tried again while its node stays: even when
+/// the kernel's word about it changes, it is not opened a second time.
+#[test]
+fn a_left_out_device_is_not_tried_again() {
+    let (dir, sysfs) =
+        (tempfile::tempdir().expect("a directory"), tempfile::tempdir().expect("sys"));
+    std::fs::write(dir.path().join("event0"), b"").expect("write");
+    let mut devices = Devices::new(dir.path());
+    sys(&mut devices, sysfs.path(), "event0", "0", "0");
+    assert_eq!(devices.next().expect("left out"), []);
+    sys(&mut devices, sysfs.path(), "event0", "4000", "0");
+    for _ in 0..2 {
+        devices.scanned = None;
+        assert_eq!(devices.next().expect("not tried again"), []);
+    }
+}
+
+/// The node is looked at without following it: a link whose target is
+/// gone is still a node, so a device behind it counts as one that ends
+/// something.
+#[test]
+fn a_dangling_link_is_a_node_that_is_there() {
+    let (dir, sysfs) =
+        (tempfile::tempdir().expect("a directory"), tempfile::tempdir().expect("sys"));
+    std::os::unix::fs::symlink(dir.path().join("nowhere"), dir.path().join("event7"))
+        .expect("symlink");
+    let mut devices = Devices::new(dir.path());
+    devices.sys = sysfs.path().to_path_buf();
+    assert_eq!(devices.ends_something(std::ffi::OsStr::new("event7")), Some(true));
+    assert!(devices.next().is_err(), "a link in the device directory powers off");
+}
+
+/// A device left out is known by its node, not its name alone: a keyboard
+/// that takes a left-out device's name within one rescan is read.
+#[test]
+fn a_new_device_under_a_left_out_name_is_read() {
+    let (dir, sysfs) =
+        (tempfile::tempdir().expect("a directory"), tempfile::tempdir().expect("sys"));
+    std::fs::write(dir.path().join("event0"), b"").expect("write");
+    let mut devices = Devices::new(dir.path());
+    sys(&mut devices, sysfs.path(), "event0", "0", "0");
+    assert_eq!(devices.next().expect("left out"), []);
+    // A new node under the same name (made beside the old one, so its inode
+    // differs), now a keyboard's.
+    std::fs::write(dir.path().join("new"), b"").expect("write");
+    std::fs::rename(dir.path().join("new"), dir.path().join("event0")).expect("rename");
+    sys(&mut devices, sysfs.path(), "event0", "4000", "0");
+    devices.scanned = None;
+    assert!(devices.next().is_err(), "the new device was not read");
+}
+
+/// The devices of `dir` with `fd` already open as `name` (a stand-in for
+/// an event device the listener opened), and no rescan due.
+fn opened(dir: &Path, name: &str, fd: File) -> Devices {
+    let mut devices = Devices::new(dir);
+    devices.open.insert(OsString::from(name), (1, fd));
+    devices.scanned = Some(Instant::now());
+    devices
+}
+
+/// A read error of an open device that did not go away powers off, and
+/// names the device: here a directory, which poll calls readable and whose
+/// read answers EISDIR.
+#[test]
+fn a_read_error_of_an_open_device_powers_off() {
+    let dir = tempfile::tempdir().expect("a directory");
+    std::fs::create_dir(dir.path().join("event0")).expect("mkdir");
+    let fd = File::open(dir.path().join("event0")).expect("open");
+    let mut devices = opened(dir.path(), "event0", fd);
+    let error = devices.next().expect_err("a read error");
+    assert!(error.to_string().contains("event0"), "{error}");
+    let fake = Fake::default();
+    let mut devices = Devices { scanned: Some(Instant::now()), ..devices };
+    listen(&mut devices, &fake);
+    assert_eq!(*fake.0.lock().expect("the acts"), ["sync", "power-off"]);
+}
+
+/// An open device whose read ends (EOF, as a device that went away reads)
+/// is gone, no error: here /dev/null.
+#[test]
+fn an_open_device_that_reads_its_end_is_gone() {
+    let dir = tempfile::tempdir().expect("a directory");
+    std::fs::write(dir.path().join("event0"), b"").expect("write");
+    let fd = File::open("/dev/null").expect("open");
+    let mut devices = opened(dir.path(), "event0", fd);
+    assert_eq!(devices.next().expect("gone, no error"), [Seen::Gone { dev: 1 }]);
+    assert!(devices.open.is_empty());
+}
+
+/// An open device whose node left the directory is forgotten at the next
+/// rescan, though it has nothing to read: here a pipe's empty end.
+#[test]
+fn an_open_device_whose_node_went_is_forgotten() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let (reader, _writer) = std::io::pipe().expect("a pipe");
+    let fd = File::from(std::os::fd::OwnedFd::from(reader));
+    let mut devices = opened(dir.path(), "event5", fd);
+    devices.scanned = None;
+    assert_eq!(devices.next().expect("forgotten"), [Seen::Gone { dev: 1 }]);
+    assert!(devices.open.is_empty());
+}
+
+/// A node whose open answers ENXIO (here a socket) went away: no error, and
+/// it is not judged by its sysfs entry, which says nothing here.
+#[test]
+fn a_node_whose_open_says_it_went_is_no_error() {
+    let (dir, sysfs) =
+        (tempfile::tempdir().expect("a directory"), tempfile::tempdir().expect("sys"));
+    let _socket = std::os::unix::net::UnixListener::bind(dir.path().join("event0")).expect("bind");
+    let mut devices = Devices::new(dir.path());
+    devices.sys = sysfs.path().to_path_buf();
+    assert_eq!(devices.next().expect("no error"), []);
+    assert!(!passed(&devices, "event0"), "not left out: it went");
+}
+
+/// The kernel's sysfs bitmaps: words of `long`s, the highest first.
+#[test]
+fn sysfs_bitmaps_read_as_the_kernel_prints_them() {
+    let keyboard = "1000000000007 ff9f207ac14057ff febeffdfffefffff fffffffffffffffe";
+    assert!(sys_bit(keyboard, KEY_BACKSPACE));
+    assert!(!sys_bit("0", KEY_BACKSPACE));
+    assert!(sys_bit("4000", KEY_BACKSPACE));
+    assert!(!sys_bit("3fff", KEY_BACKSPACE));
+    assert!(sys_bit("1\n", SW_LID));
+    assert!(!sys_bit("2", SW_LID));
+    assert!(!sys_bit("", SW_LID));
+    assert!(!sys_bit("zz", SW_LID));
+    // KEY_POWER (116) sits in the second word from the end.
+    assert!(sys_bit("10000000000000 0", 116));
+    assert!(!sys_bit("10000000000000 0", KEY_BACKSPACE));
 }
 
 #[test]
