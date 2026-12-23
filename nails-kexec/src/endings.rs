@@ -19,19 +19,29 @@
 //! have neither are closed again. No directory yet (before udev) is no
 //! device yet. The directory is read again each
 //! [`RESCAN`], for a keyboard plugged in later. It writes no file of its own:
-//! a left-out device's line goes to the journal, and the sync before the power-off is the only write it causes.
+//! a left-out device's line goes to the journal, and the sync before the
+//! power-off and the wake alarm's clear (`crate::power`) are the only writes
+//! it causes.
 //!
-//! A device it cannot open or read is left out, with a line on standard
-//! error, and the others still count: one odd device (an ACPI button, a
-//! touchpad that refuses a request) must not end the session.
+//! It fails closed. A device that has the chord's keys or a lid and that
+//! this program cannot open, ready or read powers the machine off, since
+//! a listener that could not read it would leave its ending dead without a
+//! sign; so does every error of the directory or the wait. What a device
+//! has is read from the device itself, or, when that fails, from the
+//! kernel's word in sysfs (`/sys/class/input/eventN/device/capabilities`),
+//! and a device whose sysfs entry cannot be read counts as one that has
+//! both. Only two things are no error: a device that went away (the
+//! kernel's `ENODEV`, `ENOENT` and `ENXIO`, or its node gone), and a device
+//! with neither (an ACPI button, a touchpad that refuses a request), which
+//! is left out with a line in the journal. A lost event (`SYN_DROPPED`)
+//! reads the lid's state again, and a lid found closed that was open counts
+//! as its edge. The unit's own failure, a start that did not happen
+//! included, powers off too (`FailureAction=poweroff-force`).
 //!
-//! It fails closed otherwise. Every error of the directory or the wait (the
-//! kernel's `ENODEV`, `ENOENT` and `ENXIO` of a device that went away aside)
-//! ends in the power-off: a listener that
-//! could not read would leave the chord dead without a sign. A lost event
-//! (`SYN_DROPPED`) reads the lid's state again, and a lid found closed that
-//! was open counts as its edge. The unit's own failure, a start that did not
-//! happen included, powers off too (`FailureAction=poweroff-force`).
+//! The listener reads the lid's switch itself, so a desktop that holds
+//! logind's `handle-lid-switch` lock (KDE's PowerDevil, GNOME's gsd-power
+//! with an external monitor), or any inhibitor taken in the session, does
+//! not keep the lid from ending the session.
 //!
 //! The card the operator carries: "the chord. If the screen is not dark
 //! within 3 seconds, hold the power button." The hold leaves the
@@ -50,6 +60,9 @@ use std::time::{Duration, Instant};
 
 /// The directory of the kernel's input devices.
 pub const INPUT_DIR: &str = "/dev/input";
+/// The kernel's input devices in sysfs, each `eventN` with its
+/// `device/capabilities`.
+pub const SYS_INPUT: &str = "/sys/class/input";
 /// How far apart the chord's two presses may be.
 pub const CHORD_WINDOW: Duration = Duration::from_secs(2);
 /// How often the directory is read for new devices.
@@ -168,18 +181,37 @@ pub fn listen<I: Inputs, P: Power + Clone + Send + 'static>(
                     return panic_off(power);
                 }
             }
-            Err(_) => return panic_off(power),
+            Err(e) => {
+                // The journal gets the error on a thread of its own: a
+                // stuck journal never holds the power-off back.
+                let line = e.to_string();
+                match std::thread::Builder::new().spawn(move || say(&line)) {
+                    Ok(_) | Err(_) => {}
+                }
+                return panic_off(power);
+            }
         }
+    }
+}
+
+/// Write `line` on standard error, which the unit sends to the journal.
+fn say(line: &str) {
+    use std::io::Write;
+    match writeln!(io::stderr(), "{line}") {
+        Ok(()) | Err(_) => {}
     }
 }
 
 /// Say on standard error that the device `name` is left out, because of `e`.
 fn skipped(name: &std::ffi::OsStr, e: &io::Error) {
-    use std::io::Write;
-    let line = format!("input device {} left out: {e}", name.to_string_lossy().escape_debug());
-    match writeln!(io::stderr(), "{line}") {
-        Ok(()) | Err(_) => {}
-    }
+    say(&format!("input device {} left out: {e}", name.to_string_lossy().escape_debug()));
+}
+
+/// The error of a device that has the chord's keys or a lid and cannot be
+/// read: it names the device, for the journal's line.
+fn unreadable(name: &std::ffi::OsStr, e: &io::Error) -> io::Error {
+    let name = name.to_string_lossy();
+    io::Error::other(format!("input device {} cannot be read: {e}", name.escape_debug()))
 }
 
 /// Whether `e` says the device went away.
@@ -309,10 +341,29 @@ fn ready(fd: &File) -> io::Result<Option<Option<bool>>> {
 /// The kernel's input devices.
 pub struct Devices {
     dir: PathBuf,
+    sys: PathBuf,
     open: BTreeMap<OsString, (u64, File)>,
-    passed: BTreeSet<OsString>,
+    /// The devices left out, each by its name and its node's inode: a new
+    /// device that takes a left-out one's name gets a new node, and is read.
+    passed: BTreeSet<(OsString, u64)>,
     next_id: u64,
     scanned: Option<Instant>,
+}
+
+/// The node at `path`, not followed and with no automount fired.
+fn node(path: &Path) -> rustix::io::Result<rustix::fs::Statx> {
+    use rustix::fs::{AtFlags, CWD, StatxFlags, statx};
+    statx(CWD, path, AtFlags::NO_AUTOMOUNT | AtFlags::SYMLINK_NOFOLLOW, StatxFlags::TYPE)
+}
+
+/// Whether the sysfs bitmap `text` (hexadecimal words of `long`s, the
+/// highest first, as the kernel prints a device's capabilities) has `bit`.
+pub fn sys_bit(text: &str, bit: u16) -> bool {
+    let width = 8 * std::mem::size_of::<libc::c_ulong>();
+    let words: Vec<&str> = text.split_whitespace().rev().collect();
+    words.get(usize::from(bit) / width).is_some_and(|word| {
+        u128::from_str_radix(word, 16).is_ok_and(|w| (w >> (usize::from(bit) % width)) & 1 == 1)
+    })
 }
 
 impl Devices {
@@ -320,6 +371,7 @@ impl Devices {
     pub fn new(dir: &Path) -> Self {
         Self {
             dir: dir.to_path_buf(),
+            sys: PathBuf::from(SYS_INPUT),
             open: BTreeMap::new(),
             passed: BTreeSet::new(),
             next_id: 0,
@@ -327,9 +379,23 @@ impl Devices {
         }
     }
 
+    /// What the kernel says the device `name` has, for one this program
+    /// could not ready: `Some(false)` for neither the chord's keys nor a
+    /// lid, `Some(true)` for either or an entry that cannot be read, and
+    /// `None` when its node is gone.
+    fn ends_something(&self, name: &std::ffi::OsStr) -> Option<bool> {
+        let caps = self.sys.join(name).join("device/capabilities");
+        let read = |kind| std::fs::read_to_string(caps.join(kind));
+        match (read("key"), read("sw")) {
+            (Ok(key), Ok(sw)) => Some(sys_bit(&key, KEY_BACKSPACE) || sys_bit(&sw, SW_LID)),
+            _ if matches!(node(&self.dir.join(name)), Err(rustix::io::Errno::NOENT)) => None,
+            _ => Some(true),
+        }
+    }
+
     /// Open the devices that appeared, forget those that went.
     fn rescan(&mut self, seen: &mut Vec<Seen>) -> io::Result<()> {
-        let mut names = BTreeSet::new();
+        let mut names = BTreeMap::new();
         // No directory yet is no device yet: the unit starts before udev
         // and the first input driver, so it waits for them as for a
         // keyboard plugged in later. Any other error refuses.
@@ -338,21 +404,23 @@ impl Devices {
             entries => Some(entries?),
         };
         for entry in entries.into_iter().flatten() {
-            let name = entry?.file_name();
+            use std::os::unix::fs::DirEntryExt;
+            let entry = entry?;
+            let name = entry.file_name();
             if name.as_encoded_bytes().starts_with(b"event") {
-                names.insert(name);
+                names.insert(name, entry.ino());
             }
         }
-        self.passed.retain(|name| names.contains(name));
+        self.passed.retain(|(name, ino)| names.get(name) == Some(ino));
         let left: Vec<OsString> =
-            self.open.keys().filter(|n| !names.contains(*n)).cloned().collect();
+            self.open.keys().filter(|n| !names.contains_key(*n)).cloned().collect();
         for name in left {
             if let Some((dev, _)) = self.open.remove(&name) {
                 seen.push(Seen::Gone { dev });
             }
         }
-        for name in names {
-            if self.open.contains_key(&name) || self.passed.contains(&name) {
+        for (name, ino) in names {
+            if self.open.contains_key(&name) || self.passed.contains(&(name.clone(), ino)) {
                 continue;
             }
             let opened = std::fs::OpenOptions::new()
@@ -369,15 +437,20 @@ impl Devices {
                     self.open.insert(name, (self.next_id, fd));
                 }
                 Ok((None, _)) => {
-                    self.passed.insert(name);
+                    self.passed.insert((name, ino));
                 }
                 Err(e) if gone(&e) => {}
-                Err(e) => {
-                    // A device this program cannot read is left out, and
-                    // said: it ends nothing, the others still do.
-                    skipped(&name, &e);
-                    self.passed.insert(name);
-                }
+                // A device this program cannot read that has the chord's
+                // keys or a lid powers off: its ending would be dead. One
+                // with neither is left out, and said.
+                Err(e) => match self.ends_something(&name) {
+                    Some(true) => return Err(unreadable(&name, &e)),
+                    Some(false) => {
+                        skipped(&name, &e);
+                        self.passed.insert((name, ino));
+                    }
+                    None => {}
+                },
             }
         }
         Ok(())
@@ -440,20 +513,16 @@ impl Inputs for Devices {
             if !ready {
                 continue;
             }
+            // Every open device has the chord's keys or a lid: an error of
+            // its read but its going away powers off.
             match Self::drain(*dev, fd, &mut seen) {
                 Ok(()) => {}
-                Err(e) if gone(&e) => gone_names.push((name.clone(), *dev, false)),
-                Err(e) => {
-                    skipped(name, &e);
-                    gone_names.push((name.clone(), *dev, true));
-                }
+                Err(e) if gone(&e) => gone_names.push((name.clone(), *dev)),
+                Err(e) => return Err(unreadable(name, &e)),
             }
         }
-        for (name, dev, skip) in gone_names {
+        for (name, dev) in gone_names {
             self.open.remove(&name);
-            if skip {
-                self.passed.insert(name);
-            }
             seen.push(Seen::Gone { dev });
         }
         Ok(seen)
