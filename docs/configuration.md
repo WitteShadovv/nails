@@ -958,7 +958,8 @@ session warns how many times the guard stopped, since a sleep in that gap
 would have kept the session in RAM. A guard that cannot be restored, which
 starts more than five times within a minute (logind refuses its inhibitors
 or cannot be reached), fails closed and powers the machine off, in either
-mode.
+mode. So does a guard that cannot read or write its count of starts in `/run`
+(a full `/run`, say).
 
 The `session-sleep-guard` VM test closes a virtual lid in a hidden session in
 each mode, and kills the guard to see it come back. The inhibitors appear in `systemd-inhibit --list` under neutral,

@@ -17,8 +17,9 @@
 //!   the guard cannot be restored: it fails closed and powers off, as the
 //!   watcher and the guard do where they cannot run in their domain.
 //!
-//! A ledger that cannot be read or written does not stop the guard: the
-//! guard's protection matters more than its count.
+//! A ledger that cannot be read or written (a full `/run`, say) means the
+//! starts cannot be counted, so a guard that keeps ending would be restarted
+//! for ever: it counts as lost too.
 
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -84,20 +85,34 @@ pub fn judge(previous: &[u64], now: u64) -> Start {
 /// Record a start at `now` in the ledger at `path` and say what it is. A
 /// ledger that is not there yet is empty; the file is made private (0600).
 pub fn record_start(path: &Path, now: u64) -> io::Result<Start> {
-    use std::os::unix::fs::OpenOptionsExt;
+    record_start_with(path, now, append_line)
+}
+
+/// [`record_start`], writing the new line through `append`.
+pub fn record_start_with(
+    path: &Path,
+    now: u64,
+    append: impl FnOnce(&Path, &str) -> io::Result<()>,
+) -> io::Result<Start> {
     let previous = match std::fs::read_to_string(path) {
         Ok(text) => parse(&text),
         Err(e) if e.kind() == io::ErrorKind::NotFound => Vec::new(),
         Err(e) => return Err(e),
     };
     let start = judge(&previous, now);
-    let mut file = std::fs::OpenOptions::new()
+    append(path, &format!("{now}\n"))?;
+    Ok(start)
+}
+
+/// Append `line` to the file at `path`, making it private (0600).
+fn append_line(path: &Path, line: &str) -> io::Result<()> {
+    use std::os::unix::fs::OpenOptionsExt;
+    std::fs::OpenOptions::new()
         .create(true)
         .append(true)
         .mode(0o600)
-        .open(path)?;
-    file.write_all(format!("{now}\n").as_bytes())?;
-    Ok(start)
+        .open(path)?
+        .write_all(line.as_bytes())
 }
 
 /// How many times the guard was restarted in this session, by the ledger in
