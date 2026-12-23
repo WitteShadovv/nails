@@ -13,7 +13,8 @@
 #   Plasma  the desktop (autologin) and the lock screen are mostly teal,
 #           and the locker shows the shell's lock screen, not its fallback
 #
-# Each lock screen is read once logind reports the session locked.
+# Each lock screen is read once logind reports the session locked; GNOME's
+# after the blank screen it shows first.
 #
 # A pixel counts as teal when green and blue both exceed red by 15 and stay
 # within 20 of each other: both stripes of the pattern pass, and so do they
@@ -183,14 +184,39 @@ in
     with subtest("GNOME: the lock screen"):
         gnome.succeed("loginctl lock-sessions")
         wait_locked(gnome)
-        wait_for_teal(gnome, "gnome-lock", 0.6)
+
+        # GNOME blanks the screen once it locks; a key brings the lock screen
+        # back. The blank screen shows that the next image is the lock
+        # screen's, not the desktop's.
+        def blank(_last):
+            return teal_share(gnome, "gnome-lock")[0] == 0
+
+        retry(blank, 120)
+
+        def lock_shown(_last):
+            gnome.send_key("shift")
+            return teal_share(gnome, "gnome-lock")[1] >= 0.6
+
+        retry(lock_shown, 240)
+        gnome.screenshot("gnome-lock")
         gnome.shutdown()
 
     with subtest("Plasma: the desktop"):
         plasma.start()
         plasma.wait_for_unit("display-manager.service")
         plasma.wait_until_succeeds("pgrep -u alice plasmashell", timeout=300)
-        wait_for_teal(plasma, "plasma-desktop", 0.6)
+        try:
+            wait_for_teal(plasma, "plasma-desktop", 0.6)
+        except Exception:
+            # What the shell saw, for the log.
+            print(plasma.execute(
+                "tr '\\0' '\\n' < /proc/$(pgrep -u alice -x plasmashell | head -1)/environ | grep ^XDG_;"
+                " ls /etc/xdg/plasma-workspace/env /run/current-system/sw/etc/xdg/plasma-workspace/env;"
+                " grep -A1 Updates /home/alice/.config/plasmashellrc;"
+                " grep -A1 org.kde.image /home/alice/.config/plasma-org.kde.plasma.desktop-appletsrc;"
+                " journalctl -b | grep -iE 'plasmashell.*(script|js:)' | tail -20"
+            )[1])
+            raise
 
     with subtest("Plasma: the lock screen"):
         plasma.succeed("loginctl lock-sessions")
