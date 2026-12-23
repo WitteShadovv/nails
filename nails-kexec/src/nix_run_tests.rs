@@ -7,13 +7,35 @@ use std::path::{Path, PathBuf};
 /// Where the child test finds its fake Nix.
 const DIR: &str = "NAILS_KEXEC_TEST_NIX_DIR";
 
+/// How many seconds a fake Nix and its grandchild live by themselves: a
+/// test whose stop does not work fails then instead of hanging.
+const LIFE: u32 = 20;
+
+/// How long a test waits for a run, or for its child, to end. A mutant that
+/// never ends the run fails the test in this time, well inside
+/// cargo-mutants' own timeout, instead of hanging every test that runs Nix.
+const BOUND: Duration = Duration::from_secs(40);
+
+/// Whether a run of this test program waited longer than [`BOUND`].
+static OVERRUN: AtomicBool = AtomicBool::new(false);
+
+/// Fail the test whose run has waited since `begun` for longer than
+/// [`BOUND`], and from then on every run at once, so that a test which runs
+/// Nix again after a failed run does not wait out the bound once more:
+/// [`started`]'s wait calls it under test alone.
+pub(super) fn within_bound(begun: Instant) {
+    if begun.elapsed() >= BOUND {
+        OVERRUN.store(true, Ordering::SeqCst);
+    }
+    assert!(!OVERRUN.load(Ordering::SeqCst), "a run of nix did not end in time");
+}
+
 /// A fake Nix in `dir` that starts a grandchild in its group, which would
-/// outlive it, writes both pids, and ends by itself after 20 s, so a test
-/// whose stop does not work fails instead of hanging. `trap` is a line run
-/// first, `grandchild` the grandchild's command.
+/// outlive it, writes both pids, and ends by itself after [`LIFE`]. `trap`
+/// is a line run first, `grandchild` the grandchild's command.
 fn fake_with(dir: &Path, trap: &str, grandchild: &str) -> PathBuf {
     let body = format!(
-        "{trap}\n{grandchild} &\necho $! > {d}/grandchild\necho $$ > {d}/nix\nsleep 20\n",
+        "{trap}\n{grandchild} &\necho $! > {d}/grandchild\necho $$ > {d}/nix\nsleep {LIFE}\n",
         d = dir.display()
     );
     crate::tests_child::tool(dir, "nix", &body)
@@ -21,7 +43,7 @@ fn fake_with(dir: &Path, trap: &str, grandchild: &str) -> PathBuf {
 
 /// [`fake_with`] with a grandchild that keeps no output open.
 fn fake(dir: &Path, trap: &str) -> PathBuf {
-    fake_with(dir, trap, "sleep 1000 > /dev/null")
+    fake_with(dir, trap, &format!("sleep {LIFE} > /dev/null"))
 }
 
 /// The pid written to `name` in `dir`, once it is there.
@@ -113,11 +135,25 @@ fn a_group_that_ignores_sigterm_gets_sigkill_after_the_grace() {
     assert_eq!(run_with(Command::new(nix), &stop, Duration::from_millis(300)), Ended::Stopped);
     let (set, grandchild) = thread.join().unwrap();
     assert!(set.elapsed() >= Duration::from_millis(300), "ended before the grace");
-    // The fake ends by itself after 20 s: well before that, SIGKILL ended it.
+    // The fake ends by itself after LIFE: well before that, SIGKILL ended it.
     assert!(set.elapsed() < Duration::from_secs(10), "no SIGKILL after the grace");
     let left = !gone(grandchild);
     end(grandchild);
     assert!(!left, "the grandchild outlived SIGKILL");
+}
+
+/// The output of `init` once it ended, killed if it outlives [`BOUND`].
+fn output(mut init: std::process::Child) -> std::process::Output {
+    let started = Instant::now();
+    while init.try_wait().unwrap().is_none() {
+        if started.elapsed() > BOUND {
+            let _killed = init.kill();
+            let output = init.wait_with_output();
+            panic!("the child did not end in time: {output:?}");
+        }
+        std::thread::sleep(TICK);
+    }
+    init.wait_with_output().unwrap()
 }
 
 /// This test program, started again to run the ignored test `name` alone,
@@ -141,7 +177,7 @@ fn a_sigterm_to_init_alone_ends_nix_and_its_grandchild() {
     let (nix, grandchild) = (pid(dir.path(), "nix"), pid(dir.path(), "grandchild"));
     let init_pid = rustix::process::Pid::from_child(&init);
     rustix::process::kill_process(init_pid, rustix::process::Signal::TERM).unwrap();
-    let output = init.wait_with_output().unwrap();
+    let output = output(init);
     let stdout = String::from_utf8_lossy(&output.stdout);
     assert!(stdout.contains("ended: Stopped"), "{output:?}");
     assert!(gone(nix), "nix outlived init");
@@ -179,7 +215,7 @@ fn child_runs_nix() {
 #[test]
 fn a_group_member_that_ignores_sigterm_ends_when_nix_ends_first() {
     let dir = tempfile::tempdir().unwrap();
-    let nix = fake_with(dir.path(), "", "(trap '' TERM; sleep 1000) > /dev/null");
+    let nix = fake_with(dir.path(), "", &format!("(trap '' TERM; sleep {LIFE}) > /dev/null"));
     let stop = Stop::default();
     let setter = stop.clone();
     let path = dir.path().to_path_buf();
@@ -200,7 +236,7 @@ fn a_group_member_that_ignores_sigterm_ends_when_nix_ends_first() {
 fn a_member_holding_the_output_after_nix_ended_does_not_keep_the_stop_out() {
     let dir = tempfile::tempdir().unwrap();
     let body = format!(
-        "sleep 1000 &\necho $! > {d}/grandchild\necho /nix/store/x\nexit 0\n",
+        "sleep {LIFE} &\necho $! > {d}/grandchild\necho /nix/store/x\nexit 0\n",
         d = dir.path().display()
     );
     let nix = crate::tests_child::tool(dir.path(), "nix", &body);
@@ -239,7 +275,7 @@ fn outside_a_run_a_signal_ends_init_at_once() {
     pid(dir.path(), "ready");
     let init_pid = rustix::process::Pid::from_child(&init);
     rustix::process::kill_process(init_pid, rustix::process::Signal::TERM).unwrap();
-    let output = init.wait_with_output().unwrap();
+    let output = output(init);
     use std::os::unix::process::ExitStatusExt;
     assert_eq!(output.status.signal(), Some(15), "{output:?}");
 }
@@ -251,7 +287,7 @@ fn child_waits_outside_a_run() {
         let dir = PathBuf::from(std::env::var_os(DIR).unwrap());
         let _stop = Stop::install().unwrap();
         std::fs::write(dir.join("ready"), std::process::id().to_string()).unwrap();
-        std::thread::sleep(Duration::from_secs(20));
+        std::thread::sleep(Duration::from_secs(LIFE.into()));
         println!("still running");
     }
 }
@@ -261,8 +297,7 @@ fn child_waits_outside_a_run() {
 #[test]
 fn a_sigterm_between_the_death_signal_and_exec_ends_nix() {
     let dir = tempfile::tempdir().unwrap();
-    let output =
-        child("nix_run::tests::child_raises_before_exec", dir.path()).wait_with_output().unwrap();
+    let output = output(child("nix_run::tests::child_raises_before_exec", dir.path()));
     assert!(String::from_utf8_lossy(&output.stdout).contains("signal: Some(15)"), "{output:?}");
 }
 

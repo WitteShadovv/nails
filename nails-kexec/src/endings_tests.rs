@@ -325,3 +325,18 @@ fn a_device_that_cannot_be_read_is_left_out() {
     devices.scanned = None;
     assert_eq!(devices.next().expect("not tried again"), []);
 }
+
+#[test]
+fn only_the_modifiers_are_kept_of_what_is_typed() {
+    let t = Instant::now();
+    let mut endings = Endings::default();
+    for code in [30, 31, KEY_BACKSPACE] {
+        for value in [1, 2, 0] {
+            assert!(!endings.see(key(1, code, value, t)));
+        }
+    }
+    assert!(endings.held.is_empty(), "typed keys were kept: {:?}", endings.held);
+    assert!(!endings.see(key(1, CTRL[0], 1, t)));
+    let kept: Vec<u16> = endings.held.values().flatten().copied().collect();
+    assert_eq!(kept, [CTRL[0]]);
+}
