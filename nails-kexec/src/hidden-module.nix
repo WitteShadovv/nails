@@ -311,8 +311,13 @@ in
         {
           # The session's quick endings: `nails-kexec listen` powers off on the
           # chord (Ctrl+Alt+Backspace twice within two seconds) or a lid's
-          # close, and on any error of its own. It writes no file; a device it
-          # cannot read is left out with a line in the session's journal. A listener that ends in any way, a failure, a start that
+          # close, and on any error of its own, a keyboard or a lid it cannot
+          # read among them. It writes no file; a device with neither that it
+          # cannot read is left out with a line in the session's journal.
+          # nails-init's posture writes the same unit into
+          # /run/systemd/system.control for every family, cloned systems
+          # included, and that copy outranks this one; this one keeps the
+          # configuration's own word. A listener that ends in any way, a failure, a start that
           # did not happen, a `kill` or a `systemctl stop` alike, powers off
           # (FailureAction and SuccessAction). It has no default dependencies,
           # so an orderly shutdown (logind's own power-off on the same lid's

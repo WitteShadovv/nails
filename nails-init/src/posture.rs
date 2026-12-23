@@ -16,9 +16,13 @@
 //! instead of freezing with no init, and kexec stays disabled. SysRq allows
 //! only sync, remount read-only, and power-off and reboot, which share one
 //! bit: whoever is at the keyboard can reboot at once with SysRq+B, as with
-//! a reset button. The lid powers off on battery and on mains; a docked lid
-//! keeps logind's default, which ignores it, since a lid shut at entry would
-//! otherwise end the session.
+//! a reset button. logind powers off at a lid's close on battery and on
+//! mains, unless a desktop holds its `handle-lid-switch` lock (KDE's
+//! PowerDevil does, always); a docked lid keeps logind's default, which
+//! ignores it, since a lid shut at entry would otherwise end the session.
+//! The quick endings do not rest on logind: the posture starts
+//! `nails-kexec listen` ([`ENDINGS_UNIT`]) for every family, which powers off
+//! at the chord and at a lid's close whatever holds the lock.
 //!
 //! Units are masked for two reasons. Some would only make noise against the
 //! fence, which refuses what they would write or ask of a disk: firmware
@@ -44,10 +48,11 @@
 //! start, so it is masked too. The RTC wake alarm the
 //! entry found is kept in `/run`, and the power-off hook clears an alarm
 //! the session set (`hook.rs`), and so does every other power-off of
-//! nails-init and the tripwire. The clear turns the alarm's interrupt off;
+//! nails-init and the tripwire, and the quick endings and `emergency` of
+//! nails-kexec. The clear turns the alarm's interrupt off;
 //! the time the session set stays in the clock's registers, and an alarm
-//! the entry found is not set again. Ends that run neither the hook nor
-//! nails-init (`systemctl poweroff -ff`, SysRq+O, a held power button)
+//! the entry found is not set again. Ends that run none of them
+//! (`systemctl poweroff -ff`, SysRq+O, a held power button)
 //! leave a session's alarm armed, and only `rtc0` is read.
 //! The vendor daemons' udev rules are masked too (`mask_rules`), so no
 //! device's event starts them or writes their settings. Names are matched
@@ -60,8 +65,9 @@
 //! reading the disk's state, and the tmpfs mounts are not tested under
 //! SELinux.
 //!
-//! The posture also starts the tripwire (the `nails-tripwire` crate) early
-//! in the session, through its unit and a link in `sysinit.target.wants`.
+//! The posture also starts the tripwire (the `nails-tripwire` crate) and the
+//! quick endings' listener early in the session, through their units and
+//! links in `sysinit.target.wants`.
 //!
 //! The fence is what keeps the decoy's disks unwritten; the posture is what
 //! makes every end through systemd a power-off.
@@ -75,8 +81,8 @@ use std::{ffi::OsStr, io, os::unix::ffi::OsStrExt, os::unix::fs::symlink, path::
 const TARGETS: [&str; 5] =
     ["reboot.target", "kexec.target", "halt.target", "soft-reboot.target", "ctrl-alt-del.target"];
 
-/// The job timeout every power-off target runs under.
-const JOB_TIMEOUT: &str = "JobTimeoutSec=30s\nJobTimeoutAction=poweroff-force\n";
+/// The drop-in with the job timeout every power-off target runs under.
+const JOB_TIMEOUT: &str = "[Unit]\nJobTimeoutSec=30s\nJobTimeoutAction=poweroff-force\n";
 
 /// `poweroff.target` as systemd ships it, but with [`JOB_TIMEOUT`].
 const POWEROFF: &str = "[Unit]
@@ -125,6 +131,17 @@ ExecReload=-/usr/local/sbin/nails-kexec refence
 ExecStop=/usr/local/sbin/nails-kexec refence
 ExecStopPost=/usr/local/sbin/nails-kexec refence
 ",
+);
+
+/// The quick endings' listener, for every family: `nails-kexec listen`
+/// powers off at the chord and at a lid's close, and on any error of its
+/// own. Any end of the unit powers off too; it has no default dependencies,
+/// so an orderly shutdown never stops it.
+pub const ENDINGS_UNIT: (&str, &str) = (
+    "nails-endings.service",
+    "[Unit]\nDescription=Quick endings\nDefaultDependencies=no\nFailureAction=poweroff-force\n\
+     SuccessAction=poweroff-force\n[Service]\nExecStart=/usr/local/sbin/nails-kexec listen\n\
+     Restart=no\nStandardOutput=null\nStandardError=journal\n",
 );
 
 /// The drop-ins, each `zz-nails.conf` in its directory below `/run`, so it
@@ -186,13 +203,13 @@ pub fn write(run: &Path) -> Result<(), Why> {
         let wants = control.join("sysinit.target.wants");
         std::fs::create_dir(&wants)?;
         symlink(format!("../{}", tripwire::UNIT), wants.join(tripwire::UNIT))?;
-        let poweroff = control.join("poweroff.target.d");
-        std::fs::create_dir(&poweroff)?;
-        std::fs::write(poweroff.join("zz-nails.conf"), format!("[Unit]\n{JOB_TIMEOUT}"))?;
-        let user = run.join("systemd/user");
-        std::fs::create_dir_all(&user)?;
+        std::fs::write(control.join(ENDINGS_UNIT.0), ENDINGS_UNIT.1)?;
+        symlink(format!("../{}", ENDINGS_UNIT.0), wants.join(ENDINGS_UNIT.0))?;
+        std::fs::create_dir(control.join("poweroff.target.d"))?;
+        std::fs::write(control.join("poweroff.target.d/zz-nails.conf"), JOB_TIMEOUT)?;
+        std::fs::create_dir_all(run.join("systemd/user"))?;
         // The one unit masked for every user manager.
-        symlink("/dev/null", user.join("timers.target"))?;
+        symlink("/dev/null", run.join("systemd/user/timers.target"))?;
         for (dir, text) in DROP_INS {
             std::fs::create_dir_all(run.join(dir))?;
             std::fs::write(run.join(dir).join("zz-nails.conf"), text)?;
@@ -213,7 +230,7 @@ pub fn write(run: &Path) -> Result<(), Why> {
 pub fn refuse_masks(sysroot: &Path) -> Result<(), Why> {
     let root = open_root(sysroot)?;
     let fixed = TARGETS.into_iter().chain(MASKS.split_whitespace());
-    let fixed = fixed.chain(["poweroff.target", tripwire::UNIT]).map(String::from);
+    let fixed = fixed.chain(["poweroff.target", tripwire::UNIT, ENDINGS_UNIT.0]).map(String::from);
     for unit in fixed.chain(TMPFS.split_whitespace().map(mount_unit)) {
         for name in [unit.clone(), format!("{unit}.d")] {
             absent(&root, &format!("etc/systemd/system.control/{name}"))?;
@@ -262,8 +279,9 @@ pub fn mask_rules(sysroot: &Path, run: &Path) -> Result<(), Why> {
     if read { Ok(()) } else { Err(Why::Posture) }
 }
 
-/// Stop unless the hidden root leaves the tripwire's unit alone: no
-/// `nails-tripwire.service.d` or `nails-.service.d` in any of its unit
+/// Stop unless the hidden root leaves the tripwire's and the listener's
+/// units alone: no `nails-tripwire.service.d`, `nails-endings.service.d`
+/// or `nails-.service.d` in any of its unit
 /// directories, and no `service.d` in the administrator's (`/etc` and
 /// `/usr/local`). Distributions ship a `service.d` in their own directories
 /// (Fedora's `10-timeout-abort.conf`), so that one is a named limit
@@ -271,11 +289,11 @@ pub fn mask_rules(sysroot: &Path, run: &Path) -> Result<(), Why> {
 /// does.
 pub fn refuse_drop_ins(sysroot: &Path) -> Result<(), Why> {
     let root = open_root(sysroot)?;
-    let names = ["nails-tripwire.service.d", "nails-.service.d", "service.d"];
+    let names = [tripwire::UNIT, ENDINGS_UNIT.0, "nails-.service", "service"];
     for dir in tripwire::UNIT_DIRS.split_whitespace().filter(|dir| !dir.starts_with("/run/")) {
         let admin = dir.starts_with("/etc/") || dir.starts_with("/usr/local/");
-        for name in names.iter().take(if admin { 3 } else { 2 }) {
-            absent(&root, &format!("{}/{name}", dir.trim_start_matches('/')))?;
+        for name in names.iter().take(if admin { 4 } else { 3 }) {
+            absent(&root, &format!("{}/{name}.d", dir.trim_start_matches('/')))?;
         }
     }
     Ok(())
