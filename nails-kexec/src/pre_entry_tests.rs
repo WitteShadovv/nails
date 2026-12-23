@@ -499,3 +499,24 @@ fn a_clean_system_passes_check_at() {
     assert!(check_at(&places, TARGET).unwrap().is_empty());
     assert!(marks_at(&places, TARGET).unwrap().is_empty());
 }
+
+#[test]
+fn a_mount_table_that_fails_with_einval_is_gone_only_for_an_ending_process() {
+    let proc = tempfile::tempdir().expect("a directory");
+    let einval = io::Error::from_raw_os_error(libc::EINVAL);
+    let stat = |pid: &str, text: &str| {
+        let dir = proc.path().join(pid);
+        std::fs::create_dir(&dir).expect("mkdir");
+        std::fs::write(dir.join("stat"), text).expect("write");
+        dir
+    };
+    let zombie = stat("1", "1 (a) b) Z 0 0");
+    let dead = stat("2", "2 (a) X 0 0");
+    let running = stat("3", "3 (a) Z) S 0 0");
+    assert!(mounts_gone(&einval, &zombie));
+    assert!(mounts_gone(&einval, &dead));
+    assert!(!mounts_gone(&einval, &running), "a running process' EINVAL is refused");
+    assert!(mounts_gone(&einval, &proc.path().join("4")), "no stat: the process is gone");
+    assert!(mounts_gone(&io::Error::from_raw_os_error(libc::ESRCH), &running));
+    assert!(!mounts_gone(&io::Error::from_raw_os_error(libc::EACCES), &zombie));
+}

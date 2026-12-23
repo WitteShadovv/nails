@@ -453,6 +453,26 @@ fn gone(e: &io::Error) -> bool {
     matches!(e.raw_os_error(), Some(libc::ENOENT | libc::ESRCH))
 }
 
+/// Whether reading the mount table in `dir` (`/proc/<pid>`) failed because
+/// the process ended: gone, or `EINVAL` from a process that is exiting (the
+/// kernel has dropped its namespaces) or a zombie. `EINVAL` from a process
+/// that still runs is no such end and stays a refusal.
+fn mounts_gone(e: &io::Error, dir: &Path) -> bool {
+    if gone(e) {
+        return true;
+    }
+    if e.raw_os_error() != Some(libc::EINVAL) {
+        return false;
+    }
+    match std::fs::read_to_string(dir.join("stat")) {
+        Err(e) => gone(&e),
+        Ok(stat) => stat
+            .rsplit_once(')')
+            .and_then(|(_, rest)| rest.trim_start().chars().next())
+            .is_some_and(|state| matches!(state, 'Z' | 'X' | 'x')),
+    }
+}
+
 /// A process from `proc` (`/proc`), `None` when it ended while read; with
 /// its mount table when `wanted` says so of what it holds.
 fn process(
@@ -504,7 +524,7 @@ fn process(
     if wanted(&process) {
         let at = dir.join("mountinfo");
         match mountinfo::read_mountinfo_at(&at) {
-            Err(e) if gone(&e) => return Ok(None),
+            Err(e) if mounts_gone(&e, &dir) => return Ok(None),
             entries => process.mounts = mounts(&entries.map_err(unreadable(at.display()))?),
         }
     }
