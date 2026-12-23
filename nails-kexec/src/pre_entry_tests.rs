@@ -221,23 +221,79 @@ fn smartd_s_attribute_log_option_is_read_in_each_form() {
 }
 
 #[test]
-fn an_attribute_log_refuses_unless_smartd_turns_it_off() {
-    let files = ["attrlog.X-123.ata.csv".to_owned()];
-    assert!(judge_smartd(&[], &[]).is_none());
-    assert!(judge_smartd(&[smartd(&[])], &[]).is_none());
-    assert_eq!(judge_smartd(&[], &files).map(|r| r.id), Some("smartd-log"));
-    assert!(judge_smartd(&[smartd(&[])], &files).is_some());
-    assert!(judge_smartd(&[smartd(&["-A", "-"])], &files).is_none());
-    assert!(judge_smartd(&[smartd(&["-A", "/srv/log."])], &[]).is_some());
+fn smartd_s_saved_state_option_is_read_in_each_form() {
+    let state = |args: &[&str]| saved_state(&smartd(args).cmdline).map(str::to_owned);
+    assert_eq!(state(&["-A", "-", "-n", "standby"]), None);
+    assert_eq!(state(&["-s", "-"]).as_deref(), Some("-"));
+    assert_eq!(state(&["-s/var/x."]).as_deref(), Some("/var/x."));
+    assert_eq!(state(&["--savestates=-"]).as_deref(), Some("-"));
+    assert_eq!(state(&["--savestates", "/a."]).as_deref(), Some("/a."));
+    assert_eq!(attribute_log(&smartd(&["-s", "/a."]).cmdline), None);
 }
 
 #[test]
-fn the_attribute_logs_are_listed_and_a_missing_directory_has_none() {
+fn an_attribute_log_refuses_unless_smartd_turns_it_off() {
+    let files = ["attrlog.X-123.ata.csv".to_owned()];
+    assert!(judge_smartd(&[], &[], &[]).is_none());
+    assert!(judge_smartd(&[smartd(&[])], &[], &[]).is_none());
+    assert_eq!(judge_smartd(&[], &files, &[]).map(|r| r.id), Some("smartd-log"));
+    assert!(judge_smartd(&[smartd(&[])], &files, &[]).is_some());
+    assert!(judge_smartd(&[smartd(&["-A", "-"])], &files, &[]).is_none());
+    assert!(judge_smartd(&[smartd(&["-A", "/srv/log."])], &[], &[]).is_some());
+}
+
+#[test]
+fn a_saved_state_refuses_unless_smartd_turns_it_off() {
+    let files = ["smartd.X-123.ata.state".to_owned()];
+    let refusal = judge_smartd(&[], &[], &files).expect("a saved state refuses");
+    assert_eq!(refusal.id, "smartd-log");
+    assert!(
+        refusal.text.contains("/var/lib/smartmontools/smartd.X-123.ata.state"),
+        "{}",
+        refusal.text
+    );
+    assert!(refusal.text.contains("-s -"), "{}", refusal.text);
+    assert!(judge_smartd(&[smartd(&[])], &[], &files).is_some());
+    assert!(judge_smartd(&[smartd(&["-A", "-"])], &[], &files).is_some(), "only the log is off");
+    assert!(judge_smartd(&[smartd(&["-s", "-"])], &[], &files).is_none());
+    assert!(judge_smartd(&[smartd(&["-s", "-"]), smartd(&[])], &[], &files).is_some());
+    assert!(judge_smartd(&[smartd(&["-s", "/srv/state."])], &[], &[]).is_some());
+    let both_off = smartd(&["-A", "-", "-s", "-"]);
+    let logs = ["attrlog.X-123.ata.csv".to_owned()];
+    assert!(judge_smartd(&[both_off], &logs, &files).is_none());
+}
+
+#[test]
+fn the_smartd_files_are_listed_and_a_missing_directory_has_none() {
     let dir = tempfile::tempdir().unwrap();
     assert!(attrlogs(&dir.path().join("none")).unwrap().is_empty());
-    std::fs::write(dir.path().join("attrlog.A.ata.csv"), "x").unwrap();
-    std::fs::write(dir.path().join("smartd.A.ata.state"), "x").unwrap();
+    assert!(states(&dir.path().join("none")).unwrap().is_empty());
+    for name in ["attrlog.A.ata.csv", "smartd.A.ata.state", "smartd.A.ata.state~", "drivedb.h"] {
+        std::fs::write(dir.path().join(name), "x").unwrap();
+    }
     assert_eq!(attrlogs(dir.path()).unwrap(), ["attrlog.A.ata.csv"]);
+    let mut saved = states(dir.path()).unwrap();
+    saved.sort_unstable();
+    assert_eq!(saved, ["smartd.A.ata.state", "smartd.A.ata.state~"]);
+}
+
+#[test]
+fn check_at_refuses_a_saved_state_alone() {
+    let dir = tempfile::tempdir().unwrap();
+    let proc = dir.path().join("proc");
+    std::fs::create_dir_all(proc.join("self/net")).unwrap();
+    std::fs::write(proc.join("self/net/unix"), UNIX).unwrap();
+    std::fs::write(proc.join("self/net/netlink"), NETLINK).unwrap();
+    let passwd = dir.path().join("passwd");
+    std::fs::write(&passwd, "root:x:0:0::/nonexistent-root:/bin/sh\n").unwrap();
+    let smartd = dir.path().join("smartmontools");
+    std::fs::create_dir_all(&smartd).unwrap();
+    std::fs::write(smartd.join("smartd.X-1.nvme.state"), "").unwrap();
+    let places = Places { proc, passwd, smartd, systemctl: None };
+    let found = check_at(&places, TARGET).unwrap();
+    let smartd_log: Vec<&Refusal> = found.iter().filter(|r| r.id == "smartd-log").collect();
+    assert_eq!(smartd_log.len(), 1, "{found:?}");
+    assert!(smartd_log[0].text.contains("smartd.X-1.nvme.state"), "{}", smartd_log[0].text);
 }
 
 #[test]
@@ -369,7 +425,7 @@ fn every_refusal_says_what_to_do() {
     );
     refused.extend(judge_marks(&[watcher(5, On::Device(VOLUME))], TARGET));
     refused.extend(judge_fapolicyd(&[], Some("enabled")));
-    refused.extend(judge_smartd(&[], &["attrlog.x".into()]));
+    refused.extend(judge_smartd(&[], &["attrlog.x".into()], &[]));
     refused.extend(judge_secrets(&[PathBuf::from("/home/u/.local/share/keyrings/login.keyring")]));
     assert_eq!(
         ids(&refused),

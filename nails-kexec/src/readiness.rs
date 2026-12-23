@@ -254,7 +254,9 @@ pub fn remedy(id: &str) -> &'static str {
             "turn the syslog daemon and its socket off, restart, and unlock the volume only after that"
         }
         "secret-store" => "remove the saved disk passphrase from the keyring",
-        "smartd-log" => "turn smartd's attribute log off, remove its files and restart",
+        "smartd-log" => {
+            "turn smartd's attribute log and saved state off, remove their files and restart"
+        }
         "watch-mark" => "close the window or end the program that watches the volume's files",
         "visible-header" => {
             "accept the header in the volume's settings as the text says, or use a volume with no header on the disk"

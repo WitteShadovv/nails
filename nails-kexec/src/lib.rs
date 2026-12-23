@@ -21,7 +21,7 @@
 //!      and the window before the entry judged by what runs now
 //!      ([`pre_entry`]): no journal, syslog or audit daemon that keeps a
 //!      log on a disk, no inotify or fanotify mark on the volume's file
-//!      system, no fapolicyd, no smartd attribute log, no saved passphrase
+//!      system, no fapolicyd, no smartd attribute log or saved state, no saved passphrase
 //!      in a user's keyring; then a first reading of the hardware clock, which must read;
 //!   3. the decoy kernel's crash stores muted;
 //!   4. the volume's crypt stack and its range on the disk, the drive's

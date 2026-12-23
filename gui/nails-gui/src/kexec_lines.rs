@@ -441,7 +441,7 @@ pub const REMEDIES: &[(&str, &str)] = &[
     ),
     (
         "smartd-log",
-        "smartd keeps a log of the drive's counters. Turn that log off, remove its files, restart, and try again.",
+        "smartd keeps a record of the drive's counters. Turn its log and saved state off, remove their files, restart, and try again.",
     ),
     (
         "watch-mark",
