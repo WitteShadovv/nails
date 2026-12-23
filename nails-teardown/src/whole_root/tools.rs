@@ -204,9 +204,29 @@ pub fn remove_deferred(dmsetup: &Path, name: &str) -> bool {
 /// Run `program args…` like [`run`] and return its standard output when it
 /// exited 0 in time.
 pub fn run_output(program: &Path, args: &[&str], budget: Duration) -> Option<String> {
+    run_output_within(program, args, budget).ok()
+}
+
+/// Why [`run_output_within`] has no output.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NoOutput {
+    /// The program overran its budget and was killed.
+    Overran,
+    /// It could not be started, or did not exit 0.
+    Failed,
+}
+
+/// [`run_output`], telling a program that overran its budget from one that
+/// failed.
+pub fn run_output_within(
+    program: &Path,
+    args: &[&str],
+    budget: Duration,
+) -> Result<String, NoOutput> {
     match run_reading(program, args, budget, Stream::Stdout) {
-        (Ran::Exited(status), text) if status.success() => Some(text),
-        _ => None,
+        (Ran::Exited(status), text) if status.success() => Ok(text),
+        (Ran::Overran, _) => Err(NoOutput::Overran),
+        _ => Err(NoOutput::Failed),
     }
 }
 
