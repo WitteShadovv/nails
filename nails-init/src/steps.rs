@@ -53,6 +53,7 @@ use nails_fence::cmdline;
 use nails_fence::conf::{self, Conf};
 use nails_fence::dm::Secret;
 use nails_fence::sysfs::DevNum;
+use rustix::mount::MountFlags;
 
 /// nails-init is the PID 1 of a RAM disk with nothing at `/sysroot`.
 #[derive(Debug, PartialEq, Eq)]
@@ -155,8 +156,7 @@ pub fn configure(k: &impl Kernel, Checked(line): Checked) -> Result<Configured, 
 /// image ([`clock::check`]): before any other module loads, a disk opens
 /// or a key is used.
 pub fn fresh(k: &impl Kernel, Configured(conf): Configured) -> Result<Fresh, Why> {
-    clock::check(k, &conf)?;
-    Ok(Fresh(conf))
+    clock::check(k, &conf).map(|()| Fresh(conf))
 }
 
 /// Whether the kernel runs in lockdown, by its own word: securityfs
@@ -165,40 +165,32 @@ pub fn fresh(k: &impl Kernel, Configured(conf): Configured) -> Result<Fresh, Why
 /// A kernel without the module ignores the word.
 fn locked(k: &impl Kernel) -> bool {
     let dir = at(k, "/sys/kernel/security");
-    let flags = rustix::mount::MountFlags::NOSUID
-        | rustix::mount::MountFlags::NODEV
-        | rustix::mount::MountFlags::NOEXEC;
+    let flags = MountFlags::NOSUID | MountFlags::NODEV | MountFlags::NOEXEC;
     if k.mount("securityfs", &dir, "securityfs", flags, "").is_err() {
         return false;
     }
+    let read = |name: &str| std::fs::read_to_string(dir.join(name));
     // Up to 6.18 the lockdown file exists, and shows the mode, when the
     // module is built in but not started: the started list must name it.
-    let started = match std::fs::read_to_string(dir.join("lsm")) {
-        Ok(list) => list.trim_end().split(',').any(|name| name == "lockdown"),
-        Err(_) => false,
-    };
-    match std::fs::read_to_string(dir.join("lockdown")) {
-        Ok(mode) => started && (mode.contains("[integrity]") || mode.contains("[confidentiality]")),
-        Err(_) => false,
-    }
+    let started = read("lsm").map(|list| list.trim_end().split(',').any(|n| n == "lockdown"));
+    let mode = read("lockdown");
+    let on = matches!(mode, Ok(m) if m.contains("[integrity]") || m.contains("[confidentiality]"));
+    matches!(started, Ok(true)) && on
 }
 
 /// Load the modules, then the providers.
 pub fn load(k: &impl Kernel, Fresh(conf): Fresh) -> Result<Loaded, Why> {
-    modules::load(k, &conf)?;
-    Ok(Loaded(conf))
+    modules::load(k, &conf).map(|()| Loaded(conf))
 }
 
 /// Find the hidden disk.
 pub fn find(k: &impl Kernel, Loaded(conf): Loaded) -> Result<Found, Why> {
-    let hidden = disk::find(k, &conf)?;
-    Ok(Found(conf, hidden))
+    disk::find(k, &conf).map(|hidden| Found(conf, hidden))
 }
 
 /// Claim the hidden range.
 pub fn claim(k: &impl Kernel, Found(conf, hidden): Found) -> Result<Claimed, Why> {
-    let d0 = fence::claim(k, &hidden)?;
-    Ok(Claimed(conf, hidden, d0))
+    fence::claim(k, &hidden).map(|d0| Claimed(conf, hidden, d0))
 }
 
 /// Map the crypt layers, then drop the configuration with its keys.
@@ -210,20 +202,17 @@ pub fn map(k: &impl Kernel, Claimed(conf, hidden, d0): Claimed) -> Result<Mapped
 
 /// Attach the device program.
 pub fn fence(k: &impl Kernel, Mapped(session): Mapped) -> Result<Fenced, Why> {
-    fence::fence(k, session.root)?;
-    Ok(Fenced(session))
+    fence::fence(k, session.root).map(|()| Fenced(session))
 }
 
 /// Test the fence by its effects.
 pub fn verify(k: &impl Kernel, Fenced(session): Fenced) -> Result<Verified, Why> {
-    fence::self_test(k, &session.hidden, session.d0, session.root)?;
-    Ok(Verified(session))
+    fence::self_test(k, &session.hidden, session.d0, session.root).map(|()| Verified(session))
 }
 
 /// Keep the counters of the hidden disk and of `d0`.
 pub fn baseline(k: &impl Kernel, Verified(session): Verified) -> Result<Baselined, Why> {
-    disk::baseline(k, session.hidden.disk, session.d0)?;
-    Ok(Baselined(session))
+    disk::baseline(k, session.hidden.disk, session.d0).map(|()| Baselined(session))
 }
 
 /// Mount the hidden root, check its copies of nails-init (invariant 7) and that it
@@ -243,8 +232,7 @@ pub fn root(k: &impl Kernel, Baselined(session): Baselined) -> Result<Rooted, Wh
     posture::mask_rules(&sysroot, &at(k, "/run"))?;
     posture::write(&at(k, "/run"))?;
     let clock = crate::zone::read(&at(k, "/"))?;
-    crate::zone::apply(&sysroot, clock.as_ref())?;
-    Ok(Rooted(session))
+    crate::zone::apply(&sysroot, clock.as_ref()).map(|()| Rooted(session))
 }
 
 /// Switch into the hidden root: it returns only why it failed.
@@ -261,10 +249,7 @@ pub fn run(k: &impl Kernel, booted: Booted) -> Why {
         let fenced = fence(k, map(k, claim(k, found)?)?)?;
         root(k, baseline(k, verify(k, fenced)?)?)
     };
-    match rooted() {
-        Ok(rooted) => switch_root(k, rooted),
-        Err(why) => why,
-    }
+    rooted().map_or_else(|why| why, |rooted| switch_root(k, rooted))
 }
 
 #[cfg(test)]

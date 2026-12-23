@@ -156,7 +156,7 @@ fn a_relative_link_out_of_the_root_stays_inside_it() {
 #[test]
 fn names_resolve_inside_the_root_on_one_mount_without_magic_links() {
     assert_eq!(
-        resolve(),
+        RESOLVE,
         ResolveFlags::IN_ROOT | ResolveFlags::NO_MAGICLINKS | ResolveFlags::NO_XDEV
     );
 }

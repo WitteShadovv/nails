@@ -15,7 +15,7 @@
 //! longer wait would change it. Only a partition the kernel does not show
 //! yet is waited for.
 
-use crate::exit::{Kernel, Why};
+use crate::exit::{Kernel, Why, stop_if};
 use crate::{at, modules, node, sysfs};
 use nails_fence::conf::{Conf, MATCH};
 use nails_fence::range::{self, HiddenRange, Span};
@@ -45,11 +45,7 @@ pub struct Hidden {
 
 /// The block devices sysfs shows, each with the disk it is a partition of.
 fn devices(sys: &Sysfs) -> io::Result<Vec<(DevNum, Option<DevNum>)>> {
-    let mut devices = Vec::new();
-    for (dev, _) in sys.devices()? {
-        devices.push((dev, sys.parent(dev)?));
-    }
-    Ok(devices)
+    sys.devices()?.into_iter().map(|(dev, _)| sys.parent(dev).map(|parent| (dev, parent))).collect()
 }
 
 /// The whole disks with hardware below them.
@@ -94,10 +90,7 @@ fn one_controller(k: &impl Kernel, conf: &Conf) -> Result<(), Why> {
         return Ok(());
     }
     let bound = std::fs::read_dir(at(k, "/sys/class/nvme")).map_err(|_| Why::Storage)?;
-    match bound.count() {
-        1 => Ok(()),
-        _ => Err(Why::Storage),
-    }
+    stop_if(bound.count() != 1, Why::Storage)
 }
 
 /// What a disk of the configuration's capacity shows of the hidden range.
@@ -115,8 +108,7 @@ enum Shows {
 /// configuration's capacity differs for good.
 fn look(k: &impl Kernel, conf: &Conf) -> io::Result<(Vec<Hidden>, bool)> {
     let sys = sysfs(k);
-    let mut found = Vec::new();
-    let mut differs = false;
+    let (mut found, mut differs) = (Vec::new(), false);
     for disk in whole_disks(&sys)? {
         let capacity = sys.number(disk, "size")?;
         if capacity != conf.disk.capacity {

@@ -39,6 +39,16 @@ pub fn seconds(time: &RtcTime) -> Option<u64> {
     u64::try_from(secs).ok()
 }
 
+/// Whether `name` is a time zone name, as the entry writes it into the RAM
+/// disk's clock file and `nails-init` reads it: `zoneinfo`'s relative path,
+/// of letters, digits, `_`, `+`, `-` and `/`, with no empty, `.` or `..` part.
+pub fn zone_name(name: &str) -> bool {
+    let plain = |b: u8| b.is_ascii_alphanumeric() || b"_+-/".contains(&b);
+    name.len() <= 64
+        && name.bytes().all(plain)
+        && name.split('/').all(|part| !matches!(part, "" | "." | ".."))
+}
+
 #[cfg(test)]
 #[path = "rtc_tests.rs"]
 mod tests;

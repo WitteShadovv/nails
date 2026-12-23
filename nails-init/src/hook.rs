@@ -59,14 +59,13 @@ pub const ALARM_CLEARED: &str = "nails-init: wake alarm cleared";
 pub fn clear_alarm(k: &impl Kernel) {
     if let (Ok(now), Ok(kept)) = (std::fs::read(at(k, WAKEALARM)), std::fs::read(at(k, KEPT_ALARM)))
         && now != kept
+        && std::fs::write(at(k, WAKEALARM), "0").is_ok()
     {
         // The kernel's log takes the line: under systemd-shutdown it alone
         // reaches a console. Nothing else could clear the alarm or carry the
         // line; the power-off goes on either way.
-        if std::fs::write(at(k, WAKEALARM), "0").is_ok() {
-            match std::fs::write(at(k, "/dev/kmsg"), format!("<5>{ALARM_CLEARED}\n")) {
-                Ok(()) | Err(_) => {}
-            }
+        match std::fs::write(at(k, "/dev/kmsg"), format!("<5>{ALARM_CLEARED}\n")) {
+            Ok(()) | Err(_) => {}
         }
     }
 }

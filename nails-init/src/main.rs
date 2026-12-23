@@ -61,7 +61,7 @@ use nails_init::exit::{self, Kernel, SyncJob};
 use nails_init::guard::{self, Facts, Mode};
 use nails_init::{hook, steps};
 use nails_tripwire as tripwire;
-use rustix::fs::{FileType, Mode as Perm, OFlags};
+use rustix::fs::{CWD, FileType, Mode as Perm, OFlags, StatxFlags, statx};
 use rustix::mount::MountFlags;
 use rustix::system::RebootCommand;
 use std::ffi::{CString, OsString};
@@ -211,13 +211,7 @@ impl Kernel for Real {
 /// A fact that cannot be read is absent, and the guard refuses without it.
 fn facts() -> Facts {
     let raw = |pid: rustix::process::Pid| pid.as_raw_nonzero().get();
-    let no_sysroot = rustix::fs::statx(
-        rustix::fs::CWD,
-        "/sysroot",
-        guard::SYSROOT_LOOK,
-        rustix::fs::StatxFlags::TYPE,
-    )
-    .map_err(io::Error::from);
+    let no_sysroot = statx(CWD, "/sysroot", guard::SYSROOT_LOOK, StatxFlags::TYPE);
     let comm = std::fs::read_to_string("/proc/1/comm");
     Facts {
         pid: raw(rustix::process::getpid()),
@@ -227,7 +221,7 @@ fn facts() -> Facts {
             .all(|name| std::env::var_os(name).is_some()),
         shutdown: matches!(comm, Ok(comm) if guard::is_shutdown(&comm)),
         root: rustix::fs::statfs("/").ok().map(|fs| fs.f_type),
-        no_sysroot: matches!(no_sysroot, Err(e) if e.kind() == io::ErrorKind::NotFound),
+        no_sysroot: matches!(no_sysroot, Err(rustix::io::Errno::NOENT)),
     }
 }
 
