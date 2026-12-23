@@ -77,15 +77,20 @@ jobs:
           # The merge commit and both of its parents.
           fetch-depth: 2
           persist-credentials: false
+          # TEST ONLY, never to merge: the PR head, compared with its parent
+          # (a docs edit alone), so this probe PR classifies as docs-only.
+          ref: ${{ github.event.pull_request.head.sha }}
 
       # The classifier of next, not the pull request's copy: a pull request
       # that edits ci/changes.py cannot classify itself. A classifier that
       # fails, or does not know --docs-only yet, makes it no docs-only change.
       - name: Classify the change
         id: classify
+        env:
+          PROBE_BASE: ${{ github.event.pull_request.base.sha }}
         run: |
           set -euo pipefail
-          git show HEAD^1:ci/changes.py > "$RUNNER_TEMP/changes.py"
+          git show HEAD:ci/changes.py > "$RUNNER_TEMP/changes.py" # TEST ONLY
           if ! line=$(python3 -I "$RUNNER_TEMP/changes.py" --base HEAD^1 --docs-only); then
             echo "::warning::The classifier of next failed; every language is analyzed."
             line=docs-only=false
@@ -93,7 +98,7 @@ jobs:
           echo "$line"
           {
             echo "$line"
-            echo "base=$(git rev-parse HEAD^1)"
+            echo "base=$PROBE_BASE" # TEST ONLY: next's commit
           } >> "$GITHUB_OUTPUT"
 
   # A skipped, failed or cancelled changes job sets no output, so every
