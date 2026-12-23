@@ -26,10 +26,11 @@
 #   and every packet the kernel would route, whatever other rows or
 #   switches allow it: a bridge's frames meet no iptables rule, of any
 #   ethertype (no br_netfilter);
-# - no user but root may add or change a NetworkManager profile without
-#   the administrator's password (tor-polkit.rules): such a user could
-#   bridge the wired card to a tap of its own or redirect frames with a tc
-#   action, past the rules;
+# - no user but root may add, change, apply or activate a NetworkManager
+#   profile without the administrator's password (tor-polkit.rules): such
+#   a user could bridge the wired card to a tap of its own, redirect frames
+#   with a tc action, share a connection or send chosen bytes in the DHCP
+#   host name and client id, past the rules;
 # - no other firewall, resolver or DHCP hook may change the rules or
 #   resolv.conf.
 #
@@ -53,6 +54,9 @@ let
       done
     done
   '';
+
+  # init-check.nix builds the same file from the same text.
+  resolvText = "nameserver 127.0.0.1\n";
 
   fenceTables = pkgs.writeText "nails-tor-fence.nft" ''
     table bridge nails-tor {
@@ -153,8 +157,13 @@ in
       networkmanager.settings.main.auth-polkit = lib.mkForce true;
     };
     environment.etc = {
-      "polkit-1/rules.d/00-nails-tor-network.rules".text = builtins.readFile ./tor-polkit.rules;
-      "resolv.conf".text = lib.mkForce "nameserver 127.0.0.1\n";
+      # By source, which init-check.nix compares: the store path of the
+      # file beside this one.
+      "polkit-1/rules.d/00-nails-tor-network.rules".source = ./tor-polkit.rules;
+      "resolv.conf" = {
+        text = lib.mkForce resolvText;
+        source = lib.mkForce (pkgs.writeText "nails-tor-resolv.conf" resolvText);
+      };
       # The marker `activate` looks for in the profile it boots: a volume
       # whose settings ask for the mode boots only a system built with it.
       "nails/network-mode".text = "tor\n";

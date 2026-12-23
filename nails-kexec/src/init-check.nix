@@ -236,6 +236,14 @@ let
     ) config.systemd.network.networks
   );
   polkitRule = "polkit-1/rules.d/00-nails-tor-network.rules";
+  # Where an /etc entry lands, its path cleaned of empty and `.` parts (a
+  # path with `..` is refused on its own row).
+  targetParts = entry: lib.filter (p: p != "" && p != ".") (lib.splitString "/" (entry.target or ""));
+  targetOf = entry: lib.concatStringsSep "/" (targetParts entry);
+  # The enabled /etc entries, by name, each with where it lands.
+  etcTargets = lib.mapAttrs (_: targetOf) (
+    lib.filterAttrs (_: e: e.enable or true) config.environment.etc
+  );
   # A port list of one entry, on the loopback address at `port`.
   onlyAt =
     port: list:
@@ -289,29 +297,66 @@ let
         "basic.target"
         "network-pre.target"
       ])
+      || (unit.unitConfig.FailureAction or null) != "poweroff"
+      || (unit.unitConfig.DefaultDependencies or true) != false
       || !(lib.hasInfix "-nails-tor-fence.nft" (unit.script or ""));
-    # NetworkManager's rule for the mode: the module's text, sorted before
-    # every other rule file of the configuration, and polkit asked at all.
+    # NetworkManager's rule for the mode: the module's file, at its own
+    # path, and no other rule file of the configuration at or before it.
+    # Every entry is judged by where it lands (its target), and an entry
+    # for the directory itself, which could link in files of its own, is
+    # refused.
     "environment.etc.polkit-1/rules.d" = readable (
       let
-        etc = config.environment.etc;
-        rule = etc.${polkitRule} or { };
+        rule = config.environment.etc.${polkitRule} or { };
+        other = lib.filterAttrs (n: _: n != polkitRule) etcTargets;
+        dirs = [
+          "polkit-1"
+          "polkit-1/rules.d"
+        ];
       in
       !(rule.enable or false)
-      || (rule.text or null) != builtins.readFile ./tor-polkit.rules
-      || lib.any (n: lib.hasPrefix "polkit-1/rules.d/" n && n < polkitRule) (builtins.attrNames etc)
+      || targetOf rule != polkitRule
+      || "${rule.source}" != "${./tor-polkit.rules}"
+      || lib.any (t: builtins.elem t dirs || (lib.hasPrefix "polkit-1/rules.d/" t && t <= polkitRule)) (
+        builtins.attrValues other
+      )
+    );
+    "environment.etc.target" = readable (
+      lib.any (e: builtins.elem ".." (targetParts e)) (
+        builtins.attrValues (lib.filterAttrs (_: e: e.enable or true) config.environment.etc)
+      )
     );
     "networking.networkmanager.settings.main.auth-polkit" = readable (
       (config.networking.networkmanager.settings.main.auth-polkit or null) != true
     );
     # A file there could turn polkit off again.
     "environment.etc.NetworkManager/conf.d" = readable (
-      lib.any (lib.hasPrefix "NetworkManager/conf.d/") (builtins.attrNames config.environment.etc)
+      lib.any (
+        t:
+        builtins.elem t [
+          "NetworkManager"
+          "NetworkManager/conf.d"
+        ]
+        || lib.hasPrefix "NetworkManager/conf.d/" t
+      ) (builtins.attrValues etcTargets)
     );
     "boot.kernel.sysctl.forwarding" = forwarding;
     "services.resolved.enable" = config.services.resolved.enable;
-    "environment.etc.resolv.conf" =
-      config.environment.etc."resolv.conf".text != "nameserver 127.0.0.1\n";
+    # The text, the file itself (its source) and its place, with no other
+    # entry landing there.
+    "environment.etc.resolv.conf" = readable (
+      let
+        entry = config.environment.etc."resolv.conf";
+        text = "nameserver 127.0.0.1\n";
+      in
+      entry.text != text
+      || !entry.enable
+      || targetOf entry != "resolv.conf"
+      || "${entry.source}" != "${configuration.pkgs.writeText "nails-tor-resolv.conf" text}"
+      || lib.any (t: t == "resolv.conf") (
+        builtins.attrValues (lib.filterAttrs (n: _: n != "resolv.conf") etcTargets)
+      )
+    );
     "services.tor" = !config.services.tor.enable || !config.services.tor.client.enable;
     "services.tor.settings.SOCKSPort" = !onlyAt 9050 config.services.tor.settings.SOCKSPort;
     "services.tor.settings.TransPort" = !onlyAt 9040 config.services.tor.settings.TransPort;

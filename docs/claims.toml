@@ -800,15 +800,15 @@ doc = "docs/kexec-preview.md"
 anchor = "The kernel drops every frame a bridge would pass from one port to another"
 kind = "kexec-cell"
 proof = ["kexec-fence-n2"]
-note = "N2: uid 1000 in the networkmanager group is refused the bridge, tap and port profiles by the rule, and passes once root removes it (control); with the profiles up, no frame it writes to its tap reaches the wire until root deletes the bridge table (control). N1 checks both fence tables in every state."
+note = "N2: uid 1000 in the networkmanager group is refused the bridge, tap and port profiles, a DHCP host name and client id on the active card (Reapply) and a disconnect by the rule, and passes once root removes it, the DHCP tokens then reaching the wire (control); with the profiles up, no frame it writes to its tap reaches the wire until root deletes the bridge table (control). N1 checks both fence tables in every state."
 
 [[claim]]
 id = "kx-tor-nm-refusals"
 doc = "docs/kexec-preview.md"
-anchor = "`init` refuses a configuration that changes this rule, puts a polkit rule file before it"
+anchor = "`init` refuses a configuration that changes this rule or moves it, puts a polkit rule file"
 kind = "ci-job"
 proof = ["ci.yml#lint-misc"]
-note = "lint-misc runs nix flake check, which builds checks.kexec-init-check (nix/kexec-tests/init-check.nix) with the cases tor-polkit-gone, tor-polkit-changed, tor-polkit-before, tor-nm-no-polkit, tor-nm-conf-d and tor-no-fence."
+note = "lint-misc runs nix flake check, which builds checks.kexec-init-check (nix/kexec-tests/init-check.nix) with the cases tor-polkit-gone, tor-polkit-source, tor-polkit-target, tor-polkit-moved, tor-polkit-dir, tor-polkit-before, tor-etc-up, tor-nm-no-polkit, tor-nm-conf-d, tor-nm-conf-d-target, tor-no-fence and tor-unforward-failure."
 
 [[claim]]
 id = "kx-tor-fails-closed"

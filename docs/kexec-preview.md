@@ -489,19 +489,25 @@ declares:
   filter rules, of any kind, so the mode does not rely on them for bridges.
   The tables load before the network, next to the rules; a kernel without
   nftables for bridges powers off there.
-- With NetworkManager, no user but root can add or change a connection
-  profile without the administrator's password. A user who could would be
-  able to bridge the wired card to a tap device of its own, redirect frames
-  with a traffic control rule, share a connection, or put chosen bytes in
-  the host name and DHCP options sent in clear. This holds for members of
-  the `networkmanager` group too. Turning Wi-Fi and networking on and off,
-  scanning, and connecting to a network that already has a profile need no
-  password. Joining a new Wi-Fi network needs the administrator's password
-  once, in the desktop's password dialog or with `sudo nmcli`, or put the
-  network in the configuration (`networking.networkmanager.ensureProfiles`). `init` refuses a
-  configuration that changes this rule, puts a polkit rule file before it,
-  turns NetworkManager's use of polkit off, or adds files to
-  `/etc/NetworkManager/conf.d`.
+- With NetworkManager, no user but root can add, change, apply, connect or
+  disconnect a connection profile, or ask for a Wi-Fi scan, without the
+  administrator's password. A user who could would be able to bridge the
+  wired card to a tap device of its own, redirect frames with a traffic
+  control rule, share a connection, or put chosen bytes in the host name
+  and client id sent to the DHCP server in clear. Changing the active
+  profile (`nmcli device modify`) needs the same permission as connecting,
+  and NetworkManager does not tell polkit which of the two it is, so both
+  need the password. This holds for members of the `networkmanager` group
+  too. Turning Wi-Fi and networking on and off needs no password, and
+  NetworkManager still connects on its own to every network that has a
+  profile. Joining a new Wi-Fi network, or switching networks by hand,
+  needs the administrator's password, in the desktop's password dialog or
+  with `sudo nmcli`; or put the network in the configuration
+  (`networking.networkmanager.ensureProfiles`). `init` refuses a
+  configuration that changes this rule or moves it, puts a polkit rule file
+  at or before it, turns NetworkManager's use of polkit off, or adds files
+  to `/etc/NetworkManager/conf.d`, judging each `/etc` entry by where it
+  lands.
 
 ### Known limit: name lookups
 
