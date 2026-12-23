@@ -11,7 +11,9 @@
 //!    (`nix build --store /run/nextroot`): the build reads the decoy store
 //!    through the overlay's lower and writes every new path, the database
 //!    included, into the overlay's upper on the hidden volume. Nothing reaches
-//!    the decoy's `/nix`; the evaluation cache goes to the hidden volume too.
+//!    the decoy's `/nix`; the evaluation cache, the build's temporary
+//!    directories and the locks of its build users (Nix's own range, locked
+//!    in the next root's state) go to the hidden volume too.
 //!    Nix reads only the settings NAILS writes on the hidden volume
 //!    ([`settings_dir`]), never the decoy's `/etc/nix`, `/etc/xdg` or
 //!    `NIX_CONFIG`: a decoy hook would otherwise see every built path. The
@@ -89,6 +91,38 @@ pub fn kernel_of(store_root: &Path, system: &Path) -> Option<PathBuf> {
     std::fs::read_link(inner.join("kernel")).ok()
 }
 
+/// Build users from Nix's own range: as root Nix locks a build user in its
+/// state directory (`NIX_STATE_DIR`, `/nix/var/nix` when unset), which
+/// `--store` does not move. The decoy's `nixbld` users would be locked in the
+/// decoy's `/nix/var/nix/userpool`; these are locked in the next root's state,
+/// in the overlay's upper on the hidden volume, the way `init` locks them in
+/// the volume's.
+const OWN_UIDS: [&str; 3] = ["--option", "auto-allocate-uids", "true"];
+
+/// The build's temporary directory, `tmp` under `cache_dir` on the hidden
+/// volume, made root's alone: Nix makes each build's directory under
+/// `TMPDIR` (`/tmp` when unset, the decoy's).
+fn build_tmp(cache_dir: &Path) -> Result<PathBuf> {
+    use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+    let tmp = cache_dir.join("tmp");
+    match std::fs::DirBuilder::new().mode(0o700).create(&tmp) {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+        Err(e) => return Err(NailsError::io(&tmp, e)),
+    }
+    let kind =
+        nails_teardown::nomount::file_type(&tmp, false).map_err(|e| NailsError::io(&tmp, e))?;
+    if kind != Some(rustix::fs::FileType::Directory) {
+        return Err(NailsError::InvalidState(format!(
+            "{} is no directory: the hidden build needs it for its temporary files",
+            tmp.display()
+        )));
+    }
+    std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o700))
+        .map_err(|e| NailsError::io(&tmp, e))?;
+    Ok(tmp)
+}
+
 /// Build the hidden toplevel described by `builder` into the store of the
 /// next root at `store_root`, with the settings in `settings` (see
 /// [`write_settings`]) only. Returns the toplevel's store path.
@@ -100,13 +134,14 @@ pub fn build_into(
     settings: &Path,
 ) -> Result<PathBuf> {
     std::fs::create_dir_all(cache_dir).map_err(|e| NailsError::io(cache_dir, e))?;
+    let tmp = build_tmp(cache_dir)?;
     let store = store_root.to_string_lossy().into_owned();
     let command = match builder.legacy_config() {
         None => {
             let installable = builder.toplevel_installable()?;
             ProcessCommand::caller_path("nix").args([
                 "--extra-experimental-features",
-                "nix-command flakes",
+                "nix-command flakes auto-allocate-uids",
                 "build",
                 "--store",
                 &store,
@@ -124,6 +159,8 @@ pub fn build_into(
             let in_root = store_root.join(config.strip_prefix("/").unwrap_or(config));
             let command = ProcessCommand::caller_path("nix-build")
                 .args([
+                    "--extra-experimental-features",
+                    "auto-allocate-uids",
                     "--store",
                     &store,
                     "<nixpkgs/nixos>",
@@ -164,8 +201,11 @@ pub fn build_into(
             }
         }
     }
+    .args(OWN_UIDS)
     .set_env("XDG_CACHE_HOME", cache_dir)
     .set_env("HOME", cache_dir)
+    .set_env("TMPDIR", &tmp)
+    .set_env("NIX_STATE_DIR", store_root.join("nix/var/nix"))
     .nix_settings(settings)
     .allow_in_test_runtime();
     let (ok, stdout, stderr) = runner.run_streaming_text(
@@ -435,6 +475,53 @@ mod tests {
             assert!(call.contains(&files_set), "{call}");
             assert!(!call.contains("NIX_CONFIG"), "{call}");
         }
+    }
+
+    /// Red team 12-23: Nix made `/nix/var/nix/userpool/<uid>` and
+    /// `/tmp/nix-build-*` on the decoy. Both builds lock their build users
+    /// in the next root's state and make their directories on the hidden
+    /// volume.
+    #[test]
+    fn the_hidden_build_keeps_its_build_users_and_directories_off_the_decoy() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let cache = dir.path().join("cache");
+        let settings = write_settings(&cache).unwrap();
+        let runner = Recorder::default();
+        let root = dir.path().join("nextroot");
+        let flake = NixOSBuilder::new_with_flake_ref("/etc/nixos#host".to_string());
+        let legacy = NixOSBuilder::new_legacy(PathBuf::from("/etc/nixos/configuration.nix"));
+        for builder in [flake, legacy] {
+            assert!(build_into(&runner, &builder, &root, &cache, &settings).is_err());
+        }
+        let tmp = cache.join("tmp");
+        let mode = std::fs::metadata(&tmp).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o700);
+        let tmp_set = format!("(\"TMPDIR\", {:?})", tmp.as_os_str());
+        let state = root.join("nix/var/nix");
+        let state_set = format!("(\"NIX_STATE_DIR\", {:?})", state.as_os_str());
+        let calls = runner.0.borrow();
+        assert_eq!(calls.len(), 2, "{calls:?}");
+        for call in calls.iter() {
+            assert!(call.contains(&tmp_set), "{call}");
+            assert!(call.contains(&state_set), "{call}");
+            assert!(call.contains("auto-allocate-uids"), "{call}");
+            assert!(
+                call.contains("\"--option\", \"auto-allocate-uids\", \"true\""),
+                "{call}"
+            );
+        }
+        // Whatever stands at the directory's name refuses before any run.
+        let linked = dir.path().join("linked-cache");
+        std::fs::create_dir(&linked).unwrap();
+        std::os::unix::fs::symlink(dir.path(), linked.join("tmp")).unwrap();
+        let builder = NixOSBuilder::new_with_flake_ref("/etc/nixos#host".to_string());
+        assert!(build_into(&runner, &builder, &root, &linked, &settings).is_err());
+        assert_eq!(
+            runner.0.borrow().len(),
+            2,
+            "no run with a link for its directory"
+        );
     }
 
     #[test]
