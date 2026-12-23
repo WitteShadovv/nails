@@ -625,9 +625,10 @@ the E2E workflow with the `media` input runs it alone in the Media job and
 uploads its screenshots. It still asserts every step it shows.
 
 - `media-readme-demo`: one session on a graphical decoy, typed in its
-  terminal (`check`, `activate`, `status`, the window, `deactivate`), with a
-  screenshot at each step; [docs/media/README.md](../../docs/media/README.md)
-  turns them into the README's animation.
+  terminal (`check`, `activate`, `status`, `deactivate`), and the window
+  started by the test in the hidden session, with a screenshot at each step;
+  [docs/media/README.md](../../docs/media/README.md) turns them into the
+  README's animation and window screenshot.
 
 ## Research spikes (`tests/research/`)
 

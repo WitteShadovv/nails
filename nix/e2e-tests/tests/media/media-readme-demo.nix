@@ -5,9 +5,11 @@
 #
 # docs/media/ holds an animation cut from the screenshots of one run of this
 # test (docs/media/README.md says how). Nothing in a frame is staged: the
-# operator's terminal on the decoy's desktop types the commands of the README's
-# quick start, the binary on the hidden volume runs them through sudo, and the
-# screenshots are QEMU's own screen dumps.
+# commands are typed into the operator's terminal on the decoy's desktop
+# (`check`, `activate`, `status` and `deactivate`, with `-y` and
+# `--overlay-only`), the binary on the hidden volume runs them through sudo,
+# and the screenshots are QEMU's own screen dumps. The window is started by
+# the test, not typed.
 #
 #   01  the decoy's desktop (lightdm logs testuser in, icewm, a terminal);
 #   02  `nails check` in that terminal, on the decoy;
