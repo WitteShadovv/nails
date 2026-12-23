@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: 2025-2026 WitteShadovv
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// The trees below hold no `module/pstore/parameters`, so `mute` never asks
+// The trees below hold no `module/pstore/parameters`, or one whose
+// `kmsg_bytes` already reads 0, so `mute` never asks
 // the kernel to mount or reconfigure pstore: a test run as root would
 // otherwise mute the host's own crash store.
 
@@ -179,5 +180,84 @@ fn a_fact_that_does_not_read_is_an_error_not_an_absent_store() {
     let at = dir.path().join("module/ramoops/parameters/console_size");
     std::fs::create_dir_all(at).unwrap();
     assert!(read(dir.path()).is_err());
+    assert!(mute(dir.path()).is_err());
+}
+
+/// Make the file at `path` read-only, as the kernel shows a parameter it
+/// does not let anyone set.
+fn read_only(path: &Path) {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o444)).unwrap();
+}
+
+#[test]
+fn a_read_only_switch_that_already_reads_y_is_muted_without_a_write() {
+    // Fedora's kernel (CONFIG_EFI_VARS_PSTORE_DEFAULT_DISABLE=y) shows the
+    // switch 0444 and already Y: a write fails, but nothing is left to do.
+    let switch = "module/efi_pstore/parameters/pstore_disable";
+    let dir = tree(&[(switch, "Y\n")]);
+    read_only(&dir.path().join(switch));
+    let facts = mute(dir.path()).unwrap();
+    assert_eq!(facts.efi_disable.as_deref(), Some("Y\n"));
+    assert_eq!(keeps(&facts), None);
+}
+
+#[test]
+fn a_read_only_switch_that_reads_n_refuses() {
+    if rustix::process::geteuid().is_root() {
+        // Root writes through a 0444 file: the case cannot be built here.
+        return;
+    }
+    let switch = "module/efi_pstore/parameters/pstore_disable";
+    let dir = tree(&[(switch, "N\n")]);
+    read_only(&dir.path().join(switch));
+    let err = mute(dir.path()).unwrap_err();
+    assert_eq!(err.kind(), io::ErrorKind::PermissionDenied, "{err}");
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join(switch)).unwrap(),
+        "N\n"
+    );
+}
+
+#[test]
+fn a_writable_switch_that_reads_n_is_written() {
+    let switch = "module/efi_pstore/parameters/pstore_disable";
+    let dir = tree(&[(switch, "N\n")]);
+    let facts = mute(dir.path()).unwrap();
+    assert_eq!(facts.efi_disable.as_deref(), Some("Y"));
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join(switch)).unwrap(),
+        "Y"
+    );
+}
+
+#[test]
+fn a_store_whose_kmsg_bytes_already_read_0_is_not_mounted_again() {
+    // kmsg_bytes reads 0: the mute leaves pstore alone, so this tree (with
+    // no pstore mounted below it) asks the kernel for nothing.
+    let dir = tree(&[
+        ("module/pstore/parameters/kmsg_bytes", "0\n"),
+        ("module/pstore/parameters/backend", "(null)\n"),
+    ]);
+    read_only(&dir.path().join("module/pstore/parameters/kmsg_bytes"));
+    let facts = mute(dir.path()).unwrap();
+    assert_eq!(facts.kmsg_bytes.as_deref(), Some("0\n"));
+    assert_eq!(keeps(&facts), None);
+}
+
+#[test]
+fn a_device_in_a_facts_place_is_an_error_not_read_to_its_end() {
+    let zero = Path::new("/dev/zero");
+    if !zero.exists() {
+        return;
+    }
+    let dir = tree(&[]);
+    let switch = dir
+        .path()
+        .join("module/efi_pstore/parameters/pstore_disable");
+    std::fs::create_dir_all(switch.parent().unwrap()).unwrap();
+    std::os::unix::fs::symlink(zero, &switch).unwrap();
+    let err = read(dir.path()).unwrap_err();
+    assert_eq!(err.kind(), io::ErrorKind::InvalidData, "{err}");
     assert!(mute(dir.path()).is_err());
 }
