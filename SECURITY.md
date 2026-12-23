@@ -10,8 +10,10 @@ This policy applies to security issues in the NAILS repository and its officiall
 - NAILS-specific state handling, cleanup, and isolation logic
 - NixOS integration that is implemented in this repository
 - official GitHub release bundles published from this repository
-- the graphical interface in `gui/` (first shipped with 0.4.0, now in
-  release-candidate testing)
+- the graphical interface: the window in `gui/`, and the helper and launcher
+  that the `gui` feature adds to `nails`. No release contains it yet, because
+  the release binary is built without that feature. Reports about it are
+  welcome.
 - the unreleased kexec preview (`nails-kexec` and the crates it is built from).
   It is in no release and makes no safety claim (see
   [docs/kexec-preview.md](docs/kexec-preview.md)). Reports about it are welcome
