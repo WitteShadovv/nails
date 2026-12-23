@@ -136,20 +136,23 @@ These rules apply to docs, help text, PR descriptions and release notes.
 - **Security claims are registered.** `ci/claims.py` scans
   `docs/threat-model.md`, `docs/kexec-preview.md`, `docs/security-validation.md`,
   `SECURITY.md` and `README.md` for sentences that say the code enforces,
-  detects, refuses, prevents or guarantees something. Each such sentence needs a
-  row in [docs/claims.toml](docs/claims.toml) that names the test that proves
-  it, or marks it as a residual risk with a reason. Run `just claims-check`
-  before you push a docs change; CI runs the same check.
+  detects, refuses, prevents or guarantees something, and a few phrases like
+  them. Each such sentence needs a row in [docs/claims.toml](docs/claims.toml).
+  The row names what proves the sentence (a test, a CI job or a documented step
+  on real hardware), or marks it as a residual risk with a reason, or marks it
+  as not proven yet. Some rows are still marked not proven. Their number is
+  pinned in `ci/claims.py`, so a new one is a visible change. Run
+  `just claims-check` before you push a docs change; CI runs the same check.
 - **State the limits.** If a feature is provisional, untested on real hardware
   or works only on some distributions, say so where you describe it. The kexec
   entry (`nails-kexec`) is an unreleased preview and makes no safety claim (see
   [docs/kexec-preview.md](docs/kexec-preview.md)).
 - **No marketing words.** No superlatives, no invented numbers, users or
   quotes, and no claims about other projects that their own docs do not back.
-- **Product text has rules too.** The messages NAILS prints live in the
-  catalogue under `nails-base/src/catalog` and are checked against
-  [copy-lint.toml](copy-lint.toml) by `nails-base/tests/copy_lint.rs`, which
-  runs in `just check`.
+- **Product text has rules too.** The message catalogue under
+  `nails-base/src/catalog` holds the messages that have moved into it so far,
+  not yet every message NAILS prints. `nails-base/tests/copy_lint.rs` checks
+  them against [copy-lint.toml](copy-lint.toml) and runs in `just check`.
 - **Links and retired names.** `scripts/docs-check.sh` link-checks every
   tracked Markdown file offline and fails when a retired path, flag or key comes
   back. It runs as a pre-commit hook and in CI.
@@ -164,7 +167,8 @@ pull request ([docs/ci.md](docs/ci.md#the-integration-branch-next)).
 2. Make the smallest change that solves the problem well.
 3. Run the checks that match your change before you push: `just check` for any
    Rust change, `just claims-check` and `scripts/docs-check.sh` for a docs
-   change. The pre-push hook runs `just check` for you.
+   change. If you installed the hooks, the pre-push hook runs `just check` for
+   you.
 4. Give the pull request a [Conventional Commits](https://www.conventionalcommits.org/)
    title, such as `fix(session): ...`. The `pr-title` check accepts the types
    `feat`, `fix`, `docs`, `style`, `refactor`, `perf`, `test`, `build`, `ci`,
@@ -173,16 +177,20 @@ pull request ([docs/ci.md](docs/ci.md#the-integration-branch-next)).
    tested it, and whether the change touches the threat model or a claim.
 6. Link related issues.
 
-Three checks are required before a pull request can merge: `gate` (the main CI
-check, made of the jobs of `ci.yml`), `e2e-result` (the VM tests the change
-affects) and `pr-title`. Code scanning results from CodeQL (`codeql.yml`) must
-be in as well. Other jobs run as follows: CodeQL runs on every pull request;
-mutation testing of the diff runs on every pull request into `next` and never
-blocks it; fuzzing runs when fuzzed code changes; the distribution records and
-refusal jobs run when what they are built from changes, and the distribution
-smoke tests need the `distro-e2e` label. [docs/ci.md](docs/ci.md#test-and-ci-tiers)
-lists them all. No job of `ci.yml` writes to the pull request, so a pull request from
-a fork runs the same gate.
+Five checks are required before a pull request can merge into `next`: `gate`
+(the main CI check, made of the jobs of `ci.yml`), `e2e-result` (the VM tests
+the change affects), `pr-title`, `kexec-result` (the VM tests of the kexec
+preview) and `distro-result` (the distribution records and refusal jobs). The
+last two run their tests when the change touches what they are built from, or
+when the pull request carries the `kexec` or `distro-e2e` label, and pass
+without a test otherwise. Code scanning results from CodeQL (`codeql.yml`),
+which runs on every pull request, must be in as well. Other jobs are not
+required: mutation testing of the diff runs on every pull request into `next`
+and never blocks it, fuzzing runs when fuzzed code changes, and the
+distribution smoke tests run only with the `distro-e2e` label.
+[docs/ci.md](docs/ci.md#workflow-inventory) lists every workflow and when it
+runs. No job of `ci.yml` writes to the pull request, so a pull request from a
+fork runs the same gate.
 
 If you skipped the Nix development shell during implementation, verify the final
 branch inside it before you submit the PR, especially when `pre-commit` reports
@@ -208,7 +216,7 @@ Examples:
   questions. Issues are public: read the OPSEC note in [SUPPORT.md](SUPPORT.md)
   before you post output from your own machine.
 - Use [SECURITY.md](SECURITY.md) for private vulnerability reports.
-- Everyone in the project follows the [Code of Conduct](CODE_OF_CONDUCT.md).
+- The [Code of Conduct](CODE_OF_CONDUCT.md) applies to everyone in the project.
 
 ## Developer Certificate of Origin (sign-off)
 
