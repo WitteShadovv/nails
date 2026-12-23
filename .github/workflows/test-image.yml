@@ -348,6 +348,11 @@ jobs:
             echo "SHA-256 \`$hex\` matches the build. To pin it in nix/distro-tests/images.json:"
             echo
             echo "    \"asset\": \"$ASSET\","
-            echo "    \"sha256\": \"$SHA256\""
+            if [ "${#parts[@]}" -gt 0 ]; then
+              echo "    \"sha256\": \"$SHA256\","
+              echo "    \"parts\": $(jq -c '[.parts[].name]' latest.json)"
+            else
+              echo "    \"sha256\": \"$SHA256\""
+            fi
           } >> "$GITHUB_STEP_SUMMARY"
           echo "published $base/$ASSET sha256 $hex"

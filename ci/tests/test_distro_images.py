@@ -82,6 +82,23 @@ class SriTest(unittest.TestCase):
             di.sri_from_hex("abcd")
 
 
+DESKTOP = "fedora-44-gnome"
+DESKTOP_ASSET = f"{DESKTOP}-44-20261223-1-1.qcow2"
+DESKTOP_PARTS = [f"{DESKTOP_ASSET}.part00", f"{DESKTOP_ASSET}.part01"]
+
+
+def desktop_entry(**source: object) -> dict:
+    pin: dict = {
+        "kind": "mirror",
+        "family": DESKTOP,
+        "asset": DESKTOP_ASSET,
+        "sha256": EMPTY_SRI,
+        "parts": list(DESKTOP_PARTS),
+    }
+    pin.update(source)
+    return {"role": "desktop", "enabled": False, "upstreamUntil": None, "source": pin}
+
+
 class ValidateTest(unittest.TestCase):
     def test_shipped_table_is_well_formed(self) -> None:
         # The table committed to the repository must always pass its own schema.
@@ -151,6 +168,58 @@ class ValidateTest(unittest.TestCase):
         pinned = mirror_entry()
         pinned["enabled"] = True
         self.assertEqual(di.validate({"a": pinned}), [])
+
+    def test_a_desktop_entry_is_a_staged_mirror_pin_alone(self) -> None:
+        self.assertEqual(di.validate({DESKTOP: desktop_entry()}), [])
+        whole = desktop_entry()
+        del whole["source"]["parts"]
+        self.assertEqual(di.validate({DESKTOP: whole}), [])
+        enabled = desktop_entry()
+        enabled["enabled"] = True
+        self.assertEqual(
+            di.validate({DESKTOP: enabled}),
+            [f"{DESKTOP}: a desktop entry must have enabled false"],
+        )
+        smoke = desktop_entry()
+        smoke["osId"] = "fedora"
+        self.assertEqual(
+            di.validate({DESKTOP: smoke}), [f"{DESKTOP}: a desktop entry has no osId"]
+        )
+        self.assertEqual(
+            di.validate({"other": desktop_entry()}),
+            ["other: a desktop entry's family must be its name"],
+        )
+        upstream = desktop_entry(kind="upstream")
+        self.assertEqual(
+            di.validate({DESKTOP: upstream}),
+            [f"{DESKTOP}: a desktop entry needs a mirror source"],
+        )
+        problems = di.validate({"x": {**desktop_entry(), "role": "laptop"}})
+        self.assertEqual(problems, ["x: unknown role 'laptop'"])
+
+    def test_parts_are_the_assets_parts_in_order(self) -> None:
+        wrong = (
+            [DESKTOP_PARTS[1], DESKTOP_PARTS[0]],
+            DESKTOP_PARTS[:1],
+            [f"other.qcow2.part0{i}" for i in range(2)],
+            "x",
+        )
+        for parts in wrong:
+            with self.subTest(parts=parts):
+                problems = di.validate({DESKTOP: desktop_entry(parts=parts)})
+                self.assertEqual(len(problems), 1, problems)
+                self.assertIn("parts must list", problems[0])
+        problems = di.validate({DESKTOP: desktop_entry(asset=None, sha256=None)})
+        self.assertEqual(
+            problems, [f"{DESKTOP}: a mirror source names parts only with its asset"]
+        )
+
+    def test_only_a_desktop_entry_has_parts(self) -> None:
+        # Nix fetches a distribution row as one file.
+        problems = di.validate({"a": mirror_entry(parts=["x.part00", "x.part01"])})
+        self.assertEqual(
+            problems, ["a: only a desktop entry's mirror source can have parts"]
+        )
 
     def test_bad_upstream_until_is_flagged(self) -> None:
         problems = di.validate({"x": upstream_entry(upstreamUntil="soon")})
@@ -376,8 +445,10 @@ class LinkCheckTest(unittest.TestCase):
             if entry["source"]["kind"] == "mirror"
             and entry["source"].get("family") in di.BUILDER_INPUTS
         ]
+        # A pin in parts is probed at each part.
+        files = sum(len(table[name]["source"].get("parts") or [1]) for name in pinned)
         # Each of those also probes its builder's ISO and package snapshot.
-        self.assertEqual(len(probed), len(pinned) + 2 * len(build_inputs))
+        self.assertEqual(len(probed), files + 2 * len(build_inputs))
         staged = [name for name in pinned if not table[name]["enabled"]]
         self.assertTrue(staged, "no staged pin to probe")
 
@@ -625,6 +696,25 @@ class LinkCheckTest(unittest.TestCase):
         self.assertEqual(report.failures, [])
         self.assertIn(url, probed)
         self.assertIn(f"arch-install (staged): probed {url}", report.checked)
+
+    def test_a_desktop_pin_in_parts_is_probed_at_each_part(self) -> None:
+        probed: list[str] = []
+
+        def url_ok(url: str) -> bool:
+            probed.append(url)
+            return url.endswith(".part00")
+
+        table = {**self.mirror_table(), DESKTOP: desktop_entry()}
+        report = di.link_check(
+            table, today=THE_DAY, url_ok=url_ok, mirror=MIRROR, builder_inputs={}
+        )
+        urls = [f"{MIRROR.base}/images-{DESKTOP}/{part}" for part in DESKTOP_PARTS]
+        self.assertEqual([url for url in probed if DESKTOP in url], urls)
+        self.assertNotIn(f"{MIRROR.base}/images-{DESKTOP}/{DESKTOP_ASSET}", probed)
+        self.assertIn(
+            f"{DESKTOP} (staged): image URL is unreachable: {urls[1]}",
+            report.failures,
+        )
 
     def test_a_mirror_entry_probes_its_build_inputs(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -949,7 +1039,48 @@ class RepinTest(unittest.TestCase):
 
     def test_resolve_mirror_reads_the_latest_manifest(self) -> None:
         pin = di.resolve_mirror("arch-install", MIRROR, self.latest())
-        self.assertEqual(pin, {"asset": MIRROR_ASSET, "sha256": EMPTY_SRI})
+        self.assertEqual(
+            pin, {"asset": MIRROR_ASSET, "sha256": EMPTY_SRI, "parts": None}
+        )
+
+    def test_resolve_mirror_reads_the_parts(self) -> None:
+        body = {
+            "asset": DESKTOP_ASSET,
+            "sha256": EMPTY_SRI,
+            "parts": [{"name": part, "size": 1} for part in DESKTOP_PARTS],
+        }
+        fetch = fetcher({MIRROR.latest_url(DESKTOP): json.dumps(body)})
+        pin = di.resolve_mirror(DESKTOP, MIRROR, fetch)
+        self.assertEqual(pin["parts"], DESKTOP_PARTS)
+        body["parts"] = [{"name": DESKTOP_PARTS[1]}, {"name": DESKTOP_PARTS[0]}]
+        fetch = fetcher({MIRROR.latest_url(DESKTOP): json.dumps(body)})
+        with self.assertRaisesRegex(di.RepinError, "not .*part00 and on"):
+            di.resolve_mirror(DESKTOP, MIRROR, fetch)
+        body["parts"] = [DESKTOP_PARTS[0]]
+        fetch = fetcher({MIRROR.latest_url(DESKTOP): json.dumps(body)})
+        with self.assertRaisesRegex(di.RepinError, "without names"):
+            di.resolve_mirror(DESKTOP, MIRROR, fetch)
+
+    def test_repin_writes_or_drops_the_parts(self) -> None:
+        # A build in parts after one published whole, then the other way.
+        whole = desktop_entry()
+        del whole["source"]["parts"]
+        table = {DESKTOP: whole}
+        body: dict[str, object] = {
+            "asset": DESKTOP_ASSET,
+            "sha256": EMPTY_SRI,
+            "parts": [{"name": part} for part in DESKTOP_PARTS],
+        }
+        with mock.patch.object(di, "load_mirror", return_value=MIRROR):
+            fetch = fetcher({MIRROR.latest_url(DESKTOP): json.dumps(body)})
+            self.assertEqual(di.repin(table, [], fetch=fetch).changed, [DESKTOP])
+            self.assertEqual(table[DESKTOP]["source"]["parts"], DESKTOP_PARTS)
+            self.assertEqual(di.validate(table), [])
+            body["parts"] = None
+            fetch = fetcher({MIRROR.latest_url(DESKTOP): json.dumps(body)})
+            self.assertEqual(di.repin(table, [], fetch=fetch).changed, [DESKTOP])
+        self.assertNotIn("parts", table[DESKTOP]["source"])
+        self.assertEqual(di.validate(table), [])
 
     def test_resolve_mirror_refuses_a_bad_manifest(self) -> None:
         bad = (
