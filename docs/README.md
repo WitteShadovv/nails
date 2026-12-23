@@ -45,6 +45,7 @@ Read these before relying on NAILS, in roughly this order.
 | [VM test suite](../nix/e2e-tests/README.md) | The NixOS VM tests: running, writing and sharding them, and the Debian and Ubuntu tests. |
 | [The kexec preview](kexec-preview.md) | An unreleased preview with no safety claim, and the tests it has. |
 | [Setting up the kexec entry](kexec-setup.md) | Per-distribution setup steps for the preview. |
+| [The window](gui.md) | The GUI's pages, the decoy's kexec pages and a kexec session's, what each refusal line means, and the session marker. A preview. |
 | [CI and release automation](ci.md) | Every workflow and job, the gate, the caches, the release workflow. |
 | [Security validation](security-validation.md) | SBOMs, the dependency policy, release verification in automation. |
 | [Release artifact reproducibility](release-artifact-reproducibility.md) | What the reproducible-build claim covers and how to rebuild a release. |

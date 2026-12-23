@@ -575,3 +575,52 @@ when a device could not be scanned completely or its storage can hide the
 canary from a raw scan (reported not checked);
 `status` returns 7 on a degraded posture and 6 on an untrusted state file; every
 mutating command returns 5 when run without root.
+
+## `nails gui` (preview)
+
+**Usage:** `sudo <root>/nails gui`
+
+Open the window, with the engine's root helper behind it. It is built only with
+the `gui` cargo feature and is hidden from `--help` while the window is not
+part of a release. It takes no arguments.
+
+As root, the launcher refuses to run the window as root, decides whether the
+window may open here, and starts the root helper (`nails helper --stdio`) and
+the window (`<root>/gui/bin/session`, as the calling user) on one socket pair.
+Its prompt comes back at once. In a hidden session the window always opens. On
+the decoy it opens only where the decoy keeps no persistent record and the
+desktop's trace test has passed; no desktop has passed yet. With `--json` it
+reports the two process ids. [docs/gui.md](gui.md) describes every page.
+
+## `nails-kexec` (preview)
+
+**Usage:** `sudo <volume>/nails-kexec <verb>`
+
+The kexec entry's program, an unreleased preview with no safety claim (see
+[docs/kexec-preview.md](kexec-preview.md)). It is a program of its own, built
+with `nix build .#nails-kexec`, and runs from the mounted volume as root. It
+takes exactly one of these lines; any other line prints the usage and exits
+with 2.
+
+| Verb | Where | What it does |
+|---|---|---|
+| `activate [--kernel <release>]` | decoy | Check this computer, ask, then close the volume, shut down and start the volume's system. `--kernel` picks a kernel release on the volume. |
+| `activate --cancel` | decoy | Unload a kernel an earlier entry left loaded, which may hold the volume's keys, and power off at once. With no kernel loaded it does nothing. |
+| `check` | decoy | The readiness report: `activate`'s checks, without entering. Exits 0 only when `activate` would go on. |
+| `status` | either | The last entry from the volume's entry journal and whether a kernel is loaded; first, the network mode of the running system where it has one. |
+| `init <flake directory>#<configuration>` | decoy | Build and install a NixOS configuration's system onto the volume, once, before the first `activate`. |
+| `init --clone [--with <directory>]...` | decoy | Copy this Debian, Ubuntu, Fedora or Arch system onto the volume, with a new password for the copy's accounts. `--with` adds `/opt`, `/usr/local` or `/var/lib/sss`. |
+| `deactivate` | session | Power off through systemd's orderly shutdown. |
+| `emergency` | session | Power off at once, with no shutdown. |
+| `listen` | session | Run by a unit of the session: power off at once on Ctrl+Alt+Backspace pressed twice, or when a lid closes. |
+| `media` | session | List the disks: `media <major>:<minor>:<diskseq> <entry\|fenced\|unfenced> <bytes> <name>`. |
+| `unfence <major>:<minor>:<diskseq>` | session | Open one disk plugged in since the session started to the session. |
+
+Two more verbs are not for typing: `guard`, which `activate` starts to power
+off if the shutdown that would boot the volume stops, and `refence`, which the
+session's udev runs when a disk comes or goes, to keep open only what is still
+there (or power off).
+
+It prints for a terminal. A refusal is a line `<text> (<id>)` and exits with 1;
+`docs/kexec-refusals.md` lists the identifiers. Installing
+is in `docs/kexec-install.md`.
