@@ -282,7 +282,7 @@ exclude_re = [
     # seconds and nanoseconds, subtracting the seconds when they are below 0.
     # At 0 seconds both branches add or subtract nothing, so `<=` in place of
     # the `<` gives the same time.
-    'nails-teardown/src/nomount\.rs:\d+:\d+: replace < with <= in modified$',
+    'nails-sys/src/nomount\.rs:\d+:\d+: replace < with <= in modified$',
     'nails-base/src/filesystem/real/file_ops/mod\.rs:\d+:\d+: replace < with <= in change_time$',
 
     # copy_dir_contents keeps a file with more than one link by its device and

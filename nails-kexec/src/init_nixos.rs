@@ -311,7 +311,7 @@ impl Nix {
         }
         Ok(Self {
             root: root.to_path_buf(),
-            isolate: nails_teardown::noatime::spawn_without_access_times,
+            isolate: nails_sys::noatime::spawn_without_access_times,
             held: None,
         })
     }
@@ -706,11 +706,11 @@ impl System {
     pub fn real() -> Self {
         Self {
             harden: Box::new(harden),
-            may_isolate: Box::new(nails_teardown::noatime::may_spawn_without_access_times),
+            may_isolate: Box::new(nails_sys::noatime::may_spawn_without_access_times),
             volume: Box::new(crate::volume::of_program),
             crypt_only: Box::new(crypt_only),
             drive: Box::new(drive),
-            isolate: nails_teardown::noatime::spawn_without_access_times,
+            isolate: nails_sys::noatime::spawn_without_access_times,
             path: std::env::var_os("PATH"),
             space: Box::new(space),
             every: EVERY,

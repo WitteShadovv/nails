@@ -17,7 +17,7 @@
 //! alone. A full reboot through the firmware, which the emergency's
 //! `--reboot` asks for, is no return either: the decoy then boots afresh.
 
-use crate::whole_root::tools;
+use crate::tools;
 use std::path::Path;
 use std::time::Duration;
 

@@ -73,12 +73,12 @@ pub mod ret;
 pub mod run_scrub;
 pub mod runtime_units;
 pub mod selinux;
-pub mod session_end;
 pub mod skips;
 pub mod switch_refusal;
 pub mod tail;
-pub mod tools;
 pub mod transition;
 pub mod unit_bus;
-pub mod unit_name;
 pub mod utab;
+
+// Moved to nails-sys with the other leaf modules; their old paths stay.
+pub use nails_sys::{session_end, tools, unit_name};

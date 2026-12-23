@@ -98,7 +98,7 @@
 use crate::power::{self, Power, Real};
 use nails_enter::guard::{self, End, Seen};
 use nails_enter::{load, logind, memfd};
-use nails_teardown::whole_root::tools;
+use nails_sys::tools;
 use rustix::event::{PollFd, PollFlags, Timespec};
 use rustix::process::{Pid, WaitId, WaitIdOptions, waitid};
 use std::fs::File;

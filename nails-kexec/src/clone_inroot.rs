@@ -142,7 +142,7 @@ impl InRoot {
     pub fn checked(&self, rel: &str, dir: &rustix::fd::OwnedFd) -> io::Result<PathBuf> {
         let inside = rustix::fs::fstat(dir)?;
         let path = self.path.join(rel);
-        let reached = nails_teardown::nomount::look(&path, true)?;
+        let reached = nails_sys::nomount::look(&path, true)?;
         let dev = rustix::fs::makedev(reached.stx_dev_major, reached.stx_dev_minor);
         if (dev, reached.stx_ino) == (inside.st_dev, inside.st_ino) {
             Ok(path)

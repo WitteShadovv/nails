@@ -10,7 +10,7 @@ use nails_kexec::finish::Ended;
 use nails_kexec::media::{self, Places};
 use nails_kexec::power::{self, Real};
 use nails_kexec::{Refusal, checks, endings, volume};
-use nails_teardown::whole_root::tools;
+use nails_sys::tools;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;

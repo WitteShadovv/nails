@@ -4,7 +4,7 @@
 //! The child processes the transitions run, each bounded by a deadline:
 //! `systemctl` to enqueue the soft-reboot or a power action and `dmsetup` to
 //! mark the hidden backend for deferred removal. The network state goes to
-//! the kernel over netlink instead ([`net_kernel`](super::net_kernel)).
+//! the kernel over netlink instead (nails-teardown's `whole_root::net_kernel`).
 //!
 //! Every tool runs by absolute path (recorded at activation, or one of a fixed
 //! list of system locations), with a cleared environment and no output, so a
@@ -186,7 +186,7 @@ pub fn failed_units(systemctl: &Path) -> Option<Vec<String>> {
 pub fn parse_unit_list(text: &str) -> Vec<String> {
     text.lines()
         .filter_map(|line| line.split_whitespace().next())
-        .filter(|name| crate::whole_root::runtime_units::valid_unit_name(name))
+        .filter(|name| crate::unit_file::valid_unit_name(name))
         .map(str::to_string)
         .collect()
 }

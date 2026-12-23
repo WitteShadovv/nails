@@ -27,14 +27,14 @@ name = "nails-kexec"
 path = "src/main.rs"
 
 # The entry's decoy side (nails-enter, with nails-fence's kernel interfaces
-# and nails-teardown's leaf modules) and the kept checks of nails-core. libc
+# and nails-sys's leaf modules) and the kept checks of nails-core. libc
 # only to ignore a signal, which neither rustix nor signal-hook offers.
 [dependencies]
 libc = "0.2"
 nails-core = { path = "../nails-core" }
 nails-enter = { path = "../nails-enter" }
 nails-fence = { path = "../nails-fence" }
-nails-teardown = { path = "../nails-teardown" }
+nails-sys = { path = "../nails-sys" }
 nails-tripwire = { path = "../nails-tripwire" }
 rustix = { workspace = true, features = ["event", "fs", "process", "stdio", "system", "termios"] }
 # The hidden accounts' password hashes, and the decoy's to compare with.
@@ -51,5 +51,5 @@ rustix = { workspace = true, features = ["pty"] }
 # Only to check that both read the storage form of one module list alike.
 nails-init = { path = "../nails-init" }
 # Its test-support feature writes the fake tools the tests run.
-nails-teardown = { path = "../nails-teardown", features = ["test-support"] }
+nails-sys = { path = "../nails-sys", features = ["test-support"] }
 tempfile = { workspace = true }

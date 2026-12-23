@@ -5,7 +5,7 @@
 //! its signal handlers, its standard input and its standard error. The
 //! child runs one ignored test, which does its part only in such a child.
 
-use nails_teardown::test_support::write_executable;
+use nails_sys::test_support::write_executable;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};

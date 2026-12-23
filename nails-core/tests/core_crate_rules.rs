@@ -86,19 +86,12 @@ const CORES: &[Core] = &[
         // +13 for nvmem write bits on every kernel and the compat files.
         budget: 495,
     },
-    // The entry's decoy side reads nails-teardown's leaf modules (the
-    // mountinfo parser, the process and shell readers, the bounded tool
-    // runner and the access-time rule) until they move, and serde_json for
-    // busctl's JSON output.
+    // The entry's decoy side reads nails-sys's leaf modules (the mountinfo
+    // parser, the process and shell readers, the bounded tool runner and the
+    // access-time rule), and serde_json for busctl's JSON output.
     Core {
         name: "nails-enter",
-        dependencies: &[
-            "libc",
-            "nails-fence",
-            "nails-teardown",
-            "rustix",
-            "serde_json",
-        ],
+        dependencies: &["libc", "nails-fence", "nails-sys", "rustix", "serde_json"],
         budget: 1_900,
     },
 ];

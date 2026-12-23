@@ -61,7 +61,7 @@
 use crate::Refusal;
 use crate::activate::say;
 use nails_enter::kernel;
-use nails_teardown::noatime::spawn_without_access_times;
+use nails_sys::noatime::spawn_without_access_times;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -373,7 +373,7 @@ fn entries(path: &Path) -> io::Result<Vec<(std::ffi::OsString, Look)>> {
     use rustix::fs::{Mode, OFlags};
     use std::os::unix::ffi::OsStrExt;
     let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
-    let dir = nails_teardown::noatime::with_noatime(|extra| {
+    let dir = nails_sys::noatime::with_noatime(|extra| {
         rustix::fs::open(path, flags | extra, Mode::empty())
     })?;
     let mut out = Vec::new();
@@ -448,7 +448,7 @@ fn listing(path: &str) -> io::Result<Vec<(String, Kind)>> {
         return Err(io::Error::other(format!("{path} is an automount point")));
     }
     let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC;
-    let dir = nails_teardown::noatime::with_noatime(|extra| {
+    let dir = nails_sys::noatime::with_noatime(|extra| {
         rustix::fs::open(path, flags | extra, Mode::empty())
     })?;
     let mut out = Vec::new();
@@ -796,7 +796,7 @@ fn check_idle_in(paths: &[(PathBuf, &str)]) -> Result<(), Refusal> {
     use rustix::fs::{Mode, OFlags};
     for (path, busy) in paths {
         let flags = OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
-        let opened = nails_teardown::noatime::with_noatime(|extra| {
+        let opened = nails_sys::noatime::with_noatime(|extra| {
             rustix::fs::open(path, flags | extra, Mode::empty())
         });
         let fd = match opened {
@@ -844,7 +844,7 @@ pub fn lock_held(fd: &rustix::fd::OwnedFd) -> io::Result<bool> {
 /// `init --clone` for this program at `origin`, with the `--with`
 /// directories `with`.
 pub fn init(origin: &Path, with: &[String]) -> Result<(), Refusal> {
-    let may_isolate = nails_teardown::noatime::may_spawn_without_access_times;
+    let may_isolate = nails_sys::noatime::may_spawn_without_access_times;
     init_by(origin, with, crate::init_nixos::harden, may_isolate)
 }
 
@@ -906,7 +906,7 @@ fn init_by(
 /// Refuse unless the volume at `root` holds none of what a clone writes.
 fn check_empty(root: &Path) -> Result<(), Refusal> {
     for dir in WRITTEN {
-        match nails_teardown::nomount::file_type(&root.join(dir), false) {
+        match nails_sys::nomount::file_type(&root.join(dir), false) {
             Ok(None) => {}
             Ok(Some(_)) => {
                 let text =

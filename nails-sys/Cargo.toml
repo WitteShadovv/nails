@@ -1,0 +1,34 @@
+[package]
+name = "nails-sys"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+description = "The system readers and the bounded tool runner of the nails overlay environment manager: mount table, processes, shells, access times, crash stores"
+homepage.workspace = true
+repository.workspace = true
+readme = "../README.md"
+# Never publish to a registry; see nails-core/Cargo.toml.
+publish = false
+
+[lints]
+workspace = true
+
+[features]
+# Exposes the test helpers (`test_support`) to the test code of the crates
+# above; nails-teardown's `test-support` turns it on. Off by default, so none
+# of it reaches a shipped binary, and it adds no dependency.
+test-support = []
+
+# The leaf modules the emergency hot path and the kexec entry's decoy side
+# share. Like nails-teardown, this crate never depends on another NAILS crate
+# or on tracing, and its `boundary` test fails if a dependency is added here.
+[dependencies]
+rustix = { workspace = true, features = ["event", "fs", "mount", "net", "param", "process", "system", "thread", "time"] }
+libc = "0.2"
+serde = { workspace = true }
+serde_json = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }

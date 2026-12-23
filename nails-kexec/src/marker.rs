@@ -11,7 +11,7 @@
 //! The texts are the constants below and name nothing but a colour.
 
 use crate::clone::InRoot;
-use nails_teardown::noatime::spawn_without_access_times;
+use nails_sys::noatime::spawn_without_access_times;
 use std::io;
 use std::path::Path;
 use std::process::Stdio;

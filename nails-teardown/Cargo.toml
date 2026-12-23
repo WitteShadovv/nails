@@ -17,20 +17,23 @@ workspace = true
 
 [features]
 # Exposes the test helpers (`test_support`) to the test code of the crates
-# above; nails-base's `test-support` turns it on. Off by default, so none of it
-# reaches a shipped binary, and it adds no dependency.
-test-support = []
+# above, with nails-sys's; nails-base's `test-support` turns it on. Off by
+# default, so none of it reaches a shipped binary, and it adds no dependency.
+test-support = ["nails-sys/test-support"]
 
 # The dependency boundary of the emergency hot path. This crate must never
 # depend on another NAILS crate (their config, state, manager, process
-# runner) or on tracing: everything the panic path runs is in this crate and
-# these four dependencies. `cargo tree -p nails-teardown` is the whole review
-# surface, and this crate's `boundary` test fails if a dependency is added here.
+# runner), nails-sys's leaf modules aside, or on tracing: everything
+# the panic path runs is in this crate, nails-sys and these four
+# dependencies. `cargo tree -p nails-teardown` is the whole review surface,
+# and this crate's `boundary` test fails if a dependency is added here.
 [dependencies]
+nails-sys = { path = "../nails-sys" }
 rustix = { workspace = true, features = ["event", "fs", "mount", "net", "param", "process", "system", "thread", "time"] }
 libc = "0.2"
 serde = { workspace = true }
 serde_json = { workspace = true }
 
 [dev-dependencies]
+nails-sys = { path = "../nails-sys", features = ["test-support"] }
 tempfile = { workspace = true }

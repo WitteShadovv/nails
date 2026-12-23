@@ -22,17 +22,17 @@ workspace = true
 name = "nails_enter"
 path = "src/lib.rs"
 
-# nails-fence, nails-teardown's leaf modules, rustix, libc and serde_json
+# nails-fence, nails-sys's leaf modules, rustix, libc and serde_json
 # only (nails-core/tests/core_crate_rules.rs).
 [dependencies]
 nails-fence = { path = "../nails-fence" }
-nails-teardown = { path = "../nails-teardown" }
+nails-sys = { path = "../nails-sys" }
 rustix = { workspace = true, features = ["fs", "mm", "mount", "process", "system"] }
 libc = "0.2"
 serde_json = { workspace = true }
 
 [dev-dependencies]
 # Its test-support feature writes the fake tools the tests run.
-nails-teardown = { path = "../nails-teardown", features = ["test-support"] }
+nails-sys = { path = "../nails-sys", features = ["test-support"] }
 proptest = { workspace = true }
 tempfile = { workspace = true }

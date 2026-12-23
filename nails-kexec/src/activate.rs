@@ -23,7 +23,7 @@ use nails_fence::conf::{self, Conf};
 use nails_fence::providers::{self, Provider};
 use nails_fence::sys::{self, Secret};
 use nails_fence::sysfs::Sysfs;
-use nails_teardown::whole_root::tools::{self, Outcome};
+use nails_sys::tools::{self, Outcome};
 use rustix::fd::AsFd;
 use std::fs::File;
 use std::io::{self, Read, Write};
@@ -79,7 +79,7 @@ pub fn check_hook(
 /// separate `/boot` read but an automount never triggered), and that copy,
 /// which its modules are read through too.
 pub(crate) fn running_kernel(wanted: Option<&str>) -> Result<(kernel::Kernel, File), Refusal> {
-    let view = nails_teardown::noatime::quiet_copy(Path::new("/")).ok_or_else(|| {
+    let view = nails_sys::noatime::quiet_copy(Path::new("/")).ok_or_else(|| {
         Refusal::new(
             "kernel-lockdown",
             "the running kernel is in lockdown and its image cannot be read without changing access times",
@@ -157,7 +157,7 @@ pub fn clock_from(adjtime: Option<&str>, localtime: Option<&str>) -> String {
 /// its `/etc`, so that reading the link and the file changes no access
 /// time.
 pub(crate) fn decoy_clock() -> Result<String, Refusal> {
-    let view = nails_teardown::noatime::quiet_copy(Path::new("/etc")).ok_or_else(|| {
+    let view = nails_sys::noatime::quiet_copy(Path::new("/etc")).ok_or_else(|| {
         Refusal::new(
             "unreadable",
             "cannot read this system's clock settings without changing access times",
@@ -435,14 +435,14 @@ pub fn refresh_command(
 /// mount namespace where nothing it reads changes an access time; where
 /// that namespace cannot be made, it does not run.
 fn refresh_keyring(name: &str) -> io::Result<bool> {
-    if !nails_teardown::noatime::may_spawn_without_access_times() {
+    if !nails_sys::noatime::may_spawn_without_access_times() {
         return Err(io::Error::other("no namespace without access times"));
     }
     let cryptsetup =
         tools::find(None, "cryptsetup").ok_or_else(|| io::Error::other("no cryptsetup"))?;
     let input = io::stdin().as_fd().try_clone_to_owned()?;
     let (mut command, terminal) = refresh_command(&cryptsetup, name, input);
-    nails_teardown::noatime::spawn_without_access_times(&mut command);
+    nails_sys::noatime::spawn_without_access_times(&mut command);
     refreshed(&mut command, terminal)
 }
 
@@ -837,7 +837,7 @@ impl Machine for Real<'_> {
         self.cancel.is_set()
     }
     fn kill_shells(&mut self) {
-        drop(nails_teardown::shells::kill_interactive_shells_newest_first());
+        drop(nails_sys::shells::kill_interactive_shells_newest_first());
     }
     fn start_guard(&mut self) -> io::Result<()> {
         self.guard = Some(guard::spawn()?);

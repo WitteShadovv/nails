@@ -22,6 +22,8 @@ use serde::{Deserialize, Serialize};
 use std::io;
 use std::path::{Path, PathBuf};
 
+pub use nails_sys::unit_file::valid_unit_name;
+
 /// The runtime unit directory below a `/run` root.
 pub const RUNTIME_UNIT_DIR: &str = "systemd/system";
 
@@ -41,20 +43,6 @@ pub const GENERATOR_DIR: &str = "systemd/system-generators";
 /// The suffix every systemd generator's name ends in.
 const GENERATOR_SUFFIX: &str = "-generator";
 
-/// The unit suffixes a runtime unit or mask may have. The fstab policy masks
-/// an automount with its mount.
-const UNIT_SUFFIXES: &[&str] = &[
-    ".service",
-    ".target",
-    ".socket",
-    ".timer",
-    ".path",
-    ".mount",
-    ".automount",
-    ".swap",
-    ".scope",
-];
-
 /// One unit file to install in `/run/systemd/system`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RuntimeUnit {
@@ -66,18 +54,6 @@ pub struct RuntimeUnit {
     /// each `<target>.wants/` directory.
     #[serde(default)]
     pub wanted_by: Vec<String>,
-}
-
-/// Whether `name` is a plain unit file name with a known suffix.
-pub fn valid_unit_name(name: &str) -> bool {
-    !name.is_empty()
-        && name.len() <= 255
-        && !name.starts_with('.')
-        && !name.contains('/')
-        && !name.contains('\0')
-        && UNIT_SUFFIXES
-            .iter()
-            .any(|s| name.len() > s.len() && name.ends_with(s))
 }
 
 /// Whether `name` is a plain file name that ends in `-generator`, as every
@@ -353,25 +329,6 @@ mod tests {
             wanted_by: vec!["multi-user.target".to_string()],
         }
     }
-
-    #[test]
-    fn unit_names_are_plain_file_names_with_a_unit_suffix() {
-        assert!(valid_unit_name("overlay-runtime-monitor.service"));
-        assert!(valid_unit_name("dev-disk-by\\x2duuid-1234.swap"));
-        assert!(valid_unit_name("boot-efi.mount"));
-        for bad in [
-            "",
-            ".service",
-            "../etc.service",
-            "a/b.service",
-            "noext",
-            ".hidden.service",
-            "x.conf",
-        ] {
-            assert!(!valid_unit_name(bad), "{bad:?}");
-        }
-    }
-
     #[test]
     fn generator_names_are_plain_file_names_ending_in_generator() {
         assert!(valid_generator_name("systemd-gpt-auto-generator"));

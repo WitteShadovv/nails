@@ -239,7 +239,7 @@ fn same_domain_with(
     command: &mut std::process::Command,
 ) -> io::Result<bool> {
     use std::os::unix::process::CommandExt;
-    if nails_teardown::nomount::file_type(enforce, false)?.is_none() {
+    if nails_sys::nomount::file_type(enforce, false)?.is_none() {
         return Ok(false);
     }
     let context = std::fs::read(current)?;
@@ -276,7 +276,7 @@ fn same_domain_with(
 /// says, with this system's `setfiles`; nothing when the copy has no
 /// SELinux or turns it off.
 pub fn relabel(root: &Path) -> Result<(), Refusal> {
-    relabel_with(root, || nails_teardown::whole_root::tools::find(None, "setfiles"))
+    relabel_with(root, || nails_sys::tools::find(None, "setfiles"))
 }
 
 /// [`relabel`] with the `setfiles` that `find` names, looked for only when
@@ -288,7 +288,7 @@ fn relabel_with(root: &Path, find: impl FnOnce() -> Option<PathBuf>) -> Result<(
         .ok_or_else(|| refused("the copy uses SELinux and this system has no setfiles".into()))?;
     let mut command = std::process::Command::new(&setfiles);
     command.args(setfiles_args(root, &spec)).stdin(std::process::Stdio::null());
-    nails_teardown::noatime::spawn_without_access_times(&mut command);
+    nails_sys::noatime::spawn_without_access_times(&mut command);
     let status =
         command.status().map_err(|e| refused(format!("cannot run {}: {e}", setfiles.display())))?;
     if status.success() {

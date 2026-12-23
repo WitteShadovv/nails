@@ -86,8 +86,8 @@ listed under
 ## Crates
 
 NAILS is a Cargo workspace with a deliberately thin binary, five library crates
-split along the session's boundaries, and a small crate for the emergency hot
-path and the soft-reboot transition. Each crate depends only on the crates
+split along the session's boundaries, a small crate for the emergency hot
+path and the soft-reboot transition, and the leaf modules below it. Each crate depends only on the crates
 below it in this list. The edges between them, as the manifests declare them
 and `nails-core/tests/crate_graph.rs` pins them:
 
@@ -112,13 +112,14 @@ flowchart TD
     platform --> base
     base --> teardown
     base --> api
+    teardown --> sys[nails-sys]
     init[nails-init] --> fence[nails-fence]
     enter[nails-enter] --> fence
-    enter --> teardown
+    enter --> sys
     kexec[nails-kexec] --> enter
     kexec --> fence
     kexec --> core
-    kexec --> teardown
+    kexec --> sys
 ```
 
 `nails-cli` reaches `nails-teardown` directly because `main` runs the emergency
@@ -159,12 +160,17 @@ and the transition step before anything else is initialised.
   (`nails_teardown::whole_root`): the session plan on `/run`, the mount
   primitives and the pre-switch init check, the transition step, the one
   ending of every session (`whole_root::session_end`), the runtime units and
-  masks, the kill of all userspace and the emergency hot path. It also holds
-  the
-  mountinfo parser, the rule for opening a file without updating its access
-  time, and the cgroup, pidfd and shell kills. It depends on
-  `rustix`, `libc`, `serde` and `serde_json` only, so `main` can run the emergency and the
-  transition before clap, the configuration or tracing exist.
+  masks, the kill of all userspace and the emergency hot path. It depends on
+  `nails-sys`, `rustix`, `libc`, `serde` and `serde_json` only, so `main` can
+  run the emergency and the transition before clap, the configuration or
+  tracing exist.
+- **`nails-sys`** holds the leaf modules that `nails-teardown` and the kexec
+  entry share: the mountinfo parser, the rule for opening a file without
+  updating its access time, the lookups that never fire an automount, the
+  cgroup, pidfd and shell kills, the crash stores, the bounded tool runner and
+  the one ending of every session. `nails-teardown` re-exports them under
+  their old paths. Like it, `nails-sys` depends on `rustix`, `libc`, `serde`
+  and `serde_json` only, and `nails-sys/tests/boundary.rs` keeps it so.
 - **`nails-api`** holds the machine-readable contract the CLI writes under
   `--json` — the envelope, the error body, the exit codes, the result payloads
   and the progress-event stream — as types that depend on `serde` alone and on
@@ -182,7 +188,7 @@ and the transition step before anything else is initialised.
   alone, and beside it only on `rustix` and `libc`. `nails-enter` is the
   entry's decoy side: the copies in RAM, the kernel and its modules, the RAM
   disk, the close and the load. It reaches `nails-fence` and the leaf modules
-  of `nails-teardown`, and beside them `rustix`, `libc` and `serde_json`.
+  of `nails-sys`, and beside them `rustix`, `libc` and `serde_json`.
   `nails-core/tests/core_crate_rules.rs` keeps these three small: their
   dependencies, their `unsafe` code, their code-line budgets and the shapes
   their code may not use. `nails-kexec` is the development binary with the
@@ -325,7 +331,7 @@ An activation moves through these layers; each names its modules and crates:
   a hidden root accepted on the decoy's storage. In the hidden session the
   reason goes into the runtime directory in RAM.
 - **Session end and emergency** (`nails-session`'s `session::leave`,
-  `nails-teardown`'s `whole_root::session_end` and `whole_root::emergency`).
+  `nails-sys`'s `session_end` and `nails-teardown`'s `whole_root::emergency`).
   Every ending of a hidden session goes through `session_end`, which powers
   off. `deactivate` refuses while a program blocks shutdown, records the
   session as ended and enqueues `poweroff.target`. The emergency kills every
