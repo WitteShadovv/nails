@@ -1499,3 +1499,40 @@ fn the_entry_s_host_lists_the_switch_s_targets_from_pid_1() {
         Err(error) => assert!(matches!(error, NailsError::InvalidState(_)), "{error}"),
     }
 }
+
+/// A `systemctl` that overruns its budget still refuses the entry, with a fix
+/// that says to try again, not to change a setting. One that fails keeps the
+/// other words.
+#[test]
+fn a_listing_that_times_out_refuses_the_entry_and_says_to_try_again() {
+    struct Late(&'static str);
+    impl GuardHost for Late {
+        fn unit_stop_commands(&self, _: &str) -> Result<String> {
+            unreachable!()
+        }
+        fn job_timeout_action(&self, _: &str) -> Result<String> {
+            unreachable!()
+        }
+        fn job_timeout(&self, _: &str) -> Result<String> {
+            unreachable!()
+        }
+        fn service_watchdogs(&self) -> Result<String> {
+            unreachable!()
+        }
+        fn switch_units(&self) -> Result<String> {
+            let sh = nails_teardown::whole_root::tools::find(None, "sh").expect("a shell");
+            listing_of(&sh, &["-c", self.0], std::time::Duration::from_millis(200))
+        }
+    }
+    let (check, reason, fix) =
+        refusal(&check_switch_units(&Late("while :; do :; done")).unwrap_err());
+    assert_eq!(check, "switch-units");
+    assert_eq!(
+        reason,
+        "the units of the switch could not be read: the system manager did not answer in time"
+    );
+    assert_eq!(fix, "Activate again when the computer is less busy");
+    let (_, reason, fix) = refusal(&check_switch_units(&Late("exit 1")).unwrap_err());
+    assert!(reason.ends_with("systemctl show failed"), "{reason}");
+    assert!(fix.starts_with("Remove that setting"), "{fix}");
+}

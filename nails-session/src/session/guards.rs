@@ -204,12 +204,7 @@ impl GuardHost for super::entry::RealEntryHost {
             .ok_or_else(|| NailsError::InvalidState("systemctl not found".to_string()))?;
         let args = super::switch_units::switch_units_args();
         let args: Vec<&str> = args.iter().map(String::as_str).collect();
-        nails_teardown::whole_root::tools::run_output(
-            &systemctl,
-            &args,
-            std::time::Duration::from_secs(30),
-        )
-        .ok_or_else(|| NailsError::InvalidState("systemctl show failed".to_string()))
+        super::switch_units::listing_of(&systemctl, &args, std::time::Duration::from_secs(30))
     }
 
     fn unit_files(&self, unit: &str) -> Result<UnitFiles> {
