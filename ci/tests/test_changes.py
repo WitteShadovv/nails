@@ -654,6 +654,48 @@ def write(repo: Path, path: str, text: str = "x\n") -> None:
     target.write_text(text, encoding="utf-8")
 
 
+class DocsOnlyTest(unittest.TestCase):
+    def test_markdown_and_the_docs_check_are_docs_only(self) -> None:
+        paths = [
+            "CHANGELOG.md",
+            "docs/ci.md",
+            "nails-core/README.md",
+            "scripts/docs-check.sh",
+            "docs/claims.toml",
+        ]
+        self.assertTrue(changes.docs_only(paths))
+
+    def test_no_change_is_not_docs_only(self) -> None:
+        self.assertFalse(changes.docs_only([]))
+
+    def test_any_other_path_is_not_docs_only(self) -> None:
+        # Each is analyzed by CodeQL or matches no filter at all.
+        for other in [
+            "nails-core/src/lib.rs",
+            "ci/changes.py",
+            "scripts/render-terminal-svg.py",
+            ".github/workflows/codeql.yml",
+            ".github/actions/setup-nix/action.yml",
+            "nix/kexec-tests/py/nails_kexec/conf.py",
+            "gui/src/main.rs",
+            "Cargo.lock",
+            "LICENSE",
+            "docs/schemas/status.json",
+            "docs/md",
+            "README.md.rs",
+        ]:
+            with self.subTest(other=other):
+                self.assertFalse(changes.docs_only(["docs/ci.md", other]))
+
+    def test_is_the_docs_filter(self) -> None:
+        for path in ["docs/ci.md", "nails-core/src/lib.rs", "LICENSE"]:
+            with self.subTest(path=path):
+                self.assertEqual(
+                    changes.docs_only([path]),
+                    bool(changes.FILTERS["docs"].search(path)),
+                )
+
+
 class ChangedPathsTest(unittest.TestCase):
     def setUp(self) -> None:
         # A hook or an outer repository must not redirect git in the scratch repo.
@@ -758,6 +800,25 @@ class MainTest(unittest.TestCase):
                     "docs=false",
                     "sbom=false",
                 ],
+            )
+
+    def test_docs_only_prints_one_line(self) -> None:
+        with mock.patch.object(changes, "changed_paths", return_value=["docs/ci.md"]):
+            self.assertEqual(
+                self.run_main("--base", "HEAD^1", "--docs-only"), ["docs-only=true"]
+            )
+        with mock.patch.object(
+            changes, "changed_paths", return_value=["docs/ci.md", "ci/kexec.py"]
+        ):
+            self.assertEqual(
+                self.run_main("--base", "HEAD^1", "--docs-only"), ["docs-only=false"]
+            )
+
+    def test_docs_only_without_a_known_base_is_false(self) -> None:
+        self.assertEqual(self.run_main("--docs-only"), ["docs-only=false"])
+        with mock.patch.object(changes, "changed_paths", return_value=None):
+            self.assertEqual(
+                self.run_main("--base", "HEAD^1", "--docs-only"), ["docs-only=false"]
             )
 
 
