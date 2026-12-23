@@ -79,7 +79,8 @@ in the same run's hidden session, started by the test:
 
 Today the window opens only in a hidden session: it has decoy pages in the
 code, but no desktop has passed the test of what the window would leave on
-the decoy.
+the decoy. [docs/gui.md](docs/gui.md) describes how the window opens, its
+main page on the decoy and its kexec pages.
 
 ## How it works in 60 seconds
 
@@ -261,8 +262,9 @@ hidden session and never on the decoy:
 persona.mode = "fresh-home"   # an empty home in the hidden session
 ```
 
-**The kexec preview.** [docs/kexec-setup.md](docs/kexec-setup.md) sets it up
-on a supported distribution. It is a preview with no safety claim: use a test
+**The kexec preview.** [docs/kexec-install.md](docs/kexec-install.md) sets it
+up on a supported distribution, and [docs/kexec-refusals.md](docs/kexec-refusals.md)
+says what to do about each refusal. It is a preview with no safety claim: use a test
 machine.
 
 ## Documentation
@@ -279,8 +281,8 @@ The full index is [docs/README.md](docs/README.md). Start with:
   [storage backends](docs/backends.md)
 - [Configuration](docs/configuration.md) and [CLI](docs/cli.md) reference
 - [Verify a release](docs/verify-release.md)
-- Unreleased: [kexec setup](docs/kexec-setup.md) and
-  [kexec preview](docs/kexec-preview.md)
+- Unreleased: [the window](docs/gui.md), [kexec install](docs/kexec-install.md),
+  [its refusals](docs/kexec-refusals.md) and [kexec preview](docs/kexec-preview.md)
 - [Changelog](CHANGELOG.md) and [roadmap](ROADMAP.md)
 
 ## Development

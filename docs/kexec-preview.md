@@ -923,6 +923,10 @@ plugged in later included. As root in the session:
   (`media-partition`), an identity no disk holds now (`media-changed`) and any
   use outside a session (`not-session`).
 
+**`unfence` is under repair.** A review found that it can leave a decoy disk
+writable from the session. Until the fix lands on `next`, do not use `unfence`
+(or the window's Removable Media page, which runs it) to open any disk.
+
 A disk counts as there at the start when its sequence number is below the
 session root's (`nails-root`), which nails-init makes before it fences: the
 volume's own disk and every decoy disk the kernel had found by then. A disk
