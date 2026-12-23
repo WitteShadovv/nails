@@ -99,6 +99,11 @@ impl Top {
         Ok(Self(rustix::fs::open(root, flags, Mode::empty())?))
     }
 
+    /// The top's own descriptor.
+    pub fn fd(&self) -> BorrowedFd<'_> {
+        self.0.as_fd()
+    }
+
     /// The directory `rel` below the top, made with mode 0755 where it is
     /// missing, and held open.
     pub fn dir(&self, rel: &str) -> io::Result<OwnedFd> {

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 use super::*;
+use crate::volume_files::Top;
 
 // mkpasswd (libxcrypt) of "decoy-pass".
 const YESCRYPT: &str = "$y$j9T$RUKAk59GJzIqv3KCLQGQa/$NaaU0pT01waSJjxRwLsJ92UyR0G.fDFm/xTnOPMSNM1";
@@ -142,8 +143,8 @@ fn accounts_are_plain_user_names() {
 fn the_hash_file_is_root_s_alone() {
     use std::os::unix::fs::PermissionsExt;
     let dir = tempfile::tempdir().unwrap();
-    write_hash(dir.path(), "root", "$y$x").unwrap();
-    write_hash(dir.path(), "root", "$y$y").unwrap();
+    write_hash(&Top::open(dir.path()).unwrap(), "root", "$y$x").unwrap();
+    write_hash(&Top::open(dir.path()).unwrap(), "root", "$y$y").unwrap();
     let file = dir.path().join(DIR).join("root");
     assert_eq!(std::fs::read_to_string(&file).unwrap(), "$y$y\n");
     let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
@@ -160,11 +161,11 @@ fn the_hash_is_never_written_through_a_link_of_the_volume() {
     std::fs::create_dir_all(root.join("etc")).unwrap();
     std::fs::create_dir(&outside).unwrap();
     std::os::unix::fs::symlink(&outside, root.join("etc/nails")).unwrap();
-    assert!(write_hash(&root, "root", "$y$x").is_err());
+    assert!(write_hash(&Top::open(&root).unwrap(), "root", "$y$x").is_err());
     assert_eq!(std::fs::read_dir(&outside).unwrap().count(), 0);
     // Only the passwords' own directory is root's alone.
     let fresh = tempfile::tempdir().unwrap();
-    write_hash(fresh.path(), "root", "$y$x").unwrap();
+    write_hash(&Top::open(fresh.path()).unwrap(), "root", "$y$x").unwrap();
     let mode = |p: &Path| {
         use std::os::unix::fs::PermissionsExt;
         std::fs::metadata(p).unwrap().permissions().mode() & 0o777

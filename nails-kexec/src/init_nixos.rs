@@ -255,11 +255,43 @@ pub fn toplevel(stdout: &str) -> Result<String, Refusal> {
     Ok(last.to_string())
 }
 
+/// Make `command`'s child fail with `ESTALE` before its program runs unless
+/// `root` and the working directory both are the directory `held` (device,
+/// inode). Added after [`Nix::command`]'s isolation, so it looks in the
+/// child's own mount namespace, which a later unmount outside cannot change.
+#[allow(unsafe_code)]
+fn still_held(command: &mut Command, root: &Path, held: (u64, u64)) {
+    use std::os::unix::ffi::OsStrExt;
+    use std::os::unix::process::CommandExt;
+    // A path with a NUL never names the top: Nix::new refuses such a path.
+    let root = std::ffi::CString::new(root.as_os_str().as_bytes()).unwrap_or_default();
+    // SAFETY: the closure runs in the child between fork and exec. It calls
+    // only stat(2) on a path made before the fork and a constant one, into
+    // stack buffers: async-signal-safe, with no allocation.
+    unsafe {
+        command.pre_exec(move || {
+            for path in [root.as_c_str(), c"."] {
+                let mut stat: libc::stat = std::mem::zeroed();
+                if libc::stat(path.as_ptr(), &raw mut stat) != 0 {
+                    return Err(io::Error::last_os_error());
+                }
+                if (stat.st_dev, stat.st_ino) != held {
+                    return Err(io::Error::from_raw_os_error(libc::ESTALE));
+                }
+            }
+            Ok(())
+        });
+    }
+}
+
 /// How Nix runs for the volume at `root`.
 #[derive(Debug, Clone)]
 pub struct Nix {
     root: PathBuf,
     isolate: fn(&mut Command),
+    /// The device and inode of the volume's top `init` holds open: each run
+    /// refuses unless `root` and its working directory still are that top.
+    held: Option<(u64, u64)>,
 }
 
 impl Nix {
@@ -276,7 +308,15 @@ impl Nix {
         Ok(Self {
             root: root.to_path_buf(),
             isolate: nails_teardown::noatime::spawn_without_access_times,
+            held: None,
         })
+    }
+
+    /// Run Nix only where `root` still is `volume`, the top `init` holds.
+    pub fn hold(&mut self, volume: &Top) -> io::Result<()> {
+        let stat = rustix::fs::fstat(volume.fd())?;
+        self.held = Some((stat.st_dev, stat.st_ino));
+        Ok(())
     }
 
     /// The volume's own store, for building and for evaluating.
@@ -360,6 +400,13 @@ impl Nix {
     /// `nix` with `args`, an empty environment but for `path` and
     /// [`Nix::env`], in the volume's root as its working directory, in a
     /// mount namespace that keeps no access times.
+    ///
+    /// Nix reaches the volume by path only: its working directory, its store
+    /// and every directory of [`Nix::env`]. Once the volume is held
+    /// ([`Nix::hold`]), the child, its mounts already its own and private,
+    /// fails to start unless `root` and its working directory are the held
+    /// top: a volume unmounted meanwhile (`umount -l`) runs no Nix on what
+    /// lies under its mount point.
     pub fn command(&self, args: &[String], path: Option<OsString>) -> Command {
         let mut command = Command::new("nix");
         command.args(args).current_dir(&self.root).env_clear().envs(self.env());
@@ -367,6 +414,9 @@ impl Nix {
             command.env("PATH", path);
         }
         (self.isolate)(&mut command);
+        if let Some(held) = self.held {
+            still_held(&mut command, &self.root, held);
+        }
         command
     }
 }
@@ -380,15 +430,16 @@ fn install_failed(e: io::Error) -> Refusal {
 }
 
 /// Write the wrapper flake, its modules (the network mode's set to
-/// `network`), drop an earlier run's lock, and make Nix's directories.
+/// `network`), drop an earlier run's lock, and make Nix's directories, in
+/// `volume`, held open at its mount point `root`.
 pub fn write_wrapper(
+    volume: &Top,
     root: &Path,
     source: &Source,
     nix: &Nix,
     network: Network,
 ) -> Result<(), Refusal> {
     let write = write_failed;
-    let volume = Top::open(root).map_err(write)?;
     volume.write(WRAPPER, "flake.nix", flake(source).as_bytes(), 0o644).map_err(write)?;
     volume.write(WRAPPER, "module.nix", MODULE.as_bytes(), 0o644).map_err(write)?;
     volume.write(WRAPPER, "check.nix", CHECK.as_bytes(), 0o644).map_err(write)?;
@@ -432,12 +483,11 @@ pub const LINK_TARGET: &str = "usr/local/sbin/nails-kexec";
 /// FIFO, a device or a link to somewhere else. Looked at through
 /// O_PATH|O_NOFOLLOW, so nothing is opened for reading or followed; reading a
 /// link's target dates that link, which lies on the volume.
-pub fn link_slot(root: &Path) -> Result<bool, Refusal> {
+pub fn link_slot(volume: &Top) -> Result<bool, Refusal> {
     use rustix::fs::{FileType, Mode, OFlags};
-    let path = root.join(LINK);
     let unreadable = |e: rustix::io::Errno| install_failed(io::Error::from(e));
     let flags = OFlags::PATH | OFlags::NOFOLLOW | OFlags::CLOEXEC;
-    let fd = match rustix::fs::open(&path, flags, Mode::empty()) {
+    let fd = match rustix::fs::openat(volume.fd(), LINK, flags, Mode::empty()) {
         Ok(fd) => fd,
         Err(rustix::io::Errno::NOENT) => return Ok(false),
         Err(e) => return Err(unreadable(e)),
@@ -463,34 +513,34 @@ pub fn link_slot(root: &Path) -> Result<bool, Refusal> {
 /// Make `<root>/nails` the link to this program, never replacing anything:
 /// symlink(2) creates the name or fails with EEXIST, so a file that appears
 /// after [`link_slot`] looked is never removed or overwritten.
-fn put_nails_link(root: &Path) -> Result<(), Refusal> {
-    if link_slot(root)? {
+fn put_nails_link(volume: &Top) -> Result<(), Refusal> {
+    if link_slot(volume)? {
         return Ok(());
     }
-    create_link(root)
+    create_link(volume)
 }
 
 /// The write of [`put_nails_link`] after its look found the name free.
-fn create_link(root: &Path) -> Result<(), Refusal> {
-    match rustix::fs::symlink(LINK_TARGET, root.join(LINK)) {
+fn create_link(volume: &Top) -> Result<(), Refusal> {
+    match rustix::fs::symlinkat(LINK_TARGET, volume.fd(), LINK) {
         Ok(()) => Ok(()),
         // Something appeared between the look and the write: only the link
         // itself passes.
-        Err(rustix::io::Errno::EXIST) if link_slot(root)? => Ok(()),
+        Err(rustix::io::Errno::EXIST) if link_slot(volume)? => Ok(()),
         Err(e) => Err(install_failed(e.into())),
     }
 }
 
 /// Put this program (at `origin`) and the `nails-init` beside it into the
-/// volume at `root` (`init` is that file's bytes), and the links of the system `top`'s first boot.
-pub fn install(root: &Path, origin: &Path, init: &[u8], top: &str) -> Result<(), Refusal> {
+/// volume held open as `volume` (`init` is that file's bytes), and the links
+/// of the system `top`'s first boot.
+pub fn install(volume: &Top, origin: &Path, init: &[u8], top: &str) -> Result<(), Refusal> {
     let write = install_failed;
-    link_slot(root)?;
+    link_slot(volume)?;
     let program = std::fs::read(origin).map_err(write)?;
-    let volume = Top::open(root).map_err(write)?;
     volume.write(SBIN, "nails-kexec", &program, 0o755).map_err(write)?;
     volume.write(SBIN, "nails-init", init, 0o755).map_err(write)?;
-    put_nails_link(root)?;
+    put_nails_link(volume)?;
     volume.put_link("etc", "static", &format!("{top}/etc"), store_etc).map_err(write)?;
     // Always this one text, whatever the system.
     let hooks = "/etc/static/systemd/system-shutdown";
@@ -730,8 +780,8 @@ fn drive(disk: DevNum, root: &Path) -> Result<(), Refusal> {
 const TRIES: u32 = 3;
 
 /// Ask for each account's own password, refuse one that opens an account of
-/// the decoy's, and write each hash and the accounts' list into the volume.
-fn passwords(root: &Path, accounts: &[String], sys: &System) -> Result<(), Refusal> {
+/// the decoy's, and write each hash and the accounts' list into `volume`.
+fn passwords(volume: &Top, accounts: &[String], sys: &System) -> Result<(), Refusal> {
     use crate::password;
     let shadow = password::read_shadow(&sys.shadow)?;
     password::comparable(&shadow)?;
@@ -755,10 +805,9 @@ fn passwords(root: &Path, accounts: &[String], sys: &System) -> Result<(), Refus
     }
     // Nothing is written before every account has its password.
     for (name, hash) in hashes {
-        password::write_hash(root, name, &hash)?;
+        password::write_hash(volume, name, &hash)?;
     }
     let list = password::nix_list(accounts);
-    let volume = Top::open(root).map_err(write_failed)?;
     volume.write(WRAPPER, "accounts.nix", list.as_bytes(), 0o644).map_err(write_failed)
 }
 
@@ -774,8 +823,16 @@ fn init_on(
     nix.isolate = sys.isolate;
     let path = sys.path.clone();
     let init = crate::volume::init_beside(origin)?;
+    // The volume's top, held open from here on. Every write of init goes
+    // through it, and every Nix run refuses unless the mount point still
+    // is it: a volume unmounted meanwhile (`umount -l`) takes none of them
+    // onto what lies under its mount point.
+    let volume = Top::open(root).map_err(|e| {
+        Refusal::new("settings-unreadable", format!("cannot read the volume's settings: {e}"))
+    })?;
+    nix.hold(&volume).map_err(write_failed)?;
     // Before anything is written or built: init never replaces the engine.
-    link_slot(root)?;
+    link_slot(&volume)?;
     let unread = |e: io::Error| {
         Refusal::new("init-space", format!("cannot read the volume's free space: {e}"))
     };
@@ -785,11 +842,8 @@ fn init_on(
     if !has_store(root)? {
         enough(start)?;
     }
-    let dir = nails_enter::kernel::open_root(root).map_err(|e| {
-        Refusal::new("settings-unreadable", format!("cannot read the volume's settings: {e}"))
-    })?;
-    let network = settings::read(&crate::volume::settings(rustix::fd::AsFd::as_fd(&dir))?)?.network;
-    write_wrapper(root, source, &nix, network)?;
+    let network = settings::read(&crate::volume::settings(volume.fd())?)?.network;
+    write_wrapper(&volume, root, source, &nix, network)?;
     say("reading the configuration's jobs");
     let listing = nix.command(&nix.jobs_args(), path.clone());
     let listed = finished(nix_run::run(listing, stop), "init-jobs", "cannot evaluate")?;
@@ -797,13 +851,12 @@ fn init_on(
     for line in jobs.said() {
         say(&line);
     }
-    let volume = Top::open(root).map_err(write_failed)?;
     volume.write(WRAPPER, "jobs-list.nix", jobs.nix().as_bytes(), 0o644).map_err(write_failed)?;
     say("reading the configuration's accounts");
     let listing = nix.command(&nix.accounts_args(), path.clone());
     let listed = finished(nix_run::run(listing, stop), "init-password", "cannot evaluate")?;
     let accounts = crate::password::accounts(&listed)?;
-    passwords(root, &accounts, sys)?;
+    passwords(&volume, &accounts, sys)?;
     say("1/3 Checking the configuration");
     let check = nix.command(&nix.eval_args(), path.clone());
     let listed = finished(nix_run::run(check, stop), "init-option", "cannot evaluate")?;
@@ -843,7 +896,7 @@ fn init_on(
         return Err(stopped());
     }
     say("3/3 Installing the start files");
-    install(root, origin, &init, &top)?;
+    install(&volume, origin, &init, &top)?;
     say("Done.");
     Ok(())
 }
