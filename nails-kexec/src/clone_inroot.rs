@@ -89,7 +89,7 @@ impl InRoot {
     /// `mode`, or with the old file's owner and mode where `keep` and it
     /// existed.
     pub fn write(&self, rel: &str, bytes: &[u8], mode: u32, keep: bool) -> io::Result<()> {
-        use rustix::fs::{AtFlags, Mode, OFlags};
+        use rustix::fs::{AtFlags, Mode};
         let (parent, name) = rel.rsplit_once('/').unwrap_or(("", rel));
         let dir = self.dir(parent)?;
         let old = match rustix::fs::statat(&dir, name, AtFlags::SYMLINK_NOFOLLOW) {
@@ -103,10 +103,7 @@ impl InRoot {
             Ok(()) | Err(rustix::io::Errno::NOENT) => {}
             Err(e) => return Err(e.into()),
         }
-        let flags =
-            OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC;
-        let file = rustix::fs::openat(&dir, new.as_str(), flags, Mode::from_raw_mode(0o600))?;
-        let file = std::fs::File::from(file);
+        let file = Self::create_new(&dir, &new)?;
         std::io::Write::write_all(&mut &file, bytes)?;
         match old {
             Some(stat) => {
@@ -117,6 +114,17 @@ impl InRoot {
         }
         rustix::fs::renameat(&dir, new.as_str(), &dir, name)?;
         Ok(())
+    }
+
+    /// The new file `name` in `dir`, open for writing: refused where
+    /// something is at that name, a link included, so that nothing is ever
+    /// written through what another process put there.
+    pub(super) fn create_new(dir: &rustix::fd::OwnedFd, name: &str) -> io::Result<std::fs::File> {
+        use rustix::fs::{Mode, OFlags};
+        let flags =
+            OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+        let file = rustix::fs::openat(dir, name, flags, Mode::from_raw_mode(0o600))?;
+        Ok(file.into())
     }
 
     /// Make `name` in the copy's root a link to `target`.

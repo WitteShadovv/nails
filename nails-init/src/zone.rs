@@ -10,8 +10,8 @@
 //! own.
 
 use crate::exit::Why;
-use rustix::fd::OwnedFd;
-use rustix::fs::{Mode, OFlags, ResolveFlags, openat2};
+use rustix::fd::{AsFd, OwnedFd};
+use rustix::fs::{CWD, Mode, OFlags, ResolveFlags, openat2};
 use std::io::{self, Read, Write};
 use std::path::Path;
 
@@ -97,10 +97,16 @@ fn read_small(etc: &OwnedFd, name: &str) -> io::Result<Option<String>> {
     Ok(Some(text))
 }
 
-fn write(sysroot: &Path, clock: &Clock) -> io::Result<()> {
+/// The directory `path` below `dir`, open for lookups: what is no directory
+/// is refused here.
+fn open_dir(dir: impl AsFd, path: &Path, resolve: ResolveFlags) -> io::Result<OwnedFd> {
     let flags = OFlags::PATH | OFlags::DIRECTORY | OFlags::CLOEXEC;
-    let root = rustix::fs::open(sysroot, flags, Mode::empty())?;
-    let etc = openat2(&root, "etc", flags, Mode::empty(), RESOLVE)?;
+    Ok(openat2(dir, path, flags, Mode::empty(), resolve)?)
+}
+
+fn write(sysroot: &Path, clock: &Clock) -> io::Result<()> {
+    let root = open_dir(CWD, sysroot, ResolveFlags::empty())?;
+    let etc = open_dir(&root, Path::new("etc"), RESOLVE)?;
     let existing = read_small(&etc, "adjtime")?;
     let wanted = adjtime(existing.as_deref(), clock.local);
     if existing.as_deref() != Some(wanted.as_str()) {
