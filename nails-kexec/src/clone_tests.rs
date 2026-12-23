@@ -1382,3 +1382,38 @@ fn install_makes_its_way_the_owners_and_refuses_one_others_may_change() {
     assert!(refused.text.contains("/ in the copy belongs to another account"), "{refused}");
     assert!(!sbin(&volume).exists(), "nothing written");
 }
+
+/// A link on the way to the programs passes only to a directory beside it
+/// (Fedora's `sbin -> bin`): one an account made into its own home, by a
+/// relative or an absolute name, would lead past the owner checks, and the
+/// system follows an absolute one out of the copy at `activate`.
+#[test]
+fn a_link_on_the_programs_way_passes_only_to_a_directory_beside_it() {
+    use std::os::unix::fs::symlink;
+    for target in ["/home/a/bin", "../../home/a/bin", "bin/inner"] {
+        let volume = copied_system();
+        std::fs::create_dir_all(volume.path().join("home/a/bin")).expect("mkdir");
+        std::fs::create_dir_all(volume.path().join("usr/local/bin/inner")).expect("mkdir");
+        symlink(target, volume.path().join("usr/local/sbin")).expect("symlink");
+        let origin = volume.path().join("nails-kexec");
+        std::fs::write(&origin, b"program").expect("write");
+        let refused = install_as(volume.path(), &origin, b"init", mine()).expect_err(target);
+        assert_eq!(refused.id, "init-install", "{target}");
+        assert!(refused.text.contains("usr/local/sbin in the copy is a link"), "{refused}");
+        for dir in ["home/a/bin", "usr/local/bin/inner"] {
+            let names: Vec<_> = std::fs::read_dir(volume.path().join(dir)).expect("list").collect();
+            assert!(names.is_empty(), "nothing written through {target}: {names:?}");
+        }
+        assert!(!volume.path().join("nails").exists(), "no link: {target}");
+    }
+    let volume = copied_system();
+    std::fs::create_dir_all(volume.path().join("usr/local/bin")).expect("mkdir");
+    symlink("bin", volume.path().join("usr/local/sbin")).expect("symlink");
+    let origin = volume.path().join("nails-kexec");
+    std::fs::write(&origin, b"program").expect("write");
+    install_as(volume.path(), &origin, b"init", mine()).expect("a link beside passes");
+    assert_eq!(
+        std::fs::read(volume.path().join("usr/local/bin/nails-kexec")).expect("read"),
+        b"program"
+    );
+}
