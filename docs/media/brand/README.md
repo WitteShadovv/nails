@@ -1,6 +1,6 @@
 # NAILS brand files
 
-A small set of files for places outside the docs: a repository avatar, a
+A small set of files for places outside the docs: a square tile for avatars, a
 wordmark for talks or slides, and the image GitHub shows when someone shares a
 link to the repository. The README banner and the docs logo stay in
 [`docs/assets/`](../../assets/README.md).
@@ -16,8 +16,8 @@ link to the repository. The README banner and the docs logo stay in
 
 The mark is the drawing from [`docs/assets/logo.svg`](../../assets/logo.svg): a
 nail through a snowflake whose lower part fades out. These files only give it
-fixed colours, so it looks the same on any background. The PNGs are rendered
-from the SVGs; edit the SVG and render again.
+fixed colours, so it does not change with the viewer's colour scheme. The PNGs
+are rendered from the SVGs; edit the SVG and render again.
 
 ## Colours
 
@@ -33,11 +33,14 @@ end of the mark; the SVGs hold the exact values.
 
 These files use the marker's dark teal on purpose, so they differ from the
 slate blue README banner and docs logo in `docs/assets/`. They never use the
-marker's diagonal stripes: stripes mean a hidden session. In the
-[kexec preview](../../kexec-preview.md) (unreleased), a hidden session shows a
-striped image in this colour on its desktop and lock screen, where it runs
-GNOME, or KDE Plasma on a clone of the decoy. Under GDM the login screen shows a
-small tile of it (`nails-kexec/src/marker.rs`, `nails-kexec/src/hidden-module.nix`).
+marker's diagonal stripes: in the [kexec preview](../../kexec-preview.md)
+(unreleased), stripes mean a hidden session. There, a hidden session that runs
+GNOME or KDE Plasma shows a striped image on its desktop and lock screen, and
+GNOME's login screen shows a small tile of it. The image is dark teal on a clone
+of the decoy. On a NixOS volume system it is dark teal by default, and
+`desktop.colour` can pick another colour. Other desktops get no marker yet, and
+the released tool sets no desktop marker (`nails-kexec/src/marker.rs`,
+`nails-kexec/src/hidden-module.nix`).
 
 ## Text in the images
 
@@ -67,7 +70,8 @@ GitHub cannot read the social preview from the repository. A maintainer uploads
 `social-preview.png` by hand under the repository's Settings, General, Social
 preview. GitHub's
 [guide](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/customizing-your-repositorys-social-media-preview)
-recommends 1280 x 640 pixels.
+asks for a PNG, JPG or GIF under 1 MB, at least 640 x 320 pixels, and names
+1280 x 640 for best display.
 
 ## Licence
 
