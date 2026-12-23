@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! What the entry asks of logind, through `busctl` with JSON output, each
-//! call bounded (nails-teardown's tool runner, which runs it with a clean
+//! call bounded (nails-sys's tool runner, which runs it with a clean
 //! environment and without access times): the reboot that kexecs into the
 //! loaded kernel (`RebootWithFlags` with `SD_LOGIND_REBOOT_VIA_KEXEC`, as
 //! `systemctl kexec` asks it), whether logind holds a shutdown or a sleep
@@ -11,7 +11,7 @@
 //! whether logind ends what a login leaves behind once the login ends (its
 //! kill settings, and the user of a session).
 
-use nails_teardown::whole_root::tools::{self, Outcome, TOOL_BUDGET};
+use nails_sys::tools::{self, Outcome, TOOL_BUDGET};
 use serde_json::Value;
 use std::path::Path;
 

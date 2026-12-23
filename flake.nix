@@ -91,6 +91,7 @@
         ./nails-oracle/Cargo.toml
         ./nails-platform
         ./nails-session
+        ./nails-sys
         ./nails-teardown
         ./nails-tripwire/Cargo.toml
         (lib.fileset.maybeMissing ./rust-toolchain.toml)

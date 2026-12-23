@@ -3,18 +3,19 @@
 
 //! The dependency boundary of the emergency hot path.
 //!
-//! Everything the panic path runs lives in this crate, and the crate may only
-//! depend on `rustix`, `libc` and `serde`. Cargo already refuses a dependency on
-//! another NAILS crate (every one of them sits above this one, so it would be a
-//! cycle); this test also fails when any other dependency is added, so growing
-//! the reviewed surface is a deliberate change to this list.
+//! Everything the panic path runs lives in this crate and in the leaf modules
+//! of nails-sys, and the crate may only depend on nails-sys, `rustix`, `libc`
+//! and `serde`. Cargo already refuses a dependency on another NAILS crate
+//! (every other one sits above this one, so it would be a cycle); this test
+//! also fails when any other dependency is added, so growing the reviewed
+//! surface is a deliberate change to this list.
 
 // Tests look at their own temporary directories, never at the decoy.
 #![allow(clippy::disallowed_methods)]
 
 use std::path::PathBuf;
 
-const ALLOWED: &[&str] = &["libc", "rustix", "serde", "serde_json"];
+const ALLOWED: &[&str] = &["libc", "nails-sys", "rustix", "serde", "serde_json"];
 
 fn manifest_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))

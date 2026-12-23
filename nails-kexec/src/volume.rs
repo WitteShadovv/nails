@@ -12,7 +12,7 @@ use crate::Refusal;
 use nails_enter::drive::SETTINGS;
 use nails_enter::kernel::open_in;
 use nails_fence::sysfs::DevNum;
-use nails_teardown::mountinfo::MountEntry;
+use nails_sys::mountinfo::MountEntry;
 use rustix::fd::{BorrowedFd, OwnedFd};
 use rustix::fs::OFlags;
 use std::fs::File;
@@ -57,7 +57,7 @@ pub fn find(entries: &[MountEntry], file: &Path, dev: DevNum) -> Result<Volume, 
 /// The volume that holds the file at `origin`, as this system mounts it.
 pub fn of_program(origin: &Path) -> Result<Volume, Refusal> {
     let unreadable = |e: io::Error| refused(&format!("cannot read the mount table: {e}"));
-    let entries = nails_teardown::mountinfo::read_mountinfo().map_err(unreadable)?;
+    let entries = nails_sys::mountinfo::read_mountinfo().map_err(unreadable)?;
     let stat = rustix::fs::stat(origin).map_err(|e| unreadable(e.into()))?;
     find(&entries, origin, DevNum::from_raw(stat.st_dev))
 }

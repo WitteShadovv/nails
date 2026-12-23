@@ -13,7 +13,7 @@
 //! it is set and read back. Then the backend must be none (by name too), efi_pstore
 //! (muted), or ramoops without a console region, which survives the warm
 //! reboot a failed kexec falls back to; ERST, pstore_blk and any other
-//! backend refuse, as does an ACPI ERST table without `erst_disable`. The mute and that rule are nails-teardown's
+//! backend refuse, as does an ACPI ERST table without `erst_disable`. The mute and that rule are nails-sys's
 //! `crash_store`, which the soft-reboot entry's write fence shares. A
 //! kernel already tainted by an oops (`D`) refuses: the oops wrote a crash
 //! record before the mute, which systemd-pstore copies to the disk at the
@@ -26,7 +26,7 @@
 //! lines.
 
 use crate::Refusal;
-use nails_teardown::crash_store::{self, Keeps};
+use nails_sys::crash_store::{self, Keeps};
 use std::io;
 use std::path::Path;
 
@@ -95,7 +95,7 @@ pub fn judge(facts: &Facts) -> Result<Option<&'static str>, Refusal> {
 }
 
 /// Mute pstore and efi_pstore below the sysfs and procfs of `sys` and
-/// `proc` (`/sys`, `/proc`; nails-teardown's `crash_store::mute`), then read
+/// `proc` (`/sys`, `/proc`; nails-sys's `crash_store::mute`), then read
 /// the facts back.
 pub fn mute(sys: &Path, proc: &Path) -> io::Result<Facts> {
     let store = crash_store::mute(sys, proc)?;

@@ -8,7 +8,7 @@
 //! runs on each soft-reboot, the return scrub of `/run`, and the emergency
 //! path that leaves the hidden root (see [`whole_root`]).
 //!
-//! The crate depends on `rustix`, `libc` and `serde` only. It has no
+//! The crate depends on nails-sys, `rustix`, `libc` and `serde` only. It has no
 //! configuration, no state file, no logging and no process runner, so the CLI
 //! can run the emergency path and the transition before it initialises any of
 //! those, and a review of the panic path is a review of this crate.
@@ -19,16 +19,13 @@
 // Tests look at their own temporary directories, never at the decoy.
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
 
-pub mod cgroup;
-pub mod crash_store;
 pub mod loop_device;
-pub mod mountinfo;
 pub mod netlink;
-pub mod noatime;
-pub mod nomount;
-pub mod proc;
-pub mod shells;
 pub mod whole_root;
+
+// The leaf modules moved to nails-sys, which the kexec entry reads without
+// this crate. Their old paths stay, so no caller of this crate changes.
+pub use nails_sys::{cgroup, crash_store, mountinfo, noatime, nomount, proc, shells};
 
 // Writing or copying a program a test then runs, shared with the test code of
 // the crates above. Test-only; never in a shipped binary.

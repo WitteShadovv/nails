@@ -63,7 +63,7 @@ const OSTREE: &str = "an image-based (ostree) system, which the clone does not c
 pub fn image_based(root: &Path) -> Result<(), Refusal> {
     for mark in IMAGE_BASED {
         let why = format!("/{mark}: {OSTREE}");
-        match nails_teardown::nomount::file_type(&root.join(mark), false) {
+        match nails_sys::nomount::file_type(&root.join(mark), false) {
             Ok(None) => {}
             Ok(Some(_)) => return Err(Refusal::new("clone-image-based", why)),
             Err(e) => return Err(refused("clone-image-based")(e)),

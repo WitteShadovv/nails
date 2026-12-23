@@ -14,7 +14,11 @@ use std::path::{Path, PathBuf};
 
 /// Every workspace crate and the NAILS crates it may depend on.
 const GRAPH: &[(&str, &[&str])] = &[
-    ("nails-teardown", &[]),
+    // The leaf modules both the soft-reboot session and the kexec entry read:
+    // the mount table, processes, shells, access times, the crash stores and
+    // the bounded tool runner. No NAILS dependency.
+    ("nails-sys", &[]),
+    ("nails-teardown", &["nails-sys"]),
     // The machine-readable contract types (`--json` envelope, exit codes, result
     // payloads, the progress-event stream). Serde and nothing else: no NAILS
     // dependency, so a consumer can link the wire shapes without the tool.
@@ -53,21 +57,21 @@ const GRAPH: &[(&str, &[&str])] = &[
     ("nails-oracle", &["nails-forensics"]),
     // The kexec preview: the fence's kernel interfaces, the PID 1 of the RAM
     // disk the entry boots, which uses them, the entry's decoy side, which
-    // uses them and the leaf modules of nails-teardown, and the development
+    // uses them and the leaf modules of nails-sys, and the development
     // binary with the verbs, which adds the kept checks of nails-core, and
     // the session's tripwire, which nails-init's binary starts. No release
     // links any of them.
     ("nails-fence", &[]),
     ("nails-tripwire", &["nails-fence"]),
     ("nails-init", &["nails-fence", "nails-tripwire"]),
-    ("nails-enter", &["nails-fence", "nails-teardown"]),
+    ("nails-enter", &["nails-fence", "nails-sys"]),
     (
         "nails-kexec",
         &[
             "nails-core",
             "nails-enter",
             "nails-fence",
-            "nails-teardown",
+            "nails-sys",
             "nails-tripwire",
         ],
     ),

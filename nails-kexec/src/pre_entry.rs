@@ -51,9 +51,9 @@
 
 use crate::Refusal;
 use nails_fence::sysfs::DevNum;
-use nails_teardown::mountinfo::{self, MountEntry};
-use nails_teardown::noatime::with_noatime;
-use nails_teardown::whole_root::tools::{self, TOOL_BUDGET};
+use nails_sys::mountinfo::{self, MountEntry};
+use nails_sys::noatime::with_noatime;
+use nails_sys::tools::{self, TOOL_BUDGET};
 use rustix::fs::{Mode, OFlags, ResolveFlags};
 use rustix::io::Errno;
 use std::collections::{BTreeMap, BTreeSet, HashSet};

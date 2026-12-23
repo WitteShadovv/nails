@@ -98,7 +98,7 @@ use nails_core::preflight::{
 };
 use nails_core::{Filesystem, RealFilesystem, RuntimeEnv, TargetUser};
 use nails_enter::logind::Kill;
-use nails_teardown::whole_root::tools::{self, Outcome, TOOL_BUDGET};
+use nails_sys::tools::{self, Outcome, TOOL_BUDGET};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::time::Duration;

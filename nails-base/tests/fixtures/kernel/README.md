@@ -36,9 +36,9 @@ the way the kernel pads it.
 
 | File | Used by |
 | --- | --- |
-| `mountinfo-overlay-scene.txt` | the `nails-teardown` mountinfo parser tests |
+| `mountinfo-overlay-scene.txt` | the `nails-sys` mountinfo parser tests |
 | `mountinfo-hidden-root.txt` | `nixos::config` backing-device tests, the `verify` leftover-overlay and hidden-mapper tests, the `backend_detect` escaped-root test |
-| `proc-stat-setsid-odd-comm.txt`, `proc-status-setsid-odd-comm.txt` | the `/proc/<pid>/stat` and `status` parser tests in `nails-teardown/src/proc.rs` |
+| `proc-stat-setsid-odd-comm.txt`, `proc-status-setsid-odd-comm.txt` | the `/proc/<pid>/stat` and `status` parser tests in `nails-sys/src/proc.rs` |
 | `proc-swaps.txt` | `preflight::checks::swap` fixture tests |
 
 ## `vm/`: captured as root inside a NixOS test VM
@@ -76,10 +76,10 @@ test of it prints that the capture is missing and returns.
 | File | Used by |
 | --- | --- |
 | `blockdev-lvm-on-luks.txt` | the captured-scene test of `nails_base::blockdev` |
-| `mountinfo-host.txt` | the hidden-overlay-root test in `nails-teardown/src/mountinfo.rs` |
+| `mountinfo-host.txt` | the hidden-overlay-root test in `nails-sys/src/mountinfo.rs` |
 | `proc-swaps.txt` | `classify_swap` fixture test |
-| `proc-stat-journald.txt`, `proc-status-journald.txt` | the `/proc/<pid>/stat` and `status` parser tests in `nails-teardown/src/proc.rs` |
-| `proc-cgroup-journald.txt` | the `nails-teardown` cgroup-to-unit test |
+| `proc-stat-journald.txt`, `proc-status-journald.txt` | the `/proc/<pid>/stat` and `status` parser tests in `nails-sys/src/proc.rs` |
+| `proc-cgroup-journald.txt` | the `nails-sys` cgroup-to-unit test |
 | `systemd-version.txt`, `systemd-show-version.txt` | the `session::systemd` version parser test |
 
 Review a capture before committing it: the VM is synthetic, but check it anyway

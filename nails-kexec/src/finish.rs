@@ -62,7 +62,7 @@
 //! without a kexec, a kill or a reboot.
 
 use crate::Refusal;
-use nails_teardown::whole_root::tools::Outcome;
+use nails_sys::tools::Outcome;
 use std::io;
 
 /// What the end does to the machine.

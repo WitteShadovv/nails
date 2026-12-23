@@ -1314,7 +1314,7 @@ version = "0.4.0-rc.1"
 dependencies = [
  "libc",
  "nails-fence",
- "nails-teardown",
+ "nails-sys",
  "proptest",
  "rustix",
  "serde_json",
@@ -1369,7 +1369,7 @@ dependencies = [
  "nails-enter",
  "nails-fence",
  "nails-init",
- "nails-teardown",
+ "nails-sys",
  "nails-tripwire",
  "nix",
  "rustix",
@@ -1418,10 +1418,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "nails-sys"
+version = "0.4.0-rc.1"
+dependencies = [
+ "libc",
+ "rustix",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "nails-teardown"
 version = "0.4.0-rc.1"
 dependencies = [
  "libc",
+ "nails-sys",
  "rustix",
  "serde",
  "serde_json",

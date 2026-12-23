@@ -21,7 +21,7 @@
 //! that takes the keys with it: the kernel frees a loaded image's memory as
 //! it is, so an unload wipes nothing.
 
-use nails_teardown::whole_root::tools::{self, Outcome, TOOL_BUDGET};
+use nails_sys::tools::{self, Outcome, TOOL_BUDGET};
 use std::io;
 use std::sync::mpsc;
 use std::time::Duration;

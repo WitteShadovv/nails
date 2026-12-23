@@ -25,6 +25,7 @@ LINTED_CRATES = (
     "nails-init",
     "nails-kexec",
     "nails-session",
+    "nails-sys",
     "nails-teardown",
 )
 AUTOMOUNTING_METHODS = (

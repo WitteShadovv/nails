@@ -339,7 +339,7 @@ fn source_tree(dir: &Path) {
 }
 
 fn tar() -> String {
-    let found = nails_teardown::whole_root::tools::find(None, "tar");
+    let found = nails_sys::tools::find(None, "tar");
     found.expect("GNU tar on the test host").to_string_lossy().into_owned()
 }
 

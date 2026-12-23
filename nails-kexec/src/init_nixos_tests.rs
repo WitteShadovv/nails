@@ -638,7 +638,7 @@ fn the_real_system_reads_the_running_one() {
     assert!(!(real.may_isolate)());
     assert!((real.crypt_only)(nails_fence::sysfs::DevNum::from_raw(0)).is_err());
     let isolate = real.isolate as *const () as usize;
-    let expected: fn(&mut Command) = nails_teardown::noatime::spawn_without_access_times;
+    let expected: fn(&mut Command) = nails_sys::noatime::spawn_without_access_times;
     let expected = expected as *const () as usize;
     assert_eq!(isolate, expected);
 }

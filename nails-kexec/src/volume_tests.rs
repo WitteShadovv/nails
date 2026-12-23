@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 use super::*;
-use nails_teardown::mountinfo::parse_mountinfo;
+use nails_sys::mountinfo::parse_mountinfo;
 
 const TABLE: &str = "\
 22 1 254:0 / / rw,relatime - ext4 /dev/mapper/root rw

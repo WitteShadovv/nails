@@ -59,7 +59,7 @@ fn busctl(dir: &Path, reply: &str, status: u8) -> (std::path::PathBuf, std::path
         "#!/bin/sh\necho \"$*\" >> '{}'\nprintf '%s\\n' '{reply}'\nexit {status}\n",
         calls.display()
     );
-    nails_teardown::test_support::write_executable(&tool, script, 0o755);
+    nails_sys::test_support::write_executable(&tool, script, 0o755);
     (calls, tool)
 }
 
