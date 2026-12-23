@@ -11,8 +11,19 @@ name: CodeQL
 # and procedural macros. Test code stays in the scan, and an alert never fails
 # a run.
 #
-# The ruleset of main requires CodeQL results before a pull request merges,
-# so pull requests into main are never filtered by path.
+# A docs-only pull request into next is not analyzed again. The changes job
+# asks ci/changes.py (--docs-only, the docs filter of ci.yml) whether every
+# path the pull request changes is documentation, which none of the three
+# languages reads. Its code, and this file, are then those of next, so each
+# Analyze job uploads the analysis that code scanning already holds for that
+# commit of next, unchanged: every alert of next stays in it. The ruleset of
+# next requires CodeQL results for every pull request, and a skipped analysis
+# would leave the pull request waiting for them; an empty one would close the
+# alerts of next for it. Where next's analysis of a language is missing or
+# failed, the job analyzes that language as usual. Pull requests into main,
+# pushes to main and next, merge groups, the schedule and manual runs always
+# analyze, and so does a pull request whose classification fails (docs/ci.md,
+# CodeQL).
 #
 # This file replaces CodeQL's default setup, which ran from the repository
 # settings without a file to review. Both cannot run together: while the
@@ -46,8 +57,51 @@ defaults:
     shell: bash
 
 jobs:
+  # Only for a pull request into next. The merge commit's first parent is the
+  # commit of next it is compared with.
+  changes:
+    name: changes
+    if: github.event_name == 'pull_request' && github.base_ref == 'next'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      docs-only: ${{ steps.classify.outputs.docs-only }}
+      base: ${{ steps.classify.outputs.base }}
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The merge commit and both of its parents.
+          fetch-depth: 2
+          persist-credentials: false
+
+      # The classifier of next, not the pull request's copy: a pull request
+      # that edits ci/changes.py cannot classify itself. A classifier that
+      # fails, or does not know --docs-only yet, makes it no docs-only change.
+      - name: Classify the change
+        id: classify
+        run: |
+          set -euo pipefail
+          git show HEAD^1:ci/changes.py > "$RUNNER_TEMP/changes.py"
+          if ! line=$(python3 -I "$RUNNER_TEMP/changes.py" --base HEAD^1 --docs-only); then
+            echo "::warning::The classifier of next failed; every language is analyzed."
+            line=docs-only=false
+          fi
+          echo "$line"
+          {
+            echo "$line"
+            echo "base=$(git rev-parse HEAD^1)"
+          } >> "$GITHUB_OUTPUT"
+
+  # A skipped, failed or cancelled changes job sets no output, so every
+  # language is analyzed (fail open toward scanning).
   analyze:
     name: Analyze (${{ matrix.language }})
+    needs: [changes]
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-26.04
     timeout-minutes: 30
     permissions:
@@ -70,12 +124,47 @@ jobs:
         with:
           persist-credentials: false
 
+      # Docs-only: the newest analysis of this language for the base commit of
+      # next, by this workflow and without an error. found=false when there is
+      # none yet (next's own run may still be going), and the language is
+      # analyzed below.
+      - name: Find the analysis of next
+        id: reuse
+        if: needs.changes.outputs.docs-only == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE: ${{ needs.changes.outputs.base }}
+          CATEGORY: /language:${{ matrix.language }}
+        run: |
+          set -euo pipefail
+          # Newest first; next gets a few analyses per merge, so 100 reach
+          # well past any base a pull request is compared with.
+          id=$(gh api "repos/$GITHUB_REPOSITORY/code-scanning/analyses?ref=refs/heads/next&tool_name=CodeQL&per_page=100" \
+            | jq -r --arg sha "$BASE" --arg cat "$CATEGORY" \
+              '[.[] | select(.commit_sha == $sha and .category == $cat and .error == "" and .analysis_key == ".github/workflows/codeql.yml:analyze")] | first | .id // empty')
+          if [ -z "$id" ]; then
+            echo "No analysis of $CATEGORY for next at $BASE; analyzing."
+            echo "found=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          gh api -H "Accept: application/sarif+json" "repos/$GITHUB_REPOSITORY/code-scanning/analyses/$id" > "$RUNNER_TEMP/next.sarif"
+          echo "Uploading analysis $id of $CATEGORY for next at $BASE: this pull request changes only documentation."
+          echo "found=true" >> "$GITHUB_OUTPUT"
+
+      - name: Upload the analysis of next
+        if: steps.reuse.outputs.found == 'true'
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          sarif_file: ${{ runner.temp }}/next.sarif
+          category: /language:${{ matrix.language }}
+
       # No toolchain step for Rust. The extractor runs on a Rust release that
       # the CodeQL version fixes, not on the one rust-toolchain.toml pins, and
       # the runner's rustup installs that release and its rust-src on demand.
       # Without rustup, macros such as format! and assert_eq! would stay
       # unexpanded, and the queries would miss what flows through them.
       - name: Initialize CodeQL
+        if: steps.reuse.outputs.found != 'true'
         uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
           languages: ${{ matrix.language }}
@@ -83,6 +172,7 @@ jobs:
           queries: ${{ matrix.queries }}
 
       - name: Analyze
+        if: steps.reuse.outputs.found != 'true'
         uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
           category: /language:${{ matrix.language }}
