@@ -104,19 +104,23 @@ pub enum LidSwitch {
 /// is stopped; `teardown` waits for the first `PrepareForSleep(true)`, runs
 /// `on_prepare_for_sleep`, releases the inhibitor and returns. `warn` is a
 /// no-op. The `on_prepare_for_sleep` callback is only invoked in `teardown`
-/// mode, and `lid` only counts in `block` mode.
+/// mode, and `lid` only counts in `block` mode. `on_started` runs once the
+/// mode's inhibitors are held (at once in `warn`), and not at all when they
+/// cannot be taken.
 pub fn run_guard<F: FnOnce()>(
     mode: SleepPolicyMode,
     lid: LidSwitch,
+    on_started: impl FnOnce(),
     on_prepare_for_sleep: F,
 ) -> Result<()> {
     match mode {
         SleepPolicyMode::Warn => {
             tracing::debug!("Sleep policy is warn-only; the guard has nothing to do");
+            on_started();
             Ok(())
         }
-        SleepPolicyMode::Block => hold_block_inhibitors(lid),
-        SleepPolicyMode::Teardown => wait_for_sleep_then(on_prepare_for_sleep),
+        SleepPolicyMode::Block => hold_block_inhibitors(lid, on_started),
+        SleepPolicyMode::Teardown => wait_for_sleep_then(on_started, on_prepare_for_sleep),
     }
 }
 
@@ -131,8 +135,13 @@ pub fn run_guard<F: FnOnce()>(
 /// inhibitor the guard parks holding the block ones, as `block` does, and
 /// without the block one it waits for a sleep, as `teardown` does. When the
 /// signal stream ends without a sleep, the block inhibitors stay held. An
-/// error only when neither part can be taken.
-pub fn run_untold_guard<F: FnOnce()>(lid: LidSwitch, on_prepare_for_sleep: F) -> Result<()> {
+/// error only when neither part can be taken. `on_started` runs once either
+/// part is held.
+pub fn run_untold_guard<F: FnOnce()>(
+    lid: LidSwitch,
+    on_started: impl FnOnce(),
+    on_prepare_for_sleep: F,
+) -> Result<()> {
     let conn = system_bus()?;
     let proxy = logind_proxy(&conn)?;
     let blocking = take_block(&proxy, lid);
@@ -149,6 +158,7 @@ pub fn run_untold_guard<F: FnOnce()>(lid: LidSwitch, on_prepare_for_sleep: F) ->
                 lid_switch = blocking.lid.is_some(),
                 "Holding a sleep/idle block inhibitor for the session"
             );
+            on_started();
             park();
         }
         (Err(e), Err(blocked)) => {
@@ -167,6 +177,7 @@ pub fn run_untold_guard<F: FnOnce()>(lid: LidSwitch, on_prepare_for_sleep: F) ->
             "A sleep request is not refused; a sleep powers the machine off instead"
         ),
     }
+    on_started();
     let slept = await_sleep(delay, on_prepare_for_sleep);
     match (slept, blocking) {
         (Ok(true), _) => Ok(()),
@@ -248,7 +259,7 @@ fn take_block(proxy: &zbus::blocking::Proxy<'static>, lid: LidSwitch) -> Result<
 
 /// Take the sleep/idle *block* inhibitor, and the lid switch's when `lid` says
 /// so, and hold them until the process is stopped.
-fn hold_block_inhibitors(lid: LidSwitch) -> Result<()> {
+fn hold_block_inhibitors(lid: LidSwitch, on_started: impl FnOnce()) -> Result<()> {
     let conn = system_bus()?;
     let proxy = logind_proxy(&conn)?;
     let blocking = take_block(&proxy, lid)?;
@@ -257,6 +268,7 @@ fn hold_block_inhibitors(lid: LidSwitch) -> Result<()> {
         lid_switch = blocking.lid.is_some(),
         "Holding a sleep/idle block inhibitor for the session"
     );
+    on_started();
     park();
 }
 
@@ -312,7 +324,10 @@ fn await_sleep<F: FnOnce()>(delay: Delay, on_prepare_for_sleep: F) -> Result<boo
 
 /// Take a sleep *delay* inhibitor, then on the first imminent sleep run
 /// `on_prepare_for_sleep` within the delay window and release the inhibitor.
-fn wait_for_sleep_then<F: FnOnce()>(on_prepare_for_sleep: F) -> Result<()> {
+fn wait_for_sleep_then<F: FnOnce()>(
+    on_started: impl FnOnce(),
+    on_prepare_for_sleep: F,
+) -> Result<()> {
     let conn = system_bus()?;
     let proxy = logind_proxy(&conn)?;
     let delay = take_delay(&proxy)?;
@@ -320,6 +335,7 @@ fn wait_for_sleep_then<F: FnOnce()>(on_prepare_for_sleep: F) -> Result<()> {
         unit = SLEEP_GUARD_UNIT_NAME,
         "Holding a sleep delay inhibitor; waiting for the host to sleep"
     );
+    on_started();
     // The signal stream may end without a sleep (bus closed): the inhibitor
     // is released and the guard exits.
     await_sleep(delay, on_prepare_for_sleep).map(drop)

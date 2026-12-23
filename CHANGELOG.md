@@ -49,6 +49,8 @@ of this changelog for that version becomes the release notes word for word, and
 - The sleep guard powers the machine off when it cannot read or write its count of starts in
   `/run` (a full `/run`, say). It used to guard on uncounted, so a guard that kept crashing there
   was restarted for ever and never powered off.
+- The sleep guard powers the machine off when it does not hold its inhibitors within a minute of
+  starting. A start that hung, on a logind that never answered say, left the session unguarded.
 - The SELinux check no longer refuses NixOS with nixos-selinux, where `/etc/selinux/config` is a
   link into the Nix store: it reads the file the link leads to and warns that a switch since the
   boot may have changed it. A link anywhere else, or one whose file cannot be read, still fails.

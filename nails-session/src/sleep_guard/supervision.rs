@@ -19,7 +19,9 @@
 //!
 //! A ledger that cannot be read or written (a full `/run`, say) means the
 //! starts cannot be counted, so a guard that keeps ending would be restarted
-//! for ever: it counts as lost too.
+//! for ever: it counts as lost too. So does a start that has not reported
+//! its inhibitors held within [`START_DEADLINE`] ([`StartDeadline`]): a
+//! guard that hangs on the way there guards nothing, and nothing restarts it.
 
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -34,6 +36,59 @@ pub const RESTART_WINDOW_SECS: u64 = 60;
 /// The most starts within [`RESTART_WINDOW_SECS`] before the guard counts
 /// as lost.
 pub const RESTART_LIMIT: usize = 5;
+
+/// How long a start of the guard has to report itself started before it
+/// counts as lost: as long as [`RESTART_WINDOW_SECS`], twice the watchdog's
+/// timeout and more than a D-Bus call's 25 s.
+pub const START_DEADLINE: Duration = Duration::from_secs(RESTART_WINDOW_SECS);
+
+/// The deadline of one start of the guard, on a thread of its own, so
+/// whatever hangs the start cannot hang it too.
+#[derive(Debug)]
+pub struct StartDeadline(std::sync::mpsc::Sender<()>);
+
+impl StartDeadline {
+    /// Run `on_lost` unless [`StartDeadline::started`] is called within
+    /// `limit`. A thread that cannot be started runs it at once.
+    pub fn arm<F>(limit: Duration, on_lost: F) -> Self
+    where
+        F: FnOnce() + Send + 'static,
+    {
+        use std::sync::mpsc::{RecvTimeoutError, channel};
+        let (started, wait) = channel();
+        let on_lost = std::sync::Arc::new(std::sync::Mutex::new(Some(on_lost)));
+        let lose = {
+            let on_lost = on_lost.clone();
+            move || {
+                let taken = on_lost.lock().ok().and_then(|mut f| f.take());
+                if let Some(on_lost) = taken {
+                    on_lost();
+                }
+            }
+        };
+        let spawned = std::thread::Builder::new()
+            .name("start-deadline".to_string())
+            .spawn(move || {
+                if wait.recv_timeout(limit) == Err(RecvTimeoutError::Timeout) {
+                    // Dropped first: `started` then knows it came too late.
+                    drop(wait);
+                    lose();
+                }
+            });
+        if let Err(e) = spawned {
+            tracing::warn!(error = %e, "Could not start the guard's start deadline");
+            if let Some(on_lost) = on_lost.lock().ok().and_then(|mut f| f.take()) {
+                on_lost();
+            }
+        }
+        Self(started)
+    }
+
+    /// The guard has started: `true` where that was in time.
+    pub fn started(self) -> bool {
+        self.0.send(()).is_ok()
+    }
+}
 
 /// What one start of the guard is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -243,6 +298,30 @@ mod tests {
     fn a_ledger_that_cannot_be_written_is_an_error() {
         let path = Path::new("/nonexistent-dir-for-test").join(STARTS_NAME);
         assert!(record_start(&path, 1).is_err());
+    }
+
+    #[test]
+    fn a_start_that_hangs_past_its_deadline_is_lost() {
+        let (lost, told) = std::sync::mpsc::channel();
+        let deadline = StartDeadline::arm(Duration::from_millis(20), move || {
+            lost.send(()).unwrap();
+        });
+        told.recv_timeout(Duration::from_secs(10)).unwrap();
+        assert!(!deadline.started());
+    }
+
+    #[test]
+    fn a_start_reported_in_time_is_not_lost() {
+        let (lost, told) = std::sync::mpsc::channel::<()>();
+        let deadline = StartDeadline::arm(Duration::from_secs(600), move || {
+            lost.send(()).unwrap();
+        });
+        assert!(deadline.started());
+        // The deadline's thread ends without running it, dropping the sender.
+        assert_eq!(
+            told.recv_timeout(Duration::from_secs(10)),
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected)
+        );
     }
 
     #[test]
