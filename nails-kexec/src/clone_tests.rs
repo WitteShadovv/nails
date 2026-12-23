@@ -529,9 +529,39 @@ fn only_an_empty_volume_takes_a_clone() {
 
 #[test]
 fn the_password_is_asked_twice_and_never_empty() {
-    assert!(same_password(b"pw", b"pw").is_ok());
-    assert_eq!(same_password(b"", b"").err().map(|r| r.id), Some("clone-password"));
-    assert_eq!(same_password(b"pw", b"pv").err().map(|r| r.id), Some("clone-password"));
+    assert!(answered(b"pw", b"pw", "").is_ok());
+    assert_eq!(answered(b"", b"", "").err().map(|r| r.id), Some("clone-password"));
+    assert_eq!(answered(b"pw", b"pv", "").err().map(|r| r.id), Some("clone-password"));
+}
+
+#[test]
+fn the_decoys_password_is_refused_and_asked_again() {
+    use crate::password::tests::{YESCRYPT, typed};
+    let root = tempfile::tempdir().expect("a directory");
+    std::fs::create_dir(root.path().join("etc")).expect("mkdir");
+    std::fs::write(root.path().join("etc/shadow"), "root:!:1::::::\n").expect("write");
+    std::fs::write(root.path().join("etc/login.defs"), "ENCRYPT_METHOD SHA512\n").expect("write");
+    let tools = tempfile::tempdir().expect("a directory");
+    let chpasswd = fake_chpasswd(tools.path());
+    let input = format!("{chpasswd}.input");
+    let accounts = [("root".to_string(), 0, 0, "/root".to_string())];
+    let decoy = format!("op:{YESCRYPT}:1::::::\n");
+    let run = |names: &[&str]| {
+        let mut answers = names.iter().flat_map(|name| [*name, *name]).map(typed);
+        lock_and_set(root.path(), &accounts, &chpasswd, &decoy, |_, clear| {
+            let answer = answers.next().ok_or_else(|| io::Error::other("asked too often"))?;
+            assert!(answer.iter().all(|byte| clear.push(*byte)));
+            Ok(())
+        })
+    };
+    let refusal = run(&["decoy", "decoy", "decoy"]).expect_err("the decoy's password");
+    assert_eq!(refusal.id, "clone-password");
+    assert!(refusal.text.contains("opens an account of this computer"), "{}", refusal.text);
+    assert!(!Path::new(&input).exists(), "nothing was set");
+    run(&["decoy", "hidden"]).expect("another password is taken");
+    assert!(Path::new(&input).exists());
+    let unchecked = answered(b"pw", b"pw", "op:$1$abc$def:1::::::\n").expect_err("refused");
+    assert_eq!(unchecked.id, "clone-password");
 }
 
 fn piped(input: &[u8]) -> std::io::PipeReader {
@@ -1082,7 +1112,7 @@ fn the_hashes_go_and_the_new_password_reaches_chpasswd() {
         b"pw".iter().for_each(|byte| assert!(clear.push(*byte)));
         Ok(())
     };
-    lock_and_set(root.path(), &accounts, &chpasswd, answer).expect("set");
+    lock_and_set(root.path(), &accounts, &chpasswd, "", answer).expect("set");
     let shadow = std::fs::read_to_string(root.path().join("etc/shadow")).expect("read");
     assert!(!shadow.contains('$'), "{shadow}");
     let said = |suffix: &str| std::fs::read_to_string(format!("{chpasswd}{suffix}")).expect("read");

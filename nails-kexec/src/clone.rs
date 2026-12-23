@@ -39,7 +39,8 @@
 //! 4. the passwords: every hash of the copy's shadow and gshadow files and
 //!    their backups is removed and `security/opasswd` emptied (the decoy's
 //!    passwords never open the hidden system), and one new password, asked
-//!    twice into one fixed buffer, is set for root and every normal account
+//!    twice into one fixed buffer and refused when it opens an account of the
+//!    decoy, is set for root and every normal account
 //!    with `chpasswd -c <the copy's ENCRYPT_METHOD> --root` (no PAM, so no
 //!    audit record);
 //! 5. this program and `nails-init` into the volume, and `nails-init` as the
@@ -60,6 +61,7 @@
 
 use crate::Refusal;
 use crate::activate::say;
+use crate::password::{self, Decoy};
 use nails_enter::kernel;
 use nails_teardown::noatime::spawn_without_access_times;
 use std::io::{self, Write};
@@ -884,6 +886,9 @@ fn init_by(
     let plan = plan(&list("/")?, &list("/var")?, &list("/var/lib")?, with);
     let release = rustix::system::uname().release().to_string_lossy().into_owned();
     check_source(Path::new("/"), &release, &plan)?;
+    // Read before the copy: a hash that cannot be compared with refuses now.
+    let shadow = password::read_shadow(Path::new("/etc/shadow")).map_err(for_clone)?;
+    password::comparable(&shadow).map_err(for_clone)?;
     say("copying this system onto the volume");
     let list = walk(Path::new("/"), &plan).map_err(refused("clone-source"))?;
     // After the walk, which refuses an automount point the copy would read;
@@ -894,7 +899,7 @@ fn init_by(
     let accounts = accounts(&read("etc/passwd")?);
     homes(tar, &root, &accounts).map_err(refused("clone-copy"))?;
     crate::marker::apply(&root, crate::marker::DCONF).map_err(refused("clone-copy"))?;
-    lock_and_set(&root, &accounts, CHPASSWD, ask)?;
+    lock_and_set(&root, &accounts, CHPASSWD, &shadow, ask)?;
     install(&root, origin, &init)?;
     same_usr_time(Path::new("/usr"), &root.join("usr")).map_err(refused("clone-copy"))?;
     crate::selinux::relabel(&root)?;
@@ -925,22 +930,31 @@ pub const HASH_FILES: [&str; 4] = ["etc/shadow", "etc/shadow-", "etc/gshadow", "
 
 /// Remove every hash from the copy's shadow and gshadow files and their
 /// backups, empty `security/opasswd` (old hashes), then ask for the new
-/// password and set it.
+/// password, refuse one that opens an account of the decoy's `shadow`, and
+/// set it.
 fn lock_and_set(
     root: &Path,
     accounts: &[(String, u32, u32, String)],
     chpasswd: &str,
+    shadow: &str,
     mut ask: impl FnMut(&str, &mut Clear) -> io::Result<()>,
 ) -> Result<(), Refusal> {
     strip_hashes(root).map_err(refused("clone-password"))?;
-    // Boxed before a byte is read: the buffers stay where they are until
-    // they are wiped.
-    let mut first = Box::new(Clear::new());
-    let mut again = Box::new(Clear::new());
-    ask("password for the copy's accounts: ", &mut first).map_err(refused("clone-password"))?;
-    ask("the same again: ", &mut again).map_err(refused("clone-password"))?;
-    same_password(first.bytes(), again.bytes())?;
-    drop(again);
+    let mut tries = 0;
+    let first = loop {
+        // Boxed before a byte is read: the buffers stay where they are until
+        // they are wiped.
+        let mut first = Box::new(Clear::new());
+        let mut again = Box::new(Clear::new());
+        ask("password for the copy's accounts: ", &mut first).map_err(refused("clone-password"))?;
+        ask("the same again: ", &mut again).map_err(refused("clone-password"))?;
+        tries += 1;
+        match answered(first.bytes(), again.bytes(), shadow) {
+            Ok(()) => break first,
+            Err(refusal) if tries < password::TRIES => say(&refusal.text),
+            Err(refusal) => return Err(refusal),
+        }
+    };
     let names: Vec<String> = accounts.iter().map(|account| account.0.clone()).collect();
     set_passwords(chpasswd, root, &names, &first).map_err(refused("clone-password"))
 }
@@ -960,15 +974,29 @@ pub fn strip_hashes(root: &Path) -> io::Result<()> {
     Ok(())
 }
 
-/// Refuse an empty password, or two answers that differ.
-fn same_password(first: &[u8], again: &[u8]) -> Result<(), Refusal> {
-    if first.is_empty() {
-        Err(Refusal::new("clone-password", "an empty password"))
+/// Refuse an empty answer, two that differ, and one that opens an account
+/// of the decoy's `shadow` ([`password::against_decoy`]). No refusal says
+/// anything of what was typed, nor which account it opens.
+fn answered(first: &[u8], again: &[u8], shadow: &str) -> Result<(), Refusal> {
+    let text = if first.is_empty() {
+        "an empty password"
     } else if first != again {
-        Err(Refusal::new("clone-password", "the two passwords differ"))
+        "the two passwords differ"
     } else {
-        Ok(())
-    }
+        match password::against_decoy(first, shadow) {
+            Ok(()) => return Ok(()),
+            Err(Decoy::Opens(_)) => {
+                "the password opens an account of this computer: choose another"
+            }
+            Err(Decoy::Unchecked(_)) => "a password hash of this computer cannot be compared with",
+        }
+    };
+    Err(Refusal::new("clone-password", text))
+}
+
+/// The refusal of the decoy's `shadow`, under the clone's id.
+fn for_clone(refusal: Refusal) -> Refusal {
+    Refusal::new("clone-password", refusal.text)
 }
 
 /// This program, `nails-init` (bytes `init`) and the hook into the copy.

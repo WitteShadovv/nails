@@ -47,6 +47,8 @@ of this changelog for that version becomes the release notes word for word, and
   `/etc/default/grub` and `update-grub` on Debian and Ubuntu, `grubby` on Fedora, the boot loader's
   entry or `/etc/default/grub` on Arch (`docs/kexec-install.md`). A backend turned off with
   `pstore.backend=none` or an empty value is no longer refused by name.
+- `nails-kexec init --clone` refuses a new password that opens an account of the decoy, as `init`
+  on NixOS does (`clone-password`), and asks again, up to three tries.
 - Nix builds, checks and parses the hidden system with NAILS' settings only, written on the hidden
   volume, on the soft-reboot entry and in `nails-kexec init` alike. The decoy's `/etc/nix/nix.conf`,
   `/etc/xdg/nix/nix.conf`, `NIX_CONFIG` and remote builders (`/etc/nix/machines`) no longer

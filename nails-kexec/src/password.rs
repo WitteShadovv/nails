@@ -24,6 +24,9 @@ pub const MAX: usize = 511;
 /// `init-passwords.nix` names the same place).
 pub const DIR: &str = "etc/nails/passwords";
 
+/// How often a refused password is asked again.
+pub const TRIES: u32 = 3;
+
 /// A buffer of clear text, wiped when dropped.
 pub struct Secret(Vec<u8>);
 
@@ -97,20 +100,34 @@ pub fn accept(account: &str, first: &Secret, second: &Secret, shadow: &str) -> R
     if first.bytes().is_empty() {
         return Err(refused(format!("the password for {account} is empty")));
     }
+    match against_decoy(first.bytes(), shadow) {
+        Ok(()) => Ok(()),
+        Err(Decoy::Opens(name)) => Err(refused(format!(
+            "the password for {account} opens this computer's account {name}: choose another"
+        ))),
+        Err(Decoy::Unchecked(name)) => Err(refused(format!(
+            "this computer's account {name} has a password hash this program cannot \
+             compare with (yescrypt, SHA-512 or SHA-256 crypt only)"
+        ))),
+    }
+}
+
+/// The account of the decoy that keeps an answer from being taken.
+pub enum Decoy<'a> {
+    /// The answer opens it.
+    Opens(&'a str),
+    /// Its hash is one this program cannot compare with.
+    Unchecked(&'a str),
+}
+
+/// Refuse `typed` when it opens an account of the decoy's `shadow`, or may:
+/// the comparison both `init`s make.
+pub fn against_decoy<'a>(typed: &[u8], shadow: &'a str) -> Result<(), Decoy<'a>> {
     for (name, hash) in decoy_hashes(shadow) {
-        match opens(first.bytes(), hash) {
+        match opens(typed, hash) {
             Some(false) => {}
-            Some(true) => {
-                return Err(refused(format!(
-                    "the password for {account} opens this computer's account {name}: choose another"
-                )));
-            }
-            None => {
-                return Err(refused(format!(
-                    "this computer's account {name} has a password hash this program cannot \
-                     compare with (yescrypt, SHA-512 or SHA-256 crypt only)"
-                )));
-            }
+            Some(true) => return Err(Decoy::Opens(name)),
+            None => return Err(Decoy::Unchecked(name)),
         }
     }
     Ok(())

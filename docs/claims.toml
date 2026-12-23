@@ -904,6 +904,13 @@ proof = ["nails-kexec/src/clone_tests.rs::the_password_is_asked_twice_and_never_
 note = "Root plus normal accounts in passwords_are_set_for_root_and_the_people, the DES refusal in passwords_need_the_copy_s_strong_hash_method; echo off (clone.rs:793-803) and chpasswd's exact arguments are not asserted by a test."
 
 [[claim]]
+id = "kx3-clone-password-not-the-decoys"
+doc = "docs/kexec-preview.md"
+anchor = "A new password that opens any account of the decoy's `/etc/shadow` is refused, as `init` refuses it on NixOS"
+kind = "rust-test"
+proof = ["nails-kexec/src/clone_tests.rs::the_decoys_password_is_refused_and_asked_again"]
+
+[[claim]]
 id = "kx3-clone-late-refusals-leave-volume"
 doc = "docs/kexec-preview.md"
 anchor = "Two refusals also come after the copy and leave a written volume, which the next run refuses as not empty"

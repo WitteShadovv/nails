@@ -155,7 +155,7 @@ same.
 | `clone-copy` | The copy failed after it began, as when a file was removed between the walk and tar's read. | Make a new file system on the volume and clone again, best with such programs stopped. |
 | `clone-image-based` | The system is image-based (Silverblue, Kinoite, CoreOS, a bootc image). | None: use a system installed from packages. |
 | `clone-not-empty` | The volume already holds what the copy writes (`etc`, `usr`, `var`, `home` and the like). | Clone onto an empty file system; write the settings file after the clone. |
-| `clone-password` | The new password was empty, or the two differed. | Make a new file system and clone again, typing the same password twice. |
+| `clone-password` | The new password was not taken in three tries: empty, the two differed, or it opens an account of the decoy. Or the decoy has a password hash that cannot be compared with (refused before the copy). | Make a new file system if the copy was made, then clone again with a password that opens no account of this computer, typed twice the same. |
 | `clone-source` | The system cannot be copied as it is: an automount point where the copy reads, or no systemd or no image and module index of the running kernel. | Mount the automount point; restart into an upgraded kernel. |
 | `init-build` | The volume's system did not build. | Read Nix's output above the line. |
 | `init-install` | The programs or the system could not be installed, or a link on the volume leads out of it. | Run `init` on a volume you prepared yourself. |
