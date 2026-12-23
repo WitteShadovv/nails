@@ -332,6 +332,53 @@ class TripwireTest(unittest.TestCase):
         self.assertEqual(fence.tripwire_alarms("nails-init: stop 17\n"), [])
         self.assertEqual(fence.BREACH_ALARM, "5")
 
+    def test_an_alarm_split_by_kernel_lines_reads_whole(self) -> None:
+        # F4's console: the power-off's lines took the printer mid-record.
+        console = (
+            "[   39.764673] nails-init[179]: nails-init: trip"
+            "[   40.124732] sd 7:0:0:0: [sdb] Synchronizing SCSI cache\r\n"
+            "wire 5\r\n"
+            "[   40.126668] sd 7:0:0:0: [sdb] Stopping disk\r\n"
+            "[   40.137957] reboot: Power down\r\n"
+        )
+        self.assertEqual(fence.tripwire_alarms(console), ["5"])
+        twice = (
+            "nails-init: tri[    1.000000] a\n[    1.000001] b\npwire 5\n"
+            "[    2.000000] whole\n"
+        )
+        self.assertEqual(fence.tripwire_alarms(twice), ["5"])
+        self.assertIn("[    2.000000] whole\n", fence.unspliced(twice))
+
+    def test_a_fragment_alone_is_no_alarm(self) -> None:
+        self.assertEqual(fence.tripwire_alarms("nails-init: trip\n[ 1.5] x\n"), [])
+        self.assertEqual(
+            fence.tripwire_alarms("nails-init: trip[    1.000000] x\n"), []
+        )
+
+
+class LivenessTest(unittest.TestCase):
+    def _cell(self, bus: str) -> cells.Cell:
+        for cell in LANE.cells.values():
+            if cell.hidden is not None and cell.hidden.bus == bus:
+                return cell
+        raise AssertionError(f"no cell with its hidden drive on {bus}")
+
+    def test_one_synced_write_off_the_sd_card(self) -> None:
+        command = fence.liveness_command(self._cell("virtio-blk"))
+        self.assertEqual(
+            command,
+            f"dd if=/dev/urandom of={fence.LIVENESS} bs=1M count=200 "
+            "conv=fsync status=none",
+        )
+
+    def test_paced_synced_pieces_of_the_same_size_on_the_sd_card(self) -> None:
+        command = fence.liveness_command(self._cell("sd"))
+        self.assertIn("$(seq 0 4 196)", command)
+        self.assertIn("count=4 seek=$i conv=notrunc,fsync", command)
+        self.assertIn("sleep 0.2", command)
+        self.assertTrue(command.endswith('[ "$ok" = 1 ]'))
+        self.assertEqual(fence.LIVENESS_MIB % fence.SD_PIECE_MIB, 0)
+
 
 if __name__ == "__main__":
     unittest.main()
