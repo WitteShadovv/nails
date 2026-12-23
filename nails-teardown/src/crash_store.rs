@@ -16,7 +16,12 @@
 //! pstore's own and outlives every later mount of it, which takes the value
 //! it finds unless it names another. Where `efi_pstore` has its
 //! `pstore_disable` switch, [`mute`] sets it too (from Linux 6.12 on that
-//! unregisters the backend). Then it reads the facts back.
+//! unregisters the backend). Each step reads its fact first and writes only
+//! when the fact is not yet what the mute wants: a kernel built with
+//! `CONFIG_EFI_VARS_PSTORE_DEFAULT_DISABLE` shows the switch read-only and
+//! already `Y`, and a write there fails although nothing is left to do.
+//! Where the fact is not yet set, a write that fails is still an error. Then
+//! it reads the facts back.
 //!
 //! [`keeps`] says what could still keep a report: a mute that did not read
 //! back, and the backends the mute does not reach. `efi_pstore` keeps dumps
@@ -95,12 +100,28 @@ pub fn keeps(facts: &Facts) -> Option<Keeps> {
     backend_keeps(facts)
 }
 
-/// A file's text, `None` when it does not exist.
+/// The most a fact may hold: sysfs shows a parameter in one page, and no
+/// page is larger than this.
+const FACT_MAX: u64 = 64 * 1024;
+
+/// A file's text, `None` when it does not exist. A file that holds more
+/// than [`FACT_MAX`] bytes (a device in a fact's place) is an error, not
+/// read to its end.
 fn read_text(path: &Path) -> io::Result<Option<String>> {
-    match std::fs::read_to_string(path) {
-        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
-        read => read.map(Some),
+    use std::io::Read;
+    let file = match std::fs::File::open(path) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+        open => open?,
+    };
+    let mut text = String::new();
+    file.take(FACT_MAX + 1).read_to_string(&mut text)?;
+    if text.len() as u64 > FACT_MAX {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("{} holds more than a sysfs fact", path.display()),
+        ));
     }
+    Ok(Some(text))
 }
 
 /// The facts as they are, below the sysfs at `sys` (`/sys`), muting
@@ -116,11 +137,15 @@ pub fn read(sys: &Path) -> io::Result<Facts> {
 }
 
 /// Mute pstore and `efi_pstore` below the sysfs at `sys` (`/sys`), then read
-/// the facts back ([`read`]).
+/// the facts back ([`read`]). A fact that already reads as muted is not
+/// written; one that does not and takes no write is an error.
 // sysfs and efivarfs hold no automount points.
 #[allow(clippy::disallowed_methods)]
 pub fn mute(sys: &Path) -> io::Result<Facts> {
-    if sys.join("module/pstore/parameters").try_exists()? {
+    let params = sys.join("module/pstore/parameters");
+    let kmsg_muted =
+        read_text(&params.join("kmsg_bytes"))?.is_some_and(|value| value.trim() == "0");
+    if params.try_exists()? && !kmsg_muted {
         let mount = sys.join("fs/pstore");
         let mounted = match rustix::fs::statfs(&mount) {
             Ok(fs) => fs.f_type == PSTOREFS_MAGIC,
@@ -140,7 +165,7 @@ pub fn mute(sys: &Path) -> io::Result<Facts> {
         }
     }
     let efi = sys.join("module/efi_pstore/parameters/pstore_disable");
-    if efi.try_exists()? {
+    if read_text(&efi)?.is_some_and(|value| value.trim() != "Y") {
         std::fs::write(&efi, "Y")?;
     }
     read(sys)

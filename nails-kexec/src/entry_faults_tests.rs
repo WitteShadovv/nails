@@ -493,13 +493,22 @@ fn a_crash_store_that_does_not_take_the_mute_refuses() {
     let sys = tempfile::tempdir().expect("a directory");
     let switch = sys.path().join("module/efi_pstore/parameters/pstore_disable");
     std::fs::create_dir_all(switch.parent().expect("a parent")).expect("mkdir");
-    if full.exists() {
-        // The switch takes no write: ENOSPC.
-        symlink(full, &switch).expect("a link");
-        let refusal = mute_stores(sys.path(), proc.path()).expect_err("ENOSPC");
+    if !rustix::process::geteuid().is_root() {
+        // The switch reads N and takes no write: EACCES.
+        std::fs::write(&switch, "N\n").expect("write");
+        std::fs::set_permissions(&switch, std::fs::Permissions::from_mode(0o444)).expect("chmod");
+        let refusal = mute_stores(sys.path(), proc.path()).expect_err("EACCES");
         assert_eq!(refusal.id, "crash-collector");
-        let enospc = io::Error::from_raw_os_error(libc::ENOSPC).to_string();
-        assert!(refusal.text.contains(&enospc), "{refusal}");
+        let eacces = io::Error::from_raw_os_error(libc::EACCES).to_string();
+        assert!(refusal.text.contains(&eacces), "{refusal}");
+        std::fs::remove_file(&switch).expect("remove");
+    }
+    if full.exists() {
+        // A device in the switch's place reads without end: refused, not
+        // read until memory runs out.
+        symlink(full, &switch).expect("a link");
+        let refusal = mute_stores(sys.path(), proc.path()).expect_err("too long");
+        assert_eq!(refusal.id, "crash-collector");
     }
     // No store, but the taint flags do not read: EISDIR.
     let bare = tempfile::tempdir().expect("a directory");
