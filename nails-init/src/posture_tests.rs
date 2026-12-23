@@ -374,3 +374,30 @@ fn on_nixos_the_profiles_rules_rank_as_etc() {
     std::fs::write(udev.join("85-tlp.rules"), "").unwrap();
     assert_eq!(mask_rules(root.path(), run.path()), Err(Why::Posture));
 }
+
+/// A FIFO where a rules directory would be stops at once: without
+/// `O_DIRECTORY` its open would wait for a writer.
+#[test]
+fn a_fifo_for_a_rules_directory_stops_without_waiting() {
+    use rustix::fs::{CWD, FileType, Mode, mknodat};
+    let (root, run) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let udev = root.path().join("usr/lib/udev");
+    std::fs::create_dir_all(&udev).unwrap();
+    mknodat(CWD, udev.join("rules.d"), FileType::Fifo, Mode::from_raw_mode(0o600), 0).unwrap();
+    let (done, answer) = std::sync::mpsc::channel();
+    let (sysroot, masks) = (root.path().to_path_buf(), run.path().to_path_buf());
+    std::thread::spawn(move || done.send(mask_rules(&sysroot, &masks)));
+    let answer = answer.recv_timeout(std::time::Duration::from_secs(10));
+    assert_eq!(answer, Ok(Err(Why::Posture)));
+}
+
+/// A hidden root that is no directory stops before anything is made in
+/// `run`.
+#[test]
+fn a_hidden_root_that_is_a_file_stops_before_any_mask_directory() {
+    let (dir, run) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let file = dir.path().join("root");
+    std::fs::write(&file, "").unwrap();
+    assert_eq!(mask_rules(&file, run.path()), Err(Why::Posture));
+    assert!(!run.path().join("udev").exists());
+}
