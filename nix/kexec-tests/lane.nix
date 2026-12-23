@@ -69,8 +69,14 @@ let
   built = lib.filterAttrs (_: cell: !(cell ? pending) && (withKexec || !(cell.kexec or false))) all;
 
   # The hidden system a cell boots, by kernel: a network cell in the tor
-  # mode boots that kernel's system with the mode on (default.nix).
-  system = cell: if cell.network or "none" == "tor" then "${cell.kernel}-tor" else cell.kernel;
+  # mode boots that kernel's system with the mode on (default.nix), N2 the
+  # one with NetworkManager too.
+  system =
+    cell:
+    if cell.network or "none" == "tor" then
+      "${cell.kernel}-tor" + lib.optionalString (cell.networkmanager or false) "-nm"
+    else
+      cell.kernel;
 
   hiddenOf = cell: lib.findFirst (d: d.hidden) null cell.drives;
   # The drive whose driver chain the initrd carries: the hidden one, or the
@@ -241,6 +247,7 @@ let
       inherit (hidden.${system cell}) kernel;
       inherit (cell) kind;
       network = cell.network or "none";
+      networkmanager = cell.networkmanager or false;
       inherit (base) modules;
       conf = configuration;
       initrd = pkgs.runCommand "kexec-initrd-${name}" { } ''

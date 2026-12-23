@@ -535,6 +535,7 @@
   "nets": {
     "kexec-fence-n1": { "like": "kexec-fence-f1", "network": "tor" },
     "kexec-fence-n1-newest": { "like": "kexec-fence-f1", "network": "tor", "kernel": "newest" },
+    "kexec-fence-n2": { "like": "kexec-fence-f1", "network": "tor", "networkmanager": true },
     "kexec-fence-n0": { "like": "kexec-fence-f1", "network": "none" }
   }
 }

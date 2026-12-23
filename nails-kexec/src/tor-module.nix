@@ -21,7 +21,15 @@
 # - ferm loads through the nftables-backed iptables tools: kernels from
 #   6.17 on have no legacy xtables tables, and ferm prefers the legacy
 #   tools wherever it finds them;
-# - forwarding is switched off at runtime before basic.target;
+# - forwarding is switched off at runtime before basic.target, and two
+#   nftables tables of their own drop every frame a bridge would forward
+#   and every packet the kernel would route, whatever other rows or
+#   switches allow it: a bridge's frames meet no iptables rule, of any
+#   ethertype (no br_netfilter);
+# - no user but root may add or change a NetworkManager profile without
+#   the administrator's password (tor-polkit.rules): such a user could
+#   bridge the wired card to a tap of its own or redirect frames with a tc
+#   action, past the rules;
 # - no other firewall, resolver or DHCP hook may change the rules or
 #   resolv.conf.
 #
@@ -44,6 +52,19 @@ let
         ln -s ${pkgs.iptables}/bin/$family-nft$verb $out/bin/$family$verb
       done
     done
+  '';
+
+  fenceTables = pkgs.writeText "nails-tor-fence.nft" ''
+    table bridge nails-tor {
+      chain forward {
+        type filter hook forward priority -300; policy drop;
+      }
+    }
+    table inet nails-tor {
+      chain forward {
+        type filter hook forward priority -300; policy drop;
+      }
+    }
   '';
 
   # tor's ports as Tails' torrc has them, so the rules need no port edits.
@@ -85,8 +106,12 @@ in
     };
     environment.systemPackages = [ iptablesNft ];
     # No forwarding at runtime, whatever set it: without it a bridged or
-    # routed guest cannot route out past the rules. After the sysctl unit,
-    # before anything that could start a guest; a failure powers off.
+    # routed guest cannot route out past the rules. And the fence tables:
+    # a drop in any base chain of a hook is final, so no row another tool
+    # adds (NetworkManager's for a shared connection) lets a forwarded
+    # packet or a bridged frame through. After the sysctl unit, before
+    # anything that could start a guest; a failure powers off, a kernel
+    # without nftables for bridges too.
     systemd.services.no-forwarding = {
       unitConfig = {
         DefaultDependencies = false;
@@ -113,6 +138,7 @@ in
           /proc/sys/net/ipv6/conf/*/forwarding; do
           echo 0 > "$f"
         done
+        ${pkgs.nftables}/bin/nft -f ${fenceTables}
       '';
     };
 
@@ -123,8 +149,11 @@ in
       nameservers = lib.mkForce [ "127.0.0.1" ];
       dhcpcd.extraConfig = "nohook resolv.conf";
       networkmanager.dns = lib.mkForce "none";
+      # Without polkit NetworkManager would allow every request.
+      networkmanager.settings.main.auth-polkit = lib.mkForce true;
     };
     environment.etc = {
+      "polkit-1/rules.d/00-nails-tor-network.rules".text = builtins.readFile ./tor-polkit.rules;
       "resolv.conf".text = lib.mkForce "nameserver 127.0.0.1\n";
       # The marker `activate` looks for in the profile it boots: a volume
       # whose settings ask for the mode boots only a system built with it.

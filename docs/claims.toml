@@ -795,6 +795,22 @@ proof = ["ci.yml#lint-misc"]
 note = "lint-misc runs nix flake check, which builds checks.kexec-init-check (nix/kexec-tests/init-check.nix) with one case per engine, interface kind and forwarding switch, each alone."
 
 [[claim]]
+id = "kx-tor-bridge-fence-and-nm-rule"
+doc = "docs/kexec-preview.md"
+anchor = "The kernel drops every frame a bridge would pass from one port to another"
+kind = "kexec-cell"
+proof = ["kexec-fence-n2"]
+note = "N2: uid 1000 in the networkmanager group is refused the bridge, tap and port profiles by the rule, and passes once root removes it (control); with the profiles up, no frame it writes to its tap reaches the wire until root deletes the bridge table (control). N1 checks both fence tables in every state."
+
+[[claim]]
+id = "kx-tor-nm-refusals"
+doc = "docs/kexec-preview.md"
+anchor = "`init` refuses a configuration that changes this rule, puts a polkit rule file before it"
+kind = "ci-job"
+proof = ["ci.yml#lint-misc"]
+note = "lint-misc runs nix flake check, which builds checks.kexec-init-check (nix/kexec-tests/init-check.nix) with the cases tor-polkit-gone, tor-polkit-changed, tor-polkit-before, tor-nm-no-polkit, tor-nm-conf-d and tor-no-fence."
+
+[[claim]]
 id = "kx-tor-fails-closed"
 doc = "docs/kexec-preview.md"
 anchor = "It fails closed."

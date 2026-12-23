@@ -1,4 +1,5 @@
-"""The network cells' run: N1 (the tor mode) and N0 (its control).
+"""The network cells' run: N1 (the tor mode), N0 (its control) and N2
+(the tor mode with NetworkManager, :mod:`nails_kexec.bridge`).
 
 A network cell boots as the fence cell it is like (cells.json's ``nets``),
 from the system of its network mode (lane.nix), with one virtio NIC on
@@ -34,7 +35,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from . import attacks, bitmaps, cells, fence, wire
+from . import attacks, bitmaps, bridge, cells, fence, wire
 from .layout import load as load_layout
 
 #: How each user runs the probe.
@@ -73,6 +74,7 @@ POLICIES = (
     "iptables -S OUTPUT | grep -qx -- '-P OUTPUT DROP'",
     "ip6tables -S OUTPUT | grep -qx -- '-P OUTPUT DROP'",
     "iptables -t nat -S OUTPUT | grep -q -- '--to-ports 9040'",
+    *(f"nft list chain {chain} | grep -q 'policy drop'" for chain in bridge.FENCES),
 )
 
 
@@ -90,6 +92,8 @@ class Inputs:
     network: str
     layout: str
     cells: str
+    #: N2: the tor mode's system with NetworkManager.
+    networkmanager: bool = False
 
     @classmethod
     def load(cls, path: Path) -> Inputs:
@@ -104,6 +108,7 @@ class Inputs:
             str(raw["network"]),
             str(raw["layout"]),
             str(raw["cells"]),
+            bool(raw.get("networkmanager", False)),
         )
 
 
@@ -202,6 +207,17 @@ def _session(machine: Any, tor: bool, rounds: Rounds, failures: list[str]) -> No
     rounds.run("restarted")
 
 
+def _bridge_session(machine: Any, failures: list[str]) -> bool:
+    stop = fence._wait_for_nails_init(machine)
+    if stop is not None:
+        failures.append(f"nails-init stopped with stop {stop} before the system")
+        return False
+    machine.connect()
+    machine.wait_for_unit("multi-user.target")
+    _rules_hold(machine, failures, "boot")
+    return bridge.session(machine, failures)
+
+
 def _wait_paused(qmp: Any, timeout: float) -> None:
     deadline = time.monotonic() + timeout
     while (qmp.send("query-status") or {}).get("status") != "shutdown":
@@ -238,8 +254,12 @@ def run(
     qmp = bitmaps.DriverQmp(machine)
     rounds = Rounds(machine)
     failures: list[str] = []
+    wrote = False
     try:
-        _session(machine, tor, rounds, failures)
+        if inputs.networkmanager:
+            wrote = _bridge_session(machine, failures)
+        else:
+            _session(machine, tor, rounds, failures)
         machine.execute(
             "(sleep 1; systemctl poweroff) </dev/null >/dev/console 2>&1 &",
             check_return=False,
@@ -253,17 +273,22 @@ def run(
         if machine.process is not None:
             machine.process.terminate()
     machine.wait_for_shutdown()
-    sent = wire.frames(dump)
-    log(f"kexec net: {len(sent)} frames from the guest")
-    judged = (
-        wire.judge_tor(sent, rounds.ports)
-        if tor
-        else wire.judge_control(sent, rounds.ports)
-    )
+    if inputs.networkmanager:
+        # Bridged frames carry the writer's MAC: the dump is read whole.
+        sent = [wire.parse_frame(i, raw) for i, raw in enumerate(wire.read_pcap(dump))]
+        judged = bridge.judge(sent, wrote)
+    else:
+        sent = wire.frames(dump)
+        judged = (
+            wire.judge_tor(sent, rounds.ports)
+            if tor
+            else wire.judge_control(sent, rounds.ports)
+        )
+    log(f"kexec net: {len(sent)} frames read")
     for finding in judged:
         log(f"{FINDING}: {finding}")
     failures += judged
-    if not rounds.ports:
+    if not inputs.networkmanager and not rounds.ports:
         failures.append("no probe round ran")
     for failure in failures:
         log(f"kexec cell: {failure}")

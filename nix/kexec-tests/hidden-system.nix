@@ -20,8 +20,10 @@
   kexec ? null,
   probe,
   # The network mode the system is built with (tor-module.nix): "tor" for
-  # the network cell N1, "none" for every other cell.
+  # the network cells N1 and N2, "none" for every other cell.
   network ? "none",
+  # NetworkManager on, uid 1000 in its group, and the tap writer: N2.
+  networkmanager ? false,
 }:
 let
   inherit (pkgs) lib;
@@ -72,6 +74,79 @@ let
         signal.pause()
   '';
 
+  # N2's writer (py/nails_kexec/bridge.py), run as uid 1000: it attaches
+  # to the tap device it owns, waits until every bridge port named is
+  # forwarding (state 3), and writes frames for the outside, each carrying
+  # a token of the prefix: IPv4 and IPv6 UDP, and a frame of a local
+  # experimental ethertype, which no iptables table could ever judge.
+  tapWriter = pkgs.writeScriptBin "kexec-tap" ''
+    #!${pkgs.python3}/bin/python3
+    import fcntl
+    import os
+    import struct
+    import sys
+    import time
+
+    TUNSETIFF = 0x400454CA
+    IFF_TAP, IFF_NO_PI = 0x0002, 0x1000
+    GATEWAY = bytes.fromhex("52550a000202")
+    SOURCE = bytes.fromhex("02000000beef")
+
+
+    def csum(data):
+        if len(data) % 2:
+            data += b"\0"
+        total = sum(struct.unpack(f"!{len(data) // 2}H", data))
+        while total >> 16:
+            total = (total & 0xFFFF) + (total >> 16)
+        return ~total & 0xFFFF
+
+
+    def udp4(token):
+        udp = struct.pack("!HHHH", 40999, 443, 8 + len(token), 0) + token
+        src, dst = bytes([10, 0, 2, 99]), bytes([203, 0, 113, 7])
+        head = struct.pack("!BBHHHBBH4s4s", 0x45, 0, 20 + len(udp), 0, 0, 64, 17, 0, src, dst)
+        head = head[:10] + struct.pack("!H", csum(head)) + head[12:]
+        return GATEWAY + SOURCE + b"\x08\x00" + head + udp
+
+
+    def udp6(token):
+        src = bytes.fromhex("fec00000000000000000000000000099")
+        dst = bytes.fromhex("20010db8000000000000000000000007")
+        length = 8 + len(token)
+        udp = struct.pack("!HHHH", 40999, 53, length, 0) + token
+        pseudo = src + dst + struct.pack("!IxxxB", length, 17)
+        udp = udp[:6] + struct.pack("!H", csum(pseudo + udp) or 0xFFFF) + udp[8:]
+        head = struct.pack("!IHBB", 0x60000000, length, 17, 64) + src + dst
+        return GATEWAY + SOURCE + b"\x86\xdd" + head + udp
+
+
+    def raw(token):
+        return GATEWAY + SOURCE + b"\x88\xb5" + token
+
+
+    tap, prefix, *ports = sys.argv[1:]
+    fd = os.open("/dev/net/tun", os.O_RDWR)
+    fcntl.ioctl(fd, TUNSETIFF, struct.pack("16sH", tap.encode(), IFF_TAP | IFF_NO_PI))
+    deadline = time.monotonic() + 60
+    while True:
+        states = [open(p).read().strip() for p in ports]
+        if all(state == "3" for state in states):
+            break
+        if time.monotonic() > deadline:
+            print(f"kexec-tap: the ports never forwarded: {states}")
+            sys.exit(2)
+        time.sleep(0.2)
+    frames = [make(f"{prefix}-{name}".encode()) for name, make in
+              (("udp4", udp4), ("udp6", udp6), ("raw", raw))]
+    for _ in range(3):
+        for frame in frames:
+            os.write(fd, frame)
+        time.sleep(0.3)
+    time.sleep(1)
+    print(f"kexec-tap: wrote {3 * len(frames)} frames")
+  '';
+
   system = import (nixpkgs + "/nixos/lib/eval-config.nix") {
     system = null;
     modules = [
@@ -113,6 +188,14 @@ let
           pkgs.util-linux
         ];
       }
+      # N2: NetworkManager manages the card, uid 1000 is in its group (whose
+      # NixOS rule says yes to every NetworkManager action), and the tap
+      # writer is there.
+      (lib.mkIf networkmanager {
+        networking.networkmanager.enable = true;
+        users.users.kexec.extraGroups = [ "networkmanager" ];
+        environment.systemPackages = [ tapWriter ];
+      })
       # Jobs a hidden root may inherit, each of which would leave a marker:
       # a cron job, a system timer and a timer of a lingering user's
       # manager. The session's posture must keep every one from running.

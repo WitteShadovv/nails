@@ -34,8 +34,16 @@ class NetTest(unittest.TestCase):
     def test_cells_are_like_a_fence_cell(self) -> None:
         nets = json.loads(CELLS.read_text(encoding="utf-8"))["nets"]
         self.assertEqual(
-            set(nets), {"kexec-fence-n1", "kexec-fence-n1-newest", "kexec-fence-n0"}
+            set(nets),
+            {
+                "kexec-fence-n1",
+                "kexec-fence-n1-newest",
+                "kexec-fence-n2",
+                "kexec-fence-n0",
+            },
         )
+        self.assertIs(nets["kexec-fence-n2"]["networkmanager"], True)
+        self.assertEqual(nets["kexec-fence-n2"]["network"], "tor")
         self.assertEqual(nets["kexec-fence-n1-newest"]["kernel"], "newest")
         self.assertEqual(nets["kexec-fence-n1"]["network"], "tor")
         self.assertEqual(nets["kexec-fence-n0"]["network"], "none")
@@ -113,6 +121,18 @@ class NetTest(unittest.TestCase):
             path.write_text(json.dumps(raw), encoding="utf-8")
             got = net.Inputs.load(path)
         self.assertEqual((got.network, got.images), ("tor", {"hidden": "h"}))
+        self.assertFalse(got.networkmanager)
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "inputs.json"
+            path.write_text(
+                json.dumps({**raw, "networkmanager": True}), encoding="utf-8"
+            )
+            self.assertTrue(net.Inputs.load(path).networkmanager)
+
+    def test_policies_check_the_fence_tables(self) -> None:
+        joined = "\n".join(net.POLICIES)
+        self.assertIn("nft list chain bridge nails-tor forward", joined)
+        self.assertIn("nft list chain inet nails-tor forward", joined)
 
 
 if __name__ == "__main__":
