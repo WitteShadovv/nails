@@ -5,6 +5,11 @@ requirements and a quick start. The documents below go deeper, grouped by who
 they are for. File names stay flat under `docs/` because the CLI's own messages
 and the release bundle refer to them by path.
 
+New here? The [FAQ](faq.md) answers the first questions in short: who NAILS is
+for, what it does and does not protect against, Secure Boot, which
+distributions it runs on, and how its approach differs from Tails, Qubes OS,
+Whonix and a VeraCrypt hidden operating system.
+
 ## Operators
 
 Read these before relying on NAILS, in roughly this order.
