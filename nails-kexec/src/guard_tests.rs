@@ -718,7 +718,7 @@ fn a_report_that_cannot_be_read_says_why() {
     let directory = File::open("/").expect("the root directory");
     let report = PipeReader::from(std::os::fd::OwnedFd::from(directory));
     let error = reported(report, REPORT_WITHIN).expect_err("no report");
-    assert_eq!(error.kind(), io::ErrorKind::IsADirectory, "{error}");
+    assert_eq!(error.raw_os_error(), Some(libc::EISDIR), "{error}");
 }
 
 /// Tests that mount a tmpfs in a user and mount namespace.
