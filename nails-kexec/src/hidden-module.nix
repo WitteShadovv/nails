@@ -196,9 +196,7 @@ let
   # KDE Plasma: system-wide files in etc/xdg with KDE's Kiosk lock `[$i]`, so
   # a user's own file cannot change these groups: the accent colour; the
   # desktop held locked (no widget unlock, no "Configure Desktop and
-  # Wallpaper"); the lock screen's image. Plasma runs every update script in
-  # its shell's `contents/updates` once per user, at the first start too: this
-  # one sets the image on every desktop, which the lock then keeps.
+  # Wallpaper"); the lock screen's image.
   plasma = pkgs.linkFarm "plasma-marker" [
     {
       name = "etc/xdg/kdeglobals";
@@ -223,6 +221,15 @@ let
         PreviewImage=${uri}
       '';
     }
+  ];
+  # Plasma runs every update script in a `plasma/shells/<shell>/contents/updates`
+  # of any XDG data dir once per user, at the first start too: this one sets
+  # the image on every desktop. It lies in a data dir of its own, on
+  # XDG_DATA_DIRS: in the system path it would make the shell's directory a
+  # merged one, whose files lead out of it, and the screen locker then refuses
+  # the shell's lock screen as a path traversal and falls back to its plain
+  # built-in one (seen in the screendump test).
+  plasmaUpdate = pkgs.linkFarm "plasma-marker-update" [
     {
       name = "share/plasma/shells/org.kde.plasma.desktop/contents/updates/marker.js";
       path = pkgs.writeText "marker.js" ''
@@ -371,10 +378,9 @@ in
 
     environment = lib.mkIf config.services.desktopManager.plasma6.enable {
       systemPackages = [ plasma ];
-      pathsToLink = [
-        "/etc/xdg"
-        "/share/plasma"
-      ];
+      pathsToLink = [ "/etc/xdg" ];
+      # Last, so the shell's own package is found first.
+      sessionVariables.XDG_DATA_DIRS = lib.mkAfter [ "${plasmaUpdate}/share" ];
     };
   };
 }
