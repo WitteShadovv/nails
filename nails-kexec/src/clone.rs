@@ -844,6 +844,18 @@ pub fn lock_held(fd: &rustix::fd::OwnedFd) -> io::Result<bool> {
 /// `init --clone` for this program at `origin`, with the `--with`
 /// directories `with`.
 pub fn init(origin: &Path, with: &[String]) -> Result<(), Refusal> {
+    let may_isolate = nails_teardown::noatime::may_spawn_without_access_times;
+    init_by(origin, with, crate::init_nixos::harden, may_isolate)
+}
+
+/// [`init`], locking its memory with `harden` and asking `may_isolate`
+/// whether it may copy without access times.
+fn init_by(
+    origin: &Path,
+    with: &[String],
+    harden: impl FnOnce() -> io::Result<()>,
+    may_isolate: impl FnOnce() -> bool,
+) -> Result<(), Refusal> {
     if let Some(dir) = with.iter().find(|dir| !OPTIONAL.contains(&dir.as_str())) {
         return Err(Refusal::new(
             "init-option",
@@ -851,9 +863,9 @@ pub fn init(origin: &Path, with: &[String]) -> Result<(), Refusal> {
         ));
     }
     image_based(Path::new("/"))?;
-    crate::init_nixos::harden()
+    harden()
         .map_err(|e| Refusal::new("memory", format!("cannot lock this program's memory: {e}")))?;
-    if !nails_teardown::noatime::may_spawn_without_access_times() {
+    if !may_isolate() {
         return Err(Refusal::new(
             "init-namespace",
             "run this as root in the system's own user namespace",

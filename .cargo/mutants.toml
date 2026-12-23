@@ -60,14 +60,20 @@ exclude_re = [
     # same flags.
     'nails-kexec/src/volume_files\.rs:\d+:\d+: replace \| with \^ in (beneath|Top::open|Top::dir|Top::write|Top::touch)$',
 
-    # InRoot (clone_inroot.rs) opens with flags that are each one distinct
-    # bit (RDONLY is none), so `^` in place of a `|` between them passes the
+    # InRoot (clone_inroot.rs) opens and resolves with flags that are each
+    # one distinct bit (RDONLY is none), and no caller of InRoot::at passes
+    # the CLOEXEC it adds, so `^` in place of a `|` between them passes the
     # same flags.
-    'nails-kexec/src/clone_inroot\.rs:\d+:\d+: replace \| with \^ in (InRoot::dir|InRoot::read|InRoot::write)$',
+    'nails-kexec/src/clone_inroot\.rs:\d+:\d+: replace \| with \^ in InRoot::(open|resolve|at|dir|read|write)$',
 
-    # clone's silenced removes `ECHO | ISIG`, two distinct bits, so `^` in
-    # place of the `|` removes the same modes.
-    'nails-kexec/src/clone\.rs:\d+:\d+: replace \| with \^ in silenced$',
+    # The clone reads the running system (clone.rs) with flags that are each
+    # one distinct bit: look's statx mask (TYPE, MODE), entries' and
+    # listing's opens (RDONLY, which is 0, DIRECTORY, NOFOLLOW, CLOEXEC, and
+    # the NOATIME or nothing they add), automount's (PATH, NOFOLLOW,
+    # CLOEXEC), check_idle_in's (RDONLY, NOFOLLOW, CLOEXEC) and the terminal
+    # modes silenced takes away (ECHO, ISIG). `^` in place of a `|` between
+    # them gives the same flags.
+    'nails-kexec/src/clone\.rs:\d+:\d+: replace \| with \^ in (look|entries|listing|automount|check_idle_in|silenced)$',
 
     # nix_run's started waits with `EXITED | NOHANG | NOWAIT`, three distinct
     # bits, so `^` in place of either `|` passes the same options.
@@ -356,6 +362,22 @@ exclude_re = [
     # apply_metadata sets back to the source's right after, before anything
     # can read it.
     'nails-base/src/filesystem/real/dir_ops\.rs:\d+:\d+: replace & with [|^] in copy_special_file$',
+
+    # look asks statx for `TYPE | MODE`; `&` makes that mask empty. The
+    # kernel fills the type and the mode of a file whatever the mask asks for
+    # (generic_fillattr), and the device numbers always, on every file system
+    # a test or a copied root has, so no test can see the mask.
+    'nails-kexec/src/clone\.rs:\d+:\d+: replace \| with & in look$',
+
+    # InRoot::write creates its new file with `WRONLY | CREATE | EXCL |
+    # NOFOLLOW | CLOEXEC`, right after it unlinked that name. `&` in place of
+    # the `|` before CLOEXEC (column 79) drops NOFOLLOW, which `CREATE |
+    # EXCL` already covers, and CLOEXEC, on a descriptor closed before write
+    # returns while init starts no program. `&` in place of the one before
+    # NOFOLLOW (column 60) drops EXCL and NOFOLLOW, which only matter for a
+    # name another process makes between the unlink and the open: no test can
+    # stage that.
+    'nails-kexec/src/clone_inroot\.rs:\d+:(60|79): replace \| with & in InRoot::write$',
 
     # --- The kexec preview's decoy side ---
 
