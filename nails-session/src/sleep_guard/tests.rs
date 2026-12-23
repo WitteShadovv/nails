@@ -195,7 +195,7 @@ fn spawn_guard(
     let (result_tx, result_rx) = mpsc::channel();
     let (teardown_tx, teardown_rx) = mpsc::channel();
     std::thread::spawn(move || {
-        let result = run_guard(mode, lid, move || teardown_tx.send(()).unwrap());
+        let result = run_guard(mode, lid, || {}, move || teardown_tx.send(()).unwrap());
         let _ = result_tx.send(result);
     });
     (result_rx, teardown_rx)
@@ -263,7 +263,7 @@ fn inhibitor_strings_reveal_nothing() {
 #[test]
 fn warn_mode_is_a_noop_and_never_runs_the_callback() {
     let mut called = false;
-    run_guard(SleepPolicyMode::Warn, LidSwitch::Take, || called = true).unwrap();
+    run_guard(SleepPolicyMode::Warn, LidSwitch::Take, || {}, || called = true).unwrap();
     assert!(!called, "warn mode must not run the teardown callback");
 }
 
@@ -283,7 +283,7 @@ fn an_unreachable_system_bus_fails_both_guarding_modes() {
 
         for mode in [SleepPolicyMode::Block, SleepPolicyMode::Teardown] {
             let mut called = false;
-            let message = bus_error(run_guard(mode, LidSwitch::Take, || called = true));
+            let message = bus_error(run_guard(mode, LidSwitch::Take, || {}, || called = true));
             assert!(
                 message.starts_with("could not connect to the system D-Bus"),
                 "{message}"
@@ -454,7 +454,7 @@ fn a_refused_inhibitor_fails_both_guarding_modes() {
     .run(|| {
         let _bus = FakeSystemBus::start(|_| true);
 
-        let message = bus_error(run_guard(SleepPolicyMode::Block, LidSwitch::Take, || {}));
+        let message = bus_error(run_guard(SleepPolicyMode::Block, LidSwitch::Take, || {}, || {}));
         assert!(
             message.starts_with("logind Inhibit (block) failed"),
             "{message}"
@@ -465,6 +465,7 @@ fn a_refused_inhibitor_fails_both_guarding_modes() {
         let message = bus_error(run_guard(
             SleepPolicyMode::Teardown,
             LidSwitch::Take,
+            || {},
             || called = true,
         ));
         assert!(
@@ -481,7 +482,7 @@ fn spawn_untold_guard(lid: LidSwitch) -> (mpsc::Receiver<Result<()>>, mpsc::Rece
     let (result_tx, result_rx) = mpsc::channel();
     let (teardown_tx, teardown_rx) = mpsc::channel();
     std::thread::spawn(move || {
-        let result = run_untold_guard(lid, move || teardown_tx.send(()).unwrap());
+        let result = run_untold_guard(lid, || {}, move || teardown_tx.send(()).unwrap());
         let _ = result_tx.send(result);
     });
     (result_rx, teardown_rx)
@@ -650,7 +651,7 @@ fn an_unreachable_system_bus_fails_the_untold_guard() {
             std::env::set_var("DBUS_SYSTEM_BUS_ADDRESS", address);
         }
         let mut called = false;
-        let message = bus_error(run_untold_guard(LidSwitch::Take, || called = true));
+        let message = bus_error(run_untold_guard(LidSwitch::Take, || {}, || called = true));
         assert!(
             message.starts_with("could not connect to the system D-Bus"),
             "{message}"
@@ -668,7 +669,7 @@ fn refused_inhibitors_fail_the_untold_guard() {
     .run(|| {
         let _bus = FakeSystemBus::start(|_| true);
         let mut called = false;
-        let message = bus_error(run_untold_guard(LidSwitch::Take, || called = true));
+        let message = bus_error(run_untold_guard(LidSwitch::Take, || {}, || called = true));
         assert!(
             message.starts_with("logind Inhibit (delay) failed"),
             "{message}"

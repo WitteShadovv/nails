@@ -184,6 +184,26 @@ pub fn execute(
     let filesystem = RealFilesystem;
     let in_session = from_runtime_copy(std::env::current_exe());
 
+    // A start that hangs guards nothing and is restarted by nothing: it has a
+    // deadline, from before anything that could hang it.
+    let deadline = in_session.then(|| {
+        use sleep_guard::supervision::{START_DEADLINE, StartDeadline};
+        StartDeadline::arm(START_DEADLINE, || {
+            tracing::warn!("The sleep guard did not start in time; powering off");
+            super::emergency::run_hot_path_with(
+                nails_teardown::whole_root::emergency::Finish::Poweroff,
+            );
+        })
+    });
+    // A start reported too late waits for the power-off under way.
+    let started = move || {
+        if deadline.is_some_and(|deadline| !deadline.started()) {
+            loop {
+                std::thread::park();
+            }
+        }
+    };
+
     // In a session the guard is supervised: a frozen guard stops pinging the
     // watchdog and is restarted, and each start is recorded, so a restart is
     // told and a guard that cannot be restored powers off.
@@ -218,6 +238,7 @@ pub fn execute(
                 // The unit restarts a guard that ends, and one that keeps
                 // ending powers off: one with nothing to guard waits instead.
                 tracing::debug!("Sleep policy runs no guard; waiting");
+                started();
                 loop {
                     std::thread::park();
                 }
@@ -250,10 +271,23 @@ pub fn execute(
         );
     };
 
-    let guarded = match guarding {
-        Guarding::Mode(mode) => sleep_guard::run_guard(mode, lid, on_prepare_for_sleep),
-        Guarding::Untold(_) => sleep_guard::run_untold_guard(lid, on_prepare_for_sleep),
+    // Kept here too: a start that fails ends the process, which must not cut
+    // short a deadline's power-off.
+    let started = std::cell::Cell::new(Some(started));
+    let report = || {
+        if let Some(started) = started.take() {
+            started();
+        }
     };
+    let guarded = match guarding {
+        Guarding::Mode(mode) => {
+            sleep_guard::run_guard(mode, lid, report, on_prepare_for_sleep)
+        }
+        Guarding::Untold(_) => {
+            sleep_guard::run_untold_guard(lid, report, on_prepare_for_sleep)
+        }
+    };
+    report();
     if let Err(e) = guarded {
         tracing::warn!(error = %e, "Sleep guard exiting; the session runs without sleep protection");
     }
