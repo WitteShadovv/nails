@@ -22,13 +22,13 @@ paths, hostnames and output from your own machine.
 - [ ] This change does not touch the threat model, a pre-flight check, the
       session's entry or its end. If it does, I explain the effect above.
 - [ ] Every new or changed claim in the docs is backed by code, a test or
-      [docs/threat-model.md](../docs/threat-model.md), and new security claims
-      have a row in [docs/claims.toml](../docs/claims.toml).
+      [docs/threat-model.md](https://github.com/WitteShadovv/nails/blob/next/docs/threat-model.md), and new security claims
+      have a row in [docs/claims.toml](https://github.com/WitteShadovv/nails/blob/next/docs/claims.toml).
 - [ ] Anything about the kexec preview is called a preview.
 
 ## Checklist
 
 - [ ] Every commit is signed off (`git commit -s`), see
-      [CONTRIBUTING.md](../CONTRIBUTING.md#developer-certificate-of-origin-sign-off).
+      [CONTRIBUTING.md](https://github.com/WitteShadovv/nails/blob/next/CONTRIBUTING.md#developer-certificate-of-origin-sign-off).
 - [ ] New source files carry the SPDX header lines.
 - [ ] Docs are updated where behaviour changed.
