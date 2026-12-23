@@ -171,12 +171,17 @@ in
         machine.send_chars("clear\n")
         typed(f"sudo {NAILS} activate -y --overlay-only")
         machine.screenshot("03-decoy-activate")
-        session.follow_soft_reboot(
-            machine,
-            "activate typed in the terminal",
-            "activate",
-            start=lambda: machine.send_chars("\n"),
-        )
+        try:
+            session.follow_soft_reboot(
+                machine,
+                "activate typed in the terminal",
+                "activate",
+                start=lambda: machine.send_chars("\n"),
+            )
+        except AssertionError:
+            # The terminal shows why the entry did not happen.
+            machine.screenshot("failed-activate")
+            raise
         session.assert_hidden_root(machine)
 
     with subtest("the hidden session's desktop, and status in its terminal"):
