@@ -257,14 +257,16 @@ pub fn nix_list(names: &[String]) -> String {
     format!("[ {} ]\n", quoted.join(" "))
 }
 
-/// Write `hash` as `name`'s file in the volume at `root`, readable by root
-/// alone.
-pub fn write_hash(root: &Path, name: &str, hash: &str) -> Result<(), Refusal> {
+/// Write `hash` as `name`'s file in `volume`, readable by root alone.
+pub fn write_hash(
+    volume: &crate::volume_files::Top,
+    name: &str,
+    hash: &str,
+) -> Result<(), Refusal> {
     let fail = |e: io::Error| refused(format!("cannot write the password's hash: {e}"));
     // Resolved below the volume's top, as every write of init: no link on
     // the way, the directory root's alone, the file written whole and
     // flushed under a name of its own, then renamed over the old one.
-    let volume = crate::volume_files::Top::open(root).map_err(fail)?;
     volume.dir_with_mode(DIR, 0o700).map_err(fail)?;
     volume.write(DIR, name, format!("{hash}\n").as_bytes(), 0o600).map_err(fail)
 }

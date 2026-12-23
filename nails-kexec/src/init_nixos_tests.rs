@@ -168,7 +168,7 @@ fn writing_the_wrapper_makes_its_directory_and_the_state_directories() {
     let root = dir.path().join("v");
     std::fs::create_dir(&root).unwrap();
     let nix = Nix::new(&root).unwrap();
-    write_wrapper(&root, &source(), &nix, Network::None).unwrap();
+    write_wrapper(&Top::open(&root).unwrap(), &root, &source(), &nix, Network::None).unwrap();
     let wrapper = root.join(WRAPPER);
     assert_eq!(std::fs::read_to_string(wrapper.join("flake.nix")).unwrap(), flake(&source()));
     assert_eq!(std::fs::read_to_string(wrapper.join("module.nix")).unwrap(), MODULE);
@@ -187,7 +187,7 @@ fn writing_the_wrapper_makes_its_directory_and_the_state_directories() {
     }
     // Again: a second run overwrites, and drops the lock of the first.
     std::fs::write(wrapper.join("flake.lock"), "{}").unwrap();
-    write_wrapper(&root, &source(), &nix, Network::Tor).unwrap();
+    write_wrapper(&Top::open(&root).unwrap(), &root, &source(), &nix, Network::Tor).unwrap();
     assert!(!wrapper.join("flake.lock").exists());
     let settings = std::fs::read_to_string(wrapper.join("settings.nix")).unwrap();
     assert_eq!(settings, "{ network = \"tor\"; }\n");
@@ -244,7 +244,7 @@ fn install_copies_both_programs_and_links_what_a_first_boot_needs() {
     std::fs::write(dir.path().join("nails-init"), b"init program").unwrap();
     let top = "/nix/store/0123abcd-nixos-system-x";
     for _ in 0..2 {
-        install(&root, &origin, b"init program", top).unwrap();
+        install(&Top::open(&root).unwrap(), &origin, b"init program", top).unwrap();
         let sbin = root.join(SBIN);
         assert_eq!(std::fs::read(sbin.join("nails-kexec")).unwrap(), b"kexec program");
         assert_eq!(std::fs::read(sbin.join("nails-init")).unwrap(), b"init program");
@@ -271,7 +271,13 @@ fn install_from_the_installed_copy_keeps_it() {
     std::fs::create_dir_all(&sbin).unwrap();
     std::fs::write(sbin.join("nails-kexec"), b"kexec program").unwrap();
     std::fs::write(sbin.join("nails-init"), b"init program").unwrap();
-    install(&root, &sbin.join("nails-kexec"), b"init program", "/nix/store/0123abcd-x").unwrap();
+    install(
+        &Top::open(&root).unwrap(),
+        &sbin.join("nails-kexec"),
+        b"init program",
+        "/nix/store/0123abcd-x",
+    )
+    .unwrap();
     assert_eq!(std::fs::read(sbin.join("nails-kexec")).unwrap(), b"kexec program");
     assert_eq!(std::fs::read(sbin.join("nails-init")).unwrap(), b"init program");
 }
@@ -332,7 +338,9 @@ fn shapes() -> Vec<Shape> {
 fn install_refuses_to_replace_anything_at_nails_but_its_own_link() {
     for (what, make, intact) in shapes() {
         let (_dir, root, origin) = taken(make);
-        let refusal = install(&root, &origin, b"init program", "/nix/store/0-x").unwrap_err();
+        let refusal =
+            install(&Top::open(&root).unwrap(), &origin, b"init program", "/nix/store/0-x")
+                .unwrap_err();
         assert_eq!(refusal.id, "init-link-taken", "{what}: {refusal}");
         assert!(refusal.text.contains("folder of its own"), "{what}: {refusal}");
         assert!(!refusal.text.to_lowercase().contains("nails"), "{refusal}");
@@ -366,8 +374,8 @@ fn install_leaves_its_own_link_in_place() {
     let flags = rustix::fs::OFlags::PATH | rustix::fs::OFlags::NOFOLLOW;
     let held = rustix::fs::open(root.join(LINK), flags, rustix::fs::Mode::empty()).unwrap();
     let before = rustix::fs::fstat(&held).unwrap();
-    assert!(link_slot(&root).unwrap());
-    install(&root, &origin, b"init program", "/nix/store/0-x").unwrap();
+    assert!(link_slot(&Top::open(&root).unwrap()).unwrap());
+    install(&Top::open(&root).unwrap(), &origin, b"init program", "/nix/store/0-x").unwrap();
     let after = std::fs::symlink_metadata(root.join(LINK)).unwrap();
     assert_eq!((before.st_dev, before.st_ino), (after.dev(), after.ino()), "the link was replaced");
     assert_eq!(std::fs::read_link(root.join(LINK)).unwrap(), Path::new(LINK_TARGET));
@@ -380,23 +388,36 @@ fn a_name_that_appears_after_the_look_is_never_replaced() {
     // between passes only when it is init's own link.
     for (what, make, intact) in shapes() {
         let (_dir, root, _) = taken(make);
-        assert_eq!(create_link(&root).unwrap_err().id, "init-link-taken", "{what}");
+        assert_eq!(
+            create_link(&Top::open(&root).unwrap()).unwrap_err().id,
+            "init-link-taken",
+            "{what}"
+        );
         assert!(intact(&root.join(LINK)), "{what} was changed");
     }
     let (_dir, root, _) =
         taken(|p| std::os::unix::fs::symlink("usr/local/sbin/nails-kexec", p).unwrap());
-    create_link(&root).unwrap();
+    create_link(&Top::open(&root).unwrap()).unwrap();
     assert_eq!(std::fs::read_link(root.join(LINK)).unwrap(), Path::new(LINK_TARGET));
 }
 
 #[test]
 fn link_slot_reads_an_absent_name_as_free_and_refuses_an_unreadable_one() {
     let dir = tempfile::tempdir().unwrap();
-    assert!(!link_slot(dir.path()).unwrap());
-    // A path through a regular file cannot be looked at: refused, not free.
-    let file = dir.path().join("f");
-    std::fs::write(&file, b"").unwrap();
-    assert_eq!(link_slot(&file).unwrap_err().id, "init-install");
+    assert!(!link_slot(&Top::open(dir.path()).unwrap()).unwrap());
+    // A top it may not search cannot be looked into: refused, not free.
+    // Root searches any directory, so only another user sees the refusal.
+    if rustix::process::geteuid().is_root() {
+        return;
+    }
+    use std::os::unix::fs::PermissionsExt;
+    let closed = dir.path().join("closed");
+    std::fs::create_dir(&closed).unwrap();
+    let top = Top::open(&closed).unwrap();
+    std::fs::set_permissions(&closed, std::fs::Permissions::from_mode(0o000)).unwrap();
+    let refused = link_slot(&top);
+    std::fs::set_permissions(&closed, std::fs::Permissions::from_mode(0o700)).unwrap();
+    assert_eq!(refused.unwrap_err().id, "init-install");
 }
 
 /// A volume, this program and nails-init on it, and a fake `nix` that logs
@@ -922,9 +943,16 @@ fn install_and_the_wrapper_never_write_through_a_link_of_the_volume() {
         let path = root.join(planted);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::os::unix::fs::symlink(&outside, &path).unwrap();
-        let installed = install(&root, &origin, b"init program", "/nix/store/0-x");
+        let installed =
+            install(&Top::open(&root).unwrap(), &origin, b"init program", "/nix/store/0-x");
         let nix = Nix::new(&root).unwrap();
-        let wrapped = write_wrapper(&root, &source(), &nix, crate::settings::Network::None);
+        let wrapped = write_wrapper(
+            &Top::open(&root).unwrap(),
+            &root,
+            &source(),
+            &nix,
+            crate::settings::Network::None,
+        );
         assert!(installed.is_err() || wrapped.is_err(), "{planted}");
         assert_eq!(std::fs::read_dir(&outside).unwrap().count(), 0, "{planted}");
     }
@@ -936,7 +964,9 @@ fn install_replaces_no_file_at_a_link_of_the_system() {
         let (_dir, root, origin) = taken(|_| {});
         std::fs::create_dir_all(root.join("etc/systemd")).unwrap();
         std::fs::write(root.join(name), b"mine").unwrap();
-        let refusal = install(&root, &origin, b"init program", "/nix/store/0-x").unwrap_err();
+        let refusal =
+            install(&Top::open(&root).unwrap(), &origin, b"init program", "/nix/store/0-x")
+                .unwrap_err();
         assert_eq!(refusal.id, "init-install", "{name}");
         assert_eq!(std::fs::read(root.join(name)).unwrap(), b"mine", "{name}");
     }
@@ -950,7 +980,9 @@ fn install_replaces_no_file_at_a_link_of_the_system() {
         let (_dir, root, origin) = taken(|_| {});
         std::fs::create_dir_all(root.join("etc/systemd")).unwrap();
         std::os::unix::fs::symlink(text, root.join(name)).unwrap();
-        let refusal = install(&root, &origin, b"init program", "/nix/store/0-x").unwrap_err();
+        let refusal =
+            install(&Top::open(&root).unwrap(), &origin, b"init program", "/nix/store/0-x")
+                .unwrap_err();
         assert_eq!(refusal.id, "init-install", "{name} -> {text}");
         assert_eq!(std::fs::read_link(root.join(name)).unwrap(), Path::new(text));
     }
@@ -958,7 +990,7 @@ fn install_replaces_no_file_at_a_link_of_the_system() {
     let (_dir, root, origin) = taken(|_| {});
     std::fs::create_dir_all(root.join("etc")).unwrap();
     std::os::unix::fs::symlink("/nix/store/abc-etc/etc", root.join("etc/static")).unwrap();
-    install(&root, &origin, b"init program", "/nix/store/0-x").unwrap();
+    install(&Top::open(&root).unwrap(), &origin, b"init program", "/nix/store/0-x").unwrap();
     assert_eq!(
         std::fs::read_link(root.join("etc/static")).unwrap(),
         Path::new("/nix/store/0-x/etc")
@@ -979,4 +1011,64 @@ fn a_signal_stops_init_with_nix_before_anything_is_installed() {
     let mut sys = f.system();
     sys.signals = Box::new(|| Err(io::Error::other("no handler")));
     assert_eq!(f.run_on(&sys).unwrap_err().id, "signals");
+}
+
+/// Real mounts in a user and mount namespace (the kernel lane).
+mod kernel_tests {
+    use super::*;
+    use nails_core::test_support::Rerun;
+
+    /// Red team 12-23: the volume unmounted lazily (`umount -l`) while
+    /// `init` waits for the passwords. The hashes go to the volume `init`
+    /// holds open, the next Nix run refuses to start, and the directory
+    /// under the mount point takes nothing at all, the `nails` link
+    /// included. The fake Nix writes into its working directory and its
+    /// state directory each run, as the real one does, so a run on the
+    /// decoy would show.
+    #[test]
+    fn a_volume_unmounted_meanwhile_takes_the_hashes_and_the_decoy_none() {
+        let name = nails_core::test_path!(
+            a_volume_unmounted_meanwhile_takes_the_hashes_and_the_decoy_none
+        );
+        let _ = Rerun::new(name).in_user_mount_ns().run(|| {
+            let f = fake("end\\n", true);
+            let fake_nix = f.bin.join("nix");
+            let script = std::fs::read_to_string(&fake_nix).unwrap();
+            let writes = "mkdir -p \"$NIX_STATE_DIR/db\" && : > \"$NIX_STATE_DIR/db/db.sqlite\" && : > ./ran\n";
+            let script = script.replacen("#!/bin/sh\n", &format!("#!/bin/sh\n{writes}"), 1);
+            std::fs::write(&fake_nix, script).unwrap();
+            for program in ["nails-kexec", "nails-init"] {
+                std::fs::remove_file(f.root.join(program)).unwrap();
+            }
+            let flags = nix::mount::MsFlags::empty();
+            nix::mount::mount(Some("tmpfs"), &f.root, Some("tmpfs"), flags, None::<&str>)
+                .expect("a tmpfs volume");
+            let held = rustix::fs::open(&f.root, rustix::fs::OFlags::PATH, rustix::fs::Mode::empty())
+                .expect("hold the volume");
+            std::fs::write(f.root.join("nails-kexec"), b"kexec program").unwrap();
+            std::fs::write(f.root.join("nails-init"), b"init program").unwrap();
+            let mut sys = f.system();
+            let root = f.root.clone();
+            sys.ask = Box::new(move |_| {
+                // The first ask unmounts; the later ones find no mount.
+                let _ = nix::mount::umount2(&root, nix::mount::MntFlags::MNT_DETACH);
+                Ok(crate::password::Secret::new(b"hidden".to_vec()))
+            });
+            let refused = f.run_on(&sys).expect_err("a Nix run on the decoy");
+            assert_eq!(refused.id, "init-option", "{refused}");
+            let left: Vec<_> = std::fs::read_dir(&f.root).unwrap().map(|e| e.unwrap().path()).collect();
+            assert!(left.is_empty(), "the decoy took {left:?}");
+            use std::os::fd::AsRawFd;
+            let volume = format!("/proc/self/fd/{}", held.as_raw_fd());
+            let hashes = Path::new(&volume).join(crate::password::DIR);
+            let mut names: Vec<String> = std::fs::read_dir(hashes)
+                .expect("the volume holds the hashes")
+                .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+                .collect();
+            names.sort();
+            assert_eq!(names, ["op", "root"], "the volume took the hashes");
+            let ran = Path::new(&volume).join("ran");
+            assert!(ran.exists(), "the fake Nix never wrote: the test proves nothing");
+        });
+    }
 }
