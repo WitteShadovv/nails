@@ -427,6 +427,8 @@ const REFUSAL_IDS: &[&str] = &[
     "cancelled",
     "clock",
     "clone-busy",
+    "clone-check",
+    "clone-copy",
     "clone-image-based",
     "clone-not-empty",
     "clone-source",
@@ -719,16 +721,108 @@ fn string_literals(text: &str) -> Vec<String> {
     found
 }
 
-/// The identifiers passed to `Refusal::new` in `text`.
-fn refusal_ids(text: &str) -> Vec<String> {
-    text.split("Refusal::new(")
-        .skip(1)
-        .filter_map(|after| {
-            string_literals(after.trim_start().lines().next()?)
-                .into_iter()
-                .next()
-        })
-        .collect()
+/// The identifiers `text` gives its refusals: the literals passed to
+/// `Refusal::new`, and those passed to a private helper of the same file
+/// that hands its `id` on to it. A forwarded `.id` is another refusal's. An
+/// identifier given any other way (a constant, a local) would escape the
+/// pinned list, so it is an error.
+fn refusal_ids(text: &str) -> Result<Vec<String>, String> {
+    let mut ids = Vec::new();
+    let mut helpers = BTreeSet::new();
+    for (at, _) in text.match_indices("Refusal::new(") {
+        let args = arguments(&text[at + "Refusal::new(".len()..]);
+        let first = args.first().copied().unwrap_or_default();
+        if first.starts_with('"') {
+            ids.extend(string_literals(first).into_iter().next());
+        } else if first == "id" {
+            helpers.insert(id_helper(&text[..at])?);
+        } else if !first.ends_with(".id") {
+            return Err(format!("`Refusal::new({first}, ..)`"));
+        }
+    }
+    for (name, position) in helpers {
+        let call = format!("{name}(");
+        for (at, _) in text.match_indices(&call) {
+            let before = &text[..at];
+            let part_of_name = before.ends_with(|c: char| c.is_alphanumeric() || c == '_');
+            if part_of_name || before.ends_with('.') || before.ends_with("fn ") {
+                continue;
+            }
+            let args = arguments(&text[at + call.len()..]);
+            match args.get(position) {
+                Some(arg) if arg.starts_with('"') => {
+                    ids.extend(string_literals(arg).into_iter().next());
+                }
+                arg => return Err(format!("`{name}` is given {arg:?} as its identifier")),
+            }
+        }
+    }
+    Ok(ids)
+}
+
+/// The function that `before` ends in, which hands on its `id`: its name and
+/// the position of `id` among its parameters. It must be private, so that
+/// every call of it is in the same file.
+fn id_helper(before: &str) -> Result<(String, usize), String> {
+    let at = before.rfind("fn ").ok_or("an `id` outside a function")?;
+    let line = before[..at].rsplit('\n').next().unwrap_or_default();
+    let after = &before[at + "fn ".len()..];
+    let (name, parameters) = after.split_once('(').ok_or("a function without `(`")?;
+    let position = arguments(parameters)
+        .iter()
+        .position(|parameter| *parameter == "id: &'static str");
+    match position {
+        Some(position) if line.trim().is_empty() => Ok((name.to_string(), position)),
+        _ => Err(format!(
+            "`{name}` is not a private helper with `id: &'static str`"
+        )),
+    }
+}
+
+/// The comma-separated parts of `text` up to the bracket that closes the list
+/// it starts in, each trimmed. Brackets and commas inside a string literal do
+/// not count.
+fn arguments(text: &str) -> Vec<&str> {
+    let (mut parts, mut start, mut depth) = (Vec::new(), 0, 0_usize);
+    let (mut quoted, mut escaped) = (false, false);
+    for (i, c) in text.char_indices() {
+        if quoted {
+            quoted = escaped || c != '"';
+            escaped = !escaped && c == '\\';
+            continue;
+        }
+        match c {
+            '"' => quoted = true,
+            '(' | '[' | '{' => depth += 1,
+            ')' | ']' | '}' if depth == 0 => {
+                parts.push(text[start..i].trim());
+                break;
+            }
+            ')' | ']' | '}' => depth -= 1,
+            ',' if depth == 0 => {
+                parts.push(text[start..i].trim());
+                start = i + 1;
+            }
+            _ => {}
+        }
+    }
+    parts.retain(|part| !part.is_empty());
+    parts
+}
+
+#[test]
+fn refusal_ids_are_seen_through_a_helper_and_nowhere_else_hidden() {
+    let helper = "fn refused(id: &'static str) -> F {\n    Refusal::new(id, text)\n}\n";
+    let text = format!("{helper}a.map_err(refused(\"one-id\"))?; Refusal::new(\n \"two\", t);");
+    assert_eq!(refusal_ids(&text).unwrap(), ["two", "one-id"]);
+    for hidden in [
+        format!("{helper}refused(NAME);"),
+        format!("pub {helper}"),
+        "Refusal::new(NAME, t)".to_string(),
+        "Refusal::new(&format!(\"a-{b}\"), t)".to_string(),
+    ] {
+        assert!(refusal_ids(&hidden).is_err(), "{hidden}");
+    }
 }
 
 /// `activate`'s refusals keep their identifiers, which tests, the harness
@@ -738,7 +832,8 @@ fn kexec_refusal_ids_are_pinned() {
     let mut found = BTreeSet::new();
     for path in decoy_side_files() {
         let text = std::fs::read_to_string(&path).expect("a source file");
-        found.extend(refusal_ids(&text));
+        let ids = refusal_ids(&text).unwrap_or_else(|why| panic!("{}: {why}", relative(&path)));
+        found.extend(ids);
     }
     let pinned: BTreeSet<String> = REFUSAL_IDS.iter().map(|id| id.to_string()).collect();
     assert_eq!(
@@ -814,7 +909,7 @@ fn the_string_scanner_sees_literals_and_skips_comments_and_characters() {
         string_literals(text),
         ["one \"two\"", "three", "an-id", "a text"]
     );
-    assert_eq!(refusal_ids(text), ["an-id"]);
+    assert_eq!(refusal_ids(text).unwrap(), ["an-id"]);
     let denied = string_literals("say(\"the Hidden one\")")
         .into_iter()
         .next()

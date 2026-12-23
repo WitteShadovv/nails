@@ -78,6 +78,14 @@ pub const REMEDIES: &[(&str, &str)] = &[
         "The system is changing its own files, for example during an update. Let it finish, then install again. See the text.",
     ),
     (
+        "clone-check",
+        "The copy was made but could not be checked. See the text, then empty the volume and install again.",
+    ),
+    (
+        "clone-copy",
+        "Copying this system onto the volume failed. See the text, then empty the volume and install again.",
+    ),
+    (
         "clone-image-based",
         "This system is image-based (Silverblue, Kinoite, CoreOS or a bootc image), which the copy does not support. Use a system installed from packages.",
     ),
