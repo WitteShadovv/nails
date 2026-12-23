@@ -3,7 +3,7 @@
 <!-- Social preview for the GitHub repository, 1280x640. social-preview.png is
      rendered from this file (see README.md in this directory). Its text repeats
      the README banner's line and the alpha status the README states. -->
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 640" width="1280" height="640" role="img" aria-label="NAILS: a hidden session on a decoy Linux system, entered with a soft-reboot. Alpha software, GPL-3.0-or-later.">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 640" width="1280" height="640" role="img" aria-label="NAILS: a hidden session on a decoy Linux system, entered with a soft-reboot. Alpha security software, GPL-3.0-or-later.">
   <rect width="1280" height="640" fill="#0b4f4a"/>
   <rect y="560" width="1280" height="80" fill="#000000" fill-opacity="0.25"/>
   <svg x="110" y="150" width="300" height="300" viewBox="0 0 64 64">
