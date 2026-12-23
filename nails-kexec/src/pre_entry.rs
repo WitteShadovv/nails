@@ -30,7 +30,12 @@
 //! - `smartd-log`: smartd keeps a log of the drive's counters (attribute
 //!   files `attrlog.*` in [`SMARTD_DIR`], or a running smartd that names
 //!   one with `-A`): the decoy's next start appends a row whose written-data
-//!   counter moved by what no decoy record explains.
+//!   counter moved by what no decoy record explains. Its saved state counts
+//!   the same (state files `*.state` and their previous copies `*.state~`
+//!   in [`SMARTD_DIR`], or a running smartd that names a prefix with `-s`):
+//!   each holds the drive's counters, power-on hours among them, as of a
+//!   time its write dates, so the drive's hours since then measure what no
+//!   decoy record explains.
 //! - `secret-store`: a saved passphrase in a user's keyring: GNOME's
 //!   keyring files hold the attribute name of gvfs's LUKS passwords
 //!   (`gvfs-luks-uuid`, of the schema `org.gnome.GVfs.Luks.Password`) in
@@ -86,7 +91,7 @@ pub const VOLATILE: [&str; 17] = [
     "fusectl",
     "binfmt_misc",
 ];
-/// Where smartd keeps its attribute logs.
+/// Where smartd keeps its attribute logs and its saved state.
 pub const SMARTD_DIR: &str = "/var/lib/smartmontools";
 /// The attribute name of gvfs's LUKS passwords in a GNOME keyring file.
 pub const GVFS_LUKS: &[u8] = b"gvfs-luks-uuid";
@@ -392,41 +397,63 @@ pub fn judge_fapolicyd(processes: &[Process], unit_state: Option<&str>) -> Optio
     Some(Refusal::new("fapolicyd", with_fix(text, &fix)))
 }
 
-/// The attribute log prefix of a smartd command line, `-A` or
-/// `--attributelog`.
-pub fn attribute_log(cmdline: &[String]) -> Option<&str> {
+/// The value of a smartd option, its short form `short` (`-A`) or its long
+/// form `long` (`--attributelog`), on the command line `cmdline`.
+fn smartd_option<'a>(cmdline: &'a [String], short: &str, long: &str) -> Option<&'a str> {
     let mut words = cmdline.iter().skip(1).map(String::as_str);
     while let Some(word) = words.next() {
-        if let Some(value) = word.strip_prefix("--attributelog=") {
+        if let Some(value) = word.strip_prefix(long).and_then(|v| v.strip_prefix('=')) {
             return Some(value);
         }
-        if word == "-A" || word == "--attributelog" {
+        if word == short || word == long {
             return words.next();
         }
-        if let Some(value) = word.strip_prefix("-A").filter(|v| !v.is_empty()) {
+        if let Some(value) = word.strip_prefix(short).filter(|v| !v.is_empty()) {
             return Some(value);
         }
     }
     None
 }
 
-/// smartd's attribute log: a running smartd that names one, or the files
-/// `attrlogs` in [`SMARTD_DIR`] unless a running smartd turns the log off.
-pub fn judge_smartd(processes: &[Process], attrlogs: &[String]) -> Option<Refusal> {
+/// The attribute log prefix of a smartd command line, `-A` or
+/// `--attributelog`.
+pub fn attribute_log(cmdline: &[String]) -> Option<&str> {
+    smartd_option(cmdline, "-A", "--attributelog")
+}
+
+/// The saved state prefix of a smartd command line, `-s` or
+/// `--savestates`.
+pub fn saved_state(cmdline: &[String]) -> Option<&str> {
+    smartd_option(cmdline, "-s", "--savestates")
+}
+
+/// smartd's record of the drive's counters: a running smartd that names an
+/// attribute log or a saved state prefix, or the files `attrlogs` and
+/// `states` in [`SMARTD_DIR`] unless every running smartd turns that kind
+/// off with `-`.
+pub fn judge_smartd(
+    processes: &[Process],
+    attrlogs: &[String],
+    states: &[String],
+) -> Option<Refusal> {
     let fix = format!(
-        "turn smartd's attribute log off (its option -A -) and remove the attrlog files in \
-         {SMARTD_DIR}, {LATER}"
+        "turn smartd's attribute log and saved state off (its options -A - and -s -) and remove \
+         the attrlog and state files in {SMARTD_DIR}, {LATER}"
     );
     let smartd: Vec<&Process> = processes.iter().filter(|p| p.name == "smartd").collect();
-    let named = smartd.iter().find_map(|p| attribute_log(&p.cmdline).filter(|v| *v != "-"));
-    let off = !smartd.is_empty() && smartd.iter().all(|p| attribute_log(&p.cmdline) == Some("-"));
-    let text = match (named, attrlogs.first()) {
-        (Some(prefix), _) => format!("smartd keeps a log of the drive's counters ({prefix}*)"),
-        (None, Some(file)) if !off => {
-            format!("smartd keeps a log of the drive's counters ({SMARTD_DIR}/{file})")
+    let found = |option: fn(&[String]) -> Option<&str>, files: &[String], verb: &str| {
+        let named = smartd.iter().find_map(|p| option(&p.cmdline).filter(|v| *v != "-"));
+        let off = !smartd.is_empty() && smartd.iter().all(|p| option(&p.cmdline) == Some("-"));
+        match (named, files.first()) {
+            (Some(prefix), _) => Some(format!("smartd {verb} the drive's counters ({prefix}*)")),
+            (None, Some(file)) if !off => {
+                Some(format!("smartd {verb} the drive's counters ({SMARTD_DIR}/{file})"))
+            }
+            _ => None,
         }
-        _ => return None,
     };
+    let text = found(attribute_log, attrlogs, "keeps a log of")
+        .or_else(|| found(saved_state, states, "saves"))?;
     Some(Refusal::new("smartd-log", with_fix(text, &fix)))
 }
 
@@ -644,15 +671,25 @@ fn names(
     Ok(found)
 }
 
-/// The attribute log files in `dir` ([`SMARTD_DIR`]).
-pub fn attrlogs(dir: &Path) -> Result<Vec<String>, Refusal> {
+/// The files in `dir` ([`SMARTD_DIR`]) whose names `keep` selects.
+fn smartd_files(dir: &Path, keep: impl Fn(&[u8]) -> bool) -> Result<Vec<String>, Refusal> {
     let root = match rustix::fs::open(dir, OFlags::PATH | OFlags::CLOEXEC, Mode::empty()) {
         Err(Errno::NOENT) => return Ok(Vec::new()),
         root => root.map_err(io::Error::from).map_err(unreadable(dir.display()))?,
     };
-    let found = names(&root, Path::new("."), |name| name.starts_with(b"attrlog."))
-        .map_err(unreadable(dir.display()))?;
+    let found = names(&root, Path::new("."), keep).map_err(unreadable(dir.display()))?;
     Ok(found.into_iter().map(|n| n.to_string_lossy().into_owned()).collect())
+}
+
+/// The attribute log files in `dir` ([`SMARTD_DIR`]).
+pub fn attrlogs(dir: &Path) -> Result<Vec<String>, Refusal> {
+    smartd_files(dir, |name| name.starts_with(b"attrlog."))
+}
+
+/// The saved state files in `dir` ([`SMARTD_DIR`]): `*.state`, and the
+/// previous copy `*.state~` that smartd keeps beside each.
+pub fn states(dir: &Path) -> Result<Vec<String>, Refusal> {
+    smartd_files(dir, |name| name.ends_with(b".state") || name.ends_with(b".state~"))
 }
 
 /// Where each keyring kind keeps its files under a home, the files' ending,
@@ -817,7 +854,8 @@ pub fn check_at(places: &Places, target: Target) -> Result<Vec<Refusal>, Refusal
     refused.extend(judge_marks(&processes, target));
     let state = fapolicyd_state(places.systemctl.as_deref());
     refused.extend(judge_fapolicyd(&processes, state.as_deref()));
-    refused.extend(judge_smartd(&processes, &attrlogs(&places.smartd)?));
+    let (logs, saved) = (attrlogs(&places.smartd)?, states(&places.smartd)?);
+    refused.extend(judge_smartd(&processes, &logs, &saved));
     refused.extend(judge_secrets(&saved_passphrases(&read(&places.passwd)?)?));
     Ok(refused)
 }
