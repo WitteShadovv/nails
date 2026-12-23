@@ -996,29 +996,22 @@ kind = "kexec-cell"
 proof = ["kexec-fence-e19", "kexec-fence-e20"]
 
 [[claim]]
-id = "rd-persistent-decoy-refused"
-doc = "README.md"
-anchor = "Activation refuses such a decoy unless you"
-kind = "rust-test"
-proof = ["nails-core/src/preflight/checks/decoy_posture/tests.rs::persistent_journal_fails_closed", "nails-core/src/preflight/checks/decoy_posture/tests.rs::override_turns_blocker_into_warning"]
-
-[[claim]]
 id = "rd-platform-detect-soft-reboot"
-doc = "README.md"
+doc = "docs/using-nails.md"
 anchor = "NAILS detects the host from `/etc/os-release` and the running init"
 kind = "rust-test"
 proof = ["nails-core/src/preflight/checks/platform.rs::a_tested_release_passes_with_its_name", "nails-platform/src/platform/detect.rs::non_systemd_pid1_refuses", "nails-session/src/session/checks_tests.rs::an_old_systemd_is_refused_with_how_the_host_upgrades"]
 
 [[claim]]
 id = "rd-attach-gate-decoy-storage-flag"
-doc = "README.md"
+doc = "docs/using-nails.md"
 anchor = "`--allow-decoy-storage` turns the refusal of the decoy's storage"
 kind = "rust-test"
 proof = ["nails-core/src/preflight/checks/hidden_volume_tests.rs::decoy_storage_fails_without_a_write_probe", "nails-core/src/preflight/checks/hidden_volume_tests.rs::the_override_turns_decoy_storage_into_a_warning", "nails-core/src/preflight/checks/hidden_volume_tests.rs::unjudged_storage_fails_even_with_the_override"]
 
 [[claim]]
 id = "rd-fence-refuses-shared-filesystem"
-doc = "README.md"
+doc = "docs/using-nails.md"
 anchor = "Activation still refuses a subvolume or a bind mount of a filesystem the decoy has mounted"
 kind = "rust-test"
 proof = ["nails-teardown/src/whole_root/fence_tests.rs::a_hidden_root_that_shares_a_decoy_filesystem_is_refused_at_activation", "nails-teardown/src/whole_root/fence_tests.rs::a_hidden_lv_in_the_decoy_s_vg_leaves_the_decoy_s_luks_and_lvs_fenced"]
@@ -1026,49 +1019,49 @@ note = "The fence check takes no override flag at all, so the refusal holds with
 
 [[claim]]
 id = "rd-activation-refuses-unfenceable"
-doc = "README.md"
-anchor = "Activation also refuses what the [write fence](docs/threat-model.md#the-write-fence)"
+doc = "docs/using-nails.md"
+anchor = "Activation also refuses what the [write fence](threat-model.md#the-write-fence)"
 kind = "rust-test"
 proof = ["nails-teardown/src/whole_root/fence_tests.rs::activation_refuses_what_the_fence_cannot_cover_and_probes_the_real_program", "nails-teardown/src/whole_root/fence_tests.rs::a_stack_that_writes_on_its_own_is_refused_and_a_passive_one_is_fenced", "nails-teardown/src/whole_root/fence_tests.rs::a_decoy_filesystem_or_swap_the_fence_cannot_follow_to_a_disk_is_refused"]
 
 [[claim]]
 id = "rd-kexec-init-link-taken"
-doc = "README.md"
+doc = "docs/using-nails.md"
 anchor = "a link to itself and refuses a volume where that path holds the engine."
 kind = "rust-test"
 proof = ["nails-kexec/src/init_nixos_tests.rs::install_copies_both_programs_and_links_what_a_first_boot_needs", "nails-kexec/src/init_nixos_tests.rs::init_refuses_a_taken_nails_before_any_write_or_nix_run"]
 
 [[claim]]
 id = "rd-init-refuses-non-volume"
-doc = "README.md"
+doc = "docs/using-nails.md"
 anchor = "`init` refuses a directory that is not a volume of its own"
 kind = "rust-test"
 proof = ["nails-cli/tests/cli_contract.rs::init_refuses_a_folder_with_not_separate_volume_and_writes_nothing", "nails-core/src/preflight/checks/hidden_volume_tests.rs::decoy_storage_fails_without_a_write_probe"]
 
 [[claim]]
 id = "rd-status-place-attention"
-doc = "README.md"
+doc = "docs/using-nails.md"
 anchor = "when reading the state file was refused, so no report could be built"
 kind = "rust-test"
 proof = ["nails-cli/tests/cli_contract.rs::status_json_with_a_record_it_may_not_read_claims_no_place", "nails-cli/src/cli/output/status/tests.rs::the_json_envelope_carries_the_place_and_the_attention", "nails-cli/src/cli/output/status/tests.rs::an_interrupted_activation_is_on_the_decoy_and_needs_attention"]
 
 [[claim]]
 id = "rd-discard-refused-in-hidden-session"
-doc = "README.md"
+doc = "docs/using-nails.md"
 anchor = "deletes a path's hidden copy so the decoy's own files show through again"
 kind = "rust-test"
 proof = ["nails-core/src/manager/state_management.rs::discard_refuses_the_hidden_session_the_root_and_relative_paths", "nails-core/src/manager/state_management.rs::discard_removes_the_hidden_copy_and_a_separate_filesystems_layers", "nails-cli/src/cli/commands/discard_tests.rs::the_prompt_lists_every_removal_before_asking"]
 
 [[claim]]
 id = "rd-nixos-decoy-flake-refused"
-doc = "README.md"
+doc = "docs/using-nails.md"
 anchor = "activation refuses to build the decoy's own flake"
 kind = "rust-test"
 proof = ["nails-core/src/manager/preflight_runner_tests.rs::the_decoy_flake_named_explicitly_is_refused_in_every_spelling", "nails-core/src/preflight/checks/nixos_build_target_tests.rs::test_auto_discovery_refuses_the_decoy_flake_with_instructions", "nails-core/src/preflight/checks/nixos_build_target_tests.rs::a_hidden_flake_linked_to_the_decoy_flake_is_refused_with_instructions"]
 
 [[claim]]
 id = "rd-roots-0-2-accepted-refused"
-doc = "README.md"
+doc = "docs/using-nails.md"
 anchor = "NAILS now refuses a root that 0.2 accepted"
 kind = "rust-test"
 proof = ["nails-core/src/preflight/checks/hidden_volume_tests.rs::decoy_storage_fails_without_a_write_probe", "nails-teardown/src/whole_root/fence_tests.rs::a_hidden_root_that_shares_a_decoy_filesystem_is_refused_at_activation", "nails-teardown/src/whole_root/fence_tests.rs::a_hidden_filesystem_straight_on_a_decoy_disk_is_refused_before_the_fence_goes_up"]
@@ -1076,7 +1069,7 @@ note = "Cites the core cases (bind or folder, shared filesystem and container fi
 
 [[claim]]
 id = "rd-yaml-never-read"
-doc = "README.md"
+doc = "docs/using-nails.md"
 anchor = "never reads the YAML file of 0.2 and does not warn about it"
 kind = "residual"
 proof = []
@@ -1084,24 +1077,39 @@ note = "Upgrade note stating a limit: an unconverted 0.2 YAML setup silently run
 
 [[claim]]
 id = "rd-confirmation-needs-confirmation"
-doc = "README.md"
+doc = "docs/using-nails.md"
 anchor = "without a terminal they refuse with exit 2 (`needs_confirmation`)"
 kind = "rust-test"
 proof = ["nails-cli/tests/cli_integration.rs::test_activate_json_refuses_off_terminal_with_envelope", "nails-cli/src/cli/commands/deactivate/tests.rs::an_unconfirmed_deactivation_off_a_terminal_is_refused_before_anything"]
 
 [[claim]]
 id = "rd-json-v2-error-codes"
-doc = "README.md"
+doc = "docs/using-nails.md"
 anchor = "(`not_ready` for a refused pre-flight check)"
 kind = "rust-test"
 proof = ["nails-cli/src/cli/output/activate_tests.rs::a_preflight_refusal_lists_each_check_with_its_fix", "nails-cli/src/cli/output/activate_tests.rs::a_cancel_reads_as_the_one_cancel_shape"]
 
 [[claim]]
 id = "rd-old-state-file-refused"
-doc = "README.md"
+doc = "docs/using-nails.md"
 anchor = "reports the state as unknown and `activate` refuses (exit 6) until you delete"
 kind = "rust-test"
 proof = ["nails-cli/tests/activate_gate.rs::status_reports_a_state_file_from_0_2_as_unknown", "nails-cli/tests/activate_gate.rs::activate_refuses_a_state_file_from_0_2_until_it_is_deleted"]
+
+[[claim]]
+id = "rm-amnesic-decoy-refused"
+doc = "README.md"
+anchor = "Activation refuses a decoy that keeps such records unless you override it"
+kind = "rust-test"
+proof = ["nails-core/src/preflight/checks/decoy_posture/tests.rs::persistent_journal_fails_closed", "nails-core/src/preflight/checks/decoy_posture/tests.rs::override_turns_blocker_into_warning"]
+
+[[claim]]
+id = "rm-requirements-list-refused-setups"
+doc = "README.md"
+anchor = "list the kernel, filesystems and tools each entry needs, and every setup that is refused"
+kind = "rust-test"
+proof = ["nails-platform/src/platform/detect.rs::non_systemd_pid1_refuses", "nails-session/src/session/checks_tests.rs::an_old_systemd_is_refused_with_how_the_host_upgrades"]
+note = "A pointer to docs/using-nails.md#requirements, whose refusals have rows of their own (rd-*)."
 
 [[claim]]
 id = "rd-no-warranty"

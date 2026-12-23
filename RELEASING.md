@@ -23,9 +23,9 @@ drafts the GitHub release. Publishing the draft is the only manual step after th
    cargo with `--locked` and fails on a stale `Cargo.lock`, and the `lint` job of `ci.yml` on a
    stale lock of any of the three; `cargo metadata --locked` (with `--manifest-path` for the other
    two) shows the same failure locally.
-2. **Refresh the screenshots.** The README shows real output, rendered from the captures in
-   `docs/assets/screenshots/`, and nothing checks that a capture still matches what NAILS
-   prints. On the branch, with the version set, run
+2. **Refresh the screenshots.** `docs/using-nails.md` shows real output, rendered from the
+   captures in `docs/assets/screenshots/`, and nothing checks that a capture still matches what
+   NAILS prints. On the branch, with the version set, run
    `nix build -L .#e2e.session-readme-captures` (a decoy set up as the docs recommend; the test
    fails when `check` or `activate` prints a warning) and copy the `check`, `activate` and
    `status --json` output of that one run, unedited, below the `---` line of `check.txt`,
@@ -34,7 +34,9 @@ drafts the GitHub release. Publishing the draft is the only manual step after th
    `nix build` command for a local run, or the run's ID (the number in its URL,
    `actions/runs/<ID>`) for one on GitHub's hosted runners. Run
    `scripts/render-terminal-svg.py --all docs/assets/screenshots` and commit the captures with
-   their SVGs. [docs/assets/README.md](docs/assets/README.md) has the details.
+   their SVGs. [docs/assets/README.md](docs/assets/README.md) has the details. The README's
+   animation and window pages (`docs/media/`) are made again the same way, as
+   [docs/media/README.md](docs/media/README.md) says.
 3. **Write the changelog.** In `CHANGELOG.md`, rename `## [Unreleased]` to
    `## [X.Y.Z] - YYYY-MM-DD` and open a new, empty `## [Unreleased]` above it. That section
    becomes the release notes word for word, so write it for users.

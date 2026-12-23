@@ -68,6 +68,7 @@ SCANNED_DOCS = (
     "docs/security-validation.md",
     "SECURITY.md",
     "README.md",
+    "docs/using-nails.md",
 )
 
 CLAIM_WORDS = re.compile(
