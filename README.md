@@ -65,10 +65,10 @@ screen: the hidden volume is set up and `nails init` runs before the first
 frame, and the test VM logs in by itself. The test types
 `check --overlay-only`, `activate -y --overlay-only`, `status` and
 `deactivate -y`: `-y` skips the question before the step, and
-`--overlay-only` leaves out the hidden NixOS build to keep the test short. The hidden session's desktop looks
-like the decoy's on purpose: it is the same installed system, started again on
-top of the hidden volume. [docs/media/README.md](docs/media/README.md) says
-how the media are made.
+`--overlay-only` leaves out the hidden NixOS build to keep the test short.
+The hidden session's desktop looks like the decoy's on purpose: it is the same
+installed system, started again on top of the hidden volume.
+[docs/media/README.md](docs/media/README.md) says how the media are made.
 
 The window, `nails gui`, is in the source code but in no release. Here it is
 in the same run's hidden session, started by the test:
@@ -100,7 +100,8 @@ the decoy.
    ([persona modes](docs/configuration.md#persona-modes)).
 4. **You work in the hidden session.** Files, logs, shell history and package
    builds land on the hidden volume. For the whole session the write fence
-   keeps every disk the decoy had mounted read-only in the kernel
+   keeps every disk the decoy had mounted read-only in the kernel, all but
+   the hidden volume's own device
    ([the write fence](docs/threat-model.md#the-write-fence)).
 5. **You run `nails deactivate`** (or `nails emergency`). The machine powers
    off. The kernel that ran the session ends with it. The next power-on boots
@@ -198,7 +199,7 @@ The table describes the unreleased code on `next`:
 
 | Decoy | Soft-reboot entry (`nails`) | Kexec preview (`nails-kexec`) |
 |---|---|---|
-| NixOS | Supported. A selection of the NixOS VM tests runs on every pull request, the whole suite on every push and nightly. A forensic check that images the decoy disk before and after a session passes when dispatched on a branch (runs [51372860524](https://github.com/WitteShadovv/nails/actions/runs/51372860524) and [51330796320](https://github.com/WitteShadovv/nails/actions/runs/51330796320)); its nightly run is red ([#129](https://github.com/WitteShadovv/nails/issues/129)). | `init <flake>#<configuration>`, tested in the kexec VM cells. |
+| NixOS | Supported. A selection of the NixOS VM tests runs on every pull request, the whole suite on every push to `main` or `next` and nightly. A forensic check that images the decoy disk before and after a session passes when dispatched on a branch (runs [51372860524](https://github.com/WitteShadovv/nails/actions/runs/51372860524) and [51330796320](https://github.com/WitteShadovv/nails/actions/runs/51330796320)); its nightly run is red ([#129](https://github.com/WitteShadovv/nails/issues/129)). | `init <flake>#<configuration>`, tested in the kexec VM cells. |
 | Debian 13 | Supported. VM smoke and records tests on the stock cloud image. | `init --clone`, tested in a VM cell. |
 | Ubuntu 24.04, 26.04 | Supported. VM smoke tests on the stock cloud images, records tests on 24.04. On 26.04 chrony and CUPS fail in the hidden session. | `init --clone`, tested in VM cells, Secure Boot included. |
 | Fedora 44, 45 (Cloud edition) | Provisional. VM smoke and records tests on the Cloud images, SELinux enforcing. Other editions run with a warning. | `init --clone`, tested in VM cells. |
@@ -206,12 +207,12 @@ The table describes the unreleased code on `next`:
 | Others | A later Debian, Ubuntu or Fedora release runs with a warning. ostree and image-based hosts, and hosts without systemd 254, are refused. | Image-based systems are refused. |
 
 All of these tests run in virtual machines. The distribution tests use cloud
-images without a desktop, and no test runs GNOME or KDE: the graphical NixOS
-tests use a small window manager. The forensic claims rest on one
-configuration, a NixOS decoy with an ext4 root and a VeraCrypt hidden volume;
-other backends and filesystems are unverified. Physical hardware is not part
-of the evaluation yet: time to the login screen, graphics and Wi-Fi after the
-switch, and TPM-sealed decoys are not covered
+images without a desktop, and no test runs a hidden session on GNOME or KDE:
+the graphical session tests use a small window manager. The forensic claims
+rest on one configuration, a NixOS decoy with an ext4 root and a VeraCrypt
+hidden volume; other backends and filesystems are unverified. Physical
+hardware is not part of the evaluation yet: time to the login screen, graphics
+and Wi-Fi after the switch, and TPM-sealed decoys are not covered
 ([evaluation scope](docs/threat-model.md#evaluation-scope)). The
 [full requirements](docs/using-nails.md#requirements) list the kernel,
 filesystems and tools the soft-reboot entry needs, and the setups it refuses.
