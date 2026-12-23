@@ -1164,3 +1164,25 @@ fn init_stops_where_it_may_not_copy_without_access_times() {
     let locked = init_by(origin, &[], || Err(io::Error::other("no")), || true);
     assert_eq!(locked.expect_err("unlocked").id, "memory");
 }
+
+/// The file a write goes through is new: a file or a link put at its name,
+/// between the unlink and the open, fails the open, and nothing is written
+/// through the link.
+#[test]
+fn a_new_file_is_never_opened_over_what_is_at_its_name() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let target = dir.path().join("target");
+    std::fs::write(&target, "keep").expect("write");
+    std::os::unix::fs::symlink(&target, dir.path().join("link")).expect("symlink");
+    std::os::unix::fs::symlink("missing", dir.path().join("dangling")).expect("symlink");
+    let fd: rustix::fd::OwnedFd = std::fs::File::open(dir.path()).expect("open").into();
+    for name in ["target", "link", "dangling"] {
+        let error = InRoot::create_new(&fd, name).expect_err(name);
+        assert_eq!(error.raw_os_error(), Some(libc::EEXIST), "{name}");
+    }
+    assert_eq!(std::fs::read_to_string(&target).expect("read"), "keep");
+    assert!(!dir.path().join("missing").exists());
+    let file = InRoot::create_new(&fd, "new").expect("created");
+    let flags = rustix::io::fcntl_getfd(&file).expect("the flags");
+    assert!(flags.contains(rustix::io::FdFlags::CLOEXEC), "{flags:?}");
+}

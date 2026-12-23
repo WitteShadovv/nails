@@ -64,7 +64,7 @@ exclude_re = [
     # one distinct bit (RDONLY is none), and no caller of InRoot::at passes
     # the CLOEXEC it adds, so `^` in place of a `|` between them passes the
     # same flags.
-    'nails-kexec/src/clone_inroot\.rs:\d+:\d+: replace \| with \^ in InRoot::(open|resolve|at|dir|read|write)$',
+    'nails-kexec/src/clone_inroot\.rs:\d+:\d+: replace \| with \^ in InRoot::(open|resolve|at|dir|read|create_new)$',
 
     # The clone reads the running system (clone.rs) with flags that are each
     # one distinct bit: look's statx mask (TYPE, MODE), entries' and
@@ -168,7 +168,7 @@ exclude_re = [
     'nails-init/src/hook\.rs:\d+:\d+: replace \| with \^ in same_binary$',
     'nails-init/src/posture\.rs:\d+:\d+: replace \| with \^ in (refuse_masks|mask_rules|open_root|absent)$',
     'nails-init/src/steps\.rs:\d+:\d+: replace \| with \^ in locked$',
-    'nails-init/src/zone\.rs:\d+:\d+: replace \| with \^ in (read_small|write)$',
+    'nails-init/src/zone\.rs:\d+:\d+: replace \| with \^ in (open_dir|read_small|write)$',
     'nails-init/src/main\.rs:\d+:\d+: replace \| with \^ in <impl Kernel for Real>::load_module$',
 
     # nails-init's read of the hardware clock opens /dev/rtc0 with O_RDONLY,
@@ -312,16 +312,12 @@ exclude_re = [
     'nails-init/src/main\.rs:\d+:\d+: replace \| with & in <impl Kernel for Real>::rtc$',
 
     # `&` in place of the `|` of load_module's `O_RDONLY | O_CLOEXEC` drops
-    # O_CLOEXEC: the descriptor is closed when load_module returns, while
-    # nails-init, the RAM disk's PID 1, runs no other program.
+    # O_CLOEXEC, which only an exec while the descriptor is open could see.
+    # PID 1 in the RAM disk execs nothing before close: load_module opens and
+    # drops it itself (nails-init/src/main.rs:133-139), the one exec is
+    # switch_root's, another call (nails-init/src/main.rs:204), and the one
+    # thread nails-init starts only syncs (nails-init/src/exit.rs:224).
     'nails-init/src/main\.rs:\d+:\d+: replace \| with & in <impl Kernel for Real>::load_module$',
-
-    # The zone step opens the hidden root and its etc with `O_PATH |
-    # O_DIRECTORY | O_CLOEXEC`. `&` in place of the second `|` (column 50)
-    # leaves O_PATH alone: what is no directory fails all the same at the
-    # openat2 or openat below it, and the descriptors are closed before
-    # nails-init runs anything. (The first `|` is caught.)
-    'nails-init/src/zone\.rs:\d+:50: replace \| with & in write$',
 
     # walk(), which on_the_way and a remembering view run, reads a link with
     # read_link right after mount_root said the place is one. That read
@@ -385,16 +381,6 @@ exclude_re = [
     # (generic_fillattr), and the device numbers always, on every file system
     # a test or a copied root has, so no test can see the mask.
     'nails-kexec/src/clone\.rs:\d+:\d+: replace \| with & in look$',
-
-    # InRoot::write creates its new file with `WRONLY | CREATE | EXCL |
-    # NOFOLLOW | CLOEXEC`, right after it unlinked that name. `&` in place of
-    # the `|` before CLOEXEC (column 79) drops NOFOLLOW, which `CREATE |
-    # EXCL` already covers, and CLOEXEC, on a descriptor closed before write
-    # returns while init starts no program. `&` in place of the one before
-    # NOFOLLOW (column 60) drops EXCL and NOFOLLOW, which only matter for a
-    # name another process makes between the unlink and the open: no test can
-    # stage that.
-    'nails-kexec/src/clone_inroot\.rs:\d+:(60|79): replace \| with & in InRoot::write$',
 
     # --- The kexec preview's decoy side ---
 
