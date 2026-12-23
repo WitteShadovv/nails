@@ -1131,3 +1131,36 @@ fn child_asks() {
         assert!(clear.bytes() == b"s3cret");
     }
 }
+
+/// A name that is a FIFO where a directory was refuses at once: without
+/// `O_DIRECTORY` the open for reading would wait for a writer.
+#[test]
+fn a_fifo_where_a_directory_is_read_refuses_without_waiting() {
+    use rustix::fs::{CWD, FileType, Mode, mknodat};
+    type Read = fn(&Path) -> io::Result<()>;
+    let reads: [Read; 2] =
+        [|path| super::entries(path).map(drop), |path| listing(&path.to_string_lossy()).map(drop)];
+    let dir = tempfile::tempdir().expect("a directory");
+    let fifo = dir.path().join("fifo");
+    mknodat(CWD, &fifo, FileType::Fifo, Mode::from_raw_mode(0o600), 0).expect("a FIFO");
+    for read in reads {
+        let (done, answer) = std::sync::mpsc::channel();
+        let path = fifo.clone();
+        std::thread::spawn(move || done.send(read(&path).map_err(|e| e.raw_os_error())));
+        let answer = answer.recv_timeout(std::time::Duration::from_secs(10));
+        assert_eq!(answer, Ok(Err(Some(libc::ENOTDIR))));
+    }
+}
+
+/// Where it may not copy without access times, `init` stops there; where it
+/// may, it goes on to read the volume, which here is not there. Nothing is
+/// written either way.
+#[test]
+fn init_stops_where_it_may_not_copy_without_access_times() {
+    let origin = Path::new("/nonexistent/nails-kexec");
+    let refused = |may: bool| init_by(origin, &[], || Ok(()), || may).expect_err("no volume").id;
+    assert_eq!(refused(false), "init-namespace");
+    assert_ne!(refused(true), "init-namespace");
+    let locked = init_by(origin, &[], || Err(io::Error::other("no")), || true);
+    assert_eq!(locked.expect_err("unlocked").id, "memory");
+}

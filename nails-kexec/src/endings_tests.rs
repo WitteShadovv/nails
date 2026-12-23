@@ -290,6 +290,15 @@ fn every_mask_is_whole_longs_as_the_kernel_takes_it() {
     }
 }
 
+/// A mask the kernel refuses reaches the caller: `/dev/null` takes no
+/// evdev ioctl.
+#[test]
+fn a_mask_the_kernel_refuses_is_an_error() {
+    let null = File::open("/dev/null").expect("/dev/null");
+    let error = mask(&null, EV_KEY, &[0]).expect_err("no event device");
+    assert_eq!(error.raw_os_error(), Some(libc::ENOTTY));
+}
+
 /// A power button present from the start (an EV_KEY device without the
 /// chord's keys or a lid, as ACPI's LNXPWRBN is) and its key end nothing.
 #[test]
@@ -339,4 +348,22 @@ fn only_the_modifiers_are_kept_of_what_is_typed() {
     assert!(!endings.see(key(1, CTRL[0], 1, t)));
     let kept: Vec<u16> = endings.held.values().flatten().copied().collect();
     assert_eq!(kept, [CTRL[0]]);
+}
+
+/// A device left out is named on standard error with the reason, its name
+/// escaped. `child` runs it with its standard error read.
+#[test]
+fn a_device_left_out_is_named_with_the_reason() {
+    let output = crate::tests_child::child("endings::tests::child_leaves_out_a_device", "");
+    assert!(output.status.success(), "{output:?}");
+    let said = String::from_utf8_lossy(&output.stderr);
+    assert!(said.contains("input device event\\n7 left out: no such thing"), "{said}");
+}
+
+#[test]
+#[ignore = "a_device_left_out_is_named_with_the_reason runs it in a child"]
+fn child_leaves_out_a_device() {
+    if crate::tests_child::is_child() {
+        skipped(std::ffi::OsStr::new("event\n7"), &io::Error::other("no such thing"));
+    }
 }

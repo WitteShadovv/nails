@@ -709,3 +709,41 @@ fn a_guard_killed_or_stopped_after_its_report_stops_the_end() {
         end(m.started.take().expect("a started guard"));
     }
 }
+
+/// A report that cannot be read for another reason than its end says that
+/// reason: a directory in the pipe's place polls as readable and fails the
+/// read.
+#[test]
+fn a_report_that_cannot_be_read_says_why() {
+    let directory = File::open("/").expect("the root directory");
+    let report = PipeReader::from(std::os::fd::OwnedFd::from(directory));
+    let error = reported(report, REPORT_WITHIN).expect_err("no report");
+    assert_eq!(error.kind(), io::ErrorKind::IsADirectory, "{error}");
+}
+
+/// Tests that mount a tmpfs in a user and mount namespace.
+mod kernel_tests {
+    use super::*;
+    use nails_core::test_support::Rerun;
+
+    /// The guard reads the kernel's flag: a namespace of its own puts a
+    /// file that says a kernel is loaded in its place, which loads none.
+    #[test]
+    fn the_guard_sees_a_loaded_kernel() {
+        let _ = Rerun::new(nails_core::test_path!(the_guard_sees_a_loaded_kernel))
+            .in_user_mount_ns()
+            .run(|| {
+                let flag = Path::new(load::KEXEC_LOADED);
+                nix::mount::mount(
+                    Some("tmpfs"),
+                    flag.parent().expect("/sys/kernel"),
+                    Some("tmpfs"),
+                    nix::mount::MsFlags::empty(),
+                    None::<&str>,
+                )
+                .expect("mount a tmpfs");
+                std::fs::write(flag, "1\n").expect("write");
+                assert_eq!(image().ok(), Some(true));
+            });
+    }
+}
