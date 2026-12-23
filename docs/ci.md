@@ -424,3 +424,5 @@ GitHub settings that the workflows assume but cannot set themselves:
 - [docs/security-validation.md](security-validation.md)
 - [docs/verify-release.md](verify-release.md)
 - [docs/release-artifact-reproducibility.md](release-artifact-reproducibility.md)
+
+This line is a docs-only probe edit and is never merged.
