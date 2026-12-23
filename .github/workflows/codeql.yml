@@ -71,6 +71,9 @@ jobs:
           # The merge commit and both of its parents.
           fetch-depth: 2
           persist-credentials: false
+          # TEST ONLY, never to merge: the PR head, compared with its parent
+          # (the docs edit alone), so this probe PR classifies as docs-only.
+          ref: ${{ github.event.pull_request.head.sha }}
 
       - name: Classify the change
         id: classify
