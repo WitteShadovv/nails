@@ -1,5 +1,8 @@
 # The README's demo: screenshots of one session on a graphical decoy.
 #
+# A media test (tests/media/, tag `media`): it runs on demand only, through the
+# E2E workflow's `media` input, which uploads its screenshots.
+#
 # docs/media/ holds an animation cut from the screenshots of one run of this
 # test (docs/media/README.md says how). Nothing in a frame is staged: the
 # operator's terminal on the decoy's desktop types the commands of the README's
@@ -61,8 +64,8 @@ let
   '';
 in
 {
-  name = "session-readme-demo";
-  meta.tags = [ "session" ];
+  name = "media-readme-demo";
+  meta.tags = [ "media" ];
 
   # Two graphical boots, a soft-reboot and a power-off.
   globalTimeout = 1800;

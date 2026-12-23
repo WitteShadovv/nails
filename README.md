@@ -44,7 +44,7 @@ Website: [nails.run](https://nails.run)
 
 ## What it looks like
 
-<!-- docs/media/demo.gif goes here once one run of the session-readme-demo VM
+<!-- docs/media/demo.gif goes here once one run of the media-readme-demo VM
 test on KVM has made its frames (docs/media/README.md). -->
 
 The window, `nails gui`, is in the tree but not in a release yet:
