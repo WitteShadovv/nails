@@ -801,8 +801,9 @@ does nothing.
 ### Ending the session at once
 
 In the session, `nails-kexec listen` runs from its start, as a unit of the
-session's system (the module `init` adds). It powers the computer off at once,
-after a sync of at most a second, on:
+session's system, on NixOS and on a cloned system alike (nails-init writes the
+unit into `/run` at every entry). It powers the computer off at once, after a
+sync of at most a second, on:
 
 - the chord: Ctrl+Alt+Backspace pressed twice within two seconds on one
   keyboard, at the desktop, the lock screen or a text console;
@@ -811,18 +812,26 @@ after a sync of at most a second, on:
 
 It reads the kernel's input devices, masked in the kernel to those five keys
 and the lid switch, so it sees no other key and works under any desktop. It
-fails closed: any error but a device that went away powers off, and so does
-any end of the unit, a failure, a `kill` or a `systemctl stop` alike. The unit
-has no default dependencies, so an orderly shutdown never stops it: when logind
-powers off on the same lid's close, the listener's own power-off still goes on.
-It writes nothing.
+reads the lid itself, so a desktop that holds logind's lid lock (KDE Plasma's
+PowerDevil always does, GNOME with an external monitor) does not stop the lid
+from ending the session. It fails closed: an error of a keyboard or a lid it
+cannot open or read powers off, as does an error of the device directory or of
+the wait, and so does any end of the unit, a failure, a `kill` or a `systemctl
+stop` alike. Only a device that went away, and one that has neither the chord's
+keys nor a lid (an ACPI button, a touchpad), are left out, with a line in the
+journal. The unit has no default dependencies, so an orderly shutdown never
+stops it: when logind powers off on the same lid's close, the listener's own
+power-off still goes on. It writes no file. Its power-off, like `emergency`'s,
+clears a wake alarm set in the session, so the computer does not start by
+itself later.
 
 The card to keep: "the chord. If the screen is not dark within 3 seconds, hold
 the power button." Holding the power button leaves the firmware's own record of
 a forced power-off, and both systems note at their next start that they were
-not shut down properly. Still owed: the chord over QMP at the desktop, the lock
-screen and a text console, and the lid through uinput on GNOME and KDE, with a
-dock present.
+not shut down properly. Tested on clones: the chord over QMP at a Debian text
+console, and the lid through uinput on KDE Plasma with logind's lid lock held
+(the cells below). Still owed: the chord at the desktop and the lock
+screen, and the lid on GNOME, with a dock present.
 
 ### What this does not cover
 
@@ -1221,6 +1230,17 @@ the volume's system; open it from a terminal of the session.
   tmpfs, and the wake alarm the entry found is kept. It sets a wake alarm, and
   the power-off hook must write to the kernel log, which reaches the serial
   console, that it cleared it.
+- `kexec-clone-d13-chord` and `kexec-clone-f44-plasma-lid` are the quick
+  endings on clones: every clone cell asks that `nails-endings.service` runs,
+  and these two end the session with it. The Debian cell sends
+  Ctrl+Alt+Backspace twice over QMP to the guest's PS/2 keyboard at a text
+  console; the Plasma cell boots the project's Fedora 44 KDE test image with its
+  desktop logged in, waits up to two minutes for PowerDevil to hold logind's
+  `handle-lid-switch` lock, takes the same lock as root where it does not (in
+  the session PowerDevil was not seen to start), and only then closes a uinput
+  lid switch. Each sets a wake alarm first, and must
+  power off within 20 seconds without systemd-shutdown, with nails-kexec's line
+  that it cleared the alarm on the serial console.
 - `nails-kexec/tests/boot_mounts.rs`: how `activate` reads the decoy's `/boot`
   under lockdown on real mounts (kernel lane), and an idle autofs that must not
   fire (real root, CI's `privileged-mounts` job).
