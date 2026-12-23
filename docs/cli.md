@@ -614,12 +614,12 @@ with 2.
 | `deactivate` | session | Power off through systemd's orderly shutdown. |
 | `emergency` | session | Power off at once, with no shutdown. |
 | `listen` | session | Run by a unit of the session: power off at once on Ctrl+Alt+Backspace pressed twice, or when a lid closes. |
-| `media` | session | List the disks: `media <major>:<minor>:<diskseq> <entry\|fenced\|unfenced> <bytes> <name>`. |
-| `unfence <major>:<minor>:<diskseq>` | session | Open one disk plugged in since the session started to the session. |
+| `media` | session | List the disks: `media <major>:<minor>:<diskseq> <entry\|fixed\|fenced\|unfenced> <bytes> <name>`. |
+| `unfence <major>:<minor>:<diskseq>` | session | Open one USB disk or SD card that showed up since the session started to the session. |
 
 Two more verbs are not for typing: `guard`, which `activate` starts to power
-off if the shutdown that would boot the volume stops, and `refence`, which the
-session's udev runs when a disk comes or goes, to keep open only what is still
+off if the shutdown that would boot the volume stops, and `refence`, which
+systemd runs when a disk changes or goes, to keep open only what is still
 there (or power off).
 
 It prints for a terminal. A refusal is a line `<text> (<id>)` and exits with 1;

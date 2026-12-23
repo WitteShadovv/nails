@@ -509,6 +509,34 @@
       "end": "end-poweroff",
       "kexec": true,
       "unplug": "fail"
+    },
+    "kexec-fence-e21": {
+      "like": "kexec-fence-f3",
+      "end": "end-poweroff",
+      "kexec": true,
+      "unplug": "late",
+      "drives": [
+        {
+          "id": "hidden",
+          "disk": "shared",
+          "bus": "nvme",
+          "serial": "hidden",
+          "hidden": true
+        },
+        {
+          "id": "late",
+          "disk": "decoy",
+          "bus": "sata",
+          "serial": "late",
+          "hidden": false
+        }
+      ]
+    },
+    "kexec-fence-e22": {
+      "like": "kexec-fence-f1",
+      "end": "end-poweroff",
+      "kexec": true,
+      "unplug": "swap"
     }
   },
   "flows": {

@@ -568,7 +568,7 @@ The unreleased kexec preview (design A, see
 | `deactivate` | session | Power off through the orderly shutdown |
 | `emergency` | session | Power off at once |
 | `media` | session | List the disks and whether each is open to the session |
-| `unfence <major>:<minor>:<diskseq>` | session | Open a disk plugged in during the session. Under repair: [do not use it yet](kexec-preview.md#removable-media-in-a-session) |
+| `unfence <major>:<minor>:<diskseq>` | session | Open a USB disk or SD card that showed up during the session |
 
 [cli.md](cli.md#nails-kexec-preview) has every verb.
 

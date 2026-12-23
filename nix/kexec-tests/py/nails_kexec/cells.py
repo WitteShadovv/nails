@@ -31,7 +31,7 @@ from .verdict import GUEST_SHUTDOWN, PANIC, Expect
 #: The file beside this package's directory that holds the cells.
 CELLS = Path(__file__).resolve().parent.parent.parent / "cells.json"
 #: The buses a drive can sit on.
-BUSES = ("virtio-blk", "nvme", "virtio-scsi", "sd", "usb")
+BUSES = ("virtio-blk", "nvme", "virtio-scsi", "sd", "usb", "sata")
 #: The processor models a cell boots on: QEMU's newest, or one with no
 #: AES-NI and no AVX.
 CPUS = ("max", "qemu64")
@@ -161,7 +161,8 @@ class Cell:
     #: from every driver.
     functions: tuple[Function, ...] = ()
     #: The unplug steps (:mod:`nails_kexec.unplug`): ``revoke``, ``fail``,
-    #: or "" for none. A cell with them gets a root port for hot-plug.
+    #: ``late``, ``swap``, or "" for none. A cell with them gets what its
+    #: steps hot-plug into.
     unplug: str = ""
 
     @property
@@ -243,7 +244,7 @@ def parse(payload: dict[str, Any], layout: Layout) -> Lane:
             "end",
             like.kernel,
             like.stack,
-            like.drives,
+            _drives(raw["drives"]) if "drives" in raw else like.drives,
             False,
             frozenset(),
             end_row=str(raw["end"]),
@@ -298,8 +299,13 @@ def check(lane: Lane, layout: Layout) -> None:
             raise ValueError(f"{cell.name}: two hidden drives")
         if cell.kind != "stop" and cell.hidden is None:
             raise ValueError(f"{cell.name}: no hidden drive")
-        if cell.unplug not in ("", "revoke", "fail"):
+        if cell.unplug and cell.unplug not in unplug.MODES:
             raise ValueError(f"{cell.name}: an unknown unplug {cell.unplug!r}")
+        # The late steps need the one disk they are about: a SATA drive the
+        # initrd does not carry the driver of.
+        sata = [d for d in cell.drives if d.bus == "sata" and not d.early]
+        if (cell.unplug == "late") != (len(sata) == 1 and cell.kind == "end"):
+            raise ValueError(f"{cell.name}: late goes with one late SATA drive")
         if cell.kind == "stop" and cell.stop not in STOPS:
             raise ValueError(f"{cell.name}: an unknown stop {cell.stop!r}")
         if cell.kind == "stop" and cell.end != PANIC and cell.stop not in STOP_LINES:
@@ -425,6 +431,14 @@ def _device(drive: Drive, index: int) -> list[str]:
             "-device",
             f"usb-storage,drive={drive.id},bus={bus}.0,serial={drive.serial}",
         ]
+    if drive.bus == "sata":
+        bus = f"ahci{index}"
+        return [
+            "-device",
+            f"ahci,id={bus}",
+            "-device",
+            f"ide-hd,drive={drive.id},bus={bus}.0,serial={drive.serial}",
+        ]
     # The SD card goes on the controller's bus, which QEMU names sd-bus
     # whatever the controller's id: the lane has one SD card per cell.
     return ["-device", "sdhci-pci", "-device", f"sd-card,drive={drive.id}"]
@@ -480,7 +494,8 @@ def start_command(
     for function in cell.functions:
         argv += ["-device", function.qemu]
     if cell.unplug:
-        argv += ["-device", unplug.PORT_DEVICE]
+        for device in unplug.devices(cell.unplug):
+            argv += ["-device", device]
     return shlex.join(argv)
 
 
@@ -493,7 +508,7 @@ def guest_nodes(cell: Cell) -> dict[str, str]:
     """The whole-disk node the hidden kernel gives each drive, by id: virtio
     disks in their order on the command line, each NVMe controller's
     namespace (none when the storage form keeps the NVMe driver from
-    loading), SCSI and USB disks in turn, and the first SD card."""
+    loading), SCSI, USB and SATA disks in turn, and the first SD card."""
     found: dict[str, str] = {}
     letters = iter("abcdefgh")
     scsi = iter("abcdefgh")
@@ -505,7 +520,7 @@ def guest_nodes(cell: Cell) -> dict[str, str]:
             if nvme_bound(cell):
                 found[drive.id] = f"/dev/nvme{nvme}n1"
             nvme += 1
-        elif drive.bus in ("virtio-scsi", "usb"):
+        elif drive.bus in ("virtio-scsi", "usb", "sata"):
             found[drive.id] = f"/dev/sd{next(scsi)}"
         else:
             found[drive.id] = "/dev/mmcblk0"

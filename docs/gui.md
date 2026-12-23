@@ -264,30 +264,47 @@ control does.
 
 ### Removable Media
 
-The session reads and writes no disk but the volume. A disk plugged in after
-the session started can be opened to it, one at a time. A disk that was there
-when the session started never can.
+The session reads and writes no disk but the volume. A USB disk or an SD card
+that showed up after the session started can be opened to it, one at a time.
+No other disk ever can: not one that was there when the session started, and
+not a disk inside the computer that the system found later.
 
-- The page lists what `nails-kexec media` prints, in three groups:
-  - **Closed to the session**: disks plugged in since the start. Each one
-    offers **Open** with its name and size.
+Open only a disk you plugged in yourself during the session. A USB disk or a
+card that was in the computer before can be listed as closed too, when the
+system you came from did not show it as a disk with a medium (ejected but
+left plugged in, blocked by USBGuard, handed to a virtual machine, or without
+a driver there). The page shows each disk's name, its size and, after a `#`,
+a mark of its serial number, so you can tell your disk from another.
+
+- The page lists what `nails-kexec media` prints, in four groups:
+  - **Closed to the session**: USB disks and SD cards that showed up since
+    the start. Each one offers **Open** with its name and size. For a card put
+    into a reader that was already there, the size shown may be the last
+    card's or 0: the system reads it when the disk is opened.
   - **Open to the session**: disks you opened.
   - **Present at the start, never opened**: these stay closed.
+  - **Found later, no USB disk or SD card, never opened**: these stay closed
+    too.
 - **Open…** asks first: the disk becomes readable and writable in this session
-  until it is unplugged, and whatever you write to it leaves the session with
-  it. Anyone who reads that disk later can find it. Plug in only a disk you
-  trust, and unplug it before the session ends. A yes runs `nails-kexec
-  unfence <major>:<minor>:<diskseq>`, and the list is read again.
+  until it is unplugged or its card is changed, you should open it only if
+  you plugged it in during this session, and whatever you write to it
+  leaves the session with it. Anyone who reads that disk later can find it.
+  Unmount it before you take a card out: what is still mounted or open then
+  goes on to the next card. Plug in only a disk you trust, and unplug it
+  before the session ends. A yes runs `nails-kexec unfence
+  <major>:<minor>:<diskseq>`, and the list is read again.
 - **Look Again** reads the list again.
-- When a disk is plugged in or removed, the session's udev runs `nails-kexec
-  refence`, which keeps open only the disks still there with the same
-  identity. If it cannot change the fence, the computer powers off. There is
-  no button for this.
+- When an opened disk is removed or the card in an opened reader is changed,
+  systemd runs `nails-kexec refence`, which keeps open only the disks still
+  there with the same identity and size. A new card must be opened again. If
+  `refence` cannot change the fence, the computer powers off. There is no
+  button for this.
 
 A disk is named by `<major>:<minor>:<diskseq>`. The kernel never gives two
-disks the same sequence number in one boot, so a new disk on an old number
-has a new identity. A disk counts as present at the start when its sequence
-number is below that of `nails-root`.
+disks the same sequence number in one boot, and gives a reader a new one when
+it sees that its card changed, so a new disk on an old number has a new
+identity. A disk counts as present at the start when its sequence number is
+below that of `nails-root`.
 
 ## Refusal lines
 
@@ -383,12 +400,14 @@ detail. This is what the window tells you for each one:
 | `log-journal` | The journal is kept on a disk. Make it volatile, restart, and unlock the volume only after that. |
 | `log-syslog` | A syslog daemon takes the system's messages. Turn it and its socket off, restart, and unlock the volume only after that. |
 | `media-changed` | The disk on that number is not the one listed. Use Look Again, then open it from the new list. |
-| `media-entry` | This disk was present when the session started, so it never opens to the session. Use a disk plugged in after the start. |
+| `media-empty` | This reader holds no card. Put one in, use Look Again, then open it from the new list. |
+| `media-entry` | This disk was present when the session started, so it never opens to the session. Use a USB disk or an SD card plugged in after the start. |
 | `media-fence` | The session's fence did not change, so the disk stays closed. See the text; if it says the power-off returned, switch the computer off by hand now. |
+| `media-fixed` | This disk is no USB disk and no SD card, so it never opens to the session, even though the system found it after the start. Use a USB disk or an SD card. |
 | `media-identity` | That is no disk identity. Use Look Again and open a disk from the list. |
 | `media-node` | The disk is open to the session, but its device node was not made. See the text, then unplug it and plug it in again. |
 | `media-partition` | That is a partition. Open its whole disk instead. |
-| `media-revoke` | The session cannot close a disk again once it is unplugged, so no disk opens. Restart into the volume's system with a nails-init that writes the revocation. |
+| `media-revoke` | The session cannot close a disk again once it is unplugged or its card is changed, so no disk opens. Restart into the volume's system with a nails-init of the same version as its nails-kexec, which writes the revocation. |
 | `media-unreadable` | The session's disks could not be read. See the text. |
 | `memory` | The program could not lock its memory. See the text. |
 | `module-missing` | A module the entry needs is missing from the volume's kernel. Install the distribution's extra kernel modules for that kernel (on Ubuntu linux-modules-extra-&lt;kernel version&gt;), then try again. |

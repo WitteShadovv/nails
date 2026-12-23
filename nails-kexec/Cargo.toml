@@ -48,7 +48,8 @@ nails-core = { path = "../nails-core", features = ["test-support"] }
 nix = { workspace = true, features = ["mount"] }
 # A terminal of its own for the password prompt's tests.
 rustix = { workspace = true, features = ["pty"] }
-# Only to check that both read the storage form of one module list alike.
+# Only to check that both read the storage form of one module list alike,
+# and that the revocation `unfence` asks for is the one nails-init writes.
 nails-init = { path = "../nails-init" }
 # Its test-support feature writes the fake tools the tests run.
 nails-sys = { path = "../nails-sys", features = ["test-support"] }

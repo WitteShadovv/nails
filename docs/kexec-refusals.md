@@ -299,12 +299,14 @@ by hand now with its power button.
 | Identifier | When | What to do |
 |---|---|---|
 | `media-changed` | The disk on that number is not the one listed. | List again, then open it from the new list. |
-| `media-entry` | The disk was present when the session started, so it never opens. | Use a disk plugged in after the start. |
+| `media-empty` | The reader holds no medium. | Put one in, list again, then open it from the new list. |
+| `media-entry` | The disk was present when the session started, so it never opens. | Use a USB disk or an SD card plugged in after the start. |
 | `media-fence` | The session's fence did not change, so the disk stays closed. | Read the text; if it says the power-off returned, switch off by hand now. |
+| `media-fixed` | The disk is no USB disk and no SD card, so it never opens, even though the kernel found it after the start. | Use a USB disk or an SD card. |
 | `media-identity` | That is no disk identity. | Open a disk from the list. |
 | `media-node` | The disk is open, but its device node was not made. | Unplug it and plug it in again. |
 | `media-partition` | That is a partition. | Open its whole disk. |
-| `media-revoke` | The session cannot close a disk again once it is unplugged. | Restart into the volume's system with a `nails-init` that writes the revocation. |
+| `media-revoke` | The session cannot close a disk again once it is unplugged or its medium is changed. | Restart into the volume's system with a `nails-init` of the same version as its `nails-kexec`, which writes the revocation. |
 | `media-unreadable` | The session's disks could not be read. | Read the text. |
 | `no-diskseq` | The kernel numbers no disk. | Removable media need Linux 5.15 or later in the volume's system. |
 | `not-session` | This runs only in a session the entry started. | Run it in the session. |

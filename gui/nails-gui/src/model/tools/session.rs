@@ -202,7 +202,9 @@ pub(crate) struct Disk {
 pub(crate) enum DiskState {
     /// Present at the start: never opened.
     Entry,
-    /// Plugged in since, closed.
+    /// Found since, and no USB disk or SD card: never opened.
+    Fixed,
+    /// A USB disk or an SD card plugged in since, closed.
     Fenced,
     /// Opened to the session.
     Unfenced,
@@ -219,6 +221,7 @@ pub(crate) fn disk(line: &str) -> Option<Disk> {
     let identity = words.next()?;
     let state = match words.next()? {
         "entry" => DiskState::Entry,
+        "fixed" => DiskState::Fixed,
         "fenced" => DiskState::Fenced,
         "unfenced" => DiskState::Unfenced,
         _ => return None,
@@ -352,6 +355,10 @@ impl Media {
                         group(
                             text::GROUP_MEDIA_ENTRY,
                             rows_of(DiskState::Entry, CheckOutcome::Pass, text::MEDIA_ENTRY_WORD),
+                        ),
+                        group(
+                            text::GROUP_MEDIA_FIXED,
+                            rows_of(DiskState::Fixed, CheckOutcome::Pass, text::MEDIA_ENTRY_WORD),
                         ),
                     ]
                     .into_iter()

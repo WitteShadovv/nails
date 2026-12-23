@@ -1002,21 +1002,44 @@ id = "kx-unfence-refusals"
 doc = "docs/kexec-preview.md"
 anchor = "It refuses a disk that was there at the start (`media-entry`)"
 kind = "rust-test"
-proof = ["nails-kexec/src/media_tests.rs::unfence_refuses_entry_disks_partitions_and_changed_identities", "nails-kexec/src/media_tests.rs::outside_a_session_every_verb_refuses"]
+proof = ["nails-kexec/src/media_tests.rs::unfence_refuses_entry_disks_partitions_and_changed_identities", "nails-kexec/src/media_tests.rs::a_disk_found_late_that_is_no_removable_medium_is_listed_fixed_and_never_opened", "nails-kexec/src/media_tests.rs::a_reader_that_holds_no_medium_at_the_open_is_closed_again_and_refused", "nails-kexec/src/media_tests.rs::outside_a_session_every_verb_refuses"]
+
+[[claim]]
+id = "kx-unfence-removable-only"
+doc = "docs/kexec-preview.md"
+anchor = "`unfence` refuses it whenever the kernel found it"
+kind = "rust-test"
+proof = ["nails-kexec/src/media_tests.rs::a_disk_found_late_that_is_no_removable_medium_is_listed_fixed_and_never_opened", "nails-kexec/src/media_tests.rs::a_removable_disk_from_before_the_start_stays_an_entry_disk", "nails-kexec/src/media_tests.rs::refence_drops_an_opened_disk_that_is_no_removable_medium", "nails-kexec/src/removable_tests.rs::a_scsi_disk_on_any_other_device_is_not", "nails-kexec/src/removable_tests.rs::a_name_decides_nothing", "nails-kexec/src/removable_tests.rs::only_a_card_of_type_sd_is_removable", "nails-kexec/src/removable_tests.rs::nvme_virtio_and_a_disk_with_no_device_are_not_removable"]
+note = "The unit tests run on a fake sysfs; cell E21 (kx-late-sata-cell) shows a real SATA disk found late, and E19 a virtio disk hot-plugged in a session."
+
+[[claim]]
+id = "kx-late-sata-cell"
+doc = "docs/kexec-preview.md"
+anchor = "The kexec lane's cell E21 boots a volume on NVMe beside a SATA disk that is found late"
+kind = "kexec-cell"
+proof = ["kexec-fence-e21"]
 
 [[claim]]
 id = "kx-unfence-needs-revocation"
 doc = "docs/kexec-preview.md"
 anchor = "`unfence` refuses while the rule or the unit is missing in"
 kind = "rust-test"
-proof = ["nails-kexec/src/media_tests.rs::unfence_refuses_without_the_revocation_in_place", "nails-kexec/src/media_tests.rs::the_revocation_is_the_one_nails_init_writes", "nails-init/src/posture_tests.rs::the_posture_is_exactly_the_golden_files"]
+proof = ["nails-kexec/src/media_tests.rs::unfence_refuses_without_the_revocation_in_place", "nails-kexec/src/media_tests.rs::unfence_refuses_a_revocation_that_is_not_this_versions", "nails-kexec/src/media_tests.rs::the_revocation_is_the_one_nails_init_writes", "nails-init/src/posture_tests.rs::the_posture_is_exactly_the_golden_files"]
 
 [[claim]]
 id = "kx-unplug-cells"
 doc = "docs/kexec-preview.md"
-anchor = "The kexec lane's cells E19 and E20 plug and unplug a disk in a session"
+anchor = "The kexec lane's cells E19, E20 and E22 plug a USB disk into a session"
 kind = "kexec-cell"
-proof = ["kexec-fence-e19", "kexec-fence-e20"]
+proof = ["kexec-fence-e19", "kexec-fence-e20", "kexec-fence-e22"]
+note = "The change of medium is also unit-tested in nails-kexec/src/media_tests.rs (refence_drops_a_reader_whose_medium_changed, refence_drops_a_reader_whose_size_changed_under_the_same_number, a_medium_found_changed_at_the_open_is_closed_again_and_refused)."
+
+[[claim]]
+id = "kx-internal-hotplug-cell"
+doc = "docs/kexec-preview.md"
+anchor = "E19 also plugs in a disk on an internal bus, which `unfence` must refuse."
+kind = "kexec-cell"
+proof = ["kexec-fence-e19"]
 
 [[claim]]
 id = "rd-platform-detect-soft-reboot"
