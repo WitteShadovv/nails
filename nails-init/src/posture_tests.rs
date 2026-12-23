@@ -114,16 +114,16 @@ fn golden() -> BTreeMap<String, String> {
     }
     files.insert(
         "udev/rules.d/90-nails-refence.rules".to_string(),
-        "SUBSYSTEM==\"block\", TAG+=\"systemd\", \
+        "SUBSYSTEM==\"block\", ENV{DEVTYPE}==\"disk|partition\", \
+         KERNEL!=\"loop*|ram*|zram*|dm-*|md*|sr*|nbd*|zd*\", TAG+=\"systemd\", \
          ENV{SYSTEMD_WANTS}+=\"nails-refence@%k.service\"\n"
             .to_string(),
     );
     files.insert(
         format!("{control}/nails-refence@.service"),
-        "[Unit]\nDefaultDependencies=no\nBindsTo=dev-%i.device\nAfter=dev-%i.device\n\
-         FailureAction=poweroff-force\n[Service]\nType=oneshot\nRemainAfterExit=yes\n\
-         ExecStart=/usr/local/sbin/nails-kexec refence\n\
-         ExecStop=/usr/local/sbin/nails-kexec refence\n"
+        "[Unit]\nDefaultDependencies=no\nStopPropagatedFrom=dev-%i.device\n\
+         FailureAction=poweroff-force\n[Service]\nType=oneshot\n\
+         RemainAfterExit=yes\nExecStop=/usr/local/sbin/nails-kexec refence\n"
             .to_string(),
     );
     files

@@ -94,12 +94,17 @@ JobTimeoutAction=poweroff-force
 ";
 
 /// The fence's revocation, for every family: udev only asks systemd for an
-/// instance of [`REFENCE_UNIT`] per block device, which binds to the
-/// device's unit, so `nails-kexec refence` runs at its add and again at its
-/// removal, outside udevd's seccomp filter, and any failure powers off.
+/// instance of [`REFENCE_UNIT`] per disk or partition (never a loop, RAM,
+/// zram, device-mapper, md, optical, nbd or ZFS device, which `unfence`
+/// never opens). The instance starts with no process, so nothing can stop it
+/// halfway, and its stop, which the device's own stop propagates to when the
+/// device goes away, runs `nails-kexec refence` outside udevd's seccomp
+/// filter. A failed `refence` fails the unit, which powers off.
 pub const REFENCE_RULE: (&str, &str) = (
     "udev/rules.d/90-nails-refence.rules",
-    "SUBSYSTEM==\"block\", TAG+=\"systemd\", ENV{SYSTEMD_WANTS}+=\"nails-refence@%k.service\"\n",
+    "SUBSYSTEM==\"block\", ENV{DEVTYPE}==\"disk|partition\", \
+     KERNEL!=\"loop*|ram*|zram*|dm-*|md*|sr*|nbd*|zd*\", TAG+=\"systemd\", \
+     ENV{SYSTEMD_WANTS}+=\"nails-refence@%k.service\"\n",
 );
 
 /// The instance unit the rule starts.
@@ -107,13 +112,11 @@ pub const REFENCE_UNIT: (&str, &str) = (
     "systemd/system.control/nails-refence@.service",
     "[Unit]
 DefaultDependencies=no
-BindsTo=dev-%i.device
-After=dev-%i.device
+StopPropagatedFrom=dev-%i.device
 FailureAction=poweroff-force
 [Service]
 Type=oneshot
 RemainAfterExit=yes
-ExecStart=/usr/local/sbin/nails-kexec refence
 ExecStop=/usr/local/sbin/nails-kexec refence
 ",
 );

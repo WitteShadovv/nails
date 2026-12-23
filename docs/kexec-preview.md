@@ -930,14 +930,16 @@ which stays on any failure. `unfence` acts only where the root cgroup holds
 exactly one device program; no unit test reaches that rule, it needs a
 kernel. The opened identities are kept in `/run`
 (RAM). nails-init's posture writes, for every family, a udev rule into
-`/run/udev/rules.d` that only asks systemd for an instance of
-`nails-refence@.service` per block device, and that unit into `/run`. The unit
-is bound to the device, so `nails-kexec refence` runs at the device's add and
-again when it is removed, as a systemd service outside udevd's seccomp filter:
-it keeps open only the opened disks still there with the same identity, with
-their partitions present then, and powers off when it cannot change the
-program. The unit itself powers off (`FailureAction=poweroff-force`) when
-`refence` fails. `unfence` refuses while the rule or the unit is missing in
+`/run/udev/rules.d` that asks systemd for an instance of
+`nails-refence@.service` per disk or partition, but not for a loop, RAM,
+zram, device-mapper, md, optical, nbd or ZFS device, and that unit into
+`/run`. The instance starts with no process; when the
+device goes away its stop runs `nails-kexec refence` as a systemd service,
+outside udevd's seccomp filter: it keeps open only the opened disks still
+there with the same identity, with their partitions present then, and
+powers off when it cannot change the program. The unit itself powers off
+(`FailureAction=poweroff-force`) when `refence` fails. A partition that
+appears after its disk's `unfence` stays closed. `unfence` refuses while the rule or the unit is missing in
 `/run` (`media-revoke`). A rule of the same name in the volume system's
 `/etc/udev/rules.d` outranks `/run` and is not checked. Between the kernel's
 removal of an opened disk and that run, a disk that takes the freed number is

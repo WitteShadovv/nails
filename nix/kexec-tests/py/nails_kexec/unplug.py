@@ -190,4 +190,27 @@ def run(
     _, out = machine.execute(product_write(second))
     if "rc=0" in out:
         fail(f"unplug: /dev/{second} wrote to the second stick: {out.strip()}")
+    loop_comes_and_goes(machine, fail)
     return False
+
+
+#: A loop device's backing file on the hidden root.
+LOOP_FILE = "/root/kexec-loop.img"
+
+
+def loop_comes_and_goes(machine: Any, fail: Callable[[str], None]) -> None:
+    """A loop device set up and torn down in the session (as a snap's
+    squashfs mounts) must start no revocation and power nothing off: the
+    rule leaves loop devices alone."""
+    loop = machine.succeed(
+        f"truncate -s 8M {LOOP_FILE} && losetup -f --show {LOOP_FILE}"
+    ).strip()
+    machine.succeed(f"losetup -d {shlex.quote(loop)}")
+    machine.sleep(5)
+    # The guest still answers, and no instance of the unit is there.
+    _, units = machine.execute(
+        "systemctl list-units --all --plain 'nails-refence@loop*'"
+    )
+    machine.log(f"kexec unplug loop {loop}: {units.strip()}")
+    if "nails-refence@loop" in units:
+        fail(f"unplug: {loop} started a revocation: {units.strip()}")
