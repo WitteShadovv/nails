@@ -11,6 +11,7 @@ NAILS is currently alpha-stage software and support is best-effort. Run the late
 | Need | Best channel |
 | --- | --- |
 | Reproducible bug in NAILS | [GitHub Issues](https://github.com/WitteShadovv/nails/issues) using the bug report template |
+| How NAILS ran on a distribution, release or edition | [GitHub Issues](https://github.com/WitteShadovv/nails/issues) using the distribution report template |
 | Feature request or documentation improvement | [GitHub Issues](https://github.com/WitteShadovv/nails/issues) using the appropriate template |
 | Security vulnerability | [Private vulnerability reporting](https://github.com/WitteShadovv/nails/security/advisories/new), or `security@nails.run` as the fallback — see [SECURITY.md](SECURITY.md) |
 | Usage or setup question | Review the README, command help, and existing issues first; if you find a concrete product or documentation gap, open an issue with specifics |
@@ -33,7 +34,7 @@ Issues are public and link your GitHub account to NAILS. Consider a throwaway ac
 
 Do **not** report suspected vulnerabilities in public issues or pull requests.
 
-Use [GitHub private vulnerability reporting](https://github.com/WitteShadovv/nails/security/advisories/new), or email `security@nails.run` if you cannot use GitHub. [SECURITY.md](SECURITY.md) has the PGP key details and an OPSEC note for reporters. If you are unsure whether an issue is security-sensitive, err on the side of private reporting.
+Use [GitHub private vulnerability reporting](https://github.com/WitteShadovv/nails/security/advisories/new), or email `security@nails.run` if you cannot use GitHub. [SECURITY.md](SECURITY.md) explains the email fallback (no PGP key is published yet) and has an OPSEC note for reporters. If you are unsure whether an issue is security-sensitive, err on the side of private reporting.
 
 ## Support Scope
 

@@ -1,0 +1,118 @@
+name: Distribution report
+description: Tell us how NAILS behaved on a distribution, release or edition, tested or not.
+title: "distro: "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **This issue is public and permanent, and it links your GitHub account to NAILS.**
+
+        NAILS supports NixOS, Debian 13, Ubuntu 24.04 and 26.04, and, provisionally, the Cloud edition of Fedora 44 and 45. Later releases and some derivatives run with a warning that NAILS has not been tested on them. The README's requirements section lists what runs, what warns and what is refused. A report from a real machine helps us move a release from untested or provisional to supported, or find out why it fails.
+
+        - **Vulnerabilities:** do not report them here. Use [private vulnerability reporting](https://github.com/WitteShadovv/nails/security/advisories/new) as described in [SECURITY.md](https://github.com/WitteShadovv/nails/blob/main/SECURITY.md).
+        - **A bug on a supported release:** use the bug report form.
+
+  - type: checkboxes
+    id: opsec
+    attributes:
+      label: OPSEC check
+      description: A public report can reveal that you use NAILS and how your system is laid out.
+      options:
+        - label: I considered opening this from a throwaway account instead of my usual one.
+          required: true
+        - label: I pasted no real paths, hostnames, usernames, or volume labels, and used placeholders such as /mnt/data or host1 instead.
+          required: true
+        - label: I pasted no nails status or nails verify output, and no uname -a or hostnamectl output.
+          required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: NAILS version
+      description: "The output of `nails --version`, or the commit if you built it yourself."
+      placeholder: nails 0.4.0-rc.1
+    validations:
+      required: true
+
+  - type: textarea
+    id: os-release
+    attributes:
+      label: os-release fields
+      description: "The output of `grep -E '^(ID|ID_LIKE|VERSION_ID|VARIANT_ID)=' /etc/os-release`. These are the fields NAILS reads to tell the distribution, its release and its edition. They name no host."
+      render: text
+      placeholder: |
+        ID=fedora
+        VERSION_ID=44
+        VARIANT_ID=cloud
+    validations:
+      required: true
+
+  - type: input
+    id: systemd
+    attributes:
+      label: systemd version
+      description: "The first line of `systemctl --version`. NAILS needs systemd 254 or newer."
+      placeholder: systemd 257 (257.9)
+    validations:
+      required: true
+
+  - type: input
+    id: kernel
+    attributes:
+      label: Kernel release
+      description: "The output of `uname -r` only. NAILS needs Linux 6.1 or newer. If your kernel's release string carries a custom name, replace that part."
+      placeholder: 6.12.48
+    validations:
+      required: true
+
+  - type: dropdown
+    id: hardware
+    attributes:
+      label: Machine
+      options:
+        - Real hardware
+        - Virtual machine
+    validations:
+      required: true
+
+  - type: input
+    id: lsm
+    attributes:
+      label: SELinux or AppArmor
+      description: "On Fedora, the output of `getenforce`. Elsewhere, say whether AppArmor or SELinux runs, if you know."
+      placeholder: Enforcing
+
+  - type: textarea
+    id: backend
+    attributes:
+      label: Storage setup
+      description: How the hidden volume is stored (for example LUKS2 on a drive of its own, or a VeraCrypt hidden volume), in general terms. [docs/backends.md](https://github.com/WitteShadovv/nails/blob/main/docs/backends.md) lists what is tested. No labels, paths or device serials.
+
+  - type: dropdown
+    id: outcome
+    attributes:
+      label: How far did it get
+      options:
+        - nails check refused the host
+        - nails check warned, and the session ran
+        - nails check warned, and activate failed
+        - nails check passed, and activate failed
+        - The session ran, and something went wrong during it or at its end
+        - Everything worked
+    validations:
+      required: true
+
+  - type: textarea
+    id: checks
+    attributes:
+      label: Pre-flight result
+      description: "The names of the checks that warned or refused in `nails check`, and their messages, with paths and hostnames replaced by placeholders."
+      render: text
+
+  - type: textarea
+    id: details
+    attributes:
+      label: What happened
+      description: The commands you ran, what you expected, and what happened instead, including the exact error text with paths and hostnames replaced by placeholders.
+    validations:
+      required: true

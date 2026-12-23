@@ -24,6 +24,9 @@ Before investing significant work:
 2. For non-trivial changes, open an issue first so maintainers can confirm scope and fit.
 3. Keep proposals grounded in the current alpha status of the project.
 4. Make sure the change belongs in **NAILS** rather than the separate `nails-os` installable-distribution repository.
+5. Read [docs/architecture.md](docs/architecture.md) for where each crate sits,
+   and [docs/threat-model.md](docs/threat-model.md) for what NAILS does and does
+   not defend against.
 
 ## Development Setup
 
@@ -117,17 +120,71 @@ Because NAILS is security-sensitive:
 - document tradeoffs clearly when a change affects safety assumptions
 - call out threat-model implications in your PR description when relevant
 
+## Say only what the code does
+
+People decide whether NAILS fits their situation from what its docs say. A
+sentence that promises more than the code does is a bug, the same as a wrong
+line of code.
+These rules apply to docs, help text, PR descriptions and release notes.
+
+- **Every claim needs evidence.** A statement about what NAILS does must be backed
+  by code on `next`, a test, or [docs/threat-model.md](docs/threat-model.md). If
+  you cannot point to one of them, leave the sentence out or say it is not
+  tested yet.
+- **Security claims are registered.** `ci/claims.py` scans
+  `docs/threat-model.md`, `docs/kexec-preview.md`, `docs/security-validation.md`,
+  `SECURITY.md` and `README.md` for sentences that say the code enforces,
+  detects, refuses, prevents or guarantees something. Each such sentence needs a
+  row in [docs/claims.toml](docs/claims.toml) that names the test that proves
+  it, or marks it as a residual risk with a reason. Run `just claims-check`
+  before you push a docs change; CI runs the same check.
+- **State the limits.** If a feature is provisional, untested on real hardware
+  or works only on some distributions, say so where you describe it. The kexec
+  entry (`nails-kexec`) is an unreleased preview and makes no safety claim (see
+  [docs/kexec-preview.md](docs/kexec-preview.md)).
+- **No marketing words.** No superlatives, no invented numbers, users or
+  quotes, and no claims about other projects that their own docs do not back.
+- **Product text has rules too.** The messages NAILS prints live in the
+  catalogue under `nails-base/src/catalog` and are checked against
+  [copy-lint.toml](copy-lint.toml) by `nails-base/tests/copy_lint.rs`, which
+  runs in `just check`.
+- **Links and retired names.** `scripts/docs-check.sh` link-checks every
+  tracked Markdown file offline and fails when a retired path, flag or key comes
+  back. It runs as a pre-commit hook and in CI.
+
 ## Pull Request Process
 
-1. Create a topic branch from the repository's default branch.
+Pull requests go into the integration branch `next`, not `main`. `next`
+collects the work for the coming release and returns to `main` in one release
+pull request ([docs/ci.md](docs/ci.md#the-integration-branch-next)).
+
+1. Branch from `next` and open the pull request against `next`.
 2. Make the smallest change that solves the problem well.
-3. Run the relevant local checks before opening a pull request.
-4. Explain the motivation, approach, and any user-visible impact.
-5. Link related issues when applicable.
+3. Run the checks that match your change before you push: `just check` for any
+   Rust change, `just claims-check` and `scripts/docs-check.sh` for a docs
+   change. The pre-push hook runs `just check` for you.
+4. Give the pull request a [Conventional Commits](https://www.conventionalcommits.org/)
+   title, such as `fix(session): ...`. The `pr-title` check accepts the types
+   `feat`, `fix`, `docs`, `style`, `refactor`, `perf`, `test`, `build`, `ci`,
+   `chore` and `revert`.
+5. Fill in the pull request template: the motivation, what changed, how you
+   tested it, and whether the change touches the threat model or a claim.
+6. Link related issues.
 
-If you skipped the Nix development shell during implementation, verify the final branch inside it before you submit the PR, especially when `pre-commit` reports missing tools or environment-sensitive failures.
+Three checks are required before a pull request can merge: `gate` (the jobs of
+`ci.yml`), `e2e-result` (the VM tests the change affects) and `pr-title`. Other
+lanes, such as the distribution VM tests, fuzzing, mutation testing and CodeQL,
+run when the change touches what they cover; [docs/ci.md](docs/ci.md#test-and-ci-tiers)
+lists them. No job of `ci.yml` writes to the pull request, so a pull request from
+a fork runs the same gate.
 
-Maintainers may request changes to scope, design, tests, or documentation before merge.
+If you skipped the Nix development shell during implementation, verify the final
+branch inside it before you submit the PR, especially when `pre-commit` reports
+missing tools or environment-sensitive failures.
+
+The maintainer merges pull requests and may ask for changes to scope, design,
+tests or documentation first. NAILS has one maintainer, so reviews can take a
+while.
 
 ## Commit Messages
 
@@ -141,8 +198,11 @@ Examples:
 
 ## Communication
 
-- Use issues for bugs, feature requests, and contributor questions.
+- Use issues for bugs, feature requests, distribution reports and contributor
+  questions. Issues are public: read the OPSEC note in [SUPPORT.md](SUPPORT.md)
+  before you post output from your own machine.
 - Use [SECURITY.md](SECURITY.md) for private vulnerability reports.
+- Everyone in the project follows the [Code of Conduct](CODE_OF_CONDUCT.md).
 
 ## Developer Certificate of Origin (sign-off)
 

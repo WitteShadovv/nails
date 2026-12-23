@@ -11,6 +11,7 @@ body:
         - **Vulnerabilities:** do not report them here. Use [private vulnerability reporting](https://github.com/WitteShadovv/nails/security/advisories/new) as described in [SECURITY.md](https://github.com/WitteShadovv/nails/blob/main/SECURITY.md).
         - **Usage or setup questions:** read [SUPPORT.md](https://github.com/WitteShadovv/nails/blob/main/SUPPORT.md) first.
         - **NAILS OS, the installable distribution:** report it in [nails-os](https://github.com/WitteShadovv/nails-os/issues).
+        - **NAILS on a distribution or release it has not been tested on:** use the distribution report form instead.
 
   - type: checkboxes
     id: opsec
@@ -20,7 +21,7 @@ body:
       options:
         - label: I considered opening this from a throwaway account instead of my usual one.
           required: true
-        - label: I pasted no real paths, hostnames, usernames, or volume labels, and used placeholders such as /mnt/hidden or host1 instead.
+        - label: I pasted no real paths, hostnames, usernames, or volume labels, and used placeholders such as /mnt/data or host1 instead.
           required: true
         - label: I redacted all output and attachments, and pasted no nails status or nails verify output.
           required: true
@@ -30,7 +31,7 @@ body:
     attributes:
       label: NAILS version
       description: "The output of `nails --version`."
-      placeholder: nails 0.2.0
+      placeholder: nails 0.4.0-rc.1
     validations:
       required: true
 
@@ -42,6 +43,7 @@ body:
         - NixOS
         - Debian
         - Ubuntu
+        - Fedora
         - Other (name it in the steps below)
     validations:
       required: true
@@ -51,7 +53,7 @@ body:
     attributes:
       label: Distribution release
       description: "The release number only. Do not paste `uname -a` or `hostnamectl` output: both print your hostname."
-      placeholder: 25.05, 13 or 24.04
+      placeholder: 25.05, 13, 24.04 or 44
 
   - type: textarea
     id: steps
@@ -66,3 +68,28 @@ body:
         Actual: ...
     validations:
       required: true
+
+  - type: dropdown
+    id: entry
+    attributes:
+      label: Which entry
+      description: The kexec entry is an unreleased preview; reports about it are welcome.
+      options:
+        - nails (the released tool)
+        - nails-kexec (the unreleased kexec preview)
+        - Not sure
+    validations:
+      required: true
+
+  - type: textarea
+    id: checks
+    attributes:
+      label: Pre-flight result
+      description: "If `nails check` warned or refused, the names of those checks and their messages, with paths and hostnames replaced by placeholders. Leave it empty if the problem has nothing to do with the checks."
+      render: text
+
+  - type: textarea
+    id: notes
+    attributes:
+      label: Anything else
+      description: What you already tried, or anything else that helps. Redact it as above.

@@ -10,8 +10,18 @@ This policy applies to security issues in the NAILS repository and its officiall
 - NAILS-specific state handling, cleanup, and isolation logic
 - NixOS integration that is implemented in this repository
 - official GitHub release bundles published from this repository
+- the graphical interface in `gui/`
+- the unreleased kexec preview (`nails-kexec` and the crates it is built from).
+  It is in no release and makes no safety claim (see
+  [docs/kexec-preview.md](docs/kexec-preview.md)). Reports about it are welcome
+  and help its design, but a flaw there does not affect a released version.
 
 What NAILS is and is not designed to defend against (the adversary, assumptions and out-of-scope threats) is defined in [docs/threat-model.md](docs/threat-model.md). A report shows a vulnerability when NAILS fails to uphold that model, for example a hidden-session trace that survives teardown on a decoy that meets its assumptions. Vulnerabilities in upstream projects such as NixOS, Nixpkgs, VeraCrypt, LUKS or the Linux kernel belong with those projects.
+
+Two things are usually not vulnerabilities on their own, but we still want to hear about them when they look wrong:
+
+- a limit that the threat model already states, such as the threats under [Out of scope](docs/threat-model.md#out-of-scope) or a change listed under [Known residual changes](docs/threat-model.md#known-residual-changes). Tell us if you find one that is worse than the document says.
+- a pre-flight check that stops an entry or warns about the decoy. That is the check doing its job. If you think it stopped a decoy that meets the documented assumptions, open a normal bug report.
 
 If you are unsure whether something is in scope, report it anyway. We would rather review a borderline report than miss a real issue.
 
@@ -220,4 +230,4 @@ For non-sensitive questions about hardening, threat model, or secure use:
 
 This policy is maintained with the repository. Material updates will be reflected in this file.
 
-**Last updated:** 2026-10-23
+**Last updated:** 2026-12-23
