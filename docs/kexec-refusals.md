@@ -244,7 +244,7 @@ same.
 | `disk-tunnel` | The volume's disk is behind Thunderbolt or USB4. | Plug it into a USB port on another controller. |
 | `display-no-reset` | AMD Raven, Raven2, Dali or Picasso graphics. | None: use another computer. |
 | `display-nvidia-only` | No connected display is on graphics other than NVIDIA. | Hybrid or integrated graphics in the firmware. |
-| `drive` | The drive's event log or a second NVMe drive stands in the way. | Read the text. |
+| `drive` | The volume's NVMe drive could not be told, opened or asked for its identity. | Read the text; use another disk if the drive does not answer. |
 | `drive-log` | The NVMe drive keeps a persistent event log the settings do not accept. | `accept-drive-log <serial>` in the settings file, or another disk. |
 | `firmware-log` | The firmware keeps an event log in flash of every start. | None: use another computer. |
 | `iommu-off` | No working IOMMU guards the disk. | Turn it on in the firmware and on the kernel command line. |
@@ -255,7 +255,7 @@ same.
 | `storage-attached` | A disk that can be unplugged holds media. | Unplug it, or eject the disc. |
 | `storage-unreadable` | The attached disks could not be read. | Read the text. |
 | `visible-header` | A LUKS or BitLocker header at the start of the volume's partition. | `accept-visible-header` in the settings file, or a volume with no header on the disk. |
-| `vmd` | The disk sits behind Intel VMD. | Turn VMD off in the firmware. |
+| `vmd` | Intel VMD drives disks of this computer, and the volume's disk is not behind it. | Turn VMD off in the firmware. |
 
 ### The kernel to boot
 
@@ -266,7 +266,7 @@ same.
 | `kernel-init` | The volume's system has no init to start. | Set the volume up again. |
 | `kernel-lockdown` | The running kernel's lockdown mode is unknown, or stands in the way. | Read the text. |
 | `kernel-lockdown-lsm` | The copy's kernel would not start the lockdown module. | Install a kernel in the volume's system that starts it. |
-| `kernel-modules` | The volume's system has no modules for the kernel to boot. | Install that kernel in the volume's system; under lockdown, or start the decoy on a kernel the copy has. |
+| `kernel-modules` | The volume's system has no modules for the kernel to boot. | Install that kernel in the volume's system, or, under lockdown, start the decoy on a kernel the copy has. |
 | `kernel-none` | No kernel with an image and a module index is on the volume. | Set the volume up again. |
 | `kernel-pci-stub` | The kernel builds an NVIDIA driver in and `pci-stub` as a module. | Use a kernel that builds `pci-stub` in. |
 | `kernel-release` | The release `--kernel` names is not there, or cannot boot in lockdown. | Name one that is there; in lockdown, only the running release. |
