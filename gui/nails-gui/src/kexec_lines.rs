@@ -155,7 +155,7 @@ pub const REMEDIES: &[(&str, &str)] = &[
     ),
     (
         "drive",
-        "The drive's event log or a second NVMe drive stands in the way. See the text, then try again.",
+        "The volume's NVMe drive could not be identified, could not be opened, or did not answer. See the text, then try again.",
     ),
     (
         "drive-log",
@@ -412,7 +412,7 @@ pub const REMEDIES: &[(&str, &str)] = &[
     ),
     (
         "vmd",
-        "The disk sits behind Intel VMD. Turn VMD off in the firmware.",
+        "Intel VMD drives other disks on this computer, and the volume's disk is not behind it. Turn VMD off in the firmware.",
     ),
     (
         "volume-mount",
