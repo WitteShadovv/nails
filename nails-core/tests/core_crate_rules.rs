@@ -574,6 +574,9 @@ const NOT_PRINTED: &[&str] = &[
     "nails-kexec",
     "nails",
     "usr/local/sbin/nails-kexec",
+    // The wake alarm nails-init keeps in a session's `/run`, which the quick
+    // endings read and never name.
+    "run/nails-wakealarm",
     // The network mode's marker in the volume's system, read and never
     // named.
     "etc/nails/network-mode",

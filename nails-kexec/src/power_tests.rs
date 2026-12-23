@@ -9,7 +9,12 @@ use std::time::Instant;
 #[derive(Clone, Default)]
 struct Fake {
     stuck: bool,
+    /// The clock never answers the alarm's clear.
+    clock_stuck: bool,
     acts: Arc<Mutex<Vec<&'static str>>>,
+    /// Whether the alarm was cleared: apart from `acts`, since the clear and
+    /// the sync run on threads of their own, in either order.
+    cleared: Arc<Mutex<bool>>,
 }
 
 impl Fake {
@@ -31,6 +36,75 @@ impl Power for Fake {
         self.note("power-off");
         io::Error::other("fake")
     }
+
+    fn clear_alarm(&self) {
+        if self.clock_stuck {
+            std::thread::sleep(Duration::from_secs(3600));
+        }
+        *self.cleared.lock().expect("the clear") = true;
+    }
+}
+
+/// The power-off clears a wake alarm the session set before it powers off,
+/// on every path through `panic_off` (the chord, the lid, the listener's
+/// errors and `emergency`).
+#[test]
+fn the_power_off_clears_the_wake_alarm_first() {
+    let fake = Fake::default();
+    panic_off(&fake);
+    assert!(*fake.cleared.lock().expect("the clear"), "the alarm was not cleared");
+    assert_eq!(fake.acts.lock().expect("the acts").last(), Some(&"power-off"));
+}
+
+/// A clock that never answers holds the power-off back a second at most,
+/// and so does one together with a stuck sync: the wait is one for both.
+#[test]
+fn a_clear_that_never_returns_holds_the_power_off_back_a_second_at_most() {
+    for stuck in [false, true] {
+        let fake = Fake { clock_stuck: true, stuck, ..Fake::default() };
+        let start = Instant::now();
+        panic_off(&fake);
+        let took = start.elapsed();
+        assert!(took >= SYNC_WAIT && took < SYNC_WAIT + Duration::from_millis(900), "{took:?}");
+        assert_eq!(fake.acts.lock().expect("the acts").last(), Some(&"power-off"));
+    }
+}
+
+/// An alarm the session set (one that differs from the kept one) is cleared
+/// and said in the kernel's log; the entry's own alarm, no kept alarm or no
+/// RTC leave the clock alone.
+#[test]
+fn only_an_alarm_the_session_set_is_cleared() {
+    let root = tempfile::tempdir().expect("a root");
+    let (alarm, kept) = (root.path().join(WAKEALARM), root.path().join(KEPT_ALARM));
+    for dir in [alarm.parent(), kept.parent(), Some(&root.path().join("dev"))] {
+        std::fs::create_dir_all(dir.expect("a parent")).expect("mkdir");
+    }
+    let kmsg = root.path().join("dev/kmsg");
+    // No RTC, then no kept alarm: nothing is written.
+    clear_alarm_in(root.path());
+    assert!(!alarm.exists() && !kmsg.exists());
+    std::fs::write(&alarm, "1767000000\n").expect("write");
+    clear_alarm_in(root.path());
+    assert_eq!(std::fs::read_to_string(&alarm).expect("read"), "1767000000\n");
+    // The entry's own alarm stays.
+    std::fs::write(&kept, "1767000000\n").expect("write");
+    clear_alarm_in(root.path());
+    assert_eq!(std::fs::read_to_string(&alarm).expect("read"), "1767000000\n");
+    assert!(!kmsg.exists());
+    // One the session set is cleared, and said.
+    std::fs::write(&kept, "").expect("write");
+    clear_alarm_in(root.path());
+    assert_eq!(std::fs::read_to_string(&alarm).expect("read"), "0");
+    assert_eq!(std::fs::read_to_string(&kmsg).expect("read"), format!("<5>{ALARM_CLEARED}\n"));
+}
+
+/// The paths are nails-init's, which keeps the alarm and whose hook clears
+/// it on the orderly power-off.
+#[test]
+fn the_alarm_paths_are_nails_inits() {
+    assert_eq!(format!("/{WAKEALARM}"), nails_init::hook::WAKEALARM);
+    assert_eq!(format!("/{KEPT_ALARM}"), nails_init::hook::KEPT_ALARM);
 }
 
 #[test]

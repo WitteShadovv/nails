@@ -674,6 +674,7 @@ impl Power for Off {
         self.acts.lock().expect("acts").push("power-off");
         io::Error::other("fake")
     }
+    fn clear_alarm(&self) {}
 }
 
 #[test]
