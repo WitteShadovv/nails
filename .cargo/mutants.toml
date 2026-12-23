@@ -162,7 +162,7 @@ exclude_re = [
     # read-only efivarfs mount, the opens of the hidden root and the files in
     # it (O_PATH, O_DIRECTORY, O_NOFOLLOW, O_NONBLOCK, O_CREAT, O_TRUNC,
     # O_WRONLY, O_RDONLY, which is 0, and O_CLOEXEC), of a kernel module's
-    # file (O_RDONLY and O_CLOEXEC) and the zone step's RESOLVE flags.
+    # file (O_RDONLY and O_CLOEXEC).
     'nails-init/src/mounts\.rs:\d+:\d+: replace \| with \^ in specials$',
     'nails-init/src/fence\.rs:\d+:\d+: replace \| with \^ in self_test$',
     'nails-init/src/hook\.rs:\d+:\d+: replace \| with \^ in same_binary$',
