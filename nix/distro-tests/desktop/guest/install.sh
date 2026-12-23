@@ -217,9 +217,25 @@ for repo in json.load(open(sys.argv[1]))["packages"]["repos"]:
   for pattern in "${exclude[@]}"; do
     opts+=("--exclude=$pattern")
   done
+
+  # The downloads, some 3 GB for a desktop, go to a disk of their own (see
+  # ../build.sh). On the image's btrfs, the fstrim at the end of this script
+  # discarded them in some builds and not in others, although dnf had deleted
+  # them, and the compressed image then carried them. keepcache holds them
+  # until the check below has seen that they went to that disk.
+  local cache=/var/cache/libdnf5
+  mkfs.ext4 -q /dev/disk/by-id/virtio-nailscache
+  mkdir -p "$cache"
+  mount -o context=system_u:object_r:rpm_var_cache_t:s0 /dev/disk/by-id/virtio-nailscache "$cache"
+  opts+=(--setopt=keepcache=1)
+
   dnf "${opts[@]}" distro-sync
   dnf "${opts[@]}" install "${install[@]}"
+  [ -n "$(find "$cache" -name '*.rpm' -print -quit)" ] ||
+    finish "failed: dnf's downloads did not go to the disk at $cache"
+  du -sh "$cache"
   dnf clean all
+  umount "$cache"
 
   rpm -qa --qf '%{NAME}=%{EPOCHNUM}:%{VERSION}-%{RELEASE}.%{ARCH}\n' | sort >"$out/packages.txt"
   echo "nails-desktop-install: $(wc -l <"$out/packages.txt") packages installed"
