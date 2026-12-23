@@ -44,17 +44,8 @@ Website: [nails.run](https://nails.run)
 
 ## What it looks like
 
-<!-- The animation is cut from one run of the session-readme-demo NixOS VM test;
-docs/media/README.md names the run and how it is made. -->
-<p align="center">
-  <img src="docs/media/demo.gif" alt="Seven screenshots of one session in a test VM: the decoy's desktop with a terminal; nails check in that terminal, ending in Ready to activate; nails activate typed; the same desktop after the soft-reboot, where nails status reports the hidden session; the window of NAILS in the hidden session; nails deactivate typed; the decoy's desktop after the next power-on" width="800">
-</p>
-
-Screenshots of one session in a NixOS test VM, taken by the
-`session-readme-demo` VM test as it runs the commands below. The hidden
-session's desktop looks like the decoy's on purpose: it is the same installed
-system, started again on top of the hidden volume.
-[docs/media/README.md](docs/media/README.md) names the run.
+<!-- docs/media/demo.gif goes here once one run of the session-readme-demo VM
+test on KVM has made its frames (docs/media/README.md). -->
 
 The window, `nails gui`, is in the tree but not in a release yet:
 

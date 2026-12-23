@@ -5,7 +5,7 @@ mockup.
 
 | File | What it is | Made by |
 |---|---|---|
-| `demo.gif` | Seven screenshots of one session in a NixOS test VM, shown in turn | the `session-readme-demo` VM test, then `ffmpeg` |
+| `demo.gif` | Not made yet. Seven screenshots of one session in a NixOS test VM, shown in turn | the `session-readme-demo` VM test, then `ffmpeg` |
 | `window.png` | Three pages of the window side by side | the window's golden-image test, then ImageMagick |
 
 ## `demo.gif`
@@ -20,8 +20,9 @@ hidden root after `activate`, `place` hidden in `status`, the power-off after
 set up off screen, and `activate` runs with `--overlay-only`, which leaves out
 the hidden NixOS build to keep the run short.
 
-Run it and keep the screenshots (it needs KVM; on a host without, QEMU falls
-back to emulation, which is slow but works):
+Run it and keep the screenshots. It needs KVM: under QEMU's emulation the
+graphical VM is so slow that `systemctl show` of every loaded unit overruns
+the 30 seconds the `switch-units` check gives it, and activation refuses.
 
 ```bash
 nix build -L .#legacyPackages.x86_64-linux.e2e.session-readme-demo.driver -o demo-driver
