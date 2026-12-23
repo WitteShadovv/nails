@@ -42,7 +42,8 @@ The [README](README.md#requirements) has the full platform matrix. The support t
 `nails-kexec` is a second way into a hidden session. It starts the hidden system with kexec, a jump
 straight into a new kernel, instead of a soft-reboot. It is in no release and makes no safety
 claim. See [docs/kexec-preview.md](docs/kexec-preview.md) for how it works and what it does not
-cover, and [docs/kexec-setup.md](docs/kexec-setup.md) for the setup on each distribution.
+cover, [docs/kexec-install.md](docs/kexec-install.md) for the install steps on each distribution,
+and [docs/kexec-refusals.md](docs/kexec-refusals.md) for what it refuses and what to do.
 
 | Decoy | How the hidden system is made |
 |---|---|
@@ -70,7 +71,8 @@ check in CI runs the release binary to confirm that it refuses `nails gui`. On t
 system it will not open yet, because no desktop has passed the test that it leaves nothing on
 disk, in the journal or on D-Bus. In a hidden session it opens. In a session the kexec entry
 started it has four pages of its own (status, End Session, Emergency and Removable Media), and it
-has no menu entry there yet.
+has no menu entry there yet. [docs/gui.md](docs/gui.md) describes its main page on the decoy and
+its kexec pages.
 
 ## Now
 
@@ -83,8 +85,11 @@ Work in progress for the coming release.
   artifacts and keep its output explicit about what was and was not checked, without implying
   broader guarantees than the threat model supports.
 - **The kexec entry.** Keep testing the preview on every distribution it clones, and on real
-  hardware, before any release carries it.
-- **Tighter public documentation.** Keep the top-level docs aligned with the shipped surface and
+  hardware, before any release carries it. Its tests in this repository run in virtual machines;
+  no result from real hardware is published here yet.
+- **Tighter public documentation.** The [FAQ](docs/faq.md), the page on
+  [trying NAILS in a virtual machine](docs/try-it.md) and the guides to the kexec entry and the
+  window are on `next`. Keep them and the top-level docs aligned with the shipped surface and
   supported workflow, remove stale guidance, and make the limits of the tool clear to an external
   reader.
 
