@@ -56,7 +56,7 @@ use nails_teardown::noatime::with_noatime;
 use nails_teardown::whole_root::tools::{self, TOOL_BUDGET};
 use rustix::fs::{Mode, OFlags, ResolveFlags};
 use rustix::io::Errno;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::ffi::OsStr;
 use std::io::{self, Read};
 use std::os::fd::{AsFd, OwnedFd};
@@ -553,6 +553,48 @@ fn table(
     }
 }
 
+/// The open files of every task of the process in `dir` (`/proc/<pid>`),
+/// each once; `None` when the process ended. Fd tables are per task: once
+/// the leader ended, `dir/fd` lists nothing while a thread still holds its
+/// files, and a thread that unshared its table holds files the leader's
+/// list lacks.
+fn task_fds(dir: &Path) -> Result<Option<Vec<Fd>>, Refusal> {
+    let tasks = match std::fs::read_dir(dir.join("task")) {
+        Err(e) if gone(&e) => return Ok(None),
+        tasks => tasks.map_err(unreadable(dir.join("task").display()))?,
+    };
+    let mut seen = HashSet::new();
+    let mut fds = Vec::new();
+    for task in tasks {
+        let task = task.map_err(unreadable(dir.join("task").display()))?.path();
+        let entries = match std::fs::read_dir(task.join("fd")) {
+            Err(e) if gone(&e) => continue,
+            // An ended task released its files when it exited, and the
+            // kernel shows its fd list to root alone, if at all.
+            Err(_) if ended(&task).map_err(unreadable(task.display()))? != Some(false) => continue,
+            entries => entries.map_err(unreadable(task.join("fd").display()))?,
+        };
+        for entry in entries {
+            let entry = entry.map_err(unreadable(task.join("fd").display()))?;
+            let target = match std::fs::read_link(entry.path()) {
+                Err(e) if gone(&e) => continue,
+                link => link.map_err(unreadable(entry.path().display()))?,
+            };
+            let target = target.as_os_str().to_string_lossy().into_owned();
+            let info_path = task.join("fdinfo").join(entry.file_name());
+            let info = match std::fs::read_to_string(&info_path) {
+                Err(e) if gone(&e) => continue,
+                text => text.map_err(unreadable(info_path.display()))?,
+            };
+            let (flags, mnt_id, marks) = fdinfo(&info);
+            if seen.insert((entry.file_name(), target.clone(), info)) {
+                fds.push(Fd { target, flags, mnt_id, marks });
+            }
+        }
+    }
+    Ok(Some(fds))
+}
+
 /// A process from `proc` (`/proc`), `None` when it ended while read; with
 /// its mount table when `wanted` says so of what it holds.
 fn process(
@@ -580,26 +622,7 @@ fn process(
         .filter(|w| !w.is_empty())
         .map(|w| String::from_utf8_lossy(w).into_owned())
         .collect();
-    let entries = match std::fs::read_dir(dir.join("fd")) {
-        Err(e) if gone(&e) => return Ok(None),
-        entries => entries.map_err(unreadable(dir.join("fd").display()))?,
-    };
-    let mut fds = Vec::new();
-    for entry in entries {
-        let entry = entry.map_err(unreadable(dir.join("fd").display()))?;
-        let target = match std::fs::read_link(entry.path()) {
-            Err(e) if gone(&e) => continue,
-            link => link.map_err(unreadable(entry.path().display()))?,
-        };
-        let target = target.as_os_str().to_string_lossy().into_owned();
-        let info_path = dir.join("fdinfo").join(entry.file_name());
-        let info = match std::fs::read_to_string(&info_path) {
-            Err(e) if gone(&e) => continue,
-            text => text.map_err(unreadable(info_path.display()))?,
-        };
-        let (flags, mnt_id, marks) = fdinfo(&info);
-        fds.push(Fd { target, flags, mnt_id, marks });
-    }
+    let Some(fds) = task_fds(&dir)? else { return Ok(None) };
     let mut process = Process { pid, name, cmdline, fds, mounts: BTreeMap::new() };
     if wanted(&process) {
         match table(&dir, mountinfo::read_mountinfo_at)? {
