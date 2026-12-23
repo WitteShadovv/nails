@@ -28,6 +28,14 @@ assets repository that ``nix/distro-tests/mirrors.nix`` names (the archinstall
 image). The link check probes the asset it pins there, and ``repin`` moves it
 to the newest build, which the release's ``<family>-latest.json`` manifest
 names.
+
+A ``desktop`` entry (``"role": "desktop"``) pins a desktop test image
+(nix/distro-tests/desktop) the same way: a mirror source, never enabled,
+which keeps the build from the prune of the test-images workflow. It is no
+row of the distribution table: images.nix leaves it out, so no smoke test,
+probe or gate boots it. An image of 2 GiB or more is published in parts,
+which its ``parts`` lists in order; the link check probes each part, and
+``cat`` of the parts is the file ``sha256`` names.
 """
 
 from __future__ import annotations
@@ -166,10 +174,39 @@ _FIELD_TYPES: dict[str, type] = {
 }
 
 
+#: The roles an entry can have besides a distribution's (no ``role``).
+KNOWN_ROLES = frozenset({"desktop"})
+#: The keys of a desktop entry: a pin, nothing a smoke test reads.
+_DESKTOP_KEYS = frozenset({"role", "enabled", "upstreamUntil", "source"})
+
+
+def _desktop_problems(name: str, entry: Mapping) -> list[str]:
+    """A desktop entry: a staged mirror pin of the family it is named after."""
+    out: list[str] = []
+    extra = sorted(set(entry) - _DESKTOP_KEYS)
+    if extra:
+        out.append(f"{name}: a desktop entry has no {', '.join(extra)}")
+    if entry.get("enabled") is not False:
+        out.append(f"{name}: a desktop entry must have enabled false")
+    if entry.get("upstreamUntil", None) is not None or "upstreamUntil" not in entry:
+        out.append(f"{name}: a desktop entry must have upstreamUntil null")
+    source = entry.get("source")
+    if not isinstance(source, Mapping) or source.get("kind") != "mirror":
+        return [*out, f"{name}: a desktop entry needs a mirror source"]
+    if source.get("family") != name:
+        out.append(f"{name}: a desktop entry's family must be its name")
+    out.extend(_mirror_problems(name, entry, source, parts_allowed=True))
+    return out
+
+
 def _problems_for_entry(name: str, entry: object) -> list[str]:
     out: list[str] = []
     if not isinstance(entry, Mapping):
         return [f"{name}: entry must be an object"]
+    if "role" in entry:
+        if entry["role"] not in KNOWN_ROLES:
+            return [f"{name}: unknown role {entry['role']!r}"]
+        return _desktop_problems(name, entry)
     for key, kind in _FIELD_TYPES.items():
         if key not in entry:
             out.append(f"{name}: missing {key!r}")
@@ -276,7 +313,7 @@ def _source_problems(name: str, entry: Mapping, source: object) -> list[str]:
             if not source.get(field):
                 out.append(f"{name}: an upstream source needs {field!r}")
     elif kind == "mirror":
-        out.extend(_mirror_problems(name, entry, source))
+        out.extend(_mirror_problems(name, entry, source, parts_allowed=False))
     enabled = bool(entry.get("enabled"))
     if enabled and kind == "pending":
         out.append(f"{name}: a pending source cannot be enabled")
@@ -294,8 +331,15 @@ def _is_asset_name(asset: object) -> bool:
     )
 
 
-def _mirror_problems(name: str, entry: Mapping, source: Mapping) -> list[str]:
-    """A mirror pin names its family's asset and that asset's hash, or neither."""
+def _mirror_problems(
+    name: str, entry: Mapping, source: Mapping, *, parts_allowed: bool
+) -> list[str]:
+    """A mirror pin names its family's asset and that asset's hash, or neither.
+
+    Only a desktop entry may name ``parts``, since only the distribution rows
+    are fetched by Nix, whose fetch takes one file: the asset's parts in
+    order, ``<asset>.part00`` and on, at least two.
+    """
     out: list[str] = []
     family = source.get("family")
     if not isinstance(family, str) or not family:
@@ -311,7 +355,24 @@ def _mirror_problems(name: str, entry: Mapping, source: Mapping) -> list[str]:
         out.append(f"{name}: a mirror sha256 must be an SRI hash (sha256-...)")
     if entry.get("enabled") and asset is None:
         out.append(f"{name}: a mirror source cannot be enabled before it is pinned")
+    if "parts" in source:
+        out.extend(_parts_problems(name, source, parts_allowed=parts_allowed))
     return out
+
+
+def _parts_problems(name: str, source: Mapping, *, parts_allowed: bool) -> list[str]:
+    if not parts_allowed:
+        return [f"{name}: only a desktop entry's mirror source can have parts"]
+    asset, parts = source.get("asset"), source["parts"]
+    if asset is None:
+        return [f"{name}: a mirror source names parts only with its asset"]
+    expected = [f"{asset}.part{index:02d}" for index in range(len(parts))]
+    if not isinstance(parts, list) or len(parts) < 2 or parts != expected:
+        return [
+            f"{name}: parts must list {asset}.part00, .part01 and on in order,"
+            " at least two"
+        ]
+    return []
 
 
 def validate(table: Mapping[str, object]) -> list[str]:
@@ -495,10 +556,10 @@ def link_check(
                         f"{label}: upstream pin lapses {until}"
                         f" (within {LEAD_DAYS} days or past); repin it"
                     )
-        url: str | None = None
+        urls: list[str] = []
         if not offline and kind in ("upstream", "nix-vm-test"):
             try:
-                url = _pinned_url(source, resolve)
+                urls = [_pinned_url(source, resolve)]
             except LinkError as error:
                 done.append("its pin unreadable")
                 report.failures.append(f"{label}: {error}")
@@ -509,8 +570,8 @@ def link_check(
                 done.append("its mirror unreadable")
                 report.failures.append(f"{label}: {error}")
             else:
-                url, why = _mirror_url(source, mirror)
-                if url is None:
+                urls, why = _mirror_urls(source, mirror)
+                if not urls:
                     no_probe[name] = why
             family = str(source.get("family"))
             if family in inputs:
@@ -530,7 +591,7 @@ def link_check(
                     # line still says why its asset was not probed.
                     if name in no_probe:
                         done.append(no_probe.pop(name))
-        if url is not None:
+        for url in urls:
             done.append(f"probed {url}")
             if not url_ok(url):
                 report.failures.append(f"{label}: image URL is unreachable: {url}")
@@ -568,14 +629,17 @@ def builder_urls(path: Path) -> list[str]:
     return [iso, f"{core}/core.db"]
 
 
-def _mirror_url(source: Mapping, mirror: Mirror) -> tuple[str | None, str]:
-    """The URL a mirror source pins, or None and why there is none to probe."""
+def _mirror_urls(source: Mapping, mirror: Mirror) -> tuple[list[str], str]:
+    """The URLs a mirror source pins (its asset, or each of its parts), or
+    none and why there is none to probe."""
     if not mirror.configured():
-        return None, "the mirror is not configured yet"
+        return [], "the mirror is not configured yet"
     asset = source.get("asset")
     if asset is None:
-        return None, "no asset pinned yet"
-    return mirror.url_for(str(source.get("family")), str(asset)), ""
+        return [], "no asset pinned yet"
+    family = str(source.get("family"))
+    files = source.get("parts") or [asset]
+    return [mirror.url_for(family, str(file)) for file in files], ""
 
 
 # --- repin --------------------------------------------------------------------
@@ -654,7 +718,8 @@ def resolve_mirror(family: str, mirror: Mirror, fetch: Fetcher) -> dict[str, str
 
     The test-images workflow uploads each build under a name of its own and
     then replaces ``<family>-latest.json`` with that build's manifest, which
-    names the asset and its SHA-256 in the SRI form.
+    names the asset and its SHA-256 in the SRI form, and the parts of an
+    image published in parts (``parts``, null for one published whole).
     """
     if not mirror.configured():
         raise RepinError("the mirror is not configured yet (mirrors.nix base)")
@@ -668,7 +733,15 @@ def resolve_mirror(family: str, mirror: Mirror, fetch: Fetcher) -> dict[str, str
         raise RepinError(f"{url} names no asset of {family}: {asset!r}")
     if not isinstance(sha256, str) or not sha256.startswith("sha256-"):
         raise RepinError(f"{url} names no SRI sha256 for {asset}")
-    return {"asset": asset, "sha256": sha256}
+    listed = manifest.get("parts") or []
+    try:
+        parts = [part["name"] for part in listed]
+    except (KeyError, TypeError):
+        raise RepinError(f"{url} lists parts without names") from None
+    pin = {"asset": asset, "parts": parts}
+    if parts and _parts_problems(family, pin, parts_allowed=True):
+        raise RepinError(f"{url} lists parts that are not {asset}.part00 and on")
+    return {"asset": asset, "sha256": sha256, "parts": parts or None}
 
 
 def repin_entry(entry: dict, fetch: Fetcher, mirror: Mirror | None = None) -> bool:
@@ -688,6 +761,9 @@ def repin_entry(entry: dict, fetch: Fetcher, mirror: Mirror | None = None) -> bo
         resolved = resolver(str(source.get("release", "")), fetch)
     changed = any(source.get(key) != value for key, value in resolved.items())
     source.update(resolved)
+    # A build published whole carries no parts key at all.
+    if "parts" in source and source["parts"] is None:
+        del source["parts"]
     if source.get("kind") != "mirror":
         source["kind"] = "upstream"
     return changed

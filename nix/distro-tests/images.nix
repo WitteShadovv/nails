@@ -79,11 +79,20 @@
 #   { kind = "pending"; }                     declared but not pinned yet (a
 #                                             pre-release distro, or an image the
 #                                             hosting does not produce yet).
+#
+# An entry with `role = "desktop"` is no row of this table: it pins a desktop
+# test image (./desktop) in the assets repository, a mirror source whose
+# `parts` list the files of an image published in parts, so that the prune of
+# the test-images workflow keeps the build. It is left out here, so no smoke
+# test, probe or gate boots it; ci/distro_images.py checks its shape and
+# probes its files.
 { pkgs }:
 let
   inherit (pkgs) lib;
 
-  table = lib.importJSON ./images.json;
+  table = lib.filterAttrs (_: entry: (entry.role or null) != "desktop") (
+    lib.importJSON ./images.json
+  );
 
   knownOsIds = [
     "debian"
