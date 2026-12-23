@@ -59,10 +59,7 @@ use crate::{NailsError, Result};
 pub mod supervision;
 
 /// Transient systemd unit name for the sleep guard.
-///
-/// Neutral for the same reason as the runtime-copy names: it shows up in
-/// `systemctl` and the journal.
-pub const SLEEP_GUARD_UNIT_NAME: &str = "overlay-runtime-power";
+pub use nails_base::session_units::SLEEP_GUARD_UNIT_NAME;
 
 /// logind D-Bus service, object and interface.
 const LOGIND_DESTINATION: &str = "org.freedesktop.login1";

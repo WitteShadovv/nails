@@ -387,7 +387,7 @@ fn encode_devnode_name(value: &str) -> String {
 /// systemd's path escaping (`systemd-escape --path`), byte for byte, and the
 /// unit name PID 1 makes from it, a long one shortened with a hash as PID 1
 /// shortens it: one namer for the teardown's wait and the session policy.
-pub use nails_teardown::whole_root::unit_name::{escape_path, unit_name};
+pub use nails_sys::unit_name::{escape_path, unit_name};
 
 #[cfg(test)]
 #[path = "fstab_tests.rs"]
