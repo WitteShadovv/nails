@@ -60,8 +60,13 @@ let
           "operator"
           "root"
         ])
-        (import ../../nails-kexec/src/init-jobs.nix (import ../../nails-kexec/src/init-check.nix own)
-        .jobsList)
+        # The settings init writes with the network mode off.
+        (import ../../nails-kexec/src/init-jobs.nix
+          (import ../../nails-kexec/src/init-check.nix own { network = "none"; }).jobsList
+        )
+        # As init-flake.nix: the network mode's module, with the mode off.
+        ../../nails-kexec/src/tor-module.nix
+        { nails.network = "none"; }
       ];
     }).config.system.build.toplevel;
   cache = pkgs.mkBinaryCache { rootPaths = [ expected ]; };
