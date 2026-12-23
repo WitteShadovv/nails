@@ -65,6 +65,11 @@ REGISTER = REPO / "docs" / "claims.toml"
 SCANNED_DOCS = (
     "docs/threat-model.md",
     "docs/kexec-preview.md",
+    "docs/switch/threat-model.md",
+    "docs/switch/residue-catalog.md",
+    "docs/switch/decoy-requirements.md",
+    "docs/switch/migration.md",
+    "docs/switch/operator-guide.md",
     "docs/security-validation.md",
     "SECURITY.md",
     "README.md",
