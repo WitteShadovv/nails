@@ -166,6 +166,7 @@ impl Power for Off {
         self.0.lock().expect("the acts").push("power-off");
         io::Error::other("fake")
     }
+    fn clear_alarm(&self) {}
 }
 
 /// The guard powers off for [`End::PowerOff`] alone, and sends its unload

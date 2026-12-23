@@ -3,10 +3,18 @@
 
 //! The two ends a session asks for. `deactivate` asks systemd for the
 //! orderly power-off. `emergency` powers off at once ([`panic_off`]): it
-//! starts `sync()` on a thread of its own, waits for it at most
-//! [`SYNC_WAIT`], then calls `reboot(RB_POWER_OFF)`, with no prompt, no
-//! record and no systemctl. A sync stuck on a dead mount never holds the
-//! power-off back, since nobody joins its thread.
+//! starts `sync()` and the wake alarm's clear ([`clear_alarm_in`]) on a
+//! thread each, waits for both at most [`SYNC_WAIT`] in all, then calls
+//! `reboot(RB_POWER_OFF)`, with no prompt, no record and no systemctl. A
+//! sync stuck on a dead mount, or a clock that does not answer, never holds
+//! the power-off back, since nobody joins their threads. The chord, the lid
+//! and every error of the listener end the same way (`crate::endings`).
+//!
+//! The clear is nails-init's power-off hook's: in a session, where
+//! nails-init keeps the RTC wake alarm the entry found in
+//! [`KEPT_ALARM`], an alarm that differs from it was set in the session and
+//! is cleared, so the machine does not start by itself later. Outside a
+//! session there is no kept alarm and nothing is cleared.
 //!
 //! The entry powers off the same way when it stops with the volume's keys
 //! in this computer's memory ([`off_first`], [`off_then_unload`]): the
@@ -23,11 +31,23 @@
 
 use nails_sys::tools::{self, Outcome, TOOL_BUDGET};
 use std::io;
+use std::path::Path;
 use std::sync::mpsc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-/// How long the power-off waits for the sync.
+/// How long the power-off waits for the sync and the alarm's clear.
 pub const SYNC_WAIT: Duration = Duration::from_secs(1);
+
+/// The RTC's wake alarm, below the root (nails-init's `hook::WAKEALARM`).
+pub const WAKEALARM: &str = "sys/class/rtc/rtc0/wakealarm";
+
+/// The alarm the entry found, which nails-init keeps in the session's
+/// tmpfs `/run` (nails-init's `hook::KEPT_ALARM`).
+pub const KEPT_ALARM: &str = "run/nails-wakealarm";
+
+/// The kernel log's line when [`clear_alarm_in`] cleared an alarm, which
+/// the distribution cells read on the serial console.
+pub const ALARM_CLEARED: &str = "quick ending: wake alarm cleared";
 
 /// The machine's two acts, a seam for the tests: they never sync or power
 /// off for real.
@@ -36,6 +56,9 @@ pub trait Power {
     fn sync(&self);
     /// `reboot(RB_POWER_OFF)`: only its error returns.
     fn power_off(&self) -> io::Error;
+    /// Clear a wake alarm the session set ([`clear_alarm_in`]), which may
+    /// never return; what it finds never stops the power-off.
+    fn clear_alarm(&self);
 }
 
 /// The running kernel.
@@ -53,24 +76,50 @@ impl Power for Real {
             Err(e) => e.into(),
         }
     }
+
+    fn clear_alarm(&self) {
+        clear_alarm_in(Path::new("/"));
+    }
 }
 
-/// Sync for at most [`SYNC_WAIT`], then power off: the power-off's error,
-/// if it returns at all.
-pub fn panic_off<P: Power + Clone + Send + 'static>(power: &P) -> io::Error {
-    let (done, synced) = mpsc::channel();
-    let job = power.clone();
-    let started = std::thread::Builder::new().spawn(move || {
-        job.sync();
-        // The power-off may have stopped waiting already.
-        match done.send(()) {
+/// Clear the wake alarm below `root` when it differs from the one kept in
+/// [`KEPT_ALARM`], and say so in the kernel's log, which alone reaches a
+/// console this late. No kept alarm (no session, or no RTC) clears nothing,
+/// and every error is let go: the power-off goes on whatever this finds.
+pub fn clear_alarm_in(root: &Path) {
+    let (alarm, kept) = (root.join(WAKEALARM), root.join(KEPT_ALARM));
+    if let (Ok(now), Ok(kept)) = (std::fs::read(&alarm), std::fs::read(kept))
+        && now != kept
+        && std::fs::write(&alarm, "0").is_ok()
+    {
+        match std::fs::write(root.join("dev/kmsg"), format!("<5>{ALARM_CLEARED}\n")) {
             Ok(()) | Err(_) => {}
         }
-    });
-    if started.is_ok() {
-        // Synced, or the wait is over: power off either way.
-        match synced.recv_timeout(SYNC_WAIT) {
-            Ok(()) | Err(_) => {}
+    }
+}
+
+/// Sync and clear a wake alarm the session set, each on a thread of its own,
+/// for at most [`SYNC_WAIT`] in all, then power off: the power-off's error,
+/// if it returns at all.
+pub fn panic_off<P: Power + Clone + Send + 'static>(power: &P) -> io::Error {
+    let (done, finished) = mpsc::channel();
+    let mut started = 0;
+    for act in [P::clear_alarm as fn(&P), P::sync] {
+        let (job, done) = (power.clone(), done.clone());
+        let spawned = std::thread::Builder::new().spawn(move || {
+            act(&job);
+            // The power-off may have stopped waiting already.
+            match done.send(()) {
+                Ok(()) | Err(_) => {}
+            }
+        });
+        started += usize::from(spawned.is_ok());
+    }
+    // Both done, or the wait is over: power off either way.
+    let deadline = Instant::now() + SYNC_WAIT;
+    for _ in 0..started {
+        if finished.recv_timeout(deadline.saturating_duration_since(Instant::now())).is_err() {
+            break;
         }
     }
     power.power_off()
