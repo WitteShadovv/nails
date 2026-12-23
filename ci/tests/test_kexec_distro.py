@@ -78,7 +78,9 @@ class ProbeTest(unittest.TestCase):
         decoy = {"hostkey": "k", "release": "7.0.0-44-generic"}
         plain = kexec_distro.wants(kexec_distro.DISTROS["kexec-clone-d13"], decoy)
         # Every clone boots with lockdown=integrity.
-        self.assertEqual(plain, {"hostkey": "k", "lockdown": "integrity"})
+        self.assertEqual(
+            plain, {"hostkey": "k", "lockdown": "integrity", "endings": "active"}
+        )
         arch = kexec_distro.wants(kexec_distro.DISTROS["kexec-clone-arch"], decoy)
         self.assertEqual(arch, plain)
         ubuntu = kexec_distro.wants(kexec_distro.DISTROS["kexec-clone-u2604"], decoy)
@@ -87,6 +89,7 @@ class ProbeTest(unittest.TestCase):
             {
                 "hostkey": "k",
                 "lockdown": "integrity",
+                "endings": "active",
                 "apparmor": "Y",
                 "network": "yes",
             },
@@ -106,6 +109,7 @@ class ProbeTest(unittest.TestCase):
         self.assertIn("power-profiles-daemon", str(spec["packages"]))
         good = [*GOOD, "PROBE unmasked=", "PROBE untmpfs=", "PROBE kept-alarm=yes"]
         good += ["PROBE alarm-set=yes", "PROBE hostkey=k", "PROBE lockdown=integrity"]
+        good += ["PROBE endings=active"]
         found = kexec_distro.probe_results(good)
         self.assertEqual(kexec_distro.verdict(found, want), [])
         bad = [*good, "PROBE unmasked=power-profiles-daemon.service,"]
@@ -127,6 +131,100 @@ class ProbeTest(unittest.TestCase):
         self.assertTrue(kexec_distro.alarm_wrong(["PROBE end"]))
         self.assertTrue(kexec_distro.alarm_wrong([cleared, "PROBE end"]))
         self.assertTrue(kexec_distro.alarm_wrong([]))
+
+    def test_every_clone_wants_the_listener_running(self) -> None:
+        decoy = {"hostkey": "k", "release": "6.12.0"}
+        for name, spec in kexec_distro.DISTROS.items():
+            self.assertEqual(kexec_distro.wants(spec, decoy)["endings"], "active", name)
+        self.assertIn("systemctl is-active nails-endings.service", kexec_distro.PROBE)
+        lines = [*GOOD, "PROBE endings=inactive"]
+        wrong = kexec_distro.verdict(
+            kexec_distro.probe_results(lines), {"endings": "active"}
+        )
+        self.assertEqual(wrong, ["endings=['inactive'] (want active)"])
+
+    def test_the_ending_cells_want_their_ending(self) -> None:
+        decoy = {"hostkey": "k", "release": "6.12.0"}
+        chord = kexec_distro.wants(kexec_distro.DISTROS["kexec-clone-d13-chord"], decoy)
+        self.assertEqual(
+            {k: chord[k] for k in ("ending-alarm", "keyboard", "ready-ending")},
+            {"ending-alarm": "yes", "keyboard": "yes", "ready-ending": ""},
+        )
+        lid_spec = kexec_distro.DISTROS["kexec-clone-f44-plasma-lid"]
+        self.assertEqual(lid_spec["desktop"], "fedora-44-kde")
+        lid = kexec_distro.wants(lid_spec, decoy)
+        self.assertEqual(lid["lid-lock"], "yes")
+        self.assertNotIn("lid-lock", chord)
+        self.assertNotIn(
+            "ending-alarm",
+            kexec_distro.wants(kexec_distro.DISTROS["kexec-clone-d13"], decoy),
+        )
+        # The lid closes from its open start, a few seconds on.
+        self.assertIn("emit(0)\nwhile not os.path.exists", kexec_distro.LID)
+        self.assertIn("touch /run/cell-lid-close", kexec_distro.PROBE)
+
+    def test_an_ending_must_be_the_listeners_power_off(self) -> None:
+        cleared = kexec_distro.KEXEC_ALARM_CLEARED
+        good = [
+            "PROBE end",
+            "PROBE ready-ending",
+            f"[ 9.1] {cleared}",
+            "[ 9.2] reboot: Power down",
+        ]
+        self.assertEqual(kexec_distro.ending_wrong(good, 100.0, 104.0), [])
+        self.assertTrue(kexec_distro.ending_wrong(good, None, None))
+        self.assertTrue(kexec_distro.ending_wrong(["PROBE end"], 100.0, 104.0))
+        late = kexec_distro.ending_wrong(
+            good, 100.0, 100.0 + kexec_distro.ENDING_WITHIN + 1
+        )
+        self.assertTrue(any("after the ending was ready" in w for w in late), late)
+        self.assertTrue(kexec_distro.ending_wrong(good, 100.0, None))
+        missed = [*good[:2], "PROBE ending-missed", *good[2:]]
+        self.assertTrue(
+            any(
+                "fallback" in w for w in kexec_distro.ending_wrong(missed, 100.0, 104.0)
+            )
+        )
+        orderly = [
+            *good[:2],
+            "[ 9.0] systemd-shutdown[1]: Syncing filesystems",
+            *good[2:],
+        ]
+        self.assertTrue(
+            any(
+                "orderly" in w for w in kexec_distro.ending_wrong(orderly, 100.0, 104.0)
+            )
+        )
+        uncleared = [good[0], good[1], good[3]]
+        self.assertTrue(
+            any(
+                "wake alarm" in w
+                for w in kexec_distro.ending_wrong(uncleared, 100.0, 104.0)
+            )
+        )
+        # The hook's own line is no proof of the listener's clear.
+        hook = [good[0], good[1], kexec_distro.ALARM_CLEARED, good[3]]
+        self.assertTrue(kexec_distro.ending_wrong(hook, 100.0, 104.0))
+
+    def test_a_desktop_image_comes_in_its_parts_or_whole(self) -> None:
+        parts = {
+            "asset": "x.qcow2",
+            "sha256Hex": "ab",
+            "parts": [
+                {"name": "x.qcow2.part00", "sha256Hex": "01"},
+                {"name": "x.qcow2.part01", "sha256Hex": "02"},
+            ],
+        }
+        base = f"{kexec_distro.TEST_IMAGES}/images-fedora-44-kde"
+        self.assertEqual(
+            kexec_distro.desktop_files(parts, "fedora-44-kde"),
+            [(f"{base}/x.qcow2.part00", "01"), (f"{base}/x.qcow2.part01", "02")],
+        )
+        whole = {"asset": "x.qcow2", "sha256Hex": "ab"}
+        self.assertEqual(
+            kexec_distro.desktop_files(whole, "fedora-44-kde"),
+            [(f"{base}/x.qcow2", "ab")],
+        )
 
     def test_a_refusal_cell_wants_its_refusal_and_a_failed_activate(self) -> None:
         good = (

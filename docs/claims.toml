@@ -1013,10 +1013,34 @@ note = "States a limit of the check command: a pass does not guarantee activate 
 [[claim]]
 id = "kx5-listener-fails-closed"
 doc = "docs/kexec-preview.md"
-anchor = "fails closed: any error but a device that went away powers off, and so does any end of the unit"
+anchor = "and so does any end of the unit, a failure, a `kill` or a `systemctl stop` alike"
 kind = "kexec-cell"
 proof = ["kexec-fence-e17", "kexec-fence-e18"]
-note = "Cells e17/e18 kill and systemctl-stop nails-endings.service and expect a power-off within 6 s; the error path is unit-tested in nails-kexec/src/endings_tests.rs (listen_powers_off_on_an_error, only_a_device_that_went_away_is_no_error)."
+note = "Cells e17/e18 kill and systemctl-stop nails-endings.service and expect a power-off within 6 s; the device errors are claim kx5-listener-device-errors."
+
+[[claim]]
+id = "kx5-listener-device-errors"
+doc = "docs/kexec-preview.md"
+anchor = "It fails closed: an error of a keyboard or a lid it"
+kind = "rust-test"
+proof = ["nails-kexec/src/endings_tests.rs::a_keyboard_or_a_lid_that_cannot_be_read_powers_off", "nails-kexec/src/endings_tests.rs::a_read_error_of_an_open_device_powers_off", "nails-kexec/src/endings_tests.rs::a_device_that_cannot_be_read_and_ends_nothing_is_left_out", "nails-kexec/src/endings_tests.rs::a_device_gone_before_its_sysfs_entry_is_read_is_no_error", "nails-kexec/src/endings_tests.rs::a_node_whose_open_says_it_went_is_no_error", "nails-kexec/src/endings_tests.rs::an_open_device_that_reads_its_end_is_gone", "nails-kexec/src/endings_tests.rs::listen_powers_off_on_an_error"]
+note = "The real Devices and listen: at the open, stand-in nodes (regular files, whose ioctls fail) with a stand-in sysfs, where a keyboard's or a lid's bitmap, or no sysfs entry, powers off, a device with neither is left out, and a node gone or a socket (ENXIO) is no error; at the read, stand-in open fds, where a directory (EISDIR) powers off and /dev/null (EOF) is a device gone. No test makes a real evdev device fail."
+
+[[claim]]
+id = "kx5-endings-on-clones"
+doc = "docs/kexec-preview.md"
+anchor = "session's system, on NixOS and on a cloned system alike"
+kind = "kexec-cell"
+proof = ["kexec-clone-d13-chord", "kexec-clone-f44-plasma-lid"]
+note = "Every clone cell's probe asks systemctl is-active nails-endings.service; the two ending cells power off by the chord over QMP and by a uinput lid with logind's lid lock held (PowerDevil's, or taken as root). nails-init/src/posture_tests.rs pins the unit the posture writes."
+
+[[claim]]
+id = "kx5-endings-clear-the-alarm"
+doc = "docs/kexec-preview.md"
+anchor = "clears a wake alarm set in the session, so the computer does not start by"
+kind = "rust-test"
+proof = ["nails-kexec/src/power_tests.rs::the_power_off_clears_the_wake_alarm_first", "nails-kexec/src/power_tests.rs::a_clear_that_never_returns_holds_the_power_off_back_a_second_at_most", "nails-kexec/src/power_tests.rs::only_an_alarm_the_session_set_is_cleared"]
+note = "The two ending cells also set an alarm and want nails-kexec's cleared line on the serial console after the ending."
 
 [[claim]]
 id = "kx-unfence-refusals"
