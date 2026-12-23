@@ -10,7 +10,10 @@
 #           and under a fifth of the screen, so it cannot cover the login
 #           dialog; a second boot logs in by itself, and its desktop and
 #           then its lock screen are mostly teal
-#   Plasma  the desktop (autologin) and the lock screen are mostly teal
+#   Plasma  the desktop (autologin) and the lock screen are mostly teal,
+#           and the locker shows the shell's lock screen, not its fallback
+#
+# Each lock screen is read once logind reports the session locked.
 #
 # A pixel counts as teal when green and blue both exceed red by 15 and stay
 # within 20 of each other: both stripes of the pattern pass, and so do they
@@ -134,6 +137,15 @@ in
         return teal, share
 
 
+    def wait_locked(machine):
+        """Waits until logind reports alice's session locked (the shell's shield is up)."""
+        machine.wait_until_succeeds(
+            "for s in $(loginctl list-sessions --no-legend | awk '$3 == \"alice\" {print $1}'); do"
+            " loginctl show-session $s -p LockedHint --value; done | grep -qx yes",
+            timeout=120,
+        )
+
+
     def wait_for_teal(machine, name, at_least):
         def mostly_teal(_last):
             return teal_share(machine, name)[1] >= at_least
@@ -170,6 +182,7 @@ in
 
     with subtest("GNOME: the lock screen"):
         gnome.succeed("loginctl lock-sessions")
+        wait_locked(gnome)
         wait_for_teal(gnome, "gnome-lock", 0.6)
         gnome.shutdown()
 
@@ -181,8 +194,11 @@ in
 
     with subtest("Plasma: the lock screen"):
         plasma.succeed("loginctl lock-sessions")
-        plasma.wait_until_succeeds("pgrep kscreenlocker_g", timeout=120)
+        wait_locked(plasma)
         wait_for_teal(plasma, "plasma-lock", 0.6)
+        # The shell's own lock screen, not the plain one the locker falls
+        # back to when it cannot load it.
+        plasma.fail("journalctl -b | grep -q 'falling back to built-in locker'")
         plasma.shutdown()
   '';
 }
