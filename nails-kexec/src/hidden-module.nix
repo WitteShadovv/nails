@@ -196,8 +196,16 @@ let
   # KDE Plasma: system-wide files in etc/xdg with KDE's Kiosk lock `[$i]`, so
   # a user's own file cannot change these groups: the accent colour; the
   # desktop held locked (no widget unlock, no "Configure Desktop and
-  # Wallpaper"); the lock screen's image.
+  # Wallpaper"); the lock screen's image; and a script that startplasma
+  # sources before it starts the shell, which adds the update script's data
+  # dir to XDG_DATA_DIRS (below).
   plasma = pkgs.linkFarm "plasma-marker" [
+    {
+      name = "etc/xdg/plasma-workspace/env/nails-marker.sh";
+      path = pkgs.writeText "nails-marker.sh" ''
+        export XDG_DATA_DIRS="''${XDG_DATA_DIRS:+$XDG_DATA_DIRS:}${plasmaUpdate}/share"
+      '';
+    }
     {
       name = "etc/xdg/kdeglobals";
       path = pkgs.writeText "kdeglobals" ''
@@ -224,8 +232,8 @@ let
   ];
   # Plasma runs every update script in a `plasma/shells/<shell>/contents/updates`
   # of any XDG data dir once per user, at the first start too: this one sets
-  # the image on every desktop. It lies in a data dir of its own, on
-  # XDG_DATA_DIRS: in the system path it would make the shell's directory a
+  # the image on every desktop. It lies in a data dir of its own, last on the
+  # shell's XDG_DATA_DIRS: in the system path it would make the shell's directory a
   # merged one, whose files lead out of it, and the screen locker then refuses
   # the shell's lock screen as a path traversal and falls back to its plain
   # built-in one (seen in the screendump test).
@@ -379,8 +387,6 @@ in
     environment = lib.mkIf config.services.desktopManager.plasma6.enable {
       systemPackages = [ plasma ];
       pathsToLink = [ "/etc/xdg" ];
-      # Last, so the shell's own package is found first.
-      sessionVariables.XDG_DATA_DIRS = lib.mkAfter [ "${plasmaUpdate}/share" ];
     };
   };
 }

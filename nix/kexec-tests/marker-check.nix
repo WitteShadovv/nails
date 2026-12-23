@@ -3,7 +3,7 @@
 # logo are set to the marker and every one of those keys is locked; the
 # colour follows the option; with dconf off the module sets no profile. With
 # Plasma 6 on, the system holds the Plasma files, and only then; the update
-# script lies on XDG_DATA_DIRS, not in the system path.
+# script does not lie in the system path.
 { pkgs }:
 let
   inherit (pkgs) lib;
@@ -30,9 +30,6 @@ let
   hasPlasma =
     config:
     lib.any (p: (p.name or "") == "plasma-marker") config.environment.systemPackages
-    && lib.any (d: lib.hasSuffix "-plasma-marker-update/share" d) (
-      lib.toList config.environment.sessionVariables.XDG_DATA_DIRS or [ ]
-    )
     # The update script outside the system path keeps the shell's directory
     # whole, so the screen locker loads its lock screen.
     && !(builtins.elem "/share/plasma" config.environment.pathsToLink);
