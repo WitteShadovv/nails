@@ -11,8 +11,15 @@ name: CodeQL
 # and procedural macros. Test code stays in the scan, and an alert never fails
 # a run.
 #
-# The ruleset of main requires CodeQL results before a pull request merges,
-# so pull requests into main are never filtered by path.
+# A docs-only pull request into next skips the analysis: the changes job asks
+# ci/changes.py (--docs-only, the docs filter of ci.yml) whether every changed
+# path is documentation, which none of the three languages reads. It is the
+# only event that skips. Pull requests into main, pushes to main and next,
+# merge groups, the schedule and manual runs always analyze everything, and
+# so does a pull request whose classification fails or has no known base. The
+# ruleset of next requires CodeQL results before a pull request merges; code
+# scanning takes the analysis of next for a docs-only pull request, whose
+# code is that of next (docs/ci.md, Code scanning of docs-only pull requests).
 #
 # This file replaces CodeQL's default setup, which ran from the repository
 # settings without a file to review. Both cannot run together: while the
@@ -46,8 +53,35 @@ defaults:
     shell: bash
 
 jobs:
+  # Only for a pull request into next. The merge commit's first parent is next.
+  changes:
+    name: changes
+    if: github.event_name == 'pull_request' && github.base_ref == 'next'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      docs-only: ${{ steps.classify.outputs.docs-only }}
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The merge commit and both of its parents.
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Classify the change
+        id: classify
+        run: python3 -m ci.changes --base HEAD^1 --docs-only >> "$GITHUB_OUTPUT"
+
+  # Runs unless changes said docs-only: a skipped, failed or cancelled changes
+  # job sets no output, so the analysis runs (fail open toward scanning).
   analyze:
     name: Analyze (${{ matrix.language }})
+    needs: [changes]
+    if: ${{ !cancelled() && needs.changes.outputs.docs-only != 'true' }}
     runs-on: ubuntu-26.04
     timeout-minutes: 30
     permissions:

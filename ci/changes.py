@@ -11,10 +11,14 @@ shared Rust cache warm, and a skipped job could never close the CI red issue.
 An unknown base revision counts as a change to everything, and so does a
 change to ci.yml or to this file, since either can alter any job.
 
-Usage: python3 -m ci.changes [--base REV]
+Usage: python3 -m ci.changes [--base REV] [--docs-only]
 
 Prints one ``name=true|false`` line per filter, the format of
-``$GITHUB_OUTPUT``, and explains the decision on stderr.
+``$GITHUB_OUTPUT``, and explains the decision on stderr. With --docs-only it
+prints the single line ``docs-only=true|false`` instead: true when at least
+one path changed and every changed path matches the docs filter. codeql.yml
+skips its analysis of a pull request into next on that line, so the docs
+filter is the one definition of a docs-only change for both workflows.
 """
 
 from __future__ import annotations
@@ -119,6 +123,16 @@ def select(paths: Iterable[str]) -> dict[str, bool]:
     }
 
 
+def docs_only(paths: Iterable[str]) -> bool:
+    """True when ``paths`` is not empty and the docs filter matches every path.
+
+    A path that no filter matches (LICENSE, say) is not docs, so a change to it
+    is no docs-only change.
+    """
+    paths = list(paths)
+    return bool(paths) and all(FILTERS["docs"].search(path) for path in paths)
+
+
 def changed_paths(base: str, repo: Path | None = None) -> list[str] | None:
     """Paths that differ between ``base`` and HEAD; None when ``base`` is unknown."""
     known = subprocess.run(
@@ -150,7 +164,27 @@ def main(argv: Sequence[str] | None = None) -> int:
         "--base",
         help="revision to compare HEAD with; without it every filter is true",
     )
+    parser.add_argument(
+        "--docs-only",
+        action="store_true",
+        help="print only docs-only=true|false; false without a known base",
+    )
     args = parser.parse_args(argv)
+
+    if args.docs_only:
+        paths = None if args.base is None else changed_paths(args.base)
+        if paths is None:
+            print("No known base revision: not a docs-only change.", file=sys.stderr)
+            value = False
+        else:
+            value = docs_only(paths)
+            kind = "docs only" if value else "not docs only"
+            print(
+                f"{len(paths)} path(s) changed since {args.base}: {kind}.",
+                file=sys.stderr,
+            )
+        print(f"docs-only={str(value).lower()}")
+        return 0
 
     if args.base is None:
         print("No base revision: every job runs.", file=sys.stderr)
