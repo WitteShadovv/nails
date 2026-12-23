@@ -307,14 +307,21 @@ fn a_home_that_is_a_link_or_a_keyring_reached_through_one_refuses() {
 /// A fake `/proc` entry for `pid`, with `fds` as (number, link, fdinfo).
 fn fake_process(proc: &Path, pid: u32, comm: &str, fds: &[(u32, &str, &str)], mountinfo: &str) {
     let dir = proc.join(pid.to_string());
-    std::fs::create_dir_all(dir.join("fd")).unwrap();
-    std::fs::create_dir_all(dir.join("fdinfo")).unwrap();
+    std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("comm"), format!("{comm}\n")).unwrap();
     std::fs::write(dir.join("cmdline"), format!("{comm}\0-A\0-\0")).unwrap();
     std::fs::write(dir.join("mountinfo"), mountinfo).unwrap();
+    fake_task_fds(&dir, &pid.to_string(), fds);
+}
+
+/// The fd table of task `tid` of the fake process in `dir`.
+fn fake_task_fds(dir: &Path, tid: &str, fds: &[(u32, &str, &str)]) {
+    let task = dir.join("task").join(tid);
+    std::fs::create_dir_all(task.join("fd")).unwrap();
+    std::fs::create_dir_all(task.join("fdinfo")).unwrap();
     for (n, link, info) in fds {
-        symlink(link, dir.join("fd").join(n.to_string())).unwrap();
-        std::fs::write(dir.join("fdinfo").join(n.to_string()), info).unwrap();
+        symlink(link, task.join("fd").join(n.to_string())).unwrap();
+        std::fs::write(task.join("fdinfo").join(n.to_string()), info).unwrap();
     }
 }
 
@@ -352,8 +359,119 @@ fn a_process_that_ended_while_read_is_left_out_and_an_unreadable_one_refuses() {
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("comm"), "x\n").unwrap();
     std::fs::write(dir.join("cmdline"), "x\0").unwrap();
-    std::fs::write(dir.join("fd"), "not a directory").unwrap();
+    std::fs::create_dir_all(dir.join("task/71")).unwrap();
+    std::fs::write(dir.join("task/71/stat"), "71 (x) S 1 0").unwrap();
+    std::fs::write(dir.join("task/71/fd"), "not a directory").unwrap();
     assert_eq!(processes(proc.path(), &Inputs::default()).unwrap_err().id, "unreadable");
+}
+
+/// Red team 12-23: fd tables are per task. A leader that ended lists no fd
+/// while a thread of it still holds a watch inside the volume.
+#[test]
+fn every_tasks_files_are_read_each_once() {
+    let proc = tempfile::tempdir().unwrap();
+    let mountinfo = "22 1 253:3 / /mnt rw,relatime shared:1 - ext4 /dev/dm-3 rw\n";
+    let mark = "pos:\t0\nflags:\t02000000\nmnt_id:\t22\ninotify wd:1 ino:7 sdev:fd00003 mask:1 ignored_mask:0\n";
+    let held =
+        [(3, "anon_inode:inotify", mark), (4, "/mnt/a", "pos:\t0\nflags:\t02\nmnt_id:\t22\n")];
+    fake_process(proc.path(), 40, "indexer", &[], mountinfo);
+    let dir = proc.path().join("40");
+    fake_task_fds(&dir, "41", &held);
+    fake_task_fds(&dir, "42", &held);
+    let found = processes(proc.path(), &Inputs::default()).unwrap();
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].fds.len(), 2, "a table two threads share counts once: {:?}", found[0].fds);
+    assert_eq!(found[0].mounts.get(&22), Some(&("ext4".to_owned(), VOLUME)));
+    assert_eq!(ids(&judge_marks(&found, TARGET)), ["watch-mark"]);
+    // A zombie task whose list cannot be read holds nothing; a running one refuses.
+    std::fs::create_dir_all(dir.join("task/43")).unwrap();
+    std::fs::write(dir.join("task/43/stat"), "43 (indexer) Z 1 0").unwrap();
+    std::fs::write(dir.join("task/43/fd"), "not a directory").unwrap();
+    assert_eq!(processes(proc.path(), &Inputs::default()).unwrap()[0].fds.len(), 2);
+    std::fs::write(dir.join("task/43/stat"), "43 (indexer) S 1 0").unwrap();
+    let refused = processes(proc.path(), &Inputs::default()).unwrap_err();
+    assert_eq!(refused.id, "unreadable");
+    assert!(refused.text.contains("task/43/fd"), "{}", refused.text);
+}
+
+extern "C" fn hold_forever(_: *mut libc::c_void) -> *mut libc::c_void {
+    loop {
+        // SAFETY: pause only waits for a signal.
+        unsafe { libc::pause() };
+    }
+}
+
+/// The same through the real `/proc`: a child whose leader ended
+/// (the `exit` system call of its own thread alone, as `pthread_exit` ends
+/// it) while its thread holds an inotify watch.
+#[test]
+fn a_thread_of_an_ended_leader_is_judged_through_the_real_proc() {
+    let watched = tempfile::tempdir().unwrap();
+    let path = std::ffi::CString::new(watched.path().as_os_str().as_encoded_bytes()).unwrap();
+    // SAFETY: the child makes only raw system calls and pthread calls, never
+    // returns into the test harness, and ends by the exit of its thread or _exit.
+    let pid = unsafe { libc::fork() };
+    assert!(pid >= 0, "fork: {}", io::Error::last_os_error());
+    if pid == 0 {
+        // SAFETY: as above; every failure ends the child at once.
+        unsafe {
+            let fd = libc::inotify_init1(libc::IN_CLOEXEC);
+            if fd < 0 || libc::inotify_add_watch(fd, path.as_ptr(), libc::IN_ACCESS) < 0 {
+                libc::_exit(1);
+            }
+            let mut thread: libc::pthread_t = 0;
+            let made = libc::pthread_create(
+                &mut thread,
+                std::ptr::null(),
+                hold_forever,
+                std::ptr::null_mut(),
+            );
+            if made != 0 {
+                libc::_exit(1);
+            }
+            // The raw exit ends this thread only and runs no destructor of
+            // the test harness copied into the child.
+            libc::syscall(libc::SYS_exit, 0);
+            libc::_exit(1);
+        }
+    }
+    let pid = pid as u32;
+    let stat = format!("/proc/{pid}/stat");
+    let mut zombie = false;
+    for _ in 0..500 {
+        let state = std::fs::read_to_string(&stat).unwrap_or_default();
+        zombie = state.rsplit_once(')').is_some_and(|(_, rest)| rest.trim_start().starts_with('Z'));
+        if zombie {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    let leader = std::fs::read_dir(format!("/proc/{pid}/fd")).map(Iterator::count);
+    let found = process(Path::new("/proc"), pid, |_| false);
+    let tasks: Vec<String> = std::fs::read_dir(format!("/proc/{pid}/task"))
+        .map(|tasks| {
+            let look = |task: std::fs::DirEntry| {
+                let stat = std::fs::read_to_string(task.path().join("stat")).unwrap_or_default();
+                let fds = std::fs::read_dir(task.path().join("fd")).map(Iterator::count);
+                let state = stat.rsplit_once(')').map(|(_, rest)| rest.get(1..2).unwrap_or("?"));
+                format!("{:?} {state:?} {fds:?}", task.file_name())
+            };
+            tasks.filter_map(Result::ok).map(look).collect()
+        })
+        .unwrap_or_default();
+    // SAFETY: the child is ours; kill and reap it before any assertion.
+    unsafe {
+        libc::kill(pid as i32, libc::SIGKILL);
+        libc::waitpid(pid as i32, std::ptr::null_mut(), 0);
+    }
+    assert!(zombie, "the child's leader never ended");
+    // Root reads an empty list, anyone else none at all.
+    let listed = leader.unwrap_or(0);
+    assert_eq!(listed, 0, "the ended leader lists its own fds: the test proves nothing");
+    let found = found.expect("readable").expect("the process runs on");
+    let ino = std::os::unix::fs::MetadataExt::ino(&std::fs::metadata(watched.path()).unwrap());
+    let marked = found.fds.iter().flat_map(|fd| &fd.marks).any(|m| m.ino == Some(ino));
+    assert!(marked, "the thread's watch was not read: {:?}, tasks {tasks:?}", found.fds);
 }
 
 #[test]
