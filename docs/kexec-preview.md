@@ -351,7 +351,8 @@ hook's) are root's with mode 0755, whatever the umask and whoever owned a
 `/usr/local` copied with `--with`, and so are the three files. A directory above
 them, the volume's top included, that is not root's or that its group or others
 may write refuses (`init-install`) before they are written: its owner could
-replace what root runs at the next `activate`. Like `init`, the clone refuses
+replace what root runs at the next `activate`. A link on that way refuses the
+same way unless it leads to a directory right beside it (as `sbin -> bin`). Like `init`, the clone refuses
 (`init-link-taken`) before it copies anything when `/nails` on the volume is
 anything but its link. At every
 entry `activate` carries the system's clock convention into the copy: whether the

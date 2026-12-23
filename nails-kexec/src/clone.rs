@@ -1087,6 +1087,11 @@ fn install_as(
     }
     above.sort();
     above.dedup();
+    // A link on the way leads only to a directory beside it, whose owner
+    // the checks below then see (init-install).
+    for rel in above.iter().map(String::as_str).chain(ours).filter(|rel| !rel.is_empty()) {
+        copy.plain_way(rel).map_err(&write)?;
+    }
     for rel in above.iter().filter(|rel| !ours.contains(&rel.as_str())) {
         let stat =
             rustix::fs::fstat(copy.dir(rel).map_err(&write)?).map_err(|e| write(e.into()))?;

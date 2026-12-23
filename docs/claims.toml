@@ -227,6 +227,13 @@ kind = "rust-test"
 proof = ["nails-kexec/src/clone_tests.rs::install_makes_its_way_the_owners_and_refuses_one_others_may_change"]
 
 [[claim]]
+id = "kx-clone-install-way-links"
+doc = "docs/kexec-preview.md"
+anchor = "A link on that way refuses the same way unless it leads to a directory right beside it (as `sbin -> bin`)."
+kind = "rust-test"
+proof = ["nails-kexec/src/clone_tests.rs::a_link_on_the_programs_way_passes_only_to_a_directory_beside_it"]
+
+[[claim]]
 id = "kx-clone-link-taken"
 doc = "docs/kexec-preview.md"
 anchor = "Like `init`, the clone refuses (`init-link-taken`) before it copies anything when `/nails` on the volume is anything but its link."

@@ -71,6 +71,42 @@ impl InRoot {
         self.at(&done, OFlags::RDONLY | OFlags::DIRECTORY)
     }
 
+    /// Refuse unless the directory `rel` is no link, is missing, or is a link
+    /// to a directory right beside it (Fedora's `sbin -> bin`). Any other
+    /// link leads past the owner checks of the directories on the way, and
+    /// the system follows an absolute one out of the copy at `activate`.
+    pub fn plain_way(&self, rel: &str) -> io::Result<()> {
+        use rustix::fs::{AtFlags, FileType, Mode, OFlags, ResolveFlags};
+        let (parent, name) = rel.rsplit_once('/').unwrap_or(("", rel));
+        let dir = match self.at(parent, OFlags::PATH | OFlags::DIRECTORY) {
+            Ok(dir) => dir,
+            // Made by `dir` later, with nothing below it.
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+            Err(e) => return Err(e),
+        };
+        match rustix::fs::statat(&dir, name, AtFlags::SYMLINK_NOFOLLOW) {
+            Ok(stat) if FileType::from_raw_mode(stat.st_mode) != FileType::Symlink => {
+                return Ok(());
+            }
+            Ok(_) => {}
+            Err(rustix::io::Errno::NOENT) => return Ok(()),
+            Err(e) => return Err(e.into()),
+        }
+        let away = || {
+            io::Error::other(format!("{rel} in the copy is a link that leads out of its directory"))
+        };
+        let how = ResolveFlags::BENEATH | ResolveFlags::NO_MAGICLINKS | ResolveFlags::NO_XDEV;
+        let flags = OFlags::PATH | OFlags::DIRECTORY | OFlags::CLOEXEC;
+        let target =
+            rustix::fs::openat2(&dir, name, flags, Mode::empty(), how).map_err(|_| away())?;
+        let up = rustix::fs::openat(&target, "..", flags, Mode::empty())?;
+        let (up, dir) = (rustix::fs::fstat(&up)?, rustix::fs::fstat(&dir)?);
+        if (up.st_dev, up.st_ino) != (dir.st_dev, dir.st_ino) {
+            return Err(away());
+        }
+        Ok(())
+    }
+
     /// Whether `rel` is there (its links followed inside the copy).
     pub fn exists(&self, rel: &str) -> io::Result<bool> {
         match self.at(rel, rustix::fs::OFlags::PATH) {
