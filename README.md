@@ -19,8 +19,8 @@
 **NAILS runs a hidden session on an ordinary Linux computer and keeps what
 that session writes off the computer's own disk.**
 
-You use your normal installed system (the *decoy*). When you need privacy, you
-unlock a separate encrypted volume and start NAILS. The computer restarts its
+You use your normal installed system (the *decoy*). For work that should
+leave no trace on that disk, you unlock a separate encrypted volume and start NAILS. The computer restarts its
 programs into a *hidden session* that writes only to that volume. When you are
 done, the computer powers off, and the next power-on starts the plain decoy
 again.
@@ -83,7 +83,7 @@ needs. See [docs/gui.md](docs/gui.md).
    starts a fresh userspace inside the overlay. You log in again.
 4. **You work in the hidden session.** Files, logs, shell history and package
    builds land on the hidden volume. For the whole session the write fence
-   keeps the decoy's disks read-only in the kernel
+   keeps every disk the decoy had mounted read-only in the kernel
    ([the write fence](docs/threat-model.md#the-write-fence)).
 5. **You run `nails deactivate`** (or `nails emergency`). The machine powers
    off. The kernel that ran the session ends with it. The next power-on boots
@@ -102,8 +102,9 @@ costs.
 
 NAILS is alpha. The latest release is 0.2.0, an earlier design for NixOS that
 these docs do not describe ([its docs](https://github.com/WitteShadovv/nails/tree/v0.2.0)).
-The whole-root session above is in pre-releases (0.3.0-rc.3 is the newest)
-and is the code on `next` that 0.4.0 will ship. The window and the kexec entry
+The whole-root session above is the code on `next` that 0.4.0 is planned to
+ship. Its newest pre-release, 0.3.0-rc.3, lacks much of what these docs
+describe, such as the power-off at the end of every session. The window and the kexec entry
 below are not in any release.
 
 There are two ways into a hidden session:
