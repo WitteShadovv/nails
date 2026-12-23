@@ -8,6 +8,10 @@ contains it, and it makes no safety claim: what NAILS claims is in the
 It is built with `nix build .#nails-kexec` (and `.#nails-init`, the program it
 boots). [docs/architecture.md](architecture.md) shows where the crates sit.
 
+The install steps per distribution are in [kexec-install.md](kexec-install.md),
+and what a stock install must change, with every identifier the program prints
+and what to do, in [kexec-refusals.md](kexec-refusals.md).
+
 ## Setting up a volume
 
 `nails-kexec init <flake directory>#<configuration>` installs the system of a
