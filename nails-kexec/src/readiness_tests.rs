@@ -78,6 +78,13 @@ fn every_refusal_the_report_can_give_has_a_remedy_of_its_own() {
 }
 
 #[test]
+fn a_drive_that_cannot_be_asked_is_not_told_to_accept_an_event_log() {
+    assert!(!remedy("drive").contains("event log"), "{}", remedy("drive"));
+    assert!(remedy("drive").contains("did not answer"), "{}", remedy("drive"));
+    assert!(remedy("drive-log").contains("event log"), "{}", remedy("drive-log"));
+}
+
+#[test]
 fn a_refusal_carries_its_id_text_and_remedy() {
     let mut report = Report::default();
     report.refused(&Refusal::new("crash-kernel", "a crash kernel is loaded"));
