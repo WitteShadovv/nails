@@ -1115,7 +1115,7 @@ fn a_linked_lock_file_is_not_followed() {
 fn the_password_is_asked_for_on_standard_input() {
     let output = crate::tests_child::child("clone::tests::child_asks", "s3cret\nrest\n");
     let stdout = String::from_utf8_lossy(&output.stdout);
-    assert!(stdout.contains("asked: Ok(()) s3cret\n"), "{output:?}");
+    assert!(stdout.contains("asked: Ok(()) the fixture's password: true\n"), "{output:?}");
     assert!(String::from_utf8_lossy(&output.stderr).contains("the prompt: "), "{output:?}");
 }
 
@@ -1125,6 +1125,9 @@ fn child_asks() {
     if crate::tests_child::is_child() {
         let mut clear = Box::new(Clear::new());
         let asked = ask("the prompt: ", &mut clear);
-        println!("asked: {asked:?} {}", String::from_utf8_lossy(clear.bytes()));
+        // Only whether the bytes read are the fixture's: a password is never
+        // printed, not even a test's.
+        let same = clear.bytes() == b"s3cret";
+        println!("asked: {asked:?} the fixture's password: {same}");
     }
 }
