@@ -500,23 +500,55 @@ fn a_clean_system_passes_check_at() {
     assert!(marks_at(&places, TARGET).unwrap().is_empty());
 }
 
+/// A fake `/proc/<pid>` in `proc` whose leader and tasks have the states
+/// given (`(tid, state)`, the leader's own tid first).
+fn fake_tasks(proc: &Path, pid: &str, tasks: &[(&str, &str)]) -> PathBuf {
+    let dir = proc.join(pid);
+    std::fs::create_dir_all(dir.join("task")).expect("mkdir");
+    for (n, (tid, state)) in tasks.iter().enumerate() {
+        let stat = format!("{tid} (a) b) {state} 0 0");
+        if n == 0 {
+            std::fs::write(dir.join("stat"), &stat).expect("write");
+        }
+        let task = dir.join("task").join(tid);
+        std::fs::create_dir(&task).expect("mkdir");
+        std::fs::write(task.join("stat"), stat).expect("write");
+    }
+    dir
+}
+
 #[test]
-fn a_mount_table_that_fails_with_einval_is_gone_only_for_an_ending_process() {
+fn an_einval_mount_table_is_an_end_only_when_every_task_ended() {
     let proc = tempfile::tempdir().expect("a directory");
-    let einval = io::Error::from_raw_os_error(libc::EINVAL);
-    let stat = |pid: &str, text: &str| {
-        let dir = proc.path().join(pid);
-        std::fs::create_dir(&dir).expect("mkdir");
-        std::fs::write(dir.join("stat"), text).expect("write");
-        dir
+    let zombie = fake_tasks(proc.path(), "1", &[("1", "Z")]);
+    let dead = fake_tasks(proc.path(), "2", &[("2", "X"), ("20", "Z")]);
+    let running = fake_tasks(proc.path(), "3", &[("3", "S")]);
+    let left = fake_tasks(proc.path(), "4", &[("4", "Z"), ("40", "Z"), ("41", "S")]);
+    assert_eq!(ending(&zombie).expect("read"), Ending::Gone);
+    assert_eq!(ending(&dead).expect("read"), Ending::Gone);
+    assert_eq!(ending(&running).expect("read"), Ending::Live);
+    assert_eq!(ending(&left).expect("read"), Ending::Task(left.join("task/41")));
+    assert_eq!(ending(&proc.path().join("5")).expect("read"), Ending::Gone, "no stat: gone");
+}
+
+#[test]
+fn a_zombie_leader_with_a_running_thread_has_that_threads_mounts() {
+    let proc = tempfile::tempdir().expect("a directory");
+    let einval = || Err(io::Error::from_raw_os_error(libc::EINVAL));
+    let line = "36 1 8:1 / / rw - ext4 /dev/sda1 rw\n";
+    let left = fake_tasks(proc.path(), "4", &[("4", "Z"), ("41", "S")]);
+    let thread = left.join("task/41/mountinfo");
+    let read = |at: &Path| {
+        if at == thread { Ok(mountinfo::parse_mountinfo(line.as_bytes())) } else { einval() }
     };
-    let zombie = stat("1", "1 (a) b) Z 0 0");
-    let dead = stat("2", "2 (a) X 0 0");
-    let running = stat("3", "3 (a) Z) S 0 0");
-    assert!(mounts_gone(&einval, &zombie));
-    assert!(mounts_gone(&einval, &dead));
-    assert!(!mounts_gone(&einval, &running), "a running process' EINVAL is refused");
-    assert!(mounts_gone(&einval, &proc.path().join("4")), "no stat: the process is gone");
-    assert!(mounts_gone(&io::Error::from_raw_os_error(libc::ESRCH), &running));
-    assert!(!mounts_gone(&io::Error::from_raw_os_error(libc::EACCES), &zombie));
+    let entries = table(&left, read).expect("read").expect("the thread's table");
+    assert_eq!(entries.len(), 1);
+    let refused = table(&left, |_: &Path| einval()).expect_err("the thread's table fails too");
+    assert_eq!(refused.id, "unreadable");
+    assert!(refused.text.contains("task/41/mountinfo"), "{}", refused.text);
+    let running = fake_tasks(proc.path(), "3", &[("3", "S")]);
+    let refused = table(&running, |_: &Path| einval()).expect_err("a running leader");
+    assert!(refused.text.contains("3/mountinfo"), "{}", refused.text);
+    let ended = fake_tasks(proc.path(), "2", &[("2", "Z"), ("20", "X")]);
+    assert!(table(&ended, |_: &Path| einval()).expect("read").is_none());
 }
