@@ -263,7 +263,13 @@ fn inhibitor_strings_reveal_nothing() {
 #[test]
 fn warn_mode_is_a_noop_and_never_runs_the_callback() {
     let mut called = false;
-    run_guard(SleepPolicyMode::Warn, LidSwitch::Take, || {}, || called = true).unwrap();
+    run_guard(
+        SleepPolicyMode::Warn,
+        LidSwitch::Take,
+        || {},
+        || called = true,
+    )
+    .unwrap();
     assert!(!called, "warn mode must not run the teardown callback");
 }
 
@@ -454,7 +460,12 @@ fn a_refused_inhibitor_fails_both_guarding_modes() {
     .run(|| {
         let _bus = FakeSystemBus::start(|_| true);
 
-        let message = bus_error(run_guard(SleepPolicyMode::Block, LidSwitch::Take, || {}, || {}));
+        let message = bus_error(run_guard(
+            SleepPolicyMode::Block,
+            LidSwitch::Take,
+            || {},
+            || {},
+        ));
         assert!(
             message.starts_with("logind Inhibit (block) failed"),
             "{message}"
