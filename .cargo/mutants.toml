@@ -65,6 +65,10 @@ exclude_re = [
     # same flags.
     'nails-kexec/src/clone_inroot\.rs:\d+:\d+: replace \| with \^ in (InRoot::dir|InRoot::read|InRoot::write)$',
 
+    # clone's silenced removes `ECHO | ISIG`, two distinct bits, so `^` in
+    # place of the `|` removes the same modes.
+    'nails-kexec/src/clone\.rs:\d+:\d+: replace \| with \^ in silenced$',
+
     # nix_run's started waits with `EXITED | NOHANG | NOWAIT`, three distinct
     # bits, so `^` in place of either `|` passes the same options.
     'nails-kexec/src/nix_run\.rs:\d+:\d+: replace \| with \^ in started$',
