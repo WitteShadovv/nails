@@ -415,9 +415,9 @@ kernel did not start the lockdown module.
   (`clone-source`). Updates on the decoy later do not reach the copy; update
   it inside a session.
 - It asks for one new password, twice, for root and every normal account. The
-  decoy's passwords do not open the copy. It asks after the copy, so two
-  passwords that differ (`clone-password`) mean a new file system and a new
-  copy.
+  decoy's passwords do not open the copy, and a new one that opens an account
+  of the decoy is refused. It asks up to three times, after the copy, so three
+  refused answers (`clone-password`) mean a new file system and a new copy.
 - Home directories start empty but for `/etc/skel`. `/opt`, `/usr/local` and
   `/var/lib/sss` are copied only when you ask: `--with /opt`,
   `--with /usr/local`, `--with /var/lib/sss`.

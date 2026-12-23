@@ -321,7 +321,7 @@ detail. This is what the window tells you for each one:
 | `clone-busy` | The system is changing its own files, for example during an update. Let it finish, then install again. See the text. |
 | `clone-image-based` | This system is image-based (Silverblue, Kinoite, CoreOS or a bootc image), which the copy does not support. Use a system installed from packages. |
 | `clone-not-empty` | The volume already holds other files where the copy would go. See the text. |
-| `clone-password` | The password for the copy's accounts was not set. Install again and type the same password twice. |
+| `clone-password` | The password for the copy's accounts was not set. Install again with a password that opens no account of this computer, typed twice the same. |
 | `clone-source` | This system cannot be copied as it is. See the text. |
 | `close` | The volume could not be closed. Close every program that uses it, then mount it again and try again. |
 | `close-align` | The volume's range on the disk is not aligned as the entry needs. Recreate the volume with aligned offsets. |

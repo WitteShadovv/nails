@@ -5,7 +5,8 @@ use super::*;
 use crate::volume_files::Top;
 
 // mkpasswd (libxcrypt) of "decoy-pass".
-const YESCRYPT: &str = "$y$j9T$RUKAk59GJzIqv3KCLQGQa/$NaaU0pT01waSJjxRwLsJ92UyR0G.fDFm/xTnOPMSNM1";
+pub(crate) const YESCRYPT: &str =
+    "$y$j9T$RUKAk59GJzIqv3KCLQGQa/$NaaU0pT01waSJjxRwLsJ92UyR0G.fDFm/xTnOPMSNM1";
 const SHA512: &str = "$6$tU7z6MvpP6FzrY4J$HCVUFdecmKYqoCMV2H6u7HwYsZy.bS9NfV3Bui2TJZiWC0ryuwzZwA0C90xwc6iHYmLRsDTRwIKTj2SnRr3bq0";
 
 /// The test password named `name` in `tests/fixtures/passwords.txt`. Read at

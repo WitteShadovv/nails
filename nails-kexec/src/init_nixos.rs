@@ -53,6 +53,7 @@
 use crate::Refusal;
 use crate::activate::say;
 use crate::nix_run::{self, Ended, Stop};
+use crate::password::TRIES;
 use crate::settings::{self, Network};
 use crate::volume_files::{Top, store_etc};
 use nails_enter::kernel::PROFILE;
@@ -780,9 +781,6 @@ fn drive(disk: DevNum, root: &Path) -> Result<(), Refusal> {
         .map_err(|e| Refusal::new("unreadable", format!("cannot read the volume: {e}")))?;
     crate::activate::check_drive(&sys, disk, &std::fs::File::from(root)).map(drop)
 }
-
-/// How often a refused password is asked again.
-const TRIES: u32 = 3;
 
 /// Ask for each account's own password, refuse one that opens an account of
 /// the decoy's, and write each hash and the accounts' list into `volume`.

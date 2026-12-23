@@ -95,7 +95,7 @@ pub const REMEDIES: &[(&str, &str)] = &[
     ),
     (
         "clone-password",
-        "The password for the copy's accounts was not set. Install again and type the same password twice.",
+        "The password for the copy's accounts was not set. Install again with a password that opens no account of this computer, typed twice the same.",
     ),
     (
         "clone-source",

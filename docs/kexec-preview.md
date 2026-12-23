@@ -325,7 +325,8 @@ and the homes of root and the normal accounts are empty but for `/etc/skel`.
 
 Every password hash of the copy's `shadow` and `gshadow` and of their backups
 (`shadow-`, `gshadow-`) is removed and `security/opasswd` emptied, so no password
-of the system opens the copy. One new password, asked twice without echo
+of the system opens the copy. A new password that opens any account of the
+decoy's `/etc/shadow` is refused, as `init` refuses it on NixOS. One new password, asked twice without echo
 (Ctrl+C cancels), is set for root and every normal account with `chpasswd -c
 <method> --root` with the copy's `ENCRYPT_METHOD` from its `login.defs`
 (yescrypt, SHA-512 or SHA-256; anything else refuses). That is the copy's own
