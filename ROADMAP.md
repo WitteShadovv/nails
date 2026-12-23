@@ -10,7 +10,7 @@ what NAILS is, and its [Quick start](README.md#quick-start) walks through a firs
 > issue if the scenario you care about is not tracked.
 
 Each item says where it stands on the `next` branch, which collects the work for the coming 0.4.0
-release. "Preview" means it makes no safety claim and is not planned for 0.4.0. The
+release. "Preview" means it makes no safety claim and the release build leaves it out. The
 [threat model](docs/threat-model.md) describes the soft-reboot session only. The supported versions
 are listed in [SECURITY.md](SECURITY.md#supported-versions).
 
@@ -19,8 +19,10 @@ are listed in [SECURITY.md](SECURITY.md#supported-versions).
 ### The soft-reboot session (coming in 0.4.0)
 
 This is the tool the 0.4.0 release is built from: `nails activate` soft-reboots the decoy into one
-overlay over its whole root, with every change written to the hidden volume. The session never
-goes back to the decoy: it ends in a power-off, or a full reboot with `emergency --reboot`.
+overlay over its whole root. What the session writes through the decoy's mounted filesystems lands
+on the hidden volume. The few writes that go around them are listed under
+[residual channels](docs/threat-model.md#residual-channels). The session never goes back to the
+decoy: it ends in a power-off, or a full reboot with `emergency --reboot`.
 
 | Host | Status |
 |---|---|
@@ -28,7 +30,7 @@ goes back to the decoy: it ends in a power-off, or a full reboot with `emergency
 | Debian 13, Ubuntu 24.04 and 26.04 | Supported. The same session, with the hidden configuration kept on the hidden volume. On Ubuntu 26.04, chrony and CUPS fail in the hidden session. |
 | Fedora 44 and 45, Cloud edition | Provisional, with SELinux enforcing. The Workstation and KDE Plasma Desktop editions run with a warning that NAILS has not been tested on them. Other editions also warn, and a permissive SELinux warns. |
 | Later releases and some derivatives | Run with a warning that NAILS has not tested them. See the README matrix. |
-| Arch and its derivatives | Refused for now: its tests have not all passed yet. |
+| Arch and its derivatives | Refused until Arch's test gate has passed. |
 | ostree and image-based hosts, non-systemd hosts | Refused. |
 
 The [README](README.md#requirements) has the full platform matrix. The support table is
@@ -54,8 +56,9 @@ machines in CI. The harness's own README says it states no property of a release
 
 A network mode of the kexec entry, off unless you switch it on, for a NixOS system that
 `nails-kexec init` builds. With a cloned system, `activate` refuses it. It puts the desktop user's
-TCP traffic through a local tor behind Tails' packet filter and fails closed. It hides where you
-connect, not that you use Tor: your provider and the local network see Tor use and its times.
+TCP traffic through a local tor, behind packet filter rules taken from Tails, and fails closed. It
+hides where you connect, not that you use Tor: your provider and the local network see Tor use and
+its times.
 Ordinary name lookups do not work in it yet, and it has no bridges. The full list of limits is in
 [The Tor mode](docs/kexec-preview.md#the-tor-mode).
 
@@ -63,11 +66,11 @@ Ordinary name lookups do not work in it yet, and it has no bridges. The full lis
 
 A graphical window (`gui/nails-gui`) for check, activation, recovery, the end of a session,
 verification and setup. It is not in the release download: the release build leaves it out, and a
-release check confirms that the released binary refuses `nails gui`. On the normal (decoy) system
-it will not open yet, because no desktop has passed the test that it leaves nothing on disk, in
-the journal or on D-Bus. In a hidden session it opens. In a session the kexec entry started it has
-four pages of its own (status, End Session, Emergency and Removable Media), and it has no menu
-entry there yet.
+check in CI runs the release binary to confirm that it refuses `nails gui`. On the normal (decoy)
+system it will not open yet, because no desktop has passed the test that it leaves nothing on
+disk, in the journal or on D-Bus. In a hidden session it opens. In a session the kexec entry
+started it has four pages of its own (status, End Session, Emergency and Removable Media), and it
+has no menu entry there yet.
 
 ## Now
 
@@ -99,8 +102,9 @@ Planned once the current line is stable.
   (`nails-platform/src/platform/family.rs`).
 - **The window on the decoy.** The window opens on a decoy desktop only once that desktop has
   passed the test that it leaves no trace.
-- **Open items of the Tor mode.** Name lookups through the C library, and the items under
-  [What it does not do](docs/kexec-preview.md#what-it-does-not-do).
+- **Name lookups in the Tor mode.** Make lookups through the C library work. The mode's other
+  limits are listed under [What it does not do](docs/kexec-preview.md#what-it-does-not-do), and
+  this roadmap does not promise to lift them.
 - **aarch64 support.** The flake builds for x86-64 Linux only today. The goal is to build, test and
   release the binary for 64-bit ARM too, and exercise it in the VM tests.
 
