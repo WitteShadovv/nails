@@ -113,6 +113,8 @@ fn a_group_that_ignores_sigterm_gets_sigkill_after_the_grace() {
     assert_eq!(run_with(Command::new(nix), &stop, Duration::from_millis(300)), Ended::Stopped);
     let (set, grandchild) = thread.join().unwrap();
     assert!(set.elapsed() >= Duration::from_millis(300), "ended before the grace");
+    // The fake ends by itself after 20 s: well before that, SIGKILL ended it.
+    assert!(set.elapsed() < Duration::from_secs(10), "no SIGKILL after the grace");
     let left = !gone(grandchild);
     end(grandchild);
     assert!(!left, "the grandchild outlived SIGKILL");

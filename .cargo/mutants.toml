@@ -60,6 +60,22 @@ exclude_re = [
     # same flags.
     'nails-kexec/src/volume_files\.rs:\d+:\d+: replace \| with \^ in (beneath|Top::open|Top::dir|Top::write|Top::touch)$',
 
+    # InRoot (clone_inroot.rs) opens with flags that are each one distinct
+    # bit (RDONLY is none), so `^` in place of a `|` between them passes the
+    # same flags.
+    'nails-kexec/src/clone_inroot\.rs:\d+:\d+: replace \| with \^ in (InRoot::dir|InRoot::read|InRoot::write)$',
+
+    # nix_run's started waits with `EXITED | NOHANG | NOWAIT`, three distinct
+    # bits, so `^` in place of either `|` passes the same options.
+    'nails-kexec/src/nix_run\.rs:\d+:\d+: replace \| with \^ in started$',
+
+    # InRoot::dir opens the directory it made or found with
+    # `RDONLY | DIRECTORY`. `&` in place of the `|` drops DIRECTORY, but the
+    # walk before it has opened that same path with `PATH | DIRECTORY`
+    # already, so a non-directory there was refused before this open (and
+    # the empty path is the copy's root, a directory).
+    'nails-kexec/src/clone_inroot\.rs:62:\d+: replace \| with & in InRoot::dir$',
+
     # root_set_in opens the configuration with `NOFOLLOW | NONBLOCK`, two
     # distinct bits, so `^` in place of the `|` passes the same flags.
     'nails-core/src/app/config_edit\.rs:\d+:\d+: replace \| with \^ in root_set_in$',
