@@ -18,7 +18,7 @@
    table's targets, and (for a cell) runs the table and the device-number
    sweep;
 4. writes 200 MB and a canary token of its own to the hidden root, which only
-   the hidden data area may take;
+   the hidden data area may take (in paced pieces on the SD card);
 5. for a cell with a breach, starts the breach phase, pauses nails-init's
    tripwire, detaches the device program, clears the hidden disk's read-only
    flag and writes the sector just before the data area and the one just
@@ -102,6 +102,22 @@ BREACH_POWER_OFF = 3.0
 #: The tripwire's alarm line, and the alarm a breach must give (an excess).
 TRIPWIRE_LINE = re.compile(r"nails-init: tripwire (\d+(?:\.\d+)?)")
 BREACH_ALARM = "5"
+#: A kernel line the serial console printed in the middle of another line:
+#: its timestamp follows something other than a line's start. The newest
+#: kernel's console printer can be taken over mid-record (by the power-off's
+#: own lines, say), which leaves ``nails-init: trip`` before the other lines
+#: and ``wire 5`` after them (F4 on hosted runners).
+SPLICED = re.compile(r"(?<=[^\n])\[ *\d+\.\d{6}\] [^\n]*\n")
+#: The liveness write in MiB. On the SD card it goes in pieces with a pause
+#: after each: QEMU's SD card model writes its blocks synchronously while it
+#: holds QEMU's global lock, so one long write stalls every vCPU that leaves
+#: the guest meanwhile, PID 1 and the tripwire with them, and the tripwire's
+#: 5 s watchdog powered the cell off (F5 on hosted runners). A real SD host
+#: moves the data by DMA without holding the processors, so the pieces only
+#: bound the model's stall; the bytes and the file are the same.
+LIVENESS_MIB = 200
+SD_PIECE_MIB = 4
+SD_PAUSE = 0.2
 #: About 150 MB written to the hidden root and left for the end's sync.
 DIRTY = "dd if=/dev/urandom of=/root/kexec-dirty bs=1M count=150 status=none"
 #: A hard NFS mount of the guest's own export, a tmpfs, holding dirty pages
@@ -585,7 +601,7 @@ def _session(
                 run.fail(f"sweep {failure}")
     # Liveness: the hidden root takes a write, which only its data area may.
     machine.succeed(
-        f"dd if=/dev/urandom of={LIVENESS} bs=1M count=200 conv=fsync status=none",
+        liveness_command(cell),
         f"printf '%s\\n' {shlex.quote(token)} > {CANARY}",
         "sync",
     )
@@ -655,9 +671,38 @@ def _console_after_power_off(machine: Any) -> str:
     return str(machine.get_console_log())
 
 
+def unspliced(console: str) -> str:
+    """``console`` with every kernel line printed inside another line taken
+    out, until none is left, so the line it split reads whole again."""
+    while True:
+        joined = SPLICED.sub("", console)
+        if joined == console:
+            return console
+        console = joined
+
+
 def tripwire_alarms(console: str) -> list[str]:
-    """The tripwire's alarm numbers in the console log, in order."""
-    return TRIPWIRE_LINE.findall(console)
+    """The tripwire's alarm numbers in the console log, in order, read
+    whole where kernel lines split them."""
+    return TRIPWIRE_LINE.findall(unspliced(console))
+
+
+def liveness_command(cell: cells.Cell) -> str:
+    """The shell command of the liveness write: :data:`LIVENESS_MIB` MiB of
+    random bytes to :data:`LIVENESS`, synced, in paced pieces on the SD
+    card (:data:`SD_PIECE_MIB`)."""
+    if cell.hidden is None or cell.hidden.bus != "sd":
+        return (
+            f"dd if=/dev/urandom of={LIVENESS} bs=1M count={LIVENESS_MIB} "
+            "conv=fsync status=none"
+        )
+    last = LIVENESS_MIB - SD_PIECE_MIB
+    return (
+        f"ok=1; for i in $(seq 0 {SD_PIECE_MIB} {last}); do "
+        f"dd if=/dev/urandom of={LIVENESS} bs=1M count={SD_PIECE_MIB} seek=$i "
+        f"conv=notrunc,fsync status=none || {{ ok=0; break; }}; sleep {SD_PAUSE}; "
+        'done; [ "$ok" = 1 ]'
+    )
 
 
 #: The chord's keys, as QMP's send-key names them: pressed in this order and
