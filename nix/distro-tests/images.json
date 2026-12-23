@@ -151,5 +151,123 @@
       "asset": "arch-install-2026.11.01-20261125-45604987470.qcow2",
       "sha256": "sha256-3CGFbdliAbfexsaY8XRETYrubAVMfH4dfnWL9aUmwLI="
     }
+  },
+  "arch-gnome": {
+    "role": "desktop",
+    "enabled": false,
+    "upstreamUntil": null,
+    "source": {
+      "kind": "mirror",
+      "family": "arch-gnome",
+      "asset": "arch-gnome-2026-12-15-20261223-51345785426-1.qcow2",
+      "sha256": "sha256-8anbglx0/9XZq0PlPiUHqYzFcF3/OoWjHdpv7qqpEZw="
+    }
+  },
+  "debian-13-gnome": {
+    "role": "desktop",
+    "enabled": false,
+    "upstreamUntil": null,
+    "source": {
+      "kind": "mirror",
+      "family": "debian-13-gnome",
+      "asset": "debian-13-gnome-20261201T000000Z-20261223-51345785426-1.qcow2",
+      "sha256": "sha256-79LV3YGj7oSJv8q9pMfqzIc6H0Zmu+iBIsTDpHqtGUU="
+    }
+  },
+  "fedora-44-gnome": {
+    "role": "desktop",
+    "enabled": false,
+    "upstreamUntil": null,
+    "source": {
+      "kind": "mirror",
+      "family": "fedora-44-gnome",
+      "asset": "fedora-44-gnome-releases-44-20261223-51345785426-1.qcow2",
+      "sha256": "sha256-fNro1ITgLqpX9QfOvXUBDpbX+1lbeKeaAbwVQZ+rJSU=",
+      "parts": [
+        "fedora-44-gnome-releases-44-20261223-51345785426-1.qcow2.part00",
+        "fedora-44-gnome-releases-44-20261223-51345785426-1.qcow2.part01",
+        "fedora-44-gnome-releases-44-20261223-51345785426-1.qcow2.part02"
+      ]
+    }
+  },
+  "fedora-44-kde": {
+    "role": "desktop",
+    "enabled": false,
+    "upstreamUntil": null,
+    "source": {
+      "kind": "mirror",
+      "family": "fedora-44-kde",
+      "asset": "fedora-44-kde-releases-44-20261223-51345785426-1.qcow2",
+      "sha256": "sha256-nY0eAGP/1nbJa/JXy3K94TGZF0DhycjPKKLsocc3Klo=",
+      "parts": [
+        "fedora-44-kde-releases-44-20261223-51345785426-1.qcow2.part00",
+        "fedora-44-kde-releases-44-20261223-51345785426-1.qcow2.part01",
+        "fedora-44-kde-releases-44-20261223-51345785426-1.qcow2.part02",
+        "fedora-44-kde-releases-44-20261223-51345785426-1.qcow2.part03",
+        "fedora-44-kde-releases-44-20261223-51345785426-1.qcow2.part04"
+      ]
+    }
+  },
+  "fedora-45-gnome": {
+    "role": "desktop",
+    "enabled": false,
+    "upstreamUntil": null,
+    "source": {
+      "kind": "mirror",
+      "family": "fedora-45-gnome",
+      "asset": "fedora-45-gnome-releases-45-20261223-51345785426-1.qcow2",
+      "sha256": "sha256-MYsXBLDwMwRSY1oHfEO4ViK1PwpawqntOjfJjxIUr0A=",
+      "parts": [
+        "fedora-45-gnome-releases-45-20261223-51345785426-1.qcow2.part00",
+        "fedora-45-gnome-releases-45-20261223-51345785426-1.qcow2.part01",
+        "fedora-45-gnome-releases-45-20261223-51345785426-1.qcow2.part02"
+      ]
+    }
+  },
+  "nixos-gnome": {
+    "role": "desktop",
+    "enabled": false,
+    "upstreamUntil": null,
+    "source": {
+      "kind": "mirror",
+      "family": "nixos-gnome",
+      "asset": "nixos-gnome-nixpkgs-20261223-51345785426-1.qcow2",
+      "sha256": "sha256-vFcGnPPYHVFvEJ5FqvTnbKtn8/LRQ1U8KYmkRZNN1xk=",
+      "parts": [
+        "nixos-gnome-nixpkgs-20261223-51345785426-1.qcow2.part00",
+        "nixos-gnome-nixpkgs-20261223-51345785426-1.qcow2.part01",
+        "nixos-gnome-nixpkgs-20261223-51345785426-1.qcow2.part02"
+      ]
+    }
+  },
+  "ubuntu-24.04-gnome": {
+    "role": "desktop",
+    "enabled": false,
+    "upstreamUntil": null,
+    "source": {
+      "kind": "mirror",
+      "family": "ubuntu-24.04-gnome",
+      "asset": "ubuntu-24.04-gnome-20261215T000000Z-20261223-51345785426-1.qcow2",
+      "sha256": "sha256-j4rQbUQfEwlrpSTOtHzX428tQ2ygIHLMS/49KzhYXE0=",
+      "parts": [
+        "ubuntu-24.04-gnome-20261215T000000Z-20261223-51345785426-1.qcow2.part00",
+        "ubuntu-24.04-gnome-20261215T000000Z-20261223-51345785426-1.qcow2.part01"
+      ]
+    }
+  },
+  "ubuntu-26.04-gnome": {
+    "role": "desktop",
+    "enabled": false,
+    "upstreamUntil": null,
+    "source": {
+      "kind": "mirror",
+      "family": "ubuntu-26.04-gnome",
+      "asset": "ubuntu-26.04-gnome-20261215T000000Z-20261223-51345785426-1.qcow2",
+      "sha256": "sha256-TS+x/eICwyF++UmZwb5b6IyaVH59sles4OBKYqTAGt8=",
+      "parts": [
+        "ubuntu-26.04-gnome-20261215T000000Z-20261223-51345785426-1.qcow2.part00",
+        "ubuntu-26.04-gnome-20261215T000000Z-20261223-51345785426-1.qcow2.part01"
+      ]
+    }
   }
 }
