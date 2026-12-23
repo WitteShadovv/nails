@@ -55,8 +55,8 @@ it needs; the identifier is what it prints when one is missing.
 - **No hardware watchdog left running** (`hardware-watchdog`, `watchdog`):
   `RuntimeWatchdogSec=off` in systemd's settings, or the watchdog disabled in
   the firmware.
-- **No Intel VMD** in front of the volume's disk (`vmd`): turn VMD off in the
-  firmware.
+- **No Intel VMD** driving other disks while the volume's disk is not behind
+  it (`vmd`): turn VMD off in the firmware.
 - **No firmware event log in flash** (`firmware-log`). Machines whose firmware
   logs every boot to flash (coreboot's event log, Google's GSMI) are not
   supported. On Dell, HP, Lenovo and Chrome OS machines `activate` adds a note
@@ -447,9 +447,9 @@ sudo /mnt/data/nails-kexec activate
 
 `activate` checks again, lists the start settings it will not carry over and
 asks you to type `yes`. **The decoy then shuts down**: unsaved work in programs
-that do not close cleanly is lost. A refusal up to the final kernel load leaves
-the decoy running with the volume closed; from that load on, any failure powers
-the computer off.
+that do not close cleanly is lost. A refusal before the final kernel load leaves
+the decoy running, with the volume still open when it came before the close;
+from that load on, any failure powers the computer off.
 
 The first entry with a kernel and firmware is a trial: `activate` says so. If
 the screen stays dark, wait: the computer turns off by itself within about ten
