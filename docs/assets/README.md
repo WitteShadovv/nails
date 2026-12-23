@@ -11,7 +11,8 @@ text capture) except `logo.png`, so changes show up in a diff.
 | `banner-light.svg`, `banner-dark.svg` | The README banner, for light and dark backgrounds. The README picks one with `<picture>` and `prefers-color-scheme`. |
 | `logo.png` | The earlier raster version of the mark. The docs no longer use it. |
 
-The SVGs are hand-written; edit them directly.
+The SVGs are hand-written; edit them directly. A repository avatar, wordmarks
+and the social preview image are in [`docs/media/brand/`](../media/brand/README.md).
 
 ## Terminal screenshots
 
