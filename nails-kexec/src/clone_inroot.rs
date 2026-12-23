@@ -3,6 +3,15 @@
 use std::io;
 use std::path::{Path, PathBuf};
 
+/// Whose a file [`InRoot`] writes is: the old file's owner and mode where
+/// there was one, this process's, or a given owner.
+#[derive(Clone, Copy)]
+enum Owner {
+    Kept,
+    Mine,
+    Given(u32, u32),
+}
+
 /// The copy on the volume, for the writes after the copy: every path is
 /// resolved inside it (`RESOLVE_IN_ROOT`), so a link the copy holds, such
 /// as an absolute `/usr/local/sbin`, never leads a write onto the system
@@ -89,11 +98,27 @@ impl InRoot {
     /// `mode`, or with the old file's owner and mode where `keep` and it
     /// existed.
     pub fn write(&self, rel: &str, bytes: &[u8], mode: u32, keep: bool) -> io::Result<()> {
+        self.write_as(rel, bytes, mode, if keep { Owner::Kept } else { Owner::Mine })
+    }
+
+    /// [`write`](Self::write) with the owner `(uid, gid)` and `mode`,
+    /// whatever the old file was.
+    pub fn write_owned(
+        &self,
+        rel: &str,
+        bytes: &[u8],
+        mode: u32,
+        (uid, gid): (u32, u32),
+    ) -> io::Result<()> {
+        self.write_as(rel, bytes, mode, Owner::Given(uid, gid))
+    }
+
+    fn write_as(&self, rel: &str, bytes: &[u8], mode: u32, owner: Owner) -> io::Result<()> {
         use rustix::fs::{AtFlags, Mode};
         let (parent, name) = rel.rsplit_once('/').unwrap_or(("", rel));
         let dir = self.dir(parent)?;
         let old = match rustix::fs::statat(&dir, name, AtFlags::SYMLINK_NOFOLLOW) {
-            Ok(stat) if keep => Some(stat),
+            Ok(stat) if matches!(owner, Owner::Kept) => Some(stat),
             Ok(_) => None,
             Err(rustix::io::Errno::NOENT) => None,
             Err(e) => return Err(e.into()),
@@ -105,12 +130,16 @@ impl InRoot {
         }
         let file = Self::create_new(&dir, &new)?;
         std::io::Write::write_all(&mut &file, bytes)?;
-        match old {
-            Some(stat) => {
+        match (old, owner) {
+            (Some(stat), _) => {
                 std::os::unix::fs::fchown(&file, Some(stat.st_uid), Some(stat.st_gid))?;
                 rustix::fs::fchmod(&file, Mode::from_raw_mode(stat.st_mode & 0o7777))?;
             }
-            None => rustix::fs::fchmod(&file, Mode::from_raw_mode(mode))?,
+            (None, Owner::Given(uid, gid)) => {
+                std::os::unix::fs::fchown(&file, Some(uid), Some(gid))?;
+                rustix::fs::fchmod(&file, Mode::from_raw_mode(mode))?;
+            }
+            (None, _) => rustix::fs::fchmod(&file, Mode::from_raw_mode(mode))?,
         }
         rustix::fs::renameat(&dir, new.as_str(), &dir, name)?;
         Ok(())
@@ -125,16 +154,6 @@ impl InRoot {
             OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC;
         let file = rustix::fs::openat(dir, name, flags, Mode::from_raw_mode(0o600))?;
         Ok(file.into())
-    }
-
-    /// Make `name` in the copy's root a link to `target`.
-    pub fn link(&self, name: &str, target: &str) -> io::Result<()> {
-        use rustix::fs::AtFlags;
-        match rustix::fs::unlinkat(&self.root, name, AtFlags::empty()) {
-            Ok(()) | Err(rustix::io::Errno::NOENT) => {}
-            Err(e) => return Err(e.into()),
-        }
-        Ok(rustix::fs::symlinkat(target, &self.root, name)?)
     }
 
     /// The path a tool given `rel` by name reaches, refused unless it is the

@@ -220,11 +220,25 @@ kind = "rust-test"
 proof = ["nails-kexec/src/nix_run_tests.rs::a_sigterm_to_init_alone_ends_nix_and_its_grandchild", "nails-kexec/src/nix_run_tests.rs::a_group_member_that_ignores_sigterm_ends_when_nix_ends_first", "nails-kexec/src/nix_run_tests.rs::a_group_that_ignores_sigterm_gets_sigkill_after_the_grace", "nails-kexec/src/init_nixos_tests.rs::a_signal_stops_init_with_nix_before_anything_is_installed"]
 
 [[claim]]
+id = "kx-clone-install-owner"
+doc = "docs/kexec-preview.md"
+anchor = "A directory above them, the volume's top included, that is not root's or that its group or others may write refuses (`init-install`) before they are written"
+kind = "rust-test"
+proof = ["nails-kexec/src/clone_tests.rs::install_makes_its_way_the_owners_and_refuses_one_others_may_change"]
+
+[[claim]]
+id = "kx-clone-link-taken"
+doc = "docs/kexec-preview.md"
+anchor = "Like `init`, the clone refuses (`init-link-taken`) before it copies anything when `/nails` on the volume is anything but its link."
+kind = "rust-test"
+proof = ["nails-kexec/src/clone_tests.rs::a_clone_never_replaces_what_sits_at_nails", "nails-kexec/src/clone_tests.rs::init_looks_at_the_engines_slot_before_it_copies_or_asks"]
+
+[[claim]]
 id = "kx-init-link-taken"
 doc = "docs/kexec-preview.md"
 anchor = "`init` refuses (`init-link-taken`) before it writes or builds anything when `/nails` on the volume is anything but that link"
 kind = "rust-test"
-proof = ["nails-kexec/src/init_nixos_tests.rs::init_refuses_a_taken_nails_before_any_write_or_nix_run", "nails-kexec/src/init_nixos_tests.rs::install_refuses_to_replace_anything_at_nails_but_its_own_link"]
+proof = ["nails-kexec/src/init_nixos_tests.rs::init_refuses_a_taken_nails_before_any_write_or_nix_run", "nails-kexec/src/init_nixos_tests.rs::install_refuses_to_replace_anything_at_nails_but_its_own_link", "nails-kexec/src/clone_tests.rs::a_clone_never_replaces_what_sits_at_nails", "nails-kexec/src/clone_tests.rs::init_looks_at_the_engines_slot_before_it_copies_or_asks"]
 
 [[claim]]
 id = "kx-config-set-needs-named-root"

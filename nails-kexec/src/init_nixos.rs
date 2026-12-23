@@ -519,7 +519,7 @@ pub fn link_slot(volume: &Top) -> Result<bool, Refusal> {
 /// Make `<root>/nails` the link to this program, never replacing anything:
 /// symlink(2) creates the name or fails with EEXIST, so a file that appears
 /// after [`link_slot`] looked is never removed or overwritten.
-fn put_nails_link(volume: &Top) -> Result<(), Refusal> {
+pub(crate) fn put_nails_link(volume: &Top) -> Result<(), Refusal> {
     if link_slot(volume)? {
         return Ok(());
     }

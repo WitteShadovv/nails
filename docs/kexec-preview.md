@@ -280,7 +280,9 @@ images, whose `/home`, `/root`, `/opt` and `/srv` are links and would be copied
 in part), when the volume is not dm-crypt or not
 empty, when a lock of dpkg or rpm (at `/var/lib/rpm` or `/usr/lib/sysimage/rpm`) is
 held or pacman's `db.lck` exists (a package manager at work; the kernel is asked
-for the locks, so it works on btrfs too) or snapd runs (it holds its state for as
+for the locks, so it works on btrfs too, and a lock behind a link, as Fedora's
+`/var/lib/rpm` is, is opened through a `noatime` copy of the mounts, so the
+link's access time stays) or snapd runs (it holds its state for as
 long as it runs: stop it with `systemctl stop snapd.socket snapd.service` for the
 copy), when an offline update is pending
 (`/system-update` or `/etc/system-update`, a dangling link included), when any directory the copy would read is
@@ -344,7 +346,14 @@ configuration it cannot read for certain. A new password that equals the system'
 refused yet. `nails-init` goes to `/usr/local/sbin` and, as the
 power-off hook, to `/usr/lib/systemd/system-shutdown`, the directory
 systemd-shutdown runs on these systems (NixOS's runs `/etc/systemd/system-shutdown`).
-The directories `init` makes there are mode 0755 whatever the umask. At every
+The directories `init` puts them in (`/usr/local`, `/usr/local/sbin` and the
+hook's) are root's with mode 0755, whatever the umask and whoever owned a
+`/usr/local` copied with `--with`, and so are the three files. A directory above
+them, the volume's top included, that is not root's or that its group or others
+may write refuses (`init-install`) before they are written: its owner could
+replace what root runs at the next `activate`. Like `init`, the clone refuses
+(`init-link-taken`) before it copies anything when `/nails` on the volume is
+anything but its link. At every
 entry `activate` carries the system's clock convention into the copy: whether the
 hardware clock keeps local time (`/etc/adjtime`) and the time zone
 (`/etc/localtime`), read without changing access times; `nails-init` writes both

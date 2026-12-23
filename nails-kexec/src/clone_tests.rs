@@ -234,7 +234,17 @@ fn copied_system() -> tempfile::TempDir {
     std::fs::create_dir_all(systemd.parent().expect("a parent")).expect("mkdir");
     std::fs::write(&systemd, "").expect("write");
     std::fs::set_permissions(&systemd, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    // Root's modes on the way, as a decoy has them, whatever the umask.
+    for way in ["usr", "usr/lib", "usr/lib/systemd"] {
+        let at = dir.path().join(way);
+        std::fs::set_permissions(at, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    }
     dir
+}
+
+/// This test's account, in root's place for [`install_as`].
+fn mine() -> (u32, u32) {
+    (rustix::process::geteuid().as_raw(), rustix::process::getegid().as_raw())
 }
 
 #[test]
@@ -245,7 +255,7 @@ fn the_hook_goes_where_the_copys_systemd_runs_it_and_passes_activates_check() {
     assert!(!hooks.exists(), "Debian ships no hook directory");
     let origin = volume.path().join("nails-kexec");
     std::fs::write(&origin, b"program").expect("write");
-    install(volume.path(), &origin, b"init bytes").expect("installed");
+    install_as(volume.path(), &origin, b"init bytes", mine()).expect("installed");
     let hook = hooks.join("nails-power-off");
     assert_eq!(std::fs::read(&hook).expect("the hook"), b"init bytes");
     assert_eq!(std::fs::metadata(&hook).expect("its mode").permissions().mode() & 0o777, 0o755);
@@ -272,7 +282,7 @@ fn the_copy_s_kernel_must_start_the_lockdown_module() {
     let volume = copied_system();
     let origin = volume.path().join("nails-kexec");
     std::fs::write(&origin, b"program").expect("write");
-    install(volume.path(), &origin, b"init bytes").expect("installed");
+    install_as(volume.path(), &origin, b"init bytes", mine()).expect("installed");
     assert!(check(volume.path(), b"init bytes").is_ok(), "no configuration passes");
     let boot = volume.path().join("boot");
     let release = std::fs::read_dir(&boot).expect("boot").find_map(|entry| {
@@ -461,8 +471,9 @@ fn a_held_package_lock_refuses_by_the_kernels_answer() {
     let dir = tempfile::tempdir().expect("a directory");
     let lock = dir.path().join("lock-frontend");
     std::fs::write(&lock, "").expect("write");
-    let paths = [(lock.clone(), BUSY), (dir.path().join("missing"), BUSY)];
-    assert!(check_idle_in(&paths).is_ok(), "an unlocked file and a missing one");
+    let paths = [("lock-frontend", BUSY), ("missing", BUSY)];
+    let none = || None;
+    assert!(check_idle_in(dir.path(), &paths, none).is_ok(), "an unlocked file and a missing one");
     // Another open file of this process holds a write lock, as dpkg's would.
     let holder = std::fs::OpenOptions::new().read(true).write(true).open(&lock).expect("open");
     // SAFETY: zero is a valid flock; the descriptor is open.
@@ -472,7 +483,7 @@ fn a_held_package_lock_refuses_by_the_kernels_answer() {
     // SAFETY: an open descriptor and a filled `flock`.
     let done = unsafe { libc::fcntl(holder.as_raw_fd(), libc::F_OFD_SETLK, &held) };
     assert_eq!(done, 0, "the lock is taken");
-    assert_eq!(check_idle_in(&paths).err().map(|r| r.id), Some("clone-busy"));
+    assert_eq!(check_idle_in(dir.path(), &paths, none).err().map(|r| r.id), Some("clone-busy"));
     // Released by hand: a child another test forks at this moment holds a
     // copy of the descriptor, which would keep the lock past a close.
     held.l_type = libc::F_UNLCK as libc::c_short;
@@ -480,14 +491,17 @@ fn a_held_package_lock_refuses_by_the_kernels_answer() {
     let done = unsafe { libc::fcntl(holder.as_raw_fd(), libc::F_OFD_SETLK, &held) };
     assert_eq!(done, 0, "the lock is given back");
     drop(holder);
-    assert!(check_idle_in(&paths).is_ok(), "released");
+    assert!(check_idle_in(dir.path(), &paths, none).is_ok(), "released");
     // Any error but a missing file refuses.
-    let through_a_file = lock.join("x");
-    assert_eq!(check_idle_in(&[(through_a_file, BUSY)]).err().map(|r| r.id), Some("clone-busy"));
+    let through_a_file = [("lock-frontend/x", BUSY)];
+    assert_eq!(
+        check_idle_in(dir.path(), &through_a_file, none).err().map(|r| r.id),
+        Some("clone-busy")
+    );
     // A flock, as snapd holds one, is seen too.
     let flocked = std::fs::File::open(&lock).expect("open");
     rustix::fs::flock(&flocked, rustix::fs::FlockOperation::LockExclusive).expect("flock");
-    assert_eq!(check_idle_in(&paths).err().map(|r| r.id), Some("clone-busy"));
+    assert_eq!(check_idle_in(dir.path(), &paths, none).err().map(|r| r.id), Some("clone-busy"));
     rustix::fs::flock(&flocked, rustix::fs::FlockOperation::Unlock).expect("unlock");
 }
 
@@ -502,7 +516,8 @@ fn a_running_snapd_refuses_and_says_how_to_stop_it() {
     rustix::fs::flock(&holder, rustix::fs::FlockOperation::LockExclusive).expect("flock");
     let snapd = LOCKS.iter().find(|(path, _)| path.contains("snapd")).expect("snapd's lock");
     assert_eq!(snapd.0, "/var/lib/snapd/state.lock");
-    let refusal = check_idle_in(&[(lock, snapd.1)]).expect_err("refused");
+    let refusal =
+        check_idle_in(dir.path(), &[("state.lock", snapd.1)], || None).expect_err("refused");
     assert_eq!(refusal.id, "clone-busy");
     assert!(refusal.text.contains("systemctl stop snapd.socket snapd.service"), "{}", refusal.text);
 }
@@ -624,7 +639,8 @@ fn every_write_after_the_copy_stays_inside_it() {
     symlink(decoy.path().join("sbin"), volume.path().join("usr/local/sbin")).expect("symlink");
     let origin = volume.path().join("nails-kexec");
     std::fs::write(&origin, b"program").expect("write");
-    let refused = install(volume.path(), &origin, b"init").expect_err("a link out is refused");
+    let refused =
+        install_as(volume.path(), &origin, b"init", mine()).expect_err("a link out is refused");
     assert!(refused.text.contains("leads out"), "{}", refused.text);
     let outside: Vec<_> = std::fs::read_dir(decoy.path().join("sbin")).expect("list").collect();
     assert!(outside.is_empty(), "nothing written outside the copy: {outside:?}");
@@ -726,7 +742,7 @@ fn the_directories_init_makes_are_roots_whatever_the_umask() {
     .expect("chmod");
     let origin = volume.path().join("nails-kexec");
     std::fs::write(&origin, b"program").expect("write");
-    install(volume.path(), &origin, b"init").expect("installed");
+    install_as(volume.path(), &origin, b"init", mine()).expect("installed");
     for dir in ["usr/local", "usr/local/sbin", "usr/lib/systemd/system-shutdown"] {
         let mode = std::fs::metadata(volume.path().join(dir)).expect("stat").permissions().mode();
         assert_eq!(mode & 0o777, 0o755, "{dir}");
@@ -1140,7 +1156,11 @@ fn an_automount_point_or_an_unreadable_directory_on_the_way_refuses() {
 #[test]
 fn a_linked_lock_file_is_not_followed() {
     let dir = links();
-    let refused = check_idle_in(&[(dir.path().join("l"), BUSY)]).expect_err("refused");
+    // Not even through the copy a link on the way is opened through.
+    let view = || plain_view(dir.path());
+    let refused = check_idle_in(dir.path(), &[("l", BUSY)], view).expect_err("refused");
+    assert_eq!(refused.id, "clone-busy");
+    let refused = check_idle_in(dir.path(), &[("l", BUSY)], || None).expect_err("refused");
     assert_eq!(refused.id, "clone-busy");
 }
 
@@ -1218,4 +1238,147 @@ fn a_new_file_is_never_opened_over_what_is_at_its_name() {
     let file = InRoot::create_new(&fd, "new").expect("created");
     let flags = rustix::io::fcntl_getfd(&file).expect("the flags");
     assert!(flags.contains(rustix::io::FdFlags::CLOEXEC), "{flags:?}");
+}
+
+/// A stand-in for the copy of the mounts a lock behind a link is opened
+/// through: the directory itself (a test cannot make a `noatime` copy).
+fn plain_view(root: &Path) -> Option<rustix::fd::OwnedFd> {
+    use rustix::fs::{Mode, OFlags};
+    rustix::fs::open(root, OFlags::PATH | OFlags::DIRECTORY | OFlags::CLOEXEC, Mode::empty()).ok()
+}
+
+/// Fedora's `/var/lib/rpm` is a link to `/usr/lib/sysimage/rpm`: the busy
+/// check never follows it on the system's own mounts, where that would
+/// stamp the link's access time, and sees the lock through the copy.
+#[test]
+fn the_busy_check_never_follows_rpms_link_and_sees_its_lock_through_the_copy() {
+    use std::os::unix::fs::{MetadataExt, symlink};
+    let root = tempfile::tempdir().expect("a directory");
+    let lock = root.path().join("usr/lib/sysimage/rpm/.rpm.lock");
+    std::fs::create_dir_all(lock.parent().expect("a parent")).expect("mkdir");
+    std::fs::write(&lock, "").expect("write");
+    std::fs::create_dir_all(root.path().join("var/lib")).expect("mkdir");
+    let link = root.path().join("var/lib/rpm");
+    symlink("../../usr/lib/sysimage/rpm", &link).expect("rpm's link");
+    let old = rustix::fs::Timestamps {
+        last_access: rustix::fs::Timespec { tv_sec: 946_684_800, tv_nsec: 0 },
+        last_modification: rustix::fs::Timespec { tv_sec: 946_684_900, tv_nsec: 0 },
+    };
+    rustix::fs::utimensat(rustix::fs::CWD, &link, &old, rustix::fs::AtFlags::SYMLINK_NOFOLLOW)
+        .expect("set the link's times");
+    let atime = || std::fs::symlink_metadata(&link).expect("lstat").atime();
+    // Without a quiet copy the path behind the link refuses, unfollowed.
+    let refused = check_idle_by(root.path(), || None).expect_err("refused");
+    assert_eq!(refused.id, "clone-busy");
+    assert!(refused.text.contains("/var/lib/rpm/.rpm.lock lies behind a link"), "{refused}");
+    assert_eq!(atime(), 946_684_800, "relatime would have stamped a followed link");
+    // Through the copy, rpm's lock held under either name refuses.
+    let view = || plain_view(root.path());
+    assert!(check_idle_by(root.path(), view).is_ok(), "idle");
+    let held = std::fs::File::open(&lock).expect("open");
+    rustix::fs::flock(&held, rustix::fs::FlockOperation::LockExclusive).expect("flock");
+    let busy = [("var/lib/rpm/.rpm.lock", BUSY)];
+    assert_eq!(
+        check_idle_in(root.path(), &busy, view).err().map(|r| r.text),
+        Some(BUSY.to_string())
+    );
+    rustix::fs::flock(&held, rustix::fs::FlockOperation::Unlock).expect("unlock");
+}
+
+/// A clone never removes the engine, or anything else, at the volume's
+/// `nails`: it refuses (init-link-taken) and leaves it as it was, as `init`
+/// does; its own link passes.
+#[test]
+fn a_clone_never_replaces_what_sits_at_nails() {
+    use std::os::unix::fs::symlink;
+    type Make = fn(&Path);
+    let taken: [(&str, Make); 3] = [
+        ("the engine", |at| std::fs::write(at, b"engine").expect("write")),
+        ("a directory", |at| std::fs::create_dir(at).expect("mkdir")),
+        ("another link", |at| symlink("elsewhere", at).expect("symlink")),
+    ];
+    for (what, make) in taken {
+        let volume = copied_system();
+        let nails = volume.path().join("nails");
+        make(&nails);
+        let before = std::fs::symlink_metadata(&nails).expect("lstat");
+        let top = crate::volume_files::Top::open(volume.path()).expect("the top");
+        assert_eq!(
+            crate::init_nixos::link_slot(&top).err().map(|r| r.id),
+            Some("init-link-taken"),
+            "{what}"
+        );
+        let origin = volume.path().join("nails-kexec");
+        std::fs::write(&origin, b"program").expect("write");
+        let refused = install_as(volume.path(), &origin, b"init", mine()).expect_err("refused");
+        assert_eq!(refused.id, "init-link-taken", "{what}");
+        let after = std::fs::symlink_metadata(&nails).expect("still there");
+        assert_eq!(
+            (before.file_type(), std::os::unix::fs::MetadataExt::ino(&before)),
+            (after.file_type(), std::os::unix::fs::MetadataExt::ino(&after)),
+            "{what}"
+        );
+    }
+    let volume = copied_system();
+    symlink("usr/local/sbin/nails-kexec", volume.path().join("nails")).expect("its own link");
+    let origin = volume.path().join("nails-kexec");
+    std::fs::write(&origin, b"program").expect("write");
+    install_as(volume.path(), &origin, b"init", mine()).expect("its own link passes");
+}
+
+#[test]
+fn init_looks_at_the_engines_slot_before_it_copies_or_asks() {
+    let source = include_str!("clone.rs");
+    let at = |text: &str| source.find(text).unwrap_or_else(|| panic!("{text}"));
+    let slot = at("crate::init_nixos::link_slot(&top)?;");
+    assert!(at("check_empty(&root)?;") < slot);
+    assert!(slot < at("copy(tar, &list, Path::new(\"/\"), &root)"));
+    assert!(slot < at("lock_and_set(&root, &accounts, CHPASSWD, &shadow, ask)?;"));
+    assert!(!source.contains("unlinkat(&self.root"), "no link is made by removing a name");
+}
+
+/// The directories the programs and the hook go into, and the files, are
+/// the owner's with mode 0755; a directory above them that another account
+/// owns, or that its group or others may write, refuses before a write.
+#[test]
+fn install_makes_its_way_the_owners_and_refuses_one_others_may_change() {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    let (uid, gid) = mine();
+    let volume = copied_system();
+    let origin = volume.path().join("nails-kexec");
+    std::fs::write(&origin, b"program").expect("write");
+    install_as(volume.path(), &origin, b"init", (uid, gid)).expect("installed");
+    for path in [
+        "usr/local",
+        "usr/local/sbin",
+        "usr/lib/systemd/system-shutdown",
+        "usr/local/sbin/nails-kexec",
+        "usr/local/sbin/nails-init",
+        "usr/lib/systemd/system-shutdown/nails-power-off",
+    ] {
+        let seen = std::fs::metadata(volume.path().join(path)).expect("stat");
+        assert_eq!((seen.uid(), seen.gid(), seen.mode() & 0o7777), (uid, gid, 0o755), "{path}");
+    }
+    let sbin = |volume: &tempfile::TempDir| volume.path().join("usr/local/sbin/nails-kexec");
+    for way in ["", "usr", "usr/lib", "usr/lib/systemd"] {
+        let volume = copied_system();
+        let origin = volume.path().join("nails-kexec");
+        std::fs::write(&origin, b"program").expect("write");
+        let at = volume.path().join(way);
+        std::fs::set_permissions(&at, std::fs::Permissions::from_mode(0o775)).expect("chmod");
+        let refused = install_as(volume.path(), &origin, b"init", (uid, gid)).expect_err(way);
+        assert_eq!(refused.id, "init-install", "{way}");
+        assert!(refused.text.contains(&format!("/{way} in the copy")), "{refused}");
+        assert!(refused.text.contains("chown root:root"), "{refused}");
+        assert!(!sbin(&volume).exists(), "nothing written: {way}");
+        assert!(!volume.path().join("nails").exists(), "no link: {way}");
+    }
+    // Another account's way (here this test's, with another in root's place).
+    let volume = copied_system();
+    let origin = volume.path().join("nails-kexec");
+    std::fs::write(&origin, b"program").expect("write");
+    let refused = install_as(volume.path(), &origin, b"init", (uid + 1, gid)).expect_err("refused");
+    assert_eq!(refused.id, "init-install");
+    assert!(refused.text.contains("/ in the copy belongs to another account"), "{refused}");
+    assert!(!sbin(&volume).exists(), "nothing written");
 }
