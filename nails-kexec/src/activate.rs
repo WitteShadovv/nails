@@ -133,15 +133,8 @@ pub fn pick(
 /// reads before the switch (its `zone` module).
 pub const CLOCK_FILE: &str = "/clock";
 
-/// Whether `name` is a time zone name: `zoneinfo`'s relative path, of
-/// letters, digits, `_`, `+`, `-` and `/`, with no empty, `.` or `..` part
-/// (nails-init's `zone_name`, which reads it).
-pub fn zone_name(name: &str) -> bool {
-    let plain = |b: u8| b.is_ascii_alphanumeric() || b"_+-/".contains(&b);
-    name.len() <= 64
-        && name.bytes().all(plain)
-        && name.split('/').all(|part| !matches!(part, "" | "." | ".."))
-}
+/// Whether `name` is a time zone name, the one test nails-init reads it by.
+pub use nails_fence::rtc::zone_name;
 
 /// The decoy's clock convention as [`CLOCK_FILE`]'s line, from the text of
 /// its `/etc/adjtime` and the target of its `/etc/localtime` (each `None`
