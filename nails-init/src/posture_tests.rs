@@ -90,6 +90,17 @@ fn golden() -> BTreeMap<String, String> {
         format!("{control}/sysinit.target.wants/nails-tripwire.service"),
         "-> ../nails-tripwire.service".to_string(),
     );
+    files.insert(
+        format!("{control}/nails-endings.service"),
+        "[Unit]\nDescription=Quick endings\nDefaultDependencies=no\nFailureAction=poweroff-force\n\
+         SuccessAction=poweroff-force\n[Service]\nExecStart=/usr/local/sbin/nails-kexec listen\n\
+         Restart=no\nStandardOutput=null\nStandardError=journal\n"
+            .to_string(),
+    );
+    files.insert(
+        format!("{control}/sysinit.target.wants/nails-endings.service"),
+        "-> ../nails-endings.service".to_string(),
+    );
     files.insert("systemd/user/timers.target".to_string(), "-> /dev/null".to_string());
     let drop_ins = [
         (
@@ -219,6 +230,8 @@ fn a_hidden_root_that_overrides_a_unit_of_the_posture_stops() {
         "poweroff.target.d",
         "nails-tripwire.service",
         "nails-tripwire.service.d",
+        "nails-endings.service",
+        "nails-endings.service.d",
     ] {
         let (_dir, root) = sysroot(&[entry]);
         assert_eq!(refuse_masks(&root), Err(Why::Posture), "{entry}");
@@ -267,6 +280,8 @@ fn a_hidden_root_with_a_drop_in_of_the_tripwire_stops() {
     for (path, stops) in [
         ("etc/systemd/system/nails-tripwire.service.d", true),
         ("usr/lib/systemd/system/nails-tripwire.service.d", true),
+        ("etc/systemd/system/nails-endings.service.d", true),
+        ("usr/lib/systemd/system/nails-endings.service.d", true),
         ("lib/systemd/system/nails-.service.d", true),
         ("etc/systemd/system/service.d", true),
         ("usr/local/lib/systemd/system/service.d", true),
@@ -291,6 +306,27 @@ fn a_drop_in_that_is_a_dangling_link_stops_too() {
     std::fs::create_dir_all(&unit_dir).unwrap();
     std::os::unix::fs::symlink("/nowhere", unit_dir.join("nails-tripwire.service.d")).unwrap();
     assert_eq!(refuse_drop_ins(dir.path()), Err(Why::Posture));
+}
+
+/// The listener the posture starts is the one the NixOS module defines: the
+/// same command, and every end of the unit a power-off.
+#[test]
+fn the_endings_unit_is_the_modules() {
+    let module = include_str!("../../nails-kexec/src/hidden-module.nix");
+    let text = ENDINGS_UNIT.1;
+    for (key, value) in [
+        ("ExecStart", "/usr/local/sbin/nails-kexec listen"),
+        ("FailureAction", "poweroff-force"),
+        ("SuccessAction", "poweroff-force"),
+        ("Restart", "no"),
+        ("StandardOutput", "null"),
+        ("StandardError", "journal"),
+    ] {
+        assert!(text.contains(&format!("\n{key}={value}\n")), "{key}");
+        assert!(module.contains(&format!("{key} = lib.mkForce \"{value}\";")), "{key}");
+    }
+    assert!(text.contains("\nDefaultDependencies=no\n"));
+    assert!(module.contains("DefaultDependencies = lib.mkForce false;"));
 }
 
 #[test]
