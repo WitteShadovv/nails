@@ -97,8 +97,13 @@ EOF
     truncate -s 256M "$work/out.img"
     mkfs.vfat -n NAILSOUT "$work/out.img" >/dev/null
 
+    # A disk for dnf's downloads, thrown away with the build: install.sh says
+    # why they must not touch the image's own disk. Sparse, so it takes only
+    # what is downloaded.
+    truncate -s 16G "$work/cache.img"
+
     # The install VM: the disk on virtio-scsi, where it is /dev/sda as in the
-    # tests, and the seed and output disks on virtio-blk.
+    # tests, and the seed, output and download disks on virtio-blk.
     echo "Installing $family from $(basename "$BASE")"
     qemu-system-x86_64 \
       -machine "pc,accel=kvm" \
@@ -113,6 +118,8 @@ EOF
       -device scsi-hd,drive=root,bus=scsi0.0 \
       -drive "file=$work/seed.img,format=raw,if=virtio,readonly=on" \
       -drive "file=$work/out.img,format=raw,if=virtio" \
+      -drive "file=$work/cache.img,format=raw,if=none,id=cache" \
+      -device virtio-blk-pci,drive=cache,serial=nailscache \
       -display none \
       -monitor none \
       -no-reboot \
