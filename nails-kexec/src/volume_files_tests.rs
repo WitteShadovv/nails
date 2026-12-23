@@ -312,3 +312,36 @@ fn a_directory_without_read_permission_is_still_made_into() {
     made.unwrap();
     assert!(root.join("a/b").is_dir());
 }
+
+/// Real mounts in a user and mount namespace (the kernel lane).
+mod kernel_tests {
+    use super::*;
+    use nails_core::test_support::Rerun;
+
+    /// Red team 12-23: the claim says "or leaving the mount". A directory of
+    /// the decoy bound onto a directory of the volume stands for any mount
+    /// below the top: every write of `Top` must refuse and reach nothing.
+    #[test]
+    fn a_mount_on_the_way_refuses_and_takes_no_write() {
+        let _ = Rerun::new(nails_core::test_path!(a_mount_on_the_way_refuses_and_takes_no_write))
+            .in_user_mount_ns()
+            .run(|| {
+                let (_dir, root, outside, top) = volume();
+                std::fs::create_dir(root.join("etc")).unwrap();
+                nix::mount::mount(
+                    Some(&outside),
+                    &root.join("etc"),
+                    None::<&str>,
+                    nix::mount::MsFlags::MS_BIND,
+                    None::<&str>,
+                )
+                .expect("bind the decoy's directory onto the volume's etc");
+                assert!(top.dir("etc/nails").is_err(), "a directory was made across the mount");
+                assert!(top.write("etc", "f", b"x", 0o644).is_err(), "a file was written");
+                assert!(top.touch("etc", "NIXOS").is_err(), "a file was touched");
+                let linked = top.put_link("etc", "static", "/nix/store/a-x/etc", OURS);
+                assert!(linked.is_err(), "a link was made");
+                assert!(empty(&outside), "the mounted directory took a write");
+            });
+    }
+}
