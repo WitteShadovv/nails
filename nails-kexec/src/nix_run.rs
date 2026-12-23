@@ -150,9 +150,15 @@ fn started(mut command: Command, stop: &Stop, grace: Duration) -> Ended {
     let group = rustix::process::Pid::from_child(&child);
     let mut termed: Option<Instant> = None;
     let mut ended = false;
+    #[cfg(test)]
+    let begun = Instant::now();
     // Nix is reaped only after this loop: until then its pid names its group,
     // even once it has ended, and no other process can take that pid.
     let looked = loop {
+        // Under test alone: a change that never ends this wait fails its
+        // test in a bounded time instead of hanging it.
+        #[cfg(test)]
+        tests::within_bound(begun);
         if !ended {
             let options = WaitIdOptions::EXITED | WaitIdOptions::NOHANG | WaitIdOptions::NOWAIT;
             match rustix::process::waitid(WaitId::Pid(group), options) {

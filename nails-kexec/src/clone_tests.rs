@@ -1110,3 +1110,21 @@ fn a_linked_lock_file_is_not_followed() {
     let refused = check_idle_in(&[(dir.path().join("l"), BUSY)]).expect_err("refused");
     assert_eq!(refused.id, "clone-busy");
 }
+
+#[test]
+fn the_password_is_asked_for_on_standard_input() {
+    let output = crate::tests_child::child("clone::tests::child_asks", "s3cret\nrest\n");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains("asked: Ok(()) s3cret\n"), "{output:?}");
+    assert!(String::from_utf8_lossy(&output.stderr).contains("the prompt: "), "{output:?}");
+}
+
+#[test]
+#[ignore = "the_password_is_asked_for_on_standard_input runs it in a child"]
+fn child_asks() {
+    if crate::tests_child::is_child() {
+        let mut clear = Box::new(Clear::new());
+        let asked = ask("the prompt: ", &mut clear);
+        println!("asked: {asked:?} {}", String::from_utf8_lossy(clear.bytes()));
+    }
+}
