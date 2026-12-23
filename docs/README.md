@@ -5,6 +5,9 @@ requirements and a quick start. The documents below go deeper, grouped by who
 they are for. File names stay flat under `docs/` because the CLI's own messages
 and the release bundle refer to them by path.
 
+To see NAILS work without risking a real machine, start with
+[Try NAILS in a virtual machine](try-it.md).
+
 ## Operators
 
 Read these before relying on NAILS, in roughly this order.
@@ -42,6 +45,7 @@ Read these before relying on NAILS, in roughly this order.
 | [Contributing](../CONTRIBUTING.md) | Setup, the test tiers in brief, conventions, sign-off. |
 | [Development guide](development-guide.md) | The crate layering, the test tiers in detail, tests and the process environment, the root-only tests. |
 | [Testing strategy](testing-strategy.md) | Which test tier covers what, and the mock policy. |
+| [Try NAILS in a virtual machine](try-it.md) | Running a whole session in the project's own VM tests, and what a VM run does and does not show. |
 | [VM test suite](../nix/e2e-tests/README.md) | The NixOS VM tests: running, writing and sharding them, and the Debian and Ubuntu tests. |
 | [The kexec preview](kexec-preview.md) | An unreleased preview with no safety claim, and the tests it has. |
 | [Setting up the kexec entry](kexec-setup.md) | Per-distribution setup steps for the preview. |
