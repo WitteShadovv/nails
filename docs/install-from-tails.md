@@ -97,4 +97,4 @@ Eject the volume with the eject button next to it in the sidebar of Files, then 
 
 Start the decoy system, unlock and mount the hidden volume there as
 [Storage backends](backends.md#per-backend-summary) shows, and continue with step 2 of the
-[Quick start](../README.md#quick-start), `nails init`.
+[Quick start](using-nails.md#quick-start), `nails init`.

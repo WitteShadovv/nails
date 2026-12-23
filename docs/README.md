@@ -1,7 +1,8 @@
 # NAILS documentation
 
-Start with the [project README](../README.md) for what NAILS is, its
-requirements and a quick start. The documents below go deeper, grouped by who
+Start with the [project README](../README.md) for what NAILS is, its status
+and its limits, then [Using NAILS](using-nails.md) for the requirements, the
+quick start and the commands. The documents below go deeper, grouped by who
 they are for. File names stay flat under `docs/` because the CLI's own messages
 and the release bundle refer to them by path.
 
@@ -11,6 +12,7 @@ Read these before relying on NAILS, in roughly this order.
 
 | Document | What it covers |
 |---|---|
+| [Using NAILS](using-nails.md) | The requirements and the platform matrix, installing the binary, the quick start, the session lifecycle, the safety notes, troubleshooting, the commands, exit codes and JSON output, and upgrading from an earlier release. |
 | [Threat model](threat-model.md) | The adversary, the assumptions, what is out of scope, the residual channels and what was evaluated. The only place the threat model is written down. |
 | [Decoy requirements](decoy-requirements.md) | What the decoy must and must not keep (amnesic journal, no syslog or swap, lid switch, shell history), how to set it up per platform, and the full residue catalog. |
 | [Storage backends](backends.md) | Which hidden-volume backends work, how to open each, and their deniability hazards (discards, timestamps, copy-on-write). |

@@ -125,7 +125,7 @@ not in the volume's system. Other desktops get no marker yet.
 
 ### Sharing a volume with the engine
 
-`/nails` is the path where the [README](../README.md#installation) puts the
+`/nails` is the path where the [installation steps](using-nails.md#installation) put the
 NAILS engine, so the two programs cannot share it. `init` refuses
 (`init-link-taken`) before it writes or builds anything when `/nails` on the
 volume is anything but that link: a file (such as the engine), a directory, a

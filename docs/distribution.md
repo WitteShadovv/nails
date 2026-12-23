@@ -45,4 +45,4 @@ indicator onto the decoy or into a public index:
 
 The channels above are independent of which host the tool then runs on. Which
 hosts are supported, provisional or refused is listed once, in the
-[README](../README.md#requirements).
+[requirements of Using NAILS](using-nails.md#requirements).

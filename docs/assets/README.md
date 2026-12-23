@@ -46,7 +46,7 @@ command for a local run, or the run's ID (the number in its URL,
 `actions/runs/<ID>`) for a run of the E2E workflow on GitHub's hosted runners.
 The test sets the VM up as
 [decoy-requirements.md](../decoy-requirements.md) recommends for a clean decoy
-and runs the binary from the hidden volume through `sudo`, as the README's quick
+and runs the binary from the hidden volume through `sudo`, as the quick
 start does, so a capture shows no warning that only a test VM causes; the test
 fails when `check` or `activate` prints a warning. It also gives the VM QEMU's
 emulated Intel IOMMU, turned on with `intel_iommu=on`, which the
