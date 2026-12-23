@@ -481,6 +481,28 @@ The mode also refuses container engines, hypervisors, bridges and other
 interfaces beside the network stack, and forwarding: their traffic would
 pass the filter.
 
+Two more locks hold while the session runs, whatever the configuration
+declares:
+
+- The kernel drops every frame a bridge would pass from one port to another,
+  and every packet it would route. Frames that cross a bridge never meet the
+  filter rules, of any kind, so the mode does not rely on them for bridges.
+  The tables load before the network, next to the rules; a kernel without
+  nftables for bridges powers off there.
+- With NetworkManager, no user but root can add or change a connection
+  profile without the administrator's password. A user who could would be
+  able to bridge the wired card to a tap device of its own, redirect frames
+  with a traffic control rule, share a connection, or put chosen bytes in
+  the host name and DHCP options sent in clear. This holds for members of
+  the `networkmanager` group too. Turning Wi-Fi and networking on and off,
+  scanning, and connecting to a network that already has a profile need no
+  password. Joining a new Wi-Fi network needs the administrator's password
+  once, in the desktop's password dialog or with `sudo nmcli`, or put the
+  network in the configuration (`networking.networkmanager.ensureProfiles`). `init` refuses a
+  configuration that changes this rule, puts a polkit rule file before it,
+  turns NetworkManager's use of polkit off, or adds files to
+  `/etc/NetworkManager/conf.d`.
+
 ### Known limit: name lookups
 
 Ordinary name lookups do not work in the mode. NixOS sends every lookup of
@@ -503,7 +525,10 @@ through tor's SOCKS port, as Tor Browser does, work.
 - No Nix downloads inside the session, since root has no outside network.
 - No change to the MAC address or to the host name sent to the DHCP server.
 - No protection against root, or a program that may open packet sockets. Either
-  can get around the filter, as in Tails.
+  can get around the filter, as in Tails. The same holds for anyone who knows
+  the administrator's password, and for a polkit rule that a package installs
+  under `share/polkit-1/rules.d` with a name that sorts before
+  `00-nails-tor-network.rules`.
 
 ### What it leaves behind
 

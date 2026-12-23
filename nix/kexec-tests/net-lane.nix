@@ -23,7 +23,12 @@ let
           cell = name;
           qemu = "${pkgs.qemu_test}/bin/qemu-system-x86_64";
           qemu_img = "${pkgs.qemu-utils}/bin/qemu-img";
-          inherit (cell) kernel images network;
+          inherit (cell)
+            kernel
+            images
+            network
+            networkmanager
+            ;
           initrd = "${cell.initrd}/initrd";
           layout = "${./layout.json}";
           cells = "${./cells.json}";

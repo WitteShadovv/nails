@@ -235,6 +235,7 @@ let
       ]
     ) config.systemd.network.networks
   );
+  polkitRule = "polkit-1/rules.d/00-nails-tor-network.rules";
   # A port list of one entry, on the loopback address at `port`.
   onlyAt =
     port: list:
@@ -287,7 +288,26 @@ let
       || !(lib.all (t: builtins.elem t (unit.requiredBy or [ ])) [
         "basic.target"
         "network-pre.target"
-      ]);
+      ])
+      || !(lib.hasInfix "-nails-tor-fence.nft" (unit.script or ""));
+    # NetworkManager's rule for the mode: the module's text, sorted before
+    # every other rule file of the configuration, and polkit asked at all.
+    "environment.etc.polkit-1/rules.d" = readable (
+      let
+        etc = config.environment.etc;
+        rule = etc.${polkitRule} or { };
+      in
+      !(rule.enable or false)
+      || (rule.text or null) != builtins.readFile ./tor-polkit.rules
+      || lib.any (n: lib.hasPrefix "polkit-1/rules.d/" n && n < polkitRule) (builtins.attrNames etc)
+    );
+    "networking.networkmanager.settings.main.auth-polkit" = readable (
+      (config.networking.networkmanager.settings.main.auth-polkit or null) != true
+    );
+    # A file there could turn polkit off again.
+    "environment.etc.NetworkManager/conf.d" = readable (
+      lib.any (lib.hasPrefix "NetworkManager/conf.d/") (builtins.attrNames config.environment.etc)
+    );
     "boot.kernel.sysctl.forwarding" = forwarding;
     "services.resolved.enable" = config.services.resolved.enable;
     "environment.etc.resolv.conf" =

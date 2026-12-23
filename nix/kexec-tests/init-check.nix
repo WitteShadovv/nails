@@ -517,6 +517,37 @@ let
       };
       expected = "systemd.services.no-forwarding\nend\n";
     };
+    tor-no-fence = {
+      network = "tor";
+      config.systemd.services.no-forwarding.script = lib.mkOverride 0 "true";
+      expected = "systemd.services.no-forwarding\nend\n";
+    };
+    tor-polkit-gone = {
+      network = "tor";
+      config.environment.etc."polkit-1/rules.d/00-nails-tor-network.rules".enable =
+        lib.mkOverride 0 false;
+      expected = "environment.etc.polkit-1/rules.d\nend\n";
+    };
+    tor-polkit-changed = {
+      network = "tor";
+      config.environment.etc."polkit-1/rules.d/00-nails-tor-network.rules".text = lib.mkOverride 0 "";
+      expected = "environment.etc.polkit-1/rules.d\nend\n";
+    };
+    tor-polkit-before = {
+      network = "tor";
+      config.environment.etc."polkit-1/rules.d/00-a.rules".text = "";
+      expected = "environment.etc.polkit-1/rules.d\nend\n";
+    };
+    tor-nm-no-polkit = {
+      network = "tor";
+      config.networking.networkmanager.settings.main.auth-polkit = lib.mkOverride 0 false;
+      expected = "networking.networkmanager.settings.main.auth-polkit\nend\n";
+    };
+    tor-nm-conf-d = {
+      network = "tor";
+      config.environment.etc."NetworkManager/conf.d/90-own.conf".text = "";
+      expected = "environment.etc.NetworkManager/conf.d\nend\n";
+    };
     tor-stop = {
       network = "tor";
       config.systemd.services.ferm.serviceConfig.ExecStop = lib.mkOverride 0 "/bin/true";

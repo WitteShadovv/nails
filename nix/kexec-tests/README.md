@@ -97,8 +97,8 @@ and the harness's writer must give the same bytes (`test_conf.py`).
 
 ## The network cells
 
-N1 (`kexec-fence-n1`, and `kexec-fence-n1-newest` on the newest kernel)
-and N0 (`kexec-fence-n0`), cells.json's `nets`, boot as F1 with one virtio NIC on QEMU's user network with `restrict=on` and a
+N1 (`kexec-fence-n1`, and `kexec-fence-n1-newest` on the newest kernel),
+N2 (`kexec-fence-n2`, below) and N0 (`kexec-fence-n0`), cells.json's `nets`, boot as F1 with one virtio NIC on QEMU's user network with `restrict=on` and a
 `filter-dump` of every frame from the first instruction. N1's hidden system
 has the tor mode on (`nails-kexec/src/tor-module.nix`, Tails' packet filter
 around a local tor); its tor has one directory authority at 203.0.113.10,
@@ -126,6 +126,25 @@ unless every probe of every user reached the wire, so N1 cannot pass on
 probes that never ran. `tests/test_tor_ferm.py` pins the
 packet filter: Tails' file by its hash, the installed file as that file
 with pinned deletions and one renamed user.
+
+N1 also checks in every state that the mode's two fence tables (`bridge
+nails-tor` and `inet nails-tor`, chain `forward` with policy drop) are
+loaded.
+
+N2 (`kexec-fence-n2`, `py/nails_kexec/bridge.py`) boots the tor mode's
+system with NetworkManager on and uid 1000 in the `networkmanager` group,
+whose NixOS polkit rule says yes to every NetworkManager action. uid 1000
+asks `nmcli` for a bridge over the card, a tap device it owns as the second
+port, and the card as the first: the mode's polkit rule must refuse each
+for authorization and leave no profile. Then root removes the rule, and the
+same three commands must pass (the control: the rule is what refused
+them); uid 1000 brings the profiles up. With both ports forwarding, uid
+1000 writes IPv4 and IPv6 UDP frames for the outside and a frame of the
+local experimental ethertype 0x88b5 to its tap (`kexec-tap`,
+`hidden-system.nix`), each with a token: no frame of the dump, whatever
+its source MAC, may carry one. Then root deletes the bridge table and uid
+1000 writes again: every frame of that round must reach the wire (the
+control: the cell sees bridged frames when nothing drops them).
 
 ## The flow cells
 

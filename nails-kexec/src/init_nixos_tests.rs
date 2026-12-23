@@ -175,6 +175,7 @@ fn writing_the_wrapper_makes_its_directory_and_the_state_directories() {
     assert_eq!(std::fs::read_to_string(wrapper.join("check.nix")).unwrap(), CHECK);
     assert_eq!(std::fs::read_to_string(wrapper.join("tor-module.nix")).unwrap(), TOR_MODULE);
     assert_eq!(std::fs::read_to_string(wrapper.join("tor-ferm.conf")).unwrap(), TOR_FERM);
+    assert_eq!(std::fs::read_to_string(wrapper.join("tor-polkit.rules")).unwrap(), TOR_POLKIT);
     let settings = std::fs::read_to_string(wrapper.join("settings.nix")).unwrap();
     assert_eq!(settings, "{ network = \"none\"; }\n");
     for (name, path) in nix.env() {
@@ -207,6 +208,8 @@ fn the_wrapper_imports_both_modules_and_sets_the_mode_from_settings_nix() {
     assert!(CHECK.contains("\"nails.network\" = config.nails.network != settings.network;"));
     // The module reads its rules beside itself, where init writes them.
     assert!(TOR_MODULE.contains("builtins.readFile ./tor-ferm.conf"));
+    assert!(TOR_MODULE.contains("builtins.readFile ./tor-polkit.rules"));
+    assert!(CHECK.contains("builtins.readFile ./tor-polkit.rules"));
     assert!(TOR_MODULE.contains("\"nails/network-mode\".text = \"tor\\n\";"));
     assert_eq!(settings_nix(Network::Tor), "{ network = \"tor\"; }\n");
 }

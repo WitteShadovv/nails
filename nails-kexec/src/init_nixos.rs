@@ -81,6 +81,10 @@ pub const TOR_MODULE: &str = include_str!("tor-module.nix");
 /// The packet filter's rules [`TOR_MODULE`] reads beside itself.
 pub const TOR_FERM: &str = include_str!("tor-ferm.conf");
 
+/// The mode's polkit rule for NetworkManager, which [`TOR_MODULE`] installs
+/// and [`CHECK`] compares, both reading it beside themselves.
+pub const TOR_POLKIT: &str = include_str!("tor-polkit.rules");
+
 /// The wrapper flake, with `@DIR@` and `@NAME@` to fill in.
 pub const FLAKE: &str = include_str!("init-flake.nix");
 
@@ -394,6 +398,7 @@ pub fn write_wrapper(
     volume.write(WRAPPER, "check.nix", CHECK.as_bytes(), 0o644).map_err(write)?;
     volume.write(WRAPPER, "tor-module.nix", TOR_MODULE.as_bytes(), 0o644).map_err(write)?;
     volume.write(WRAPPER, "tor-ferm.conf", TOR_FERM.as_bytes(), 0o644).map_err(write)?;
+    volume.write(WRAPPER, "tor-polkit.rules", TOR_POLKIT.as_bytes(), 0o644).map_err(write)?;
     let settings = settings_nix(network);
     volume.write(WRAPPER, "settings.nix", settings.as_bytes(), 0o644).map_err(write)?;
     volume.write(WRAPPER, "passwords.nix", PASSWORDS.as_bytes(), 0o644).map_err(write)?;
