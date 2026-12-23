@@ -219,3 +219,20 @@ fn the_zone_file_is_not_opened() {
     let link = std::fs::read_link(root.path().join("etc/localtime")).expect("the link");
     assert_eq!(link, Path::new("../usr/share/zoneinfo/Europe/Zurich"));
 }
+
+/// The hidden root and its `etc` are refused where they are opened when they
+/// are no directory, and the descriptor goes to no program.
+#[test]
+fn only_a_directory_opens_as_one() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let file = dir.path().join("file");
+    std::fs::write(&file, "").expect("write");
+    symlink(&file, dir.path().join("link")).expect("symlink");
+    for name in ["file", "link"] {
+        let opened = open_dir(CWD, &dir.path().join(name), ResolveFlags::empty());
+        assert_eq!(opened.expect_err(name).raw_os_error(), Some(libc::ENOTDIR), "{name}");
+    }
+    let opened = open_dir(CWD, dir.path(), ResolveFlags::empty()).expect("a directory");
+    let flags = rustix::io::fcntl_getfd(&opened).expect("the flags");
+    assert!(flags.contains(rustix::io::FdFlags::CLOEXEC), "{flags:?}");
+}
