@@ -11,7 +11,7 @@
 
 use crate::exit::Why;
 use rustix::fd::OwnedFd;
-use rustix::fs::{Mode, OFlags, ResolveFlags};
+use rustix::fs::{Mode, OFlags, ResolveFlags, openat2};
 use std::io::{self, Read, Write};
 use std::path::Path;
 
@@ -30,23 +30,14 @@ pub struct Clock {
     pub zone: Option<String>,
 }
 
-/// Whether `name` is a time zone name: `zoneinfo`'s relative path, of
-/// letters, digits, `_`, `+`, `-` and `/`, with no empty, `.` or `..` part.
-pub fn zone_name(name: &str) -> bool {
-    let plain = |b: u8| b.is_ascii_alphanumeric() || b"_+-/".contains(&b);
-    name.len() <= 64
-        && name.bytes().all(plain)
-        && name.split('/').all(|p| !matches!(p, "" | "." | ".."))
-}
+/// Whether `name` is a time zone name, as the entry writes it.
+pub use nails_fence::rtc::zone_name;
 
 /// The clock convention the file's `text` says, `None` for anything but
 /// one line in [`FILE`]'s form.
 pub fn parse(text: &str) -> Option<Clock> {
     let line = text.strip_suffix('\n')?;
-    let (mode, zone) = match line.split_once(' ') {
-        Some((mode, zone)) => (mode, Some(zone)),
-        None => (line, None),
-    };
+    let (mode, zone) = line.split_once(' ').map_or((line, None), |(mode, zone)| (mode, Some(zone)));
     let local = match mode {
         "local" => true,
         "utc" => false,
@@ -72,27 +63,22 @@ pub fn read(root: &Path) -> Result<Option<Clock>, Why> {
 /// lines of `existing` where it has them.
 pub fn adjtime(existing: Option<&str>, local: bool) -> String {
     let mode = if local { "LOCAL" } else { "UTC" };
-    let lines: Vec<&str> = match existing {
-        Some(text) => text.lines().take(2).collect(),
-        None => Vec::new(),
-    };
+    let lines: Vec<&str> = existing.map_or_else(Vec::new, |text| text.lines().take(2).collect());
     match lines.as_slice() {
         [drift, epoch] => format!("{drift}\n{epoch}\n{mode}\n"),
         _ => format!("0.0 0 0.0\n0\n{mode}\n"),
     }
 }
 
-fn resolve() -> ResolveFlags {
-    ResolveFlags::IN_ROOT | ResolveFlags::NO_MAGICLINKS | ResolveFlags::NO_XDEV
-}
+const RESOLVE: ResolveFlags =
+    ResolveFlags::IN_ROOT.union(ResolveFlags::NO_MAGICLINKS).union(ResolveFlags::NO_XDEV);
 
 /// Write `clock` into the hidden root at `sysroot`: `etc/adjtime`, and
 /// `etc/localtime` as a link to the zone's file where the root has that
 /// zone (else the link stays as it is). Each only where it differs, each
 /// through a new name renamed over the old one.
 pub fn apply(sysroot: &Path, clock: Option<&Clock>) -> Result<(), Why> {
-    let Some(clock) = clock else { return Ok(()) };
-    write(sysroot, clock).map_err(|_| Why::Zone)
+    clock.map_or(Ok(()), |clock| write(sysroot, clock).map_err(|_| Why::Zone))
 }
 
 /// The bytes of `name` in `etc`, at most 4 KiB, `None` where it does not
@@ -100,9 +86,8 @@ pub fn apply(sysroot: &Path, clock: Option<&Clock>) -> Result<(), Why> {
 fn read_small(etc: &OwnedFd, name: &str) -> io::Result<Option<String>> {
     let flags = OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC;
     let file = match rustix::fs::openat(etc, name, flags, Mode::empty()) {
-        Ok(file) => file,
         Err(rustix::io::Errno::NOENT) => return Ok(None),
-        Err(e) => return Err(e.into()),
+        file => file?,
     };
     if rustix::fs::fstat(&file)?.st_mode & libc::S_IFMT != libc::S_IFREG {
         return Err(io::Error::other("not a file"));
@@ -115,7 +100,7 @@ fn read_small(etc: &OwnedFd, name: &str) -> io::Result<Option<String>> {
 fn write(sysroot: &Path, clock: &Clock) -> io::Result<()> {
     let flags = OFlags::PATH | OFlags::DIRECTORY | OFlags::CLOEXEC;
     let root = rustix::fs::open(sysroot, flags, Mode::empty())?;
-    let etc = rustix::fs::openat2(&root, "etc", flags, Mode::empty(), resolve())?;
+    let etc = openat2(&root, "etc", flags, Mode::empty(), RESOLVE)?;
     let existing = read_small(&etc, "adjtime")?;
     let wanted = adjtime(existing.as_deref(), clock.local);
     if existing.as_deref() != Some(wanted.as_str()) {
@@ -127,12 +112,10 @@ fn write(sysroot: &Path, clock: &Clock) -> io::Result<()> {
     }
     let Some(zone) = &clock.zone else { return Ok(()) };
     let target = format!("usr/share/zoneinfo/{zone}");
-    let flags = OFlags::PATH | OFlags::CLOEXEC;
-    match rustix::fs::openat2(&root, &target, flags, Mode::empty(), resolve()) {
-        Ok(_) => {}
+    match openat2(&root, &target, OFlags::PATH | OFlags::CLOEXEC, Mode::empty(), RESOLVE) {
         Err(rustix::io::Errno::NOENT) => return Ok(()),
-        Err(e) => return Err(e.into()),
-    }
+        found => found?,
+    };
     let link = format!("../{target}");
     match rustix::fs::readlinkat(&etc, "localtime", Vec::new()) {
         Ok(now) if now.as_bytes() == link.as_bytes() => return Ok(()),
@@ -144,8 +127,7 @@ fn write(sysroot: &Path, clock: &Clock) -> io::Result<()> {
         Err(e) => return Err(e.into()),
     }
     rustix::fs::symlinkat(link.as_str(), &etc, "localtime.nails")?;
-    rustix::fs::renameat(&etc, "localtime.nails", &etc, "localtime")?;
-    Ok(())
+    Ok(rustix::fs::renameat(&etc, "localtime.nails", &etc, "localtime")?)
 }
 
 #[cfg(test)]

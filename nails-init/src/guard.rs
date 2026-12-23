@@ -99,10 +99,8 @@ pub fn mode(facts: &Facts, args: &[OsString]) -> Mode {
         return if ram && facts.no_sysroot { Mode::Init(Booted::new()) } else { Mode::Refuse };
     }
     if facts.shutdown {
-        return match args {
-            [_, word] if word == "poweroff" => Mode::Hook(Verb::PowerOff),
-            _ => Mode::Hook(Verb::Other),
-        };
+        let poweroff = matches!(args, [_, word] if word == "poweroff");
+        return Mode::Hook(if poweroff { Verb::PowerOff } else { Verb::Other });
     }
     match args {
         [_, word] if facts.ppid == 1 && facts.unit && word == "tripwire" => Mode::Tripwire,

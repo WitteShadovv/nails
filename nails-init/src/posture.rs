@@ -75,9 +75,6 @@ use std::{ffi::OsStr, io, os::unix::ffi::OsStrExt, os::unix::fs::symlink, path::
 const TARGETS: [&str; 5] =
     ["reboot.target", "kexec.target", "halt.target", "soft-reboot.target", "ctrl-alt-del.target"];
 
-/// The units masked for every user manager, in `/run/systemd/user`.
-const USER_MASKS: [&str; 1] = ["timers.target"];
-
 /// The job timeout every power-off target runs under.
 const JOB_TIMEOUT: &str = "JobTimeoutSec=30s\nJobTimeoutAction=poweroff-force\n";
 
@@ -185,17 +182,15 @@ pub fn write(run: &Path) -> Result<(), Why> {
         std::fs::write(poweroff.join("zz-nails.conf"), format!("[Unit]\n{JOB_TIMEOUT}"))?;
         let user = run.join("systemd/user");
         std::fs::create_dir_all(&user)?;
-        for unit in USER_MASKS {
-            symlink("/dev/null", user.join(unit))?;
-        }
+        // The one unit masked for every user manager.
+        symlink("/dev/null", user.join("timers.target"))?;
         for (dir, text) in DROP_INS {
             std::fs::create_dir_all(run.join(dir))?;
             std::fs::write(run.join(dir).join("zz-nails.conf"), text)?;
         }
         std::fs::create_dir_all(run.join("udev/rules.d"))?;
-        for (path, text) in [REFENCE_RULE, REFENCE_UNIT] {
-            std::fs::write(run.join(path), text)?;
-        }
+        std::fs::write(run.join(REFENCE_RULE.0), REFENCE_RULE.1)?;
+        std::fs::write(run.join(REFENCE_UNIT.0), REFENCE_UNIT.1)?;
         Ok(())
     };
     write().map_err(|_| Why::Posture)
@@ -238,8 +233,7 @@ pub fn mask_rules(sysroot: &Path, run: &Path) -> Result<(), Why> {
         profile => profile.map(|_| PROFILE_ETC).map_err(|_| Why::Posture)?,
     };
     for rank in RULE_DIRS {
-        let dir =
-            rank.strip_prefix("etc/").map_or(rank.to_string(), |rest| format!("{etc}/{rest}"));
+        let dir = rank.strip_prefix("etc/").map_or(rank.into(), |rest| format!("{etc}/{rest}"));
         let fd = match openat2(&root, &dir, flags, Mode::empty(), ResolveFlags::IN_ROOT) {
             Err(rustix::io::Errno::NOENT) => continue,
             fd => fd.map_err(|_| Why::Posture)?,
@@ -289,10 +283,8 @@ fn open_root(sysroot: &Path) -> Result<rustix::fd::OwnedFd, Why> {
 /// name is looked up inside it, so a link there cannot lead out of it.
 fn absent(root: &rustix::fd::OwnedFd, path: &str) -> Result<(), Why> {
     let flags = OFlags::PATH | OFlags::NOFOLLOW | OFlags::CLOEXEC;
-    match rustix::fs::openat2(root, path, flags, Mode::empty(), ResolveFlags::IN_ROOT) {
-        Err(rustix::io::Errno::NOENT) => Ok(()),
-        Ok(_) | Err(_) => Err(Why::Posture),
-    }
+    let found = openat2(root, path, flags, Mode::empty(), ResolveFlags::IN_ROOT);
+    stop_if(!matches!(found, Err(rustix::io::Errno::NOENT)), Why::Posture)
 }
 
 #[cfg(test)]

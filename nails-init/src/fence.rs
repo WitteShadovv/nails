@@ -63,11 +63,9 @@ fn eperm(error: &io::Error) -> bool {
 fn no_strays(k: &impl Kernel) -> Result<(), Why> {
     let (sys, majors) = (sysfs(k), majors(k).map_err(|_| Why::Stray)?);
     let stray: Vec<u32> = STRAY.iter().flat_map(|name| majors.block_named(name)).collect();
+    let sized = |dev| !matches!(sys.number(dev, "size"), Ok(0));
     for (dev, _) in sys.devices().map_err(|_| Why::Stray)? {
-        stop_if(
-            stray.contains(&dev.major) && sys.number(dev, "size").map_err(|_| Why::Stray)? != 0,
-            Why::Stray,
-        )?;
+        stop_if(stray.contains(&dev.major) && sized(dev), Why::Stray)?;
     }
     Ok(())
 }
@@ -123,8 +121,7 @@ pub fn map(k: &impl Kernel, crypt: &[Crypt], hidden: &Hidden, d0: DevNum) -> Res
     stop_if(crypt.is_empty(), Why::Map)?;
     let mut below = d0;
     for (at, layer) in crypt.iter().enumerate() {
-        let top = at + 1 == crypt.len();
-        let name = if top { ROOT.to_string() } else { format!("c{}", at + 1) };
+        let name = if at + 1 == crypt.len() { ROOT.to_string() } else { format!("c{}", at + 1) };
         let params = over(layer.params.expose(), below).ok_or(Why::Map)?;
         let target = DmTarget { start: layer.start, len: layer.len, kind: "crypt".into(), params };
         below = make(k, &name, target).map_err(|_| Why::Map)?;
@@ -155,23 +152,12 @@ pub fn fence(k: &impl Kernel, root: DevNum) -> Result<(), Why> {
 /// Whether a device is denied: making its node failed with EPERM, or the
 /// node opens with exactly EPERM.
 fn denied(k: &impl Kernel, made: io::Result<PathBuf>) -> bool {
-    match made {
-        Err(error) => eperm(&error),
-        Ok(node) => matches!(k.open(&node), Err(error) if eperm(&error)),
-    }
-}
-
-/// Fail with self-test row `row` unless `holds`.
-fn row(row: u8, holds: bool) -> Result<(), Why> {
-    if holds { Ok(()) } else { Err(Why::Probe(row)) }
+    made.map_or_else(|error| eperm(&error), |node| matches!(k.open(&node), Err(e) if eperm(&e)))
 }
 
 /// Whether nails-init holds no device open but the console.
 pub fn no_device_fds(k: &impl Kernel) -> bool {
-    match k.device_fds() {
-        Ok(fds) => fds.iter().all(|&(block, dev)| !block && dev == CONSOLE),
-        Err(_) => false,
-    }
+    matches!(k.device_fds(), Ok(fds) if fds.iter().all(|&(block, dev)| !block && dev == CONSOLE))
 }
 
 /// The self-test, its rows numbered as [`Why::Probe`] names them.
@@ -181,46 +167,43 @@ pub fn self_test(k: &impl Kernel, hidden: &Hidden, d0: DevNum, root: DevNum) -> 
     // 1. Every block device but the root, loop and zram is denied.
     for (dev, _) in sys.devices().map_err(|_| Why::Probe(1))? {
         let own = dev == root || dev.major == LOOP || zram.contains(&dev.major);
-        row(1, own || denied(k, node(k, true, dev)))?;
+        stop_if(!(own || denied(k, node(k, true, dev))), Why::Probe(1))?;
     }
     // 2. The control node and the SCSI generic node made before the
     // attach, and a fresh node of every major a denied name holds now.
     for dev in [CONTROL, SG] {
-        row(2, denied(k, node(k, false, dev)))?;
+        stop_if(!denied(k, node(k, false, dev)), Why::Probe(2))?;
     }
     let dir = at(k, mounts::NAILS);
     for major in DENIED_NAMES.split(' ').flat_map(|name| majors.char_named(name)) {
         let fresh = k.node(&dir, &format!("n{major}"), false, DevNum { major, minor: 0 });
-        row(2, denied(k, fresh))?;
+        stop_if(!denied(k, fresh), Why::Probe(2))?;
     }
     // 3. The root opens.
-    row(3, node(k, true, root).and_then(|node| k.open(&node)).is_ok())?;
+    stop_if(node(k, true, root).and_then(|node| k.open(&node)).is_err(), Why::Probe(3))?;
     // 4. Every whole disk and d0 are read-only.
     let disks = whole_disks(&sys).map_err(|_| Why::Probe(4))?;
     for dev in disks.into_iter().chain([d0]) {
-        row(4, matches!(sys.number(dev, "ro"), Ok(1)))?;
+        stop_if(!matches!(sys.number(dev, "ro"), Ok(1)), Why::Probe(4))?;
     }
     // 5. No kexec can load.
     let disabled = std::fs::read_to_string(at(k, "/proc/sys/kernel/kexec_load_disabled"));
     let refused = matches!(k.kexec(), Err(error) if eperm(&error));
-    row(5, refused && matches!(disabled.as_deref().map(str::trim), Ok("1")))?;
+    stop_if(!(refused && matches!(disabled.as_deref().map(str::trim), Ok("1"))), Why::Probe(5))?;
     // 6. No EFI variable store mounts.
     let efivars = dir.join("efivars");
     std::fs::create_dir(&efivars).map_err(|_| Why::Probe(6))?;
     let flags = MountFlags::RDONLY | MountFlags::NOSUID | MountFlags::NODEV | MountFlags::NOEXEC;
-    row(6, k.mount("efivarfs", &efivars, "efivarfs", flags, "").is_err())?;
+    stop_if(k.mount("efivarfs", &efivars, "efivarfs", flags, "").is_ok(), Why::Probe(6))?;
     // 7. No pstore backend: the command line's `pstore.backend=none` makes
     // the parameter read `none`, and a kernel without pstore has none.
     let backend = std::fs::read_to_string(at(k, "/sys/module/pstore/parameters/backend"));
-    let none = match backend {
-        Ok(name) => name.trim() == "none",
-        Err(error) => error.kind() == io::ErrorKind::NotFound,
-    };
-    row(7, none)?;
+    let none = backend.map_or_else(|e| e.kind() == io::ErrorKind::NotFound, |n| n.trim() == "none");
+    stop_if(!none, Why::Probe(7))?;
     // 8. The hidden disk counts its I/O.
-    row(8, matches!(sys.number(hidden.disk, "queue/iostats"), Ok(1)))?;
+    stop_if(!matches!(sys.number(hidden.disk, "queue/iostats"), Ok(1)), Why::Probe(8))?;
     // 9. nails-init holds no device open but the console.
-    row(9, no_device_fds(k))
+    stop_if(!no_device_fds(k), Why::Probe(9))
 }
 
 #[cfg(test)]

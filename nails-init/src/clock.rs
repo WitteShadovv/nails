@@ -30,10 +30,7 @@ pub const SKEW: u64 = 60;
 /// it reads `now`: no more than [`BOUND`] later, no more than [`SKEW`]
 /// earlier.
 pub fn fresh(formed: u64, now: u64) -> bool {
-    match now.checked_sub(formed) {
-        Some(age) => age <= BOUND,
-        None => formed - now <= SKEW,
-    }
+    now.checked_sub(formed).map_or_else(|| formed - now <= SKEW, |age| age <= BOUND)
 }
 
 /// Load the clock driver's modules (the `rtcmodule` lines, in order), read
@@ -47,8 +44,7 @@ pub fn check(k: &impl Kernel, conf: &Conf) -> Result<(), Why> {
     }
     let time = k.rtc().map_err(|_| Why::Clock)?;
     let now = nails_fence::rtc::seconds(&time).ok_or(Why::Clock)?;
-    stop_if(!fresh(conf.rtc, now), Why::Stale)?;
-    Ok(())
+    stop_if(!fresh(conf.rtc, now), Why::Stale)
 }
 
 #[cfg(test)]

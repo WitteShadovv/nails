@@ -11,7 +11,7 @@
 //! starts; the specials move into the hidden root, which becomes the root,
 //! and its init is executed in place of nails-init, as PID 1.
 
-use crate::exit::{Kernel, Why};
+use crate::exit::{Kernel, Why, stop_if};
 use crate::{at, fence, mounts, node};
 use nails_fence::sysfs::DevNum;
 use rustix::mount::MountFlags;
@@ -58,14 +58,10 @@ fn delete(k: &impl Kernel) -> io::Result<()> {
 /// hidden root. It returns only why it failed. The check reads `/proc`, so
 /// it comes before `/proc` moves; the moves open nothing.
 pub fn switch(k: &impl Kernel, init: &str) -> Why {
-    if delete(k).is_err() {
-        return Why::Switch;
-    }
-    if !fence::no_device_fds(k) {
-        return Why::Probe(9);
-    }
     let sysroot = at(k, SYSROOT);
-    if let Err(why) = mounts::into(k, &sysroot) {
+    let moved = delete(k).map_err(|_| Why::Switch);
+    let moved = moved.and_then(|()| stop_if(!fence::no_device_fds(k), Why::Probe(9)));
+    if let Err(why) = moved.and_then(|()| mounts::into(k, &sysroot)) {
         return why;
     }
     k.say(MARKER);
