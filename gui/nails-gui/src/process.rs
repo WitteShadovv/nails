@@ -126,6 +126,7 @@ pub fn harden_menu_entry_start(engine: &Path) -> Result<(), String> {
     let uid = rustix::process::getuid().as_raw();
     let program = std::env::current_exe()
         .map_err(|error| format!("the window cannot find its own program: {error}"))?;
+    let program = restart_program(&program);
     let env: Vec<(OsString, OsString)> = std::env::vars_os().collect();
     let restart = Restart {
         program: &program,
@@ -182,6 +183,28 @@ pub fn restart_on_allowlist(
     let error = restart_command(restart.program, restart.args, &vars, input).exec();
     Err(format!("the window could not start itself again: {error}"))
 }
+
+/// The program the window starts itself again with, given its own
+/// `program`: in a bundle, whose window runs from `<gui>/libexec/session`,
+/// the bundle's entry `<gui>/bin/session`, the one file that can start it
+/// (the window's loader is a descriptor the entry opens, see
+/// `nix/gui-bundle/entry.c`); anywhere else the window's own program.
+#[must_use]
+pub fn restart_program(program: &Path) -> PathBuf {
+    let dir = program.parent();
+    if dir.and_then(Path::file_name) == Some(std::ffi::OsStr::new(BUNDLE_PROGRAM_DIR))
+        && let Some(gui) = dir.and_then(Path::parent)
+    {
+        let entry = gui.join("bin").join(text::APP_ID);
+        if entry.is_file() {
+            return entry;
+        }
+    }
+    program.to_path_buf()
+}
+
+/// The directory of a bundle's `gui/` that holds the window's program.
+const BUNDLE_PROGRAM_DIR: &str = "libexec";
 
 /// A pipe that holds `input` and then its end: the standard input of the
 /// window started again. The writing end closes before this returns.

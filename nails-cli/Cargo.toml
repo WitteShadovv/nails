@@ -33,9 +33,10 @@ path = "src/main.rs"
 # the shipped binary carries none of them; pulls in nails-core's hooks too.
 test-hooks = ["nails-core/test-hooks"]
 # The window's root helper, `nails helper --stdio`, and its launcher, `nails
-# gui`. Off by default, so a release built without the window carries no root
-# interface for one; nix/checks.nix asserts that the shipped binary refuses
-# both commands.
+# gui`. Off by default, so a build without the window carries no root
+# interface for one. The release carries the window, so its build enables
+# it (flake.nix); nix/checks.nix asserts that the shipped binary knows both
+# commands and that the launcher's gate refuses an untested decoy desktop.
 gui = []
 
 [dependencies]

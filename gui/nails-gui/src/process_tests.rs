@@ -401,3 +401,22 @@ fn a_menu_entrys_start_again_names_no_path_on_its_command_line() {
     );
     assert_eq!(std::fs::read_dir(runtime.path()).unwrap().count(), 0);
 }
+
+#[test]
+fn a_bundled_window_starts_again_through_its_bundles_entry() {
+    let scratch = Scratch::new("restart-program");
+    let gui = scratch.0.join("gui");
+    let program = gui.join("libexec/session");
+    let entry = gui.join("bin/session");
+    std::fs::create_dir_all(program.parent().unwrap()).unwrap();
+    std::fs::write(&program, "").unwrap();
+    // Without its entry the program is its own.
+    assert_eq!(restart_program(&program), program);
+    std::fs::create_dir_all(entry.parent().unwrap()).unwrap();
+    std::fs::write(&entry, "").unwrap();
+    assert_eq!(restart_program(&program), entry);
+    // A window outside a bundle's libexec/ starts itself.
+    assert_eq!(restart_program(&entry), entry);
+    let elsewhere = scratch.0.join("session");
+    assert_eq!(restart_program(&elsewhere), elsewhere);
+}

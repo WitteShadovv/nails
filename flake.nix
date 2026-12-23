@@ -145,13 +145,19 @@
         strictDeps = true;
 
         # A Cargo.lock that does not match the manifests fails the build
-        # instead of being rewritten silently, as it was for v0.2.0.
+        # instead of being rewritten silently, as it was for v0.2.0. The
+        # release carries the window (nails-gui-bundle), so its engine has the
+        # window's launcher and root helper (`gui`); the launcher's gate still
+        # keeps the window off every decoy desktop whose trace test has not
+        # passed.
         cargoBuildFlags = [
           "--locked"
           "--package"
           "nails-cli"
           "--bin"
           "nails"
+          "--features"
+          "gui"
         ];
 
         CARGO_BUILD_TARGET = targetTriple;
@@ -317,7 +323,8 @@
 
       # The gui/ workspace's binary: the window, which drives the engine
       # through its root helper. Its program is called `session`, the window's
-      # neutral app id. It is not part of the release yet.
+      # neutral app id. The release ships it in nails-gui-bundle, with its
+      # own loader and libraries; this one loads them from the store.
       nails-gui = rustPlatformGui.buildRustPackage {
         pname = "nails-gui";
         version = guiManifest.workspace.package.version;
@@ -386,6 +393,14 @@
         exec "$@"
       '';
 
+      # The window as the release ships it: with its own glibc loader and
+      # every library it loads, so no library of the computer it runs on is
+      # loaded (nix/gui-bundle). checks.gui-bundle runs it on X11 and Wayland.
+      nails-gui-bundle = import ./nix/gui-bundle {
+        inherit pkgs;
+        window = nails-gui;
+      };
+
       nails-release =
         pkgs.runCommand "nails-release-${workspaceVersion}"
           {
@@ -399,7 +414,7 @@
             allowSubstitutes = false;
             preferLocalBuild = true;
             meta = {
-              description = "Release archive and checksums for the static nails binary";
+              description = "Release archive and checksums for the static nails binary and its window";
               inherit (nails.meta) homepage license platforms;
             };
           }
@@ -425,6 +440,15 @@
             install -Dm 0644 ${./docs/cli.md} "$stage_dir/docs/cli.md"
             install -Dm 0644 ${./docs/operator-guide.md} "$stage_dir/docs/operator-guide.md"
             install -Dm 0644 ${./docs/threat-model.md} "$stage_dir/docs/threat-model.md"
+            install -Dm 0644 ${./docs/gui.md} "$stage_dir/docs/gui.md"
+            # The window's bundle beside the engine, where `nails gui` looks
+            # for it (<root>/gui/bin/session): programs and libraries 0755,
+            # its manifest and licence texts 0644.
+            cp -R ${nails-gui-bundle}/gui "$stage_dir/gui"
+            chmod -R u+w "$stage_dir/gui"
+            find "$stage_dir/gui" -type d -exec chmod 0755 {} +
+            find "$stage_dir/gui/bin" "$stage_dir/gui/libexec" "$stage_dir/gui/lib" -type f -exec chmod 0755 {} +
+            find "$stage_dir/gui/share" -type f -exec chmod 0644 {} +
 
             tar \
               --sort=name \
@@ -488,6 +512,7 @@
           nails-kexec
           nails-release
           nails-gui
+          nails-gui-bundle
           ;
         default = nails;
       };
@@ -513,9 +538,12 @@
         inherit
           pkgs
           nails
+          nails-release
+          nails-gui-bundle
           distroImages
           kexecTests
           ;
+        guiFontsConf = guiTestFontsConf;
         e2eMetadata = e2eTestMetadata;
       };
 
