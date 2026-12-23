@@ -31,6 +31,16 @@ hook executable at
 systemd-shutdown runs it), and QEMU ends by the hidden system's
 power-off.
 
+The two ending cells judge the session's quick endings on a clone: in
+``kexec-clone-d13-chord`` the host presses Ctrl+Alt+Backspace twice on the
+guest's PS/2 keyboard over QMP, in ``kexec-clone-f44-plasma-lid`` (the
+project's Fedora 44 KDE Plasma test image, its desktop logged in) a uinput
+lid switch closes while logind's lid lock is held: PowerDevil's, or where it
+holds none, the same lock taken as root. Each must
+power off within seconds through ``nails-kexec listen`` (no
+systemd-shutdown), clearing the wake alarm the probe set. Every cell asks
+that the listener runs.
+
 The Ubuntu cells also make the clone refuse a running snapd first, and
 judge AppArmor, the network netplan configures and the decoy's SSH host
 key in the copy. The Secure Boot cell boots OVMF with Microsoft's keys, so
@@ -47,6 +57,7 @@ where ``<dir>`` holds ``nails-kexec`` and ``nails-init``.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import re
 import shutil
@@ -55,7 +66,9 @@ import subprocess
 import sys
 import threading
 import time
+from collections.abc import Mapping
 from pathlib import Path
+from typing import Any
 
 #: Each cell's image, the packages it adds, and what makes it differ:
 #: ``secure_boot`` (OVMF with Microsoft's keys and Secure Boot on, so the
@@ -192,6 +205,44 @@ DISTROS: dict[str, dict[str, object]] = {
         "packages": "cryptsetup perl python3-gi power-profiles-daemon upower",
         "posture": True,
     },
+    # The quick endings on clones: the chord on a Debian clone with no
+    # desktop, at a text console, and the lid on a KDE Plasma clone, where
+    # logind's lid lock is held (PowerDevil's, or taken as root) and
+    # only the listener can end it.
+    "kexec-clone-d13-chord": {
+        "image": "https://cloud.debian.org/images/cloud/trixie/latest/debian-13-generic-amd64.qcow2",
+        "packages": "cryptsetup perl python3-gi",
+        "ending": "chord",
+    },
+    "kexec-clone-f44-plasma-lid": {
+        "desktop": "fedora-44-kde",
+        "packages": FEDORA_PACKAGES,
+        "fedora": True,
+        "denials": journal_denials("systemd_oomd_t", "systemd_ssh_issue_t"),
+        # mcelog fails in a VM, on the decoy as in the copy, and gssproxy in
+        # the copy, whose /var/lib/gssproxy the clone makes empty and whose
+        # start may not make its clients directory there under SELinux:
+        # both off (gssproxy masked: the NFS units pull it in), for a copy
+        # with no failed unit. tuned and
+        # tuned-ppd log to the system disk, which activate refuses
+        # (system-persistence): masked, as its remedy says. cupsd rewrites a
+        # desktop's printer-event subscriptions on its own, which the setup
+        # window would count against the clone: stopped. The desktop's
+        # plocate would index the volume (locate-database): removed, as the
+        # refusal says.
+        "before": (
+            "dnf -y -q remove plocate && "
+            "systemctl disable --now mcelog.service && "
+            "systemctl mask --now gssproxy.service && "
+            "systemctl mask --now tuned.service tuned-ppd.service && "
+            "systemctl disable --now cups.socket cups.path cups.service && "
+            "! systemctl is-active -q cups.service"
+        ),
+        "ending": "lid",
+        "memory": 4096,
+        "disk": "24G",
+        "data": "20G",
+    },
     # The cloud image's 6.8 kernel keeps pci_stub in linux-modules-extra,
     # and activate refuses a kernel with no stub (module-missing).
     "kexec-clone-u2404": {
@@ -250,7 +301,29 @@ SPEC_KEYS = {
     "refuse",
     "posture",
     "end",
+    "ending",
+    "desktop",
+    "before",
+    "memory",
+    "disk",
+    "data",
 }
+
+#: Where the project's desktop test images are published
+#: (nix/distro-tests/mirrors.nix): ``<base>/images-<family>/<family>-latest.json``
+#: names the newest build, whole or in parts.
+TEST_IMAGES = "https://github.com/WitteShadovv/nails-test-images/releases/download"
+
+#: What ``nails-kexec`` writes to the kernel's log, which reaches the serial
+#: console, when a quick ending cleared the wake alarm the session set
+#: (nails-kexec's ``power::ALARM_CLEARED``).
+KEXEC_ALARM_CLEARED = "quick ending: wake alarm cleared"
+#: The kernel's line at the power-off itself.
+POWER_DOWN = "reboot: Power down"
+#: How long an ending may take, from the probe's ``ready-ending`` to the
+#: kernel's power-off line: the lid closes right after it, the chord comes
+#: 1.5 s after it, and the listener's sync waits at most a second.
+ENDING_WITHIN = 20.0
 
 #: The units the session masks that write settings the firmware or the
 #: embedded controller keeps (a subset of nails-tripwire's ``MASKS``).
@@ -299,6 +372,9 @@ PERIODIC = {
     "ua-timer": "Ubuntu: the Ubuntu Pro client's jobs",
     "apport-autoreport": "Ubuntu: files crash reports",
 }
+
+#: The chord, as QMP's key codes.
+CHORD_KEYS = ("ctrl", "alt", "backspace")
 
 OVMF = Path("/usr/share/OVMF")
 DECOY_PASSWORD = "decoy-pw-1"
@@ -357,6 +433,7 @@ if [ -e /etc/cell-posture ]; then
     out alarm-set=no
   fi
 fi
+out endings=$(systemctl is-active nails-endings.service)
 out decoy-password=$(check DECOY)
 out hidden-password=$(check HIDDEN)
 if command -v getenforce > /dev/null; then
@@ -375,12 +452,114 @@ if command -v getenforce > /dev/null; then
 fi
 out end
 sync
+# The quick endings, in the ending cells only: a wake alarm set for the
+# power-off to clear, then the chord from the host's keyboard or a uinput
+# lid switch that closes, with the desktop's lid lock held. The listener's
+# power-off cuts this short; an orderly power-off 120 s on says it missed.
+if [ -e /etc/cell-ending ]; then
+  go=yes
+  dmesg -n 8
+  echo +3600 > /sys/class/rtc/rtc0/wakealarm
+  if [ -n "$(cat /sys/class/rtc/rtc0/wakealarm)" ]; then
+    out ending-alarm=yes
+  else
+    out ending-alarm=no
+  fi
+  if [ "$(cat /etc/cell-ending)" = lid ]; then
+    # The switch is there, open, before the desktop's lock is looked for.
+    setsid /usr/local/sbin/cell-lid < /dev/null > /dev/null 2>&1 &
+    # PowerDevil takes logind's lid lock at its start; where it holds none
+    # within 2 minutes, the probe takes the same lock as root, as the NixOS
+    # lid cell does (GNOME's gsd-power with an external monitor holds it too).
+    # The lid closes only once the lock is held.
+    held() { systemd-inhibit --list --no-legend | grep -q 'handle-lid-switch.*block'; }
+    pdlock=no
+    for i in $(seq 120); do
+      if held; then pdlock=yes; break; fi
+      sleep 1
+    done
+    out powerdevil-lock=$pdlock
+    if [ $pdlock = no ]; then
+      setsid systemd-inhibit --what=handle-lid-switch --who=desktop --why=lid \
+        --mode=block sleep infinity < /dev/null > /dev/null 2>&1 &
+    fi
+    lock=no
+    for i in $(seq 30); do
+      if held; then lock=yes; break; fi
+      sleep 1
+    done
+    out lid-lock=$lock
+    go=$lock
+    systemd-inhibit --list --no-legend | grep handle-lid-switch |
+      while read -r line; do out lid-lock-holder="$line"; done
+    out display-manager=$(systemctl is-active display-manager.service)
+    out sessions=$(loginctl list-sessions --no-legend | wc -l)
+    out plasmashell=$(pgrep -cx plasmashell)
+    out powerdevil=$(pgrep -cf org_kde_powerdevil)
+    for u in $(loginctl list-users --no-legend | awk '$1 >= 1000 {print $2}'); do
+      pd=$(systemctl --user -M "$u@" is-active plasma-powerdevil.service 2>&1)
+      out powerdevil-unit="$u $pd"
+    done
+    out powerdevil-cores=$(coredumpctl list --no-legend 2>/dev/null | grep -c powerde)
+    journalctl -b -o cat --no-pager 2>/dev/null | grep -i powerde | tail -n 15 |
+      while read -r line; do out powerdevil-log="$line"; done
+  elif grep -q '^H: Handlers=.*kbd.*event' /proc/bus/input/devices; then
+    out keyboard=yes
+  else
+    out keyboard=no
+  fi
+  # The listener reads the input directory again each second.
+  sleep 2
+  sync
+  if [ "$go" = yes ]; then
+    out ready-ending
+    touch /run/cell-lid-close
+  fi
+  sleep 120
+  out ending-missed
+fi
 systemctl ENDVERB
 """.replace("DECOY", DECOY_PASSWORD)
     .replace("HIDDEN", HIDDEN_PASSWORD)
     .replace("MASKED", POSTURE_MASKED)
     .replace("in TMPFS", "in " + POSTURE_TMPFS)
 )
+
+#: The lid cell's switch: a uinput device with SW_LID, open at its start,
+#: which closes once ``/run/cell-lid-close`` exists (the probe makes it right
+#: after its ``ready-ending``).
+LID = r"""#!/usr/bin/python3
+import fcntl
+import os
+import struct
+import time
+
+UI_SET_EVBIT = 0x40045564
+UI_SET_SWBIT = 0x4004556D
+UI_DEV_SETUP = 0x405C5503
+UI_DEV_CREATE = 0x5501
+EV_SYN, EV_SW, SW_LID, BUS_VIRTUAL = 0, 5, 0, 6
+
+os.system("modprobe uinput")
+fd = os.open("/dev/uinput", os.O_WRONLY | os.O_NONBLOCK)
+fcntl.ioctl(fd, UI_SET_EVBIT, EV_SW)
+fcntl.ioctl(fd, UI_SET_SWBIT, SW_LID)
+setup = struct.pack("<HHHH80sI", BUS_VIRTUAL, 1, 1, 1, b"Lid Switch", 0)
+fcntl.ioctl(fd, UI_DEV_SETUP, setup)
+fcntl.ioctl(fd, UI_DEV_CREATE)
+
+
+def emit(value):
+    for kind, code, val in ((EV_SW, SW_LID, value), (EV_SYN, 0, 0)):
+        os.write(fd, struct.pack("<qqHHi", 0, 0, kind, code, val))
+
+
+emit(0)
+while not os.path.exists("/run/cell-lid-close"):
+    time.sleep(0.2)
+emit(1)
+time.sleep(600)
+"""
 
 UNIT = """[Unit]
 Description=kexec cell probe
@@ -432,9 +611,18 @@ def run(args: list[str], **kw: object) -> subprocess.CompletedProcess[str]:
 class VM:
     """One QEMU machine: the decoy disk, the second disk, its serial lines."""
 
-    def __init__(self, work: Path, image: Path, secure_boot: bool = False) -> None:
+    def __init__(
+        self,
+        work: Path,
+        image: Path,
+        secure_boot: bool = False,
+        memory: int = 3072,
+        disk: str = "16G",
+        data: str = "12G",
+    ) -> None:
         self.work = work
         self.secure_boot = secure_boot
+        self.memory = memory
         self.key = work / "id"
         self.disk0 = work / "decoy.qcow2"
         self.disk1 = work / "data.qcow2"
@@ -458,10 +646,10 @@ class VM:
                 "-b",
                 str(image),
                 str(self.disk0),
-                "16G",
+                disk,
             ]
         )
-        run(["qemu-img", "create", "-q", "-f", "qcow2", str(self.disk1), "12G"])
+        run(["qemu-img", "create", "-q", "-f", "qcow2", str(self.disk1), data])
         # With Secure Boot, the store with Microsoft's keys enrolled.
         store = "OVMF_VARS_4M.ms.fd" if secure_boot else "OVMF_VARS_4M.fd"
         shutil.copy(OVMF / store, self.vars)
@@ -501,7 +689,7 @@ class VM:
             "-cpu",
             "host",
             "-m",
-            "3072",
+            str(self.memory),
             "-smp",
             "2",
             "-drive",
@@ -842,6 +1030,44 @@ def newest(listing: str, pattern: str) -> str | None:
     return names[-1] if names else None
 
 
+def desktop_files(manifest: Mapping[str, Any], family: str) -> list[tuple[str, str]]:
+    """The URLs of a desktop test image's files, in order, with each one's
+    SHA-256 (hexadecimal): its parts, or the whole image."""
+    base = f"{TEST_IMAGES}/images-{family}"
+    parts = manifest.get("parts") or []
+    if isinstance(parts, list) and parts:
+        return [(f"{base}/{part['name']}", str(part["sha256Hex"])) for part in parts]
+    return [(f"{base}/{manifest['asset']}", str(manifest["sha256Hex"]))]
+
+
+def fetch_desktop(family: str, image: Path) -> None:
+    """The newest build of the desktop test image ``family`` into ``image``,
+    each part checked and the whole checked against its manifest."""
+    url = f"{TEST_IMAGES}/images-{family}/{family}-latest.json"
+    manifest = json.loads(
+        run(["curl", "-fsSL", "--retry", "3", url], capture_output=True).stdout
+    )
+    whole = hashlib.sha256()
+    with image.open("wb") as out:
+        for part_url, want in desktop_files(manifest, family):
+            part = image.with_suffix(".part")
+            run(["curl", "-fsSL", "--retry", "3", "-o", str(part), part_url])
+            digest = hashlib.sha256()
+            with part.open("rb") as data:
+                while chunk := data.read(1 << 20):
+                    digest.update(chunk)
+                    whole.update(chunk)
+                    out.write(chunk)
+            part.unlink()
+            if digest.hexdigest() != want:
+                raise CellFailed(f"{part_url}: sha256 {digest.hexdigest()}, not {want}")
+    if whole.hexdigest() != manifest["sha256Hex"]:
+        raise CellFailed(
+            f"{family}: sha256 {whole.hexdigest()}, not {manifest['sha256Hex']}"
+        )
+    log("image", family, manifest.get("asset"), whole.hexdigest())
+
+
 def image_url(spec: dict[str, object]) -> str:
     """The URL of a cell's image: fixed, or found in its release directory."""
     if "image" in spec:
@@ -911,14 +1137,49 @@ def wants(spec: dict[str, object], decoy: dict[str, str]) -> dict[str, str]:
     integrity always (every clone boots with ``lockdown=integrity``), AppArmor
     on and the network up on Ubuntu, and under Secure Boot the decoy's own
     kernel."""
-    out = {"hostkey": decoy["hostkey"], "lockdown": "integrity"}
+    out = {"hostkey": decoy["hostkey"], "lockdown": "integrity", "endings": "active"}
     if spec.get("ubuntu"):
         out |= {"apparmor": "Y", "network": "yes"}
     if spec.get("secure_boot"):
         out |= {"release": decoy["release"]}
     if spec.get("posture"):
         out |= {"unmasked": "", "untmpfs": "", "kept-alarm": "yes", "alarm-set": "yes"}
+    if spec.get("ending") == "chord":
+        out |= {"ending-alarm": "yes", "keyboard": "yes", "ready-ending": ""}
+    if spec.get("ending") == "lid":
+        out |= {"ending-alarm": "yes", "lid-lock": "yes", "ready-ending": ""}
     return out
+
+
+def ending_wrong(lines: list[str], ready: float | None, off: float | None) -> list[str]:
+    """What an ending cell's serial lines fail on: the power-off must come
+    within :data:`ENDING_WITHIN` of the probe's ``ready-ending`` (``ready``
+    and ``off`` are the host's times of that line and of the kernel's
+    power-off line), through the listener, which clears the probe's wake
+    alarm and runs no systemd-shutdown, and never by the probe's own
+    fallback."""
+    marks = [
+        i
+        for i, line in enumerate(lines)
+        if line.rstrip().endswith("PROBE ready-ending")
+    ]
+    if not marks or ready is None:
+        return ["the probe never got ready for the ending"]
+    after = lines[marks[-1] :]
+    wrong = []
+    if off is None:
+        wrong.append("no power-off line after the ending")
+    elif off - ready > ENDING_WITHIN:
+        wrong.append(
+            f"the power-off came {off - ready:.1f} s after the ending was ready"
+        )
+    if any(line.rstrip().endswith("PROBE ending-missed") for line in after):
+        wrong.append("the ending ended nothing: the probe's fallback powered off")
+    if any("systemd-shutdown" in line for line in after):
+        wrong.append("an orderly shutdown ran: the power-off was not the listener's")
+    if not any(KEXEC_ALARM_CLEARED in line for line in after):
+        wrong.append("the ending's power-off did not clear the wake alarm")
+    return wrong
 
 
 def alarm_wrong(lines: list[str]) -> list[str]:
@@ -976,14 +1237,24 @@ def cell(name: str, bins: Path, work: Path) -> None:
     spec = DISTROS[name]
     work.mkdir(parents=True, exist_ok=True)
     image = work / "base.qcow2"
-    url = image_url(spec)
-    run(["curl", "-fsSL", "--retry", "3", "-o", str(image), url])
-    log(
-        "image",
-        url,
-        run(["sha256sum", str(image)], capture_output=True).stdout.split()[0],
+    if spec.get("desktop"):
+        fetch_desktop(str(spec["desktop"]), image)
+    else:
+        url = image_url(spec)
+        run(["curl", "-fsSL", "--retry", "3", "-o", str(image), url])
+        log(
+            "image",
+            url,
+            run(["sha256sum", str(image)], capture_output=True).stdout.split()[0],
+        )
+    vm = VM(
+        work,
+        image,
+        bool(spec.get("secure_boot")),
+        int(spec.get("memory", 3072)),  # type: ignore[call-overload]
+        str(spec.get("disk", "16G")),
+        str(spec.get("data", "12G")),
     )
-    vm = VM(work, image, bool(spec.get("secure_boot")))
     vm.start()
     qmp = Qmp(work / "qmp.sock")
     qmp.call("block-dirty-bitmap-add", node="d0", name=BITMAP, granularity=65536)
@@ -1078,6 +1349,18 @@ def cell(name: str, bins: Path, work: Path) -> None:
         f"mkfs.ext4 -q /dev/mapper/data; mkdir -p {MNT}; "
         f"mount /dev/mapper/data {MNT}"
     )
+    if spec.get("before"):
+        vm.must(str(spec["before"]))
+    if spec.get("ending") == "lid":
+        # What the decoy's desktop runs and holds, for the log only.
+        log(
+            "decoy desktop",
+            vm.ssh(
+                "pgrep -af 'powerdevil|plasmashell'; "
+                "systemd-inhibit --list --no-legend",
+                60,
+            ).stdout,
+        )
     for program in ("nails-kexec", "nails-init"):
         vm.put((bins / program).read_bytes(), f"{MNT}/{program}")
     if spec.get("ubuntu"):
@@ -1121,9 +1404,19 @@ def cell(name: str, bins: Path, work: Path) -> None:
         f"{MNT}/etc/systemd/system/multi-user.target.wants/cell-probe.service; "
         f"touch {MNT}/etc/cell-marker; "
         + (f"touch {MNT}/etc/cell-posture; " if spec.get("posture") else "")
+        + (
+            f"echo {spec['ending']} > {MNT}/etc/cell-ending; "
+            if spec.get("ending")
+            else ""
+        )
         + "sync",
         stdin=UNIT,
     )
+    if spec.get("ending") == "lid":
+        vm.must(
+            f"set -e; install -m 755 /dev/stdin {MNT}/usr/local/sbin/cell-lid",
+            stdin=LID,
+        )
     # The volume has a LUKS header on its partition: activate asks the
     # settings to accept that (visible-header).
     vm.must(
@@ -1171,6 +1464,28 @@ def cell(name: str, bins: Path, work: Path) -> None:
             opened.append(f"{time.time():.3f} {line.strip()}")
 
     vm.on_line.append(at_kexec)
+    # The ending: the host's times of the probe's ready line and of the
+    # kernel's power-off line, and for the chord the keys, twice 0.5 s apart.
+    times: dict[str, float] = {}
+
+    def press() -> None:
+        time.sleep(1)
+        for _ in range(2):
+            qmp.call(
+                "send-key", keys=[{"type": "qcode", "data": k} for k in CHORD_KEYS]
+            )
+            time.sleep(0.5)
+
+    def at_ending(line: str) -> None:
+        if "ready" not in times and line.rstrip().endswith("PROBE ready-ending"):
+            times["ready"] = time.time()
+            if spec.get("ending") == "chord":
+                threading.Thread(target=press, daemon=True).start()
+        if "ready" in times and "off" not in times and POWER_DOWN in line:
+            times["off"] = time.time()
+
+    if spec.get("ending"):
+        vm.on_line.append(at_ending)
     started = len(vm.lines)
     vm.ssh(
         "nohup sh -c 'echo yes | systemd-run --scope --quiet "
@@ -1222,6 +1537,11 @@ def cell(name: str, bins: Path, work: Path) -> None:
         + setup_verdict(moved)
         + session_verdict(session, opened[0] if opened else None)
         + (alarm_wrong(vm.lines[started:]) if spec.get("posture") else [])
+        + (
+            ending_wrong(vm.lines[started:], times.get("ready"), times.get("off"))
+            if spec.get("ending")
+            else []
+        )
     )
     if wrong:
         raise CellFailed("; ".join(wrong))
