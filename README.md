@@ -685,9 +685,29 @@ The binary lives on the hidden volume, so every invocation uses its full path.
 | `discard <PATH>` | decoy | Delete a path's hidden copy from the hidden root's upper |
 | `config path\|show\|validate` | either | Locate, inspect or check the configuration file |
 | `completions <SHELL>` | either | Print a shell completion script |
+| `gui` | hidden session | Open the window (preview, built only with the `gui` feature; see [docs/gui.md](docs/gui.md)) |
 
 The full reference, generated from the code, is [docs/cli.md](docs/cli.md) (also
 shipped as the `nails.1` man page).
+
+The unreleased kexec preview (design A, see
+[docs/kexec-preview.md](docs/kexec-preview.md)) is a program of its own,
+`nails-kexec`, run from the volume as `sudo <volume>/nails-kexec <verb>`:
+
+| Command | Where | Purpose |
+|---|---|---|
+| `init <flake directory>#<configuration>` | decoy | Install a NixOS configuration's system onto the volume |
+| `init --clone [--with <directory>]...` | decoy | Copy this Debian, Ubuntu, Fedora or Arch system onto the volume |
+| `check` | decoy | Report whether `activate` would go on, without entering |
+| `activate [--kernel <release>]` | decoy | Close the volume, shut down and start the volume's system |
+| `activate --cancel` | decoy | Unload a kernel an earlier entry left loaded and power off |
+| `status` | either | The last entry and whether a kernel is loaded |
+| `deactivate` | session | Power off through the orderly shutdown |
+| `emergency` | session | Power off at once |
+| `media` | session | List the disks and whether each is open to the session |
+| `unfence <major>:<minor>:<diskseq>` | session | Open a disk plugged in during the session |
+
+[docs/cli.md](docs/cli.md#nails-kexec-preview) has every verb.
 
 <details>
 <summary><b><code>nails -h</code></b></summary>
@@ -848,6 +868,7 @@ The full index is [docs/README.md](docs/README.md). The essentials:
   not keep, per platform
 - [Storage backends](docs/backends.md): which backends work and the hazards of each
 - [Configuration](docs/configuration.md) and [CLI](docs/cli.md) reference
+- [The window](docs/gui.md): every page of the GUI (preview)
 - [Verify a release](docs/verify-release.md)
 - [Kexec preview install](docs/kexec-install.md): per-distribution steps for the unreleased kexec entry, and [its refusals](docs/kexec-refusals.md) with each fix
 - [Architecture](docs/architecture.md): why the session takes the whole root,

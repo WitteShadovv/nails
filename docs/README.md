@@ -46,6 +46,7 @@ Read these before relying on NAILS, in roughly this order.
 | [The kexec preview](kexec-preview.md) | An unreleased preview with no safety claim, and the tests it has. |
 | [Installing the kexec entry](kexec-install.md) | The preview's install steps per distribution (NixOS, Debian, Ubuntu, Fedora, Arch), what the decoy needs, the settings file and the first entry. |
 | [What the kexec entry refuses](kexec-refusals.md) | What a stock install of each distribution must change, and every identifier the preview prints, with what to do. |
+| [The window](gui.md) | The GUI's pages, the decoy's kexec pages and a kexec session's, what each refusal line means, and the session marker. A preview. |
 | [CI and release automation](ci.md) | Every workflow and job, the gate, the caches, the release workflow. |
 | [Security validation](security-validation.md) | SBOMs, the dependency policy, release verification in automation. |
 | [Release artifact reproducibility](release-artifact-reproducibility.md) | What the reproducible-build claim covers and how to rebuild a release. |

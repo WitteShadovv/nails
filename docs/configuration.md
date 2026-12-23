@@ -1024,3 +1024,26 @@ unmounts every filesystem and removes the device-mapper devices, the hidden
 backend's among them, and the power-off ends the kernel that held the master
 key. RAM keeps data for a while after that: leave the machine off for a few
 minutes before you hand it over.
+
+## The kexec preview's settings
+
+The [kexec preview](kexec-preview.md) (`nails-kexec`, design A, unreleased) does
+not read `nails.toml`. It reads one file on the volume, `etc/nails/kexec.conf`
+below the volume's top (for example `/mnt/data/etc/nails/kexec.conf`). With no
+such file, every setting keeps its default.
+
+The file holds one setting per line. Blank lines and lines that start with `#`
+are skipped. Any other line stops `nails-kexec` with `settings-line`, so an
+older version never skips a setting it does not know. A file that cannot be
+read stops it with `settings-unreadable`.
+
+| Line | Effect |
+|---|---|
+| `accept-drive-log <serial>` | The NVMe drive with that serial number may keep its persistent event log. Without it, such a drive stops the entry (`drive-log`). One line per drive. |
+| `accept-visible-header` | Enter a volume whose partition or disk starts with a LUKS or BitLocker header, which shows anyone who reads the disk that an encrypted volume is there. Without it, such a volume stops the entry (`visible-header`). |
+| `network tor` | The volume's system sends every connection through a local Tor, behind its packet filter. `nails-kexec init` builds the system with it, so run `init` again after you add it; `activate` stops a system built without it (`network-mode`). Read [The Tor mode](kexec-preview.md#the-tor-mode) first: the mode has its own risks. |
+
+A NixOS configuration that `init` installs has one more option of the preview's
+own, `desktop.colour`: the colour of the [session marker](gui.md#the-session-marker)
+(`teal`, the default, `green`, `blue`, `purple`, `red` or `slate`). Set it only
+in a configuration kept on the volume.
