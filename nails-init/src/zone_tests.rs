@@ -3,6 +3,7 @@
 
 use super::*;
 use std::os::unix::fs::symlink;
+use std::sync::mpsc::RecvTimeoutError;
 
 fn sysroot() -> tempfile::TempDir {
     let dir = tempfile::tempdir().expect("a directory");
@@ -180,4 +181,41 @@ fn a_link_in_the_new_adjtimes_place_is_not_written_through() {
     symlink(&victim, root.path().join("etc/adjtime.nails")).expect("symlink");
     assert_eq!(apply(root.path(), Some(&Clock { local: true, zone: None })), Err(Why::Zone));
     assert_eq!(std::fs::read_to_string(&victim).expect("read"), "keep");
+}
+
+/// `apply` with `clock`, in a thread: an open that waits for a FIFO's
+/// writer fails the test instead of hanging it.
+fn applied_within(root: &Path, clock: Clock) -> Result<Result<(), Why>, RecvTimeoutError> {
+    let (done, answer) = std::sync::mpsc::channel();
+    let root = root.to_path_buf();
+    std::thread::spawn(move || done.send(apply(&root, Some(&clock))));
+    answer.recv_timeout(std::time::Duration::from_secs(10))
+}
+
+fn fifo(path: &Path) {
+    use rustix::fs::{CWD, FileType, mknodat};
+    mknodat(CWD, path, FileType::Fifo, Mode::from_raw_mode(0o600), 0).expect("a FIFO");
+}
+
+#[test]
+fn a_fifo_for_the_hidden_root_stops_without_waiting() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let root = dir.path().join("root");
+    fifo(&root);
+    let clock = Clock { local: true, zone: None };
+    assert_eq!(applied_within(&root, clock), Ok(Err(Why::Zone)));
+}
+
+/// The zone's file is looked up, never opened for reading: one that is a
+/// FIFO is linked like any other, at once.
+#[test]
+fn the_zone_file_is_not_opened() {
+    let root = sysroot();
+    let zone = root.path().join("usr/share/zoneinfo/Europe/Zurich");
+    std::fs::remove_file(&zone).expect("unlink");
+    fifo(&zone);
+    let clock = Clock { local: false, zone: Some("Europe/Zurich".into()) };
+    assert_eq!(applied_within(root.path(), clock), Ok(Ok(())));
+    let link = std::fs::read_link(root.path().join("etc/localtime")).expect("the link");
+    assert_eq!(link, Path::new("../usr/share/zoneinfo/Europe/Zurich"));
 }
