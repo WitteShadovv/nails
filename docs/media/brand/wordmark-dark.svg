@@ -1,6 +1,6 @@
 <!-- SPDX-FileCopyrightText: 2025-2026 WitteShadovv -->
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
-<!-- NAILS wordmark, for dark backgrounds. Fixed colours, so it looks the same wherever it is used. -->
+<!-- NAILS wordmark, for dark backgrounds. Fixed colours: it does not follow the viewer's colour scheme. -->
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 520 140" width="520" height="140" role="img" aria-label="NAILS">
   <svg x="0" y="6" width="128" height="128" viewBox="0 0 64 64">
     <defs>
