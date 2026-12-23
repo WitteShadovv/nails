@@ -20,8 +20,8 @@ path = "gui/**"
 SPDX-FileCopyrightText = "2025-2026 WitteShadovv"
 SPDX-License-Identifier = "GPL-3.0-only"
 
-# docs/media/window.png is put together from the window's golden images under
-# gui/nails-gui/tests/golden/, so it keeps their licence.
+# docs/media/window.png is a screenshot of the window (gui/), so it keeps the
+# window's licence.
 [[annotations]]
 path = "docs/media/window.png"
 SPDX-FileCopyrightText = "2025-2026 WitteShadovv"

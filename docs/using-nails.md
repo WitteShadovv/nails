@@ -1,10 +1,10 @@
 # Using NAILS
 
-This page is the reference for the released engine, `nails`: what it needs,
-how to install it, the quick start, what each step does, the safety notes and
-the commands. The [README](../README.md) is the short version. The kexec entry,
-an unreleased preview, has its own guide: [kexec-install.md](kexec-install.md).
-The window, not in a release yet either, is described in [gui.md](gui.md).
+This page is the reference for the engine, `nails`, as it is on `next`
+(0.4.0, not released yet): what it needs, how to install it, the quick start,
+what each step does, the safety notes and the commands. The
+[README](../README.md) is the short version. The kexec entry, an unreleased
+preview, has its own guide: [kexec-setup.md](kexec-setup.md).
 
 **Contents:** [Requirements](#requirements) · [Installation](#installation) ·
 [Quick start](#quick-start) · [The session lifecycle](#the-session-lifecycle) ·

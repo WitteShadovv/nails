@@ -38,7 +38,9 @@ files the tools below keep in the home directory: cosign's copy of Sigstore's pu
 - **Updates:** download from inside an active hidden session, into the hidden volume.
 
 The examples assume the hidden volume is mounted at `/mnt/data` and the release is
-`v0.4.0`.
+`v0.4.0`. That release is not published yet, so until it is, the download below answers 404; the
+earlier releases are verified as their own tags' documentation says (see
+[SECURITY.md](../SECURITY.md#supported-versions)).
 
 ## 1. Download
 
