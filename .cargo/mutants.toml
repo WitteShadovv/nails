@@ -168,7 +168,7 @@ exclude_re = [
     'nails-init/src/hook\.rs:\d+:\d+: replace \| with \^ in same_binary$',
     'nails-init/src/posture\.rs:\d+:\d+: replace \| with \^ in (refuse_masks|mask_rules|open_root|absent)$',
     'nails-init/src/steps\.rs:\d+:\d+: replace \| with \^ in locked$',
-    'nails-init/src/zone\.rs:\d+:\d+: replace \| with \^ in (resolve|read_small|write)$',
+    'nails-init/src/zone\.rs:\d+:\d+: replace \| with \^ in (read_small|write)$',
     'nails-init/src/main\.rs:\d+:\d+: replace \| with \^ in <impl Kernel for Real>::load_module$',
 
     # nails-init's read of the hardware clock opens /dev/rtc0 with O_RDONLY,
