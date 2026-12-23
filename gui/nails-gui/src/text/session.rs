@@ -55,12 +55,15 @@ pub const SESSION_EMERGENCY_NOW: &str = "Power Off at Once";
 /// The row that opens Removable Media, and its page's title.
 pub const SESSION_MEDIA: &str = "Removable Media";
 /// Under its row.
-pub const SESSION_MEDIA_ROW: &str = "Open a disk plugged in during this session to it.";
+pub const SESSION_MEDIA_ROW: &str =
+    "Open a USB disk or an SD card plugged in during this session to it.";
 /// What its page says.
 pub const SESSION_MEDIA_WHAT: &str = "The session reads and writes no disk but the volume. A \
-     disk plugged in after it started can be opened to it, one at a time; a disk that was \
-     present when it started never can. Whatever you write to an opened disk leaves the \
-     session with it.";
+     USB disk or an SD card that showed up after it started can be opened to it, one at a time. \
+     No other disk ever can: not one that was present when it started, and not a disk inside \
+     the computer that the system found later. Open only a disk you plugged in yourself during \
+     this session: a USB disk or a card that was in this computer before can be listed here \
+     too. Whatever you write to an opened disk leaves the session with it.";
 /// While the disks are read.
 pub const SESSION_MEDIA_READING: &str = "Reading the disks";
 /// While a disk is opened.
@@ -68,16 +71,18 @@ pub const SESSION_UNFENCING: &str = "Opening the disk";
 /// The action that reads the disks again.
 pub const SESSION_MEDIA_AGAIN: &str = "Look Again";
 /// No disk was plugged in after the start.
-pub const SESSION_MEDIA_NONE: &str = "No disk was plugged in since the session started.";
+pub const SESSION_MEDIA_NONE: &str = "No USB disk or SD card showed up since the session started.";
 /// The group of disks that can be opened.
 pub const GROUP_MEDIA_FENCED: &str = "Closed to the session";
 /// The group of disks opened.
 pub const GROUP_MEDIA_OPEN: &str = "Open to the session";
 /// The group of disks present at the start.
 pub const GROUP_MEDIA_ENTRY: &str = "Present at the start, never opened";
+/// The group of disks found since that are no USB disk and no SD card.
+pub const GROUP_MEDIA_FIXED: &str = "Found later, no USB disk or SD card, never opened";
 /// The word of an open disk.
 pub const MEDIA_OPEN_WORD: &str = "Open";
-/// The word of a disk present at the start.
+/// The word of a disk that is never opened.
 pub const MEDIA_ENTRY_WORD: &str = "Closed";
 /// Its question.
 pub const SESSION_UNFENCE_QUESTION: &str = "Open This Disk to the Session?";
@@ -104,9 +109,13 @@ pub fn media_open(name: &str, bytes: u64) -> String {
 #[must_use]
 pub fn unfence_consequence(name: &str, bytes: u64) -> String {
     format!(
-        "{} becomes readable and writable in this session until it is unplugged. Whatever you \
-         write to it leaves the session: anyone who reads this disk later can find it. Plug in \
-         only a disk you trust, and unplug it before the session ends.",
+        "{} becomes readable and writable in this session until it is unplugged or its card is \
+         changed. Open it only if you plugged it in during this session: check its name, its \
+         size and the mark of its serial number after the #. Unmount it before you take a card \
+         out: what is still mounted or open then \
+         goes on to the next card. Whatever you write to it leaves the session: anyone who \
+         reads this disk later can find it. Plug in only a disk you trust, and unplug it before \
+         the session ends.",
         media_disk(name, bytes)
     )
 }

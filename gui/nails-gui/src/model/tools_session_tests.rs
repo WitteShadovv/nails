@@ -199,8 +199,9 @@ fn the_emergency_page_powers_off_at_once_without_a_question() {
     assert_eq!(model.page().heading, text::ENDING);
 }
 
-const MEDIA: [&str; 4] = [
+const MEDIA: [&str; 5] = [
     "media 259:0:1 entry 512110190592 Samsung SSD 990",
+    "media 8:0:7 fixed 2000398934016 ATA WDC WD20EZRZ",
     "media 8:16:9 fenced 32010928128 SanDisk Ultra",
     "media 8:32:11 unfenced 1000204886016 WD Elements",
     "the volume's own disk is not listed",
@@ -225,6 +226,12 @@ fn media_lists_the_disks_and_offers_only_those_plugged_in_since() {
     let page = model.page();
     assert_eq!(page.choices.len(), 1);
     assert!(page.choices[0].title.contains("SanDisk Ultra"));
+    // A disk found later that is no USB disk or SD card is shown, never offered.
+    assert!(
+        messages(&model, text::GROUP_MEDIA_FIXED)[0]
+            .0
+            .contains("WDC WD20EZRZ")
+    );
     assert!(
         messages(&model, text::GROUP_MEDIA_ENTRY)[0]
             .0
@@ -242,11 +249,19 @@ fn media_lists_the_disks_and_offers_only_those_plugged_in_since() {
             String::new()
         )]
     );
-    // Opening asks first and says the data leaves the session.
+    // Opening asks first, says to open only a disk plugged in during the
+    // session, and says the data leaves the session.
     assert_eq!(model.choose(0), None);
     let question = model.page().question.expect("its question");
     assert!(
         question.body.contains("leaves the session"),
+        "{}",
+        question.body
+    );
+    assert!(
+        question
+            .body
+            .contains("only if you plugged it in during this session"),
         "{}",
         question.body
     );

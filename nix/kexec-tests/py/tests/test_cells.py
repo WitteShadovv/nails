@@ -20,7 +20,7 @@ class TableTest(unittest.TestCase):
         kinds = sorted(c.kind for c in lane.cells.values())
         self.assertEqual(kinds.count("cell"), 10)
         self.assertEqual(kinds.count("stop"), 12)
-        self.assertEqual(kinds.count("end"), 20)
+        self.assertEqual(kinds.count("end"), 22)
 
     def test_every_end_row_has_its_cell(self) -> None:
         lane = cells.load(LAYOUT)
@@ -28,8 +28,8 @@ class TableTest(unittest.TestCase):
         used = [c.end_row for c in lane.cells.values() if c.kind == "end"]
         self.assertEqual(sorted(set(used)), sorted(ends))
         # E14 ends as E1 does, with dirty data left for the end's sync.
-        # E19 and E20 end so too, after their unplug steps.
-        self.assertEqual(used.count("end-poweroff"), 4)
+        # E19 to E22 end so too, after their unplug steps.
+        self.assertEqual(used.count("end-poweroff"), 6)
 
     def test_names_start_with_the_strict_prefix_of_the_runner(self) -> None:
         # ci/e2e/run.py keeps every test named kexec-* under the strict rule.
@@ -198,18 +198,68 @@ class NewCellsTest(unittest.TestCase):
         self.assertFalse(lane.cells["kexec-fence-e1"].dirty)
         self.assertEqual(lane.cells["kexec-fence-e19"].unplug, "revoke")
         self.assertEqual(lane.cells["kexec-fence-e20"].unplug, "fail")
+        self.assertEqual(lane.cells["kexec-fence-e21"].unplug, "late")
+        self.assertEqual(lane.cells["kexec-fence-e22"].unplug, "swap")
         self.assertEqual(lane.cells["kexec-fence-e1"].unplug, "")
 
-    def test_only_an_unplug_cell_gets_the_root_port(self) -> None:
+    def test_an_unplug_cell_gets_only_what_its_steps_plug_into(self) -> None:
         lane = cells.load(LAYOUT)
-        images = {"hidden": "h"}
+        images = {"hidden": "h", "late": "l"}
 
         def command(name: str) -> str:
             cell = lane.cells[name]
             return cells.start_command(lane, cell, "q", "k", "i", images)
 
+        # The stick is a USB disk: unfence opens no disk on an internal bus.
+        for name in ("kexec-fence-e19", "kexec-fence-e20", "kexec-fence-e22"):
+            self.assertIn(unplug.HUB_DEVICE, command(name), name)
+        # The root port takes the internal disk unfence must refuse.
         self.assertIn(unplug.PORT_DEVICE, command("kexec-fence-e19"))
+        for name in ("kexec-fence-e20", "kexec-fence-e21", "kexec-fence-e22"):
+            self.assertNotIn("pcie-root-port", command(name), name)
+        for name in ("kexec-fence-e1", "kexec-fence-e21"):
+            self.assertNotIn("qemu-xhci", command(name), name)
         self.assertNotIn("pcie-root-port", command("kexec-fence-e1"))
+
+    def test_e21_is_a_volume_on_nvme_beside_a_sata_disk_found_late(self) -> None:
+        lane = cells.load(LAYOUT)
+        e21 = lane.cells["kexec-fence-e21"]
+        self.assertEqual(
+            [(d.id, d.bus, d.early) for d in e21.drives],
+            [
+                ("hidden", "nvme", False),
+                ("late", "sata", False),
+            ],
+        )
+        # The initrd carries the NVMe driver and none of the SATA disk's, so
+        # the hidden system binds that disk after the fence.
+        loaded = cells.modules(lane, e21)
+        self.assertIn("nvme", loaded)
+        for name in ("ahci", "libahci", "sd_mod"):
+            self.assertNotIn(name, loaded)
+        self.assertEqual(cells.storage(e21), ",vmd")
+        images = {"hidden": "h", "late": "l"}
+        command = cells.start_command(lane, e21, "q", "k", "i", images)
+        self.assertIn("ahci,id=ahci1", command)
+        self.assertIn("ide-hd,drive=late,bus=ahci1.0,serial=late", command)
+        self.assertEqual(
+            cells.guest_nodes(e21), {"hidden": "/dev/nvme0n1", "late": "/dev/sda"}
+        )
+
+    def test_the_late_steps_need_one_late_sata_drive(self) -> None:
+        raw = copy.deepcopy(RAW)
+        del raw["ends"]["kexec-fence-e21"]["drives"]
+        with self.assertRaises(ValueError):
+            cells.parse(raw, LAYOUT)
+        raw = copy.deepcopy(RAW)
+        raw["ends"]["kexec-fence-e21"]["unplug"] = "revoke"
+        with self.assertRaises(ValueError):
+            cells.parse(raw, LAYOUT)
+
+    def test_every_medium_of_the_stick_has_a_size_of_its_own(self) -> None:
+        sizes = list(unplug.MEDIA_BYTES.values())
+        self.assertEqual(len(set(sizes)), len(sizes))
+        self.assertTrue(all(size % 512 == 0 and size > 0 for size in sizes))
 
     def test_an_unknown_unplug_is_refused(self) -> None:
         raw = copy.deepcopy(RAW)

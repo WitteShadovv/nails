@@ -461,7 +461,15 @@ pub const REMEDIES: &[(&str, &str)] = &[
     ),
     (
         "media-entry",
-        "This disk was present when the session started, so it never opens to the session. Use a disk plugged in after the start.",
+        "This disk was present when the session started, so it never opens to the session. Use a USB disk or an SD card plugged in after the start.",
+    ),
+    (
+        "media-fixed",
+        "This disk is no USB disk and no SD card, so it never opens to the session, even though the system found it after the start. Use a USB disk or an SD card.",
+    ),
+    (
+        "media-empty",
+        "This reader holds no card. Put one in, use Look Again, then open it from the new list.",
     ),
     (
         "media-fence",
@@ -489,7 +497,7 @@ pub const REMEDIES: &[(&str, &str)] = &[
     ),
     (
         "media-revoke",
-        "The session cannot close a disk again once it is unplugged, so no disk opens. Restart into the volume's system with a nails-init that writes the revocation.",
+        "The session cannot close a disk again once it is unplugged or its card is changed, so no disk opens. Restart into the volume's system with a nails-init of the same version as its nails-kexec, which writes the revocation.",
     ),
     (
         "media-node",

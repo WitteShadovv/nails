@@ -905,58 +905,151 @@ posture would stop at after it:
 
 ## Removable media in a session
 
-In the session the fence denies every disk but the volume's root, a disk
-plugged in later included. As root in the session:
+In the session the fence denies every disk but the volume's root. The device
+program allows by number and denies the rest, so a disk plugged in or found
+later is denied from the moment the kernel adds it, and gets no node in `/dev`.
+As root in the session:
 
 - `nails-kexec media` lists every whole disk, one line each:
   `media <identity> <state> <bytes> <name>`. The identity is
   `<major>:<minor>:<diskseq>`: the kernel gives each disk it adds the next disk
-  sequence number, never twice in one boot, so another disk on the same number
-  shows another identity. The state is `entry` for a disk that was there when
-  the session started, `fenced` or `unfenced` for one that came later. The
-  name is the disk's vendor and model in printable ASCII, or `-`.
+  sequence number, never twice in one boot, and a new one when it sees that the
+  medium in a reader changed, so another disk or card on the same number shows
+  another identity. The state is `entry` for a disk that was there when the
+  session started, `fixed` for one that came later and is no removable medium,
+  and `fenced` or `unfenced` for a removable medium that came later. The name
+  is the disk's vendor and model (a memory card's name) in printable ASCII, or
+  `-`; for a removable medium with a serial number, `#` and eight hexadecimal
+  digits follow, a hash of that number, so two disks of one model and size
+  can be told apart. While a disk is `fenced`, a last line says to open only
+  a disk you plugged in during the session.
 - `nails-kexec unfence <identity>` opens that disk and its partitions to the
   session's programs, makes their nodes in `/dev` (the kernel's devtmpfs made
   none while the fence denied them) and asks udev to take them in again, and
   warns that files saved on it leave the session. It
-  refuses a disk that was there at the start (`media-entry`), a partition
+  refuses a disk that was there at the start (`media-entry`), a disk that is
+  no removable medium (`media-fixed`), a reader that holds no medium
+  (`media-empty`), a partition
   (`media-partition`), an identity no disk holds now (`media-changed`) and any
   use outside a session (`not-session`).
 
-**`unfence` is under repair.** A review found that it can leave a decoy disk
-writable from the session. Until the fix lands on `next`, do not use `unfence`
-(or the window's Removable Media page, which runs it) to open any disk.
+`unfence` opens a disk only when both of these hold:
 
-A disk counts as there at the start when its sequence number is below the
-session root's (`nails-root`), which nails-init makes before it fences: the
-volume's own disk and every decoy disk the kernel had found by then. A disk
-that the kernel finds only after that counts as new, so the protection
-against opening a decoy disk relies on it being found before the fence, or
-never (the NVMe drives the entry keeps unbound).
+- It came after the start: its sequence number is not below the session
+  root's (`nails-root`), which nails-init makes before it fences. The volume's
+  own disk and every other disk the kernel had found by then stay closed.
+- It is a removable medium, read from the devices above the disk in sysfs
+  (each one's `subsystem`) and not from its name: a SCSI disk whose host hangs
+  off a USB interface (a USB stick, disk or card reader, on usb-storage or
+  UAS), or a memory card of type `SD` on the MMC bus (SD, SDHC and SDXC).
+
+The sequence number alone is not enough. The RAM disk carries only the driver
+of the volume's own disk, so the kernel finds a SATA disk beside a volume on
+NVMe or USB only once the session's udev loads its driver, after the root was
+made: such a disk has a later sequence number than the root. It is listed
+`fixed`, and `unfence` refuses it whenever the kernel found it, as it does
+every disk on SATA or AHCI, on NVMe, on virtio and on a SCSI host of a PCI
+function, an eMMC, and a disk whose place in sysfs cannot be read. The kexec
+lane's cell E21 boots a volume on NVMe beside a SATA disk that is found late:
+`unfence` must refuse it, and a write through a node of its number must be
+refused before and after.
+
+The rule also keeps closed some disks that can be unplugged: FireWire, eSATA
+and hot-plug SATA, a Thunderbolt enclosure, an old MMC card (its type is `MMC`,
+as an eMMC's; the kernel marks no card's disk as removable, so the type is all
+that tells them apart), SDIO combo cards and Memory Sticks.
+
+A volume system that runs USBGuard blocks a new USB device before it becomes
+a disk, so `media` does not show it: allow the device there first.
+
+The two tests cannot tell a disk you plugged in during the session from a USB
+disk or an SD card that was in the computer before. The entry's check of the
+attached storage (`storage-attached`, above) sees only what the system before
+the session showed as a disk with a medium. A USB disk or card it did not
+show that way passes the check, the volume's kernel finds it with its medium,
+and `media` lists it `fenced` like a stick: one that was ejected and left
+plugged in, one that USBGuard blocked there, one handed to a virtual machine,
+one whose driver that system did not have or had not loaded, and a card in a
+built-in reader under the same conditions. `unfence` opens it if you ask. So
+open only a disk you plugged in yourself during the session, and check its
+name, its size and the mark of its serial number first: `media`, `unfence`
+and the window's question show them.
+
+A disk that stays closed is denied by the device program alone. It does not
+get the read-only flag that nails-init sets on the disks present at the claim:
+setting it takes an open of the disk, which the program denies to every process
+of the session, `nails-kexec` included.
 
 The fence changes in one step: a new device program, for the session's
 policy plus the opened disks, takes the old one's place (`BPF_F_REPLACE`),
 which stays on any failure. `unfence` acts only where the root cgroup holds
 exactly one device program; no unit test reaches that rule, it needs a
-kernel. The opened identities are kept in `/run`
-(RAM). nails-init's posture writes, for every family, a udev rule into
+kernel. The opened disks are kept in `/run` (RAM), each with its size at the
+open.
+
+The kernel looks at a reader for a changed medium, and reads a removable
+disk's size, at an open, which the fence denies a closed disk. So `unfence`
+opens the disk once itself right after the fence changed, and reads the disks
+again. Where that open shows another medium than the one named, the disk is
+closed again and the answer is `media-changed`; where it shows none, the
+answer is `media-empty`, since an empty reader left open would take the next
+card with no question. The size recorded is the one read then, which may
+differ from the size `media` listed: for a card put into a closed reader,
+`media` shows the size the kernel last read, which may be 0.
+
+nails-init's posture writes, for every family, a udev rule into
 `/run/udev/rules.d` that asks systemd for an instance of
 `nails-refence@.service` per disk or partition, but not for a loop, RAM,
 zram, device-mapper, md, optical, nbd or ZFS device, and that unit into
-`/run`. The instance starts with no process; when the
-device goes away its stop runs `nails-kexec refence` as a systemd service,
-outside udevd's seccomp filter: it keeps open only the opened disks still
-there with the same identity, with their partitions present then, and
-powers off when it cannot change the program. The unit itself powers off
-(`FailureAction=poweroff-force`) when `refence` fails. A partition that
-appears after its disk's `unfence` stays closed. `unfence` refuses while the rule or the unit is missing in
-`/run` (`media-revoke`). A rule of the same name in the volume system's
+`/run`. The instance starts with no process. It runs `nails-kexec refence` as a
+systemd service, outside udevd's seccomp filter, on three occasions: at every
+`change` event of its device, which systemd passes on as a reload of the unit;
+at its stop, when the device goes away; and after any stop (`ExecStopPost`),
+since a stop that comes during a reload skips the stop's own command. Such a
+stop ends the reload's `refence` by a signal; the reload's command is marked
+(`ExecReload=-`) so that this does not count as the unit's failure, which
+would power off at an unplug.
+`refence` keeps open only the opened disks still there with the same identity
+and the same size that are still a removable medium, with their partitions
+present then, and powers off when it cannot change the program. The unit
+itself powers off (`FailureAction=poweroff-force`) when a `refence` at the
+stop fails. A `refence` at a `change` that fails powers off by itself only:
+systemd does not count a failed reload as the unit's failure. So one that
+cannot start at all changes nothing, and one that hangs is never ended: the
+unit is `Type=oneshot` with no start timeout, so a hung `refence` runs until
+the device's stop. Until then, a card changed in an opened reader stays open.
+
+A card changed in an opened reader is closed as an unplugged disk is. The
+kernel gives the reader a new sequence number when it sees the change and
+sends a `change` event, and `refence` drops the old identity; a reader whose
+size changed under the same sequence number is dropped too. The new card
+shows as `fenced` and opens only by its own identity. What remains:
+
+- The kernel sees a change when it asks the reader, every two seconds where
+  udev's rules turn the polling on (systemd's own do), or at the next open.
+  Until `refence` has run after that, the new card is open.
+- What the session holds open on the reader at the change (a mounted file
+  system, an open node) stays open and reaches the new card. Unmount before
+  taking a card out.
+- A card of the same size in a reader that reports no change to the kernel
+  cannot be told from the one before it.
+
+A partition that appears after its disk's `unfence` opens at the disk's next
+`refence`. `unfence` refuses while the rule or the unit is missing in
+`/run`, or the unit lacks a line this version relies on (a `refence` at the
+reload, marked as above, at the stop and after it, both bound to the device,
+and the power-off), as one an older nails-init wrote does (`media-revoke`). A
+rule of the same name in the volume system's
 `/etc/udev/rules.d` outranks `/run` and is not checked. Between the kernel's
 removal of an opened disk and that run, a disk that takes the freed number is
 open: the tripwire does not yet compare the identity behind each open number.
-The kexec lane's cells E19 and E20 plug and unplug a disk in a session: a
-second disk on a freed number is refused again, and a `refence` that fails
-powers off.
+The kexec lane's cells E19, E20 and E22 plug a USB disk into a session: a
+second disk on a freed number is refused again, a `refence` that fails
+powers off, and a medium changed in an opened reader is closed again; E22 then
+unplugs the opened reader while change events of it keep coming, and the
+session must stay up. E19 also
+plugs in a disk on an internal bus, which `unfence` must refuse. These cells
+run on NixOS only.
 
 ## The window in the volume's system
 
@@ -977,8 +1070,9 @@ mounts it; where either reads anything else, none of the pages runs.
 - **Emergency** and the window's Emergency control run `nails-kexec emergency`
   and power off at once; the helper powers off itself if that returns.
 - **Removable Media** lists the disks `nails-kexec media` prints and opens one
-  plugged in since the session started, after a question that says what is
-  written there leaves the session, with `nails-kexec unfence`.
+  USB disk or SD card plugged in since the session started, after a question
+  that says what is written there leaves the session, with
+  `nails-kexec unfence`.
 
 The window does not yet install a menu entry or a polkit action of its own in
 the volume's system; open it from a terminal of the session.

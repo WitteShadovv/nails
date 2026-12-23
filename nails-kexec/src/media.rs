@@ -2,9 +2,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! Removable media in a session: `media` lists the disks, `unfence` opens
-//! one disk that came during the session to the session's programs, and
-//! `refence`, which the session's udev runs at every block device's `add`
-//! and `remove`, takes away what no longer holds.
+//! one removable disk that came during the session to the session's
+//! programs, and `refence`, which systemd runs when a block device changes
+//! or goes away, takes away what no longer holds.
 //!
 //! The fence is the device program nails-init attached to the root of the
 //! cgroup2 hierarchy before the switch. These verbs are its only writer
@@ -15,22 +15,49 @@
 //!
 //! A disk is named by its identity `<major>:<minor>:<diskseq>`. The kernel
 //! gives every disk it adds the next disk sequence number, never the same
-//! twice in one boot, so a number that a different disk took later shows a
-//! different identity. A disk is present at the session's start when its
-//! sequence number is below that of the session's root, the device-mapper
-//! device `nails-root`, which nails-init made before it fenced: such a disk,
-//! the volume's own disk among them, is never opened. No record is written
-//! for it, and nothing in the session can make a device-mapper device, so
-//! the root's number stays the mark.
+//! twice in one boot, and a new one when its medium changes, so a number
+//! that a different disk or card took later shows a different identity.
 //!
-//! The opened identities are kept in one file in `/run` (RAM), under a lock.
-//! `refence` keeps of them only the disks still present with the same
-//! sequence number, and opens each one's partitions present then. A
-//! `refence` that cannot replace the program powers off (`main.rs`): a
-//! removed disk's number could otherwise stay open for the next disk.
+//! Two tests decide what can be opened, and a disk must pass both:
+//!
+//! - It came after the session's start: its sequence number is not below
+//!   that of the session's root, the device-mapper device `nails-root`,
+//!   which nails-init made before it fenced. No record is written for the
+//!   disks before it, and nothing in the session can make a device-mapper
+//!   device, so the root's number stays the mark. This test alone is not
+//!   enough: the kernel finds a disk whose driver the RAM disk does not
+//!   carry (a SATA disk beside a volume on NVMe or USB) only once the
+//!   session's udev loads that driver, after the root was made.
+//! - It is positively a removable medium (`removable.rs`): a SCSI disk whose
+//!   host hangs off a USB interface, or a memory card of type `SD` on the
+//!   MMC bus, read from the devices above it in sysfs and never from its
+//!   name. Every other disk is never opened, whenever it came: SATA and
+//!   AHCI, NVMe, virtio, a SCSI host on PCI, an eMMC, FireWire, and a disk
+//!   whose place cannot be read.
+//!
+//! A disk that fails either test stays denied by the device program from
+//! the moment the kernel adds it, as every block device but the session's
+//! own is: the program allows by number and denies the rest, so the denial
+//! rests on no verb here. Such a disk does not get the read-only flag
+//! nails-init gave the disks present at the claim: setting it takes an open
+//! of the disk, which the program denies to every process of the session.
+//!
+//! The opened disks are kept in one file in `/run` (RAM), under a lock, each
+//! with its size at the open. The kernel looks at a reader for a changed
+//! medium, and reads a removable disk's size, at an open, which the fence
+//! denies a closed disk: so `unfence` opens the disk once itself, right
+//! after the fence changed, and reads the disks again. A medium the kernel
+//! finds changed by that open is closed again and refused; the size it
+//! reads then is the one recorded. `refence` keeps of the opened disks only
+//! those still present with the same sequence number and the same size
+//! that still pass both tests, and opens each one's partitions present
+//! then. A `refence` that cannot replace the program powers off
+//! (`main.rs`): a removed disk's number could otherwise stay open for the
+//! next disk.
 
 use crate::Refusal;
 use crate::power::Power;
+use crate::removable::{removable, serial};
 use nails_fence::devices::{self, Majors};
 use nails_fence::program::{self, Policy, Rule, Verdict};
 use nails_fence::sysfs::{DevNum, Sysfs};
@@ -40,7 +67,7 @@ use std::path::{Path, PathBuf};
 /// The device-mapper name of the session's root, as nails-init makes it.
 pub const ROOT_NAME: &str = "nails-root";
 
-/// The file of the opened identities, one per line.
+/// The file of the opened disks, one per line: `<identity> <bytes>`.
 pub const LIST: &str = "/run/fence-open";
 
 /// A disk's identity.
@@ -68,14 +95,47 @@ impl std::fmt::Display for Identity {
     }
 }
 
+/// An opened disk: its identity, and its size in bytes at the open.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Held {
+    /// Its identity.
+    pub id: Identity,
+    /// Its size in bytes when it was opened.
+    pub bytes: u64,
+}
+
+impl Held {
+    /// Parse `<identity> <bytes>`, a line of the opened disks' file.
+    pub fn parse(line: &str) -> Option<Self> {
+        let (id, bytes) = line.split_once(' ')?;
+        let digits = !bytes.is_empty() && bytes.bytes().all(|byte| byte.is_ascii_digit());
+        let bytes = bytes.parse().ok().filter(|_| digits)?;
+        Some(Self { id: Identity::parse(id)?, bytes })
+    }
+
+    /// Whether `disk` is the disk that was opened: the same identity and
+    /// the same size.
+    pub fn is(&self, disk: &Disk) -> bool {
+        self.id == disk.id && self.bytes == disk.bytes
+    }
+}
+
+impl std::fmt::Display for Held {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{} {}", self.id, self.bytes)
+    }
+}
+
 /// What a disk is to the session.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum State {
     /// Present at the session's start: never opened.
     Entry,
-    /// Came later, closed.
+    /// Came later and is no removable medium: never opened.
+    Fixed,
+    /// Came later, a removable medium, closed.
     Fenced,
-    /// Came later, opened.
+    /// Came later, a removable medium, opened.
     Unfenced,
 }
 
@@ -84,6 +144,7 @@ impl State {
     pub fn word(self) -> &'static str {
         match self {
             Self::Entry => "entry",
+            Self::Fixed => "fixed",
             Self::Fenced => "fenced",
             Self::Unfenced => "unfenced",
         }
@@ -97,7 +158,7 @@ pub struct Places {
     pub sys: PathBuf,
     /// `/proc/devices`.
     pub devices: PathBuf,
-    /// The opened identities' file ([`LIST`]).
+    /// The opened disks' file ([`LIST`]).
     pub list: PathBuf,
     /// The number of the device `/` is mounted from.
     pub root: DevNum,
@@ -134,10 +195,15 @@ pub trait Fence {
     /// attached to the cgroup2 root.
     fn replace(&self, policy: &Policy) -> io::Result<()>;
     /// Make the block node `path` of `dev`, root's only, unless one is
-    /// there. The kernel's devtmpfs makes no node of a disk plugged in
-    /// while the fence denied it (its `mknod` passes the device program
-    /// too), so `unfence` makes it.
-    fn node(&self, path: &Path, dev: DevNum) -> io::Result<()>;
+    /// there: whether it made one. The kernel's devtmpfs makes no node of a
+    /// disk plugged in while the fence denied it (its `mknod` passes the
+    /// device program too), so `unfence` makes it.
+    fn node(&self, path: &Path, dev: DevNum) -> io::Result<bool>;
+    /// Open the node `path` for reading and close it, so that the kernel
+    /// looks at a reader for a changed medium and reads the disk's size
+    /// again. An open that fails changes nothing: the next reading of the
+    /// disks decides.
+    fn look(&self, path: &Path);
 }
 
 /// The running kernel's fence.
@@ -159,7 +225,7 @@ impl Fence for Real {
         program::replace(&new, &old, cgroup)
     }
 
-    fn node(&self, path: &Path, dev: DevNum) -> io::Result<()> {
+    fn node(&self, path: &Path, dev: DevNum) -> io::Result<bool> {
         use rustix::fs::{CWD, FileType, Mode, makedev, mknodat};
         let made = mknodat(
             CWD,
@@ -169,27 +235,44 @@ impl Fence for Real {
             makedev(dev.major, dev.minor),
         );
         match made {
-            Ok(()) | Err(rustix::io::Errno::EXIST) => Ok(()),
+            Ok(()) => Ok(true),
+            Err(rustix::io::Errno::EXIST) => Ok(false),
             Err(e) => Err(e.into()),
+        }
+    }
+
+    fn look(&self, path: &Path) {
+        use rustix::fs::{Mode, OFlags};
+        let flags = OFlags::RDONLY | OFlags::NONBLOCK | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+        match rustix::fs::open(path, flags, Mode::empty()) {
+            Ok(_) | Err(_) => {}
         }
     }
 }
 
+/// The node in `/dev` of the device `dev`, named as the kernel names it.
+fn node_of(places: &Places, dev: DevNum) -> io::Result<PathBuf> {
+    let target = std::fs::read_link(places.sys.join("dev/block").join(dev.to_string()))?;
+    let name = target
+        .file_name()
+        .and_then(|name| name.to_str())
+        .ok_or_else(|| io::Error::other(format!("{dev} has no name")))?
+        .replace('!', "/");
+    Ok(places.dev.join(name))
+}
+
 /// Make the node in `/dev` of each of `numbers` (an opened disk and its
-/// partitions), named as the kernel names it, and ask udev to take each in
-/// again (`change`), so its rules give the node its owner and links and a
-/// desktop's disk service sees the disk.
-fn nodes(places: &Places, fence: &impl Fence, numbers: &[DevNum]) -> io::Result<()> {
+/// partitions), named as the kernel names it, and ask udev to take in again
+/// (`change`) each one whose node was made now, or every one with `again`,
+/// so its rules give the node its owner and links and a desktop's disk
+/// service sees the disk. `refence` asks only for the nodes it made: a
+/// device's `change` starts a `refence`, which must not start the next.
+fn nodes(places: &Places, fence: &impl Fence, numbers: &[DevNum], again: bool) -> io::Result<()> {
     for dev in numbers {
-        let sys = places.sys.join("dev/block").join(dev.to_string());
-        let target = std::fs::read_link(&sys)?;
-        let name = target
-            .file_name()
-            .and_then(|name| name.to_str())
-            .ok_or_else(|| io::Error::other(format!("{dev} has no name")))?
-            .replace('!', "/");
-        fence.node(&places.dev.join(name), *dev)?;
-        std::fs::write(sys.join("uevent"), "change")?;
+        if fence.node(&node_of(places, *dev)?, *dev)? || again {
+            let sys = places.sys.join("dev/block").join(dev.to_string());
+            std::fs::write(sys.join("uevent"), "change")?;
+        }
     }
     Ok(())
 }
@@ -225,15 +308,30 @@ fn seq(sys: &Sysfs, dev: DevNum) -> Result<u64, Refusal> {
     }
 }
 
-/// A disk: its identity, size in bytes and name.
+/// A disk: its identity, size in bytes and name (with the mark of its
+/// serial number, for a removable one that has one), and whether it is a
+/// removable medium.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Disk {
     /// Its identity.
     pub id: Identity,
     /// Its size in bytes.
     pub bytes: u64,
-    /// Vendor and model, printable ASCII, `-` for none.
+    /// Vendor and model, or a card's name, then the serial number's mark:
+    /// printable ASCII, `-` for none.
     pub name: String,
+    /// Whether it is positively a removable medium (`removable.rs`).
+    pub removable: bool,
+}
+
+/// The mark of a serial number: `#` and eight hexadecimal digits, its
+/// 32-bit FNV-1a hash. It tells one disk from another of the same model and
+/// shows the same disk again; it is no secret and no proof of the serial.
+pub fn mark(serial: &str) -> String {
+    let hash = serial
+        .bytes()
+        .fold(0x811c_9dc5_u32, |hash, byte| (hash ^ u32::from(byte)).wrapping_mul(0x0100_0193));
+    format!("#{hash:08x}")
 }
 
 /// `text` as printable ASCII on one line: each run of blanks one space,
@@ -285,9 +383,15 @@ fn disk(places: &Places, dir: &Path) -> Result<Option<Disk>, Refusal> {
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(String::new()),
         Err(e) => Err(unreadable(&format!("{dev}'s {name}"), e)),
     };
-    let name = printable(&format!("{} {}", model("vendor")?, model("model")?));
+    // A SCSI disk has a vendor and a model, a memory card a name.
+    let name = format!("{} {} {}", model("vendor")?, model("model")?, model("name")?);
+    let removable = removable(dir);
+    // A removable disk also shows a mark of its serial number, so that two
+    // of one model and size can be told apart.
+    let mark = serial(dir).filter(|_| removable).map(|serial| mark(&serial));
+    let name = printable(&format!("{name} {}", mark.unwrap_or_default()));
     let id = Identity { dev, seq: seq(&sys, dev)? };
-    Ok(Some(Disk { id, bytes: sectors.saturating_mul(512), name }))
+    Ok(Some(Disk { id, bytes: sectors.saturating_mul(512), name, removable }))
 }
 
 /// The partitions of the disk `id` present now; none when it has gone.
@@ -317,16 +421,16 @@ fn partitions(places: &Places, id: Identity) -> Result<Vec<DevNum>, Refusal> {
     Ok(found)
 }
 
-/// The opened identities' file, opened and locked for the whole verb.
+/// The opened disks' file, opened and locked for the whole verb.
 pub struct Opened {
     file: std::fs::File,
-    /// The identities it holds.
-    pub ids: Vec<Identity>,
+    /// The opened disks it holds.
+    pub held: Vec<Held>,
 }
 
 impl Opened {
     /// Open and lock the file at `path`, made root's only (0600) when
-    /// missing, and read it. A line that is no identity is an error.
+    /// missing, and read it. A line that is no opened disk's is an error.
     pub fn lock(path: &Path) -> io::Result<Self> {
         use std::os::unix::fs::OpenOptionsExt;
         let mut file = std::fs::OpenOptions::new()
@@ -340,73 +444,90 @@ impl Opened {
         rustix::fs::flock(&file, rustix::fs::FlockOperation::LockExclusive)?;
         let mut text = String::new();
         file.read_to_string(&mut text)?;
-        let ids = text
+        let held = text
             .lines()
-            .map(|line| Identity::parse(line).ok_or_else(|| io::Error::other(line.to_string())))
+            .map(|line| Held::parse(line).ok_or_else(|| io::Error::other(line.to_string())))
             .collect::<io::Result<_>>()?;
-        Ok(Self { file, ids })
+        Ok(Self { file, held })
     }
 
-    /// Write `ids` in the place of the file's lines.
-    pub fn store(&mut self, ids: &[Identity]) -> io::Result<()> {
-        let text: String = ids.iter().map(|id| format!("{id}\n")).collect();
+    /// Write `held` in the place of the file's lines.
+    pub fn store(&mut self, held: &[Held]) -> io::Result<()> {
+        let text: String = held.iter().map(|held| format!("{held}\n")).collect();
         self.file.set_len(0)?;
         self.file.rewind()?;
         self.file.write_all(text.as_bytes())?;
         self.file.sync_data()?;
-        self.ids = ids.to_vec();
+        self.held = held.to_vec();
         Ok(())
     }
 }
 
 /// The state of `disk` in a session whose root has the sequence number
-/// `entry`, with `opened` the opened identities.
-pub fn state(disk: &Disk, entry: u64, opened: &[Identity]) -> State {
+/// `entry`, with `opened` the opened disks. A disk whose size is no longer
+/// the one it was opened with counts as closed: its medium changed.
+pub fn state(disk: &Disk, entry: u64, opened: &[Held]) -> State {
     if disk.id.seq < entry {
         State::Entry
-    } else if opened.contains(&disk.id) {
+    } else if !disk.removable {
+        State::Fixed
+    } else if opened.iter().any(|held| held.is(disk)) {
         State::Unfenced
     } else {
         State::Fenced
     }
 }
 
-/// `media`: one line per disk, `media <identity> <state> <bytes> <name>`.
+/// What `media` says after its list when a disk there can be opened: the
+/// two tests cannot tell a disk plugged in during the session from a USB
+/// disk or a card that was in the machine before and that the system before
+/// the session did not show as a disk with a medium.
+pub const ADVICE: &str = "open only a disk you plugged in during this session: a USB disk or a card that was in this computer before it started can be listed as fenced too";
+
+/// `media`: one line per disk, `media <identity> <state> <bytes> <name>`,
+/// then [`ADVICE`] when a disk of them can be opened.
 pub fn media(places: &Places) -> Result<Vec<String>, Refusal> {
     let entry = session(places)?;
     let opened = match nails_teardown::nomount::file_type(&places.list, false) {
         Ok(None) => Vec::new(),
         Err(e) => return Err(unreadable(LIST, e)),
-        Ok(Some(_)) => Opened::lock(&places.list).map_err(|e| unreadable(LIST, e))?.ids,
+        Ok(Some(_)) => Opened::lock(&places.list).map_err(|e| unreadable(LIST, e))?.held,
     };
-    let lines = disks(places)?
+    let present = disks(places)?;
+    let mut lines: Vec<String> = present
         .iter()
         .map(|disk| {
             let state = state(disk, entry, &opened).word();
             format!("media {} {state} {} {}", disk.id, disk.bytes, disk.name)
         })
         .collect();
+    if present.iter().any(|disk| state(disk, entry, &opened) == State::Fenced) {
+        lines.push(ADVICE.to_string());
+    }
     Ok(lines)
 }
 
-/// The identities of `opened` still present with the same sequence number
-/// and come after the session's start (`entry`), and their numbers with
-/// every partition present now.
+/// The disks of `opened` still among `present` with the same sequence
+/// number and the same size, come after the session's start (`entry`) and
+/// still a removable medium, and their numbers with every partition present
+/// now. A changed medium (another sequence number, or another size where
+/// the reader reports no change) is dropped as an unplugged disk is.
 fn still_open(
     places: &Places,
     entry: u64,
-    opened: &[Identity],
-) -> Result<(Vec<Identity>, Vec<DevNum>), Refusal> {
-    let present = disks(places)?;
-    let kept: Vec<Identity> = opened
+    opened: &[Held],
+    present: &[Disk],
+) -> Result<(Vec<Held>, Vec<DevNum>), Refusal> {
+    let open = |disk: &Disk| state(disk, entry, &[]) == State::Fenced;
+    let kept: Vec<Held> = opened
         .iter()
         .copied()
-        .filter(|id| id.seq >= entry && present.iter().any(|disk| disk.id == *id))
+        .filter(|held| present.iter().any(|disk| held.is(disk) && open(disk)))
         .collect();
     let mut numbers = Vec::new();
-    for id in &kept {
-        numbers.push(id.dev);
-        numbers.extend(partitions(places, *id)?);
+    for held in &kept {
+        numbers.push(held.id.dev);
+        numbers.extend(partitions(places, held.id)?);
     }
     numbers.sort();
     Ok((kept, numbers))
@@ -425,23 +546,50 @@ pub fn policy(places: &Places, open: &[DevNum]) -> Result<Policy, Refusal> {
 
 /// The revocation's rule and unit below `/run`, which nails-init's posture
 /// writes (`nails-init/src/posture.rs`, `REFENCE_RULE` and `REFENCE_UNIT`; a
-/// test holds the two equal): udev asks systemd for a `refence` per block
-/// device, bound to the device, so it runs again at the removal, outside
-/// udevd's seccomp filter, and a failure powers off.
+/// test holds the two equal): udev asks systemd for an instance of the unit
+/// per block device, bound to the device, which runs a `refence` at the
+/// device's every `change` and at its removal, outside udevd's seccomp
+/// filter, and a failure powers off.
 pub const REVOCATION: [&str; 2] =
     ["udev/rules.d/90-nails-refence.rules", "systemd/system.control/nails-refence@.service"];
 
+/// What `unfence` relies on in the unit, each a line by its start and its
+/// end: its stop and its reload come from the device's, a failure powers
+/// off, and a `refence` runs at a reload (the device's `change`: a changed
+/// medium), at the stop and after any stop. The reload's command carries
+/// `-`: a stop that comes while it runs ends it by a signal, which would
+/// otherwise count as the unit's failure and power off at an unplug.
+pub const RELIED_ON: [(&str, &str); 6] = [
+    ("StopPropagatedFrom=dev-%i.device", ""),
+    ("ReloadPropagatedFrom=dev-%i.device", ""),
+    ("FailureAction=poweroff-force", ""),
+    ("ExecReload=-/", " refence"),
+    ("ExecStop=/", " refence"),
+    ("ExecStopPost=/", " refence"),
+];
+
 /// Refuse unless the revocation is in place: without it a removed disk's
-/// number would stay open for the next disk there.
+/// number would stay open for the next disk there. A unit without a line of
+/// [`RELIED_ON`], as an older nails-init wrote it, refuses too: with it a
+/// changed medium would stay open.
 fn revocation(places: &Places) -> Result<(), Refusal> {
+    let missing = |path: &str, what: &str| {
+        Refusal::new("media-revoke", format!("the revocation is not in place: /run/{path} {what}"))
+    };
     for path in REVOCATION {
         let file = nails_teardown::nomount::file_type(&places.run.join(path), false);
         if !matches!(file, Ok(Some(rustix::fs::FileType::RegularFile))) {
-            return Err(Refusal::new(
-                "media-revoke",
-                format!("the revocation is not in place: /run/{path} is missing"),
-            ));
+            return Err(missing(path, "is missing"));
         }
+    }
+    let [_, unit] = REVOCATION;
+    let text = std::fs::read_to_string(places.run.join(unit))
+        .map_err(|e| missing(unit, &format!("cannot be read: {e}")))?;
+    let held = |(start, end): &(&str, &str)| {
+        text.lines().any(|line| line.starts_with(start) && line.ends_with(end))
+    };
+    if !RELIED_ON.iter().all(held) {
+        return Err(missing(unit, "is not this version's"));
     }
     Ok(())
 }
@@ -449,8 +597,33 @@ fn revocation(places: &Places) -> Result<(), Refusal> {
 /// The warning `unfence` prints once the disk is open.
 pub const WARNING: &str = "warning: files saved on this disk leave this session: anyone who reads the disk later reads them";
 
+/// The disk `id` names among `present`, refused unless it holds that
+/// identity, came after the session's start (`entry`) and is a removable
+/// medium.
+fn named(present: &[Disk], id: Identity, entry: u64) -> Result<&Disk, Refusal> {
+    let disk = present.iter().find(|disk| disk.id.dev == id.dev);
+    let Some(disk) = disk.filter(|disk| disk.id == id) else {
+        return Err(Refusal::new(
+            "media-changed",
+            format!("no disk {id} is here now: list the disks again"),
+        ));
+    };
+    match state(disk, entry, &[]) {
+        State::Entry => Err(Refusal::new(
+            "media-entry",
+            format!("{id} was here when the session started, and stays closed"),
+        )),
+        State::Fixed => Err(Refusal::new(
+            "media-fixed",
+            format!("{id} is no USB disk and no SD card, and stays closed"),
+        )),
+        State::Fenced | State::Unfenced => Ok(disk),
+    }
+}
+
 /// `unfence <identity>`: open the disk named, which must have come during
-/// the session and still hold that identity; the words to print.
+/// the session, be a removable medium, hold one, and still hold that
+/// identity once the kernel has looked at it; the words to print.
 pub fn unfence(places: &Places, fence: &impl Fence, text: &str) -> Result<Vec<String>, Refusal> {
     let entry = session(places)?;
     revocation(places)?;
@@ -467,31 +640,25 @@ pub fn unfence(places: &Places, fence: &impl Fence, text: &str) -> Result<Vec<St
             format!("{} is a partition: name its disk", id.dev),
         ));
     }
-    let disk = disks(places)?.into_iter().find(|disk| disk.id.dev == id.dev);
-    let Some(disk) = disk.filter(|disk| disk.id == id) else {
-        return Err(Refusal::new(
-            "media-changed",
-            format!("no disk {id} is here now: list the disks again"),
-        ));
-    };
-    if state(&disk, entry, &[]) == State::Entry {
-        return Err(Refusal::new(
-            "media-entry",
-            format!("{id} was here when the session started, and stays closed"),
-        ));
-    }
+    // What is refused whatever the list holds needs no list, and makes none.
+    named(&disks(places)?, id, entry)?;
     let mut opened = Opened::lock(&places.list).map_err(|e| unreadable(LIST, e))?;
-    let mut ids = opened.ids.clone();
-    if !ids.contains(&id) {
-        ids.push(id);
-    }
-    let (kept, numbers) = still_open(places, entry, &ids)?;
-    let policy = policy(places, &numbers)?;
+    // Read again under the lock, which every refence takes too: this one
+    // reading decides both whether the disk named may open and which of the
+    // others stay open, and no refence runs between it and the fence's
+    // change.
+    let present = disks(places)?;
+    let disk = named(&present, id, entry)?;
+    // An open again records the size now.
+    let mut held: Vec<Held> = opened.held.iter().copied().filter(|held| held.id != id).collect();
+    held.push(Held { id, bytes: disk.bytes });
+    let (kept, numbers) = still_open(places, entry, &held, &present)?;
+    let wider = policy(places, &numbers)?;
     // The list first: a list that names a disk the program does not open
     // shows it open until the next refence, never the other way round.
-    let before = opened.ids.clone();
+    let before = opened.held.clone();
     opened.store(&kept).map_err(|e| unreadable(LIST, e))?;
-    if let Err(e) = fence.replace(&policy) {
+    if let Err(e) = fence.replace(&wider) {
         let restored = opened.store(&before);
         return Err(Refusal::new(
             "media-fence",
@@ -504,15 +671,63 @@ pub fn unfence(places: &Places, fence: &impl Fence, text: &str) -> Result<Vec<St
             ),
         ));
     }
-    nodes(places, fence, &numbers).map_err(|e| {
-        Refusal::new("media-node", format!("{id} is open, but its node in /dev was not made: {e}"))
+    let node = nodes(places, fence, &numbers, true).and_then(|()| node_of(places, id.dev));
+    // The first open of the disk since the kernel last looked at it: a
+    // medium changed in the meantime gets its new sequence number now, and
+    // the size is read again. What is there after it is what stays open. A
+    // node that was not made is told below, once the disks are read again.
+    if let Ok(node) = &node {
+        fence.look(node);
+    }
+    let present = disks(places)?;
+    // The size the disk named has now: none when another medium took its
+    // place, 0 when it holds none.
+    let now = present.iter().find(|disk| disk.id == id).map(|disk| disk.bytes);
+    let held: Vec<Held> = kept
+        .iter()
+        .filter_map(|held| match now {
+            _ if held.id != id => Some(*held),
+            Some(bytes) if bytes > 0 => Some(Held { id, bytes }),
+            _ => None,
+        })
+        .collect();
+    let (kept, settled) = still_open(places, entry, &held, &present)?;
+    if settled != numbers {
+        // What the open showed: the disk named is closed again (an empty
+        // reader would take the next medium with no question), a partition
+        // of it came, or another opened disk went. Should the fence not
+        // change here, the kernel's event of a changed medium starts a
+        // refence, which powers off when it cannot close the disk either.
+        let follows = policy(places, &settled)?;
+        fence.replace(&follows).map_err(|e| {
+            Refusal::new("media-fence", format!("the fence did not follow the open of {id}: {e}"))
+        })?;
+    }
+    opened.store(&kept).map_err(|e| unreadable(LIST, e))?;
+    let Some(open) = kept.iter().find(|held| held.id == id) else {
+        return Err(match now {
+            Some(0) => Refusal::new(
+                "media-empty",
+                format!(
+                    "{id} holds no medium, and is closed again: put one in, then list the disks again"
+                ),
+            ),
+            _ => Refusal::new(
+                "media-changed",
+                format!("{id} changed as it was opened, and is closed again: list the disks again"),
+            ),
+        });
+    };
+    // A partition the open showed has no node yet.
+    node.and_then(|_| nodes(places, fence, &settled, false)).map_err(|e| {
+        Refusal::new("media-node", format!("{id} is open, but a node in /dev was not made: {e}"))
     })?;
-    Ok(vec![format!("{id} {}", disk.name), WARNING.to_string()])
+    Ok(vec![format!("{id} {} {}", open.bytes, disk.name), WARNING.to_string()])
 }
 
 /// `refence`: keep open only the opened disks still present with their
-/// identity, with their partitions present now. Nothing ever opened needs
-/// nothing. An error here must power off (`main.rs`).
+/// identity and size, with their partitions present now. Nothing ever
+/// opened needs nothing. An error here must power off (`main.rs`).
 pub fn refence(places: &Places, fence: &impl Fence) -> Result<(), Refusal> {
     let entry = session(places)?;
     match nails_teardown::nomount::file_type(&places.list, false) {
@@ -521,21 +736,21 @@ pub fn refence(places: &Places, fence: &impl Fence) -> Result<(), Refusal> {
         Ok(Some(_)) => {}
     }
     let mut opened = Opened::lock(&places.list).map_err(|e| unreadable(LIST, e))?;
-    let ids = opened.ids.clone();
-    let (kept, numbers) = still_open(places, entry, &ids)?;
+    let held = opened.held.clone();
+    let (kept, numbers) = still_open(places, entry, &held, &disks(places)?)?;
     let policy = policy(places, &numbers)?;
     fence
         .replace(&policy)
         .map_err(|e| Refusal::new("media-fence", format!("the fence did not change: {e}")))?;
     // A partition that came after the unfence has no node either. A node
     // that cannot be made leaves the fence as it is: no power-off.
-    match nodes(places, fence, &numbers) {
+    match nodes(places, fence, &numbers, false) {
         Ok(()) | Err(_) => {}
     }
     opened.store(&kept).map_err(|e| unreadable(LIST, e))
 }
 
-/// udev's `refence`, in a session only: any error after the session is
+/// The unit's `refence`, in a session only: any error after the session is
 /// known powers off, since a fence that cannot shrink to what still holds
 /// keeps a gone disk's number open for the next disk there. The words come
 /// only when the power-off returned.

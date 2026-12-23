@@ -122,8 +122,11 @@ fn golden() -> BTreeMap<String, String> {
     files.insert(
         format!("{control}/nails-refence@.service"),
         "[Unit]\nDefaultDependencies=no\nStopPropagatedFrom=dev-%i.device\n\
-         FailureAction=poweroff-force\n[Service]\nType=oneshot\n\
-         RemainAfterExit=yes\nExecStop=/usr/local/sbin/nails-kexec refence\n"
+         ReloadPropagatedFrom=dev-%i.device\nFailureAction=poweroff-force\n\
+         [Service]\nType=oneshot\nRemainAfterExit=yes\n\
+         ExecReload=-/usr/local/sbin/nails-kexec refence\n\
+         ExecStop=/usr/local/sbin/nails-kexec refence\n\
+         ExecStopPost=/usr/local/sbin/nails-kexec refence\n"
             .to_string(),
     );
     files

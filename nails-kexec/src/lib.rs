@@ -115,6 +115,7 @@ pub mod platform;
 pub mod power;
 pub mod pre_entry;
 pub mod readiness;
+pub mod removable;
 pub mod report;
 pub mod selinux;
 pub mod settings;
