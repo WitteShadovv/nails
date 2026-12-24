@@ -208,6 +208,16 @@ class ApartTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             wire.dhcp_message(dhcp(self.MAC, self.OPTIONS)[:-12])
 
+    def test_a_release_missing_at_the_entry_fails(self) -> None:
+        release = dhcp(self.MAC, [(53, b"\x07"), (61, b"\xffiaid")])
+        other = [dhcp(self.MAC, self.OPTIONS), b"\x00" * 60]
+        self.assertEqual(wire.releases([*other, release]), 1)
+        self.assertEqual(wire.releases(other), 0)
+        self.assertEqual(wire.releases_apart(1, 1), [])
+        self.assertIn("entry", wire.releases_apart(1, 0)[0])
+        # A record that shows nothing.
+        self.assertIn("ordinary", wire.releases_apart(0, 0)[0])
+
     def test_equal_sides_pass_and_silent_ones_do_not(self) -> None:
         self.assertEqual(wire.seen_apart(self.side(), self.side()), [])
         nothing = wire.seen([])
