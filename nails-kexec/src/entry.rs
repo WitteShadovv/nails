@@ -82,12 +82,14 @@ pub fn run(arg0: &OsString, rest: &[OsString]) -> ExitCode {
             .and_then(|()| Places::running())
             .and_then(|places| media::refence_or_off(&places, &media::Real, &Real)),
         Verb::Init { source } => root().and_then(|()| {
+            let _quiet = activate::quiet()?;
             let origin = std::fs::canonicalize(memfd::SELF_EXE).map_err(|e| {
                 Refusal::new("copy", format!("cannot read this program's file: {e}"))
             })?;
             crate::init_nixos::init(&origin, &source)
         }),
         Verb::Clone { with } => root().and_then(|()| {
+            let _quiet = activate::quiet()?;
             let origin = std::fs::canonicalize(memfd::SELF_EXE).map_err(|e| {
                 Refusal::new("copy", format!("cannot read this program's file: {e}"))
             })?;
@@ -148,6 +150,7 @@ fn activate(arg0: &OsString, rest: &[OsString], kernel: Option<&str>) -> ExitCod
 /// Before the copy: root, the volume, the location check, the copy.
 fn before_copy(arg0: &OsString, rest: &[OsString]) -> Ended {
     let checked = root().and_then(|()| {
+        let _quiet = activate::quiet()?;
         let origin: PathBuf = std::fs::canonicalize(memfd::SELF_EXE)
             .map_err(|e| Refusal::new("copy", format!("cannot read this program's file: {e}")))?;
         let volume = volume::of_program(&origin)?;
@@ -167,11 +170,13 @@ fn before_copy(arg0: &OsString, rest: &[OsString]) -> Ended {
 /// `activate` would go on.
 fn check(arg0: &OsString) -> ExitCode {
     let origin = root().and_then(|()| {
+        let quiet = activate::quiet()?;
         std::fs::canonicalize(memfd::SELF_EXE)
+            .map(|origin| (origin, quiet))
             .map_err(|e| Refusal::new("copy", format!("cannot read this program's file: {e}")))
     });
     let report = match origin {
-        Ok(origin) => crate::readiness::run(&origin, arg0),
+        Ok((origin, _quiet)) => crate::readiness::run(&origin, arg0),
         Err(refusal) => {
             let mut report = crate::readiness::Report::default();
             report.refused(&refusal);

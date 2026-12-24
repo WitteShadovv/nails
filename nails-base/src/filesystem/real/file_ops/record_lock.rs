@@ -16,7 +16,7 @@ use std::path::Path;
 pub(in crate::filesystem::real) fn record_lock_holder(path: &Path) -> Result<Option<i32>> {
     use nix::fcntl::{FcntlArg, fcntl};
     use nix::libc;
-    use rustix::fs::{FileType, Mode, OFlags, fstat, open};
+    use rustix::fs::{FileType, OFlags, fstat};
 
     // No link is followed at `path`, a FIFO swapped in does not block the
     // open, and no terminal becomes the controlling one. Only the open takes
@@ -24,10 +24,7 @@ pub(in crate::filesystem::real) fn record_lock_holder(path: &Path) -> Result<Opt
     // all the same, as for every open of the decoy's files.
     let flags =
         OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::NOCTTY | OFlags::CLOEXEC;
-    let fd =
-        nails_teardown::noatime::with_noatime(|noatime| open(path, flags | noatime, Mode::empty()))
-            .map_err(std::io::Error::from)
-            .at_path(path)?;
+    let fd = super::super::noatime::open_flags_noatime(path, flags).at_path(path)?;
     let stat = fstat(&fd).map_err(std::io::Error::from).at_path(path)?;
     if FileType::from_raw_mode(stat.st_mode) != FileType::RegularFile {
         return Err(std::io::Error::new(

@@ -180,7 +180,7 @@ fn only_yes_goes_on() {
 #[ignore = "only_yes_goes_on runs it in a child"]
 fn child_confirms() {
     if is_child() {
-        confirm("quiet", &[], true).expect("confirmed");
+        confirm("quiet", &[], &[], true).expect("confirmed");
     }
 }
 
@@ -197,7 +197,7 @@ fn what_the_next_start_does_not_carry_is_listed_before_the_question() {
 #[ignore = "what_the_next_start_does_not_carry_is_listed_before_the_question runs it in a child"]
 fn child_lists_what_is_dropped() {
     if is_child() {
-        let refused = confirm("quiet mitigations=off", &[], false).expect_err("not confirmed");
+        let refused = confirm("quiet mitigations=off", &[], &[], false).expect_err("not confirmed");
         assert_eq!(refused.id, "not-confirmed");
     }
 }
@@ -1241,7 +1241,10 @@ fn the_listing_names_the_decoys_dropped_words() {
     let source = include_str!("activate.rs");
     let enter = source.find("fn enter(").expect("enter");
     let at = |call: &str| enter + source[enter..].find(call).expect(call);
-    assert!(at("let decoy = read(\"/proc/cmdline\")?;") < at("confirm(&decoy, &listed, update)?;"));
+    assert!(
+        at("let decoy = read(\"/proc/cmdline\")?;")
+            < at("confirm(&decoy, &listed, &MODPROBE_DIRS, update)?;")
+    );
     let decoy = "quiet mitigations=off nvme_core.io_timeout=30 i8042.debug=1";
     let hidden =
         nails_fence::cmdline::compose(decoy, ",nvme,vmd", nails_fence::cmdline::PROFILE_INIT);
@@ -1321,4 +1324,17 @@ fn the_window_before_the_entry_is_judged_in_the_checks_and_the_marks_again_befor
     let marks = at("pre_entry::marks(target)?");
     assert!(at("confirm(&decoy") < marks, "the marks again after the question");
     assert!(marks < at("close::close("), "and before the close");
+}
+
+/// The copy of the mounts every read before the close goes through holds the
+/// volume's mount too: it is taken before the first look at this system, and
+/// gone before the close, whose device would stay in use otherwise.
+#[test]
+fn the_quiet_copy_covers_every_read_and_is_gone_before_the_close() {
+    let source = include_str!("activate.rs");
+    let body = source.split_once("\nfn enter(").expect("enter").1;
+    let at = |piece: &str| body.find(piece).unwrap_or_else(|| panic!("no {piece}"));
+    assert!(at("let quiet = quiet()?;") < at("volume::of_program(origin)?"));
+    assert!(at("confirm(&decoy") < at("drop(quiet);"));
+    assert!(at("drop(quiet);") < at("close::close("));
 }

@@ -13,12 +13,16 @@
 //! on the way to it is mounted by the walk, and so is the last component
 //! when the path ends in `/`. These calls need `statx` (Linux 4.11); on an
 //! older kernel every answer is an error.
+//!
+//! While a [`crate::decoy::quiet`] guard lives, every look goes through its
+//! copy of the mounts, so that no link on the way takes an access time.
 
 use std::io;
 use std::path::Path;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use rustix::fs::{AtFlags, CWD, FileType, Statx, StatxFlags, statx};
+use crate::decoy;
+use rustix::fs::{AtFlags, FileType, Statx, StatxFlags};
 
 /// The flags of a look that follows a link at the end of the path.
 pub const FOLLOW: AtFlags = AtFlags::NO_AUTOMOUNT;
@@ -35,7 +39,7 @@ pub fn flags(follow: bool) -> AtFlags {
 /// The basic `statx` fields of the file at `path`, following a link there
 /// when `follow`. Nothing there is `NotFound`, as with `std::fs::metadata`.
 pub fn look(path: &Path, follow: bool) -> io::Result<Statx> {
-    statx(CWD, path, flags(follow), StatxFlags::BASIC_STATS).map_err(io::Error::from)
+    decoy::look(path, follow, StatxFlags::BASIC_STATS)
 }
 
 /// The modification time of a [`look`], as `Metadata::modified` gives it;
@@ -59,10 +63,10 @@ pub fn modified(st: &Statx) -> Option<SystemTime> {
 /// `None` when nothing is there. Any other error is returned, not taken
 /// for absent.
 pub fn file_type(path: &Path, follow: bool) -> io::Result<Option<FileType>> {
-    match statx(CWD, path, flags(follow), StatxFlags::TYPE) {
+    match decoy::look(path, follow, StatxFlags::TYPE) {
         Ok(stat) => Ok(Some(FileType::from_raw_mode(u32::from(stat.stx_mode)))),
-        Err(rustix::io::Errno::NOENT) => Ok(None),
-        Err(e) => Err(e.into()),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e),
     }
 }
 

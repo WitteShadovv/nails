@@ -357,9 +357,8 @@ impl<F: Filesystem> PreFlightCheck<F> for BackendDetectCheck {
     fn run(&self, fs: &F) -> Result<CheckResult> {
         // Mount points in mountinfo are canonical paths, so compare against the
         // resolved root, exactly as the real filesystem's mount queries do.
-        let root = self
-            .hidden_volume_root
-            .canonicalize()
+        let root = fs
+            .canonicalize(&self.hidden_volume_root)
             .unwrap_or_else(|_| self.hidden_volume_root.clone());
         Ok(assess(fs, &root, self.allow_discards))
     }
