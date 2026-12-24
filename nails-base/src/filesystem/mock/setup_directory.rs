@@ -144,4 +144,22 @@ impl MockFilesystem {
             .expect("MockFilesystem mutex poisoned")
             .insert(dir.to_path_buf(), contents);
     }
+
+    /// Make `link` a symlink to the directory `target`, told as a directory
+    /// itself, as a lookup that follows links tells it.
+    pub fn mock_set_directory_link(&self, target: &str, link: &str) {
+        let target = PathBuf::from(target);
+        let mut paths = self.paths.lock().expect("MockFilesystem mutex poisoned");
+        let entry = paths.entry(PathBuf::from(link)).or_default();
+        entry.exists = true;
+        entry.is_directory = true;
+        entry.is_symlink = true;
+        paths.entry(target.clone()).or_default().exists = true;
+        paths.entry(target.clone()).or_default().is_directory = true;
+        drop(paths);
+        self.symlink_targets
+            .lock()
+            .expect("MockFilesystem mutex poisoned")
+            .insert(PathBuf::from(link), target);
+    }
 }
