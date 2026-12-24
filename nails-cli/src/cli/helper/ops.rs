@@ -356,7 +356,7 @@ fn kexec_run(
     cancel: Option<&CancelToken>,
 ) -> Answer {
     let launch = kexec::command(program, args);
-    let text = match kexec::plan(launch, &mut events, cancel) {
+    let text = match kexec::run_unasked(launch, &mut events, cancel) {
         Ok(kexec::Planned::Ended(data)) => return kexec_answer(command, data),
         Ok(kexec::Planned::Asked(_)) => "the program asked a question it never asks".to_string(),
         Err(text) => text,

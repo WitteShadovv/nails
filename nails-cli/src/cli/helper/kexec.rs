@@ -248,6 +248,17 @@ pub(crate) fn run_with_input(
     Ok(Planned::Ended(run.finish(events, seen)))
 }
 
+/// Run `launch` to its end with its input closed from the start: a verb that
+/// asks nothing. One that asks all the same reads the end of its input and
+/// refuses, instead of waiting for an answer nobody can give.
+pub(crate) fn run_unasked(
+    launch: impl Into<Launch>,
+    events: &mut impl EventSink,
+    cancel: Option<&CancelToken>,
+) -> Result<Planned, String> {
+    run_with_input(launch, Wiped(Vec::new()), events, cancel)
+}
+
 /// The arguments of `init` for `source`.
 pub(crate) fn init_args(source: &str) -> Vec<String> {
     vec!["init".to_string(), source.to_string()]

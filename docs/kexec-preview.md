@@ -1392,7 +1392,9 @@ service, root, and a domain user with a UID below 1000.
 When the kernel's newest entry did not arrive, `activate` says so. Without `--kernel` and
 outside lockdown it then offers once the newest other kernel that arrived (`[Y/n]`,
 Enter takes it), but only when that kernel can boot from the volume. A Nix profile boots
-its one kernel, and a removed kernel cannot boot, so there is no offer then. An
+its one kernel, and a removed kernel cannot boot, so there is no offer then. Without a
+terminal, as in the window, it asks nothing. It names that kernel and how to start it,
+and goes on with the one it would boot. An
 `activate` that stopped after it had unmounted the volume leaves such an entry too, though
 nothing is wrong with its kernel. Answer `n` then. Otherwise
 `activate` says when the last entry did not arrive.

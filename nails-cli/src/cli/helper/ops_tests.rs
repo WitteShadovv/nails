@@ -345,3 +345,22 @@ fn the_kexec_apply_answers_yes_only_with_its_plans_token() {
         );
     });
 }
+
+/// A verb the window has no answer for finds its input closed: it refuses in
+/// its own words instead of waiting for ever.
+#[test]
+fn a_verb_that_asks_all_the_same_reads_no_answer_and_ends() {
+    let answer = kexec::tests::within(|| {
+        let shell = crate::cli::trust::Trusted::unjudged(Path::new("/bin/sh"));
+        let script = "printf 'Go on? [Y/n] '; read a || { echo 'no answer (asked)'; exit 1; }";
+        let args = ["-c".to_string(), script.to_string()];
+        kexec_run(KEXEC_STATUS, shell, &args, events(), None)
+    });
+    let (exit, envelope) = result(answer);
+    assert_eq!(exit, ExitStatus::Failed);
+    assert_eq!(envelope["data"]["code"], 1);
+    assert_eq!(
+        envelope["data"]["lines"][0],
+        "Go on? [Y/n] no answer (asked)"
+    );
+}

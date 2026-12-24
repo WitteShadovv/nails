@@ -309,7 +309,8 @@ shuts this system down and starts the volume's system.
   starts.
 - **Last Entry** shows what `nails status` says, which is the last entry from the entry journal
   and whether a kernel is loaded. When the last start did not finish, the page says to enter with
-  the release it names or to check the volume's system first.
+  the release it names or to check the volume's system first. The checks say so too. The window
+  never changes the kernel by itself. Type the release into the field.
 - On the first start with a kernel and firmware, the page says to wait if the screen stays dark
   after the restart. The computer turns off by itself within about ten minutes. When an update or
   an SELinux relabel is waiting, it turns off after two hours at the latest. Do not hold the power
