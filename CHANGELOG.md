@@ -117,11 +117,13 @@ installs first. The [install guide](docs/kexec-install.md) says how, and there i
 - `init --clone` refuses a new password that opens an account of the decoy.
 - `init` runs Nix with NAILS' own settings, so the decoy's `nix.conf`, `NIX_CONFIG`, build hooks,
   caches and remote builders do not apply to the hidden system's build.
-- On the network a session looks like the decoy: every `activate` hands the decoy's host name,
-  machine-id, network settings and MAC address to the volume's system. `identity own` in the volume's
-  settings keeps a separate identity. Run `init` again on a volume set up before: `activate` stops on
-  it (`identity`). What still differs is in
+- On the network a session looks like the decoy. Every `activate` hands the decoy's host name,
+  machine-id, network settings and MAC address to the volume's system. Put `identity own` in the
+  volume's settings to keep a separate identity. Run `init` again on a volume set up before, because
+  `activate` stops on it (`identity`). What still differs is in
   [docs/kexec-preview.md](docs/kexec-preview.md#the-network-identity).
+- The restart into the hidden system is an ordinary power-off up to its last step. The decoy's systemd
+  no longer reads its files for a kexec, which could leave a new access time on them.
 - **If you used 0.3.0-rc.3 or 0.2.x:** their soft-reboot entry has flaws found since, and gets no
   fixes. Among them, a hidden session could mount or swap onto a decoy disk read-write, and in the
   `fresh-home` persona a link could make the hidden home on the decoy disk. Stop using those

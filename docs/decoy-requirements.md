@@ -58,7 +58,7 @@ afterwards.
 What could stop the restart is refused too:
 
 - a program that blocks the shutdown (`shutdown-blockers`)
-- a masked `kexec.target` (`kexec-target`)
+- a masked `poweroff.target` (`kexec-target`)
 - a systemd older than 254 (`systemd-version`)
 - a kernel load that is not allowed (`kexec-disabled`, `kexec-limit`)
 - a kexec-tools that loads its own kernel (`load-kexec`)

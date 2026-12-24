@@ -286,7 +286,7 @@ check the advice.
 | `kexec-limit` | A kexec load limit counts the loads. | Remove `kernel.kexec_load_limit_reboot` from `/etc/sysctl.conf`, `/etc/sysctl.d/` and the kernel command line if it is set there, then restart. |
 | `kexec-load` | The kernel did not load, for example because Secure Boot or lockdown refuse it. | Use a kernel this computer's Secure Boot and lockdown accept. |
 | `kexec-loaded` | A kernel is loaded already. | Run `activate --cancel`, which unloads it and powers off. |
-| `kexec-target` | `kexec.target` or `systemd-kexec.service` is masked or missing. | Unmask both. |
+| `kexec-target` | `poweroff.target` or `systemd-poweroff.service` is masked or missing. | Unmask both. |
 | `kexec-unload` | The kernel of the trial load did not unload. It holds no key. | Save your work, then `sudo <mount>/nails activate --cancel`, which unloads it and powers off. |
 | `load-kexec` | kexec-tools loads a kernel of its own at shutdown (`LOAD_KEXEC`). | Turn it off in `/etc/default/kexec` and its service. |
 | `systemd-version` | The decoy runs a systemd older than 254, or systemd did not tell its version. `init` refuses it too. | Use a release with systemd 254 or newer. |
@@ -325,6 +325,7 @@ check the advice.
 
 | Identifier | When | What to do |
 |---|---|---|
+| `identity` | The volume's system was built with a host name or machine-id of its own. It also stops the entry when this computer's name, machine-id or card address could not be read or put on the volume. | Run `init` again. Or put `identity own` in the volume's settings, and the network sees a second computer. |
 | `kernel-amd-graphics` | The volume's kernel is Linux 7.4 or newer, or its release names no version, on a computer with an AMD IOMMU and AMD graphics. | If the volume's system holds another kernel, name it with `check --kernel <release>` and then `activate --kernel <release>`. Otherwise install a kernel older than 7.4 there. A volume that starts the decoy's running kernel needs the decoy on such a kernel. |
 | `kernel-header` | The kernel image is not the build its name says. | Reinstall the kernel. |
 | `kernel-hook` | The volume's system holds no `/usr/local/sbin/nails` of the build you run, or its copies of `nails-init` are not the one beside the program. | Run `init` again (NixOS). For a copied system, put both programs in place as [kexec-install.md](kexec-install.md#after-an-update) says. |

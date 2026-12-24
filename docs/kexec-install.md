@@ -247,7 +247,8 @@ unlock the volume. Change them, restart and unlock only after that.
 - The decoy has systemd 254 or newer (`systemd-version`). `init` refuses an older one too.
 - `/etc/default/kexec` has no `LOAD_KEXEC=true` (`load-kexec`).
 - There is no `kexec_load_disabled` and no load limit (`kexec-disabled`, `kexec-limit`).
-- systemd's `kexec.target` and `systemd-kexec.service` are not masked (`kexec-target`).
+- systemd's `poweroff.target` and `systemd-poweroff.service` are not masked
+  (`kexec-target`).
 - No program blocks the shutdown (`shutdown-blockers`). `systemd-inhibit --list` names it.
 
 **The volume**
@@ -349,10 +350,11 @@ A small one to start from, `/mnt/data/nixos/flake.nix`:
 `laptop` after `nixosConfigurations.` is the `<name>` below. The file systems and the
 boot loader are missing on purpose, because `init` sets them.
 
-The local network can see a second computer. This system shows its own host name, DHCP
-identity and IPv6 address on the same network card as the decoy
-([open finding](threat-model.md#open-findings)). Giving it the decoy's host name makes
-the difference smaller but does not remove it.
+Give it the decoy's network program, which is NetworkManager, systemd-networkd or dhcpcd.
+On the local network the session then looks like the decoy, because every `activate` hands
+over the decoy's host name, machine-id and addresses. With another program its DHCP
+requests differ, and `check` and `activate` say so
+([the network identity](kexec-preview.md#the-network-identity)).
 
 - `init` turns off GRUB, systemd-boot, the extlinux boot loader and the initrd,
   and replaces the configuration's file systems and swap with the volume's root.

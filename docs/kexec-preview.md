@@ -615,72 +615,85 @@ still refuses there.
 
 ## The network identity
 
-The local network recognises a computer by its host name, its MAC address, its
-DHCP client id and DUID, and its IPv6 addresses. So that a router's log shows
-one computer, every `activate` puts these on the volume as the decoy has them
-at that moment:
+The local network recognises a computer by these:
 
-- the host name and the machine-id, from which systemd-networkd and
-  NetworkManager make the DUID and the stable IPv6 addresses;
-- the state and profiles of NetworkManager (its `secret_key` and the profiles'
-  own settings among them), dhcpcd, dhclient and iwd, and the settings of
-  systemd-networkd and systemd-resolved; a copied system also gets those of
-  NetworkManager, wpa_supplicant, Avahi, netplan and ifupdown;
-- NetworkManager's defaults for MAC addresses. A card it gives a random address
-  gets a new random one in the session, as at the decoy's next start;
-- a MAC address that something else set, exactly as it is now. The card is known
-  by its permanent address, which the kernel tells. Where a card with such an
-  address reports none, or NetworkManager's settings do not tell whether it chose
-  the address, `check` and `activate` say so;
-- the kernel's IPv6 settings for new cards: IPv6 on or off, and temporary
+- its host name
+- its MAC address
+- its DHCP client id and DUID
+- its IPv6 addresses
+
+A router's log should show one computer. So every `activate` puts these on the volume as
+the decoy has them at that moment:
+
+- the host name and the machine-id. systemd-networkd and NetworkManager make the DUID and
+  the stable IPv6 addresses from them.
+- the state and profiles of NetworkManager, dhcpcd, dhclient and iwd. NetworkManager's
+  `secret_key` and the profiles' own settings are among them.
+- the settings of systemd-networkd and systemd-resolved
+- on a copied system also the settings of NetworkManager, wpa_supplicant, Avahi, netplan
+  and ifupdown
+- NetworkManager's defaults for MAC addresses. A card it gives a random address gets a new
+  random one in the session, as at the decoy's next start.
+- a MAC address that something else set, exactly as it is now
+- the kernel's IPv6 settings for new cards. These are IPv6 on or off and temporary
   addresses.
 
-DHCP requests can also hold a number for the card (the IAID). systemd-networkd
-makes it from the card's place in the computer, so it is the same in both
-systems. NetworkManager makes it from the card's name and sends it over IPv6:
-it is the same as long as both systems give the card the same name.
-systemd-networkd's `stable-privacy` link-local address depends on that name too.
-The decoy's `net.ifnames`, `net.naming_scheme` and `biosdevname` words come into
-the session, so a decoy with the old names (`eth0`) keeps them. Two distributions
-with different systemd versions, or a naming rule of only one of them, can still
-name a card differently.
+A card with a MAC address that something else set is known by its permanent address, which
+the kernel tells. `check` and `activate` say so when such a card reports no permanent
+address. They also say so when NetworkManager's settings do not tell whether it chose the
+address.
 
-A profile the decoy no longer has goes from the volume too; one you made in a
-session stays, but a file of the same name takes the decoy's version. The
-decoy's Wi-Fi passwords are therefore on the volume. Nothing is written to the
-decoy.
+A profile the decoy no longer has goes from the volume too. One you made in a session
+stays, but a file of the same name takes the decoy's version. The decoy's Wi-Fi passwords
+are therefore on the volume. Nothing is written to the decoy.
 
-What cannot be made equal:
+### The names of the network cards
 
-- the network programs of a NixOS system come from its configuration. If the
-  decoy uses NetworkManager and the volume dhcpcd, the DHCP requests differ;
-  `activate` names such a difference before its question. Use the decoy's
-  programs in the configuration;
-- another version of the same program, or another kernel, can show too: dhcpcd
-  sends its version and the kernel's in its vendor class;
-- the Wi-Fi settings of a NixOS system that runs wpa_supplicant without
-  NetworkManager come from its configuration;
-- Bluetooth: the adapter's address is the hardware's, the same in both, and
-  BlueZ makes the adapter's name from the host name. A name you gave the
-  adapter yourself, and pairings made after a copy, are not handed over;
-- a MAC address you set by hand on a bridge, a bond or a VLAN. It is handed over
-  only where a network program's own settings hold it;
-- a MAC address that something else than NetworkManager's settings gave a Wi-Fi
-  card NetworkManager manages, if the card has no connection at that moment.
-  It is not handed over, and `activate` does not say so;
-- how the volume's system names cards and sets their addresses, if its
-  `systemd/network/99-default.link` differs from the decoy's: `check` and
-  `activate` say so;
-- a NixOS system has SSH host keys of its own, if it runs an SSH server;
-- time servers, update servers and connectivity checks are the distribution's;
-- the network still sees that the computer restarted, when, and what it does.
+DHCP requests can also hold a number for the card (the IAID). systemd-networkd makes it
+from the card's place in the computer, so it is the same in both systems. NetworkManager
+makes it from the card's name and sends it over IPv6. It is the same as long as both
+systems give the card the same name. systemd-networkd's `stable-privacy` link-local address
+depends on that name too.
 
-The VM tests compare the host name, the machine-id, the MAC address, the IPv6
-addresses and the DHCPv4 client id on a wired card, and in one test the DHCPv4
-requests themselves as another computer on the network records them. Nothing has
-tested DHCPv6, the names mDNS and LLMNR announce, Wi-Fi, Bluetooth, dhcpcd, iwd
-or wpa_supplicant: for those, this section says what the code does or what the
-programs' own documentation says.
+The decoy's `net.ifnames`, `net.naming_scheme` and `biosdevname` words come into the
+session, so a decoy with the old names (`eth0`) keeps them. Two distributions can still
+name a card differently when their systemd versions differ or when only one of them has a
+naming rule.
+
+### What can still differ
+
+- **Network programs.** Those of a NixOS system come from its configuration. If the decoy
+  uses NetworkManager and the volume dhcpcd, the DHCP requests differ. `activate` names
+  such a difference before its question. Use the decoy's programs in the configuration.
+- **Versions.** Another version of the same program or another kernel can show too. dhcpcd
+  sends its version and the kernel's in its vendor class.
+- **Wi-Fi settings.** On a NixOS system that runs wpa_supplicant without NetworkManager
+  they come from its configuration.
+- **Bluetooth.** The adapter's address is the hardware's and the same in both. BlueZ makes
+  the adapter's name from the host name. A name you gave the adapter yourself is not handed
+  over. Neither are pairings made after a copy.
+- **A MAC address you set by hand** on a bridge, a bond or a VLAN. It is handed over only
+  where a network program's own settings hold it.
+- **A Wi-Fi card without a connection.** NetworkManager manages it, but something other than
+  its settings gave the card a MAC address. If the card has no connection at that moment,
+  the address is not handed over and `activate` does not say so.
+- **Names and addresses of cards.** The volume's system can have another
+  `systemd/network/99-default.link` than the decoy. `check` and `activate` say so.
+- **SSH.** A NixOS system has SSH host keys of its own if it runs an SSH server.
+- **Servers.** Time servers, update servers and connectivity checks are the distribution's.
+- **The restart.** The network still sees that the computer restarted, when, and what it
+  does.
+
+The VM tests compare the host name, the machine-id, the MAC address, the IPv6 addresses and
+the DHCPv4 client id on a wired card. In one test another computer on the network records
+the DHCPv4 requests themselves. No test covers these:
+
+- DHCPv6
+- the names mDNS and LLMNR announce
+- Wi-Fi and Bluetooth
+- dhcpcd, iwd and wpa_supplicant
+
+For those this section says what the code does or what the programs' own documentation says.
 
 To show a second computer on purpose, see `identity own` in the
 [volume's settings](configuration.md).
@@ -838,16 +851,9 @@ entry ends in one of three ways.
   stops. The running system keeps running, with the volume closed. (Should a
   kernel be loaded then that does not unload, it powers off instead.)
 - **The restart into the loaded kernel.** `activate` asks logind for an ordinary
-  power-off. Two systemd units that `activate` started before the load, held in
-  memory only, turn its last step into the restart. The first one lets the
-  network cards go once the services, login prompts and sessions have ended and
-  it has had systemd-udevd stopped, so none of these reads a file or runs a
-  rule because a card went away. If one of the two units fails, for one because
-  systemd-udevd does not stop or a card does not let go within twenty seconds,
-  the power-off stays an ordinary one. The units have names like
-  `run-1a2b3c4d.service`, which the running system's journal, in RAM only,
-  shows, and so does the screen when it lists what stops. Both also show
-  systemd-udevd's stop, which an ordinary power-off does not have.
+  power-off. It started two systemd units before the load, which are held in memory
+  only. They turn the last step of that power-off into the restart
+  ([how](#the-units-of-the-restart)).
 - **A power-off, from the final load on.** While it loads, the running kernel
   copies the RAM disk into memory of its own. It frees that memory as it is, both
   when the load fails and when the kernel is unloaded. Nothing `activate` can do
@@ -859,9 +865,8 @@ no orderly shutdown and with nothing printed first:
 
 - a failed load
 - a signal
-- a network card that does not let go
-- a guard that is gone
-- a restart that logind denies
+- a guard or a unit that is gone
+- a power-off that logind denies
 
 Only when that power-off fails does `activate` unload the kernel and say why, and that
 the computer must be switched off by hand.
@@ -887,8 +892,7 @@ The power-off has a price. Unsaved work in the running system is lost. Its file
 systems replay their journals at its next start, which dates an abrupt stop. Nothing
 records why the computer went off, because no trace may go to the running system's disk
 and the volume is closed. That is why `activate` makes its checks before the question
-or right after it. On a computer where a network card needs more than the guard's 30
-seconds to let go, every attempt ends in a power-off.
+or right after it.
 
 A second process, the guard, watches the restart. It stops watching in these cases:
 
@@ -911,7 +915,7 @@ When something that would stop the restart can be known before, `activate` refus
 before the keys are formed. Before its question it refuses any of these:
 
 - a program that blocks a shutdown
-- a masked or missing `kexec.target` or `systemd-kexec.service`
+- a masked or missing `poweroff.target` or `systemd-poweroff.service`
 - a container or another process namespace
 - a systemd unit that stops when the shell ends
 - a hardware clock that does not read (`/dev/rtc0`, which another program may hold
@@ -1108,6 +1112,9 @@ Any other value (a quoted one too) is dropped. A built-in driver reads them from
 command line, `nails-init` passes them to the modules it loads, and modprobe reads them
 for a later load. `activate` lists every other word it drops before it asks. The
 keyboard driver's (`i8042.debug`, `i8042.unmask_kbd_data`) are among them.
+It also keeps the words that choose how udev names the network cards. These are
+`net.ifnames` (alone or with a yes or no), `biosdevname` (`0` or `1`) and
+`net.naming_scheme`.
 
 `activate` also refuses a decoy that runs without a working IOMMU (`iommu-off`). It does
 so in any of these cases:
@@ -1229,6 +1236,22 @@ to 262 give the same answer without the line.
 The interrupt key (`Ctrl-C`) stops `activate` at its next step. Before the
 final load that is a refusal, and from it on a power-off. The quit key (`Ctrl-\`)
 does nothing.
+
+### The units of the restart
+
+The first unit waits until the services, login prompts and sessions have ended. Then it
+has systemd-udevd stopped and lets the network cards go. So none of these reads a file or
+runs a rule because a card went away. The second unit turns the power-off into the
+restart.
+
+If one of the two units fails, the power-off stays an ordinary one. This is so when
+systemd-udevd does not stop or a card does not let go within twenty seconds, for example.
+On a computer where a network card always needs longer, every attempt ends in an ordinary
+power-off.
+
+The units have names like `run-1a2b3c4d.service`. The running system's journal shows
+them, and it is in RAM only. The screen shows them too when it lists what stops. Both
+also show the stop of systemd-udevd, which an ordinary power-off does not have.
 
 ### Ending the session at once
 

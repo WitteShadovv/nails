@@ -153,7 +153,7 @@ log file and for core dumps kept on a disk.
 **What would stop the restart.** These are refused:
 
 - a program that blocks the shutdown
-- a masked `kexec.target`
+- a masked `poweroff.target`
 - a container
 - a unit that stops when the shell ends
 - a kernel load that is not allowed or already done
@@ -280,13 +280,26 @@ However a session ended, the next power-on starts the decoy.
 The session has its own kernel, userland, accounts and files. It shares:
 
 - the hardware with its MAC addresses, serial numbers and firmware
-- the line and the network card. How the session names itself on the network differs. A clone
-  uses the decoy's host name, machine-id, network settings and SSH host keys as they were on
-  the day it was copied. A NixOS system that `init` built uses its own, so the local network
-  can see a second computer on the same card ([open finding](#open-findings)).
+- the line and the network card. At every entry NAILS hands the session the decoy's current
+  host name, machine-id, network profiles and MAC address policy. The DHCP client id, the
+  DUID and the stable IPv6 addresses come from the machine-id. So the local network should
+  see the same computer ([what can still differ](#the-session-on-the-local-network)).
 - the hardware clock
 - what you copy or log in to. An account or a sync client used on both sides links them and can
   bring a hidden file back to the decoy.
+
+### The session on the local network
+
+The network always sees when the computer restarted. It can still tell a session apart by:
+
+- other network programs, program versions or another kernel than the decoy's. They show in
+  the DHCP options and the vendor class.
+- a NixOS system's own SSH host keys
+- the traffic itself
+
+With `identity own` in the volume's settings the session shows a second computer on the same
+card, with the date of every session. [The network identity](kexec-preview.md#the-network-identity)
+lists the rest and what no test covers.
 
 ## Residual channels
 
