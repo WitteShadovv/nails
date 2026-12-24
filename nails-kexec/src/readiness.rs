@@ -346,27 +346,33 @@ pub fn remedy(id: &str) -> Text {
 fn record_remedy(id: &str) -> Option<Text> {
     match id {
         "drive-log" => Some(terminal!(
-                "accept each drive's event log: add the `accept-drive-log` line the text gives to etc/nails/kexec.conf on the volume (before `init` with a configuration, after `init --clone`), or use a computer whose drives keep none"
-            )),
+            "accept each drive's event log: add the `accept-drive-log` line the text gives to etc/nails/kexec.conf on the volume (before `init` with a configuration, after `init --clone`), or use a computer whose drives keep none"
+        )),
         "management-log" => Some(terminal!(
-                "accept the controller's log: add the `accept-controller-log` line the text gives to etc/nails/kexec.conf on the volume (before `init` with a configuration, after `init --clone`), or use a computer without one"
-            )),
-        "log-audit" => Some(terminal!("turn the audit daemon off, restart, and unlock the volume only after that")),
+            "accept the controller's log: add the `accept-controller-log` line the text gives to etc/nails/kexec.conf on the volume (before `init` with a configuration, after `init --clone`), or use a computer without one"
+        )),
+        "log-audit" => Some(terminal!(
+            "turn the audit daemon off, restart, and unlock the volume only after that"
+        )),
         "log-accounting" => Some(terminal!(
-                "turn the process accounting or atop off for good, restart, and unlock the volume only after that"
-            )),
+            "turn the process accounting or atop off for good, restart, and unlock the volume only after that"
+        )),
         "terminal-recorded" => Some(terminal!(
-                "take the setting the text names out of sudo's configuration, or end the recording program, then use a new terminal"
-            )),
-        "log-journal" => Some(terminal!("make the journal volatile, restart, and unlock the volume only after that")),
+            "take the setting the text names out of sudo's configuration, or end the recording program, then use a new terminal"
+        )),
+        "log-journal" => Some(terminal!(
+            "make the journal volatile, restart, and unlock the volume only after that"
+        )),
         "log-syslog" => Some(terminal!(
-                "turn the syslog daemon and its socket off, restart, and unlock the volume only after that"
-            )),
+            "turn the syslog daemon and its socket off, restart, and unlock the volume only after that"
+        )),
         "secret-store" => Some(terminal!("remove the saved disk passphrase from the keyring")),
         "smartd-log" => Some(terminal!(
-                "turn smartd's attribute log and saved state off, remove their files and restart"
-            )),
-        "watch-mark" => Some(terminal!("close the window or end the program that watches the volume's files")),
+            "turn smartd's attribute log and saved state off, remove their files and restart"
+        )),
+        "watch-mark" => {
+            Some(terminal!("close the window or end the program that watches the volume's files"))
+        }
         _ => None,
     }
 }
