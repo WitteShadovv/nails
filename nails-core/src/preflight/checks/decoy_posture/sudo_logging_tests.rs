@@ -358,3 +358,75 @@ fn a_sudoers_with_bytes_that_are_no_text_is_read() {
     assert!(logging.unread.is_empty(), "{logging:?}");
     assert_eq!(logging.logfile.as_deref(), Some("/var/log/sudo.log"));
 }
+
+/// A mock root with `sudoers`, whose `/etc/sudoers.d` is an automount point
+/// with nothing mounted on it.
+fn automounted(sudoers: &str) -> crate::MockFilesystem {
+    let fs = crate::MockFilesystem::new();
+    fs.mock_set_mount_table(
+        "20 1 8:1 / / rw,relatime - ext4 /dev/sda1 rw\n\
+         40 20 0:60 / /etc/sudoers.d rw,relatime - autofs /etc/auto.sudo \
+         rw,fd=7,pgrp=900,timeout=300,minproto=5,maxproto=5,direct,pipe_ino=200\n",
+    );
+    fs.mock_add_file("/etc/sudoers", sudoers);
+    fs
+}
+
+#[test]
+fn sudo_records_reads_the_running_system_through_the_guard() {
+    let who = Who::default();
+    let ask = |sudoers: &str| sudo_records(&automounted(sudoers), &who);
+    assert_eq!(ask("Defaults env_reset\n"), None);
+    let on = Some(SudoRecords::On(vec!["log_output".into()]));
+    assert_eq!(ask("Defaults log_output\n"), on);
+    let skipped = SudoRecords::Untold(vec!["a file on an automount point".into()]);
+    assert_eq!(ask("@includedir /etc/sudoers.d\n"), Some(skipped));
+    // What is on outweighs what the guard did not read.
+    assert_eq!(ask("Defaults log_output\n@includedir /etc/sudoers.d\n"), on);
+    let fs = automounted("");
+    fs.mock_set_mount_table_error("no mountinfo");
+    let untold = SudoRecords::Untold(vec!["the mount table".into()]);
+    assert_eq!(sudo_records(&fs, &who), Some(untold));
+}
+
+#[test]
+fn includes_too_deep_are_named_once_beside_other_doubts() {
+    let dir = tempfile::tempdir().unwrap();
+    let main = dir.path().join("sudoers");
+    // A directory where a file is expected does not read.
+    std::fs::create_dir(dir.path().join("closed")).unwrap();
+    std::fs::write(
+        &main,
+        "@include closed\n@include sudoers\n@include sudoers\n",
+    )
+    .unwrap();
+    let logging = scan_sudoers(&RealFilesystem, &main);
+    let deep = |untold: &&Untold| untold.what == "includes too deep in /etc/sudoers";
+    assert_eq!(logging.unread.iter().filter(deep).count(), 1);
+}
+
+#[test]
+fn a_cycle_through_an_include_dir_terminates() {
+    let dir = tempfile::tempdir().unwrap();
+    let main = dir.path().join("sudoers");
+    std::fs::create_dir(dir.path().join("sudoers.d")).unwrap();
+    std::fs::write(&main, "@includedir sudoers.d\n").unwrap();
+    let drop_in = dir.path().join("sudoers.d/10-back");
+    std::fs::write(drop_in, "@includedir ../sudoers.d\n").unwrap();
+    let logging = scan_sudoers(&RealFilesystem, &main);
+    assert_eq!(logging.unread.len(), 1, "{logging:?}");
+}
+
+#[test]
+fn a_user_whose_name_begins_like_defaults_is_still_a_user() {
+    let found = records("Defaultsx ALL = LOG_OUTPUT: ALL\n");
+    assert_eq!(found, ["LOG_OUTPUT: tag"]);
+}
+
+#[test]
+fn a_path_setting_with_no_value_sets_nothing() {
+    let logging = scan_text("Defaults logfile=\nDefaults iolog_dir=\n");
+    assert!(logging.findings().is_empty(), "{logging:?}");
+    let logging = scan_text("Defaults logfile=/x\nDefaults logfile=\n");
+    assert_eq!(logging.logfile.as_deref(), Some("/x"));
+}
