@@ -228,3 +228,19 @@ fn the_install_runs_the_source_its_question_showed_once() {
     model.apply(answered(Kind::KexecInit, ended(Some(1), &[])));
     assert_eq!(model.page().action, Some(text::KEXEC_INIT_ACTION));
 }
+
+/// While the question is up, neither the page's action nor Escape goes
+/// behind it: the question stays as it was asked.
+#[test]
+fn an_open_question_takes_neither_the_action_nor_escape() {
+    let mut model = opened();
+    model.edited("/etc/nixos#hidden");
+    assert_eq!(model.action(), None);
+    let asked = model.page().question;
+    model.edited("/etc/nixos#other");
+    assert_eq!(model.action(), None);
+    assert_eq!(model.page().question, asked);
+    assert_eq!(model.escape(), None);
+    assert_eq!(model.page().question, asked);
+    assert_eq!(model.page().view, View::Tool(ToolKind::KexecInit));
+}
