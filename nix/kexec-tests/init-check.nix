@@ -14,6 +14,7 @@ let
   # The settings init writes beside the check, with the mode off.
   off = {
     network = "none";
+    identity = "shared";
   };
   # The configuration as the operator wrote it, and as init extends it: the
   # jobs it turns off are those the operator's own evaluation lists.
@@ -21,7 +22,7 @@ let
   # configuration.
   operator = base { };
   eval =
-    network: extra:
+    network: identity: extra:
     operator.extendModules {
       modules = [
         extra
@@ -33,7 +34,7 @@ let
         ])
         (jobsModule (check operator off).jobsList)
         torModule
-        { nails.network = network; }
+        { nails = { inherit network identity; }; }
       ];
     };
   base =
@@ -97,6 +98,52 @@ let
       ];
     };
   cases = {
+    # A host name of the configuration's own reaches no file, and Avahi asks
+    # the running system.
+    named = {
+      config = {
+        networking.hostName = "volume";
+        services.avahi.enable = true;
+      };
+      expected = "end\n";
+    };
+    named-anyway = {
+      config = {
+        environment.etc.hostname = {
+          enable = lib.mkOverride 0 true;
+          text = "volume";
+        };
+        environment.etc.machine-id = {
+          enable = lib.mkOverride 0 true;
+          text = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+        };
+        boot.kernel.sysctl."kernel.hostname" = "volume";
+        services.avahi = {
+          enable = true;
+          hostName = lib.mkOverride 0 "volume";
+        };
+      };
+      expected = lib.concatMapStrings (row: row + "\n") [
+        "boot.kernel.sysctl.kernel.hostname"
+        "environment.etc.hostname"
+        "environment.etc.machine-id"
+        "services.avahi.hostName"
+        "end"
+      ];
+    };
+    # With an identity of its own, all of that is the operator's.
+    named-own = {
+      identity = "own";
+      config = {
+        networking.hostName = "volume";
+        services.avahi.enable = true;
+      };
+      expected = "end\n";
+    };
+    identity-other = {
+      config.nails.identity = lib.mkOverride 0 "own";
+      expected = "environment.etc.hostname\nnails.identity\nend\n";
+    };
     # mkForce and mkVMOverride lose to the module.
     plain = {
       config = {
@@ -629,12 +676,13 @@ let
     case:
     let
       network = case.network or "none";
+      identity = case.identity or "shared";
     in
-    (check (eval network case.config) { inherit network; }).optionsOn;
+    (check (eval network identity case.config) { inherit network identity; }).optionsOn;
   wrong = lib.filterAttrs (_: case: answer case != case.expected) cases;
   # The accounts the check lists: root, the normal user and the user with a
   # password, not a system user without one.
-  listed = (check (eval "none" { }) off).accounts;
+  listed = (check (eval "none" "shared" { }) off).accounts;
   # The jobs the operator's own configuration runs, as init names them.
   inherit (check operator off) jobs;
   jobsNamed =

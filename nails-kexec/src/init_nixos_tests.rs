@@ -177,7 +177,7 @@ fn writing_the_wrapper_makes_its_directory_and_the_state_directories() {
     let root = dir.path().join("v");
     std::fs::create_dir(&root).unwrap();
     let nix = Nix::new(&root).unwrap();
-    write_wrapper(&Top::open(&root).unwrap(), &root, &source(), &nix, Network::None).unwrap();
+    write_wrapper(&Top::open(&root).unwrap(), &root, &source(), &nix, Default::default()).unwrap();
     let wrapper = root.join(WRAPPER);
     assert_eq!(std::fs::read_to_string(wrapper.join("flake.nix")).unwrap(), flake(&source()));
     assert_eq!(std::fs::read_to_string(wrapper.join("module.nix")).unwrap(), MODULE);
@@ -186,7 +186,7 @@ fn writing_the_wrapper_makes_its_directory_and_the_state_directories() {
     assert_eq!(std::fs::read_to_string(wrapper.join("tor-ferm.conf")).unwrap(), TOR_FERM);
     assert_eq!(std::fs::read_to_string(wrapper.join("tor-polkit.rules")).unwrap(), TOR_POLKIT);
     let settings = std::fs::read_to_string(wrapper.join("settings.nix")).unwrap();
-    assert_eq!(settings, "{ network = \"none\"; }\n");
+    assert_eq!(settings, "{ network = \"none\"; identity = \"shared\"; }\n");
     for (name, path) in nix.env() {
         if name == "NIX_USER_CONF_FILES" {
             assert_eq!(std::fs::read_to_string(&path).unwrap(), NIX_CONF);
@@ -196,10 +196,17 @@ fn writing_the_wrapper_makes_its_directory_and_the_state_directories() {
     }
     // Again: a second run overwrites, and drops the lock of the first.
     std::fs::write(wrapper.join("flake.lock"), "{}").unwrap();
-    write_wrapper(&Top::open(&root).unwrap(), &root, &source(), &nix, Network::Tor).unwrap();
+    write_wrapper(
+        &Top::open(&root).unwrap(),
+        &root,
+        &source(),
+        &nix,
+        (Network::Tor, Identity::Own),
+    )
+    .unwrap();
     assert!(!wrapper.join("flake.lock").exists());
     let settings = std::fs::read_to_string(wrapper.join("settings.nix")).unwrap();
-    assert_eq!(settings, "{ network = \"tor\"; }\n");
+    assert_eq!(settings, "{ network = \"tor\"; identity = \"own\"; }\n");
 }
 
 #[test]
@@ -209,18 +216,23 @@ fn the_wrapper_imports_both_modules_and_sets_the_mode_from_settings_nix() {
         "./tor-module.nix",
         "settings = import ./settings.nix;",
         "{ nails.network = settings.network; }",
+        "{ nails.identity = settings.identity; }",
         "import ./check.nix configuration settings",
     ] {
         assert!(FLAKE.contains(line), "{line}");
     }
     assert!(CHECK.contains("configuration: settings:"));
     assert!(CHECK.contains("\"nails.network\" = config.nails.network != settings.network;"));
+    assert!(CHECK.contains("\"nails.identity\" = config.nails.identity != settings.identity;"));
     // The module reads its rules beside itself, where init writes them.
     assert!(TOR_MODULE.contains("builtins.readFile ./tor-ferm.conf"));
     assert!(TOR_MODULE.contains("= ./tor-polkit.rules;"));
     assert!(CHECK.contains("\"${./tor-polkit.rules}\""));
     assert!(TOR_MODULE.contains("\"nails/network-mode\".text = \"tor\\n\";"));
-    assert_eq!(settings_nix(Network::Tor), "{ network = \"tor\"; }\n");
+    assert_eq!(
+        settings_nix(Network::Tor, Identity::Own),
+        "{ network = \"tor\"; identity = \"own\"; }\n"
+    );
 }
 
 #[test]
@@ -230,7 +242,7 @@ fn init_writes_the_mode_the_volume_s_settings_ask_for() {
     std::fs::write(f.root.join("etc/nails/kexec.conf"), "network tor\n").unwrap();
     f.run().unwrap();
     let settings = std::fs::read_to_string(f.root.join(WRAPPER).join("settings.nix")).unwrap();
-    assert_eq!(settings, "{ network = \"tor\"; }\n");
+    assert_eq!(settings, "{ network = \"tor\"; identity = \"shared\"; }\n");
 }
 
 #[test]
@@ -1084,13 +1096,8 @@ fn install_and_the_wrapper_never_write_through_a_link_of_the_volume() {
         let installed =
             install(&Top::open(&root).unwrap(), &origin, b"init program", "/nix/store/0-x");
         let nix = Nix::new(&root).unwrap();
-        let wrapped = write_wrapper(
-            &Top::open(&root).unwrap(),
-            &root,
-            &source(),
-            &nix,
-            crate::settings::Network::None,
-        );
+        let wrapped =
+            write_wrapper(&Top::open(&root).unwrap(), &root, &source(), &nix, Default::default());
         assert!(installed.is_err() || wrapped.is_err(), "{planted}");
         assert_eq!(std::fs::read_dir(&outside).unwrap().count(), 0, "{planted}");
     }

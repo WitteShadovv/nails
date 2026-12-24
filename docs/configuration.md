@@ -30,6 +30,7 @@ with `settings-unreadable`.
 | `accept-controller-log <uuid>` | The computer with that system UUID may have a management controller, whose log dates every start and power-off. Without the line such a computer stops the entry (`management-log`). |
 | `accept-visible-header` | Enter a volume that starts with a LUKS or BitLocker header, which shows anyone who reads the disk that an encrypted volume is there. Without the line such a volume stops the entry (`visible-header`). |
 | `network tor` | The volume's system sends its traffic through a local Tor, behind a packet filter. Only for a NixOS system that `init` builds: run `init` again after you add or remove the line (`network-mode`). Read [The Tor mode](kexec-preview.md#the-tor-mode) first. |
+| `identity own` | The volume's system keeps a host name, machine-id and addresses of its own. A router's log then shows a second computer on the decoy's network card, with the time of every session. On a NixOS system, run `init` again after you add or remove the line, and give it a machine-id of its own in a session (`systemd-id128 new > /etc/machine-id`). Without the line, every `activate` hands over the decoy's: read [The network identity](kexec-preview.md#the-network-identity). |
 
 A NixOS configuration for the volume has one option of NAILS's own,
 `desktop.colour`, the colour of the [session marker](gui.md#the-session-marker):

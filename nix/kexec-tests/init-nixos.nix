@@ -64,11 +64,19 @@ let
         ])
         # The settings init writes with the network mode off.
         (import ../../nails-kexec/src/init-jobs.nix
-          (import ../../nails-kexec/src/init-check.nix own { network = "none"; }).jobsList
+          (import ../../nails-kexec/src/init-check.nix own {
+            network = "none";
+            identity = "shared";
+          }).jobsList
         )
         # As init-flake.nix: the network mode's module, with the mode off.
         ../../nails-kexec/src/tor-module.nix
-        { nails.network = "none"; }
+        {
+          nails = {
+            network = "none";
+            identity = "shared";
+          };
+        }
       ];
     }).config.system.build.toplevel;
   cache = pkgs.mkBinaryCache { rootPaths = [ expected ]; };

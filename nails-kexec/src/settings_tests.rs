@@ -22,6 +22,10 @@ fn the_settings_accept_by_serial_and_refuse_any_other_line() {
         "network tor now",
         "network Tor",
         "networks tor",
+        "identity",
+        "identity shared",
+        "identity own now",
+        "identity Own",
     ] {
         assert_eq!(read(bad).expect_err(bad).id, "settings-line", "{bad}");
     }
@@ -57,4 +61,11 @@ fn the_visible_header_line_is_left_to_the_header_check() {
     assert_eq!(read_back.serials, ["S1"]);
     assert_eq!(read_back.network, Network::Tor);
     assert!(read(&format!("{} S1\n", crate::header::ACCEPT)).is_err());
+}
+
+#[test]
+fn the_identity_line_gives_the_system_its_own() {
+    assert_eq!(read("network tor\n").expect("read").identity, Identity::Shared);
+    assert_eq!(read(" identity  own\n").expect("read").identity, Identity::Own);
+    assert_eq!((Identity::Shared.name(), Identity::Own.name()), ("shared", "own"));
 }

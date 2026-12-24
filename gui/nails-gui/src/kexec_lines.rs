@@ -254,6 +254,10 @@ pub const REMEDIES: &[(&str, &str)] = &[
         "Set up could not write to the volume. See the text.",
     ),
     (
+        "identity",
+        "The network would see the volume's system as another computer, or this computer's network identity could not be read. Run init again, and see the text.",
+    ),
+    (
         "iommu-off",
         "This system runs without a working IOMMU. Add intel_iommu=on (on AMD amd_iommu=force_isolation) to its kernel command line and turn on VT-d or the IOMMU in the firmware. With AMD graphics on Linux 7.4 or newer, start an older kernel instead, as the text says.",
     ),

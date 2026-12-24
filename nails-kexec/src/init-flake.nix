@@ -1,8 +1,8 @@
 # Written by `init`: the configuration @NAME@ of the flake in @DIR@, with the
-# module, the accounts' passwords, the jobs turned off and the network mode
-# (set to what the volume's settings ask for in settings.nix) beside this
-# file, and the check beside it. `jobs` reads the operator's own
-# configuration.
+# module, the accounts' passwords, the jobs turned off, the network mode and
+# whose identity the network sees (both set to what the volume's settings ask
+# for in settings.nix) beside this file, and the check beside it. `jobs` reads
+# the operator's own configuration.
 {
   inputs.operator.url = "path:@DIR@";
   outputs =
@@ -17,6 +17,7 @@
           (import ./jobs.nix (import ./jobs-list.nix))
           ./tor-module.nix
           { nails.network = settings.network; }
+          { nails.identity = settings.identity; }
         ];
       };
       check = import ./check.nix configuration settings;

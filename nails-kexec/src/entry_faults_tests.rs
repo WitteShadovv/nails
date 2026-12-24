@@ -222,6 +222,20 @@ const FAULTS: &[Row] = &[
         Some("a_volume_without_the_last_link_refuses"),
     ),
     (
+        "identity::decide(root.as_fd(), &start, settings.identity)?",
+        "the network settings",
+        "order only: identity_tests.rs has its faults",
+        "identity",
+        None,
+    ),
+    (
+        "identity.write(root.as_fd())?",
+        "the volume's network settings",
+        "order only: identity_tests.rs has its faults",
+        "identity",
+        None,
+    ),
+    (
         "check_hook(root.as_fd(), &init, ",
         "nails-init and the hook",
         "EISDIR, EACCES",

@@ -15,11 +15,22 @@
 //! there.
 
 use rustix::fd::{AsFd, BorrowedFd, OwnedFd};
-use rustix::fs::{AtFlags, FileType, Mode, OFlags, RenameFlags, ResolveFlags};
+use rustix::fs::{AtFlags, FileType, Mode, OFlags, RenameFlags, ResolveFlags, XattrFlags};
 use rustix::io::Errno;
+use rustix::process::{Gid, Uid};
 use std::io;
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
+
+/// What a file written gets beside its bytes.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Attributes {
+    pub mode: u32,
+    /// Its user and group, this program's where `None`.
+    pub owner: Option<(u32, u32)>,
+    /// Its SELinux label, its directory's rule where `None`.
+    pub label: Option<Vec<u8>>,
+}
 
 /// The volume's top, held open.
 pub struct Top(OwnedFd);
@@ -120,6 +131,12 @@ impl Top {
         Ok(Self(rustix::fs::open(root, flags, Mode::empty())?))
     }
 
+    /// The volume's top already open as `root`, held by a descriptor of its
+    /// own: the same mount, whatever its path leads to by now.
+    pub fn of(root: BorrowedFd<'_>) -> io::Result<Self> {
+        Ok(Self(root.try_clone_to_owned()?))
+    }
+
     /// The top's own descriptor.
     pub fn fd(&self) -> BorrowedFd<'_> {
         self.0.as_fd()
@@ -167,11 +184,36 @@ impl Top {
     /// Write `bytes` with `mode` as `name` in the directory `rel`, through a
     /// new file of a name of its own, flushed, renamed over it.
     pub fn write(&self, rel: &str, name: &str, bytes: &[u8], mode: u32) -> io::Result<()> {
+        self.write_as(rel, name, bytes, &Attributes { mode, ..Attributes::default() })
+    }
+
+    /// [`Top::write`] with the attributes `with`, all set before the file has
+    /// its name.
+    pub fn write_as(
+        &self,
+        rel: &str,
+        name: &str,
+        bytes: &[u8],
+        with: &Attributes,
+    ) -> io::Result<()> {
         let dir = self.dir(rel)?;
         let new = spare(name);
         let flags = OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL;
         let file = beneath(dir.as_fd(), &new, flags)?;
-        let written = rustix::fs::fchmod(&file, Mode::from_raw_mode(mode))
+        // The owner first: a change of it can clear mode bits.
+        let written = with
+            .owner
+            .map_or(Ok(()), |(user, group)| {
+                let (user, group) = (Uid::from_raw(user), Gid::from_raw(group));
+                rustix::fs::fchown(&file, Some(user), Some(group))
+            })
+            .and_then(|()| rustix::fs::fchmod(&file, Mode::from_raw_mode(with.mode)))
+            .and_then(|()| {
+                with.label.as_ref().map_or(Ok(()), |label| {
+                    let flags = XattrFlags::empty();
+                    rustix::fs::fsetxattr(&file, "security.selinux", label, flags)
+                })
+            })
             .map_err(io::Error::from)
             .and_then(|()| {
                 // Flushed before the rename: a password hash must not be

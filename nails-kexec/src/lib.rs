@@ -33,12 +33,17 @@
 //!      nails-init it boots), and the modules it needs, the hardware clock's
 //!      driver first, which that kernel must have; a system built without
 //!      the network mode the volume's settings ask for refuses ([`network`]);
+//!      and what the local network knows this computer by is read, to be
+//!      handed to that system, or a system that sets its own host name
+//!      refuses ([`identity`]);
 //!   6. the RAM disk with `nails-init` and the modules, in a memory file;
 //!   7. a trial load of the kernel, and every other refusal it can know, while
 //!      the volume is still open; the start settings it will not carry are
 //!      listed, the operator confirms, and logind is asked once more whether
 //!      anything stands in the way of the reboot, the attached disks and
-//!      the marks on the volume's file system are judged again;
+//!      the marks on the volume's file system are judged again; then the
+//!      host name, the machine-id and the network settings are put on the
+//!      volume;
 //!   8. the close: flush, unmount, the crypt layers removed, the range's first
 //!      bytes read past the cache; logind asked a last time; then the
 //!      configuration, with the keys and the hardware clock's second
@@ -105,6 +110,7 @@ pub mod firmware;
 pub mod guard;
 pub mod header;
 pub mod holders;
+pub mod identity;
 pub mod init_nixos;
 pub mod installed;
 pub mod iommu;

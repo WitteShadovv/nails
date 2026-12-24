@@ -313,6 +313,7 @@ the advice.
 
 | Identifier | When | What to do |
 |---|---|---|
+| `identity` | The volume's system was built with a host name or machine-id of its own, or this computer's name, machine-id or card address could not be read or put on the volume. | Run `init` again, or accept a second computer on the network with `identity own` in the volume's settings. |
 | `kernel-amd-graphics` | The volume's kernel is Linux 7.4 or newer, or its release names no version, on a computer with an AMD IOMMU and AMD graphics. | If the volume's system holds another kernel, name it: `check --kernel <release>`, then `activate --kernel <release>`. Otherwise install a kernel older than 7.4 there; a volume that starts the decoy's running kernel needs the decoy on such a kernel. |
 | `kernel-header` | The kernel image is not the build its name says. | Reinstall the kernel. |
 | `kernel-hook` | The volume's system holds no `/usr/local/sbin/nails` of the build you run, or its copies of `nails-init` are not the one beside the program. | Run `init` again (NixOS). For a copied system, put both programs in place as [kexec-install.md](kexec-install.md#after-an-update) says. |

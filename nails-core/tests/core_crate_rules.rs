@@ -467,6 +467,7 @@ const REFUSAL_IDS: &[&str] = &[
     "init-write",
     "iommu-off",
     "journal-write",
+    "identity",
     "kept-check",
     "kernel-amd-graphics",
     "kernel-header",
@@ -595,6 +596,9 @@ const NOT_PRINTED: &[&str] = &[
     // The network mode's marker in the volume's system, read and never
     // named.
     "etc/nails/network-mode",
+    // The list of the network settings the last entry put on the volume,
+    // read and never named.
+    "etc/nails/identity",
     // The device-mapper name of the session's root, compared with the one
     // `/` is mounted from and never named.
     "nails-root",

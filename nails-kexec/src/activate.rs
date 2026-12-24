@@ -13,8 +13,8 @@ use crate::waiting::{UPDATE_NOTE, update_waiting};
 use crate::wiped::Wiped;
 use crate::words::{self, MODPROBE_DIRS, SYSCTL_DIRS, SYSTEM_CONF_DIRS};
 use crate::{
-    Cancel, Refusal, battery, drives, firmware, guard, header, iommu, journal, network, offer,
-    platform, pre_entry, report, settings, volume,
+    Cancel, Refusal, battery, drives, firmware, guard, header, identity, iommu, journal, network,
+    offer, platform, pre_entry, report, settings, volume,
 };
 use nails_enter::guard::Seen;
 use nails_enter::modules::{self, Found, Index};
@@ -958,6 +958,7 @@ fn enter(origin: &Path, wanted: Option<&str>) -> Result<Ended, Refusal> {
     check_hook(root.as_fd(), &init, kernel::hook_of(&start))?;
     crate::installed::check_program(root.as_fd(), Path::new(memfd::SELF_EXE))?;
     let clock = clock_for(&start, decoy_clock)?;
+    let identity = identity::decide(root.as_fd(), &start, settings.identity)?;
     let mut found = resolve(view.as_ref().unwrap_or(&root), &sys, &k, &stack.layers, stack.disk)?;
     // The view holds every mount of the decoy, the volume's too: closed
     // here, or the volume's file system could not go away at the close.
@@ -996,6 +997,7 @@ fn enter(origin: &Path, wanted: Option<&str>) -> Result<Ended, Refusal> {
     // options are dropped like every other module's.
     let listed: Vec<String> = found.rtc.iter().chain(&found.modules).cloned().collect();
     let update = update_waiting(root.as_fd())?;
+    identity.notes.iter().for_each(|note| say(note));
     if let Some(note) = battery::note(&sys.root) {
         say(note);
     }
@@ -1012,6 +1014,7 @@ fn enter(origin: &Path, wanted: Option<&str>) -> Result<Ended, Refusal> {
         return Err(mark);
     }
     let names: Vec<String> = stack.layers.iter().rev().map(|layer| layer.name.clone()).collect();
+    identity.write(root.as_fd())?;
     // The last write to the volume: the entry's attempt, which the session
     // completes with its arrival. A volume that cannot take it refuses here.
     journal::write_attempt(root.as_fd(), &key)?;

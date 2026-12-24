@@ -16,7 +16,9 @@
 //!    ([`MODULE`]): no boot loader, no initrd, no file system or swap but
 //!    the volume's root, the power-off hook; and the network mode's module
 //!    ([`TOR_MODULE`]), set by `settings.nix` to the mode the volume's
-//!    settings ask for ([`crate::settings`]);
+//!    settings ask for ([`crate::settings`]), and no host name or
+//!    machine-id of the configuration's own, since every entry hands over the
+//!    decoy's ([`crate::identity`]), unless those settings say otherwise;
 //! 2. the evaluation of the operator's own configuration lists the jobs that
 //!    would run on their own in the session: every timer, the system's and
 //!    the users', and cron, fcron and at. `init` names each with its reason
@@ -32,6 +34,7 @@
 //!    volume's root alone, a swap, a specialisation, a boot loader program,
 //!    the hook or the timers' mask changed, a password not `init`'s, a
 //!    job turned back on, UPower's critical action or levels changed, a
+//!    host name or machine-id the configuration still makes, a
 //!    network mode other than the settings', and with the mode on every
 //!    setting it makes. Any one refuses;
 //! 5. the build, into the volume's own store, with the profile set
@@ -55,7 +58,7 @@ use crate::accepts::Accepts;
 use crate::activate::say;
 use crate::nix_run::{self, Ended, Stop};
 use crate::password::TRIES;
-use crate::settings::{self, Network};
+use crate::settings::{self, Identity, Network};
 use crate::volume_files::{Found, Top, store_etc};
 use nails_enter::kernel::PROFILE;
 use nails_fence::sysfs::DevNum;
@@ -158,8 +161,8 @@ pub fn flake(source: &Source) -> String {
 
 /// The `settings.nix` beside the wrapper flake: what the volume's settings
 /// ask of the system, which the flake sets and the check compares.
-pub fn settings_nix(network: Network) -> String {
-    format!("{{ network = \"{}\"; }}\n", network.name())
+pub fn settings_nix(network: Network, identity: Identity) -> String {
+    format!("{{ network = \"{}\"; identity = \"{}\"; }}\n", network.name(), identity.name())
 }
 
 /// The check's output: the settings that are on, one per line, and a last
@@ -437,15 +440,15 @@ fn install_failed(e: io::Error) -> Refusal {
     Refusal::new("init-install", format!("cannot install the programs: {e}"))
 }
 
-/// Write the wrapper flake, its modules (the network mode's set to
-/// `network`), drop an earlier run's lock, and make Nix's directories, in
+/// Write the wrapper flake, its modules (set to `network` and
+/// `identity`), drop an earlier run's lock, and make Nix's directories, in
 /// `volume`, held open at its mount point `root`.
 pub fn write_wrapper(
     volume: &Top,
     root: &Path,
     source: &Source,
     nix: &Nix,
-    network: Network,
+    (network, identity): (Network, Identity),
 ) -> Result<(), Refusal> {
     let write = write_failed;
     volume.write(WRAPPER, "flake.nix", flake(source).as_bytes(), 0o644).map_err(write)?;
@@ -454,7 +457,7 @@ pub fn write_wrapper(
     volume.write(WRAPPER, "tor-module.nix", TOR_MODULE.as_bytes(), 0o644).map_err(write)?;
     volume.write(WRAPPER, "tor-ferm.conf", TOR_FERM.as_bytes(), 0o644).map_err(write)?;
     volume.write(WRAPPER, "tor-polkit.rules", TOR_POLKIT.as_bytes(), 0o644).map_err(write)?;
-    let settings = settings_nix(network);
+    let settings = settings_nix(network, identity);
     volume.write(WRAPPER, "settings.nix", settings.as_bytes(), 0o644).map_err(write)?;
     volume.write(WRAPPER, "passwords.nix", PASSWORDS.as_bytes(), 0o644).map_err(write)?;
     volume.write(WRAPPER, "jobs.nix", JOBS.as_bytes(), 0o644).map_err(write)?;
@@ -971,8 +974,8 @@ fn init_on(
     if !has_store(root)? {
         enough(start)?;
     }
-    let network = settings::read(&crate::volume::settings(volume.fd())?)?.network;
-    write_wrapper(&volume, root, source, &nix, network)?;
+    let asked = settings::read(&crate::volume::settings(volume.fd())?)?;
+    write_wrapper(&volume, root, source, &nix, (asked.network, asked.identity))?;
     say("reading the configuration's jobs");
     let listing = nix.command(program, &nix.jobs_args(), path.clone());
     let listed = finished(nix_run::run(listing, stop), "init-evaluate", "cannot evaluate")?;
