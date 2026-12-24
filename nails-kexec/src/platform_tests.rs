@@ -212,6 +212,11 @@ fn a_vendor_rule_the_posture_can_mask_passes_and_one_in_etc_refuses() {
     let refused = check_posture(fd.as_fd(), none).unwrap_err();
     assert_eq!(refused.id, "platform");
     assert!(refused.text.contains("/etc/udev/rules.d/85-tlp.rules"), "{}", refused.text);
+    // The session cannot be entered, so only `init` or the mounted volume can
+    // clear it: no text may send the operator to a rebuild of the decoy.
+    assert!(refused.text.contains("run `init` with it again"), "{}", refused.text);
+    assert!(!refused.text.contains("nixos-rebuild"), "{}", refused.text);
+    assert!(crate::readiness::remedy("platform").shown().contains("run `init` again"));
 }
 
 #[test]

@@ -241,8 +241,12 @@ pub fn remedy(id: &str) -> Text {
                 "put the start program built with this version beside this program on the volume; a volume set up for the soft-reboot engine has none, docs/migration.md says how to set it up"
             )
         }
-        "platform"
-        | "unreadable"
+        "platform" => {
+            terminal!(
+                "if the text names a file to take off the volume, do what it says there: on NixOS change the volume's configuration and run `init` again; otherwise make what it names readable as root; then check again"
+            )
+        }
+        "unreadable"
         | "stack-unreadable"
         | "storage-unreadable"
         | "settings-unreadable"

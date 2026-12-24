@@ -193,9 +193,11 @@ pub fn check_posture(root: BorrowedFd<'_>, wakealarm: &Path) -> Result<(), Refus
             let name = name.escape_debug();
             return Err(refuse(format!(
                 "the volume's system has the udev rule /{dir}/{name} of a daemon that writes \
-                 settings the firmware keeps: turn that service off in the volume's system \
-                 and rebuild it (on NixOS: services.tlp.enable = false for TLP, or turn off \
-                 the nixos-hardware option that enables it, then nixos-rebuild boot)"
+                 settings the firmware keeps: on NixOS turn that service off in the volume's \
+                 configuration (services.tlp.enable = false for TLP, or the nixos-hardware \
+                 option that enables it) and run `init` with it again; in a copied system \
+                 delete that file on the mounted volume. A rebuild of this system changes \
+                 nothing on the volume"
             )));
         }
     }
@@ -217,7 +219,8 @@ pub fn check_posture(root: BorrowedFd<'_>, wakealarm: &Path) -> Result<(), Refus
         if let Some(name) = names.iter().find(|n| taken(n)) {
             let name = name.escape_debug();
             return Err(refuse(format!(
-                "the volume's /{control} names {name}, which the session writes"
+                "the volume's /{control} names {name}, which the session writes: delete that \
+                 entry on the mounted volume"
             )));
         }
     }

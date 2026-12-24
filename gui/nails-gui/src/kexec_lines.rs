@@ -376,7 +376,7 @@ pub const REMEDIES: &[(&str, &str)] = &[
     ),
     (
         "platform",
-        "This system could not be identified. See the text.",
+        "This computer's system could not be told, or the volume's system holds something the session cannot stop. See the text for what to change on the volume.",
     ),
     (
         "root",
