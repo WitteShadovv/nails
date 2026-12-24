@@ -309,6 +309,19 @@ class TraceTest(unittest.TestCase):
         with self.assertRaisesRegex(AssertionError, "left nothing"):
             self.trace.crash()
 
+    def test_the_window_is_recorded_against_a_konsole_on_plasma_alone(self) -> None:
+        self.trace.login()
+        self.trace.gate()
+        self.trace.run_phases()
+        self.trace.analyse()
+        self.trace.against_konsole()
+        self.assertNotIn("against_konsole", self.trace.report)
+        self.trace.focus = "kde"
+        self.trace.against_konsole()
+        compared = self.trace.report["against_konsole"]["compared"]
+        self.assertEqual(set(compared), {"reads", "changes"})
+        self.assertEqual(compared["reads"]["window only"], [])
+
     def test_the_logout_reports_what_the_desktop_kept_of_the_window(self) -> None:
         self.trace.login()
         self.trace.gate()

@@ -677,6 +677,13 @@ class Trace:
         self.report["gate"] = answer
         assert rc != 0 and answer["ok"] is False, answer
         assert answer["error"]["code"] == "desktop_untested", answer
+        # The live session is the shell's own, so logind's name for it must
+        # not contradict the desktop.
+        self.report["logind"] = m.succeed(
+            self.quiet("grep -sHE '^(DESKTOP|TYPE)=' /run/systemd/sessions/* || true")
+        ).splitlines()
+        print(f"FINDING: logind's names of the sessions: {self.report['logind']}")
+        assert "at the seat is another one" not in answer["error"]["message"], answer
         # The refusal names the desktop, from sudo's environment or the
         # operator's shell. Judged with the verdict, so the phases still run
         # where it does not.
@@ -1110,10 +1117,7 @@ class Trace:
         # The operator's terminal on Plasma is a Konsole, whose name the window
         # has there (docs/gui.md): one is open in every phase.
         if self.focus == "kde":
-            self.machine.succeed(self.operator("setsid konsole >/dev/null 2>&1 &"))
-            self.machine.wait_until_succeeds(
-                f"pgrep -u {self.user} -f '[k]onsole'", timeout=60
-            )
+            self._open_konsole()
             time.sleep(SETTLE_SECONDS)
         for label, action in (
             ("control", self.control_action),
@@ -1132,6 +1136,69 @@ class Trace:
             }
             self.keep()
         self.report["window_group_entries"] = sorted(self._group_entries() - grouped)
+
+    def _konsole_action(self, neutral: str | None) -> dict[str, Any]:
+        """A Konsole opens, stays open as long as the window does, and is
+        closed."""
+        self._open_konsole()
+        time.sleep(OPEN_SECONDS)
+        self._close_konsole()
+        return {}
+
+    def _open_konsole(self) -> None:
+        self.machine.succeed(self.operator("setsid konsole >/dev/null 2>&1 &"))
+        self.machine.wait_until_succeeds(
+            f"pgrep -u {self.user} -f '[k]onsole'", timeout=60
+        )
+
+    def _close_konsole(self) -> None:
+        self.machine.execute(f"pkill -u {self.user} -f '[k]onsole'")
+        self.machine.wait_until_fails(
+            f"pgrep -u {self.user} -f '[k]onsole'", timeout=60
+        )
+
+    def against_konsole(self) -> None:
+        """On Plasma, where the window has Konsole's name: what the window
+        reads and changes with no Konsole open, against a Konsole that opens.
+        Recorded, not judged (docs/gui.md states the difference). Each starts
+        with a new task bar and no icon cache, so that neither finds in memory
+        what an earlier one read. After :meth:`analyse`."""
+        if self.focus != "kde":
+            return
+        found: dict[str, dict[str, Any]] = {}
+        background = [self.phases["control"], self.phases["control2"]]
+        for label, action in (
+            ("window_without_konsole", self.window_action),
+            ("konsole", self._konsole_action),
+        ):
+            self._close_konsole()
+            self.machine.succeed(
+                self.quiet(
+                    f"rm -f /home/{self.user}/.cache/icon-cache.kcache && "
+                    f"{self.as_user} systemctl --user restart "
+                    "plasma-plasmashell.service"
+                )
+            )
+            time.sleep(SETTLE_SECONDS)
+            phase = self.phase(label, action)
+            found[label] = {
+                kind: sorted(
+                    set(phase[kind]).difference(*(c[kind] for c in background))
+                )
+                for kind in ("reads", "changes")
+            }
+        ours, theirs = found["window_without_konsole"], found["konsole"]
+        found["compared"] = {
+            kind: {
+                "both": sorted(set(ours[kind]) & set(theirs[kind])),
+                "window only": sorted(set(ours[kind]) - set(theirs[kind])),
+                "Konsole only": sorted(set(theirs[kind]) - set(ours[kind])),
+            }
+            for kind in ("reads", "changes")
+        }
+        self.report["against_konsole"] = found
+        self.keep()
+        print(f"FINDING: against a Konsole: {json.dumps(found['compared'])}")
 
     def _group_entries(self) -> set[str]:
         """The entries of the decoy's disks that carry the window's group,
@@ -1391,11 +1458,9 @@ class Trace:
         ``konsole`` false none is."""
         m = self.machine
         if self.focus == "kde":
-            m.execute(f"pkill -u {self.user} -f '[k]onsole'")
-            m.wait_until_fails(f"pgrep -u {self.user} -f '[k]onsole'", timeout=60)
-        if self.focus == "kde" and konsole:
-            m.succeed(self.operator("setsid konsole >/dev/null 2>&1 &"))
-            m.wait_until_succeeds(f"pgrep -u {self.user} -f '[k]onsole'", timeout=60)
+            self._close_konsole()
+            if konsole:
+                self._open_konsole()
         opened = json.loads(m.succeed(self._gui_command("")).strip().splitlines()[-1])
         self._wait_for_page()
         pid = opened["data"]["window_pid"]
