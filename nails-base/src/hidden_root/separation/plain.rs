@@ -17,10 +17,12 @@
 //! still claims what NAILS reads in it.
 //!
 //! NAILS's parser splits a line at any white space and decodes the octal
-//! escapes (a backslash and three octal digits) of its first two fields in
-//! its own way, and of no other field, while `libmount` splits a line only at
-//! spaces and tabs and decodes such an escape in every field, so that
-//! `bin\144` is the option `bind` to it, and it keeps a comma inside quotes in
+//! escapes (a backslash and three octal digits) of every field, those of the
+//! first two in its own way and in the options all but those that shape the
+//! list, while `libmount` splits a line only at spaces
+//! and tabs. It decodes such an escape in every field too, so that `bin\144`
+//! is the option `bind` to it, but glibc, which systemd up to 258 reads the
+//! file with, leaves that one as it is. And `libmount` keeps a comma inside quotes in
 //! one option's value (`bind="a,b"`), where NAILS's parser ends the option. A
 //! type list (`udf,iso9660`) is mounted as each of its types in turn, on the
 //! same source with the same options, and NAILS reads one only where each of
@@ -559,13 +561,16 @@ pub fn unplain(entry: &FstabEntry, line: &str) -> Vec<Unplain> {
             why.push(Unplain::Escape { field, written });
         }
     }
-    if entry.vfstype.contains('\\') {
+    // The type and the options as written: the entry's are decoded.
+    let mut written = line.split_whitespace().skip(2);
+    let mut holds_a_backslash = || written.next().is_some_and(|field| field.contains('\\'));
+    if holds_a_backslash() {
         why.push(Unplain::TypeBackslash);
     }
     if entry.vfstype.contains(',') && !reads_type_list(entry) {
         why.push(Unplain::TypeList);
     }
-    if entry.options.iter().any(|option| option.contains('\\')) {
+    if holds_a_backslash() {
         why.push(Unplain::OptionsBackslash);
     }
     if entry.options.iter().any(|option| option.contains('"')) {
