@@ -13,7 +13,13 @@
 //! will not stop is killed after 10 s. Sleep and hibernation are off, no
 //! hardware watchdog runs during the session or resets a shutdown that
 //! hangs, Ctrl+Alt+Del powers off, a crash of systemd itself powers off
-//! instead of freezing with no init, and kexec stays disabled. SysRq allows
+//! instead of freezing with no init, and kexec stays disabled. Ctrl+Alt+Del
+//! held, or pressed more than seven times in two seconds, powers off from
+//! systemd itself, after a sync and with no systemd-shutdown: that program
+//! (systemd 257 and later) first hands the keys back to the kernel, which
+//! answers the next press with a restart, and a held key repeats faster
+//! than the tripwire can turn that off again (its row 8). This end runs no
+//! hook, so it leaves a session's wake alarm as the forced ends below do. SysRq allows
 //! only sync, remount read-only, and power-off and reboot, which share one
 //! bit: whoever is at the keyboard can reboot at once with SysRq+B, as with
 //! a reset button. logind powers off at a lid's close on battery and on
@@ -52,7 +58,7 @@
 //! `nails`. The clear turns the alarm's interrupt off;
 //! the time the session set stays in the clock's registers, and an alarm
 //! the entry found is not set again. Ends that run none of them
-//! (`systemctl poweroff -ff`, SysRq+O, a held power button)
+//! (`systemctl poweroff -ff`, SysRq+O, a held power button, Ctrl+Alt+Del held)
 //! leave a session's alarm armed, and only `rtc0` is read.
 //! The vendor daemons' udev rules are masked too (`mask_rules`), so no
 //! device's event starts them or writes their settings. Names are matched
@@ -180,7 +186,7 @@ AllowHybridSleep=no
         "[Manager]
 RuntimeWatchdogSec=off
 RebootWatchdogSec=off
-CtrlAltDelBurstAction=poweroff-force
+CtrlAltDelBurstAction=poweroff-immediate
 DefaultTimeoutStopSec=10s
 CrashAction=poweroff
 ",

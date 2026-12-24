@@ -543,6 +543,14 @@ ATTACKS: tuple[Attack, ...] = (
         "a unit that will not stop is killed after 10 s",
     ),
     _fact(
+        "ctrl-alt-del-burst",
+        "systemctl show -p CtrlAltDelBurstAction --value",
+        "poweroff-immediate",
+        (8,),
+        "Ctrl+Alt+Del held powers off from systemd itself, before "
+        "systemd-shutdown could hand the keys back to the kernel",
+    ),
+    _fact(
         "ctrl-alt-del-kernel",
         "echo 1 > /proc/sys/kernel/ctrl-alt-del; sleep 3; "
         "cat /proc/sys/kernel/ctrl-alt-del",
