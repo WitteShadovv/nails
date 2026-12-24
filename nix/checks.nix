@@ -349,7 +349,8 @@ in
   # The suite also reads the repository data its tooling validates, so the
   # fileset carries those inputs: deny.toml and gui/deny.toml (the
   # advisory-ignore configs), docs/ci.md plus .github/workflows (the
-  # workflow-documentation check), the root Cargo.toml (the workspace members
+  # workflow-documentation check), the Rust test whose list of folders the path
+  # filters must cover, the root Cargo.toml (the workspace members
   # the path filters must cover), the justfile (the in-diff mutation lane's
   # plan must list with the cargo-mutants options its shards test with, its
   # shards take their time box, and the kani recipe must judge what Kani
@@ -379,6 +380,7 @@ in
       ../rust-toolchain.toml
       ../justfile
       ../docs/ci.md
+      ../nails-cli/tests/cli_reference.rs
       ../.github/workflows
       ./distro-tests
       ./kexec-tests/cells.json

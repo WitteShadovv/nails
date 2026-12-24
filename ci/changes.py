@@ -41,24 +41,25 @@ FILTERS: dict[str, re.Pattern[str]] = {
         r"|justfile$|scripts/check-[^/]+\.sh$)"
     ),
     # The files outside the crates that the Rust tests read: the copy-lint
-    # rules, the JSON schemas of the machine interface, the files the tests
-    # keep in step with the code (the man page, the CLI and configuration
-    # references, the help capture and the residue tables), the docs whose
-    # headings the residue catalog links to, the VM tests and fixtures under
-    # nix/e2e-tests/ that they read, the kexec harness's attack
+    # rules, the JSON schemas of the machine interface, the man page, the
+    # README, the docs and the window's sources (nails-cli's tests keep a
+    # hidden configuration in the decoy's /etc/nixos out of all of these, and
+    # others keep single docs in step with the code), the VM tests and
+    # fixtures under nix/e2e-tests/ that they read, the kexec harness's attack
     # table, which names the invariant ids nails-init's tests check against
     # it, its cells, whose command line nails-fence's tests check against its
-    # own, and its configuration writer, whose optional dm-crypt words nails-
-    # fence's tests check against its own. A change to one runs the rust job,
+    # own, its configuration writer, whose optional dm-crypt words nails-
+    # fence's tests check against its own, and the workflows that run the
+    # cells the residue catalog names. A change to one runs the rust job,
     # which runs every test of the workspace. A test that reads another file
     # from outside the crates adds its path here.
     "testdata": re.compile(
-        r"^(copy-lint\.toml|nails\.1"
-        r"|docs/(cli|configuration|decoy-requirements|operator-guide|residue-catalog"
-        r"|threat-model)\.md"
-        r"|docs/assets/screenshots/help\.txt|nix/e2e-tests/fixtures/indicators\.json"
+        r"^(copy-lint\.toml|nails\.1|README\.md"
+        r"|docs/.+\.(md|svg|txt)|gui/.+\.(md|rs|slint|svg|txt)"
+        r"|nix/e2e-tests/fixtures/indicators\.json"
         r"|nix/kexec-tests/py/nails_kexec/(attacks|conf|init_cell)\.py|nix/kexec-tests/cells\.json"
-        r"|ci/kexec(_decoy|_distro)?\.py|\.github/workflows/(distro-)?e2e\.yml)$"
+        r"|ci/kexec(_decoy|_distro)?\.py"
+        r"|\.github/workflows/((distro-)?e2e|kexec|next-nightly)\.yml)$"
         r"|^(docs/schemas|nix/e2e-tests/tests|nix/e2e-tests/fixtures/configs)/"
     ),
     # The fuzz crate, a workspace of its own: the lint job checks its lock and

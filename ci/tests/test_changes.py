@@ -150,11 +150,10 @@ class SelectTest(unittest.TestCase):
             "CHANGELOG.md",
             "ROADMAP.md",
             "CONTRIBUTING.md",
-            "docs/ci.md",
-            "docs/architecture.md",
             "LICENSE",
         ]
         self.assertEqual(changes.select(paths), only("docs"))
+        self.assertEqual(changes.select(["docs/ci.md"]), only("docs", "testdata"))
 
     def test_no_change_runs_nothing(self) -> None:
         self.assertEqual(changes.select([]), NOTHING)
@@ -212,9 +211,17 @@ class SelectTest(unittest.TestCase):
             "docs/decoy-requirements.md",
             "docs/operator-guide.md",
             "docs/threat-model.md",
+            "docs/kexec-refusals.md",
+            "README.md",
         ):
             with self.subTest(path=path):
                 self.assertEqual(changes.select([path]), only("testdata", "docs"))
+        for path in (
+            ".github/workflows/kexec.yml",
+            ".github/workflows/next-nightly.yml",
+        ):
+            with self.subTest(path=path):
+                self.assertEqual(changes.select([path]), only("testdata", "workflows"))
         for path in (
             "nix/e2e-tests/tests/session/session-lifecycle.nix",
             "nix/e2e-tests/fixtures/configs/unknown-key.toml",
@@ -226,15 +233,27 @@ class SelectTest(unittest.TestCase):
             with self.subTest(path=path):
                 self.assertEqual(changes.select([path]), only("testdata", "nix"))
 
+    def test_the_texts_a_rust_test_scans_run_the_rust_job(self) -> None:
+        # nails-cli/tests/cli_reference.rs reads every text of these folders.
+        test = REPO_ROOT / "nails-cli" / "tests" / "cli_reference.rs"
+        source = test.read_text(encoding="utf-8")
+        folders = re.search(r"for dir in \[([^]]+)\] \{\n +texts\(", source)
+        ends = re.search(r"else if \[([^]]+)\]\n +\.iter\(\)", source)
+        assert folders is not None and ends is not None
+        for folder in re.findall(r'"([^"]+)"', folders[1]):
+            for end in re.findall(r'"([^"]+)"', ends[1]):
+                # No man page lies in these folders.
+                if end == ".1" or (folder == "docs" and end in (".rs", ".slint")):
+                    continue
+                with self.subTest(folder=folder, end=end):
+                    selected = changes.select([f"{folder}/a/b{end}"])
+                    self.assertTrue(selected["rust"] or selected["testdata"])
+
     def test_files_no_rust_test_reads_leave_the_rust_job_alone(self) -> None:
         for path in (
-            "README.md",
-            "docs/README.md",
-            "docs/ci.md",
-            "docs/schemas.md",
-            "docs/assets/screenshots/help.svg",
-            "docs/assets/screenshots/other.txt",
-            "gui/README.md",
+            "CONTRIBUTING.md",
+            "docs/assets/demo.gif",
+            "gui/Cargo.lock",
             "nix/e2e-tests/README.md",
             "nix/e2e-tests/lib/helper.sh",
             "nix/e2e-tests/fixtures/forensics/fls-sample.txt",
@@ -259,22 +278,26 @@ class SelectTest(unittest.TestCase):
             with self.subTest(path=path):
                 self.assertEqual(changes.select([path]), only("fuzz"))
         self.assertEqual(changes.select(["fuzz/Cargo.toml"]), only("fuzz", "deps"))
-        self.assertEqual(changes.select(["docs/fuzz/notes.md"]), only("docs"))
+        self.assertFalse(changes.select(["docs/fuzz/notes.md"])["fuzz"])
 
     def test_side_workspaces_run_their_own_filter(self) -> None:
         for path in (
             "setup/nails-setup/src/wordlist.rs",
             "setup/nails-setup/data/eff_large_wordlist.txt",
             "setup/Cargo.lock",
-            "gui/nails-gui/src/main.rs",
-            "gui/nails-gui/tests/client.rs",
-            "gui/nails-gui/ui/window.slint",
             "gui/.config/coverage.toml",
             "gui/supply-chain/config.toml",
             "gui/supply-chain/imports.lock",
         ):
             with self.subTest(path=path):
                 self.assertEqual(changes.select([path]), only("side"))
+        for path in (
+            "gui/nails-gui/src/main.rs",
+            "gui/nails-gui/tests/client.rs",
+            "gui/nails-gui/ui/window.slint",
+        ):
+            with self.subTest(path=path):
+                self.assertEqual(changes.select([path]), only("side", "testdata"))
         for path in (
             "setup/Cargo.toml",
             "setup/nails-setup/Cargo.toml",
@@ -285,7 +308,7 @@ class SelectTest(unittest.TestCase):
         for path in ("gui/Cargo.toml", "gui/nails-gui/Cargo.toml"):
             with self.subTest(path=path):
                 self.assertEqual(changes.select([path]), only("side", "deps", "sbom"))
-        self.assertEqual(changes.select(["docs/setup/notes.md"]), only("docs"))
+        self.assertFalse(changes.select(["docs/setup/notes.md"])["side"])
 
     def test_gui_graph_and_policy_are_dependency_changes(self) -> None:
         # gui/ has a cargo-deny policy of its own, which the advisory check
@@ -346,7 +369,7 @@ class SelectTest(unittest.TestCase):
 
     def test_lookalike_paths_match_only_docs(self) -> None:
         paths = ["docs/Cargo.toml.md", "docs/nails-core/notes.md", "docs/flake.nix.md"]
-        self.assertEqual(changes.select(paths), only("docs"))
+        self.assertEqual(changes.select(paths), only("docs", "testdata"))
 
     def test_ci_workflow_or_this_filter_runs_everything(self) -> None:
         for path in (".github/workflows/ci.yml", "ci/changes.py"):
@@ -358,7 +381,9 @@ class SelectTest(unittest.TestCase):
 
     def test_filters_combine_over_several_paths(self) -> None:
         paths = ["docs/ci.md", "nails-cli/src/main.rs", "flake.nix"]
-        self.assertEqual(changes.select(paths), only("rust", "nix", "docs", "sbom"))
+        self.assertEqual(
+            changes.select(paths), only("rust", "testdata", "nix", "docs", "sbom")
+        )
 
     def test_what_the_sbom_is_made_from_runs_the_sbom_check(self) -> None:
         for path in (
