@@ -933,6 +933,38 @@ fn test_deep_scan_multiple_history_files_with_content() {
     }
 }
 
+/// zsh writes a character outside ASCII in an encoding of its own, so a
+/// history is seldom UTF-8, and an old `/etc/passwd` can hold a name in
+/// Latin-1. Neither hides a nails command from the scan.
+#[test]
+fn test_deep_scan_reads_a_history_and_a_passwd_that_are_not_utf8() {
+    let fs = MockFilesystem::new();
+    fs.mock_set_path_exists("/etc/passwd", true);
+    fs.mock_set_file_bytes(
+        "/etc/passwd",
+        b"root:x:0:0:root:/root:/bin/bash\n\
+          alice:x:1000:1000:J\xfcrgen:/home/alice:/bin/zsh\n",
+    );
+    fs.mock_set_path_exists("/home/alice/.zsh_history", true);
+    fs.mock_set_file_bytes(
+        "/home/alice/.zsh_history",
+        b": 1:0;echo \xc3\x83\xbc\n: 2:0;nails activate\n",
+    );
+
+    let result = Verifier::new(fs).run(true).unwrap();
+    let found: Vec<_> = result
+        .findings
+        .iter()
+        .filter(|f| f.message.contains("/home/alice/.zsh_history"))
+        .collect();
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0].severity, Severity::Warn);
+    assert!(
+        found[0].message.contains("contains nails commands"),
+        "{found:?}"
+    );
+}
+
 #[test]
 fn test_deep_scan_all_temp_directories() {
     // Test that deep scan checks all temp directories
