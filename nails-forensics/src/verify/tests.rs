@@ -1745,6 +1745,27 @@ fn deep_scan_clean_journal_reports_no_journal_findings() {
     );
 }
 
+/// The note names the volume's path only when the search looked for it.
+#[test]
+fn a_searched_journal_names_the_volume_path_only_when_it_is_known() {
+    let note = |verifier: Verifier<MockFilesystem>| {
+        let areas = verifier.run(true).unwrap().areas_not_checked;
+        let mut notes = areas
+            .into_iter()
+            .filter(|area| area.contains("beyond the known leak tokens"));
+        let note = notes.next().expect("the journal was searched");
+        assert_eq!(notes.next(), None);
+        note
+    };
+    let reader = || FakeJournalReader::with_entries(["systemd: Started a timer."]);
+    assert!(note(journal_verifier(reader())).contains("hidden volume path"));
+    let unknown = Verifier::new(MockFilesystem::new()).with_journal_reader(Box::new(reader()));
+    assert_eq!(
+        note(unknown),
+        "the systemd journal beyond the known leak tokens (tool name, backend command names)"
+    );
+}
+
 #[test]
 fn standard_scan_does_not_search_the_journal() {
     // Even with a reader that would match, a non-deep scan never greps it.

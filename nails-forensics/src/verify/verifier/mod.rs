@@ -433,13 +433,18 @@ impl<F: Filesystem> Verifier<F> {
         let mut areas = Vec::new();
         if journal_searched {
             // A deep live scan greps the journal, but only for the known leak
-            // tokens (tool name, hidden volume path, backend command names), so a
-            // clean result is not proof the journal holds nothing else.
-            areas.push(
-                "the systemd journal beyond the known leak tokens (tool name, hidden volume path, \
-                 backend command names)"
-                    .to_string(),
-            );
+            // tokens (tool name, hidden volume path where it is known, backend
+            // command names), so a clean result is not proof the journal holds
+            // nothing else.
+            let path = if self.volume_path().is_some() {
+                "hidden volume path, "
+            } else {
+                ""
+            };
+            areas.push(format!(
+                "the systemd journal beyond the known leak tokens (tool name, {path}backend \
+                 command names)"
+            ));
         } else {
             areas.push("the systemd journal (not searched by verify)".to_string());
         }
