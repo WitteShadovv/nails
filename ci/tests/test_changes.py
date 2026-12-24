@@ -529,6 +529,14 @@ class WorkflowTest(unittest.TestCase):
                     [f"needs.changes.outputs.{name} == 'true'" for name in filters],
                 )
 
+    def test_a_docs_only_change_runs_the_tests_that_read_the_docs(self) -> None:
+        for suite in ("-s scripts/tests", "-s ci/tests -t ."):
+            with self.subTest(suite=suite):
+                self.assertIn(
+                    f"          python3 -m unittest discover {suite}\n",
+                    ci_job("docs-check"),
+                )
+
     def test_gate_waits_for_every_job(self) -> None:
         # gate never sees the result of a job it does not need, so that job
         # could fail and gate still pass. That holds for every job but those
