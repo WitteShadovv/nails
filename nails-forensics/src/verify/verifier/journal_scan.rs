@@ -100,7 +100,7 @@ impl<F: Filesystem> Verifier<F> {
             ("cryptsetup".to_string(), "the backend unlock command"),
         ];
 
-        if let Some(hidden_root) = self.hidden_root() {
+        if let Some(hidden_root) = self.volume_path() {
             let path = hidden_root.to_string_lossy().to_string();
             if !path.is_empty() {
                 needles.push((path, "the hidden volume mount path"));

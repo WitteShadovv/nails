@@ -237,6 +237,30 @@ impl<F: Filesystem> Verifier<F> {
             .filter(|root| !root.as_os_str().is_empty())
     }
 
+    /// The path the deep scan looks for in recent-files lists and in the
+    /// journal: the hidden volume root the configuration names, or the one
+    /// derived from where the program lies while that is a mount point. A
+    /// program that lies elsewhere (on the decoy, in a live system's
+    /// download folder) says nothing of where the volume is mounted, and its
+    /// own folder's name stands in every log.
+    fn volume_path(&self) -> Option<&Path> {
+        let root = self.hidden_root()?;
+        let mounted = || {
+            root.parent().is_some()
+                && self
+                    .mount_table()
+                    .is_ok_and(|table| table.iter().any(|mount| mount.mount_point == root))
+        };
+        (self.root_is_configured() || mounted()).then_some(root)
+    }
+
+    /// Whether the configuration names the hidden volume root, and not only
+    /// the default derived from where the program lies.
+    fn root_is_configured(&self) -> bool {
+        self.hidden_root()
+            .is_some_and(|root| root != crate::config::derive_hidden_volume_root())
+    }
+
     /// Run the verification process
     ///
     /// # Arguments
@@ -344,15 +368,6 @@ impl<F: Filesystem> Verifier<F> {
             }
         }
 
-        // Determine overall status
-        let status = if findings.iter().any(|f| f.severity == Severity::Critical) {
-            VerifyStatus::Critical
-        } else if findings.iter().any(|f| f.severity == Severity::Warn) {
-            VerifyStatus::Warning
-        } else {
-            VerifyStatus::Secure
-        };
-
         let scan_depth = if deep {
             ScanDepth::Deep
         } else {
@@ -368,7 +383,7 @@ impl<F: Filesystem> Verifier<F> {
         };
 
         // 8. The examiner audit of setup traces, offline only. Its findings are
-        //    reported apart and never change the status computed above.
+        //    reported apart, and count for the status as the others do.
         let examiner = match (&self.context, &self.examiner) {
             (VerifyContext::Offline { root }, Some(options)) => {
                 let mut report = super::examiner::examine(root, options);
@@ -378,6 +393,10 @@ impl<F: Filesystem> Verifier<F> {
             }
             _ => None,
         };
+
+        let setup = examiner.iter().flat_map(|report| report.findings());
+        let severities = findings.iter().map(|f| f.severity);
+        let status = VerifyStatus::of(severities.chain(setup.map(|f| f.severity)));
 
         let mut areas_not_checked = self.areas_not_checked(deep, journal_searched);
         areas_not_checked.extend(scanner_not_checked);
@@ -423,6 +442,16 @@ impl<F: Filesystem> Verifier<F> {
         if !deep {
             areas.push(
                 "shell histories and temp directories (/tmp, /var/tmp); re-run with --deep"
+                    .to_string(),
+            );
+        } else if self.volume_path().is_none() || (self.is_offline() && !self.root_is_configured())
+        {
+            // Mounted here now, the volume may have had another place on the
+            // decoy of the image.
+            areas.push(
+                "traces that name the volume only by its mount point on the decoy (desktop \
+                 recent-files lists, the journal): verify does not know that path; put it as \
+                 hidden_volume_root in a file and pass the file with --config"
                     .to_string(),
             );
         }

@@ -249,9 +249,21 @@ Use `ro,rescue=nologreplay` and the system's `subvol=` for btrfs, and
 `ro,norecovery` for XFS and f2fs. If the decoy is encrypted, open it with
 `cryptsetup open --readonly` and mount the mapping.
 
+`--deep` also searches the shell histories, the temporary directories and the
+desktop's recent-files lists. Run from another system, `verify` cannot know
+where the decoy mounted the volume, and lists that as not checked. Name the
+path in a file in memory:
+
+```bash
+echo 'hidden_volume_root = "/mnt/data"' > /dev/shm/nails.toml
+sudo ./nails --config /dev/shm/nails.toml verify --deep --offline --root /mnt/decoy
+```
+
 The exit code is 0 when it found nothing it knows, 10 for warnings and 11 for
-critical findings. **A clean result is evidence, not proof**: `verify` knows
-only the traces it was written for, and lists the areas it did not check.
+critical findings. The setup traces count too: a decoy with an encrypted disk
+has a LUKS header, so `--examiner` with `--disk` always ends with 10 there.
+**A clean result is evidence, not proof**: `verify` knows only the traces it was
+written for, and lists the areas it did not check.
 
 ## Updating NAILS
 

@@ -13,6 +13,10 @@ of this changelog for that version becomes the release notes word for word, and
 
 ## [Unreleased]
 
+- `verify` finds the volume's path when it runs from a volume that `init` set up, and says when it
+  does not know that path. The setup traces of `--examiner` count in its headline and its exit code
+  (10 for warnings).
+
 ## [0.4.0-rc.1]
 
 A release candidate of alpha software, and a new design: NAILS now enters the hidden system by

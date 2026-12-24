@@ -178,20 +178,35 @@ fn header_line(result: &VerifyResult, style: Style) -> String {
         nails_core::ScanDepth::Deep => "deep",
     };
     match result.status {
-        VerifyStatus::Secure => style.paint_bold(
-            format_args!(
-                "{} No known artifacts found ({} checks, {depth} scan). This is not proof of absence.",
-                style.glyph(Mark::Pass),
-                result.checks_run,
-            ),
-            Tone::Green,
-        ),
+        VerifyStatus::Secure => {
+            // Notes of the examiner's view alone (a tool every such decoy has)
+            // leave the status, but never go unsaid here.
+            let noted = result
+                .examiner
+                .as_ref()
+                .map_or(0, ExaminerReport::finding_count);
+            let noted = match noted {
+                0 => String::new(),
+                n => format!(
+                    " The examiner's view notes {}.",
+                    super::count_noun(n, "setup trace", "setup traces")
+                ),
+            };
+            style.paint_bold(
+                format_args!(
+                    "{} No known artifacts found ({} checks, {depth} scan). This is not proof of absence.{noted}",
+                    style.glyph(Mark::Pass),
+                    result.checks_run,
+                ),
+                Tone::Green,
+            )
+        }
         VerifyStatus::Warning => style.paint_bold(
             format_args!(
                 "{} WARNING: Found {}",
                 style.glyph(Mark::Warn),
                 super::count_noun(
-                    attention_count(result),
+                    result.attention_count(),
                     "potential issue",
                     "potential issues"
                 )
@@ -202,7 +217,7 @@ fn header_line(result: &VerifyResult, style: Style) -> String {
             format_args!(
                 "{} CRITICAL: Found {} requiring attention",
                 style.glyph(Mark::Fail),
-                super::count_noun(attention_count(result), "artifact", "artifacts")
+                super::count_noun(result.attention_count(), "artifact", "artifacts")
             ),
             Tone::Red,
         ),
@@ -269,17 +284,6 @@ pub fn print_verify_result(result: &VerifyResult, style: Style) {
             );
         }
     }
-}
-
-/// The findings the header counts: warnings and critical ones. Notes (INFO)
-/// are listed below it but are not issues, so a run with three notes and one
-/// warning reports one.
-fn attention_count(result: &VerifyResult) -> usize {
-    result
-        .findings
-        .iter()
-        .filter(|finding| finding.severity != Severity::Info)
-        .count()
 }
 
 /// Print the examiner audit: one heading per conclusion, then its traces.
@@ -520,7 +524,7 @@ mod tests {
             Finding::new(Severity::Critical, "memory", "Swap can leak memory"),
         ];
         let result = VerifyResult::new(VerifyStatus::Critical, findings, ScanDepth::Deep);
-        assert_eq!(attention_count(&result), 2);
+        assert_eq!(result.attention_count(), 2);
         assert_eq!(
             header_line(&result, Style::default()),
             "\u{2717} CRITICAL: Found 2 artifacts requiring attention"
@@ -535,7 +539,37 @@ mod tests {
             )],
             ScanDepth::Standard,
         );
-        assert_eq!(attention_count(&notes_only), 0);
+        assert_eq!(notes_only.attention_count(), 0);
+    }
+
+    /// A setup trace the examiner's view found is in the headline: counted
+    /// where it warns, named where it is a note.
+    #[test]
+    fn the_headline_never_leaves_out_the_examiners_findings() {
+        let with = |status, severity| {
+            let mut result = VerifyResult::new(status, vec![], ScanDepth::Standard);
+            result.examiner = Some(ExaminerReport {
+                groups: vec![nails_core::ExaminerGroup {
+                    conclusion: "hidden storage",
+                    findings: vec![nails_core::ExaminerFinding {
+                        catalog_id: "luks-headers",
+                        severity,
+                        location: "/dev/sdb2".to_string(),
+                        evidence: "a LUKS header".to_string(),
+                    }],
+                }],
+                ..ExaminerReport::default()
+            });
+            header_line(&result, Style::default())
+        };
+        assert_eq!(
+            with(VerifyStatus::Warning, Severity::Warn),
+            "\u{26a0} WARNING: Found 1 potential issue"
+        );
+        assert!(
+            with(VerifyStatus::Secure, Severity::Info)
+                .ends_with("The examiner's view notes 1 setup trace.")
+        );
     }
 
     #[test]

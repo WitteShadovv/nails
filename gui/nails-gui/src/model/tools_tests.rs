@@ -215,8 +215,9 @@ fn image_scanned() -> Model {
     model.edited_more(0, "/mnt/decoy.img");
     assert!(model.action().is_some());
     model.apply(Update::Running(Kind::Verify));
-    model.apply(answered(Kind::Verify, 0, fixture("verify-image-examiner")));
-    assert_eq!(model.page().heading, text::NO_KNOWN_TRACES);
+    model.apply(answered(Kind::Verify, 10, fixture("verify-image-examiner")));
+    assert_eq!(model.page().heading, text::POSSIBLE_TRACES);
+    assert_eq!(model.page().description, text::possible_traces(1));
     model
 }
 
@@ -261,7 +262,7 @@ fn an_image_scans_result_shows_the_examiners_view_and_names_the_image() {
 fn an_image_scans_result_goes_once_what_it_scanned_changes() {
     let mut model = image_scanned();
     model.edited("/mnt/decoy");
-    assert_eq!(model.page().heading, text::NO_KNOWN_TRACES);
+    assert_eq!(model.page().heading, text::POSSIBLE_TRACES);
     model.edited("/mnt/other");
     let page = model.page();
     assert_eq!(page.heading, text::SCAN_IMAGE);
@@ -393,8 +394,8 @@ fn scan_an_image_asks_for_an_offline_verify_of_the_mounted_image() {
     );
     model.apply(Update::Running(Kind::Verify));
     assert_eq!(model.page().heading, text::SCANNING_IMAGE);
-    model.apply(answered(Kind::Verify, 0, fixture("verify-image-examiner")));
-    assert_eq!(model.page().heading, text::NO_KNOWN_TRACES);
+    model.apply(answered(Kind::Verify, 10, fixture("verify-image-examiner")));
+    assert_eq!(model.page().heading, text::POSSIBLE_TRACES);
     assert_eq!(model.back(), None, "Back returns to Verify's page");
     let page = model.page();
     assert_eq!(page.heading, ToolKind::Verify.title());

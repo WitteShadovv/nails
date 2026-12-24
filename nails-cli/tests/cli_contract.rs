@@ -444,8 +444,9 @@ fn verify_offline_examiner_json_matches_schema_and_groups_traces() {
         &["verify", "--offline", "--root", root, "--examiner"],
     );
 
-    // Setup traces never change the session-residue exit status.
-    assert_eq!(code, 0, "{value:#}");
+    // A setup trace counts for the exit status as any other finding.
+    assert_eq!(code, 10, "{value:#}");
+    assert_eq!(value["data"]["status"], "warning", "{value:#}");
     assert_matches_schema(&load_schema("verify"), &value);
     let groups = value["data"]["examiner"]["groups"].as_array().unwrap();
     assert_eq!(groups.len(), 1, "{value:#}");

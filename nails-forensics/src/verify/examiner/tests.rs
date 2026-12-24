@@ -565,7 +565,7 @@ fn an_unreadable_disk_is_reported_as_not_checked() {
 }
 
 #[test]
-fn verify_carries_the_audit_without_changing_its_status() {
+fn verify_carries_the_audit_and_counts_its_findings() {
     let root = clean_root();
     write(root.path(), "/var/lib/udisks2/drive.conf", b"[Drive]\n");
     write(root.path(), "/home/alice/vault.hc", &container(2 << 20));
@@ -579,10 +579,11 @@ fn verify_carries_the_audit_without_changing_its_status() {
     let report = result.examiner.as_ref().expect("the audit ran");
     assert!(ids(report).contains("udisks2-state"));
     assert!(ids(report).contains("container-candidates"));
-    // The session-residue status is unaffected by setup traces.
-    assert_eq!(
-        result.status,
-        crate::VerifyStatus::Secure,
+    // No other finding: the container alone is why the scan warns.
+    assert_eq!(result.status, crate::VerifyStatus::Warning);
+    assert!(result.attention_count() > 0);
+    assert!(
+        result.findings.iter().all(|f| f.severity == Severity::Info),
         "{:?}",
         result.findings
     );

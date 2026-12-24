@@ -20,7 +20,9 @@ collected, so one run names them all.
    volume of its own it must pass.
 5. **A full volume** (:func:`filled`): both verbs refuse it before the
    question and leave it open, and pass it again once a file is deleted.
-6. **verify**, live: exit 11 for a critical leftover, 10 for warnings and 0 on
+6. **verify** with no configuration, from the volume laid out as ``init``
+   leaves it, must find a file that names the volume (:func:`unnamed`). Then
+   live: exit 11 for a critical leftover, 10 for warnings and 0 on
    the cleaned decoy; and over a mounted disk image with the examiner's view:
    nothing on a clean one, every seeded trace on the other, exit 10 and 11,
    and not one byte of the image changed.
@@ -769,12 +771,16 @@ def filled(vm: VM, found: Findings) -> None:
     vm.must(OPENED)
 
 
-def verify(vm: VM, binary: str, arguments: str) -> tuple[int, dict[str, object]]:
-    """``verify --json``'s exit status and data (none when it is no JSON)."""
+def verify(
+    vm: VM, binary: str, arguments: str, config: bool = True
+) -> tuple[int, dict[str, object]]:
+    """``verify --json``'s exit status and data (none when it is no JSON);
+    without ``config`` as the guides run it, with no file that names the
+    volume."""
     vm.must(f"printf 'hidden_volume_root = \"{MNT}\"\\n' > /run/verify.toml")
+    named = "--config /run/verify.toml " if config else ""
     done = vm.ssh(
-        f"cd / && {binary} --config /run/verify.toml verify --json {arguments} "
-        "2> /run/verify.err",
+        f"cd / && {binary} {named}verify --json {arguments} 2> /run/verify.err",
         timeout=600,
     )
     try:
@@ -801,6 +807,40 @@ WARNED = (
     "echo log > /var/log/sudo-io/00/00/01/log; "
     "echo 'op : COMMAND=ls' > /var/log/sudo.log"
 )
+
+
+#: A recent-files list that names a file on the volume.
+RECENT = "/root/.local/share/recently-used.xbel"
+#: What a deep verify lists when it does not know the volume's path.
+UNKNOWN = "name the volume only by its mount point"
+
+
+def unnamed(vm: VM, found: Findings) -> None:
+    """Step 6: verify with no configuration, from the volume laid out as
+    ``init`` leaves it, finds what names the volume; from the decoy it says
+    that it does not know the path."""
+    sbin = f"{MNT}/usr/local/sbin"
+    vm.must(
+        f"set -e; test ! -e {RECENT}; mkdir -p {sbin} $(dirname {RECENT}); "
+        f"mv {MNT}/nails {sbin}/nails; ln -s usr/local/sbin/nails {MNT}/nails; "
+        f"echo '<bookmark href=\"file://{MNT}/x.odt\"/>' > {RECENT}; "
+        f"cp -L {MNT}/nails /run/nails-elsewhere"
+    )
+    code, payload = verify(vm, f"{MNT}/nails", "--deep", config=False)
+    text = messages(payload)
+    found.expect(
+        code >= 10 and f"references the hidden volume root: {RECENT}" in text,
+        f"verify without a configuration misses {RECENT}, ends {code}: {text}",
+    )
+    areas = str(payload.get("areas_not_checked"))
+    found.expect(UNKNOWN not in areas, f"verify does not know the volume: {areas}")
+    _, payload = verify(vm, "/run/nails-elsewhere", "--deep", config=False)
+    areas = str(payload.get("areas_not_checked"))
+    found.expect(UNKNOWN in areas, f"verify hides that it knows no volume: {areas}")
+    vm.must(
+        f"set -e; rm {RECENT} {MNT}/nails /run/nails-elsewhere; "
+        f"mv {sbin}/nails {MNT}/nails; rm -r {MNT}/usr"
+    )
 
 
 def live(vm: VM, found: Findings) -> None:
@@ -957,6 +997,7 @@ def cell(vm: VM, programs: dict[str, bytes]) -> list[str]:
     recorded(vm, found)
     gate(vm, found)
     filled(vm, found)
+    unnamed(vm, found)
     live(vm, found)
     offline(vm, found)
     return found.verdict()

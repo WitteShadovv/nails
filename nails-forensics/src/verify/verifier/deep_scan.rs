@@ -138,8 +138,9 @@ impl<F: Filesystem> Verifier<F> {
         }
 
         // Desktop recency files only matter when they name the hidden root, so
-        // there is nothing to look for without a configured hidden root.
-        if let Some(hidden_root) = self.hidden_root() {
+        // there is nothing to look for where its path is not known, which the
+        // areas not checked say.
+        if let Some(hidden_root) = self.volume_path() {
             let needle = hidden_root.to_string_lossy().to_string();
             for recent in DESKTOP_RECENT_FILES {
                 let path = home.join(recent);
@@ -165,9 +166,24 @@ impl<F: Filesystem> Verifier<F> {
                         continue;
                     }
                 }
-                if let Ok(content) = self.filesystem.read_file_content(&probe)
-                    && content.contains(&needle)
-                {
+                let content = match self.filesystem.read_file_content(&probe) {
+                    Ok(content) => content,
+                    Err(error) => {
+                        findings.push(untold(
+                            Severity::Warn,
+                            "file",
+                            &format!(
+                                "Could not tell whether the desktop recency file {} references \
+                                 the hidden volume root",
+                                path.display()
+                            ),
+                            &probe,
+                            &error,
+                        ));
+                        continue;
+                    }
+                };
+                if names_path(&content, &needle) {
                     findings.push(
                         Finding::new(
                             Severity::Warn,
@@ -240,6 +256,43 @@ impl<F: Filesystem> Verifier<F> {
     }
 }
 
+/// Whether the recent-files list `content` names `path`: as it is, or as a
+/// list writes it, with the XML entities and the percent escapes of a
+/// `file://` address.
+fn names_path(content: &str, path: &str) -> bool {
+    if content.contains(path) {
+        return true;
+    }
+    let text = [
+        ("&lt;", "<"),
+        ("&gt;", ">"),
+        ("&quot;", "\""),
+        ("&apos;", "'"),
+        ("&#39;", "'"),
+    ]
+    .iter()
+    .fold(content.to_string(), |text, (entity, plain)| {
+        text.replace(entity, plain)
+    })
+    .replace("&amp;", "&");
+    let digit = |at: usize| {
+        let byte = text.as_bytes().get(at)?;
+        (*byte as char)
+            .to_digit(16)
+            .and_then(|digit| u8::try_from(digit).ok())
+    };
+    let mut bytes = Vec::with_capacity(text.len());
+    let mut at = 0;
+    while let Some(&byte) = text.as_bytes().get(at) {
+        let escaped = (byte == b'%')
+            .then(|| Some((digit(at + 1)? << 4) | digit(at + 2)?))
+            .flatten();
+        bytes.push(escaped.unwrap_or(byte));
+        at += if escaped.is_some() { 3 } else { 1 };
+    }
+    String::from_utf8_lossy(&bytes).contains(path)
+}
+
 /// What the deep scan says of the decoy's `path`, a `what` (a directory or a
 /// home) that does not resolve inside the root: it read nothing there.
 fn not_resolved(what: &str, path: &Path) -> Finding {
@@ -257,4 +310,35 @@ fn not_resolved(what: &str, path: &Path) -> Finding {
 /// log in: set, and neither `nologin` nor `false`.
 pub(super) fn is_login_shell(shell: &str) -> bool {
     !shell.is_empty() && !shell.ends_with("/nologin") && !shell.ends_with("/false")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::names_path;
+
+    #[test]
+    fn a_path_is_found_as_a_recent_files_list_writes_it() {
+        for (content, path) in [
+            ("<bookmark href=\"file:///mnt/data/x.odt\"/>", "/mnt/data"),
+            (
+                "<bookmark href=\"file:///mnt/my%20disk/x\"/>",
+                "/mnt/my disk",
+            ),
+            (
+                "<bookmark href=\"file:///mnt/a&amp;b/%C3%BC\"/>",
+                "/mnt/a&b/\u{fc}",
+            ),
+            ("<volume>/mnt/it&apos;s</volume>", "/mnt/it's"),
+        ] {
+            assert!(names_path(content, path), "{content}");
+        }
+        for content in [
+            "",
+            "file:///mnt/dat%",
+            "file:///mnt/dat%6",
+            "file:///mnt/dat%zz",
+        ] {
+            assert!(!names_path(content, "/mnt/data"), "{content}");
+        }
+    }
 }

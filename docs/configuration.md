@@ -83,7 +83,7 @@ the `[window]` table.
 <!-- BEGIN config-keys -->
 | Key | Type | Default | Effect |
 |---|---|---|---|
-| `hidden_volume_root` | path | derived from the binary location | Read by `verify` and `config`. Root of the volume. Unset, it is the directory that holds the `nails` program (links resolved). Leave it unset, so the file keeps working when the volume is mounted somewhere else. See [Path rules](#path-rules). |
+| `hidden_volume_root` | path | derived from the binary location | Read by `verify` and `config`. Root of the volume. Unset, it is the volume the `nails` program lies on: the directory that holds it (links resolved), or the one above `usr/local/sbin`, where `init` puts it. On the volume leave it unset, so the file keeps working when the volume is mounted somewhere else. See [Path rules](#path-rules). |
 | `state_file_path` | path | `<hidden_volume_root>/state.json` | Read by `verify`, which reports the state file of a release before 0.4.0 where one is left. Must lie inside `hidden_volume_root`. |
 | `log_path` | path | `<hidden_volume_root>/logs` | Read by `verify`, which looks there for old log files. Nothing writes a log there any more. Must lie inside `hidden_volume_root`. |
 | `session_mounts.read_only` | boolean | `false` | No effect on a session. `verify` still reads it, to tell a leftover of a release before 0.4.0 from an expected file. |

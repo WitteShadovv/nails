@@ -53,8 +53,8 @@
       "kind": "missing",
       "path": "/mnt/hidden-volume/state.json"
     },
-    "status": "secure"
+    "status": "warning"
   },
-  "ok": true,
+  "ok": false,
   "schema_version": 2
 }

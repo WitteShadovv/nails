@@ -92,7 +92,7 @@ A code means the same for every command, and each command returns only its own.
 
 | Code | Meaning |
 |---|---|
-| 0 | Success. For `check`: `activate` would go on. For `verify`: no trace found |
+| 0 | Success. For `check`: `activate` would go on. For `verify`: no trace found but notes |
 | 1 | The operation failed or was refused. A refusal of the first row's commands ends with its id in parentheses |
 | 2 | Command-line usage error |
 | 3 | The configuration file or the environment could not be used |
