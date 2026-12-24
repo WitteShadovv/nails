@@ -104,13 +104,13 @@ NAILS is probably not for you if:
 
 ## How do I try it?
 
-1. Check the [requirements](../README.md#requirements) for your distribution,
+1. Check the [requirements](using-nails.md#requirements) for your distribution,
    decoy and storage.
 2. Download a release and check it as
    [Verifying a release](verify-release.md) describes. Pick it with care: the
    release GitHub marks *Latest*, 0.2.0, is an earlier design that these docs
    do not describe, and a pre-release can be behind `next`.
-   [Installation](../README.md#installation) in the README says which release
+   [Installation](using-nails.md#installation) says which release
    is which.
 3. Prepare the hidden volume and install NAILS on it from outside the decoy,
    for example with [First install from Tails](install-from-tails.md).
@@ -227,7 +227,7 @@ in kernel lockdown.
 
 ## Which distributions does it run on?
 
-On `next`, per the [platform matrix](../README.md#requirements). The
+On `next`, per the [platform matrix](using-nails.md#requirements). The
 pre-release v0.3.0-rc.3 refuses Fedora.
 
 | Distribution | Status |
