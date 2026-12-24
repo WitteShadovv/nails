@@ -140,9 +140,9 @@ be missing is one that cannot exist, such as `/nonexistent/root`, never a real
 device name like `/dev/root` or `/dev/sda`. Runners differ: `/dev/root` exists
 on GitHub's runners and not on the build servers, so such a test passes on one
 and fails on the other. A test that needs a real device belongs in tier (a) or
-(c). `just host-free` enforces this for the unit tests (`--lib`): it runs each
+(c). `just host-free` enforces this for the unit tests (`--lib`). It runs each
 test binary under bwrap with a fresh minimal `/dev`, a fresh `/proc`, an empty
-`/home` and `/tmp`, the rest of `/` read-only and no network, and CI's first
+`/home` and `/tmp`, the rest of `/` read-only and no network. CI's first
 shuffle job runs it.
 
 And for every test: **assert the effect, not the call.** Check the state file,
@@ -154,11 +154,11 @@ The doubles in use, and what backs them: `MockFilesystem`
 (`nails-platform/src/platform/fake.rs`, backed by the platform contract),
 `MockProcessRunner` (`nails-base/src/process/run/mock.rs`, backed by tests that
 run a real `sh`) and `FakeJournalReader` (`nails-forensics/src/verify/journal.rs`,
-not yet backed by a capture). A test that writes a program for itself or the
-code under test to run (a stub `systemctl` or `dmsetup`, a fake init)
-writes it with `write_executable` from `nails_base::test_support`
-(`crate::test_support` inside `nails-sys`), and a test that copies one,
-such as the built binary, copies it with `copy_executable` from the same module.
+not yet backed by a capture). Some tests write a program for themselves or the
+code under test to run, such as a stub `systemctl` or a fake init. They write it
+with `write_executable` from `nails_base::test_support`
+(`crate::test_support` inside `nails-sys`). A test that copies a program,
+such as the built binary, uses `copy_executable` from the same module.
 Both write the file from a child process: a write descriptor held by the test
 process would pass to whatever another test thread forks until that process
 calls `exec`, and running the file in that window fails with `ETXTBSY`.
@@ -181,13 +181,14 @@ owes one.
 ## The claims register
 
 `docs/claims.toml` ties each security claim of the docs to the test that
-proves it. A sentence of a document that `SCANNED_DOCS` in `ci/claims.py` names (the threat
-model, the operator documents, the README and `SECURITY.md` among them) that says the code enforces,
-detects, refuses, prevents or guarantees something, fails closed or never
-writes, reads, mounts, opens, leaves or reaches something needs a row there:
-an exact piece of the sentence, the kind of proof (a Rust or Python test, a
-VM test, a kexec or distribution cell, the forensic oracle, a CI job, or a
-documented step on real hardware) and its name. A sentence that states a
+proves it. `SCANNED_DOCS` in `ci/claims.py` names the documents, among them the threat
+model, the operator documents, the README and `SECURITY.md`. A sentence there
+needs a row when it says that the code enforces, detects, refuses, prevents or
+guarantees something or fails closed. So does one that says the code never
+writes, reads, mounts, opens, leaves or reaches something. The row holds
+an exact piece of the sentence, the kind of proof and its name. The proof is a
+Rust or Python test, a VM test, a kexec or distribution cell, the forensic
+oracle, a CI job, or a documented step on real hardware. A sentence that states a
 limit is registered as `residual`, one that nothing proves yet as `unproven`,
 and the number of those is pinned in `ci/claims.py`. `just claims-check`
 fails when a claim sentence has no row, a row's text is gone from its doc, or
@@ -234,11 +235,11 @@ check, in `proofs.rs` or `*_proofs.rs` files that only `cargo kani` compiles
 out. They run weekly and when dispatched, never on a pull request: the `kani`
 task of `scheduled.yml` runs `just kani` with the Kani release the workflow
 pins ([ci.md](ci.md#important-gate-behavior)). `just kani` runs each crate's
-proofs and fails when its `src` holds no proof, when a proof fails, when Kani
-verified fewer proofs than its `src` holds, and when fewer cover properties
-(`kani::cover!`) were satisfied than its `src` holds: Kani counts a proof as
-verified though a cover in it is never satisfied, and the branch that cover
-marks then goes unchecked.
+proofs. It fails when its `src` holds no proof, when a proof fails and when Kani
+verified fewer proofs than its `src` holds. It also fails when fewer cover
+properties (`kani::cover!`) were satisfied than its `src` holds. Kani counts a
+proof as verified though a cover in it is never satisfied, and the branch that
+cover marks then goes unchecked.
 
 - **The range check of the entry**, in
   `nails-fence/src/range_proofs.rs`. For any range, partition, disk size and
@@ -249,9 +250,9 @@ marks then goes unchecked.
 - **The translation of a crypt layer onto the disk**, in the same file. For any
   partition (or none), offset, length, disk size and partition flag, a span
   `range::translate` accepts starts at the partition's start plus the layer's
-  offset and is as long as the layer, so no sector in front of the offset (a
+  offset and is as long as the layer. So no sector in front of the offset (a
   VeraCrypt outer volume's data, in front of its hidden volume) and none past
-  the layer's end is in it, and it lies inside the partition or, with none,
+  the layer's end is in it. It lies inside the partition or, with none,
   inside a disk that has none. Two covers show a layer past an outer volume's
   data and one on a whole disk. That `stack::place` feeds it the bottom layer's
   offset, in 512-byte sectors, with the right partition is held by tests, not
@@ -262,9 +263,9 @@ installs the nightly toolchain the Kani release was built against. On NixOS
 without a working loader at `/lib64` (as `nix-ld` gives), the setup also
 patches the binaries it unpacks, and needs `patchelf`, `NIX_CC` and a
 `<nixpkgs>` that `nix-instantiate` finds. `cargo kani setup` on its own
-downloads the release bundle and checks no hash, so install the release that
+downloads the release bundle and checks no hash. So install the release that
 the `kani` job of `scheduled.yml` pins as that job does, with the bundle
-checked against the SHA-256 it pins, then run the recipe:
+checked against the SHA-256 it pins. Then run the recipe:
 
 ```bash
 workflow=.github/workflows/scheduled.yml
