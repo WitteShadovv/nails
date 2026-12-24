@@ -45,6 +45,8 @@ ROOT = "/run/kexec-atimes/root"
 PID = "/run/kexec-atimes/pid"
 BEFORE = "/run/kexec-atimes/before"
 AFTER = "/run/kexec-atimes/after"
+#: When the access times were last set back, in seconds.
+BEGUN = "/run/kexec-atimes/begun"
 #: The file the control reads: a scan that does not show it sees nothing.
 PROBE = "/etc/kexec-atimes-probe"
 #: The account the plants belong to, which root does not own the files of.
@@ -159,14 +161,21 @@ def listing(to: str) -> str:
 #: Set every access time three days back, but those of immutable files, which
 #: keep theirs, and list them all.
 AGE = (
+    f"date +%s > {BEGUN}; "
     f"find {ROOT} -print0 | xargs -0 touch -h -a -d @$(($(date +%s) - 259200)) "
     f"2>/dev/null; {listing(BEFORE)}"
 )
-#: The paths of :data:`BEFORE` whose access time is another one now.
+#: The paths of :data:`BEFORE` that were read since the access times were set
+#: back: those whose time is another one now, and those another program read
+#: before the first listing. A second read does not move such a time again, so
+#: without them the control misses what the harness's own start reads. On NixOS
+#: every name lookup goes through ``/etc/nsswitch.conf`` and the link
+#: ``/etc/static``: the control showed the first and missed the second.
 CHANGED = (
     f"{listing(AFTER)}; "
-    'awk \'{ at = $1; sub(/^[^ ]* /, "") } NR == FNR { was[$0] = at; next } '
-    f"($0 in was) && was[$0] != at' {BEFORE} {AFTER}"
+    f'awk -v begun="$(cat {BEGUN})" '
+    '\'{ at = $1; sub(/^[^ ]* /, "") } NR == FNR { was[$0] = at; next } '
+    f"($0 in was) && (was[$0] != at || at >= begun)' {BEFORE} {AFTER}"
 )
 
 

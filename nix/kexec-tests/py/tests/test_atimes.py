@@ -77,15 +77,19 @@ class AtimesTest(unittest.TestCase):
     def test_the_comparison_names_the_changed_paths_alone(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             before, after = Path(tmp, "before"), Path(tmp, "after")
-            before.write_text("1.0 /\n1.0 /a b\n1.0 /c\n")
-            after.write_text("1.0 /\n2.5 /a b\n1.0 /c\n3.0 /new\n")
+            begun = Path(tmp, "begun")
+            begun.write_text("100\n")
+            # /d was read before the first listing: no later read moves it.
+            before.write_text("1.0 /\n1.0 /a b\n1.0 /c\n100.5 /d\n")
+            after.write_text("1.0 /\n101.5 /a b\n1.0 /c\n100.5 /d\n102.0 /new\n")
             compare = atimes.CHANGED.split("; ", 1)[1]
             compare = compare.replace(atimes.BEFORE, str(before))
             compare = compare.replace(atimes.AFTER, str(after))
+            compare = compare.replace(atimes.BEGUN, str(begun))
             out = subprocess.run(
                 ["sh", "-c", compare], check=True, capture_output=True, text=True
             )
-        self.assertEqual(out.stdout.splitlines(), ["/a b"])
+        self.assertEqual(out.stdout.splitlines(), ["/a b", "/d"])
 
     def test_the_namespace_lets_go_of_the_volume(self) -> None:
         self.assertIn("umount /mnt/v", atimes.hold("/mnt/v"))
