@@ -160,7 +160,11 @@ fn probe_cell(probe: &Probe, blocks: bool, cannot_tell: CannotTell) -> String {
 /// Markdown for the VM test column.
 fn e2e_cell(e2e: &E2e) -> String {
     match e2e {
-        E2e::Kexec(name) => format!("`{name}`"),
+        E2e::Kexec(names) => names
+            .iter()
+            .map(|name| format!("`{name}`"))
+            .collect::<Vec<_>>()
+            .join(", "),
         E2e::None(reason) => format!("none: {reason}"),
     }
 }
@@ -204,10 +208,10 @@ fn catalog_table(doc: &str, kind: ResidueKind) -> String {
     out
 }
 
-/// The channels the overlay cannot cover, for the threat model.
+/// The channels NAILS cannot close, for the threat model.
 fn residual_table(doc: &str) -> String {
     let mut out = String::from(
-        "| Channel | Why it survives the overlay | Bounded by | Detected by |\n|---|---|---|---|\n",
+        "| Channel | What it leaves | Bounded by | Detected by |\n|---|---|---|---|\n",
     );
     for row in CATALOG.iter().filter(|row| row.residual) {
         out.push_str(&format!(

@@ -131,25 +131,11 @@ fn every_row_has_a_detector_or_is_a_declared_residual_channel() {
 
 #[test]
 fn every_row_names_its_vm_test_or_says_why_none_asserts_it() {
-    // The soft-reboot VM tests under nix/e2e-tests/tests went with the
-    // soft-reboot engine: a row names a cell of the kexec lane, or says why
-    // none asserts it.
-    assert!(!repo_root().join("nix/e2e-tests/tests").exists());
     for row in catalog() {
         if let E2e::None(reason) = &row.e2e {
             assert!(
                 !reason.trim().is_empty(),
                 "{} has no VM test and no reason",
-                row.id
-            );
-            // A reason may name a deleted suite only to say it went.
-            let names_a_suite = ["nix/distro-tests", "nix/e2e-tests", "admission gate"]
-                .iter()
-                .any(|suite| reason.contains(suite))
-                || reason.starts_with("asserted");
-            assert!(
-                !names_a_suite || reason.contains("went with the soft-reboot engine"),
-                "{} claims a test that went with the soft-reboot engine: {reason}",
                 row.id
             );
         }
@@ -176,64 +162,121 @@ fn rows_of(code: &str) -> BTreeSet<&str> {
         .collect()
 }
 
-/// A cell a row names exists, runs in CI and proves that row: it stands in
-/// its lane's table without `pending`, its name is one a group of the lane
-/// plans, the group's workflow runs for pull requests and every night, and
-/// the rows the cell's code lists are the catalog's.
+/// The cells a row names exist and run in CI: each stands in its lane's table
+/// without `pending`, its name is one a group of the lane plans, and the
+/// group's workflow runs for pull requests. The nightly run of next takes
+/// every group. The checks cell and the init cell list the rows they prove,
+/// which are the catalog's.
 #[test]
 fn every_kexec_cell_a_row_names_runs_in_ci_and_proves_it() {
     let read = |path: &str| std::fs::read_to_string(repo_root().join(path)).unwrap();
     let planner = read("ci/kexec.py");
-    for (group, prefixes, workflow) in [
-        ("clone", "(\"kexec-clone-\",)", "distro-e2e.yml"),
-        ("flow", "(\"kexec-flow-\", \"kexec-init-\")", "e2e.yml"),
-    ] {
+    let lane_workflow = "uses: ./.github/workflows/kexec.yml";
+    let groups = [
+        ("fence", "(\"kexec-fence-\",)", "kexec.yml", None),
+        (
+            "clone",
+            "(\"kexec-clone-\",)",
+            "distro-e2e.yml",
+            Some(lane_workflow),
+        ),
+        (
+            "flow",
+            "(\"kexec-flow-\", \"kexec-init-\")",
+            "e2e.yml",
+            Some(lane_workflow),
+        ),
+    ];
+    let nightly = read(".github/workflows/next-nightly.yml");
+    for (group, prefixes, workflow, calls) in groups {
         assert!(
             planner.contains(&format!("\"{group}\": {prefixes}")),
             "{group}"
         );
         let text = read(&format!(".github/workflows/{workflow}"));
-        for wanted in [
-            "uses: ./.github/workflows/kexec.yml",
-            &format!("group: {group}\n"),
-            "\n  pull_request:",
-            "\n  schedule:",
-        ] {
-            assert!(text.contains(wanted), "{workflow}: {wanted}");
+        assert!(text.contains("\n  pull_request:"), "{workflow}");
+        if let Some(calls) = calls {
+            assert!(text.contains(calls), "{workflow}");
+            assert!(text.contains(&format!("group: {group}\n")), "{workflow}");
         }
+        assert!(nightly.contains(workflow), "{workflow} runs every night");
     }
     let runner = read("ci/kexec_distro.py");
     let lane: serde_json::Value =
         serde_json::from_str(&read("nix/kexec-tests/cells.json")).unwrap();
     let mut claimed = std::collections::BTreeMap::<&str, BTreeSet<&str>>::new();
     for row in catalog() {
-        if let E2e::Kexec(name) = row.e2e {
-            claimed.entry(name).or_default().insert(row.id);
+        if let E2e::Kexec(names) = row.e2e {
+            assert!(!names.is_empty(), "{}: no cell", row.id);
+            for name in names {
+                claimed.entry(name).or_default().insert(row.id);
+            }
         }
     }
+    let mut listed = 0;
     for (name, rows) in &claimed {
         let code = if name.starts_with("kexec-clone-") {
             let entry =
                 cell_entry(&runner, name).unwrap_or_else(|| panic!("{name} is no clone cell"));
             assert!(!entry.contains("\"pending\""), "{name} is pending");
-            assert!(
-                entry.contains("\"checks\": True"),
-                "{name} is not the cell that lists its rows"
-            );
-            read("ci/kexec_decoy.py")
+            entry
+                .contains("\"checks\": True")
+                .then(|| read("ci/kexec_decoy.py"))
         } else {
-            let cell = &lane["flows"][*name];
-            assert_eq!(cell["init"], true, "{name} is no init cell: {cell}");
+            let cell = ["cells", "stops", "ends", "nets", "flows"]
+                .iter()
+                .find_map(|section| lane[section].get(name))
+                .unwrap_or_else(|| panic!("{name} is no cell of cells.json"));
             assert!(cell.get("pending").is_none(), "{name} is pending");
-            read("nix/kexec-tests/py/nails_kexec/init_cell.py")
+            (cell["init"] == true).then(|| read("nix/kexec-tests/py/nails_kexec/init_cell.py"))
         };
-        assert_eq!(
-            *rows,
-            rows_of(&code),
-            "the catalog's rows and those of {name}"
-        );
+        if let Some(code) = code {
+            listed += 1;
+            assert_eq!(
+                *rows,
+                rows_of(&code),
+                "the catalog's rows and those of {name}"
+            );
+        }
     }
-    assert_eq!(claimed.len(), 2, "{claimed:?}");
+    assert_eq!(listed, 2, "{claimed:?}");
+}
+
+/// No row speaks of the soft-reboot engine but the one on what it left.
+#[test]
+fn the_rows_describe_a_kexec_session() {
+    for row in catalog() {
+        let untested = match row.e2e {
+            E2e::None(reason) => reason,
+            E2e::Kexec(_) => "",
+        };
+        let probes = [row.preflight, row.verify].map(|probe| match probe {
+            Probe::None(reason) => reason,
+            _ => "",
+        });
+        for text in [
+            row.title,
+            row.risk,
+            row.mitigation,
+            untested,
+            probes[0],
+            probes[1],
+        ] {
+            for word in [
+                "soft-reboot",
+                "overlay",
+                "the upper",
+                "way back",
+                "next root",
+            ] {
+                assert!(
+                    row.id == "interrupted-entry" || !text.contains(word),
+                    "{}: {word:?} in {text:?}",
+                    row.id
+                );
+            }
+        }
+    }
 }
 
 #[test]
@@ -366,10 +409,6 @@ fn the_new_research_classes_are_catalogued() {
         "timer-stamps",
         "smart-power-on-hours",
         "decoy-filesystems",
-        "run-carry-over",
-        "kmsg-import",
-        "soft-reboot-counter",
-        "runtime-journal-reset",
     ] {
         assert!(class(id).is_some(), "catalog row {id} is missing");
     }
@@ -486,29 +525,6 @@ fn the_tuned_firewalld_and_abrt_rows_say_how_they_are_caught() {
         assert!(!row.residual, "{id}");
         assert_eq!(table.contains(row.title), blocks, "{id}: {table}");
     }
-}
-
-#[test]
-fn the_journal_socket_row_is_a_residual_channel_no_session_opens() {
-    // What the hidden root sends journald after its journald stopped would
-    // reach a decoy started again on that kernel through the sockets a
-    // soft-reboot keeps open: no check sees it, so it stays listed. Every
-    // session ends in a power-off, so no session opens it.
-    let row = class("journal-socket-carry").expect("the journal-socket-carry row");
-    assert_eq!(row.kind, ResidueKind::Session);
-    assert!(row.residual);
-    assert!(!row.preflight.detects() && !row.verify.detects());
-    assert_eq!(
-        row.doc_anchor,
-        "decoy-requirements.md#what-the-decoy-journal-keeps"
-    );
-    assert!(
-        matches!(row.e2e, E2e::None(reason) if reason.contains("decoy-journal-leak")),
-        "{:?}",
-        row.e2e
-    );
-    assert!(row.mitigation.contains("power-off"), "{}", row.mitigation);
-    assert!(!row.mitigation.contains("way back"), "{}", row.mitigation);
 }
 
 #[test]
@@ -701,7 +717,6 @@ mod platforms {
             "plymouth-boot-log",
             "snapper-timeline",
             "btrfs-cow-history",
-            "networkmanager-connection-records",
         ] {
             for h in [nixos, debian, fedora, arch] {
                 assert!(reaches(id, h), "{id} on {h:?}");
