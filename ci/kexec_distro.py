@@ -190,6 +190,8 @@ DISTROS: dict[str, dict[str, object]] = {
         "fedora": True,
         "denials": journal_denials("systemd_oomd_t", "systemd_ssh_issue_t"),
         "end": "reboot -f",
+        # On btrfs, with unit files and presets of its own.
+        "atimes": True,
     },
     "kexec-clone-f44-kexec": {
         "index": FEDORA.format(44),
@@ -438,7 +440,7 @@ MNT = "/mnt/data"
 PVPANIC_STATE = (
     "for d in /sys/bus/platform/devices/QEMU0001:* /sys/bus/pci/devices/*; do "
     '[ "$(cat $d/vendor $d/device 2>/dev/null)" = "$(printf \'0x1b36\\n0x0011\')" ] '
-    '|| case $d in */QEMU0001:*) [ -e $d ] ;; *) false ;; esac || continue; '
+    "|| case $d in */QEMU0001:*) [ -e $d ] ;; *) false ;; esac || continue; "
     "if [ -e $d/driver ]; then printf bound,; else printf unbound,; fi; done"
 )
 
@@ -1087,6 +1089,47 @@ def setup_verdict(paths: set[str]) -> list[str]:
     return []
 
 
+#: List every file of the first btrfs of the disk image ``$1``, read-only and
+#: with no log replayed: its access time, when it was made, and its path below
+#: the subvolume it is in.
+BTRFS_TIMES = """set -eu
+loop=$(losetup --read-only --partscan --find --show "$1"); at=$(mktemp -d)
+trap 'umount "$at" 2>/dev/null || :; rmdir "$at"; losetup -d "$loop"' EXIT
+udevadm settle
+for part in "$loop"p*; do
+  [ "$(blkid -o value -s TYPE "$part")" = btrfs ] || continue
+  mount -t btrfs -o ro,noatime,subvolid=5,rescue=nologreplay "$part" "$at"
+  find "$at" -printf '%A@ %B@ /%P\\0'
+  exit
+done
+"""
+
+
+def btrfs_since(raw: Path, begun: int) -> set[str]:
+    """The paths on the raw disk's btrfs, if it has one, whose access time is
+    ``begun`` or later and which were there then, as Fedora's subvolumes
+    ``root``, ``home`` and ``var`` are mounted."""
+    done = subprocess.run(
+        ["sudo", "sh", "-c", BTRFS_TIMES, "sh", str(raw)], capture_output=True
+    )
+    if done.returncode != 0:
+        why = done.stderr.decode(errors="replace").strip()
+        raise CellFailed(f"cannot read the drive's btrfs: {why}")
+    return stamped_since(done.stdout.decode("utf-8", "surrogateescape"), begun)
+
+
+def stamped_since(listing: str, begun: int) -> set[str]:
+    """The paths of a :data:`BTRFS_TIMES` list stamped since ``begun``. A file
+    whose making the file system does not know counts as an old one."""
+    found = set()
+    for entry in filter(None, listing.split("\0")):
+        atime, made, path = entry.split(" ", 2)
+        old = made in ("", "-") or float(made) < begun
+        if float(atime) >= begun and old:
+            found.add(path.removeprefix("/root") or "/")
+    return found
+
+
 class Times:
     """The decoy's access times in a cell marked ``atimes``: around ``init
     --clone``, and after a whole session against an ordinary power-off
@@ -1131,7 +1174,8 @@ class Times:
         run(["qemu-img", "convert", "-O", "raw", str(self.vm.disk0), str(raw)])
         tools = {"debugfs": "/usr/sbin/debugfs", "sfdisk": "/usr/sbin/sfdisk"}
         try:
-            return set(self.at.offline(raw, tools, begun))
+            found = set(self.at.offline(raw, tools, begun))
+            return found | btrfs_since(raw, begun)
         finally:
             raw.unlink()
 

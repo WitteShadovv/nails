@@ -319,8 +319,8 @@ and NAILS claims nothing about it.
   power-off did not, and when the ordinary one hides a tool the entry calls.
   This is the only row of the cell that enters a session.
   `kexec-init-n1` compares the times around a second `init` in the phase it
-  does not judge, and `kexec-clone-d13` around `init --clone` and after its
-  session.
+  does not judge, and `kexec-clone-d13` (ext4)
+  and `kexec-clone-f44` (btrfs) around `init --clone` and after their session.
 - **A crash after the mute.** Two boots with `-action reboot=shutdown`, so
   that the panic's restart pauses QEMU instead of booting the firmware into
   the judged phase. Each loads efi_pstore, the firmware's crash store, and

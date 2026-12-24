@@ -489,5 +489,21 @@ class ReleaseGateTest(unittest.TestCase):
         self.assertIn("release-artifact: release-bundle", clone)
 
 
+class BtrfsTimesTest(unittest.TestCase):
+    def test_a_stamp_since_counts_on_a_file_that_was_there(self) -> None:
+        listing = "\0".join(
+            [
+                "200.5 10.1 /root/etc/x y",
+                "200.5 199.0 /root/etc/new",
+                "50.0 10.0 /root/etc/old",
+                "120.0 10.0 /root",
+                "120.0 10.0 /home/op/.bashrc",
+                "",
+            ]
+        )
+        found = kexec_distro.stamped_since(listing, 100)
+        self.assertEqual(found, {"/etc/x y", "/", "/home/op/.bashrc"})
+
+
 if __name__ == "__main__":
     unittest.main()

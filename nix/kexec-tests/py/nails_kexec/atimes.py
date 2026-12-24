@@ -113,13 +113,20 @@ def plant(nixos: bool = True) -> list[str]:
     return [*commands, f"chown -R 1000:100 {HOME}"]
 
 
+#: The disk file systems of the decoys, as ``findmnt -t`` takes them.
+DISKS = "ext4,btrfs,xfs"
 #: Makes the namespace and stays in it. ``unshare`` makes its mounts private.
 #: It lets go of the volume, which it would keep from closing.
 HOLD = (
     f"mkdir -p {ROOT}; ! mountpoint -q {{volume}} || umount {{volume}} || exit 1; "
-    "for at in $(findmnt -rno TARGET -t ext4); do "
+    f"for at in $(findmnt -rno TARGET -t {DISKS}); do "
     'mount -o remount,bind,noatime "$at" || exit 1; done; '
     f"mount --bind / {ROOT} || exit 1; "
+    # Another disk or subvolume (Fedora's /home) shows below the root too; a
+    # second mount of the root's own files (/nix/store) is there already.
+    f"for at in $(findmnt -rno TARGET -t {DISKS}); do "
+    '[ "$(stat -c %d "$at")" = "$(stat -c %d /)" ] || '
+    f'mount --bind "$at" "{ROOT}$at" || exit 1; done; '
     f"echo $$ > {PID}.part && mv {PID}.part {PID}; exec sleep infinity"
 )
 
@@ -143,13 +150,13 @@ def watched(command: str) -> str:
 
 def listing(to: str) -> str:
     """List every file of the root with its access time into ``to``."""
-    return f"find {ROOT} -xdev -printf '%A@ /%P\\n' > {to}"
+    return f"find {ROOT} -printf '%A@ /%P\\n' > {to}"
 
 
 #: Set every access time three days back, but those of immutable files, which
 #: keep theirs, and list them all.
 AGE = (
-    f"find {ROOT} -xdev -print0 | xargs -0 touch -h -a -d @$(($(date +%s) - 259200)) "
+    f"find {ROOT} -print0 | xargs -0 touch -h -a -d @$(($(date +%s) - 259200)) "
     f"2>/dev/null; {listing(BEFORE)}"
 )
 #: The paths of :data:`BEFORE` whose access time is another one now.
