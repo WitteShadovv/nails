@@ -195,7 +195,8 @@ without the last two it tries every hash and every cipher on the header, which
 takes long. Use a neutral mapping name and mount point.
 
 A test runs the line's script with stand-ins for its tools, in `sh`, `bash` and,
-where it is installed, `dash`. No automated test opens a real volume with it yet.
+where it is installed, `dash`. A VM test opens a real volume with it on Ubuntu
+26.04, with the passphrase piped in, not typed.
 
 ### The program's place on the volume
 

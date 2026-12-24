@@ -978,7 +978,7 @@ doc = "docs/kexec-preview.md"
 anchor = "`activate` looks there too, and refuses (`mount-elsewhere`)."
 kind = "rust-test"
 proof = ["nails-kexec/src/pre_entry_tests.rs::a_mount_in_the_first_namespace_refuses_only_from_another_namespace", "nails-kexec/src/pre_entry_tests.rs::check_at_runs_every_check_over_the_system_it_reads"]
-note = "Over a fake /proc; no VM test runs the daily line yet."
+note = "Over a fake /proc; in a VM, kexec-clone-u2604 has the daily line refused by check with the volume mounted in the first namespace too."
 
 [[claim]]
 id = "kx-old-program-name"

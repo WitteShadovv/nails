@@ -300,8 +300,8 @@ DISTROS: dict[str, dict[str, object]] = {
         "packages": UBUNTU_PACKAGES + " linux-modules-extra-$(uname -r)",
         "ubuntu": True,
     },
-    # It enters by the daily line of docs/kexec-preview.md, whose `unshare`
-    # Ubuntu's AppArmor profile unshare-userns-restrict confines.
+    # It enters by the daily line of docs/kexec-preview.md. A stock 26.04
+    # loads no AppArmor profile for the line's `unshare`; the log names any.
     "kexec-clone-u2604": {
         "image": RESOLUTE,
         "packages": UBUNTU_PACKAGES,
