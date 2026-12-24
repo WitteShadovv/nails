@@ -64,7 +64,6 @@ def mirror_entry(**source: object) -> dict:
     pin.update(source)
     return upstream_entry(
         osId="arch",
-        prepare="archlinux",
         enabled=False,
         upstreamUntil=None,
         firmware="uefi",

@@ -32,7 +32,9 @@ use crate::accepts::Accepts;
 use crate::activate::{self, read_opt, unreadable};
 use crate::terminal::{Text, terminal};
 use crate::words::MODPROBE_DIRS;
-use crate::{Cancel, Refusal, checks, firmware, iommu, journal, platform, volume};
+use crate::{
+    Cancel, Refusal, checks, firmware, iommu, journal, network, platform, settings, volume,
+};
 use nails_core::preflight::CheckResult;
 use nails_enter::{attached, clock, close, crashlog, gpu, initrd, kernel, load, stack};
 use nails_fence::sys;
@@ -221,7 +223,7 @@ pub fn remedy(id: &str) -> Text {
         }
         "volume-mount" | "copy" | "binary-location" => {
             terminal!(
-                "mount the volume read-write and run the program from its own file on it, by its path, with no link on the way"
+                "mount the volume read-write and run the program from it by its path below the mount point, not through a link outside the volume"
             )
         }
         "journal-write" => {
@@ -261,7 +263,9 @@ pub fn remedy(id: &str) -> Text {
         "crash-kernel" => {
             terminal!("turn kdump off (unload its kernel and disable its service), then restart")
         }
-        "kexec-limit" => terminal!("a kexec count limit is set: restart this computer to reset it"),
+        "kexec-limit" => terminal!(
+            "a kexec count limit is set: take `kernel.kexec_load_limit_reboot` out of /etc/sysctl.conf, /etc/sysctl.d and the kernel command line if it is set there, then restart this computer, which resets it"
+        ),
         "load-kexec" => terminal!("set LOAD_KEXEC=false in /etc/default/kexec"),
         "kexec-target" => {
             terminal!(
@@ -427,6 +431,9 @@ fn system_remedy(id: &str) -> Option<Text> {
         "kernel-hook" => Some(terminal!(
             "on NixOS run `init` again; in a copy made with `init --clone`, put this program and the start program there as docs/kexec-install.md says. Do not empty the volume for this: that erases its files"
         )),
+        "init-evaluate" => Some(terminal!(
+            "correct the configuration where Nix's output above names the error (or, when Nix did not start, what the text gives as the reason), then run `init` again"
+        )),
         "init-unfinished" => Some(terminal!(
             "on NixOS run `init` again. A copy whose `init --clone` was stopped is not complete: make it again on a new file system. A copy that you entered before is complete: put the new program there as docs/kexec-install.md says, and do not empty the volume, which erases its files"
         )),
@@ -535,6 +542,10 @@ fn volume_checks(
     report.ready("kernel", &format!("kernel {} with its init {start}", k.release.escape_debug()));
     iommu::check_volume(&sys.root, &k.release)?;
     report.ready("kernel-amd-graphics", "the volume's kernel leaves no graphics out of the IOMMU");
+    let fits = volume::settings(rustix::fd::AsFd::as_fd(&root))
+        .and_then(|text| settings::read(&text))
+        .and_then(|set| network::check(rustix::fd::AsFd::as_fd(&root), set.network, &start));
+    report.step("network-mode", "the volume's system was built with its network setting", fits);
     crate::installed::check_finished(rustix::fd::AsFd::as_fd(&root))?;
     activate::check_hook(rustix::fd::AsFd::as_fd(&root), init, kernel::hook_of(&start))?;
     let running = Path::new(nails_enter::memfd::SELF_EXE);

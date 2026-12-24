@@ -41,8 +41,8 @@
 //!    misses its state fails visibly;
 //! 3. the homes: each account's home under `/home` (and root's) empty but
 //!    for `/etc/skel`; then the session marker ([`crate::marker`]): where the
-//!    copy has GNOME or KDE Plasma, a locked dark teal pattern on its desktop,
-//!    lock and login screens, written only inside the copy;
+//!    copy has GNOME or KDE Plasma, a locked dark teal pattern on its desktop
+//!    and lock screen (GNOME's login screen shows a small tile), written only inside the copy;
 //! 4. the passwords: every hash of the copy's shadow and gshadow files and
 //!    their backups is removed and `security/opasswd` emptied (the decoy's
 //!    passwords never open the hidden system), and the new password is set

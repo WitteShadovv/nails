@@ -508,8 +508,8 @@ fn fake(eval_out: &str, with_init: bool) -> Fake {
         "#!/bin/sh\n\
          {{ echo \"cwd=$(pwd)\"; env | sed 's/^/env:/'; echo \"args=$*\"; }} >> {log}\n\
          case \" $* \" in\n\
-         *\"#accounts \"*) printf 'root\\nop\\n' ;;\n\
-         *\"#jobs \"*) printf 'timer restic-backups-remote\\nuser-timer sync\\ndaemon cron\\n' ;;\n\
+         *\"#accounts \"*) [ -e {root}/failaccounts ] && exit 1; printf 'root\\nop\\n' ;;\n\
+         *\"#jobs \"*) [ -e {root}/failjobs ] && exit 1; printf 'timer restic-backups-remote\\nuser-timer sync\\ndaemon cron\\n' ;;\n\
          *\" eval \"*) [ '{eval_out}' = FAIL ] && {{ echo end; exit 1; }}; printf '{eval_out}' ;;\n\
          *\" build \"*) [ -e {root}/failbuild ] && exit 1; touch result; echo /nix/store/0123abcd-nixos-system-x ;;\n\
          esac\n",
@@ -646,11 +646,23 @@ fn init_refuses_before_any_nix_run_without_the_init_program() {
 
 #[test]
 fn init_does_not_build_when_a_setting_is_on_or_the_check_fails() {
-    for out in ["boot.loader.grub.enable\\nend\\n", "FAIL"] {
+    for (out, id) in
+        [("boot.loader.grub.enable\\nend\\n", "init-option"), ("FAIL", "init-evaluate")]
+    {
         let f = fake(out, true);
-        assert_eq!(f.run().unwrap_err().id, "init-option", "{out}");
+        assert_eq!(f.run().unwrap_err().id, id, "{out}");
         assert!(!f.log().contains(" build "), "{}", f.log());
         assert!(!f.root.join(SBIN).exists());
+    }
+}
+
+#[test]
+fn a_configuration_that_does_not_evaluate_says_so_whichever_question_met_it() {
+    for mark in ["failjobs", "failaccounts"] {
+        let f = fake("end\\n", true);
+        std::fs::write(f.root.join(mark), b"").unwrap();
+        assert_eq!(f.run().unwrap_err().id, "init-evaluate", "{mark}");
+        assert!(!f.log().contains(" build "), "{}", f.log());
     }
 }
 
@@ -1137,7 +1149,7 @@ mod kernel_tests {
                 Ok(crate::password::Secret::new(b"hidden".to_vec()))
             });
             let refused = f.run_on(&sys).expect_err("a Nix run on the decoy");
-            assert_eq!(refused.id, "init-option", "{refused}");
+            assert_eq!(refused.id, "init-evaluate", "{refused}");
             let left: Vec<_> = std::fs::read_dir(&f.root).unwrap().map(|e| e.unwrap().path()).collect();
             assert!(left.is_empty(), "the decoy took {left:?}");
             use std::os::fd::AsRawFd;

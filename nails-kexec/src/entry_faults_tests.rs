@@ -130,7 +130,7 @@ const FAULTS: &[Row] = &[
     ),
     ("settings::read(&text)?", "the settings' lines", "order only", "settings-line", None),
     (
-        "network::fits(",
+        "network::check(root.as_fd(), settings.network, &start)?",
         "the booted system's network-mode marker",
         "order only",
         "network-mode",

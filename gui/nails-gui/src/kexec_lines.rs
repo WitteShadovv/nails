@@ -103,7 +103,7 @@ pub const REMEDIES: &[(&str, &str)] = &[
     ),
     (
         "close",
-        "The volume could not be closed. Close every program that uses it, then mount it again and try again.",
+        "The volume could not be closed. Close every program that uses it, then open and mount it again and try again.",
     ),
     (
         "close-align",
@@ -111,7 +111,7 @@ pub const REMEDIES: &[(&str, &str)] = &[
     ),
     (
         "copy",
-        "The program could not run from a copy in memory. Start it from the volume itself, not through a link.",
+        "The program could not run from a copy in memory. Start it as root from the mounted volume, by its path.",
     ),
     (
         "core-dump",
@@ -179,7 +179,7 @@ pub const REMEDIES: &[(&str, &str)] = &[
     ),
     (
         "end",
-        "See the text. If it says the running kernel may hold the volume's keys, or that the power-off did not happen, switch this computer off by hand now with its power button. Otherwise the volume is closed: mount it again to try again.",
+        "See the text. If it says the running kernel may hold the volume's keys, or that the power-off did not happen, switch this computer off by hand now with its power button. Otherwise the volume is closed: open and mount it again to try again.",
     ),
     (
         "ending",
@@ -200,6 +200,10 @@ pub const REMEDIES: &[(&str, &str)] = &[
     (
         "init-build",
         "The volume's system could not be built. See the text.",
+    ),
+    (
+        "init-evaluate",
+        "Nix did not start or could not evaluate the configuration. Correct the error in the text, then install again.",
     ),
     (
         "init-install",
@@ -315,7 +319,7 @@ pub const REMEDIES: &[(&str, &str)] = &[
     ),
     (
         "kexec-limit",
-        "A kexec load limit is set on this system. Remove it and restart.",
+        "A kexec load limit is set on this system. Take kernel.kexec_load_limit_reboot out of its sysctl settings if it is there, then restart.",
     ),
     ("kexec-load", "The kernel did not load. See the text."),
     (

@@ -168,8 +168,9 @@ the advice.
 | `clone-password` | The new password was not taken in three tries: empty, the two differed, or it opens an account of the decoy. Or the decoy has a password hash that cannot be compared with. Nothing was copied, unless setting the password failed after the copy. | Clone again, on a new file system if the copy was made, with a password that opens no account of this computer, typed twice the same. |
 | `clone-source` | The system cannot be copied as it is: an automount point where the copy reads, or no systemd or no image and module index of the running kernel. | Mount the automount point; restart into an upgraded kernel. |
 | `init-build` | The volume's system did not build. | Read Nix's output above the line. |
+| `init-evaluate` | Nix could not evaluate the configuration, or did not start. | Correct the configuration where Nix's output above the line names the error, or the reason the line gives, and run `init` again. |
 | `init-install` | The programs or the system could not be installed, or a link on the volume leads out of it. | Run `init` on a volume you prepared yourself. |
-| `init-jobs` | The configuration runs a job on its own that `init` cannot name or turn off. Or Nix could not evaluate the configuration at all (`cannot evaluate`): this is the first time `init` reads it. | Remove the job from the configuration, or correct the error in Nix's output above the line. |
+| `init-jobs` | The configuration runs a job on its own that `init` cannot name or turn off. | Remove the job from the configuration. |
 | `init-link-taken` | Something other than this program or its link is at `<mount>/nails`. | For the engine of a release before 0.4.0 see the [migration guide](migration.md); move anything else aside. |
 | `init-missing` | `nails-init` is not beside the program. | Copy it there from the same build. |
 | `init-namespace` | Set up does not run as root in the system's own user namespace. | Run it as root outside containers. |
@@ -243,7 +244,7 @@ the advice.
 | Identifier | When | What to do |
 |---|---|---|
 | `kexec-disabled` | Loading a kernel is switched off (`kexec_load_disabled`). | Remove what sets it (the text names it) and restart. |
-| `kexec-limit` | A kexec load limit counts the loads. | Remove `kernel.kexec_load_limit_reboot` from `/etc/sysctl.conf` and `/etc/sysctl.d/` if it is set there, then restart. |
+| `kexec-limit` | A kexec load limit counts the loads. | Remove `kernel.kexec_load_limit_reboot` from `/etc/sysctl.conf`, `/etc/sysctl.d/` and the kernel command line if it is set there, then restart. |
 | `kexec-load` | The kernel did not load, as when Secure Boot or lockdown refuse it. | Use a kernel this computer's Secure Boot and lockdown accept. |
 | `kexec-loaded` | A kernel is loaded already. | `activate --cancel`, which unloads it and powers off. |
 | `kexec-target` | `kexec.target` or `systemd-kexec.service` is masked or missing. | Unmask both. |

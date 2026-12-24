@@ -101,6 +101,11 @@ pub enum Ended {
     PowerOff(Refusal),
 }
 
+/// What a refusal after the close ends with: a mount alone does not do, since
+/// the close took the crypt layer away too.
+pub(crate) const REOPEN: &str = "the volume is closed: open it with `cryptsetup open \
+                                 --disable-keyring` and mount it to try again";
+
 /// Leave before the final load, because of `why`: the RAM disk overwritten
 /// with zeros, since its configuration holds the keys, then whatever is
 /// loaded unloaded. Nothing of this entry is loaded yet, so the decoy keeps
@@ -109,7 +114,7 @@ fn refuse(m: &mut impl Machine, why: &str) -> Ended {
     m.zero_ram_disk();
     match m.unload() {
         Ok(false) => {
-            let text = format!("{why}; the volume is closed, so mount it again to try again");
+            let text = format!("{why}; {REOPEN}");
             Ended::Refused(Refusal::new("end", text))
         }
         Ok(true) | Err(_) => {

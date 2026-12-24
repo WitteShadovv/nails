@@ -69,6 +69,22 @@ fn a_system_without_the_marker_reads_as_none_and_an_unreadable_one_refuses() {
 }
 
 #[test]
+fn the_check_reads_the_marker_only_where_the_settings_ask_for_a_mode() {
+    let dir = volume(None);
+    let root = kernel::open_root(dir.path()).expect("the root");
+    let refused = check(root.as_fd(), Network::Tor, PROFILE_INIT).expect_err("no marker");
+    assert_eq!(refused.id, "network-mode");
+    // A marker that does not read stops only a volume that needs it.
+    std::fs::create_dir(dir.path().join("nix/store/0123-system").join(MARKER))
+        .expect("a directory");
+    assert!(check(root.as_fd(), Network::None, PROFILE_INIT).is_ok());
+    assert!(check(root.as_fd(), Network::Tor, PROFILE_INIT).is_err());
+    let built = volume(Some("tor\n"));
+    let root = kernel::open_root(built.path()).expect("the root");
+    assert!(check(root.as_fd(), Network::Tor, PROFILE_INIT).is_ok());
+}
+
+#[test]
 fn status_inside_a_session_shows_the_mode_its_filter_and_tor() {
     let rows = status(Some("tor\n"), true, true);
     assert_eq!(rows[0], "network mode tor: packet filter unit active, tor running");

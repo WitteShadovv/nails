@@ -947,11 +947,10 @@ fn the_settings_are_read_whole_and_the_network_mode_judged_before_the_question()
     let enter = source.find("fn enter(").expect("enter");
     let at = |call: &str| enter + source[enter..].find(call).expect(call);
     let read = "let settings = settings::read(&text)?;";
-    let fits = "network::fits(settings.network, network::marker_of(root.as_fd(), &start)?";
+    let fits = "network::check(root.as_fd(), settings.network, &start)?";
     assert!(at("let text = volume::settings(root.as_fd())?;") < at(read));
     assert!(at(read) < at("to_accept(&sys, (stack.disk, stack.range.partition), &root)?"));
     assert!(at("pick(&root, locked, wanted, running_kernel)?") < at(fits));
-    assert!(at("if settings.network != settings::Network::None") < at(fits));
     assert!(at(fits) < at("confirm(&decoy"));
     assert!(at(fits) < at("close::close("));
 }

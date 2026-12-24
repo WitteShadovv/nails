@@ -123,7 +123,7 @@ fn a_guard_gone_before_the_load_refuses_with_nothing_loaded() {
     let Ended::Refused(why) = ended else { panic!("refused: {ended:?}") };
     assert_eq!(why.id, "end");
     assert!(why.text.contains("the guard ended or was stopped before the load"), "{}", why.text);
-    assert!(why.text.ends_with("the volume is closed, so mount it again to try again"));
+    assert!(why.text.ends_with(REOPEN));
     assert_eq!(fake.acts, ["guard", "kill", "alive", "zero", "unload"]);
     assert!(!fake.loaded);
 }
@@ -138,7 +138,7 @@ fn a_guard_gone_after_the_load_powers_off_and_unloads_first() {
     let Ended::PowerOff(why) = ended else { panic!("a power-off: {ended:?}") };
     assert_eq!(why.id, "end");
     assert!(why.text.contains("the guard ended or was stopped before the restart"), "{}", why.text);
-    assert!(!why.text.contains("mount it again"), "{}", why.text);
+    assert!(!why.text.contains("the volume is closed"), "{}", why.text);
     let mut acts = ORDER[..ORDER.len() - 1].to_vec();
     acts.extend(["alive", "unload"]);
     assert_eq!(fake.acts, acts);
@@ -249,7 +249,7 @@ fn every_way_out_from_the_load_on_powers_off_and_leaves_the_image_to_a_live_guar
             "{case}: {}",
             why.text
         );
-        assert!(!why.text.contains("mount it again"), "{case}: {}", why.text);
+        assert!(!why.text.contains("the volume is closed"), "{case}: {}", why.text);
         assert!(fake.acts.ends_with(last), "{case}: {:?}", fake.acts);
         assert!(!fake.acts.contains(&"unload"), "{case}: {:?}", fake.acts);
         assert_eq!(fake.acts.iter().filter(|act| **act == "zero").count(), 1, "{case}");

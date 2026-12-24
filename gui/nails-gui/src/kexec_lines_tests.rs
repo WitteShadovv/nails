@@ -138,7 +138,7 @@ fn the_end_remedy_puts_switching_off_first() {
         Some(
             "See the text. If it says the running kernel may hold the volume's keys, or that \
              the power-off did not happen, switch this computer off by hand now with its power \
-             button. Otherwise the volume is closed: mount it again to try again."
+             button. Otherwise the volume is closed: open and mount it again to try again."
         )
     );
 }

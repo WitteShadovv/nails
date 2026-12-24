@@ -822,7 +822,7 @@ fn confirm(decoy: &str, modules: &[String], dirs: &[&str], update: bool) -> Resu
 /// The refusal of a step after the close, which failed with an error.
 fn closed(what: &'static str) -> impl Fn(io::Error) -> Refusal {
     move |e| {
-        let text = format!("{what}: {e}; the volume is closed, so mount it again to try again");
+        let text = format!("{what}: {e}; {}", finish::REOPEN);
         Refusal::new("end", text)
     }
 }
@@ -972,9 +972,7 @@ fn enter(origin: &Path, wanted: Option<&str>) -> Result<Ended, Refusal> {
         offer::kernel(&root, (locked, wanted), &past, picked, running_kernel)?;
     clone_lockdown(root.as_fd(), &k, &start, locked)?;
     iommu::check_volume(&sys.root, &k.release)?;
-    if settings.network != settings::Network::None {
-        network::fits(settings.network, network::marker_of(root.as_fd(), &start)?.as_deref())?;
-    }
+    network::check(root.as_fd(), settings.network, &start)?;
     crate::installed::check_finished(root.as_fd())?;
     check_hook(root.as_fd(), &init, kernel::hook_of(&start))?;
     crate::installed::check_program(root.as_fd(), Path::new(memfd::SELF_EXE))?;
@@ -1047,16 +1045,14 @@ fn enter(origin: &Path, wanted: Option<&str>) -> Result<Ended, Refusal> {
         // own memory until the load, so each refusal here leaves the decoy
         // running.
         ready(&busctl, systemctl.as_deref()).map_err(|refusal| {
-            let text =
-                format!("{}; the volume is closed, so mount it again to try again", refusal.text);
+            let text = format!("{}; {}", refusal.text, finish::REOPEN);
             Refusal::new(refusal.id, text)
         })?;
         // The hardware clock's reading as the image forms, which nails-init
         // compares with its own before it loads anything else.
         let rtc =
             formed(before, read_at.elapsed(), clock::read(Path::new(clock::RTC))).map_err(|r| {
-                let text =
-                    format!("{}; the volume is closed, so mount it again to try again", r.text);
+                let text = format!("{}; {}", r.text, finish::REOPEN);
                 Refusal::new(r.id, text)
             })?;
         let session = session_id().map_err(closed("no random session id"))?;

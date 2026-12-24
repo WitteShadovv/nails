@@ -966,7 +966,7 @@ fn init_on(
     write_wrapper(&volume, root, source, &nix, network)?;
     say("reading the configuration's jobs");
     let listing = nix.command(program, &nix.jobs_args(), path.clone());
-    let listed = finished(nix_run::run(listing, stop), "init-jobs", "cannot evaluate")?;
+    let listed = finished(nix_run::run(listing, stop), "init-evaluate", "cannot evaluate")?;
     let jobs = Jobs::parse(&listed)?;
     for line in jobs.said() {
         say(&line);
@@ -974,12 +974,12 @@ fn init_on(
     volume.write(WRAPPER, "jobs-list.nix", jobs.nix().as_bytes(), 0o644).map_err(write_failed)?;
     say("reading the configuration's accounts");
     let listing = nix.command(program, &nix.accounts_args(), path.clone());
-    let listed = finished(nix_run::run(listing, stop), "init-password", "cannot evaluate")?;
+    let listed = finished(nix_run::run(listing, stop), "init-evaluate", "cannot evaluate")?;
     let accounts = crate::password::accounts(&listed)?;
     passwords(&volume, &accounts, sys)?;
     say("1/3 Checking the configuration");
     let check = nix.command(program, &nix.eval_args(), path.clone());
-    let listed = finished(nix_run::run(check, stop), "init-option", "cannot evaluate")?;
+    let listed = finished(nix_run::run(check, stop), "init-evaluate", "cannot evaluate")?;
     options_on(&listed)?;
     say(&format!("2/3 Building the system on the volume ({} free)", size(start.free)));
     let build = nix.command(program, &nix.build_args(), path);
