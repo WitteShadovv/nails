@@ -53,6 +53,12 @@ def script() -> str:
     return str(found[0])
 
 
+def default_signals() -> None:
+    """A terminal's shell starts so; a trap cannot undo an ignore it inherits."""
+    for number in (signal.SIGINT, signal.SIGHUP, signal.SIGQUIT):
+        signal.signal(number, signal.SIG_DFL)
+
+
 class DailyLine(unittest.TestCase):
     def setUp(self) -> None:
         self.dir = Path(tempfile.mkdtemp())
@@ -83,6 +89,7 @@ class DailyLine(unittest.TestCase):
             stderr=subprocess.STDOUT,
             text=True,
             start_new_session=True,
+            preexec_fn=default_signals,
         )
 
     def start_waiting(self, shell: str) -> "subprocess.Popen[str]":
