@@ -154,7 +154,9 @@ pub(super) const ROWS: &[ResidueClass] = &[
         ),
         mitigation: "Activation refuses while a link is staged on the decoy or in the upper: install or cancel the decoy's pending update before activating, and delete a link a session staged with `nails discard`.",
         doc_anchor: "decoy-requirements.md#pending-offline-updates",
-        e2e: E2e::Test("preflight-checks"),
+        e2e: E2e::None(
+            "the soft-reboot VM test `preflight-checks` went with the soft-reboot engine; no kexec cell asserts this row yet",
+        ),
         residual: false,
         conclusion: None,
     },

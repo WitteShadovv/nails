@@ -320,7 +320,7 @@ check: fmt-check lint line-count fuzz-targets fuzz-check quick-lints tooling-tes
 # that CI's flake checks lint (88 columns), mypy over the ci/ package and the
 # VM helper packages, and actionlint and zizmor over .github/. Seconds warm.
 quick-lints: lock-check orphan-modules
-    ruff check ci nix/e2e-tests/lib nix/e2e-tests/py nix/kexec-tests/py nix/distro-tests/py
+    ruff check ci nix/e2e-tests/py nix/kexec-tests/py
     mypy ci
     MYPYPATH=nix/e2e-tests/py mypy nix/e2e-tests/py/nails_e2e nix/e2e-tests/py/tests
     MYPYPATH=nix/e2e-tests/py:nix/kexec-tests/py mypy nix/kexec-tests/py/nails_kexec nix/kexec-tests/py/tests
@@ -328,12 +328,11 @@ quick-lints: lock-check orphan-modules
     zizmor --offline --no-progress --color never .github
 
 # The Python tooling tests that CI's lint-misc job runs: the scripts/ and ci/
-# unit tests and the E2E sync lint. Some read the Rust tree (lint policy,
-# manifests, module tree), so a Rust change can fail them. Seconds.
+# unit tests. Some read the Rust tree (lint policy, manifests, module tree), so
+# a Rust change can fail them. Seconds.
 tooling-test:
     python3 -m unittest discover -s scripts/tests
     python3 -m unittest discover -s ci/tests -t .
-    python3 -m ci.e2e_sync_lint
 
 # The commands of the ci.yml jobs lint, rust, shuffle and side-tests, for
 # reproducing them locally, with three shuffle seeds where CI runs twenty. Left
@@ -401,26 +400,12 @@ nix-lint:
         statix check "$file"
     done
 
-# --- End-to-end ---
+# --- VM tests ---
 
-# Build one E2E target: a leaf test or a group (defaults to the CI group).
-e2e target="ci":
-    ./scripts/run-e2e-tests.sh run {{ target }}
-
-# Run E2E tests locally with bounded parallelism: evaluate 4 tests per nix eval
-# process (caps evaluation memory), then build by derivation with as many VMs
-# as the host's RAM allows (3 on a 15 GiB host). Failed logs go to ./e2e-logs.
-e2e-local target="all" jobs="auto":
-    ./scripts/run-e2e-tests.sh run --jobs {{ jobs }} --eval-batch 4 --log-dir e2e-logs --durations-out e2e-logs/durations.jsonl {{ target }}
-
-# Flag fixed sleeps, console-regex waits, /tmp captures and unbounded
-# power-off waits in the E2E tests (CI's lint-misc runs the same check).
-e2e-sync-lint:
-    python3 -m ci.e2e_sync_lint
-
-# Open the interactive driver of one E2E leaf test.
-e2e-debug name:
-    ./scripts/run-e2e-tests.sh interactive {{ name }}
+# Build kexec harness cells (all, rotating, a group's with --group, or names),
+# as kexec.yml does. Needs KVM: run it where the VM tests run, not on a laptop.
+kexec-cells +cells="all":
+    python3 -m ci.kexec run {{ cells }}
 
 # --- Python ---
 
@@ -429,13 +414,6 @@ ci-python:
     python3 -m unittest discover -s ci/tests -t .
     ruff check ci
     mypy ci
-
-# The host-side disk-image forensics parsers and their unit tests (CI's
-# `e2e-disk-forensics` check). No VM, no root; runs against captured fixtures.
-e2e-disk-forensics:
-    python3 -m unittest discover -s nix/e2e-tests/lib/tests -t nix/e2e-tests/lib
-    ruff check nix/e2e-tests/lib
-    mypy nix/e2e-tests/lib/disk_forensics.py nix/e2e-tests/lib/tests/test_disk_forensics.py
 
 # --- Docs ---
 

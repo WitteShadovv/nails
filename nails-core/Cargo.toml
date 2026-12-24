@@ -34,7 +34,6 @@ path = "src/lib.rs"
 test-hooks = [
     "nails-base/test-hooks",
     "nails-platform/test-hooks",
-    "nails-session/test-hooks",
     "nails-forensics/test-hooks",
 ]
 # Exposes the in-crate test fixtures (`Config::test_default`, `TestWorld`) to
@@ -43,7 +42,6 @@ test-hooks = [
 test-support = [
     "nails-base/test-support",
     "nails-platform/test-support",
-    "nails-session/test-support",
     "nails-forensics/test-support",
 ]
 
@@ -65,8 +63,6 @@ nails-api = { path = "../nails-api" }
 nails-base = { path = "../nails-base" }
 # Host detection, the platform backends and the NixOS configuration layer.
 nails-platform = { path = "../nails-platform" }
-# The configuration-aware parts of the whole-root session.
-nails-session = { path = "../nails-session" }
 # Verification, the examiner's view and the residue catalog.
 nails-forensics = { path = "../nails-forensics" }
 # The whole-root session mechanics: the plan format, the mountinfo parser,

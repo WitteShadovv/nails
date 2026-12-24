@@ -29,5 +29,8 @@ pub use nails_sys::{cgroup, crash_store, mountinfo, noatime, nomount, proc, shel
 
 // Writing or copying a program a test then runs, shared with the test code of
 // the crates above. Test-only; never in a shipped binary.
+
+// Writing or copying a program a test then runs, shared with the test code of
+// the crates above. Test-only; never in a shipped binary.
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_support;

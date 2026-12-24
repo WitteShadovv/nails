@@ -4,6 +4,11 @@ The images the README shows, and how they are made. Both come from one run of
 an automated VM test. Captions and one box are added on top, as the table
 says.
 
+> **They show the soft-reboot engine, which is gone.** The
+> `media-readme-demo` test was deleted with the soft-reboot engine and the
+> rest of `nix/e2e-tests`. The sections below stay as the record of how these
+> files were made, until a kexec cell makes new ones for design A.
+
 | File | What it is | Made by |
 |---|---|---|
 | `demo.gif` | Five screenshots of one session in a NixOS test VM, cropped to the terminal, each with a caption added | the `media-readme-demo` VM test, then `ffmpeg` |

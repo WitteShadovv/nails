@@ -16,31 +16,6 @@ fn repo_root() -> PathBuf {
         .to_path_buf()
 }
 
-/// Every NixOS VM test `name` under `nix/e2e-tests/tests`.
-fn e2e_test_names() -> BTreeSet<String> {
-    let mut names = BTreeSet::new();
-    let mut stack = vec![repo_root().join("nix/e2e-tests/tests")];
-    while let Some(dir) = stack.pop() {
-        for entry in std::fs::read_dir(&dir).unwrap() {
-            let path = entry.unwrap().path();
-            if path.is_dir() {
-                stack.push(path);
-            } else if path.extension().is_some_and(|ext| ext == "nix") {
-                let text = std::fs::read_to_string(&path).unwrap();
-                if let Some(name) = text
-                    .lines()
-                    .map(str::trim)
-                    .find_map(|line| line.strip_prefix("name = \""))
-                    .and_then(|rest| rest.split('"').next())
-                {
-                    names.insert(name.to_string());
-                }
-            }
-        }
-    }
-    names
-}
-
 /// GitHub's heading anchor for a Markdown heading line.
 fn slug(heading: &str) -> String {
     heading
@@ -155,38 +130,21 @@ fn every_row_has_a_detector_or_is_a_declared_residual_channel() {
 }
 
 #[test]
-fn every_row_names_a_vm_test_that_exists_or_says_why_not() {
-    let names = e2e_test_names();
-    assert!(
-        names.contains("snapshot-diff"),
-        "the test-name scan found nothing"
-    );
+fn every_row_says_why_no_vm_test_asserts_it() {
+    // The soft-reboot VM tests under nix/e2e-tests/tests went with the
+    // soft-reboot engine, so no row can name one: each says why none asserts it.
+    assert!(!repo_root().join("nix/e2e-tests/tests").exists());
     for row in catalog() {
-        let named: &[&str] = match &row.e2e {
-            E2e::Test(name) => std::slice::from_ref(name),
-            E2e::Tests(several) => {
-                assert!(
-                    several.len() > 1,
-                    "{}: name one VM test as E2e::Test",
-                    row.id
-                );
-                several
-            }
-            E2e::None(reason) => {
-                assert!(
-                    !reason.trim().is_empty(),
-                    "{} has no VM test and no reason",
-                    row.id
-                );
-                &[]
-            }
-        };
-        for name in named {
-            assert!(
-                names.contains(*name),
-                "{} names VM test {name}, which does not exist under nix/e2e-tests/tests",
+        match &row.e2e {
+            E2e::None(reason) => assert!(
+                !reason.trim().is_empty(),
+                "{} has no VM test and no reason",
                 row.id
-            );
+            ),
+            E2e::Test(_) | E2e::Tests(_) => panic!(
+                "{} names a VM test, but nix/e2e-tests/tests is gone",
+                row.id
+            ),
         }
     }
 }
@@ -399,7 +357,7 @@ fn the_journal_socket_row_is_a_residual_channel_no_session_opens() {
         "decoy-requirements.md#what-the-decoy-journal-keeps"
     );
     assert!(
-        matches!(row.e2e, E2e::Test("decoy-journal-leak")),
+        matches!(row.e2e, E2e::None(reason) if reason.contains("decoy-journal-leak")),
         "{:?}",
         row.e2e
     );
