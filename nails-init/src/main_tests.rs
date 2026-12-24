@@ -29,11 +29,24 @@ fn sleep_waits() {
     assert!(start.elapsed() >= Duration::from_millis(20));
 }
 
+/// [`Real::device_fds`] in a process whose other tests open and close
+/// descriptors meanwhile. PID 1 has one thread, but here a descriptor can be
+/// closed between the listing and its `stat`, so that listing is taken again.
+fn device_fds() -> Vec<(bool, DevNum)> {
+    for _ in 0..1000 {
+        match REAL.device_fds() {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => std::thread::yield_now(),
+            listed => return listed.expect("listed"),
+        }
+    }
+    panic!("a descriptor vanished under each of 1000 listings");
+}
+
 #[test]
 fn the_device_descriptors_are_told_by_their_kind() {
     let null = File::open("/dev/null").expect("open");
     let stat = rustix::fs::fstat(&null).expect("stat");
-    let held = REAL.device_fds().expect("listed");
+    let held = device_fds();
     assert!(held.contains(&(false, DevNum::from_raw(stat.st_rdev))));
     // A block device's node opened by path alone, which needs no right to it.
     // A build sandbox has none.
@@ -45,7 +58,7 @@ fn the_device_descriptors_are_told_by_their_kind() {
     if let Some((path, rdev)) = block {
         let flags = OFlags::PATH | OFlags::CLOEXEC;
         let _held = rustix::fs::open(&path, flags, Perm::empty()).expect("open");
-        let held = REAL.device_fds().expect("listed");
+        let held = device_fds();
         assert!(held.contains(&(true, DevNum::from_raw(rdev))));
     }
 }
