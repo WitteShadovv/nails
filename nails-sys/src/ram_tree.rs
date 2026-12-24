@@ -118,7 +118,7 @@ impl RamTree {
         )?;
         Ok(Self {
             mount,
-            room: room(&crate::decoy::read_to_string(Path::new("/proc/meminfo"))?),
+            room: room(&crate::decoy::read_text(Path::new("/proc/meminfo"))?),
         })
     }
 
