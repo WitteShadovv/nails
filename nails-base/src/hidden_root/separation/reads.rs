@@ -69,7 +69,10 @@
 //! folders, where one leads into `/dev` as written but does not start with
 //! `/dev/` or holds a `..` (`//dev/sdb`), and where it gives `keyscript=`, a
 //! program Debian's initramfs hands the key field to, which reads it in its own
-//! way.
+//! way. Such a line is no finding all the same where nothing else in it is
+//! unread, it opens a device that is there and is not the hidden drive's, and
+//! what it hands the program names nothing of that drive
+//! ([`keyscript_names_nothing`]).
 
 use super::judge::reach;
 use super::known::{
@@ -188,6 +191,49 @@ pub(super) fn unplain(entry: &CrypttabEntry) -> Vec<Unplain> {
         why.push(Unplain::Keyscript);
     }
     why
+}
+
+/// Where Debian's cryptsetup package keeps its key scripts.
+const KEY_SCRIPTS: &[&str] = &["/lib/cryptsetup/scripts/", "/usr/lib/cryptsetup/scripts/"];
+
+/// Whether `keyscript=` is all that keeps the crypttab line `entry` from
+/// being plain (`why`), and what the line hands that program names nothing
+/// of the hidden drive, whose mappings are `names`: the program is one of the
+/// cryptsetup package's own, by its name or its path, and the key field is
+/// empty or one word that is none of those mappings. A key field with a `/`,
+/// a `:` or a `=` may name a path or a device (`passdev`), and
+/// `decrypt_derived` takes the name of a mapping.
+pub(super) fn keyscript_names_nothing(
+    entry: &CrypttabEntry,
+    why: &[Unplain],
+    names: &[&str],
+) -> bool {
+    let word = |text: &str| {
+        !text.is_empty()
+            && text != ".."
+            && text
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"_.-".contains(&b))
+    };
+    let own_script = |script: &str| {
+        let name = KEY_SCRIPTS
+            .iter()
+            .find_map(|dir| script.strip_prefix(dir))
+            .unwrap_or(script);
+        word(name)
+    };
+    let given = entry
+        .options
+        .iter()
+        .filter(|option| option_named(option, "keyscript").is_some())
+        .count();
+    why == [Unplain::Keyscript]
+        && given == 1
+        && entry.option_value("keyscript").is_some_and(own_script)
+        && entry
+            .key
+            .as_deref()
+            .is_none_or(|key| word(key) && !names.contains(&key))
 }
 
 /// The hidden drive, against which what a line reads is judged.

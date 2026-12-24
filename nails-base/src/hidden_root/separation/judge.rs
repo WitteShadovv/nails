@@ -12,7 +12,8 @@ use super::paths::{is_claimed, is_untold_device, names_a_file, opens_a_file, pro
 use super::placed::{Line, Named, place};
 use super::plain::source;
 use super::reads::{
-    HiddenDrive, Reads, drive_disks, fstab_numbers, fstab_reads, judge_reads, overwrite_why,
+    HiddenDrive, Reads, drive_disks, fstab_numbers, fstab_reads, judge_reads,
+    keyscript_names_nothing, overwrite_why,
 };
 use super::{
     CRYPTTAB, Claimed, DeviceMap, EntryFinding, EntryKind, Extra, FSTAB, FileHolder, Judgement,
@@ -832,8 +833,15 @@ fn crypttab_claims(
         found.extend(finding);
         found.extend(read);
         // A line that is not plain claims what NAILS reads in it, and is a
-        // finding of its own, its only one: what it opens cannot be told.
+        // finding of its own, its only one: what it opens cannot be told. A
+        // line for a device that is there and is not the hidden drive's is
+        // none, where only its `keyscript=` is not read and that names
+        // nothing of the drive.
         match scene.unplain_crypttab.get(&index) {
+            Some(unplain)
+                if found.is_empty()
+                    && source.is_some()
+                    && keyscript_names_nothing(entry, &unplain.why, entry_names) => {}
             Some(unplain) => entries.push(not_plain_finding(CRYPTTAB, unplain)),
             None => entries.append(&mut found),
         }

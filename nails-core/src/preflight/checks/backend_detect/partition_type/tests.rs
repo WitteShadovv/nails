@@ -1171,6 +1171,56 @@ fn a_root_in_ram_or_not_mounted_passes() {
     );
 }
 
+/// A NixOS decoy whose root is a tmpfs: the disk of its /nix is one it boots
+/// from, so a hidden root there is judged by its partition's type and one on
+/// another disk passes, where the check could not tell before. With no such
+/// mount it still cannot.
+#[test]
+fn a_decoy_root_in_ram_boots_from_the_disk_of_its_programs() {
+    let dev = tempfile::tempdir().unwrap();
+    let mounts = |system: &str| {
+        format!(
+            "1 0 0:30 / / rw,relatime - tmpfs tmpfs rw\n{system}\
+             40 1 254:9 / {ROOT} rw,relatime - ext4 /dev/mapper/data rw\n"
+        )
+    };
+    let nix = "2 1 254:0 / /nix rw,relatime - ext4 /dev/mapper/root rw\n";
+    let own_disk = Host::new("254:9", "ext4", "/dev/mapper/data")
+        .disk("sdb", "8:16")
+        .partition_at("sdb1", "8:17", "sdb", 1, 2048)
+        .luks("dm-9", "254:9", "data", &["sdb1"]);
+    own_disk.fs.mock_set_mount_table(&mounts(nix));
+    let result = check(&own_disk.fs, &dev);
+    assert_eq!(
+        result,
+        CheckResult::Pass(format!(
+            "The hidden root at {ROOT} is on no partition of a disk the decoy boots from \
+             (nvme0n1)."
+        ))
+    );
+    for system in ["", "2 1 0:31 / /nix rw,relatime - overlay overlay rw\n"] {
+        own_disk.fs.mock_set_mount_table(&mounts(system));
+        let result = check(&own_disk.fs, &dev);
+        assert!(
+            warning(&result).contains("decoy's root file system is on cannot be found"),
+            "{system}: {result:?}"
+        );
+    }
+    let same_disk = on_the_decoys_disk();
+    let on_root = check(&same_disk.fs, &dev);
+    same_disk.fs.mock_set_mount_table(&mounts(nix));
+    let in_ram = check(&same_disk.fs, &dev);
+    assert_eq!(
+        std::mem::discriminant(&in_ram),
+        std::mem::discriminant(&on_root),
+        "{in_ram:?} and {on_root:?}"
+    );
+    assert!(
+        !in_ram.message().contains("cannot be found") && !in_ram.is_pass(),
+        "{in_ram:?}"
+    );
+}
+
 #[test]
 fn what_the_check_cannot_follow_warns() {
     let dev = tempfile::tempdir().unwrap();

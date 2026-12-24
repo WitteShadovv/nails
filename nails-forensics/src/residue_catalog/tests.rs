@@ -197,11 +197,19 @@ fn preflight_probes_name_checks_the_entry_runs() {
     let kept = kept_checks();
     for row in catalog() {
         match row.preflight {
-            Probe::Check(name) => assert!(
-                kept.contains(name),
-                "{} names pre-flight check {name}, which the entry does not run",
-                row.id
-            ),
+            Probe::Check(name) => {
+                assert!(
+                    kept.contains(name),
+                    "{} names pre-flight check {name}, which the entry does not run",
+                    row.id
+                );
+                // The one check the entry runs on NixOS alone.
+                assert!(
+                    name != "suspicious-nails-reference" || row.platforms == Platforms::NIXOS,
+                    "{} says {name} covers more than NixOS",
+                    row.id
+                );
+            }
             Probe::Paths { .. } => assert!(
                 kept.contains("residue-catalog"),
                 "{} has a pre-flight path probe, which the entry does not run",
