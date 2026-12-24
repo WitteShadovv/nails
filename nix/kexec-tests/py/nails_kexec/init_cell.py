@@ -526,6 +526,12 @@ def session(
         seen = identity(machine.succeed(IDENTITY))
         log(f"{bitmaps.MARK}: init: the session on the network: {seen}")
         failures += identity_wrong(decoy, seen)
+        # Unjudged, for whoever reads a failure.
+        state = machine.succeed(
+            "systemctl --failed --no-legend --plain; "
+            "stat -c '%a %U %n' /var /var/lib{,/*,/systemd/*} 2>&1 || true"
+        )
+        log(f"{bitmaps.MARK}: init: failed units, and the state folders: {state!r}")
         failures += rows(machine, init)
         machine.succeed(
             "dd if=/dev/urandom of=/root/liveness bs=1M count=200 conv=fsync "
