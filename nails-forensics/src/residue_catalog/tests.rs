@@ -136,11 +136,23 @@ fn every_row_says_why_no_vm_test_asserts_it() {
     assert!(!repo_root().join("nix/e2e-tests/tests").exists());
     for row in catalog() {
         match &row.e2e {
-            E2e::None(reason) => assert!(
-                !reason.trim().is_empty(),
-                "{} has no VM test and no reason",
-                row.id
-            ),
+            E2e::None(reason) => {
+                assert!(
+                    !reason.trim().is_empty(),
+                    "{} has no VM test and no reason",
+                    row.id
+                );
+                // A reason may name a deleted suite only to say it went.
+                let names_a_suite = ["nix/distro-tests", "nix/e2e-tests", "admission gate"]
+                    .iter()
+                    .any(|suite| reason.contains(suite))
+                    || reason.starts_with("asserted");
+                assert!(
+                    !names_a_suite || reason.contains("went with the soft-reboot engine"),
+                    "{} claims a test that went with the soft-reboot engine: {reason}",
+                    row.id
+                );
+            }
             E2e::Test(_) | E2e::Tests(_) => panic!(
                 "{} names a VM test, but nix/e2e-tests/tests is gone",
                 row.id

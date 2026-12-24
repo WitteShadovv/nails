@@ -1,0 +1,3 @@
+/dev/vda2 / ext4 defaults 0 1
+/dev/vda3 /home/u\377 ext4 defaults 0 2
+/dev/vdb1 /srv/x ext4 noauto 0 0

@@ -83,6 +83,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "fstab"
+path = "fuzz_targets/fstab.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "crypttab"
 path = "fuzz_targets/crypttab.rs"
 test = false

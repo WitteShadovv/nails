@@ -9,9 +9,12 @@
     "upstreamUntil": null,
     "prepare": "nix-vm-test",
     "source": {
-      "kind": "nix-vm-test",
-      "distro": "debian",
-      "image": "13"
+      "kind": "upstream",
+      "family": "debian",
+      "release": "13",
+      "url": "https://cloud.debian.org/images/cloud/trixie/daily/20260927-2614/debian-13-generic-amd64-daily-20260927-2614.qcow2",
+      "name": "debian-13-generic-amd64-daily-20260927-2614.qcow2",
+      "sha256": "sha256-Dra0ub+Eo0zvB/QwY7TcpFlz7MhnEbMOCiG69nr3Qxc="
     }
   },
   "ubuntu-24.04": {
@@ -24,9 +27,12 @@
     "upstreamUntil": null,
     "prepare": "nix-vm-test",
     "source": {
-      "kind": "nix-vm-test",
-      "distro": "ubuntu",
-      "image": "24_04"
+      "kind": "upstream",
+      "family": "ubuntu",
+      "release": "24.04",
+      "url": "https://cloud-images.ubuntu.com/releases/noble/release-20260926/ubuntu-24.04-server-cloudimg-amd64.img",
+      "name": "ubuntu-24.04-server-cloudimg-amd64.img",
+      "sha256": "sha256-aoHDdWTbmx7oThQZImJeHXxbOJuZuzxXLgJDYH1btNI="
     },
     "knownFailedUnits": {
       "hiddenSession": {},
@@ -44,9 +50,12 @@
     "upstreamUntil": null,
     "prepare": "nix-vm-test",
     "source": {
-      "kind": "nix-vm-test",
-      "distro": "ubuntu",
-      "image": "26_04"
+      "kind": "upstream",
+      "family": "ubuntu",
+      "release": "26.04",
+      "url": "https://cloud-images.ubuntu.com/releases/resolute/release-20260918/ubuntu-26.04-server-cloudimg-amd64v3.img",
+      "name": "ubuntu-26.04-server-cloudimg-amd64v3.img",
+      "sha256": "sha256-xBe3p4bw7UzzMJPI89J4tY2s+dREBDk3GjYRJrglyK0="
     },
     "knownFailedUnits": {
       "hiddenSession": {

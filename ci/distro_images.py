@@ -21,7 +21,10 @@ from a networked host (or the scheduled lane) and committed as a one-line diff.
 A ``nix-vm-test`` entry is a dated upstream URL as well: nix-vm-test pins it in
 its own ``<distro>/images.json``, at the revision ``flake.lock`` locks, and the
 upstream mirror can prune it like any other build. The link check reads that
-list and probes the URL; a newer nix-vm-test lock is what repins such an entry.
+list and probes the URL. The flake no longer takes nix-vm-test as an input, so
+no entry is of this kind now: the Debian and Ubuntu images it pinned are
+``upstream`` entries with the URLs and hashes of its last locked revision, and
+the kind is read only for a table that brings the input back.
 
 A ``mirror`` entry is an image the project builds itself and publishes to the
 assets repository that ``nix/distro-tests/mirrors.nix`` names (the archinstall
