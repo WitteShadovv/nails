@@ -108,9 +108,12 @@ let
   # there, from the same release as the decoy's.
   volume =
     desktop:
+    let
+      system = if desktop == null then pkgs else pkgsStable;
+    in
     (import ../kexec-tests {
-      pkgs = pkgsStable;
-      nixpkgs = pkgsStable.path;
+      pkgs = system;
+      nixpkgs = system.path;
       init = nails-init;
       kexec = parts.engine;
       inherit desktop;

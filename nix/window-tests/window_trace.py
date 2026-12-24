@@ -377,6 +377,8 @@ class Trace:
     fatrace: str = "fatrace -t -t -f '+WD<>' -o"
     user: str = "testuser"
     work: str = "/run/window-trace"
+    #: The report's file: a cell with two traces names one of them itself.
+    kept: str = "window-trace.json"
     report: dict[str, Any] = field(default_factory=dict)
     session_env: dict[str, str] = field(default_factory=dict)
     as_user: str = ""
@@ -393,10 +395,10 @@ class Trace:
         places = []
         out_dir = getattr(self.machine, "out_dir", None)
         if out_dir:
-            places.append(os.path.join(str(out_dir), "window-trace.json"))
+            places.append(os.path.join(str(out_dir), self.kept))
         gate_out = os.environ.get("NAILS_GATE_OUT")
         if gate_out:
-            places.append(os.path.join(gate_out, "window-trace.json"))
+            places.append(os.path.join(gate_out, self.kept))
         for place in places:
             with open(place, "w") as fh:
                 json.dump(self.report, fh, indent=2, sort_keys=True)
