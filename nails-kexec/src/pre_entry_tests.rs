@@ -810,7 +810,7 @@ fn check_at_runs_every_check_over_the_system_it_reads() {
             "watch-mark"
         ]
     );
-    assert_eq!(ids(&marks_at(&places, TARGET).unwrap()), ["watch-mark"]);
+    assert_eq!(ids(&marks_at(&places, TARGET).unwrap()), ["watch-mark", "mount-elsewhere"]);
 }
 
 #[test]

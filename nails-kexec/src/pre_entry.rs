@@ -60,7 +60,8 @@
 //! - `mount-elsewhere`: run in a mount namespace of its own (the daily
 //!   line of docs/kexec-preview.md), the volume is also mounted in the
 //!   system's first namespace, as a desktop's automount does. This
-//!   namespace's own mount table does not show that mount.
+//!   namespace's own mount table does not show that mount. `activate` asks
+//!   once more after the question, right before the close.
 //!
 //! What these checks do not see: a logger in a network namespace of its
 //! own (the sockets are read from this one's), a daemon that closes its
@@ -1042,13 +1043,17 @@ pub fn target(root: &Path, dev: DevNum) -> Result<Target, Refusal> {
     Ok(Target { dev, root_ino: fd.st_ino })
 }
 
-/// The marks on the volume `target`, read now under `places`.
+/// What can come up while the operator reads the question: the marks on the
+/// volume `target` and its mount in the first namespace, read now under
+/// `places`.
 pub fn marks_at(places: &Places, target: Target) -> Result<Vec<Refusal>, Refusal> {
     let processes = processes(&places.proc, &Inputs::default())?;
-    Ok(judge_marks(&processes, target))
+    let mut refused = judge_marks(&processes, target);
+    refused.extend(elsewhere(&places.proc, target.dev)?);
+    Ok(refused)
 }
 
-/// The marks on the volume `target`, read now.
+/// [`marks_at`] of this system.
 pub fn marks(target: Target) -> Result<Vec<Refusal>, Refusal> {
     marks_at(&Places::real(), target)
 }
