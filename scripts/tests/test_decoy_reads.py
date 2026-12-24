@@ -101,7 +101,7 @@ PLAIN: dict[str, tuple[int, str]] = {
     "nails-kexec/src/endings.rs": (4, KERNEL),
     "nails-kexec/src/entry.rs": (7, KERNEL),
     "nails-kexec/src/firmware.rs": (4, KERNEL),
-    "nails-kexec/src/guard.rs": (1, KERNEL),
+    "nails-kexec/src/guard.rs": (2, KERNEL),
     "nails-kexec/src/handover.rs": (2, KERNEL),
     "nails-kexec/src/holders.rs": (5, "/proc, whose links are read and not followed"),
     "nails-kexec/src/identity.rs": (

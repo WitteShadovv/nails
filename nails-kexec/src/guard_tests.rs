@@ -388,6 +388,57 @@ fn a_guard_that_writes_another_byte_or_cannot_start_is_refused() {
     );
 }
 
+/// A guard that could not take Ctrl+Alt+Del from systemd is refused with
+/// nothing loaded, and the refusal names the keys.
+#[test]
+fn a_guard_that_could_not_take_the_keys_is_refused_and_says_why() {
+    let (started, _) = started(&format!("printf '{}'", char::from(NO_KEYS)), REPORT_WITHIN);
+    let error = started.expect_err("no keys").to_string();
+    assert!(error.contains("Ctrl+Alt+Del") && error.contains("cad_pid"), "{error}");
+    assert_eq!(report_of(&Ok(())), READY);
+    assert_eq!(report_of(&Err(io::Error::other("read-only"))), NO_KEYS);
+}
+
+/// The kernel is told to send Ctrl+Alt+Del to the guard. A file that is
+/// not there is not made, and one that takes no write is an error: the
+/// guard then reports no [`READY`].
+#[test]
+fn the_guard_takes_ctrl_alt_del_from_pid_1() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let file = dir.path().join("cad_pid");
+    std::fs::write(&file, "1\n").expect("the kernel's file");
+    take_keys(&file, 4242).expect("taken");
+    assert!(std::fs::read_to_string(&file).expect("read").starts_with("4242"));
+    take_keys(&dir.path().join("none"), 4242).expect_err("no such file");
+    assert_eq!(std::fs::read_dir(dir.path()).expect("listed").count(), 1, "nothing was made");
+    take_keys(dir.path(), 4242).expect_err("a directory takes no write");
+}
+
+/// The keys go back to PID 1 only when the guard stops with no kernel
+/// loaded, where this system runs on, and only while the kernel still names
+/// this guard. A guard that leaves for the shutdown keeps them, or a press
+/// late in the shutdown would reach systemd again, and so does one that
+/// powers off. The guard of a later entry that holds them by now keeps them.
+#[test]
+fn the_keys_go_back_only_when_the_guard_stops_with_nothing_loaded() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let file = dir.path().join("cad_pid");
+    for (end, named, left) in [
+        (End::Left, "4242\n", "4242\n"),
+        (End::PowerOff, "4242\n", "4242\n"),
+        (End::Clean, "4243\n", "4243\n"),
+        (End::Clean, "14242\n", "14242\n"),
+        (End::Clean, "4242\n", "1"),
+    ] {
+        std::fs::write(&file, named).expect("the kernel's file");
+        give_back(end, &file, 4242);
+        assert_eq!(std::fs::read_to_string(&file).expect("read"), left, "{end:?} {named:?}");
+    }
+    // A file that does not read is let go: the stop goes on.
+    give_back(End::Clean, &dir.path().join("none"), 4242);
+    assert_eq!(std::fs::read_dir(dir.path()).expect("listed").count(), 1, "nothing was made");
+}
+
 /// Wait until `guard` is in the state `what` names, without taking that
 /// state from it.
 fn wait_until(guard: &Child, what: WaitIdOptions) {
@@ -469,7 +520,7 @@ fn out_is_null() {
 fn child_reports_in() {
     if is_child() {
         setpgid(None, None).expect("a group of its own");
-        report_in().expect("reported");
+        report_in(READY).expect("reported");
         out_is_null();
     }
 }
@@ -478,7 +529,7 @@ fn child_reports_in() {
 #[ignore = "the_report_comes_only_from_a_group_of_its_own_and_ends_the_pipe runs it in a child"]
 fn child_does_not_report_in() {
     if is_child() {
-        report_in().expect_err("in the test program's group");
+        report_in(READY).expect_err("in the test program's group");
         out_is_null();
     }
 }
