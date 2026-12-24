@@ -1,9 +1,8 @@
 // SPDX-FileCopyrightText: 2025-2026 WitteShadovv
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! The names of the hidden session's own units, which nails-session writes
-//! and nails-forensics looks for: here, below both, so verification can find
-//! them without linking the session code.
+//! The names of the hidden session's own units in the releases that entered
+//! with a soft-reboot. No code writes them now; `nails verify` looks for them.
 
 /// The watcher's unit name.
 pub const WATCH_UNIT: &str = "overlay-runtime-monitor.service";

@@ -76,9 +76,9 @@ macro_rules! unit_test_mode {
 ///
 /// In the unit tests of a NAILS library crate ([`in_unit_tests`]) the answer is
 /// always true. In any other build that carries the `test-hooks` feature
-/// (integration tests and the packaged `nails-e2e` binary) it is true only when
+/// (the integration tests) it is true only when
 /// `NAILS_TEST_RUNTIME` was set in the
-/// installed startup snapshot, so the E2E harness can still drive real
+/// installed startup snapshot, so a test can still drive real
 /// operations by leaving that variable unset. It is read through the installed
 /// snapshot because this switch sits below every handler, at dozens of call
 /// sites with no handler state in hand.

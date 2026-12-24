@@ -223,8 +223,7 @@ in
   # the reboot/systemctl path overrides, the unsafe-ops opt-in, the
   # build-directory heuristic or the backdoor exemption), which compile only
   # under the non-default `test-hooks` feature; the release build never
-  # enables it (the `nails-e2e` package carries the hooks on purpose and is
-  # not checked here).
+  # enables it.
   #
   # The engine carries the window's launcher and root helper (the `gui`
   # feature), since the archive carries the window: both are commands of it,
