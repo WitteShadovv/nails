@@ -1639,11 +1639,14 @@ def take_images(vm: VM, qmp: Qmp, images: Path, whole: bool) -> Qmp:
     opened the volume and closed it again but entered no session
     (``control``); then boot it once more with the volume open, for the
     session whose end :func:`cell` keeps as ``after``. The decoy's periodic
-    jobs stay off for good, so that none falls into one of the boots alone."""
+    jobs stay off for good, so that none falls into one of the boots alone.
+    So does cloud-init, whose work is done: at every boot it writes that
+    boot's own timings into its status file."""
     units = " ".join(f"{job}.timer {job}.service" for job in PERIODIC)
     vm.must(f"touch {MNT}/etc/cell-images; {CLOSE}")
     vm.must(CANARY)
-    vm.must(f"systemctl mask --quiet {units}; sync")
+    vm.must(f"systemctl mask --quiet {units}")
+    vm.must("touch /etc/cloud/cloud-init.disabled; sync")
     settled(vm)
     power_off(vm, qmp)
     keep_image(vm, images, "before", whole)
