@@ -318,6 +318,16 @@ mod kernel_tests {
     use super::*;
     use nails_core::test_support::Rerun;
 
+    /// Detaches the mount at its path when dropped, so the temporary
+    /// directory beneath can be removed even after a failed assertion.
+    struct Detach(PathBuf);
+
+    impl Drop for Detach {
+        fn drop(&mut self) {
+            let _ = nix::mount::umount2(&self.0, nix::mount::MntFlags::MNT_DETACH);
+        }
+    }
+
     /// Red team 12-23: the claim says "or leaving the mount". A directory of
     /// the decoy bound onto a directory of the volume stands for any mount
     /// below the top: every write of `Top` must refuse and reach nothing.
@@ -336,6 +346,7 @@ mod kernel_tests {
                     None::<&str>,
                 )
                 .expect("bind the decoy's directory onto the volume's etc");
+                let _mounted = Detach(root.join("etc"));
                 assert!(top.dir("etc/nails").is_err(), "a directory was made across the mount");
                 assert!(top.write("etc", "f", b"x", 0o644).is_err(), "a file was written");
                 assert!(top.touch("etc", "NIXOS").is_err(), "a file was touched");
