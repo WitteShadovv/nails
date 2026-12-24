@@ -1,0 +1,71 @@
+// SPDX-FileCopyrightText: 2025-2026 WitteShadovv
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+use super::*;
+
+#[test]
+fn a_file_with_two_names_is_counted_once_and_one_that_is_gone_not_at_all() {
+    let dir = tempfile::tempdir().expect("a directory");
+    std::fs::write(dir.path().join("a"), vec![7_u8; 1 << 20]).expect("write");
+    let one = needed(dir.path(), b"a\0").expect("read");
+    assert!(one >= 1 << 20, "{one}");
+    std::fs::hard_link(dir.path().join("a"), dir.path().join("b")).expect("link");
+    assert_eq!(needed(dir.path(), b"a\0b\0gone\0").expect("read"), one);
+    std::fs::write(dir.path().join("c"), vec![7_u8; 1 << 20]).expect("write");
+    assert!(needed(dir.path(), b"a\0b\0c\0").expect("read") >= one + (1 << 20));
+}
+
+#[test]
+fn a_volume_too_small_for_the_copy_is_refused_with_both_sizes() {
+    let space = |free| Space { free, total: 100_000_000_000 };
+    let need = 10_000_000_000;
+    let least = need + need / 20 + SPARE;
+    assert_eq!(enough(need, space(least)), Ok(()));
+    let refusal = enough(need, space(least - 1)).expect_err("too small");
+    assert_eq!(refusal.id, "init-space");
+    assert!(refusal.text.contains("10.7 GB"), "{}", refusal.text);
+    assert!(refusal.text.contains("nothing was copied"), "{}", refusal.text);
+}
+
+#[test]
+fn only_yes_accepts_a_visible_header_and_the_question_says_what_it_shows() {
+    let said = std::cell::RefCell::new(String::new());
+    let ask = |answer: &str| {
+        let answer = answer.to_string();
+        said.borrow_mut().clear();
+        let say = |line: &str| said.borrow_mut().push_str(line);
+        header_question(Some("LUKS"), true, say, || Ok(answer)).map_err(|refusal| refusal.id)
+    };
+    assert_eq!(ask("yes\n"), Ok(true));
+    let shown = said.borrow().clone();
+    assert!(shown.contains("sees that an encrypted volume is there"), "{shown}");
+    assert!(shown.contains("LUKS") && shown.contains(ACCEPT), "{shown}");
+    for answer in ["", "\n", "y\n", "no\n", "YES\n"] {
+        assert_eq!(ask(answer), Err("visible-header"), "{answer:?}");
+    }
+    let gone = header_question(Some("LUKS"), true, |_| {}, || Err(io::Error::other("gone")));
+    assert_eq!(gone.map_err(|refusal| refusal.id), Err("visible-header"));
+}
+
+#[test]
+fn nobody_is_asked_without_a_header_or_a_terminal() {
+    let none = header_question(None, true, |_| panic!("said"), || panic!("asked"));
+    assert_eq!(none, Ok(false));
+    // The cells and the window's helper: told, not asked, nothing accepted.
+    let piped = header_question(Some("LUKS"), false, |_| {}, || panic!("asked"));
+    assert_eq!(piped, Ok(false));
+}
+
+#[test]
+fn the_accepted_header_is_one_line_of_the_copys_settings() {
+    let volume = tempfile::tempdir().expect("a directory");
+    let file = volume.path().join(SETTINGS);
+    accept_header(volume.path()).expect("added");
+    accept_header(volume.path()).expect("there already");
+    assert_eq!(std::fs::read_to_string(&file).expect("read"), format!("{ACCEPT}\n"));
+    std::fs::write(&file, "network tor").expect("write");
+    accept_header(volume.path()).expect("added");
+    let text = std::fs::read_to_string(&file).expect("read");
+    assert_eq!(text, format!("network tor\n{ACCEPT}\n"));
+    crate::settings::read(&text).expect("settings this program reads");
+}

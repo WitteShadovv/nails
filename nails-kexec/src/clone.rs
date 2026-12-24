@@ -14,6 +14,12 @@
 //!    system place, or by a line of its fstab), a swap on a disk (the `swap` check `activate`
 //!    makes: the password must not be paged out), an automount point
 //!    anywhere the copy would read;
+//!    a system whose kernels a copy could not start, a volume without the room
+//!    ([`ahead`]); then the questions, also before anything is copied: whether
+//!    the volume's visible header is accepted, and the copy's new password,
+//!    twice and refused when it opens an account of the decoy. It stays in one
+//!    fixed buffer in this program's locked, undumpable memory until step 4
+//!    sets it, and is wiped on every way out, a signal's too;
 //! 2. the copy: a walk lists every entry ([`walk`]: no automount point is
 //!    entered, another file system is not); then a package manager at work
 //!    (a lock of dpkg's, rpm's or snapd's held, asked of the kernel;
@@ -39,9 +45,8 @@
 //!    lock and login screens, written only inside the copy;
 //! 4. the passwords: every hash of the copy's shadow and gshadow files and
 //!    their backups is removed and `security/opasswd` emptied (the decoy's
-//!    passwords never open the hidden system), and one new password, asked
-//!    twice into one fixed buffer and refused when it opens an account of the
-//!    decoy, is set for root and every normal account
+//!    passwords never open the hidden system), and the new password is set
+//!    for root and every normal account
 //!    with `chpasswd -c <the copy's ENCRYPT_METHOD> --root` (no PAM, so no
 //!    audit record);
 //! 5. this program and `nails-init` into the volume, and `nails-init` as the
@@ -539,7 +544,13 @@ pub(crate) fn clean(program: &str) -> Command {
 /// writing tar into `into`, piped, both without access times. The reading
 /// side may end with 1 (a file changed while it was read, which a running
 /// system does), the writing side only with 0.
-fn copy(tar: &str, list: &[u8], from: &Path, into: &Path) -> io::Result<()> {
+fn copy(
+    tar: &str,
+    list: &[u8],
+    from: &Path,
+    into: &Path,
+    cancel: &crate::Cancel,
+) -> io::Result<()> {
     let mut read = clean(tar);
     read.args(create_args()).current_dir(from).stdout(Stdio::piped()).stdin(Stdio::piped());
     spawn_without_access_times(&mut read);
@@ -550,11 +561,30 @@ fn copy(tar: &str, list: &[u8], from: &Path, into: &Path) -> io::Result<()> {
     write.args(extract_args(into)).stdin(Stdio::from(pipe));
     spawn_without_access_times(&mut write);
     let mut writer = write.spawn()?;
-    let fed = names.write_all(list);
-    drop(names);
-    let stored = writer.wait()?;
-    let read = reader.wait()?;
-    fed?;
+    // The list is longer than a pipe holds, so it is fed beside the wait,
+    // which a signal ends: both tars are killed, and the feed with them.
+    let (stored, read, fed) = std::thread::scope(|scope| {
+        let feed = scope.spawn(move || names.write_all(list));
+        let stored = loop {
+            if cancel.is_set() {
+                for child in [&mut writer, &mut reader] {
+                    match child.kill() {
+                        Ok(()) | Err(_) => {}
+                    }
+                }
+            }
+            match writer.try_wait() {
+                Ok(None) => std::thread::sleep(std::time::Duration::from_millis(100)),
+                Ok(Some(status)) => break Ok(status),
+                Err(e) => break Err(e),
+            }
+        };
+        let read = reader.wait();
+        let fed = feed.join().map_err(|_| io::Error::other("the list was not given to tar"));
+        (stored, read, fed)
+    });
+    let (stored, read) = (stored?, read?);
+    fed??;
     let fine = read.code().is_some_and(|code| code <= 1) && stored.success();
     if fine { Ok(()) } else { Err(io::Error::other(format!("tar ended with {read} and {stored}"))) }
 }
@@ -796,30 +826,60 @@ fn init_by(
     let plan = plan(&list("/")?, &list("/var")?, &list("/var/lib")?, with);
     let release = rustix::system::uname().release().to_string_lossy().into_owned();
     check_source(Path::new("/"), &release, &plan)?;
-    // Read before the copy: a hash that cannot be compared with refuses now.
+    // Whatever can be known or asked is, before anything is copied: a copy
+    // takes many minutes, and one that fails needs a new file system.
+    ahead::lockdown()?;
     let shadow = password::read_shadow(Path::new("/etc/shadow")).map_err(for_clone)?;
     password::comparable(&shadow).map_err(for_clone)?;
-    say(
-        "copying this system onto the volume: this can take many minutes, and nothing is shown until it is done; then it asks for the copy's new password",
-    );
-    let list = walk(Path::new("/"), &plan).map_err(refused("clone-source"))?;
+    say("looking at what to copy");
+    let found = walk(Path::new("/"), &plan).map_err(refused("clone-source"))?;
     // After the walk, which refuses an automount point the copy would read;
     // the busy check looks at its own paths' directories the same way.
     check_idle(Path::new("/"))?;
-    copy(tar, &list, Path::new("/"), &root).map_err(refused("clone-copy"))?;
+    let need = ahead::fits(&root, &found)?;
+    let kind = ahead::header_of(volume.dev)?;
+    let person = io::IsTerminal::is_terminal(&io::stdin());
+    let accept = ahead::header_question(kind, person, say, crate::activate::answer)?;
+    // From here on a password is held, in the memory locked above: a signal
+    // ends the run through its own way out, which wipes it.
+    let cancel = crate::Cancel::install_for_a_secret()
+        .map_err(|e| Refusal::new("signals", format!("cannot handle signals: {e}")))?;
+    let password = new_password(&shadow, ask)?;
+    stopped(&cancel, "nothing was copied")?;
+    say(&format!(
+        "copying this system onto the volume, about {}: this can take many minutes",
+        crate::init_nixos::size(need)
+    ));
+    // Looked at again: the questions may have waited for long.
+    let list = walk(Path::new("/"), &plan).map_err(refused("clone-source"))?;
+    check_idle(Path::new("/"))?;
+    let copied = ahead::with_progress(&root, crate::init_nixos::EVERY, || {
+        copy(tar, &list, Path::new("/"), &root, &cancel)
+    });
+    stopped(&cancel, PARTIAL)?;
+    copied.map_err(refused("clone-copy"))?;
     let read = |path: &str| std::fs::read_to_string(root.join(path)).map_err(refused("clone-copy"));
     let accounts = accounts(&read("etc/passwd")?);
     homes(tar, &root, &accounts).map_err(refused("clone-copy"))?;
     crate::marker::apply(&root, crate::marker::DCONF).map_err(refused("clone-copy"))?;
-    lock_and_set(&root, &accounts, CHPASSWD, &shadow, ask)?;
+    lock_and_set(&root, &accounts, CHPASSWD, &password)?;
+    drop(password);
+    stopped(&cancel, PARTIAL)?;
+    if accept {
+        ahead::accept_header(&root).map_err(refused("clone-copy"))?;
+    }
     install(&root, origin, &init)?;
     same_usr_time(Path::new("/usr"), &root.join("usr")).map_err(refused("clone-copy"))?;
     crate::selinux::relabel(&root)?;
     check(&root, &init)?;
     say("done: the volume holds a copy of this system");
-    crate::terminal::say(crate::terminal::terminal!(
-        "next: a volume with a LUKS header on the disk needs the line accept-visible-header in etc/nails/kexec.conf on it; then run `check`"
-    ));
+    if kind.is_some() && !accept {
+        crate::terminal::say(crate::terminal::terminal!(
+            "next: add the line accept-visible-header to etc/nails/kexec.conf on the volume, if you accept its visible header; then run `check`"
+        ));
+    } else {
+        say("next: run `check`");
+    }
     Ok(())
 }
 
@@ -843,35 +903,55 @@ fn check_empty(root: &Path) -> Result<(), Refusal> {
 /// hash in the second field.
 pub const HASH_FILES: [&str; 4] = ["etc/shadow", "etc/shadow-", "etc/gshadow", "etc/gshadow-"];
 
-/// Remove every hash from the copy's shadow and gshadow files and their
-/// backups, empty `security/opasswd` (old hashes), then ask for the new
-/// password, refuse one that opens an account of the decoy's `shadow`, and
-/// set it.
-fn lock_and_set(
-    root: &Path,
-    accounts: &[(String, u32, u32, String)],
-    chpasswd: &str,
+/// What a stopped copy leaves, and the way on.
+const PARTIAL: &str =
+    "the copy is not complete: make a new file system on the volume, then run this again";
+
+/// Refuse once a signal came, saying what the run `left`.
+fn stopped(cancel: &crate::Cancel, left: &str) -> Result<(), Refusal> {
+    if cancel.is_set() {
+        return Err(Refusal::new("cancelled", format!("stopped by a signal; {left}")));
+    }
+    Ok(())
+}
+
+/// Ask for the copy's new password until two answers agree and open no
+/// account of the decoy's `shadow`, [`password::TRIES`] times at most. It is
+/// asked before the copy, so a refused one costs nothing.
+fn new_password(
     shadow: &str,
     mut ask: impl FnMut(&str, &mut Clear) -> io::Result<()>,
-) -> Result<(), Refusal> {
-    strip_hashes(root).map_err(refused("clone-password"))?;
+) -> Result<Box<Clear>, Refusal> {
     let mut tries = 0;
-    let first = loop {
+    loop {
         // Boxed before a byte is read: the buffers stay where they are until
         // they are wiped.
         let mut first = Box::new(Clear::new());
         let mut again = Box::new(Clear::new());
-        ask("password for the copy's accounts: ", &mut first).map_err(refused("clone-password"))?;
+        ask("new password for the copy's accounts: ", &mut first)
+            .map_err(refused("clone-password"))?;
         ask("the same again: ", &mut again).map_err(refused("clone-password"))?;
         tries += 1;
         match answered(first.bytes(), again.bytes(), shadow) {
-            Ok(()) => break first,
+            Ok(()) => return Ok(first),
             Err(refusal) if tries < password::TRIES => say(&refusal.text),
             Err(refusal) => return Err(refusal),
         }
-    };
+    }
+}
+
+/// Remove every hash from the copy's shadow and gshadow files and their
+/// backups, empty `security/opasswd` (old hashes), then set `password` for
+/// `accounts`.
+fn lock_and_set(
+    root: &Path,
+    accounts: &[(String, u32, u32, String)],
+    chpasswd: &str,
+    password: &Clear,
+) -> Result<(), Refusal> {
+    strip_hashes(root).map_err(refused("clone-password"))?;
     let names: Vec<String> = accounts.iter().map(|account| account.0.clone()).collect();
-    set_passwords(chpasswd, root, &names, &first).map_err(refused("clone-password"))
+    set_passwords(chpasswd, root, &names, password).map_err(refused("clone-password"))
 }
 
 /// Remove every hash the copy at `root` holds (see [`lock_and_set`]).
@@ -1011,6 +1091,9 @@ mod busy;
 #[cfg(test)]
 use busy::{asked_again, check_idle_asking, check_idle_by, check_idle_in, way_in_by};
 pub use busy::{check_idle, lock_held, way_in};
+
+#[path = "clone_ahead.rs"]
+mod ahead;
 
 #[path = "clone_inroot.rs"]
 mod inroot;

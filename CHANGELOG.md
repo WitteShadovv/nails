@@ -44,6 +44,11 @@ of this changelog for that version becomes the release notes word for word, and
   `system-persistence`).
 - `media` lists the disks in words on a terminal, with the `unfence` line that opens each one. Piped,
   its lines are as before.
+- `init --clone` checks and asks everything before it copies: the new password, whether a kernel can
+  start the lockdown module, whether the copy fits, and, on a terminal, whether you accept a visible
+  LUKS or BitLocker header. It writes `accept-visible-header` only when you type `yes`. During the
+  copy it says every ten seconds how much is copied.
+- `activate --cancel` asks for a `yes` on a terminal before it powers off. `emergency` never asks.
 - The release carries the window. The archive holds `gui/`, a bundle with its own glibc loader and
   every library the window loads, so no library of the computer is loaded, NixOS included. Unpack
   it beside the engine on the hidden volume ([docs/gui.md](docs/gui.md#installing-the-window)), and

@@ -778,6 +778,12 @@ pub fn update_waiting(root: rustix::fd::BorrowedFd<'_>) -> Result<bool, Refusal>
 /// next start, whose end then powers off.
 pub const UPDATE_NOTE: &str = "An update is waiting. It installs during this start, then the computer turns off. Start again after that.";
 
+/// A line of standard input: the operator's answer, empty at its end.
+pub(crate) fn answer() -> io::Result<String> {
+    let mut answer = String::new();
+    io::stdin().read_line(&mut answer).map(|_| answer)
+}
+
 /// The question, a line of its own: the window's helper knows it by its text.
 pub const QUESTION: &str = "This system shuts down now and the volume closes. Save your work first: what is not saved is lost. Type yes to go on:";
 
@@ -793,10 +799,7 @@ fn confirm(decoy: &str, modules: &[String], dirs: &[&str], update: bool) -> Resu
         say(UPDATE_NOTE);
     }
     say(QUESTION);
-    let mut answer = String::new();
-    io::stdin()
-        .read_line(&mut answer)
-        .map_err(|e| Refusal::new("not-confirmed", format!("no answer: {e}")))?;
+    let answer = answer().map_err(|e| Refusal::new("not-confirmed", format!("no answer: {e}")))?;
     if answer.trim() != "yes" {
         return Err(Refusal::new("not-confirmed", "not confirmed; the volume is still open"));
     }

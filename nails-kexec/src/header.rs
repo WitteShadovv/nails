@@ -79,12 +79,7 @@ pub fn check(
     if accepted(text) {
         return Ok(());
     }
-    let (node, start) = place(sys, disk, partition).map_err(|e| unreadable(&e))?;
-    let first = read(&node, start).map_err(|e| unreadable(&e))?;
-    if first.len() < 11 {
-        return Err(unreadable(&io::Error::other("the read came back short")));
-    }
-    match kind(&first) {
+    match found(sys, disk, partition, read)? {
         None => Ok(()),
         Some(kind) => {
             let text = format!(
@@ -95,6 +90,22 @@ pub fn check(
             Err(Refusal::new("visible-header", text))
         }
     }
+}
+
+/// The header the partition `partition` of `disk` starts with, by its
+/// product's name; `None` for none.
+pub fn found(
+    sys: &Sysfs,
+    disk: DevNum,
+    partition: u32,
+    read: impl Fn(&Path, u64) -> io::Result<Vec<u8>>,
+) -> Result<Option<&'static str>, Refusal> {
+    let (node, start) = place(sys, disk, partition).map_err(|e| unreadable(&e))?;
+    let first = read(&node, start).map_err(|e| unreadable(&e))?;
+    if first.len() < 11 {
+        return Err(unreadable(&io::Error::other("the read came back short")));
+    }
+    Ok(kind(&first))
 }
 
 #[cfg(test)]

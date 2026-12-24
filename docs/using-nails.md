@@ -557,7 +557,7 @@ The unreleased kexec preview (design A, see
 | `init --clone [--with <directory>]...` | decoy | Copy this Debian, Ubuntu, Fedora or Arch system onto the volume |
 | `check` | decoy | Report whether `activate` would go on, without entering |
 | `activate [--kernel <release>]` | decoy | Close the volume, shut down and start the volume's system |
-| `activate --cancel` | decoy | Unload a kernel an earlier entry left loaded and power off |
+| `activate --cancel` | decoy | Unload a kernel an earlier entry left loaded and power off at once; asks for a `yes` on a terminal |
 | `status` | either | The last entry and whether a kernel is loaded |
 | `deactivate` | session | Power off through the orderly shutdown |
 | `emergency` | session | Power off at once |

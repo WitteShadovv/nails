@@ -175,7 +175,8 @@ keeps RAM.
 - **The session did not arrive.** The next `activate` says so, and outside
   lockdown offers once the newest kernel that did arrive.
 - **A kernel stayed loaded** (`kexec-loaded`), after an entry stopped halfway:
-  `sudo /mnt/data/nails activate --cancel` unloads it and powers off.
+  `sudo /mnt/data/nails activate --cancel` asks for a `yes`, unloads it and
+  powers off.
 - **After an update.** Under Secure Boot or lockdown the session runs the
   decoy's running kernel, so after a kernel update on the decoy install that
   kernel in the volume's system too (`kernel-modules`). A new `nails`

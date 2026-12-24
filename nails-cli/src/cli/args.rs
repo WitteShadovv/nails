@@ -255,7 +255,7 @@ pub struct ActivateArgs {
     #[arg(long, value_name = "RELEASE", conflicts_with = "cancel")]
     pub kernel: Option<String>,
     /// Unload a kernel left loaded, which may hold the keys, and power off at
-    /// once without asking: unsaved work is lost
+    /// once: asks first on a terminal, since unsaved work is lost
     #[arg(long)]
     pub cancel: bool,
 }

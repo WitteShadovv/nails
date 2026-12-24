@@ -389,7 +389,8 @@ fn the_copy_keeps_the_allowlist_and_leaves_the_rest_empty() {
     source_tree(from.path());
     let list = |path: &str| listing(&from.path().join(path).to_string_lossy()).expect("listed");
     let plan = plan(&list(""), &list("var"), &list("var/lib"), &[]);
-    copy(&tar(), &walked(&from, &plan), from.path(), into.path()).expect("copied");
+    copy(&tar(), &walked(&from, &plan), from.path(), into.path(), &crate::Cancel::default())
+        .expect("copied");
     let at = |path: &str| into.path().join(path);
     for kept in ["usr/bin/tool", "etc/hosts", "var/lib/dpkg/status", "var/lib/systemd/timers/stamp"]
     {
@@ -414,7 +415,8 @@ fn the_copy_keeps_the_allowlist_and_leaves_the_rest_empty() {
     assert_eq!(std::fs::read_link(at("bin")).expect("the link"), Path::new("usr/bin"));
     let with = plan_with(&from, &["/opt", "/usr/local"]);
     let into = tempfile::tempdir().expect("a directory");
-    copy(&tar(), &walked(&from, &with), from.path(), into.path()).expect("copied");
+    copy(&tar(), &walked(&from, &with), from.path(), into.path(), &crate::Cancel::default())
+        .expect("copied");
     let list = names(&walked(&from, &with));
     assert_eq!(list.iter().filter(|n| *n == "usr/local").count(), 1, "usr/local once");
     assert!(into.path().join("opt/vendor/agent").is_file(), "--with /opt");
@@ -431,7 +433,10 @@ fn plan_with(from: &tempfile::TempDir, with: &[&str]) -> Plan {
 fn a_failing_tar_fails_the_copy() {
     let from = tempfile::tempdir().expect("a directory");
     let into = tempfile::tempdir().expect("a directory");
-    assert!(copy(&tar(), b"missing-member\0", from.path(), into.path()).is_err());
+    assert!(
+        copy(&tar(), b"missing-member\0", from.path(), into.path(), &crate::Cancel::default())
+            .is_err()
+    );
 }
 
 #[test]
@@ -618,11 +623,12 @@ fn the_decoys_password_is_refused_and_asked_again() {
     let decoy = format!("op:{YESCRYPT}:1::::::\n");
     let run = |names: &[&str]| {
         let mut answers = names.iter().flat_map(|name| [*name, *name]).map(typed);
-        lock_and_set(root.path(), &accounts, &chpasswd, &decoy, |_, clear| {
+        let password = new_password(&decoy, |_, clear| {
             let answer = answers.next().ok_or_else(|| io::Error::other("asked too often"))?;
             assert!(answer.iter().all(|byte| clear.push(*byte)));
             Ok(())
-        })
+        })?;
+        lock_and_set(root.path(), &accounts, &chpasswd, &password)
     };
     let refusal = run(&["decoy", "decoy", "decoy"]).expect_err("the decoy's password");
     assert_eq!(refusal.id, "clone-password");
@@ -881,14 +887,24 @@ fn the_way_to_a_lock_file_is_looked_at_directory_by_directory() {
     assert_eq!(way_in(root.path(), "/var/lib/pacman/db.lck").ok(), Some(true));
 }
 
+/// Once before the questions, so a system at work is refused before anything
+/// is asked, and again right before the copy, since the questions may wait for
+/// long: each time after a walk, and no other step comes between the last busy
+/// check and the copy.
 #[test]
 fn the_busy_check_comes_after_the_walk_and_before_the_copy() {
     let source = include_str!("clone.rs");
+    let idle = "check_idle(Path::new(\"/\"))?;";
+    assert_eq!(source.matches(idle).count(), 2);
     let at = |text: &str| source.find(text).unwrap_or_else(|| panic!("{text}"));
+    let (first, last) = (at(idle), source.rfind(idle).expect("the second"));
+    let asked = at("new_password(&shadow, ask)?;");
+    assert!(at("let found = walk(Path::new(\"/\"), &plan)") < first && first < asked);
     let walked = at("let list = walk(Path::new(\"/\"), &plan)");
-    let idle = at("check_idle(Path::new(\"/\"))?;");
-    assert!(walked < idle && idle < at("copy(tar, &list, Path::new(\"/\"), &root)"));
-    assert_eq!(source.matches("check_idle(Path::new(\"/\"))").count(), 1);
+    let copied = at("copy(tar, &list, Path::new(\"/\"), &root, &cancel)");
+    assert!(asked < walked && walked < last && last < copied);
+    let between = source.get(last + idle.len()..copied).expect("the text between");
+    assert!(!between.contains(';'), "{between}");
 }
 
 /// Arch keeps its package database in `/var/lib/pacman`, GDM's state in
@@ -1184,7 +1200,8 @@ fn the_hashes_go_and_the_new_password_reaches_chpasswd() {
         b"pw".iter().for_each(|byte| assert!(clear.push(*byte)));
         Ok(())
     };
-    lock_and_set(root.path(), &accounts, &chpasswd, "", answer).expect("set");
+    let password = new_password("", answer).expect("taken");
+    lock_and_set(root.path(), &accounts, &chpasswd, &password).expect("set");
     let shadow = std::fs::read_to_string(root.path().join("etc/shadow")).expect("read");
     assert!(!shadow.contains('$'), "{shadow}");
     let said = |suffix: &str| std::fs::read_to_string(format!("{chpasswd}{suffix}")).expect("read");
@@ -1402,8 +1419,8 @@ fn init_looks_at_the_engines_slot_before_it_copies_or_asks() {
     let at = |text: &str| source.find(text).unwrap_or_else(|| panic!("{text}"));
     let slot = at("crate::init_nixos::link_slot(&top, crate::init_nixos::program_id(origin)?)?;");
     assert!(at("check_empty(&root)?;") < slot);
-    assert!(slot < at("copy(tar, &list, Path::new(\"/\"), &root)"));
-    assert!(slot < at("lock_and_set(&root, &accounts, CHPASSWD, &shadow, ask)?;"));
+    assert!(slot < at("copy(tar, &list, Path::new(\"/\"), &root, &cancel)"));
+    assert!(slot < at("new_password(&shadow, ask)?;"));
     assert!(!source.contains("unlinkat(&self.root"), "no link is made by removing a name");
 }
 
@@ -1584,4 +1601,48 @@ fn a_file_system_of_the_systems_own_is_refused_before_anything_is_written() {
         assert!(at("crate::volume::to_set_up") > 0);
         assert!(at("checks::not_this_systems(") < at(first));
     }
+}
+
+/// Every question and every refusal that can come first does: the copy's
+/// first write is after them all.
+#[test]
+fn everything_that_can_be_known_or_asked_comes_before_the_copy() {
+    let source = include_str!("clone.rs");
+    let at = |text: &str| source.find(text).unwrap_or_else(|| panic!("{text}"));
+    let copy = at("copy(tar, &list, Path::new(\"/\"), &root, &cancel)");
+    for step in [
+        "crate::checks::swap_on(&nails_core::RealFilesystem)?;",
+        "ahead::lockdown()?;",
+        "ahead::fits(&root, &found)?;",
+        "ahead::header_question(kind, person, say, crate::activate::answer)?;",
+        "new_password(&shadow, ask)?;",
+    ] {
+        assert!(at(step) < copy, "{step}");
+    }
+    let locked = at("    harden()\n");
+    assert!(locked < at("new_password(&shadow, ask)?;"), "the password's memory is locked first");
+    let handled = at("crate::Cancel::install_for_a_secret()");
+    assert!(handled < at("new_password(&shadow, ask)?;"), "a signal wipes the password");
+}
+
+/// A signal ends a copy that would go on for long, and both tars with it.
+#[test]
+fn a_signal_stops_the_copy() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().expect("a directory");
+    let slow = dir.path().join("tar");
+    std::fs::write(&slow, "#!/bin/sh\nexec sleep 600\n").expect("write");
+    std::fs::set_permissions(&slow, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    let cancel = crate::Cancel::default();
+    cancel.set();
+    let begun = std::time::Instant::now();
+    // Longer than a pipe holds: the feed must end too.
+    let list = vec![b'x'; 1 << 20];
+    let ended = copy(&slow.to_string_lossy(), &list, dir.path(), dir.path(), &cancel);
+    assert!(ended.is_err());
+    assert!(begun.elapsed() < std::time::Duration::from_secs(60), "the copy went on");
+    let refusal = stopped(&cancel, PARTIAL).expect_err("stopped");
+    assert_eq!(refusal.id, "cancelled");
+    assert!(refusal.text.contains("make a new file system"), "{}", refusal.text);
+    assert_eq!(stopped(&crate::Cancel::default(), PARTIAL), Ok(()));
 }

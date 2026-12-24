@@ -92,3 +92,38 @@ fn an_unreadable_configuration_refuses() {
     rustix::fs::mknodat(rustix::fs::CWD, &at, rustix::fs::FileType::Fifo, mode, 0).expect("fifo");
     assert_eq!(checked(dir.path()), Err("kernel-lockdown-lsm"));
 }
+
+/// A system of `kernels`: each release, and its configuration's text.
+fn system_of(kernels: &[(&str, Option<&str>)]) -> (tempfile::TempDir, std::fs::File) {
+    let dir = tempfile::tempdir().expect("a directory");
+    std::fs::create_dir(dir.path().join("boot")).expect("mkdir");
+    for (release, config) in kernels {
+        let tree = dir.path().join("usr/lib/modules").join(release);
+        std::fs::create_dir_all(&tree).expect("mkdir");
+        std::fs::write(tree.join("modules.dep"), "").expect("write");
+        if let Some(config) = config {
+            let path = dir.path().join(format!("boot/config-{release}"));
+            std::fs::write(path, config).expect("write");
+        }
+    }
+    let view = std::fs::File::open(dir.path()).expect("open");
+    (dir, view)
+}
+
+#[test]
+fn a_system_none_of_whose_kernels_can_lock_down_is_refused_before_the_copy() {
+    use rustix::fd::AsFd;
+    let good = "CONFIG_SECURITY_LOCKDOWN_LSM=y\nCONFIG_SECURITY_LOCKDOWN_LSM_EARLY=y\n";
+    let judged = |kernels: &[(&str, Option<&str>)]| {
+        let (_dir, view) = system_of(kernels);
+        before_copy(view.as_fd()).map_err(|refusal| refusal.id)
+    };
+    assert_eq!(judged(&[("6.1", Some("CONFIG_X=y\n"))]), Err("kernel-lockdown-lsm"));
+    let both = [("6.1", Some("")), ("6.2", Some(""))];
+    assert_eq!(judged(&both), Err("kernel-lockdown-lsm"));
+    // One that can, one with no configuration, or no kernel at all: the check
+    // of the finished copy decides.
+    assert_eq!(judged(&[("6.1", Some("")), ("6.2", Some(good))]), Ok(()));
+    assert_eq!(judged(&[("6.1", Some("")), ("6.2", None)]), Ok(()));
+    assert_eq!(judged(&[]), Ok(()));
+}
