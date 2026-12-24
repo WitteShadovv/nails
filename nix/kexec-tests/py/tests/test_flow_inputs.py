@@ -11,6 +11,31 @@ from nails_kexec import flow
 from nails_kexec.flow import Inputs
 
 
+class DocumentedStatusTest(unittest.TestCase):
+    def judge(self, ended: int, said: str) -> list[str]:
+        ran: list[str] = []
+
+        class Session:
+            def execute(self, command: str, timeout: int) -> tuple[int, str]:
+                ran.append(command)
+                return ended, said
+
+        flow.documented_status(Session(), lambda _: None)
+        return ran
+
+    def test_the_command_runs_as_the_guide_writes_it(self) -> None:
+        said = "This session's start is not recorded as finished yet.\n"
+        self.assertEqual(self.judge(0, said), ["sudo /nails status 2>&1"])
+
+    def test_a_failure_or_a_silent_status_is_red(self) -> None:
+        for ended, said in [
+            (1, "This session's start finished.\nrefused (volume-mount)"),
+            (0, "network: tor"),
+        ]:
+            with self.assertRaises(flow.FlowError):
+                self.judge(ended, said)
+
+
 class InputsTest(unittest.TestCase):
     def test_every_flag_lands_in_its_own_field(self) -> None:
         flags = ("traffic", "session", "off", "nvme", "expiry")

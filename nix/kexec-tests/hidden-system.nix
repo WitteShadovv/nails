@@ -361,6 +361,7 @@ in
       ${pkgs.lib.optionalString (kexec != null) ''
         cp ${kexec}/bin/nails ./files/usr/local/sbin/nails
         chmod 0755 ./files/usr/local/sbin/nails
+        # As `init` leaves it: the session's program is /nails.
         ln -s usr/local/sbin/nails ./files/nails
       ''}
       touch ./files/etc/NIXOS

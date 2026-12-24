@@ -429,6 +429,7 @@ def session(
         machine.connected = False
         machine.connect()
         machine.wait_for_unit("multi-user.target")
+        flow.documented_status(machine, log)
         failures += rows(machine, init)
         machine.succeed(
             "dd if=/dev/urandom of=/root/liveness bs=1M count=200 conv=fsync "

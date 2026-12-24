@@ -1749,6 +1749,15 @@ def _said(shutdown: session.Shutdown) -> str:
     )
 
 
+def documented_status(machine: Any, log: Callable[[str], None]) -> None:
+    """Run ``status`` in the session, word for word as the guide says. It must
+    end with 0 and tell of this session's start."""
+    status, out = machine.execute("sudo /nails status 2>&1", timeout=60)
+    log(f"kexec flow: sudo /nails status in the session ended {status}: {out.strip()}")
+    if status != 0 or "This session's start " not in out:
+        raise FlowError(f"sudo /nails status in the session ended {status}: {out}")
+
+
 def _times_after(
     create_machine: Callable[..., Any],
     inputs: Inputs,
@@ -1782,6 +1791,7 @@ def _times_after(
         machine.connected = False
         machine.connect()
         machine.wait_for_unit("multi-user.target")
+        documented_status(machine, log)
         down = "sleep 1; systemctl poweroff"
     else:
         down = atimes.quiet("sleep 1; systemctl poweroff")

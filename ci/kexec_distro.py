@@ -151,6 +151,7 @@ DISTROS: dict[str, dict[str, object]] = {
         "account_local": True,
         # The decoy's access times around the clone and after the session.
         "atimes": True,
+        "status": True,
     },
     # The kept checks' refusals and warnings, the attach gate and verify on
     # one boot of the decoy (ci/kexec_decoy.py); no clone and no entry.
@@ -376,6 +377,8 @@ SPEC_KEYS = {
     "calamares",
     # `check`, then the entry, by the page's daily line (:func:`daily_line`).
     "daily",
+    # The session runs `sudo /nails status`, as the guide says.
+    "status",
 }
 
 #: Where the project's desktop test images are published
@@ -535,6 +538,12 @@ if [ -e /etc/cell-posture ]; then
   fi
 fi
 out endings=$(systemctl is-active nails-endings.service)
+if [ -e /etc/cell-status ]; then
+  sudo /nails status > /run/cell-status 2>&1
+  out status-exit=$?
+  out status-start=$(grep -c "^This session's start " /run/cell-status)
+  while read -r line; do out status-line="$line"; done < /run/cell-status
+fi
 # For the forensic oracle's images: what the session writes on its own disk
 # and the decoy's image must not hold.
 if [ -e /etc/cell-images ]; then
@@ -1639,6 +1648,8 @@ def wants(spec: dict[str, object], decoy: dict[str, str]) -> dict[str, str]:
         out |= {"release": decoy["release"]}
     if spec.get("account_local"):
         out |= {"local-owner": "root:root:755 root:root:755"}
+    if spec.get("status"):
+        out |= {"status-exit": "0", "status-start": "1"}
     if spec.get("posture"):
         out |= {"unmasked": "", "untmpfs": "", "kept-alarm": "yes", "alarm-set": "yes"}
     if spec.get("ending") == "chord":
@@ -2242,6 +2253,7 @@ def cell(name: str, archive: Path, work: Path, images: Path | None = None) -> No
         f"{MNT}/etc/systemd/system/multi-user.target.wants/cell-probe.service; "
         f"touch {MNT}/etc/cell-marker; "
         + (f"touch {MNT}/etc/cell-posture; " if spec.get("posture") else "")
+        + (f"touch {MNT}/etc/cell-status; " if spec.get("status") else "")
         + (
             f"echo {spec['ending']} > {MNT}/etc/cell-ending; "
             if spec.get("ending")

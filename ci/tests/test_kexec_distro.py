@@ -110,10 +110,12 @@ class ProbeTest(unittest.TestCase):
                 "endings": "active",
                 "pvpanic": "unbound,unbound,",
                 "local-owner": owner,
+                "status-exit": "0",
+                "status-start": "1",
             },
         )
-        del plain["pvpanic"]
-        del plain["local-owner"]
+        for key in ("pvpanic", "local-owner", "status-exit", "status-start"):
+            del plain[key]
         arch = kexec_distro.wants(kexec_distro.DISTROS["kexec-clone-arch"], decoy)
         self.assertEqual(arch, plain)
         ubuntu = kexec_distro.wants(kexec_distro.DISTROS["kexec-clone-u2604"], decoy)
