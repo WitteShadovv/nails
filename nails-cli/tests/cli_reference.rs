@@ -192,12 +192,17 @@ fn the_help_capture_is_current() {
 fn texts(dir: &Path, found: &mut Vec<PathBuf>) {
     for entry in std::fs::read_dir(dir).unwrap_or_else(|e| panic!("{}: {e}", dir.display())) {
         let entry = entry.expect("an entry");
-        let (path, name) = (entry.path(), entry.file_name().to_string_lossy().into_owned());
+        let (path, name) = (
+            entry.path(),
+            entry.file_name().to_string_lossy().into_owned(),
+        );
         if entry.file_type().expect("a file type").is_dir() {
             if !matches!(name.as_str(), "target" | "tests" | "fuzz") && !name.starts_with('.') {
                 texts(&path, found);
             }
-        } else if [".rs", ".md", ".slint", ".txt", ".svg", ".1"].iter().any(|end| name.ends_with(end))
+        } else if [".rs", ".md", ".slint", ".txt", ".svg", ".1"]
+            .iter()
+            .any(|end| name.ends_with(end))
             && !name.ends_with("_tests.rs")
         {
             found.push(path);
@@ -209,7 +214,9 @@ fn texts(dir: &Path, found: &mut Vec<PathBuf>) {
 fn names_a_decoy_configuration(text: &str) -> bool {
     text.match_indices("/etc/nixos").any(|(at, folder)| {
         let rest = &text[at + folder.len()..];
-        let end = rest.find(|c: char| c.is_whitespace() || "`\"'".contains(c)).unwrap_or(rest.len());
+        let end = rest
+            .find(|c: char| c.is_whitespace() || "`\"'".contains(c))
+            .unwrap_or(rest.len());
         rest[..end].contains('#')
     })
 }
@@ -219,25 +226,48 @@ fn names_a_decoy_configuration(text: &str) -> bool {
 /// system's configuration there.
 #[test]
 fn no_text_shows_a_hidden_configuration_on_the_decoy() {
-    for bad in ["init /etc/nixos#hidden", "`/etc/nixos/#a`", "path:/etc/nixos/x?dir=y#a"] {
+    for bad in [
+        "init /etc/nixos#hidden",
+        "`/etc/nixos/#a`",
+        "path:/etc/nixos/x?dir=y#a",
+    ] {
         assert!(names_a_decoy_configuration(bad), "{bad}");
     }
-    for good in ["/mnt/data/nixos#a", "`/etc/nixos` # the decoy's", "/etc/nixos/flake.nix"] {
+    for good in [
+        "/mnt/data/nixos#a",
+        "`/etc/nixos` # the decoy's",
+        "/etc/nixos/flake.nix",
+    ] {
         assert!(!names_a_decoy_configuration(good), "{good}");
     }
     let root = repo_root();
     let mut found = vec![root.join("README.md"), root.join("nails.1")];
-    for dir in ["docs", "gui", "nails-api", "nails-base", "nails-cli", "nails-core", "nails-enter",
-        "nails-init", "nails-kexec", "nails-platform"] {
+    for dir in [
+        "docs",
+        "gui",
+        "nails-api",
+        "nails-base",
+        "nails-cli",
+        "nails-core",
+        "nails-enter",
+        "nails-init",
+        "nails-kexec",
+        "nails-platform",
+    ] {
         texts(&root.join(dir), &mut found);
     }
     assert!(found.len() > 100, "only {} files read", found.len());
     for path in found {
-        let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+        let text =
+            std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
         for line in text.lines() {
             // docs/configuration.md lists the forms that are refused.
             let refused = line.contains("Naming the decoy's own flake");
-            assert!(refused || !names_a_decoy_configuration(line), "{}: {line}", path.display());
+            assert!(
+                refused || !names_a_decoy_configuration(line),
+                "{}: {line}",
+                path.display()
+            );
         }
     }
 }
