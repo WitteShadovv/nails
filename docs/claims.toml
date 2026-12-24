@@ -958,6 +958,14 @@ kind = "rust-test"
 proof = ["nails-kexec/src/installed_tests.rs::a_volume_that_does_not_hold_the_running_program_where_its_units_run_it_is_refused", "nails-kexec/src/installed_tests.rs::the_report_looks_at_the_installed_program"]
 
 [[claim]]
+id = "kx-daily-line-mounted-elsewhere"
+doc = "docs/kexec-preview.md"
+anchor = "`activate` looks there too, and refuses (`mount-elsewhere`)."
+kind = "rust-test"
+proof = ["nails-kexec/src/pre_entry_tests.rs::a_mount_in_the_first_namespace_refuses_only_from_another_namespace", "nails-kexec/src/pre_entry_tests.rs::check_at_runs_every_check_over_the_system_it_reads"]
+note = "Over a fake /proc; no VM test runs the daily line yet."
+
+[[claim]]
 id = "kx-old-program-name"
 doc = "docs/kexec-preview.md"
 anchor = "`activate` refuses it (`kernel-hook`), since the session's units run `nails`."
