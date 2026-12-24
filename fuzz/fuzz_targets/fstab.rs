@@ -87,10 +87,11 @@ fn read_alike(line: &[u8]) {
         assert_eq!(by_libmount, None, "{shown:?}");
         return;
     };
-    // NAILS keeps the type as written, where libmount undoes its escapes
-    // (`tmpf\163` is tmpfs to it): a known difference, left out here.
-    if entry.vfstype.contains('\\') {
-        return;
+    // The type is decoded as libmount decodes it, whatever its escapes.
+    if let Some(read) = &by_libmount
+        && let Ok(kind) = std::str::from_utf8(&read.fstype)
+    {
+        assert_eq!(entry.vfstype, kind, "{shown:?}: the type libmount reads");
     }
     // An option with a backslash is read differently by each reader (glibc
     // undoes four escapes, libmount every one, a `\054` splitting the
@@ -114,7 +115,7 @@ fn read_alike(line: &[u8]) {
     if other_escape(line) {
         return;
     }
-    // NAILS reads the options as written: undo the escapes both undo there.
+    // NAILS keeps these as written in the options: undo them as both do.
     let options: Vec<Vec<u8>> = entry
         .options
         .iter()
@@ -179,8 +180,8 @@ fn single<'a>(entries: &'a [FstabEntry], shown: &str) -> Option<&'a FstabEntry> 
 
 /// Whether `line` holds a backslash that does not start `\040`, `\011` or
 /// `\012`: glibc reads `\\` and `\134` as one backslash in every field, where
-/// NAILS keeps an option as written, and it keeps any other escape that
-/// NAILS and libmount undo.
+/// NAILS keeps it as written in an option, and glibc keeps any other escape
+/// that NAILS and libmount undo.
 fn other_escape(line: &[u8]) -> bool {
     line.iter().enumerate().any(|(at, &byte)| {
         byte == b'\\' && !matches!(line.get(at + 1..at + 4), Some(b"040" | b"011" | b"012"))
