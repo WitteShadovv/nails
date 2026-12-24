@@ -791,7 +791,11 @@ fn process(
         bytes => bytes.map(Some).map_err(unreadable(dir.join(name).display())),
     };
     let Some(comm) = read("comm")? else { return Ok(None) };
-    let Some(cmdline) = read("cmdline")? else { return Ok(None) };
+    // Only its start: any account's process can make it as long as it likes.
+    let cmdline = match nails_sys::proc::read_cmdline(&dir.join("cmdline")) {
+        Err(e) if gone(&e) => return Ok(None),
+        bytes => bytes.map_err(unreadable(dir.join("cmdline").display()))?,
+    };
     let exe = match std::fs::read_link(dir.join("exe")) {
         Ok(link) => link.file_name().map(|n| n.to_string_lossy().into_owned()),
         Err(_) => None,
