@@ -1,14 +1,15 @@
 # Verify a release
 
-Each release on the [Releases page](https://github.com/WitteShadovv/nails/releases) holds nine
+Each release on the [Releases page](https://github.com/WitteShadovv/nails/releases) holds ten
 files:
 
 | File | What it is |
 |---|---|
 | `nails` | The static `x86_64-unknown-linux-musl` binary |
 | `nails-init` | The first program of the volume's system, static too, which `nails` needs beside it from the same release |
-| `nails-<version>-x86_64-unknown-linux-musl.tar.gz` | The same two programs with `LICENSE`, `README.md`, the man page, the operator docs and the window's folder `gui/` ([docs/gui.md](gui.md#installing-the-window)) |
-| `checksums.txt` | SHA-256 of the two programs and the archive |
+| `nails-<version>-x86_64-unknown-linux-musl.tar.gz` | The same two programs with `LICENSE`, `THIRD-PARTY-LICENSES.txt`, `README.md`, the man page, the operator docs and the window's folder `gui/` ([docs/gui.md](gui.md#installing-the-window)) |
+| `THIRD-PARTY-LICENSES.txt` | The licence notices of the code linked into the programs |
+| `checksums.txt` | SHA-256 of the two programs, the archive and `THIRD-PARTY-LICENSES.txt` |
 | `provenance.sigstore.json` | The signed build provenance of the two programs and the archive |
 | `sbom.cdx.json` | CycloneDX SBOM of `nails` and `nails-init`: every crate they are built from, and musl; and of the window in the archive's `gui/`: its crates and every C library its bundle carries |
 | `sbom.sigstore.json` | The signed attestation that binds the SBOM to the two programs and the archive |

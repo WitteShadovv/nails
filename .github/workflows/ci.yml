@@ -598,6 +598,7 @@ jobs:
           tar -xzf result/nails-*.tar.gz -C "$smoke"
           dir=$(find "$smoke" -mindepth 1 -maxdepth 1 -type d -name 'nails-*')
           test -f "$dir/LICENSE"
+          test -f "$dir/THIRD-PARTY-LICENSES.txt"
           test -f "$dir/README.md"
           "$dir/nails" --version
           env -i "$dir/gui/bin/session" --version

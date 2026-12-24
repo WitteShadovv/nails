@@ -13,6 +13,11 @@ of this changelog for that version becomes the release notes word for word, and
 
 ## [Unreleased]
 
+### Added
+
+- The release holds `THIRD-PARTY-LICENSES.txt`, also inside the archive: the licence notices of
+  the Rust crates, the Rust standard library and musl that are linked into the programs.
+
 ## [0.4.0-rc.1]
 
 A release candidate of alpha software, and a new design: NAILS now enters the hidden system by

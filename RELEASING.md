@@ -64,8 +64,8 @@ drafts the GitHub release. Publishing the draft is the only manual step after th
    changelog section is wrong, and the `sbom` job within minutes, before the VM cells start,
    when `actions/attest` would refuse the SBOM. Every flow, fence and clone cell and the forensic
    oracle run on the tagged commit, and nothing is attested unless each of them passed. A failed run opens or comments on the `CI red: Release` issue.
-8. **Review the draft** on the Releases page: the notes, and the nine assets (the archive,
-   `nails`, `nails-init`, `checksums.txt`, `sbom.cdx.json`, `musl.openvex.json` and the Sigstore bundles
+8. **Review the draft** on the Releases page: the notes, and the ten assets (the archive,
+   `nails`, `nails-init`, `THIRD-PARTY-LICENSES.txt`, `checksums.txt`, `sbom.cdx.json`, `musl.openvex.json` and the Sigstore bundles
    `provenance.sigstore.json`, `sbom.sigstore.json`, `vex.sigstore.json`). Drafts are visible to
    maintainers only, and the download URLs work only once a release is published, so download
    the archive, `checksums.txt` and `provenance.sigstore.json` from the draft and follow

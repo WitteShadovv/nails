@@ -143,7 +143,7 @@ nix build -L .#nails-release -o result --option accept-flake-config false
 ### What is verified in automation
 
 - the release derivation builds successfully
-- the archive contains `LICENSE`, `README.md`, and the `nails` binary
+- the archive contains `LICENSE`, `THIRD-PARTY-LICENSES.txt`, `README.md`, and the `nails` binary
 - the binary runs with `--version` and reports the tagged version
 - `checksums.txt` matches the archive and the binary
 - an independent rebuild on a fresh runner matches the binary, the archive and `checksums.txt` byte for byte; this cross-runner comparison is the reproducibility evidence

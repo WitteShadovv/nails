@@ -172,6 +172,7 @@ jobs:
           smoke=$(mktemp -d)
           tar -xzf "result/$name.tar.gz" -C "$smoke"
           test -f "$smoke/$name/LICENSE"
+          cmp result/THIRD-PARTY-LICENSES.txt "$smoke/$name/THIRD-PARTY-LICENSES.txt"
           test -f "$smoke/$name/README.md"
           cmp result/nails "$smoke/$name/nails"
           cmp result/nails-init "$smoke/$name/nails-init"
