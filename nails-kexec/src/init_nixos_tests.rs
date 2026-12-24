@@ -1015,6 +1015,16 @@ mod kernel_tests {
     use super::*;
     use nails_core::test_support::Rerun;
 
+    /// Detaches the mount at its path when dropped, so the temporary
+    /// directory beneath can be removed even after a failed assertion.
+    struct Detach(PathBuf);
+
+    impl Drop for Detach {
+        fn drop(&mut self) {
+            let _ = nix::mount::umount2(&self.0, nix::mount::MntFlags::MNT_DETACH);
+        }
+    }
+
     /// Red team 12-23: the volume unmounted lazily (`umount -l`) while
     /// `init` waits for the passwords. The hashes go to the volume `init`
     /// holds open, the next Nix run refuses to start, and the directory
@@ -1040,6 +1050,8 @@ mod kernel_tests {
             let flags = nix::mount::MsFlags::empty();
             nix::mount::mount(Some("tmpfs"), &f.root, Some("tmpfs"), flags, None::<&str>)
                 .expect("a tmpfs volume");
+            // The ask detaches it; this guard does when a step before fails.
+            let _mounted = Detach(f.root.clone());
             let held = rustix::fs::open(&f.root, rustix::fs::OFlags::PATH, rustix::fs::Mode::empty())
                 .expect("hold the volume");
             std::fs::write(f.root.join("nails-kexec"), b"kexec program").unwrap();
