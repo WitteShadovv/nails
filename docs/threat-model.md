@@ -238,7 +238,7 @@ Every way to end a session ends in a power-off:
   off at once and waits at most a second for a sync.
 - Every systemd ending (`poweroff`, `reboot`, `halt`, `kexec`, `soft-reboot`,
   Ctrl+Alt+Del and the forced forms) powers off through a hook that `nails-init`
-  installs.
+  installs. Ctrl+Alt+Del held down powers off from systemd itself without the hook.
 - Ctrl+Alt+Backspace pressed twice within two seconds and a lid that closes power
   off at once, on NixOS and on a cloned system alike. That also holds while the desktop
   handles the lid itself
@@ -252,16 +252,22 @@ Every way to end a session ends in a power-off:
 - `nails-init` powers off when the loaded kernel is more than 15 minutes old by
   the hardware clock, so that a kernel left loaded is not entered later.
 
-NAILS does not stop a reboot that root forces past systemd, SysRq+B or a reset button. Each
-restarts the computer without cutting its power, and RAM keeps its contents. A kernel that
-crashes or hangs leaves the computer on with the keys in memory until you hold the power
-button. That goes for the session's kernel and for the one being started.
+NAILS does not stop a reboot that root forces past systemd, SysRq+B or a reset button. It
+also does not stop Ctrl+Alt+Del in about one second late in a shutdown. By then systemd's
+last program has given the keys back to the kernel, and the tripwire has not yet taken them
+away again. Each of these restarts the computer without cutting its power, and RAM keeps
+its contents. A kernel that crashes or hangs leaves the computer on with the keys in memory
+until you hold the power button. That goes for the session's kernel and for the one being
+started.
 
 However a session ended, the next power-on starts the decoy.
 
 ## The session's kernel
 
 - `kexec_load_disabled` is set, so the session loads no other kernel.
+- Ctrl+Alt+Del is left to systemd from the kernel's start
+  (`sysctl.kernel.ctrl-alt-del=0`), so the keys restart nothing while
+  `nails-init` runs.
 - `efi=noruntime`, `erst_disable` and `pstore.backend=none` turn off the EFI runtime services
   and the crash stores, so a crash of the session writes no EFI variable.
 - `firmware_attributes_class` and `gsmi` are kept from loading, and a kernel
