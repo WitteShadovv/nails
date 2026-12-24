@@ -8,6 +8,7 @@ use crate::filesystem::real::{OpenKind, open_noatime, read_dir_noatime};
 use crate::forensic::entropy;
 use crate::forensic::tree::{WalkLimits, walk_files};
 use crate::verify::Severity;
+use crate::verify::verifier::{FIRST_LOGIN_UID, is_login_shell};
 use nails_base::crypttab::parse_crypttab;
 use nails_base::hidden_root::separation::{CRYPTTABS, TABLES, table_lines};
 use nails_sys::nomount;
@@ -531,7 +532,8 @@ pub(super) fn containers(root: &Path, options: &ExaminerOptions) -> Containers {
     }
 }
 
-/// The homes to read history from: /root and every passwd home on the image.
+/// The homes to read history from: /root, every passwd home below /home, the
+/// home of every other login account, and every folder of /home.
 fn homes(root: &Path, not_checked: &mut Vec<String>) -> Vec<String> {
     let mut homes = vec!["/root".to_string()];
     if let Some(passwd) = read_decoy(
@@ -542,8 +544,14 @@ fn homes(root: &Path, not_checked: &mut Vec<String>) -> Vec<String> {
     ) {
         for line in passwd.lines() {
             let fields: Vec<&str> = line.split(':').collect();
-            if fields.len() >= 7
-                && fields[5].starts_with("/home/")
+            if fields.len() < 7 {
+                continue;
+            }
+            let login = fields[2]
+                .parse::<u32>()
+                .is_ok_and(|uid| uid >= FIRST_LOGIN_UID)
+                && is_login_shell(fields[6]);
+            if (fields[5].starts_with("/home/") || (login && fields[5].starts_with('/')))
                 && !homes.iter().any(|h| h == fields[5])
             {
                 homes.push(fields[5].to_string());
