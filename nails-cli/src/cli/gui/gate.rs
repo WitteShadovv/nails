@@ -8,7 +8,8 @@
 //! whose root is the volume itself ([`nails_api::kexec_session`]). On the decoy it would run a toolkit
 //! beside the decoy's own desktop, a larger trace surface than the CLI, so it
 //! opens only where the decoy keeps no persistent record, no swap on a disk
-//! is on, the window can start with every mount `noatime`, and the desktop
+//! is on, the window can start with every mount `noatime`, a Wayland socket of
+//! the operator's is there, the system is no image-based one, and the desktop
 //! runs exactly as its trace test saw it ([`ADMITTED_DESKTOPS`]): see
 //! [`super::admission`]. The desktop and session type come from the
 //! privilege tool's environment or the operator's own shell
@@ -37,7 +38,7 @@ pub(super) struct Admitted {
     pub(super) desktop: &'static str,
     /// The os-release `ID` (`nixos`, `debian`, `fedora`).
     pub(super) distribution: &'static str,
-    /// The major part of the os-release `VERSION_ID` (`13`, `44`, `26`).
+    /// The whole os-release `VERSION_ID` (`13`, `44`, `26.11`).
     pub(super) release: &'static str,
     /// The GitHub Actions run whose trace test passed there.
     pub(super) run: &'static str,
@@ -78,9 +79,15 @@ pub(super) struct DecoyFacts {
     pub(super) session_type: Option<String>,
     /// The os-release `ID`, when the host names one.
     pub(super) distribution: Option<String>,
-    /// The major part of the os-release `VERSION_ID`, when the host names one.
+    /// The os-release `VERSION_ID`, when the host names one.
     pub(super) release: Option<String>,
-    /// Each active swap that is not zram: the window's memory could be
+    /// Why this system is of a kind no trace test ran on, whatever its
+    /// release: NAILS does not support it, an image-based one above all.
+    pub(super) unsupported: Option<String>,
+    /// Whether the operator's runtime directory holds a Wayland socket of the
+    /// operator's, the one the window would connect to.
+    pub(super) wayland_socket: bool,
+    /// Each active swap that is no zram in RAM alone: the window's memory could be
     /// written to a disk there.
     pub(super) disk_swaps: Vec<String>,
     /// Whether the launcher can start the window with every mount `noatime`
@@ -88,20 +95,57 @@ pub(super) struct DecoyFacts {
     pub(super) noatime: bool,
 }
 
-/// Let the window open, or refuse with every reason it does not: open in a
-/// hidden session, and on the decoy as [`decide_on_decoy`] decides on the
-/// facts, which are read only there.
-pub(super) fn admit(env: &RuntimeEnv, engine: &Path, operator_uid: u32) -> Result<(), Refusal> {
+/// Where the window opens.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Place {
+    /// In a hidden session.
+    HiddenSession,
+    /// Beside the decoy's desktop.
+    Decoy,
+}
+
+/// Let the window open and say where, or refuse with every reason it does
+/// not: open in a hidden session, and on the decoy as [`decide_on_decoy`]
+/// decides on the facts, which are read only there. `runtime` is the
+/// operator's runtime directory, not judged yet.
+pub(super) fn admit(
+    env: &RuntimeEnv,
+    engine: &Path,
+    operator_uid: u32,
+    runtime: &Path,
+) -> Result<Place, Refusal> {
     if in_kexec_session() {
-        return Ok(());
+        return Ok(Place::HiddenSession);
     }
     // A test's waiver skips the decision alone: the gate still reads what it
     // reads, so a trace test sees those reads too.
-    let facts = decoy_facts(env, operator_uid);
-    if decoy_gate_waived(env) {
-        return Ok(());
+    let facts = decoy_facts(env, operator_uid, runtime);
+    if !decoy_gate_waived(env) {
+        decide_on_decoy(&facts, ADMITTED_DESKTOPS, engine)?;
     }
-    decide_on_decoy(&facts, ADMITTED_DESKTOPS, engine)
+    Ok(Place::Decoy)
+}
+
+/// Whether the window that opens in `place` gets the variable `name` of the
+/// launcher's environment, of those its allowlist takes
+/// ([`nails_api::window_env`]). On the decoy it gets no way to an X11 display:
+/// the trace tests ran on Wayland.
+pub(super) fn passes(place: Place, name: &std::ffi::OsStr) -> bool {
+    place == Place::HiddenSession || !(name == "DISPLAY" || name == "XAUTHORITY")
+}
+
+/// Whether the Wayland socket the window would connect to is there and
+/// `uid`'s.
+fn wayland_socket(env: &RuntimeEnv, runtime: &Path, uid: u32) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    let named = env
+        .inherited
+        .iter()
+        .find(|(key, _)| *key == "WAYLAND_DISPLAY")
+        .map(|(_, value)| value);
+    nails_api::window_env::wayland_display(runtime, named).is_some_and(|name| {
+        std::fs::symlink_metadata(runtime.join(name)).is_ok_and(|meta| meta.uid() == uid)
+    })
 }
 
 /// Whether `/` is the root of a hidden session that `nails-kexec` entered,
@@ -116,11 +160,12 @@ fn in_kexec_session() -> bool {
 }
 
 /// What the gate reads of the decoy, without writing anything: its
-/// persistent records, its os-release, its active swaps, and the desktop and
+/// persistent records, its os-release and image marks, its active swaps, the
+/// Wayland socket, and the desktop and
 /// session type, from the launcher's own environment or, where the privilege
 /// tool dropped either, from the environment of the operator's process that
 /// started the tool ([`super::invoker`]).
-fn decoy_facts(env: &RuntimeEnv, operator_uid: u32) -> DecoyFacts {
+fn decoy_facts(env: &RuntimeEnv, operator_uid: u32, runtime: &Path) -> DecoyFacts {
     let own = |name: &str| {
         env.inherited
             .iter()
@@ -146,9 +191,17 @@ fn decoy_facts(env: &RuntimeEnv, operator_uid: u32) -> DecoyFacts {
         release: profile
             .as_ref()
             .and_then(|p| p.version_id.as_deref())
-            .map(super::admission::major),
+            .map(|version| version.trim().to_string()),
+        unsupported: profile.as_ref().and_then(super::admission::unsupported),
+        wayland_socket: wayland_socket(env, runtime, operator_uid),
         disk_swaps: std::fs::read_to_string("/proc/swaps")
-            .map(|swaps| super::admission::disk_swaps(&swaps))
+            .map(|swaps| {
+                super::admission::disk_swaps(&swaps, &|zram| {
+                    super::admission::no_backing_device(&std::fs::read_to_string(format!(
+                        "/sys/block/{zram}/backing_dev"
+                    )))
+                })
+            })
             // A table that cannot be read may hide a swap on disk.
             .unwrap_or_else(|_| vec!["/proc/swaps cannot be read".to_string()]),
         noatime: nails_sys::noatime::may_spawn_without_access_times(),

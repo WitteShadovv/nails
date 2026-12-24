@@ -24,10 +24,15 @@ use crate::cli::output::ExitStatus;
 
 /// The operator's runtime directory, checked.
 pub(super) fn find(env: &RuntimeEnv, operator: &TargetUser) -> Result<PathBuf, Refusal> {
-    let dir = base(env).join(operator.uid.to_string());
+    let dir = path(env, operator.uid);
     let facts = facts_of(&dir).map_err(|error| no_session(operator, &dir, &error.to_string()))?;
     judge(&facts, operator.uid).map_err(|why| no_session(operator, &dir, &why))?;
     Ok(dir)
+}
+
+/// Where the runtime directory of `uid` is, not checked.
+pub(super) fn path(env: &RuntimeEnv, uid: u32) -> PathBuf {
+    base(env).join(uid.to_string())
 }
 
 #[cfg(feature = "test-hooks")]

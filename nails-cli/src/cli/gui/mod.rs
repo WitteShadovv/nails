@@ -139,7 +139,12 @@ fn open(env: &RuntimeEnv, options: HelperOptions<'_>) -> Result<Opened, Refusal>
         ..options
     };
     let operator = operator(env, &engine)?;
-    gate::admit(env, &engine, operator.uid)?;
+    let place = gate::admit(
+        env,
+        &engine,
+        operator.uid,
+        &runtime_dir::path(env, operator.uid),
+    )?;
     let program = window_program(&engine)?;
     let helper = trusted_files(&engine, &program, trust_waived(env))?;
     let runtime = runtime_dir::find(env, &operator)?;
@@ -150,7 +155,13 @@ fn open(env: &RuntimeEnv, options: HelperOptions<'_>) -> Result<Opened, Refusal>
             uid: operator.uid,
             gid: operator.gid,
         },
-        vars: nails_api::window_env::vars(env.inherited.iter(), &runtime, &own_dir),
+        vars: nails_api::window_env::vars(
+            env.inherited
+                .iter()
+                .filter(|(name, _)| gate::passes(place, name)),
+            &runtime,
+            &own_dir,
+        ),
     };
     let (helper_pid, mut window) =
         spawn::start(helper, &helper_args(options), window).map_err(|error| {

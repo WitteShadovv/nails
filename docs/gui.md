@@ -99,14 +99,20 @@ Where the window opens:
   - the decoy keeps no persistent record (a volatile journal, no syslog or
     audit daemon);
   - no swap on a disk is on: the window's memory is not locked, so it could be
-    written there. Turn swap off (`sudo swapoff -a`) or use zram. Activation
-    needs swap off anyway, and hibernation with it;
+    written there. Turn swap off (`sudo swapoff -a`) or use zram; a zram with a
+    backing device counts as a disk. Activation needs swap off anyway, and
+    hibernation with it;
   - the launcher can start the window with every mount `noatime` (it runs as
     root of the system's own user namespace, not inside a container such as
     toolbox);
+  - your runtime folder holds a Wayland socket of yours. The window gets no
+    `DISPLAY` and no `XAUTHORITY` on the decoy, so it never falls back to X11;
+  - the system is not an image-based one (Fedora Silverblue, Kinoite and the
+    like), which no trace test has run on;
   - the desktop runs exactly as its trace test saw it: the whole
     `XDG_CURRENT_DESKTOP` value, a Wayland session (`XDG_SESSION_TYPE`), the
-    os-release `ID` and the major part of its `VERSION_ID`. No desktop has
+    os-release `ID` and the whole `VERSION_ID` (`26.11`, not every NixOS of
+    that year). No desktop has
     passed yet, so today the window does not open on the decoy.
 
   The refusal names every reason, what differs from what was tested, and the
@@ -144,8 +150,17 @@ where it keeps one, paste alone works.
 What the trace test does not cover, and what follows from how the window runs:
 
 - The trace test opens the window, leaves it on the page it opens with, types
-  into it and closes it. It opens no other page: what a page's action leaves is
+  into it and closes it, beside an ordinary window that every phase opens and
+  the controls type into. It opens no other page: what a page's action leaves is
   what the command it runs leaves, and the entry's own tests cover that.
+- Nothing is walked after the desktop session ends: what the desktop writes
+  only at logout is not compared. On the distributions other than NixOS the
+  files are searched, after the logout, for the text the test typed, and for
+  nothing else.
+- Both controls are the desktop at rest around a `sudo` command, so whatever
+  the desktop also does by itself in a control is not counted as the window's.
+- The page the test types into has no text field. That the window has no
+  clipboard beside the decoy rests on its code and unit tests, not on this test.
 - The trace test reads the decoy image for the launcher's text only on NixOS.
   On the other distributions it walks the decoy disk for every entry read or
   changed, but does not scan the image's bytes.
@@ -171,6 +186,12 @@ password: opening a disk plugged in (`unfence`), changing the configuration,
 ending the session. If you do not trust every program you run in the hidden
 session, open the window with `sudo <root>/nails gui`: from that start no other
 program of your account can attach to it.
+
+**What no start prevents.** Another program of your account can still operate
+the window without attaching to it: through the accessibility bus it can press
+the window's buttons and fill in its fields, as a screen reader does. And an
+input method that learns keeps what you type into the window's fields, the
+password fields aside, in its own files on whichever system you type it.
 
 ## How the window knows where it runs
 
