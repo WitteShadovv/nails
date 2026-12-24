@@ -6,12 +6,19 @@ use super::*;
 #[test]
 fn a_file_with_two_names_is_counted_once_and_one_that_is_gone_not_at_all() {
     let dir = tempfile::tempdir().expect("a directory");
-    std::fs::write(dir.path().join("a"), vec![7_u8; 1 << 20]).expect("write");
+    // On the disk before it is measured: while ext4 writes a file out, its
+    // block count changes, and another test's syncfs can start that.
+    let settled = |name: &str| {
+        let mut file = std::fs::File::create(dir.path().join(name)).expect("create");
+        std::io::Write::write_all(&mut file, &vec![7_u8; 1 << 20]).expect("write");
+        file.sync_all().expect("sync");
+    };
+    settled("a");
     let one = needed(dir.path(), b"a\0").expect("read");
     assert!(one >= 1 << 20, "{one}");
     std::fs::hard_link(dir.path().join("a"), dir.path().join("b")).expect("link");
     assert_eq!(needed(dir.path(), b"a\0b\0gone\0").expect("read"), one);
-    std::fs::write(dir.path().join("c"), vec![7_u8; 1 << 20]).expect("write");
+    settled("c");
     assert!(needed(dir.path(), b"a\0b\0c\0").expect("read") >= one + (1 << 20));
 }
 
