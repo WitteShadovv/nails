@@ -326,10 +326,12 @@ out rtc=$(sed -n 3p /etc/adjtime)
 out zone=$(readlink /etc/localtime)
 # Every entry of a home belongs to its account: a desktop does not start with
 # a ~/.config of root's (skel's Firefox directories make one on Fedora).
-out foreign-homes=$(getent passwd | awk -F: '$6 ~ "^/(root$|home/)" {print $3, $6}' |
-  while read -r uid home; do
-    [ ! -d "$home" ] || find "$home" -xdev ! -uid "$uid"
+homes=$(getent passwd | awk -F: '$6 ~ "^/(root$|home/)" {print $3, $4, $6}')
+if [ -n "$homes" ]; then
+  out foreign-homes=$(printf '%s\n' "$homes" | while read -r uid gid home; do
+    [ ! -d "$home" ] || find "$home" -xdev \( ! -uid "$uid" -o ! -gid "$gid" \)
   done | wc -l)
+fi
 check() {
   perl -e '@f = split /:/, `getent shadow op`;
     print crypt($ARGV[0], $f[1]) eq $f[1] ? "yes" : "no"' "$1"

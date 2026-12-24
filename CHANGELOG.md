@@ -64,7 +64,8 @@ of this changelog for that version becomes the release notes word for word, and
 - `nails-kexec init --clone` gives every file it takes from `/etc/skel` to the account whose home it
   fills. They stayed root's, so on Fedora's KDE Plasma `~/.config` could not be written: the desktop
   showed "Configuration file not writable" dialogs and PowerDevil never started. A clone made before
-  this change is repaired in its session with `sudo chown -R USER: /home/USER`.
+  this change is repaired in its session with
+  `sudo find /home/USER -xdev -uid 0 -exec chown -h USER: {} +`.
 - The advice for the `drive` refusal, in the window and in the CLI report, and for `vmd` in the window,
   now says what they refuse.
 - Activation still refuses when the system manager does not answer in time about the units of the
