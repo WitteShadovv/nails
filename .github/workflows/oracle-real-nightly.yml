@@ -9,10 +9,15 @@ name: Oracle real-image nightly
 # verdict alone, so a btrfs scan that turns blind, leaks or calls itself
 # clean fails it. It needs no KVM.
 #
-# The jobs that imaged real decoy disks before and after a session imaged
-# soft-reboot sessions, and left with that entry. A kexec session has no
-# real-image row yet (the kexec cells judge every decoy write with the strict
-# oracle instead).
+# The kexec rows (produce-kexec, scan-kexec) examine a real decoy as an
+# examiner would. A clone cell (ci/kexec_distro.py --images) sets a volume up
+# from the release archive on a distribution's stock cloud image, and keeps
+# the decoy disk three times: before any session, after a restart that opened
+# the volume but entered no session (control), and after a kexec session that
+# wrote its own data and powered off (after). Debian 13 keeps its root file
+# system on ext4, so its scan runs every channel and must come out clean.
+# Fedora 44's whole btrfs disk is scanned without a timeline, so the most it
+# can be is the partial verdict above.
 #
 # The tools and the scan run on ubuntu-24.04, because run-scan.sh builds the
 # pinned bulk_extractor 2.2.0 with the HOST compiler and 2.2.0 fails 26.04's
@@ -163,6 +168,164 @@ jobs:
           path: ${{ runner.temp }}/oracle-btrfs/verdict.json
           if-no-files-found: warn
 
+  produce-kexec:
+    name: Run a kexec session and image the decoy (${{ matrix.cell }})
+    runs-on: ubuntu-26.04
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        cell: [kexec-clone-d13, kexec-clone-f44]
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # It also opens /dev/kvm to the runner user, which the decoy needs.
+      - name: Set up Nix
+        uses: ./.github/actions/setup-nix
+        with:
+          cachix-auth-token: ${{ secrets.CACHIX_AUTH_TOKEN }} # zizmor: ignore[secrets-outside-env]
+
+      - name: Install QEMU
+        uses: ./.github/actions/apt-install
+        with:
+          packages: qemu-system-x86 qemu-utils ovmf genisoimage fdisk
+
+      - name: Run the session and keep the images
+        env:
+          CELL: ${{ matrix.cell }}
+        run: |
+          set -euo pipefail
+          nix build -L .#nails-release -o result --option accept-flake-config false
+          archive=(result/nails-*.tar.gz)
+          python3 -m ci.kexec_distro run "$CELL" --archive "${archive[0]}" \
+            --work "$RUNNER_TEMP/kexec-logs/$CELL" --images "$RUNNER_TEMP/images"
+          ls -las "$RUNNER_TEMP/images"
+
+      - name: Pack the raws
+        run: |
+          tar -S -I 'zstd -T0' -cf raws.tar.zst -C "$RUNNER_TEMP/images" \
+            before.raw control.raw after.raw
+          ls -la raws.tar.zst
+
+      - name: Upload the raws
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: oracle-kexec-raws-${{ matrix.cell }}
+          path: raws.tar.zst
+          retention-days: 3
+
+      - name: Upload the session's logs
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: oracle-kexec-logs-${{ matrix.cell }}
+          path: ${{ runner.temp }}/kexec-logs/
+          if-no-files-found: ignore
+          retention-days: 14
+
+  scan-kexec:
+    name: Examine the decoy after a kexec session (${{ matrix.cell }})
+    needs: [tools, produce-kexec]
+    # A failed leg of produce-kexec leaves its scan without raws, which then
+    # fails at the download; the other image's scan still runs.
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - cell: kexec-clone-d13
+            verdict: clean
+          - cell: kexec-clone-f44
+            verdict: partial
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Download the scan tools
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: oracle-tools
+          path: ${{ runner.temp }}
+
+      - name: Unpack the scan tools
+        run: tar -xf "$RUNNER_TEMP/tools.tar" -C "$RUNNER_TEMP"
+
+      - name: Download the raws
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: oracle-kexec-raws-${{ matrix.cell }}
+
+      - name: Unpack the raws
+        run: |
+          mkdir -p "$RUNNER_TEMP/images"
+          tar -S -I zstd -xf raws.tar.zst -C "$RUNNER_TEMP/images"
+          rm raws.tar.zst
+          ls -las "$RUNNER_TEMP/images"
+          df -h "$RUNNER_TEMP/images"
+
+      # As scan-btrfs, and sleuthkit and e2fsprogs for a whole disk and for
+      # ext4. Docker is preinstalled for the pinned plaso container.
+      - name: Install analysis tools
+        uses: ./.github/actions/apt-install
+        with:
+          packages: >-
+            btrfs-progs rsync sleuthkit e2fsprogs jq sqlite3 libssl-dev
+            zlib1g-dev libexpat1-dev libre2-dev libabsl-dev
+            libgcrypt20-dev libgpg-error-dev
+
+      # It plants its positive controls in a copy of after.raw and fails
+      # unless the scan finds them, so a blind scan never passes.
+      - name: Scan the images and render the verdict
+        run: |
+          sudo env \
+            "ORACLE_BIN=$RUNNER_TEMP/tools/nails-oracle" \
+            "ORACLE_BE_BIN=$RUNNER_TEMP/tools/be/bulk_extractor" \
+            "ORACLE_IMAGES_DIR=$RUNNER_TEMP/images" \
+            ci/oracle/run-scan.sh "$RUNNER_TEMP/oracle-kexec"
+
+      - name: Check the verdict
+        env:
+          CELL: ${{ matrix.cell }}
+          WANT: ${{ matrix.verdict }}
+        run: |
+          set -euo pipefail
+          verdict="$RUNNER_TEMP/oracle-kexec/verdict.json"
+          jq -e --arg want "$WANT" '.status == $want and .blind == false and .failures == []' "$verdict"
+          {
+            echo "### $CELL: the decoy after a kexec session, $WANT"
+            echo
+            echo '```'
+            jq -r .summary "$verdict"
+            echo '```'
+          } >>"$GITHUB_STEP_SUMMARY"
+
+      - name: Show the verdict
+        if: ${{ !cancelled() }}
+        run: |
+          cat "$RUNNER_TEMP/oracle-kexec/verdict.json" 2>/dev/null \
+            || echo "(no verdict.json: the scan did not reach the verdict)"
+
+      - name: Upload the verdict
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: oracle-kexec-verdict-${{ matrix.cell }}
+          path: ${{ runner.temp }}/oracle-kexec/verdict.json
+          if-no-files-found: warn
+
   # Runs of main are unattended: a failed job of this workflow opens or
   # comments on the 'CI red: Oracle real-image nightly' issue, and the next
   # green run closes it. A dispatch on
@@ -170,7 +333,7 @@ jobs:
   # the issue of main's nightly.
   report-status:
     name: Report status
-    needs: [tools, scan-btrfs]
+    needs: [tools, scan-btrfs, produce-kexec, scan-kexec]
     if: ${{ !cancelled() && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
