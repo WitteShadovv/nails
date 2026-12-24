@@ -62,8 +62,11 @@ HOME = "/home/kexec-atimes"
 #: settings of every directory it looks in, and a user's own keyring.
 PLANTS = {
     PROBE: "probe",
+    "/etc/clonetab": "# no device",
     "/etc/crypttab": "# no device",
     "/etc/default/kexec": "# no setting",
+    "/etc/integritytab": "# no device",
+    "/etc/veritytab": "# no device",
     "/etc/lvm/archive/other_00000-1.vg": "# no volume",
     "/etc/modprobe.d/kexec-atimes.conf": "# no setting",
     "/usr/lib/modprobe.d/kexec-atimes.conf": "# no setting",

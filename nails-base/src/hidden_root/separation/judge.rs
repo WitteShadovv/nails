@@ -4,7 +4,7 @@
 //! The judge: the decoy's claims, then the first verdict that matches.
 
 use super::lines::{in_fstab, line_is_mounted, mounts_the_root, sharing};
-use super::loops::{loop_files, with_loops_over_its_files};
+use super::loops::{btrfs_members, loop_files, with_loops_over_its_files, with_stacks_of};
 use super::options::{
     crypttab_noauto, formats_its_device, fstab_noauto, opens_as_luks, overwrites,
 };
@@ -884,34 +884,6 @@ fn outer_warning(line: String) -> EntryFinding {
     }
 }
 
-/// The other devices of the btrfs filesystem that the device `top` is one
-/// of.
-fn btrfs_members<'a>(devices: &'a DeviceMap, top: Option<&str>) -> Vec<&'a String> {
-    let Some(top) = top else {
-        return Vec::new();
-    };
-    devices
-        .btrfs
-        .iter()
-        .filter(|members| members.contains(top))
-        .flatten()
-        .filter(|member| member.as_str() != top)
-        .collect()
-}
-
-/// `stack`, then each device below `members` that it does not hold yet.
-fn with_stacks_of(devices: &DeviceMap, stack: &[String], members: &[&String]) -> Vec<String> {
-    let mut all = stack.to_vec();
-    for member in members {
-        for node in devices.full_stack(member) {
-            if !all.contains(&node) {
-                all.push(node);
-            }
-        }
-    }
-    all
-}
-
 /// Where the decoy itself mounts another part of the filesystem of `hidden`
 /// (the visible mount at the hidden root) than the volume, at `/` or at a
 /// system folder: `/` when the decoy's mount there is of that filesystem and
@@ -1039,7 +1011,7 @@ fn fstab_line(hidden: &MountEntry, entry: &FstabEntry, named: Named) -> Line {
 /// that is not plain: NAILS does not read it as `libmount` and systemd do,
 /// so it may open or mount the volume, and what it opens or mounts cannot be
 /// told.
-fn not_plain_finding(file: &'static str, line: &UnplainLine) -> EntryFinding {
+pub(super) fn not_plain_finding(file: &'static str, line: &UnplainLine) -> EntryFinding {
     EntryFinding {
         kind: EntryKind::Untold,
         file,

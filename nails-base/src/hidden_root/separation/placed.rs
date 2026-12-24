@@ -45,8 +45,11 @@ pub(super) enum Named {
     File,
     /// The program a FUSE line has `mount.fuse` run.
     Program,
-    /// The file a crypttab line opens.
+    /// The file a crypttab line opens, or what a line of a table of device
+    /// mappings has the boot open (see the `tables` module).
     Opened,
+    /// The device a line of such a table has the boot write to.
+    Written,
     /// The key file of a crypttab line, in its key field or a
     /// `tcrypt-keyfile=`.
     KeyFile,
@@ -72,6 +75,7 @@ impl Named {
             Named::File => "the file it names".into(),
             Named::Program => "the program it runs".into(),
             Named::Opened => "the file it opens".into(),
+            Named::Written => "the device it writes to".into(),
             Named::KeyFile => "its key file".into(),
             Named::KeyDevice => "what it mounts for its key file".into(),
             Named::Header => "its header".into(),

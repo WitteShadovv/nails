@@ -246,29 +246,7 @@ pub fn collect<F: Filesystem>(fs: &F, mounts: &[MountEntry], etc_root: &Path) ->
             collected.unreadable.push(mount.source.clone());
         }
     }
-    // A name whose link or device cannot be resolved may lead to the hidden
-    // root's device: it is unreadable, never a name of no device.
-    for spec in specs {
-        if devices.by_spec.contains_key(&spec) {
-            continue;
-        }
-        match blockdev::resolve_spec_or_unread(fs, &spec) {
-            Ok(dir) => {
-                if let Some(name) = dir
-                    .as_deref()
-                    .and_then(file_name)
-                    .or_else(|| devices.by_dev.get(&unlinked_number(fs, &spec)?).cloned())
-                {
-                    devices.by_spec.insert(spec, name);
-                }
-            }
-            Err(place) => {
-                if !collected.unreadable.contains(&place) {
-                    collected.unreadable.push(place);
-                }
-            }
-        }
-    }
+    resolve_names(fs, specs, devices, &mut collected.unreadable);
 
     // A btrfs filesystem whose devices cannot be listed could be any root's,
     // with devices nothing here names.
@@ -295,9 +273,41 @@ pub fn collect<F: Filesystem>(fs: &F, mounts: &[MountEntry], etc_root: &Path) ->
     collected
 }
 
+/// Add to `devices` the device each of `specs` leads to. A name whose link or
+/// device cannot be resolved may lead to the hidden root's device: it lands in
+/// `unreadable`, never as a name of no device.
+pub(super) fn resolve_names<F: Filesystem>(
+    fs: &F,
+    specs: Vec<String>,
+    devices: &mut DeviceMap,
+    unreadable: &mut Vec<PathBuf>,
+) {
+    for spec in specs {
+        if devices.by_spec.contains_key(&spec) {
+            continue;
+        }
+        match blockdev::resolve_spec_or_unread(fs, &spec) {
+            Ok(dir) => {
+                if let Some(name) = dir
+                    .as_deref()
+                    .and_then(file_name)
+                    .or_else(|| devices.by_dev.get(&unlinked_number(fs, &spec)?).cloned())
+                {
+                    devices.by_spec.insert(spec, name);
+                }
+            }
+            Err(place) => {
+                if !unreadable.contains(&place) {
+                    unreadable.push(place);
+                }
+            }
+        }
+    }
+}
+
 /// The contents of `path`; `None` when it does not exist, and also when it
 /// cannot be read, which lands in `unreadable`.
-fn read_optional<F: Filesystem>(
+pub(super) fn read_optional<F: Filesystem>(
     fs: &F,
     path: &Path,
     unreadable: &mut Vec<PathBuf>,

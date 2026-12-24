@@ -17,6 +17,8 @@ mod forms;
 mod options;
 #[path = "backend_entries_storage_tests.rs"]
 mod storage;
+#[path = "backend_entries_tables_tests.rs"]
+mod tables;
 
 const NVME: &str = "/sys/devices/pci0/nvme/nvme0n1";
 const P3: &str = "/sys/devices/pci0/nvme/nvme0n1/nvme0n1p3";

@@ -559,7 +559,7 @@ fn stray_backslash(field: &str) -> Option<String> {
 
 /// Whether `c` is a control character other than a tab, or white space other
 /// than a space or a tab.
-fn is_unplain_character(c: char) -> bool {
+pub(super) fn is_unplain_character(c: char) -> bool {
     c != ' ' && c != '\t' && (c.is_control() || c.is_whitespace())
 }
 
@@ -684,7 +684,7 @@ pub fn unplain_crypttab(entry: &CrypttabEntry, line: &str) -> Vec<Unplain> {
 /// The first `count` fields of `line`, as written and as `libmount` splits
 /// them, at spaces and tabs, with each character that
 /// [`is_unplain_character`] shown by its code point.
-fn shown(line: &str, count: usize) -> String {
+pub(super) fn shown(line: &str, count: usize) -> String {
     let fields: Vec<&str> = line
         .split([' ', '\t'])
         .filter(|field| !field.is_empty())

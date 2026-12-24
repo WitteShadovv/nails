@@ -194,6 +194,7 @@ mod placed;
 mod plain;
 mod reads;
 mod root_place;
+mod tables;
 #[cfg(test)]
 mod tests;
 
@@ -206,6 +207,7 @@ pub(crate) use paths::as_written;
 pub use paths::{NamedPaths, UntoldPath};
 pub use plain::{Unplain, UnplainLine, UnplainLines, read_crypttab, read_fstab};
 pub use root_place::{RootPlace, root_place};
+pub use tables::{TABLES, table_entries};
 
 use crate::crypttab::CrypttabEntry;
 use crate::filesystem::mountinfo::MountEntry;
@@ -889,7 +891,7 @@ pub enum EntryKind {
 pub struct EntryFinding {
     /// How serious it is.
     pub kind: EntryKind,
-    /// The file it is in ([`FSTAB`] or [`CRYPTTAB`]).
+    /// The file it is in ([`FSTAB`], [`CRYPTTAB`] or one of [`TABLES`]).
     pub file: &'static str,
     /// The entry, as its first fields read.
     pub line: String,

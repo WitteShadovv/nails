@@ -430,6 +430,9 @@ fn device_why(named: Named, root: &Path) -> String {
             "it opens the volume at {root} or a device it is stored on through its option \
              {option}="
         ),
+        Named::Opened | Named::Written => {
+            format!("it opens the volume at {root} or a device it is stored on")
+        }
         _ => format!("it reads its key file from the volume at {root} or a device it is stored on"),
     }
 }
@@ -494,6 +497,10 @@ pub(super) fn judge_reads<'a>(
                 Named::Header if reaches_a_disk_of(scene, node, drive.disks) => {
                     Some(header_on_drive_why(&hidden.mount_point))
                 }
+                Named::Written if reaches_a_disk_of(scene, node, drive.disks) => Some(format!(
+                    "it writes to a device of the drive the volume at {} is stored on",
+                    hidden.mount_point.display()
+                )),
                 _ => None,
             }
         }

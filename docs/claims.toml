@@ -1151,6 +1151,13 @@ kind = "rust-test"
 proof = ["nails-core/src/preflight/checks/backend_entries_forms_tests.rs::the_line_an_installer_writes_for_its_encrypted_system_passes", "nails-core/src/preflight/checks/backend_entries_forms_tests.rs::a_cat_keyscript_line_passes_only_for_a_plain_key_file", "nails-core/src/preflight/checks/backend_entries_forms_tests.rs::a_crypttab_line_with_text_after_its_options_is_refused"]
 
 [[claim]]
+id = "dr-table-lines-that-write"
+doc = "docs/decoy-requirements.md"
+anchor = "that writes to any part of the volume's drive refuses too."
+kind = "rust-test"
+proof = ["nails-core/src/preflight/checks/backend_entries_tables_tests.rs::a_table_line_that_writes_to_the_volumes_drive_fails", "nails-core/src/preflight/checks/backend_entries_tables_tests.rs::a_table_line_that_names_the_volumes_device_fails"]
+
+[[claim]]
 id = "mg-gone-lines"
 doc = "docs/migration.md"
 anchor = "are refused with a line that names this guide"
