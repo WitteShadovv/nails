@@ -791,6 +791,24 @@ then puts every trusted device in passthrough. The fix is to add
 in the firmware's settings, and do not use `iommu=pt` or
 `iommu.passthrough=1`.
 
+AMD graphics on Linux 7.4 or newer are a case of their own. From that
+version on, `amd_iommu=force_isolation` no longer covers them.
+The AMD IOMMU driver gives an `identity` group to every AMD display function
+(PCI vendor `1002`, class VGA or "other display") that has no AMD graphics
+bridge right above it, whatever the command line says. That is the graphics
+of every AMD APU, and an AMD card that sits right below a port of the
+processor. The kernel lifts this while memory encryption is active
+(`mem_encrypt=on`, on a processor that has it), which the entry has not been
+tried with. Linux 7.3 and the long-term kernels 6.18 and 6.12 do not have the
+rule. This was read in the kernel's source (`quirks_force_identity_mapping` in
+`drivers/iommu/amd/iommu.c`, in 7.4 and absent from 7.3.11, 6.18.71 and
+6.12.123) and has not been run on an AMD computer.
+
+`activate` refuses such a decoy with `iommu-off` as before, and on a kernel
+of release 7.4 or newer the text names what works instead: start the decoy
+with a kernel older than 7.4 and with `amd_iommu=force_isolation`. A clone of
+the decoy then runs that kernel too.
+
 Start `activate` from a login on a console or over ssh, or from a terminal
 window that runs in a scope of its own. `activate` refuses to run in a systemd
 service, which stops when its terminal closes or its shell ends: under

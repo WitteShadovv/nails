@@ -608,6 +608,14 @@ kind = "rust-test"
 proof = ["nails-enter/src/iommu_tests.rs::no_iommu_unit_refuses_and_says_how_to_turn_it_on", "nails-enter/src/iommu_tests.rs::every_bus_master_class_is_judged_and_named", "nails-enter/src/iommu_tests.rs::what_does_not_read_refuses"]
 
 [[claim]]
+id = "kx-iommu-amd-graphics-7-4"
+doc = "docs/kexec-preview.md"
+anchor = "`activate` refuses such a decoy with `iommu-off` as before, and on a kernel of release 7.4 or newer the text names what works instead"
+kind = "rust-test"
+proof = ["nails-kexec/src/iommu_tests.rs::amd_graphics_on_7_4_are_refused_with_the_kernels_that_work", "nails-kexec/src/iommu_tests.rs::an_older_kernel_keeps_the_general_text", "nails-kexec/src/iommu_tests.rs::the_rule_never_accepts_what_the_check_refuses"]
+note = "The kernel's rule itself is read in its source and not run on an AMD computer; the tests run on a fake sysfs."
+
+[[claim]]
 id = "kx-unit-service-refused"
 doc = "docs/kexec-preview.md"
 anchor = "`activate` refuses to run in a systemd service, which stops when its terminal closes or its shell ends"

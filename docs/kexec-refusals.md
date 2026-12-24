@@ -37,7 +37,7 @@ restart the computer, and only then unlock (`log-journal`, `log-syslog`,
 
 | Found | Identifier | What to do |
 |---|---|---|
-| The IOMMU is off, or on in passthrough | `iommu-off` | Turn on VT-d or the AMD IOMMU in the firmware; add `intel_iommu=on` (AMD: `amd_iommu=force_isolation`) to the kernel command line; no `iommu=pt` or `iommu.passthrough=1`. |
+| The IOMMU is off, or on in passthrough | `iommu-off` | Turn on VT-d or the AMD IOMMU in the firmware; add `intel_iommu=on` (AMD: `amd_iommu=force_isolation`) to the kernel command line; no `iommu=pt` or `iommu.passthrough=1`. With AMD graphics on Linux 7.4 or newer the word does not help: start a kernel older than 7.4 ([why](kexec-preview.md#how-the-entry-ends)). |
 | The firmware has an ACPI ERST table and the kernel was not started with `erst_disable` | `crash-collector` | Add `erst_disable` to the kernel command line and restart ([how, by distribution](kexec-install.md)). |
 | The IPMI driver would send a panic event to the BMC (`panic_op` is not `none`) | `crash-collector` | Add `ipmi_msghandler.panic_op=none` to the kernel command line and restart, the same way as `erst_disable`. |
 | `mtdoops` has a flash partition to write a panic to | `crash-collector` | Remove `mtdoops.mtddev` from the kernel command line and from the modprobe configuration, then restart. |

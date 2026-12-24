@@ -29,9 +29,9 @@
 //! made because an earlier one refused, both mean "not ready".
 
 use crate::activate::{self, read_opt, unreadable};
-use crate::{Cancel, Refusal, checks, firmware, header, journal, platform, volume};
+use crate::{Cancel, Refusal, checks, firmware, header, iommu, journal, platform, volume};
 use nails_core::preflight::CheckResult;
-use nails_enter::{attached, clock, close, crashlog, gpu, initrd, iommu, kernel, load, stack};
+use nails_enter::{attached, clock, close, crashlog, gpu, initrd, kernel, load, stack};
 use nails_fence::sys;
 use nails_fence::sysfs::Sysfs;
 use nails_sys::crash_store;

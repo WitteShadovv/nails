@@ -46,7 +46,10 @@ it needs; the identifier is what it prints when one is missing.
   firmware, and add `intel_iommu=on` (Intel) or `amd_iommu=force_isolation`
   (AMD) to the decoy's kernel command line. Do not use `iommu=pt` or
   `iommu.passthrough=1`. Each distribution's section shows where the word
-  goes.
+  goes. A computer with AMD graphics also needs a decoy kernel older than
+  Linux 7.4, the long-term 6.18 or 6.12 for one: from 7.4 on the kernel
+  leaves those graphics out of the IOMMU whatever the word says
+  ([why](kexec-preview.md#how-the-entry-ends)).
 - **ACPI ERST off** (`crash-collector`), on firmware that has the table
   (`ls /sys/firmware/acpi/tables/ERST` finds it; servers and some desktops).
   The kernel writes the record of a fatal machine check into it, so add
