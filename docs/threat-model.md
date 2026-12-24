@@ -1,5 +1,9 @@
 # Threat model
 
+> **The soft-reboot entry.** This page describes the soft-reboot entry, which
+> the switch to design A removes. The threat model of design A, which replaces
+> this page, is [docs/switch/threat-model.md](switch/threat-model.md).
+
 This is the only place the NAILS threat model is written down. The README, the
 [operator guide](operator-guide.md) and [SECURITY.md](../SECURITY.md) link here
 instead of restating it; per-platform setup lives in
@@ -39,24 +43,17 @@ The claims below hold only when all of these are true:
 - **Amnesic decoy.** The base system keeps no durable record of the hidden
   session: volatile journald, no classic syslog or audit daemon, no daemon
   that logs its own stop and start to a file of its own, as tuned with its log
-  option does, no persistent crash dumps. NAILS enforces the load-bearing parts
-  at pre-flight and fails closed otherwise, and warns of what it judges
-  weaker, such as firewalld's log file and ABRT's crash reports;
-  [decoy-requirements.md](decoy-requirements.md) has the full list and how to
+  option does, no persistent crash dumps. [decoy-requirements.md](decoy-requirements.md) has the full list and how to
   satisfy it per platform. A daemon NAILS does not know of can still write to
   the decoy disk as it stops for the switch into the session.
 - **No swap or hibernation.** Memory pages from the hidden session must never be
   written to a decoy disk.
-- **Volatile journald.** The journal lives in RAM only, so what the decoy logs
-  before the switch (the activation command, the decoy's own shutdown) never
-  reaches disk. The hidden session writes the same runtime journal. The
+- **Volatile journald.** The decoy keeps its journal in RAM only. The hidden session writes the same runtime journal. The
   power-off at the end of the session ends both. See
   [Residual channels](#residual-channels).
 - **Storage of its own, prepared elsewhere.** The hidden volume is a device,
   partition or encrypted volume the decoy does not use, created on another
-  computer or from a setup medium, never on the decoy itself. NAILS refuses a
-  root on the decoy's storage ([the attach gate](#the-attach-gate)) but cannot
-  see what creating a volume on the decoy left behind; see
+  computer or from a setup medium, never on the decoy itself. NAILS cannot see what creating a volume on the decoy left behind; see
   [Where setup happens](operator-guide.md#where-setup-happens).
 - **Trusted root.** The NAILS binary, its configuration and the hidden flake on
   the hidden volume are intact. NAILS runs as root and performs no runtime
@@ -67,7 +64,7 @@ The claims below hold only when all of these are true:
   the power-off, so the machine stays off for a few minutes before it is
   handed over. See [How a session ends](#how-a-session-ends).
 - **systemd 254 or newer.** The hidden session is entered with
-  `systemctl soft-reboot`. Older hosts are refused.
+  `systemctl soft-reboot`.
 
 ## Out of scope
 
@@ -219,7 +216,7 @@ upper changes.
   upper without following a symbolic link: a link a hidden session left
   there in place of `/home` or a directory below it, absolute or relative,
   could otherwise lead the new home, its mode, owner and opaque attribute
-  onto the decoy disk. Such a link refuses the activation.
+  onto the decoy disk.
   A separate hidden account does not exist yet.
 - **Inherited system and user units.** Every decoy system service the decoy
   enables starts again in the hidden session (unless a hidden NixOS
@@ -270,9 +267,7 @@ upper changes.
   SELinux denials the policy does not keep quiet with a dontaudit rule, and
   the audit records programs send, such as the record rpm sends of every
   package it installs; printk's rate limit can drop some of a burst. That log
-  is in RAM and ends with the power-off too. On Fedora 44 and 45 with SELinux
-  enforcing the distribution tests find no new denial or SELinux error of a
-  NAILS process or path in either root.
+  is in RAM and ends with the power-off too.
 - **SELinux labels.** On a host that runs SELinux, activation gives two kinds
   of directory on the hidden volume the label of the decoy directory they
   stand for: the root of each upper, which becomes the hidden `/` or the root
@@ -286,12 +281,7 @@ upper changes.
   `root/mounts/<unit>/work`), which the hidden session sees through the hidden
   volume's bind at its path, and, where `init` was given `--hardware-config`,
   the hidden `/etc/nixos` it makes in the root upper for the hidden NixOS
-  configuration, with the hidden `/etc` where it made that too. Where a label
-  cannot be copied, activation is refused (see the
-  [decoy requirements](decoy-requirements.md)). Before any of this, `check`
-  and activation refuse a host where SELinux runs unless `lsm-status` finds it
-  running the targeted policy with NAILS's processes where they can do their
-  work (next item).
+  configuration, with the hidden `/etc` where it made that too.
 - **The SELinux label of NAILS's program in RAM.** On a host whose kernel may
   run SELinux, NAILS gives every copy of its binary that PID 1 starts its
   steps from, in `/run`, the label of the system's programs, so that the
@@ -299,16 +289,7 @@ upper changes.
   than in PID 1's confined one. It writes that label onto those copies alone,
   in RAM, and installs nothing into the decoy's policy and writes nothing to
   its disk for it. The copies go with the rest of the session's `/run` at the
-  power-off. The activation is refused where the loaded policy would not start
-  the steps as they need. `check` and activation ask the loaded policy the same before anything else
-  (`lsm-status`), and where `[session_mounts] read_only` is on, also whether
-  it grants the domain udevd starts the disk guard in, `udev_t` under a
-  targeted policy, every operation the guard makes: where it does not, the
-  guard could leave a disk that appears in the session writable, and the host
-  is refused. That question leaves out the policy's rules for single `ioctl`
-  numbers, which selinuxfs does not answer, and the labels a relabel of `/run`
-  would give the guard's files, so a policy that denies the guard only there is
-  not refused. Of the families NAILS admits, Fedora runs SELinux by default,
+  power-off. Of the families NAILS admits, Fedora runs SELinux by default,
   enforcing with the targeted policy; on the others this applies only where a
   host was set up to run SELinux. A switch at which PID 1 loads the policy anew gives the copies in `/run` the
   label of the files there again, so the units PID 1 starts from a copy after
@@ -357,32 +338,6 @@ How the code upholds this:
 - **Deactivation never installs.** It powers the machine off. No firmware or
   bootloader setting changes, and the decoy boots from power-on as it always
   does.
-- **No decoy entry opens the hidden volume.** A line in the decoy's
-  `/etc/crypttab` or `/etc/fstab` that opens or mounts the hidden volume (or a
-  device it is stored on), or the container file or image the volume is stored
-  in, by its path or by any path to the same file (a hard link, a bind of its
-  folder; not a path through a FUSE view or an overlay of its folder, which
-  shows another device and inode), or carries `tcrypt-hidden` for a
-  device on its drive or one that cannot be found, is such an enabler, and so is
-  one that has the boot write to a device of the hidden drive, its whole disk, a
-  partition of it or a device stacked on one of these, through an option such as
-  `journal_path=`, `tpm2-device=` or a device it reads a header from, or over
-  the device it names itself (`x-systemd.makefs`, a crypttab line's `swap`,
-  `tmp`, plain mode or a header kept apart from it): the `backend-entries`
-  pre-flight check refuses activation while one exists, among the lines it reads
-  (the decoy requirements list what it reads and what it lets pass). No flag
-  overrides the check, except that for a root `--allow-decoy-storage` accepted
-  as a folder or a btrfs subvolume of a filesystem the decoy uses, the check
-  lets be the decoy's own fstab lines that the boot mounted at `/` or at a
-  system folder, a folder below `/var` or `/.snapshots` among them, outside the
-  hidden root for another part of that filesystem, while the mount there shows
-  it, never one that mounts the volume itself, and, while the decoy mounts
-  another part of that filesystem at `/` or by such a line, the crypttab lines
-  the boot opens as LUKS for the LUKS device it lies on, never a `noauto` one,
-  one with `tcrypt-hidden`, `swap` or `tmp`, one that opens the device in
-  another mode or one for any other device. A TrueCrypt or VeraCrypt line that
-  opens only another volume on the same drive warns, unless it has the boot
-  write over that drive.
 
 This invariant is checked by the end-to-end tests `uefi-esp-nvram-invariant`
 and `soft-reboot-mechanics`: they hash the ESP file listing and capture the EFI
@@ -398,8 +353,7 @@ traces of it in its memory, its kernel log, its network state, its process
 counter and its `/run`, and a decoy started again on that kernel would take
 them in. So every ending powers the machine off:
 
-- `deactivate` stops every hidden program in order and powers off. It refuses
-  while a program blocks shutdown.
+- `deactivate` stops every hidden program in order and powers off.
 - `nails emergency` kills every hidden program and powers off. With `--reboot`
   it reboots fully instead, through the firmware, so the decoy boots afresh
   there too.
@@ -409,21 +363,7 @@ them in. So every ending powers the machine off:
   guard for this stays for the whole session.
 - The last step before the switch into the hidden session powers off on any
   failure, and wherever it runs outside PID 1's mount namespace, where its
-  work would not be what PID 1 sees. The activation refuses unless PID 1
-  starts that step from the unit file NAILS writes, with no drop-in that
-  makes a setting but one that cannot change how the step runs (its lines
-  read as systemd reads them, a carriage return or a NUL ending a line too),
-  unless no unit that runs, or that PID 1 would start during the switch by
-  itself, has an action that would switch past the step or end the switch in
-  a forced reboot, kexec or halt instead of a power-off, unless the switch's
-  targets have no job timeout that ends before the switch's, and unless no
-  unit the switch requires that is not active, and no unit one of the
-  switch's own units conflicts with, could fail the switch before the step
-  runs, where the step would take no action. A start that a program or a
-  person asks for during the switch (a `systemctl` command, a D-Bus
-  activation, Ctrl+Alt+Del, a device plugged in, a filesystem mounted by
-  hand) is not judged: whoever can ask for one can reboot the machine as
-  well. In a hidden session every soft-reboot powers off,
+  work would not be what PID 1 sees. In a hidden session every soft-reboot powers off,
   whatever sits at `/run/nextroot`. On the decoy it lets the switch go on only where NAILS
   staged nothing in this boot (no session plan), where nothing was armed and
   nothing waits at `/run/nextroot`, or where a tree nobody armed sits there and
@@ -495,8 +435,7 @@ and its lock, the staged NixOS configuration, the residue baseline and the
 rehearsal state all ask it first. It refuses:
 
 - a root that is not a mount point (a folder of `/`, `/home` or any other
-  filesystem): `init` refuses before it probes the folder, so its timestamps do
-  not change either;
+  filesystem);
 - a root that this computer's own storage holds: a btrfs subvolume or a bind
   mount of a filesystem the decoy mounts, the filesystem the decoy's fstab
   mounts there, a logical volume, a device-mapper mapping, an md array or a
@@ -617,8 +556,7 @@ mounts; a later release may tell these apart by evaluating the configuration.
 For such a root it also refuses a line that names the root's own folder or
 subvolume, with the flag or without it.
 
-In the hidden session, `deactivate` refuses a covered root with `root_covered`:
-it would write its state onto the disk on top. `emergency` always runs, with or
+`emergency` always runs, with or
 without the state lock, and powers off. The session watcher writes no
 probe onto a covered root and raises no emergency for it; it raises one neutral
 desktop alert per covering mount ("Disk mounted over a folder in use", naming
@@ -649,9 +587,7 @@ from storage elsewhere; everything written there lands on that storage.
 ## The write fence
 
 The overlay keeps the hidden session's file writes off the decoy, but it only
-sees writes through its own mounts. For the whole hidden session the kernel
-also refuses writes to the decoy's disks that go around it, so a program NAILS
-does not know of gets an error instead of leaving a trace. The entry
+sees writes through its own mounts. The entry
 transition puts the fence up, after the decoy's own shutdown and before PID 1
 switches root, around every disk the decoy mounts at entry (its root, its
 other filesystems, its ESP, the other devices a multi-device btrfs keeps data
@@ -664,8 +600,7 @@ A hidden session never goes back to the decoy's kernel, so the fence stays up
 until the power-off ends it:
 
 - every decoy filesystem still mounted is made read-only at the superblock,
-  after a `sync`. This is what refuses file writes (`EROFS`) and keeps the
-  filesystem from writing a journal, metadata or access times of its own. An ext4 or
+  after a `sync`. An ext4 or
   btrfs read-only remount commits its journal and marks itself clean, once,
   at entry: that superblock then records the entry time as its last write,
   where a decoy that ran on would record its power-off. A plain `sync` would
@@ -673,9 +608,7 @@ until the power-off ends it:
   its log tens of seconds later; its read-only reconfigure pushes them all,
   waits for them, writes its unmount record and stops its log worker, so
   nothing of it is left to write once the device is read-only;
-- the devices are set read-only at the block layer (`BLKROSET`): writes
-  through a device node, read-write mounts and remounts, and the journal or
-  log replay of a new mount are refused. The flag alone would not stop a
+- the devices are set read-only at the block layer (`BLKROSET`). The flag alone would not stop a
   mounted filesystem, a device-mapper mapping, md or swap: the kernel only
   warns about such a write and lets it through, which is also why the hidden
   volume's own mapping (LUKS, VeraCrypt, a logical volume) keeps writing where
@@ -694,8 +627,7 @@ until the power-off ends it:
   supported distribution has; a kernel lockdown would not close these paths. A
   read-only mount of a decoy ext4, XFS or f2fs with its type given still
   works: the kernel finds the filesystem's live superblock by its device
-  number without opening the device, and that superblock is read-only. A btrfs
-  mount scans its devices and is refused;
+  number without opening the device, and that superblock is read-only;
 - efivarfs and pstore are made read-only, and the program denies the
   firmware's own nodes past them (`/dev/efi_test`, `/dev/efi_capsule_loader`);
 - the kernel's crash store is muted. pstore keeps the kernel log of every
@@ -789,8 +721,7 @@ What it does not cover:
   opened writable at mount. A `mount -o remount,rw` on a mount of a decoy
   btrfs the session can see (the decoy filesystems the session carries below
   `<hidden_volume_root>/root/decoy`) makes it read-write again, and its next
-  transaction reaches the disk. A new mount of it, another subvolume
-  included, is refused, since that opens the device.
+  transaction reaches the disk.
 - **btrfs read repair of data.** A btrfs that keeps a second copy of its data
   (the DUP, RAID1, RAID1C3/4, RAID10 and RAID5/6 profiles) writes the good
   copy over a bad one when a read of a file finds a checksum that does not
@@ -965,8 +896,7 @@ The forensic claims rest on this configuration:
 - **dead-disk analysis** of the powered-off decoy disk image.
 
 It was first evaluated manually, once, on a decoy with a tmpfs root and only
-`/persist` (plus the Nix store) on disk, which the whole-root session now
-refuses. The nightly forensic oracle repeats it on the configuration above:
+`/persist` (plus the Nix store) on disk. The nightly forensic oracle repeats it on the configuration above:
 its `oracle-images-veracrypt` E2E test images the decoy disk powered off
 before a session, after a plain control reboot and after a whole-root session
 over such a volume, and the scan of those images (restore carve,
