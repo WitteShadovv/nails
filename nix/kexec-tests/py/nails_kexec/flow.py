@@ -90,6 +90,7 @@ from . import (
     bitmaps,
     expiry,
     handover,
+    known_open,
     nvme,
     screen,
     session,
@@ -1826,7 +1827,11 @@ def _session_times(
             log(f"kexec atimes: a session stamped {sorted(runs[-1] - control)} alone")
             if atimes.PROBE not in runs[-1]:
                 failures.append("the session's drive does not show the probe's read")
-        failures += atimes.judge("a whole session", runs, control)
+        own = set.intersection(*runs) - control
+        known, rest = known_open.split(inputs.cell, own)
+        for line in known_open.told(inputs.cell, known):
+            log(line)
+        failures += atimes.judge("a whole session", [rest], control)
     except Exception as e:  # noqa: BLE001 - the cell's other rows are reported too
         failures = [f"broke off: {type(e).__name__}: {e}"]
     return [f"the session-atimes row: {failure}" for failure in failures]

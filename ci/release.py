@@ -3,7 +3,7 @@
 
 release.yml runs ``check`` from a checkout of the tag. sbom.yml, which
 release.yml and ci.yml call, runs the SBOM subcommands from a checkout of the
-commit it writes the SBOM of. Six subcommands:
+commit it writes the SBOM of. The subcommands:
 
 check
     Fails unless the tag is ``v`` plus the workspace version, that version is
@@ -15,6 +15,10 @@ check
     the alpha status and a pointer to docs/verify-release.md) to ``--notes`` and
     prints ``version=`` and ``prerelease=`` lines, the format of
     ``$GITHUB_OUTPUT``.
+known-open
+    Fails while the kexec harness lists a trace of a session that is known and
+    not fixed (nails_kexec/known_open.py). Its cells print such a path and stay
+    green, so the release must refuse it.
 sbom-release
     Prints the ``version=`` and ``tag=`` lines of the release an SBOM of the
     tree is written for: the workspace version and ``v`` plus it. A release
@@ -57,10 +61,10 @@ musl-vex
     linked musl. Scanners ignore the SBOM's pedigree, so without this
     document they report the patched CVEs as open (``grype --vex`` reads it).
 
-``check`` runs before the first build and ``sbom-check`` before the E2E
-suite, so a mistake costs one short job instead of a release run. ci.yml runs
-the SBOM steps, ``sbom-check`` among them, on main and on pull requests too,
-so a broken SBOM shows before a tag is pushed.
+``known-open`` and ``check`` run before the first build and ``sbom-check``
+before the E2E suite, so a mistake costs one short job instead of a release
+run. ci.yml runs the SBOM steps, ``sbom-check`` among them, on main and on
+pull requests too, so a broken SBOM shows before a tag is pushed.
 
 Exit status: 0 on success, 1 when a check fails, 2 when an input is missing
 or unreadable.
@@ -71,10 +75,11 @@ from __future__ import annotations
 import argparse
 import json
 import re
+import runpy
 import sys
 import tomllib
 import uuid
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -746,6 +751,33 @@ def _check(args: argparse.Namespace) -> int:
     return 0
 
 
+KNOWN_OPEN = Path("nix/kexec-tests/py/nails_kexec/known_open.py")
+
+
+def known_open(source: Path) -> dict[str, tuple[str, ...]]:
+    """The lists of known, unfixed traces in the tree at ``source``."""
+    lists: object = runpy.run_path(str(source / KNOWN_OPEN)).get("KNOWN_OPEN")
+    if not isinstance(lists, dict):
+        raise ReleaseError(f"{KNOWN_OPEN} has no KNOWN_OPEN lists")
+    return lists
+
+
+def check_known_open(lists: Mapping[str, Sequence[str]]) -> None:
+    """Refuse a release while a cell's list holds a path."""
+    found = [f"{cell}: {path}" for cell, paths in lists.items() for path in paths]
+    if found:
+        raise ReleaseError(
+            f"{len(found)} traces of a session are known and not fixed, so there "
+            f"is no release ({KNOWN_OPEN}):\n  " + "\n  ".join(found)
+        )
+
+
+def _known_open(args: argparse.Namespace) -> int:
+    check_known_open(known_open(args.source))
+    print("no known open trace", file=sys.stderr)
+    return 0
+
+
 def _sbom_release(args: argparse.Namespace) -> int:
     try:
         cargo_toml = (args.source / "Cargo.toml").read_text(encoding="utf-8")
@@ -854,6 +886,14 @@ def main(argv: list[str] | None = None) -> int:
         "--notes", type=Path, required=True, help="where to write the notes"
     )
     check.set_defaults(run=_check)
+
+    traces = sub.add_parser(
+        "known-open", help="refuse while a known trace of a session is not fixed"
+    )
+    traces.add_argument(
+        "--source", type=Path, default=Path("."), help="checkout of the tag"
+    )
+    traces.set_defaults(run=_known_open)
 
     named = sub.add_parser(
         "sbom-release", help="print the version and tag the SBOM is written for"

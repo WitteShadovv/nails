@@ -4,7 +4,8 @@ name: Release
 #
 #   version        the tag is annotated and equals v<workspace version>,
 #                  Cargo.lock carries that version and CHANGELOG.md has its
-#                  section (ci/release.py); a mistake fails here, in seconds
+#                  section, and no trace of a session is listed as known and
+#                  not fixed (ci/release.py); a mistake fails here, in seconds
 #   build          .#nails-release, compiled from source without the cache
 #   rebuild        reproducibility.yml builds it again on a fresh runner; the
 #                  binary, the archive and checksums.txt must match byte for
@@ -94,6 +95,10 @@ jobs:
         with:
           fetch-depth: 0 # the history of main and next, for the ancestry check
           persist-credentials: false
+
+      # The cells print these traces and stay green; a release must not.
+      - name: Refuse while a known trace of a session is not fixed
+        run: python3 -m ci.release known-open
 
       - name: Check the version, Cargo.lock and CHANGELOG.md
         id: check

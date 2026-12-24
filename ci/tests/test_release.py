@@ -76,7 +76,8 @@ CYCLONEDX_SERIAL = re.compile(
     r"urn:uuid:[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}"
 )
 
-WORKFLOWS = Path(__file__).resolve().parents[2] / ".github" / "workflows"
+ROOT = Path(__file__).resolve().parents[2]
+WORKFLOWS = ROOT / ".github" / "workflows"
 # A step's use of actions/attest: the ref and the comment after it, which for
 # a pinned commit names its release ("# v4.2.2"), as Dependabot keeps it.
 ATTEST_USES = re.compile(
@@ -1129,3 +1130,43 @@ class WindowTest(unittest.TestCase):
         paths["libs"].write_text("[]")
         with contextlib.redirect_stderr(io.StringIO()):
             self.assertEqual(release.main(argv), 1)
+
+
+class KnownOpenTest(unittest.TestCase):
+    """No release while a trace of a session is known and not fixed."""
+
+    def refuse(self, module: str | None) -> tuple[int, str]:
+        with tempfile.TemporaryDirectory() as tmp:
+            file = Path(tmp) / release.KNOWN_OPEN
+            file.parent.mkdir(parents=True)
+            if module is not None:
+                file.write_text(module)
+            with contextlib.redirect_stderr(io.StringIO()) as err:
+                code = release.main(["known-open", "--source", tmp])
+        return code, err.getvalue()
+
+    def test_one_listed_path_refuses_and_none_passes(self) -> None:
+        code, said = self.refuse('KNOWN_OPEN = {"kexec-a": (), "kexec-b": ("/x",)}')
+        self.assertEqual(code, 1)
+        self.assertIn("kexec-b: /x", said)
+        self.assertEqual(self.refuse('KNOWN_OPEN = {"kexec-a": ()}')[0], 0)
+        self.assertEqual(self.refuse("KNOWN_OPEN = {}")[0], 0)
+
+    def test_a_tree_without_the_lists_refuses(self) -> None:
+        self.assertEqual(self.refuse("")[0], 1)
+        self.assertEqual(self.refuse(None)[0], 2)
+
+    def test_the_real_lists_are_what_the_release_reads(self) -> None:
+        lists = release.known_open(ROOT)
+        code = 1 if any(lists.values()) else 0
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(release.main(["known-open", "--source", str(ROOT)]), code)
+
+    def test_the_first_job_refuses_before_anything_is_built(self) -> None:
+        text = (ROOT / ".github/workflows/release.yml").read_text(encoding="utf-8")
+        jobs = text.split("\njobs:\n", 1)[1]
+        first, rest = jobs.split("\n  build:\n", 1)
+        self.assertTrue(first.startswith("  version:\n"))
+        self.assertIn("        run: python3 -m ci.release known-open\n", first)
+        self.assertNotIn("continue-on-error", first)
+        self.assertRegex(rest.split("runs-on:", 1)[0], r"needs: \[?version")

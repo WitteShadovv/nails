@@ -539,6 +539,38 @@ class Commands(kexec_distro.VM):
         return self.said
 
 
+class KnownOpenTest(unittest.TestCase):
+    """A listed trace is printed; any other still fails the cell."""
+
+    def judge(self, cell: str, own: set[str]) -> tuple[list[str], str]:
+        times = kexec_distro.Times(Commands())
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            times.judge_session(cell, own | {"/both"}, {"/both"})
+        return times.wrong, out.getvalue()
+
+    def test_only_the_listed_paths_of_the_cell_pass(self) -> None:
+        issue = "/etc/issue"
+        wrong, said = self.judge("kexec-clone-f44", {issue})
+        self.assertEqual(wrong, [])
+        label = "KNOWN OPEN, blocks the release"
+        self.assertIn(f"{label}: kexec-clone-f44 {issue}\n", said)
+        wrong, said = self.judge("kexec-clone-f44", {issue, "/etc/other"})
+        self.assertEqual(len(wrong), 1)
+        self.assertIn("/etc/other", wrong[0])
+        self.assertNotIn(issue, wrong[0])
+        wrong, said = self.judge("kexec-clone-d13", {issue})
+        self.assertIn(issue, wrong[0])
+        self.assertNotIn(label, said)
+
+    def test_only_the_whole_session_uses_the_lists(self) -> None:
+        times = kexec_distro.Times(Commands())
+        with contextlib.redirect_stdout(io.StringIO()):
+            times.judge("init --clone", {"/etc/issue"}, set())
+        self.assertEqual(len(times.wrong), 1)
+        source = Path(kexec_distro.__file__).read_text(encoding="utf-8")
+        self.assertEqual(source.count("known_open"), 2)
+
+
 class CloneControlTest(unittest.TestCase):
     def test_the_control_holds_a_device_event(self) -> None:
         vm = Commands("1")

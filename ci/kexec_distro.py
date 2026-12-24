@@ -1057,13 +1057,18 @@ def clear(qmp: Qmp) -> None:
     qmp.call("block-dirty-bitmap-clear", node="d0", name=BITMAP)
 
 
-def atimes() -> Any:
-    """The kexec harness's access-time comparison (nix/kexec-tests)."""
+def harness(module: str) -> Any:
+    """The ``module`` of the kexec harness (nix/kexec-tests)."""
     root = Path(__file__).resolve().parents[1]
     for tree in ("nix/kexec-tests/py", "nix/e2e-tests/py"):
         if str(root / tree) not in sys.path:
             sys.path.insert(0, str(root / tree))
-    return importlib.import_module("nails_kexec.atimes")
+    return importlib.import_module(f"nails_kexec.{module}")
+
+
+def atimes() -> Any:
+    """The kexec harness's access-time comparison."""
+    return harness("atimes")
 
 
 #: Lists every entry of the decoy's root file system with its change and
@@ -1317,6 +1322,15 @@ class Times:
     def judge(self, name: str, own: set[str], control: set[str]) -> None:
         log(f"access times: {name} changed {sorted(own - control)}")
         self.wrong += self.at.judge(name, [own], control)
+
+    def judge_session(self, cell: str, own: set[str], control: set[str]) -> None:
+        """Judge a whole session. The paths listed as known and unfixed are
+        printed and fail the release, not the cell; any other fails the cell."""
+        known, rest = harness("known_open").split(cell, own - control)
+        for line in harness("known_open").told(cell, known):
+            log(line)
+        besides = " besides the known open ones" if known else ""
+        self.judge(f"a whole session{besides}", rest, control)
 
 
 def access_times(
@@ -2338,7 +2352,7 @@ def cell(name: str, archive: Path, work: Path, images: Path | None = None) -> No
     quit_qemu(vm, qmp)
     if aged:
         aged.log_shown("the entry", entered)
-        aged.judge("a whole session", aged.on_the_drive(begun), ordinary)
+        aged.judge_session(name, aged.on_the_drive(begun), ordinary)
     if images:
         keep_image(vm, images, "after", whole)
     found = probe_results(vm.lines[started:])
