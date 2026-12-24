@@ -111,7 +111,7 @@ fn what_this_computer_must_accept_is_read_from_its_files() {
     std::fs::create_dir_all(server.path().join("dev/block/8:0")).expect("mkdir");
     let below = nails_fence::sysfs::Sysfs { root: server.path().to_path_buf() };
     let volume = tempfile::tempdir().expect("a directory");
-    let file = volume.path().join(SETTINGS);
+    let file = volume.path().join(nails_enter::drive::SETTINGS);
     std::fs::create_dir_all(file.parent().expect("a parent")).expect("mkdir");
     let judge = |settings: &str| {
         std::fs::write(&file, settings).expect("write");
