@@ -32,14 +32,19 @@ entry's own that dates the same directories.
 
 from __future__ import annotations
 
+import re
 import shlex
 import struct
 import subprocess
+import time
 from collections.abc import Callable, Iterator
+from math import ceil
 from pathlib import Path
 from typing import Any
 
 from nails_e2e import blockwrites
+
+from nails_kexec.bitmaps import MARK
 
 #: How often a command that stamped something runs, to tell its own reads from
 #: those of another program.
@@ -229,45 +234,146 @@ def aged(command: str) -> str:
     return quiet(f"{scope} {shlex.quote(script)}")
 
 
-def stamped(machine: Any, run: Callable[[], None]) -> set[str]:
+def stamped(machine: Any, name: str, run: Callable[[], None]) -> set[str]:
     """The paths of the decoy's root that have another access time since
-    ``run``, an :func:`aged` command, set them back. Each run's paths go to the
-    log, with who looked up what when it dated a file the harness did not
-    plant."""
+    ``run``, an :func:`aged` command, set them back. The paths go to the log
+    under ``name``, with who read what (:func:`readers`)."""
     machine.succeed(quiet(FORGET))
     run()
     paths = set(machine.succeed(quiet(CHANGED), timeout=600).splitlines())
-    machine.log(f"kexec atimes: this run stamped {sorted(paths)}")
-    if paths - {PROBE}:
-        machine.log(f"kexec atimes: who read:\n{machine.succeed(quiet(READERS))}")
+    machine.log(f"{MARK}: atimes: {name} stamped {sorted(paths)}")
+    trace = machine.succeed(quiet(READERS))
+    pids = " ".join(sorted({pid for _, pid, _, _ in events(trace)}, key=int))
+    units = machine.succeed(quiet(UNITS.replace("PIDS", pids))) if pids else ""
+    for line in readers(trace, units):
+        machine.log(f"{MARK}: atimes: {name}: {line}")
     return paths
 
 
-#: The kernel's own record of who looked a name up, in a trace buffer of the
-#: harness's: every absolute name below ``/etc``, the link ``static`` when it is
-#: looked up from its directory, every device event the kernel sends (for a
-#: program that asks for one, that program's) and every program started. It
-#: only explains a failure, so a kernel without the probe is no error.
+#: The kernel's own record of who read what, in a trace buffer of the
+#: harness's. ``read`` is the place where the kernel dates a file, link or
+#: directory (``touch_atime``): the last two parts of its path, and the mount's
+#: flags, which tell the harness's own ``noatime`` reads apart. ``name`` is
+#: every absolute path below ``/etc`` or ``/var/run`` a program asks for. The
+#: offsets are those of ``struct path``, ``vfsmount`` and ``dentry``. Each probe
+#: is set up on its own: a kernel that refuses one still has the others.
 TRACING = "/sys/kernel/tracing"
 TRACE = f"{TRACING}/instances/kexec-atimes"
-WATCH = (
-    f"{{ mountpoint -q {TRACING} || mount -t tracefs nodev {TRACING}; "
-    f"mkdir -p {TRACE} && "
-    "echo 'r:kexec_atimes/name getname_flags name=+0(+0($retval)):string' "
-    f">> {TRACING}/kprobe_events && "
-    "echo 'p:kexec_atimes/event kobject_uevent_env device=+0(+0($arg1)):string' "
-    f">> {TRACING}/kprobe_events && "
-    """echo 'name ~ "/etc/*" || name == "static"' """
-    f"> {TRACE}/events/kexec_atimes/name/filter && "
-    f"echo 1 > {TRACE}/events/kexec_atimes/enable && "
-    f"echo 1 > {TRACE}/events/sched/sched_process_exec/enable; }} 2>&1 || true"
+#: What of ``read`` is kept: the paths a control or a command was seen to date.
+NAMES = (
+    "static",
+    "system",
+    "group",
+    "nsswitch.conf",
+    "run",
+    "issue",
+    "network",
+    "hwdb.bin",
+    "rules.d",
+    PROBE.rsplit("/", 1)[1],
 )
-#: Empty the record, and print it without the harness's own tools.
+PROBES = {
+    "read": (
+        "p:kexec_atimes/read touch_atime name=+0(+40(+8($arg1))):string "
+        "parent=+0(+40(+24(+8($arg1)))):string flags=+16(+0($arg1)):x32",
+        " || ".join(f'name == "{name}"' for name in NAMES),
+    ),
+    "name": (
+        "r:kexec_atimes/name getname_flags name=+0(+0($retval)):string",
+        'name ~ "/etc/*" || name ~ "/var/run*"',
+    ),
+}
+WATCH = "; ".join(
+    (
+        f"mountpoint -q {TRACING} || mount -t tracefs nodev {TRACING}",
+        f"mkdir -p {TRACE}",
+        f"echo mono > {TRACE}/trace_clock",
+        *(
+            f"{{ echo {shlex.quote(probe)} >> {TRACING}/kprobe_events && "
+            f"echo {shlex.quote(kept)} > {TRACE}/events/kexec_atimes/{event}/filter && "
+            f"echo 1 > {TRACE}/events/kexec_atimes/{event}/enable; }} "
+            f"|| echo no probe {event}"
+            for event, (probe, kept) in PROBES.items()
+        ),
+        *(
+            f"echo 1 > {TRACE}/events/sched/sched_process_{event}/enable "
+            f"|| echo no event {event}"
+            for event in ("exec", "fork")
+        ),
+    )
+)
+#: Empty the record, print it, and print the unit of each of its programs that
+#: still runs.
 FORGET = f"[ ! -e {TRACE}/trace ] || echo > {TRACE}/trace"
-READERS = (
-    f"[ ! -e {TRACE}/trace ] || grep -v '^#' {TRACE}/trace | "
-    "grep -vE '^ *(find|touch|xargs)-[0-9]' | tail -n 400"
+READERS = f"[ ! -e {TRACE}/trace ] || grep -v '^#' {TRACE}/trace || true"
+UNITS = (
+    "for p in PIDS; do "
+    'if read -r unit < "/proc/$p/cgroup"; then echo "$p ${unit##*:}"; fi; '
+    "done 2>/dev/null; true"
 )
+#: ``<program>-<pid> [cpu] flags seconds: event: what``.
+EVENT = re.compile(r"^\s*(.+)-(\d+)\s+\[\d+\]\s+\S+\s+([\d.]+): (\w+): (.*)$", re.M)
+#: The ``MNT_NOATIME`` of a mount's flags.
+NOATIME = 0x08
+
+
+#: Where a read lies in a run, by how many ``find`` were started before it: one
+#: sets the times back, the next lists them, and :data:`CHANGED` starts a last
+#: one. Only a read during or after the first can be what a run stamped.
+PHASES = ("before", "as the times are set back", "after")
+
+
+def events(trace: str) -> list[tuple[str, str, str, str]]:
+    """The reads and lookups of the record ``trace`` outside the harness's
+    ``noatime`` mounts, in order: when (:data:`PHASES`), the pid, its program,
+    and what."""
+    found = []
+    finds = 0
+    for comm, pid, seconds, event, what in EVENT.findall(trace):
+        said = dict(re.findall(r'(\w+)="?([^"\s]*)"?', what))
+        at = f"{seconds} {PHASES[min(finds, len(PHASES) - 1)]}"
+        if event == "sched_process_exec" and said["filename"].endswith("/find"):
+            finds += 1
+        elif event == "read" and not int(said.get("flags", "0"), 16) & NOATIME:
+            found.append((at, pid, comm, f"read {said['parent']}/{said['name']}"))
+        elif event == "name":
+            found.append((at, pid, comm, f"asked for {said['name']}"))
+    return found
+
+
+def readers(trace: str, units: str) -> list[str]:
+    """A line for each program and path of ``trace``, at its first read of
+    each phase: with the program's unit from ``units`` while it still runs, else the
+    programs that started it."""
+    unit = dict(line.split(" ", 1) for line in units.splitlines() if " " in line)
+    parent: dict[str, str] = {}
+    ran: dict[str, str] = {}
+    for comm, pid, _, event, what in EVENT.findall(trace):
+        if event == "sched_process_fork" and (
+            child := re.search(r"child_pid=(\d+)", what)
+        ):
+            parent[child[1]] = pid
+            ran.setdefault(pid, comm)
+        elif event == "sched_process_exec" and (
+            file := re.search(r"filename=(\S+)", what)
+        ):
+            ran[pid] = file[1]
+
+    def origin(pid: str) -> str:
+        line: list[str] = []
+        while pid in parent and pid not in unit and len(line) < 8:
+            pid = parent[pid]
+            line.append(f"{ran.get(pid, '?')}-{pid}")
+        where = [f"in {unit[pid]}"] if pid in unit else []
+        return " ".join(["from " + " < ".join(line)] * bool(line) + where)
+
+    lines, seen = [], set()
+    for at, pid, comm, what in events(trace):
+        read = (pid, what, at.split(" ", 1)[1])
+        if read not in seen:
+            seen.add(read)
+            lines.append(f"{at}: {comm}-{pid} ({origin(pid) or 'ended'}) {what}")
+    return lines
 
 
 def judge_control(control: set[str]) -> list[str]:
@@ -338,7 +444,13 @@ def prepare(
     machine.succeed(*plant(nixos))
     detached(machine, "kexec-atimes", hold(volume))
     machine.wait_until_succeeds(f"test -s {PID}", timeout=60)
-    machine.log(f"kexec atimes: the trace: {machine.succeed(quiet(WATCH)).strip()}")
+    said = machine.succeed(f"{quiet(WATCH)} 2>&1").strip()
+    machine.log(f"{MARK}: atimes: the trace is set up: {said or 'all of it'}")
+    machine.succeed(f"read -r _ < {PROBE}")
+    if f"/{PROBE.rsplit('/', 1)[1]}" not in str(
+        events(machine.succeed(quiet(READERS)))
+    ):
+        raise AtimeError(f"the trace recorded no read of {PROBE}: {said}")
     settle(machine)
 
 
@@ -440,9 +552,12 @@ def scan(
     def control_run() -> None:
         machine.succeed(aged("true"), f"read -r _ < {PROBE}")
 
-    control = set.intersection(*(stamped(machine, control_run) for _ in range(TRIES)))
-    machine.log(f"kexec atimes: the control stamped {sorted(control)}")
+    control = set.intersection(
+        *(stamped(machine, f"control {n + 1}", control_run) for n in range(TRIES))
+    )
+    machine.log(f"{MARK}: atimes: the control stamped {sorted(control)}")
     failures = judge_control(control)
+    longest = 0.0
     for name, (command, words) in commands.items():
         said: list[str] = []
 
@@ -451,10 +566,20 @@ def scan(
 
         runs: list[set[str]] = []
         while len(runs) < TRIES and (not runs or set.intersection(*runs) - control):
-            runs.append(stamped(machine, run))
+            began = time.monotonic()
+            runs.append(stamped(machine, f"{name} {len(runs) + 1}", run))
+            longest = max(longest, time.monotonic() - began)
         machine.log(f"kexec atimes: {name} said: {said[0].strip()}")
         for out in said:
             if words not in out:
                 failures.append(f"{name} did not say {words!r}: {out.strip()[-400:]}")
         failures += judge(name, runs, control)
+
+    def idle_run() -> None:
+        machine.succeed(quiet(AGE), timeout=600)
+        machine.succeed(f"sleep {ceil(longest)}", timeout=ceil(longest) + 60)
+
+    # Unjudged: what the decoy reads by itself in as long a time, with no
+    # command and no scope.
+    stamped(machine, f"idle for {ceil(longest)} s", idle_run)
     return failures

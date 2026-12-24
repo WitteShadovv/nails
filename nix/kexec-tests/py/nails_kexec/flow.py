@@ -1827,7 +1827,7 @@ def _session_times(
 
     try:
         control = ran("atimes-off", False)
-        log(f"kexec atimes: an ordinary power-off stamped {sorted(control)}")
+        log(f"{bitmaps.MARK}: atimes: an ordinary power-off stamped {sorted(control)}")
         if "/etc/issue" in control:
             log(
                 "kexec atimes: /etc/issue is in the ordinary power-off too, so this "
@@ -1839,7 +1839,10 @@ def _session_times(
             not runs or set.intersection(*runs) - control
         ):
             runs.append(ran(f"atimes-session-{len(runs)}", True))
-            log(f"kexec atimes: a session stamped {sorted(runs[-1] - control)} alone")
+            log(
+                f"{bitmaps.MARK}: atimes: a session stamped "
+                f"{sorted(runs[-1] - control)} alone"
+            )
             if atimes.PROBE not in runs[-1]:
                 failures.append("the session's drive does not show the probe's read")
         own = set.intersection(*runs) - control

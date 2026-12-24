@@ -12,8 +12,27 @@ from pathlib import Path
 from typing import Any
 
 from nails_kexec import atimes
+from nails_kexec.bitmaps import MARK
 
 CONTROL = {atimes.PROBE, "/nix/store/x/bin/nsenter"}
+
+
+#: A record as the kernel prints it: systemd reads the link before and after the
+#: times are set back, the harness reads it on its ``noatime`` mounts, a program
+#: that ended looks a name up, and the driver's shell reads the probe.
+TRACED = """# tracer: nop
+   systemd-1  [000] d..2.  1.0: read: (touch_atime+0x0/0x2) name="static" parent="etc" flags=0x20
+   systemd-1  [000] .....  1.1: sched_process_fork: comm=systemd pid=1 child_comm=systemd child_pid=7
+        sh-7  [001] .....  1.2: sched_process_exec: filename=/bin/sh pid=7 old_pid=7
+      find-8  [001] .....  2.0: sched_process_exec: filename=/bin/find pid=8 old_pid=8
+      find-8  [001] d..2.  2.1: read: (touch_atime+0x0/0x2) name="static" parent="etc" flags=0x28
+      find-8  [001] .....  2.5: sched_process_exec: filename=/bin/find pid=8 old_pid=8
+   systemd-1  [000] d..2.  3.0: read: (touch_atime+0x0/0x2) name="static" parent="etc" flags=0x20
+   systemd-1  [000] d..2.  3.1: read: (touch_atime+0x0/0x2) name="static" parent="etc" flags=0x20
+        sh-7  [001] .....  3.9: sched_process_fork: comm=sh pid=7 child_comm=sh child_pid=9
+       a b-9  [001] d..2.  4.0: name: (a+0x1/0x2 <- getname_flags) name="/etc/group"
+      bash-20 [001] d..2.  5.0: read: (touch_atime+0x0/0x2) name="kexec-atimes-probe" parent="etc" flags=0x20
+"""  # noqa: E501
 
 
 class FakeMachine:
@@ -25,6 +44,8 @@ class FakeMachine:
     ) -> None:
         self.scans = scans[:1] * atimes.TRIES + scans[1:]
         self.options = options
+        self.trace = TRACED
+        self.logged: list[str] = []
         self.said = said
         self.ran: list[str] = []
 
@@ -33,7 +54,10 @@ class FakeMachine:
         if commands[0].startswith("findmnt"):
             return self.options + "\n"
         if "awk" in commands[0]:
-            return "\n".join(sorted(self.scans.pop(0)))
+            # The last scan is the idle stretch's.
+            return "\n".join(sorted(self.scans.pop(0) if self.scans else ()))
+        if atimes.READERS in commands[0].replace("'\"'\"'", "'"):
+            return self.trace
         return ""
 
     def execute(self, command: str, timeout: int | None = None) -> tuple[int, str]:
@@ -43,7 +67,7 @@ class FakeMachine:
         self.ran.append(command)
 
     def log(self, text: str) -> None:
-        pass
+        self.logged.append(text)
 
 
 def scan(machine: FakeMachine) -> list[str]:
@@ -126,15 +150,54 @@ class AtimesTest(unittest.TestCase):
 
     def test_the_log_names_who_read_what_a_run_stamped(self) -> None:
         machine = FakeMachine([CONTROL, CONTROL])
-        scan(machine)
-        ran = [command for command in machine.ran if atimes.TRACE in command]
-        self.assertIn("getname_flags", ran[0])
-        # Emptied before each run and read after it, once a run stamped more
-        # than the probe.
-        self.assertEqual(len(ran), 1 + 2 * (atimes.TRIES + 1))
-        quiet = FakeMachine([{atimes.PROBE}, {atimes.PROBE}])
-        scan(quiet)
-        self.assertFalse([c for c in quiet.ran if "tail -n" in c])
+        self.assertEqual(scan(machine), [])
+        kept = [line for line in machine.logged if line.startswith(MARK)]
+        # A green cell keeps these lines alone.
+        runs = ["control 1", "control 2", "control 3", "check 1", "idle for 1 s"]
+        for run in runs:
+            with self.subTest(run=run):
+                self.assertTrue(any(f"atimes: {run} stamped" in k for k in kept))
+                self.assertTrue(
+                    any(f"atimes: {run}: 3.0 after: systemd-1" in k for k in kept)
+                )
+
+    def test_a_trace_that_records_nothing_breaks_off(self) -> None:
+        machine = FakeMachine([CONTROL, CONTROL])
+        machine.trace = ""
+        with self.assertRaisesRegex(atimes.AtimeError, "recorded no read"):
+            scan(machine)
+
+    def test_a_reader_is_named_by_its_unit_or_by_who_started_it(self) -> None:
+        self.assertEqual(
+            atimes.readers(TRACED, "1 /init.scope\n"),
+            [
+                "1.0 before: systemd-1 (in /init.scope) read etc/static",
+                "3.0 after: systemd-1 (in /init.scope) read etc/static",
+                "4.0 after: a b-9 (from /bin/sh-7 < systemd-1 in /init.scope) "
+                "asked for /etc/group",
+                "5.0 after: bash-20 (ended) read etc/kexec-atimes-probe",
+            ],
+        )
+
+    def test_a_refused_probe_leaves_the_others(self) -> None:
+        # Each group stands on its own, and a refusal is said.
+        with tempfile.TemporaryDirectory() as tmp:
+            events = Path(tmp, "instances/kexec-atimes/events")
+            for event in ("kexec_atimes/name", "sched/sched_process_exec"):
+                (events / event).mkdir(parents=True)
+            script = atimes.WATCH.replace(atimes.TRACING, tmp)
+            out = subprocess.run(
+                ["sh", "-c", f"mountpoint() {{ :; }}; {script}"],
+                capture_output=True,
+                text=True,
+                check=False,
+            ).stdout
+            on = sorted(
+                str(p.relative_to(events).parent) for p in events.rglob("enable")
+            )
+        self.assertEqual(on, ["kexec_atimes/name", "sched/sched_process_exec"])
+        self.assertIn("no probe read", out)
+        self.assertIn("no event fork", out)
 
     def test_a_control_that_reads_the_static_link_fails(self) -> None:
         hiding = CONTROL | {"/etc/static"}
@@ -285,6 +348,7 @@ class AtimesTest(unittest.TestCase):
             atimes.WATCH,
             atimes.FORGET,
             atimes.READERS,
+            atimes.UNITS.replace("PIDS", "1 2"),
             atimes.close("/v", "true"),
             atimes.close("/v", "true", nixos=False),
             atimes.aged("true"),
