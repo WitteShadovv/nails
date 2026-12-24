@@ -86,9 +86,12 @@ impl<F: Filesystem> Verifier<F> {
                         && !is_network_type(&entry.vfstype)
                         // Options that held an escape are read two ways:
                         // systemd up to 258 takes them as written, where
-                        // `\142ind` is no `bind`. Such a line stays listed,
-                        // whatever they say.
+                        // `\142ind` is no `bind`. So are options with a
+                        // backslash or a quote, where libmount and systemd
+                        // may split the list elsewhere. Such a line stays
+                        // listed, whatever they say.
                         && (entry.escaped_options
+                            || entry.options.iter().any(|o| o.contains(['\\', '"', '\'']))
                             // The source of a bind lies in the image, and was scanned.
                             || (!entry.is_bind() && !entry.has_named("_netdev")))
                 })
