@@ -736,6 +736,14 @@ jobs:
       - name: Check the documentation
         run: nix shell --inputs-from . nixpkgs#lychee --command ./scripts/docs-check.sh
 
+      # Some of these tests read a doc and hold it to the code, such as the
+      # table of refusals and the line that opens the volume. No other job
+      # runs them on a docs-only change.
+      - name: Test the docs against the code
+        run: |
+          python3 -m unittest discover -s scripts/tests
+          python3 -m unittest discover -s ci/tests -t .
+
       # Every security claim of the docs names the test that proves it
       # (docs/claims.toml, ci/claims.py). The ci/tests suite runs the same
       # check, so a renamed test fails the rust or lint-misc job as well.
