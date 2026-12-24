@@ -130,7 +130,7 @@ EXAMPLES:
 ###### **Options:**
 
 * `--kernel <RELEASE>` — Enter with this kernel release of the volume's system
-* `--cancel` — Unload a kernel left loaded, which may hold the keys, and power off at once without asking: unsaved work is lost
+* `--cancel` — Unload a kernel left loaded, which may hold the keys, and power off at once: asks first on a terminal, since unsaved work is lost
 
 
 

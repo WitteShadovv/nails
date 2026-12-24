@@ -325,14 +325,22 @@ setting, but not always what its `passwd` does: Ubuntu 24.04 and Debian 12 say
 copies get SHA-512 hashes (on the encrypted volume). chpasswd hashes it itself and runs in the
 caller's own SELinux domain: no PAM runs, so even with the kernel's
 audit on no record of a password change reaches the system. The password is held
-in one fixed buffer of this program's locked memory and wiped after use. Root
+in one fixed buffer of this program's locked memory, which no core dump holds, and wiped after
+use, and when a signal stops the run (not on a SIGKILL or a crash). Root
 gets it even where the system's root account is locked; an account whose home is
-not under `/home` gets it and no home. It is asked after the copy, so a typo means
-a new file system and a new copy. Two refusals also come after the copy and
+not under `/home` gets it and no home. It is asked before the copy, up to three
+times, so a refused answer costs nothing, and it stays in that buffer during the copy. Two refusals also come after the copy and
 leave a written volume, which the next run refuses as not empty: a
 `login.defs` without a hash method it takes, and a copy whose SELinux
-configuration it cannot read for certain. A new password that equals the system's is not
-refused yet. `nails-init` goes to `/usr/local/sbin` and, as the
+configuration it cannot read for certain.
+
+Before it asks for the password, `init --clone` refuses a volume without room for the copy
+(`init-space`). It also says when the volume's partition starts with a LUKS or BitLocker header
+and what that shows, and on a terminal it asks whether you accept it. Only `yes` adds
+`accept-visible-header` to the copy's settings, and any other answer stops with nothing copied.
+Without a terminal it asks nothing and accepts nothing.
+
+`nails-init` goes to `/usr/local/sbin` and, as the
 power-off hook, to `/usr/lib/systemd/system-shutdown`, the directory
 systemd-shutdown runs on these systems (NixOS's runs `/etc/systemd/system-shutdown`).
 The directories `init` puts them in (`/usr/local`, `/usr/local/sbin` and the
@@ -382,6 +390,7 @@ not build the module in (`CONFIG_SECURITY_LOCKDOWN_LSM=y`) and start it
 (`CONFIG_SECURITY_LOCKDOWN_LSM_EARLY=y`, or `lockdown` in `CONFIG_LSM`). A
 volume without a configuration passes that check: Arch's kernel packages ship
 none (only its headers do), and the session's own check decides.
+Before the copy, `init --clone` refuses a system when the configurations of all its kernels fail this check.
 `init --clone` makes this check after the copy: when it refuses, the copy is
 complete but cannot be entered, so fix the kernel, empty the volume and clone
 again. It checks the copy's own newest kernel, so on a decoy in lockdown, where
@@ -598,7 +607,8 @@ shutdown, and when the shutdown is cancelled after logind took it. Then, with
 the kernel loaded or when it cannot tell, the guard powers the computer off.
 With no kernel loaded it ends. It unloads a kernel only when its power-off
 failed. `activate --cancel` unloads a kernel that is still loaded and powers off
-too: it may be one an entry left behind. With no kernel loaded it does nothing.
+too: it may be one an entry left behind. On a terminal it asks for a `yes` first.
+With no kernel loaded it does nothing.
 When it cannot tell whether a kernel is loaded (`/sys/kernel/kexec_loaded` does
 not read 0 or 1), it unloads nothing and does not power off: it refuses, and
 says to power off with `emergency` if an entry stopped halfway.

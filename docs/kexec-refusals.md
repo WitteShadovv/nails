@@ -164,7 +164,7 @@ same.
 | `clone-copy` | The copy failed after it began, as when a file was removed between the walk and tar's read. | Make a new file system on the volume and clone again, best with such programs stopped. |
 | `clone-image-based` | The system is image-based (Silverblue, Kinoite, CoreOS, a bootc image). | None: use a system installed from packages. |
 | `clone-not-empty` | The volume already holds what the copy writes (`etc`, `usr`, `var`, `home` and the like). | Clone onto an empty file system; write the settings file after the clone. |
-| `clone-password` | The new password was not taken in three tries: empty, the two differed, or it opens an account of the decoy. Or the decoy has a password hash that cannot be compared with (refused before the copy). | Make a new file system if the copy was made, then clone again with a password that opens no account of this computer, typed twice the same. |
+| `clone-password` | The new password was not taken in three tries: empty, the two differed, or it opens an account of the decoy. Or the decoy has a password hash that cannot be compared with. Nothing was copied, unless setting the password failed after the copy. | Clone again, on a new file system if the copy was made, with a password that opens no account of this computer, typed twice the same. |
 | `clone-source` | The system cannot be copied as it is: an automount point where the copy reads, or no systemd or no image and module index of the running kernel. | Mount the automount point; restart into an upgraded kernel. |
 | `init-build` | The volume's system did not build. | Read Nix's output above the line. |
 | `init-install` | The programs or the system could not be installed, or a link on the volume leads out of it. | Run `init` on a volume you prepared yourself. |
@@ -175,7 +175,7 @@ same.
 | `init-option` | The configuration sets what the volume's system may not have, or `--with` names another directory than `/opt`, `/usr/local` or `/var/lib/sss`. | Change what the text names. |
 | `init-password` | A password was not taken: it opens an account of the decoy, the two differ, or none was read. | Choose one that opens no account of this computer and type it twice the same. |
 | `init-source` | The source is not one `init` takes. | Give `<flake directory>#<configuration>`. |
-| `init-space` | The volume has too little free space, or it could not be read. | Free space, or use a larger volume. |
+| `init-space` | The volume has too little free space for the system or the copy, or it could not be read. | Free space, or use a larger volume. |
 | `init-version` | `nails-init` beside the program is of another version. | Copy both programs from one build. |
 | `init-write` | Set up could not write to the volume, or a link on the way leads out of it. | Mount the volume read-write; use a volume you prepared yourself. |
 | `selinux` | The copy's SELinux configuration cannot be read for certain, or labelling failed. | Keep `/etc/selinux/config` in the form Fedora writes; install `policycoreutils` for `setfiles`. |
@@ -282,7 +282,7 @@ same.
 | `kernel-hook` | The volume's system holds no `/usr/local/sbin/nails` of the build you run, or its copies of `nails-init` are not the one beside the program. | Run `init` again (NixOS). For a copied system, put both programs in place as [kexec-install.md](kexec-install.md#after-an-update) says. |
 | `kernel-init` | The volume's system has no init to start. | If the volume holds no system yet, run `init`. Emptying a volume erases its files. |
 | `kernel-lockdown` | The running kernel's lockdown mode is unknown, or stands in the way. | Read the text. |
-| `kernel-lockdown-lsm` | The copy's kernel would not start the lockdown module. | Install a kernel in the volume's system that starts it. |
+| `kernel-lockdown-lsm` | The copy's kernel would not start the lockdown module. `init --clone` says so before it copies when it can. | Before the copy, install and start a kernel that starts the module; in a finished copy, install one in the volume's system. |
 | `kernel-modules` | The volume's system has no modules for the kernel to boot. | Install that kernel in the volume's system, or, under lockdown, start the decoy on a kernel the copy has. |
 | `kernel-none` | No kernel with an image and a module index is on the volume. | If the volume holds no system yet, run `init`; otherwise install a kernel with its modules in the volume's system. Emptying a volume erases its files. |
 | `kernel-pci-stub` | The kernel builds an NVIDIA driver in and `pci-stub` as a module. | Use a kernel that builds `pci-stub` in. |

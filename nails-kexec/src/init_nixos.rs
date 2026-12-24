@@ -783,7 +783,7 @@ impl System {
 }
 
 /// The space of the file system at `path`, read by statvfs(2).
-fn space(path: &Path) -> io::Result<Space> {
+pub(crate) fn space(path: &Path) -> io::Result<Space> {
     let stat = rustix::fs::statvfs(path)?;
     let free = stat.f_bfree.saturating_mul(stat.f_frsize);
     Ok(Space { free, total: stat.f_blocks.saturating_mul(stat.f_frsize) })
@@ -824,11 +824,18 @@ pub fn init_with(sys: &System, origin: &Path, arg: &str) -> Result<(), Refusal> 
 /// a whole disk, read as `activate` reads it: the system would otherwise go
 /// onto the disk in plain text.
 pub(crate) fn crypt_only(dev: DevNum) -> Result<DevNum, Refusal> {
+    crypt_place(dev).map(|(disk, _)| disk)
+}
+
+/// The disk of the volume `dev` and the partition its crypt layers lie on
+/// (0 for a whole disk), refused as [`crypt_only`] refuses.
+pub(crate) fn crypt_place(dev: DevNum) -> Result<(DevNum, u32), Refusal> {
     let sys = nails_fence::sysfs::Sysfs { root: PathBuf::from("/sys") };
     let ctl = nails_fence::sys::open_control().map_err(|e| {
         Refusal::new("unreadable", format!("cannot read the device-mapper control: {e}"))
     })?;
-    nails_enter::stack::read(&sys, |d| nails_fence::dm::table(&ctl, d), dev).map(|s| s.disk)
+    nails_enter::stack::read(&sys, |d| nails_fence::dm::table(&ctl, d), dev)
+        .map(|s| (s.disk, s.range.partition))
 }
 
 /// The check of the hidden disk's drive `activate` makes, at setup: a drive

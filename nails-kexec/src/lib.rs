@@ -212,6 +212,17 @@ impl Cancel {
         }
     }
 
+    /// Note every signal a terminal or an operator ends a program with, for a
+    /// run that holds a password: it ends by itself then, and wipes it.
+    pub fn install_for_a_secret() -> io::Result<Self> {
+        use signal_hook::consts::{SIGHUP, SIGINT, SIGQUIT, SIGTERM};
+        let cancel = Self::default();
+        [SIGHUP, SIGINT, SIGQUIT, SIGTERM].into_iter().try_for_each(|signal| {
+            signal_hook::flag::register(signal, Arc::clone(&cancel.0)).map(drop)
+        })?;
+        Ok(cancel)
+    }
+
     /// Whether a SIGINT or SIGTERM arrived.
     pub fn is_set(&self) -> bool {
         self.0.load(Ordering::SeqCst)

@@ -431,8 +431,15 @@ kernel did not start the lockdown module.
   it inside a session.
 - It asks for one new password, twice, for root and every normal account. The
   decoy's passwords do not open the copy, and a new one that opens an account
-  of the decoy is refused. It asks up to three times, after the copy, so three
-  refused answers (`clone-password`) mean a new file system and a new copy.
+  of the decoy is refused (`clone-password`). It asks before the copy, up to
+  three times.
+- Also before the copy, it refuses a system whose kernels do not start the
+  lockdown module (`kernel-lockdown-lsm`) and a volume without room for the
+  copy (`init-space`). When the volume has a visible LUKS or BitLocker header,
+  it says what that shows and asks whether you accept it: `yes` writes
+  `accept-visible-header` for you, and any other answer stops with nothing
+  copied.
+- During the copy it says every ten seconds how much is copied.
 - Home directories start empty but for `/etc/skel`. `/opt`, `/usr/local` and
   `/var/lib/sss` are copied only when you ask: `--with /opt`,
   `--with /usr/local`, `--with /var/lib/sss`.
@@ -443,8 +450,8 @@ kernel did not start the lockdown module.
   decoy at a glance.
 - It boots locked down (`lockdown=integrity`), so modules from outside the
   kernel's package (DKMS, NVIDIA's) do not load in it.
-- When it fails after the copy began, make a new file system on the volume and
-  run it again.
+- When it fails or you stop it after the copy began, make a new file system on
+  the volume and run it again.
 
 ## The settings file
 
@@ -460,7 +467,8 @@ line. A line the program does not read is refused (`settings-line`).
 
 On NixOS write the file before `init`. For a clone write it **after**
 `init --clone`: the clone refuses a volume that already holds an `etc`
-directory.
+directory. `accept-visible-header` is there already when you typed `yes` to the
+clone's question.
 
 ```bash
 sudo mkdir -p /mnt/data/etc/nails
@@ -501,7 +509,8 @@ sudo /nails emergency    # power off at once
 
 The session ends only in a power-off, and the next power-on starts the decoy.
 If an entry stopped halfway and `check` or `activate` reports a loaded kernel
-(`kexec-loaded`), this powers the computer off:
+(`kexec-loaded`), save your work, then run this. It asks for a `yes`, unloads
+the kernel and powers the computer off at once:
 
 ```bash
 sudo /mnt/data/nails activate --cancel
