@@ -178,7 +178,7 @@ pub(super) fn decide(
     }
     if let Some(why) = &facts.unsupported {
         lines.push(format!(
-            "The window has not been tested on this kind of system: {why}"
+            "The window does not open on this kind of system: {why}"
         ));
     }
     if let Some(live) = &facts.other_desktop {
@@ -189,7 +189,7 @@ pub(super) fn decide(
         ));
     }
     if !desktop_admitted {
-        lines.push(untested(facts, admitted));
+        lines.push(not_this_desktop(facts, admitted));
     }
     let (status, code) = if !facts.persistence.is_empty() {
         lines.push(format!(
@@ -203,15 +203,15 @@ pub(super) fn decide(
     } else if !facts.wayland_socket {
         (ExitStatus::Unsupported, "no_wayland")
     } else {
-        (ExitStatus::Unsupported, "desktop_untested")
+        (ExitStatus::Unsupported, "desktop_unsupported")
     };
     lines.push(format!("Use: sudo {binary} activate"));
     Err(Refusal::new(status, code, lines.join("\n")))
 }
 
-/// The line that says the desktop here is not one tested, what here is, and
-/// where the test passed.
-fn untested(facts: &DecoyFacts, admitted: &[Admitted]) -> String {
+/// The line that says the window does not open on the desktop here, what that
+/// is, where it opens and what works instead.
+fn not_this_desktop(facts: &DecoyFacts, admitted: &[Admitted]) -> String {
     let here = format!(
         "{} in a {} session on {} {}",
         printable(facts.desktop.as_deref(), "XDG_CURRENT_DESKTOP is not set"),
@@ -219,10 +219,10 @@ fn untested(facts: &DecoyFacts, admitted: &[Admitted]) -> String {
         printable(facts.distribution.as_deref(), "os-release names no ID"),
         printable(facts.release.as_deref(), "and no VERSION_ID"),
     );
-    let tested = if admitted.is_empty() {
-        "none yet".to_string()
+    let opens = if admitted.is_empty() {
+        String::new()
     } else {
-        admitted
+        let desktops: Vec<String> = admitted
             .iter()
             .map(|ok| {
                 format!(
@@ -230,12 +230,12 @@ fn untested(facts: &DecoyFacts, admitted: &[Admitted]) -> String {
                     ok.desktop, ok.distribution, ok.release
                 )
             })
-            .collect::<Vec<_>>()
-            .join("; ")
+            .collect();
+        format!(" On the decoy it opens on {}.", desktops.join(", "))
     };
     format!(
-        "The window has not been tested here ({here}), so it does not open here. On the decoy \
-         it opens only where its disk, journal and D-Bus trace test passed: {tested}."
+        "The window does not open on this desktop yet ({here}).{opens} You can do everything \
+         in the terminal instead."
     )
 }
 

@@ -61,12 +61,11 @@ fn no_desktop_is_admitted_on_the_decoy_before_its_trace_test() {
     let refused = refusal(&decoy(&[], Some("GNOME")), ADMITTED_DESKTOPS);
     assert_eq!(refused.status, ExitStatus::Unsupported);
     assert_eq!(refused.status.code(), 8);
-    assert_eq!(refused.body.code, "desktop_untested");
+    assert_eq!(refused.body.code, "desktop_unsupported");
     assert_eq!(
         refused.body.message,
-        "The window has not been tested here (GNOME in a wayland session on debian 13), so \
-         it does not open here. On the decoy it opens only where its disk, journal and D-Bus \
-         trace test passed: none yet.\nUse: sudo /mnt/nails activate"
+        "The window does not open on this desktop yet (GNOME in a wayland session on debian \
+         13). You can do everything in the terminal instead.\nUse: sudo /mnt/nails activate"
     );
 }
 
@@ -100,7 +99,7 @@ fn only_exactly_what_was_tested_opens() {
         decide_on_decoy(&facts, GNOME_ON_DEBIAN, engine).expect_err("refused")
     };
     // Another session that names GNOME too, another case, an X11 session,
-    // another distribution and another release of it are all untested.
+    // another distribution and another release of it are all other desktops.
     for desktop in ["GNOME-Classic:GNOME", "ubuntu:GNOME", "gnome"] {
         let refusal = refused(&|f| f.desktop = Some(desktop.to_string()));
         assert!(
@@ -133,7 +132,7 @@ fn only_exactly_what_was_tested_opens() {
         refusal
             .body
             .message
-            .contains("trace test passed: GNOME in a wayland session on debian 13."),
+            .contains("On the decoy it opens on GNOME in a wayland session on debian 13."),
         "{}",
         refusal.body.message
     );
@@ -148,7 +147,7 @@ fn only_exactly_what_was_tested_opens() {
 
 /// The whole `VERSION_ID` counts: a release of the same year is another one.
 #[test]
-fn another_release_of_the_same_year_is_untested() {
+fn another_release_of_the_same_year_is_not_admitted() {
     let admitted = [Admitted {
         desktop: "KDE",
         distribution: "nixos",
@@ -162,7 +161,7 @@ fn another_release_of_the_same_year_is_untested() {
     for release in ["26.05", "26", "27.05"] {
         facts.release = Some(release.to_string());
         let refused = refusal(&facts, &admitted);
-        assert_eq!(refused.body.code, "desktop_untested");
+        assert_eq!(refused.body.code, "desktop_unsupported");
         assert!(
             refused
                 .body
@@ -190,12 +189,12 @@ fn an_image_based_system_is_refused_whatever_its_release() {
     facts.unsupported = Some("its VARIANT_ID, kinoite, is an image-based edition.".to_string());
     let refused = refusal(&facts, GNOME_ON_DEBIAN);
     assert_eq!(refused.status, ExitStatus::Unsupported);
-    assert_eq!(refused.body.code, "desktop_untested");
+    assert_eq!(refused.body.code, "desktop_unsupported");
     assert!(
         refused
             .body
             .message
-            .contains("not been tested on this kind of system: its VARIANT_ID, kinoite"),
+            .contains("does not open on this kind of system: its VARIANT_ID, kinoite"),
         "{}",
         refused.body.message
     );

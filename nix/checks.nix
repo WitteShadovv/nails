@@ -310,7 +310,7 @@ in
           < /dev/null > gui.json 2> /dev/null || status=$?
         code=$(jq -r '.error.code // empty' gui.json)
         case "$code" in
-          needs_root | desktop_untested | decoy_persistent | no_operator) ;;
+          needs_root | desktop_unsupported | decoy_persistent | no_operator) ;;
           *)
             echo "the release binary's gui on an untested desktop: exit $status, code '$code'" >&2
             cat gui.json >&2
