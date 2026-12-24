@@ -189,7 +189,7 @@ same.
 | `copy` | The program could not run from its copy in RAM. | Start it from the volume itself, not through a link. |
 | `kept-check` | One or more kept checks refused. | Fix each one listed above it. |
 | `memory` | The program could not lock its memory. | Run it as root, with no memory lock limit below its size. |
-| `not-confirmed` | The question was not answered `yes`. | Nothing: the volume is still open. |
+| `not-confirmed` | A question was not answered `yes`. | Nothing was started: `activate` leaves the volume open, `init --clone` copied nothing, and after `activate --cancel` the kernel is still loaded. The question is on standard error, so do not redirect it. |
 | `pid-namespace` | It runs in a container or under `unshare`. | Run it from the computer itself. |
 | `platform` | This system could not be identified, or the volume's system holds what the session's posture cannot stop (a vendor daemon's udev rule that writes firmware settings, a kernel that builds `firmware_attributes_class` or `gsmi` in). | Read the text; turn that service off in the volume's system. |
 | `root` | It does not run as root. | Run it with `sudo`. |

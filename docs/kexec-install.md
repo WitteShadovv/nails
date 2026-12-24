@@ -451,7 +451,8 @@ kernel did not start the lockdown module.
 - It boots locked down (`lockdown=integrity`), so modules from outside the
   kernel's package (DKMS, NVIDIA's) do not load in it.
 - When it fails or you stop it after the copy began, make a new file system on
-  the volume and run it again.
+  the volume, which erases everything on it, put both programs back
+  ([The programs](#the-programs)) and run it again.
 
 ## The settings file
 
