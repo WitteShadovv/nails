@@ -503,8 +503,7 @@ verdict — when it:
 - cites a row that is not residual, or an anchor only such rows point at: those
   rows describe a trace the overlay must prevent, so that trace in `after` is a
   leak, and citing the row would print the leak's own description as its
-  excuse (`var-lib-nixos` describes hidden users reaching the decoy's
-  `/var/lib/nixos`);
+  excuse (`nails-artifacts` describes NAILS's own files on the decoy);
 - names a whole top-level directory (`/var`, `/nix`), a whole system subtree
   (`/var/lib`, `/nix/store`), or uses a glob (`/nix/store/**`); or
 - sits outside the cited row's own channel (citing `timesync-clock`, whose

@@ -1,16 +1,19 @@
-# The kexec preview
+# How the entry works
 
-`nails` is an unreleased preview of an entry by kexec, built from the
-crates `nails-kexec`, `nails-enter`, `nails-fence` and `nails-init`. No release
-contains it, and it makes no safety claim: what NAILS claims is in the
-[threat model](threat-model.md), which describes the released tool only.
+This page describes in detail what `nails init`, `nails check`, `nails activate`
+and a hidden session do, and which tests cover it. It is for readers who want
+to check the design. To use NAILS, start with the
+[operator guide](operator-guide.md) and [kexec-install.md](kexec-install.md).
+What NAILS claims, and the findings that are still open, are in the
+[threat model](threat-model.md); what each refusal means is in
+[kexec-refusals.md](kexec-refusals.md).
 
-It is built with `nix build .#nails` (and `.#nails-init`, the program it
-boots). [docs/architecture.md](architecture.md) shows where the crates sit.
-
-The install steps per distribution are in [kexec-install.md](kexec-install.md),
-and what a stock install must change, with every identifier the program prints
-and what to do, in [kexec-refusals.md](kexec-refusals.md).
+`nails` enters a session by kexec: it loads the session's kernel from the
+running decoy and restarts into it without going through the firmware. The
+code is in the crates `nails-kexec`, `nails-enter`, `nails-fence` and
+`nails-init` ([architecture](architecture.md)). "`init`" and "`activate`" stand
+for `sudo <mount>/nails init` and `sudo <mount>/nails activate`, where
+`<mount>` is where the volume is mounted.
 
 ## Setting up a volume
 
@@ -87,7 +90,7 @@ decoy's hooks and build machines. A flake's `nixConfig` is ignored.
 
 `init` then builds the
 system into the volume's own Nix store, sets the system profile there, and
-installs both programs at `/usr/local/sbin` with a link `/nails` to
+installs both programs at `/usr/local/sbin`, with `/nails` as a link to
 `/usr/local/sbin/nails`. Every file and directory `init` itself writes (the wrapper
 flake, Nix's directories, both programs and the links) is resolved below the
 volume's top without following a link or leaving the mount: a link on the
@@ -122,25 +125,20 @@ KDE's Kiosk locks on Plasma, where the desktop's widgets stay locked too), so
 a wallpaper change cannot remove it. If you do not see your colour, you are
 not in the volume's system. Other desktops get no marker yet.
 
-### Sharing a volume with the engine
+### The program's place on the volume
 
 The program has one name and one place. You copy `nails` and `nails-init` to
 the volume's top. `init` and `init --clone` put them in place, as
 `/usr/local/sbin/nails` and `/usr/local/sbin/nails-init` of the volume's
 system, and leave `<mount>/nails` as a link to the first. So `<mount>/nails` on
-the decoy and `/nails` in the session are the same file before and after `init`,
-and the session's units run that file too. The two copies at the top are gone
-afterwards.
+the decoy and `/nails` in the session are the same program, before and after
+`init`. The two copies at the top are gone afterwards.
 
 `init` refuses (`init-link-taken`) before it writes or builds anything when `/nails` on the
 volume is anything but that link or the running program itself: another
 program, a directory, a FIFO or a link to somewhere else. It never replaces
-one of those. A free name gets the link by symlink(2), which fails when the
-name exists. The running program's own file is swapped with the link and
-removed only when what came out is still that file.
-
-The engine of the soft-reboot entry had the same path. Copying the new `nails`
-over it replaces it, as [migration.md](switch/migration.md) says.
+one of those. For the engine of a release before 0.4.0, which had the same path,
+see the [migration guide](migration.md).
 
 A volume that an earlier preview set up holds the program as `nails-kexec`.
 `activate` refuses it (`kernel-hook`), since the session's units run `nails`.
@@ -148,6 +146,9 @@ It also refuses a volume whose `/usr/local/sbin/nails` is another build than the
 program you run.
 On NixOS `init` replaces the old link and the old file. For a copied system,
 [kexec-install.md](kexec-install.md#after-an-update) has the commands.
+
+### How `init` runs Nix
+
 
 Nix runs with the volume as its working directory and with its store,
 evaluation store, state directory, caches and temporary files on the volume,
@@ -240,11 +241,6 @@ The kexec lane's init cell (`kexec-init-n1`) runs `init` as root in a test decoy
 it installed.
 
 ## Cloning a Debian, Ubuntu, Fedora or Arch system
-
-What `activate` asks of a Fedora decoy (a volatile journal, no auditd, no
-plocate, sssd and core dumps) is listed under "Fedora" in
-`docs/decoy-requirements.md`; it also needs `intel_iommu=on` on an Intel
-machine.
 
 `nails init --clone [--with /opt] [--with /usr/local] [--with /var/lib/sss]`
 copies the running system, one that is not NixOS, onto the volume as its
@@ -410,6 +406,7 @@ tar reads it is copied as tar found it, but a file removed between `init`'s walk
 and tar's read (a program that writes through a temporary name, as snapd or
 NetworkManager do) fails the copy after it has begun: make a new file system on
 the volume and run `init --clone` again, best with such programs stopped.
+
 ### Checking before you try
 
 `nails check`, run as root from the volume like `activate`, makes every
@@ -432,8 +429,7 @@ between (a stick plugged in, a shutdown blocker) still refuses there.
 
 ## The Tor mode
 
-The Tor mode is part of this unreleased preview and makes no safety claim. It is
-a network mode of the hidden session, off unless you switch it on.
+The Tor mode is a network mode of the hidden session, off unless you switch it on.
 
 To switch it on, put this line in `etc/nails/kexec.conf` on the volume:
 
@@ -595,8 +591,8 @@ it runs changes them.
 The power-off has a price. Unsaved work in the running system is lost, and its
 file systems replay their journals at its next start, which dates an abrupt
 stop. Nothing records why the computer went off: no trace may go to the running
-system's disk, and the volume is closed. That is why everything that can be
-known refuses before the question or right after it. And on a computer where a
+system's disk, and the volume is closed. That is why
+`activate` makes its checks before the question or right after it. And on a computer where a
 network card needs more than the guard's ten seconds to let go, every attempt
 ends in a power-off.
 
@@ -1153,32 +1149,6 @@ unplugs the opened reader while change events of it keep coming, and the
 session must stay up. E19 also
 plugs in a disk on an internal bus, which `unfence` must refuse. These cells
 run on NixOS only.
-
-## The window in the volume's system
-
-Inside a session the entry started, the window (`sudo /nails gui` in a
-terminal of the session, or `<window> --engine /nails` through pkexec, with
-the window's folder at `<mount>/gui/`) has four pages of that
-session's and none of the engine's. Both the window and its helper first read
-that `/` is ext4 on the device-mapper device `nails-root`, as `nails-init`
-mounts it; where either reads anything else, none of the pages runs.
-
-- **The session's page** shows `nails status`, each refusal with its
-  identifier, its text and its remedy.
-- **End Session** asks first, then runs `nails deactivate`. Where that
-  cannot start or ends with any code but 0, the helper runs `nails
-  emergency` and then powers off itself, and the window fires its Emergency
-  too. Where it began, the helper powers off at once if the session still runs
-  a minute later.
-- **Emergency** and the window's Emergency control run `nails emergency`
-  and power off at once; the helper powers off itself if that returns.
-- **Removable Media** lists the disks `nails media` prints and opens one
-  USB disk or SD card plugged in since the session started, after a question
-  that says what is written there leaves the session, with
-  `nails unfence`.
-
-The window does not yet install a menu entry or a polkit action of its own in
-the volume's system; open it from a terminal of the session.
 
 ## Its tests
 

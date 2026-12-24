@@ -21,6 +21,6 @@
   <g font-family="system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif">
     <text x="146" y="80" font-size="54" font-weight="600" letter-spacing="6" fill="#1f2d3d">NAILS</text>
     <line x1="148" y1="96" x2="700" y2="96" stroke="#d3dae3" stroke-width="1"/>
-    <text x="148" y="122" font-size="16" fill="#4a5868">A hidden session on a decoy Linux system, entered with a soft-reboot</text>
+    <text x="148" y="122" font-size="16" fill="#4a5868">A hidden system beside a decoy Linux system</text>
   </g>
 </svg>

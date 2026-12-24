@@ -213,7 +213,7 @@ pub fn remedy(id: &str) -> Text {
         }
         "init-missing" | "init-version" => {
             terminal!(
-                "put the start program built with this version beside this program on the volume; a volume set up for the soft-reboot engine has none, docs/switch/migration.md says how to set it up"
+                "put the start program built with this version beside this program on the volume; a volume set up for the soft-reboot engine has none, docs/migration.md says how to set it up"
             )
         }
         "platform"

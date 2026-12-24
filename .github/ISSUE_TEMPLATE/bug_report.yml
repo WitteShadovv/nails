@@ -72,11 +72,12 @@ body:
   - type: dropdown
     id: entry
     attributes:
-      label: Which program did you use
-      description: nails-kexec is an unreleased preview; reports about it are welcome. If you do not know, pick Not sure.
+      label: Where did it happen
       options:
-        - nails (the main tool)
-        - nails-kexec (the unreleased kexec preview)
+        - On the decoy (init, check, activate)
+        - During the entry (between the decoy's shutdown and the login)
+        - In the hidden session or at its end
+        - verify, config or another command
         - Not sure
     validations:
       required: true

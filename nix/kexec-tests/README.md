@@ -1,10 +1,10 @@
 # The kexec harness
 
-VM tests of the kexec entry under development, apart from the soft-reboot
-suites in `nix/e2e-tests` and `nix/distro-tests`. Nothing here changes a test
-of those suites: the host-side package imports the block-write oracle's core
-from `nix/e2e-tests/py` and never edits it. This is test infrastructure for
-unreleased code and states no property of a release.
+VM tests of the entry: `nails init`, `nails activate`, the write fence and every way a
+session ends. The distributions other than NixOS are tested by
+[`ci/kexec_distro.py`](../../ci/kexec_distro.py). The host-side package imports the
+block-write oracle's core from `nix/e2e-tests/py`. `nails-kexec` in the text below is the
+`nails` program under the name the cells install it as.
 
 ## Pieces
 
@@ -262,7 +262,7 @@ entry went on to the restart), when QEMU ends other than with
 `guest-shutdown`, on an unmap, and when the token, which only the volume's
 plaintext holds, is on a drive (`verdict.judge_power_off`). What the decoy
 wrote before its own power-off is not judged: it is the decoy's emergency end,
-and the preview claims nothing about it.
+and NAILS claims nothing about it.
 
 - **`activate` killed after the load.** A watch in a unit the shutdown does
   not stop waits for the guard, reads the guard's parent (`activate`) from

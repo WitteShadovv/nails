@@ -19,7 +19,7 @@
 use super::{CATALOG, Channel, E2e, Probe, ProbeSeverity, ResidueClass, ResidueKind};
 
 /// The documents (relative to `docs/`) that carry generated blocks.
-pub const GENERATED_DOCS: &[&str] = &["decoy-requirements.md", "threat-model.md"];
+pub const GENERATED_DOCS: &[&str] = &["residue-catalog.md"];
 
 /// Marker prefix for the start of a block.
 const BEGIN: &str = "<!-- residue-catalog:begin ";

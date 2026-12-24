@@ -388,11 +388,12 @@
             install -Dm 0644 ${./docs/operator-guide.md} "$stage_dir/docs/operator-guide.md"
             install -Dm 0644 ${./docs/threat-model.md} "$stage_dir/docs/threat-model.md"
             install -Dm 0644 ${./docs/gui.md} "$stage_dir/docs/gui.md"
-            # The setup guide, what the decoy needs and the refusals setup can
-            # end in, read offline.
+            # The setup guide, what the decoy needs, the refusals setup can end
+            # in, and the way from an older release, read offline.
             install -Dm 0644 ${./docs/kexec-install.md} "$stage_dir/docs/kexec-install.md"
             install -Dm 0644 ${./docs/kexec-refusals.md} "$stage_dir/docs/kexec-refusals.md"
             install -Dm 0644 ${./docs/decoy-requirements.md} "$stage_dir/docs/decoy-requirements.md"
+            install -Dm 0644 ${./docs/migration.md} "$stage_dir/docs/migration.md"
             # The window's bundle beside the engine, where `nails gui` looks
             # for it (<root>/gui/bin/session): programs and libraries 0755,
             # its manifest and licence texts 0644.

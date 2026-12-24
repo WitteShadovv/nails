@@ -206,7 +206,7 @@ class SelectTest(unittest.TestCase):
             with self.subTest(path=path):
                 self.assertEqual(changes.select([path]), only("testdata"))
         for path in (
-            "README.md",
+            "docs/residue-catalog.md",
             "docs/cli.md",
             "docs/configuration.md",
             "docs/decoy-requirements.md",
@@ -229,11 +229,12 @@ class SelectTest(unittest.TestCase):
 
     def test_files_no_rust_test_reads_leave_the_rust_job_alone(self) -> None:
         for path in (
+            "README.md",
             "docs/README.md",
             "docs/ci.md",
             "docs/schemas.md",
             "docs/assets/screenshots/help.svg",
-            "docs/assets/screenshots/check.txt",
+            "docs/assets/screenshots/other.txt",
             "gui/README.md",
             "nix/e2e-tests/README.md",
             "nix/e2e-tests/lib/helper.sh",

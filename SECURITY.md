@@ -11,19 +11,17 @@ This policy applies to security issues in the NAILS repository and its officiall
 - NixOS integration that is implemented in this repository
 - official GitHub release bundles published from this repository
 - the graphical interface: the window in `gui/`, and the helper and launcher
-  that the `gui` feature adds to `nails`. No release contains it yet, because
-  the release binary is built without that feature. Reports about it are
-  welcome.
-- the unreleased kexec preview (`nails-kexec` and the crates it is built from).
-  It is in no release and makes no safety claim (see
-  [docs/kexec-preview.md](docs/kexec-preview.md)). Reports about it are welcome
-  and help its design, but a flaw there does not affect a released version.
+  that the `gui` feature adds to `nails`
 
-What NAILS is and is not designed to defend against (the adversary, assumptions and out-of-scope threats) is defined in [docs/threat-model.md](docs/threat-model.md). A report shows a vulnerability when NAILS fails to uphold that model, for example a hidden-session trace that survives teardown on a decoy that meets its assumptions. Vulnerabilities in upstream projects such as NixOS, Nixpkgs, VeraCrypt, LUKS or the Linux kernel belong with those projects.
+No release contains the current design yet (see
+[docs/threat-model.md](docs/threat-model.md)). Reports about the code on `next`
+are welcome all the same.
+
+What NAILS is and is not designed to defend against (the adversary, assumptions and out-of-scope threats) is defined in [docs/threat-model.md](docs/threat-model.md). A report shows a vulnerability when NAILS fails to uphold that model, for example a trace of a hidden session on the disk of a decoy that meets its assumptions. Vulnerabilities in upstream projects such as NixOS, Nixpkgs, VeraCrypt, LUKS or the Linux kernel belong with those projects.
 
 Two things are usually not vulnerabilities on their own, but we still want to hear about them when they look wrong:
 
-- a limit that the threat model already states, such as the threats under [Out of scope](docs/threat-model.md#out-of-scope) or a change listed under [Known residual changes](docs/threat-model.md#known-residual-changes). Tell us if you find one that is worse than the document says.
+- a limit that the threat model already states, such as the threats under [Out of scope](docs/threat-model.md#out-of-scope), a row of the [residue catalog](docs/residue-catalog.md) or an entry under [Open findings](docs/threat-model.md#open-findings). Tell us if you find one that is worse than the document says.
 - a pre-flight check that stops an entry or warns about the decoy. That is the check doing its job. If you think it stopped a decoy that meets the documented assumptions, open a normal bug report.
 
 If you are unsure whether something is in scope, report it anyway. We would rather review a borderline report than miss a real issue.
@@ -127,9 +125,8 @@ We prioritize issues based on impact to user safety, data exposure, isolation fa
 
 Examples of potentially high-priority reports include:
 
-- exposure of hidden-environment artifacts after documented cleanup
-- bypasses of the session's isolation, the power-off that ends a session or the rollback of an
-  interrupted entry
+- a trace of a hidden session on the decoy that the residue catalog does not list
+- a way past the write fence or past the power-off that ends a session
 - privilege escalation through NAILS-managed operations
 - release artifact integrity problems
 
