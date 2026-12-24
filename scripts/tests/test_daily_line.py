@@ -85,6 +85,14 @@ class DailyLine(unittest.TestCase):
             start_new_session=True,
         )
 
+    def start_waiting(self, shell: str) -> "subprocess.Popen[str]":
+        line = self.start(shell, WAITS)
+        until = time.monotonic() + 30
+        while not (self.dir / "waiting").exists():
+            self.assertLess(time.monotonic(), until, "activate did not start")
+            time.sleep(0.01)
+        return line
+
     def end(self, line: "subprocess.Popen[str]") -> str:
         try:
             return line.communicate(timeout=30)[0]
@@ -133,17 +141,23 @@ class DailyLine(unittest.TestCase):
         for shell in SHELLS:
             for number in (signal.SIGINT, signal.SIGHUP):
                 with self.subTest(shell, signal=number.name):
-                    line = self.start(shell, WAITS)
-                    until = time.monotonic() + 30
-                    while not (self.dir / "waiting").exists():
-                        self.assertLess(
-                            time.monotonic(), until, "activate did not start"
-                        )
-                        time.sleep(0.01)
+                    line = self.start_waiting(shell)
                     os.killpg(line.pid, number)
                     self.end(line)
                     self.assertFalse(self.is_open())
                     self.assertFalse((self.dir / "mounted").exists())
+
+    def test_the_quit_key_ends_nothing_and_the_interrupt_key_still_closes(self) -> None:
+        for shell in SHELLS:
+            with self.subTest(shell):
+                line = self.start_waiting(shell)
+                os.killpg(line.pid, signal.SIGQUIT)
+                time.sleep(0.2)
+                self.assertIsNone(line.poll(), "the quit key ended the shell")
+                self.assertTrue(self.is_open(), "the quit key ended activate")
+                os.killpg(line.pid, signal.SIGINT)
+                self.end(line)
+                self.assertFalse(self.is_open())
 
 
 if __name__ == "__main__":

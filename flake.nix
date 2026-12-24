@@ -521,6 +521,7 @@
           # exercises them instead of skipping (bash is above).
           zsh
           fish
+          dash # scripts/tests/test_daily_line.py; `sh` is bash here
           # `just host-free` runs the unit tests under bwrap.
           bubblewrap
           coreutils

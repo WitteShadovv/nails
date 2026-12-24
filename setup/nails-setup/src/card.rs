@@ -91,8 +91,8 @@ pub fn render() -> String {
     text.push_str(&format!("{:>2}. [ ] {LAST}\n", STEPS.len() + 1));
     text.push_str(
         "\nPrint this on another computer. Do not run nails-setup on the decoy.\n\
-         Never open, copy or photograph this sheet on the decoy, and destroy it when the \
-         steps are done.\n",
+         Use this sheet on paper while you do the steps: no file or photo of it on the\n\
+         decoy. Do not store it with the computer, and destroy it when the steps are done.\n",
     );
     text
 }

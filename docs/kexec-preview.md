@@ -132,7 +132,7 @@ namespace of its own, below `/run`, with `activate` started in it. It is one
 line, typed with shell history off, on the prepared and restarted decoy:
 
 ```bash
-sudo unshare --mount --propagation private sh -c 'trap : INT HUP
+sudo unshare --mount --propagation private sh -c 'trap : INT HUP; trap "" QUIT
   mkdir -p /run/data &&
   cryptsetup open --disable-keyring /dev/sdX2 data &&
   mount -o noatime /dev/mapper/data /run/data && /run/data/nails activate
@@ -151,10 +151,23 @@ visible to the whole system, udisks included. `/run` is RAM, so the mount point
 leaves nothing on a disk.
 
 After a refusal, or Ctrl+C, the end of the line closes the volume again, and the
-whole line can be run once more. When it cannot close it, for one because the
-desktop has mounted the volume too, it prints `STILL OPEN`, where the desktop
+whole line can be run once more. Ctrl+\ does nothing here: at the password prompt
+it could leave a core dump of `cryptsetup`. When it cannot close it, for one because
+the desktop has mounted the volume too, it prints `STILL OPEN`, where the desktop
 mounted it and the two commands that close it. Until you have run them the volume
 is open to the decoy, and the line stops with "Device data already exists".
+
+Some fixes need the volume open, such as a line in `etc/nails/kexec.conf`
+([the settings](kexec-install.md#the-settings-file)). Type the daily line once
+with this in place of `/run/data/nails activate`:
+
+```text
+mkdir -p /run/data/etc/nails && tee -a /run/data/etc/nails/kexec.conf
+```
+
+`tee` waits for your input: type the setting, press Enter, then Ctrl+D. The line
+closes the volume again, and you can run it with `activate`. Another fix
+that is one command goes in the same place, with `/run/data` as the mount point.
 
 The programs of this line (`sudo`, `unshare`, `sh`, `cryptsetup`, `mount`) start
 before NAILS does. On a root file system that records access times they get a new
@@ -163,14 +176,18 @@ one, which dates the entry: mount the decoy's root `noatime`.
 Turn the desktop's automount of encrypted and removable disks off long before
 the first unlock. If the desktop mounts the mapping all the same, it does so in
 the system's first mount namespace. `activate` looks there too, and refuses
-(`mount-elsewhere`). By then udisks can have left the name of that mount on the
-decoy: on Debian and Ubuntu it keeps it in `/var/lib/udisks2`.
+(`mount-elsewhere`).
 
-To check without entering, put `check` in place of `activate`. When a fix needs
-the volume open, such as a line in its settings file, put
-`tee -a /run/data/etc/nails/kexec.conf` in place of `/run/data/nails activate`,
-type the line, and end with Enter and Ctrl+D. The end of the line then closes
-the volume as always.
+Such a mount can also leave traces on the decoy's disk. Debian 12 and 13, and
+Ubuntu before 26.04, build udisks so that it mounts at
+`/media/<user>/<label or UUID>`, on the disk. While the volume is mounted there,
+`/var/lib/udisks2/mounted-fs-persistent` names that mount point. An unmount
+through udisks removes the entry and the mount point, but `/media/<user>` and the
+file stay, and the disk may still hold the old contents. Ubuntu 26.04 mounts
+below `/run/media` and keeps this record in `/run`, both in RAM. Either way, see
+[udisks2 state](decoy-requirements.md#udisks2-state).
+
+To check without entering, put `check` in place of `activate`.
 
 For a VeraCrypt volume give `cryptsetup open` its type, its hash and its
 cipher, such as `--type tcrypt --tcrypt-hidden --hash sha512 --cipher aes`:
