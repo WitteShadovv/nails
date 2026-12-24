@@ -47,6 +47,14 @@ of this changelog for that version becomes the release notes word for word, and
   `/etc/default/grub` and `update-grub` on Debian and Ubuntu, `grubby` on Fedora, the boot loader's
   entry or `/etc/default/grub` on Arch (`docs/kexec-install.md`). A backend turned off with
   `pstore.backend=none` or an empty value is no longer refused by name.
+- A second ERST table, which shows as `ERST1` and `ERST2`, refuses like the first. `erst_disable`
+  counts only where the kernel's own parser reads it as one of its options: not after `--`, not
+  inside quotes, with the kernel's spaces (tab, line feed, vertical tab, form feed, carriage return,
+  space and byte 0xA0).
+- Three more writers of a panic refuse the kexec entry and the soft-reboot entry: the IPMI driver
+  unless its `panic_op` reads `none` (add `ipmi_msghandler.panic_op=none` to the kernel command
+  line), `mtdoops` with a flash partition, and Hyper-V, which reports every panic to the host. The
+  hidden kernel boots with `ipmi_msghandler.panic_op=none`.
 - `nails-kexec init --clone` refuses a new password that opens an account of the decoy, as `init`
   on NixOS does (`clone-password`), and asks again, up to three tries.
 - Nix builds, checks and parses the hidden system with NAILS' settings only, written on the hidden

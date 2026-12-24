@@ -13,7 +13,9 @@
 //! it is set and read back. Then the backend must be none (by name too), efi_pstore
 //! (muted), or ramoops without a console region, which survives the warm
 //! reboot a failed kexec falls back to; ERST, pstore_blk and any other
-//! backend refuse, as does an ACPI ERST table without `erst_disable`. The mute and that rule are nails-sys's
+//! backend refuse, as does an ACPI ERST table without `erst_disable`, an
+//! IPMI handler whose `panic_op` is not `none`, `mtdoops` with a device and
+//! a Hyper-V guest, which write a panic past pstore. The mute and that rule are nails-sys's
 //! `crash_store`, which the soft-reboot entry's write fence shares. A
 //! kernel already tainted by an oops (`D`) refuses: the oops wrote a crash
 //! record before the mute, which systemd-pstore copies to the disk at the
@@ -49,6 +51,12 @@ pub struct Facts {
     pub efi_disable: Option<String>,
     /// An ACPI ERST table without `erst_disable` on the command line.
     pub erst_open: bool,
+    /// `ipmi_msghandler`'s `panic_op`, `None` without the IPMI handler.
+    pub ipmi_panic_op: Option<String>,
+    /// `mtdoops`' `mtddev`, `None` without mtdoops.
+    pub mtdoops_dev: Option<String>,
+    /// A Hyper-V guest that reports its panics to the host.
+    pub hyperv: bool,
     /// `/proc/sys/kernel/tainted`.
     pub tainted: String,
 }
@@ -73,15 +81,16 @@ pub fn judge(facts: &Facts) -> Result<Option<&'static str>, Refusal> {
         console_size: facts.console_size.clone(),
         efi_disable: facts.efi_disable.clone(),
         erst_open: facts.erst_open,
+        ipmi_panic_op: facts.ipmi_panic_op.clone(),
+        mtdoops_dev: facts.mtdoops_dev.clone(),
+        hyperv: facts.hyperv,
     };
     match crash_store::keeps(&store) {
         // Bit 9 is a warning (`W`).
         None => Ok((tainted & (1 << 9) != 0).then_some(WARN_NOTE)),
         Some(Keeps::Unmuted) => Err(refused("the kernel's crash store could not be muted")),
         Some(Keeps::EfiOn) => Err(refused("the firmware crash store could not be switched off")),
-        Some(Keeps::RamoopsConsole) => {
-            Err(refused("ramoops keeps a console region, which survives a warm reboot"))
-        }
+        Some(Keeps::RamoopsConsole) => Err(refused("ramoops keeps its console past a warm reboot")),
         // Not `pstore.backend=none`: the kernel writes a fatal machine
         // check into ERST itself, past pstore (`apei_write_mce`).
         Some(Keeps::Backend(erst)) if erst == "erst" => Err(refused(&format!(
@@ -91,6 +100,7 @@ pub fn judge(facts: &Facts) -> Result<Option<&'static str>, Refusal> {
         Some(Keeps::Backend(other)) => Err(refused(&format!(
             "the crash store {other} cannot be muted for the entry; add pstore.backend=none to the kernel command line and restart"
         ))),
+        Some(Keeps::Writer(text)) => Err(refused(&text)),
     }
 }
 
@@ -105,6 +115,9 @@ pub fn mute(sys: &Path, proc: &Path) -> io::Result<Facts> {
         console_size: store.console_size,
         efi_disable: store.efi_disable,
         erst_open: store.erst_open,
+        ipmi_panic_op: store.ipmi_panic_op,
+        mtdoops_dev: store.mtdoops_dev,
+        hyperv: store.hyperv,
         tainted: std::fs::read_to_string(proc.join("sys/kernel/tainted"))?,
     })
 }

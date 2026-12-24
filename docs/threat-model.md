@@ -742,8 +742,14 @@ written and which a warm reboot keeps; ACPI ERST, where the kernel also writes
 the record of a fatal machine check itself, with its time, past the mute and
 past pstore (such a machine's decoy needs `erst_disable` on its kernel command
 line, which turns ERST off and leaves pstore the EFI backend; a firmware ERST
-table without it refuses the kexec entry too, whatever pstore's backend reads);
-or another backend (mtd, a block
+table without it refuses the kexec entry too, whatever pstore's backend reads;
+a table counts by any `ERST*` name, as a second table shows as `ERST1` and
+`ERST2`, and the word counts only where the kernel's own parser reads it as one
+of its options); the IPMI driver, whose panic event goes into the BMC's event
+log unless its `panic_op` reads `none` (the hidden kernel boots with
+`ipmi_msghandler.panic_op=none`); `mtdoops` with a flash partition to write
+the kernel log of a panic to; a Hyper-V guest, which reports every panic to
+the host past every kernel setting; or another backend (mtd, a block
 device), which NAILS has not checked; or the kernel does not load the device
 program for the devices it would deny. Where PID 1 still maps or holds a
 deleted file (an `ld.so.cache` or library a package update replaced, which it

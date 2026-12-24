@@ -24,9 +24,12 @@ pub static KERNEL: RealKernel = RealKernel {
 /// `modprobe pstore` or `modprobe efi_pstore` in the session muted
 /// ([`MODPROBE_TEXT`]).
 const MODPROBE_DROPIN: &str = "modprobe.d/50-overlay-runtime.conf";
-/// pstore's `kmsg_bytes` 0 and `efi_pstore`'s `pstore_disable`, for a module
-/// loaded after the mute: a pstore built in keeps the value the mute set.
-const MODPROBE_TEXT: &str = "options pstore kmsg_bytes=0\noptions efi_pstore pstore_disable=Y\n";
+/// pstore's `kmsg_bytes` 0, `efi_pstore`'s `pstore_disable` and the IPMI
+/// handler's `panic_op` `none`, for a module loaded after the mute: a pstore
+/// built in keeps the value the mute set, and a handler there already reads
+/// `none` or refuses ([`crash_store::keeps`]).
+const MODPROBE_TEXT: &str = "options pstore kmsg_bytes=0\noptions efi_pstore pstore_disable=Y\n\
+    options ipmi_msghandler panic_op=none\n";
 
 /// Device-mapper's control node, which answers `DM_TABLE_STATUS`.
 const DM_CONTROL: &str = "/dev/mapper/control";

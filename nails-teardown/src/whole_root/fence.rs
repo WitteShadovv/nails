@@ -870,6 +870,7 @@ fn crash_store_refusal(kept: &Keeps) -> String {
             "the kernel keeps its crash records in {other}, which NAILS cannot mute for the \
              session; boot the decoy with pstore.backend=none on its kernel command line"
         ),
+        Keeps::Writer(text) => text.clone(),
     }
 }
 

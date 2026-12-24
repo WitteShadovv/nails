@@ -15,6 +15,9 @@ fn muted(backend: &str) -> Facts {
         console_size: None,
         efi_disable: None,
         erst_open: false,
+        ipmi_panic_op: None,
+        mtdoops_dev: None,
+        hyperv: false,
     }
 }
 
@@ -356,4 +359,254 @@ fn a_device_in_a_facts_place_is_an_error_not_read_to_its_end() {
     let err = read(dir.path(), &dir.path().join("proc")).unwrap_err();
     assert_eq!(err.kind(), io::ErrorKind::InvalidData, "{err}");
     assert!(mute(dir.path(), &dir.path().join("proc")).is_err());
+}
+
+#[test]
+fn a_duplicate_erst_table_refuses_by_its_numbered_name() {
+    // A firmware with two ERST tables shows them as ERST1 and ERST2, with
+    // no plain ERST (`drivers/acpi/sysfs.c`, `acpi_table_attr_init`).
+    let judged = |tables: &[&str], cmdline: &str| {
+        let mut files: Vec<(String, &str)> = tables
+            .iter()
+            .map(|name| (format!("sys/firmware/acpi/tables/{name}"), "table"))
+            .collect();
+        files.push(("proc/cmdline".into(), cmdline));
+        let files: Vec<(&str, &str)> = files.iter().map(|(p, t)| (p.as_str(), *t)).collect();
+        let dir = tree(&files);
+        read(&dir.path().join("sys"), &dir.path().join("proc"))
+            .unwrap()
+            .erst_open
+    };
+    for tables in [&["ERST"][..], &["ERST1", "ERST2"], &["APIC", "ERST2"]] {
+        assert!(judged(tables, "quiet\n"), "{tables:?}");
+        assert!(!judged(tables, "quiet erst_disable\n"), "{tables:?}");
+    }
+    for tables in [&[][..], &["APIC", "DSDT", "FACP1", "HEST", "BERT"]] {
+        assert!(!judged(tables, "quiet\n"), "{tables:?}");
+    }
+    // The tables' directory holds the `data` and `dynamic` folders too.
+    let dir = tree(&[("sys/firmware/acpi/tables/dynamic/SSDT1", "t")]);
+    let facts = read(&dir.path().join("sys"), &dir.path().join("proc")).unwrap();
+    assert!(
+        !facts.erst_open,
+        "no table, and the command line was not asked"
+    );
+}
+
+/// A line, and the parameter, value and rest `next_arg` makes of it.
+type Split = (
+    &'static [u8],
+    &'static [u8],
+    Option<&'static [u8]>,
+    &'static [u8],
+);
+
+#[test]
+fn next_arg_splits_a_word_as_the_kernel_does() {
+    // Each case worked through `next_arg` in lib/cmdline.c (Linux 6.12 to
+    // 7.3): (line, parameter, value, rest).
+    let cases: [Split; 14] = [
+        (b"foo=bar baz", b"foo", Some(b"bar"), b"baz"),
+        (b"foo baz", b"foo", None, b"baz"),
+        // The value's quotes go; the space inside them stays.
+        (b"foo=\"bar baz\" qux", b"foo", Some(b"bar baz"), b"qux"),
+        // A leading quote and the word's last quote go.
+        (b"\"foo=bar baz\" qux", b"foo", Some(b"bar baz"), b"qux"),
+        (b"\"erst_disable\" x", b"erst_disable", None, b"x"),
+        // A quote in the middle opens quotes, and stays.
+        (b"a\"b c\" d", b"a\"b c\"", None, b"d"),
+        // Unclosed: the word runs to the end.
+        (b"\"a b", b"a b", None, b""),
+        // A first `=` at the word's first byte does not count (`equals` 0).
+        (b"=a=b c", b"=a", Some(b"b"), b"c"),
+        (b"a= b", b"a", Some(b""), b"b"),
+        (b"a=\" b", b"a", Some(b" b"), b""),
+        // isspace: tab, line feed, vertical tab, form feed, carriage
+        // return, space and 0xA0 end a word, and the spaces after it go.
+        (b"a\x0b\x0c\r\t\n b", b"a", None, b"b"),
+        (b"a\xa0b", b"a", None, b"b"),
+        // Other bytes do not.
+        (b"a\x85b\x1fc d", b"a\x85b\x1fc", None, b"d"),
+        (b"\"", b"", None, b""),
+    ];
+    for (line, param, val, rest) in cases {
+        assert_eq!(
+            next_arg(line),
+            (param, val, rest),
+            "{:?}",
+            String::from_utf8_lossy(line)
+        );
+    }
+}
+
+#[test]
+fn erst_disable_counts_as_parse_args_reads_the_command_line() {
+    // `parse_args` (kernel/params.c) stops at a `--` without a value: the
+    // words after it are init's (`after_dashes` in init/main.c), and the
+    // kernel never sees `erst_disable` there.
+    let disabled: [&[u8]; 9] = [
+        b"erst_disable\n",
+        b"  \t erst_disable\n",
+        b"\"erst_disable\"\n",
+        b"\"erst_disable",
+        b"quiet\x0berst_disable\n",
+        b"quiet\xa0erst_disable\n",
+        b"x=\"a b\" erst_disable quiet\n",
+        // `--=1` has a value: not the end of the kernel's options.
+        b"quiet --=1 erst_disable\n",
+        b"erst_disable -- quiet\n",
+    ];
+    for line in disabled {
+        assert!(erst_disabled(line), "{:?}", String::from_utf8_lossy(line));
+    }
+    let open: [&[u8]; 14] = [
+        b"",
+        b"quiet\n",
+        b"erst_disabled\n",
+        b"noerst_disable\n",
+        b"x=\"a erst_disable b\"\n",
+        b"\"a erst_disable\n",
+        b"quiet -- erst_disable\n",
+        b"quiet \"--\" erst_disable\n",
+        // A `--` that only the kernel's isspace ends: \v and 0xA0.
+        b"quiet\x0b-- erst_disable\n",
+        b"quiet\xa0-- erst_disable\n",
+        b"quiet --\x0berst_disable\n",
+        // A C string ends at its NUL.
+        b"quiet\0 erst_disable\n",
+        // Kept strict: the kernel would take these, the check does not.
+        b"erst_disable=1\n",
+        b"erst-disable\n",
+    ];
+    for line in open {
+        assert!(!erst_disabled(line), "{:?}", String::from_utf8_lossy(line));
+    }
+}
+
+#[test]
+fn a_command_line_that_is_not_utf_8_is_read_as_bytes() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join("sys/firmware/acpi/tables")).unwrap();
+    std::fs::write(dir.path().join("sys/firmware/acpi/tables/ERST"), "t").unwrap();
+    std::fs::create_dir_all(dir.path().join("proc")).unwrap();
+    let judged = |line: &[u8]| {
+        std::fs::write(dir.path().join("proc/cmdline"), line).unwrap();
+        read(&dir.path().join("sys"), &dir.path().join("proc"))
+            .unwrap()
+            .erst_open
+    };
+    assert!(!judged(b"quiet\xa0erst_disable\n"));
+    assert!(judged(b"quiet\xa0-- erst_disable\n"));
+}
+
+#[test]
+fn the_ipmi_handler_refuses_unless_its_panic_op_reads_none() {
+    let judged = |op: &str| {
+        let dir = tree(&[("module/ipmi_msghandler/parameters/panic_op", op)]);
+        let facts = mute(dir.path(), &dir.path().join("proc")).unwrap();
+        assert_eq!(backend_keeps(&facts), keeps(&facts), "{op:?}");
+        keeps(&facts)
+    };
+    assert_eq!(judged("none\n"), None);
+    for op in ["event\n", "string\n", "\n", "None\n"] {
+        let Some(Keeps::Writer(text)) = judged(op) else {
+            panic!("{op:?} passed");
+        };
+        assert!(text.contains("ipmi_msghandler.panic_op=none"), "{text}");
+        assert!(
+            text.contains("grubby --update-kernel=ALL --args=ipmi_msghandler.panic_op=none"),
+            "{text}"
+        );
+    }
+    let dir = tree(&[]);
+    assert_eq!(
+        read(dir.path(), &dir.path().join("proc"))
+            .unwrap()
+            .ipmi_panic_op,
+        None
+    );
+}
+
+#[test]
+fn mtdoops_refuses_once_it_names_a_device() {
+    let judged = |dev: &str| {
+        let dir = tree(&[("module/mtdoops/parameters/mtddev", dev)]);
+        let facts = read(dir.path(), &dir.path().join("proc")).unwrap();
+        assert_eq!(backend_keeps(&facts), keeps(&facts), "{dev:?}");
+        keeps(&facts)
+    };
+    // Built in without a device: `mtdoops_init` failed and registered no
+    // dumper.
+    assert_eq!(judged("\n"), None);
+    assert_eq!(judged(""), None);
+    for dev in ["0\n", "oops\n"] {
+        assert_eq!(
+            judged(dev),
+            Some(Keeps::Writer(MTDOOPS_REFUSAL.into())),
+            "{dev:?}"
+        );
+    }
+}
+
+#[test]
+fn a_hyper_v_guest_refuses_by_its_sysctl_or_its_vmbus() {
+    for path in [
+        "proc/sys/kernel/hyperv_record_panic_msg",
+        "sys/bus/vmbus/devices/x",
+    ] {
+        for value in ["1\n", "0\n"] {
+            let dir = tree(&[(path, value)]);
+            let facts = mute(&dir.path().join("sys"), &dir.path().join("proc")).unwrap();
+            assert!(facts.hyperv, "{path}");
+            assert_eq!(
+                keeps(&facts),
+                Some(Keeps::Writer(HYPERV_REFUSAL.into())),
+                "{path}"
+            );
+            assert_eq!(backend_keeps(&facts), keeps(&facts), "{path}");
+        }
+    }
+    let dir = tree(&[("sys/bus/pci/devices/x", "")]);
+    assert!(
+        !read(&dir.path().join("sys"), &dir.path().join("proc"))
+            .unwrap()
+            .hyperv
+    );
+}
+
+#[test]
+fn a_writer_past_pstore_refuses_whatever_pstore_reads() {
+    let writers = [
+        Facts {
+            ipmi_panic_op: Some("event\n".into()),
+            ..Facts::default()
+        },
+        Facts {
+            mtdoops_dev: Some("0\n".into()),
+            ..Facts::default()
+        },
+        Facts {
+            hyperv: true,
+            ..Facts::default()
+        },
+    ];
+    for writer in writers {
+        assert!(
+            matches!(keeps(&writer), Some(Keeps::Writer(_))),
+            "{writer:?}"
+        );
+        for backend in ["(null)", "none", "efi_pstore"] {
+            let facts = Facts {
+                ipmi_panic_op: writer.ipmi_panic_op.clone(),
+                mtdoops_dev: writer.mtdoops_dev.clone(),
+                hyperv: writer.hyperv,
+                ..muted(backend)
+            };
+            assert!(matches!(keeps(&facts), Some(Keeps::Writer(_))), "{facts:?}");
+            assert!(
+                matches!(backend_keeps(&facts), Some(Keeps::Writer(_))),
+                "{facts:?}"
+            );
+        }
+    }
 }

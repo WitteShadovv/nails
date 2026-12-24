@@ -39,6 +39,9 @@ restart the computer, and only then unlock (`log-journal`, `log-syslog`,
 |---|---|---|
 | The IOMMU is off, or on in passthrough | `iommu-off` | Turn on VT-d or the AMD IOMMU in the firmware; add `intel_iommu=on` (AMD: `amd_iommu=force_isolation`) to the kernel command line; no `iommu=pt` or `iommu.passthrough=1`. |
 | The firmware has an ACPI ERST table and the kernel was not started with `erst_disable` | `crash-collector` | Add `erst_disable` to the kernel command line and restart ([how, by distribution](kexec-install.md)). |
+| The IPMI driver would send a panic event to the BMC (`panic_op` is not `none`) | `crash-collector` | Add `ipmi_msghandler.panic_op=none` to the kernel command line and restart, the same way as `erst_disable`. |
+| `mtdoops` has a flash partition to write a panic to | `crash-collector` | Remove `mtdoops.mtddev` from the kernel command line and from the modprobe configuration, then restart. |
+| The system runs under Hyper-V, which reports every panic to the host | `crash-collector` | Use NAILS on hardware or under another hypervisor. |
 | The volume was opened with its key in the kernel keyring, the default of `cryptsetup open` and of desktop disk tools | `crypt-keyring` | Open it with `cryptsetup open --disable-keyring`. On a terminal `activate` runs `cryptsetup refresh --disable-keyring` itself and asks for the passphrase; from a pipe it cannot, and refuses. |
 | A LUKS or BitLocker header at the start of the volume's partition | `visible-header` | Add `accept-visible-header` to `<mount>/etc/nails/kexec.conf`, or use a volume with no header on the disk (VeraCrypt, plain dm-crypt, LUKS with a detached header). |
 | The volume's NVMe drive keeps a persistent event log | `drive-log` | Add the `accept-drive-log <serial>` line the refusal prints to the settings file, or use another disk. |

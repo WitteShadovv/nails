@@ -883,6 +883,9 @@ fn store(backend: &str) -> crash_store::Facts {
         console_size: None,
         efi_disable: None,
         erst_open: false,
+        ipmi_panic_op: None,
+        mtdoops_dev: None,
+        hyperv: false,
     }
 }
 

@@ -12,7 +12,10 @@
 //! hibernation, keeps a built-in md from scanning the disks, keeps systemd
 //! from opening a crypttab, reading an fstab or mounting a GPT partition of
 //! its own, and from writing saved backlight and radio states back into
-//! the firmware, lets no pstore backend register, halts on a panic instead
+//! the firmware, lets no pstore backend register, keeps the IPMI driver from
+//! writing a panic event into a BMC's event log (`panic_op`, see
+//! nails-teardown's `crash_store`; a built-in driver reads the word at boot,
+//! a module modprobe loads from `/proc/cmdline`), halts on a panic instead
 //! of rebooting into the decoy, and on an oops instead of running on
 //! damaged. It turns DMA translation on where the machine has an IOMMU
 //! (Intel's by its word; AMD's is on unless told otherwise), with no
@@ -65,8 +68,8 @@ use std::io;
 /// The words every hidden kernel boots with, in this order.
 pub const HIDDEN: &str = "efi=noruntime erst_disable init_on_free=1 \
     sysctl.kernel.kexec_load_disabled=1 nohibernate raid=noautodetect luks=no fstab=no \
-    systemd.gpt_auto=0 systemd.restore_state=0 pstore.backend=none panic=0 oops=panic \
-    intel_iommu=on iommu.passthrough=0 iommu.strict=1 pci_stub.ids=10de:ffffffff \
+    systemd.gpt_auto=0 systemd.restore_state=0 pstore.backend=none ipmi_msghandler.panic_op=none \
+    panic=0 oops=panic intel_iommu=on iommu.passthrough=0 iommu.strict=1 pci_stub.ids=10de:ffffffff \
     module_blacklist=nvidia,nvidia_drm,nvidia_modeset,nvidia_uvm,nouveau,nova_core,nova_drm,\
     firmware_attributes_class,gsmi";
 
