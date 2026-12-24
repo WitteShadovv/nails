@@ -403,9 +403,7 @@ step can read the session plan keeps no reason.
 
 <img src="assets/screenshots/status-json.svg" alt="The data object of nails status --json in the hidden session: place hidden, attention null, the hidden system path, the overlaid mounts, the masked boot-loader and root-filesystem units, and the last activation's duration" width="820">
 
-`place` says where the machine is (`decoy`, `hidden` or `activating`, or
-`unknown`, next to an error, when reading the state file was refused, so no
-report could be built), and `attention` names the one thing that needs you,
+`place` says where the machine is (`decoy`, `hidden` or `activating`, or `unknown`), and `attention` names the one thing that needs you,
 such as `interrupted`, `no_way_back` (a hidden root without its session plan,
 the name kept from older releases) or `record_unreadable`, or is `null`. The
 object is the `data` of a one-line versioned envelope (`schema_version` 2);
@@ -461,10 +459,7 @@ upgrade or rebuild, the hidden session still sees its own older copy.
 
 - watch free space with `df -h /mnt/data`; `nails check` fails when it drops
   below `minimum_space_mb`;
-- run `nix-collect-garbage -d` and clear caches **inside** the hidden session;
-- from the decoy, `sudo /mnt/data/nails discard <PATH>` deletes a path's
-  hidden copy so the decoy's own files show through again (it asks first, and is
-  refused in the hidden session).
+- run `nix-collect-garbage -d` and clear caches **inside** the hidden session.
 
 See [the operator guide](operator-guide.md#copy-up-cost-and-shadowed-decoy-updates).
 
@@ -634,13 +629,7 @@ your setup before running the new binary.
   hidden session, then delete them. On NixOS the hidden hardware configuration
   moves to `<hidden-root>/root/upper/etc/nixos/`; run `nails init` again to
   place it.
-- **NixOS flake decoys.** A decoy whose `/etc/nixos` is a flake needs a hidden
-  flake: activation refuses to build the decoy's own flake, also when
-  `nixos_flake` or `--nixos-flake` names it
-  (`/etc/nixos#host`, the form 0.2's examples used, `path:/etc/nixos`,
-  `git+file:///etc/nixos`, `path:/etc?dir=nixos` or a link to it) and when
-  `<hidden-root>/nixos` is a link to it, because it would leave out the hidden
-  module and the hidden hardware configuration. Write a self-contained flake
+- **NixOS flake decoys.** A decoy whose `/etc/nixos` is a flake needs a hidden flake, because the decoy's own flake leaves out the hidden module and the hidden hardware configuration. Write a self-contained flake
   in `<hidden-root>/nixos` that imports the hidden module
   (`<hidden-root>/config/nixos/configuration.nix`) and reads none of the
   decoy's files, write and lock it inside a hidden session
@@ -684,10 +673,6 @@ your setup before running the new binary.
   `activate` and `deactivate`, and the countdown switch of `emergency`) and its
   notification command are removed; the changelog's "Removed" section names
   each of them.
-- **Confirmation.** `activate` and `deactivate` now ask for confirmation, and
-  without a terminal they refuse with exit 2 (`needs_confirmation`); 0.2
-  skipped the prompt unless `--interactive` was given. Add `-y` to every
-  script, keybinding or unit that runs them; `emergency` never prompts.
 - **Exit codes and JSON.** The process returns the documented exit codes, and
   `--json` prints one versioned envelope per command (`schema_version = 2`).
   Scripts written for version 1, which the 0.3.0 release candidates printed,
@@ -698,17 +683,11 @@ your setup before running the new binary.
   of a progress line and a result line: the fields of that result line other
   than `schema_version`, `command`, `ok` and `type` (`status`, `duration`,
   `filesystems`, `masked_units`, `message` and the rest) are now under
-  `data`, and `type` is gone. A failure that version 1 gave the `status`
-  `error` now carries an `error`, whose `code` names the cause (`not_ready`
-  for a refused pre-flight check), and `data` with the `status` `failed`; a
-  cancel, which version 1 gave the `status` `cancelled`, is the error
-  `cancelled` with no `data`.
+  `data`, and `type` is gone.
 - **State schema.** `state.json` carries a `version` field. The states are
   `Inactive`, `Active` and `Degraded`; `nails status` reads the live session from
   the mount table and the session plan in `/run`, because a soft-reboot keeps the
-  boot ID. The new binary cannot verify a state file that 0.2 wrote: `status`
-  reports the state as unknown and `activate` refuses (exit 6) until you delete
-  the file, from a clean inactive system; do not hand-edit it.
+  boot ID.
 
 The release changelog mirrors these notes under its "Upgrade notes" heading; keep
 [CHANGELOG.md](../CHANGELOG.md) and this section in step when cutting a release.

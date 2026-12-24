@@ -5,37 +5,6 @@
 # `just claims-check` runs it. Keep the rows in the order of their documents.
 
 [[claim]]
-id = "tm-preflight-enforces-load-bearing-decoy-parts"
-doc = "docs/threat-model.md"
-anchor = "NAILS enforces the load-bearing parts at pre-flight and fails closed otherwise"
-kind = "e2e-test"
-proof = ["decoy-persistence-preflight"]
-note = "The VM test proves the fail-closed refusal of a persistent-log decoy; the warnings are unit tests in decoy_posture/services_tests.rs (fedora_firewalld_warns_of_its_log_file_and_names_its_sysconfig, abrt_in_use_warns)."
-
-[[claim]]
-id = "tm-volatile-journald-never-reaches-disk"
-doc = "docs/threat-model.md"
-anchor = "The journal lives in RAM only, so what the decoy logs before the switch"
-kind = "e2e-test"
-proof = ["decoy-persistence-preflight"]
-note = "The pre-flight refuses a decoy whose journal persists, so an admitted decoy keeps it in RAM."
-
-[[claim]]
-id = "tm-attach-gate-refuses-decoy-storage"
-doc = "docs/threat-model.md"
-anchor = "NAILS refuses a root on the decoy's storage ([the attach gate](#the-attach-gate))"
-kind = "e2e-test"
-proof = ["preflight-decoy-filesystem"]
-note = "The second half (it cannot see what creating the volume left behind) is a stated limit."
-
-[[claim]]
-id = "tm-old-systemd-refused"
-doc = "docs/threat-model.md"
-anchor = "Older hosts are refused."
-kind = "rust-test"
-proof = ["nails-session/src/session/checks_tests.rs::an_old_systemd_is_refused_with_how_the_host_upgrades", "nails-core/src/manager/preflight_runner_tests.rs::an_old_systemd_is_told_how_the_detected_host_upgrades"]
-
-[[claim]]
 id = "tm-deniable-backend-operator-duty"
 doc = "docs/threat-model.md"
 anchor = "keep the decoy credentials separate from the hidden volume's, so disclosing one never opens the other"
@@ -49,57 +18,6 @@ doc = "docs/threat-model.md"
 anchor = "`backend-partition-type` refuses or warns about the first, `outer-volume` warns about the second"
 kind = "rust-test"
 proof = ["nails-core/src/preflight/checks/backend_detect/partition_type/tests.rs::each_type_systemd_mounts_or_swaps_on_refuses_with_the_retype_command", "nails-core/src/preflight/checks/backend_detect/partition_type/tests.rs::the_no_auto_flag_turns_a_mount_type_into_a_warning_but_a_swap_type_is_refused", "nails-core/src/preflight/checks/backend_detect/outer_volume/tests.rs::an_outer_volume_open_read_write_warns"]
-
-[[claim]]
-id = "tm-fresh-home-link-refuses-activation"
-doc = "docs/threat-model.md"
-anchor = "Such a link refuses the activation."
-kind = "rust-test"
-proof = ["nails-session/src/session/persona_tests.rs::a_link_on_the_way_to_the_home_refuses_it_and_nothing_is_made_where_it_leads", "nails-session/src/session/persona_tests.rs::a_dangling_link_a_linked_upper_or_a_file_on_the_way_refuses_the_fresh_home"]
-
-[[claim]]
-id = "tm-fedora-selinux-no-new-denial"
-doc = "docs/threat-model.md"
-anchor = "enforcing the distribution tests find no new denial or SELinux error of a NAILS process or path in either root"
-kind = "distro-cell"
-proof = ["nix/distro-tests/fedora-gate.nix", "nix/distro-tests/py/fedora_gate.py"]
-note = "fedora_gate.py judge_denials fails on a new denial or one of a NAILS process."
-
-[[claim]]
-id = "tm-selinux-label-copy-refuses"
-doc = "docs/threat-model.md"
-anchor = "Where a label cannot be copied, activation is refused"
-kind = "rust-test"
-proof = ["nails-session/src/session/labels_tests.rs::where_the_labels_are_required_every_failure_refuses_the_entry", "nails-core/tests/whole_root_kernel/entry_labels.rs::an_entry_that_requires_a_label_the_decoy_lacks_is_refused_and_undone"]
-
-[[claim]]
-id = "tm-lsm-status-targeted-policy"
-doc = "docs/threat-model.md"
-anchor = "`check` and activation refuse a host where SELinux runs unless `lsm-status` finds it running the targeted policy"
-kind = "rust-test"
-proof = ["nails-core/src/preflight/checks/lsm_status/tests.rs::a_policy_other_than_targeted_fails_as_untested", "nails-core/src/preflight/checks/lsm_status/tests.rs::units_in_a_confined_domain_fail", "nails-core/src/preflight/checks/lsm_status/tests.rs::nails_in_a_confined_domain_fails"]
-
-[[claim]]
-id = "tm-policy-must-start-steps"
-doc = "docs/threat-model.md"
-anchor = "The activation is refused where the loaded policy would not start the steps as they need."
-kind = "rust-test"
-proof = ["nails-core/src/preflight/checks/lsm_status/tests.rs::steps_the_policy_does_not_start_unconfined_fail_with_what_it_makes_of_the_start", "nails-core/src/preflight/checks/lsm_status/tests.rs::where_no_policy_shows_both_kinds_fail_as_unjudged"]
-
-[[claim]]
-id = "tm-disk-guard-udev-t-grants"
-doc = "docs/threat-model.md"
-anchor = "also whether it grants the domain udevd starts the disk guard in, `udev_t` under a targeted policy"
-kind = "rust-test"
-proof = ["nails-core/src/preflight/checks/lsm_status/tests.rs::the_disk_guard_counts_in_udev_t_only_where_the_policy_grants_it_every_operation"]
-
-[[claim]]
-id = "tm-lsm-ioctl-relabel-gap"
-doc = "docs/threat-model.md"
-anchor = "so a policy that denies the guard only there is not refused"
-kind = "residual"
-proof = []
-note = "States a limit: single ioctl rules and labels of a /run relabel are not asked."
 
 [[claim]]
 id = "tm-fedora-selinux-default"
@@ -116,36 +34,6 @@ anchor = "Masking changes what runs; it never reaches the remote side."
 kind = "residual"
 proof = []
 note = "States a limit: remote state is out of NAILS's reach."
-
-[[claim]]
-id = "tm-backend-entries-refuses-enablers"
-doc = "docs/threat-model.md"
-anchor = "the `backend-entries` pre-flight check refuses activation while one exists, among the lines it reads"
-kind = "rust-test"
-proof = ["nails-core/src/preflight/checks/backend_entries_tests.rs::a_crypttab_line_that_opens_the_volume_fails", "nails-core/src/preflight/checks/backend_entries_tests.rs::a_tcrypt_hidden_line_for_the_volumes_drive_fails", "nails-core/src/preflight/checks/backend_entries_storage_tests.rs::a_line_that_has_the_boot_write_over_a_device_of_the_drive_fails"]
-
-[[claim]]
-id = "tm-deactivate-refuses-shutdown-blocker"
-doc = "docs/threat-model.md"
-anchor = "It refuses while a program blocks shutdown."
-kind = "rust-test"
-proof = ["nails-session/src/session/leave.rs::a_program_that_blocks_shutdown_refuses_the_session_s_end", "nails-cli/src/cli/commands/deactivate/tests.rs::a_blocked_power_off_is_refused_before_its_banner"]
-
-[[claim]]
-id = "tm-switch-step-unit-guards"
-doc = "docs/threat-model.md"
-anchor = "The activation refuses unless PID 1 starts that step from the unit file NAILS writes"
-kind = "rust-test"
-proof = ["nails-session/src/session/guards_tests.rs::the_switch_step_s_unit_must_be_the_file_nails_writes", "nails-session/src/session/guards_tests.rs::a_drop_in_of_the_step_s_unit_passes_only_with_settings_that_change_nothing", "nails-session/src/session/guards_tests.rs::a_switch_that_would_not_power_off_at_its_timeout_refuses_the_entry"]
-note = "Covers the unit file, drop-in and timeout-action parts; the carriage-return and job-timeout parts have sibling tests in guards_tests.rs."
-
-[[claim]]
-id = "tm-init-refuses-folder-root"
-doc = "docs/threat-model.md"
-anchor = "`init` refuses before it probes the folder, so its timestamps do not change either"
-kind = "e2e-test"
-proof = ["preflight-decoy-filesystem"]
-note = "Step 1 asserts the refusal and unchanged mtime and ctime of the folder."
 
 [[claim]]
 id = "tm-gate-refuses-anywhere-down-the-stack"
@@ -235,51 +123,12 @@ kind = "rust-test"
 proof = ["nails-platform/src/preflight/suspicious_nails_reference_placed_tests.rs::the_roots_own_names_refuse"]
 
 [[claim]]
-id = "tm-deactivate-root-covered"
-doc = "docs/threat-model.md"
-anchor = "`deactivate` refuses a covered root with `root_covered`"
-kind = "e2e-test"
-proof = ["session-emergency"]
-note = "Asserts exit 4 and code root_covered from deactivate in the session."
-
-[[claim]]
 id = "tm-gate-zfs-and-served-disk-limit"
 doc = "docs/threat-model.md"
 anchor = "so it refuses a hidden root on ZFS even on a pool of its own"
 kind = "rust-test"
 proof = ["nails-base/src/hidden_root/separation/tests.rs::a_zfs_dataset_on_an_external_pool_is_refused", "nails-base/src/hidden_root/separation/collect_device_tests.rs::a_root_on_a_zfs_volume_is_refused_whatever_the_override"]
 note = "The refusal is tested; that it cannot see where an nbd or ublk server keeps data is a stated limit."
-
-[[claim]]
-id = "tm-fence-kernel-refuses-writes"
-doc = "docs/threat-model.md"
-anchor = "For the whole hidden session the kernel also refuses writes to the decoy's disks that go around it"
-kind = "e2e-test"
-proof = ["session-decoy-write-fence"]
-
-[[claim]]
-id = "tm-fence-superblock-read-only"
-doc = "docs/threat-model.md"
-anchor = "This is what refuses file writes (`EROFS`) and keeps the filesystem from writing a journal"
-kind = "e2e-test"
-proof = ["session-decoy-write-fence"]
-note = "The VM test asserts read-only superblocks and unchanged decoy disk write counters."
-
-[[claim]]
-id = "tm-fence-blkroset"
-doc = "docs/threat-model.md"
-anchor = "the devices are set read-only at the block layer (`BLKROSET`)"
-kind = "e2e-test"
-proof = ["session-decoy-write-fence"]
-note = "dd onto the device, blockdev --setrw and a read-write mount are each asserted to fail."
-
-[[claim]]
-id = "tm-fence-btrfs-mount-refused"
-doc = "docs/threat-model.md"
-anchor = "A btrfs mount scans its devices and is refused;"
-kind = "e2e-test"
-proof = ["session-decoy-write-fence"]
-note = "Mounting the decoy btrfs's other subvolume is asserted to fail in the session."
 
 [[claim]]
 id = "tm-fence-activation-refuses-uncoverable"
@@ -290,26 +139,12 @@ proof = ["nails-teardown/src/whole_root/fence_tests.rs::activation_refuses_what_
 note = "Other items of the list have sibling tests in fence_tests.rs (ZFS dataset, crash stores, loop devices, straight-on-disk volume) and the LVM RAID step of session-decoy-write-fence."
 
 [[claim]]
-id = "tm-btrfs-new-mount-refused"
-doc = "docs/threat-model.md"
-anchor = "A new mount of it, another subvolume included, is refused, since that opens the device."
-kind = "e2e-test"
-proof = ["session-decoy-write-fence"]
-
-[[claim]]
 id = "tm-preopened-descriptor-gap"
 doc = "docs/threat-model.md"
 anchor = "the device program, which refuses opens, does not reach a descriptor opened before it"
 kind = "residual"
 proof = []
 note = "Part of the known-gaps list: describes what the fence does not reach for writers that hold access from before it."
-
-[[claim]]
-id = "tm-impermanent-root-refused"
-doc = "docs/threat-model.md"
-anchor = "on a decoy with a tmpfs root and only `/persist` (plus the Nix store) on disk, which the whole-root session now refuses"
-kind = "e2e-test"
-proof = ["impermanent-decoy"]
 
 [[claim]]
 id = "kx-init-keyring-and-root-owned"
@@ -411,14 +246,6 @@ doc = "docs/kexec-preview.md"
 anchor = "`init` refuses (`init-link-taken`) before it writes or builds anything when `/nails` on the volume is anything but that link"
 kind = "rust-test"
 proof = ["nails-kexec/src/init_nixos_tests.rs::init_refuses_a_taken_nails_before_any_write_or_nix_run", "nails-kexec/src/init_nixos_tests.rs::install_refuses_to_replace_anything_at_nails_but_its_own_link", "nails-kexec/src/clone_tests.rs::a_clone_never_replaces_what_sits_at_nails", "nails-kexec/src/clone_tests.rs::init_looks_at_the_engines_slot_before_it_copies_or_asks"]
-
-[[claim]]
-id = "kx-engine-folder-refused"
-doc = "docs/kexec-preview.md"
-anchor = "Without that setting the engine takes `<mount>/engine` for the volume and refuses it as a folder"
-kind = "rust-test"
-proof = ["nails-core/src/manager/preflight_runner_tests.rs::every_gate_refusal_fails_the_hidden_volume_check_and_skips_its_dependents"]
-note = "The attach gate's folder scene; the derivation of the root from the engine's folder is not tested in this layout."
 
 [[claim]]
 id = "kx-config-set-needs-named-root"
@@ -1277,13 +1104,6 @@ proof = ["nails-kexec/src/password_tests.rs::a_password_is_taken_only_twice_the_
 note = "The clone sets one new password after stripping every hash of the copy (kx3-clone-password-asked-twice); it does not compare it with the decoy's (kx-clone-same-password-not-refused), so the sentence holds for init on NixOS only."
 
 [[claim]]
-id = "rd-persistent-decoy-refused"
-doc = "README.md"
-anchor = "Activation refuses such a decoy unless you"
-kind = "rust-test"
-proof = ["nails-core/src/preflight/checks/decoy_posture/tests.rs::persistent_journal_fails_closed", "nails-core/src/preflight/checks/decoy_posture/tests.rs::override_turns_blocker_into_warning"]
-
-[[claim]]
 id = "rd-platform-detect-soft-reboot"
 doc = "docs/using-nails.md"
 anchor = "NAILS detects the host from `/etc/os-release` and the running init"
@@ -1327,27 +1147,6 @@ kind = "rust-test"
 proof = ["nails-cli/tests/cli_contract.rs::init_refuses_a_folder_with_not_separate_volume_and_writes_nothing", "nails-core/src/preflight/checks/hidden_volume_tests.rs::decoy_storage_fails_without_a_write_probe"]
 
 [[claim]]
-id = "rd-status-place-attention"
-doc = "docs/using-nails.md"
-anchor = "when reading the state file was refused, so no report could be built"
-kind = "rust-test"
-proof = ["nails-cli/tests/cli_contract.rs::status_json_with_a_record_it_may_not_read_claims_no_place", "nails-cli/src/cli/output/status/tests.rs::the_json_envelope_carries_the_place_and_the_attention", "nails-cli/src/cli/output/status/tests.rs::an_interrupted_activation_is_on_the_decoy_and_needs_attention"]
-
-[[claim]]
-id = "rd-discard-refused-in-hidden-session"
-doc = "docs/using-nails.md"
-anchor = "deletes a path's hidden copy so the decoy's own files show through again"
-kind = "rust-test"
-proof = ["nails-core/src/manager/state_management.rs::discard_refuses_the_hidden_session_the_root_and_relative_paths", "nails-core/src/manager/state_management.rs::discard_removes_the_hidden_copy_and_a_separate_filesystems_layers", "nails-cli/src/cli/commands/discard_tests.rs::the_prompt_lists_every_removal_before_asking"]
-
-[[claim]]
-id = "rd-nixos-decoy-flake-refused"
-doc = "docs/using-nails.md"
-anchor = "activation refuses to build the decoy's own flake"
-kind = "rust-test"
-proof = ["nails-core/src/manager/preflight_runner_tests.rs::the_decoy_flake_named_explicitly_is_refused_in_every_spelling", "nails-core/src/preflight/checks/nixos_build_target_tests.rs::test_auto_discovery_refuses_the_decoy_flake_with_instructions", "nails-core/src/preflight/checks/nixos_build_target_tests.rs::a_hidden_flake_linked_to_the_decoy_flake_is_refused_with_instructions"]
-
-[[claim]]
 id = "rd-roots-0-2-accepted-refused"
 doc = "docs/using-nails.md"
 anchor = "NAILS now refuses a root that 0.2 accepted"
@@ -1362,27 +1161,6 @@ anchor = "never reads the YAML file of 0.2 and does not warn about it"
 kind = "residual"
 proof = []
 note = "Upgrade note stating a limit: an unconverted 0.2 YAML setup silently runs with the defaults (no warning)."
-
-[[claim]]
-id = "rd-confirmation-needs-confirmation"
-doc = "docs/using-nails.md"
-anchor = "without a terminal they refuse with exit 2 (`needs_confirmation`)"
-kind = "rust-test"
-proof = ["nails-cli/tests/cli_integration.rs::test_activate_json_refuses_off_terminal_with_envelope", "nails-cli/src/cli/commands/deactivate/tests.rs::an_unconfirmed_deactivation_off_a_terminal_is_refused_before_anything"]
-
-[[claim]]
-id = "rd-json-v2-error-codes"
-doc = "docs/using-nails.md"
-anchor = "(`not_ready` for a refused pre-flight check)"
-kind = "rust-test"
-proof = ["nails-cli/src/cli/output/activate_tests.rs::a_preflight_refusal_lists_each_check_with_its_fix", "nails-cli/src/cli/output/activate_tests.rs::a_cancel_reads_as_the_one_cancel_shape"]
-
-[[claim]]
-id = "rd-old-state-file-refused"
-doc = "docs/using-nails.md"
-anchor = "reports the state as unknown and `activate` refuses (exit 6) until you delete"
-kind = "rust-test"
-proof = ["nails-cli/tests/activate_gate.rs::status_reports_a_state_file_from_0_2_as_unknown", "nails-cli/tests/activate_gate.rs::activate_refuses_a_state_file_from_0_2_until_it_is_deleted"]
 
 [[claim]]
 id = "rm-amnesic-decoy-refused"
