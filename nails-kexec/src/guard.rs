@@ -98,15 +98,18 @@
 //! Before it reports in, the guard has the kernel send Ctrl+Alt+Del to
 //! itself ([`take_keys`]: `kernel.cad_pid`, a value in memory), and it
 //! ignores the interrupt. From then on the keys reach no systemd: one
-//! press during the shutdown would add a plain reboot to it, and seven
-//! within two seconds start systemd's forced reboot, and either would
-//! restart this system with the image and its keys still in memory. A
-//! guard that ended still holds the keys' place, since the kernel then
-//! finds nobody to signal. A guard that cannot take them reports
-//! [`NO_KEYS`], and `activate` refuses with nothing loaded. One that stops
-//! with no kernel loaded gives them back to PID 1 ([`give_back`]); a killed
-//! one does not, and the keys then do nothing until this system restarts. Not
-//! covered: systemd 257 and newer hand the keys back to the kernel in
+//! press during the shutdown would add a plain reboot to the power-off,
+//! whose end then races with the kexec, and seven within two seconds start
+//! systemd's forced reboot. Either could restart this system with the image
+//! and its keys still in memory. A guard that ended still holds the keys'
+//! place, since the kernel then finds nobody to signal. A guard that cannot
+//! take them reports [`NO_KEYS`], and `activate` refuses with nothing loaded.
+//! One that stops with no kernel loaded gives them back to PID 1
+//! ([`give_back`]). A refusal before the load leaves the guard running, so
+//! there they come back once
+//! [`ARM_WITHIN`](nails_enter::guard::ARM_WITHIN) is over. A killed guard
+//! gives nothing back, and the keys then do nothing until this system
+//! restarts. Not covered: systemd 257 and newer hand the keys back to the kernel in
 //! systemd-shutdown, where one press restarts the computer at once, until
 //! the kexec some seconds later.
 
