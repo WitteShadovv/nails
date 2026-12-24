@@ -27,12 +27,16 @@
 //! passthrough domain up to Linux 7.3: `amd_iommu=force_isolation` is what
 //! keeps it translated there. The word is one flag that only the AMD IOMMU
 //! driver reads, so a machine with Intel's IOMMU or with none runs as
-//! without it. It costs a device its PASID: AMD's NPU driver (amdxdna)
-//! needs one and does not work in the session; amdgpu asks the IOMMU for
-//! none. From Linux 7.4 on the word no longer covers AMD graphics, which
-//! get a passthrough domain whatever the words are; no word changes that,
-//! so a hidden kernel that new has no such guard for them. And it keeps
-//! from loading the NVIDIA
+//! without it. It hides a device's PASID, PRI and ATS from the IOMMU
+//! driver: AMD's NPU driver (amdxdna) asks for a PASID and does not work
+//! in the session as it comes; amdgpu asks the IOMMU for none, but
+//! translated graphics without ATS can flicker on some laptops with
+//! integrated graphics (the driver's remedy is its `sg_display=0`, set in
+//! the volume's system, since no such word is carried). From Linux 7.4 on
+//! the word no longer covers AMD graphics, which get a passthrough domain
+//! whatever these words are, so a hidden kernel that new would have no
+//! such guard for them: the entry refuses to start one on a machine with
+//! such graphics. And it keeps from loading the NVIDIA
 //! drivers, the firmware-attributes class (so no driver that writes
 //! firmware settings through it can load), Google's SMI firmware variables
 //! and the two pvpanic drivers, through which a QEMU guest tells its host

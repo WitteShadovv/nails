@@ -225,7 +225,10 @@ fn a_volume_s_kernel_of_7_4_or_newer_is_refused_on_amd_graphics() {
         for words in [GRAPHICS, release, "Linux 7.4", "older than 7.4", "6.18", "6.12", "7.3"] {
             assert!(text.contains(words), "{words}: {text}");
         }
-        assert!(text.contains("no command line changes that"), "{text}");
+        assert!(
+            text.contains("none of the words this kernel is started with changes that"),
+            "{text}"
+        );
     }
     // The group the running kernel gave is not what is judged.
     let (dir, _) = apu();
@@ -252,7 +255,7 @@ fn a_volume_s_release_that_names_no_version_is_refused_on_amd_graphics() {
     for release in ["", "next", "7", "v7.3.11", "7.x"] {
         let text = volume_text(dir.path(), release);
         assert!(text.contains("names no version") && text.contains(GRAPHICS), "{text}");
-        assert!(!text.contains("no command line changes that"), "{text}");
+        assert!(!text.contains("changes that"), "{text}");
     }
     let text = volume_text(dir.path(), "7.4.0\u{1b}[2J");
     assert!(!text.contains('\u{1b}'), "{text:?}");
