@@ -22,7 +22,37 @@
 //! one in the launcher's own environment is: a value they set only changes
 //! what the gate tells them.
 
+//!
+//! A shell can be older than the desktop it types on: a tmux server of an
+//! earlier login still hands out that login's values. The session's type is
+//! therefore the one logind knows of the operator's session at the seat,
+//! where it names one ([`live_type`]). logind knows no `XDG_CURRENT_DESKTOP`.
+
 use std::path::Path;
+
+/// Where logind keeps one file per session, in RAM.
+pub(super) const SESSIONS: &str = "/run/systemd/sessions";
+
+/// The type (`wayland`, `x11`) of `uid`'s active session at a seat, from
+/// logind's files in `sessions`; none where they name none, or more than one
+/// type.
+pub(super) fn live_type(sessions: &Path, uid: u32) -> Option<String> {
+    let mut types: Vec<String> = std::fs::read_dir(sessions)
+        .ok()?
+        .flatten()
+        .filter_map(|entry| std::fs::read_to_string(entry.path()).ok())
+        .filter_map(|session| {
+            let is = |name: &str| field(&session, name).filter(|value| !value.is_empty());
+            let theirs = is("UID=")?.parse() == Ok(uid)
+                && is("CLASS=")?.starts_with("user")
+                && is("ACTIVE=")? == "1"
+                && is("SEAT=").is_some();
+            theirs.then(|| is("TYPE=").map(str::to_string)).flatten()
+        })
+        .collect();
+    types.dedup();
+    (types.len() == 1).then(|| types.remove(0))
+}
 
 /// How far up the gate looks: the launcher's parent, sudo and its monitor
 /// process (`use_pty`), the operator's shell, with room to spare.
@@ -114,6 +144,36 @@ mod tests {
     use super::*;
 
     use std::fs;
+
+    #[test]
+    fn the_live_session_at_the_seat_names_the_type() {
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        let session = |name: &str, text: &str| {
+            fs::write(dir.path().join(name), text).expect("a session file");
+        };
+        assert_eq!(live_type(&dir.path().join("none"), 1000), None);
+        // The user's manager and an ssh login have no seat, a greeter is
+        // another account's, and a session behind another is not active.
+        session("2", "UID=1000\nACTIVE=1\nTYPE=unspecified\nCLASS=manager\n");
+        session("3", "UID=1000\nACTIVE=1\nTYPE=tty\nCLASS=user\n");
+        session("4", "UID=120\nACTIVE=1\nTYPE=x11\nCLASS=user\nSEAT=seat0\n");
+        session(
+            "5",
+            "UID=1000\nACTIVE=0\nTYPE=x11\nCLASS=user\nSEAT=seat0\n",
+        );
+        assert_eq!(live_type(dir.path(), 1000), None);
+        session(
+            "1",
+            "# This is private data.\nUID=1000\nACTIVE=1\nTYPE=wayland\n\
+             ORIGINAL_TYPE=tty\nCLASS=user\nSEAT=seat0\n",
+        );
+        assert_eq!(live_type(dir.path(), 1000).as_deref(), Some("wayland"));
+        session(
+            "6",
+            "UID=1000\nACTIVE=1\nTYPE=x11\nCLASS=user\nSEAT=seat1\n",
+        );
+        assert_eq!(live_type(dir.path(), 1000), None);
+    }
 
     /// A fake procfs with one process per `(pid, ppid, real, effective, environ)`.
     fn proc_tree(processes: &[(u32, u32, u32, u32, &[u8])]) -> tempfile::TempDir {
