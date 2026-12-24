@@ -22,11 +22,6 @@ exclude_globs = ["**/proofs.rs", "**/*_proofs.rs"]
 exclude_re = [
     # --- Equivalent ---
 
-    # CryptsetupVersion::at_least compares the majors, and then the minors,
-    # with `>` only after `!=` has found them different, where `>=` answers
-    # the same.
-    'nails-core/src/preflight/checks/backend_detect/argon2\.rs:\d+:\d+: replace > with >= in CryptsetupVersion::at_least$',
-
     # parse_iec_size reads a fraction only when digits follow the `.`. Under
     # `>=` it also parses `0.` for no digits at all, which is 0.0, the value
     # the fraction already has.
@@ -91,10 +86,6 @@ exclude_re = [
     # fails the read, and a FIFO (opened non-blocking) or a device gives no
     # configuration that sets a root: each still answers None.
     'nails-core/src/app/config_edit\.rs:\d+:\d+: replace match guard meta\.is_file\(\) with true in root_set_in$',
-
-    # same_mount looks both paths up with `SYMLINK_NOFOLLOW | NO_AUTOMOUNT`,
-    # two distinct bits, so `^` in place of the `|` passes the same flags.
-    'nails-session/src/session/kernel_modules/read\.rs:\d+:\d+: replace \| with \^ in same_mount$',
 
     # The `ExecStart=` splitter's unescape() joins the digits of a `\x`,
     # `\u` or `\U` escape four bits at a time and those of an octal escape
@@ -247,12 +238,6 @@ exclude_re = [
     # such a byte is false, as it always is.
     'nails-platform/src/nixos/config/verify/nix_text\.rs:\d+:\d+: replace > with < in Shell::line$',
 
-    # deleted_file_releases looks for udevd among the processes after PID 1,
-    # which it checked on its own just before. PID 1 runs in /init.scope,
-    # never in udevd's unit, so `>=` in place of the `>` adds a process that
-    # cannot match.
-    'nails-session/src/session/entry/deleted_files\.rs:\d+:\d+: replace > with >= in deleted_file_releases$',
-
     # nomount::modified and the real change_time build a time from whole
     # seconds and nanoseconds, subtracting the seconds when they are below 0.
     # At 0 seconds both branches add or subtract nothing, so `<=` in place of
@@ -309,16 +294,6 @@ exclude_re = [
     # program can inherit it. (`&` in place of the second `|` drops O_NOATIME
     # as well, which the atime test catches.)
     'nails-core/src/preflight/checks/systemd_conf\.rs:\d+:28: replace \| with & in read_config_bytes_noatime$',
-
-    # The session's end enqueues the power-off with the plan's systemctl, and
-    # its check (may_leave) asks logind about the programs that block
-    # shutdown with the plan's busctl: the host that LockedDeactivation::host
-    # builds. Without the plan, tools::find takes them from the system
-    # directories (/run/current-system/sw/bin, /usr/bin and so on), where
-    # every supported host keeps them, and PID 1 and logind answer the same
-    # through either. Only a live hidden session takes this arm, and no Rust
-    # test has one.
-    'nails-core/src/app/deactivate\.rs:\d+:\d+: delete match arm Ok\(SessionView::Hidden\(plan\)\) in LockedDeactivation::host$',
 
     # change_time with `==` in place of the `<` differs only for a change
     # time before 1970, which no test can give a file (the kernel sets it to
