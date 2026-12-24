@@ -314,7 +314,24 @@ pub(in crate::verify) fn is_login_shell(shell: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::names_path;
+    use super::{DESKTOP_RECENT_FILES, HISTORY_FILES, names_path};
+    use crate::residue_catalog::{self, Channel};
+
+    /// The table of traces names every history and recent-files list the
+    /// scan reads in a home, and no other.
+    #[test]
+    fn the_catalog_names_the_histories_the_scan_reads() {
+        let named = |id: &str| match residue_catalog::class(id).unwrap().channel {
+            Channel::Paths(paths) => paths.to_vec(),
+            Channel::Mechanism(text) => panic!("{id} names no path: {text}"),
+        };
+        let read = |files: &[&str]| -> Vec<String> {
+            files.iter().map(|file| format!("~/{file}")).collect()
+        };
+        assert_eq!(named("shell-history"), read(HISTORY_FILES));
+        let every = [DESKTOP_RECENT_FILES, HISTORY_FILES].concat();
+        assert_eq!(named("container-history"), read(&every));
+    }
 
     #[test]
     fn a_path_is_found_as_a_recent_files_list_writes_it() {

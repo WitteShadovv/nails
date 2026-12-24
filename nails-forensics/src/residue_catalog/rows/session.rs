@@ -188,7 +188,11 @@ pub(super) const ROWS: &[ResidueClass] = &[
         id: "shell-history",
         title: "Shell history",
         kind: ResidueKind::Session,
-        channel: Channel::Paths(&["~/.bash_history", "~/.zsh_history"]),
+        channel: Channel::Paths(&[
+            "~/.bash_history",
+            "~/.zsh_history",
+            "~/.local/share/fish/fish_history",
+        ]),
         platforms: Platforms::ALL,
         risk: "The decoy shell in which you unlock the volume and type `activate` can write those lines to its history file: when it ends, or as each command runs where it is set to.",
         preflight: Probe::Check("incremental-history-flush"),
