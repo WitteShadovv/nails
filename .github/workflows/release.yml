@@ -43,18 +43,6 @@ on:
           tag
         required: true
         type: string
-      e2e-runner:
-        description: >-
-          runs-on for the E2E shards, as JSON: "ubuntu-26.04" or a label list
-          such as ["self-hosted","nails-e2e"]
-        type: string
-        default: '"ubuntu-26.04"'
-      e2e-max-shards:
-        description: >-
-          Upper bound on parallel E2E shards; use 1 for a single-use
-          self-hosted runner
-        type: number
-        default: 10
 
 permissions: {}
 
@@ -231,10 +219,8 @@ jobs:
       issues: write # declared by e2e.yml's report-status job, unused here
     uses: ./.github/workflows/e2e.yml
     with:
-      mode: all
+      cells: all
       cache: false
-      runner: ${{ inputs.e2e-runner || '"ubuntu-26.04"' }}
-      max-shards: ${{ inputs.e2e-max-shards || 10 }}
 
   # Only a bundle that passed every gate is attested: an attestation is a
   # public statement, and it outlives a deleted draft.

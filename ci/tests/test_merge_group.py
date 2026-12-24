@@ -4,8 +4,8 @@ The queue waits for every required check of the ruleset, so each workflow that
 reports one must run on merge_group. A merge group is the queue's own commit:
 its HEAD^1 is the previous commit of a rebased pull request, not next, so the
 planners compare it with ``github.event.merge_group.base_sha`` instead. The
-select steps of e2e.yml, kexec.yml and distro-e2e.yml run here as the runner
-runs them, in a scratch repository where a relevant change lies two commits
+select step of kexec.yml, which e2e.yml and distro-e2e.yml call, runs here
+as the runner runs it, in a scratch repository where a relevant change lies two commits
 below HEAD and the commit on top changes only documentation.
 """
 
@@ -159,10 +159,13 @@ class TriggerTest(unittest.TestCase):
 
     def test_the_planners_fetch_the_history_of_a_merge_group(self) -> None:
         depth = "fetch-depth: ${{ github.event_name != 'merge_group' && 2 || 0 }}"
-        for name in ("ci", "kexec", "distro-e2e"):
+        for name in ("ci", "kexec"):
             with self.subTest(workflow=name):
                 self.assertIn(depth, text(name))
-        self.assertIn("fetch-depth: 0", text("e2e"))
+        # e2e.yml and distro-e2e.yml plan through kexec.yml's select step.
+        for name in ("e2e", "distro-e2e"):
+            with self.subTest(workflow=name):
+                self.assertIn("uses: ./.github/workflows/kexec.yml", text(name))
 
     def test_ci_compares_a_merge_group_with_its_base(self) -> None:
         workflow = text("ci")
@@ -201,40 +204,6 @@ class ChangesTest(QueueRepo):
         self.assertTrue(all(v == "true" for v in self.outputs("0" * 40).values()))
 
 
-class E2eSelectTest(QueueRepo):
-    def select(self, base: str) -> dict[str, str]:
-        return self.run_select(
-            "e2e",
-            EVENT_NAME="merge_group",
-            MODE_INPUT="",
-            RUNNER_INPUT="",
-            MAX_SHARDS_INPUT="",
-            TESTS_INPUT="",
-            CACHE_INPUT="",
-            FULL_LABEL="false",
-            PUSH_BEFORE="",
-            MERGE_GROUP_BASE=base,
-        )
-
-    def test_a_merge_group_runs_the_affected_tests_against_its_base(self) -> None:
-        self.group("nails-core/src/lib.rs")
-        outputs = self.select(self.base)
-        self.assertEqual(outputs["mode"], "affected")
-        self.assertEqual(outputs["base"], self.base)
-
-    def test_a_merge_group_outside_the_paths_tests_nothing(self) -> None:
-        self.group("docs/x.md")
-        self.assertEqual(self.select(self.base)["mode"], "skip")
-
-    def test_without_a_known_base_it_runs_everything(self) -> None:
-        self.group("docs/x.md")
-        for base in ("", "0" * 40):
-            with self.subTest(base=base):
-                outputs = self.select(base)
-                self.assertEqual(outputs["mode"], "all")
-                self.assertEqual(outputs["base"], "")
-
-
 class KexecSelectTest(QueueRepo):
     def select(self, base: str) -> str:
         return self.run_select(
@@ -260,37 +229,41 @@ class KexecSelectTest(QueueRepo):
         self.assertEqual(self.select("0" * 40), "true")
 
 
-class DistroSelectTest(QueueRepo):
-    def select(self, base: str) -> dict[str, str]:
-        return self.run_select(
-            "distro-e2e",
-            EVENT_NAME="merge_group",
-            EVENT_ACTION="checks_requested",
-            EVENT_LABEL="",
-            LABELLED="false",
-            SUITE_INPUT="",
-            RUNNER_INPUT="",
-            MAX_JOBS_INPUT="",
-            MERGE_GROUP_BASE=base,
-        )
+class EntrySelectTest(QueueRepo):
+    """kexec.yml's select step as e2e.yml (flow) and distro-e2e.yml (clone)
+    call it: a crate of the binary runs the group's cells."""
 
-    def test_a_change_below_the_top_runs_the_gating_suites(self) -> None:
+    def select(self, group: str, base: str) -> str:
+        return self.run_select(
+            "kexec",
+            EVENT_NAME="merge_group",
+            LABELLED="false",
+            CELLS_INPUT="",
+            GROUP_INPUT=group,
+            RUN_NUMBER="1",
+            MERGE_GROUP_BASE=base,
+        )["run"]
+
+    def test_a_change_below_the_top_runs_the_group(self) -> None:
         self.group("nails-core/src/lib.rs")
-        outputs = self.select(self.base)
-        self.assertEqual(outputs["suites"], "records refusal")
-        self.assertEqual(outputs["unchanged"], "false")
+        for group in ("flow", "clone"):
+            with self.subTest(group=group):
+                self.assertEqual(self.select(group, self.base), "true")
+        # The fence cells boot nails-init alone.
+        self.assertEqual(self.select("fence", self.base), "false")
 
     def test_a_merge_group_outside_the_paths_tests_nothing(self) -> None:
         self.group("docs/x.md")
-        outputs = self.select(self.base)
-        self.assertEqual(outputs["suites"], "")
-        self.assertEqual(outputs["unchanged"], "true")
+        for group in ("flow", "clone"):
+            with self.subTest(group=group):
+                self.assertEqual(self.select(group, self.base), "false")
 
-    def test_without_a_known_base_the_gating_suites_run(self) -> None:
+    def test_without_a_known_base_the_group_runs(self) -> None:
         self.group("docs/x.md")
         for base in ("", "0" * 40):
             with self.subTest(base=base):
-                self.assertEqual(self.select(base)["suites"], "records refusal")
+                self.assertEqual(self.select("flow", base), "true")
+                self.assertEqual(self.select("clone", base), "true")
 
 
 if __name__ == "__main__":

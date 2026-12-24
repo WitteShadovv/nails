@@ -6,18 +6,22 @@ strict oracle. The kexec workflow runs every cell on a pull request's final
 head (the ``kexec`` label) and nightly on next, and four rotating cells on
 other pushes, in jobs of at most :data:`CELLS_PER_JOB` cells:
 
-    python3 -m ci.kexec plan all|rotating|secure-boot|CELL... [--key N]
-        [--format FORMAT]
+    python3 -m ci.kexec plan all|rotating|secure-boot|CELL... [--group GROUP]
+        [--key N] [--format FORMAT]
     python3 -m ci.kexec run CELL... [--retries N] [--job-timeout MIN]
         [--log-dir DIR] [--summary FILE] [--heading TEXT] [--github]
 
+``--group`` keeps one :data:`GROUPS` group of the lane: ``fence`` (the
+fence and network cells, kexec.yml's own runs), ``flow`` (the NixOS entry's
+flow and init cells, which e2e.yml runs) or ``clone`` (the distribution
+cells, which distro-e2e.yml runs); without it the plan takes every group.
 ``secure-boot`` takes every cell that boots with Secure Boot on (a cell of
 ``cells.json`` or a distribution cell marked ``secure_boot``), the set a
 weekly run takes (secure-boot-weekly.yml); it may be empty.
 ``rotating`` takes :data:`ROTATING` cells in a row of the sorted lane,
 starting where the key (the workflow's run number) puts it, so successive
-runs walk the whole lane. ``run`` builds the cells as ``python3 -m ci.e2e
-run`` builds the E2E tests, with the strict rule of ``ci/e2e/run.py``: a
+runs walk the whole lane. ``run`` builds the cells with ``ci/e2e/run.py``
+(``run_build``) under its strict rule: a
 cell runs again at most once, and only when its log shows that no oracle
 window opened.
 """
@@ -55,6 +59,14 @@ TIMEOUT = 1200
 FLOW_TIMEOUT = 2400
 #: An init cell's (init-nixos.nix's: the real init, then a session).
 INIT_TIMEOUT = 3600
+
+
+#: The lane's groups, by the prefixes of their cells' names.
+GROUPS: dict[str, tuple[str, ...]] = {
+    "fence": ("kexec-fence-",),
+    "flow": ("kexec-flow-", "kexec-init-"),
+    "clone": ("kexec-clone-",),
+}
 
 
 class PlanError(Exception):
@@ -137,6 +149,15 @@ def select(
     return list(dict.fromkeys(words))
 
 
+def in_group(names: Sequence[str], group: str | None) -> list[str]:
+    """The cells of ``names`` in ``group``, or all of them for ``None``."""
+    if group is None:
+        return list(names)
+    if group not in GROUPS:
+        raise PlanError(f"no such group: {group}; name one of {', '.join(GROUPS)}")
+    return [name for name in names if name.startswith(GROUPS[group])]
+
+
 def _weight(cell: str) -> int:
     # A flow cell boots the decoy twice and a cold one, about twice a fence
     # cell's time.
@@ -178,7 +199,7 @@ def matrix(selected: Sequence[str]) -> dict[str, list[dict[str, str]]]:
 
 
 def _plan(args: argparse.Namespace) -> int:
-    selected = select(args.cells, cells(), args.key)
+    selected = select(args.cells, in_group(cells(), args.group), args.key)
     if args.format == "github-matrix":
         print(json.dumps(matrix(selected), separators=(",", ":")))
     else:
@@ -233,6 +254,7 @@ def build_parser() -> argparse.ArgumentParser:
     plan.add_argument(
         "cells", nargs="+", help="all, rotating, secure-boot or cell names"
     )
+    plan.add_argument("--group", choices=tuple(GROUPS), help="one group's cells only")
     plan.add_argument("--key", type=int, default=0, help="the rotation's run number")
     plan.add_argument("--format", choices=("lines", "github-matrix"), default="lines")
     plan.set_defaults(handler=_plan)
