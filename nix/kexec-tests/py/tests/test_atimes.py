@@ -179,6 +179,29 @@ class AtimesTest(unittest.TestCase):
             ],
         )
 
+    def test_a_read_on_a_read_only_mount_says_so(self) -> None:
+        read = TRACED.replace("flags=0x20", "flags=0x60")
+        self.assertIn(
+            "3.0 after: systemd-1 (in /init.scope) read etc/static "
+            "on a read-only mount",
+            atimes.readers(read, "1 /init.scope\n"),
+        )
+
+    def test_a_scope_ends_only_after_its_times_and_reads_are_listed(self) -> None:
+        machine = FakeMachine([CONTROL, CONTROL])
+        scan(machine)
+        steps = [
+            step
+            for ran in machine.ran
+            for step in ("awk", "grep -v", "kill", "sleep infinity")
+            if step in ran
+        ]
+        first = steps.index("sleep infinity")
+        self.assertEqual(
+            steps[first : first + 5],
+            ["sleep infinity", "awk", "grep -v", "kill", "sleep infinity"],
+        )
+
     def test_a_refused_probe_leaves_the_others(self) -> None:
         # Each group stands on its own, and a refusal is said.
         with tempfile.TemporaryDirectory() as tmp:
@@ -228,6 +251,16 @@ class AtimesTest(unittest.TestCase):
                 env={**os.environ, "PATH": f"{tmp}:{os.environ['PATH']}"},
             ).stdout.split()
             begun = int((base / "begun").read_text())
+            # The scope outlives the command, whose output is closed all the
+            # same, and ends when it is let go of.
+            kept = Path("/proc", (base / "kept").read_text().strip())
+            up = (kept / "comm").read_text().strip()
+            release = atimes.RELEASE.replace("/run/kexec-atimes", tmp)
+            for _ in range(2):
+                subprocess.run(["sh", "-c", release], check=True)
+            self.assertFalse((base / "kept").exists())
+            gone = not kept.exists() or ") Z " in (kept / "stat").read_text()
+        self.assertEqual((up, gone), ("sleep", True))
         self.assertEqual(out[0], "no", "the command gets its standard input")
         self.assertLess(int(out[1]), begun - 200000, "set back after the start")
 
@@ -347,6 +380,7 @@ class AtimesTest(unittest.TestCase):
             atimes.DEVICE_EVENT,
             atimes.WATCH,
             atimes.FORGET,
+            atimes.RELEASE,
             atimes.READERS,
             atimes.UNITS.replace("PIDS", "1 2"),
             atimes.close("/v", "true"),

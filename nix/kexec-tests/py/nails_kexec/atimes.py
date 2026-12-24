@@ -59,6 +59,8 @@ BEFORE = "/run/kexec-atimes/before"
 AFTER = "/run/kexec-atimes/after"
 #: When the access times were last set back, in seconds.
 BEGUN = "/run/kexec-atimes/begun"
+#: The pid of the program that keeps a command's scope alive.
+KEPT = "/run/kexec-atimes/kept"
 #: The file the control reads: a scan that does not show it sees nothing.
 PROBE = "/etc/kexec-atimes-probe"
 #: The account the plants belong to, which root does not own the files of.
@@ -225,11 +227,25 @@ CHANGED = (
 )
 
 
+#: Keep the scope up with a program that is no child of the command, which has
+#: the command's place and may wait for its children. It holds no output open.
+KEEP = f"(sleep infinity >/dev/null 2>&1 & echo $! > {KEPT})"
+#: Let the scope end, and give systemd a second to be done with it before the
+#: next times are set back.
+RELEASE = (
+    f"[ ! -e {KEPT} ] || "
+    f'{{ read -r kept < {KEPT} && kill "$kept" && rm {KEPT} && sleep 1; }}'
+)
+
+
 def aged(command: str) -> str:
     """:func:`watched`, with every access time set back once the scope is up:
     what systemd and the services it asks read to start it is not counted, so
-    a read of theirs hides none of the command's."""
-    script = f"{{ {AGE}; }} </dev/null; exec nsenter -t 1 -m {command}"
+    a read of theirs hides none of the command's. The scope stays up after the
+    command, until :data:`RELEASE`: systemd looks into ``/etc/systemd/system``
+    when a scope ends, on NixOS through ``/etc/static``, and that would count
+    for the control and hide the same read of a command."""
+    script = f"{{ {AGE}; {KEEP}; }} </dev/null; exec nsenter -t 1 -m {command}"
     scope = "systemd-run --scope --quiet --expand-environment=no sh -c"
     return quiet(f"{scope} {shlex.quote(script)}")
 
@@ -245,6 +261,7 @@ def stamped(machine: Any, name: str, run: Callable[[], None]) -> set[str]:
     trace = machine.succeed(quiet(READERS))
     pids = " ".join(sorted({pid for _, pid, _, _ in events(trace)}, key=int))
     units = machine.succeed(quiet(UNITS.replace("PIDS", pids))) if pids else ""
+    machine.succeed(quiet(RELEASE))
     for line in readers(trace, units):
         machine.log(f"{MARK}: atimes: {name}: {line}")
     return paths
@@ -313,8 +330,10 @@ UNITS = (
 )
 #: ``<program>-<pid> [cpu] flags seconds: event: what``.
 EVENT = re.compile(r"^\s*(.+)-(\d+)\s+\[\d+\]\s+\S+\s+([\d.]+): (\w+): (.*)$", re.M)
-#: The ``MNT_NOATIME`` of a mount's flags.
+#: The ``MNT_NOATIME`` and ``MNT_READONLY`` of a mount's flags. A read on a
+#: read-only mount, which many services have of ``/etc``, dates nothing.
 NOATIME = 0x08
+READONLY = 0x40
 
 
 #: Where a read lies in a run, by how many ``find`` were started before it: one
@@ -334,8 +353,12 @@ def events(trace: str) -> list[tuple[str, str, str, str]]:
         at = f"{seconds} {PHASES[min(finds, len(PHASES) - 1)]}"
         if event == "sched_process_exec" and said["filename"].endswith("/find"):
             finds += 1
-        elif event == "read" and not int(said.get("flags", "0"), 16) & NOATIME:
-            found.append((at, pid, comm, f"read {said['parent']}/{said['name']}"))
+        elif (
+            event == "read" and not (flags := int(said.get("flags", "0"), 16)) & NOATIME
+        ):
+            where = " on a read-only mount" if flags & READONLY else ""
+            read = f"read {said['parent']}/{said['name']}{where}"
+            found.append((at, pid, comm, read))
         elif event == "name":
             found.append((at, pid, comm, f"asked for {said['name']}"))
     return found
