@@ -141,7 +141,8 @@ impl<F: Filesystem> Verifier<F> {
     /// Name-independent detection of open dm-crypt mappers and loop devices.
     ///
     /// Reads `/sys/block`: a `dm-*` device whose `dm/uuid` begins with `CRYPT-`
-    /// is a dm-crypt mapper, and a `loop*` device with a non-empty
+    /// is a dm-crypt mapper, as is one the VeraCrypt application opened, which
+    /// has another uuid or none ([`blockdev::classify_dm`]), and a `loop*` device with a non-empty
     /// `loop/backing_file` is an attached loop device. The devices that back the
     /// hidden volume (and therefore the running binary) are reported at Info
     /// level — "close it before handing over the machine" — while any *other*
@@ -173,14 +174,16 @@ impl<F: Filesystem> Verifier<F> {
                     Ok(uuid) => uuid,
                     Err(_) => continue,
                 };
-                if !uuid.trim().starts_with("CRYPT-") {
-                    continue;
-                }
                 let mapper_name = self
                     .filesystem
                     .read_file_content(&entry.join("dm/name"))
                     .map(|name| name.trim().to_string())
                     .unwrap_or_else(|_| name.to_string());
+                if !uuid.trim().starts_with("CRYPT-")
+                    && blockdev::classify_dm(&uuid, &mapper_name) != blockdev::DmKind::VeraCrypt
+                {
+                    continue;
+                }
                 let node = format!("/dev/mapper/{mapper_name}");
                 let is_own = own_devices.contains(name)
                     || own_sources.iter().any(|source| {
