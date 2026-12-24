@@ -118,7 +118,7 @@ fn unfinished(args: &[OsString]) -> Option<&'static str> {
         ["init", "--clone", .., "--with"] => {
             Some("`--with` needs a directory: /opt, /usr/local or /var/lib/sss")
         }
-        ["activate", "--kernel"] => {
+        ["activate" | "check", "--kernel"] => {
             Some("`--kernel` needs a kernel release of the volume's system, such as 6.18.2")
         }
         ["unfence"] => {

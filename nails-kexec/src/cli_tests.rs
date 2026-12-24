@@ -82,6 +82,7 @@ fn a_line_that_stops_short_says_what_it_needs() {
         ("init --clone --with", "/usr/local"),
         ("init --clone --with /opt --with", "/usr/local"),
         ("activate --kernel", "release"),
+        ("check --kernel", "release"),
         ("unfence", "`media`"),
     ] {
         let words: Vec<OsString> = line.split(' ').map(OsString::from).collect();
