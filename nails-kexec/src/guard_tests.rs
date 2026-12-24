@@ -439,6 +439,21 @@ fn the_keys_go_back_only_when_the_guard_stops_with_nothing_loaded() {
     assert_eq!(std::fs::read_dir(dir.path()).expect("listed").count(), 1, "nothing was made");
 }
 
+/// A refusal before the load does not stop the guard. It ends at its own
+/// limit with nothing loaded and no shutdown seen, and gives the keys back.
+#[test]
+fn a_refused_entry_gets_the_keys_back_at_the_guards_limit() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let file = dir.path().join("cad_pid");
+    std::fs::write(&file, "4242\n").expect("the kernel's file");
+    let now = Cell::new(Duration::ZERO);
+    let pause = || now.set(now.get() + POLL);
+    let end = watch(|| Seen::Preparing(false), || Ok(false), || now.get(), pause);
+    assert_eq!(now.get(), ARM_WITHIN);
+    give_back(end, &file, 4242);
+    assert_eq!(std::fs::read_to_string(&file).expect("read"), "1", "{end:?}");
+}
+
 /// Wait until `guard` is in the state `what` names, without taking that
 /// state from it.
 fn wait_until(guard: &Child, what: WaitIdOptions) {
