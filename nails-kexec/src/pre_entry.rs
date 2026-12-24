@@ -501,9 +501,7 @@ pub fn judge_smartd(
             smartd.iter().any(|p| option(&p.cmdline).is_none() && p.defaults.contains(&kind));
         match (named, files.first()) {
             (Some(prefix), _) => Some(format!("{}*", prefix.escape_debug())),
-            (None, Some(file)) if !off => {
-                Some(format!("{SMARTD_DIR}/{}", file.escape_debug()))
-            }
+            (None, Some(file)) if !off => Some(format!("{SMARTD_DIR}/{}", file.escape_debug())),
             _ if built_in => Some("in its default place".to_owned()),
             _ => None,
         }

@@ -926,7 +926,10 @@ fn decoy_visible_strings_name_nothing_denied() {
         let mut text = std::fs::read_to_string(&path).expect("a source file");
         if relative(&path) == "nails-kexec/src/checks.rs" {
             // The entry's own copy of this list, compared and never printed.
-            let list = format!("pub const WITHHELD: [&str; {}] =\n    {DENIED:?};", DENIED.len());
+            let list = format!(
+                "pub const WITHHELD: [&str; {}] =\n    {DENIED:?};",
+                DENIED.len()
+            );
             assert_eq!(text.matches(&list).count(), 1, "WITHHELD is not DENIED");
             text = text.replace(&list, "");
         }
