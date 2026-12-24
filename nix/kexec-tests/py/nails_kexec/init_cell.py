@@ -258,7 +258,8 @@ def decoy_flake(machine: Any, init: Init) -> list[str]:
     if after != before:
         failures.append(f"init changed the decoy's flake: {before!r} -> {after!r}")
     if OPERATOR != DECOY_CONFIG:
-        machine.succeed(f"rm -rf {DECOY_CONFIG}")
+        # On the disk before the setup's window opens, or it is counted there.
+        machine.succeed(f"rm -rf {DECOY_CONFIG} && sync")
     return failures
 
 
