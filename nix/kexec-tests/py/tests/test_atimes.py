@@ -114,6 +114,18 @@ class AtimesTest(unittest.TestCase):
         machine.scans = [CONTROL | {"/a"}, CONTROL, CONTROL, *[CONTROL | {"/a"}] * 3]
         self.assertIn("/a", scan(machine)[0])
 
+    def test_the_log_names_who_read_what_a_run_stamped(self) -> None:
+        machine = FakeMachine([CONTROL, CONTROL])
+        scan(machine)
+        ran = [command for command in machine.ran if atimes.TRACE in command]
+        self.assertIn("getname_flags", ran[0])
+        # Emptied before each run and read after it, once a run stamped more
+        # than the probe.
+        self.assertEqual(len(ran), 1 + 2 * (atimes.TRIES + 1))
+        quiet = FakeMachine([{atimes.PROBE}, {atimes.PROBE}])
+        scan(quiet)
+        self.assertFalse([c for c in quiet.ran if "tail -n" in c])
+
     def test_a_control_that_reads_the_static_link_fails(self) -> None:
         hiding = CONTROL | {"/etc/static"}
         self.assertIn("/etc/static", scan(FakeMachine([hiding, hiding]))[0])
@@ -260,6 +272,9 @@ class AtimesTest(unittest.TestCase):
             atimes.watched("true"),
             atimes.AT_REST,
             atimes.DEVICE_EVENT,
+            atimes.WATCH,
+            atimes.FORGET,
+            atimes.READERS,
             atimes.close("/v", "true"),
             atimes.close("/v", "true", nixos=False),
             atimes.aged("true"),

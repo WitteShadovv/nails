@@ -231,9 +231,40 @@ def aged(command: str) -> str:
 
 def stamped(machine: Any, run: Callable[[], None]) -> set[str]:
     """The paths of the decoy's root that have another access time since
-    ``run``, an :func:`aged` command, set them back."""
+    ``run``, an :func:`aged` command, set them back. Each run's paths go to the
+    log, with who looked up what when it dated a file the harness did not
+    plant."""
+    machine.succeed(quiet(FORGET))
     run()
-    return set(machine.succeed(quiet(CHANGED), timeout=600).splitlines())
+    paths = set(machine.succeed(quiet(CHANGED), timeout=600).splitlines())
+    machine.log(f"kexec atimes: this run stamped {sorted(paths)}")
+    if paths - {PROBE}:
+        machine.log(f"kexec atimes: who read:\n{machine.succeed(quiet(READERS))}")
+    return paths
+
+
+#: The kernel's own record of who looked a name up, in a trace buffer of the
+#: harness's: every absolute name below ``/etc``, the link ``static`` when it is
+#: looked up from its directory, and every program started. It only explains a
+#: failure, so a kernel without the probe is no error.
+TRACING = "/sys/kernel/tracing"
+TRACE = f"{TRACING}/instances/kexec-atimes"
+WATCH = (
+    f"{{ mountpoint -q {TRACING} || mount -t tracefs nodev {TRACING}; "
+    f"mkdir -p {TRACE} && "
+    "echo 'r:kexec_atimes/name getname_flags name=+0(+0($retval)):string' "
+    f">> {TRACING}/kprobe_events && "
+    """echo 'name ~ "/etc/*" || name == "static"' """
+    f"> {TRACE}/events/kexec_atimes/name/filter && "
+    f"echo 1 > {TRACE}/events/kexec_atimes/name/enable && "
+    f"echo 1 > {TRACE}/events/sched/sched_process_exec/enable; }} 2>&1 || true"
+)
+#: Empty the record, and print it without the harness's own tools.
+FORGET = f"[ ! -e {TRACE}/trace ] || echo > {TRACE}/trace"
+READERS = (
+    f"[ ! -e {TRACE}/trace ] || grep -v '^#' {TRACE}/trace | "
+    "grep -vE '^ *(find|touch|xargs)-[0-9]' | tail -n 400"
+)
 
 
 def judge_control(control: set[str]) -> list[str]:
@@ -300,6 +331,7 @@ def prepare(
     machine.succeed(*plant(nixos))
     detached(machine, "kexec-atimes", hold(volume))
     machine.wait_until_succeeds(f"test -s {PID}", timeout=60)
+    machine.log(f"kexec atimes: the trace: {machine.succeed(quiet(WATCH)).strip()}")
     settle(machine)
 
 
