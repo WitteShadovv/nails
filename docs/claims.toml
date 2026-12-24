@@ -1152,10 +1152,10 @@ proof = ["nails-kexec/src/readiness_tests.rs::the_trial_load_runs_only_on_a_clea
 [[claim]]
 id = "sv-coverage-doctests-privileged"
 doc = "docs/security-validation.md"
-anchor = "the test suite with an enforced line-coverage threshold, the doctests and the privileged real-overlayfs tests"
+anchor = "the test suite with an enforced line-coverage threshold, the doctests and the root-only tests on real mounts"
 kind = "ci-job"
 proof = ["ci.yml#rust", "ci.yml#privileged-mounts"]
-note = "The rust job runs `just coverage` (floor) and `just doctest`; privileged-mounts runs the ignored real-overlayfs tests under sudo unshare."
+note = "The rust job runs `just coverage` (floor) and `just doctest`; privileged-mounts runs the ignored mount tests under sudo unshare."
 
 [[claim]]
 id = "sv-coverage-floor-config"

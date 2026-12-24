@@ -45,8 +45,7 @@ FILTERS: dict[str, re.Pattern[str]] = {
     # keep in step with the code (the man page, the CLI and configuration
     # references, the help capture and the residue tables), the docs whose
     # headings the residue catalog links to, the VM tests and fixtures under
-    # nix/e2e-tests/ that they read, and the facts the distribution probes
-    # recorded, which the lsm-status tests judge, the kexec harness's attack
+    # nix/e2e-tests/ that they read, the kexec harness's attack
     # table, which names the invariant ids nails-init's tests check against
     # it, its cells, whose command line nails-fence's tests check against its
     # own, and its configuration writer, whose optional dm-crypt words nails-
@@ -58,7 +57,6 @@ FILTERS: dict[str, re.Pattern[str]] = {
         r"|docs/(cli|configuration|decoy-requirements|operator-guide|residue-catalog"
         r"|threat-model)\.md"
         r"|docs/assets/screenshots/help\.txt|nix/e2e-tests/fixtures/indicators\.json"
-        r"|nix/distro-tests/probe/[^/]+\.json"
         r"|nix/kexec-tests/py/nails_kexec/(attacks|conf|init_cell)\.py|nix/kexec-tests/cells\.json"
         r"|ci/kexec(_decoy|_distro)?\.py|\.github/workflows/(distro-)?e2e\.yml)$"
         r"|^(docs/schemas|nix/e2e-tests/tests|nix/e2e-tests/fixtures/configs)/"

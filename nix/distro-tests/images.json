@@ -7,7 +7,6 @@
     "memory": 2048,
     "enabled": true,
     "upstreamUntil": null,
-    "prepare": "nix-vm-test",
     "source": {
       "kind": "upstream",
       "family": "debian",
@@ -25,7 +24,6 @@
     "memory": 2048,
     "enabled": true,
     "upstreamUntil": null,
-    "prepare": "nix-vm-test",
     "source": {
       "kind": "upstream",
       "family": "ubuntu",
@@ -33,11 +31,6 @@
       "url": "https://cloud-images.ubuntu.com/releases/noble/release-20260926/ubuntu-24.04-server-cloudimg-amd64.img",
       "name": "ubuntu-24.04-server-cloudimg-amd64.img",
       "sha256": "sha256-aoHDdWTbmx7oThQZImJeHXxbOJuZuzxXLgJDYH1btNI="
-    },
-    "knownFailedUnits": {
-      "hiddenSession": {},
-      "afterReturn": {},
-      "notInImage": []
     }
   },
   "ubuntu-26.04": {
@@ -48,7 +41,6 @@
     "memory": 2048,
     "enabled": true,
     "upstreamUntil": null,
-    "prepare": "nix-vm-test",
     "source": {
       "kind": "upstream",
       "family": "ubuntu",
@@ -56,17 +48,6 @@
       "url": "https://cloud-images.ubuntu.com/releases/resolute/release-20260918/ubuntu-26.04-server-cloudimg-amd64v3.img",
       "name": "ubuntu-26.04-server-cloudimg-amd64v3.img",
       "sha256": "sha256-xBe3p4bw7UzzMJPI89J4tY2s+dREBDk3GjYRJrglyK0="
-    },
-    "knownFailedUnits": {
-      "hiddenSession": {
-        "chrony.service": "Could not send notification to $NOTIFY_SOCKET"
-      },
-      "afterReturn": {
-        "chrony.service": "Could not send notification to $NOTIFY_SOCKET"
-      },
-      "notInImage": [
-        "cups.service"
-      ]
     }
   },
   "ubuntu-26.10": {
@@ -77,7 +58,6 @@
     "memory": 2048,
     "enabled": false,
     "upstreamUntil": null,
-    "prepare": "nix-vm-test",
     "source": {
       "kind": "pending",
       "family": "ubuntu",
@@ -92,7 +72,6 @@
     "memory": 2048,
     "enabled": true,
     "upstreamUntil": "2027-05-19",
-    "prepare": "fedora",
     "source": {
       "kind": "upstream",
       "family": "fedora",
@@ -110,7 +89,6 @@
     "memory": 2048,
     "enabled": true,
     "upstreamUntil": "2027-11-24",
-    "prepare": "fedora",
     "source": {
       "kind": "upstream",
       "family": "fedora",
@@ -128,7 +106,6 @@
     "memory": 2048,
     "enabled": false,
     "upstreamUntil": "2027-03-05",
-    "prepare": "archlinux",
     "source": {
       "kind": "upstream",
       "family": "arch-boxes",
@@ -136,11 +113,6 @@
       "url": "https://geo.mirror.pkgbuild.com/images/v20261215.640028/Arch-Linux-x86_64-basic-20261215.640028.qcow2",
       "name": "Arch-Linux-x86_64-basic-20261215.640028.qcow2",
       "sha256": "sha256-iMn0KutC8U+FE3HNZOSXZPpHCXDCOX6zrYk3KjMwiuQ="
-    },
-    "knownFailedUnits": {
-      "hiddenSession": {},
-      "afterReturn": {},
-      "notInImage": []
     }
   },
   "arch-install": {
@@ -152,7 +124,6 @@
     "enabled": false,
     "upstreamUntil": null,
     "firmware": "uefi",
-    "prepare": "archlinux",
     "source": {
       "kind": "mirror",
       "family": "arch-install",

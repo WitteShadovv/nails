@@ -54,13 +54,13 @@ What runs in this tier:
 | The `kernel_tests` modules of `nails-cli/tests/helper_stdio.rs` and of `nails-kexec` (`activate_tests.rs`, `guard_tests.rs`, `readiness_tests.rs`, `entry_faults_tests.rs`, `volume_files_tests.rs`, `init_nixos_tests.rs`) | The window's helper through the real binary; the entry's guard, its faults and the writes of `init` below the volume's top on real mounts |
 | `nails-core/tests/kernel_semantics.rs` | Mountinfo round trips of awkward layer paths; `copy_tree` leaving source atimes untouched on a `strictatime` filesystem; a root's `/etc/fstab` read without touching its atime on a `relatime` filesystem; the mount queries answering for the mount a lookup reaches (a stacked one, none under a covering mount) |
 | `nails-core/tests/filesystem_contract.rs` | One file contract and one mount-query contract, run against `MockFilesystem` and `RealFilesystem` (tier d) |
-| `nails-core/tests/privileged_mounts.rs` | Overlay behaviour through `nix::mount`, a child started with every mount `noatime`, a read under the quiet mounts of a reload leaving a file's access time alone on btrfs mounted `relatime`, and the loop driver's record of the file behind a real loop device, on a tmpfs and on btrfs; all but the whiteout test, the loop test and the access-time test run rootless |
+| `nails-core/tests/privileged_mounts.rs` | How mountinfo prints an overlay's options and an awkward mount point, a child started with every mount `noatime`, a read under the quiet mounts of a reload leaving a file's access time alone on btrfs mounted `relatime`, and the loop driver's record of the file behind a real loop device, on a tmpfs and on btrfs; the loop test and the access-time test need root |
 | `nails-kexec/tests/boot_mounts.rs` | How the kexec entry reads the decoy's `/boot` under lockdown: on the root's file system, as a file system of its own (read beneath its mount, a mount below it not crossed) and as a link (refused), rootless; and an idle direct autofs at `boot`, refused with no request reaching its daemon's pipe, which needs real root and runs in the `privileged-mounts` job |
 | `nails-cli/tests/broken_pipe.rs` | The stderr helpers surviving a reader that has gone |
 | `nails-fence/tests/kernel_facts.rs` | The kernel facts the write fence rests on, each beside a control (a run in which the same act succeeds, or a check of the state before it; see [ci.md](ci.md), the `fence-kernel` job). They need root of a machine thrown away afterwards, since one leaves `kexec_load_disabled` set, so they are `#[ignore]`d and refuse to run unless `NAILS_ROOT_KERNEL_TESTS=1`, and only that job runs them |
 | `kernel_tests` modules in the crates | Unit-level checks that need a real mount table or process |
 
-The limits are the kernel's: `trusted.*` xattrs, loop devices and some mounts need
+The limits are the kernel's: loop devices and some mounts need
 root of the initial namespace. Those tests are `#[ignore]`d and run in CI's
 `privileged-mounts` job; the [development guide](development-guide.md#running-the-root-only-mount-tests)
 says how to run them.

@@ -32,7 +32,6 @@ def upstream_entry(**overrides: object) -> dict:
         "memory": 2048,
         "enabled": True,
         "upstreamUntil": "2099-01-01",
-        "prepare": "fedora",
         "source": {
             "kind": "upstream",
             "family": "fedora",
@@ -227,8 +226,7 @@ class ValidateTest(unittest.TestCase):
 
     def test_shipped_table_is_in_the_form_repin_writes(self) -> None:
         # A repin rewrites the whole file, so a hand edit in another form
-        # would show up as an unrelated diff, and a key the writer dropped
-        # (knownFailedUnits) would be lost.
+        # would show up as an unrelated diff.
         with tempfile.TemporaryDirectory() as tmp:
             written = pathlib.Path(tmp) / "images.json"
             di.write_table(di.load_table(), written)
@@ -236,121 +234,6 @@ class ValidateTest(unittest.TestCase):
                 written.read_text(encoding="utf-8"),
                 di.TABLE_PATH.read_text(encoding="utf-8"),
             )
-
-
-def known_failed(**overrides: object) -> dict:
-    """A knownFailedUnits table as the Ubuntu 26.04 entry carries it."""
-    line = "Could not send notification to $NOTIFY_SOCKET"
-    known: dict = {
-        "hiddenSession": {"chrony.service": line},
-        "afterReturn": {"chrony.service": line},
-        "notInImage": ["cups.service"],
-    }
-    known.update(overrides)
-    return known
-
-
-class KnownFailedUnitsTest(unittest.TestCase):
-    def problems(self, known: object) -> list[str]:
-        return di.validate({"x": upstream_entry(knownFailedUnits=known)})
-
-    def test_absent_null_empty_and_listed_tables_are_well_formed(self) -> None:
-        self.assertEqual(di.validate({"x": upstream_entry()}), [])
-        empty: dict[str, object] = {
-            "hiddenSession": {},
-            "afterReturn": {},
-            "notInImage": [],
-        }
-        for known in (None, empty, known_failed()):
-            with self.subTest(known=known):
-                self.assertEqual(self.problems(known), [])
-
-    def test_the_three_keys_exactly(self) -> None:
-        missing = known_failed()
-        del missing["notInImage"]
-        malformed: tuple[object, ...] = (
-            missing,
-            known_failed(extra={}),
-            [],
-            "chrony.service",
-        )
-        for known in malformed:
-            with self.subTest(known=known):
-                self.assertEqual(
-                    self.problems(known),
-                    [
-                        "x: knownFailedUnits must be null or have exactly the keys"
-                        " hiddenSession, afterReturn and notInImage"
-                    ],
-                )
-
-    def test_a_phase_maps_unit_names_to_a_logged_line(self) -> None:
-        cases = {
-            "x: knownFailedUnits.afterReturn must be an object": ["chrony.service"],
-            "x: knownFailedUnits.afterReturn: 'chrony' is not a unit name": {
-                "chrony": "a line"
-            },
-            "x: knownFailedUnits.afterReturn: 'a b.service' is not a unit name": {
-                "a b.service": "a line"
-            },
-            "x: knownFailedUnits.afterReturn.chrony.service must be the non-empty"
-            " line its failed start logs": {"chrony.service": ""},
-        }
-        for problem, units in cases.items():
-            with self.subTest(units=units):
-                self.assertEqual(
-                    self.problems(known_failed(afterReturn=units)), [problem]
-                )
-
-    def test_not_in_image_lists_unit_names(self) -> None:
-        self.assertEqual(
-            self.problems(known_failed(notInImage="cups.service")),
-            ["x: knownFailedUnits.notInImage must be a list"],
-        )
-        self.assertEqual(
-            self.problems(known_failed(notInImage=["cups"])),
-            ["x: knownFailedUnits.notInImage: 'cups' is not a unit name"],
-        )
-
-    def test_a_unit_is_either_seen_failing_or_not_in_the_image(self) -> None:
-        self.assertEqual(
-            self.problems(known_failed(notInImage=["cups.service", "chrony.service"])),
-            ["x: knownFailedUnits names chrony.service in notInImage and in a phase"],
-        )
-
-
-def nvt_entry(distro: str, image: str, **overrides: object) -> dict:
-    """An enabled entry pinned through nix-vm-test, as Debian and Ubuntu are."""
-    entry = upstream_entry(
-        osId=distro,
-        upstreamUntil=None,
-        prepare="nix-vm-test",
-        source={"kind": "nix-vm-test", "distro": distro, "image": image},
-    )
-    entry.update(overrides)
-    return entry
-
-
-# The shape of nix-vm-test's <distro>/images.json and of the flake.lock node
-# that pins nix-vm-test.
-NVT_LOCK = {
-    "nodes": {
-        "nix-vm-test": {
-            "locked": {
-                "type": "github",
-                "owner": "numtide",
-                "repo": "nix-vm-test",
-                "rev": "0123abcd",
-            }
-        }
-    }
-}
-NVT_LIST = f"{di.RAW_GITHUB}/numtide/nix-vm-test/0123abcd/debian/images.json"
-DEBIAN_URL = "https://cloud.example.invalid/trixie/daily/debian-13.qcow2"
-NVT_IMAGES = {
-    "aarch64-linux": {"13": {"hash": "0", "name": "https://arm.invalid/x"}},
-    "x86_64-linux": {"13": {"hash": "0", "name": DEBIAN_URL}},
-}
 
 
 class MirrorTest(unittest.TestCase):
@@ -392,7 +275,7 @@ class MirrorTest(unittest.TestCase):
 
 class LinkCheckTest(unittest.TestCase):
     def test_offline_shipped_table_checks_the_dates_alone(self) -> None:
-        # Debian and Ubuntu are nix-vm-test pins with no lapse date: offline,
+        # Debian's and Ubuntu's pins have no lapse date: offline,
         # nothing about them can be checked. The Fedora images, enabled
         # upstream pins, carry the end of life of their release, which is
         # checked as a staged entry's date is, so the run passes on them.
@@ -410,7 +293,7 @@ class LinkCheckTest(unittest.TestCase):
         self.assertEqual(report.failures, [])
 
     def test_shipped_table_probes_every_pin_that_names_a_url(self) -> None:
-        # Every upstream and nix-vm-test pin is probed, the staged ones too,
+        # Every upstream pin is probed, the staged ones too,
         # and so is every mirror entry that pins an asset; a pending entry
         # names no URL.
         probed: list[str] = []
@@ -424,7 +307,6 @@ class LinkCheckTest(unittest.TestCase):
             table,
             today=THE_DAY,
             url_ok=url_ok,
-            pin_url=lambda source: f"https://x.invalid/{source['image']}",
         )
         self.assertEqual(report.failures, [])
         checked = [line.split(":")[0] for line in report.checked]
@@ -434,7 +316,7 @@ class LinkCheckTest(unittest.TestCase):
         pinned = [
             name
             for name, entry in table.items()
-            if entry["source"]["kind"] in ("upstream", "nix-vm-test")
+            if entry["source"]["kind"] == "upstream"
             or entry["source"].get("asset") is not None
         ]
         # A mirror entry probes its builder's inputs whether or not it pins
@@ -608,69 +490,12 @@ class LinkCheckTest(unittest.TestCase):
         self.assertEqual(len(failures), 1, failures)
         self.assertIn("unreachable", failures[0])
 
-    def test_a_nix_vm_test_pin_is_probed_at_the_url_nix_vm_test_pins(self) -> None:
-        fetched: list[str] = []
-
-        def fetch(url: str) -> bytes:
-            fetched.append(url)
-            return json.dumps(NVT_IMAGES).encode()
-
-        probed: list[str] = []
-
-        def url_ok(url: str) -> bool:
-            probed.append(url)
-            return True
-
-        report = di.link_check(
-            {"debian-13": nvt_entry("debian", "13")},
-            today=THE_DAY,
-            url_ok=url_ok,
-            pin_url=lambda source: di.nix_vm_test_url(source, NVT_LOCK, fetch),
-        )
-        self.assertEqual(report.failures, [])
-        self.assertEqual(fetched, [NVT_LIST])
-        self.assertEqual(probed, [DEBIAN_URL])
-        self.assertEqual(report.checked, [f"debian-13: probed {DEBIAN_URL}"])
-
-    def test_a_pruned_nix_vm_test_image_fails(self) -> None:
-        report = di.link_check(
-            {"debian-13": nvt_entry("debian", "13")},
-            today=THE_DAY,
-            url_ok=lambda _url: False,
-            pin_url=lambda _source: DEBIAN_URL,
-        )
+    def test_an_upstream_pin_without_a_url_fails(self) -> None:
+        entry = upstream_entry(source={"kind": "upstream", "family": "fedora"})
+        report = di.link_check({"fedora-44": entry}, today=THE_DAY)
         self.assertEqual(
-            report.failures, [f"debian-13: image URL is unreachable: {DEBIAN_URL}"]
+            report.failures, ["fedora-44: its upstream source names no URL"]
         )
-
-    def test_an_unreadable_nix_vm_test_list_fails(self) -> None:
-        def fetch(url: str) -> bytes:
-            raise urllib.error.URLError("no route")
-
-        report = di.link_check(
-            {"debian-13": nvt_entry("debian", "13")},
-            today=THE_DAY,
-            url_ok=lambda _url: True,
-            pin_url=lambda source: di.nix_vm_test_url(source, NVT_LOCK, fetch),
-        )
-        self.assertEqual(len(report.failures), 1, report.failures)
-        self.assertIn(f"cannot read {NVT_LIST}", report.failures[0])
-
-    def test_an_image_nix_vm_test_does_not_pin_fails(self) -> None:
-        with self.assertRaisesRegex(di.LinkError, "pins no x86_64-linux image '12'"):
-            di.nix_vm_test_url(
-                {"kind": "nix-vm-test", "distro": "debian", "image": "12"},
-                NVT_LOCK,
-                lambda _url: json.dumps(NVT_IMAGES).encode(),
-            )
-
-    def test_the_nix_vm_test_list_needs_a_github_lock(self) -> None:
-        lock = copy.deepcopy(NVT_LOCK)
-        lock["nodes"]["nix-vm-test"]["locked"]["type"] = "path"
-        with self.assertRaisesRegex(di.LinkError, "not on GitHub"):
-            di.nix_vm_test_list_url(lock, "debian")
-        with self.assertRaisesRegex(di.LinkError, "locks no nix-vm-test"):
-            di.nix_vm_test_list_url({"nodes": {}}, "debian")
 
     def mirror_table(self, **source: object) -> dict:
         return {
@@ -871,7 +696,7 @@ class LinkCheckCommandTest(unittest.TestCase):
         self.assertIn("the 1 checked pin(s) are current", out)
 
     def test_checking_nothing_is_no_pass(self) -> None:
-        table = {"debian-13": nvt_entry("debian", "13")}
+        table = {"debian-13": upstream_entry(upstreamUntil=None)}
         code, out, err = self.run_main(table, "--offline")
         self.assertEqual(code, 1)
         self.assertIn("not checked debian-13", out)
@@ -989,8 +814,8 @@ class RepinTest(unittest.TestCase):
         self.assertNotEqual(table, before)
 
     def test_repin_all_selects_resolvable_families(self) -> None:
-        nvt = {"source": {"kind": "nix-vm-test", "distro": "debian", "image": "13"}}
-        table = {"fedora-44": upstream_entry(), "debian-13": nvt}
+        debian = {"source": {"kind": "upstream", "family": "debian"}}
+        table = {"fedora-44": upstream_entry(), "debian-13": debian}
         result = di.repin(table, [], fetch=fetcher(FEDORA_FIX))
         self.assertEqual(result.changed, ["fedora-44"])
 

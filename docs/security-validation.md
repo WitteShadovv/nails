@@ -10,7 +10,7 @@ The primary CI workflow performs:
 
 - the dependency policy over the shipped dependency graph (`just deny`), and over the graph of the `gui/` workspace against its own `gui/deny.toml`: bans, licenses and sources on every run; RustSec advisories, yanks and the ignore expiry check of both policies on a pull request that changes a `Cargo.lock` or a `deny.toml` of either workspace
 - the cargo-vet audit gate over the `gui/` workspace (`just vet gui`): every third-party crate of its graph needs an audit or a recorded exemption
-- the test suite with an enforced line-coverage threshold, the doctests and the privileged real-overlayfs tests, which support security-sensitive change control
+- the test suite with an enforced line-coverage threshold, the doctests and the root-only tests on real mounts, which support security-sensitive change control
 - the canonical Nix build of `.#nails-release` with an archive smoke test
 - the release SBOM and the VEX document, written and checked by `sbom.yml` as a release writes and checks them, on every push to `main` and on pull requests that change what they are made from; nothing is attested there
 

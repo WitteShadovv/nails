@@ -7,8 +7,7 @@
 //! temporary directories or uses `MockFilesystem`, so the behaviour stays
 //! inspectable and runnable in the normal test suite without root.
 //!
-//! The mount counterparts — real overlay mounts, bind and tmpfs submounts, and
-//! their teardown — run in a user + mount namespace: the shared mount contract
+//! The mount counterparts run in a user + mount namespace: the shared mount contract
 //! in `nails-core/tests/filesystem_contract.rs` (tmpfs sizes, idempotent
 //! unmounts) and `nails-core/tests/privileged_mounts.rs`.
 

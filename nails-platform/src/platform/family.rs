@@ -202,8 +202,7 @@ const TABLE: &[FamilyRow] = &[
         family: Family::Fedora,
         gate: Gate::Versioned {
             min: FEDORA_MIN,
-            // The releases whose Cloud image passed Fedora's admission gate
-            // (nix/distro-tests/fedora-gate.nix).
+            // The releases whose Cloud image passed Fedora's admission gate.
             validated: &[DistroVersion::new(44, 0), DistroVersion::new(45, 0)],
             caveats: &[],
         },
