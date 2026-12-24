@@ -21,7 +21,7 @@
 //! PowerDevil does, always); a docked lid keeps logind's default, which
 //! ignores it, since a lid shut at entry would otherwise end the session.
 //! The quick endings do not rest on logind: the posture starts
-//! `nails-kexec listen` ([`ENDINGS_UNIT`]) for every family, which powers off
+//! `nails listen` ([`ENDINGS_UNIT`]) for every family, which powers off
 //! at the chord and at a lid's close whatever holds the lock.
 //!
 //! Units are masked for two reasons. Some would only make noise against the
@@ -135,20 +135,20 @@ FailureAction=poweroff-force
 [Service]
 Type=oneshot
 RemainAfterExit=yes
-ExecReload=-/usr/local/sbin/nails-kexec refence
-ExecStop=/usr/local/sbin/nails-kexec refence
-ExecStopPost=/usr/local/sbin/nails-kexec refence
+ExecReload=-/usr/local/sbin/nails refence
+ExecStop=/usr/local/sbin/nails refence
+ExecStopPost=/usr/local/sbin/nails refence
 ",
 );
 
-/// The quick endings' listener, for every family: `nails-kexec listen`
+/// The quick endings' listener, for every family: `nails listen`
 /// powers off at the chord and at a lid's close, and on any error of its
 /// own. Any end of the unit powers off too; it has no default dependencies,
 /// so an orderly shutdown never stops it.
 pub const ENDINGS_UNIT: (&str, &str) = (
     "nails-endings.service",
     "[Unit]\nDescription=Quick endings\nDefaultDependencies=no\nFailureAction=poweroff-force\n\
-     SuccessAction=poweroff-force\n[Service]\nExecStart=/usr/local/sbin/nails-kexec listen\n\
+     SuccessAction=poweroff-force\n[Service]\nExecStart=/usr/local/sbin/nails listen\n\
      Restart=no\nStandardOutput=null\nStandardError=journal\n",
 );
 

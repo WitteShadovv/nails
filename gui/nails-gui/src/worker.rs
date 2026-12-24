@@ -51,33 +51,33 @@ pub enum Ask {
     Apply(String),
     /// Drop the plan that waits.
     Withdraw,
-    /// `nails-kexec activate --cancel`: unload a kernel an entry left
+    /// `nails activate --cancel`: unload a kernel an entry left
     /// loaded, and power off.
     KexecCancel,
-    /// `nails-kexec init`: install a NixOS configuration's system onto the
+    /// `nails init`: install a NixOS configuration's system onto the
     /// volume.
     KexecInit(KexecInitArgs),
-    /// `nails-kexec status`: the last entry and whether a kernel is loaded.
+    /// `nails status`: the last entry and whether a kernel is loaded.
     KexecStatus,
-    /// `nails-kexec init --clone`: copy the running system onto the volume.
+    /// `nails init --clone`: copy the running system onto the volume.
     KexecClone(KexecCloneArgs),
     /// The swap check `init --clone` makes before it asks for a password.
     KexecSwapCheck,
-    /// A verb of a hidden session that `nails-kexec` entered.
+    /// A verb of a hidden session that `nails` entered.
     Session(SessionAsk),
 }
 
-/// A verb of a hidden session that `nails-kexec` entered, each a request of
+/// A verb of a hidden session that `nails` entered, each a request of
 /// its own.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SessionAsk {
-    /// `nails-kexec status`.
+    /// `nails status`.
     Status,
-    /// `nails-kexec deactivate`: the power-off that ends the session.
+    /// `nails deactivate`: the power-off that ends the session.
     End,
-    /// `nails-kexec media`: the session's whole disks.
+    /// `nails media`: the session's whole disks.
     Media,
-    /// `nails-kexec unfence <identity>`.
+    /// `nails unfence <identity>`.
     Unfence(String),
 }
 

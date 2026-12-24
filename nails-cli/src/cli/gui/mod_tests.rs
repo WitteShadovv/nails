@@ -156,6 +156,27 @@ fn the_window_never_runs_as_root() {
     assert_eq!(refuse_root(operator, Path::new(ENGINE)).unwrap().uid, 1000);
 }
 
+/// `init` moves the engine to `usr/local/sbin` of the volume and leaves a link
+/// at its top, where the window's folder stays.
+#[test]
+fn an_installed_engine_finds_the_window_at_the_volumes_top() {
+    let volume = tempfile::tempdir().unwrap();
+    let engine = volume.path().join("usr/local/sbin/nails");
+    let at_top = volume.path().join(WINDOW_PROGRAM);
+    std::fs::create_dir_all(engine.parent().unwrap()).unwrap();
+    std::fs::create_dir_all(at_top.parent().unwrap()).unwrap();
+    std::fs::write(&at_top, b"").unwrap();
+    assert_eq!(window_program(&engine).unwrap(), at_top);
+    // One beside the engine comes first.
+    let beside = engine.parent().unwrap().join(WINDOW_PROGRAM);
+    std::fs::create_dir_all(beside.parent().unwrap()).unwrap();
+    std::fs::write(&beside, b"").unwrap();
+    assert_eq!(window_program(&engine).unwrap(), beside);
+    // An engine anywhere else looks beside itself alone.
+    let elsewhere = volume.path().join("usr/local/other/nails");
+    assert!(window_program(&elsewhere).is_err());
+}
+
 #[test]
 fn the_window_program_lies_beside_the_engine() {
     let dir = tempfile::tempdir().unwrap();

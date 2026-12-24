@@ -229,7 +229,7 @@ pub fn decide(engine: Option<PathBuf>, launcher: Option<UnixStream>, program: &P
     }
 }
 
-/// Whether `/` is the root of a hidden session that `nails-kexec` entered,
+/// Whether `/` is the root of a hidden session that `nails` entered,
 /// by the window's own reading of `mountinfo` and of sysfs
 /// ([`nails_api::kexec_session`]). Anything unreadable reads as no.
 #[must_use]
@@ -242,7 +242,7 @@ pub fn kexec_session(mountinfo: Result<&[u8], &str>) -> bool {
 }
 
 /// How the window reaches the helper in a hidden session that
-/// `nails-kexec` entered, whose root is the volume itself: from the menu
+/// `nails` entered, whose root is the volume itself: from the menu
 /// entry, through pkexec, for an absolute engine (pkexec's lines land on the
 /// volume, as everything there does), or on the launcher's socket.
 #[must_use]

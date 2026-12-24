@@ -1,6 +1,6 @@
 # Installing the kexec entry
 
-This guide installs the kexec entry (`nails-kexec`) on each distribution it
+This guide installs the kexec entry (`nails`) on each distribution it
 supports, from an empty disk to the first session. The kexec entry is an
 unreleased **preview**: no release contains it, and it makes no safety claim.
 What NAILS claims is in the [threat model](threat-model.md), which describes
@@ -116,26 +116,24 @@ Build both programs on another machine or in a hidden session, not on the
 decoy:
 
 ```bash
-nix build .#nails-kexec -o kexec
+nix build .#nails -o nails
 nix build .#nails-init -o init
 ```
 
 Copy them onto the volume. They must come from one build (`init-version`), and
-`nails-init` must be beside `nails-kexec` (`init-missing`). Root must own
+`nails-init` must be beside `nails` (`init-missing`). Root must own
 them, and nobody else may be able to write them or a directory above them:
 
 ```bash
-sudo install -m0755 kexec/bin/nails-kexec init/bin/nails-init /mnt/data/
+sudo install -m0755 nails/bin/nails init/bin/nails-init /mnt/data/
 ```
 
-To check, install and enter from the window instead of a terminal, the engine
-and its window's folder `gui/` go on the volume too, in the folder that holds
-both programs ([Sharing a volume with the engine](#sharing-a-volume-with-the-engine)):
+To check, install and enter from the window instead of a terminal, the
+window's folder `gui/` goes on the volume's top too:
 [Installing the window](gui.md#installing-the-window) has the command, and
-`nails gui` finds the window beside the engine. The window runs the
-`nails-kexec` beside the engine.
+`nails gui` finds the window there.
 
-Always run `nails-kexec` from its own file on the mounted volume, by its path,
+Always run `nails` from its own file on the mounted volume, by its path,
 as root (`binary-location`, `volume-mount`). Run it from a terminal of a local
 login, a text console or ssh, not from a service or a container (`unit`,
 `pid-namespace`). Under `systemd-run -t`, and under `run0` where it opens no
@@ -144,13 +142,12 @@ login session, the shell runs as a service and is refused; start it with
 
 ### Sharing a volume with the engine
 
-`init` makes the link `/mnt/data/nails` to the program. If the volume already
-holds the NAILS engine at `/mnt/data/nails`, `init` refuses
-(`init-link-taken`). Move the engine and both kexec programs into a folder of
-their own first, such as `/mnt/data/engine/`, and use
-`/mnt/data/engine/nails-kexec` in every command below. The engine's
-configuration and its window folder move too: follow
-[Sharing a volume with the engine](kexec-preview.md#sharing-a-volume-with-the-engine).
+`init` puts both programs in place in the volume's system and leaves
+`/mnt/data/nails` as a link to the program, so the same path works before and
+after it, and `/nails` is the program in the session. If something else is at
+`/mnt/data/nails`, `init` refuses (`init-link-taken`). The engine of the
+soft-reboot entry had that path: copying the new `nails` there replaces it
+([migration.md](switch/migration.md)).
 
 ## What the decoy needs
 
@@ -231,8 +228,12 @@ running auditd off, set `security.auditd.enable = false`, run
 ### The volume's system
 
 The volume's system is a NixOS configuration of its own,
-`nixosConfigurations.<name>` in a flake. Keep the flake where only root can
-write: whoever writes it decides what runs as root in the volume's system.
+`nixosConfigurations.<name>` in a flake. Keep the flake on the volume, for
+example in `/mnt/data/nixos`: on the decoy, a configuration for another system
+points at that system. Let only root write it: whoever writes it decides what
+runs as root in the volume's system. A flake on the decoy serves only to reuse
+the decoy's own ordinary configuration, with nothing in it about NAILS or the
+volume.
 
 - `init` turns off the configuration's boot loader and initrd, and replaces its
   file systems and swap with the volume's root. It does not remove mount units,
@@ -255,7 +256,7 @@ If the volume's disk is an NVMe drive with a persistent event log, write the
 `init` makes the drive check before it writes anything. Then:
 
 ```bash
-sudo /mnt/data/nails-kexec init /etc/nixos#<name>
+sudo /mnt/data/nails init /mnt/data/nixos#<name>
 ```
 
 `init` asks, before it builds, for a login password of the volume's system
@@ -307,7 +308,7 @@ distribution's generic kernel: cloud kernels build the NVMe driver in
 it, then:
 
 ```bash
-sudo /mnt/data/nails-kexec init --clone
+sudo /mnt/data/nails init --clone
 ```
 
 [About `init --clone`](#about-init---clone) says what it copies.
@@ -343,7 +344,7 @@ above, then stop it for the copy:
 
 ```bash
 sudo systemctl stop snapd.socket snapd.service
-sudo /mnt/data/nails-kexec init --clone
+sudo /mnt/data/nails init --clone
 ```
 
 ## Fedora 44 and 45
@@ -376,7 +377,7 @@ or ABRT are installed, see
 Fedora's swap on zram is in RAM and fine. Restart, then:
 
 ```bash
-sudo /mnt/data/nails-kexec init --clone
+sudo /mnt/data/nails init --clone
 ```
 
 SELinux stays enforcing: `init --clone` labels the copy with the copy's own
@@ -410,7 +411,7 @@ between the restart and the clone: the copy needs the running kernel's
 modules. Restart, then:
 
 ```bash
-sudo /mnt/data/nails-kexec init --clone
+sudo /mnt/data/nails init --clone
 ```
 
 The clone refuses while pacman's lock `/var/lib/pacman/db.lck` exists
@@ -472,13 +473,13 @@ Run the readiness report first. It makes every check `activate` makes before
 the close and enters nothing; each refusal has a `fix:` line under it:
 
 ```bash
-sudo /mnt/data/nails-kexec check
+sudo /mnt/data/nails check
 ```
 
 Fix the first refusal and run it again until it ends with `Ready`. Then:
 
 ```bash
-sudo /mnt/data/nails-kexec activate
+sudo /mnt/data/nails activate
 ```
 
 `activate` checks again, lists the start settings it will not carry over and
@@ -503,10 +504,10 @@ If an entry stopped halfway and `check` or `activate` reports a loaded kernel
 (`kexec-loaded`), this powers the computer off:
 
 ```bash
-sudo /mnt/data/nails-kexec activate --cancel
+sudo /mnt/data/nails activate --cancel
 ```
 
-`sudo /mnt/data/nails-kexec status` shows the last entry and whether a kernel
+`sudo /mnt/data/nails status` shows the last entry and whether a kernel
 is loaded.
 
 ## After an update
@@ -517,7 +518,16 @@ is loaded.
   kernel. After a kernel update on the decoy, the copy has no modules for it
   and `activate` refuses (`kernel-modules`): install that kernel in the
   volume's system, or start the decoy on a kernel the copy has.
-- **A new `nails-kexec`** needs the `nails-init` of the same build beside it
-  (`init-version`). The volume's system holds copies of `nails-init` too, and
-  `activate` refuses until they match the one beside the program
-  (`kernel-hook`): on NixOS run `init` again.
+- **A new `nails`** needs the `nails-init` of the same build beside it
+  (`init-version`), and the volume's system must hold both, or `activate`
+  refuses (`kernel-hook`). On NixOS copy both to `/mnt/data/` again, as in
+  [The programs](#the-programs), and run `init` again. For a copied system,
+  put them in place yourself, on the decoy with the volume mounted:
+
+  ```bash
+  cd /mnt/data
+  sudo install -m0755 /path/to/nails /path/to/nails-init usr/local/sbin/
+  sudo install -m0755 /path/to/nails-init usr/lib/systemd/system-shutdown/nails-power-off
+  sudo ln -sfn usr/local/sbin/nails nails
+  sudo rm -f usr/local/sbin/nails-kexec   # the name of an earlier preview
+  ```

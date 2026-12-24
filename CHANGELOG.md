@@ -15,6 +15,12 @@ of this changelog for that version becomes the release notes word for word, and
 
 ### Upgrade notes
 
+- The kexec entry's program has one name and one place. `nails` and `nails-init` go to the volume's
+  top, `init` and `init --clone` move them to `/usr/local/sbin` of the volume's system, and
+  `<volume>/nails` stays as a link, so the same path works before and after. A volume set up by an
+  earlier preview holds the program as `nails-kexec`: `activate` refuses it (`kernel-hook`) until
+  you run `init` again on NixOS, or put the programs in place by hand for a copied system
+  ([docs/kexec-install.md](docs/kexec-install.md#after-an-update)).
 - `nails gui` and the window run the engine, the window's program and `nails-kexec` only when root
   owns each of them and every directory above it, and neither group nor others can write any of
   them; otherwise they refuse (`untrusted_file`) and name the lines that fix it. Files put in place

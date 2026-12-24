@@ -748,9 +748,9 @@ fn the_revocation_is_the_one_nails_init_writes() {
         "StopPropagatedFrom=dev-%i.device",
         "ReloadPropagatedFrom=dev-%i.device",
         "FailureAction=poweroff-force",
-        "ExecReload=-/usr/local/sbin/nails-kexec refence",
-        "ExecStop=/usr/local/sbin/nails-kexec refence",
-        "ExecStopPost=/usr/local/sbin/nails-kexec refence",
+        "ExecReload=-/usr/local/sbin/nails refence",
+        "ExecStop=/usr/local/sbin/nails refence",
+        "ExecStopPost=/usr/local/sbin/nails refence",
     ] {
         assert!(unit.lines().any(|found| found == line), "{line}");
     }

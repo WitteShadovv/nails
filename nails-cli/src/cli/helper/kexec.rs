@@ -1,8 +1,8 @@
 // SPDX-FileCopyrightText: 2025-2026 WitteShadovv
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! The kexec entry for the window: `nails-kexec activate`, run by the helper
-//! from the file `nails-kexec` beside the engine.
+//! The kexec entry for the window: `nails activate`, run by the helper from
+//! its own file.
 //!
 //! The window gets no new way to root. The helper starts the program as a
 //! child, as the operator would type it under `sudo`. It does that only when
@@ -51,10 +51,10 @@ use nix::unistd::Pid;
 
 use crate::cli::trust::{Launch, Trusted};
 
-/// The program's file name, beside the engine.
-pub(crate) const PROGRAM: &str = "nails-kexec";
+/// The program's name, in messages.
+pub(crate) const PROGRAM: &str = "nails";
 
-/// The question `nails-kexec activate` asks before the close, exactly as it
+/// The question `nails activate` asks before the close, exactly as it
 /// prints it (`nails-kexec/src/activate.rs`; a test holds the two equal).
 pub(crate) const QUESTION: &str =
     "This system shuts down now and the volume closes. Type yes to go on:";
@@ -62,15 +62,29 @@ pub(crate) const QUESTION: &str =
 /// How often the plan looks whether the window hung up.
 const LOOK: Duration = Duration::from_millis(100);
 
-/// The program beside the running engine, opened and judged
-/// ([`crate::cli::trust`]): root owns it and every directory above it.
-pub(crate) fn beside_engine() -> Result<Trusted, String> {
-    let engine = std::fs::canonicalize("/proc/self/exe")
-        .map_err(|e| format!("the engine's own file cannot be read: {e}"))?;
-    let dir = engine
-        .parent()
-        .ok_or_else(|| "the engine lies in no directory".to_string())?;
-    Trusted::open(&dir.join(PROGRAM), 0)
+/// Where the helper's own file lay when it was first asked for. `init` moves
+/// a program that lies at the volume's `nails` into its place and leaves a
+/// link there, so the first path still leads to the program afterwards, when
+/// `/proc/self/exe` names a removed file.
+static FIRST_PATH: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
+/// The helper's own file, every link resolved.
+fn own_file() -> Result<PathBuf, String> {
+    let unread = |e: std::io::Error| format!("the engine's own file cannot be read: {e}");
+    let first = match FIRST_PATH.get() {
+        Some(first) => first,
+        None => {
+            let now = std::fs::canonicalize("/proc/self/exe").map_err(unread)?;
+            FIRST_PATH.get_or_init(|| now)
+        }
+    };
+    std::fs::canonicalize(first).map_err(unread)
+}
+
+/// The helper's own program, opened and judged ([`crate::cli::trust`]): root
+/// owns it and every directory above it.
+pub(crate) fn own_program() -> Result<Trusted, String> {
+    Trusted::open(&own_file()?, 0)
 }
 
 /// What `<root>/nails` is, read without following a link.
@@ -84,24 +98,17 @@ pub(crate) enum NailsEntry {
     Other,
 }
 
-/// Why `nails-kexec init` may not run on the volume mounted at `root` while
-/// the window's engine is `engine`: init makes `<root>/nails` a link to
-/// `nails-kexec`, so anything but a link there would be replaced (the
-/// engine itself) or would stop the install after the whole build (a
-/// folder).
+/// Why `init` may not run on the volume mounted at `root` while the window's
+/// engine is `engine`: init makes `<root>/nails` a link to the program it
+/// installs. It takes the engine's own file there for it (that is where the
+/// programs are copied to), and refuses anything else, which is said here
+/// before the whole build.
 pub(crate) fn init_refusal(engine: &Path, root: &Path, nails: NailsEntry) -> Option<String> {
     let at = root.join("nails");
-    if engine == at {
+    if engine != at && nails == NailsEntry::Other {
         return Some(format!(
-            "init would replace {} with a link to {PROGRAM}: keep the window's engine in a \
-             folder of its own on the volume (not one named nails), or run {PROGRAM} init from \
-             a terminal",
-            engine.display()
-        ));
-    }
-    if nails == NailsEntry::Other {
-        return Some(format!(
-            "init makes {} a link to {PROGRAM}, and something else is there: move it aside first",
+            "init makes {} a link to the program it installs, and something else is there: move \
+             it aside first",
             at.display()
         ));
     }
@@ -153,9 +160,9 @@ mod libc_mode {
     pub(super) const S_IFLNK: u32 = 0o120_000;
 }
 
-/// Refuse an init that would replace the engine, as [`init_refusal`] says,
+/// Refuse an init that would meet something else at its link's name, as [`init_refusal`] says,
 /// for the engine at `engine` and the readers given.
-pub(crate) fn engine_survives_init_at(
+pub(crate) fn link_name_free_at(
     engine: &Path,
     device: &dyn Fn(&Path) -> Result<u64, String>,
     entry: &dyn Fn(&Path) -> Result<NailsEntry, String>,
@@ -165,11 +172,9 @@ pub(crate) fn engine_survives_init_at(
     init_refusal(engine, &root, nails).map_or(Ok(()), Err)
 }
 
-/// [`engine_survives_init_at`] for the running engine.
-pub(crate) fn engine_survives_init() -> Result<(), String> {
-    let engine = std::fs::canonicalize("/proc/self/exe")
-        .map_err(|e| format!("the engine's own file cannot be read: {e}"))?;
-    engine_survives_init_at(&engine, &device_of, &entry_of)
+/// [`link_name_free_at`] for the running engine.
+pub(crate) fn link_name_free() -> Result<(), String> {
+    link_name_free_at(&own_file()?, &device_of, &entry_of)
 }
 
 /// The arguments of `status`.

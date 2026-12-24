@@ -110,8 +110,7 @@ command line would land in the decoy's journal.
   else, the decoy's included, a link at the file or on the way to it, a file
   with a second name (a hard link), and a filesystem mounted inside the volume
   are refused (exit 4), and nothing is read or written. A `nails` kept in a
-  folder of its volume (as when the volume also holds the
-  [kexec preview](kexec-preview.md#sharing-a-volume-with-the-engine)) is
+  folder of its volume (`usr/local/sbin`, where `init` puts it, is one) is
   refused as a folder, unless the configuration beside it, read through the
   volume's mount, names that volume's mount point as `hidden_volume_root`:
   then the volume is judged and the file written, and an edit that would move
@@ -1028,13 +1027,13 @@ minutes before you hand it over.
 
 ## The kexec preview's settings
 
-The [kexec preview](kexec-preview.md) (`nails-kexec`, design A, unreleased) does
+The [kexec preview](kexec-preview.md) (`nails`, design A, unreleased) does
 not read `nails.toml`. It reads one file on the volume, `etc/nails/kexec.conf`
 below the volume's top (for example `/mnt/data/etc/nails/kexec.conf`). With no
 such file, every setting keeps its default.
 
 The file holds one setting per line. Blank lines and lines that start with `#`
-are skipped. Any other line stops `nails-kexec` with `settings-line`, so an
+are skipped. Any other line stops `nails` with `settings-line`, so an
 older version never skips a setting it does not know. A file that cannot be
 read stops it with `settings-unreadable`.
 
@@ -1043,7 +1042,7 @@ read stops it with `settings-unreadable`.
 | `accept-drive-log <serial>` | The NVMe drive with that serial number may keep its persistent event log. Without it, such a drive in the computer stops the entry (`drive-log`), whether the volume lies on it or not. One line per drive. |
 | `accept-controller-log <uuid>` | The computer with that system UUID may have a management controller, whose log dates every start and power-off. Without it, such a computer stops the entry (`management-log`). |
 | `accept-visible-header` | Enter a volume whose partition or disk starts with a LUKS or BitLocker header, which shows anyone who reads the disk that an encrypted volume is there. Without it, such a volume stops the entry (`visible-header`). |
-| `network tor` | The volume's system sends every connection through a local Tor, behind its packet filter. `nails-kexec init` builds the system with it, so run `init` again after you add it; `activate` stops a system built without it (`network-mode`). Only a NixOS system that `init` builds has the mode: with a copied system (`init --clone`), `activate` stops on the line. Read [The Tor mode](kexec-preview.md#the-tor-mode) first: the mode has its own risks. |
+| `network tor` | The volume's system sends every connection through a local Tor, behind its packet filter. `nails init` builds the system with it, so run `init` again after you add it; `activate` stops a system built without it (`network-mode`). Only a NixOS system that `init` builds has the mode: with a copied system (`init --clone`), `activate` stops on the line. Read [The Tor mode](kexec-preview.md#the-tor-mode) first: the mode has its own risks. |
 
 A NixOS configuration that `init` installs has one more option of the preview's
 own, `desktop.colour`: the colour of the [session marker](gui.md#the-session-marker)

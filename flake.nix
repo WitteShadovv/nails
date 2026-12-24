@@ -235,23 +235,6 @@
         };
       });
 
-      # The entry the kexec cells install on the volume: the release binary
-      # itself, under the name the volume's layout gives it
-      # (`usr/local/sbin/nails-kexec`, linked from `<volume>/nails`), so every
-      # cell tests the program a release ships.
-      nails-kexec = nails.overrideAttrs (old: {
-        pname = "nails-kexec";
-        installPhase = ''
-          runHook preInstall
-          install -Dm755 target/${targetTriple}/release/nails $out/bin/nails
-          ln -s nails $out/bin/nails-kexec
-          runHook postInstall
-        '';
-        meta = old.meta // {
-          description = "The release binary under the name the kexec cells install it as";
-        };
-      });
-
       # The same static binary with the test-only hooks compiled in, for the
       # E2E gate and override subtests only. The release `nails` above carries
       # none of them (checks.nails-release-hygiene asserts this), so the gate
@@ -460,7 +443,7 @@
       kexecTests = import ./nix/kexec-tests {
         inherit pkgs nixpkgs;
         init = nails-init;
-        kexec = nails-kexec;
+        kexec = nails;
       };
     in
     {
@@ -469,7 +452,6 @@
           nails
           nails-e2e
           nails-init
-          nails-kexec
           nails-release
           nails-gui
           nails-gui-bundle

@@ -26,7 +26,7 @@
   init,
   # A package with bin/stray-dm (stray/stray-dm.c).
   stray,
-  # Whether the hidden images carry nails-kexec (hidden-system.nix).
+  # Whether the hidden images carry the program (hidden-system.nix).
   withKexec ? false,
 }:
 let
@@ -64,7 +64,7 @@ let
     ) lane.stops
     // lib.mapAttrs (_: raw: (like raw) // raw // { kind = "end"; }) lane.ends
     // lib.mapAttrs (_: raw: (like raw) // raw // { kind = "net"; }) (lane.nets or { });
-  # A cell marked kexec runs the hidden system's nails-kexec, which only an
+  # A cell marked kexec runs the hidden system's program, which only an
   # image built with one carries.
   built = lib.filterAttrs (_: cell: !(cell ? pending) && (withKexec || !(cell.kexec or false))) all;
 

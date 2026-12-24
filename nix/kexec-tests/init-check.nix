@@ -1,4 +1,4 @@
-# The check `nails-kexec init` runs (nails-kexec/src/init-check.nix), on
+# The check `nails init` runs (nails-kexec/src/init-check.nix), on
 # real configurations extended with the modules the way init extends them:
 # a plain configuration passes, and one that undoes each setting at every
 # priority a configuration can use is named row by row, with the network

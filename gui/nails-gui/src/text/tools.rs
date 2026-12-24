@@ -206,7 +206,7 @@ pub const KEXEC: &str = "Enter by Restart";
 pub const KEXEC_ROW: &str = "Check this computer, then shut it down and start the volume's \
      system (preview).";
 /// What its page says.
-pub const KEXEC_WHAT: &str = "Runs nails-kexec activate from the volume. Check runs every check \
+pub const KEXEC_WHAT: &str = "Runs nails activate from the volume. Check runs every check \
      up to the question and stops there; like the command, it mutes this system's crash stores, \
      stops a crash reporter (abrt) where one runs, and refreshes crypt layers that open by \
      token. Enter asks the same question the command asks, then closes the volume and shuts \
@@ -261,8 +261,8 @@ pub fn kexec_refusal(id: &str, text: &str) -> String {
 #[must_use]
 pub fn kexec_failed(code: Option<i32>) -> String {
     match code {
-        Some(code) => format!("nails-kexec ended with code {code}."),
-        None => "nails-kexec was ended by a signal.".to_string(),
+        Some(code) => format!("nails ended with code {code}."),
+        None => "nails was ended by a signal.".to_string(),
     }
 }
 
@@ -299,7 +299,7 @@ pub const KEXEC_INIT: &str = "Install the Volume's System";
 pub const KEXEC_INIT_ROW: &str = "Install a NixOS configuration's system onto the volume, once, \
      before the first Enter by Restart (preview).";
 /// What its page says.
-pub const KEXEC_INIT_WHAT: &str = "Runs nails-kexec init from the volume: it builds the \
+pub const KEXEC_INIT_WHAT: &str = "Runs nails init from the volume: it builds the \
      configuration's system into the volume's own Nix store. It can take a long while.";
 /// The action that asks first.
 pub const KEXEC_INIT_ACTION: &str = "Install\u{2026}";
@@ -319,14 +319,14 @@ pub const FIELD_KEXEC_CONFIGURATION: &str = "NixOS configuration";
 pub const KEXEC_CONFIGURATION_HINT: &str = "The flake's absolute folder, #, and the \
      configuration's name, as /mnt/data/nixos#laptop";
 /// The line under it when the window would not send it.
-pub const KEXEC_CONFIGURATION_NOT_TAKEN: &str = "Not one nails-kexec takes: an absolute folder of \
+pub const KEXEC_CONFIGURATION_NOT_TAKEN: &str = "Not one nails takes: an absolute folder of \
      letters, digits and / . _ + -, then #, then a name of letters, digits and . _ -";
 
 /// What the install of `source` does.
 #[must_use]
 pub fn kexec_init_consequence(source: &str) -> String {
     format!(
-        "nails-kexec builds the system of {source} into the volume and installs itself there. \
+        "nails builds the system of {source} into the volume and installs itself there. \
          Each run adds a generation. What it cannot keep off this computer is listed in the \
          kexec preview's guide: read it first."
     )
@@ -352,7 +352,7 @@ pub const FIELD_KEXEC_KERNEL: &str = "Kernel release (optional)";
 pub const KEXEC_KERNEL_HINT: &str = "Empty for the volume's default kernel, or a release such \
      as 6.12.30";
 /// The line under it when the window would not send it.
-pub const KEXEC_KERNEL_NOT_TAKEN: &str = "Not a release nails-kexec takes: printable \
+pub const KEXEC_KERNEL_NOT_TAKEN: &str = "Not a release nails takes: printable \
      characters, no '/', not starting with '-'";
 
 /// The status could not be read: `why`.
@@ -370,7 +370,7 @@ pub const KEXEC_CLONE: &str = "Copy This System onto the Volume";
 pub const KEXEC_CLONE_ROW: &str = "Copy this Debian, Ubuntu, Fedora or Arch system onto the \
      volume, once, before the first Enter by Restart (preview).";
 /// What its page says.
-pub const KEXEC_CLONE_WHAT: &str = "Runs nails-kexec init --clone from the volume: it copies \
+pub const KEXEC_CLONE_WHAT: &str = "Runs nails init --clone from the volume: it copies \
      this system onto the volume and gives the copy's accounts a new password. It can take a \
      long while.";
 /// The action that asks first.
@@ -407,7 +407,7 @@ pub fn kexec_clone_consequence(with: &[String]) -> String {
         format!(" It adds {}.", with.join(", "))
     };
     format!(
-        "nails-kexec copies this system onto the volume and sets the new password for the \
+        "nails copies this system onto the volume and sets the new password for the \
          copy's accounts.{added} What it cannot keep off this computer is listed in the kexec \
          preview's guide: read it first."
     )

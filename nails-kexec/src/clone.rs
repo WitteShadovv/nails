@@ -780,7 +780,7 @@ fn init_by(
     // Before anything is copied or asked: the clone never replaces the
     // engine, or anything else, at the volume's `nails` (init-link-taken).
     let top = crate::volume_files::Top::open(&root).map_err(refused("init-install"))?;
-    crate::init_nixos::link_slot(&top)?;
+    crate::init_nixos::link_slot(&top, crate::init_nixos::program_id(origin)?)?;
     // A disk swap could take the pages that hold the new password (here and
     // in chpasswd): refused as activate refuses it, before anything is written.
     crate::checks::swap_on(&nails_core::RealFilesystem)?;
@@ -927,6 +927,7 @@ fn install_as(
     (uid, gid): (u32, u32),
 ) -> Result<(), Refusal> {
     let write = refused("init-install");
+    let id = crate::init_nixos::program_id(origin)?;
     let program = std::fs::read(origin).map_err(&write)?;
     let copy = InRoot::open(root).map_err(&write)?;
     let hooks =
@@ -969,13 +970,13 @@ fn install_as(
     }
     let sbin = crate::init_nixos::SBIN;
     let owner = (uid, gid);
-    copy.write_owned(&[sbin, "nails-kexec"].join("/"), &program, 0o755, owner).map_err(&write)?;
+    copy.write_owned(crate::init_nixos::LINK_TARGET, &program, 0o755, owner).map_err(&write)?;
     copy.write_owned(&[sbin, "nails-init"].join("/"), init, 0o755, owner).map_err(&write)?;
     let hook = kernel::FHS_HOOK.trim_start_matches('/');
     copy.write_owned(hook, init, 0o755, owner).map_err(&write)?;
-    // symlink(2) alone, never over a name that is there (init-link-taken).
+    // Never over anything but init's own link and this program (init-link-taken).
     let top = crate::volume_files::Top::open(root).map_err(&write)?;
-    crate::init_nixos::put_nails_link(&top)
+    crate::init_nixos::put_nails_link(&top, id)
 }
 
 /// What `activate` will ask of the copy, its kernel's lockdown module
