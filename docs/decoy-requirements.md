@@ -319,22 +319,21 @@ it. Turn off automatic mounting in the desktop's settings. Unlock with
 
 ### The window
 
-You need no window to enter: `activate` in a terminal does the same. The window
-([gui.md](gui.md#opening-the-window)) asks more of the decoy than `activate`
-does, because the desktop sees it:
+You can enter without the window, with `activate` in a terminal. The desktop
+sees the window, so [the window](gui.md#on-the-decoy) asks more of the decoy:
 
-- a desktop, distribution and release whose trace test passed. **None is
-  admitted today**, so the window does not open on a decoy yet;
-- a Wayland session, no swap on a disk, and no journal, syslog or audit log on a
-  disk (the [whole list](gui.md#opening-the-window));
-- no program you added that records windows, commands or the clipboard: the
-  trace test ran a default installation, and the launcher does not look for
-  such programs;
-- no program of your account that you do not trust: it could operate the window
-  ([why](threat-model.md#the-window-on-the-decoy)).
+- A desktop, distribution and release that passed the
+  [trace test](gui.md#the-trace-test). **None is on the list yet**, so today the
+  window does not open on a decoy.
+- A Wayland session, no swap on a disk, and no journal, syslog or audit log on a
+  disk. See the [whole list](gui.md#on-the-decoy).
+- No program you added that records windows, commands or the clipboard. The
+  launcher does not look for such programs.
+- No program of your account that you do not trust, because
+  [it could operate the window](threat-model.md#the-window-on-the-decoy).
 
-Close the window before you unplug a stick that was mounted when it started, and
-before you log out.
+Close the window before you log out, and before you unplug a stick that was
+mounted when it started.
 
 ### Session-time records
 

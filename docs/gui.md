@@ -21,34 +21,32 @@ sudo tar -xzf /path/to/verified/nails-<version>-x86_64-unknown-linux-musl.tar.gz
   -C /mnt/data --strip-components=1 nails-<version>-x86_64-unknown-linux-musl/gui
 ```
 
-`nails gui` looks for the window at `<root>/gui/bin/session`, beside
-`nails`. Root must own every file of `gui/` and every folder above it, and
-nobody else may be able to write one: the launcher judges each file before it
-starts the window, which holds the root helper's pipe, and refuses with
-`untrusted_file` otherwise. Your account may run the window's two programs,
-`gui/bin/session` and `gui/libexec/session`, but not read them (mode 0711, as
-the archive has them): the kernel then lets no other program of yours attach to
-the window from the moment it starts, so none can take the root helper's pipe
-from it. The window also runs in the group 65534 (`nogroup` on Debian and NixOS,
-`nobody` on Fedora and Arch), which none of your programs is in, so the
-kernel refuses them as well while the window ends, when some kernels forget the
-first rule (CVE-2026-46333). The launcher refuses readable ones and names the
-`chmod`, and it refuses where `fs.suid_dumpable` is 1, which undoes this.
+`nails gui` looks for the window at `<root>/gui/bin/session`, beside `nails`.
+Root must own every file of `gui/` and every folder above it, and nobody else
+may be able to write one. The launcher checks each file before it starts the
+window and refuses with `untrusted_file` otherwise.
 
-`nails` and the window come from one release: at the start they compare
-versions, and a window of another release is refused. Built from source, `nix
-build .#nails-release` makes the same archive, modes included. `nix build
-.#nails-gui-bundle` makes the folder alone, but a Nix store keeps every file
-readable, so a copy of that folder has to lose the read bits before the
-launcher takes it:
+Your account may run the window's two programs, `gui/bin/session` and
+`gui/libexec/session`, but not read them. They have mode 0711 in the archive.
+Because of that the kernel lets no other program of yours attach to the window
+from the moment it starts, so none can take the root helper's pipe from it. The
+window also runs in the group 65534 (`nogroup` on Debian and NixOS, `nobody` on
+Fedora and Arch), which none of your programs is in. This keeps them out while
+the window ends too, when kernels without the fix for CVE-2026-46333 forget the
+first rule. The launcher refuses programs you can read and names the `chmod` to
+run. It also refuses where `fs.suid_dumpable` is 1, which undoes this.
+
+`nails` and the window come from one release. `nix build .#nails-release` makes
+the same archive from source, modes included. `nix build .#nails-gui-bundle`
+makes the folder alone. A Nix store keeps every file readable, so take the read
+bits off a copy of that folder:
 
 ```bash
 sudo chmod go-r /mnt/data/gui/bin/session /mnt/data/gui/libexec/session
 ```
 
-`nails init` and `nails init --clone` neither copy nor change the folder: it
-stays on the volume where you unpacked it, and a hidden session runs it from
-there.
+`nails init` and `nails init --clone` do not copy or change the folder. It stays
+on the volume where you unpacked it, and a hidden session runs it from there.
 
 `nails` and the window must come from one release. They compare versions at the start, and
 a window of another release is refused. If you build from source,
@@ -81,157 +79,140 @@ text fields.
 
 ## Opening the window
 
-Type `sudo <root>/nails gui` in a terminal, where `<root>` is the folder that
-holds `nails` (for example `/mnt/data`). On the decoy, turn the shell's
-history off first ([how](operator-guide.md#history-off-on-the-decoy)): the line
-names the volume. The launcher:
+Type `sudo <root>/nails gui` in a terminal. `<root>` is the folder that holds
+`nails`, for example `/mnt/data`. On the decoy, [turn the shell's history
+off](operator-guide.md#history-off-on-the-decoy) first because the line names
+the volume. The launcher then does four things:
 
-1. finds your own account (`PKEXEC_UID`, then `SUDO_UID`) and refuses to run
-   the window as root, or for an account whose main group is the window's
-   (65534);
-2. decides whether the window may open here (see below);
-3. makes the window a folder of its own in your runtime folder in RAM, for its
-   home and every XDG folder;
-4. starts the helper as root and the window (`<root>/gui/bin/session`) as you,
-   on the two ends of one socket pair. On the decoy both run from copies in
-   RAM, so that Enter by Restart can close the volume while they run.
+1. It finds your own account (`PKEXEC_UID`, then `SUDO_UID`). It does not run
+   the window as root or for an account whose main group is the window's
+   (65534).
+2. It checks that the window may open here.
+3. It makes a folder for the window in your runtime folder in RAM. The window's
+   home and every XDG folder are in there.
+4. It starts the helper as root and the window (`<root>/gui/bin/session`) as
+   you, on the two ends of one socket pair. On the decoy both run from copies in
+   RAM, so Enter by Restart can close the volume while they run.
 
-The prompt comes back at once. The window and the helper start sessions of
-their own, so you can close the terminal. (Enter by Restart
-refuses with `unit` where systemd could stop it halfway, as from a terminal that
-the desktop runs as a service. A terminal in a scope of its own passes.
-Otherwise start the launcher with `sudo systemd-run --scope <root>/nails gui`,
-or from a console or ssh login.) At the
-start they compare versions, and a window of another release is refused.
+The prompt comes back at once and you can close the terminal. At the start the
+window and the helper compare versions. A window of another release is refused.
 
-Where the window opens:
+Enter by Restart refuses with `unit` where systemd could stop it halfway. This
+happens in a terminal that the desktop runs as a service. A terminal in a scope
+of its own is fine. Otherwise start the window with
+`sudo systemd-run --scope <root>/nails gui`, or from a console or ssh login.
 
-- **In a hidden session** it always opens: whatever it writes lands on the
-  hidden volume.
-- **On the decoy** it opens only when all of these hold:
-  - the decoy keeps no persistent record (a volatile journal, no syslog or
-    audit daemon);
-  - no swap on a disk is on: the window's memory is not locked, so it could be
-    written there. Turn swap off (`sudo swapoff -a`) or use zram; a zram with a
-    backing device counts as a disk. Activation needs swap off anyway, and
-    hibernation with it;
-  - the launcher can start the window with every mount `noatime` (it runs as
-    root of the system's own user namespace, not inside a container such as
-    toolbox);
-  - your runtime folder holds a Wayland socket of yours. The window gets no
-    `DISPLAY` and no `XAUTHORITY` on the decoy, so it never falls back to X11;
-  - the system is not an image-based one (Fedora Silverblue, Kinoite and the
-    like), which no trace test has run on;
-  - the desktop runs exactly as its trace test saw it: the whole
-    `XDG_CURRENT_DESKTOP` value, a Wayland session (`XDG_SESSION_TYPE`), the
-    os-release `ID` and the whole `VERSION_ID` (`26.11`, not every NixOS of
-    that year). No desktop has
-    passed yet, so today the window does not open on the decoy.
+In a hidden session the window always opens. Whatever it writes lands on the
+hidden volume.
 
-  The refusal names every reason, what differs from what was tested, and the
-  command that works instead.
+### On the decoy
 
-The desktop and session type are the ones `XDG_CURRENT_DESKTOP` and
-`XDG_SESSION_TYPE` name. Where logind knows the session at the seat, its type
-counts instead, and a session of another desktop refuses, as a shell in an old
-tmux may name an earlier login's. Where sudo drops either, as Fedora's sudoers drops
-the first and Debian's the second, the launcher reads both from the
-environment your own shell started with: the first process above sudo that
-runs as you alone. It reads procfs only, once, and checks that the process did
-not change in between. When it finds no such process, or no readable value,
-the refusal says the variable is not set. The values are yours, in the shell
-as in sudo's environment: setting them to another desktop's names only changes
-what the gate decides for you, so a wrong value can only mislead yourself.
+The window opens on the decoy only when all of these hold:
+
+- The decoy keeps no persistent record. The journal is volatile and there is no
+  syslog or audit daemon.
+- No swap on a disk is on, because the window's memory could be written there.
+  Turn it off with `sudo swapoff -a` or use zram. A zram with a backing device
+  counts as a disk. You need swap off to enter anyway.
+- The launcher runs as root of the system itself. It does not work from inside a
+  container such as toolbox, because it has to start the window with every mount
+  `noatime`.
+- Your runtime folder holds a Wayland socket of yours. The window gets no
+  `DISPLAY` and no `XAUTHORITY`, so it never falls back to X11.
+- The system is not image-based, as Fedora Silverblue and Kinoite are.
+- The desktop is exactly one that passed the [trace test](#the-trace-test). The
+  whole `XDG_CURRENT_DESKTOP` value, a Wayland session (`XDG_SESSION_TYPE`), the
+  os-release `ID` and the whole `VERSION_ID` have to match. No desktop is on the
+  list yet, so today the window does not open on the decoy.
+
+If something is missing, the launcher names every reason and the command that
+works instead.
+
+The launcher reads the desktop from `XDG_CURRENT_DESKTOP` and
+`XDG_SESSION_TYPE`. Some sudo setups drop one of them. Then it reads both from
+the environment your shell started with, which it finds as the first process
+above sudo that runs as you alone. If it finds no readable value, it says that
+the variable is not set. Where logind knows the session at the seat, logind's
+type counts and a session of another desktop is refused. This catches an old
+tmux that still names an earlier login's desktop. You can set the variables to
+another desktop's names yourself, but then the check no longer protects you.
 
 **Click the window before you type.** The window opens without the keyboard
-focus: no desktop gives it to a window that a command typed in a terminal
-started, and a token that would (`XDG_ACTIVATION_TOKEN`) does not reach it
-from a terminal. Until you click it, your keys go to the desktop. The trace
-test types into such an unfocused start on purpose: GNOME's overview search
-and KRunner take the keys, and their search providers (the web browser, the
-contacts, the file index) read and write their caches on the decoy's disk.
-`sudo <root>/nails gui` says so when it opens the window, and no page the
-window opens with holds a field that takes the focus by itself.
+focus, and until you click it your keys go to the desktop. GNOME's overview
+search and KRunner take such keys. Their search providers read and write caches
+on the decoy's disk. The launcher prints a reminder when it opens the window.
 
-**No clipboard beside the decoy.** The window keeps a clipboard only where its
-own reading at the start says it runs in a hidden session. Everywhere else, on
-the decoy and wherever it cannot tell (a mount table it cannot read), its
-toolkit makes no clipboard connection at all:
-copy, cut and paste do nothing, and a selection never reaches the PRIMARY
-selection, so no clipboard manager (Klipper, a GNOME extension) can keep what
-you typed or selected. In no session does the window ever write a clipboard:
-where it keeps one, paste alone works.
+**There is no clipboard.** On the decoy the window makes no clipboard connection
+at all. Copy, cut and paste do nothing, and selected text does not reach the
+PRIMARY selection. A clipboard manager such as Klipper therefore gets nothing of
+what you type or select. The same holds wherever the window cannot tell where it
+runs. In a hidden session paste works, but the window never writes a clipboard.
 
-What the trace test does not cover, and what follows from how the window runs:
+**Close the window before you unplug a stick or another disk** that was mounted
+when the window started. The window has a private copy of the mounts, and the
+stick stays mounted in that copy until the window closes. Pulled out earlier, it
+is left unclean. The volume itself is not in that copy, so you can unmount and
+close it while the window is open.
 
-- The trace test opens the window, leaves it on the page it opens with, types
-  into it and closes it, beside an ordinary window that every phase opens and
-  the controls type into. It opens no other page: what a page's action leaves is
-  what the command it runs leaves, and the entry's own tests cover that.
-- The trace test runs what a default installation of the desktop runs: Debian's
-  GNOME task, Fedora's KDE edition, and NixOS with the desktop's module and what
-  the installer adds. Software you installed yourself is not covered: a
-  clipboard manager, a program that logs or records windows, a shell extension
-  or an indexer may keep a trace of the window that the test never saw.
-- When the terminal's scope that started the window ends, systemd may log how
-  much memory and CPU time it used, the window's share included. The line names
-  no program, and the test compares it with the line an ordinary command of the
-  same use leaves.
-- systemd's timers and cron are masked on Debian and Fedora while the test runs,
-  and the software centre's daily refresh runs before it, as each would fall
-  into one phase alone. On your desktop such a job can run while the window is
-  open. One that records which programs run (process accounting, `atop`, a
-  monitoring agent) then records the window as `session` and its helper with the
-  path of `nails`, as it would record any `nails` command. Turn such a recorder
-  off before you open the window.
-- At the end the test logs out with the window open and searches what the desktop
-  wrote then for the window's name and for the path of `nails`; on the
-  distributions other than NixOS also for the text the test typed. Other changes
-  at a logout are not compared.
-- Plasma saves the name of every program with an open window at a logout,
-  restart or power-off, to start it again at the next login (read in 6.7 and
-  6.8). Beside a
-  decoy's Plasma the window therefore carries Konsole's name (`org.kde.konsole`),
-  and the taskbar shows it as one. If no Konsole was open, the next login opens
-  one.
-- Both controls are the desktop at rest around a `sudo` command, so whatever
-  the desktop also does by itself in a control is not counted as the window's.
-- The page the test types into has no text field. That the window has no
-  clipboard beside the decoy rests on its code and unit tests, not on this test.
-- The trace test reads the decoy image for the launcher's text only on NixOS.
-  On the other distributions it walks the decoy disk for every entry read or
-  changed, but does not scan the image's bytes.
-- On the decoy the window runs in a mount namespace of its own: a private copy of
-  every mount there was when it started, each `noatime`. In it the volume is
-  taken away, and a copy of the window's files in RAM stands in its place, which
-  no other program sees and which goes away with the window. The volume can
-  therefore be unmounted and closed while the window is open. A stick or another
-  disk cannot: it stays mounted in that copy until the window closes, and one
-  pulled out before is left unclean. Close the window first.
-- In a hidden session the window sees the system's own mounts, so a stick or a
-  card can be unmounted and taken away while the window is open.
+**Plasma shows the window as Konsole.** At a logout, restart or power-off Plasma
+saves the name of every program with an open window, to start it again at the
+next login. So on Plasma the window carries Konsole's name (`org.kde.konsole`),
+in the taskbar too. If no Konsole was open, the next login opens one.
 
-The volume's system gets no menu entry for the window yet: open it from a
-terminal of the session with `sudo /nails gui`.
-In a hidden session the window can also be started as `<window> --engine
-<root>/nails`, as a menu entry would start it; it then asks pkexec to start the
-helper. Started by hand anywhere else, the
-window opens nothing, prints the `sudo` line to use, and exits.
+### The trace test
 
-**The limit of that start.** Started so, the window is started by your desktop,
-not by the root launcher. A program of your account inside the hidden session
-can trace it from before it runs, which no file mode prevents, and so reach
-everything the window's helper offers in that session once you gave pkexec the
-password: opening a disk plugged in (`unfence`), changing the configuration,
-ending the session. If you do not trust every program you run in the hidden
-session, open the window with `sudo <root>/nails gui`: from that start no other
-program of your account can attach to it.
+The trace test looks for what the window leaves on the decoy. It runs on a
+default installation of each desktop: Debian's GNOME task, Fedora's KDE edition,
+and NixOS with the desktop's module and what the installer adds. It opens the
+window, types into it and closes it. Before and after, it does the same with an
+ordinary command and an ordinary window. Every file read or changed, every
+journal line and every bus call that only the window causes has to be explained.
+At the end the test logs out with the window open.
 
-**What no start prevents.** Another program of your account can still operate
-the window without attaching to it: through the accessibility bus it can press
-the window's buttons and fill in its fields, as a screen reader does. And an
-input method that learns keeps what you type into the window's fields, the
-password fields aside, in its own files on whichever system you type it.
+These things are outside the test:
+
+- **Programs you installed yourself.** A clipboard manager, a shell extension, an
+  indexer or a program that records windows may keep a trace of the window.
+- **Programs that record what runs**, such as process accounting, `atop` or a
+  monitoring agent. They record the window as `session` and its helper with the
+  path of `nails`, as they would any `nails` command. Turn them off before you
+  open the window.
+- **Timers and cron jobs.** They are off on Debian and Fedora while the test
+  runs. On your desktop one can run while the window is open.
+- **The other pages.** The test stays on the page the window opens with. What an
+  action leaves is what its command leaves, and the entry has tests of its own.
+- **The clipboard.** That the window has none on the decoy is held by unit tests.
+- **Some changes at the logout.** The test searches what the desktop wrote then
+  for the window's name and the path of `nails`. It does not compare the rest.
+
+When the terminal closes, systemd may log how much memory and CPU time its scope
+used. The window's share is in there, but the line names no program.
+
+### In a hidden session
+
+The volume's system has no menu entry for the window yet. Open it from a
+terminal with `sudo /nails gui`. The window sees the system's own mounts there,
+so you can unmount a stick while the window is open.
+
+You can also start it as `<window> --engine <root>/nails`, as a menu entry
+would. It then asks pkexec to start the helper. Anywhere else this command opens
+nothing, prints the `sudo` line to use and exits.
+
+A window started this way is started by your desktop and not by the launcher.
+Another program of your account in the hidden session can attach to it from
+before it runs. Once you gave pkexec the password, that program can reach
+everything the helper offers there: opening a disk you plugged in (`unfence`),
+changing the configuration and ending the session. If you do not trust every
+program you run in the hidden session, use `sudo <root>/nails gui`. Then no
+other program of your account can attach to the window.
+
+### What other programs of yours can still do
+
+However you start it, another program of your account can operate the window
+through the accessibility bus. It can press buttons and fill in fields, as a
+screen reader does. An input method that learns also keeps what you type into
+the window's fields, except the password fields. It keeps that in its own files
+on the system you type it on.
 
 ## How the window knows where it runs
 

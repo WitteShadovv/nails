@@ -202,27 +202,28 @@ cut.
 
 ## The window on the decoy
 
-`nails gui` opens a window ([gui.md](gui.md)). On the decoy the desktop, its
-shell extensions and its logout can write down that a program ran, so the
-launcher refuses there on every desktop but those your session names as one
-whose trace test passed ([how it reads the name](gui.md#opening-the-window)).
-**No desktop is admitted today.** Where one is:
+`nails gui` opens a [window](gui.md). On the decoy the desktop, its shell
+extensions and its logout can write down that a program ran. So the launcher
+opens the window there only on a desktop that passed the
+[trace test](gui.md#the-trace-test). It takes the desktop's name from
+[your session](gui.md#on-the-decoy). **No desktop is on the list yet.** Where one
+is, these limits remain:
 
-- **What it may leave.** The trace test stands for a default installation of one
+- **What it may leave.** The trace test covers a default installation of one
   release. A program you added that records windows, commands or the clipboard
-  can keep more. Plasma saves the names of the programs with an open window at
-  a logout, and there the window goes by Konsole's name.
-- **The window's helper is root, and other programs of your account can reach
-  it.** The kernel keeps them from attaching to a window that `sudo` started,
+  can keep more. Plasma saves the names of the programs with an open window at a
+  logout, and the window goes by Konsole's name there.
+- **Other programs of your account can operate the window**, and its helper is
+  root. The kernel keeps them from attaching to a window that `sudo` started,
   unless one gets into the window's group and the kernel lacks the fix for
-  CVE-2026-46333. They can press its buttons through the accessibility bus, put
-  files into the window's own folder before it reads them, or put a Wayland
-  socket of their own where the window looks for the desktop's, and so see and
-  operate it. Such a
-  program could trick you out of your `sudo` password as well. Do not open
-  the window on a decoy whose programs you do not trust.
+  CVE-2026-46333. They can still press its buttons through the accessibility
+  bus. They can put files into the window's folder before it reads them. They can
+  also put a Wayland socket of their own where the window looks for the
+  desktop's, and so see and operate it. Such a program could trick you out of
+  your `sudo` password as well. Do not open the window on a decoy whose programs
+  you do not trust.
 - **A stick or another disk that was mounted when the window started** stays in
-  use until the window closes. Close it before you unplug the stick.
+  use until the window closes. Close the window before you unplug the stick.
 
 ## The write fence
 
