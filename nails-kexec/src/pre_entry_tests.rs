@@ -356,7 +356,6 @@ fn accounting_refuses_by_its_unit_its_growing_file_or_atops_log_on_a_disk() {
 
 #[test]
 fn an_accounting_file_that_takes_a_record_as_a_program_ends_is_told() {
-    use std::os::unix::fs::PermissionsExt;
     let dir = tempfile::tempdir().unwrap();
     let (written, new) = (dir.path().join("pacct"), dir.path().join("new"));
     std::fs::write(&written, "old").unwrap();
@@ -364,12 +363,8 @@ fn an_accounting_file_that_takes_a_record_as_a_program_ends_is_told() {
     let tool = dir.path().join("systemctl");
     // Written once: a program written again could be busy as it starts.
     let act = dir.path().join("act");
-    std::fs::write(
-        &tool,
-        format!("#!/bin/sh\necho a.mount loaded active x A\n. {}\n", act.display()),
-    )
-    .unwrap();
-    std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let text = format!("#!/bin/sh\necho a.mount loaded active x A\n. {}\n", act.display());
+    nails_sys::test_support::write_executable(&tool, text, 0o755);
     let script = |text: &str| {
         std::fs::write(&act, text).unwrap();
         accounting(Some(&tool), &files).unwrap()
