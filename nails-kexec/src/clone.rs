@@ -595,7 +595,9 @@ fn copy(
 fn skel_args(skel: &Path, uid: u32, gid: u32) -> Vec<String> {
     let mut args: Vec<String> = ["-c", "-f", "-", "-C"].map(String::from).into();
     args.push(skel.to_string_lossy().into_owned());
-    args.extend([format!("--owner=:{uid}"), format!("--group=:{gid}"), ".".into()]);
+    args.extend([format!("--owner=:{uid}"), format!("--group=:{gid}")]);
+    // No name of the decoy's accounts is looked up.
+    args.extend(["--numeric-owner".into(), ".".into()]);
     args
 }
 
@@ -613,7 +615,7 @@ fn homes(tar: &str, root: &Path, accounts: &[(String, u32, u32, String)]) -> io:
         let skel = root.join("etc/skel");
         copy.checked("etc/skel", &copy.dir("etc/skel")?)?;
         copy_from(tar, &skel_args(&skel, *uid, *gid), &at)?;
-        // After the copy: tar gives `.` skel's own owner and mode.
+        // After the copy: tar gives `.` skel's own mode.
         std::os::unix::fs::fchown(&dir, Some(*uid), Some(*gid))?;
         rustix::fs::fchmod(&dir, rustix::fs::Mode::from_raw_mode(0o700))?;
     }
