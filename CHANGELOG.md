@@ -152,6 +152,8 @@ installs have to be changed first: see the [install guide](docs/kexec-install.md
   reporting it secure, follows no link out of the image, and lists what it did not check.
 - `verify` without a `nails.toml` finds the volume's path when it runs from a volume that `init` set
   up, and says when it does not know that path.
+- On a volume that `init` set up, `verify` and `config` use `config/nails.toml` at the volume's top,
+  and `config set` and `config unset` change it instead of refusing.
 
 ## [0.3.0-rc.3] - 2026-10-20
 

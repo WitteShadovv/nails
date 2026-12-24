@@ -16,7 +16,10 @@ const INSTALLED_DIR: &str = "usr/local/sbin";
 /// A program installed on the running system itself (in a session, or on a
 /// decoy) has no volume above it but `/`, which is no volume's root to name, so
 /// its own directory is given there too. `None` for a path with no parent.
-fn root_of_program(program: &Path) -> Option<&Path> {
+///
+/// The one rule for where a program's volume is, for the readers of the
+/// settings and for the command that changes them.
+pub fn root_of_program(program: &Path) -> Option<&Path> {
     let parent = program.parent()?;
     let above = parent
         .ancestors()

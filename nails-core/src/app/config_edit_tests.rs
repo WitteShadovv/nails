@@ -827,3 +827,66 @@ fn an_engine_at_the_volumes_top_edits_whatever_root_the_file_names() {
         }
     }
 }
+
+/// The program at `exe` on the volume of a [`Shared`] mock, judged as
+/// [`EngineGate`] judges it.
+struct Program<'a>(&'a Shared, PathBuf);
+
+impl Gate for Program<'_> {
+    fn admit(&self, path: &Path) -> Result<Target, Failure> {
+        admit_engine(&self.0.fs, &engine_root_of(&self.1)?, path)
+    }
+}
+
+/// After `init` the program lies in `usr/local/sbin`, with a link at the top:
+/// set, unset and the reader still take the file at the volume's top.
+#[test]
+fn an_installed_engine_edits_the_file_the_reader_reads() {
+    let s = shared("");
+    let sbin = s.root.join("usr/local/sbin");
+    std::fs::create_dir_all(&sbin).unwrap();
+    std::fs::write(sbin.join("nails"), "").unwrap();
+    std::os::unix::fs::symlink("usr/local/sbin/nails", s.root.join("nails")).unwrap();
+    let exe = s.root.join("nails").canonicalize().unwrap();
+    let config = crate::config::config_path_of_program(&exe).unwrap();
+    assert_eq!(config, s.root.join("config/nails.toml"));
+    std::fs::create_dir_all(s.root.join("config")).unwrap();
+    std::fs::write(&config, "# mine\nminimum_space_mb = 800\n").unwrap();
+    s.fs.mock_set_path_exists(&config.display().to_string(), true);
+    let gate = Program(&s, exe);
+
+    let edit = [set("hidden_volume_root", string("/mnt/other"))];
+    let applied = edit_with(&gate, Some(&config), &edit).unwrap();
+    assert_eq!(applied.path, config);
+    let read_by_reader = LoadedConfig::load(&config).unwrap();
+    assert_eq!(
+        read_by_reader.config.hidden_volume_root,
+        Path::new("/mnt/other")
+    );
+
+    let unset = [unset("hidden_volume_root").unwrap()];
+    edit_with(&gate, Some(&config), &unset).unwrap();
+    assert_eq!(read(&config), "# mine\nminimum_space_mb = 800\n");
+    assert!(!sbin.join("config").exists(), "nothing beside the program");
+
+    // A file beside the program is beneath the volume, but one off the volume
+    // is refused as before.
+    let other = tempfile::tempdir().unwrap();
+    let failure = edit_with(&gate, Some(&other.path().join("nails.toml")), &edit).unwrap_err();
+    assert!(matches!(failure, Failure::OffVolume(_)), "{failure:?}");
+}
+
+/// A program in `usr/local/sbin` of the system itself has no volume above it
+/// but `/`: its own folder is judged, and refused.
+#[test]
+fn an_engine_installed_on_the_system_itself_is_refused() {
+    let s = shared("");
+    let exe = Path::new("/usr/local/sbin/nails");
+    assert_eq!(engine_root_of(exe).unwrap(), Path::new("/usr/local/sbin"));
+    s.fs.mock_set_path_exists("/usr/local/sbin", true);
+    s.fs.mock_set_device_id(Path::new("/usr/local/sbin"), 1);
+    let path = crate::config::config_path_of_program(exe).unwrap();
+    let failure = Program(&s, exe.to_path_buf()).admit(&path).unwrap_err();
+    assert!(matches!(failure, Failure::Refused(_)), "{failure:?}");
+    assert!(engine_root_of(Path::new("/")).is_err());
+}

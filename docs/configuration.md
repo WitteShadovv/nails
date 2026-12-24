@@ -39,7 +39,8 @@ in a configuration that is kept on the volume.
 ## nails.toml
 
 `verify` and `nails config` read `config/nails.toml` next to the program, after
-resolving links, or the file `--config` names. `activate`, `check`,
+resolving links, or the file `--config` names. Where `init` put the program in
+`usr/local/sbin`, the file is at the top of the volume, not beside it. `activate`, `check`,
 `deactivate`, `emergency`, `status` and `init` never read it.
 
 You do not need this file. An old one keeps loading, so nothing breaks if it is

@@ -3,8 +3,8 @@
 
 //! Configuration management for NAILS
 //!
-//! Configuration lives in a strict TOML file, `nails.toml`, discovered next to
-//! the binary (see [`discover_config_path`]). Every key is optional; unknown
+//! Configuration lives in a strict TOML file, `nails.toml`, discovered on the
+//! binary's volume (see [`discover_config_path`]). Every key is optional; unknown
 //! keys at any level are rejected so a typo can never silently fall back to a
 //! default. [`LoadedConfig`] records where each effective value came from, and
 //! [`ConfigBuilder`] constructs a [`Config`] programmatically. Both reject an
@@ -54,10 +54,12 @@ pub use builder::ConfigBuilder;
 
 // Re-exports for public API - loading
 pub use effective::{LoadedConfig, ValueSource};
-pub use loading::{CONFIG_DIR_NAME, CONFIG_FILE_NAME, discover_config_path};
+pub use loading::{
+    CONFIG_DIR_NAME, CONFIG_FILE_NAME, config_path_of_program, discover_config_path,
+};
 
 // Re-exports for public API - defaults
-pub use defaults::derive_hidden_volume_root;
+pub use defaults::{derive_hidden_volume_root, root_of_program};
 
 // Re-exports for public API - path validation
 pub use validation::PathProblem;

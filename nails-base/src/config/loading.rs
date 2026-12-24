@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use serde::Deserialize;
 use toml::de::{DeTable, DeValue};
 
+use super::defaults::root_of_program;
 use super::effective::LoadedConfig;
 use super::types::{Config, DEFAULT_HIDDEN_VOLUME_ROOT};
 use crate::error::{NailsError, Result};
@@ -18,18 +19,28 @@ use crate::error::{NailsError, Result};
 // using `config::CONFIG_FILE_NAME` without the literal being repeated.
 pub use crate::artifacts::{CONFIG_DIR_NAME, CONFIG_FILE_NAME};
 
+/// The configuration file of the program file `program`, its links resolved:
+/// `config/nails.toml` beneath [`root_of_program`]. `None` for a path with no
+/// parent.
+pub fn config_path_of_program(program: &Path) -> Option<PathBuf> {
+    root_of_program(program).map(|root| root.join(CONFIG_DIR_NAME).join(CONFIG_FILE_NAME))
+}
+
 /// Discover the configuration file path
 ///
 /// Resolution order:
 /// 1. `--config <PATH>` (any TOML file; highest priority)
-/// 2. `{binary_dir}/config/nails.toml`, where `binary_dir` is the directory
-///    of the running executable after symlinks are resolved
+/// 2. `{root}/config/nails.toml`, where `root` is what [`root_of_program`]
+///    gives for the running executable after symlinks are resolved: the
+///    directory it lies in, or the volume above where `init` puts it
 /// 3. `{current_dir}/config/nails.toml`, only when the executable path cannot
 ///    be determined
 ///
 /// Resolving symlinks first means a `/usr/local/bin/nails` link to
 /// `/mnt/hidden-volume/nails` reads `/mnt/hidden-volume/config/nails.toml`:
 /// the configuration always travels with the binary on the hidden volume.
+/// After `init` the binary is `/mnt/hidden-volume/usr/local/sbin/nails` and the
+/// file stays where it was.
 ///
 /// This function only computes the path; it never checks that the file
 /// exists. A missing file at the discovered location means "use defaults",
@@ -58,9 +69,9 @@ pub fn discover_config_path(config_override: Option<&Path>) -> PathBuf {
 
     if let Ok(exe_path) = std::env::current_exe()
         && let Ok(resolved_path) = exe_path.canonicalize()
-        && let Some(exe_dir) = resolved_path.parent()
+        && let Some(path) = config_path_of_program(&resolved_path)
     {
-        return exe_dir.join(relative);
+        return path;
     }
 
     tracing::warn!(
