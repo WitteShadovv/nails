@@ -608,7 +608,7 @@ impl Default for Clear {
 impl Clear {
     /// An empty buffer.
     pub fn new() -> Self {
-        Self { buf: [0; PASSWORD_MAX], len: 0 }
+        Self { buf: [u8::default(); PASSWORD_MAX], len: 0 }
     }
 
     /// Its bytes.
