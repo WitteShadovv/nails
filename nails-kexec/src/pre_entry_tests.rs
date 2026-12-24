@@ -726,3 +726,41 @@ fn a_zombie_leader_with_a_running_thread_has_that_threads_mounts() {
     let ended = fake_tasks(proc.path(), "2", &[("2", "Z"), ("20", "X")]);
     assert!(table(&ended, |_: &Path| einval()).expect("read").is_none());
 }
+
+/// Any user can name a FIFO like a keyring: the look must neither wait for a
+/// writer nor take it for one.
+#[test]
+fn a_fifo_named_like_a_keyring_does_not_hang_the_look() {
+    let home = tempfile::tempdir().unwrap();
+    let dir = home.path().join(".local/share/keyrings");
+    std::fs::create_dir_all(&dir).unwrap();
+    let fifo = dir.join("x.keyring");
+    let made = std::process::Command::new("mkfifo").arg(&fifo).status().unwrap();
+    assert!(made.success());
+    let passwd = format!("u:x:1000:1000::{}:/bin/sh\n", home.path().display());
+    let (done, ended) = std::sync::mpsc::channel();
+    std::thread::spawn(move || done.send(saved_passphrases(&passwd)));
+    let found = ended.recv_timeout(std::time::Duration::from_secs(20)).expect("no wait");
+    assert_eq!(found, Ok(Vec::new()));
+}
+
+/// A name another user chose reaches root's terminal with no control byte.
+#[test]
+fn a_name_from_another_user_is_shown_escaped() {
+    const ESCAPE: &str = "\x1b[2Kx";
+    let mut process = watcher(5, On::Device(VOLUME));
+    process.name = ESCAPE.into();
+    let file = PathBuf::from(format!("/home/u/{ESCAPE}.keyring"));
+    let mut smartd = watcher(6, On::Device(VOLUME));
+    smartd.name = "smartd".into();
+    smartd.cmdline = vec!["smartd".into(), format!("--attributelog={ESCAPE}")];
+    let mut refused = judge_marks(&[process], TARGET);
+    refused.extend(judge_secrets(&[file]));
+    refused.extend(judge_smartd(&[smartd], &[], &[]));
+    refused.extend(judge_smartd(&[], &[format!("attrlog.{ESCAPE}")], &[]));
+    assert_eq!(refused.len(), 4);
+    for refusal in refused {
+        assert!(!refusal.text.contains('\x1b'), "{:?}", refusal.text);
+        assert!(refusal.text.contains("\\u{1b}[2Kx"), "{:?}", refusal.text);
+    }
+}

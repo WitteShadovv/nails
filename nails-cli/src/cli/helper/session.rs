@@ -160,7 +160,9 @@ pub(crate) fn serve<R: Read, W: FnMut() -> Readiness>(
                 return refuse(writer, None, ErrorCode::TooLong, too_long_message());
             }
         };
-        let request = match decode_request(&line) {
+        let decoded = decode_request(&line.0);
+        drop(line);
+        let request = match decoded {
             Ok(request) => request,
             Err(DecodeError { id, error }) => return refuse(writer, id, error.code, error.message),
         };

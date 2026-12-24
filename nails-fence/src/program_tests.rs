@@ -132,19 +132,32 @@ const OWN: DevNum = DevNum { major: 252, minor: 3 };
 /// The denials of the hidden session's table, written out apart from the
 /// code: every block device but loop (7), the majors named zram and the
 /// session's own root; the character majors 21 (sg), 90 (mtd) and those
-/// named below; and five character devices by number.
+/// named below; and eight character devices by number.
 fn table_denies(majors: &Majors, block: bool, major: u32, minor: u32) -> bool {
     if block {
         return !(major == 7
             || majors.block_named("zram").contains(&major)
             || (major, minor) == (OWN.major, OWN.minor));
     }
-    let names =
-        ["sg", "bsg", "nvme", "nvme-generic", "tpm", "mtd", "vfio", "vfio-dev", "uio", "rpmb"];
+    let names = [
+        "sg",
+        "bsg",
+        "nvme",
+        "nvme-generic",
+        "tpm",
+        "mtd",
+        "vfio",
+        "vfio-dev",
+        "uio",
+        "rpmb",
+        "firewire",
+        "dax",
+    ];
     major == 21
         || major == 90
         || names.iter().any(|name| majors.char_named(name).contains(&major))
         || [(1, 1), (1, 4), (10, 144), (10, 224), (10, 236)].contains(&(major, minor))
+        || (major == 10 && (220..=222).contains(&minor))
 }
 
 #[test]
@@ -156,7 +169,7 @@ fn the_sweep_denies_exactly_the_table_on_every_family_s_kernel() {
             assert_well_formed(&prog);
             assert!(prog.len() < 100, "{family}: {} instructions", prog.len());
             for major in 0..=511 {
-                for minor in [0, 1, 255, 256, (1 << 20) - 1] {
+                for minor in [0, 1, 219, 220, 221, 222, 223, 255, 256, (1 << 20) - 1] {
                     for (dev_type, block) in [(DEV_BLOCK, true), (DEV_CHAR, false)] {
                         let want = table_denies(&majors, block, major, minor);
                         for access in [READ, WRITE, MKNOD, READ | WRITE] {
@@ -186,7 +199,8 @@ fn the_hidden_session_denies_the_named_devices_of_a_real_kernel() {
         assert!(!denied(DEV_BLOCK, major, minor), "block {major}:{minor}");
     }
     // sg, nvme, nvme-generic, tpm, the TPM resource manager, rpmb, vfio, uio,
-    // bsg, mtd, /dev/mem, /dev/port, /dev/nvram, /dev/tpm0, dm control.
+    // bsg, mtd, dax, /dev/mem, /dev/port, /dev/nvram, the three Fusion-MPT
+    // controllers' nodes, /dev/tpm0, dm control.
     for (major, minor) in [
         (21, 0),
         (244, 0),
@@ -198,9 +212,13 @@ fn the_hidden_session_denies_the_named_devices_of_a_real_kernel() {
         (241, 0),
         (246, 0),
         (90, 0),
+        (252, 0),
         (1, 1),
         (1, 4),
         (10, 144),
+        (10, 220),
+        (10, 221),
+        (10, 222),
         (10, 224),
         (10, 236),
     ] {
@@ -336,4 +354,15 @@ fn the_tpm_devices_sysfs_names_are_denied_by_number() {
     assert!(denied(252, 65536));
     assert!(!denied(254, 1));
     assert!(!denied(252, 0));
+}
+
+/// A FireWire node sends a disk's commands past the block layer: its major,
+/// a dynamic one, is denied wherever its core registered it.
+#[test]
+fn a_firewire_node_is_denied() {
+    let majors =
+        crate::devices::parse("Character devices:\n236 firewire\n237 x\n\nBlock devices:\n");
+    let prog = program(&hidden_session(&majors.unwrap(), &[OWN], &[])).unwrap();
+    assert_eq!(run(&prog, DEV_CHAR, READ, 236, 3), 0);
+    assert_eq!(run(&prog, DEV_CHAR, READ, 237, 3), 1);
 }

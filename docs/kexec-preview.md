@@ -327,7 +327,10 @@ and the homes of root and the normal accounts are empty but for `/etc/skel`.
 Every password hash of the copy's `shadow` and `gshadow` and of their backups
 (`shadow-`, `gshadow-`) is removed and `security/opasswd` emptied, so no password
 of the system opens the copy. A new password that opens any account of the
-decoy's `/etc/shadow` is refused, as `init` refuses it on NixOS. One new password, asked twice without echo
+decoy's `/etc/shadow` is refused, as `init` refuses it on NixOS.
+`--with /var/lib/sss` leaves out what sssd keeps of
+a domain's passwords (each domain's `db/cache_*.ldb`, `secrets` and `mc`), so a
+domain account logs in to the copy only where its domain answers. One new password, asked twice without echo
 (Ctrl+C cancels), is set for root and every normal account with `chpasswd -c
 <method> --root` with the copy's `ENCRYPT_METHOD` from its `login.defs`
 (yescrypt, SHA-512 or SHA-256; anything else refuses). That is the copy's own
@@ -808,6 +811,12 @@ of release 7.4 or newer the text names what works instead: start the decoy
 with a kernel older than 7.4 and with `amd_iommu=force_isolation`. A clone of
 the decoy then runs that kernel too.
 
+The next kernel writes to the screen only. A serial console on this system's
+command line (`console=ttyS0,115200n8`) is not carried over, since another
+machine, a VM's host or a serial-over-LAN controller can record that line with
+its time; `check` and `activate` name the word among the start settings they
+drop.
+
 Start `activate` from a login on a console or over ssh, or from a terminal
 window that runs in a scope of its own. `activate` refuses to run in a systemd
 service, which stops when its terminal closes or its shell ends: under
@@ -862,6 +871,11 @@ screen, and the lid on GNOME, with a dock present.
 
 ### What this does not cover
 
+- A command root sends in the session through a RAID controller's own node
+  (MegaRAID, Adaptec, 3ware), such as `smartctl -d megaraid,0 -t short`: the
+  fence denies the nodes of SCSI, NVMe, FireWire and Fusion-MPT controllers,
+  but these take a number only once their driver loads. The drive logs a
+  self-test with its power-on hours. Nothing sends one by itself.
 - `activate` killed (SIGKILL, the out-of-memory killer) between the close and
   the end of the final load. The keys are then in memory the kernel frees as it
   is, and the guard sees no loaded kernel. Only a running kernel that clears
@@ -1263,8 +1277,8 @@ the volume's system; open it from a terminal of the session.
   UPower on the decoy. In the session it checks the posture: the vendor and
   firmware-setting daemons are masked, the restorers' state directories are on
   tmpfs, and the wake alarm the entry found is kept. It sets a wake alarm, and
-  the power-off hook must write to the kernel log, which reaches the serial
-  console, that it cleared it.
+  the power-off hook must write to the kernel log, which reaches the
+  session's screen, that it cleared it.
 - `kexec-clone-d13-chord` and `kexec-clone-f44-plasma-lid` are the quick
   endings on clones: every clone cell asks that `nails-endings.service` runs,
   and these two end the session with it. The Debian cell sends
@@ -1275,7 +1289,7 @@ the volume's system; open it from a terminal of the session.
   the session PowerDevil was not seen to start), and only then closes a uinput
   lid switch. Each sets a wake alarm first, and must
   power off within 20 seconds without systemd-shutdown, with nails-kexec's line
-  that it cleared the alarm on the serial console.
+  that it cleared the alarm on the session's screen.
 - `nails-kexec/tests/boot_mounts.rs`: how `activate` reads the decoy's `/boot`
   under lockdown on real mounts (kernel lane), and an idle autofs that must not
   fire (real root, CI's `privileged-mounts` job).

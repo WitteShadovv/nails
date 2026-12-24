@@ -302,7 +302,7 @@ fn reads_journal(process: &Process) -> bool {
 fn logger(process: &Process, inputs: &Inputs) -> Option<(&'static str, String)> {
     let held = inputs.paths(process);
     let files = disk_files(process);
-    let who = format!("{} (process {})", process.name, process.pid);
+    let who = format!("{} (process {})", process.name.escape_debug(), process.pid);
     let first = files.first().copied();
     if held.contains(SYSLOG_SOCKET) {
         let text = format!("{who} takes the messages the journal forwards to a syslog daemon");
@@ -372,7 +372,9 @@ pub fn judge_marks(processes: &[Process], target: Target) -> Vec<Refusal> {
         if let Some(mark) = marks.find(on_volume) {
             let text = format!(
                 "{} (process {}) watches the volume's file system (an {} mark)",
-                process.name, process.pid, mark.kind
+                process.name.escape_debug(),
+                process.pid,
+                mark.kind
             );
             refused.push(Refusal::new("watch-mark", with_fix(text, FIX)));
         }
@@ -445,8 +447,12 @@ pub fn judge_smartd(
         let named = smartd.iter().find_map(|p| option(&p.cmdline).filter(|v| *v != "-"));
         let off = !smartd.is_empty() && smartd.iter().all(|p| option(&p.cmdline) == Some("-"));
         match (named, files.first()) {
-            (Some(prefix), _) => Some(format!("smartd {verb} the drive's counters ({prefix}*)")),
+            (Some(prefix), _) => {
+                let prefix = prefix.escape_debug();
+                Some(format!("smartd {verb} the drive's counters ({prefix}*)"))
+            }
             (None, Some(file)) if !off => {
+                let file = file.escape_debug();
                 Some(format!("smartd {verb} the drive's counters ({SMARTD_DIR}/{file})"))
             }
             _ => None,
@@ -460,8 +466,11 @@ pub fn judge_smartd(
 /// The refusal of the keyring files `saved`, which hold a saved passphrase.
 pub fn judge_secrets(saved: &[PathBuf]) -> Option<Refusal> {
     let first = saved.first()?;
-    let text =
-        format!("a keyring holds a saved passphrase of an encrypted disk ({})", first.display());
+    let shown = first.to_string_lossy();
+    let text = format!(
+        "a keyring holds a saved passphrase of an encrypted disk ({})",
+        shown.escape_debug()
+    );
     let fix = "remove it in the keyring's manager (Passwords and Keys, or KWallet), and do not \
                let the desktop remember this volume's passphrase, then try again";
     Some(Refusal::new("secret-store", with_fix(text, fix)))
@@ -774,7 +783,8 @@ fn saved_in(home: &Path) -> Result<Vec<PathBuf>, Refusal> {
         };
         for file in files {
             let path = Path::new(dir).join(&file);
-            let file = beneath(&fd, &path, OFlags::RDONLY).map_err(&refuse)?;
+            // Never a wait for a writer: any user can put a FIFO there.
+            let file = beneath(&fd, &path, OFlags::RDONLY | OFlags::NONBLOCK).map_err(&refuse)?;
             let stat = rustix::fs::fstat(&file).map_err(io::Error::from).map_err(&refuse)?;
             if rustix::fs::FileType::from_raw_mode(stat.st_mode)
                 != rustix::fs::FileType::RegularFile

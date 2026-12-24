@@ -39,6 +39,8 @@ PROVIDERS = (
     ("vfio", "vfio"),
     ("uio", "uio"),
     ("rpmb", "mmc_block"),
+    ("firewire", "firewire_core"),
+    ("dax", "dax"),
 )
 #: Where the initrd holds the modules.
 TARGET = "/lib/modules"

@@ -14,7 +14,7 @@ use std::io;
 /// Each denied name with a provider, and the module that registers it at
 /// its init. `vfio-dev` is left out: it registers in `vfio`'s init where
 /// the kernel has it at all.
-pub const PROVIDERS: [(&str, &str); 9] = [
+pub const PROVIDERS: [(&str, &str); 11] = [
     ("sg", "sg"),
     ("bsg", "bsg"),
     ("nvme", "nvme_core"),
@@ -24,6 +24,8 @@ pub const PROVIDERS: [(&str, &str); 9] = [
     ("vfio", "vfio"),
     ("uio", "uio"),
     ("rpmb", "mmc_block"),
+    ("firewire", "firewire_core"),
+    ("dax", "dax"),
 ];
 
 /// Where a denied name comes from in one kernel.
@@ -54,18 +56,15 @@ pub fn resolve(builtin: &str, dep: &str) -> io::Result<Vec<Provider>> {
     let mut modules = Vec::new();
     for line in dep.lines() {
         let (path, deps) = line.split_once(':').ok_or_else(|| invalid(line))?;
-        let deps: Vec<&str> = deps.split_whitespace().collect();
-        modules.push((module_name(path)?, path, deps));
+        let load = deps.split_whitespace().rev().chain([path]).map(String::from);
+        modules.push((module_name(path)?, load.collect::<Vec<_>>()));
     }
     let resolve = |&(name, module): &(&'static str, &str)| {
-        let mut found = modules.iter().filter(|(m, ..)| m == module);
+        let mut found = modules.iter().filter(|(m, _)| m == module);
         match (found.next(), found.next()) {
             _ if builtin.iter().any(|m| m == module) => Ok(Provider::Builtin(name)),
             (None, _) => Ok(Provider::None(name)),
-            (Some((_, path, deps)), None) => {
-                let load = deps.iter().rev().chain([path]);
-                Ok(Provider::Module(name, load.map(|p| p.to_string()).collect()))
-            }
+            (Some((_, load)), None) => Ok(Provider::Module(name, load.clone())),
             (Some(_), Some(_)) => Err(invalid(format!("{module} listed twice"))),
         }
     };

@@ -405,6 +405,8 @@ impl Nix {
     /// `nix` with `args`, an empty environment but for `path` and
     /// [`Nix::env`], in the volume's root as its working directory, in a
     /// mount namespace that keeps no access times.
+    /// `nix` is `program`, found in the system's own directories: root runs
+    /// nothing the caller's `path` leads to, which only Nix's own fetchers read.
     ///
     /// Nix reaches the volume by path only: its working directory, its store
     /// and every directory of [`Nix::env`]. Once the volume is held
@@ -412,8 +414,8 @@ impl Nix {
     /// fails to start unless `root` and its working directory are the held
     /// top: a volume unmounted meanwhile (`umount -l`) runs no Nix on what
     /// lies under its mount point.
-    pub fn command(&self, args: &[String], path: Option<OsString>) -> Command {
-        let mut command = Command::new("nix");
+    pub fn command(&self, program: &Path, args: &[String], path: Option<OsString>) -> Command {
+        let mut command = Command::new(program);
         command.args(args).current_dir(&self.root).env_clear().envs(self.env());
         if let Some(path) = path {
             command.env("PATH", path);
@@ -688,7 +690,9 @@ pub struct System {
     pub drive: Box<Drive>,
     /// Start a command without access times.
     pub isolate: fn(&mut Command),
-    /// Where `nix` is looked up.
+    /// The system's own `nix`.
+    pub nix: Option<PathBuf>,
+    /// Where Nix looks up the programs it runs.
     pub path: Option<OsString>,
     /// The space of the volume at a path.
     pub space: Box<ReadSpace>,
@@ -712,6 +716,7 @@ impl System {
             crypt_only: Box::new(crypt_only),
             drive: Box::new(drive),
             isolate: nails_sys::noatime::spawn_without_access_times,
+            nix: nails_sys::tools::find(None, "nix"),
             path: std::env::var_os("PATH"),
             space: Box::new(space),
             every: EVERY,
@@ -825,6 +830,8 @@ fn init_on(
     let mut nix = Nix::new(root)?;
     nix.isolate = sys.isolate;
     let path = sys.path.clone();
+    let program = sys.nix.as_deref();
+    let program = program.ok_or_else(|| Refusal::new("tools", "this system has no nix"))?;
     let init = crate::volume::init_beside(origin)?;
     // The volume's top, held open from here on. Every write of init goes
     // through it, and every Nix run refuses unless the mount point still
@@ -848,7 +855,7 @@ fn init_on(
     let network = settings::read(&crate::volume::settings(volume.fd())?)?.network;
     write_wrapper(&volume, root, source, &nix, network)?;
     say("reading the configuration's jobs");
-    let listing = nix.command(&nix.jobs_args(), path.clone());
+    let listing = nix.command(program, &nix.jobs_args(), path.clone());
     let listed = finished(nix_run::run(listing, stop), "init-jobs", "cannot evaluate")?;
     let jobs = Jobs::parse(&listed)?;
     for line in jobs.said() {
@@ -856,16 +863,16 @@ fn init_on(
     }
     volume.write(WRAPPER, "jobs-list.nix", jobs.nix().as_bytes(), 0o644).map_err(write_failed)?;
     say("reading the configuration's accounts");
-    let listing = nix.command(&nix.accounts_args(), path.clone());
+    let listing = nix.command(program, &nix.accounts_args(), path.clone());
     let listed = finished(nix_run::run(listing, stop), "init-password", "cannot evaluate")?;
     let accounts = crate::password::accounts(&listed)?;
     passwords(&volume, &accounts, sys)?;
     say("1/3 Checking the configuration");
-    let check = nix.command(&nix.eval_args(), path.clone());
+    let check = nix.command(program, &nix.eval_args(), path.clone());
     let listed = finished(nix_run::run(check, stop), "init-option", "cannot evaluate")?;
     options_on(&listed)?;
     say(&format!("2/3 Building the system on the volume ({} free)", size(start.free)));
-    let build = nix.command(&nix.build_args(), path);
+    let build = nix.command(program, &nix.build_args(), path);
     let built = std::thread::scope(|scope| {
         let (done, stopped) = std::sync::mpsc::channel::<()>();
         let (space, every) = (&sys.space, sys.every);

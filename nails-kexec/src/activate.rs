@@ -836,7 +836,11 @@ impl std::ops::DerefMut for Wiped {
 struct Real<'a> {
     cancel: &'a Cancel,
     kernel: &'a File,
-    initrd: &'a File,
+    initrd: &'a mut Wiped,
+    /// The configuration with the keys, in this process's locked memory until
+    /// the load: the RAM disk's memory file is mapped nowhere, so nothing
+    /// locks it, and a zram swap could take a page of it while the end waits.
+    conf: Option<Secret>,
     cmdline: &'a str,
     busctl: &'a Path,
     guard: Option<Child>,
@@ -857,6 +861,10 @@ impl Machine for Real<'_> {
         self.guard.as_mut().is_some_and(guard::alive)
     }
     fn load(&mut self) -> io::Result<()> {
+        // Wiped at the end of the block: no copy but the RAM disk's is left.
+        if let Some(conf) = self.conf.take() {
+            initrd::append_conf(self.initrd, conf.expose())?;
+        }
         load::load(self.kernel, self.initrd, self.cmdline)
     }
     fn zero_ram_disk(&mut self) {
@@ -1030,7 +1038,7 @@ fn enter(origin: &Path, wanted: Option<&str>) -> Result<Ended, Refusal> {
     // The copy of the mounts holds the volume's too.
     drop(quiet);
     close::close(&ctl, &volume.root, &names)?;
-    let handed = (|| -> Result<(), Refusal> {
+    let handed = (|| -> Result<Secret, Refusal> {
         let first = close::read_first(&node, stack.range.start)
             .map_err(closed("the volume's first bytes did not read"))?;
         // The last refusal before the keys leave this process's own memory.
@@ -1051,20 +1059,15 @@ fn enter(origin: &Path, wanted: Option<&str>) -> Result<Ended, Refusal> {
         let lists = [found.rtc, found.modules, found.providers, found.noproviders, nobind];
         let conf = configuration((session, rtc), stack, first, (start, hook), lists);
         let bytes: Secret = conf::write(&conf).map_err(closed("the configuration did not form"))?;
-        initrd::append_conf(&mut ram_disk, bytes.expose())
-            .map_err(closed("the RAM disk did not take the configuration"))?;
-        sys::clear_kernel_log().map_err(closed("the kernel log did not empty"))
+        sys::clear_kernel_log().map_err(closed("the kernel log did not empty"))?;
+        Ok(bytes)
     })();
-    if let Err(refusal) = handed {
-        match initrd::zero(&ram_disk) {
-            Ok(()) | Err(_) => {}
-        }
-        return Err(refusal);
-    }
+    let conf = handed?;
     let mut machine = Real {
         cancel: &cancel,
         kernel: &k.image,
-        initrd: &ram_disk,
+        initrd: &mut ram_disk,
+        conf: Some(conf),
         cmdline: &cmdline,
         busctl: &busctl,
         guard: None,

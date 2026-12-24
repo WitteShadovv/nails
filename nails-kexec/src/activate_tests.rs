@@ -5,6 +5,7 @@ use super::*;
 use crate::tests_child::{child, is_child, tool};
 use std::os::fd::FromRawFd;
 use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::FileExt;
 use std::time::Duration;
 
 #[test]
@@ -462,22 +463,34 @@ fn the_readiness_report_names_a_running_abrt_and_stops_nothing() {
 fn the_real_machine_reads_the_cancel_and_zeroes_the_ram_disk() {
     let cancel = Cancel::default();
     let kernel = nails_enter::memfd::create().expect("a memory file");
-    let initrd = nails_enter::memfd::create().expect("a memory file");
-    (&initrd).write_all(b"the configuration").expect("write");
+    let mut initrd = Wiped(nails_enter::memfd::create().expect("a memory file"));
+    let held = initrd.try_clone().expect("a second handle");
+    (&*initrd).write_all(b"the first archive").expect("write");
     let busctl = Path::new("/nonexistent/busctl");
     let mut machine = Real {
         cancel: &cancel,
         kernel: &kernel,
-        initrd: &initrd,
+        initrd: &mut initrd,
+        conf: Some(Secret::new(b"the keys".to_vec())),
         cmdline: "",
         busctl,
         guard: None,
     };
+    // The keys stay in this process's locked memory until the load, which
+    // takes them: a load of no kernel fails after it.
+    let keys = |file: &File| {
+        let mut bytes = vec![0; 4096];
+        let n = file.read_at(&mut bytes, 0).expect("read");
+        bytes[..n].windows(8).any(|window| window == b"the keys")
+    };
+    assert!(!keys(&held), "no key in the RAM disk while the end waits");
+    assert!(machine.load().is_err());
+    assert!(machine.conf.is_none() && keys(&held));
     assert!(!machine.cancelled());
     cancel.set();
     assert!(machine.cancelled());
     machine.zero_ram_disk();
-    assert_eq!(initrd.metadata().expect("metadata").len(), 0);
+    assert_eq!(held.metadata().expect("metadata").len(), 0);
 }
 
 /// The real machine looks at the guard it started, and with none started
@@ -486,8 +499,16 @@ fn the_real_machine_reads_the_cancel_and_zeroes_the_ram_disk() {
 fn the_real_machine_looks_at_the_guard_it_started() {
     let (cancel, null) = (Cancel::default(), File::open("/dev/null").expect("/dev/null"));
     let busctl = Path::new("/nonexistent/busctl");
-    let mut machine =
-        Real { cancel: &cancel, kernel: &null, initrd: &null, cmdline: "", busctl, guard: None };
+    let mut initrd = Wiped(nails_enter::memfd::create().expect("a memory file"));
+    let mut machine = Real {
+        cancel: &cancel,
+        kernel: &null,
+        initrd: &mut initrd,
+        conf: None,
+        cmdline: "",
+        busctl,
+        guard: None,
+    };
     assert!(!machine.guard_alive(), "no guard started");
     let started = std::process::Command::new("/bin/sh")
         .args(["-c", "exec sleep 30"])
