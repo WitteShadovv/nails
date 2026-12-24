@@ -3,14 +3,19 @@
 
 //! The `nails-setup` binary.
 //!
-//! A placeholder entry point while the guided create flow is built. It reports
-//! the version and that the flow is not available yet, so the binary exists and
-//! builds as part of the workspace.
+//! `nails-setup card` prints the posture card ([`nails_setup::card`]). The
+//! guided create flow is not available yet: without an argument, the
+//! binary reports its version and that.
 
 fn main() {
+    if std::env::args().nth(1).as_deref() == Some("card") {
+        print!("{}", nails_setup::card::render());
+        return;
+    }
     println!(
         "nails-setup {}: guided setup for a nails hidden volume.",
         env!("CARGO_PKG_VERSION")
     );
     println!("The guided create flow is not available in this build yet.");
+    println!("`nails-setup card` prints the posture card for the decoy, step 0.");
 }
