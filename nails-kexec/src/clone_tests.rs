@@ -158,11 +158,23 @@ fn the_exclusions_cover_what_lies_below() {
         "boot/grub2/grubenv",
         "boot/loader/entries/x.conf",
         "boot/efi/EFI",
+        "var/lib/sss/db/cache_example.com.ldb",
+        "var/lib/sss/secrets",
+        "var/lib/sss/secrets/secrets.ldb",
+        "var/lib/sss/mc/passwd",
         "usr/local/bin",
     ] {
         assert!(excluded(path, false), "{path}");
     }
-    for path in ["etc/fstab.d", "boot/grubby", "usr/localx", "usr/lib"] {
+    for path in [
+        "etc/fstab.d",
+        "boot/grubby",
+        "usr/localx",
+        "usr/lib",
+        "var/lib/sss",
+        "var/lib/sss/db/config.ldb",
+        "var/lib/sss/mcx",
+    ] {
         assert!(!excluded(path, false), "{path}");
     }
     assert!(!excluded("usr/local/bin", true), "--with /usr/local");

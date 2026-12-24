@@ -310,7 +310,7 @@ impl<F: Filesystem> PreFlightCheck<F> for Blockers {
                 CheckResult::Pass("nothing blocks a shutdown".into())
             }
             Some(names) => CheckResult::fail_with(
-                format!("{} block a shutdown", names.join(", ")),
+                format!("{} block a shutdown", names.join(", ").escape_debug()),
                 "let them finish, or end them, then try again",
             ),
         })
@@ -536,10 +536,11 @@ pub fn judge_unit(cgroup: &str, login: Option<&Login>) -> Option<Refusal> {
     Some(Refusal::new("unit", text))
 }
 
-/// The value of `key=` in `text`'s last assignment, quotes taken off.
+/// The value of `key=` in `text`'s last assignment, quotes taken off, with
+/// blanks around the `=` or not, as systemd reads it.
 fn assigned<'a>(text: &'a str, key: &str) -> Option<&'a str> {
-    let mut values =
-        text.lines().map(str::trim).filter_map(|line| line.strip_prefix(key)?.strip_prefix('='));
+    let pairs = text.lines().filter_map(|line| line.split_once('='));
+    let mut values = pairs.filter(|(name, _)| name.trim() == key).map(|(_, value)| value);
     values.next_back().map(|value| value.trim().trim_matches(|c| c == '"' || c == '\''))
 }
 

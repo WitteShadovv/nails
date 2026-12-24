@@ -223,7 +223,11 @@ fn the_kexec_watchdog_refuses_unless_the_last_setting_is_off() {
         system_conf: texts.iter().map(|t| t.to_string()).collect(),
         ..clean()
     };
-    assert_eq!(ids(&conf(&["[Manager]\nKExecWatchdogSec=10min\n"])), ["watchdog"]);
+    for line in ["KExecWatchdogSec=10min", "  KExecWatchdogSec = 10min", "KExecWatchdogSec\t=10min"]
+    {
+        assert_eq!(ids(&conf(&[&format!("[Manager]\n{line}\n")])), ["watchdog"], "{line:?}");
+    }
+    assert_eq!(ids(&conf(&["KExecWatchdogSec = off\n"])), Vec::<&str>::new());
     assert_eq!(
         ids(&conf(&["KExecWatchdogSec=10min\n", "KExecWatchdogSec=off\n"])),
         Vec::<&str>::new()

@@ -67,8 +67,9 @@ pub const PROGRAM_NAME: [u8; 16] = *b"sd_devices\0\0\0\0\0\0";
 /// The character devices denied by name, every minor of every major so
 /// named: SCSI generic, block SCSI generic and NVMe passthrough (a read-only
 /// descriptor suffices), the TPM's dynamic major, MTD (SPI flash) and eMMC
-/// RPMB stores, which outlive a power-off, and VFIO and UIO, which hand a
-/// device to userspace. `vfio-dev` registers in the same module init as
+/// RPMB stores, which outlive a power-off, VFIO and UIO, which hand a
+/// device to userspace, FireWire, whose nodes send a disk's commands past the
+/// block layer, and DAX, which maps persistent memory. `vfio-dev` registers in the same module init as
 /// `vfio`, where the kernel has it at all.
 ///
 /// The name `tpm` does not cover `/dev/tpm0`: every mainline kernel puts
@@ -76,11 +77,20 @@ pub const PROGRAM_NAME: [u8; 16] = *b"sd_devices\0\0\0\0\0\0";
 /// holds `tpm1` and up and every resource manager (`/dev/tpmrmN`). [`DENIED_PAIRS`] holds
 /// 10:224, and [`hidden_session`] also denies every number sysfs lists under
 /// `class/tpm` and `class/tpmrm` ([`crate::sysfs::Sysfs::tpm_devices`]).
-pub const DENIED_NAMES: &str = "sg bsg nvme nvme-generic tpm mtd vfio vfio-dev uio rpmb";
+///
+/// A RAID controller's own node with a dynamic major (`megaraid_sas_ioctl`,
+/// `megadev_legacy`, `aac`, `twa`, `twe`, `twl`) is not here: its name
+/// registers only when the controller's driver loads, which would have to
+/// happen before the program is built, on the disks it guards. Root in the
+/// session can send such a controller's disks a command, a self-test for one.
+pub const DENIED_NAMES: &str =
+    "sg bsg nvme nvme-generic tpm mtd vfio vfio-dev uio rpmb firewire dax";
 
 /// The character devices denied by number: `/dev/mem`, `/dev/port`,
-/// `/dev/nvram`, `/dev/tpm0` and `/dev/mapper/control`.
-pub const DENIED_PAIRS: [(u32, u32); 5] = [(1, 1), (1, 4), (10, 144), (10, 224), (10, 236)];
+/// `/dev/nvram`, the Fusion-MPT controllers' `/dev/mptctl`, `/dev/mpt2ctl`
+/// and `/dev/mpt3ctl`, `/dev/tpm0` and `/dev/mapper/control`.
+pub const DENIED_PAIRS: [(u32, u32); 8] =
+    [(1, 1), (1, 4), (10, 144), (10, 220), (10, 221), (10, 222), (10, 224), (10, 236)];
 
 /// The static majors of loop (block), SCSI generic and MTD (character).
 const LOOP: u32 = 7;

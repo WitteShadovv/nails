@@ -12,6 +12,7 @@
 
 use std::io::{ErrorKind, Read};
 
+use super::kexec::Wiped;
 use nails_api::protocol::MAX_LINE_BYTES;
 
 /// How many bytes one read takes from the pipe.
@@ -41,7 +42,7 @@ pub(crate) enum LineError {
 pub(crate) struct LineReader<R, W> {
     input: R,
     wait: W,
-    buffer: Vec<u8>,
+    buffer: Wiped,
     ended: bool,
 }
 
@@ -51,7 +52,9 @@ impl<R: Read, W: FnMut() -> Readiness> LineReader<R, W> {
         Self {
             input,
             wait,
-            buffer: Vec::new(),
+            // Every byte it can hold from the start: a buffer that grew would
+            // leave its old bytes behind.
+            buffer: Wiped(Vec::with_capacity(MAX_LINE_BYTES + 1 + CHUNK)),
             ended: false,
         }
     }
@@ -59,17 +62,24 @@ impl<R: Read, W: FnMut() -> Readiness> LineReader<R, W> {
     /// The next line without its newline, or `None` at the end of the input.
     /// Bytes after the last newline at the end of the input are no request and
     /// are dropped.
-    pub(crate) fn next_line(&mut self) -> Result<Option<Vec<u8>>, LineError> {
+    /// A line can carry the clone's password: it is wiped when it goes, and
+    /// so is every copy of it the reader made.
+    pub(crate) fn next_line(&mut self) -> Result<Option<Wiped>, LineError> {
         loop {
-            if let Some(end) = self.buffer.iter().position(|&b| b == b'\n') {
+            if let Some(end) = self.buffer.0.iter().position(|&b| b == b'\n') {
                 if end > MAX_LINE_BYTES {
                     return Err(LineError::TooLong);
                 }
-                let mut line: Vec<u8> = self.buffer.drain(..=end).collect();
-                line.pop();
+                let line = Wiped(self.buffer.0[..end].to_vec());
+                // The bytes after the line move to the front, and what they
+                // leave behind is wiped with the line.
+                self.buffer.0.copy_within(end + 1.., 0);
+                let left = self.buffer.0.len() - (end + 1);
+                self.buffer.0[left..].fill(0);
+                self.buffer.0.truncate(left);
                 return Ok(Some(line));
             }
-            if self.buffer.len() > MAX_LINE_BYTES {
+            if self.buffer.0.len() > MAX_LINE_BYTES {
                 return Err(LineError::TooLong);
             }
             if self.ended {
@@ -85,15 +95,15 @@ impl<R: Read, W: FnMut() -> Readiness> LineReader<R, W> {
     /// Append one read's worth of bytes to the buffer, noting the end of the
     /// input.
     fn fill(&mut self) -> Result<(), LineError> {
-        let mut chunk = [0u8; CHUNK];
+        let mut chunk = Wiped(vec![0; CHUNK]);
         loop {
-            match self.input.read(&mut chunk) {
+            match self.input.read(&mut chunk.0) {
                 Ok(0) => {
                     self.ended = true;
                     return Ok(());
                 }
                 Ok(n) => {
-                    self.buffer.extend_from_slice(&chunk[..n]);
+                    self.buffer.0.extend_from_slice(&chunk.0[..n]);
                     return Ok(());
                 }
                 Err(error) if error.kind() == ErrorKind::Interrupted => {}

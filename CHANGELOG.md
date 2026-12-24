@@ -40,6 +40,18 @@ of this changelog for that version becomes the release notes word for word, and
 
 ### Security
 
+- The entry no longer carries a serial console (`console=ttyS0,115200n8`) into the session's kernel,
+  whose whole start then went out on a line another machine can record. `check` and `activate` name
+  the word among the start settings they drop.
+- `init --clone --with /var/lib/sss` leaves out sssd's cached password hashes, its secrets and its
+  memory cache, so a domain password of the decoy no longer opens the copy.
+- The fence denies FireWire and DAX nodes and those of Fusion-MPT controllers. A MegaRAID, Adaptec or
+  3ware controller's own node stays open to root in the session.
+- `KExecWatchdogSec = 10min`, with blanks around the `=`, refuses the entry as it does without them. A
+  FIFO named like a keyring no longer hangs `check` and `activate`. Names other users chose reach
+  root's terminal escaped. `init` runs the system's own `nix`, not one the caller's `PATH` leads to.
+  The keys enter the RAM disk only at the load. The window's helper wipes the line that held the
+  clone's password.
 - `nails-kexec check` and `activate` change no access time on the decoy. They read systemd's,
   sysctl's and modprobe's settings files, `/etc/default/kexec` and `/etc/passwd` with a plain open, so
   on a decoy mounted `relatime` each of those not read for a day took the minute of the check or of

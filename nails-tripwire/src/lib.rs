@@ -65,7 +65,8 @@
 //!   process, add a drop-in after its start (`FailureAction=none`), or turn
 //!   a disk's `queue/iostats` off around a write and on again before the
 //!   next read. Writes by passthrough commands are not counted by the block
-//!   layer; the fence denies their nodes.
+//!   layer; the fence denies their nodes, but not a RAID controller's own
+//!   with a dynamic major (`nails_fence::program::DENIED_NAMES`).
 
 #![cfg_attr(test, allow(unsafe_code))]
 #![cfg_attr(

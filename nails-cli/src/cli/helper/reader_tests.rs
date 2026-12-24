@@ -13,7 +13,7 @@ fn lines_of(input: &[u8]) -> Vec<Vec<u8>> {
     let mut reader = LineReader::new(input, ready);
     let mut lines = Vec::new();
     while let Some(line) = reader.next_line().unwrap() {
-        lines.push(line);
+        lines.push(line.0.clone());
     }
     lines
 }
@@ -65,9 +65,15 @@ fn a_line_split_over_reads_and_interrupted_reads_is_one_line() {
         reads: 0,
     };
     let mut reader = LineReader::new(input, ready);
-    assert_eq!(reader.next_line().unwrap(), Some(b"{\"a\":1}".to_vec()));
-    assert_eq!(reader.next_line().unwrap(), Some(b"{\"b\":2}".to_vec()));
-    assert_eq!(reader.next_line().unwrap(), None);
+    assert_eq!(
+        reader.next_line().unwrap().map(|line| line.0.clone()),
+        Some(b"{\"a\":1}".to_vec())
+    );
+    assert_eq!(
+        reader.next_line().unwrap().map(|line| line.0.clone()),
+        Some(b"{\"b\":2}".to_vec())
+    );
+    assert_eq!(reader.next_line().unwrap().map(|line| line.0.clone()), None);
 }
 
 #[test]
@@ -88,7 +94,7 @@ fn a_line_at_the_limit_is_read_and_one_past_it_is_refused() {
 fn an_endless_line_is_refused_without_buffering_it() {
     let mut reader = LineReader::new(std::io::repeat(b'x'), ready);
     assert!(matches!(reader.next_line(), Err(LineError::TooLong)));
-    assert!(reader.buffer.len() <= MAX_LINE_BYTES + CHUNK);
+    assert!(reader.buffer.0.len() <= MAX_LINE_BYTES + CHUNK);
 }
 
 #[test]
@@ -130,4 +136,22 @@ fn waiting_on_a_pipe_returns_once_it_holds_input_or_stop_is_asked() {
         wait_readable(read_end.as_fd(), interval, || false),
         Readiness::Ready
     );
+}
+
+/// A line can carry a password: once it is taken, nothing of it is left in
+/// the reader's buffer, whose memory never moves, not even past its length.
+#[test]
+#[allow(unsafe_code)]
+fn a_taken_line_leaves_nothing_behind() {
+    let secret = b"correct horse battery staple";
+    let mut input = secret.to_vec();
+    input.extend_from_slice(b"\n{}\n");
+    let mut reader = LineReader::new(&input[..], || Readiness::Ready);
+    let at = reader.buffer.0.as_ptr();
+    assert_eq!(reader.next_line().unwrap().unwrap().0, secret);
+    assert_eq!((at, reader.buffer.0.len()), (reader.buffer.0.as_ptr(), 3));
+    // SAFETY: `fill` wrote these bytes and nothing shrank the allocation.
+    let held = unsafe { std::slice::from_raw_parts(at, input.len()) };
+    assert_eq!(&held[..3], b"{}\n");
+    assert!(held[3..].iter().all(|&byte| byte == 0), "{held:?}");
 }

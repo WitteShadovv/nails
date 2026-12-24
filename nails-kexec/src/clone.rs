@@ -265,11 +265,24 @@ pub fn create_args() -> Vec<String> {
     args
 }
 
+/// Whether `rel` is what sssd keeps of a domain's passwords: each domain's
+/// cache (`db/cache_<domain>.ldb`, with the salted hash of every password it
+/// saw), its secrets and its memory cache. `--with /var/lib/sss` copies none
+/// of them, so a domain account logs in to the copy only after its domain
+/// answered there.
+fn domain_secret(rel: &str) -> bool {
+    let Some(rel) = rel.strip_prefix("var/lib/sss/") else { return false };
+    let top = rel.split('/').next();
+    rel.starts_with("db/cache_") || matches!(top, Some("secrets" | "mc"))
+}
+
 /// Whether `rel` (relative to `/`) is left out of the copy: [`EXCLUDED`]
-/// and what lies below, and `usr/local` unless `--with` asked for it.
+/// and what lies below, a [`domain_secret`], and `usr/local` unless `--with` asked for it.
 pub fn excluded(rel: &str, with_usr_local: bool) -> bool {
     let under = |path: &str| rel == path || rel.starts_with(&format!("{path}/"));
-    EXCLUDED.iter().any(|path| under(path)) || (!with_usr_local && under("usr/local"))
+    EXCLUDED.iter().any(|path| under(path))
+        || domain_secret(rel)
+        || (!with_usr_local && under("usr/local"))
 }
 
 /// Every entry the copy reads below `from` (`/`), as tar reads them, NUL

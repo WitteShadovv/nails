@@ -208,7 +208,7 @@ impl Fake {
         let line = format!("{},nvme,vmd console=ttyS0\n", nails_fence::cmdline::HIDDEN);
         fake.put("/proc/cmdline", line);
         fake.disks();
-        fake.put("/proc/devices", capture("nixos-6.12/proc-devices-providers"));
+        fake.put("/proc/devices", registered());
         fake.put("/proc/sys/kernel/kexec_load_disabled", "1\n");
         fake.put("/proc/sys/kernel/osrelease", "6.12.41\n");
         fake.fail_with("mount efivarfs", libc::ENODEV);
@@ -448,6 +448,13 @@ pub(crate) fn halts(fake: &Fake, body: impl FnOnce()) -> Vec<String> {
     let caught = std::panic::catch_unwind(AssertUnwindSafe(body));
     assert!(caught.is_err_and(|payload| payload.is::<Halted>()), "it did not halt");
     fake.log()
+}
+
+/// A kernel's `/proc/devices` once every provider of a denied name loaded:
+/// the capture was made without FireWire's, whose line this adds.
+pub(crate) fn registered() -> String {
+    let devices = capture("nixos-6.12/proc-devices-providers");
+    devices.replacen("Character devices:\n", "Character devices:\n230 firewire\n", 1)
 }
 
 /// A capture of nails-fence's fixtures, such as

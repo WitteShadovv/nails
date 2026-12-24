@@ -139,8 +139,10 @@ fn every_store_cache_and_temporary_path_lies_in_the_volume() {
 #[test]
 fn the_command_carries_only_the_path_and_the_volume_paths() {
     let nix = Nix::new(Path::new("/mnt/v")).unwrap();
-    let command = nix.command(&nix.eval_args(), Some(OsString::from("/run/current-system/sw/bin")));
-    assert_eq!(command.get_program(), "nix");
+    let own = Path::new("/usr/bin/nix");
+    let path = Some(OsString::from("/run/current-system/sw/bin"));
+    let command = nix.command(own, &nix.eval_args(), path);
+    assert_eq!(command.get_program(), "/usr/bin/nix");
     let envs: Vec<(String, Option<String>)> = command
         .get_envs()
         .map(|(k, v)| (k.to_string_lossy().into(), v.map(|v| v.to_string_lossy().into())))
@@ -490,6 +492,7 @@ impl Fake {
             drive: Box::new(|_, _| Ok(())),
             isolate: mark,
             signals: Box::new(|| Ok(Stop::default())),
+            nix: Some(self.bin.join("nix")),
             path: Some(OsString::from(format!(
                 "{}:{}",
                 self.bin.display(),

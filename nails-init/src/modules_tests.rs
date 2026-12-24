@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 use super::*;
-use crate::tests_fake::{Fake, capture, conf};
+use crate::tests_fake::{Fake, capture, conf, registered};
 
 const LOADS: [&str; 3] = [
     "module lib/modules/virtio_blk.ko",
@@ -13,7 +13,7 @@ const LOADS: [&str; 3] = [
 /// A fake whose /proc/devices is a kernel's after its providers loaded.
 fn fake() -> Fake {
     let fake = bare();
-    fake.put("/proc/devices", capture("nixos-6.12/proc-devices-providers"));
+    fake.put("/proc/devices", registered());
     fake
 }
 
@@ -112,12 +112,12 @@ fn a_denied_name_with_a_provider_must_be_registered() {
     fake.put("/proc/devices", capture("nixos-6.12/proc-devices-boot"));
     assert_eq!(load(&fake, &conf()), Err(Why::Names));
     let mut none = conf();
-    let unregistered = ["sg", "nvme", "nvme-generic", "mtd", "vfio", "uio", "rpmb"];
+    let unregistered = ["sg", "nvme", "nvme-generic", "mtd", "vfio", "uio", "rpmb", "firewire"];
     none.noproviders = unregistered.iter().map(|name| name.to_string()).collect();
     load(&fake, &none).unwrap();
     for (name, _) in nails_fence::providers::PROVIDERS {
         let fake = bare();
-        let devices = capture("nixos-6.12/proc-devices-providers");
+        let devices = registered();
         let others = devices.lines().filter(|line| !line.ends_with(&format!(" {name}")));
         fake.put("/proc/devices", others.map(|line| format!("{line}\n")).collect::<String>());
         let mut without = conf();
