@@ -5,6 +5,7 @@
 //! causes to be written. Data only; [`super`] concatenates them into the
 //! catalog, session classes first.
 
+use super::CHECKS_CELL;
 use crate::residue_catalog::{
     Channel, E2e, Platforms, Probe, ProbeSeverity, ResidueClass, ResidueKind,
 };
@@ -26,9 +27,7 @@ pub(super) const ROWS: &[ResidueClass] = &[
         verify: Probe::Check("journal-scan"),
         mitigation: "Set Storage=volatile under [Journal] in journald.conf or a journald.conf.d drop-in.",
         doc_anchor: "decoy-requirements.md#fail-closed-activation-is-refused",
-        e2e: E2e::None(
-            "the soft-reboot VM test `decoy-persistence-preflight` went with the soft-reboot engine; no kexec cell asserts this row yet",
-        ),
+        e2e: E2e::Kexec(CHECKS_CELL),
         residual: false,
         conclusion: None,
     },
@@ -84,9 +83,7 @@ pub(super) const ROWS: &[ResidueClass] = &[
         verify: Probe::Check("deep-scan-files"),
         mitigation: "Remove or disable the syslog daemon on the decoy.",
         doc_anchor: "decoy-requirements.md#fail-closed-activation-is-refused",
-        e2e: E2e::None(
-            "the soft-reboot VM test `decoy-persistence-preflight` went with the soft-reboot engine; no kexec cell asserts this row yet",
-        ),
+        e2e: E2e::Kexec(CHECKS_CELL),
         residual: false,
         conclusion: None,
     },
@@ -105,9 +102,7 @@ pub(super) const ROWS: &[ResidueClass] = &[
         },
         mitigation: "Turn auditd off for good, without a reboot: systemctl disable auditd.service and systemctl mask auditd.service, then auditctl --signal stop, which has the daemon stop itself (on Fedora and Arch its unit refuses a plain systemctl stop); on NixOS set security.auditd.enable = false, stop the daemon with auditctl --signal stop, then run nixos-rebuild switch.",
         doc_anchor: "decoy-requirements.md#fail-closed-activation-is-refused",
-        e2e: E2e::None(
-            "the soft-reboot VM test `decoy-persistence-preflight` went with the soft-reboot engine; no kexec cell asserts this row yet",
-        ),
+        e2e: E2e::Kexec(CHECKS_CELL),
         residual: false,
         conclusion: None,
     },
@@ -126,9 +121,7 @@ pub(super) const ROWS: &[ResidueClass] = &[
         },
         mitigation: "Remove `Defaults logfile=` from sudoers and sudoers.d.",
         doc_anchor: "decoy-requirements.md#the-sudo-log-exposure-and-its-mitigation",
-        e2e: E2e::None(
-            "the soft-reboot VM test `examiner-audit` went with the soft-reboot engine; no kexec cell asserts this row yet",
-        ),
+        e2e: E2e::Kexec(CHECKS_CELL),
         residual: true,
         conclusion: None,
     },
@@ -147,9 +140,7 @@ pub(super) const ROWS: &[ResidueClass] = &[
         },
         mitigation: "Remove every I/O logging option and tag from sudoers and sudoers.d.",
         doc_anchor: "decoy-requirements.md#the-sudo-log-exposure-and-its-mitigation",
-        e2e: E2e::None(
-            "the soft-reboot VM test `examiner-audit` went with the soft-reboot engine; no kexec cell asserts this row yet",
-        ),
+        e2e: E2e::Kexec(CHECKS_CELL),
         residual: true,
         conclusion: None,
     },
@@ -165,9 +156,7 @@ pub(super) const ROWS: &[ResidueClass] = &[
         verify: Probe::Check("memory-swap"),
         mitigation: "No disk or file swap and no resume device. RAM-only zram is fine. zram-generator does not run in the hidden session: the entry masks it in the hidden root. The session ends in a power-off, and the decoy sets its zram swap up again at its next boot.",
         doc_anchor: "threat-model.md#assumptions",
-        e2e: E2e::None(
-            "the soft-reboot VM test `preflight-swap` went with the soft-reboot engine; no kexec cell asserts this row yet",
-        ),
+        e2e: E2e::Kexec(CHECKS_CELL),
         residual: false,
         conclusion: None,
     },
@@ -186,9 +175,7 @@ pub(super) const ROWS: &[ResidueClass] = &[
         },
         mitigation: "Set systemd-coredump to Storage=none and ProcessSizeMax=0, and send other core dumps nowhere persistent: stop and disable a handler other than systemd-coredump, such as apport (systemctl disable --now apport.service), or discard the dumps with a kernel.core_pattern that pipes them to /bin/false, and mask a unit systemd-coredump starts for each crash, such as apport-coredump-hook@.service.",
         doc_anchor: "decoy-requirements.md#warn-surfaced-never-blocking",
-        e2e: E2e::None(
-            "the soft-reboot VM test `examiner-audit` went with the soft-reboot engine; no kexec cell asserts this row yet",
-        ),
+        e2e: E2e::Kexec(CHECKS_CELL),
         residual: false,
         conclusion: None,
     },
@@ -233,9 +220,7 @@ pub(super) const ROWS: &[ResidueClass] = &[
         },
         mitigation: "Purge the locate package, or set services.locate.enable = false on NixOS, or mask and stop each of its units, long before the volume is next used. Activation refuses while an updatedb runs now, or a unit that names updatedb and is not masked, a cron job or an at job may start one, whatever it prunes: reading what each run skips was replaced by this stricter rule. The docs name what the check does not read.",
         doc_anchor: "decoy-requirements.md#the-locate-database",
-        e2e: E2e::None(
-            "the soft-reboot VM test `locate-database` went with the soft-reboot engine; no kexec cell asserts this row yet",
-        ),
+        e2e: E2e::Kexec(CHECKS_CELL),
         residual: false,
         conclusion: None,
     },
@@ -251,9 +236,7 @@ pub(super) const ROWS: &[ResidueClass] = &[
         verify: Probe::Check("deep-scan-history"),
         mitigation: "Harden the decoy shells' history and do not flush history during a session.",
         doc_anchor: "decoy-requirements.md#shell-history-hardening",
-        e2e: E2e::None(
-            "the soft-reboot VM test `session-emergency` went with the soft-reboot engine; no kexec cell asserts this row yet",
-        ),
+        e2e: E2e::Kexec(CHECKS_CELL),
         residual: false,
         conclusion: None,
     },
@@ -293,9 +276,7 @@ pub(super) const ROWS: &[ResidueClass] = &[
         verify: Probe::Check("artifact-files"),
         mitigation: "The entry writes none of these. Remove what verify names; what lies in /run goes with a power-off.",
         doc_anchor: "threat-model.md#invariant",
-        e2e: E2e::None(
-            "the soft-reboot VM test `verify-seeded-artifacts` went with the soft-reboot engine; no kexec cell asserts this row yet",
-        ),
+        e2e: E2e::Kexec(CHECKS_CELL),
         residual: false,
         conclusion: None,
     },
@@ -619,9 +600,7 @@ pub(super) const ROWS: &[ResidueClass] = &[
         },
         mitigation: "Session touches land in the upper; on a persistent decoy, use the decoy normally after a session so its own activity follows the stamp.",
         doc_anchor: "decoy-requirements.md#session-time-records",
-        e2e: E2e::None(
-            "the soft-reboot VM test `examiner-audit` went with the soft-reboot engine; no kexec cell asserts this row yet",
-        ),
+        e2e: E2e::Kexec(CHECKS_CELL),
         residual: true,
         conclusion: None,
     },
@@ -643,9 +622,7 @@ pub(super) const ROWS: &[ResidueClass] = &[
         },
         mitigation: "Session stamps land in the upper; expect the timers that came due during the session to catch up at the decoy's next boot.",
         doc_anchor: "decoy-requirements.md#session-time-records",
-        e2e: E2e::None(
-            "the soft-reboot VM test `examiner-audit` went with the soft-reboot engine; no kexec cell asserts this row yet",
-        ),
+        e2e: E2e::Kexec(CHECKS_CELL),
         residual: true,
         conclusion: None,
     },

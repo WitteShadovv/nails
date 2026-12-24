@@ -178,7 +178,7 @@ jobs:
             # the cells boot, cargo's manifests, and whatever builds or runs
             # the cells. nails-oracle is a CI tool: only its manifest.
             flow | clone | '')
-              relevant='^(nails-api/|nails-base/|nails-cli/|nails-core/|nails-enter/|nails-fence/|nails-forensics/|nails-init/|nails-kexec/|nails-oracle/Cargo\.toml$|nails-platform/|nails-session/|nails-sys/|nails-teardown/|nails-tripwire/|\.cargo/|nix/kexec-tests/|nix/e2e-tests/py/|ci/kexec\.py$|ci/kexec_distro\.py$|ci/e2e/|flake\.(nix|lock)$|Cargo\.(toml|lock)$|rust-toolchain\.toml$|\.github/workflows/(kexec|e2e|distro-e2e)\.yml$|\.github/actions/setup-nix/)' ;;
+              relevant='^(nails-api/|nails-base/|nails-cli/|nails-core/|nails-enter/|nails-fence/|nails-forensics/|nails-init/|nails-kexec/|nails-oracle/Cargo\.toml$|nails-platform/|nails-session/|nails-sys/|nails-teardown/|nails-tripwire/|\.cargo/|nix/kexec-tests/|nix/e2e-tests/py/|ci/kexec\.py$|ci/kexec_(decoy|distro)\.py$|ci/e2e/|flake\.(nix|lock)$|Cargo\.(toml|lock)$|rust-toolchain\.toml$|\.github/workflows/(kexec|e2e|distro-e2e)\.yml$|\.github/actions/setup-nix/)' ;;
             *) echo "::error::No such group: $group"; exit 1 ;;
           esac
           cells=${CELLS_INPUT:-}

@@ -7,6 +7,7 @@
 //! cannot reach it. Data only; [`super`] appends them to the catalog after
 //! the rows of [`super::session`], before the setup traces.
 
+use super::CHECKS_CELL;
 use crate::residue_catalog::{
     Channel, E2e, Platforms, Probe, ProbeSeverity, ResidueClass, ResidueKind,
 };
@@ -51,9 +52,7 @@ pub(super) const ROWS: &[ResidueClass] = &[
         ),
         mitigation: "Activation refuses while apt-daily-upgrade.service or apt-daily.service is active or a process holds /run/unattended-upgrades.lock, and looks again right before the switch; no flag lifts it. Try again in a few minutes, once the run has ended.",
         doc_anchor: "decoy-requirements.md#unattended-upgrades",
-        e2e: E2e::None(
-            "the cross-distro unattended-upgrades scenario of nix/distro-tests, which asserted this on Debian 13, Ubuntu 24.04 and Ubuntu 26.04, went with the soft-reboot engine; no kexec cell asserts this row yet",
-        ),
+        e2e: E2e::Kexec(CHECKS_CELL),
         residual: false,
         conclusion: None,
     },

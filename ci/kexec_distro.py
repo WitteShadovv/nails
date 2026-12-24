@@ -48,7 +48,13 @@ the decoy runs in lockdown and the hidden system on the decoy's own
 kernel. Two cells end in a refusal of ``activate`` instead, the decoy
 staying up: the upgrade cell (the decoy restarted into a newer kernel the
 copy has no modules for, ``kernel-modules``) and the LOAD_KEXEC cell
-(``load-kexec``, EN-3).
+(``load-kexec``, EN-3). The checks cell clones and enters nothing: it runs
+``check``, ``activate`` and ``verify`` on a decoy with faults and leftovers
+(``ci/kexec_decoy.py``).
+
+Every cell that enters also compares the firmware's variable store before
+``activate`` with the one after the session's power-off: not one byte may
+differ, so neither the decoy's shutdown nor the session wrote a variable.
 
 Usage: ``python3 -m ci.kexec_distro run <cell> --bin <dir> --work <dir>``,
 where ``<dir>`` holds ``nails-kexec`` and ``nails-init``.
@@ -69,6 +75,8 @@ import time
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
+
+from ci import kexec_decoy
 
 #: Each cell's image, the packages it adds, and what makes it differ:
 #: ``secure_boot`` (OVMF with Microsoft's keys and Secure Boot on, so the
@@ -124,6 +132,14 @@ DISTROS: dict[str, dict[str, object]] = {
         # QEMU's two pvpanic devices: the decoy's kernel binds both, the
         # hidden one neither (its panic would reach the host).
         "pvpanic": True,
+        "account_local": True,
+    },
+    # The kept checks' refusals and warnings, the attach gate and verify on
+    # one boot of the decoy (ci/kexec_decoy.py); no clone and no entry.
+    "kexec-clone-d13-checks": {
+        "image": "https://cloud.debian.org/images/cloud/trixie/latest/debian-13-generic-amd64.qcow2",
+        "packages": kexec_decoy.PACKAGES,
+        "checks": True,
     },
     # Arch has no stock Hetzner image: its own cloud image is the one place
     # an Arch decoy runs. pacman installs without upgrading (an upgraded
@@ -207,6 +223,8 @@ DISTROS: dict[str, dict[str, object]] = {
         "image": "https://cloud.debian.org/images/cloud/trixie/latest/debian-13-generic-amd64.qcow2",
         "packages": "cryptsetup perl python3-gi power-profiles-daemon upower",
         "posture": True,
+        "account_local": True,
+        "with": "/usr/local",
     },
     # The quick endings on clones: the chord on a Debian clone with no
     # desktop, at a text console, and the lid on a KDE Plasma clone, where
@@ -311,6 +329,13 @@ SPEC_KEYS = {
     "memory",
     "disk",
     "data",
+    # The decoy's /usr/local is an ordinary account's and group-writable; the
+    # copy's must end root's, 0755.
+    "account_local",
+    # A directory `init --clone --with` adds.
+    "with",
+    # Only the checks of ci/kexec_decoy.py run.
+    "checks",
 }
 
 #: Where the project's desktop test images are published
@@ -412,6 +437,7 @@ if [ -e "/sys/dev/block/$dev/dm" ]; then out root-dm=yes; else out root-dm=no; f
 out opt=$(ls -A /opt 2>/dev/null | wc -l)
 hook=/usr/lib/systemd/system-shutdown/nails-power-off
 if [ -f $hook ] && [ -x $hook ]; then out hook=yes; else out hook=no; fi
+out local-owner=$(stat -c %U:%G:%a /usr/local /usr/local/sbin | tr '\n' ' ')
 out rtc=$(sed -n 3p /etc/adjtime)
 out zone=$(readlink /etc/localtime)
 out pvpanic=$(PVSTATE)
@@ -1174,6 +1200,8 @@ def wants(spec: dict[str, object], decoy: dict[str, str]) -> dict[str, str]:
         out |= {"apparmor": "Y", "network": "yes"}
     if spec.get("secure_boot"):
         out |= {"release": decoy["release"]}
+    if spec.get("account_local"):
+        out |= {"local-owner": "root:root:755 root:root:755"}
     if spec.get("posture"):
         out |= {"unmasked": "", "untmpfs": "", "kept-alarm": "yes", "alarm-set": "yes"}
     if spec.get("ending") == "chord":
@@ -1224,6 +1252,16 @@ def alarm_wrong(lines: list[str]) -> list[str]:
     if not any(ALARM_CLEARED in line for line in after):
         return ["the wake alarm the session set was not cleared at the power-off"]
     return []
+
+
+def store_verdict(before: bytes, after: bytes) -> list[str]:
+    """The firmware's variable store across the entry and the session: the
+    same bytes, or how many differ."""
+    if before == after:
+        return []
+    count = sum(a != b for a, b in zip(before, after, strict=False))
+    count += abs(len(before) - len(after))
+    return [f"the firmware's variable store changed in {count} bytes"]
 
 
 def refusal_wrong(output: str, refusal: str) -> list[str]:
@@ -1297,6 +1335,15 @@ def cell(name: str, bins: Path, work: Path) -> None:
     qmp.call("block-dirty-bitmap-add", node="d0", name=BITMAP, granularity=65536)
     vm.wait_ssh(900)
     vm.must("cloud-init status --wait || true", 1200)
+    if spec.get("checks"):
+        programs = {
+            "nails": (bins / "nails-kexec").read_bytes(),
+            "nails-init": (bins / "nails-init").read_bytes(),
+        }
+        if wrong := kexec_decoy.cell(vm, programs):
+            raise CellFailed("\n".join(wrong))
+        qmp.call("quit")
+        return
     if spec.get("fedora"):
         # No sssd (a warning of decoy-persistence) and the IOMMU through
         # grubby.
@@ -1377,6 +1424,11 @@ def cell(name: str, bins: Path, work: Path) -> None:
         f"useradd -m -s /bin/bash op && echo 'op:{DECOY_PASSWORD}' | chpasswd && "
         "mkdir -p /opt/vendor && touch /opt/vendor/agent"
     )
+    if spec.get("account_local"):
+        vm.must(
+            "mkdir -p /usr/local/sbin && chown op:op /usr/local /usr/local/sbin && "
+            "chmod 775 /usr/local /usr/local/sbin"
+        )
     vm.must(
         "set -e; D=$(lsblk -dnpo NAME,SERIAL | awk '$2==\"DATA1\"{print $1}'); "
         "head -c 64 /dev/urandom > /root/key; "
@@ -1414,8 +1466,9 @@ def cell(name: str, bins: Path, work: Path) -> None:
     # The setup window: every file of the decoy's root file system, with
     # its change and modification times, before and after init --clone.
     vm.must("sync; " + SNAPSHOT.format(name="before"))
+    added = f" --with {spec['with']}" if spec.get("with") else ""
     vm.must(
-        f"cd / && {MNT}/nails-kexec init --clone",
+        f"cd / && {MNT}/nails-kexec init --clone{added}",
         1800,
         stdin=f"{HIDDEN_PASSWORD}\n{HIDDEN_PASSWORD}\n",
     )
@@ -1526,6 +1579,7 @@ def cell(name: str, bins: Path, work: Path) -> None:
 
     if spec.get("ending"):
         vm.on_line.append(at_ending)
+    store = vm.vars.read_bytes()
     started = len(vm.lines)
     vm.ssh(
         "nohup sh -c 'echo yes | systemd-run --scope --quiet "
@@ -1576,6 +1630,7 @@ def cell(name: str, bins: Path, work: Path) -> None:
         )
         + setup_verdict(moved)
         + session_verdict(session, opened[0] if opened else None)
+        + store_verdict(store, vm.vars.read_bytes())
         + (alarm_wrong(vm.lines[started:]) if spec.get("posture") else [])
         + (
             ending_wrong(vm.lines[started:], times.get("ready"), times.get("off"))

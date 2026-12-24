@@ -160,12 +160,7 @@ fn probe_cell(probe: &Probe, blocks: bool, cannot_tell: CannotTell) -> String {
 /// Markdown for the VM test column.
 fn e2e_cell(e2e: &E2e) -> String {
     match e2e {
-        E2e::Test(name) => format!("`{name}`"),
-        E2e::Tests(names) => names
-            .iter()
-            .map(|name| format!("`{name}`"))
-            .collect::<Vec<_>>()
-            .join(", "),
+        E2e::Kexec(name) => format!("`{name}`"),
         E2e::None(reason) => format!("none: {reason}"),
     }
 }
