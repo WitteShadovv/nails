@@ -262,6 +262,7 @@ same.
 
 | Identifier | When | What to do |
 |---|---|---|
+| `kernel-amd-graphics` | The volume's kernel is Linux 7.4 or newer, or its release names no version, on a computer with an AMD IOMMU and AMD graphics. | Install a kernel older than 7.4 in the volume's system; a volume that starts the decoy's running kernel needs the decoy on such a kernel. |
 | `kernel-header` | The kernel image is not the build its name says. | Reinstall the kernel. |
 | `kernel-hook` | The volume's copies of `nails-init` are not the one beside the program. | Run `init` again (NixOS), so the volume holds copies of this start program. |
 | `kernel-init` | The volume's system has no init to start. | Set the volume up again. |

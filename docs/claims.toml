@@ -587,6 +587,21 @@ proof = ["nails-kexec/src/iommu_tests.rs::amd_graphics_on_7_4_are_refused_with_t
 note = "The kernel's rule itself is read in its source and not run on an AMD computer; the tests run on a fake sysfs."
 
 [[claim]]
+id = "kx-kernel-amd-graphics"
+doc = "docs/kexec-preview.md"
+anchor = "`activate` refuses a volume whose kernel is Linux 7.4 or newer (`kernel-amd-graphics`)"
+kind = "rust-test"
+proof = ["nails-kexec/src/iommu_tests.rs::a_volume_s_kernel_of_7_4_or_newer_is_refused_on_amd_graphics", "nails-kexec/src/iommu_tests.rs::a_volume_s_kernel_older_than_7_4_is_accepted", "nails-kexec/src/iommu_tests.rs::a_volume_s_kernel_is_judged_only_where_the_rule_takes_graphics", "nails-kexec/src/entry_faults_tests.rs::every_faulted_step_comes_before_the_close"]
+note = "Tests on a fake sysfs; that the refusal comes before the close is held by the order test of the entry's body."
+
+[[claim]]
+id = "kx-kernel-amd-graphics-unread"
+doc = "docs/kexec-preview.md"
+anchor = "a release that names no version refuses too, as does whatever of the computer does not read"
+kind = "rust-test"
+proof = ["nails-kexec/src/iommu_tests.rs::a_volume_s_release_that_names_no_version_is_refused_on_amd_graphics", "nails-kexec/src/iommu_tests.rs::a_volume_s_kernel_is_refused_where_the_computer_does_not_read"]
+
+[[claim]]
 id = "kx-unit-service-refused"
 doc = "docs/kexec-preview.md"
 anchor = "`activate` refuses to run in a systemd service, which stops when its terminal closes or its shell ends"

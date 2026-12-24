@@ -193,6 +193,13 @@ const FAULTS: &[Row] = &[
         None,
     ),
     (
+        "iommu::check_volume(",
+        "the IOMMU units and the PCI functions",
+        "ENOTDIR, ENOENT",
+        "kernel-amd-graphics",
+        Some("a_volume_s_kernel_is_refused_where_the_iommu_units_do_not_read"),
+    ),
+    (
         "clock_for(&start, decoy_clock)?",
         "the decoy's clock file",
         "any refusal of the read",
@@ -582,6 +589,20 @@ fn iommu_units_that_do_not_read_refuse() {
     for sys in [file.path(), no_functions.path()] {
         let refusal = iommu::check(sys, sys).expect_err("refused");
         assert_eq!(refusal.id, "iommu-off", "{}", sys.display());
+    }
+}
+
+#[test]
+fn a_volume_s_kernel_is_refused_where_the_iommu_units_do_not_read() {
+    let file = tempfile::tempdir().expect("a directory");
+    std::fs::create_dir_all(file.path().join("class")).expect("mkdir");
+    std::fs::write(file.path().join("class/iommu"), "").expect("write");
+    let none = tempfile::tempdir().expect("a directory");
+    let no_functions = tempfile::tempdir().expect("a directory");
+    std::fs::create_dir_all(no_functions.path().join("class/iommu/ivhd0")).expect("mkdir");
+    for sys in [file.path(), none.path(), no_functions.path()] {
+        let refusal = iommu::check_volume(sys, "7.4.0").expect_err("refused");
+        assert_eq!(refusal.id, "kernel-amd-graphics", "{}", sys.display());
     }
 }
 

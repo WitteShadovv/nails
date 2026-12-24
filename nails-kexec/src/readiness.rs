@@ -235,6 +235,9 @@ pub fn remedy(id: &str) -> &'static str {
         | "kernel-modules" | "kernel-init" => {
             "install the kernel and its modules the text names into the volume's system"
         }
+        "kernel-amd-graphics" => {
+            "install a kernel older than 7.4 into the volume's system, as the text says"
+        }
         "kernel-hook" => "run `init` again so the volume holds copies of this start program",
         "module-missing" => {
             "install the distribution's extra kernel modules for that kernel (on Ubuntu \
@@ -346,6 +349,8 @@ fn volume_checks(
     let (k, start, view) = activate::pick(&root, locked, None, activate::running_kernel)?;
     activate::clone_lockdown(rustix::fd::AsFd::as_fd(&root), &k, &start, locked)?;
     report.ready("kernel", &format!("kernel {} with its init {start}", k.release.escape_debug()));
+    iommu::check_volume(&sys.root, &k.release)?;
+    report.ready("kernel-amd-graphics", "the volume's kernel leaves no graphics out of the IOMMU");
     activate::check_hook(rustix::fd::AsFd::as_fd(&root), init, kernel::hook_of(&start))?;
     report.ready("kernel-hook", "the volume's start program and power-off hook match");
     let clock = activate::clock_for(&start, activate::decoy_clock)?;

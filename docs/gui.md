@@ -378,6 +378,7 @@ detail. This is what the window tells you for each one:
 | `init-write` | Set up could not write to the volume. See the text. |
 | `iommu-off` | This system runs without a working IOMMU. Add intel_iommu=on (on AMD amd_iommu=force_isolation) to its kernel command line and turn on VT-d or the IOMMU in the firmware. With AMD graphics on Linux 7.4 or newer, start an older kernel instead, as the text says. |
 | `kept-check` | One or more checks of this system refused. Fix each one listed above, then check again. |
+| `kernel-amd-graphics` | The volume's kernel would leave this computer's AMD graphics out of the IOMMU. Install a kernel older than Linux 7.4 in the volume's system. See the text. |
 | `kernel-header` | The volume's kernel could not be read as a kernel. Reinstall it. |
 | `kernel-hook` | The volume's power-off hook is not the nails-init this entry boots. Set the volume up again. |
 | `kernel-init` | The volume's system has no init the entry can start. Set the volume up again. |
