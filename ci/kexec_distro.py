@@ -152,6 +152,7 @@ DISTROS: dict[str, dict[str, object]] = {
         # The decoy's access times around the clone and after the session.
         "atimes": True,
         "verbs": True,
+        "moved": True,
     },
     # The kept checks' refusals and warnings, the attach gate and verify on
     # one boot of the decoy (ci/kexec_decoy.py); no clone and no entry.
