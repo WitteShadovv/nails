@@ -882,6 +882,7 @@ fn store(backend: &str) -> crash_store::Facts {
         backend: Some(format!("{backend}\n")),
         console_size: None,
         efi_disable: None,
+        erst_open: false,
     }
 }
 

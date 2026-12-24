@@ -275,7 +275,7 @@ impl FenceKernel for RealKernel {
     }
 
     fn crash_store(&self) -> io::Result<crash_store::Facts> {
-        crash_store::read(Path::new(self.sys))
+        crash_store::read(Path::new(self.sys), Path::new(self.proc))
     }
 
     fn mute_crash_store(&self) -> io::Result<crash_store::Facts> {
@@ -284,7 +284,7 @@ impl FenceKernel for RealKernel {
             std::fs::create_dir_all(dir)?;
         }
         std::fs::write(&dropin, MODPROBE_TEXT)?;
-        crash_store::mute(Path::new(self.sys))
+        crash_store::mute(Path::new(self.sys), Path::new(self.proc))
     }
 
     fn dm_targets(&self, dev: DevNum) -> io::Result<Vec<String>> {

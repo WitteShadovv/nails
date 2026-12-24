@@ -14,6 +14,7 @@ fn muted(backend: &str) -> Facts {
         backend: Some(format!("{backend}\n")),
         console_size: None,
         efi_disable: None,
+        erst_open: false,
     }
 }
 
@@ -89,7 +90,7 @@ fn each_value_the_backend_parameter_reads_is_judged_from_sysfs() {
             ("module/pstore/parameters/kmsg_bytes", "0\n"),
             ("module/pstore/parameters/backend", backend),
         ]);
-        keeps(&mute(dir.path()).unwrap())
+        keeps(&mute(dir.path(), &dir.path().join("proc")).unwrap())
     };
     for off in ["(null)\n", "none\n", "\n", "", "efi_pstore\n"] {
         assert_eq!(judged(off), None, "{off:?}");
@@ -102,6 +103,63 @@ fn each_value_the_backend_parameter_reads_is_judged_from_sysfs() {
             "{name}"
         );
     }
+}
+
+#[test]
+fn an_erst_table_refuses_unless_the_kernel_booted_with_erst_disable() {
+    let judged = |backend: Option<&str>, cmdline: &str| {
+        let mut files = vec![
+            ("sys/firmware/acpi/tables/ERST", "ERST"),
+            ("proc/cmdline", cmdline),
+        ];
+        if let Some(backend) = backend {
+            files.push(("sys/module/pstore/parameters/kmsg_bytes", "0\n"));
+            files.push(("sys/module/pstore/parameters/backend", backend));
+        }
+        let dir = tree(&files);
+        let (sys, proc) = (dir.path().join("sys"), dir.path().join("proc"));
+        let facts = mute(&sys, &proc).unwrap();
+        assert_eq!(backend_keeps(&facts), keeps(&facts), "{facts:?}");
+        keeps(&facts)
+    };
+    let open = Some(Keeps::Backend("erst".into()));
+    let backends = [
+        None,
+        Some("(null)\n"),
+        Some("none\n"),
+        Some("\n"),
+        Some("efi_pstore\n"),
+    ];
+    for backend in backends {
+        for cmdline in [
+            "quiet pstore.backend=none\n",
+            "erst_disabled\n",
+            "noerst_disable\n",
+            "x=\"a erst_disable b\"\n",
+            "quiet -- erst_disable\n",
+            "",
+        ] {
+            assert_eq!(judged(backend, cmdline), open, "{backend:?} {cmdline:?}");
+        }
+        for cmdline in ["erst_disable\n", "x=\"a b\" erst_disable quiet\n"] {
+            assert_eq!(judged(backend, cmdline), None, "{backend:?} {cmdline:?}");
+        }
+    }
+}
+
+#[test]
+fn without_an_erst_table_the_command_line_is_not_asked() {
+    let dir = tree(&[("proc/cmdline", "quiet\n")]);
+    let facts = read(&dir.path().join("sys"), &dir.path().join("proc")).unwrap();
+    assert!(!facts.erst_open);
+}
+
+#[test]
+fn an_erst_table_without_a_readable_command_line_is_an_error() {
+    let dir = tree(&[("sys/firmware/acpi/tables/ERST", "ERST")]);
+    let (sys, proc) = (dir.path().join("sys"), dir.path().join("proc"));
+    assert!(read(&sys, &proc).is_err());
+    assert!(mute(&sys, &proc).is_err());
 }
 
 #[test]
@@ -154,8 +212,14 @@ fn tree(files: &[(&str, &str)]) -> tempfile::TempDir {
 #[test]
 fn the_facts_of_a_tree_without_pstore_are_none() {
     let dir = tree(&[]);
-    assert_eq!(read(dir.path()).unwrap(), Facts::default());
-    assert_eq!(mute(dir.path()).unwrap(), Facts::default());
+    assert_eq!(
+        read(dir.path(), &dir.path().join("proc")).unwrap(),
+        Facts::default()
+    );
+    assert_eq!(
+        mute(dir.path(), &dir.path().join("proc")).unwrap(),
+        Facts::default()
+    );
 }
 
 #[test]
@@ -169,8 +233,15 @@ fn the_facts_read_as_the_kernel_shows_them_and_reading_mutes_nothing() {
         console_size: Some("0\n".into()),
         ..Facts::default()
     };
-    assert_eq!(read(dir.path()).unwrap(), expected);
-    assert_eq!(read(dir.path()).unwrap(), expected, "read switched nothing");
+    assert_eq!(
+        read(dir.path(), &dir.path().join("proc")).unwrap(),
+        expected
+    );
+    assert_eq!(
+        read(dir.path(), &dir.path().join("proc")).unwrap(),
+        expected,
+        "read switched nothing"
+    );
 }
 
 #[test]
@@ -184,7 +255,10 @@ fn the_mute_switches_the_firmware_store_off_and_reads_the_switch_back() {
         console_size: Some("0\n".into()),
         ..Facts::default()
     };
-    assert_eq!(mute(dir.path()).unwrap(), expected);
+    assert_eq!(
+        mute(dir.path(), &dir.path().join("proc")).unwrap(),
+        expected
+    );
     assert_eq!(
         std::fs::read_to_string(
             dir.path()
@@ -201,8 +275,8 @@ fn a_fact_that_does_not_read_is_an_error_not_an_absent_store() {
     // A directory where the console size should be: there, but unreadable.
     let at = dir.path().join("module/ramoops/parameters/console_size");
     std::fs::create_dir_all(at).unwrap();
-    assert!(read(dir.path()).is_err());
-    assert!(mute(dir.path()).is_err());
+    assert!(read(dir.path(), &dir.path().join("proc")).is_err());
+    assert!(mute(dir.path(), &dir.path().join("proc")).is_err());
 }
 
 /// Make the file at `path` read-only, as the kernel shows a parameter it
@@ -219,7 +293,7 @@ fn a_read_only_switch_that_already_reads_y_is_muted_without_a_write() {
     let switch = "module/efi_pstore/parameters/pstore_disable";
     let dir = tree(&[(switch, "Y\n")]);
     read_only(&dir.path().join(switch));
-    let facts = mute(dir.path()).unwrap();
+    let facts = mute(dir.path(), &dir.path().join("proc")).unwrap();
     assert_eq!(facts.efi_disable.as_deref(), Some("Y\n"));
     assert_eq!(keeps(&facts), None);
 }
@@ -233,7 +307,7 @@ fn a_read_only_switch_that_reads_n_refuses() {
     let switch = "module/efi_pstore/parameters/pstore_disable";
     let dir = tree(&[(switch, "N\n")]);
     read_only(&dir.path().join(switch));
-    let err = mute(dir.path()).unwrap_err();
+    let err = mute(dir.path(), &dir.path().join("proc")).unwrap_err();
     assert_eq!(err.kind(), io::ErrorKind::PermissionDenied, "{err}");
     assert_eq!(
         std::fs::read_to_string(dir.path().join(switch)).unwrap(),
@@ -245,7 +319,7 @@ fn a_read_only_switch_that_reads_n_refuses() {
 fn a_writable_switch_that_reads_n_is_written() {
     let switch = "module/efi_pstore/parameters/pstore_disable";
     let dir = tree(&[(switch, "N\n")]);
-    let facts = mute(dir.path()).unwrap();
+    let facts = mute(dir.path(), &dir.path().join("proc")).unwrap();
     assert_eq!(facts.efi_disable.as_deref(), Some("Y"));
     assert_eq!(
         std::fs::read_to_string(dir.path().join(switch)).unwrap(),
@@ -262,7 +336,7 @@ fn a_store_whose_kmsg_bytes_already_read_0_is_not_mounted_again() {
         ("module/pstore/parameters/backend", "(null)\n"),
     ]);
     read_only(&dir.path().join("module/pstore/parameters/kmsg_bytes"));
-    let facts = mute(dir.path()).unwrap();
+    let facts = mute(dir.path(), &dir.path().join("proc")).unwrap();
     assert_eq!(facts.kmsg_bytes.as_deref(), Some("0\n"));
     assert_eq!(keeps(&facts), None);
 }
@@ -279,7 +353,7 @@ fn a_device_in_a_facts_place_is_an_error_not_read_to_its_end() {
         .join("module/efi_pstore/parameters/pstore_disable");
     std::fs::create_dir_all(switch.parent().unwrap()).unwrap();
     std::os::unix::fs::symlink(zero, &switch).unwrap();
-    let err = read(dir.path()).unwrap_err();
+    let err = read(dir.path(), &dir.path().join("proc")).unwrap_err();
     assert_eq!(err.kind(), io::ErrorKind::InvalidData, "{err}");
-    assert!(mute(dir.path()).is_err());
+    assert!(mute(dir.path(), &dir.path().join("proc")).is_err());
 }

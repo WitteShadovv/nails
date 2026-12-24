@@ -285,13 +285,14 @@ pub fn as_muted(store: crash_store::Facts, tainted: String) -> crashlog::Facts {
         backend: store.backend,
         console_size: store.console_size,
         efi_disable: store.efi_disable.map(|_| "Y".to_string()),
+        erst_open: store.erst_open,
         tainted,
     }
 }
 
 /// The crash stores and reporters, read and not changed.
 fn crashes(report: &mut Report) {
-    let facts = crash_store::read(Path::new("/sys"))
+    let facts = crash_store::read(Path::new("/sys"), Path::new("/proc"))
         .map_err(unreadable("the crash stores"))
         .and_then(|store| Ok(as_muted(store, activate::read("/proc/sys/kernel/tainted")?)));
     match facts.and_then(|facts| crashlog::judge(&facts)) {

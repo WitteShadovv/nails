@@ -30,8 +30,10 @@
 //! a dump, and a warm reboot keeps it, so it refuses. ACPI ERST keeps dumps
 //! only too, but the kernel also writes the record of a fatal machine check
 //! into it itself, with the time, past pstore (`apei_write_mce`), so it
-//! refuses; a kernel booted with `erst_disable` has none. Every other backend
-//! refuses: NAILS has not checked what they keep.
+//! refuses; a kernel booted with `erst_disable` has none. That write does not
+//! ask pstore which backend it has, so an ERST table without `erst_disable`
+//! refuses whatever the backend parameter reads, and without pstore too.
+//! Every other backend refuses: NAILS has not checked what they keep.
 //!
 //! The write fence ([`crate::whole_root::fence`]) and the kexec entry's
 //! decoy side read the stores through this module.
@@ -54,6 +56,9 @@ pub struct Facts {
     pub console_size: Option<String>,
     /// `efi_pstore`'s `pstore_disable`, `None` without the switch.
     pub efi_disable: Option<String>,
+    /// The firmware has an ACPI ERST table and the running kernel was not
+    /// booted with `erst_disable`.
+    pub erst_open: bool,
 }
 
 /// What could keep a crash report ([`keeps`], [`backend_keeps`]).
@@ -81,6 +86,9 @@ pub enum Keeps {
 ///   value, and none is called so;
 /// - otherwise the name of the registered or asked-for backend.
 pub fn backend_keeps(facts: &Facts) -> Option<Keeps> {
+    if facts.erst_open {
+        return Some(Keeps::Backend("erst".to_string()));
+    }
     match facts.backend.as_deref().map(str::trim)? {
         "(null)" | "none" | "" | "efi_pstore" => None,
         "ramoops" if facts.console_size.as_deref().map(str::trim) == Some("0") => None,
@@ -89,11 +97,15 @@ pub fn backend_keeps(facts: &Facts) -> Option<Keeps> {
     }
 }
 
-/// What could keep a crash report, from the facts [`mute`] read back:
-/// nothing without pstore; otherwise `kmsg_bytes` must read 0 and
+/// What could keep a crash report, from the facts [`mute`] read back: ERST
+/// where it is open; else nothing without pstore; otherwise `kmsg_bytes` must read 0 and
 /// `pstore_disable`, where it exists, `Y`, and then the backend decides
 /// ([`backend_keeps`]).
 pub fn keeps(facts: &Facts) -> Option<Keeps> {
+    // ERST is written past pstore: asked before anything of pstore's.
+    if facts.erst_open {
+        return backend_keeps(facts);
+    }
     facts.backend.as_ref()?;
     if facts.kmsg_bytes.as_deref().map(str::trim) != Some("0") {
         return Some(Keeps::Unmuted);
@@ -132,15 +144,48 @@ fn read_text(path: &Path) -> io::Result<Option<String>> {
     Ok(Some(text))
 }
 
-/// The facts as they are, below the sysfs at `sys` (`/sys`), muting
-/// nothing. A fact that is there but does not read is an error.
-pub fn read(sys: &Path) -> io::Result<Facts> {
+/// Whether the command line `cmdline` gives the kernel `erst_disable`: a
+/// word of its own, outside quotes and before `--`, after which the words
+/// are init's.
+fn erst_disabled(cmdline: &str) -> bool {
+    let mut quoted = false;
+    cmdline
+        .split(|c: char| {
+            quoted ^= c == '"';
+            !quoted && c.is_ascii_whitespace()
+        })
+        .take_while(|word| *word != "--")
+        .any(|word| word == "erst_disable")
+}
+
+/// [`Facts::erst_open`]. The command line is read only where there is a
+/// table, and one that is missing then is an error.
+// sysfs holds no automount points.
+#[allow(clippy::disallowed_methods)]
+fn erst_open(sys: &Path, proc: &Path) -> io::Result<bool> {
+    if !sys.join("firmware/acpi/tables/ERST").try_exists()? {
+        return Ok(false);
+    }
+    let cmdline = read_text(&proc.join("cmdline"))?.ok_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::NotFound,
+            "the kernel command line is missing",
+        )
+    })?;
+    Ok(!erst_disabled(&cmdline))
+}
+
+/// The facts as they are, below the sysfs at `sys` (`/sys`) and the procfs
+/// at `proc` (`/proc`), muting nothing. A fact that is there but does not
+/// read is an error.
+pub fn read(sys: &Path, proc: &Path) -> io::Result<Facts> {
     let params = sys.join("module/pstore/parameters");
     Ok(Facts {
         kmsg_bytes: read_text(&params.join("kmsg_bytes"))?,
         backend: read_text(&params.join("backend"))?,
         console_size: read_text(&sys.join("module/ramoops/parameters/console_size"))?,
         efi_disable: read_text(&sys.join("module/efi_pstore/parameters/pstore_disable"))?,
+        erst_open: erst_open(sys, proc)?,
     })
 }
 
@@ -149,7 +194,7 @@ pub fn read(sys: &Path) -> io::Result<Facts> {
 /// written; one that does not and takes no write is an error.
 // sysfs and efivarfs hold no automount points.
 #[allow(clippy::disallowed_methods)]
-pub fn mute(sys: &Path) -> io::Result<Facts> {
+pub fn mute(sys: &Path, proc: &Path) -> io::Result<Facts> {
     let params = sys.join("module/pstore/parameters");
     let kmsg_muted =
         read_text(&params.join("kmsg_bytes"))?.is_some_and(|value| value.trim() == "0");
@@ -176,7 +221,7 @@ pub fn mute(sys: &Path) -> io::Result<Facts> {
     if read_text(&efi)?.is_some_and(|value| value.trim() != "Y") {
         std::fs::write(&efi, "Y")?;
     }
-    read(sys)
+    read(sys, proc)
 }
 
 #[cfg(test)]
