@@ -434,7 +434,8 @@ file capabilities, sparse files and numeric owners, but no SELinux labels.
 These are copied:
 
 - `/usr` without `/usr/local`
-- `/etc` without `fstab` and `crypttab`
+- `/etc` without `fstab`, `crypttab`, `crypttab.initramfs`, `clonetab`, `veritytab` and
+  `integritytab`
 - `/boot` without `grub`, Fedora's `grub2` and `loader` (its boot entries) and `efi`
 - the merged-usr links
 - `/var/.updated`, systemd's stamp that `/var` matches `/usr`
@@ -1220,7 +1221,9 @@ without `--slice`) the login rule applies. Where logind is set to end a login's 
 when the login ends (`KillUserProcesses`, `KillOnlyUsers`, `KillExcludeUsers`),
 `activate` refuses in such a login. An empty `KillExcludeUsers=` protects root's login
 only before systemd 259.11, 260.7, 261.5 and 262.2, so with systemd 259 or newer
-`activate` refuses there too. Remove the empty line, or name `root` in it.
+`activate` refuses there too. Name `root` in it. Removing the
+empty line is enough only from those point releases on. Earlier releases of systemd 259
+to 262 give the same answer without the line.
 
 The interrupt key (`Ctrl-C`) stops `activate` at its next step. Before the
 final load that is a refusal, and from it on a power-off. The quit key (`Ctrl-\`)
@@ -1335,7 +1338,9 @@ and the session adds one:
   [another limit](#an-offline-update).
 - Before its confirmation, the next `activate` judges the kernel it would
   boot by that kernel's own newest entry, as described below.
-- `status` shows the last entry, and whether a kernel is loaded.
+- `status` shows the last entry and whether a kernel is loaded. In a session it shows the
+  network mode, if there is one. It also shows whether this session's own start is recorded
+  as finished, which it is once a user has logged in.
 
 A user has logged in when logind holds a session of the class `user` or `user-light`
 for a UID from 1000 to 60513 or above 65535 (a domain's users). The first range includes
@@ -1346,12 +1351,15 @@ service, root, and a domain user with a UID below 1000.
 When the kernel's newest entry did not arrive, `activate` says so. Without `--kernel` and
 outside lockdown it then offers once the newest other kernel that arrived (`[Y/n]`,
 Enter takes it), but only when that kernel can boot from the volume. A Nix profile boots
-its one kernel, and a removed kernel cannot boot, so there is no offer then. Otherwise
+its one kernel, and a removed kernel cannot boot, so there is no offer then. An
+`activate` that stopped after it had unmounted the volume leaves such an entry too, though
+nothing is wrong with its kernel. Answer `n` then. Otherwise
 `activate` says when the last entry did not arrive.
 
 On a key with no entry at all it announces a trial. It tells you to wait, because the
 computer turns off by itself within about ten minutes. Do not hold the power button
-before that. A kernel that hangs before the session starts never turns off by itself.
+before that. With an update waiting it gives the two hours of the
+[update](#an-offline-update) instead. A kernel that hangs before the session starts never turns off by itself.
 
 Every name of the journal is looked up inside the volume's root, so no link
 on the volume leads a read or a write elsewhere. Only a regular file is
@@ -1375,7 +1383,8 @@ to `system-update.target`. The tripwire reads that link once, when it starts:
   Then it starts the updated system.
 - An update that hangs, or needs more than two hours, is cut off by a
   power-off, which can leave the system half updated. The journal then says
-  `no-arrival`. The package managers take the link away before they install, so
+  `no-arrival`. The next `activate` says that the update was cut off and offers no
+  older kernel for it. The package managers take the link away before they install, so
   the next start is an ordinary one. Log in and repair the system with its
   package manager. When the link is still there, the next start tries the
   update again.
@@ -1738,6 +1747,12 @@ refuse. These cells run on NixOS only.
   As on Arch, each ends the session with `systemctl reboot -f`. `kexec-clone-f44-kexec`,
   `kexec-clone-f44-halt`, `kexec-clone-f45-kexec` and `kexec-clone-f45-halt` end it with
   `kexec -f` and `halt -f`. Each must end in a power-off.
+- In every clone test that enters, a person's account runs `sudo /nails status`
+  in the session with the password given to `init --clone`. The Debian tests,
+  `kexec-clone-u2404`, `kexec-clone-u2604`, `kexec-clone-arch-deactivate` and
+  `kexec-clone-f44-deactivate` end the session with `sudo /nails deactivate` from
+  that account. `kexec-clone-u2604-sb` uses `sudo /nails emergency`. The two tests
+  of the quick endings end it by those.
 - `kexec-clone-d13-posture` is the Debian cell with power-profiles-daemon and
   UPower on the decoy. In the session it checks the posture. The vendor and
   firmware-setting daemons are masked, the restorers' state directories are on

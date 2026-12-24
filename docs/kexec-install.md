@@ -587,7 +587,8 @@ What is in the copy:
   Containers and images of Docker or Podman, virtual machines of libvirt,
   databases, mail and the users' crontabs are not in the copy. A service that
   needs its files there may not start until you set it up again in a session.
-- `/etc` is copied without `fstab` and `crypttab`. The copy has the decoy's host name,
+- `/etc` is copied without the files that name the decoy's drives. These are `fstab`,
+  `crypttab`, `crypttab.initramfs`, `clonetab`, `veritytab` and `integritytab`. The copy has the decoy's host name,
   network settings and SSH host keys.
 - On GNOME and KDE Plasma the copy shows a locked dark teal pattern on the
   desktop and the lock screen, so you can tell it from the decoy at a glance.

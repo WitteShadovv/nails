@@ -46,7 +46,7 @@ afterwards.
 | fapolicyd | `fapolicyd` | It sees and may log every file you open. |
 | A program that watches the volume's files | `watch-mark` | It may note their names on the decoy. |
 | A saved disk passphrase in a GNOME keyring or KWallet | `secret-store` | Whoever unlocks the decoy could read it. |
-| A line in `/etc/fstab` or `/etc/crypttab` that opens or mounts the volume. Also one in `/etc/clonetab`, `/etc/veritytab` or `/etc/integritytab` that names it, or any line that cannot be read plainly. | `backend-entries` | The decoy's own configuration would name the volume. |
+| A line in `/etc/fstab`, `/etc/crypttab` or `/etc/crypttab.initramfs` that opens or mounts the volume. Also one in `/etc/clonetab`, `/etc/veritytab` or `/etc/integritytab` that names it, or any line that cannot be read plainly. | `backend-entries` | The decoy's own configuration would name the volume. |
 | On NixOS, an `/etc/nixos` that names the volume or NAILS | `suspicious-nails-reference` | The same. |
 | The volume on a disk the decoy boots from, in a partition typed as swap, `/home`, `/srv`, `/var` or `/var/tmp` | `backend-partition-type` | systemd can mount or use it at the decoy's next boot. |
 | The volume mounted a second time | `hidden-volume` | The decoy's desktop and indexers can read it there. |
@@ -186,7 +186,7 @@ the copy, systemd-oomd and systemd-ssh-issue may not send to the journal's
 socket where their domains enforce. Their log lines are lost there.
 
 Tested by `kexec-clone-f44` and `kexec-clone-f45`, each with SELinux enforcing,
-and by their `-kexec` and `-halt` variants.
+by their `-kexec` and `-halt` variants and by `kexec-clone-f44-deactivate`.
 
 ### Arch
 
@@ -194,8 +194,8 @@ Do not upgrade the kernel between the restart and the clone. The clone boots
 with `lockdown=integrity`. Because of that, modules from outside the kernel's
 package (DKMS, `nvidia-open`) do not load in the session.
 
-Tested by `kexec-clone-arch`, `kexec-clone-arch-kexec` and
-`kexec-clone-arch-halt`.
+Tested by `kexec-clone-arch`, `kexec-clone-arch-kexec`,
+`kexec-clone-arch-halt` and `kexec-clone-arch-deactivate`.
 
 ## Background on single rules
 
@@ -376,6 +376,9 @@ Never list the volume in the decoy's `/etc/crypttab` or `/etc/fstab`, not even
 with `noauto`. The entry refuses while such a line is there
 (`backend-entries`). Remove it long before you use the volume again because
 backups and snapshots of the file keep it.
+
+The same rules apply to `/etc/crypttab.initramfs`. On Arch the `sd-encrypt` hook
+of mkinitcpio copies that file into the initramfs as its crypttab.
 
 The same goes for `/etc/clonetab`, `/etc/veritytab` and `/etc/integritytab`.
 systemd 262 and newer copy one device over another at boot for a line of
