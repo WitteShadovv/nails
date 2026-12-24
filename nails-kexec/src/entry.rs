@@ -10,6 +10,7 @@ use crate::finish::Ended;
 use crate::media::{self, Places};
 use crate::power::{self, Real};
 use crate::{Refusal, checks, endings, volume};
+use nails_api::kexec_session;
 use nails_enter::{guard::End, load, memfd};
 use nails_sys::tools;
 use std::ffi::OsString;
@@ -64,22 +65,12 @@ pub fn run(arg0: &OsString, rest: &[OsString], core_dumps: Option<std::io::Error
             End::PowerOff => Err(Refusal::new("guard", "the power-off did not happen")),
         },
         Verb::Status => root().and_then(|()| {
-            // Inside a session first: the rest reads the volume from the decoy.
             let systemctl = tools::find(None, "systemctl");
             let active = |unit: &str| unit_active(systemctl.as_deref(), unit);
             let rows = crate::network::running_status(Path::new("/"), active)?;
             rows.iter().for_each(|line| say(line));
-            let origin = std::fs::canonicalize(memfd::SELF_EXE).map_err(|e| {
-                Refusal::new("copy", format!("cannot read this program's file: {e}"))
-            })?;
-            let volume = volume::of_program(&origin)?;
-            let root = nails_enter::kernel::open_root(&volume.root)
-                .map_err(|e| Refusal::new("unreadable", format!("cannot open the volume: {e}")))?;
-            let loaded = load::loaded(Path::new(load::KEXEC_LOADED)).map_err(|e| {
-                Refusal::new("unreadable", format!("cannot read {}: {e}", load::KEXEC_LOADED))
-            })?;
-            let lines = crate::report::status(rustix::fd::AsFd::as_fd(&root), loaded)?;
-            lines.iter().for_each(|line| say(line));
+            let session = in_session().then(|| Path::new("/"));
+            status(session, status_on_decoy)?.iter().for_each(|line| say(line));
             Ok(())
         }),
         Verb::Media => root().and_then(|()| {
@@ -162,6 +153,43 @@ fn first_refusal(
         Verb::Activate { .. } | Verb::Check { .. } | Verb::Init { .. } | Verb::Clone { .. }
     );
     if asks { recorded().err().unwrap_or(dumps) } else { dumps }
+}
+
+/// Whether this system is a hidden session, by the reading the window and its
+/// helper make too: `/` is the volume as nails-init mounts it.
+fn in_session() -> bool {
+    std::fs::read("/proc/self/mountinfo").is_ok_and(|mountinfo| {
+        kexec_session::is_session(&mountinfo, &|major, minor| {
+            std::fs::read_to_string(kexec_session::dm_name_path(major, minor)).ok()
+        })
+    })
+}
+
+/// What `status` says after the network rows: of the volume mounted at
+/// `session` when this system is a session, else what `on_decoy` says.
+fn status(
+    session: Option<&Path>,
+    on_decoy: impl FnOnce() -> Result<Vec<String>, Refusal>,
+) -> Result<Vec<String>, Refusal> {
+    let Some(top) = session else { return on_decoy() };
+    crate::report::session(rustix::fd::AsFd::as_fd(&open_volume(top)?))
+}
+
+/// What `status` says on the decoy, of the volume that holds this program.
+fn status_on_decoy() -> Result<Vec<String>, Refusal> {
+    let origin = std::fs::canonicalize(memfd::SELF_EXE)
+        .map_err(|e| Refusal::new("copy", format!("cannot read this program's file: {e}")))?;
+    let root = open_volume(&volume::of_program(&origin)?.root)?;
+    let loaded = load::loaded(Path::new(load::KEXEC_LOADED)).map_err(|e| {
+        Refusal::new("unreadable", format!("cannot read {}: {e}", load::KEXEC_LOADED))
+    })?;
+    crate::report::status(rustix::fd::AsFd::as_fd(&root), loaded)
+}
+
+/// The volume mounted at `top`, open.
+fn open_volume(top: &Path) -> Result<rustix::fd::OwnedFd, Refusal> {
+    nails_enter::kernel::open_root(top)
+        .map_err(|e| Refusal::new("unreadable", format!("cannot open the volume: {e}")))
 }
 
 /// Whether `systemctl` says `unit` is active; without it, not.

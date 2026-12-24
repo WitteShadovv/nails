@@ -27,6 +27,7 @@ path = "src/lib.rs"
 # only to ignore a signal, which neither rustix nor signal-hook offers.
 [dependencies]
 libc = "0.2"
+nails-api = { path = "../nails-api" }
 nails-core = { path = "../nails-core" }
 nails-enter = { path = "../nails-enter" }
 nails-fence = { path = "../nails-fence" }

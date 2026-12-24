@@ -1078,7 +1078,9 @@ and the session adds one:
   trial: wait, the computer turns off by itself within about ten minutes; do
   not hold the power button before that. A kernel that hangs before the
   session starts never turns off by itself.
-- `status` shows the last entry, and whether a kernel is loaded.
+- `status` shows the last entry, and whether a kernel is loaded. In a session
+  it shows the network mode, if there is one, and whether this session's own
+  start is recorded as finished, which it is once a user has logged in.
 
 Every name of the journal is looked up inside the volume's root, so no link
 on the volume leads a read or a write elsewhere, and only a regular file is

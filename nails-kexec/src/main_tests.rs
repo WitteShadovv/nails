@@ -42,6 +42,18 @@ fn activate_and_check_fail_without_root() {
     assert_eq!(code(check(None)), code(ExitCode::FAILURE));
 }
 
+/// In a session the program lies on `/`, which the lookup of the decoy's
+/// volume refuses: `status` must not get there, and must on the decoy.
+#[test]
+fn status_in_a_session_never_looks_for_the_decoys_volume() {
+    let top = tempfile::tempdir().expect("a directory");
+    let refused = || Err(Refusal::new("volume-mount", "looked for the decoy's volume"));
+    let lines = status(Some(top.path()), refused).expect("a session's status");
+    assert_eq!(lines, ["This session's start is not recorded as finished yet."]);
+    assert_eq!(status(None, refused).expect_err("the decoy's lookup").id, "volume-mount");
+    assert!(!in_session(), "the system the tests run on is no session");
+}
+
 #[test]
 fn a_unit_is_active_only_where_systemctl_says_so() {
     let dir = tempfile::tempdir().expect("a directory");

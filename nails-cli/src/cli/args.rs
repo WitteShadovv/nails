@@ -180,7 +180,7 @@ EXAMPLES:
     #[command(after_long_help = "\
 EXAMPLES:
   sudo /mnt/data/nails status         On the decoy: how the last entry ended
-  sudo /nails status                  In the hidden session: its network mode")]
+  sudo /nails status                  In the hidden session: its start, its network mode")]
     Status,
     /// Install the hidden system onto the volume
     #[command(after_long_help = INIT_HELP)]

@@ -22,7 +22,7 @@
 //! what the last entry did and, after one that did not arrive, which
 //! kernel arrived last; when that is not the kernel it would boot and no
 //! `--kernel` was given, it offers that kernel once. `status` shows the
-//! last entry.
+//! last entry, and in a session its own.
 //!
 //! Every name is looked up through the volume's root with `RESOLVE_IN_ROOT`,
 //! so no link on the volume leads a read or the write onto another disk.
@@ -234,6 +234,18 @@ pub fn status(text: &str, loaded: bool) -> Vec<String> {
         "No kernel is loaded."
     };
     vec![entry, kernel.to_string()]
+}
+
+/// What `status` says in a session of its own start, the newest entry in
+/// `text`. The session writes `arrived` only once a user has logged in, so
+/// until then the entry reads as one that did not finish, which is not so.
+pub fn about_this_start(text: &str) -> String {
+    match last(text) {
+        Last::Arrived(rest) => format!("This session's start finished ({}).", rest.escape_debug()),
+        Last::None | Last::NoArrival | Last::Unknown => {
+            "This session's start is not recorded as finished yet.".to_string()
+        }
+    }
 }
 
 /// Open `path` below the directory `root` as if `root` were `/`, so a link

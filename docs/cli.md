@@ -175,7 +175,7 @@ Show the last entry and whether a kernel is loaded
 
 EXAMPLES:
   sudo /mnt/data/nails status         On the decoy: how the last entry ended
-  sudo /nails status                  In the hidden session: its network mode
+  sudo /nails status                  In the hidden session: its start, its network mode
 
 
 
