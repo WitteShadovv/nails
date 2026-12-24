@@ -182,6 +182,8 @@ fn decoy_facts(env: &RuntimeEnv, operator_uid: u32, runtime: &Path) -> DecoyFact
         desktop = desktop.or(shell.desktop);
         session_type = session_type.or(shell.session_type);
     }
+    let sessions = Path::new(super::invoker::SESSIONS);
+    let session_type = super::invoker::live_type(sessions, operator_uid).or(session_type);
     let profile = nails_core::platform::detect(&RealFilesystem).ok();
     DecoyFacts {
         persistence: DecoyPersistenceCheck::persistence(&RealFilesystem),

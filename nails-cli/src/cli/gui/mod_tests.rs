@@ -323,6 +323,16 @@ fn the_window_never_runs_as_root() {
     assert_eq!(refuse_root(operator, Path::new(ENGINE)).unwrap().uid, 1000);
 }
 
+#[test]
+fn an_operator_in_the_windows_group_is_refused() {
+    let of = |gid| TargetUser::for_test(1000, gid, "operator", "/home/operator", "/bin/sh");
+    let refused = refuse_window_group(of(WINDOW_GID)).unwrap_err();
+    assert_eq!(refused.status, ExitStatus::Config);
+    assert_eq!(refused.body.code, "operator_group");
+    assert!(refused.body.message.contains("of operator is 65534"));
+    assert_eq!(refuse_window_group(of(100)).unwrap().gid, 100);
+}
+
 /// `init` moves the engine to `usr/local/sbin` of the volume and leaves a link
 /// at its top, where the window's folder stays.
 #[test]

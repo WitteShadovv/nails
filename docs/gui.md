@@ -29,10 +29,11 @@ starts the window, which holds the root helper's pipe, and refuses with
 `gui/bin/session` and `gui/libexec/session`, but not read them (mode 0711, as
 the archive has them): the kernel then lets no other program of yours attach to
 the window from the moment it starts, so none can take the root helper's pipe
-from it. The window also runs in the group `nogroup`, which none of your
-programs is in, so the kernel refuses them as well while the window ends, when
-some kernels forget the first rule (CVE-2026-46333). The launcher refuses readable ones and names the `chmod`, and it
-refuses where `fs.suid_dumpable` is 1, which undoes this.
+from it. The window also runs in the group 65534 (`nogroup` on Debian and NixOS,
+`nobody` on Fedora and Arch), which none of your programs is in, so the
+kernel refuses them as well while the window ends, when some kernels forget the
+first rule (CVE-2026-46333). The launcher refuses readable ones and names the
+`chmod`, and it refuses where `fs.suid_dumpable` is 1, which undoes this.
 
 `nails` and the window come from one release: at the start they compare
 versions, and a window of another release is refused. Built from source, `nix
@@ -80,11 +81,14 @@ text fields.
 
 ## Opening the window
 
-Type `sudo <root>/nails gui` in a terminal. `<root>` is the folder that holds `nails`, for
-example `/mnt/data`. The launcher does this:
+Type `sudo <root>/nails gui` in a terminal, where `<root>` is the folder that
+holds `nails` (for example `/mnt/data`). On the decoy, turn the shell's
+history off first ([how](operator-guide.md#history-off-on-the-decoy)): the line
+names the volume. The launcher:
 
 1. finds your own account (`PKEXEC_UID`, then `SUDO_UID`) and refuses to run
-   the window as root;
+   the window as root, or for an account whose main group is the window's
+   (65534);
 2. decides whether the window may open here (see below);
 3. makes the window a folder of its own in your runtime folder in RAM, for its
    home and every XDG folder;
@@ -178,10 +182,15 @@ What the trace test does not cover, and what follows from how the window runs:
   monitoring agent) then records the window as `session` and its helper with the
   path of `nails`, as it would record any `nails` command. Turn such a recorder
   off before you open the window.
-- Nothing is walked after the desktop session ends: what the desktop writes
-  only at logout is not compared. On the distributions other than NixOS the
-  files are searched, after the logout, for the text the test typed, and for
-  nothing else.
+- At the end the test logs out with the window open and searches what the desktop
+  wrote then for the window's name and for the path of `nails`; on the
+  distributions other than NixOS also for the text the test typed. Other changes
+  at a logout are not compared.
+- Plasma before 6.8 saves the name of every program with an open window at a
+  logout, restart or power-off, to start it again at the next login. Beside a
+  decoy's Plasma the window therefore carries Konsole's name (`org.kde.konsole`),
+  and the taskbar shows it as one. If no Konsole was open, the next login opens
+  one.
 - Both controls are the desktop at rest around a `sudo` command, so whatever
   the desktop also does by itself in a control is not counted as the window's.
 - The page the test types into has no text field. That the window has no

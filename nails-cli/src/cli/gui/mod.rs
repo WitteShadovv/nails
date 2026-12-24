@@ -256,7 +256,26 @@ fn failed_at_start(
 fn operator(env: &RuntimeEnv, engine: &Path) -> Result<TargetUser, Refusal> {
     let operator = TargetUser::resolve_with(env)
         .map_err(|error| Refusal::new(ExitStatus::Config, "no_operator", error.to_string()))?;
-    refuse_root(operator, engine)
+    refuse_window_group(refuse_root(operator, engine)?)
+}
+
+/// `operator`, unless their account is in the window's group: the group
+/// keeps the operator's other programs from the window, and theirs would all
+/// be in it.
+fn refuse_window_group(operator: TargetUser) -> Result<TargetUser, Refusal> {
+    if operator.gid == WINDOW_GID {
+        return Err(Refusal::new(
+            ExitStatus::Config,
+            "operator_group",
+            format!(
+                "The window does not open: the main group of {} is {WINDOW_GID}, the group the \
+                 window runs in to keep your other programs from it. Give the account a main \
+                 group of its own (usermod -g) and log in again.",
+                operator.name
+            ),
+        ));
+    }
+    Ok(operator)
 }
 
 /// `operator`, unless it is root: the window runs as the account that asked
