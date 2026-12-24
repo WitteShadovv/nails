@@ -40,7 +40,7 @@ pub(super) struct Admitted {
     pub(super) distribution: &'static str,
     /// The whole os-release `VERSION_ID` (`13`, `44`, `26.11`).
     pub(super) release: &'static str,
-    /// The GitHub Actions run whose trace test passed there.
+    /// The GitHub Actions run in which all of its trace test's cells passed.
     pub(super) run: &'static str,
 }
 

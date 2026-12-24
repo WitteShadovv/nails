@@ -163,6 +163,16 @@ saves the name of every program with an open window, to start it again at the
 next login. So on Plasma the window carries Konsole's name (`org.kde.konsole`),
 in the taskbar too. If no Konsole was open, the next login opens one.
 
+Plasma looks that name up when the window opens. This reads Konsole's entry in
+the list of programs and its entry in the list of shortcuts. On Fedora these are
+`/usr/share/applications/org.kde.konsole.desktop` and
+`/usr/share/kglobalaccel/org.kde.konsole.desktop`. Their access times on the
+decoy can then show that a Konsole window was opened. A real Konsole would have
+dated many more files, about 800 on Fedora 44, because it also starts a shell. It
+would have added a line to `/var/log/wtmp` there too. Someone who looks closely
+can tell the two apart. A decoy whose disk is mounted `noatime` records none of
+these reads.
+
 ### The trace test
 
 The trace test looks for what the window leaves on the decoy. It runs on a
@@ -171,7 +181,9 @@ and NixOS with the desktop's module and what the installer adds. It opens the
 window, types into it and closes it. Before and after, it does the same with an
 ordinary command and an ordinary window. Every file read or changed, every
 journal line and every bus call that only the window causes has to be explained.
-At the end the test logs out with the window open.
+At the end the test logs out with the window open. On Plasma it also compares the
+window with a real Konsole. The window may date no file that Konsole leaves
+alone.
 
 These things are outside the test:
 
@@ -181,8 +193,8 @@ These things are outside the test:
   monitoring agent. They record the window as `session` and its helper with the
   path of `nails`, as they would any `nails` command. Turn them off before you
   open the window.
-- **Timers and cron jobs.** They are off on Debian and Fedora while the test
-  runs. On your desktop one can run while the window is open.
+- **Timers and cron jobs.** They are off while the test runs. On your desktop one
+  can run while the window is open.
 - **The other pages.** The test stays on the page the window opens with. What an
   action leaves is what its command leaves, and the entry has tests of its own.
 - **The clipboard.** That the window has none on the decoy is held by unit tests.
