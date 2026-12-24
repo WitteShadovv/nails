@@ -1,0 +1,209 @@
+"""The access times of the decoy's files around ``check`` and ``activate``.
+
+A read stamps a file's access time under ``relatime``, the default, only when
+the stamp is older than the file's last change or more than a day old. A test
+decoy is minutes old, so no read of its shows there: this module first sets
+every access time of the decoy's root three days back, links and directories
+too, and then compares every one of them around a command.
+
+The comparison must not stamp anything itself, and what it cannot avoid must
+not hide a read of the command it watches. So a process holds a mount
+namespace in which every disk mount is ``noatime`` (:data:`HOLD`), and every
+tool of the test runs from there; only the watched command goes back to the
+decoy's own namespace (:func:`watched`). What a control command stamps the
+same way (``nsenter``, the loader) is the harness's own and is taken off.
+
+Any other program of the decoy can read a file at the same moment. A path
+counts only when it was stamped in every one of :data:`TRIES` runs, each after
+the access times were set back again: what the command reads, it reads every
+time.
+"""
+
+from __future__ import annotations
+
+import shlex
+from collections.abc import Callable
+from typing import Any
+
+#: How often a command that stamped something runs, to tell its own reads from
+#: those of another program.
+TRIES = 3
+#: The most paths a failure names.
+SHOWN = 40
+#: Where the noatime namespace shows the root without what is mounted on it,
+#: the file of the pid that holds the namespace, and the two listings.
+ROOT = "/run/kexec-atimes/root"
+PID = "/run/kexec-atimes/pid"
+BEFORE = "/run/kexec-atimes/before"
+AFTER = "/run/kexec-atimes/after"
+#: The file the control reads: a scan that does not show it sees nothing.
+PROBE = "/etc/kexec-atimes-probe"
+#: The account the plants belong to, which root does not own the files of.
+HOME = "/home/kexec-atimes"
+#: Files the entry reads on a decoy that has them, each with its text: the
+#: settings of every directory it looks in, and a user's own keyring.
+PLANTS = {
+    PROBE: "probe",
+    "/etc/crypttab": "# no device",
+    "/etc/default/kexec": "# no setting",
+    "/etc/lvm/archive/other_00000-1.vg": "# no volume",
+    "/etc/modprobe.d/kexec-atimes.conf": "# no setting",
+    "/usr/lib/modprobe.d/kexec-atimes.conf": "# no setting",
+    "/etc/systemd/system.conf.d/kexec-atimes.conf": "[Manager]",
+    "/usr/lib/systemd/system.conf.d/kexec-atimes.conf": "[Manager]",
+    f"{HOME}/.local/share/keyrings/login.keyring": "[keyring]",
+    f"{HOME}/.bashrc": "# no setting",
+    "/etc/nixos/configuration.nix": "{ }",
+    "/etc/nixos/hosts/one.nix": "{ }",
+    f"{HOME}/nixos/two.nix": "{ }",
+    "/var/lib/udisks2/other": "# no disk",
+}
+#: Links in ``/etc/nixos`` and where each leads: a directory elsewhere, a file
+#: beside it, a dangling one, and what a build leaves there, a link to a whole
+#: system in the store. A lookup dates a link, and a listing its directory.
+LINKS = {
+    "/etc/nixos/mine": f"{HOME}/nixos",
+    "/etc/nixos/flake.nix": "hosts/one.nix",
+    "/etc/nixos/gone.nix": "nowhere",
+    "/etc/nixos/result": "$(readlink -f /run/current-system)",
+}
+#: What the decoy itself holds that the entry reads, a link on NixOS, and the
+#: directories it lists.
+OWN = (
+    *LINKS,
+    "/etc/nixos",
+    "/etc/nixos/hosts",
+    "/etc/lvm/archive",
+    "/etc/modprobe.d",
+    "/var/lib/udisks2",
+    "/etc/passwd",
+    "/etc/os-release",
+    "/etc/systemd/system.conf",
+)
+
+
+class AtimeError(Exception):
+    """The scan could not be made."""
+
+
+def plant() -> list[str]:
+    """The commands that write :data:`PLANTS` and the account."""
+    commands = [
+        f"mkdir -p $(dirname {path}) && printf '%s\\n' {shlex.quote(text)} > {path}"
+        for path, text in PLANTS.items()
+    ]
+    commands += [f"ln -sfn {to} {link}" for link, to in LINKS.items()]
+    return [
+        *commands,
+        f"chown -R 1000:100 {HOME}",
+        f"echo 'atimes:x:1000:100::{HOME}:/run/current-system/sw/bin/bash' "
+        ">> /etc/passwd",
+    ]
+
+
+#: Makes the namespace and stays in it. ``unshare`` makes its mounts private.
+HOLD = (
+    f"mkdir -p {ROOT}; "
+    "for at in $(findmnt -rno TARGET -t ext4); do "
+    'mount -o remount,bind,noatime "$at" || exit 1; done; '
+    f"mount --bind / {ROOT} || exit 1; "
+    f"echo $$ > {PID}.part && mv {PID}.part {PID}; exec sleep infinity"
+)
+
+
+def quiet(command: str) -> str:
+    """``command`` as a shell runs it in the ``noatime`` namespace."""
+    return f"nsenter -t $(< {PID}) -m sh -c {shlex.quote(command)}"
+
+
+def watched(command: str) -> str:
+    """``command`` in a scope of its own and in the decoy's own namespace,
+    started by tools that run in the ``noatime`` one."""
+    return quiet(f"systemd-run --scope --quiet nsenter -t 1 -m {command}")
+
+
+def listing(to: str) -> str:
+    """List every file of the root with its access time into ``to``."""
+    return f"find {ROOT} -xdev -printf '%A@ /%P\\n' > {to}"
+
+
+#: Set every access time three days back, but those of immutable files, which
+#: keep theirs, and list them all.
+AGE = (
+    f"find {ROOT} -xdev -print0 | xargs -0 touch -h -a -d @$(($(date +%s) - 259200)) "
+    f"2>/dev/null; {listing(BEFORE)}"
+)
+#: The paths of :data:`BEFORE` whose access time is another one now.
+CHANGED = (
+    f"{listing(AFTER)}; "
+    "awk '{ at = $1; sub(/^[^ ]* /, \"\") } NR == FNR { was[$0] = at; next } "
+    f"($0 in was) && was[$0] != at' {BEFORE} {AFTER}"
+)
+
+
+def stamped(machine: Any, run: Callable[[], None]) -> set[str]:
+    """The paths of the decoy's root ``run`` gives another access time."""
+    machine.succeed(quiet(AGE), timeout=600)
+    run()
+    return set(machine.succeed(quiet(CHANGED), timeout=600).splitlines())
+
+
+def judge_control(control: set[str]) -> list[str]:
+    """What is wrong with the paths the control stamped: the probe it read
+    must be there, and no other file the entry reads may be, since the
+    comparison takes them off."""
+    failures = []
+    if PROBE not in control:
+        failures.append(f"the access-time scan does not show the read of {PROBE}")
+    hidden = sorted(control & ({*PLANTS, *OWN} - {PROBE}))
+    if hidden:
+        failures.append(f"the access-time control stamped {', '.join(hidden)}")
+    return failures
+
+
+def judge(name: str, runs: list[set[str]], control: set[str]) -> list[str]:
+    """The failure of the command ``name``, whose ``runs`` stamped these
+    paths: every path each of them stamped and the control did not."""
+    own = sorted(set.intersection(*runs) - control) if runs else []
+    if not own:
+        return []
+    more = f" and {len(own) - SHOWN} more" if len(own) > SHOWN else ""
+    paths = ", ".join(own[:SHOWN])
+    return [f"{name} changed {len(own)} access times: {paths}{more}"]
+
+
+def scan(
+    machine: Any,
+    detached: Callable[[Any, str, str], None],
+    commands: dict[str, tuple[str, str]],
+) -> list[str]:
+    """Run each of ``commands`` (its command and the words it must print) on
+    the aged decoy and return the failures. ``detached`` starts a unit."""
+    options = machine.succeed("findmnt -no OPTIONS /").strip().split(",")
+    if "relatime" not in options:
+        raise AtimeError(f"the decoy's root is not relatime: {options}")
+    machine.succeed(*plant())
+    detached(machine, "kexec-atimes", f"exec unshare -m sh -c {shlex.quote(HOLD)}")
+    machine.wait_until_succeeds(f"test -s {PID}", timeout=60)
+
+    def control_run() -> None:
+        machine.succeed(watched("true"), f"read -r _ < {PROBE}")
+
+    control = stamped(machine, control_run)
+    machine.log(f"kexec atimes: the control stamped {sorted(control)}")
+    failures = judge_control(control)
+    for name, (command, words) in commands.items():
+        said: list[str] = []
+
+        def run(command: str = command, said: list[str] = said) -> None:
+            said.append(machine.execute(f"{command} 2>&1", timeout=300)[1])
+
+        runs: list[set[str]] = []
+        while len(runs) < TRIES and (not runs or set.intersection(*runs) - control):
+            runs.append(stamped(machine, run))
+        machine.log(f"kexec atimes: {name} said: {said[0].strip()}")
+        for out in said:
+            if words not in out:
+                failures.append(f"{name} did not say {words!r}: {out.strip()[-400:]}")
+        failures += judge(name, runs, control)
+    return failures
