@@ -49,7 +49,7 @@ class TableTest(unittest.TestCase):
                 " iommu.strict=1 pci_stub.ids=10de:ffffffff"
                 " module_blacklist=nvidia,nvidia_drm,"
                 "nvidia_modeset,nvidia_uvm,nouveau,nova_core,nova_drm,"
-                "firmware_attributes_class,"
+                "pvpanic_mmio,pvpanic_pci,firmware_attributes_class,"
                 "gsmi,nvme,vmd console=ttyS0"
             )
         )
