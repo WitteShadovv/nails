@@ -67,7 +67,7 @@ use nails_fence::sysfs::DevNum;
 use nails_sys::decoy;
 use nails_sys::mountinfo::{self, MountEntry};
 use nails_sys::noatime::with_noatime;
-use nails_sys::tools::{self, TOOL_BUDGET};
+use nails_sys::tools;
 use rustix::fs::{Mode, OFlags, ResolveFlags};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::ffi::OsStr;
