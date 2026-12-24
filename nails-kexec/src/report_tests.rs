@@ -29,6 +29,18 @@ fn the_notices_name_the_reaching_services_and_a_first_entry() {
     assert!(lines[0].contains("2 line(s)"), "{lines:?}");
 }
 
+/// The update's note gives two hours, so the trial's ten minutes are not said.
+#[test]
+fn a_first_entry_with_an_update_waiting_names_one_limit() {
+    let dir = volume();
+    std::fs::write(dir.path().join(".autorelabel"), "").unwrap();
+    let root = File::open(dir.path()).unwrap();
+    let lines = notices(root.as_fd(), "", 0, &key(), false).unwrap();
+    assert_eq!(lines[0], journal::TRIAL_UPDATE);
+    assert!(journal::TRIAL.starts_with(journal::TRIAL_UPDATE));
+    assert!(lines.iter().all(|line| !line.contains("minutes")), "{lines:?}");
+}
+
 #[test]
 fn status_names_the_entry_the_kernel_and_the_reaching_services() {
     let dir = volume();

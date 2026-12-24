@@ -5,7 +5,7 @@
 //! entry journal's last entry and the services that may reach other
 //! machines, all read through the volume's root.
 
-use crate::{Refusal, journal, platform};
+use crate::{Refusal, journal, platform, waiting};
 use rustix::fd::BorrowedFd;
 
 fn unreadable(what: &str) -> impl Fn(std::io::Error) -> Refusal + '_ {
@@ -28,7 +28,9 @@ pub fn notices(
         lines.extend(journal::about_last(past));
     }
     if !journal::seen(past, key) {
-        lines.push(journal::TRIAL.to_string());
+        // An update has its own note, with another limit.
+        let update = waiting::update_waiting(root)?;
+        lines.push(if update { journal::TRIAL_UPDATE } else { journal::TRIAL }.to_string());
     }
     let reaching = platform::reaching(root).map_err(unreadable("the started services"))?;
     lines.extend(platform::about_reaching(&reaching));

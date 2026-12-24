@@ -50,10 +50,20 @@ fn a_start_into_an_offline_update_is_no_failed_start() {
     // Nor does it count as an arrival.
     assert!(!known(&update, &key("6.19.0")));
     assert_eq!(last_arrived_kernel(&update).as_deref(), Some("6.18.2"));
-    // One that ran into its limit did not finish, and a login still counts.
+    // One that ran into its limit is named, and its kernel is not blamed either.
     let hung = format!("{update}\nno-arrival\n");
-    assert_eq!(last(&hung), Last::NoArrival);
-    assert!(failed(&hung, "6.19.0"));
+    assert_eq!(last(&hung), Last::CutOff);
+    assert!(!failed(&hung, "6.19.0"));
+    assert_eq!(offer(&hung, "6.19.0"), None);
+    assert_eq!(about_last(&hung).as_deref(), Some(CUT_OFF));
+    assert_eq!(status(&hung, false)[0], CUT_OFF);
+    assert_eq!(nails_tripwire::effects::UPDATE, 2 * 60 * 60, "the sentence's two hours");
+    assert!(!known(&hung, &key("6.19.0")));
+    // The start after it is judged by itself again.
+    let next = format!("{hung}{}no-arrival\n", attempted("6.19.0"));
+    assert_eq!(last(&next), Last::NoArrival);
+    assert_eq!(offer(&next, "6.19.0").as_deref(), Some("6.18.2"));
+    // A login still counts.
     let login = format!("{update}arrived display=1 wifi=1\n");
     assert_eq!(last(&login), Last::Arrived("display=1 wifi=1".into()));
     // After a settled entry, or with no attempt, the line changes nothing.

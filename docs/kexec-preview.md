@@ -1077,8 +1077,9 @@ and the session adds one:
   removed kernel cannot boot, so there is no offer then. Otherwise it says when
   the last entry did not arrive. On a key with no entry at all it announces a
   trial: wait, the computer turns off by itself within about ten minutes; do
-  not hold the power button before that. A kernel that hangs before the
-  session starts never turns off by itself.
+  not hold the power button before that. With an update waiting it gives the two
+  hours of the [update](#an-offline-update) instead. A kernel that hangs before
+  the session starts never turns off by itself.
 - `status` shows the last entry, and whether a kernel is loaded. In a session
   it shows the network mode, if there is one, and whether this session's own
   start is recorded as finished, which it is once a user has logged in.
@@ -1105,8 +1106,9 @@ to `system-update.target`, which the tripwire reads once, when it starts:
   updated system.
 - An update that hangs, or needs more than two hours, is cut off by a
   power-off, which can leave the system half updated. The journal then says
-  `no-arrival`. The package managers take the link away before they install, so
-  the next start is an ordinary one: log in and repair the system with its
+  `no-arrival`. The next `activate` says that the update was cut off and offers
+  no older kernel for it. The package managers take the link away before they
+  install, so the next start is an ordinary one: log in and repair the system with its
   package manager. When the link is still there, the next start tries the
   update again.
 - For up to two hours the volume is open with nobody logged in, so stay with

@@ -89,6 +89,9 @@ pub enum Last {
     /// It started into an offline update or an SELinux relabel and nothing
     /// came after: their own restart, a held power button or a crash.
     Update,
+    /// It started into one, which the tripwire cut off at its limit. The
+    /// kernel ran for all that time, so it is not to blame.
+    CutOff,
     /// Nothing after `attempted`.
     Unknown,
 }
@@ -108,7 +111,8 @@ fn entries(text: &str) -> Vec<(String, Last)> {
             }
             ("no-arrival", _) => {
                 if let Some(entry) = found.last_mut().filter(|e| open(&e.1)) {
-                    entry.1 = Last::NoArrival;
+                    let update = entry.1 == Last::Update;
+                    entry.1 = if update { Last::CutOff } else { Last::NoArrival };
                 }
             }
             ("update", "") => {
@@ -142,8 +146,7 @@ fn entered_of(key: &str) -> Option<String> {
 }
 
 /// Whether the newest entry with the kernel `release` did not arrive. One
-/// into an offline update says nothing about its kernel's arrival and is no
-/// failure.
+/// into an offline update is no failure of its kernel, cut off or not.
 pub fn failed(text: &str, release: &str) -> bool {
     let release = word(release);
     let newest =
@@ -168,11 +171,16 @@ pub fn known(text: &str, key: &Key) -> bool {
 pub const UPDATED: &str =
     "The last start was for an update or an SELinux relabel of this volume's system.";
 
+/// The sentence after an update or a relabel that ran into its limit
+/// ([`nails_tripwire::effects::UPDATE`]).
+pub const CUT_OFF: &str = "The last start was for an update or an SELinux relabel of this volume's system. It did not finish within two hours and was cut off.";
+
 /// The sentence for the last entry, if it needs one.
 pub fn about_last(text: &str) -> Option<String> {
     match last(text) {
         Last::None | Last::Arrived(_) => None,
         Last::Update => Some(UPDATED.to_string()),
+        Last::CutOff => Some(CUT_OFF.to_string()),
         _ => Some(match last_arrived_kernel(text) {
             Some(release) => {
                 let release = release.escape_debug();
@@ -219,6 +227,10 @@ pub fn accepts(answer: &str) -> bool {
 /// The sentence for an entry on a new key.
 pub const TRIAL: &str = "First start with this kernel and firmware. If the screen stays dark, wait: the computer turns off by itself within about ten minutes. Do not hold the power button before that.";
 
+/// [`TRIAL`] when an update waits: how long to wait then is in
+/// [`crate::waiting::UPDATE_NOTE`], which `activate` and `check` say as well.
+pub const TRIAL_UPDATE: &str = "First start with this kernel and firmware.";
+
 /// What `status` says: the last entry, and whether a kernel is loaded. The
 /// journal's own text is escaped, so no byte of it reaches the terminal as
 /// a control.
@@ -226,7 +238,9 @@ pub fn status(text: &str, loaded: bool) -> Vec<String> {
     let entry = match last(text) {
         Last::None => "No start yet.".to_string(),
         Last::Arrived(rest) => format!("The last start finished ({}).", rest.escape_debug()),
-        Last::NoArrival | Last::Update | Last::Unknown => about_last(text).unwrap_or_default(),
+        Last::NoArrival | Last::Update | Last::CutOff | Last::Unknown => {
+            about_last(text).unwrap_or_default()
+        }
     };
     let kernel = if loaded {
         "A kernel is loaded: save your work, then activate --cancel unloads it and turns the computer off at once."
@@ -242,7 +256,7 @@ pub fn status(text: &str, loaded: bool) -> Vec<String> {
 pub fn about_this_start(text: &str) -> String {
     match last(text) {
         Last::Arrived(rest) => format!("This session's start finished ({}).", rest.escape_debug()),
-        Last::None | Last::NoArrival | Last::Update | Last::Unknown => {
+        Last::None | Last::NoArrival | Last::Update | Last::CutOff | Last::Unknown => {
             "This session's start is not recorded as finished yet.".to_string()
         }
     }
