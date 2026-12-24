@@ -274,6 +274,15 @@ fn example_config_mentions_every_key() {
 }
 
 #[test]
+fn example_config_says_that_window_emergency_has_no_effect() {
+    let example = Config::example_config();
+    let (above, _) = example.split_once("# [window]").expect("the table");
+    let (_, about) = above.rsplit_once("\n\n").expect("its comment");
+    assert!(about.contains("has no effect"), "{about}");
+    assert!(!about.contains("a full reboot"), "{about}");
+}
+
+#[test]
 fn init_template_escapes_unusual_paths() {
     let template = Config::init_template(Path::new("/media/my \"hv\""));
     let file = write_config(&uncomment_assignments(&template));

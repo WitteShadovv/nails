@@ -275,14 +275,9 @@ fn render_template(root: &Path, title: &str) -> String {
 # [session_mounts]
 # read_only = false
 
-# How the window's Emergency control ends a hidden session. It acts on one
-# gesture and asks nothing then, so its ending is chosen here, in advance.
-# A hidden session never goes back to the decoy.
-#   "poweroff" (default): power off, as `nails emergency`. RAM decays.
-#   "reboot": a full reboot. RAM is not cleared.
-# An older file that says "return" powers off.
-# Where the window cannot reach NAILS in time or read this setting, it powers
-# off. `nails emergency` does not read it: it always powers off.
+# A setting of releases before 0.4. It has no effect: the window's Emergency
+# control and `nails emergency` always power off. Only its form is checked:
+# "poweroff" or "reboot".
 # [window]
 # emergency = "poweroff"
 "##
