@@ -39,7 +39,11 @@ const DESKTOP_RECENT_FILES: &[&str] = &[
 ];
 
 /// Shell history files, relative to a home, searched for NAILS commands.
-const HISTORY_FILES: &[&str] = &[".bash_history", ".zsh_history"];
+const HISTORY_FILES: &[&str] = &[
+    ".bash_history",
+    ".zsh_history",
+    ".local/share/fish/fish_history",
+];
 
 /// Where a verification run is pointed: the live host, or an offline image.
 #[derive(Debug, Clone)]
