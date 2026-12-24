@@ -27,10 +27,27 @@ sudo tar -xzf /path/to/verified/nails-<version>-x86_64-unknown-linux-musl.tar.gz
 `nails`. Root must own every file of `gui/` and every folder above it, and
 nobody else may be able to write one: the launcher judges each file before it
 starts the window, which holds the root helper's pipe, and refuses with
-`untrusted_file` otherwise. `nails` and the window come from one release:
-at the start they compare versions, and a window of another release is
-refused. Built from source, `nix build .#nails-release` makes the same
-archive, and `nix build .#nails-gui-bundle` the folder alone.
+`untrusted_file` otherwise. Your account may run the window's two programs,
+`gui/bin/session` and `gui/libexec/session`, but not read them (mode 0711, as
+the archive has them): the kernel then lets no other program of yours attach to
+the window from the moment it starts, so none can take the root helper's pipe
+from it. The launcher refuses readable ones and names the `chmod`, and it
+refuses where `fs.suid_dumpable` is 1, which undoes this.
+
+`nails` and the window come from one release: at the start they compare
+versions, and a window of another release is refused. Built from source, `nix
+build .#nails-release` makes the same archive, modes included. `nix build
+.#nails-gui-bundle` makes the folder alone, but a Nix store keeps every file
+readable, so a copy of that folder has to lose the read bits before the
+launcher takes it:
+
+```bash
+sudo chmod go-r /mnt/data/gui/bin/session /mnt/data/gui/libexec/session
+```
+
+`nails init` and `nails init --clone` neither copy nor change the folder: it
+stays on the volume where you unpacked it, and a hidden session runs it from
+there.
 
 The folder is a bundle: the window carries its own glibc loader and every
 library it loads (fonts, keyboard, Wayland and X11), so the same files run on
@@ -141,6 +158,19 @@ What the trace test does not cover, and what follows from how the window runs:
 
 The volume's system gets no menu entry for the window yet: open it from a
 terminal of the session with `sudo /nails gui`.
+In a hidden session the window can also be started as `<window> --engine
+<root>/nails`, as a menu entry would start it; it then asks pkexec to start the
+helper. Started by hand anywhere else, the
+window opens nothing, prints the `sudo` line to use, and exits.
+
+**The limit of that start.** Started so, the window is started by your desktop,
+not by the root launcher. A program of your account inside the hidden session
+can trace it from before it runs, which no file mode prevents, and so reach
+everything the window's helper offers in that session once you gave pkexec the
+password: opening a disk plugged in (`unfence`), changing the configuration,
+ending the session. If you do not trust every program you run in the hidden
+session, open the window with `sudo <root>/nails gui`: from that start no other
+program of your account can attach to it.
 
 ## How the window knows where it runs
 

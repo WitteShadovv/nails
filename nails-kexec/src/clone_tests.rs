@@ -417,11 +417,16 @@ fn the_copy_keeps_the_allowlist_and_leaves_the_rest_empty() {
     let from = tempfile::tempdir().expect("a directory");
     let into = tempfile::tempdir().expect("a directory");
     source_tree(from.path());
+    // A program its users run but cannot read, as the window's are, stays one.
+    let tool = std::os::unix::fs::PermissionsExt::from_mode(0o711);
+    std::fs::set_permissions(from.path().join("usr/bin/tool"), tool).expect("chmod");
     let list = |path: &str| listing(&from.path().join(path).to_string_lossy()).expect("listed");
     let plan = plan(&list(""), &list("var"), &list("var/lib"), &[]);
     copy(&tar(), &walked(&from, &plan), from.path(), into.path(), &crate::Cancel::default())
         .expect("copied");
     let at = |path: &str| into.path().join(path);
+    let mode = std::os::unix::fs::MetadataExt::mode(&at("usr/bin/tool").metadata().expect("stat"));
+    assert_eq!(mode & 0o7777, 0o711, "the copy keeps the mode");
     for kept in ["usr/bin/tool", "etc/hosts", "var/lib/dpkg/status", "var/lib/systemd/timers/stamp"]
     {
         assert!(at(kept).is_file(), "{kept} is copied");

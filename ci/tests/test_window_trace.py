@@ -125,6 +125,10 @@ class StubMachine:
         if "sudo env" in command:
             return 0, "XDG_CURRENT_DESKTOP=KDE\nPATH=/bin\n"
         if "--json gui" in command:
+            chmods = [c for c in self.commands if c.startswith("chmod ")]
+            if "UNJUDGED" not in command and chmods and "0555" in chmods[-1]:
+                loosened = chmods[-1].split()[-1]
+                return 1, f'{{"code": "untrusted_file": "sudo chmod go-r {loosened}"}}'
             if "NAILS_TEST_ADMIT_WINDOW" in command:
                 opened = {
                     "ok": True,
@@ -139,6 +143,9 @@ class StubMachine:
                 },
             }
             return 8, json.dumps(refused) + "\n"
+        if command.startswith("grep tried"):
+            readable = int(any("chmod 0755" in c for c in self.commands))
+            return 0, f"tried 9 attached {readable} pipes {readable}\n"
         if "pgrep -u testuser -x" in command:
             return 0, f"{NEUTRAL_PID}\n"
         if "journalctl -n 1" in command:
@@ -271,6 +278,27 @@ class TraceTest(unittest.TestCase):
             ["method call", "org.freedesktop.DBus", "org.freedesktop.DBus", "Hello"],
             report["window_session_bus"],
         )
+
+    def test_the_attach_test_needs_a_refusal_and_a_control_that_attaches(self) -> None:
+        self.trace.login()
+        self.trace.attach("/nix/store/x-attach/bin/attach")
+        self.assertEqual(
+            [p for c in self.machine.commands for p in shell_problems(c)], []
+        )
+        self.assertEqual(self.trace.report["attach"]["window"]["attached"], 0)
+        for counted, why in (
+            ({"tried": 3, "attached": 1, "pipes": 1}, "attached to the window"),
+            ({"tried": 0, "attached": 0, "pipes": 0}, "no try met"),
+            ({"tried": 3, "attached": 0, "pipes": 0}, "the control attached to no"),
+        ):
+            self.machine.commands.clear()
+            with (
+                mock.patch.object(
+                    self.trace, "_attach_while_starting", lambda *_, c=counted: c
+                ),
+                self.assertRaisesRegex(AssertionError, why),
+            ):
+                self.trace.attach("/nix/store/x-attach/bin/attach")
 
     def test_an_admitted_desktop_opens_through_the_gate_with_no_hook(self) -> None:
         self.trace.admitted = True

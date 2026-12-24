@@ -400,12 +400,16 @@
             install -Dm 0644 ${./docs/decoy-requirements.md} "$stage_dir/docs/decoy-requirements.md"
             install -Dm 0644 ${./docs/migration.md} "$stage_dir/docs/migration.md"
             # The window's bundle beside the engine, where `nails gui` looks
-            # for it (<root>/gui/bin/session): programs and libraries 0755,
-            # its manifest and licence texts 0644.
+            # for it (<root>/gui/bin/session): libraries 0755, its manifest
+            # and licence texts 0644. Its two programs are 0711, root's: the
+            # operator runs them and cannot read them, so the kernel lets no
+            # other program of theirs attach to the window from its exec on.
+            # The launcher refuses them otherwise.
             cp -R ${nails-gui-bundle}/gui "$stage_dir/gui"
             chmod -R u+w "$stage_dir/gui"
             find "$stage_dir/gui" -type d -exec chmod 0755 {} +
-            find "$stage_dir/gui/bin" "$stage_dir/gui/libexec" "$stage_dir/gui/lib" -type f -exec chmod 0755 {} +
+            find "$stage_dir/gui/bin" "$stage_dir/gui/libexec" -type f -exec chmod 0711 {} +
+            find "$stage_dir/gui/lib" -type f -exec chmod 0755 {} +
             find "$stage_dir/gui/share" -type f -exec chmod 0644 {} +
 
             tar \

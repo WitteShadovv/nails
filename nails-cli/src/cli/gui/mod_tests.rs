@@ -305,6 +305,23 @@ fn the_window_program_lies_beside_the_engine() {
 }
 
 #[test]
+fn a_kernel_that_leaves_unreadable_programs_dumpable_is_refused() {
+    for closed in ["0\n", "2\n"] {
+        assert_eq!(no_dumpable_execs(&Ok(closed.to_string())), Ok(()));
+    }
+    for open in ["1\n", "3\n", ""] {
+        let why = no_dumpable_execs(&Ok(open.to_string())).unwrap_err();
+        assert!(why.contains("sysctl fs.suid_dumpable=2"), "{why}");
+    }
+    let unread = Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied));
+    assert!(
+        no_dumpable_execs(&unread)
+            .unwrap_err()
+            .contains("cannot be read")
+    );
+}
+
+#[test]
 fn every_file_of_a_bundle_is_judged_with_its_entry() {
     let dir = tempfile::tempdir().unwrap();
     let gui = dir.path().join("gui");

@@ -52,6 +52,12 @@ let
       mkdir -p $out/bin
       $CC -static -O2 -Wall -Werror -o $out/bin/noatime-run ${./noatime-run.c}
     '';
+    # A program of the operator's own account that tries to attach to the
+    # window as it starts.
+    attach = pkgs.pkgsCross.musl64.runCommandCC "attach" { } ''
+      mkdir -p $out/bin
+      $CC -static -O2 -Wall -Werror -o $out/bin/attach ${./attach.c}
+    '';
     walk = "${pkgs.python3}/bin/python3 -I ${./window_trace_walk.py}";
     # An ordinary Wayland window, the operator's terminal in every phase.
     neutral = "${pkgs.weston}/bin/weston-presentation-shm";

@@ -70,3 +70,21 @@ fn the_program_and_its_directories_are_read_without_following_or_mounting() {
     assert!(LOOK.contains(AtFlags::AT_SYMLINK_NOFOLLOW));
     assert!(LOOK.contains(AtFlags::AT_NO_AUTOMOUNT));
 }
+
+#[test]
+fn a_program_its_runner_could_read_is_refused_with_its_fix() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("session");
+    std::fs::write(&path, "").unwrap();
+    let judged = |mode: u32| {
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode)).unwrap();
+        let mut program = Trusted::unjudged(&path);
+        program.mode = fstat(&program.fd).unwrap().st_mode;
+        program.unreadable_by_others()
+    };
+    assert_eq!(judged(0o711), Ok(()));
+    for mode in [0o755, 0o751, 0o715] {
+        let why = judged(mode).unwrap_err();
+        assert!(why.contains("sudo chmod go-r "), "{mode:o}: {why}");
+    }
+}

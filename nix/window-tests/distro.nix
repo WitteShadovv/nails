@@ -156,6 +156,9 @@ let
         with subtest("what only the window phase has"):
             trace.analyse()
 
+        with subtest("no program of the operator attaches to the window as it starts"):
+            trace.attach("${parts.attach}/bin/attach")
+
         with subtest("the verdict: no unexplained trace"):
             trace.verdict(
                 {"files that hold the copied value": trace.files_holding_the_clip_canary()}
