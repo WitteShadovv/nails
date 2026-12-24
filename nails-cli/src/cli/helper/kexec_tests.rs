@@ -4,6 +4,7 @@
 use super::*;
 use nails_api::events::Event;
 use std::path::Path;
+use std::process::Command;
 
 /// The test password named `name` in `tests/fixtures/passwords.txt`, read at
 /// run time, so no password is a literal in the code.
