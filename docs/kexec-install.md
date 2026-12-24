@@ -506,8 +506,9 @@ is loaded.
 - **A new `nails`** needs the `nails-init` of the same build beside it
   (`init-version`), and the volume's system must hold both, or `activate`
   refuses (`kernel-hook`). On NixOS copy both to `/mnt/data/` again, as in
-  [The programs](#the-programs), and run `init` again. For a copied system,
-  put them in place yourself, on the decoy with the volume mounted:
+  [The programs](#the-programs), and run `init` again. Use `tar`
+  or `install`, not `cp`, which writes through the link `/mnt/data/nails`. For
+  a copied system, put them in place yourself, on the decoy with the volume mounted:
 
   ```bash
   cd /mnt/data

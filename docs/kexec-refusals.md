@@ -263,7 +263,7 @@ same.
 | Identifier | When | What to do |
 |---|---|---|
 | `kernel-header` | The kernel image is not the build its name says. | Reinstall the kernel. |
-| `kernel-hook` | The volume's system lacks `/usr/local/sbin/nails`, or its copies of `nails-init` are not the one beside the program. | Run `init` again (NixOS). For a copied system, put both programs in place as [kexec-install.md](kexec-install.md#after-an-update) says. |
+| `kernel-hook` | The volume's system holds no `/usr/local/sbin/nails` of the build you run, or its copies of `nails-init` are not the one beside the program. | Run `init` again (NixOS). For a copied system, put both programs in place as [kexec-install.md](kexec-install.md#after-an-update) says. |
 | `kernel-init` | The volume's system has no init to start. | Set the volume up again. |
 | `kernel-lockdown` | The running kernel's lockdown mode is unknown, or stands in the way. | Read the text. |
 | `kernel-lockdown-lsm` | The copy's kernel would not start the lockdown module. | Install a kernel in the volume's system that starts it. |

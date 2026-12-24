@@ -206,6 +206,13 @@ const FAULTS: &[Row] = &[
         "kernel-hook",
         Some("a_hook_that_does_not_read_refuses"),
     ),
+    (
+        "installed::check_program(",
+        "the installed program",
+        "EISDIR, ENOENT",
+        "kernel-hook",
+        Some("an_installed_program_that_does_not_read_refuses"),
+    ),
     ("resolve(view.as_ref()", "the module tree", "order only", "unreadable", None),
     ("unreadable(\"the RAM disk\"))?", "a memory file", "order only", "unreadable", None),
     (
@@ -620,9 +627,6 @@ fn a_hook_that_does_not_read_refuses() {
     let dir = tempfile::tempdir().expect("a directory");
     let nails_init = dir.path().join(NAILS_INIT.trim_start_matches('/'));
     std::fs::create_dir_all(&nails_init).expect("mkdir");
-    let program = dir.path().join(crate::init_nixos::LINK_TARGET);
-    std::fs::write(&program, b"program").expect("write");
-    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).expect("chmod");
     let root = File::open(dir.path()).expect("the root");
     assert_eq!(check_hook(root.as_fd(), init, HOOK).expect_err("EISDIR").id, "kernel-hook");
     std::fs::remove_dir(&nails_init).expect("rmdir");
@@ -631,6 +635,17 @@ fn a_hook_that_does_not_read_refuses() {
     if !as_root() {
         assert_eq!(check_hook(root.as_fd(), init, HOOK).expect_err("EACCES").id, "kernel-hook");
     }
+}
+
+#[test]
+fn an_installed_program_that_does_not_read_refuses() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let root = File::open(dir.path()).expect("the root");
+    let running = Path::new(memfd::SELF_EXE);
+    let refused = || crate::installed::check_program(root.as_fd(), running).expect_err("refused");
+    assert_eq!(refused().id, "kernel-hook", "ENOENT");
+    std::fs::create_dir_all(dir.path().join(crate::init_nixos::LINK_TARGET)).expect("mkdir");
+    assert_eq!(refused().id, "kernel-hook", "EISDIR");
 }
 
 #[test]

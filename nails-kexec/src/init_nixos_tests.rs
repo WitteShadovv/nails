@@ -342,7 +342,7 @@ fn install_refuses_to_replace_anything_at_nails_but_its_own_link() {
             install(&Top::open(&root).unwrap(), &origin, b"init program", "/nix/store/0-x")
                 .unwrap_err();
         assert_eq!(refusal.id, "init-link-taken", "{what}: {refusal}");
-        assert!(refusal.text.contains("folder of its own"), "{what}: {refusal}");
+        assert!(refusal.text.contains("Move it aside"), "{what}: {refusal}");
         assert!(!refusal.text.to_lowercase().contains("nails"), "{refusal}");
         assert!(intact(&root.join(LINK)), "{what} was changed");
         // Refused before anything was written.

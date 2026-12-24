@@ -143,8 +143,10 @@ removed only when what came out is still that file.
 The engine of the soft-reboot entry had the same path. Copying the new `nails`
 over it replaces it, as [migration.md](switch/migration.md) says.
 
-A volume that an earlier preview set up holds the program as `nails`.
+A volume that an earlier preview set up holds the program as `nails-kexec`.
 `activate` refuses it (`kernel-hook`), since the session's units run `nails`.
+It also refuses a volume whose `/usr/local/sbin/nails` is another build than the
+program you run.
 On NixOS `init` replaces the old link and the old file. For a copied system,
 [kexec-install.md](kexec-install.md#after-an-update) has the commands.
 

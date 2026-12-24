@@ -42,9 +42,11 @@ use std::io;
 /// The bytes of the range's start that `nails-init` compares.
 pub const MATCH: usize = 4096;
 /// What every `nails-init` binary holds, and the entry looks for in the one
-/// it boots, so that both come from one version and read one format.
+/// it boots, so that both come from one version and read one format. Its last
+/// word is the program the units nails-init writes run: one that names another
+/// would leave them with nothing to run.
 pub const INIT_MARKER: &str =
-    concat!("\0nails-init ", env!("CARGO_PKG_VERSION"), " nails.conf 2\0");
+    concat!("\0nails-init ", env!("CARGO_PKG_VERSION"), " nails.conf 2 sbin/nails\0");
 /// The largest file [`write`] writes, in one allocation that never moves.
 const LIMIT: usize = 1 << 20;
 
