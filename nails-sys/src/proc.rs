@@ -30,8 +30,6 @@ pub struct Stat {
     pub start_time: u64,
 }
 
-impl Stat {}
-
 /// Parse a `/proc/<pid>/stat` body. `comm` may contain spaces and parentheses,
 /// so the fields are counted from past its last `)`.
 pub fn parse_stat(content: &str) -> Option<Stat> {
