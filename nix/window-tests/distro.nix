@@ -198,6 +198,9 @@ let
         with subtest("what only the window phase has"):
             trace.analyse()
 
+        with subtest("on Plasma: the window without a Konsole, against one"):
+            trace.against_konsole()
+
         with subtest("no program of the operator attaches to the window as it starts"):
             trace.attach("${parts.attach}/bin/attach")
 
