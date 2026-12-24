@@ -75,10 +75,68 @@ login, or with `systemd-run --scope`.
 
 Where the window opens:
 
-- **In a hidden session** it always opens, because whatever it writes lands on the volume.
-- **On the decoy** it opens only when the decoy keeps no persistent record (a volatile
-  journal, no syslog or audit daemon) and the desktop is one whose trace test has passed. No
-  desktop has passed yet. The refusal names every reason and the command that works instead.
+- **In a hidden session** it always opens: whatever it writes lands on the
+  hidden volume.
+- **On the decoy** it opens only when all of these hold:
+  - the decoy keeps no persistent record (a volatile journal, no syslog or
+    audit daemon);
+  - no swap on a disk is on: the window's memory is not locked, so it could be
+    written there. Turn swap off (`sudo swapoff -a`) or use zram. Activation
+    needs swap off anyway, and hibernation with it;
+  - the launcher can start the window with every mount `noatime` (it runs as
+    root of the system's own user namespace, not inside a container such as
+    toolbox);
+  - the desktop runs exactly as its trace test saw it: the whole
+    `XDG_CURRENT_DESKTOP` value, a Wayland session (`XDG_SESSION_TYPE`), the
+    os-release `ID` and the major part of its `VERSION_ID`. No desktop has
+    passed yet, so today the window does not open on the decoy.
+
+  The refusal names every reason, what differs from what was tested, and the
+  command that works instead.
+
+The desktop and session type are the ones `XDG_CURRENT_DESKTOP` and
+`XDG_SESSION_TYPE` name. Where sudo drops either, as Fedora's sudoers drops
+the first and Debian's the second, the launcher reads both from the
+environment your own shell started with: the first process above sudo that
+runs as you alone. It reads procfs only, once, and checks that the process did
+not change in between. When it finds no such process, or no readable value,
+the refusal says the variable is not set. The values are yours, in the shell
+as in sudo's environment: setting them to another desktop's names only changes
+what the gate decides for you, so a wrong value can only mislead yourself.
+
+**Click the window before you type.** The window opens without the keyboard
+focus: no desktop gives it to a window that a command typed in a terminal
+started, and a token that would (`XDG_ACTIVATION_TOKEN`) does not reach it
+from a terminal. Until you click it, your keys go to the desktop. The trace
+test types into such an unfocused start on purpose: GNOME's overview search
+and KRunner take the keys, and their search providers (the web browser, the
+contacts, the file index) read and write their caches on the decoy's disk.
+`sudo <root>/nails gui` says so when it opens the window, and no page the
+window opens with holds a field that takes the focus by itself.
+
+**No clipboard beside the decoy.** The window keeps a clipboard only where its
+own reading at the start says it runs in a hidden session. Everywhere else, on
+the decoy and wherever it cannot tell (a mount table it cannot read), its
+toolkit makes no clipboard connection at all:
+copy, cut and paste do nothing, and a selection never reaches the PRIMARY
+selection, so no clipboard manager (Klipper, a GNOME extension) can keep what
+you typed or selected. In no session does the window ever write a clipboard:
+where it keeps one, paste alone works.
+
+What the trace test does not cover, and what follows from how the window runs:
+
+- The trace test opens the window, leaves it on the page it opens with, types
+  into it and closes it. It opens no other page: what a page's action leaves is
+  what the command it runs leaves, and the entry's own tests cover that.
+- The trace test reads the decoy image for the launcher's text only on NixOS.
+  On the other distributions it walks the decoy disk for every entry read or
+  changed, but does not scan the image's bytes.
+- The window runs in a mount namespace of its own, on the decoy and in a
+  hidden session alike: a private copy of every mount there was when it
+  started, each `noatime`. A mount you take away on the host
+  while the window is open, the hidden volume or a stick, stays mounted in that
+  copy until the window closes: `cryptsetup close` then fails as busy, and a
+  stick pulled out is left unclean. Close the window first.
 
 The volume's system has no menu entry for the window yet. Open it from a terminal of the
 session with `sudo /nails gui`.

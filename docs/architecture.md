@@ -69,6 +69,7 @@ flowchart TD
     init[nails-init] --> fence
     init --> tripwire
     tripwire --> fence
+    cli --> sys
     core --> forensics[nails-forensics]
     core --> platform[nails-platform]
     core --> base[nails-base]

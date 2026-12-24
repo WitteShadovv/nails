@@ -94,9 +94,31 @@ impl ClipboardProvider for SelectableClipboard {
     }
 }
 
+// NAILS: a window that runs beside the decoy's desktop has no clipboard at
+// all. Before the backend starts, the program can ask for none; the backend
+// then makes no clipboard connection of any kind (no Wayland data-control
+// manager bound, no X11 connection for the selections), and every read of
+// the clipboard and of the PRIMARY selection is empty. It cannot be turned
+// back on.
+static WITHOUT_CLIPBOARD: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+/// NAILS: make no clipboard for the backend that starts after this call.
+pub fn without_clipboard() {
+    WITHOUT_CLIPBOARD.store(true, std::sync::atomic::Ordering::SeqCst);
+}
+
+/// NAILS: whether a backend that starts now makes a clipboard.
+pub fn makes_clipboard() -> bool {
+    !WITHOUT_CLIPBOARD.load(std::sync::atomic::Ordering::SeqCst)
+}
+
 pub fn create_clipboard(
     _display_handle: &winit::raw_window_handle::DisplayHandle<'_>,
 ) -> ClipboardPair {
+    if !makes_clipboard() {
+        return (Box::new(SilentClipboardContext), Box::new(SilentClipboardContext));
+    }
     cfg_if::cfg_if! {
         if #[cfg(all(
             unix,

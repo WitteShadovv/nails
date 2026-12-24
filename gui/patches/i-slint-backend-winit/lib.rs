@@ -29,6 +29,9 @@ use winit::event_loop::ActiveEventLoop;
 
 #[cfg(not(target_arch = "wasm32"))]
 mod clipboard;
+// NAILS: a window can start the backend with no clipboard (clipboard.rs).
+#[cfg(not(target_arch = "wasm32"))]
+pub use clipboard::{makes_clipboard, without_clipboard};
 mod drag_resize_window;
 mod winit_compat;
 mod winitwindowadapter;

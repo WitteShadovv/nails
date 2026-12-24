@@ -32,7 +32,9 @@
 //!
 //! The command is built only with the `gui` cargo feature, like the helper.
 
+mod admission;
 mod gate;
+mod invoker;
 mod runtime_dir;
 mod spawn;
 
@@ -45,6 +47,13 @@ use serde::Serialize;
 
 use crate::cli::output::envelope::{Envelope, EnvelopePrint, ErrorBody, report_error};
 use crate::cli::output::{ExitStatus, OutputSettings};
+
+/// What the launcher says once the window runs. The window opens without the
+/// keyboard focus, since no desktop hands it to a window a terminal's command
+/// started, and the keys typed before a click go to the desktop: its search
+/// (GNOME's overview, KRunner) may keep them.
+pub(crate) const OPENED_LINE: &str = "The window is opening. Click it before you type: \
+     until you do, your keys go to the desktop, whose search may keep what you type.";
 
 /// The `command` of this command's envelopes.
 pub(crate) const COMMAND: &str = "gui";
@@ -107,6 +116,8 @@ pub fn execute(
         Ok(opened) => {
             if settings.is_json() {
                 Envelope::success(COMMAND, opened).print();
+            } else {
+                println!("{OPENED_LINE}");
             }
             ExitStatus::Ok
         }
@@ -128,7 +139,7 @@ fn open(env: &RuntimeEnv, options: HelperOptions<'_>) -> Result<Opened, Refusal>
         ..options
     };
     let operator = operator(env, &engine)?;
-    gate::admit(env, &engine)?;
+    gate::admit(env, &engine, operator.uid)?;
     let program = window_program(&engine)?;
     let helper = trusted_files(&engine, &program, trust_waived(env))?;
     let runtime = runtime_dir::find(env, &operator)?;
@@ -296,10 +307,10 @@ pub(super) enum Helper {
 }
 
 /// A test build may waive the judgement of the files, which no test's are
-/// root's.
+/// root's. Its own hook: the waiver of the gate leaves the judgement on.
 #[cfg(feature = "test-hooks")]
 fn trust_waived(env: &RuntimeEnv) -> bool {
-    env.test_hooks.admit_window.is_some()
+    env.test_hooks.unjudged_files.is_some()
 }
 
 #[cfg(not(feature = "test-hooks"))]

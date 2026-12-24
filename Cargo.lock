@@ -787,6 +787,7 @@ dependencies = [
  "nails-cli",
  "nails-core",
  "nails-kexec",
+ "nails-sys",
  "nix",
  "predicates",
  "serde",

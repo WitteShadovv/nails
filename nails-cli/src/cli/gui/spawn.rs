@@ -21,7 +21,11 @@
 //! signal. The window is besides dropped to the operator's account, with no
 //! supplementary groups, `no_new_privs`, no inherited descriptor above the
 //! standard three, and the zero core-dump limit the launcher set for itself
-//! at start (`main`). Its command line is its name alone, `session`: every
+//! at start (`main`). It starts in a mount namespace of its own whose every
+//! mount is `noatime` ([`nails_sys::noatime::spawn_without_access_times`]),
+//! as every program the engine starts does: its loader, its libraries, its
+//! fonts and every link on the way to them are read without moving an
+//! access time on the decoy disk. Its command line is its name alone, `session`: every
 //! log that quotes it (dbus-daemon's line for a service the window's bus
 //! traffic starts, say) names no place.
 
@@ -113,6 +117,9 @@ pub(super) fn start(
         .stdin(Stdio::from(OwnedFd::from(window_end)))
         .stdout(Stdio::null())
         .stderr(Stdio::null());
+    // Before the drop: making the namespace needs root. Nothing the window
+    // reads moves an access time.
+    nails_sys::noatime::spawn_without_access_times(&mut child);
     drop_before_exec(&mut child, window.account);
     // The command holds the window's end until it is dropped here, whether
     // the start succeeded or not.

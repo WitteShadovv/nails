@@ -42,8 +42,8 @@ strip = true
 lto = true
 
 # Slint's winit backend, patched: gui/patches/i-slint-backend-winit is the
-# crate Slint publishes at the version the window pins, with two changes of
-# ours, each marked "NAILS:" in place. No feature of Slint 1.18 makes either.
+# crate Slint publishes at the version the window pins, with changes of ours,
+# each marked "NAILS:" in place. No feature of Slint 1.18 makes any of them.
 #
 # - Its Wayland support no longer turns on winit's sctk-adwaita window
 #   decorations, which winit builds even for a window without a frame and
@@ -53,6 +53,10 @@ lto = true
 # - Its reads of the desktop's settings portal carry NO_AUTO_START: the
 #   window follows the desktop's appearance where xdg-desktop-portal runs,
 #   and never starts it through D-Bus activation.
+# - It never writes a clipboard or the PRIMARY selection, and a program can
+#   start it with no clipboard at all (`without_clipboard`): no data-control
+#   binding, no X11 connection for the selections, every read empty. The
+#   window does so beside the decoy's desktop.
 #
 # The changes are gui/patches/i-slint-backend-winit.patch, and
 # gui/patches/i-slint-backend-winit.sha256 is the checksum of the published

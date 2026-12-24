@@ -206,6 +206,22 @@ fn pkexec_is_looked_for_by_its_set_user_id_path_only() {
     assert_eq!(find_pkexec_in(&[&missing, first]), Ok(first.to_path_buf()));
 }
 
+/// The clipboard is kept only where the window's own reading at the start
+/// says it runs in a hidden session: never beside the decoy's desktop.
+#[test]
+fn the_decoy_side_window_has_no_clipboard() {
+    assert!(keeps_clipboard(true));
+    assert!(!keeps_clipboard(false));
+}
+
+/// Asking the backend for no clipboard holds for the backend that starts
+/// after it.
+#[test]
+fn a_backend_asked_for_no_clipboard_makes_none() {
+    i_slint_backend_winit::without_clipboard();
+    assert!(!i_slint_backend_winit::makes_clipboard());
+}
+
 /// pkexec is never asked to run an engine the desktop session could swap.
 #[test]
 fn an_engine_root_does_not_own_alone_is_not_handed_to_pkexec() {

@@ -302,7 +302,10 @@ impl Drop for Started {
 #[test]
 fn the_window_and_its_helper_talk_detached_and_outlive_a_hangup() {
     let bundle = Bundle::new(Some(&greeting_window()));
-    let (exit, envelope) = bundle.launch(&[("NAILS_TEST_ADMIT_WINDOW", "1")]);
+    let (exit, envelope) = bundle.launch(&[
+        ("NAILS_TEST_ADMIT_WINDOW", "1"),
+        ("NAILS_TEST_UNJUDGED_FILES", "1"),
+    ]);
     assert_eq!(exit, 0, "{envelope}");
     assert_eq!(envelope["command"], "gui");
     let started = Started::from(&bundle, &envelope);
@@ -408,7 +411,10 @@ fn a_window_of_another_release_is_refused_and_its_helper_ends() {
         hello = hello_line("0.0.0-another"),
     );
     let bundle = Bundle::new(Some(&script));
-    let (exit, envelope) = bundle.launch(&[("NAILS_TEST_ADMIT_WINDOW", "1")]);
+    let (exit, envelope) = bundle.launch(&[
+        ("NAILS_TEST_ADMIT_WINDOW", "1"),
+        ("NAILS_TEST_UNJUDGED_FILES", "1"),
+    ]);
     assert_eq!(exit, 0, "{envelope}");
     let started = Started::from(&bundle, &envelope);
     let helper = started.helper;
@@ -430,7 +436,10 @@ fn a_window_of_another_release_is_refused_and_its_helper_ends() {
 #[test]
 fn a_window_that_ends_as_it_starts_is_a_failed_launch() {
     let bundle = Bundle::new(Some("exit 127\n"));
-    let (exit, envelope) = bundle.launch(&[("NAILS_TEST_ADMIT_WINDOW", "1")]);
+    let (exit, envelope) = bundle.launch(&[
+        ("NAILS_TEST_ADMIT_WINDOW", "1"),
+        ("NAILS_TEST_UNJUDGED_FILES", "1"),
+    ]);
     assert_ne!(exit, 0, "{envelope}");
     assert_eq!(envelope["ok"], false, "{envelope}");
     assert_eq!(envelope["error"]["code"], "launch_failed", "{envelope}");
@@ -462,7 +471,10 @@ fn a_relative_configuration_is_the_helpers_too() {
     let (exit, envelope) = bundle.launch_with(
         Path::new("nails.toml"),
         Some(bundle.dir.path()),
-        &[("NAILS_TEST_ADMIT_WINDOW", "1")],
+        &[
+            ("NAILS_TEST_ADMIT_WINDOW", "1"),
+            ("NAILS_TEST_UNJUDGED_FILES", "1"),
+        ],
     );
     assert_eq!(exit, 0, "{envelope}");
     let _started = Started::from(&bundle, &envelope);
@@ -490,12 +502,18 @@ fn the_decoy_gate_refuses_before_any_window_starts_and_says_why() {
     assert!(exit == 8 || exit == 4, "exit {exit}: {envelope}");
     let code = envelope["error"]["code"].as_str().unwrap();
     assert!(
-        ["desktop_untested", "decoy_persistent"].contains(&code),
+        [
+            "desktop_untested",
+            "decoy_persistent",
+            "decoy_swap",
+            "no_noatime"
+        ]
+        .contains(&code),
         "{envelope}"
     );
     let message = envelope["error"]["message"].as_str().unwrap();
     assert!(
-        message.contains("The window does not open on this desktop (TEST) yet"),
+        message.contains("The window has not been tested here (TEST in a"),
         "{message}"
     );
     let activate = format!("Use: sudo {} activate", bundle.engine().display());
@@ -509,11 +527,18 @@ fn the_decoy_gate_refuses_before_any_window_starts_and_says_why() {
 #[test]
 fn the_window_never_runs_as_root_and_needs_its_program() {
     let bundle = Bundle::new(None);
-    let (exit, envelope) = bundle.launch(&[("PKEXEC_UID", "0"), ("NAILS_TEST_ADMIT_WINDOW", "1")]);
+    let (exit, envelope) = bundle.launch(&[
+        ("PKEXEC_UID", "0"),
+        ("NAILS_TEST_ADMIT_WINDOW", "1"),
+        ("NAILS_TEST_UNJUDGED_FILES", "1"),
+    ]);
     assert_eq!(exit, 3, "{envelope}");
     assert_eq!(envelope["error"]["code"], "operator_is_root");
 
-    let (exit, envelope) = bundle.launch(&[("NAILS_TEST_ADMIT_WINDOW", "1")]);
+    let (exit, envelope) = bundle.launch(&[
+        ("NAILS_TEST_ADMIT_WINDOW", "1"),
+        ("NAILS_TEST_UNJUDGED_FILES", "1"),
+    ]);
     assert_eq!(exit, 1, "{envelope}");
     assert_eq!(envelope["error"]["code"], "window_missing");
 }
@@ -521,7 +546,10 @@ fn the_window_never_runs_as_root_and_needs_its_program() {
 #[test]
 fn the_window_starts_by_its_name_alone() {
     let bundle = Bundle::with_shell_window();
-    let (exit, envelope) = bundle.launch(&[("NAILS_TEST_ADMIT_WINDOW", "1")]);
+    let (exit, envelope) = bundle.launch(&[
+        ("NAILS_TEST_ADMIT_WINDOW", "1"),
+        ("NAILS_TEST_UNJUDGED_FILES", "1"),
+    ]);
     assert_eq!(exit, 0, "{envelope}");
     let started = Started::from(&bundle, &envelope);
     let (helper, window) = (started.helper, started.window);

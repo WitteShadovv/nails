@@ -67,6 +67,11 @@ slint = { version = "=1.18.1", default-features = false, features = [
     "renderer-software",
     "accessibility",
 ] }
+# The toolkit's winit backend, which the slint crate above already builds
+# (the patched copy in gui/patches): named so that the window can start it
+# with no clipboard beside the decoy's desktop (`without_clipboard`). It adds
+# no feature and no code to the build.
+i-slint-backend-winit = { version = "=1.18.1", default-features = false }
 # Not used directly: named so that the font library Slint uses opens
 # fontconfig at run time instead of linking it. The window then builds
 # without fontconfig's headers, and every library it loads comes from the
