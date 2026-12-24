@@ -72,9 +72,17 @@ pub enum Keeps {
 /// What could keep a crash report once the store is muted, by its backend
 /// alone: none, `efi_pstore` and `ramoops` without a console region keep
 /// nothing; any other backend may. `None` without pstore.
+///
+/// The parameter is a `charp` of mode 0444 (`fs/pstore/platform.c`), which
+/// `param_get_charp` (`kernel/params.c`) prints as it is. It reads:
+/// - `(null)`: no backend registered and none was asked for;
+/// - `none` (`pstore.backend=none`) or empty (`pstore.backend=`):
+///   `pstore_register` refuses every backend whose name differs from the
+///   value, and none is called so;
+/// - otherwise the name of the registered or asked-for backend.
 pub fn backend_keeps(facts: &Facts) -> Option<Keeps> {
     match facts.backend.as_deref().map(str::trim)? {
-        "(null)" | "efi_pstore" => None,
+        "(null)" | "none" | "" | "efi_pstore" => None,
         "ramoops" if facts.console_size.as_deref().map(str::trim) == Some("0") => None,
         "ramoops" => Some(Keeps::RamoopsConsole),
         other => Some(Keeps::Backend(other.to_string())),
