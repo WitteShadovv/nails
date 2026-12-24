@@ -58,7 +58,7 @@ pub enum Outcome {
 }
 
 /// Run `program args…` and wait at most `budget`; a child that overruns is
-/// killed. The child ignores SIGTERM, SIGINT and SIGHUP: enqueueing a
+/// killed, and left behind if it does not end then ([`reap`]). The child ignores SIGTERM, SIGINT and SIGHUP: enqueueing a
 /// shutdown stops the unit it runs in, and the call must outlive that stop.
 pub fn run(program: &Path, args: &[&str], budget: Duration) -> Outcome {
     let mut command = Command::new(program);
@@ -86,7 +86,7 @@ pub fn run(program: &Path, args: &[&str], budget: Duration) -> Outcome {
             Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(5)),
             _ => {
                 let _ = child.kill();
-                let _ = child.wait();
+                reap(&mut child);
                 return Outcome::Unknown;
             }
         }
@@ -235,11 +235,16 @@ fn read_until(child: &mut Child, deadline: Instant) -> Result<(ExitStatus, Vec<u
     }
 }
 
-/// Kill `child`, which still runs, with its process group, and wait
-/// [`GRACE`] for its end: one stuck in the kernel is left behind.
+/// Kill `child`, which still runs, with its process group, and [`reap`] it.
 fn kill_group(child: &mut Child) {
     use rustix::process::{Pid, Signal, kill_process_group};
     let _ = kill_process_group(Pid::from_child(child), Signal::KILL);
+    reap(child);
+}
+
+/// Wait [`GRACE`] for the end of `child`, which was killed. One stuck in the
+/// kernel is left behind: a wait without an end would hang with it.
+fn reap(child: &mut Child) {
     let end = Instant::now() + GRACE;
     while matches!(child.try_wait(), Ok(None)) && Instant::now() < end {
         std::thread::sleep(STEP);
@@ -308,6 +313,21 @@ mod tests {
             run(&sh, &["-c", "sleep 5"], Duration::from_millis(100)),
             Outcome::Unknown
         );
+    }
+
+    /// A child that does not end, as one stuck in the kernel after the kill,
+    /// is given up after the wait. This one was not killed.
+    #[test]
+    fn the_wait_for_a_killed_child_ends_when_the_child_does_not() {
+        let sh = find(None, "sh").expect("a shell");
+        let script = ["-c", "exec sleep 6"];
+        let mut child = Command::new(sh).args(script).spawn().expect("a child");
+        let start = Instant::now();
+        reap(&mut child);
+        assert!(start.elapsed() >= GRACE);
+        assert!(start.elapsed() < Duration::from_secs(3));
+        assert!(matches!(child.try_wait(), Ok(None)));
+        child.kill().and_then(|()| child.wait()).expect("its end");
     }
 
     #[test]
