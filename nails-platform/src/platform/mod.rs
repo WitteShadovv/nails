@@ -241,6 +241,15 @@ pub trait Platform<F: Filesystem>: std::fmt::Debug + Send + Sync {
         None
     }
 
+    /// Whether this host has a declarative config layer, without building one.
+    ///
+    /// The same fact as [`config_layer`](Self::config_layer)`().is_some()` for
+    /// every real backend: only NixOS has one. A caller that needs only the
+    /// yes or no asks this, so it does not depend on the layer's code.
+    fn has_config_layer(&self) -> bool {
+        self.kind() == PlatformKind::NixOs
+    }
+
     /// The build target this host auto-discovers when no explicit flake is
     /// configured.
     ///

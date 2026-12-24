@@ -29,6 +29,11 @@ fn assert_contract<F: Filesystem + 'static, P: Platform<F>>(platform: &P, fs: &F
         platform.config_layer().is_some(),
         kind == PlatformKind::NixOs,
     );
+    // The yes or no without the layer agrees with the layer.
+    assert_eq!(
+        platform.has_config_layer(),
+        platform.config_layer().is_some(),
+    );
 
     // Only a backend with a config layer auto-discovers a build target; the
     // others answer `None` even with NixOS files present. An explicit flake is
