@@ -421,6 +421,13 @@ kind = "rust-test"
 proof = ["nails-kexec/src/firmware_tests.rs::coreboots_log_refuses_by_its_format_or_its_vendor_and_gsmi_refuses_anywhere", "nails-kexec/src/firmware_tests.rs::facts_are_read_from_the_raw_table", "nails-kexec/src/activate_tests.rs::the_firmware_is_judged_before_the_question_and_the_close"]
 
 [[claim]]
+id = "kx-management-log"
+doc = "docs/kexec-preview.md"
+anchor = "`activate` refuses a computer with a management controller (`management-log`)"
+kind = "rust-test"
+proof = ["nails-kexec/src/firmware_tests.rs::a_management_controller_refuses_unless_this_computers_is_accepted", "nails-kexec/src/firmware_tests.rs::an_acpi_ipmi_device_alone_refuses_and_a_laptop_enters"]
+
+[[claim]]
 id = "kx-firmware-log-other-unreadable"
 doc = "docs/kexec-preview.md"
 anchor = "A type 15 log of other firmware refuses nothing, and a table that cannot be read or parsed refuses (`unreadable`)"
@@ -979,7 +986,7 @@ id = "sw-tm-logs-refused-or-named"
 doc = "docs/switch/threat-model.md"
 anchor = "Design A writes one log of its own, and refuses or names the logs of others that would date a session."
 kind = "rust-test"
-proof = ["nails-kexec/src/journal_tests.rs::an_attempt_is_appended_and_read_back", "nails-enter/src/drive_tests.rs::only_a_logging_drive_not_accepted_by_its_serial_refuses", "nails-kexec/src/firmware_tests.rs::coreboots_log_refuses_by_its_format_or_its_vendor_and_gsmi_refuses_anywhere"]
+proof = ["nails-kexec/src/journal_tests.rs::an_attempt_is_appended_and_read_back", "nails-kexec/src/drives_tests.rs::only_a_logging_drive_not_accepted_by_its_serial_refuses", "nails-kexec/src/firmware_tests.rs::coreboots_log_refuses_by_its_format_or_its_vendor_and_gsmi_refuses_anywhere"]
 note = "The three subsections below: the entry journal, the drive's log, the firmware's logs (refused or noted)."
 
 [[claim]]
@@ -992,9 +999,16 @@ proof = ["nails-kexec/src/activate_tests.rs::a_volume_mounted_read_only_refuses_
 [[claim]]
 id = "sw-tm-drive-log-refused"
 doc = "docs/switch/threat-model.md"
-anchor = "`activate` refuses such a drive for the volume unless the settings file accepts it by its serial (`accept-drive-log`)"
+anchor = "`activate` refuses a computer with such a drive unless the settings file accepts each by its serial (`accept-drive-log`)"
 kind = "rust-test"
-proof = ["nails-enter/src/drive_tests.rs::only_a_logging_drive_not_accepted_by_its_serial_refuses", "nails-enter/src/drive_tests.rs::identify_names_the_drive_and_its_event_log"]
+proof = ["nails-kexec/src/drives_tests.rs::only_a_logging_drive_not_accepted_by_its_serial_refuses", "nails-kexec/src/drives_tests.rs::every_logging_drive_needs_its_own_line_and_one_refusal_names_them_all", "nails-kexec/src/drives_tests.rs::every_local_controller_is_asked_and_a_remote_one_is_not", "nails-enter/src/drive_tests.rs::identify_names_the_drive_and_its_event_log"]
+
+[[claim]]
+id = "sw-tm-management-log-refused"
+doc = "docs/switch/threat-model.md"
+anchor = "`activate` refuses a computer with one unless the settings file accepts it by the computer's UUID (`accept-controller-log`)"
+kind = "rust-test"
+proof = ["nails-kexec/src/firmware_tests.rs::a_management_controller_refuses_unless_this_computers_is_accepted", "nails-kexec/src/settings_tests.rs::a_controllers_line_names_its_computer_in_any_case"]
 
 [[claim]]
 id = "sw-tm-firmware-log-refused"

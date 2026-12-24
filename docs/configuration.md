@@ -1040,7 +1040,8 @@ read stops it with `settings-unreadable`.
 
 | Line | Effect |
 |---|---|
-| `accept-drive-log <serial>` | The NVMe drive with that serial number may keep its persistent event log. Without it, such a drive stops the entry (`drive-log`). One line per drive. |
+| `accept-drive-log <serial>` | The NVMe drive with that serial number may keep its persistent event log. Without it, such a drive in the computer stops the entry (`drive-log`), whether the volume lies on it or not. One line per drive. |
+| `accept-controller-log <uuid>` | The computer with that system UUID may have a management controller, whose log dates every start and power-off. Without it, such a computer stops the entry (`management-log`). |
 | `accept-visible-header` | Enter a volume whose partition or disk starts with a LUKS or BitLocker header, which shows anyone who reads the disk that an encrypted volume is there. Without it, such a volume stops the entry (`visible-header`). |
 | `network tor` | The volume's system sends every connection through a local Tor, behind its packet filter. `nails-kexec init` builds the system with it, so run `init` again after you add it; `activate` stops a system built without it (`network-mode`). Only a NixOS system that `init` builds has the mode: with a copied system (`init --clone`), `activate` stops on the line. Read [The Tor mode](kexec-preview.md#the-tor-mode) first: the mode has its own risks. |
 

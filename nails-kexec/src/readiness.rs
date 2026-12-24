@@ -218,10 +218,13 @@ pub fn remedy(id: &str) -> &'static str {
             "mount the volume from its crypt layer on a partition or a whole disk, with nothing else between"
         }
         "drive" => {
-            "see why the volume's NVMe drive could not be identified or opened, or did not answer, and check again"
+            "see why the NVMe drive the text names could not be identified or opened, or did not answer, and check again"
         }
         "drive-log" => {
-            "accept the drive's event log in the volume's settings as the text says, or use another disk"
+            "accept each drive's event log in the volume's settings as the text says, or use a computer whose drives keep none"
+        }
+        "management-log" => {
+            "accept the controller's log in the volume's settings as the text says, or use a computer without one"
         }
         "settings-line" => "correct the line of the volume's settings the text names",
         "nvme-other" => "unplug the other NVMe drive, or put the volume on the only one",
@@ -249,6 +252,9 @@ pub fn remedy(id: &str) -> &'static str {
         "tools" => "install systemd's busctl and systemctl",
         "fapolicyd" => {
             "turn fapolicyd off for good, restart, and unlock the volume only after that"
+        }
+        "log-accounting" => {
+            "turn the process accounting or atop off for good, restart, and unlock the volume only after that"
         }
         "log-audit" => "turn the audit daemon off, restart, and unlock the volume only after that",
         "log-journal" => {
@@ -333,7 +339,10 @@ fn volume_checks(
     report.ready("stack", "the volume's crypt stack and its place on the disk read");
     let root = File::from(kernel::open_root(root_dir).map_err(unreadable("the volume"))?);
     activate::check_drive(&sys, stack.disk, &root)?;
-    report.ready("drive", "the disk's drive keeps no event log the settings do not accept");
+    report.ready(
+        "drive",
+        "no NVMe drive or management controller keeps a log the settings do not accept",
+    );
     let settings = volume::settings(rustix::fd::AsFd::as_fd(&root))?;
     header::check(&sys, stack.disk, stack.range.partition, &settings, close::read_first)?;
     report

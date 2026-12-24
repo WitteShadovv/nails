@@ -2156,8 +2156,9 @@ uptime points to use the decoy does not account for.
   after a check that found an important change. Either gives an examiner the
   drive's hours and power cycles at a known time, so the hours since then that
   the decoy's records do not explain measure the session. `nails-kexec` refuses the entry (`smartd-log`) while
-  `/var/lib/smartmontools` holds either kind of file or a running smartd names
-  a place for one: start smartd with `-A -` and `-s -`, remove those files and
+  `/var/lib/smartmontools` holds either kind of file, or its JSON state
+  (`-j`, files `*.json`), or a running smartd names a place for one or has one
+  by default, as Debian's and Ubuntu's do: start smartd with `-A -` and `-s -`, remove those files and
   restart.
 
 If `/var` is on a wiped-on-boot tmpfs, the first three are wiped at every boot

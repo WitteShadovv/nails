@@ -217,10 +217,11 @@ records a clean end.
 ### The drive's own event log
 
 An NVMe drive that keeps a persistent event log (Identify Controller, LPA bit
-4) records its own resets and power cycles, out of reach of any host. `activate`
-refuses such a drive for the volume unless the settings file accepts it by
-its serial (`accept-drive-log`). Once accepted, the drive's log is a residual
-([residue catalog](residue-catalog.md)).
+4) records its own resets and power cycles, out of reach of any host. That holds
+for every NVMe drive in the computer, since the session's power cycles reach
+them all. `activate` refuses a computer with such a drive unless the settings
+file accepts each by its serial (`accept-drive-log`). Once accepted, the drive's
+log is a residual ([residue catalog](residue-catalog.md)).
 
 ### Firmware logs
 
@@ -228,6 +229,10 @@ its serial (`accept-drive-log`). Once accepted, the drive's log is a residual
 the kernel writes to (coreboot's log, Google's GSMI). On Chrome EC, Dell, HP
 and Lenovo machines it prints a note: their firmware keeps records of its own
 that no interface shows, and they may date a session.
+
+A server's management controller (IPMI) runs while the computer is off and
+keeps a dated log of its power. `activate` refuses a computer with one unless
+the settings file accepts it by the computer's UUID (`accept-controller-log`).
 
 ## RAM
 
@@ -281,7 +286,6 @@ switch lands.
 | Low | The listener's fail-closed rule covers fewer errors than the preview's text says: a keyboard it cannot read is dropped, not a reason to power off | fix in review (#436) |
 | Low | The clone sets the mode of the directories it installs into, not their owner, and its busy check follows Fedora's linked rpm directory, which stamps that link's access time | fix in review (#438) |
 | Low | `Top` is opened again by path instead of from the descriptor `init` holds (found by reading) | fix in review (#435) |
-| Low | smartd's saved state file (power-on hours and other counters, dated just before the entry) is not refused yet, only its attribute log | fix in review (#424) |
 
 Tests that do not yet prove what the sources say: no cell runs the Tor mode
 through `init` and `activate`; the removable-media cells E19 and E20 use one

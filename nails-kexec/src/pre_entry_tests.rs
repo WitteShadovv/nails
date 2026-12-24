@@ -20,7 +20,14 @@ fn proc_with(pid: u32, name: &str, fds: Vec<Fd>) -> Process {
     mounts.insert(20, ("ext4".to_owned(), DevNum { major: 8, minor: 2 }));
     mounts.insert(21, ("tmpfs".to_owned(), DevNum { major: 0, minor: 25 }));
     mounts.insert(22, ("ext4".to_owned(), VOLUME));
-    Process { pid, name: name.into(), cmdline: vec![name.into()], fds, mounts }
+    Process {
+        pid,
+        name: name.into(),
+        cmdline: vec![name.into()],
+        fds,
+        mounts,
+        defaults: Vec::new(),
+    }
 }
 
 const UNIX: &str = "\
@@ -234,18 +241,18 @@ fn smartd_s_saved_state_option_is_read_in_each_form() {
 #[test]
 fn an_attribute_log_refuses_unless_smartd_turns_it_off() {
     let files = ["attrlog.X-123.ata.csv".to_owned()];
-    assert!(judge_smartd(&[], &[], &[]).is_none());
-    assert!(judge_smartd(&[smartd(&[])], &[], &[]).is_none());
-    assert_eq!(judge_smartd(&[], &files, &[]).map(|r| r.id), Some("smartd-log"));
-    assert!(judge_smartd(&[smartd(&[])], &files, &[]).is_some());
-    assert!(judge_smartd(&[smartd(&["-A", "-"])], &files, &[]).is_none());
-    assert!(judge_smartd(&[smartd(&["-A", "/srv/log."])], &[], &[]).is_some());
+    assert!(judge_smartd(&[], &[], &[], &[]).is_none());
+    assert!(judge_smartd(&[smartd(&[])], &[], &[], &[]).is_none());
+    assert_eq!(judge_smartd(&[], &files, &[], &[]).map(|r| r.id), Some("smartd-log"));
+    assert!(judge_smartd(&[smartd(&[])], &files, &[], &[]).is_some());
+    assert!(judge_smartd(&[smartd(&["-A", "-"])], &files, &[], &[]).is_none());
+    assert!(judge_smartd(&[smartd(&["-A", "/srv/log."])], &[], &[], &[]).is_some());
 }
 
 #[test]
 fn a_saved_state_refuses_unless_smartd_turns_it_off() {
     let files = ["smartd.X-123.ata.state".to_owned()];
-    let refusal = judge_smartd(&[], &[], &files).expect("a saved state refuses");
+    let refusal = judge_smartd(&[], &[], &files, &[]).expect("a saved state refuses");
     assert_eq!(refusal.id, "smartd-log");
     assert!(
         refusal.text.contains("/var/lib/smartmontools/smartd.X-123.ata.state"),
@@ -253,14 +260,109 @@ fn a_saved_state_refuses_unless_smartd_turns_it_off() {
         refusal.text
     );
     assert!(refusal.text.contains("-s -"), "{}", refusal.text);
-    assert!(judge_smartd(&[smartd(&[])], &[], &files).is_some());
-    assert!(judge_smartd(&[smartd(&["-A", "-"])], &[], &files).is_some(), "only the log is off");
-    assert!(judge_smartd(&[smartd(&["-s", "-"])], &[], &files).is_none());
-    assert!(judge_smartd(&[smartd(&["-s", "-"]), smartd(&[])], &[], &files).is_some());
-    assert!(judge_smartd(&[smartd(&["-s", "/srv/state."])], &[], &[]).is_some());
+    assert!(judge_smartd(&[smartd(&[])], &[], &files, &[]).is_some());
+    assert!(
+        judge_smartd(&[smartd(&["-A", "-"])], &[], &files, &[]).is_some(),
+        "only the log is off"
+    );
+    assert!(judge_smartd(&[smartd(&["-s", "-"])], &[], &files, &[]).is_none());
+    assert!(judge_smartd(&[smartd(&["-s", "-"]), smartd(&[])], &[], &files, &[]).is_some());
+    assert!(judge_smartd(&[smartd(&["-s", "/srv/state."])], &[], &[], &[]).is_some());
     let both_off = smartd(&["-A", "-", "-s", "-"]);
     let logs = ["attrlog.X-123.ata.csv".to_owned()];
-    assert!(judge_smartd(&[both_off], &logs, &files).is_none());
+    assert!(judge_smartd(&[both_off], &logs, &files, &[]).is_none());
+}
+
+/// smartd's help lines for a build with a default place and one without, as
+/// Debian's and Arch's 7.5 hold them.
+const DEBIAN: &[u8] =
+    b"\0        [default is /var/lib/smartmontools/attrlog.MODEL-SERIAL.TYPE.csv]\n\0\
+    \0        [default is /var/lib/smartmontools/smartd.MODEL-SERIAL.TYPE.state]\n\0";
+const ARCH: &[u8] = b"\0        Log attribute information to {PREFIX}MODEL-SERIAL.TYPE.csv\n\0\
+    \0        Save disk states to {PREFIX}MODEL-SERIAL.TYPE.state\n\0";
+
+#[test]
+fn a_running_smartd_refuses_by_its_builds_defaults_unless_both_are_off() {
+    assert_eq!(smartd_defaults(DEBIAN), ["csv", "state"]);
+    assert!(smartd_defaults(ARCH).is_empty());
+    let run = |args: &[&str], program: &[u8]| {
+        judge_smartd(
+            &[Process { defaults: smartd_defaults(program), ..smartd(args) }],
+            &[],
+            &[],
+            &[],
+        )
+    };
+    assert_eq!(run(&[], DEBIAN).map(|r| r.id), Some("smartd-log"));
+    assert!(run(&["-A", "-"], DEBIAN).is_some(), "the state is still saved");
+    assert!(run(&["-s", "-"], DEBIAN).is_some(), "the log is still kept");
+    assert!(run(&["-A", "-", "-s", "-"], DEBIAN).is_none());
+    assert!(run(&[], ARCH).is_none(), "no default place, nothing written");
+    assert!(run(&["-j", "/srv/x."], ARCH).is_some(), "a JSON state");
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("exe"), DEBIAN).unwrap();
+    assert_eq!(defaults_of(&dir.path().join("exe")), ["csv", "state"]);
+    assert_eq!(defaults_of(&dir.path().join("none")), SMARTD_KINDS, "unread counts as all");
+}
+
+#[test]
+fn a_json_state_refuses_and_its_remedy_names_the_option() {
+    let files = ["smartd.X-1.nvme.json".to_owned()];
+    let refusal = judge_smartd(&[], &[], &[], &files).expect("a JSON state refuses");
+    assert!(refusal.text.contains("-j -"), "{}", refusal.text);
+    let off = smartd(&["-A", "-", "-s", "-", "-j", "-"]);
+    assert!(judge_smartd(&[off], &[], &[], &files).is_none());
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("smartd.X-1.nvme.json"), "").unwrap();
+    assert_eq!(json_states(dir.path()).unwrap(), files);
+}
+
+#[test]
+fn accounting_refuses_by_its_unit_its_growing_file_or_atops_log_on_a_disk() {
+    let judge = |processes: &[Process]| judge_accounting(processes, &[], &[]);
+    assert!(judge(&[]).is_none());
+    let unit = judge_accounting(&[], &["psacct.service"], &[]).expect("on");
+    assert_eq!(unit.id, "log-accounting");
+    assert!(unit.text.contains("(psacct.service)"), "{}", unit.text);
+    let file = judge_accounting(&[], &[], &["/var/account/pacct".into()]).expect("on");
+    assert!(file.text.contains("(/var/account/pacct)"), "{}", file.text);
+    let raw = |mnt| vec![fd("/var/log/atop/atop_20261224", 2, Some(mnt))];
+    for name in ["atop", ".atop-wrapped", "atopacctd"] {
+        let found = judge(&[proc_with(7, name, raw(20))]).expect(name);
+        assert!(found.text.contains("atop_20261224"), "{}", found.text);
+    }
+    assert!(judge(&[proc_with(7, "atop", raw(21))]).is_none(), "its log on a tmpfs");
+    assert!(judge(&[proc_with(7, "atop", Vec::new())]).is_none(), "atop on a terminal");
+    let source = fd("/run/pacct_source", 0, Some(21));
+    assert!(judge(&[proc_with(7, "atopacctd", vec![source])]).is_none(), "its files in /run");
+    assert!(judge(&[proc_with(7, "topgrade", raw(20))]).is_none());
+}
+
+#[test]
+fn an_accounting_file_that_takes_a_record_as_a_program_ends_is_told() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let (written, new) = (dir.path().join("pacct"), dir.path().join("new"));
+    std::fs::write(&written, "old").unwrap();
+    let files = [written.clone(), new.clone(), dir.path().join("none/pacct")];
+    let tool = dir.path().join("systemctl");
+    // Written once: a program written again could be busy as it starts.
+    let act = dir.path().join("act");
+    std::fs::write(&tool, format!("#!/bin/sh\n. {}\nexit 3\n", act.display())).unwrap();
+    std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let script = |text: &str| {
+        std::fs::write(&act, text).unwrap();
+        accounting(Some(&tool), &files).unwrap()
+    };
+    assert_eq!(script(":"), (Vec::new(), Vec::new()), "off");
+    // The script stands for the kernel, which appends as the program ends.
+    let append = format!("echo x >> {}", written.display());
+    assert_eq!(script(&append), (Vec::new(), vec![written.clone()]));
+    let create = format!("echo x > {}", new.display());
+    assert_eq!(script(&create), (Vec::new(), vec![new.clone()]));
+    let unit = "[ \"$3\" = psacct.service ] && exit 0";
+    assert_eq!(script(unit).0, ["psacct.service"]);
+    assert_eq!(accounting(None, &files).unwrap(), (Vec::new(), Vec::new()));
 }
 
 #[test]
@@ -289,7 +391,7 @@ fn check_at_refuses_a_saved_state_alone() {
     let smartd = dir.path().join("smartmontools");
     std::fs::create_dir_all(&smartd).unwrap();
     std::fs::write(smartd.join("smartd.X-1.nvme.state"), "").unwrap();
-    let places = Places { proc, passwd, smartd, systemctl: None };
+    let places = Places { proc, passwd, smartd, accounting: Vec::new(), systemctl: None };
     let found = check_at(&places, TARGET).unwrap();
     let smartd_log: Vec<&Refusal> = found.iter().filter(|r| r.id == "smartd-log").collect();
     assert_eq!(smartd_log.len(), 1, "{found:?}");
@@ -543,7 +645,8 @@ fn every_refusal_says_what_to_do() {
     );
     refused.extend(judge_marks(&[watcher(5, On::Device(VOLUME))], TARGET));
     refused.extend(judge_fapolicyd(&[], Some("enabled")));
-    refused.extend(judge_smartd(&[], &["attrlog.x".into()], &[]));
+    refused.extend(judge_accounting(&[], &["acct.service"], &[]));
+    refused.extend(judge_smartd(&[], &["attrlog.x".into()], &[], &[]));
     refused.extend(judge_secrets(&[PathBuf::from("/home/u/.local/share/keyrings/login.keyring")]));
     assert_eq!(
         ids(&refused),
@@ -553,6 +656,7 @@ fn every_refusal_says_what_to_do() {
             "log-audit",
             "watch-mark",
             "fapolicyd",
+            "log-accounting",
             "smartd-log",
             "secret-store"
         ]
@@ -619,6 +723,8 @@ fn tripping_system(dir: &Path) -> Places {
     let mark = "pos:\t0\nflags:\t02000000\nmnt_id:\t15\ninotify wd:1 ino:9 sdev:fd00003 mask:1 ignored_mask:0\n";
     fake_process(&proc, 40, "tracker", &[(3, "anon_inode:inotify", mark)], mountinfo);
     fake_process(&proc, 9, "fapolicyd", &[], mountinfo);
+    let raw_log = info("0100002", 20);
+    fake_process(&proc, 700, "atop", &[(3, "/var/log/atop/atop_20261224", &raw_log)], mountinfo);
     let smartd = dir.join("smartmontools");
     std::fs::create_dir_all(&smartd).unwrap();
     std::fs::write(smartd.join("attrlog.X.ata.csv"), "").unwrap();
@@ -627,7 +733,7 @@ fn tripping_system(dir: &Path) -> Places {
     std::fs::write(home.join(".local/share/keyrings/login.keyring"), GVFS_LUKS).unwrap();
     let passwd = dir.join("passwd");
     std::fs::write(&passwd, passwd_text(&home)).unwrap();
-    Places { proc, passwd, smartd, systemctl: None }
+    Places { proc, passwd, smartd, accounting: Vec::new(), systemctl: None }
 }
 
 fn passwd_text(home: &Path) -> String {
@@ -644,6 +750,7 @@ fn check_at_runs_every_check_over_the_system_it_reads() {
         found,
         [
             "fapolicyd",
+            "log-accounting",
             "log-audit",
             "log-journal",
             "log-syslog",
@@ -666,10 +773,15 @@ fn a_clean_system_passes_check_at() {
     let passwd = dir.path().join("passwd");
     std::fs::write(&passwd, "root:x:0:0::/nonexistent-root:/bin/sh\n").unwrap();
     let systemctl = dir.path().join("systemctl");
-    std::fs::write(&systemctl, "#!/bin/sh\necho disabled\n").unwrap();
+    // `is-active` says no, `show` that fapolicyd is off.
+    std::fs::write(&systemctl, "#!/bin/sh\n[ \"$1\" = show ] && echo disabled\n").unwrap();
     std::fs::set_permissions(&systemctl, std::fs::Permissions::from_mode(0o755)).unwrap();
-    let places =
-        Places { proc, passwd, smartd: dir.path().join("none"), systemctl: Some(systemctl) };
+    // An accounting file left from before, which nothing writes to now.
+    let pacct = dir.path().join("pacct");
+    std::fs::write(&pacct, "old").unwrap();
+    let accounting = vec![pacct, dir.path().join("none/pacct")];
+    let smartd = dir.path().join("none");
+    let places = Places { proc, passwd, smartd, accounting, systemctl: Some(systemctl) };
     assert!(check_at(&places, TARGET).unwrap().is_empty());
     assert!(marks_at(&places, TARGET).unwrap().is_empty());
 }

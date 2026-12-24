@@ -227,9 +227,11 @@ window stops the install and every build it started. A stopped install
 leaves a partly filled store and maybe a new profile generation; running it
 again repairs it, as every step of `init` can run again.
 
-`init` makes the drive check `activate` makes, before it writes anything: a
-drive that keeps the persistent event log needs its `accept-drive-log` line in
-the volume's settings file (`etc/nails/kexec.conf`) already at setup.
+`init` makes the drive check `activate` makes, before it writes anything: every
+NVMe drive of the computer that keeps the persistent event log needs its
+`accept-drive-log` line in the volume's settings file (`etc/nails/kexec.conf`)
+already at setup, and so does a management controller its
+`accept-controller-log` line.
 
 `init` turns off every job of the configuration's options that would run on
 its own in the session, and names each with its reason: every timer of
@@ -735,6 +737,12 @@ parsed refuses (`unreadable`). On a machine with a Chrome embedded controller
 (Chromebooks, Framework laptops) and on Dell, HP and Lenovo machines, whose
 firmware keeps records of its own that no interface shows, `activate` goes on
 and prints a note that the firmware may date the session.
+
+`activate` refuses a computer with a management controller (`management-log`),
+found as an SMBIOS type 38 structure or the ACPI device `IPI0001`: it runs
+while the computer is off and keeps a dated log of its power that the session
+cannot take back. A line `accept-controller-log <uuid>` in the volume's settings
+accepts that for the computer with that system UUID.
 
 `activate` refuses a volume whose partition (or whole disk) starts with a LUKS
 or BitLocker header (`visible-header`): anyone who reads the disk sees that an

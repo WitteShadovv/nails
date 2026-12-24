@@ -37,6 +37,8 @@ const CHECKED: &[&str] = &[
     "stack-unreadable",
     "drive",
     "drive-log",
+    "management-log",
+    "log-accounting",
     "settings-line",
     "settings-unreadable",
     "nvme-other",

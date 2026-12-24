@@ -19,6 +19,15 @@
 //!   `imjournal`).
 //! - `log-audit`: a process other than the journal and systemd holds an
 //!   audit netlink socket and a file open for writing on a disk.
+//! - `log-accounting`: BSD process accounting is on: the kernel writes a
+//!   dated record of every program that ends, `activate`'s and `cryptsetup`'s
+//!   among them, and no process holds that file. Its fact is an active unit
+//!   that switches it on ([`ACCOUNTING_UNITS`]), or an accounting file
+//!   ([`ACCOUNTING_FILES`]) that grew while a program this check started
+//!   ended. Or `atop` runs as a daemon and holds its raw log open on a disk:
+//!   it writes the running programs with their command lines there, a last
+//!   time as the decoy shuts down. `atopacctd` alone keeps its files in
+//!   `/run`, and refuses only when it holds one open for writing on a disk.
 //! - `watch-mark`: an inotify or fanotify mark on the volume's file system:
 //!   on one of its files, on the file system, or on a mount of it. A file
 //!   manager's window, an indexer, `clamonacc` and EDR agents each hold one,
@@ -35,7 +44,11 @@
 //!   in [`SMARTD_DIR`], or a running smartd that names a prefix with `-s`):
 //!   each holds the drive's counters, power-on hours among them, as of a
 //!   time its write dates, so the drive's hours since then measure what no
-//!   decoy record explains.
+//!   decoy record explains. So does its JSON state (`-j`, files `*.json`).
+//!   A running smartd that names no place still writes where its build has a
+//!   default one (Debian's and Ubuntu's do, for `-A` and `-s`; Fedora's,
+//!   Arch's and NixOS's have none), at the latest when it stops: its
+//!   program's own help text tells ([`smartd_defaults`]).
 //! - `secret-store`: a saved passphrase in a user's keyring: GNOME's
 //!   keyring files hold the attribute name of gvfs's LUKS passwords
 //!   (`gvfs-luks-uuid`, of the schema `org.gnome.GVfs.Luks.Password`) in
@@ -91,6 +104,15 @@ pub const VOLATILE: [&str; 17] = [
     "fusectl",
     "binfmt_misc",
 ];
+/// The units that switch process accounting on: Debian's and Ubuntu's, and
+/// Fedora's.
+pub const ACCOUNTING_UNITS: [&str; 2] = ["acct.service", "psacct.service"];
+/// Where those units, and `accton`'s own default, have the kernel write its
+/// accounting records.
+pub const ACCOUNTING_FILES: [&str; 3] =
+    ["/var/log/account/pacct", "/var/account/pacct", "/var/log/pacct"];
+/// The daemons that keep dated lists of programs in files of their own.
+const ATOP: [&str; 2] = ["atop", "atopacctd"];
 /// Where smartd keeps its attribute logs and its saved state.
 pub const SMARTD_DIR: &str = "/var/lib/smartmontools";
 /// The attribute name of gvfs's LUKS passwords in a GNOME keyring file.
@@ -168,6 +190,9 @@ pub struct Process {
     /// Its mount table by id: the file system type and the device, read only
     /// for a process the checks judge.
     pub mounts: BTreeMap<i32, (String, DevNum)>,
+    /// For smartd, the kinds of record its build writes with no option
+    /// ([`smartd_defaults`]).
+    pub defaults: Vec<&'static str>,
 }
 
 /// The sockets that carry logs, by inode.
@@ -429,38 +454,144 @@ pub fn saved_state(cmdline: &[String]) -> Option<&str> {
     smartd_option(cmdline, "-s", "--savestates")
 }
 
-/// smartd's record of the drive's counters: a running smartd that names an
-/// attribute log or a saved state prefix, or the files `attrlogs` and
-/// `states` in [`SMARTD_DIR`] unless every running smartd turns that kind
-/// off with `-`.
+/// The JSON state prefix of a smartd command line, `-j` or `--jsonstate`.
+pub fn json_state(cmdline: &[String]) -> Option<&str> {
+    smartd_option(cmdline, "-j", "--jsonstate")
+}
+
+/// smartd's kinds of record, by the ending of their files.
+const SMARTD_KINDS: [&str; 3] = ["csv", "state", "json"];
+
+/// The kinds of record a smartd whose program holds `program` writes with no
+/// option: its help text ends the line of each default place with
+/// `MODEL-SERIAL.TYPE.<kind>]`, and has no such line for a kind without one.
+pub fn smartd_defaults(program: &[u8]) -> Vec<&'static str> {
+    let shown = |kind: &&str| holds(program, format!("MODEL-SERIAL.TYPE.{kind}]").as_bytes());
+    SMARTD_KINDS.into_iter().filter(shown).collect()
+}
+
+/// [`smartd_defaults`] of the program file `exe` (`/proc/<pid>/exe`), read
+/// with `O_NOATIME`; every kind when it does not read.
+fn defaults_of(exe: &Path) -> Vec<&'static str> {
+    let read = || -> io::Result<Vec<u8>> {
+        let flags = OFlags::RDONLY | OFlags::CLOEXEC;
+        let fd = with_noatime(|more| rustix::fs::open(exe, flags | more, Mode::empty()))?;
+        let mut bytes = Vec::new();
+        std::fs::File::from(fd).read_to_end(&mut bytes)?;
+        Ok(bytes)
+    };
+    read().map_or_else(|_| SMARTD_KINDS.to_vec(), |bytes| smartd_defaults(&bytes))
+}
+
+/// smartd's record of the drive's counters: a running smartd that names a
+/// place for one or writes one by its build's default, or the files
+/// `attrlogs`, `states` and `json` in [`SMARTD_DIR`] unless every running
+/// smartd turns that kind off with `-`.
 pub fn judge_smartd(
     processes: &[Process],
     attrlogs: &[String],
     states: &[String],
+    json: &[String],
 ) -> Option<Refusal> {
-    let fix = format!(
-        "turn smartd's attribute log and saved state off (its options -A - and -s -) and remove \
-         the attrlog and state files in {SMARTD_DIR}, {LATER}"
-    );
     let smartd: Vec<&Process> = processes.iter().filter(|p| p.name == "smartd").collect();
-    let found = |option: fn(&[String]) -> Option<&str>, files: &[String], verb: &str| {
+    let found = |option: fn(&[String]) -> Option<&str>, kind: &str, files: &[String]| {
         let named = smartd.iter().find_map(|p| option(&p.cmdline).filter(|v| *v != "-"));
         let off = !smartd.is_empty() && smartd.iter().all(|p| option(&p.cmdline) == Some("-"));
+        let built_in =
+            smartd.iter().any(|p| option(&p.cmdline).is_none() && p.defaults.contains(&kind));
         match (named, files.first()) {
-            (Some(prefix), _) => {
-                let prefix = prefix.escape_debug();
-                Some(format!("smartd {verb} the drive's counters ({prefix}*)"))
-            }
+            (Some(prefix), _) => Some(format!("{}*", prefix.escape_debug())),
             (None, Some(file)) if !off => {
-                let file = file.escape_debug();
-                Some(format!("smartd {verb} the drive's counters ({SMARTD_DIR}/{file})"))
+                Some(format!("{SMARTD_DIR}/{}", file.escape_debug()))
             }
+            _ if built_in => Some("in its default place".to_owned()),
             _ => None,
         }
     };
-    let text = found(attribute_log, attrlogs, "keeps a log of")
-        .or_else(|| found(saved_state, states, "saves"))?;
+    let (verb, place) = found(attribute_log, "csv", attrlogs)
+        .map(|place| ("keeps a log of", place))
+        .or_else(|| found(saved_state, "state", states).map(|place| ("saves", place)))
+        .or_else(|| found(json_state, "json", json).map(|place| ("saves", place)))?;
+    // An older smartd knows no `-j` and would not start with it.
+    let jsonless = json.is_empty()
+        && smartd.iter().all(|p| json_state(&p.cmdline).is_none() && !p.defaults.contains(&"json"));
+    let options = if jsonless { "-A - and -s -" } else { "-A -, -s - and -j -" };
+    let fix = format!(
+        "turn smartd's attribute log and saved state off (its options {options}) and remove \
+         the attrlog, state and json files in {SMARTD_DIR}, {LATER}"
+    );
+    let text = format!("smartd {verb} the drive's counters ({place})");
     Some(Refusal::new("smartd-log", with_fix(text, &fix)))
+}
+
+/// Process accounting that is on: a unit of [`ACCOUNTING_UNITS`] in `units`
+/// is active, a file in `grown` took a record while a program ended, or an
+/// atop daemon holds its log open on a disk.
+pub fn judge_accounting(
+    processes: &[Process],
+    units: &[&str],
+    grown: &[PathBuf],
+) -> Option<Refusal> {
+    let atop = || {
+        processes.iter().filter(|p| is_atop(p)).find_map(|p| {
+            let file = disk_files(p).first().copied()?;
+            Some(format!(
+                "{} (process {}) keeps a dated list of the programs that ran on a disk ({file})",
+                p.name, p.pid
+            ))
+        })
+    };
+    let kernel = |by: &str| format!("the kernel records every program that ends ({by})");
+    let text = units
+        .first()
+        .map(|unit| kernel(unit))
+        .or_else(|| grown.first().map(|file| kernel(&file.display().to_string())))
+        .or_else(atop)?;
+    let fix = format!(
+        "turn it off for good (systemctl mask --now, with the one that runs here: acct.service on \
+         Debian and Ubuntu, psacct.service on Fedora, atop.service or atopacct.service for atop; \
+         on NixOS programs.atop.enable = false), {LATER}"
+    );
+    Some(Refusal::new("log-accounting", with_fix(text, &fix)))
+}
+
+/// Whether `process` is atop or its accounting daemon, wrapped as NixOS
+/// wraps programs or not.
+fn is_atop(process: &Process) -> bool {
+    let name = process.name.trim_start_matches('.').trim_end_matches("-wrapped");
+    ATOP.contains(&name)
+}
+
+/// The sizes of the accounting files `files` that exist, asked without
+/// mounting an automount.
+fn sizes(files: &[PathBuf]) -> Result<BTreeMap<PathBuf, u64>, Refusal> {
+    use rustix::fs::{AtFlags, StatxFlags};
+    let mut found = BTreeMap::new();
+    for file in files {
+        match rustix::fs::statx(rustix::fs::CWD, file, AtFlags::NO_AUTOMOUNT, StatxFlags::SIZE) {
+            Err(Errno::NOENT | Errno::NOTDIR) => {}
+            stat => {
+                let stat = stat.map_err(io::Error::from).map_err(unreadable(file.display()))?;
+                found.insert(file.clone(), stat.stx_size);
+            }
+        }
+    }
+    Ok(found)
+}
+
+/// The active units of [`ACCOUNTING_UNITS`], and the files of `files` that
+/// grew while `systemctl` was asked for them: the kernel writes a program's
+/// record as it ends, before its end is reported.
+fn accounting(
+    systemctl: Option<&Path>,
+    files: &[PathBuf],
+) -> Result<(Vec<&'static str>, Vec<PathBuf>), Refusal> {
+    let before = sizes(files)?;
+    let on = |unit: &&str| systemctl.is_some_and(|tool| crate::checks::active(tool, unit));
+    let units = ACCOUNTING_UNITS.into_iter().filter(on).collect();
+    let grew = |(file, size): &(PathBuf, u64)| *size > before.get(file).copied().unwrap_or(0);
+    let grown = sizes(files)?.into_iter().filter(grew).map(|(file, _)| file).collect();
+    Ok((units, grown))
 }
 
 /// The refusal of the keyring files `saved`, which hold a saved passphrase.
@@ -632,7 +763,8 @@ fn process(
         .map(|w| String::from_utf8_lossy(w).into_owned())
         .collect();
     let Some(fds) = task_fds(&dir)? else { return Ok(None) };
-    let mut process = Process { pid, name, cmdline, fds, mounts: BTreeMap::new() };
+    let defaults = if name == "smartd" { defaults_of(&dir.join("exe")) } else { Vec::new() };
+    let mut process = Process { pid, name, cmdline, fds, mounts: BTreeMap::new(), defaults };
     if wanted(&process) {
         match table(&dir, mountinfo::read_mountinfo_at)? {
             None => return Ok(None),
@@ -660,6 +792,7 @@ pub fn processes(proc: &Path, inputs: &Inputs) -> Result<Vec<Process>, Refusal> 
                 || !inputs.paths(p).is_empty()
                 || inputs.audit(p)
                 || reads_journal(p)
+                || is_atop(p)
         };
         found.extend(process(proc, pid, wanted)?);
     }
@@ -722,6 +855,11 @@ pub fn attrlogs(dir: &Path) -> Result<Vec<String>, Refusal> {
 /// previous copy `*.state~` that smartd keeps beside each.
 pub fn states(dir: &Path) -> Result<Vec<String>, Refusal> {
     smartd_files(dir, |name| name.ends_with(b".state") || name.ends_with(b".state~"))
+}
+
+/// The JSON state files in `dir` ([`SMARTD_DIR`]).
+pub fn json_states(dir: &Path) -> Result<Vec<String>, Refusal> {
+    smartd_files(dir, |name| name.ends_with(b".json"))
 }
 
 /// Where each keyring kind keeps its files under a home, the files' ending,
@@ -829,8 +967,8 @@ fn fapolicyd_state(systemctl: Option<&Path>) -> Option<String> {
     tools::run_output(systemctl?, &args, TOOL_BUDGET)
 }
 
-/// Where the checks read the system: `/proc`, `/etc/passwd` and
-/// [`SMARTD_DIR`], with the `systemctl` to ask.
+/// Where the checks read the system: `/proc`, `/etc/passwd`, [`SMARTD_DIR`]
+/// and [`ACCOUNTING_FILES`], with the `systemctl` to ask.
 #[derive(Debug, Clone)]
 pub struct Places {
     /// The proc file system.
@@ -839,6 +977,8 @@ pub struct Places {
     pub passwd: PathBuf,
     /// smartd's directory.
     pub smartd: PathBuf,
+    /// The kernel's accounting files.
+    pub accounting: Vec<PathBuf>,
     /// systemctl, when found.
     pub systemctl: Option<PathBuf>,
 }
@@ -850,6 +990,7 @@ impl Places {
             proc: PathBuf::from("/proc"),
             passwd: PathBuf::from("/etc/passwd"),
             smartd: PathBuf::from(SMARTD_DIR),
+            accounting: ACCOUNTING_FILES.map(PathBuf::from).into(),
             systemctl: tools::find(None, "systemctl"),
         }
     }
@@ -888,8 +1029,11 @@ pub fn check_at(places: &Places, target: Target) -> Result<Vec<Refusal>, Refusal
     refused.extend(judge_marks(&processes, target));
     let state = fapolicyd_state(places.systemctl.as_deref());
     refused.extend(judge_fapolicyd(&processes, state.as_deref()));
+    let (units, grown) = accounting(places.systemctl.as_deref(), &places.accounting)?;
+    refused.extend(judge_accounting(&processes, &units, &grown));
     let (logs, saved) = (attrlogs(&places.smartd)?, states(&places.smartd)?);
-    refused.extend(judge_smartd(&processes, &logs, &saved));
+    let json = json_states(&places.smartd)?;
+    refused.extend(judge_smartd(&processes, &logs, &saved, &json));
     refused.extend(judge_secrets(&saved_passphrases(&read(&places.passwd)?)?));
     Ok(refused)
 }

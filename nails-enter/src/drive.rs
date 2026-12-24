@@ -1,23 +1,15 @@
 // SPDX-FileCopyrightText: 2025-2026 WitteShadovv
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! The drive the volume lies on, and its persistent event log.
-//!
-//! An NVMe drive that keeps the persistent event log (Identify Controller,
-//! byte 261, bit 4) records for its whole life that another kernel took
-//! the drive over seconds after the decoy shut down, and for how long. The
-//! entry onto such a drive goes on only when the volume's settings accept
-//! that record for this very drive, by its serial number: a line
-//! `accept-drive-log <serial>` in the settings file (read by nails-kexec's
-//! `settings`). Another drive, or none
-//! accepted, refuses. A drive without the log, and a disk that is no NVMe
-//! drive, enter.
+//! An NVMe drive, as it names itself: its serial number, its model, and
+//! whether it keeps the persistent event log (Identify Controller, byte 261,
+//! bit 4). nails-kexec's `drives` judges what every drive of the computer
+//! says.
 //!
 //! The drive is asked with Identify alone (nails-fence's
 //! `nvme_identify_controller`), never a log read: reading the event log
 //! opens a reporting context the drive counts.
 
-use crate::Refusal;
 use nails_fence::sysfs::{DevNum, Sysfs};
 use std::io;
 use std::path::{Path, PathBuf};
@@ -87,23 +79,6 @@ pub fn controller(sys: &Sysfs, disk: DevNum) -> io::Result<Option<(PathBuf, DevN
         .ok_or_else(|| io::Error::other("a controller name"))?;
     let dev = Sysfs::dev_in(&controller)?;
     Ok(Some((Path::new("/dev").join(name), dev)))
-}
-
-/// Refuse a drive that keeps the event log unless `accepted` names its
-/// serial.
-pub fn check(drive: Option<&Drive>, accepted: &[String]) -> Result<(), Refusal> {
-    match drive {
-        Some(drive) if drive.event_log && !accepted.contains(&drive.serial) => {
-            let text = format!(
-                "the disk {} ({}) keeps a persistent event log, which dates every entry; \
-                 accept that with `accept-drive-log {}` in the volume's settings, or use \
-                 a disk without one",
-                drive.model, drive.serial, drive.serial
-            );
-            Err(Refusal::new("drive-log", text))
-        }
-        _ => Ok(()),
-    }
 }
 
 #[cfg(test)]

@@ -39,20 +39,6 @@ fn a_short_or_unreadable_page_names_no_drive() {
     assert_eq!(parse_identify(&control), None);
 }
 
-#[test]
-fn only_a_logging_drive_not_accepted_by_its_serial_refuses() {
-    let drive = |event_log| Drive { model: "M".into(), serial: "S1".into(), event_log };
-    let none: Vec<String> = Vec::new();
-    assert!(check(None, &none).is_ok(), "no NVMe drive");
-    assert!(check(Some(&drive(false)), &none).is_ok(), "no event log");
-    assert!(check(Some(&drive(true)), &["S1".to_string()]).is_ok(), "accepted");
-    let refused = check(Some(&drive(true)), &none).expect_err("not accepted");
-    assert_eq!(refused.id, "drive-log");
-    assert!(refused.text.contains("accept-drive-log S1"), "{}", refused.text);
-    let other = check(Some(&drive(true)), &["S2".to_string()]).expect_err("another drive");
-    assert_eq!(other.id, "drive-log");
-}
-
 /// A sysfs tree with an NVMe namespace on its controller, one shared
 /// through a subsystem, and a virtio disk.
 fn sysfs() -> (tempfile::TempDir, Sysfs) {

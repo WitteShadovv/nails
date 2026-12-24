@@ -355,8 +355,8 @@ detail. This is what the window tells you for each one:
 | `disk-tunnel` | The volume's disk is reached through Thunderbolt or USB4. Plug it into a USB port on another controller. |
 | `display-no-reset` | This graphics chip cannot be brought back without a power cycle. The entry cannot run on this computer. |
 | `display-nvidia-only` | No connected display is on graphics other than NVIDIA. Set the firmware to hybrid or integrated graphics. |
-| `drive` | The drive's event log or a second NVMe drive stands in the way. See the text, then try again. |
-| `drive-log` | The drive keeps an event log the volume's settings do not accept. See the text. |
+| `drive` | An NVMe drive could not be identified, could not be opened, or did not answer. See the text, then try again. |
+| `drive-log` | An NVMe drive of this computer keeps an event log the volume's settings do not accept. See the text. |
 | `emergency` | The immediate power-off did not happen. Switch the computer off by hand. |
 | `end` | See the text. If it says the running kernel may hold the volume's keys, or that the power-off did not happen, switch this computer off by hand now with its power button. Otherwise the volume is closed: mount it again to try again. |
 | `ending` | The session's quick power-off did not happen. Hold the power button until the computer is off. |
@@ -396,9 +396,11 @@ detail. This is what the window tells you for each one:
 | `kexec-target` | systemd's kexec units are masked or missing. Unmask kexec.target and systemd-kexec.service. |
 | `kexec-unload` | The loaded kernel did not unload. Switch the computer off by hand. |
 | `load-kexec` | Something on this system loads its own kernel at shutdown. Turn it off and try again. |
+| `log-accounting` | This system keeps a record of every program that runs. Turn the process accounting or atop off for good, restart, and unlock the volume only after that. |
 | `log-audit` | An audit daemon writes its records to a disk. Turn it off, restart, and unlock the volume only after that. |
 | `log-journal` | The journal is kept on a disk. Make it volatile, restart, and unlock the volume only after that. |
 | `log-syslog` | A syslog daemon takes the system's messages. Turn it and its socket off, restart, and unlock the volume only after that. |
+| `management-log` | This computer has a management controller, which logs every start, and the volume's settings do not accept that. See the text. |
 | `media-changed` | The disk on that number is not the one listed. Use Look Again, then open it from the new list. |
 | `media-empty` | This reader holds no card. Put one in, use Look Again, then open it from the new list. |
 | `media-entry` | This disk was present when the session started, so it never opens to the session. Use a USB disk or an SD card plugged in after the start. |

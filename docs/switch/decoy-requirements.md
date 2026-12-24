@@ -104,8 +104,10 @@ that may reach other machines.
 - Opened with `--disable-keyring`, or from a terminal where `activate` can
   refresh it.
 - A LUKS header on the disk only when you accept that it shows
-  (`accept-visible-header`), and an NVMe drive with a persistent event log
-  only when you accept its log (`accept-drive-log`).
+  (`accept-visible-header`).
+- No NVMe drive in the computer with a persistent event log, and no management
+  controller, unless you accept its log (`accept-drive-log`,
+  `accept-controller-log`).
 - The two programs root's, from one build, beside each other on the volume.
 
 ## Per distribution

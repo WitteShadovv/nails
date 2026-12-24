@@ -260,6 +260,10 @@ class ProbeTest(unittest.TestCase):
             good.replace("activate-ended=1\n", ""),
         ]:
             self.assertTrue(kexec_distro.refusal_wrong(text, "kernel-modules"), text)
+        both = "kernel-modules log-accounting"
+        self.assertEqual(
+            kexec_distro.refusal_wrong(good, both), ["no refusal (log-accounting)"]
+        )
 
     def test_the_ubuntu_cells(self) -> None:
         cells = kexec_distro.DISTROS
@@ -272,7 +276,9 @@ class ProbeTest(unittest.TestCase):
             upgrade["secure_boot"], "only lockdown boots the decoy's kernel"
         )
         self.assertIn("linux-generic-hwe-24.04", str(upgrade["upgrade"]))
-        self.assertEqual(cells["kexec-clone-u2604-load-kexec"]["refuse"], "load-kexec")
+        refuses = cells["kexec-clone-u2604-load-kexec"]
+        self.assertEqual(refuses["refuse"], "load-kexec log-accounting")
+        self.assertIn("install -y acct", str(refuses["setup"]))
         for name, spec in cells.items():
             self.assertLessEqual(set(spec), kexec_distro.SPEC_KEYS, name)
 
@@ -320,8 +326,7 @@ class QuietTest(unittest.TestCase):
             self.assertNotEqual(done.returncode, 0)
             self.assertEqual(
                 done.stdout,
-                "periodic unit not quiet: man-db.timer "
-                f"load={load} active={active}\n",
+                f"periodic unit not quiet: man-db.timer load={load} active={active}\n",
             )
 
     def test_the_copy_of_an_accounts_local_directory_must_be_roots(self) -> None:
