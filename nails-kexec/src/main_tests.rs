@@ -117,27 +117,29 @@ mod kernel_tests {
     /// the system profile leads.
     #[test]
     fn status_in_a_session_reads_past_the_stores_own_mount() {
-        Rerun::new(nails_core::test_path!(status_in_a_session_reads_past_the_stores_own_mount))
-            .in_user_mount_ns()
-            .run(|| {
-                let dir = tempfile::tempdir().expect("a directory");
-                let top = dir.path();
-                let store = top.join("nix/store");
-                let units = store.join("system/etc/systemd/system/multi-user.target.wants");
-                std::fs::create_dir_all(&units).expect("the units");
-                symlink("/dev/null", units.join("syncthing.service")).expect("a unit");
-                let profiles = top.join("nix/var/nix/profiles");
-                std::fs::create_dir_all(&profiles).expect("the profiles");
-                symlink("/nix/store/system", profiles.join("system")).expect("the profile");
-                mount(Some(&store), &store, None::<&str>, MsFlags::MS_BIND, None::<&str>)
-                    .expect("the store's own mount");
-                let plain = open_volume(top).expect("the root");
-                let refused = crate::report::session(rustix::fd::AsFd::as_fd(&plain));
-                assert_eq!(refused.expect_err("another mount").id, "unreadable");
-                let decoys = || Err(Refusal::new("volume-mount", "looked for the decoy's volume"));
-                let lines = status(Some(top), decoys).expect("a session's status");
-                assert_eq!(lines[0], "This session's start is not recorded as finished yet.");
-                assert!(lines[1].ends_with("syncthing.service"), "{lines:?}");
-            });
+        let _ =
+            Rerun::new(nails_core::test_path!(status_in_a_session_reads_past_the_stores_own_mount))
+                .in_user_mount_ns()
+                .run(|| {
+                    let dir = tempfile::tempdir().expect("a directory");
+                    let top = dir.path();
+                    let store = top.join("nix/store");
+                    let units = store.join("system/etc/systemd/system/multi-user.target.wants");
+                    std::fs::create_dir_all(&units).expect("the units");
+                    symlink("/dev/null", units.join("syncthing.service")).expect("a unit");
+                    let profiles = top.join("nix/var/nix/profiles");
+                    std::fs::create_dir_all(&profiles).expect("the profiles");
+                    symlink("/nix/store/system", profiles.join("system")).expect("the profile");
+                    mount(Some(&store), &store, None::<&str>, MsFlags::MS_BIND, None::<&str>)
+                        .expect("the store's own mount");
+                    let plain = open_volume(top).expect("the root");
+                    let refused = crate::report::session(rustix::fd::AsFd::as_fd(&plain));
+                    assert_eq!(refused.expect_err("another mount").id, "unreadable");
+                    let decoys =
+                        || Err(Refusal::new("volume-mount", "looked for the decoy's volume"));
+                    let lines = status(Some(top), decoys).expect("a session's status");
+                    assert_eq!(lines[0], "This session's start is not recorded as finished yet.");
+                    assert!(lines[1].ends_with("syncthing.service"), "{lines:?}");
+                });
     }
 }
