@@ -17,18 +17,11 @@ use crate::{Filesystem, Result};
 use nails_api::Allowable;
 use std::path::{Path, PathBuf};
 
-mod argon2;
-mod encryption;
 mod graph;
 mod hazards;
 mod luks2;
 mod outer_volume;
 mod partition_type;
-pub use argon2::{
-    CryptsetupArgon2idCheck, CryptsetupVersion, installed_cryptsetup_version,
-    parse_cryptsetup_version,
-};
-pub use encryption::BackendEncryptionCheck;
 use hazards::hazards;
 use luks2::{HeaderProbe, Luks2Metadata, probe_header, same_volume};
 pub use outer_volume::OuterVolumeCheck;

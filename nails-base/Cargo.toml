@@ -34,7 +34,6 @@ test-support = ["nails-teardown/test-support"]
 [dependencies]
 thiserror = { workspace = true }
 tracing = { workspace = true }
-tracing-subscriber = { workspace = true }
 nix = { workspace = true, features = ["mount", "sched", "user", "signal", "process", "fs", "resource"] }
 signal-hook = { workspace = true }
 rustix = { workspace = true, features = ["fs", "process", "mount", "thread"] }

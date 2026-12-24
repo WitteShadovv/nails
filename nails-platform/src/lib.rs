@@ -33,7 +33,6 @@ pub mod platform;
 pub mod nixos;
 
 // Backend chain resolution (the hidden volume's device-mapper stack).
-pub mod backend_lock;
 
 // The NixOS configuration layer's pre-flight checks.
 pub mod preflight;

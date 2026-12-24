@@ -112,13 +112,6 @@ doc = false
 bench = false
 
 [[bin]]
-name = "raw_token_scan"
-path = "fuzz_targets/raw_token_scan.rs"
-test = false
-doc = false
-bench = false
-
-[[bin]]
 name = "systemd_conf_decode"
 path = "fuzz_targets/systemd_conf_decode.rs"
 test = false
@@ -175,13 +168,6 @@ doc = false
 bench = false
 
 [[bin]]
-name = "package_drift"
-path = "fuzz_targets/package_drift.rs"
-test = false
-doc = false
-bench = false
-
-[[bin]]
 name = "unit_file"
 path = "fuzz_targets/unit_file.rs"
 test = false
@@ -198,13 +184,6 @@ bench = false
 # Line numbers in a crash's stack trace.
 [profile.release]
 debug = 1
-
-[[bin]]
-name = "rpmdb"
-path = "fuzz_targets/rpmdb.rs"
-test = false
-doc = false
-bench = false
 
 [[bin]]
 name = "helper_request"

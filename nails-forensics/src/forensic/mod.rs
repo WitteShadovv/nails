@@ -11,8 +11,6 @@
 pub mod entropy;
 pub mod layout;
 pub mod raw;
-pub mod scan;
 pub mod tree;
 
 pub use raw::{RawSource, SourceKind};
-pub use scan::{Encoding, Hit, ScanOutcome, TokenScan};

@@ -67,7 +67,7 @@ nails-base = { path = "../nails-base" }
 nails-platform = { path = "../nails-platform" }
 # The configuration-aware parts of the whole-root session.
 nails-session = { path = "../nails-session" }
-# Verification, the examiner's view, the residue catalog and rehearse.
+# Verification, the examiner's view and the residue catalog.
 nails-forensics = { path = "../nails-forensics" }
 # The whole-root session mechanics: the plan format, the mountinfo parser,
 # the transition and the emergency hot path.
@@ -75,27 +75,13 @@ nails-teardown = { path = "../nails-teardown" }
 
 [dev-dependencies]
 # Workspace testing dependencies
-assert_cmd = { workspace = true }
-predicates = { workspace = true }
 tempfile = { workspace = true }
 proptest = { workspace = true }
 # poll(2) on /proc/self/mountinfo, the mount-table change event systemd waits
 # for, in the tests that prove a probe never changes the mount table.
 nix = { workspace = true, features = ["poll"] }
-# Drives the session flow and the reconciliation of the recorded state and the
-# live session view as a state machine: random sequences of the real activate,
-# deactivate, emergency and recover operations and of machine events, against a
-# reference model (`src/manager/session_model_tests.rs`). Same crate family as
-# proptest; the `std` feature matches the workspace proptest.
-proptest-state-machine = "0.9.0"
-tracing-test = "0.2.5"
-criterion = { version = "0.8", features = ["html_reports"] }
 # Self dev-dependency: turns the test-only hooks on for this crate's integration
 # tests (`tests/`), examples and benches, which compile the library as a plain
 # dependency without `cfg(test)`. The shipped library never pulls in
 # dev-dependencies, so the hooks still stay out of release builds.
 nails-core = { path = ".", features = ["test-hooks", "test-support"] }
-
-[[bench]]
-name = "performance"
-harness = false

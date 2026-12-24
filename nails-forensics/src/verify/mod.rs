@@ -30,7 +30,6 @@
 
 pub mod examiner;
 mod journal;
-mod residue_report;
 pub mod scanners;
 mod types;
 mod verifier;
@@ -41,10 +40,6 @@ mod tests;
 // Re-export public types
 pub use examiner::{ExaminerFinding, ExaminerGroup, ExaminerOptions, ExaminerReport};
 pub use journal::{JournalReader, JournalctlReader};
-pub use residue_report::{
-    RESIDUE_REPORT_DIR, RESIDUE_REPORT_SCHEMA_VERSION, ResidueReport, ResidueReportSummary,
-    write_activation_residue_report,
-};
 pub use scanners::{
     ArtifactScan, ArtifactScanner, DebianPackageDriftScanner, NixOsStateNoteScanner,
     PACKAGE_BASELINE_DIR,

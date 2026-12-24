@@ -301,7 +301,7 @@ coverage workspace=".":
 # fails.
 kernel-tests:
     NAILS_REQUIRE_USERNS=1 cargo nextest run --workspace --all-features --locked \
-        -E 'test(/kernel_tests::|test_support::/) | binary(kernel_semantics) | binary(broken_pipe) | binary(filesystem_contract) | binary(privileged_mounts) | binary(boot_mounts) | binary(network_record_kernel)'
+        -E 'test(/kernel_tests::|test_support::/) | binary(broken_pipe) | binary(filesystem_contract) | binary(privileged_mounts) | binary(boot_mounts)'
 
 # The pre-push gate: formatting, lints, file sizes, fuzz-target wiring, the
 # offline checks of `quick-lints`, the Python tooling tests, the test suite,
