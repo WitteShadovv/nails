@@ -186,6 +186,7 @@ pub(super) const ROWS: &[ResidueClass] = &[
             "~/.config/VeraCrypt/Favorite Volumes.xml",
             "~/.bash_history",
             "~/.zsh_history",
+            "~/.local/share/fish/fish_history",
         ]),
         platforms: Platforms::ALL,
         risk: "A recent-files entry, a VeraCrypt history or favourite, or a shell line running cryptsetup or veracrypt names the container and when it was opened.",
