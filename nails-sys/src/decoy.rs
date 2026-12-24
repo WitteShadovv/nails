@@ -32,7 +32,6 @@
 //! `scripts/tests/test_decoy_reads.py` fails on a plain `std::fs` read in the
 //! crates the entry runs, unless it is listed there with its reason.
 
-use crate::noatime::QuietMounts;
 use rustix::fd::OwnedFd;
 use rustix::fs::{AtFlags, CWD, FileType, Mode, OFlags, ResolveFlags, Statx, StatxFlags};
 use rustix::io::Errno;
@@ -92,28 +91,6 @@ pub fn quiet() -> io::Result<Quiet> {
     let view = copy()?.map(Arc::new);
     *kept = Some(Kept { view, guards: 1 });
     Ok(Quiet(()))
-}
-
-/// [`quiet`], and the local disks' own mounts `noatime` while it lives.
-#[derive(Debug)]
-#[must_use = "the mounts get their mode back when it is dropped"]
-pub struct Hushed {
-    _mounts: QuietMounts,
-    _reads: Quiet,
-}
-
-/// [`quiet`] around questions to systemd: PID 1 reads the units it has not
-/// loaded for the answer, and the preset files each time, through the
-/// system's own mounts ([`QuietMounts`]). Both parts hold every mount. A
-/// process killed while it lives leaves the mounts `noatime` until they are
-/// mounted again, which is on no disk.
-pub fn hush() -> io::Result<Hushed> {
-    let refused =
-        |e: io::Error| io::Error::new(e.kind(), format!("cannot hold back access times: {e}"));
-    Ok(Hushed {
-        _mounts: QuietMounts::open().map_err(refused)?,
-        _reads: quiet()?,
-    })
 }
 
 #[cfg(any(test, feature = "test-support"))]

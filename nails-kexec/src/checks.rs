@@ -112,7 +112,7 @@ use nails_core::preflight::{
 };
 use nails_core::{Filesystem, RealFilesystem, RuntimeEnv, TargetUser};
 use nails_enter::logind::Kill;
-use nails_sys::tools::{self, Outcome, TOOL_BUDGET};
+use nails_sys::tools::{self, TOOL_BUDGET};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -412,18 +412,66 @@ fn hardware_watchdog(dogs: Option<&[Watchdog]>) -> Option<Refusal> {
 /// this inode number on every machine (`PROC_PID_INIT_INO`).
 pub const FIRST_PID_NS: &str = "pid:[4026531836]";
 
-/// The arguments of `systemctl` for the load states of the two units of a
-/// kexec restart.
-pub const KEXEC_UNITS: [&str; 5] =
-    ["show", "--property=LoadState", "--value", "kexec.target", "systemd-kexec.service"];
+/// The two units of a kexec restart.
+pub const KEXEC_UNITS: [&str; 2] = ["kexec.target", "systemd-kexec.service"];
 
-/// The load states of the two units of a kexec restart, asked of `systemctl`
-/// ([`KEXEC_UNITS`]); `None` with no `systemctl`, or when it did not answer.
-pub fn kexec_units(systemctl: Option<&Path>) -> Option<String> {
-    tools::run_output(systemctl?, &KEXEC_UNITS, TOOL_BUDGET)
+/// The arguments of `systemctl` for the units systemd holds, one line each:
+/// name, load state, active state. systemd answers from its memory. Asked
+/// for one unit by name (`show`, `is-active`, a D-Bus property), it loads a
+/// unit it does not hold from the disk, and `show` has it read the preset
+/// files too: that dates those files, since systemd reads them through the
+/// system's own mounts.
+pub const LIST_UNITS: [&str; 6] =
+    ["list-units", "--all", "--plain", "--no-legend", "--no-pager", "--full"];
+
+/// The arguments of `systemctl` for the state of unit files, which it reads
+/// itself (`--root`), without access times as every tool here, and asks
+/// systemd nothing. One line each: name, state. A unit with no file has none.
+const LIST_FILES: [&str; 6] =
+    ["--root=/", "list-unit-files", "--plain", "--no-legend", "--no-pager", "--full"];
+
+/// The word at `column` of the line of `list` that starts with `unit`.
+fn listed<'a>(list: &'a str, unit: &str, column: usize) -> Option<&'a str> {
+    let line = list.lines().find(|line| line.split_whitespace().next() == Some(unit))?;
+    line.split_whitespace().nth(column)
 }
 
-/// Whether `text`, the answer to [`KEXEC_UNITS`], says both units are
+/// The state of `unit`'s file ([`LIST_FILES`]), empty when it has none;
+/// `None` when `systemctl` did not answer. [`KEXEC_UNITS`] are asked for too:
+/// systemd ships both, so a list without either is no answer.
+pub fn file_state(systemctl: &Path, unit: &str) -> Option<String> {
+    let mut args = LIST_FILES.to_vec();
+    args.extend(KEXEC_UNITS);
+    args.push(unit);
+    let list = tools::run_output(systemctl, &args, TOOL_BUDGET)?;
+    KEXEC_UNITS.iter().find(|unit| listed(&list, unit, 1).is_some())?;
+    Some(listed(&list, unit, 1).unwrap_or_default().to_owned())
+}
+
+/// The load states of [`KEXEC_UNITS`], one line each: the one systemd holds,
+/// and for a unit it does not hold what its file says it would be. `None`
+/// with no `systemctl`, or when it did not answer.
+pub fn kexec_units(systemctl: Option<&Path>) -> Option<String> {
+    let systemctl = systemctl?;
+    let held = tools::run_output(systemctl, &LIST_UNITS, TOOL_BUDGET)?;
+    let mut states = String::new();
+    for unit in KEXEC_UNITS {
+        let file = file_state(systemctl, unit)?;
+        let on_disk = match file.as_str() {
+            "" => "not-found",
+            "masked" | "masked-runtime" | "bad" => file.as_str(),
+            _ => "loaded",
+        };
+        // Both must do: a mask made since systemd read the unit counts too.
+        let state =
+            if on_disk == "loaded" { listed(&held, unit, 1).unwrap_or(on_disk) } else { on_disk };
+        states.push_str(state);
+        states.push('\n');
+    }
+    Some(states)
+}
+
+/// Whether `text`, the answer of [`kexec_units`], says both units are
 /// loaded: two states, both `loaded`.
 fn kexec_units_loaded(text: &str) -> bool {
     let states: Vec<&str> = text.lines().map(str::trim).filter(|line| !line.is_empty()).collect();
@@ -591,10 +639,13 @@ pub fn disabled_source(cmdline: &str, sysctl_files: &[(PathBuf, String)]) -> Opt
     file.map(|(path, _)| path.display().to_string())
 }
 
-/// Whether the unit `unit` is active, by `systemctl is-active`; an answer
-/// that did not come counts as active.
+/// Whether the unit `unit` is active or on its way there or back, by
+/// [`LIST_UNITS`]: a unit systemd does not hold is not. An answer that did not
+/// come, or that lists nothing, counts as active.
 pub fn active(systemctl: &Path, unit: &str) -> bool {
-    tools::run(systemctl, &["is-active", "--quiet", unit], TOOL_BUDGET) != Outcome::Refused
+    let list = tools::run_output(systemctl, &LIST_UNITS, TOOL_BUDGET);
+    let Some(list) = list.filter(|list| !list.trim().is_empty()) else { return true };
+    !matches!(listed(&list, unit, 2), None | Some("inactive" | "failed"))
 }
 
 /// How far the hardware clock may fall behind the time this program measures

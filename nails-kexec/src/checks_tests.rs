@@ -76,10 +76,6 @@ fn both_units_of_a_kexec_restart_must_be_loaded() {
         let facts = Facts { kexec_units: Some(text.into()), ..clean() };
         assert_eq!(ids(&facts).is_empty(), passes, "{text:?}");
     }
-    assert_eq!(
-        KEXEC_UNITS,
-        ["show", "--property=LoadState", "--value", "kexec.target", "systemd-kexec.service"]
-    );
     let namespaced = Facts { pid_ns: String::new(), ..clean() };
     assert_eq!(ids(&namespaced), ["pid-namespace"], "an unread link refuses");
     let spaced = Facts { pid_ns: format!("{FIRST_PID_NS}\n"), ..clean() };
@@ -87,20 +83,71 @@ fn both_units_of_a_kexec_restart_must_be_loaded() {
     assert_eq!(FIRST_PID_NS, "pid:[4026531836]", "the kernel's PROC_PID_INIT_INO");
 }
 
-/// What `systemctl` answers for the two units, by a fake that notes its
-/// arguments; none when it is not there or fails.
+/// A fake `systemctl` that notes its arguments in `dir/calls` and answers
+/// `held` for the units systemd holds and `files` for the unit files.
+fn units(dir: &Path, held: &str, files: &str) -> PathBuf {
+    let calls = dir.join("calls");
+    let body = format!(
+        "echo \"$*\" >> '{}'\ncase \"$1\" in\nlist-units) printf '{held}' ;;\n\
+         --root=/) printf '{files}' ;;\n*) exit 2 ;;\nesac",
+        calls.display()
+    );
+    tool(dir, "systemctl", &body)
+}
+
+/// The two units of a kexec restart: what systemd holds of them and their
+/// files must both do, and systemd is asked for nothing it has to read.
 #[test]
-fn the_load_states_are_asked_of_systemd() {
+fn the_load_states_come_from_memory_and_the_unit_files() {
     let dir = tempfile::tempdir().expect("a directory");
-    let calls = dir.path().join("calls");
-    let body = format!("echo \"$*\" >> '{}'\nprintf 'loaded\\n\\nmasked\\n'", calls.display());
-    let systemctl = tool(dir.path(), "systemctl", &body);
-    assert_eq!(kexec_units(Some(&systemctl)).as_deref(), Some("loaded\n\nmasked\n"));
-    let asked = std::fs::read_to_string(&calls).expect("the calls");
-    assert_eq!(asked, "show --property=LoadState --value kexec.target systemd-kexec.service\n");
+    let files = "kexec.target disabled enabled\\nsystemd-kexec.service static -\\n";
+    let states = |held: &str, files: &str| kexec_units(Some(&units(dir.path(), held, files)));
+    let idle = "a.service loaded active running A\\n";
+    assert_eq!(states(idle, files).as_deref(), Some("loaded\nloaded\n"), "neither held");
+    let asked = std::fs::read_to_string(dir.path().join("calls")).expect("the calls");
+    assert!(asked.starts_with("list-units --all --plain --no-legend --no-pager --full\n"));
+    assert!(asked.lines().skip(1).all(|call| call.starts_with("--root=/ list-unit-files ")));
+    let held = "kexec.target masked inactive dead\\n";
+    assert_eq!(states(held, files).as_deref(), Some("masked\nloaded\n"), "masked in memory");
+    let held = "kexec.target loaded inactive dead\\n";
+    let masked = "kexec.target masked enabled\\nsystemd-kexec.service bad -\\n";
+    assert_eq!(states(held, masked).as_deref(), Some("masked\nbad\n"), "masked since");
+    let one = "systemd-kexec.service static -\\n";
+    assert_eq!(states(idle, one).as_deref(), Some("not-found\nloaded\n"));
+    assert_eq!(states(idle, ""), None, "a list without either is no answer");
     let failing = tool(dir.path(), "failing", "exit 1");
     assert_eq!(kexec_units(Some(&failing)), None, "a systemctl that failed");
     assert_eq!(kexec_units(None), None, "no systemctl");
+}
+
+#[test]
+fn a_unit_file_has_its_state_or_none() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let known = "kexec.target static -\\n";
+    let state = |files: &str| file_state(&units(dir.path(), "", files), "x.service");
+    assert_eq!(state(&format!("{known}x.service enabled disabled\\n")).as_deref(), Some("enabled"));
+    assert_eq!(state(known).as_deref(), Some(""), "no such unit");
+    assert_eq!(state("x.service disabled -\\n"), None, "not a whole answer");
+}
+
+#[test]
+fn a_unit_is_active_unless_systemd_says_otherwise() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let is = |held: &str| active(&units(dir.path(), held, ""), "x.service");
+    let line = |state: &str| format!("a.mount loaded active x A\\nx.service loaded {state} y X\\n");
+    for (state, runs) in [
+        ("active", true),
+        ("reloading", true),
+        ("activating", true),
+        ("deactivating", true),
+        ("inactive", false),
+        ("failed", false),
+    ] {
+        assert_eq!(is(&line(state)), runs, "{state}");
+    }
+    assert!(!is("a.mount loaded active x A\\n"), "a unit systemd does not hold");
+    assert!(is(""), "an empty list is no answer");
+    assert!(active(&tool(dir.path(), "failing", "exit 1"), "x.service"));
 }
 
 #[test]

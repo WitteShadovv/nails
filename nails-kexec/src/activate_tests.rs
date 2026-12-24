@@ -380,9 +380,9 @@ fn systemctl(dir: &Path, active: &[&str], stop: Stop) -> PathBuf {
         .expect("write");
     let body = format!(
         "units='{}'; stopped='{}'\n\
-         is_active() {{ while read -r u; do [ \"$u\" = \"$1\" ] && return 0; done < \"$units\"; return 1; }}\n\
          case \"$1\" in\n\
-         is-active) is_active \"$3\" ;;\n\
+         list-units) echo 'a.mount loaded active mounted A'\n\
+           while read -r u; do echo \"$u loaded active running U\"; done < \"$units\" ;;\n\
          stop) echo \"$2\" >> \"$stopped\"\n\
            if [ {} = true ]; then\n\
              rest=$(while read -r u; do [ \"$u\" = \"$2\" ] || echo \"$u\"; done < \"$units\")\n\
@@ -1374,7 +1374,7 @@ fn the_quiet_copy_covers_every_read_and_is_gone_before_the_close() {
     let source = include_str!("activate.rs");
     let body = source.split_once("\nfn enter(").expect("enter").1;
     let at = |piece: &str| body.find(piece).unwrap_or_else(|| panic!("no {piece}"));
-    assert!(at("let quiet = hushed()?;") < at("volume::of_program(origin)?"));
+    assert!(at("let quiet = quiet()?;") < at("volume::of_program(origin)?"));
     assert!(at("confirm(&decoy") < at("drop(quiet);"));
     assert!(at("drop(quiet);") < at("close::close("));
 }

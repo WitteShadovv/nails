@@ -29,7 +29,7 @@ const FAULTS: &[Row] = &[
     ("Cancel::install()?", "signal handlers", "order only", "-", None),
     ("set_current_dir(\"/\")", "the root directory", "order only", "unreadable", None),
     ("Refusal::new(\"memory\"", "mlockall", "order only", "memory", None),
-    ("let quiet = hushed()?", "the mounts and a copy", "order only", "unreadable", None),
+    ("let quiet = quiet()?", "a copy of the mounts", "order only", "unreadable", None),
     ("volume::of_program(origin)?", "the mount table", "order only", "-", None),
     ("volume::init_beside(origin)?", "the init file", "order only", "init-missing", None),
     ("initrd::check_init(&init)?", "the init bytes", "order only", "-", None),
@@ -557,13 +557,13 @@ fn a_systemctl_that_does_not_answer_for_the_crash_reporters_refuses() {
     let stop_killed = tool(
         dir.path(),
         "abrt",
-        "case \"$1 $3\" in\n'is-active abrtd.service') exit 0;;\nis-active*) exit 3;;\n\
-         stop*) kill -9 $$;;\nesac",
+        "case \"$1\" in\nlist-units) echo abrtd.service loaded active running A;;\n\
+         stop) kill -9 $$;;\nesac",
     );
     let refusal = reporters(&stop_killed, &restrict, true).expect_err("the stop died");
     assert_eq!(refusal.id, "crash-reporter");
     // The restriction does not read (EIO): refused before kerneloops is asked.
-    let oops = tool(dir.path(), "oops", "[ \"$3\" = kerneloops.service ]");
+    let oops = tool(dir.path(), "oops", "echo kerneloops.service loaded active running K");
     let refusal = reporters(&oops, EIO_FILE, true).expect_err("EIO");
     assert_eq!(refusal.id, "unreadable");
 }

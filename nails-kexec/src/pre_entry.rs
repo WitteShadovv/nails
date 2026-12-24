@@ -971,10 +971,9 @@ pub fn saved_passphrases(passwd: &str) -> Result<Vec<PathBuf>, Refusal> {
     Ok(found)
 }
 
-/// fapolicyd's `UnitFileState`, asked of `systemctl`.
+/// The state of fapolicyd's unit file, `None` when it is not known.
 fn fapolicyd_state(systemctl: Option<&Path>) -> Option<String> {
-    let args = ["show", "--property=UnitFileState", "--value", "fapolicyd.service"];
-    tools::run_output(systemctl?, &args, TOOL_BUDGET)
+    crate::checks::file_state(systemctl?, "fapolicyd.service")
 }
 
 /// Where the checks read the system: `/proc`, `/etc/passwd`, [`SMARTD_DIR`]

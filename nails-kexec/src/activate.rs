@@ -235,12 +235,6 @@ pub fn securityfs_at(path: &Path) -> bool {
     matches!(rustix::fs::statfs(path), Ok(fs) if magic(fs.f_type))
 }
 
-/// [`quiet`], and what a question to systemd makes PID 1 read
-/// ([`decoy::hush`]).
-pub(crate) fn hushed() -> Result<decoy::Hushed, Refusal> {
-    decoy::hush().map_err(|e| Refusal::new("unreadable", e.to_string()))
-}
-
 /// Every read and lookup of this system's files from here until the guard
 /// goes changes no access time ([`decoy::quiet`]). The guard holds every
 /// mount, the volume's too: it must go before the close.
@@ -936,7 +930,7 @@ fn enter(origin: &Path, wanted: Option<&str>) -> Result<Ended, Refusal> {
     std::env::set_current_dir("/").map_err(unreadable("/"))?;
     memfd::harden()
         .map_err(|e| Refusal::new("memory", format!("cannot lock this program's memory: {e}")))?;
-    let quiet = hushed()?;
+    let quiet = quiet()?;
     let volume = volume::of_program(origin)?;
     let init = volume::init_beside(origin)?;
     initrd::check_init(&init)?;
