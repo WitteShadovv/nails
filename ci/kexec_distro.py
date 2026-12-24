@@ -1311,7 +1311,11 @@ def wait_shutdown(qmp: Qmp, seconds: int) -> None:
 
 #: Setting the access times back moves every file's change time, by which the
 #: entry tells whether apt's configuration changed after the shutdown helper
-#: started, and it refuses. With this setting it need not tell.
+#: started, and it refuses. With this setting it need not tell. So the aged row
+#: does not cover that look at the change times; kexec-clone-d13-posture and
+#: kexec-clone-d13-chord enter from a stock Debian, without the setting.
+#: Ageing before the boot, or restarting the helper after it, would cover less:
+#: both read files again that a read of the entry's would then not show on.
 APT_SAYS_NO = """set -e; [ ! -d /etc/apt/apt.conf.d ] ||
 echo 'Unattended-Upgrade::InstallOnShutdown "false";' > /etc/apt/apt.conf.d/99-cell"""
 
