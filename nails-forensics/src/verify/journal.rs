@@ -44,49 +44,56 @@ pub struct JournalctlReader;
 
 impl JournalReader for JournalctlReader {
     fn grep(&self, needle: &str) -> Result<Vec<String>> {
-        // `--grep` takes a PCRE pattern, so the literal token is escaped to match
-        // itself rather than being interpreted (a `.` in `nails.toml` must not
-        // match an arbitrary character). `-q` suppresses the informational "--
-        // No entries --"/boot banners, `--no-pager` keeps it non-interactive and
-        // `--output=cat` drops the per-line metadata so only message text is
-        // returned.
-        let pattern = format!("--grep={}", escape_pcre(needle));
         let command = ProcessCommand::tool("journalctl")
-            // Case-sensitive: journalctl's smart case would otherwise match a
-            // lowercase needle case-insensitively, and every boot's systemd
-            // banner lists `+LIBCRYPTSETUP`, a feature flag, not a session trace.
-            .args([
-                "--no-pager",
-                "-q",
-                "--output=cat",
-                "--case-sensitive=true",
-                pattern.as_str(),
-            ])
+            .args(grep_args(needle))
             .deadline(JOURNAL_GREP_DEADLINE);
-
         let (success, stdout, stderr) = RealProcessRunner.run_text(&command)?;
-
-        let matches: Vec<String> = stdout
-            .lines()
-            .map(str::trim_end)
-            .filter(|line| !line.is_empty() && !line.starts_with("-- "))
-            .map(str::to_string)
-            .collect();
-
-        // `journalctl --grep` exits non-zero when nothing matched, so a non-zero
-        // status with no stdout is a clean result, not a failure. Only treat it
-        // as unreadable when it also wrote a diagnostic to stderr (no journal
-        // access, journald absent), so an honest "not searched" is reported
-        // instead of a false "clean".
-        if matches.is_empty() && !success && !stderr.trim().is_empty() {
-            return Err(crate::NailsError::InvalidState(format!(
-                "journalctl could not search the journal: {}",
-                stderr.trim()
-            )));
-        }
-
-        Ok(matches)
+        matches_of(success, &stdout, &stderr)
     }
+}
+
+/// The arguments that make `journalctl` search for `needle`.
+///
+/// `--grep` takes a PCRE pattern, so the literal token is escaped to match
+/// itself rather than being interpreted (a `.` in `nails.toml` must not match
+/// an arbitrary character). `--no-pager` keeps it non-interactive and
+/// `--output=cat` drops the per-line metadata so only message text is
+/// returned. The search is case-sensitive: journalctl's smart case would
+/// otherwise match a lowercase needle case-insensitively, and every boot's
+/// systemd banner lists `+LIBCRYPTSETUP`, a feature flag, not a session trace.
+/// There is no `-q`: it also hides the hint that the system journal may not be
+/// read, which [`matches_of`] needs.
+fn grep_args(needle: &str) -> [String; 4] {
+    [
+        "--no-pager".to_string(),
+        "--output=cat".to_string(),
+        "--case-sensitive=true".to_string(),
+        format!("--grep={}", escape_pcre(needle)),
+    ]
+}
+
+/// The entries a `journalctl --grep` run found, from its exit and its output.
+///
+/// It exits non-zero when nothing matched, so a non-zero status with no
+/// stdout is a clean result, not a failure. Only a diagnostic on stderr makes
+/// it an error: no journal access, journald absent, or the hint that the
+/// caller sees no messages of other users and the system, as an account
+/// without access to the system journal gets when it has a journal of its
+/// own. An honest "not searched" is then reported instead of a false "clean".
+fn matches_of(success: bool, stdout: &str, stderr: &str) -> Result<Vec<String>> {
+    let matches: Vec<String> = stdout
+        .lines()
+        .map(str::trim_end)
+        .filter(|line| !line.is_empty() && !line.starts_with("-- "))
+        .map(str::to_string)
+        .collect();
+    if matches.is_empty() && !success && !stderr.trim().is_empty() {
+        return Err(crate::NailsError::InvalidState(format!(
+            "journalctl could not search the journal: {}",
+            stderr.trim()
+        )));
+    }
+    Ok(matches)
 }
 
 /// Escape the PCRE metacharacters in `needle` so `journalctl --grep` matches it
@@ -166,6 +173,32 @@ mod tests {
         assert_eq!(escape_pcre("nails.toml"), "nails\\.toml");
         assert_eq!(escape_pcre("/mnt/hidden"), "/mnt/hidden");
         assert_eq!(escape_pcre("a+b*c?"), "a\\+b\\*c\\?");
+    }
+
+    /// An account that may not read the system journal searches its own
+    /// alone, and journalctl says so only without `-q`. That is no clean
+    /// journal.
+    #[test]
+    fn a_search_of_the_own_journal_alone_is_not_a_clean_journal() {
+        let args = grep_args("nails");
+        assert!(
+            !args.iter().any(|arg| arg == "-q" || arg == "--quiet"),
+            "{args:?}"
+        );
+
+        let hint = "Hint: You are currently not seeing messages from other users and the \
+                    system.\n      Users in groups 'adm', 'systemd-journal' can see all \
+                    messages.\n      Pass -q to turn off this notice.\n";
+        assert!(matches_of(false, "-- No entries --\n", hint).is_err());
+        assert!(
+            matches_of(false, "-- No entries --\n", "")
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(
+            matches_of(true, "nails activate\n", hint).unwrap(),
+            ["nails activate"]
+        );
     }
 
     #[test]
