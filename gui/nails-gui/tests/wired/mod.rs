@@ -81,8 +81,8 @@ impl Wired {
             Model::new(Some(PathBuf::from("/mnt/data/nails")), false).in_kexec_session(in_session);
         let screen = Screen::with_emergency(
             model,
-            Box::new(move |finish| {
-                emergency.fire(finish);
+            Box::new(move || {
+                emergency.fire();
             }),
         );
         Self {

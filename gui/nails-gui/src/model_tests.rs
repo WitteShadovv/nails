@@ -49,10 +49,7 @@ fn a_hidden_session_asks_for_its_status_and_shows_the_emergency() {
         [Ask::Session(crate::worker::SessionAsk::Status)]
     );
     assert!(model.page().emergency);
-    assert_eq!(
-        model.emergency(),
-        Some(Effect::Emergency(crate::emergency::Finish::PowerOff))
-    );
+    assert_eq!(model.emergency(), Some(Effect::Emergency));
 }
 
 fn ended(failure: Failure) -> Page {

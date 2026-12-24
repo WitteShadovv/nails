@@ -18,7 +18,6 @@ use std::rc::{Rc, Weak};
 use nails_api::CheckOutcome;
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 
-use crate::emergency::Finish;
 use crate::model::{ActionKind, CheckView, Effect, Field, Model, Page, View};
 use crate::worker::{Ask, Update};
 use crate::{AppWindow, CheckLine, Fact, Outcome, RowGroup, StepLine, ToolLink};
@@ -31,9 +30,9 @@ pub struct Hooks {
     pub hang_up: Box<dyn Fn()>,
     /// Close the window (the person's Close, or a dismissed password dialog).
     pub close: Box<dyn Fn()>,
-    /// Fire the emergency to end the session with this finish. It must not
+    /// Fire the emergency to end the session. It must not
     /// wait for anything.
-    pub emergency: Box<dyn Fn(Finish)>,
+    pub emergency: Box<dyn Fn()>,
 }
 
 /// The window's half of a session.
@@ -87,8 +86,8 @@ impl Controller {
             }
             // Fail closed: an end of a session `nails` entered that
             // failed fires the Emergency at once.
-            if let Some(finish) = self.model.take_fail_closed() {
-                (self.hooks.emergency)(finish);
+            if self.model.take_fail_closed() {
+                (self.hooks.emergency)();
             }
         }
         if self.model.quits() {
@@ -125,7 +124,7 @@ impl Controller {
         match effect {
             Some(Effect::Ask(ask)) => (self.hooks.ask)(ask),
             Some(Effect::HangUp) => (self.hooks.hang_up)(),
-            Some(Effect::Emergency(finish)) => (self.hooks.emergency)(finish),
+            Some(Effect::Emergency) => (self.hooks.emergency)(),
             None => {}
         }
     }

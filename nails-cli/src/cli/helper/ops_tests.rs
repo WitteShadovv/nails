@@ -93,7 +93,7 @@ fn a_configuration_change_off_the_engines_volume_is_refused_and_holds_no_plan() 
     let env = RuntimeEnv::default();
     let mut engine = Engine::new(&env, Some(config.clone()));
     let op = change(
-        &[("window.emergency", SettingValue::Text("reboot".into()))],
+        &[("window.emergency", SettingValue::Text("poweroff".into()))],
         &["log_path"],
     );
     let (exit, envelope) = result(engine.run(op, events()));
@@ -114,7 +114,7 @@ fn a_key_or_a_value_the_file_does_not_take_is_a_usage_error() {
     let mut engine = Engine::new(&env, Some(config));
     for op in [
         change(
-            &[("window.emergancy", SettingValue::Text("reboot".into()))],
+            &[("window.emergancy", SettingValue::Text("poweroff".into()))],
             &[],
         ),
         change(
@@ -129,7 +129,7 @@ fn a_key_or_a_value_the_file_does_not_take_is_a_usage_error() {
             &[],
         ),
         change(
-            &[("window.emergency", SettingValue::Text("halt".into()))],
+            &[("window.emergency", SettingValue::Text("reboot".into()))],
             &[],
         ),
         change(&[], &["bogus"]),
@@ -145,7 +145,8 @@ fn a_key_or_a_value_the_file_does_not_take_is_a_usage_error() {
     let (_, envelope) = result(engine.run(op, events()));
     assert_eq!(
         envelope["error"]["message"],
-        "`window.emergency` takes one of `poweroff` or `reboot`"
+        "`window.emergency` takes only `poweroff`, because a restart can leave the volume's keys \
+         in memory"
     );
 }
 

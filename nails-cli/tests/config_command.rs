@@ -69,7 +69,7 @@ fn config_path_without_override_is_binary_relative() {
 
 #[test]
 fn config_show_annotates_sources_in_toml_and_json() {
-    let file = write_config("[window]\nemergency = \"reboot\"\n");
+    let file = write_config("[window]\nemergency = \"poweroff\"\n");
     let path = file.path().to_str().unwrap();
 
     nails()
@@ -88,7 +88,7 @@ fn config_show_annotates_sources_in_toml_and_json() {
     let value = stdout_json(&output);
     // The effective configuration is the envelope's `data`.
     assert_eq!(value["data"]["exists"], true);
-    assert_eq!(value["data"]["config"]["window"]["emergency"], "reboot");
+    assert_eq!(value["data"]["config"]["window"]["emergency"], "poweroff");
     assert_eq!(value["data"]["sources"]["window.emergency"], "file");
     assert_eq!(value["data"]["sources"]["hidden_volume_root"], "derived");
 }

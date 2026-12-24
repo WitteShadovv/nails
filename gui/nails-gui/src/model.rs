@@ -28,7 +28,6 @@ use nails_api::CheckOutcome;
 use nails_api::Event;
 
 use crate::client::PlanData;
-use crate::emergency::Finish;
 use crate::text;
 use crate::worker::{Ask, Failure, Kind, Update};
 
@@ -181,7 +180,7 @@ pub enum Effect {
     /// Hang up on the helper.
     HangUp,
     /// The Emergency: end the session now, so.
-    Emergency(Finish),
+    Emergency,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -219,7 +218,7 @@ pub struct Model {
     shown_token: Option<String>,
     pub(crate) kexec_in_flight: bool,
     pub(crate) kexec_offered: bool,
-    emergency_fired: Option<Finish>,
+    emergency_fired: bool,
     helper_gone: bool,
     in_kexec_session: bool,
     session_status: Option<tools::session::Ran>,
@@ -247,7 +246,7 @@ impl Model {
             shown_token: None,
             kexec_in_flight: false,
             kexec_offered: false,
-            emergency_fired: None,
+            emergency_fired: false,
             helper_gone: false,
             in_kexec_session: false,
             session_status: None,
@@ -268,18 +267,18 @@ impl Model {
         if !self.shows_emergency() {
             return None;
         }
-        self.emergency_fired = Some(Finish::PowerOff);
+        self.emergency_fired = true;
         self.close_question();
-        Some(Effect::Emergency(Finish::PowerOff))
+        Some(Effect::Emergency)
     }
 
     fn shows_emergency(&self) -> bool {
-        self.emergency_fired.is_none() && self.in_kexec_session
+        !self.emergency_fired && self.in_kexec_session
     }
 
     /// Take `update`, and return what to ask next.
     pub fn apply(&mut self, update: Update) -> Vec<Ask> {
-        if self.emergency_fired.is_some() {
+        if self.emergency_fired {
             return Vec::new();
         }
         match update {
@@ -348,7 +347,7 @@ impl Model {
 
     /// The answer to the question shown: yes when `confirmed`.
     pub fn answer(&mut self, confirmed: bool) -> Option<Ask> {
-        if self.emergency_fired.is_some() {
+        if self.emergency_fired {
             return None;
         }
         let ask = self.answer_asked(confirmed);
@@ -482,8 +481,8 @@ impl Model {
     /// What to draw.
     #[must_use]
     pub fn page(&self) -> Page {
-        if let Some(finish) = self.emergency_fired {
-            return pages::ending_now_page(finish);
+        if self.emergency_fired {
+            return pages::ending_now_page();
         }
         let mut page = match &self.stage {
             Stage::Starting => busy_page(text::STARTING, ""),
@@ -506,7 +505,7 @@ impl Model {
         page.question.clone_from(&self.question);
         page.emergency = self.shows_emergency();
         if page.emergency {
-            page.emergency_how = text::emergency_how(Finish::PowerOff).to_string();
+            page.emergency_how = text::EMERGENCY_HOW.to_string();
         }
         page
     }

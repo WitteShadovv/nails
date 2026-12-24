@@ -98,7 +98,7 @@ the `[window]` table.
 | `state_file_path` | path | `<hidden_volume_root>/state.json` | Read by `verify`, which reports the state file of a release before 0.4.0 where one is left. Must lie inside `hidden_volume_root`. |
 | `log_path` | path | `<hidden_volume_root>/logs` | Read by `verify`, which looks there for old log files. Nothing writes a log there any more. Must lie inside `hidden_volume_root`. |
 | `session_mounts.read_only` | boolean | `false` | No effect on a session. `verify` still reads it, to tell a leftover of a release before 0.4.0 from an expected file. |
-| `window.emergency` | `"poweroff"` or `"reboot"` | `"poweroff"` | No effect. A setting of releases before 0.4.0; only its form is checked. |
+| `window.emergency` | `"poweroff"` | `"poweroff"` | How the window's Emergency control ends a hidden session. It always powers the computer off, because a restart can leave the volume's keys in memory. A file with `"return"` or `"reboot"` from an older release still loads, with a warning. |
 <!-- END config-keys -->
 
 The Key and Default columns are generated from the code, and

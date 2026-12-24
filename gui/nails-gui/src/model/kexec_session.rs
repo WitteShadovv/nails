@@ -21,8 +21,6 @@ use super::tools::Tool;
 use super::tools::session::Ran;
 use super::{Model, Page, pages::busy_page};
 use crate::client::Answer;
-use crate::emergency::Finish;
-use crate::model::Effect;
 use crate::text;
 use crate::worker::{Ask, Kind, SessionAsk};
 
@@ -105,15 +103,9 @@ impl Model {
     }
 
     /// The Emergency the window fires by itself, once: an end of a session
-    /// `nails` entered failed. Its finish, for the emergency's thread;
-    /// `None` when nothing failed or the control already fired.
-    pub fn take_fail_closed(&mut self) -> Option<Finish> {
-        if !std::mem::take(&mut self.fail_closed) {
-            return None;
-        }
-        match self.emergency() {
-            Some(Effect::Emergency(finish)) => Some(finish),
-            _ => None,
-        }
+    /// `nails` entered failed. False when nothing failed or the control
+    /// already fired.
+    pub fn take_fail_closed(&mut self) -> bool {
+        std::mem::take(&mut self.fail_closed) && self.emergency().is_some()
     }
 }

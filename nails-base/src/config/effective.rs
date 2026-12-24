@@ -56,6 +56,7 @@ pub struct LoadedConfig {
     pub file_found: bool,
     file_keys: BTreeSet<String>,
     retired: Vec<String>,
+    old_ending: Option<&'static str>,
 }
 
 impl LoadedConfig {
@@ -67,7 +68,8 @@ impl LoadedConfig {
     /// `NailsError::IoError` when it cannot be read (with the error's kind, so
     /// a caller can tell a permission problem from the others), otherwise
     /// `NailsError::ConfigError` as described on [`Config::load`]. A key that
-    /// nothing reads any more is no error: a warning names it.
+    /// nothing reads any more is no error: a warning names it, and an older
+    /// value of `window.emergency` too.
     pub fn load(path: &Path) -> Result<Self> {
         let contents = std::fs::read_to_string(path).map_err(|e| {
             if e.kind() == std::io::ErrorKind::NotFound {
@@ -81,6 +83,9 @@ impl LoadedConfig {
         let loaded = Self::parse(path, &contents)?;
         if !loaded.retired.is_empty() {
             tracing::warn!("{}", super::retired::warning(path, &loaded.retired));
+        }
+        if let Some(old) = loaded.old_ending {
+            tracing::warn!("{}", super::window::old_ending_warning(path, old));
         }
         Ok(loaded)
     }
@@ -102,6 +107,7 @@ impl LoadedConfig {
             file_found: true,
             file_keys: parsed.keys,
             retired: parsed.retired,
+            old_ending: parsed.old_ending,
         })
     }
 
@@ -133,6 +139,7 @@ impl LoadedConfig {
             file_found: false,
             file_keys: BTreeSet::new(),
             retired: Vec::new(),
+            old_ending: None,
         }
     }
 

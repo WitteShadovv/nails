@@ -295,7 +295,7 @@ fn a_window_of_another_release_gets_no_operation() {
 fn a_malformed_request_ends_the_session() {
     let (_dir, config) = scratch_config();
     let mut helper = Helper::greeted(&config);
-    helper.send_line(r#"{"v":2,"id":2,"op":"reboot"}"#);
+    helper.send_line(r#"{"v":2,"id":2,"op":"poweroff"}"#);
     match helper.frame() {
         Some(Frame::Error { id: None, error }) => assert_eq!(error.code, ErrorCode::Malformed),
         other => panic!("{other:?}"),
@@ -513,13 +513,13 @@ mod kernel_tests {
                 let plan = change_plan(
                     &mut helper,
                     change(
-                        &[("window.emergency", SettingValue::Text("reboot".into()))],
+                        &[("window.emergency", SettingValue::Text("poweroff".into()))],
                         &["log_path"],
                     ),
                 );
                 assert_eq!(plan.path, volume.config().display().to_string());
                 assert_eq!(plan.changes.len(), 2, "{plan:?}");
-                assert_eq!(plan.changes[0].after, Some(serde_json::json!("reboot")));
+                assert_eq!(plan.changes[0].after, Some(serde_json::json!("poweroff")));
                 assert_eq!(volume.text(), template, "a plan writes nothing");
 
                 let (exit, envelope) = helper.result(change_apply(&plan.token));
@@ -528,7 +528,7 @@ mod kernel_tests {
                 assert_eq!(envelope["data"]["written"], true, "{envelope}");
                 assert_eq!(
                     volume.text(),
-                    format!("{template}\n[window]\nemergency = \"reboot\"\n")
+                    format!("{template}\n[window]\nemergency = \"poweroff\"\n")
                 );
                 // The token was spent.
                 refused_token(&mut helper, change_apply(&plan.token));
@@ -536,13 +536,13 @@ mod kernel_tests {
                 // A change the file already holds answers as the CLI does,
                 // with no token.
                 let answer = helper.result(change(
-                    &[("window.emergency", SettingValue::Text("reboot".into()))],
+                    &[("window.emergency", SettingValue::Text("poweroff".into()))],
                     &[],
                 ));
                 assert_eq!(answer.1["data"]["written"], false, "{}", answer.1);
                 assert_eq!(
                     answer,
-                    volume.cli(&["config", "set", "window.emergency", "reboot"])
+                    volume.cli(&["config", "set", "window.emergency", "poweroff"])
                 );
 
                 // A plan of a file that changed since is not applied.

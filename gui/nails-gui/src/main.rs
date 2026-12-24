@@ -217,8 +217,8 @@ fn open(
             }
             let _ = slint::quit_event_loop();
         }),
-        emergency: Box::new(move |finish| {
-            emergency.fire(finish);
+        emergency: Box::new(move || {
+            emergency.fire();
         }),
     };
     let kexec = engine.is_some();

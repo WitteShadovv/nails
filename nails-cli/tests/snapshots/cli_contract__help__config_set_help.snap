@@ -68,7 +68,7 @@ WHAT IT CHANGES:
   with a warning. `config unset` takes it out of the file.
 
 EXAMPLES:
-  nails config set window.emergency reboot
+  nails config set window.emergency poweroff
   nails config set log_path /mnt/data/logs
   nails config unset window.emergency log_path
 

@@ -14,21 +14,19 @@
 //!    itself, beside whatever the worker waits for: under the lock the
 //!    client writes its requests under, so it never lands inside one of
 //!    them, and without waiting on a pipe the helper does not read. The
-//!    request asks for the [`Finish`] the emergency fired with, the ending
-//!    `nails emergency` takes from its flags: a power-off or a full reboot.
+//!    request asks for the power-off, as `nails emergency` does.
 //!    The helper takes it as soon as it reads its next request and runs the
 //!    engine's hot path, which ends the session so.
-//! 2. **A power-off of the operator's own**, whatever the finish, where the
+//! 2. **A power-off of the operator's own**, where the
 //!    helper did not end the session in time: there is no helper, the
 //!    request could not be written within the [grace](Fallback::grace) of
 //!    the press, or the window still runs a grace after the request was
 //!    written. The engine's hot path ends every process of the hidden
 //!    session, the window included, the helper's parent through pkexec as
-//!    much as the launcher's, whichever way it ends the session, so a window
+//!    much as the launcher's, so a window
 //!    still running then means the helper did not act on the request within
 //!    the grace: it was still on another request (a verify or a scan can
-//!    take minutes, and the window fires with the power-off then), or the
-//!    steps of a restart before the kill took longer. It is `systemctl
+//!    take minutes). It is `systemctl
 //!    poweroff`, which asks logind as a desktop's own Power Off does: the
 //!    orderly power-off, slower than the engine's, but it needs neither root
 //!    nor the helper.
@@ -43,16 +41,13 @@
 //! drawn yet.
 //!
 //! The emergency's request carries the id [`EMERGENCY_ID`], which no request
-//! of the client's has: the client skips the frames that answer it. The
-//! finish is the window's to know when the person completes the gesture
-//! ([`Emergency::fire`]): the thread learns it with the signal, and asks
-//! nothing of anyone for it.
+//! of the client's has: the client skips the frames that answer it.
 
 use std::ffi::OsString;
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, TryLockError};
 use std::thread::Thread;
 use std::time::{Duration, Instant};
@@ -80,47 +75,6 @@ const SYSTEMCTL: [&str; 3] = [
     "/usr/bin/systemctl",
     "/bin/systemctl",
 ];
-
-/// How the engine's emergency ends the hidden session, as the request asks
-/// for it: the ending of `nails emergency --poweroff` and `--reboot`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Finish {
-    /// A power-off: RAM decays, the strongest ending, and the only one the
-    /// window has of its own.
-    PowerOff,
-    /// A full reboot, through the firmware.
-    Reboot,
-}
-
-impl Finish {
-    /// The arguments of the engine's emergency that ends so.
-    #[must_use]
-    pub fn args(self) -> EmergencyArgs {
-        EmergencyArgs {
-            poweroff: self == Finish::PowerOff,
-            reboot: self == Finish::Reboot,
-        }
-    }
-
-    /// The finish as the emergency's flag holds it: never [`NOT_FIRED`].
-    fn code(self) -> u8 {
-        match self {
-            Finish::PowerOff => 1,
-            Finish::Reboot => 2,
-        }
-    }
-
-    /// The finish of a flag that fired; a power-off for any other value.
-    fn of_code(code: u8) -> Self {
-        match code {
-            2 => Finish::Reboot,
-            _ => Finish::PowerOff,
-        }
-    }
-}
-
-/// The emergency's flag before it fired.
-const NOT_FIRED: u8 = 0;
 
 /// What the emergency did, as its thread reports it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -188,9 +142,7 @@ enum Line {
 }
 
 struct Shared {
-    /// [`NOT_FIRED`], then the [code](Finish::code) of the finish it fired
-    /// with: one flag, so the finish is set with the firing and never after.
-    fired: AtomicU8,
+    fired: AtomicBool,
     line: Mutex<Line>,
     changed: Condvar,
 }
@@ -198,14 +150,6 @@ struct Shared {
 impl Shared {
     fn line(&self) -> MutexGuard<'_, Line> {
         self.line.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
-    /// The finish it fired with, once it fired.
-    fn fired(&self) -> Option<Finish> {
-        match self.fired.load(Ordering::SeqCst) {
-            NOT_FIRED => None,
-            code => Some(Finish::of_code(code)),
-        }
     }
 }
 
@@ -221,7 +165,7 @@ impl Emergency {
     /// takes the path of the module's doc, telling `report` each step.
     pub fn start(fallback: Fallback, report: impl Fn(Outcome) + Send + 'static) -> Self {
         let shared = Arc::new(Shared {
-            fired: AtomicU8::new(NOT_FIRED),
+            fired: AtomicBool::new(false),
             line: Mutex::new(Line::Opening),
             changed: Condvar::new(),
         });
@@ -235,16 +179,11 @@ impl Emergency {
         Self { shared, thread }
     }
 
-    /// Fire the emergency to end the session with `finish`. True the one
+    /// Fire the emergency to end the session. True the one
     /// time it fires, and only that firing counts. It only sets a flag and
     /// wakes the emergency's thread, so it never waits.
-    pub fn fire(&self, finish: Finish) -> bool {
-        if self
-            .shared
-            .fired
-            .compare_exchange(NOT_FIRED, finish.code(), Ordering::SeqCst, Ordering::SeqCst)
-            .is_err()
-        {
+    pub fn fire(&self) -> bool {
+        if self.shared.fired.swap(true, Ordering::SeqCst) {
             return false;
         }
         if let Some(thread) = &self.thread {
@@ -256,7 +195,7 @@ impl Emergency {
     /// Whether it has fired.
     #[must_use]
     pub fn fired(&self) -> bool {
-        self.shared.fired().is_some()
+        self.shared.fired.load(Ordering::SeqCst)
     }
 
     /// The session with the helper is open on `line`.
@@ -276,14 +215,11 @@ impl Emergency {
 }
 
 fn run(shared: &Shared, fallback: &Fallback, report: &dyn Fn(Outcome)) {
-    let finish = loop {
-        match shared.fired() {
-            Some(finish) => break finish,
-            None => std::thread::park(),
-        }
-    };
+    while !shared.fired.load(Ordering::SeqCst) {
+        std::thread::park();
+    }
     let deadline = Instant::now() + fallback.grace;
-    if ask_helper(shared, deadline, finish) {
+    if ask_helper(shared, deadline) {
         report(Outcome::HelperAsked);
         // The engine's emergency enqueues the power action and ends every
         // program of the session, this window included, whether the
@@ -300,10 +236,10 @@ fn run(shared: &Shared, fallback: &Fallback, report: &dyn Fn(Outcome)) {
     });
 }
 
-/// Write the emergency request for `finish` onto the helper's pipe by
+/// Write the emergency request onto the helper's pipe by
 /// `deadline`, waiting within it for a session that still opens: true once
 /// it is written whole.
-fn ask_helper(shared: &Shared, deadline: Instant, finish: Finish) -> bool {
+fn ask_helper(shared: &Shared, deadline: Instant) -> bool {
     let mut state = shared.line();
     let line = loop {
         let left = deadline.saturating_duration_since(Instant::now());
@@ -328,17 +264,20 @@ fn ask_helper(shared: &Shared, deadline: Instant, finish: Finish) -> bool {
             .0;
     };
     drop(state);
-    send(&line, &request_line(finish), deadline)
+    send(&line, &request_line(), deadline)
 }
 
-/// The emergency request that ends the session with `finish`, as one line
+/// The emergency request that ends the session, as one line
 /// with its newline.
 #[must_use]
-pub fn request_line(finish: Finish) -> Vec<u8> {
+pub fn request_line() -> Vec<u8> {
     let request = Request {
         v: PROTOCOL_VERSION,
         id: EMERGENCY_ID,
-        op: Op::Emergency(finish.args()),
+        op: Op::Emergency(EmergencyArgs {
+            poweroff: true,
+            reboot: false,
+        }),
     };
     let mut line = request.to_line().into_bytes();
     line.push(b'\n');

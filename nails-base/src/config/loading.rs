@@ -99,6 +99,8 @@ pub(super) struct ParsedFile {
     pub(super) keys: BTreeSet<String>,
     /// The keys it has that nothing reads any more.
     pub(super) retired: Vec<String>,
+    /// Its `window.emergency`, where that is a value of older releases.
+    pub(super) old_ending: Option<&'static str>,
 }
 
 /// Parse `contents` (read from `path`) strictly.
@@ -114,6 +116,7 @@ pub(super) fn parse_config_file(path: &Path, contents: &str) -> Result<ParsedFil
     let invalid = |e: toml::de::Error| invalid_config(path, contents, &e);
     let mut table = DeTable::parse(contents).map_err(invalid)?;
     let retired = super::retired::take(table.get_mut());
+    let old_ending = super::window::old_ending(table.get_ref());
     let mut keys = BTreeSet::new();
     // A table the file holds may set some of its keys and leave the others
     // at their defaults, or be an empty header that an unset left.
@@ -146,6 +149,7 @@ pub(super) fn parse_config_file(path: &Path, contents: &str) -> Result<ParsedFil
         config,
         keys,
         retired,
+        old_ending,
     })
 }
 
@@ -276,8 +280,8 @@ fn render_template(root: &Path, title: &str) -> String {
 # read_only = false
 
 # A setting of releases before 0.4. It has no effect: the window's Emergency
-# control and `nails emergency` always power off. Only its form is checked:
-# "poweroff" or "reboot".
+# control and `nails emergency` always power off. A file with the older values
+# "return" and "reboot" still loads, with a warning.
 # [window]
 # emergency = "poweroff"
 "##

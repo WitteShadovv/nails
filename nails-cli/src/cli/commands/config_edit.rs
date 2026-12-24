@@ -159,10 +159,11 @@ mod tests {
         }
     }
 
-    /// What `edit` changes in a file that says `window.emergency = before`.
-    fn change(before: Option<&str>, edit: Edit) -> Change {
-        let text = before.map_or(String::new(), |mode| {
-            format!("[window]\nemergency = {mode:?}\n")
+    /// What `edit` changes in a file that says `session_mounts.read_only =
+    /// before`.
+    fn change(before: Option<bool>, edit: Edit) -> Change {
+        let text = before.map_or(String::new(), |value| {
+            format!("[session_mounts]\nread_only = {value}\n")
         });
         nails_core::config::edit::apply(&text, &[edit])
             .unwrap()
@@ -171,37 +172,37 @@ mod tests {
     }
 
     fn fresh() -> Edit {
-        let setting = config_edit::setting("window.emergency").unwrap();
-        Edit::Set(setting, config_edit::Value::Text("reboot".into()))
+        let setting = config_edit::setting("session_mounts.read_only").unwrap();
+        Edit::Set(setting, config_edit::Value::Bool(true))
     }
 
     fn removed() -> Edit {
-        Edit::Unset(config_edit::setting("window.emergency").unwrap())
+        Edit::Unset(config_edit::setting("session_mounts.read_only").unwrap())
     }
 
     #[test]
     fn each_change_reads_as_one_line_and_the_file_as_the_last() {
         let changes = vec![
-            change(Some("poweroff"), fresh()),
+            change(Some(false), fresh()),
             change(None, fresh()),
-            change(Some("reboot"), fresh()),
-            change(Some("reboot"), removed()),
+            change(Some(true), fresh()),
+            change(Some(true), removed()),
             change(None, removed()),
         ];
         assert_eq!(
             human(&applied(changes, true)),
             "\
-window.emergency = \"reboot\" (was \"poweroff\")
-window.emergency = \"reboot\" (was not set)
-window.emergency = \"reboot\" (already)
-window.emergency removed (was \"reboot\"): its default applies
-window.emergency is not set
+session_mounts.read_only = true (was false)
+session_mounts.read_only = true (was not set)
+session_mounts.read_only = true (already)
+session_mounts.read_only removed (was true): its default applies
+session_mounts.read_only is not set
 Wrote /mnt/data/config/nails.toml.
 "
         );
         assert_eq!(
             human(&applied(vec![change(None, removed())], false)),
-            "window.emergency is not set\n/mnt/data/config/nails.toml is unchanged.\n"
+            "session_mounts.read_only is not set\n/mnt/data/config/nails.toml is unchanged.\n"
         );
     }
 
@@ -220,7 +221,12 @@ Wrote /mnt/data/config/nails.toml.
     #[test]
     fn an_unknown_key_or_a_bad_value_is_a_usage_error_before_any_file_is_read() {
         let missing = Path::new("/nonexistent/config/nails.toml");
-        let printed = set(Some(missing), "window.emergancy", &["reboot".into()], false);
+        let printed = set(
+            Some(missing),
+            "window.emergancy",
+            &["poweroff".into()],
+            false,
+        );
         assert_eq!(printed.code, 2);
         assert_eq!(
             printed.stderr,

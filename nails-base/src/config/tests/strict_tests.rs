@@ -147,7 +147,7 @@ fn an_error_after_a_retired_key_keeps_its_place() {
 /// An older file without any of them says nothing.
 #[test]
 fn a_file_without_retired_keys_names_none() {
-    let file = write_config("[window]\nemergency = \"reboot\"\n[persona]\n");
+    let file = write_config("[window]\nemergency = \"poweroff\"\n[persona]\n");
     let loaded = LoadedConfig::load(file.path()).unwrap();
     assert!(loaded.retired().is_empty(), "an empty table is no key");
 }
@@ -178,6 +178,24 @@ fn keys_without_an_effect_are_rejected() {
     }
 }
 
+/// A file of an older release loads and powers off, and the loader keeps its
+/// old value for the warning.
+#[test]
+fn an_older_ending_loads_as_a_power_off_and_is_named() {
+    use crate::config::{WindowEmergency, loading::parse_config_file};
+    let path = Path::new("/x/nails.toml");
+    for (value, old) in [
+        ("return", Some("return")),
+        ("reboot", Some("reboot")),
+        ("poweroff", None),
+    ] {
+        let text = format!("[window]\nemergency = \"{value}\"\n");
+        let parsed = parse_config_file(path, &text).unwrap();
+        assert_eq!(parsed.config.window.emergency, WindowEmergency::Poweroff);
+        assert_eq!(parsed.old_ending, old);
+    }
+}
+
 /// A setting the window reads is checked as strictly as the others: a value
 /// it does not take never reaches the window as a choice it cannot know.
 #[test]
@@ -185,9 +203,9 @@ fn unknown_window_key_or_ending_is_rejected_with_hint() {
     let message = load_error("[window]\nemergancy = \"return\"\n");
     assert!(message.contains("did you mean `emergency`?"), "{message}");
 
-    let message = load_error("[window]\nemergency = \"rebot\"\n");
+    let message = load_error("[window]\nemergency = \"powerof\"\n");
     assert!(
-        message.contains("unknown value `rebot` (did you mean `reboot`?)"),
+        message.contains("unknown value `powerof` (did you mean `poweroff`?)"),
         "{message}"
     );
 }
@@ -352,13 +370,13 @@ fn annotated_toml_notes_unset_optional_keys_and_missing_file() {
 
 #[test]
 fn json_rendering_carries_path_existence_config_and_sources() {
-    let file = write_config("[window]\nemergency = \"reboot\"\n");
+    let file = write_config("[window]\nemergency = \"poweroff\"\n");
     let loaded = LoadedConfig::load(file.path()).unwrap();
 
     let json = loaded.to_json().unwrap();
     assert_eq!(json["path"], file.path().display().to_string());
     assert_eq!(json["exists"], true);
-    assert_eq!(json["config"]["window"]["emergency"], "reboot");
+    assert_eq!(json["config"]["window"]["emergency"], "poweroff");
     assert_eq!(json["sources"]["window"], "file");
     assert_eq!(json["sources"]["hidden_volume_root"], "derived");
     assert_eq!(json["sources"]["session_mounts"], "default");
@@ -367,7 +385,7 @@ fn json_rendering_carries_path_existence_config_and_sources() {
 
 #[test]
 fn json_sources_name_each_key_of_a_table() {
-    let file = write_config("[window]\nemergency = \"reboot\"\n\n[session_mounts]\n");
+    let file = write_config("[window]\nemergency = \"poweroff\"\n\n[session_mounts]\n");
     let loaded = LoadedConfig::load(file.path()).unwrap();
 
     let sources = &loaded.to_json().unwrap()["sources"];
@@ -421,7 +439,7 @@ fn init_template_derives_root_and_uses_given_paths() {
 
 #[test]
 fn sources_distinguish_file_default_and_derived() {
-    let file = write_config("[window]\nemergency = \"reboot\"\n");
+    let file = write_config("[window]\nemergency = \"poweroff\"\n");
     let loaded = LoadedConfig::load(file.path()).unwrap();
     assert!(loaded.file_found);
     assert_eq!(loaded.source("window.emergency"), ValueSource::File);

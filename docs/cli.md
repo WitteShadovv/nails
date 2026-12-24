@@ -267,8 +267,8 @@ EXAMPLES:
   nails config show                         Print the effective configuration
   nails config show --example               Print a commented example config
   nails config validate ./nails.toml        Strictly check a config file
-  nails config set window.emergency reboot  Change a key, keeping the comments
-  nails config unset window.emergency       Remove a key, so its default applies
+  nails config set window.emergency poweroff  Change a key, keeping the comments
+  nails config unset window.emergency         Remove a key, so its default applies
 
 ###### **Subcommands:**
 
@@ -332,7 +332,7 @@ WHAT IT CHANGES:
   with a warning. `config unset` takes it out of the file.
 
 EXAMPLES:
-  nails config set window.emergency reboot
+  nails config set window.emergency poweroff
   nails config set log_path /mnt/data/logs
   nails config unset window.emergency log_path
 
@@ -363,7 +363,7 @@ WHAT IT CHANGES:
   with a warning. `config unset` takes it out of the file.
 
 EXAMPLES:
-  nails config set window.emergency reboot
+  nails config set window.emergency poweroff
   nails config set log_path /mnt/data/logs
   nails config unset window.emergency log_path
 

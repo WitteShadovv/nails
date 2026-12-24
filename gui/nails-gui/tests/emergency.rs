@@ -14,7 +14,6 @@ mod support;
 
 use i_slint_backend_testing::{AccessibleLiveness, AccessibleRole, ElementHandle};
 use nails_gui::client::{Answer, ours};
-use nails_gui::emergency::Finish;
 use nails_gui::text;
 use nails_gui::worker::{Failure, Kind, Update};
 use screen::Screen;
@@ -109,7 +108,7 @@ fn it_sits_at_the_start_of_a_hidden_sessions_header_bar_and_says_how() {
     // It powers off, and says so.
     assert_eq!(
         button.accessible_description().as_deref(),
-        Some(text::emergency_how(Finish::PowerOff))
+        Some(text::EMERGENCY_HOW)
     );
     assert_eq!(
         button.accessible_live_region(),
@@ -357,10 +356,10 @@ fn the_page_of_an_end_under_way_keeps_it_working() {
     assert_eq!(button.accessible_enabled(), Some(true));
     assert_eq!(
         button.accessible_description().as_deref(),
-        Some(text::emergency_how(Finish::PowerOff))
+        Some(text::EMERGENCY_HOW)
     );
     hold(&screen, 1100, None);
-    assert_eq!(screen.finishes(), [Finish::PowerOff]);
+    assert_eq!(screen.emergencies(), 1);
     assert_ended(&screen);
 }
 
@@ -374,6 +373,6 @@ fn a_hidden_session_window_without_its_helper_still_has_it() {
     )));
     assert!(screen.shows(text::NOT_STARTED));
     hold(&screen, 1100, None);
-    assert_eq!(screen.finishes(), [Finish::PowerOff]);
+    assert_eq!(screen.emergencies(), 1);
     assert_ended(&screen);
 }
