@@ -40,6 +40,7 @@
 //! never `kexec.target` or `systemd-kexec.service`.
 
 use crate::checks::{LIST_UNITS, listed};
+use crate::manager::{self, Manager};
 use crate::power::{self, Real};
 use nails_enter::{load, memfd, netdma};
 use nails_sys::proc::ProcessHandle;
@@ -126,33 +127,37 @@ fn udevd(held: &str) -> Vec<&str> {
 /// Have systemd stop systemd-udevd, so that no rule of the decoy runs for a
 /// card that goes. Its control socket goes with it, by which device-mapper's
 /// tools tell that nobody will answer them. An error when it may still run.
-/// `systemctl stop` would ask whether the unit's files changed, for which
-/// systemd lists their directories.
-fn quiet(systemctl: &Path, busctl: &Path) -> io::Result<()> {
-    let held = || {
-        tools::run_output(systemctl, &LIST_UNITS, TOOL_BUDGET)
-            .filter(|list| !list.trim().is_empty())
-            .ok_or_else(|| io::Error::other("systemd did not say which units it holds"))
-    };
-    for unit in udevd(&held()?) {
-        let stop = ["call", SYSTEMD, MANAGER, MANAGES, "StopUnit", "ss", unit, "replace"];
-        if tools::run(busctl, &stop, TOOL_BUDGET) != Outcome::Done {
-            return Err(io::Error::other("systemd does not stop systemd-udevd"));
-        }
-    }
+/// The message bus may be gone by now: `systemctl` and [`Manager`] talk to
+/// systemd itself, over `socket`.
+fn quiet(systemctl: &Path, socket: &Path) -> io::Result<()> {
+    let mut manager = None;
     let deadline = Instant::now() + UDEVD;
-    while !udevd(&held()?).is_empty() {
+    loop {
+        let held = tools::run_output(systemctl, &LIST_UNITS, TOOL_BUDGET)
+            .filter(|list| !list.trim().is_empty())
+            .ok_or_else(|| io::Error::other("systemd did not say which units it holds"))?;
+        let running = udevd(&held);
+        if running.is_empty() {
+            return Ok(());
+        }
         if Instant::now() >= deadline {
             return Err(io::Error::other("systemd-udevd did not stop"));
         }
+        let manager = match &mut manager {
+            Some(manager) => manager,
+            none => none.insert(Manager::connect(socket)?),
+        };
+        for unit in running {
+            manager.stop(unit)?;
+        }
         std::thread::sleep(POLL);
     }
-    Ok(())
 }
 
-/// systemd on the bus: its name, its manager's path and interface.
+/// systemd on the message bus, which only [`start`] uses: its name, its
+/// manager's path and interface.
 const SYSTEMD: &str = "org.freedesktop.systemd1";
-const MANAGER: &str = "/org/freedesktop/systemd1";
+const OBJECT: &str = "/org/freedesktop/systemd1";
 const MANAGES: &str = "org.freedesktop.systemd1.Manager";
 
 /// A property for `busctl`: its name, its type and the words of its value.
@@ -195,7 +200,7 @@ pub fn start_args(names: &Units, program: &str, words: &[&str], before: &[&str])
         units("After", &["systemd-poweroff.service"]),
         property("SuccessAction", "s", &["kexec-force"]),
     ];
-    let call = ["call", SYSTEMD, MANAGER, MANAGES, "StartTransientUnit", "ssa(sv)a(sa(sv))"];
+    let call = ["call", SYSTEMD, OBJECT, MANAGES, "StartTransientUnit", "ssa(sv)a(sa(sv))"];
     let mut args: Vec<String> = call.iter().map(ToString::to_string).collect();
     args.extend([names.first.clone(), "fail".into(), first.len().to_string()]);
     args.extend(first.into_iter().flatten());
@@ -216,7 +221,6 @@ pub fn start(busctl: &Path, systemctl: Option<&Path>) -> io::Result<Units> {
         .ok_or_else(|| io::Error::other("systemd did not say which units it holds"))?;
     let own = std::process::id().to_string();
     let tool = systemctl.to_str().ok_or_else(|| io::Error::other("systemctl's path"))?;
-    let bus = busctl.to_str().ok_or_else(|| io::Error::other("busctl's path"))?;
     // Through this process's own link: the copy in RAM has no other path.
     let program = format!("/proc/{own}/exe");
     if memfd::running_from_memfd()? {
@@ -224,7 +228,7 @@ pub fn start(busctl: &Path, systemctl: Option<&Path>) -> io::Result<Units> {
         crate::selinux::label_as(copy.as_fd(), busctl)
             .map_err(|e| io::Error::other(format!("its program got no label: {e}")))?;
     }
-    let args = start_args(&names, &program, &["copy", VERB, &own, tool, bus], &before(&held));
+    let args = start_args(&names, &program, &["copy", VERB, &own, tool], &before(&held));
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     if tools::run(busctl, &args, TOOL_BUDGET) != Outcome::Done {
         return Err(io::Error::other("systemd did not take it"));
@@ -348,8 +352,9 @@ fn report_in(socket: &std::ffi::OsStr) -> io::Result<()> {
 /// The first unit's program: wait for the unit's stop, stop systemd-udevd, let
 /// every network function go, and end well. Every other end is an error, after which
 /// systemd leaves the second unit alone. `entry` is `activate`'s process
-/// number, `systemctl` and `busctl` the tools `activate` found.
-pub fn run(entry: &str, systemctl: &Path, busctl: &Path) -> io::Result<()> {
+/// number and `systemctl` the tool `activate` found. It never gets `busctl`,
+/// since the message bus may stop before it does.
+pub fn run(entry: &str, systemctl: &Path) -> io::Result<()> {
     use signal_hook::consts::{SIGHUP, SIGINT, SIGPIPE, SIGTERM};
     // systemd counts an end by one of these four as a good one.
     for signal in [SIGHUP, SIGINT, SIGPIPE] {
@@ -371,7 +376,7 @@ pub fn run(entry: &str, systemctl: &Path, busctl: &Path) -> io::Result<()> {
     let jobs = tools::run_output(systemctl, &LIST_JOBS, TOOL_BUDGET);
     match stopped(jobs.as_deref(), &loaded()) {
         Stopped::LetGo => {
-            quiet(systemctl, busctl)?;
+            quiet(systemctl, Path::new(manager::SOCKET))?;
             netdma::unbind_all(Path::new(netdma::PCI_DEVICES)).map(drop)
         }
         Stopped::PowerOff => Err(power::off_then_unload(&Real, load::unload)),

@@ -57,33 +57,52 @@ fn systemd_udevd_is_stopped_with_its_sockets() {
 }
 
 /// The card goes only after systemd-udevd: a systemd that does not list its
-/// units, one that refuses the stop and a systemd-udevd that still runs after
-/// it are errors, and the power-off stays an ordinary one.
+/// units, one that cannot be asked and a systemd-udevd that still runs are
+/// errors, and the power-off stays an ordinary one. No tool but `systemctl`
+/// is there to run: the message bus may be gone.
 #[test]
 fn a_udevd_that_may_still_run_is_an_error() {
     let dir = tempfile::tempdir().expect("a directory");
-    let tool = |name: &str, body: &str| crate::tests_child::tool(dir.path(), name, body);
-    let (gone, asked) = (dir.path().join("gone"), dir.path().join("asked"));
-    let list =
-        format!("[ -e {} ] && echo 'a.mount loaded active x' || printf '{UDEV}'", gone.display());
-    let lists = tool("lists", &list);
-    let (takes, refuses) = (tool("takes", "exit 0"), tool("refuses", "exit 1"));
-    let why = |list: &Path, stop: &Path| quiet(list, stop).expect_err("runs").to_string();
-    assert!(why(&takes, &takes).contains("which units it holds"));
-    assert!(why(&lists, &refuses).contains("does not stop"));
-    assert!(why(&lists, &takes).contains("did not stop"));
-    let stop = format!("echo \"$@\" >> {}; : > {}", asked.display(), gone.display());
-    let stops = tool("stops", &stop);
-    quiet(&lists, &stops).expect("stopped");
-    let said = std::fs::read_to_string(&asked).expect("the calls");
-    let call = "call org.freedesktop.systemd1 /org/freedesktop/systemd1 \
-                org.freedesktop.systemd1.Manager StopUnit ss";
-    let expected = ["systemd-udevd-control.socket", "systemd-udevd.service"]
-        .map(|unit| format!("{call} {unit} replace\n"));
-    assert_eq!(said, expected.concat());
-    std::fs::remove_file(&asked).expect("removed");
-    quiet(&lists, &stops).expect("nothing to stop");
-    assert!(!asked.exists(), "nothing runs, so nothing is asked for");
+    let gone = dir.path().join("gone");
+    let list = format!(
+        "[ $1 = list-units ] || exit 1; [ -e {} ] && echo 'a.mount loaded active x' || printf '{UDEV}'",
+        gone.display()
+    );
+    let lists = crate::tests_child::tool(dir.path(), "systemctl", &list);
+    let mute = crate::tests_child::tool(dir.path(), "mute", "exit 0");
+    let nowhere = dir.path().join("nowhere");
+    let error = quiet(&mute, &nowhere).expect_err("no list");
+    assert!(error.to_string().contains("which units it holds"), "{error}");
+    assert!(quiet(&lists, &nowhere).is_err(), "nobody to ask");
+
+    let socket = dir.path().join("private");
+    let listener = std::os::unix::net::UnixListener::bind(&socket).expect("a socket");
+    let server = std::thread::spawn({
+        let gone = gone.clone();
+        move || {
+            // The first caller's systemd-udevd stays, the second's goes.
+            for stops in [false, true] {
+                let (mut stream, _) = listener.accept().expect("a caller");
+                io::Write::write_all(&mut stream, b"OK 0\r\n").expect("greeted");
+                let (mut said, mut read) = (Vec::new(), [0u8; 4096]);
+                while let Ok(size @ 1..) = io::Read::read(&mut stream, &mut read) {
+                    said.extend(read.iter().take(size));
+                    let said = String::from_utf8_lossy(&said);
+                    let control = said.find("systemd-udevd-control.socket");
+                    let service = said.find("systemd-udevd.service");
+                    if let (true, Some(control), Some(service)) = (stops, control, service) {
+                        assert!(control < service, "the socket first");
+                        std::fs::write(&gone, "").expect("gone");
+                    }
+                }
+            }
+        }
+    });
+    let error = quiet(&lists, &socket).expect_err("it stays");
+    assert!(error.to_string().contains("did not stop"), "{error}");
+    quiet(&lists, &socket).expect("stopped");
+    server.join().expect("the server");
+    quiet(&lists, &nowhere).expect("nothing runs, so nobody is asked");
 }
 
 #[test]
