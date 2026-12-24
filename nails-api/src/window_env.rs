@@ -11,7 +11,8 @@
 //!
 //! - what it needs to reach the operator's desktop: `XDG_RUNTIME_DIR`, the
 //!   Wayland display (found in the runtime directory, since sudo drops
-//!   `WAYLAND_DISPLAY`), `DISPLAY` and `XAUTHORITY` for X11, the session bus
+//!   `WAYLAND_DISPLAY`), `DISPLAY` and `XAUTHORITY` for X11 (which the launcher
+//!   leaves out on the decoy), the session bus
 //!   (its socket in the runtime directory), `XDG_CURRENT_DESKTOP` and
 //!   `XDG_SESSION_TYPE`, and the locale (`LANG`, `LC_*`);
 //! - its home and every XDG base directory in its own directory in RAM, so a
@@ -150,8 +151,10 @@ fn is_locale_category(key: &OsStr) -> bool {
 }
 
 /// The Wayland display: `named`, when it is a socket in `runtime`, or else
-/// the first `wayland-*` socket there.
-fn wayland_display(runtime: &Path, named: Option<&OsStr>) -> Option<OsString> {
+/// the first `wayland-*` socket there. The launcher's gate asks it too, so that
+/// it judges the socket the window gets.
+#[must_use]
+pub fn wayland_display(runtime: &Path, named: Option<&OsStr>) -> Option<OsString> {
     let is_socket = |path: &Path| {
         std::fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_socket())
     };

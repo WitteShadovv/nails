@@ -10,14 +10,23 @@
 //!   audit daemon);
 //! - no swap on a disk is active: the window is long-lived and its memory is
 //!   not locked, so its pages could be written to the decoy disk. zram keeps
-//!   them in RAM. Activation needs the swap off anyway;
+//!   them in RAM, unless it writes back to a backing device. Activation needs
+//!   the swap off anyway;
+//! - the operator's runtime directory holds a Wayland socket of the
+//!   operator's: `XDG_SESSION_TYPE` may be left over from an earlier login
+//!   (a tmux server's), and the window gets no `DISPLAY` to fall back to;
+//! - NAILS supports the system, which no image-based one is (ostree or
+//!   composefs: Fedora's Silverblue, Kinoite and the like share the `ID`,
+//!   `VERSION_ID` and desktop of the edition that was tested);
 //! - the launcher can start the window with every mount `noatime` (root in
 //!   the system's own user namespace), so its reads move no access time;
 //! - the desktop is admitted exactly as it runs here: the whole
 //!   `XDG_CURRENT_DESKTOP` value, a Wayland session, the os-release `ID` and
-//!   the major part of its `VERSION_ID`, as one of [`Admitted`] names them.
+//!   the whole `VERSION_ID`, as one of [`Admitted`] names them.
 
 use std::path::Path;
+
+use nails_core::platform::HostProfile;
 
 use super::Refusal;
 use super::gate::{Admitted, DecoyFacts};
@@ -26,21 +35,41 @@ use crate::cli::output::ExitStatus;
 /// The session type every trace test ran in.
 const TESTED_SESSION: &str = "wayland";
 
-/// The major part of an os-release `VERSION_ID`: `13` of `13`, `26` of
-/// `26.11`.
-pub(super) fn major(version_id: &str) -> String {
-    version_id
-        .trim()
-        .split('.')
-        .next()
-        .unwrap_or_default()
-        .to_string()
+/// The `VARIANT_ID`s of Fedora's image-based editions, whose names do not end
+/// in `-atomic` (`sway-atomic`, `cosmic-atomic`).
+const IMAGE_VARIANTS: &[&str] = &[
+    "silverblue",
+    "kinoite",
+    "sericea",
+    "onyx",
+    "coreos",
+    "iot",
+    "bootc",
+];
+
+/// Why a system with `profile` is of a kind no trace test ran on: NAILS does
+/// not support it, or its `VARIANT_ID` names an image-based edition. Fedora's
+/// ordinary editions name one too (`kde`, `workstation`, `cloud`) and pass.
+pub(super) fn unsupported(profile: &HostProfile) -> Option<String> {
+    profile.unsupported_reason.clone().or_else(|| {
+        profile
+            .variant_id
+            .as_deref()
+            .filter(|variant| image_variant(variant))
+            .map(|variant| format!("its VARIANT_ID, {variant}, is an image-based edition."))
+    })
 }
 
-/// The active swaps of a `/proc/swaps` table that are not zram, by their
-/// file name as the table gives it. A line the table cannot be read from
+/// Whether an os-release `VARIANT_ID` names an image-based edition.
+fn image_variant(variant_id: &str) -> bool {
+    IMAGE_VARIANTS.contains(&variant_id) || variant_id.ends_with("atomic")
+}
+
+/// The active swaps of a `/proc/swaps` table whose pages may reach a disk, by
+/// their file name as the table gives it: every one but a zram device that
+/// `in_ram` says has no backing device. A line the table cannot be read from
 /// counts as one, as it may name a swap on a disk.
-pub(super) fn disk_swaps(table: &str) -> Vec<String> {
+pub(super) fn disk_swaps(table: &str, in_ram: &dyn Fn(&str) -> bool) -> Vec<String> {
     table
         .lines()
         .skip(1)
@@ -51,9 +80,19 @@ pub(super) fn disk_swaps(table: &str) -> Vec<String> {
             let zram = device
                 .strip_prefix("zram")
                 .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()));
-            (!zram).then(|| printable(Some(name), "?"))
+            (!(zram && in_ram(device))).then(|| printable(Some(name), "?"))
         })
         .collect()
+}
+
+/// Whether a zram device keeps its pages in RAM, by what reading its
+/// `backing_dev` gave: `none`, or no such file where the kernel has no
+/// writeback. One that cannot be read may name a disk.
+pub(super) fn no_backing_device(read: &std::io::Result<String>) -> bool {
+    match read {
+        Ok(device) => device.trim() == "none",
+        Err(error) => error.kind() == std::io::ErrorKind::NotFound,
+    }
 }
 
 /// Whether the desktop as it runs here is one `admitted` names.
@@ -83,6 +122,8 @@ pub(super) fn decide(
     if facts.persistence.is_empty()
         && facts.disk_swaps.is_empty()
         && facts.noatime
+        && facts.wayland_socket
+        && facts.unsupported.is_none()
         && desktop_admitted
     {
         return Ok(());
@@ -113,7 +154,7 @@ pub(super) fn decide(
     if !facts.disk_swaps.is_empty() {
         lines.push(format!(
             "A swap on a disk is on ({}), so the window's memory could be written to this \
-             disk. Turn swap off (sudo swapoff -a) or use zram.",
+             disk. Turn swap off (sudo swapoff -a) or use zram without a backing device.",
             facts.disk_swaps.join(", ")
         ));
     }
@@ -124,6 +165,18 @@ pub(super) fn decide(
              times on this disk."
                 .to_string(),
         );
+    }
+    if !facts.wayland_socket {
+        lines.push(
+            "Your runtime folder holds no Wayland socket of yours (wayland-0, say), so the \
+             window has no Wayland desktop to open on."
+                .to_string(),
+        );
+    }
+    if let Some(why) = &facts.unsupported {
+        lines.push(format!(
+            "The window has not been tested on this kind of system: {why}"
+        ));
     }
     if !desktop_admitted {
         lines.push(untested(facts, admitted));
@@ -137,6 +190,8 @@ pub(super) fn decide(
         (ExitStatus::PreflightRefused, "decoy_swap")
     } else if !facts.noatime {
         (ExitStatus::Unsupported, "no_noatime")
+    } else if !facts.wayland_socket {
+        (ExitStatus::Unsupported, "no_wayland")
     } else {
         (ExitStatus::Unsupported, "desktop_untested")
     };
@@ -198,15 +253,97 @@ mod tests {
                      /dev/sda3                               partition\t8388604\t0\t-2\n\
                      /swapfile                               file\t\t2097148\t0\t-3\n\
                      /dev/zramx                              partition\t1\t0\t-4\n";
-        assert_eq!(disk_swaps(table), ["/dev/sda3", "/swapfile", "/dev/zramx"]);
-        assert!(disk_swaps("Filename Type Size Used Priority\n").is_empty());
-        assert!(disk_swaps("").is_empty());
+        let ram = |_: &str| true;
+        assert_eq!(
+            disk_swaps(table, &ram),
+            ["/dev/sda3", "/swapfile", "/dev/zramx"]
+        );
+        assert!(disk_swaps("Filename Type Size Used Priority\n", &ram).is_empty());
+        assert!(disk_swaps("", &ram).is_empty());
+        // A zram that writes back to a disk is one, asked for by its name.
+        let backed = |device: &str| {
+            assert_eq!(device, "zram0");
+            false
+        };
+        assert_eq!(disk_swaps(table, &backed)[0], "/dev/zram0");
     }
 
     #[test]
-    fn the_major_release_is_the_part_before_the_first_dot() {
-        assert_eq!(major("13"), "13");
-        assert_eq!(major("26.11"), "26");
-        assert_eq!(major(" 44 "), "44");
+    fn a_zram_is_in_ram_only_where_it_names_no_backing_device() {
+        use std::io::{Error, ErrorKind};
+        assert!(no_backing_device(&Ok("none\n".to_string())));
+        assert!(no_backing_device(&Err(Error::from(ErrorKind::NotFound))));
+        assert!(!no_backing_device(&Ok("/dev/sda4\n".to_string())));
+        assert!(!no_backing_device(&Ok(String::new())));
+        assert!(!no_backing_device(&Err(Error::from(
+            ErrorKind::PermissionDenied
+        ))));
+    }
+
+    /// `/etc/os-release` of the Fedora 44 KDE desktop image the trace test
+    /// boots, as that guest printed it: Fedora's cloud image with KDE
+    /// installed, so its edition is Cloud.
+    const FEDORA_44_KDE_IMAGE: &str = r#"NAME="Fedora Linux"
+VERSION="44 (Cloud Edition)"
+RELEASE_TYPE=stable
+ID=fedora
+VERSION_ID=44
+VERSION_CODENAME=""
+PRETTY_NAME="Fedora Linux 44 (Cloud Edition)"
+ANSI_COLOR="0;38;2;60;110;180"
+LOGO=fedora-logo-icon
+CPE_NAME="cpe:/o:fedoraproject:fedora:44"
+HOME_URL="https://fedoraproject.org/"
+DOCUMENTATION_URL="https://docs.fedoraproject.org/en-US/fedora/f44/"
+SUPPORT_URL="https://ask.fedoraproject.org/"
+BUG_REPORT_URL="https://bugzilla.redhat.com/"
+REDHAT_BUGZILLA_PRODUCT="Fedora"
+REDHAT_BUGZILLA_PRODUCT_VERSION=44
+REDHAT_SUPPORT_PRODUCT="Fedora"
+REDHAT_SUPPORT_PRODUCT_VERSION=44
+SUPPORT_END=2027-05-19
+VARIANT="Cloud Edition"
+VARIANT_ID=cloud
+"#;
+
+    fn fedora(variant: &str, ostree: bool) -> HostProfile {
+        let fs = nails_core::MockFilesystem::new();
+        let variant = format!("VARIANT_ID={variant}\n");
+        let os_release = FEDORA_44_KDE_IMAGE.replace("VARIANT_ID=cloud\n", &variant);
+        assert!(os_release.contains(&variant));
+        fs.mock_add_file("/etc/os-release", &os_release);
+        fs.mock_add_file("/proc/1/comm", "systemd");
+        if ostree {
+            fs.mock_add_file("/run/ostree-booted", "");
+        }
+        nails_core::platform::detect(&fs).unwrap()
+    }
+
+    #[test]
+    fn an_ordinary_fedora_passes_and_only_an_image_based_one_is_refused() {
+        for edition in ["cloud", "kde", "workstation"] {
+            let profile = fedora(edition, false);
+            assert_eq!(profile.id.as_deref(), Some("fedora"));
+            assert_eq!(profile.version_id.as_deref(), Some("44"));
+            assert_eq!(profile.variant_id.as_deref(), Some(edition));
+            assert_eq!(unsupported(&profile), None, "{edition}");
+        }
+        for image in ["kinoite", "silverblue"] {
+            let why = unsupported(&fedora(image, false)).expect("refused");
+            assert!(why.contains(image), "{why}");
+        }
+        // The running system's own mark counts, whatever the edition says.
+        let why = unsupported(&fedora("kde", true)).expect("refused");
+        assert!(why.contains("ostree"), "{why}");
+    }
+
+    #[test]
+    fn the_image_based_variants_are_told_from_the_editions() {
+        for image in ["silverblue", "kinoite", "sway-atomic", "coreos"] {
+            assert!(image_variant(image), "{image}");
+        }
+        for edition in ["kde", "workstation", "cloud", "server", ""] {
+            assert!(!image_variant(edition), "{edition}");
+        }
     }
 }

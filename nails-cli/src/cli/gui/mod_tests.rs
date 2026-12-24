@@ -23,6 +23,8 @@ fn decoy(persistence: &[&str], desktop: Option<&str>) -> DecoyFacts {
         session_type: Some("wayland".to_string()),
         distribution: Some("debian".to_string()),
         release: Some("13".to_string()),
+        unsupported: None,
+        wayland_socket: true,
         disk_swaps: Vec::new(),
         noatime: true,
     }
@@ -143,6 +145,71 @@ fn only_exactly_what_was_tested_opens() {
     );
 }
 
+/// The whole `VERSION_ID` counts: a release of the same year is another one.
+#[test]
+fn another_release_of_the_same_year_is_untested() {
+    let admitted = [Admitted {
+        desktop: "KDE",
+        distribution: "nixos",
+        release: "26.11",
+        run: "1",
+    }];
+    let mut facts = decoy(&[], Some("KDE"));
+    facts.distribution = Some("nixos".to_string());
+    facts.release = Some("26.11".to_string());
+    assert!(decide_on_decoy(&facts, &admitted, Path::new(ENGINE)).is_ok());
+    for release in ["26.05", "26", "27.05"] {
+        facts.release = Some(release.to_string());
+        let refused = refusal(&facts, &admitted);
+        assert_eq!(refused.body.code, "desktop_untested");
+        assert!(
+            refused
+                .body
+                .message
+                .contains(&format!("on nixos {release})")),
+            "{}",
+            refused.body.message
+        );
+    }
+}
+
+#[test]
+fn an_admitted_desktop_without_a_wayland_socket_is_refused() {
+    let mut facts = decoy(&[], Some("GNOME"));
+    facts.wayland_socket = false;
+    let refused = refusal(&facts, GNOME_ON_DEBIAN);
+    assert_eq!(refused.status, ExitStatus::Unsupported);
+    assert_eq!(refused.body.code, "no_wayland");
+    assert!(refused.body.message.contains("no Wayland socket of yours"));
+}
+
+#[test]
+fn an_image_based_system_is_refused_whatever_its_release() {
+    let mut facts = decoy(&[], Some("GNOME"));
+    facts.unsupported = Some("its VARIANT_ID, kinoite, is an image-based edition.".to_string());
+    let refused = refusal(&facts, GNOME_ON_DEBIAN);
+    assert_eq!(refused.status, ExitStatus::Unsupported);
+    assert_eq!(refused.body.code, "desktop_untested");
+    assert!(
+        refused
+            .body
+            .message
+            .contains("not been tested on this kind of system: its VARIANT_ID, kinoite"),
+        "{}",
+        refused.body.message
+    );
+}
+
+#[test]
+fn only_a_hidden_session_passes_the_window_a_way_to_x11() {
+    use super::gate::{Place, passes};
+    for name in ["DISPLAY", "XAUTHORITY"] {
+        assert!(!passes(Place::Decoy, name.as_ref()), "{name}");
+        assert!(passes(Place::HiddenSession, name.as_ref()), "{name}");
+    }
+    assert!(passes(Place::Decoy, "WAYLAND_DISPLAY".as_ref()));
+}
+
 #[test]
 fn a_swap_on_a_disk_refuses_even_an_admitted_desktop() {
     let mut facts = decoy(&[], Some("GNOME"));
@@ -153,7 +220,7 @@ fn a_swap_on_a_disk_refuses_even_an_admitted_desktop() {
     assert_eq!(
         refused.body.message,
         "A swap on a disk is on (/dev/sda3), so the window's memory could be written to this \
-         disk. Turn swap off (sudo swapoff -a) or use zram.\nUse: sudo /mnt/nails activate"
+         disk. Turn swap off (sudo swapoff -a) or use zram without a backing device.\nUse: sudo /mnt/nails activate"
     );
 }
 

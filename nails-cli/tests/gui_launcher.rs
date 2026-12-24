@@ -303,6 +303,8 @@ impl Drop for Started {
 fn the_window_and_its_helper_talk_detached_and_outlive_a_hangup() {
     let bundle = Bundle::new(Some(&greeting_window()));
     let (exit, envelope) = bundle.launch(&[
+        ("DISPLAY", ":0"),
+        ("XAUTHORITY", "/nowhere"),
         ("NAILS_TEST_ADMIT_WINDOW", "1"),
         ("NAILS_TEST_UNJUDGED_FILES", "1"),
     ]);
@@ -348,7 +350,15 @@ fn the_window_and_its_helper_talk_detached_and_outlive_a_hangup() {
     );
     assert_eq!(status_field(window, "NoNewPrivs"), "1");
     let names = environment_names(window);
-    for left_out in ["SESSION_MANAGER", "SOME_SECRET", "PKEXEC_UID", "SUDO_UID"] {
+    for left_out in [
+        "SESSION_MANAGER",
+        "SOME_SECRET",
+        "PKEXEC_UID",
+        "SUDO_UID",
+        // No way to an X11 display beside the decoy's desktop.
+        "DISPLAY",
+        "XAUTHORITY",
+    ] {
         assert!(
             !names.iter().any(|n| n == left_out),
             "{left_out} reached the window: {names:?}"
@@ -506,7 +516,8 @@ fn the_decoy_gate_refuses_before_any_window_starts_and_says_why() {
             "desktop_untested",
             "decoy_persistent",
             "decoy_swap",
-            "no_noatime"
+            "no_noatime",
+            "no_wayland"
         ]
         .contains(&code),
         "{envelope}"
