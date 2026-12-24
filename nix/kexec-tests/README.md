@@ -325,13 +325,11 @@ and the preview claims nothing about it.
 The expiry cell (`kexec-flow-x1`, marked `expiry` in `cells.json`,
 `py/nails_kexec/expiry.py`) has no control run, no login and no cold boot
 either. It boots the decoy once per row, opens and mounts the volume, writes
-its settings file and a canary token into it, lays a copy of `/proc/cmdline`
-with `console=ttyS0` appended over it, starts a watch in a unit the shutdown
+its settings file and a canary token into it, starts a watch in a unit the shutdown
 does not stop, cuts the window to `decoy-down` and runs `activate` in a scope.
-The decoy's last console word is the test instrumentation's `console=tty0`, a
-virtual terminal with no display here, and `activate` carries the decoy's
-console words to the kernel it loads: without the appended word nails-init's
-stop line would not reach the serial port. The watch waits for the guard, reads its control group (`activate`'s
+`activate` carries no serial console, so nails-init's stop line goes to the
+hidden kernel's screen: the host reads it from the guest's memory once QEMU
+pauses at the power-off (`py/nails_kexec/screen.py`). The watch waits for the guard, reads its control group (`activate`'s
 scope), reads `kexec_loaded` in a tight loop until it reads 1 and writes 1 to
 that group's `cgroup.kill`, so that `activate` and the guard die together, as
 a kill of their control group by systemd-oomd or `systemctl kill` takes them.

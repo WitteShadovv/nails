@@ -148,14 +148,16 @@ class ProbeTest(unittest.TestCase):
         plain = kexec_distro.wants(kexec_distro.DISTROS["kexec-clone-d13"], decoy)
         self.assertNotIn("unmasked", plain)
 
-    def test_the_hook_must_clear_the_alarm_after_the_probe(self) -> None:
-        cleared = kexec_distro.ALARM_CLEARED
-        self.assertEqual(
-            kexec_distro.alarm_wrong(["PROBE end", f"[ 9.1] {cleared}"]), []
-        )
-        self.assertTrue(kexec_distro.alarm_wrong(["PROBE end"]))
-        self.assertTrue(kexec_distro.alarm_wrong([cleared, "PROBE end"]))
-        self.assertTrue(kexec_distro.alarm_wrong([]))
+    def test_the_hook_must_say_on_the_screen_that_it_cleared_the_alarm(self) -> None:
+        cleared = kexec_distro.ALARM_CLEARED.encode()
+        shown = b"".join(bytes((c, 7)) for c in b"[ 9.1] " + cleared)
+        with tempfile.TemporaryDirectory() as tmp:
+            memory = Path(tmp, "memory")
+            memory.write_bytes(b"\0" * 99 + cleared + shown)
+            self.assertEqual(kexec_distro.alarm_wrong(memory), [])
+            # The program's own text is no proof that it wrote it.
+            memory.write_bytes(b"\0" * 99 + cleared)
+            self.assertTrue(kexec_distro.alarm_wrong(memory))
 
     def test_every_clone_wants_the_listener_running(self) -> None:
         decoy = {"hostkey": "k", "release": "6.12.0"}

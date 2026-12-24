@@ -65,6 +65,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import mmap
 import re
 import shutil
 import socket
@@ -368,7 +369,7 @@ POSTURE_TMPFS = (
     "/var/lib/power-profiles-daemon /var/lib/upower"
 )
 #: What the power-off hook writes to the kernel's log, which reaches the
-#: serial console, when it cleared a wake alarm the session set
+#: session's screen, when it cleared a wake alarm the session set
 #: (nails-init's ``hook::ALARM_CLEARED``).
 ALARM_CLEARED = "nails-init: wake alarm cleared"
 
@@ -1244,14 +1245,25 @@ def ending_wrong(lines: list[str], ready: float | None, off: float | None) -> li
     return wrong
 
 
-def alarm_wrong(lines: list[str]) -> list[str]:
-    """What a posture cell's serial lines fail on: the power-off hook must
-    say it cleared the wake alarm the probe set, after the probe's end."""
-    ends = [i for i, line in enumerate(lines) if line.rstrip().endswith("PROBE end")]
-    after = lines[ends[-1] :] if ends else []
-    if not any(ALARM_CLEARED in line for line in after):
-        return ["the wake alarm the session set was not cleared at the power-off"]
-    return []
+def on_screen(memory: Path, words: str) -> bool:
+    """Whether a text console in the guest's memory shows ``words``: the entry
+    carries no serial console, so the session's kernel writes to the screen,
+    whose buffer holds each character with its colours after it. The words as
+    a program in memory holds them do not count (the harness's ``screen.py``)."""
+    cells = b"".join(re.escape(c.encode()) + b"." for c in words)
+    with (
+        memory.open("rb") as file,
+        mmap.mmap(file.fileno(), 0, access=mmap.ACCESS_READ) as held,
+    ):
+        return re.search(b"(?s)" + cells, held) is not None
+
+
+def alarm_wrong(memory: Path) -> list[str]:
+    """What a posture cell's memory at the power-off fails on: the power-off
+    hook must say it cleared the wake alarm the probe set."""
+    if on_screen(memory, ALARM_CLEARED):
+        return []
+    return ["the wake alarm the session set was not cleared at the power-off"]
 
 
 def store_verdict(before: bytes, after: bytes) -> list[str]:
@@ -1617,6 +1629,13 @@ def cell(name: str, bins: Path, work: Path) -> None:
         f"opened {opened[0] if opened else None}, "
         f"closed {time.time():.3f} at the power-off, {session} bytes",
     )
+    alarm: list[str] = []
+    if spec.get("posture"):
+        memory = work / "memory.elf"
+        dump = {"paging": False, "protocol": f"file:{memory}"}
+        qmp.call("dump-guest-memory", **dump)
+        alarm = alarm_wrong(memory)
+        memory.unlink()
     qmp.call("quit")
     found = probe_results(vm.lines[started:])
     (work / "probe.json").write_text(json.dumps(found, indent=1))
@@ -1631,7 +1650,7 @@ def cell(name: str, bins: Path, work: Path) -> None:
         + setup_verdict(moved)
         + session_verdict(session, opened[0] if opened else None)
         + store_verdict(store, vm.vars.read_bytes())
-        + (alarm_wrong(vm.lines[started:]) if spec.get("posture") else [])
+        + alarm
         + (
             ending_wrong(vm.lines[started:], times.get("ready"), times.get("off"))
             if spec.get("ending")
