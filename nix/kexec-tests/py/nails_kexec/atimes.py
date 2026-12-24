@@ -17,13 +17,22 @@ Any other program of the decoy can read a file at the same moment. A path
 counts only when it was stamped in every one of :data:`TRIES` runs, each after
 the access times were set back again: what the command reads, it reads every
 time.
+
+A whole session ends the decoy, so nothing there can compare: the decoy's
+drive is read on the host instead, once the machine is off (:func:`offline`).
+What an ordinary power-off of the decoy stamps the same way is taken off.
 """
 
 from __future__ import annotations
 
 import shlex
-from collections.abc import Callable
+import struct
+import subprocess
+from collections.abc import Callable, Iterator
+from pathlib import Path
 from typing import Any
+
+from nails_e2e import blockwrites
 
 #: How often a command that stamped something runs, to tell its own reads from
 #: those of another program.
@@ -86,29 +95,39 @@ class AtimeError(Exception):
     """The scan could not be made."""
 
 
-def plant() -> list[str]:
-    """The commands that write :data:`PLANTS` and the account."""
+def plant(nixos: bool = True) -> list[str]:
+    """The commands that write :data:`PLANTS` and the account; without
+    ``nixos`` no account, which the installed system would get too, and
+    nothing in ``/etc/nixos``, which is the cell's own then."""
     commands = [
         f"mkdir -p $(dirname {path}) && printf '%s\\n' {shlex.quote(text)} > {path}"
         for path, text in PLANTS.items()
+        if nixos or not path.startswith("/etc/nixos/")
     ]
-    commands += [f"ln -sfn {to} {link}" for link, to in LINKS.items()]
-    return [
-        *commands,
-        f"chown -R 1000:100 {HOME}",
-        f"echo 'atimes:x:1000:100::{HOME}:/run/current-system/sw/bin/bash' "
-        ">> /etc/passwd",
-    ]
+    if nixos:
+        commands += [f"ln -sfn {to} {link}" for link, to in LINKS.items()]
+        commands.append(
+            f"echo 'atimes:x:1000:100::{HOME}:/run/current-system/sw/bin/bash' "
+            ">> /etc/passwd"
+        )
+    return [*commands, f"chown -R 1000:100 {HOME}"]
 
 
 #: Makes the namespace and stays in it. ``unshare`` makes its mounts private.
+#: It lets go of the volume, which it would keep from closing.
 HOLD = (
-    f"mkdir -p {ROOT}; "
+    f"mkdir -p {ROOT}; ! mountpoint -q {{volume}} || umount {{volume}} || exit 1; "
     "for at in $(findmnt -rno TARGET -t ext4); do "
     'mount -o remount,bind,noatime "$at" || exit 1; done; '
     f"mount --bind / {ROOT} || exit 1; "
     f"echo $$ > {PID}.part && mv {PID}.part {PID}; exec sleep infinity"
 )
+
+
+def hold(volume: str) -> str:
+    """The command that holds the namespace, without the mount ``volume``."""
+    script = HOLD.replace("{volume}", volume)
+    return f"exec unshare -m sh -c {shlex.quote(script)}"
 
 
 def quiet(command: str) -> str:
@@ -136,7 +155,7 @@ AGE = (
 #: The paths of :data:`BEFORE` whose access time is another one now.
 CHANGED = (
     f"{listing(AFTER)}; "
-    "awk '{ at = $1; sub(/^[^ ]* /, \"\") } NR == FNR { was[$0] = at; next } "
+    'awk \'{ at = $1; sub(/^[^ ]* /, "") } NR == FNR { was[$0] = at; next } '
     f"($0 in was) && was[$0] != at' {BEFORE} {AFTER}"
 )
 
@@ -172,19 +191,113 @@ def judge(name: str, runs: list[set[str]], control: set[str]) -> list[str]:
     return [f"{name} changed {len(own)} access times: {paths}{more}"]
 
 
+def prepare(
+    machine: Any,
+    detached: Callable[[Any, str, str], None],
+    volume: str,
+    nixos: bool = True,
+) -> None:
+    """The plants and the ``noatime`` namespace on a ``relatime`` decoy whose
+    volume is mounted at ``volume``."""
+    options = machine.succeed("findmnt -no OPTIONS /").strip().split(",")
+    if "relatime" not in options:
+        raise AtimeError(f"the decoy's root is not relatime: {options}")
+    machine.succeed(*plant(nixos))
+    detached(machine, "kexec-atimes", hold(volume))
+    machine.wait_until_succeeds(f"test -s {PID}", timeout=60)
+
+
+#: Set the access times back, read the probe and print the time before it all.
+SINCE = f"date +%s && {AGE} && sync"
+
+
+def since(succeed: Callable[[str], str]) -> int:
+    """Age every access time and read the probe, which :func:`offline` must
+    show; the decoy's clock just before."""
+    begun = int(succeed(quiet(SINCE)).split()[0])
+    succeed(f"read -r _ < {PROBE}")
+    return begun
+
+
+def _inodes(raw: Path, start: int, layout: Any) -> Iterator[tuple[int, int, int]]:
+    """Each inode in use of the ext4 at ``start``: its number, its access
+    time and the time it was made, in seconds."""
+    size = layout.inode_size
+    with raw.open("rb") as disk:
+        for first, _, group in layout.tables:
+            disk.seek(start + first * layout.block_size)
+            table = disk.read(layout.inodes_per_group * size)
+            for slot in range(len(table) // size):
+                at = slot * size
+                mode, atime, links = (
+                    struct.unpack_from("<H", table, at)[0],
+                    struct.unpack_from("<I", table, at + 8)[0],
+                    struct.unpack_from("<H", table, at + 26)[0],
+                )
+                if mode and links:
+                    made = struct.unpack_from("<I", table, at + 144)[0]
+                    number = group * layout.inodes_per_group + slot + 1
+                    yield number, atime, made
+
+
+def offline(raw: Path, tools: dict[str, str], begun: int) -> set[str]:
+    """The paths on the raw disk ``raw`` whose access time is ``begun`` or
+    later, on every ext4 it holds. A file made since is not one the decoy had,
+    so it does not count."""
+    found: set[str] = set()
+    for start, _, _ in blockwrites.partitions(str(raw), tools):
+        device = f"{raw}?offset={start}" if start else str(raw)
+        layout, _ = blockwrites._layout(device, tools)
+        if layout is None or layout.inode_size < 160:
+            continue
+        inodes = [
+            number
+            for number, atime, made in _inodes(raw, start, layout)
+            if atime >= begun and made < begun
+        ]
+        if not inodes:
+            continue
+        asked = "ncheck " + " ".join(map(str, inodes))
+        out = subprocess.run(
+            [tools["debugfs"], "-R", asked, device],
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout
+        named = blockwrites.parse_ncheck(out)
+        # An inode with no path is a table slot no file has any more.
+        paths = (blockwrites.RESERVED_INODES.get(i) or named.get(i) for i in inodes)
+        found |= {path for path in paths if path}
+    return found
+
+
+#: What an ordinary power-off must not read, or taking it off would hide the
+#: entry's own read: the tools it calls after the question.
+AFTER_YES = ("/bin/busctl",)
+
+
+def judge_off(control: set[str]) -> list[str]:
+    """What is wrong with the paths an ordinary power-off stamped."""
+    failures = []
+    if PROBE not in control:
+        failures.append(f"the drive's access times do not show the read of {PROBE}")
+    hidden = sorted(path for path in control if path.endswith(AFTER_YES))
+    if hidden:
+        failures.append(f"an ordinary power-off reads {', '.join(hidden)}")
+    return failures
+
+
 def scan(
     machine: Any,
     detached: Callable[[Any, str, str], None],
     commands: dict[str, tuple[str, str]],
+    volume: str,
+    nixos: bool = True,
+    timeout: int = 300,
 ) -> list[str]:
     """Run each of ``commands`` (its command and the words it must print) on
     the aged decoy and return the failures. ``detached`` starts a unit."""
-    options = machine.succeed("findmnt -no OPTIONS /").strip().split(",")
-    if "relatime" not in options:
-        raise AtimeError(f"the decoy's root is not relatime: {options}")
-    machine.succeed(*plant())
-    detached(machine, "kexec-atimes", f"exec unshare -m sh -c {shlex.quote(HOLD)}")
-    machine.wait_until_succeeds(f"test -s {PID}", timeout=60)
+    prepare(machine, detached, volume, nixos)
 
     def control_run() -> None:
         machine.succeed(watched("true"), f"read -r _ < {PROBE}")
@@ -196,7 +309,7 @@ def scan(
         said: list[str] = []
 
         def run(command: str = command, said: list[str] = said) -> None:
-            said.append(machine.execute(f"{command} 2>&1", timeout=300)[1])
+            said.append(machine.execute(f"{command} 2>&1", timeout=timeout)[1])
 
         runs: list[set[str]] = []
         while len(runs) < TRIES and (not runs or set.intersection(*runs) - control):

@@ -54,7 +54,7 @@
 //!   (`gvfs-luks-uuid`, of the schema `org.gnome.GVfs.Luks.Password`) in
 //!   clear, and KWallet's files the MD5 of each folder's name (the folder
 //!   `SolidLuks`). A home's keyring is looked into with `O_NOATIME`,
-//!   never across a mount, and a home on an unmounted automount refuses.
+//!   never across a mount, and a home on an idle automount refuses.
 //!
 //! What these checks do not see: a logger in a network namespace of its
 //! own (the sockets are read from this one's), a daemon that closes its
@@ -875,8 +875,32 @@ fn unlooked(home: &Path) -> impl Fn(io::Error) -> Refusal + '_ {
     }
 }
 
-/// The keyring files with a saved passphrase in the home `home`.
-fn saved_in(home: &Path) -> Result<Vec<PathBuf>, Refusal> {
+/// The automount point that a lookup of `path` would mount something on: the
+/// mount of `mounts` it ends in, when that is an automount's.
+fn idle_automount<'a>(mounts: &'a [MountEntry], path: &Path) -> Option<&'a Path> {
+    let covers = path.ancestors().find_map(|at| mountinfo::top_mount_at(mounts, at))?;
+    (covers.fstype == "autofs").then_some(covers.mount_point.as_path())
+}
+
+/// The refusal of a home at the automount `point`, with nothing mounted.
+fn unmounted(home: &Path, point: &Path) -> Refusal {
+    let text = format!(
+        "{} is on the automount {}, where nothing is mounted now, so NAILS cannot read the \
+         keyrings there; open the folder {} once, then try again",
+        home.display(),
+        point.display(),
+        home.display()
+    );
+    Refusal::new("secret-store", text)
+}
+
+/// The keyring files with a saved passphrase in the home `home`, below the
+/// mounts `mounts`. A home on an automount is told by the mount table alone:
+/// a lookup would mount it, and none does in a copy of the mounts.
+fn saved_in(home: &Path, mounts: &[MountEntry]) -> Result<Vec<PathBuf>, Refusal> {
+    if let Some(point) = idle_automount(mounts, home) {
+        return Err(unmounted(home, point));
+    }
     let refuse = unlooked(home);
     let fd = match decoy::open(home, OFlags::PATH | OFlags::NOFOLLOW) {
         Err(e) if matches!(e.raw_os_error(), Some(libc::ENOENT | libc::ENOTDIR)) => {
@@ -894,12 +918,7 @@ fn saved_in(home: &Path) -> Result<Vec<PathBuf>, Refusal> {
     }
     let fs = rustix::fs::fstatfs(&fd).map_err(io::Error::from).map_err(&refuse)?;
     if fs.f_type == AUTOFS {
-        let text = format!(
-            "{} is an automount that is not mounted, so its keyrings cannot be read without \
-             mounting it; log in as its user once before, then try again",
-            home.display()
-        );
-        return Err(Refusal::new("secret-store", text));
+        return Err(unmounted(home, home));
     }
     let mut found = Vec::new();
     for (dir, ending, needle) in KEYRINGS {
@@ -943,9 +962,10 @@ pub fn saved_passphrases(passwd: &str) -> Result<Vec<PathBuf>, Refusal> {
         .filter_map(|line| line.split(':').nth(5))
         .filter(|home| home.starts_with('/') && *home != "/")
         .collect();
+    let mounts = mountinfo::read_mountinfo().map_err(unreadable(mountinfo::SELF_MOUNTINFO))?;
     let mut found = Vec::new();
     for home in homes {
-        found.extend(saved_in(Path::new(home))?);
+        found.extend(saved_in(Path::new(home), &mounts)?);
     }
     Ok(found)
 }

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -44,7 +45,7 @@ def scan(machine: FakeMachine) -> list[str]:
     def detached(_machine: Any, _unit: str, _command: str) -> None:
         pass
 
-    return atimes.scan(machine, detached, {"check": ("check", "ok")})
+    return atimes.scan(machine, detached, {"check": ("check", "ok")}, "/mnt/v")
 
 
 class AtimesTest(unittest.TestCase):
@@ -84,6 +85,56 @@ class AtimesTest(unittest.TestCase):
                 ["sh", "-c", compare], check=True, capture_output=True, text=True
             )
         self.assertEqual(out.stdout.splitlines(), ["/a b"])
+
+    def test_the_namespace_lets_go_of_the_volume(self) -> None:
+        self.assertIn("umount /mnt/v", atimes.hold("/mnt/v"))
+        self.assertNotIn("{volume}", atimes.hold("/mnt/v"))
+
+    def test_the_init_cell_keeps_its_own_etc_nixos(self) -> None:
+        self.assertNotIn("/etc/nixos", "\n".join(atimes.plant(nixos=False)))
+        self.assertIn("/etc/nixos/flake.nix", "\n".join(atimes.plant()))
+
+    def test_a_power_off_must_show_the_probe_and_not_the_entrys_tools(self) -> None:
+        self.assertEqual(atimes.judge_off({atimes.PROBE}), [])
+        self.assertIn("do not show", atimes.judge_off(set())[0])
+        hiding = {atimes.PROBE, "/nix/store/x-path/bin/busctl"}
+        self.assertIn("busctl", atimes.judge_off(hiding)[0])
+
+    @unittest.skipUnless(
+        all(shutil.which(t) for t in ("mkfs.ext4", "debugfs", "sfdisk")),
+        "needs e2fsprogs and sfdisk",
+    )
+    def test_a_drive_shows_what_was_stamped_since(self) -> None:
+        tools = {t: str(shutil.which(t)) for t in ("debugfs", "sfdisk")}
+        with tempfile.TemporaryDirectory() as tmp:
+            raw = Path(tmp, "disk.raw")
+            subprocess.run(
+                ["mkfs.ext4", "-q", "-F", "-I", "256", str(raw), "16M"], check=True
+            )
+            script = Path(tmp, "script")
+            # Three files made at 1000: one read later, one not, and one made
+            # after the start.
+            lines = []
+            for name, made, read in (("a", 1000, 3000), ("b", 1000, 1000)):
+                lines += [
+                    f"write {script} {name}",
+                    f"set_inode_field {name} crtime @{made}",
+                    f"set_inode_field {name} atime @{read}",
+                ]
+            lines += [
+                f"write {script} c",
+                "set_inode_field c crtime @3000",
+                "set_inode_field c atime @3000",
+            ]
+            script.write_text("\n".join(lines) + "\n")
+            subprocess.run(
+                ["debugfs", "-w", "-f", str(script), str(raw)],
+                check=True,
+                capture_output=True,
+            )
+            found = atimes.offline(raw, tools, 2000)
+        self.assertIn("/a", found)
+        self.assertFalse({"/b", "/c"} & found, found)
 
 
 if __name__ == "__main__":

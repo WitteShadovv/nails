@@ -312,6 +312,15 @@ and NAILS claims nothing about it.
   other distributions, a user's keyring, a crypttab, an LVM archive, udisks2's
   state and an `/etc/nixos` with links in it, one of them into the store, and fails when the control hides
   one of them or does not show a read the test makes itself.
+- **Access times of a session.** The same aged decoy powers off as usual, and
+  in another boot from the same drive enters with `yes` and powers off from
+  the session. The host then reads each access time from the drive's inode
+  tables. The row fails on a path that every entry changed and the ordinary
+  power-off did not, and when the ordinary one hides a tool the entry calls.
+  This is the only row of the cell that enters a session.
+  `kexec-init-n1` compares the times around a second `init` in the phase it
+  does not judge, and `kexec-clone-d13` around `init --clone` and after its
+  session.
 - **A crash after the mute.** Two boots with `-action reboot=shutdown`, so
   that the panic's restart pauses QEMU instead of booting the firmware into
   the judged phase. Each loads efi_pstore, the firmware's crash store, and

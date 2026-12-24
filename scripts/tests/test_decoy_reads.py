@@ -122,6 +122,7 @@ PLAIN: dict[str, tuple[int, str]] = {
     "nails-sys/src/decoy.rs": (6, "the reader itself"),
     "nails-sys/src/in_root.rs": (4, "behind the kept copy, and /proc/self/fd"),
     "nails-sys/src/loop_device.rs": (1, KERNEL),
+    "nails-sys/src/nomount.rs": (1, "a session's own files in /run"),
     "nails-sys/src/mountinfo.rs": (1, KERNEL),
     "nails-sys/src/noatime.rs": (2, KERNEL),
     "nails-sys/src/proc.rs": (7, KERNEL),

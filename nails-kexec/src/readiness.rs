@@ -631,6 +631,16 @@ pub fn run(origin: &Path, arg0: &OsStr) -> Report {
         report.skipped("every other check", "memory");
         return report;
     }
+    // After the signals: one that ended the check here would leave the mounts
+    // `noatime`.
+    let _hushed = match activate::hushed() {
+        Ok(hushed) => hushed,
+        Err(refusal) => {
+            report.refused(&refusal);
+            report.skipped("every other check", refusal.id);
+            return report;
+        }
+    };
     let volume = match volume::of_program(origin) {
         Ok(volume) => volume,
         Err(refusal) => {

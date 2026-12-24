@@ -88,6 +88,17 @@ pub fn is_dir(path: &Path) -> bool {
     matches!(file_type(path, true), Ok(Some(FileType::Directory)))
 }
 
+/// [`file_type`] of `path` itself, for a file of a session in `/run`: a memory
+/// file system, whose access times are on no disk. It needs no copy of the
+/// mounts, whose refusal would end the session (`refence`).
+pub fn runtime_file_type(path: &Path) -> io::Result<Option<FileType>> {
+    match rustix::fs::statx(rustix::fs::CWD, path, NOFOLLOW, StatxFlags::TYPE) {
+        Ok(st) => Ok(Some(FileType::from_raw_mode(st.stx_mode.into()))),
+        Err(rustix::io::Errno::NOENT | rustix::io::Errno::NOTDIR) => Ok(None),
+        Err(e) => Err(e.into()),
+    }
+}
+
 /// Whether `path` is a regular file, following links, like `Path::is_file`:
 /// `false` on any error.
 pub fn is_file(path: &Path) -> bool {
@@ -112,6 +123,21 @@ mod tests {
             NOFOLLOW.bits(),
             AtFlags::NO_AUTOMOUNT.bits() | AtFlags::SYMLINK_NOFOLLOW.bits()
         );
+    }
+
+    /// A session's own files in `/run` need no copy of the mounts, so none
+    /// that the kernel refuses can end the session.
+    #[test]
+    fn a_look_at_a_session_file_makes_no_copy() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("f");
+        std::fs::write(&file, b"x").unwrap();
+        let before = decoy::copies();
+        let regular = Some(FileType::RegularFile);
+        assert_eq!(runtime_file_type(&file).unwrap(), regular);
+        assert_eq!(runtime_file_type(&dir.path().join("gone")).unwrap(), None);
+        assert_eq!(runtime_file_type(&file.join("below")).unwrap(), None);
+        assert_eq!(decoy::copies(), before);
     }
 
     #[test]

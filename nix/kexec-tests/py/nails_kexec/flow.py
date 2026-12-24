@@ -41,12 +41,13 @@ Before the entry, in its first boot, every flow cell with an entry runs
 in a service (:func:`_unscoped`), with no IOMMU in sight
 (:func:`_no_iommu`), and with signals at its question (:func:`_signalled`).
 
-The power-off cell (``off``, :func:`run_off`) runs two boots with no
+The power-off cell (``off``, :func:`run_off`) runs a boot per row with no
 control, no hold, no hidden system and no cold boot, each ending in the
 decoy's own power-off: ``activate`` killed right after its final load, which
 the guard must power off for (:func:`_killed_after_load`), and logind's
 refusal of the restart, which ``activate`` must power off for itself, before
-it writes a word (:func:`_refused_after_load`).
+it writes a word (:func:`_refused_after_load`). One row of it alone enters a
+session: :func:`_session_times` compares the decoy's access times after it.
 
 The expiry cell (``expiry``, :func:`run_expiry`, :mod:`expiry`) runs two
 boots in which ``activate`` and its guard are killed together right after
@@ -1267,6 +1268,7 @@ def run_off(
     failures: list[str] = []
     for name, row in rows:
         failures += _off_row(create_machine, inputs, layout, work, log, name, row)
+    failures += _session_times(create_machine, inputs, layout, work, log)
     for name, muted in (("crash-control", False), ("crash-muted", True)):
         failures += _crash_row(create_machine, inputs, layout, work, log, name, muted)
     for failure in failures:
@@ -1566,6 +1568,7 @@ def _access_times(machine: Any, boot: Boot) -> list[str]:
                 "(not-confirmed)",
             ),
         },
+        MNT,
     )
     machine.succeed("sync")
     boot.window.cut(boot.qmp, verdict.DECOY_DOWN_PHASE)
@@ -1743,6 +1746,90 @@ def _said(shutdown: session.Shutdown) -> str:
     return (
         f"{shutdown.seconds:.2f} s from the reboot to the kexec; session lines: {lines}"
     )
+
+
+def _times_after(
+    create_machine: Callable[..., Any],
+    inputs: Inputs,
+    layout: Any,
+    work: Path,
+    log: Callable[[str], None],
+    name: str,
+    entry: bool,
+) -> set[str]:
+    """One boot of the aged decoy to its power-off, an ordinary one or, for an
+    ``entry``, that of the session it entered: the paths of its root with a
+    new access time, read from the drive."""
+    boot = _boot(create_machine, inputs, work, name, log)
+    machine = boot.machine
+    _open(machine, layout, inputs.stack, inputs)
+    machine.succeed(
+        f"mkdir -p {MNT}/etc/nails",
+        f"printf {_settings(inputs.stack)} > {MNT}/etc/nails/kexec.conf",
+    )
+    atimes.prepare(machine, _detached, MNT)
+    if not entry:
+        machine.succeed(f"umount {MNT}", _close(inputs.stack))
+    begun = atimes.since(lambda command: str(machine.succeed(command, timeout=600)))
+    boot.window.cut(boot.qmp, verdict.DECOY_DOWN_PHASE)
+    if entry:
+        machine.execute(
+            f"(printf 'yes\\n' | {atimes.watched(ACTIVATE)}) "
+            "</dev/null >/dev/ttyS0 2>&1 &"
+        )
+        _at_hold(boot, verdict.STRICT_PHASE)
+        machine.connected = False
+        machine.connect()
+        machine.wait_for_unit("multi-user.target")
+        down = "sleep 1; systemctl poweroff"
+    else:
+        down = atimes.quiet("sleep 1; systemctl poweroff")
+    machine.execute(f"({down}) </dev/null >/dev/null 2>&1 &")
+    boot.window.wait_for_power_off(boot.qmp, timeout=POWER_OFF)
+    boot.window.finish(boot.qmp)
+    _quit(boot)
+    boot.window.closed()
+    raw = work / "atimes.raw"
+    subprocess.run(
+        [inputs.qemu_img, "convert", "-q", "-O", "raw", str(boot.disk), str(raw)],
+        check=True,
+    )
+    try:
+        return atimes.offline(raw, inputs.tools, begun)
+    finally:
+        raw.unlink()
+
+
+def _session_times(
+    create_machine: Callable[..., Any],
+    inputs: Inputs,
+    layout: Any,
+    work: Path,
+    log: Callable[[str], None],
+) -> list[str]:
+    """A whole session, answered ``yes`` and powered off, may change no access
+    time of the decoy's root that an ordinary power-off leaves alone. As in
+    :func:`atimes.scan`, a path counts only when every run stamped it."""
+
+    def ran(name: str, entry: bool) -> set[str]:
+        return _times_after(create_machine, inputs, layout, work, log, name, entry)
+
+    try:
+        control = ran("atimes-off", False)
+        log(f"kexec atimes: an ordinary power-off stamped {sorted(control)}")
+        failures = atimes.judge_off(control)
+        runs: list[set[str]] = []
+        while len(runs) < atimes.TRIES and (
+            not runs or set.intersection(*runs) - control
+        ):
+            runs.append(ran(f"atimes-session-{len(runs)}", True))
+            log(f"kexec atimes: a session stamped {sorted(runs[-1] - control)} alone")
+            if atimes.PROBE not in runs[-1]:
+                failures.append("the session's drive does not show the probe's read")
+        failures += atimes.judge("a whole session", runs, control)
+    except Exception as e:  # noqa: BLE001 - the cell's other rows are reported too
+        failures = [f"broke off: {type(e).__name__}: {e}"]
+    return [f"the session-atimes row: {failure}" for failure in failures]
 
 
 def _cold_boot(

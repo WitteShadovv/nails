@@ -10,7 +10,9 @@
 //! lookup, and on a NixOS decoy every file of `/etc` is a link. So root reads
 //! through a detached copy of the mounts, each `noatime`
 //! ([`crate::noatime::quiet_copy`]), in which neither a file, a directory nor
-//! a link takes one, whoever owns it and whichever mount maps its owner.
+//! a link takes one, whoever owns it. An idmapped mount changes nothing about
+//! that. A network or FUSE mount (NFS, 9p) does: `noatime` binds this kernel
+//! alone, and the server or the daemon behind it keeps its own access times.
 //!
 //! [`quiet`] makes one such copy for as long as it lives, and every read of
 //! this module, of [`crate::nomount`] and of nails-base's `RealFilesystem`
@@ -30,6 +32,7 @@
 //! `scripts/tests/test_decoy_reads.py` fails on a plain `std::fs` read in the
 //! crates the entry runs, unless it is listed there with its reason.
 
+use crate::noatime::QuietMounts;
 use rustix::fd::OwnedFd;
 use rustix::fs::{AtFlags, CWD, FileType, Mode, OFlags, ResolveFlags, Statx, StatxFlags};
 use rustix::io::Errno;
@@ -40,11 +43,19 @@ use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-/// The copy [`quiet`] made, and how many of its guards live.
-static VIEW: Mutex<Option<(Arc<OwnedFd>, usize)>> = Mutex::new(None);
+/// What the guards of [`quiet`] share while one lives.
+#[derive(Debug)]
+struct Kept {
+    /// The copy; `None` where this process may not make one, so that no read
+    /// under the guard asks again.
+    view: Option<Arc<OwnedFd>>,
+    guards: usize,
+}
 
-fn shared() -> MutexGuard<'static, Option<(Arc<OwnedFd>, usize)>> {
-    VIEW.lock().unwrap_or_else(PoisonError::into_inner)
+static KEPT: Mutex<Option<Kept>> = Mutex::new(None);
+
+fn shared() -> MutexGuard<'static, Option<Kept>> {
+    KEPT.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// How often a lookup the kernel could not finish against a rename or a
@@ -53,38 +64,73 @@ const RETRIES: usize = 64;
 
 /// Keeps the copy [`quiet`] made until it is dropped.
 #[derive(Debug)]
-#[must_use = "the reads are quiet only while it lives"]
-pub struct Quiet(bool);
+#[must_use = "the reads share one copy only while it lives"]
+pub struct Quiet(());
 
 impl Drop for Quiet {
     fn drop(&mut self) {
-        let mut view = shared();
-        if self.0
-            && let Some((_, guards)) = view.as_mut()
-        {
-            *guards -= 1;
-            if *guards == 0 {
-                *view = None;
-            }
+        let mut kept = shared();
+        let last = kept.as_mut().is_none_or(|kept| {
+            kept.guards -= 1;
+            kept.guards == 0
+        });
+        if last {
+            *kept = None;
         }
     }
 }
 
 /// Read through one copy of the mounts until the guard is dropped. An error
-/// where this process may make one and the kernel refuses; nothing where it
-/// may not.
+/// where this process may make one and the kernel refuses; the guard holds
+/// none where it may not.
 pub fn quiet() -> io::Result<Quiet> {
-    let mut view = shared();
-    if let Some((_, guards)) = view.as_mut() {
-        *guards += 1;
-        return Ok(Quiet(true));
+    let mut kept = shared();
+    if let Some(kept) = kept.as_mut() {
+        kept.guards += 1;
+        return Ok(Quiet(()));
     }
-    *view = copy()?.map(|copy| (Arc::new(copy), 1));
-    Ok(Quiet(view.is_some()))
+    let view = copy()?.map(Arc::new);
+    *kept = Some(Kept { view, guards: 1 });
+    Ok(Quiet(()))
+}
+
+/// [`quiet`], and the local disks' own mounts `noatime` while it lives.
+#[derive(Debug)]
+#[must_use = "the mounts get their mode back when it is dropped"]
+pub struct Hushed {
+    _mounts: QuietMounts,
+    _reads: Quiet,
+}
+
+/// [`quiet`] around questions to systemd: PID 1 reads the units it has not
+/// loaded for the answer, and the preset files each time, through the
+/// system's own mounts ([`QuietMounts`]). Both parts hold every mount. A
+/// process killed while it lives leaves the mounts `noatime` until they are
+/// mounted again, which is on no disk.
+pub fn hush() -> io::Result<Hushed> {
+    let refused =
+        |e: io::Error| io::Error::new(e.kind(), format!("cannot hold back access times: {e}"));
+    Ok(Hushed {
+        _mounts: QuietMounts::open().map_err(refused)?,
+        _reads: quiet()?,
+    })
+}
+
+#[cfg(any(test, feature = "test-support"))]
+thread_local! {
+    static COPIES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// How often this thread made a copy of the mounts, or asked whether it may.
+#[cfg(any(test, feature = "test-support"))]
+pub fn copies() -> usize {
+    COPIES.get()
 }
 
 /// A copy of the mounts, `None` where this process may not make one.
 fn copy() -> io::Result<Option<OwnedFd>> {
+    #[cfg(any(test, feature = "test-support"))]
+    COPIES.set(COPIES.get() + 1);
     if !crate::noatime::may_spawn_without_access_times() {
         return Ok(None);
     }
@@ -106,7 +152,7 @@ fn kept(path: &Path) -> Option<Arc<OwnedFd>> {
     if in_memory(path) {
         return None;
     }
-    shared().as_ref().map(|(view, _)| Arc::clone(view))
+    shared().as_ref()?.view.clone()
 }
 
 /// Open the absolute `path` in the copy `view` of `/`, where absolute links
@@ -143,9 +189,6 @@ pub fn open_kept(path: &Path, flags: OFlags) -> Option<io::Result<OwnedFd>> {
 /// Open `path` with `flags` so that neither the lookup nor a read of it
 /// changes an access time.
 pub fn open(path: &Path, flags: OFlags) -> io::Result<OwnedFd> {
-    if let Some(opened) = open_kept(path, flags) {
-        return opened;
-    }
     if in_memory(path) {
         return Ok(rustix::fs::open(
             path,
@@ -153,8 +196,9 @@ pub fn open(path: &Path, flags: OFlags) -> io::Result<OwnedFd> {
             Mode::empty(),
         )?);
     }
-    if let Some(view) = copy()? {
-        return open_in(&view, path, flags);
+    let _quiet = quiet()?;
+    if let Some(opened) = open_kept(path, flags) {
+        return opened;
     }
     // An O_PATH open reads nothing, and the kernel ignores the flag there.
     let flags = flags | OFlags::CLOEXEC | OFlags::NOATIME;
@@ -267,7 +311,9 @@ pub fn look_kept(path: &Path, follow: bool, want: StatxFlags) -> Option<Result<S
 
 /// [`look_kept`], without a guard through a copy of its own, since a plain
 /// lookup stamps each link on the way. Plainly only below the file systems in
-/// memory and where the process may not make a copy.
+/// memory and where the process may not make a copy. One that looks up many
+/// files keeps a guard: a copy each is slow, and takes the kernel's lock on
+/// every mount.
 pub(crate) fn look(path: &Path, follow: bool, want: StatxFlags) -> io::Result<Statx> {
     let _quiet = if in_memory(path) {
         None

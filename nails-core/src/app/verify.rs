@@ -48,6 +48,9 @@ pub fn verify(env: &RuntimeEnv, config: Config, options: &VerifyOptions) -> Resu
     if let Some(reason) = refused_combination(options) {
         return Err(crate::NailsError::InvalidArgument(reason.to_string()));
     }
+    // One copy of the mounts for every look of the scan, which makes one per
+    // file otherwise.
+    let _quiet = nails_sys::decoy::quiet().map_err(|e| crate::NailsError::io("/", e))?;
     // The state file is the record of this computer's sessions on the hidden
     // volume, not part of a decoy image: an offline scan, run from a hidden
     // session as often as not, would report the live session's record in a
@@ -300,6 +303,30 @@ mod tests {
                 "{error:?}"
             );
         }
+    }
+
+    /// A scan looks at every file of the image: it copies the mounts once for
+    /// all of them, not once for each.
+    #[test]
+    fn a_scan_makes_one_copy_of_the_mounts() {
+        let root = tempfile::tempdir().unwrap();
+        decoy_root(root.path());
+        for n in 0..20 {
+            std::fs::write(root.path().join(format!("etc/{n}")), "text").unwrap();
+        }
+        let options = VerifyOptions {
+            examiner: true,
+            ..offline_options(root.path())
+        };
+        let before = nails_sys::decoy::copies();
+        verify(
+            &RuntimeEnv::default(),
+            config_rooted_at(root.path()),
+            &options,
+        )
+        .unwrap();
+        // None when another test of this process holds a guard.
+        assert!(nails_sys::decoy::copies() - before <= 1);
     }
 
     /// An image root, the examiner's view or its disk outside the scan they

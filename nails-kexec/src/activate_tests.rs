@@ -1374,7 +1374,7 @@ fn the_quiet_copy_covers_every_read_and_is_gone_before_the_close() {
     let source = include_str!("activate.rs");
     let body = source.split_once("\nfn enter(").expect("enter").1;
     let at = |piece: &str| body.find(piece).unwrap_or_else(|| panic!("no {piece}"));
-    assert!(at("let quiet = quiet()?;") < at("volume::of_program(origin)?"));
+    assert!(at("let quiet = hushed()?;") < at("volume::of_program(origin)?"));
     assert!(at("confirm(&decoy") < at("drop(quiet);"));
     assert!(at("drop(quiet);") < at("close::close("));
 }
