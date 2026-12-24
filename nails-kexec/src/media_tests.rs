@@ -304,7 +304,7 @@ fn a_removable_disk_shows_the_mark_of_its_serial_number() {
         ["media 8:0:3 entry 1048576 -", "media 8:16:12 fenced 1048576 ACME Stick? 2 #bf9cf968"]
     );
     let words = unfence(&fake.places(), &Recorder::default(), "8:16:12").expect("opened");
-    assert_eq!(words, ["8:16:12 1048576 ACME Stick? 2 #bf9cf968", WARNING]);
+    assert_eq!(words, ["8:16:12 1048576 ACME Stick? 2 #bf9cf968", WARNING, ADVICE]);
     // A memory card has a name and a serial number of its own.
     let card = fake.late(Below::Card("SD"));
     std::fs::write(card.join("device/name"), "SD32G\n").expect("name");
@@ -341,7 +341,7 @@ fn unfence_opens_the_stick_and_its_partitions_and_warns() {
     let fake = Fake::session();
     let recorder = Recorder::default();
     let words = unfence(&fake.places(), &recorder, "8:16:12").expect("opened");
-    assert_eq!(words, ["8:16:12 1048576 ACME Stick? 2", WARNING]);
+    assert_eq!(words, ["8:16:12 1048576 ACME Stick? 2", WARNING, ADVICE]);
     let policy = recorder.last();
     assert!(open(&policy, 8, 16) && open(&policy, 8, 17));
     assert!(!open(&policy, 8, 0), "the entry disk stays closed");
