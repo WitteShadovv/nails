@@ -59,8 +59,8 @@ FILTERS: dict[str, re.Pattern[str]] = {
         r"|docs/(cli|configuration|decoy-requirements|operator-guide|threat-model)\.md"
         r"|docs/assets/screenshots/help\.txt|nix/e2e-tests/fixtures/indicators\.json"
         r"|nix/distro-tests/probe/[^/]+\.json"
-        r"|nix/kexec-tests/py/nails_kexec/(attacks|conf)\.py|nix/kexec-tests/cells\.json"
-        r"|ci/kexec(_decoy|_distro)?\.py|\.github/workflows/distro-e2e\.yml)$"
+        r"|nix/kexec-tests/py/nails_kexec/(attacks|conf|init_cell)\.py|nix/kexec-tests/cells\.json"
+        r"|ci/kexec(_decoy|_distro)?\.py|\.github/workflows/(distro-)?e2e\.yml)$"
         r"|^(docs/schemas|nix/e2e-tests/tests|nix/e2e-tests/fixtures/configs)/"
     ),
     # The fuzz crate, a workspace of its own: the lint job checks its lock and

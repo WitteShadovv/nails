@@ -177,9 +177,10 @@ impl Probe {
 /// The end-to-end test that asserts a class.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum E2e {
-    /// A cell of the kexec lane, by its name in `ci/kexec_distro.py`, which
-    /// CI runs. The cell lists the rows it proves (`ROWS` of
-    /// `ci/kexec_decoy.py`) and fails unless its steps proved each of them.
+    /// A cell of the kexec lane, by its name in `ci/kexec_distro.py` or
+    /// `nix/kexec-tests/cells.json`, which CI runs. The cell's code lists the
+    /// rows it proves (`ROWS` of `ci/kexec_decoy.py` and of the init cell's
+    /// `init_cell.py`), and the cell fails when a step for one does.
     Kexec(&'static str),
     /// No VM test can assert it; the reason says why.
     None(&'static str),

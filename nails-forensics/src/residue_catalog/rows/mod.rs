@@ -27,6 +27,10 @@ mod setup;
 /// refusals and warnings, and `verify`, on one Debian decoy.
 const CHECKS_CELL: &str = "kexec-clone-d13-checks";
 
+/// The cell of the kexec lane that proves the row on a NixOS decoy's own
+/// configuration.
+const INIT_CELL: &str = "kexec-init-n1";
+
 /// Every class of residue, session classes first, then setup traces.
 ///
 /// Assembled at compile time from the per-file row lists so the catalog stays a

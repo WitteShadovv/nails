@@ -168,43 +168,72 @@ fn cell_entry<'a>(runner: &'a str, name: &str) -> Option<&'a str> {
     entry.split_once("\n    }").map(|(entry, _)| entry)
 }
 
+/// The rows a cell's `code` says it proves, from its tuple `ROWS`.
+fn rows_of(code: &str) -> BTreeSet<&str> {
+    let (_, rows) = code.split_once("\nROWS = (").expect("the cell's ROWS");
+    quoted(rows.split_once(')').expect("the end of ROWS").0)
+        .into_iter()
+        .collect()
+}
+
 /// A cell a row names exists, runs in CI and proves that row: it stands in
-/// the runner's table without `pending`, its name is one the clone group
-/// plans, distro-e2e.yml runs that group for pull requests and every night,
-/// and the cell's own list of the rows it proves is the catalog's.
+/// its lane's table without `pending`, its name is one a group of the lane
+/// plans, the group's workflow runs for pull requests and every night, and
+/// the rows the cell's code lists are the catalog's.
 #[test]
 fn every_kexec_cell_a_row_names_runs_in_ci_and_proves_it() {
     let read = |path: &str| std::fs::read_to_string(repo_root().join(path)).unwrap();
-    let runner = read("ci/kexec_distro.py");
-    let workflow = read(".github/workflows/distro-e2e.yml");
-    assert!(read("ci/kexec.py").contains("\"clone\": (\"kexec-clone-\",)"));
-    assert!(workflow.contains("uses: ./.github/workflows/kexec.yml"));
-    assert!(workflow.contains("group: clone"));
-    for trigger in ["\n  pull_request:", "\n  schedule:"] {
-        assert!(workflow.contains(trigger), "{trigger}");
-    }
-    let mut claimed = BTreeSet::new();
-    for row in catalog() {
-        let E2e::Kexec(name) = row.e2e else { continue };
-        assert!(name.starts_with("kexec-clone-"), "{}: {name}", row.id);
-        let entry = cell_entry(&runner, name)
-            .unwrap_or_else(|| panic!("{} names {name}, no cell of the lane", row.id));
-        assert!(!entry.contains("\"pending\""), "{name} is pending");
+    let planner = read("ci/kexec.py");
+    for (group, prefixes, workflow) in [
+        ("clone", "(\"kexec-clone-\",)", "distro-e2e.yml"),
+        ("flow", "(\"kexec-flow-\", \"kexec-init-\")", "e2e.yml"),
+    ] {
         assert!(
-            entry.contains("\"checks\": True"),
-            "{name} is not the cell that lists its rows"
+            planner.contains(&format!("\"{group}\": {prefixes}")),
+            "{group}"
         );
-        claimed.insert(row.id);
+        let text = read(&format!(".github/workflows/{workflow}"));
+        for wanted in [
+            "uses: ./.github/workflows/kexec.yml",
+            &format!("group: {group}\n"),
+            "\n  pull_request:",
+            "\n  schedule:",
+        ] {
+            assert!(text.contains(wanted), "{workflow}: {wanted}");
+        }
     }
-    let cell = read("ci/kexec_decoy.py");
-    let rows = cell
-        .split_once("\nROWS = (")
-        .and_then(|(_, rest)| rest.split_once("\n)"))
-        .expect("the cell's ROWS")
-        .0;
-    let proved: BTreeSet<&str> = quoted(rows).into_iter().collect();
-    assert_eq!(claimed, proved, "the catalog's rows and the cell's");
-    assert!(claimed.len() > 15, "{claimed:?}");
+    let runner = read("ci/kexec_distro.py");
+    let lane: serde_json::Value =
+        serde_json::from_str(&read("nix/kexec-tests/cells.json")).unwrap();
+    let mut claimed = std::collections::BTreeMap::<&str, BTreeSet<&str>>::new();
+    for row in catalog() {
+        if let E2e::Kexec(name) = row.e2e {
+            claimed.entry(name).or_default().insert(row.id);
+        }
+    }
+    for (name, rows) in &claimed {
+        let code = if name.starts_with("kexec-clone-") {
+            let entry =
+                cell_entry(&runner, name).unwrap_or_else(|| panic!("{name} is no clone cell"));
+            assert!(!entry.contains("\"pending\""), "{name} is pending");
+            assert!(
+                entry.contains("\"checks\": True"),
+                "{name} is not the cell that lists its rows"
+            );
+            read("ci/kexec_decoy.py")
+        } else {
+            let cell = &lane["flows"][*name];
+            assert_eq!(cell["init"], true, "{name} is no init cell: {cell}");
+            assert!(cell.get("pending").is_none(), "{name} is pending");
+            read("nix/kexec-tests/py/nails_kexec/init_cell.py")
+        };
+        assert_eq!(
+            *rows,
+            rows_of(&code),
+            "the catalog's rows and those of {name}"
+        );
+    }
+    assert_eq!(claimed.len(), 2, "{claimed:?}");
 }
 
 #[test]
