@@ -966,6 +966,7 @@ fn enter(origin: &Path, wanted: Option<&str>) -> Result<Ended, Refusal> {
     let ((k, start, view), told) =
         offer::kernel(&root, (locked, wanted), &past, picked, running_kernel)?;
     clone_lockdown(root.as_fd(), &k, &start, locked)?;
+    iommu::check_volume(&sys.root, &k.release)?;
     if settings.network != settings::Network::None {
         network::fits(settings.network, network::marker_of(root.as_fd(), &start)?.as_deref())?;
     }

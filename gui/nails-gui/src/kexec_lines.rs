@@ -250,6 +250,10 @@ pub const REMEDIES: &[(&str, &str)] = &[
         "One or more checks of this system refused. Fix each one listed above, then check again.",
     ),
     (
+        "kernel-amd-graphics",
+        "The volume's kernel would leave this computer's AMD graphics out of the IOMMU. Install a kernel older than Linux 7.4 in the volume's system. See the text.",
+    ),
+    (
         "kernel-header",
         "The volume's kernel could not be read as a kernel. Reinstall it.",
     ),

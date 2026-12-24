@@ -56,6 +56,7 @@ const CHECKED: &[&str] = &[
     "kernel-modules",
     "kernel-init",
     "kernel-unreadable",
+    "kernel-amd-graphics",
     "kernel-hook",
     "kernel-storage",
     "disk-driver",

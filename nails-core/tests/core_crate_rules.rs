@@ -464,6 +464,7 @@ const REFUSAL_IDS: &[&str] = &[
     "init-write",
     "iommu-off",
     "kept-check",
+    "kernel-amd-graphics",
     "kernel-header",
     "kernel-hook",
     "kernel-init",
