@@ -73,7 +73,7 @@ jobs:
       # so none lands in the source that the build runs.
       - name: Build the fuzz targets
         id: build
-        uses: docker://gcr.io/oss-fuzz-base/clusterfuzzlite-build-fuzzers:v1@sha256:9e71cd3238c6fd807012039c4cfb32a9657bc58641e4f15b88cb76599c6e8d30
+        uses: docker://gcr.io/oss-fuzz-base/clusterfuzzlite-build-fuzzers:v1@sha256:42e26f509edd6520b7b619c283e79c1dbc92ad70e2f4a6f6a2006ca594607afc
         env:
           CFL_PLATFORM: github
           LANGUAGE: rust
@@ -85,7 +85,7 @@ jobs:
           KEEP_UNAFFECTED_FUZZ_TARGETS: "true"
 
       - name: Fuzz the change
-        uses: docker://gcr.io/oss-fuzz-base/clusterfuzzlite-run-fuzzers:v1@sha256:8a49dc0608aeb210c44e276614702de4cd876928b7ee782f10be0f23580931f6
+        uses: docker://gcr.io/oss-fuzz-base/clusterfuzzlite-run-fuzzers:v1@sha256:280f9d39643fdc4cba43764c53f64f3e537ce300d76dc32bc4d2f09980a29e38
         env:
           CFL_PLATFORM: github
           LANGUAGE: rust
@@ -144,7 +144,7 @@ jobs:
           echo "Corpus files before: $(find cifuzz-corpus -type f | wc -l)"
 
       - name: Build the fuzz targets
-        uses: docker://gcr.io/oss-fuzz-base/clusterfuzzlite-build-fuzzers:v1@sha256:9e71cd3238c6fd807012039c4cfb32a9657bc58641e4f15b88cb76599c6e8d30
+        uses: docker://gcr.io/oss-fuzz-base/clusterfuzzlite-build-fuzzers:v1@sha256:42e26f509edd6520b7b619c283e79c1dbc92ad70e2f4a6f6a2006ca594607afc
         env:
           CFL_PLATFORM: github
           LANGUAGE: rust
@@ -157,7 +157,7 @@ jobs:
       # any other one and would close the alerts of an earlier run. The red
       # job, its fuzz-crashes artifact and the tracking issue report it.
       - name: Fuzz every target
-        uses: docker://gcr.io/oss-fuzz-base/clusterfuzzlite-run-fuzzers:v1@sha256:8a49dc0608aeb210c44e276614702de4cd876928b7ee782f10be0f23580931f6
+        uses: docker://gcr.io/oss-fuzz-base/clusterfuzzlite-run-fuzzers:v1@sha256:280f9d39643fdc4cba43764c53f64f3e537ce300d76dc32bc4d2f09980a29e38
         env:
           CFL_PLATFORM: github
           LANGUAGE: rust
