@@ -482,6 +482,24 @@ fn the_decoys_config_is_read_through_its_links_inside_the_root() {
     );
 }
 
+/// `loop=/dev/loop0` mounts a file through a loop device as `loop` does.
+#[test]
+fn an_fstab_entry_that_names_its_loop_device_warns() {
+    let root = tempfile::tempdir().unwrap();
+    write(
+        root.path(),
+        "/etc/fstab",
+        b"/data.img /data ext4 ro,loop=/dev/loop0 0 0\n",
+    );
+    let report = examine(root.path(), &ExaminerOptions::default());
+    let found: Vec<_> = report
+        .findings()
+        .filter(|finding| finding.catalog_id == "crypttab-fstab")
+        .collect();
+    assert_eq!(found.len(), 1, "{found:#?}");
+    assert_eq!(found[0].severity, Severity::Warn);
+}
+
 #[test]
 fn a_file_that_does_not_resolve_inside_the_root_is_not_checked() {
     // The store the links point into is not mounted under the root, and
