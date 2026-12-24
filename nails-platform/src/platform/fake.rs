@@ -115,6 +115,10 @@ impl<F: Filesystem> Platform<F> for FakePlatform {
         Some(Box::new(NixOsConfigLayer))
     }
 
+    fn has_config_layer(&self) -> bool {
+        self.has_config_layer
+    }
+
     fn discover_build_target(&self, _fs: &F, _hidden_volume_root: &Path) -> Result<HostTarget> {
         Ok(if self.has_config_layer {
             self.build_target.clone()

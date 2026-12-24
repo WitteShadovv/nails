@@ -181,7 +181,7 @@ pub fn kept(root: &Path) -> Result<Vec<(String, CheckResult)>, Refusal> {
     let operator = TargetUser::resolve_with(&RuntimeEnv::from_process_env()).ok();
     let shell = InspectedShell::typed(operator.as_ref())
         .or_else(|| operator.as_ref().map(InspectedShell::login));
-    let registry = registry(root, platform.config_layer().is_some(), shell);
+    let registry = registry(root, platform.has_config_layer(), shell);
     Ok(registry.run_all_detailed(&RealFilesystem).0)
 }
 
