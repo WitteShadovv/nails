@@ -493,7 +493,6 @@ fn volume_checks(
     report.ready("stack", "the volume's crypt stack and its place on the disk read");
     let root = File::from(kernel::open_root(root_dir).map_err(unreadable("the volume"))?);
     computer_checks(report, &sys, (stack.disk, stack.range.partition), &root);
-    let settings = volume::settings(rustix::fd::AsFd::as_fd(&root))?;
     let lockdown = read_opt("/sys/kernel/security/lockdown")?;
     let locked = kernel::lockdown_on(lockdown.as_deref(), activate::securityfs())?;
     let (k, start, view) = activate::pick(&root, locked, None, activate::running_kernel)?;
