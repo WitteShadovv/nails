@@ -76,7 +76,7 @@ exclude_re = [
     # walk before it has opened that same path with `PATH | DIRECTORY`
     # already, so a non-directory there was refused before this open (and
     # the empty path is the copy's root, a directory).
-    'nails-kexec/src/clone_inroot\.rs:71:\d+: replace \| with & in InRoot::dir$',
+    'nails-kexec/src/clone_inroot\.rs:70:\d+: replace \| with & in InRoot::dir$',
 
     # root_set_in opens the configuration with `NOFOLLOW | NONBLOCK`, two
     # distinct bits, so `^` in place of the `|` passes the same flags.
@@ -258,7 +258,7 @@ exclude_re = [
     # there the caller may have set the bit, and a test does. But open's
     # `flags | CLOEXEC ^ NOATIME` (column 41) joins the two constants first.
     'nails-sys/src/decoy\.rs:\d+:41: replace \| with \^ in open$',
-    'nails-sys/src/decoy\.rs:139:\d+: replace \| with \^ in open_in$',
+    'nails-sys/src/decoy\.rs:136:\d+: replace \| with \^ in open_in$',
     'nails-sys/src/decoy\.rs:\d+:\d+: replace \| with \^ in (read|names|read_link|read_link_kept|look_kept)$',
     'nails-sys/src/in_root\.rs:\d+:\d+: replace \| with \^ in (open_root|resolve_in_root|read_in_root)$',
 
@@ -400,14 +400,6 @@ exclude_re = [
     # but nothing in nails-kexec reads one: report prints a check's name and
     # result, and the registry's runs read only the name.
     'nails-kexec/src/checks\.rs:\d+:\d+: replace <impl PreFlightCheck<F> for (Blockers|Tools)>::description -> &.static str with "(xyzzy)?"$',
-
-    # open_in tries a lookup again while the kernel answers EAGAIN, 64 times
-    # at most. The kernel does so where a rename or a mount races the lookup,
-    # about once in twenty under constant renames: 65 in a row, which only
-    # these mutants would try further, cannot be arranged.
-    'nails-sys/src/decoy\.rs:\d+:\d+: replace match guard tries < RETRIES with true in open_in$',
-    'nails-sys/src/decoy\.rs:\d+:\d+: replace < with <= in open_in$',
-    'nails-sys/src/decoy\.rs:\d+:\d+: replace \+= with \*= in open_in$',
 
     # read_in_root's `RDONLY & CLOEXEC` loses CLOEXEC on a descriptor that
     # closes before the function returns: only a program another thread starts
