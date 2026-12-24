@@ -157,3 +157,20 @@ fn the_runtime_names_carry_no_product_name() {
         assert!(!name.to_lowercase().contains("nails"), "{name}");
     }
 }
+
+/// An old session's files are recognised by these exact values, which no
+/// program writes any more: a change here would hide the traces.
+#[test]
+fn the_old_session_s_values_are_the_ones_the_old_releases_wrote() {
+    assert_eq!(SKIP_TEXT, "[Unit]\nConditionPathExists=!/\n");
+    assert_eq!(
+        GUARDED_UNITS,
+        [
+            "blk-availability.service",
+            "network-addresses-.service",
+            "dbus.service",
+            "dbus.socket",
+            "soft-reboot.target",
+        ]
+    );
+}
