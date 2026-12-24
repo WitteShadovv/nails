@@ -375,6 +375,8 @@ jobs:
           out="$RUNNER_TEMP/kexec-logs/$CELL"
           scratch="$RUNNER_TEMP/vm"
           mkdir -p "$out" "$scratch"
+          # The pictures of the screen, of a red run too.
+          trap 'cp "$scratch"/*.png "$out"/ 2>/dev/null || true' EXIT
           nix build --print-build-logs --out-link "$RUNNER_TEMP/driver" \
             ".#legacyPackages.x86_64-linux.window-trace.$CELL"
           cd "$scratch"
