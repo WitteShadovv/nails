@@ -36,6 +36,14 @@ of this changelog for that version becomes the release notes word for word, and
 
 ### Added
 
+- `check` makes every check of the computer's hardware and the volume's disk (the drive, the
+  volume's header, attached disks, the IOMMU, the display) in one run, also before the first `init`,
+  instead of stopping at the first refusal.
+- `activate` and the other verbs print a `fix:` line under a refusal, as `check` does. They name the
+  kept checks as `check` and `docs/kexec-refusals.md` do (`decoy-persistence`, not
+  `system-persistence`).
+- `media` lists the disks in words on a terminal, with the `unfence` line that opens each one. Piped,
+  its lines are as before.
 - The release carries the window. The archive holds `gui/`, a bundle with its own glibc loader and
   every library the window loads, so no library of the computer is loaded, NixOS included. Unpack
   it beside the engine on the hidden volume ([docs/gui.md](docs/gui.md#installing-the-window)), and

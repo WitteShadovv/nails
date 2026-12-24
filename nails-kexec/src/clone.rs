@@ -817,9 +817,9 @@ fn init_by(
     crate::selinux::relabel(&root)?;
     check(&root, &init)?;
     say("done: the volume holds a copy of this system");
-    say(
-        "next: a volume with a LUKS header on the disk needs the line accept-visible-header in etc/nails/kexec.conf on it; then run `check`",
-    );
+    crate::terminal::say(crate::terminal::terminal!(
+        "next: a volume with a LUKS header on the disk needs the line accept-visible-header in etc/nails/kexec.conf on it; then run `check`"
+    ));
     Ok(())
 }
 

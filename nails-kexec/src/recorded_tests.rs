@@ -111,7 +111,9 @@ fn every_text_is_one_line_with_a_remedy_and_no_withheld_word() {
     assert!(texts.last().is_some_and(|text| text.contains("a file /etc/sudoers includes")));
     for text in texts {
         assert!(!text.contains('\n') && text.contains("; "), "{text}");
-        assert_eq!(crate::checks::plain(&text), text, "a withheld word");
+        let lower = text.to_ascii_lowercase();
+        let withheld = crate::checks::WITHHELD.iter().find(|word| lower.contains(**word));
+        assert_eq!(withheld, None, "a withheld word in {text}");
     }
 }
 

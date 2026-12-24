@@ -481,27 +481,59 @@ pub fn state(disk: &Disk, entry: u64, opened: &[Held]) -> State {
 /// the session did not show as a disk with a medium.
 pub const ADVICE: &str = "open only a disk you plugged in during this session: a USB disk or a card that was in this computer before it started can be listed as fenced too";
 
-/// `media`: one line per disk, `media <identity> <state> <bytes> <name>`,
-/// then [`ADVICE`] when a disk of them can be opened.
-pub fn media(places: &Places) -> Result<Vec<String>, Refusal> {
+/// [`ADVICE`] in the words of [`for_a_person`].
+pub const ADVICE_SAID: &str = "Open only a disk you plugged in during this session: a USB disk or a card that was in this computer before it started can look the same.";
+
+/// The disks and what each is to the session.
+pub fn listed(places: &Places) -> Result<Vec<(Disk, State)>, Refusal> {
     let entry = session(places)?;
     let opened = match nails_sys::nomount::file_type(&places.list, false) {
         Ok(None) => Vec::new(),
         Err(e) => return Err(unreadable(LIST, e)),
         Ok(Some(_)) => Opened::lock(&places.list).map_err(|e| unreadable(LIST, e))?.held,
     };
-    let present = disks(places)?;
-    let mut lines: Vec<String> = present
-        .iter()
-        .map(|disk| {
-            let state = state(disk, entry, &opened).word();
-            format!("media {} {state} {} {}", disk.id, disk.bytes, disk.name)
-        })
-        .collect();
-    if present.iter().any(|disk| state(disk, entry, &opened) == State::Fenced) {
+    let with_state = |disk: Disk| {
+        let state = state(&disk, entry, &opened);
+        (disk, state)
+    };
+    Ok(disks(places)?.into_iter().map(with_state).collect())
+}
+
+/// `media` as a program reads it, the window's too: one line per disk, `media
+/// <identity> <state> <bytes> <name>`, then [`ADVICE`] when a disk of them
+/// can be opened.
+pub fn media(places: &Places) -> Result<Vec<String>, Refusal> {
+    let disks = listed(places)?;
+    let line = |(disk, state): &(Disk, State)| {
+        format!("media {} {} {} {}", disk.id, state.word(), disk.bytes, disk.name)
+    };
+    let mut lines: Vec<String> = disks.iter().map(line).collect();
+    if disks.iter().any(|(_, state)| *state == State::Fenced) {
         lines.push(ADVICE.to_string());
     }
     Ok(lines)
+}
+
+/// `media` for a person at a terminal: each disk's name and size, whether it
+/// is open, and the line that opens one that can be.
+pub fn for_a_person(disks: &[(Disk, State)]) -> Vec<String> {
+    let line = |(disk, state): &(Disk, State)| {
+        let what = match state {
+            State::Entry => "closed: it was here when the session started".to_string(),
+            State::Fixed => "closed: it is no removable disk".to_string(),
+            State::Fenced => format!("closed: `unfence {}` opens it", disk.id),
+            State::Unfenced => "open to this session".to_string(),
+        };
+        format!("{}, {}: {what}", disk.name, crate::init_nixos::size(disk.bytes))
+    };
+    let mut lines: Vec<String> = disks.iter().map(line).collect();
+    if disks.iter().any(|(_, state)| *state == State::Fenced) {
+        lines.push(ADVICE_SAID.to_string());
+    }
+    if lines.is_empty() {
+        lines.push("No disk is here.".to_string());
+    }
+    lines
 }
 
 /// The disks of `opened` still among `present` with the same sequence

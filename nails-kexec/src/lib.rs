@@ -124,6 +124,7 @@ pub mod report;
 pub mod selinux;
 pub mod settings;
 pub mod stub;
+pub mod terminal;
 pub mod volume;
 pub mod volume_files;
 pub mod words;

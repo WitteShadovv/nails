@@ -14,6 +14,10 @@ In a hidden session: list the disks and whether each is open
 Usage: nails media [OPTIONS]
 
 Options:
+  -h, --help
+          Print help (see a summary with '-h')
+
+Options of verify, config and completions:
   -c, --config <PATH>
           Path to the configuration file (overrides binary-relative discovery)
 
@@ -41,9 +45,6 @@ Options:
 
       --no-log-file
           Accepted for the window, which passes it; no command writes a log file
-
-  -h, --help
-          Print help (see a summary with '-h')
 
 EXAMPLES:
   sudo /nails media                   Each disk, its identity and whether it is open

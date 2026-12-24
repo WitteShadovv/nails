@@ -53,10 +53,10 @@ fn an_unknown_id_shows_the_raw_line() {
 }
 
 #[test]
-fn a_kept_check_takes_the_next_line_as_its_remedy() {
+fn a_kept_check_takes_the_fix_line_under_it_as_its_remedy() {
     let read = read(&lines(&[
         "swap: refused: swap is on",
-        "Turn swap off.",
+        "  fix: Turn swap off.",
         "locate-database: warning: updatedb may run",
         "refused by swap (kept-check)",
     ]));
@@ -171,6 +171,34 @@ fn each_switch_off_phrase_alone_says_to_switch_off() {
         "the running kernel may hold the volume's keys by now",
     ]));
     assert!(matches!(&read[0], Line::SwitchOff(_)), "{read:?}");
+}
+
+/// The line under a check is its remedy only when it says so, and the
+/// program's fix never takes the place of the window's own.
+#[test]
+fn a_fix_line_belongs_to_the_line_above_it() {
+    let read = read(&lines(&[
+        "swap: refused: a disk swap",
+        "  fix: turn it off",
+        "decoy-persistence: warning: a record",
+        "First start with this kernel and firmware.",
+        "no IOMMU (iommu-off)",
+        "  fix: turn the IOMMU on",
+        "something new (new-id)",
+        "  fix: do this",
+    ]));
+    assert!(matches!(&read[0], Line::Check { remedy: Some(fix), .. } if fix == "turn it off"));
+    assert!(
+        matches!(&read[1], Line::Check { remedy: None, .. }),
+        "{read:?}"
+    );
+    assert!(matches!(&read[2], Line::Note(_)), "{read:?}");
+    assert!(matches!(&read[3], Line::Refusal { id, .. } if id == "iommu-off"));
+    assert!(
+        matches!(&read[4], Line::Unknown(said) if said.ends_with("; do this")),
+        "{read:?}"
+    );
+    assert_eq!(read.len(), 5, "{read:?}");
 }
 
 /// The states where the keys may be in memory say to switch off by hand,

@@ -14,14 +14,18 @@ Enter the hidden system: check the decoy, then start the volume's kernel
 Usage: nails activate [OPTIONS]
 
 Options:
-  -c, --config <PATH>
-          Path to the configuration file (overrides binary-relative discovery)
-
       --kernel <RELEASE>
           Enter with this kernel release of the volume's system
 
       --cancel
           Unload a kernel left loaded, which may hold the keys, and power off at once without asking: unsaved work is lost
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+Options of verify, config and completions:
+  -c, --config <PATH>
+          Path to the configuration file (overrides binary-relative discovery)
 
   -v, --verbose...
           More diagnostics on stderr: -v for debug, -vv for trace
@@ -47,9 +51,6 @@ Options:
 
       --no-log-file
           Accepted for the window, which passes it; no command writes a log file
-
-  -h, --help
-          Print help (see a summary with '-h')
 
 WHAT HAPPENS:
   activate runs again from a sealed copy of itself in RAM, checks the decoy

@@ -15,6 +15,10 @@ Print the resolved configuration file path and whether it exists
 Usage: nails config path [OPTIONS]
 
 Options:
+  -h, --help
+          Print help (see a summary with '-h')
+
+Options of verify, config and completions:
   -c, --config <PATH>
           Path to the configuration file (overrides binary-relative discovery)
 
@@ -42,8 +46,5 @@ Options:
 
       --no-log-file
           Accepted for the window, which passes it; no command writes a log file
-
-  -h, --help
-          Print help (see a summary with '-h')
 
 ----- stderr -----

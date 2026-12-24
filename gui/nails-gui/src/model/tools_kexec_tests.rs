@@ -172,7 +172,7 @@ fn a_kept_check_shows_as_a_refusal_with_its_remedy() {
     plan_asked(model.secondary());
     let lines = [
         "swap: refused: swap is on",
-        "Turn swap off.",
+        "  fix: Turn swap off.",
         "refused by swap (kept-check)",
     ];
     model.apply(answered(Kind::Plan, ended("kexec_plan", Some(1), &lines)));

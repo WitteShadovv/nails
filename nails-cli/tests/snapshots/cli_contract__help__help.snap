@@ -45,6 +45,13 @@ Commands:
   help         Print this message or the help of the given subcommand(s)
 
 Options:
+  -h, --help
+          Print help (see a summary with '-h')
+
+  -V, --version
+          Print version
+
+Options of verify, config and completions:
   -c, --config <PATH>
           Path to the configuration file (overrides binary-relative discovery)
 
@@ -72,12 +79,6 @@ Options:
 
       --no-log-file
           Accepted for the window, which passes it; no command writes a log file
-
-  -h, --help
-          Print help (see a summary with '-h')
-
-  -V, --version
-          Print version
 
 EXAMPLES:
   # Run by full path from the mounted volume, never from a decoy copy.

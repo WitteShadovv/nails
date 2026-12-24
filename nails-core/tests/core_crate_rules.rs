@@ -562,9 +562,8 @@ const NOT_PRINTED: &[&str] = &[
     // one beside this program and never named.
     "/usr/local/sbin/nails-init",
     // A kept check's identifier, pinned against nails-core's registry, whose
-    // checks and texts are the soft-reboot entry's. The report prints these
-    // and the checks' texts through `checks::plain`, which a test of
-    // nails-kexec holds to these words.
+    // checks and texts are the soft-reboot entry's. The operator's terminal
+    // shows it as docs/kexec-refusals.md lists it.
     "hidden-volume",
     "decoy-persistence",
     "suspicious-nails-reference",
@@ -848,45 +847,159 @@ fn kexec_refusal_ids_are_pinned() {
     assert_eq!(found, pinned, "the refusal identifiers changed");
 }
 
+/// The files and programs a text for the operator's own terminal may name:
+/// the documented ones a fix is about.
+const TERMINAL_NAMES: &[&str] = &[
+    "etc/nails/kexec.conf",
+    "nails-power-off",
+    "nails-init",
+    "nails-kexec",
+];
+
+/// The files of the decoy side that may take the words out of a text for the
+/// terminal, and how often: its printer, and the readiness report's.
+const TERMINAL_PRINTERS: &[(&str, usize)] = &[
+    ("nails-kexec/src/readiness.rs", 1),
+    ("nails-kexec/src/terminal.rs", 1),
+];
+
+/// `text` without the string literals given to `terminal!`, and those
+/// literals as written: the only ones of the operator's terminal. Whatever
+/// else is written after the macro's name stays, and so counts as the rest.
+fn split_terminal(text: &str) -> (String, Vec<String>) {
+    let (mut rest, mut shown) = (String::new(), Vec::new());
+    let mut left = text;
+    while let Some(at) = left.find("terminal!(") {
+        let (before, call) = left.split_at(at + "terminal!(".len());
+        rest.push_str(before);
+        let literal = call.trim_start();
+        let mut escaped = false;
+        let end = literal.char_indices().skip(1).find(|(_, c)| {
+            let ends = *c == '"' && !escaped;
+            escaped = *c == '\\' && !escaped;
+            ends
+        });
+        left = match end {
+            Some((end, _)) if literal.starts_with('"') => {
+                shown.push(literal[..=end].to_string());
+                &literal[end + 1..]
+            }
+            _ => call,
+        };
+    }
+    rest.push_str(left);
+    (rest, shown)
+}
+
+/// The first word of [`DENIED`] in `text`, in any case.
+fn denied(text: &str) -> Option<&'static str> {
+    let lower = text.to_lowercase();
+    DENIED.iter().copied().find(|word| lower.contains(word))
+}
+
+/// [`denied`] for a text of the operator's terminal, where
+/// [`TERMINAL_NAMES`] may stand.
+fn denied_on_the_terminal(text: &str) -> Option<&'static str> {
+    let bare = TERMINAL_NAMES
+        .iter()
+        .fold(text.to_string(), |text, name| text.replace(name, ""));
+    denied(&bare)
+}
+
 /// No text the decoy side holds names what the entry is for: the decoy's
-/// terminal, logs and process list are the decoy's. The test covers the string
-/// literals of `nails-enter` and `nails-kexec`. The kept checks print the texts
-/// of `nails-core`, which go to the operator's terminal only on a refusal or
-/// a warning.
+/// logs, files, units and process list are the decoy's. The test covers the
+/// string literals of `nails-enter` and `nails-kexec`, in two classes.
+/// A literal is taken for one that can outlive the terminal or be seen by
+/// others, and holds no denied word at all. Only a literal given to
+/// `nails-kexec`'s `terminal!`, whose type reaches nothing but the operator's
+/// own terminal, may name the documented files. The kept checks print the
+/// texts of `nails-core`, which go to that terminal alone.
 #[test]
 fn decoy_visible_strings_name_nothing_denied() {
-    let mut named = Vec::new();
+    let (mut named, mut seen) = (Vec::new(), 0);
     for path in decoy_side_files() {
-        let text = without_word_tables(&std::fs::read_to_string(&path).expect("a source file"));
-        for literal in string_literals(&text) {
-            let lower = literal.to_lowercase();
+        let (rest, shown) = split_terminal(&std::fs::read_to_string(&path).expect("a source file"));
+        for literal in string_literals(&rest) {
             if NOT_PRINTED.contains(&literal.as_str()) {
                 continue;
             }
-            if let Some(word) = DENIED.iter().find(|word| lower.contains(*word)) {
+            if let Some(word) = denied(&literal) {
                 named.push(format!("{}: {literal:?} holds {word:?}", relative(&path)));
+            }
+        }
+        for literal in shown.iter().flat_map(|literal| string_literals(literal)) {
+            seen += 1;
+            if let Some(word) = denied_on_the_terminal(&literal) {
+                named.push(format!(
+                    "{}: {literal:?}, on the terminal, holds {word:?}",
+                    relative(&path)
+                ));
             }
         }
     }
     assert!(named.is_empty(), "{named:#?}");
+    assert!(seen > 30, "the terminal's texts are not found: {seen}");
 }
 
-/// The tables of `nails-kexec`'s checks that name the denied words to
-/// replace or withhold them in the kept checks' texts: no text it prints.
-const WORD_TABLES: &[&str] = &["pub const PLAIN:", "pub const WITHHELD:"];
-
-/// `text` without the [`WORD_TABLES`], each up to its closing `];`.
-fn without_word_tables(text: &str) -> String {
-    let mut text = text.to_string();
-    for table in WORD_TABLES {
-        if let Some(start) = text.find(table) {
-            let end = text[start..]
-                .find("];")
-                .map_or(text.len(), |end| start + end + 2);
-            text.replace_range(start..end, "");
+/// A text for the terminal leaves its type only in the terminal's printers,
+/// and is made only by the macro the test above reads.
+#[test]
+fn a_terminal_text_reaches_only_the_terminals_printers() {
+    let (mut leaves, mut made) = (Vec::new(), Vec::new());
+    for path in decoy_side_files() {
+        let text = std::fs::read_to_string(&path).expect("a source file");
+        let count = |what: &str| text.matches(what).count();
+        if count(".shown()") > 0 {
+            leaves.push((relative(&path), count(".shown()")));
+        }
+        if count("of_macro(") > 0 {
+            made.push((relative(&path), count("of_macro(")));
         }
     }
-    text
+    leaves.sort();
+    let printers: Vec<(String, usize)> = TERMINAL_PRINTERS
+        .iter()
+        .map(|(path, count)| (path.to_string(), *count))
+        .collect();
+    assert_eq!(leaves, printers);
+    assert_eq!(made, [("nails-kexec/src/terminal.rs".to_string(), 2)]);
+    let terminal = workspace_root().join("nails-kexec/src/terminal.rs");
+    let terminal = std::fs::read_to_string(terminal).expect("the printer's source");
+    assert!(terminal.contains("#[derive(Clone, Copy, PartialEq, Eq)]\npub struct Text("));
+    for way in [
+        "Display for Text",
+        "Debug for Text",
+        "Deref for Text",
+        "AsRef<",
+        "From<Text>",
+    ] {
+        assert!(!terminal.contains(way), "{way}");
+    }
+}
+
+#[test]
+fn only_a_literal_of_the_terminal_macro_may_name_a_documented_file() {
+    let text =
+        "arg(\"nails-init\"); say(terminal!(\n    \"copy \\\"nails-init\\\" there\"\n)); f(\"x\")";
+    let (rest, shown) = split_terminal(text);
+    assert_eq!(string_literals(&rest), ["nails-init", "x"]);
+    assert_eq!(shown, ["\"copy \\\"nails-init\\\" there\""]);
+    // Not a literal: it stays with the rest.
+    let (rest, shown) = split_terminal("terminal!(concat!(\"nails\"))");
+    assert_eq!(
+        (string_literals(&rest), shown.len()),
+        (vec!["nails".to_string()], 0)
+    );
+    assert_eq!(denied("put nails-init there"), Some("nails"));
+    assert_eq!(
+        denied_on_the_terminal("put nails-init over etc/nails/kexec.conf"),
+        None
+    );
+    assert_eq!(
+        denied_on_the_terminal("the Hidden nails-init"),
+        Some("hidden")
+    );
+    assert_eq!(denied_on_the_terminal("run nails again"), Some("nails"));
 }
 
 #[test]
@@ -900,8 +1013,6 @@ fn the_string_scanner_reads_across_lines_and_raw_strings() {
     );
     let split = "say(\"the hid\\\n    den one\")";
     assert_eq!(string_literals(split), ["the hidden one"]);
-    let tables = "pub const PLAIN: [(&str, &str); 1] = [(\"nails\", \"x\")];\nsay(\"y\");";
-    assert_eq!(string_literals(&without_word_tables(tables)), ["y"]);
 }
 
 #[test]

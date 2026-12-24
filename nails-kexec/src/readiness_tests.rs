@@ -75,16 +75,16 @@ const CHECKED: &[&str] = &[
 fn every_refusal_the_report_can_give_has_a_remedy_of_its_own() {
     let fallback = remedy("no-such-check");
     for id in CHECKED {
-        assert_ne!(remedy(id), fallback, "{id} has no remedy");
-        assert!(!remedy(id).is_empty(), "{id}");
+        assert!(remedy(id) != fallback, "{id} has no remedy");
+        assert!(!fix_of(id).is_empty(), "{id}");
     }
 }
 
 #[test]
 fn a_drive_that_cannot_be_asked_is_not_told_to_accept_an_event_log() {
-    assert!(!remedy("drive").contains("event log"), "{}", remedy("drive"));
-    assert!(remedy("drive").contains("did not answer"), "{}", remedy("drive"));
-    assert!(remedy("drive-log").contains("event log"), "{}", remedy("drive-log"));
+    assert!(!fix_of("drive").contains("event log"), "{}", fix_of("drive"));
+    assert!(fix_of("drive").contains("did not answer"), "{}", fix_of("drive"));
+    assert!(fix_of("drive-log").contains("event log"), "{}", fix_of("drive-log"));
 }
 
 #[test]
@@ -95,10 +95,10 @@ fn a_refusal_carries_its_id_text_and_remedy() {
     assert_eq!(line.mark, Mark::Refused);
     assert_eq!(line.id, "crash-kernel");
     assert_eq!(line.text, "a crash kernel is loaded");
-    assert_eq!(line.remedy.as_deref(), Some(remedy("crash-kernel")));
+    assert_eq!(line.remedy.as_deref(), Some(fix_of("crash-kernel").as_str()));
     let shown = report.render();
     assert!(shown.contains("refused  crash-kernel: a crash kernel is loaded\n"), "{shown}");
-    assert!(shown.contains(&format!("fix: {}\n", remedy("crash-kernel"))), "{shown}");
+    assert!(shown.contains(&format!("fix: {}\n", fix_of("crash-kernel"))), "{shown}");
     assert!(
         shown.ends_with(
             "Not ready: 1 refused, 0 not checked. Fix what is refused, then check again.\n"
@@ -126,6 +126,16 @@ fn only_ready_and_warning_lines_are_ready_and_a_skip_is_not() {
     let mut refused = Report::default();
     refused.refused(&Refusal::new("clock", "no"));
     assert!(!refused.is_ready());
+}
+
+#[test]
+fn a_refusal_of_activate_has_the_reports_fix_under_it() {
+    assert_eq!(fix_line("iommu-off"), Some(format!("  fix: {}", fix_of("iommu-off"))));
+    // The operator's own answer, a step after the close, what was printed
+    // with its fixes, and an identifier with no remedy of its own.
+    for id in ["not-confirmed", "cancelled", "end", "cancel", "kept-check", "no-such-check"] {
+        assert_eq!(fix_line(id), None, "{id}");
+    }
 }
 
 #[test]
@@ -157,13 +167,13 @@ fn a_refusal_of_the_hardware_hides_no_other() {
 /// is worse than none.
 #[test]
 fn the_remedies_name_the_step_that_helps() {
-    assert!(remedy("kexec-target").contains("unmask"));
-    assert!(remedy("vmd").contains("firmware"));
-    assert!(remedy("display-nvidia-only").contains("hybrid"));
-    assert!(remedy("kernel-none").contains("`init`"));
-    assert!(remedy("kernel-hook").contains("Do not empty the volume"));
+    assert!(fix_of("kexec-target").contains("unmask"));
+    assert!(fix_of("vmd").contains("firmware"));
+    assert!(fix_of("display-nvidia-only").contains("hybrid"));
+    assert!(fix_of("kernel-none").contains("`init`"));
+    assert!(fix_of("kernel-hook").contains("Do not empty the volume"));
     for id in ["drive-log", "settings-line", "visible-header"] {
-        assert!(remedy(id).contains(nails_enter::drive::SETTINGS), "{id}: {}", remedy(id));
+        assert!(fix_of(id).contains(nails_enter::drive::SETTINGS), "{id}: {}", fix_of(id));
     }
 }
 
@@ -184,7 +194,7 @@ fn a_kept_check_keeps_its_name_and_remediation() {
             (Mark::Warning, "history", None),
             (Mark::Warning, "layer", None),
             (Mark::Ready, "shell", None),
-            (Mark::Refused, "other", Some(remedy("other"))),
+            (Mark::Refused, "other", Some(fix_of("other").as_str())),
         ]
     );
 }
