@@ -154,7 +154,7 @@ impl<F: Filesystem> Verifier<F> {
     /// The login accounts of the decoy's `/etc/passwd` (from
     /// [`FIRST_LOGIN_UID`] on, with a login shell) and their homes.
     fn login_homes(&self) -> Vec<(String, PathBuf)> {
-        let Ok(text) = self.read_in_image(Path::new(PASSWD_FILE)) else {
+        let Some(text) = self.passwd_text() else {
             return Vec::new();
         };
         text.lines()

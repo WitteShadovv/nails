@@ -106,7 +106,7 @@ impl<F: Filesystem> Verifier<F> {
                     continue;
                 }
             }
-            match self.filesystem.read_file_content(&probe) {
+            match self.read_lossy(&probe) {
                 Ok(content) if content.to_lowercase().contains("nails") => {
                     findings.push(
                         Finding::new(
@@ -166,7 +166,7 @@ impl<F: Filesystem> Verifier<F> {
                         continue;
                     }
                 }
-                let content = match self.filesystem.read_file_content(&probe) {
+                let content = match self.read_lossy(&probe) {
                     Ok(content) => content,
                     Err(error) => {
                         findings.push(untold(
@@ -218,7 +218,7 @@ impl<F: Filesystem> Verifier<F> {
         // Root's home is always present and always worth scanning.
         homes.insert(PathBuf::from("/root"));
 
-        if let Ok(content) = self.read_in_image(Path::new(PASSWD_FILE)) {
+        if let Some(content) = self.passwd_text() {
             for line in content.lines() {
                 let fields: Vec<&str> = line.split(':').collect();
                 if fields.len() < 7 {
@@ -242,7 +242,7 @@ impl<F: Filesystem> Verifier<F> {
         if !self.is_offline()
             && let Some(sudo_user) = self.invoking_user.as_deref()
             && !sudo_user.is_empty()
-            && let Ok(content) = self.filesystem.read_file_content(Path::new(PASSWD_FILE))
+            && let Some(content) = self.passwd_text()
         {
             for line in content.lines() {
                 let fields: Vec<&str> = line.split(':').collect();

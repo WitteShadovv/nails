@@ -229,6 +229,22 @@ impl<F: Filesystem> Verifier<F> {
         }
     }
 
+    /// The text of the file at `place`, a path as [`place`](Self::place) gives
+    /// it, with every byte that is not UTF-8 replaced. A history holds such
+    /// bytes: zsh writes each character outside ASCII in an encoding of its own.
+    fn read_lossy(&self, place: &Path) -> Result<String> {
+        let bytes = self.filesystem.read_file_bytes(place)?;
+        Ok(String::from_utf8_lossy(&bytes).into_owned())
+    }
+
+    /// The text of the decoy's `/etc/passwd`, read as
+    /// [`read_lossy`](Self::read_lossy) reads a file, so one name that is not
+    /// UTF-8 hides no other account. `None` when it cannot be read.
+    fn passwd_text(&self) -> Option<String> {
+        let place = self.place(Path::new(PASSWD_FILE))?;
+        self.read_lossy(&place).ok()
+    }
+
     /// The hidden volume root from config, when configured and non-empty.
     fn hidden_root(&self) -> Option<&Path> {
         self.config
