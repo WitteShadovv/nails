@@ -1280,7 +1280,7 @@ run on NixOS only.
   `handle-lid-switch` lock, takes the same lock as root where it does not (in
   the session PowerDevil was not seen to start), and only then closes a uinput
   lid switch. Each sets a wake alarm first, and must
-  power off within 20 seconds without systemd-shutdown, with nails-kexec's line
+  power off within 20 seconds without systemd-shutdown, with the program's line
   that it cleared the alarm on the session's screen.
 - `nails-kexec/tests/boot_mounts.rs`: how `activate` reads the decoy's `/boot`
   under lockdown on real mounts (kernel lane), and an idle autofs that must not

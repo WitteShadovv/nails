@@ -330,6 +330,9 @@ means that a fix is a pull request, not that it is in the code.
   tests.
 - **Desktops.** One distribution cell runs a desktop, Fedora KDE Plasma, to test
   the lid. The others use cloud images without one.
+- **AMD computers.** From Linux 7.4 on the kernel leaves AMD graphics out of the
+  IOMMU, so `activate` refuses such a kernel there, on the decoy and on the
+  volume. This was read in the kernel's source, not run on an AMD computer.
 - **An unbound NVIDIA GPU** may not stay quiet through a session. Nobody has
   measured it.
 - **A forensic scan of the decoy's disk image** after a session covers two test
