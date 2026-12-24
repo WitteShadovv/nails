@@ -51,6 +51,10 @@ fn a_sessions_status_names_its_own_start_and_no_loaded_kernel() {
     assert_eq!(lines.len(), 2, "{lines:?}");
     let path = dir.path().join(journal::PATH);
     let text = std::fs::read_to_string(&path).unwrap();
+    // Nor does a start into an update, where nobody logs in.
+    std::fs::write(&path, format!("{text}update\n")).unwrap();
+    let lines = session(root.as_fd()).unwrap();
+    assert_eq!(lines[0], "This session's start is not recorded as finished yet.");
     std::fs::write(&path, format!("{text}arrived display=1 wifi=0\n")).unwrap();
     let lines = session(root.as_fd()).unwrap();
     assert_eq!(lines[0], "This session's start finished (display=1 wifi=0).");
