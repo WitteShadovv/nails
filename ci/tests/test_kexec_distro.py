@@ -699,7 +699,11 @@ class KnownOpenTest(unittest.TestCase):
 
     def judge(self, cell: str, own: set[str]) -> tuple[list[str], str]:
         times = kexec_distro.Times(Commands())
-        with contextlib.redirect_stdout(io.StringIO()) as out:
+        lists = {"kexec-clone-f44": ("/etc/issue",)}
+        with (
+            mock.patch.object(kexec_distro.harness("known_open"), "KNOWN_OPEN", lists),
+            contextlib.redirect_stdout(io.StringIO()) as out,
+        ):
             times.judge_session(cell, own | {"/both"}, {"/both"})
         return times.wrong, out.getvalue()
 
