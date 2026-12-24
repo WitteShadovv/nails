@@ -69,6 +69,18 @@ class ProbeTest(unittest.TestCase):
         wrong = kexec_distro.verdict(kexec_distro.probe_results(lines))
         self.assertIn("failed unit foo.service", wrong)
 
+    def test_an_entry_of_another_owner_in_a_home_is_named(self) -> None:
+        lines = [x for x in GOOD if not x.startswith("PROBE foreign-homes=")]
+        lines += ["PROBE foreign-homes=1", "PROBE foreign-home=0:0 /home/op/.config"]
+        wrong = kexec_distro.verdict(kexec_distro.probe_results(lines))
+        self.assertEqual(
+            wrong,
+            [
+                "foreign-homes=['1'] (want 0)",
+                "not the account's: 0:0 /home/op/.config",
+            ],
+        )
+
     def test_a_cell_adds_its_own_wants(self) -> None:
         extra = {"hostkey": "abc", "lockdown": "integrity"}
         lines = [*GOOD, "PROBE hostkey=abc", "PROBE lockdown=none"]

@@ -416,11 +416,16 @@ out rtc=$(sed -n 3p /etc/adjtime)
 out zone=$(readlink /etc/localtime)
 out pvpanic=$(PVSTATE)
 # Every entry of a home belongs to its account: a desktop does not start with
-# a ~/.config of root's (skel's Firefox directories make one on Fedora).
-out foreign-homes=$(getent passwd | awk -F: '$6 ~ "^/(root$|home/)" {print $3, $6}' |
+# a ~/.config of root's (skel's Firefox directories make one on Fedora). /root
+# is root's alone: Fedora's system account operator names it as its home too.
+foreign=$(getent passwd |
+  awk -F: '($6 == "/root" && $3 == 0) || $6 ~ "^/home/" {print $3, $6}' |
   while read -r uid home; do
-    [ ! -d "$home" ] || find "$home" -xdev ! -uid "$uid"
-  done | wc -l)
+    [ ! -d "$home" ] || find "$home" -xdev ! -uid "$uid" -printf '%U:%G %p\n'
+  done)
+out foreign-homes=$(printf '%s' "$foreign" | grep -c .)
+printf '%s\n' "$foreign" | grep . | head -n 5 |
+  while read -r entry; do out foreign-home=$entry; done
 check() {
   perl -e '@f = split /:/, `getent shadow op`;
     print crypt($ARGV[0], $f[1]) eq $f[1] ? "yes" : "no"' "$1"
@@ -1260,6 +1265,7 @@ def verdict(
     if "end" not in found:
         wrong.append("no PROBE end")
     wrong += [f"failed unit {unit}" for unit in found.get("failed-unit", [])]
+    wrong += [f"not the account's: {path}" for path in found.get("foreign-home", [])]
     return wrong
 
 
