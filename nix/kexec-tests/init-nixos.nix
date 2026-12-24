@@ -1,9 +1,9 @@
-# The init cell: the real `nails-kexec init` as root in the decoy, on a
+# The init cell: the real `nails init` as root in the decoy, on a
 # volume whose store holds the expected system, from an operator's flake
 # directory (init-operator.nix), then one session of the system it installed.
 #
 # The decoy carries the operator's flake, the harness's nixpkgs it names,
-# nails-kexec, nails-init and a binary cache of the system the host expects
+# the release archive and a binary cache of the system the host expects
 # init to build: the configuration extended with hidden-module.nix, which is
 # what init's wrapper flake evaluates. The cell copies that system from the
 # cache into the volume's store before init runs, so the guest builds nothing
@@ -18,9 +18,8 @@
   name,
   flow,
   python,
-  # Packages with bin/nails-kexec and bin/nails-init.
-  kexec,
-  init,
+  # The release archive and the name of its one directory (flake.nix).
+  release,
 }:
 let
   # mkpasswd -m yescrypt of the decoy's password.
@@ -28,7 +27,10 @@ let
   decoyHash = "$y$j9T$RUKAk59GJzIqv3KCLQGQa/$NaaU0pT01waSJjxRwLsJ92UyR0G.fDFm/xTnOPMSNM1";
   operator = pkgs.runCommand "kexec-init-operator" { } ''
     mkdir $out
-    cp ${./init-operator.nix} $out/configuration.nix
+    # Without the file's header, which names NAILS: the entry refuses a decoy
+    # whose /etc/nixos does.
+    sed '/^#/d' ${./init-operator.nix} > $out/configuration.nix
+    ! grep -iw nails $out/configuration.nix
     cat > $out/flake.nix <<'END'
     {
       inputs.nixpkgs = {
@@ -85,8 +87,7 @@ let
       system.extraDependencies = [
         operator
         cache
-        kexec
-        init
+        release.archive
       ];
     };
   };
@@ -116,8 +117,8 @@ let
       init = {
         operator = "${operator}";
         cache = "${cache}";
-        kexec = "${kexec}/bin/nails-kexec";
-        nails_init = "${init}/bin/nails-init";
+        inherit (release) archive;
+        archive_dir = release.name;
         expected = "${expected}";
         decoy_password = decoyPassword;
         decoy_hash = decoyHash;

@@ -9,21 +9,14 @@ This page lists the channels that respect that and the ones that do not.
 
 ## Supported
 
-- **Static release binary, verified off the decoy.** Download and verify the
-  published bundle outside the decoy system (a live environment that keeps
-  nothing, or a separate machine), following
-  [Verify a release](verify-release.md), then copy the verified `nails` binary
-  onto the mounted hidden root. This is the only first-install path, because it
-  is the only one that can be checked without touching the decoy.
-- **Source or Nix build from inside an active hidden session, for upgrades.**
-  Once a hidden session is active, `cargo build` or `nix build` may be used to
-  build the new version. Every build cache (`~/.cargo`, `/nix/store`, the
-  `result` GC root) then lands on the hidden upper layer, not the decoy. Copy the
-  result next to the old binary on the hidden volume (for example
-  `<hidden-root>/nails.new`) and swap it in only while no session is active
-  (see [Updating NAILS](operator-guide.md#updating-nails)). Do not use this for a
-  first install: before a session is active there is no hidden upper to catch
-  the caches, so the build pollutes the decoy.
+- **The release's static programs, verified off the decoy.** Download and verify
+  the published bundle outside the decoy system (a live environment that keeps
+  nothing, or a separate computer), following
+  [Verify a release](verify-release.md), then copy `nails` and `nails-init`
+  onto the mounted volume.
+- **A build from source**, on a separate computer or inside a hidden session,
+  never on the decoy: every build cache (`~/.cargo`, `/nix/store`, the `result`
+  link) would name NAILS there.
 
 ## Unsupported
 

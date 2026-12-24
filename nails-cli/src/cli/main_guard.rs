@@ -581,4 +581,23 @@ mod tests {
             None
         );
     }
+
+    /// `status`, `media`, `deactivate` and `activate --cancel` run on the
+    /// decoy and harden nothing themselves, so the guard precedes every
+    /// other statement of `main`.
+    #[test]
+    fn the_core_dump_guard_is_mains_first_statement() {
+        let source = include_str!("../main.rs");
+        let (_, body) = source
+            .split_once("fn main() -> std::process::ExitCode {")
+            .unwrap();
+        let first = body
+            .lines()
+            .map(str::trim)
+            .find(|line| !line.is_empty() && !line.starts_with("//"));
+        assert_eq!(
+            first,
+            Some("let core_dump_error = nails::cli::disable_core_dumps();")
+        );
+    }
 }

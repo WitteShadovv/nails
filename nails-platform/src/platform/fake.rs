@@ -4,14 +4,9 @@
 //! A configurable [`Platform`] for core tests.
 //!
 //! Lets a test pin a platform's kind without standing up os-release fixtures or
-//! a real backend. Its build target is pinned
-//! too ([`FakePlatform::with_build_target`]), so callers of discovery need no
-//! `/etc/nixos` fixtures.
+//! a real backend.
 
-use std::path::Path;
-
-use super::{ConfigLayer, HostProfile, HostTarget, NixOsConfigLayer, Platform, PlatformKind};
-use crate::Result;
+use super::{HostProfile, Platform, PlatformKind};
 use crate::filesystem::Filesystem;
 use nails_base::Family;
 
@@ -20,7 +15,6 @@ use nails_base::Family;
 pub struct FakePlatform {
     kind: PlatformKind,
     has_config_layer: bool,
-    build_target: HostTarget,
 }
 
 impl Default for FakePlatform {
@@ -28,7 +22,6 @@ impl Default for FakePlatform {
         Self {
             kind: PlatformKind::Fhs,
             has_config_layer: false,
-            build_target: HostTarget::None,
         }
     }
 }
@@ -40,7 +33,6 @@ impl FakePlatform {
             kind,
             // Only NixOS carries a declarative config layer by default.
             has_config_layer: kind == PlatformKind::NixOs,
-            build_target: HostTarget::None,
         }
     }
 
@@ -57,14 +49,6 @@ impl FakePlatform {
     /// Override whether the fake reports a declarative config layer.
     pub fn with_config_layer(mut self, has_config_layer: bool) -> Self {
         self.has_config_layer = has_config_layer;
-        self
-    }
-
-    /// Pin the build target [`Platform::discover_build_target`] auto-discovers.
-    /// Ignored (the answer is [`HostTarget::None`]) when the fake has no config
-    /// layer, matching the real backends.
-    pub fn with_build_target(mut self, target: HostTarget) -> Self {
-        self.build_target = target;
         self
     }
 
@@ -105,25 +89,7 @@ impl<F: Filesystem> Platform<F> for FakePlatform {
         &["/usr/bin", "/bin"]
     }
 
-    fn config_layer(&self) -> Option<Box<dyn ConfigLayer<F>>>
-    where
-        F: 'static,
-    {
-        if !self.has_config_layer {
-            return None;
-        }
-        Some(Box::new(NixOsConfigLayer))
-    }
-
     fn has_config_layer(&self) -> bool {
         self.has_config_layer
-    }
-
-    fn discover_build_target(&self, _fs: &F, _hidden_volume_root: &Path) -> Result<HostTarget> {
-        Ok(if self.has_config_layer {
-            self.build_target.clone()
-        } else {
-            HostTarget::None
-        })
     }
 }

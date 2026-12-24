@@ -91,10 +91,13 @@
     )
 )]
 
+pub mod accepts;
 pub mod activate;
+pub mod battery;
 pub mod checks;
 pub mod cli;
 pub mod clone;
+pub mod drives;
 pub mod endings;
 pub mod entry;
 pub mod finish;
@@ -102,6 +105,7 @@ pub mod firmware;
 pub mod guard;
 pub mod header;
 pub mod init_nixos;
+pub mod installed;
 pub mod iommu;
 pub mod journal;
 pub mod kconfig;
@@ -115,13 +119,16 @@ pub mod platform;
 pub mod power;
 pub mod pre_entry;
 pub mod readiness;
+pub mod recorded;
 pub mod removable;
 pub mod report;
 pub mod selinux;
 pub mod settings;
 pub mod stub;
+pub mod terminal;
 pub mod volume;
 pub mod volume_files;
+mod wiped;
 pub mod words;
 
 #[cfg(test)]
@@ -205,6 +212,17 @@ impl Cancel {
             Ok(()) => Ok(cancel),
             Err(e) => Err(Refusal::new("signals", format!("cannot handle signals: {e}"))),
         }
+    }
+
+    /// Note every signal a terminal or an operator ends a program with, for a
+    /// run that holds a password: it ends by itself then, and wipes it.
+    pub fn install_for_a_secret() -> io::Result<Self> {
+        use signal_hook::consts::{SIGHUP, SIGINT, SIGQUIT, SIGTERM};
+        let cancel = Self::default();
+        [SIGHUP, SIGINT, SIGQUIT, SIGTERM].into_iter().try_for_each(|signal| {
+            signal_hook::flag::register(signal, Arc::clone(&cancel.0)).map(drop)
+        })?;
+        Ok(cancel)
     }
 
     /// Whether a SIGINT or SIGTERM arrived.

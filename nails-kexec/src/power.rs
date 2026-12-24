@@ -160,6 +160,30 @@ fn not_off(error: &io::Error) -> String {
     format!("the power-off did not happen: {error}; switch this computer off by hand")
 }
 
+/// What [`cancel`] asks on a terminal before it unloads and powers off.
+pub const CANCEL_QUESTION: &str = "A kernel is loaded. This unloads it and powers this computer off at once, with no shutdown: what is not saved is lost. Type yes to go on:";
+
+/// Ask [`CANCEL_QUESTION`] where `terminal` says a person answers; a program
+/// that runs the cancel, the window's helper too, has asked already.
+pub fn confirm_cancel(
+    terminal: bool,
+    say: impl FnOnce(&str),
+    answer: impl FnOnce() -> io::Result<String>,
+) -> Result<(), crate::Refusal> {
+    if !terminal {
+        return Ok(());
+    }
+    say(CANCEL_QUESTION);
+    let refused = |text: String| crate::Refusal::new("not-confirmed", text);
+    let answer =
+        answer().map_err(|e| refused(format!("no answer: {e}; the kernel is still loaded")))?;
+    if answer.trim() == "yes" {
+        Ok(())
+    } else {
+        Err(refused("not confirmed; the kernel is still loaded, and this computer stays on".into()))
+    }
+}
+
 /// `activate --cancel`: with no kernel loaded (`loaded` reads `false`) there
 /// is nothing to do. One that is loaded may be the image of an entry that
 /// stopped, whose RAM disk holds the volume's keys, and an unload frees
@@ -171,11 +195,13 @@ fn not_off(error: &io::Error) -> String {
 pub fn cancel<P: Power + Clone + Send + 'static>(
     power: &P,
     loaded: impl FnOnce() -> io::Result<bool>,
+    confirm: impl FnOnce() -> Result<(), crate::Refusal>,
     unload: impl FnOnce() -> io::Result<()>,
 ) -> Result<(), crate::Refusal> {
     match loaded() {
         Ok(false) => Ok(()),
         Ok(true) => {
+            confirm()?;
             match unload() {
                 Ok(()) | Err(_) => {}
             }

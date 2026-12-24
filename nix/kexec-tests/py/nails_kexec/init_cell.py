@@ -1,14 +1,14 @@
-"""The init cell: the real ``nails-kexec init`` as root in the decoy, then one
+"""The init cell: the real ``nails init`` as root in the decoy, then one
 session of the system it installed (``init-nixos.nix``).
 
 Two boots of the decoy, each under a window over every writable drive:
 
 1. The setup. In the decoy's own boot (``decoy-up``, not judged) the test
-   unlocks the volume, makes an empty ext4 on it, mounts it, puts nails-kexec
+   unlocks the volume, makes an empty ext4 on it, mounts it, puts nails
    and nails-init on it and copies the operator's flake directory to
-   ``/etc/nixos``, as an operator does. It also copies the host's expected
+   the volume's ``nixos``, as the guides say. It also copies the host's expected
    system into the volume's store, from a binary cache on the decoy. Then
-   ``setup``: ``init /etc/nixos#host``, which must end
+   ``setup``: ``init <volume>/nixos#host``, which must end
    ``done`` with the host's expected system. Then ``idle``: the decoy left
    alone as long as ``setup`` took. What ``setup`` wrote outside the hidden
    data area, by file and metadata class, must be no more than ``idle`` wrote
@@ -20,6 +20,13 @@ Two boots of the decoy, each under a window over every writable drive:
    instant) is judged by the strict verdict, with the canary scan. The flow
    cells judge ``activate``'s own ``decoy-down`` phase against a control;
    this cell does not repeat that.
+
+Before the windows open, two more rows on the decoy. :func:`decoy_flake`:
+``init`` from a flake in the decoy's ``/etc/nixos``, the operator's own
+configuration under its ordinary name, leaves that directory as it was: no lock
+file, no access time. :func:`references`: ``check`` passes whole beside such
+a neutral ``/etc/nixos``, and refuses (``suspicious-nails-reference``) once a
+file there names the volume or NAILS.
 """
 
 from __future__ import annotations
@@ -34,15 +41,15 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
-from . import bitmaps, flow, verdict
+from . import atimes, bitmaps, flow, verdict
 from .layout import load as load_layout
 
 #: The phases of the setup boot after the decoy's own.
 SETUP = "setup"
 IDLE = "idle"
 DOWN = "down"
-#: Where the operator's flake lies in the decoy, and the configuration.
-OPERATOR = "/etc/nixos"
+#: Where the operator's flake lies on the volume, and the configuration.
+OPERATOR = f"{flow.MNT}/nixos"
 SOURCE = f"{OPERATOR}#host"
 #: The volume's Nix settings directory (nails-kexec's `init_nixos::STATE`).
 CONF = "etc/nails/init-state/conf"
@@ -61,9 +68,15 @@ MARKERS = ("/root/kexec-marker-restic", "/root/kexec-marker-cron")
 MARKER_WAIT = 70
 #: UPower's settings in the session, as init sets them.
 UPOWER = ("CriticalPowerAction=PowerOff", "PercentageAction=5")
-#: The program on the volume, run by its path: the ``/nails`` link comes
-#: only with the install.
-PROGRAM = f"{flow.MNT}/usr/local/sbin/nails-kexec"
+#: The program at the volume's top, where the guides put it. ``init`` moves
+#: it into place and leaves its link there.
+PROGRAM = f"{flow.MNT}/nails"
+#: What holds at the volume's top once ``init`` is done.
+LAYOUT_ROWS = (
+    'test "$(readlink nails)" = usr/local/sbin/nails',
+    "test -x usr/local/sbin/nails -a -x usr/local/sbin/nails-init",
+    "test ! -e nails-init",
+)
 #: The decoy root's group descriptors: each group's flags and checksum, then
 #: its free blocks, free inodes, directories and unused inodes. (``dumpe2fs
 #: -g`` prints only where each group's metadata lies, which never changes.)
@@ -74,14 +87,32 @@ STAMP = "/root/kexec-init-stamp"
 INIT_WAIT = 2400
 
 
+#: The decoy's own configuration directory.
+DECOY_CONFIG = "/etc/nixos"
+#: ``check``, run by the installed program's path.
+CHECK = flow.ACTIVATE.removesuffix("activate") + "check"
+#: The kept check of the decoy's configuration, and lines it must refuse.
+REFERENCE = "suspicious-nails-reference"
+NAMING = (
+    f"# the volume is mounted at {flow.MNT}",
+    '{ fileSystems."/x".device = "/dev/mapper/volume"; }',
+    "{ imports = [ ./nails/configuration.nix ]; }",
+)
+#: The residue catalog's rows this cell proves (:func:`references`); a unit
+#: test of nails-forensics holds the catalog to it.
+ROWS = ("nixos-config-reference",)
+#: Every entry of the decoy's configuration directory with its times.
+TIMES = f"find {DECOY_CONFIG} -printf '%p %s %A@ %T@ %C@\\n' | LC_ALL=C sort"
+
+
 @dataclass(frozen=True)
 class Init:
     """The init cell's own inputs."""
 
     operator: str
     cache: str
-    kexec: str
-    nails_init: str
+    archive: str
+    archive_dir: str
     expected: str
     decoy_password: str
     decoy_hash: str
@@ -92,12 +123,21 @@ class Init:
         return cls(
             str(raw["operator"]),
             str(raw["cache"]),
-            str(raw["kexec"]),
-            str(raw["nails_init"]),
+            str(raw["archive"]),
+            str(raw["archive_dir"]),
             str(raw["expected"]),
             str(raw["decoy_password"]),
             str(raw["decoy_hash"]),
         )
+
+
+def unpack(archive: str, directory: str, mnt: str) -> str:
+    """The command that puts the release archive's two programs on the
+    volume mounted at ``mnt`` (docs/kexec-install.md, The programs)."""
+    return (
+        f"tar -xzf {archive} -C {mnt} --strip-components=1 "
+        f"{directory}/nails {directory}/nails-init"
+    )
 
 
 def said_done(output: str) -> bool:
@@ -149,9 +189,9 @@ def _prepare(machine: Any, layout: Any, init: Init) -> None:
         # build (nails-kexec's ``init_nixos::FLOOR``; unit tests cover it).
         # The copy below gives it a store, and such a volume is not held to
         # the floor.
-        f"mkdir -p {mnt}/usr/local/sbin {mnt}/{CONF}",
-        f"install -m 0755 {init.kexec} {mnt}/usr/local/sbin/nails-kexec",
-        f"install -m 0755 {init.nails_init} {mnt}/usr/local/sbin/nails-init",
+        f"mkdir -p {mnt}/{CONF}",
+        # From the release archive, as docs/kexec-install.md says.
+        unpack(init.archive, init.archive_dir, mnt),
         # init writes the volume's Nix settings itself, over any that are
         # there, so no substituter can be named to it. The host's expected
         # system is put into the volume's store instead: init has nothing to
@@ -185,6 +225,67 @@ def _prepare(machine: Any, layout: Any, init: Init) -> None:
     )
 
 
+def marked(output: str, name: str) -> str:
+    """The mark ``check``'s report gives the check ``name``, or nothing."""
+    for line in output.splitlines():
+        mark, _, rest = line.partition(" ")
+        if rest.strip().startswith(f"{name}: "):
+            return mark
+    return ""
+
+
+def _decoy_config(init: Init) -> str:
+    return (
+        f"rm -rf {DECOY_CONFIG} && "
+        f"cp -r --no-preserve=mode {init.operator} {DECOY_CONFIG} && sync"
+    )
+
+
+def decoy_flake(machine: Any, init: Init) -> list[str]:
+    """``init`` from the decoy's own ``/etc/nixos``, ended at two passwords
+    that differ, which it asks for once it has evaluated the flake."""
+    # The first listing sets the directories' own access times.
+    machine.succeed(_decoy_config(init), TIMES)
+    before = machine.succeed(TIMES)
+    status, output = machine.execute(
+        f"set -o pipefail; printf 'a\\nb\\n' | {PROGRAM} init {DECOY_CONFIG}#host 2>&1",
+        timeout=INIT_WAIT,
+    )
+    failures = []
+    if status == 0 or "(init-password)" not in output:
+        failures.append(f"init from the decoy's flake ended {status}: {output[-600:]}")
+    after = machine.succeed(TIMES)
+    if after != before:
+        failures.append(f"init changed the decoy's flake: {before!r} -> {after!r}")
+    if OPERATOR != DECOY_CONFIG:
+        # On the disk before the setup's window opens, or it is counted there.
+        machine.succeed(f"rm -rf {DECOY_CONFIG} && sync")
+    return failures
+
+
+def references(machine: Any, init: Init) -> list[str]:
+    """``check`` beside a neutral ``/etc/nixos``, then beside each line of
+    :data:`NAMING`. The neutral one stays for the entry."""
+    failures = []
+    machine.succeed(_decoy_config(init))
+    status, output = machine.execute(f"{flow._scoped(CHECK)} 2>&1", timeout=300)
+    if status != 0 or marked(output, REFERENCE) != "ready":
+        failures.append(f"check beside a neutral one ended {status}: {output}")
+    extra = f"{DECOY_CONFIG}/extra.nix"
+    for line in NAMING:
+        machine.succeed(f"printf '%s\\n' {shlex.quote(line)} > {extra}")
+        status, output = machine.execute(f"{flow._scoped(CHECK)} 2>&1", timeout=300)
+        if status == 0 or marked(output, REFERENCE) != "refused":
+            failures.append(f"check does not refuse {line!r}: {output}")
+    status, output = machine.execute(
+        f"echo no | {flow._scoped(flow.ACTIVATE)} 2>&1", timeout=300
+    )
+    if status == 0 or "(kept-check)" not in output:
+        failures.append(f"activate does not refuse {NAMING[-1]!r}: {output}")
+    machine.succeed(f"rm {extra}; sync")
+    return failures
+
+
 def setup(
     create_machine: Callable[..., Any],
     inputs: flow.Inputs,
@@ -198,6 +299,7 @@ def setup(
     machine = boot.machine
     failures: list[str] = []
     _prepare(machine, layout, init)
+    failures += decoy_flake(machine, init)
     before = machine.succeed(GROUPS).splitlines()
     boot.window.cut(boot.qmp, SETUP)
     start = time.monotonic()
@@ -235,6 +337,12 @@ def setup(
         .removesuffix("/etc")
     ) != init.expected:
         failures.append(f"init built {named}, not the host's {init.expected}")
+    # The two programs lie in their one place and the link names the entry.
+    failures += [
+        f"the volume's layout fails: {row}"
+        for row in LAYOUT_ROWS
+        if machine.execute(f"cd {flow.MNT} && {row}")[0] != 0
+    ]
     failures += [
         f"init did not say {said!r}" for said in TURNED_OFF if said not in output
     ]
@@ -254,6 +362,17 @@ def setup(
         "| sort | head -50"
     )
     log(f"{said} changed on the decoy's root since the setup began: {changed!r}")
+    # In the phase no one judges: init once more on the aged decoy.
+    lines = shlex.quote(answers(HIDDEN_PASSWORD))
+    again = f"printf %s {lines} | {atimes.watched(f'{PROGRAM} init {SOURCE}')}"
+    failures += atimes.scan(
+        machine,
+        flow._detached,
+        {"init": (again, "Done.")},
+        flow.MNT,
+        nixos=False,
+        timeout=INIT_WAIT,
+    )
     machine.execute("(sleep 1; systemctl poweroff) </dev/null >/dev/null 2>&1 &")
     boot.window.wait_for_power_off(boot.qmp, timeout=flow.POWER_OFF)
     reads = boot.window.finish(boot.qmp)
@@ -294,9 +413,15 @@ def session(
             f"printf {flow._settings(inputs.stack)} > {flow.MNT}/etc/nails/kexec.conf",
             "sync",
         )
+        failures += references(machine, init)
+        # The readiness report first, as the guide says: it must say ready.
+        status, report = machine.execute(f"{flow._scoped(f'{PROGRAM} check')} 2>&1")
+        log(f"kexec init: check ended {status}:\n{report}")
+        if status != 0:
+            failures.append(f"check ended {status} on a decoy activate enters from")
         boot.window.cut(boot.qmp, verdict.DECOY_DOWN_PHASE)
         machine.execute(
-            f"(printf 'yes\\n' | {flow._scoped(flow.ACTIVATE)}) "
+            f"(printf 'yes\\n' | {flow._scoped(f'{PROGRAM} activate')}) "
             "</dev/null >/dev/ttyS0 2>&1 &"
         )
         flow._at_hold(boot, verdict.STRICT_PHASE)

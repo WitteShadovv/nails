@@ -19,6 +19,15 @@
 //!   `imjournal`).
 //! - `log-audit`: a process other than the journal and systemd holds an
 //!   audit netlink socket and a file open for writing on a disk.
+//! - `log-accounting`: BSD process accounting is on: the kernel writes a
+//!   dated record of every program that ends, `activate`'s and `cryptsetup`'s
+//!   among them, and no process holds that file. Its fact is an active unit
+//!   that switches it on ([`ACCOUNTING_UNITS`]), or an accounting file
+//!   ([`ACCOUNTING_FILES`]) that grew while a program this check started
+//!   ended. Or `atop` runs as a daemon and holds its raw log open on a disk:
+//!   it writes the running programs with their command lines there, a last
+//!   time as the decoy shuts down. `atopacctd` alone keeps its files in
+//!   `/run`, and refuses only when it holds one open for writing on a disk.
 //! - `watch-mark`: an inotify or fanotify mark on the volume's file system:
 //!   on one of its files, on the file system, or on a mount of it. A file
 //!   manager's window, an indexer, `clamonacc` and EDR agents each hold one,
@@ -36,12 +45,16 @@
 //!   each holds the drive's counters, power-on hours among them, as of a
 //!   time its write dates, so the drive's hours since then measure what no
 //!   decoy record explains.
+//!   A running smartd that names no place still writes where its build has a
+//!   default one (Debian's and Ubuntu's do, for `-A` and `-s`; Fedora's,
+//!   Arch's and NixOS's have none), at the latest when it stops: its
+//!   program's own help text tells ([`smartd_defaults`]).
 //! - `secret-store`: a saved passphrase in a user's keyring: GNOME's
 //!   keyring files hold the attribute name of gvfs's LUKS passwords
 //!   (`gvfs-luks-uuid`, of the schema `org.gnome.GVfs.Luks.Password`) in
 //!   clear, and KWallet's files the MD5 of each folder's name (the folder
 //!   `SolidLuks`). A home's keyring is looked into with `O_NOATIME`,
-//!   never across a mount, and a home on an unmounted automount refuses.
+//!   never across a mount, and a home on an idle automount refuses.
 //!
 //! What these checks do not see: a logger in a network namespace of its
 //! own (the sockets are read from this one's), a daemon that closes its
@@ -51,11 +64,11 @@
 
 use crate::Refusal;
 use nails_fence::sysfs::DevNum;
+use nails_sys::decoy;
 use nails_sys::mountinfo::{self, MountEntry};
 use nails_sys::noatime::with_noatime;
-use nails_sys::tools::{self, TOOL_BUDGET};
+use nails_sys::tools;
 use rustix::fs::{Mode, OFlags, ResolveFlags};
-use rustix::io::Errno;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::ffi::OsStr;
 use std::io::{self, Read};
@@ -91,6 +104,15 @@ pub const VOLATILE: [&str; 17] = [
     "fusectl",
     "binfmt_misc",
 ];
+/// The units that switch process accounting on: Debian's and Ubuntu's, and
+/// Fedora's.
+pub const ACCOUNTING_UNITS: [&str; 2] = ["acct.service", "psacct.service"];
+/// Where those units, and `accton`'s own default, have the kernel write its
+/// accounting records.
+pub const ACCOUNTING_FILES: [&str; 3] =
+    ["/var/log/account/pacct", "/var/account/pacct", "/var/log/pacct"];
+/// The daemons that keep dated lists of programs in files of their own.
+const ATOP: [&str; 2] = ["atop", "atopacctd"];
 /// Where smartd keeps its attribute logs and its saved state.
 pub const SMARTD_DIR: &str = "/var/lib/smartmontools";
 /// The attribute name of gvfs's LUKS passwords in a GNOME keyring file.
@@ -168,6 +190,9 @@ pub struct Process {
     /// Its mount table by id: the file system type and the device, read only
     /// for a process the checks judge.
     pub mounts: BTreeMap<i32, (String, DevNum)>,
+    /// For smartd, the kinds of record its build writes with no option
+    /// ([`smartd_defaults`]).
+    pub defaults: Vec<&'static str>,
 }
 
 /// The sockets that carry logs, by inode.
@@ -302,8 +327,8 @@ fn reads_journal(process: &Process) -> bool {
 fn logger(process: &Process, inputs: &Inputs) -> Option<(&'static str, String)> {
     let held = inputs.paths(process);
     let files = disk_files(process);
-    let who = format!("{} (process {})", process.name, process.pid);
-    let first = files.first().copied();
+    let who = format!("{} (process {})", process.name.escape_debug(), process.pid);
+    let first = files.first().map(|file| file.escape_debug());
     if held.contains(SYSLOG_SOCKET) {
         let text = format!("{who} takes the messages the journal forwards to a syslog daemon");
         return Some(("log-syslog", text));
@@ -372,7 +397,9 @@ pub fn judge_marks(processes: &[Process], target: Target) -> Vec<Refusal> {
         if let Some(mark) = marks.find(on_volume) {
             let text = format!(
                 "{} (process {}) watches the volume's file system (an {} mark)",
-                process.name, process.pid, mark.kind
+                process.name.escape_debug(),
+                process.pid,
+                mark.kind
             );
             refused.push(Refusal::new("watch-mark", with_fix(text, FIX)));
         }
@@ -427,41 +454,149 @@ pub fn saved_state(cmdline: &[String]) -> Option<&str> {
     smartd_option(cmdline, "-s", "--savestates")
 }
 
-/// smartd's record of the drive's counters: a running smartd that names an
-/// attribute log or a saved state prefix, or the files `attrlogs` and
-/// `states` in [`SMARTD_DIR`] unless every running smartd turns that kind
-/// off with `-`.
+/// smartd's kinds of record, by the ending of their files.
+const SMARTD_KINDS: [&str; 2] = ["csv", "state"];
+
+/// The kinds of record a smartd whose program holds `program` writes with no
+/// option: its help text ends the line of each default place with
+/// `MODEL-SERIAL.TYPE.<kind>]`, and has no such line for a kind without one.
+pub fn smartd_defaults(program: &[u8]) -> Vec<&'static str> {
+    let shown = |kind: &&str| holds(program, format!("MODEL-SERIAL.TYPE.{kind}]").as_bytes());
+    SMARTD_KINDS.into_iter().filter(shown).collect()
+}
+
+/// [`smartd_defaults`] of the program file `exe` (`/proc/<pid>/exe`), read
+/// with `O_NOATIME`; every kind when it does not read.
+fn defaults_of(exe: &Path) -> Vec<&'static str> {
+    let read = || -> io::Result<Vec<u8>> {
+        let flags = OFlags::RDONLY | OFlags::CLOEXEC;
+        let fd = with_noatime(|more| rustix::fs::open(exe, flags | more, Mode::empty()))?;
+        let mut bytes = Vec::new();
+        std::fs::File::from(fd).read_to_end(&mut bytes)?;
+        Ok(bytes)
+    };
+    read().map_or_else(|_| SMARTD_KINDS.to_vec(), |bytes| smartd_defaults(&bytes))
+}
+
+/// smartd's record of the drive's counters: a running smartd that names a
+/// place for one or writes one by its build's default, or the files
+/// `attrlogs` and `states` in [`SMARTD_DIR`] unless every running
+/// smartd turns that kind off with `-`.
 pub fn judge_smartd(
     processes: &[Process],
     attrlogs: &[String],
     states: &[String],
 ) -> Option<Refusal> {
+    let smartd: Vec<&Process> = processes.iter().filter(|p| p.name == "smartd").collect();
+    let found = |option: fn(&[String]) -> Option<&str>, kind: &str, files: &[String]| {
+        let named = smartd.iter().find_map(|p| option(&p.cmdline).filter(|v| *v != "-"));
+        let off = !smartd.is_empty() && smartd.iter().all(|p| option(&p.cmdline) == Some("-"));
+        let built_in =
+            smartd.iter().any(|p| option(&p.cmdline).is_none() && p.defaults.contains(&kind));
+        match (named, files.first()) {
+            (Some(prefix), _) => Some(format!("{}*", prefix.escape_debug())),
+            (None, Some(file)) if !off => Some(format!("{SMARTD_DIR}/{}", file.escape_debug())),
+            _ if built_in => Some("in its default place".to_owned()),
+            _ => None,
+        }
+    };
+    let (verb, place) = found(attribute_log, "csv", attrlogs)
+        .map(|place| ("keeps a log of", place))
+        .or_else(|| found(saved_state, "state", states).map(|place| ("saves", place)))?;
     let fix = format!(
         "turn smartd's attribute log and saved state off (its options -A - and -s -) and remove \
          the attrlog and state files in {SMARTD_DIR}, {LATER}"
     );
-    let smartd: Vec<&Process> = processes.iter().filter(|p| p.name == "smartd").collect();
-    let found = |option: fn(&[String]) -> Option<&str>, files: &[String], verb: &str| {
-        let named = smartd.iter().find_map(|p| option(&p.cmdline).filter(|v| *v != "-"));
-        let off = !smartd.is_empty() && smartd.iter().all(|p| option(&p.cmdline) == Some("-"));
-        match (named, files.first()) {
-            (Some(prefix), _) => Some(format!("smartd {verb} the drive's counters ({prefix}*)")),
-            (None, Some(file)) if !off => {
-                Some(format!("smartd {verb} the drive's counters ({SMARTD_DIR}/{file})"))
-            }
-            _ => None,
-        }
-    };
-    let text = found(attribute_log, attrlogs, "keeps a log of")
-        .or_else(|| found(saved_state, states, "saves"))?;
+    let text = format!("smartd {verb} the drive's counters ({place})");
     Some(Refusal::new("smartd-log", with_fix(text, &fix)))
+}
+
+/// Process accounting that is on: a unit of [`ACCOUNTING_UNITS`] in `units`
+/// is active, a file in `grown` took a record while a program ended, or an
+/// atop daemon holds its log open on a disk.
+pub fn judge_accounting(
+    processes: &[Process],
+    units: &[&str],
+    grown: &[PathBuf],
+) -> Option<Refusal> {
+    let atop = || {
+        processes.iter().filter(|p| is_atop(p)).find_map(|p| {
+            let files = disk_files(p);
+            let (name, file) = (p.name.escape_debug(), files.first()?.escape_debug());
+            Some(format!(
+                "{name} (process {}) keeps a dated list of the programs that ran on a disk ({file})",
+                p.pid
+            ))
+        })
+    };
+    let kernel = |by: &str| format!("the kernel records every program that ends ({by})");
+    let text = units
+        .first()
+        .map(|unit| kernel(unit))
+        .or_else(|| grown.first().map(|file| kernel(&file.display().to_string())))
+        .or_else(atop)?;
+    let fix = format!(
+        "turn it off for good (systemctl mask --now, with the one that runs here: acct.service on \
+         Debian and Ubuntu, psacct.service on Fedora, atop.service or atopacct.service for atop; \
+         on NixOS programs.atop.enable = false), then delete what it kept, since those records \
+         date the programs that ran, this one too (the accounting files in /var/log/account or \
+         /var/account, the atop files in /var/log/atop), {LATER}"
+    );
+    Some(Refusal::new("log-accounting", with_fix(text, &fix)))
+}
+
+/// Whether `process` is atop or its accounting daemon, wrapped as NixOS
+/// wraps programs or not.
+fn is_atop(process: &Process) -> bool {
+    let name = process.name.trim_start_matches('.').trim_end_matches("-wrapped");
+    ATOP.contains(&name)
+}
+
+/// The sizes of the accounting files `files` that exist, asked without
+/// mounting an automount.
+fn sizes(files: &[PathBuf]) -> Result<BTreeMap<PathBuf, u64>, Refusal> {
+    use rustix::fs::{AtFlags, StatxFlags};
+    let mut found = BTreeMap::new();
+    for file in files {
+        let want = StatxFlags::SIZE;
+        // Through the entry's quiet copy: a link on the way keeps its time.
+        let stat = nails_sys::decoy::look_kept(file, true, want).unwrap_or_else(|| {
+            rustix::fs::statx(rustix::fs::CWD, file, AtFlags::NO_AUTOMOUNT, want)
+        });
+        match stat {
+            Err(rustix::io::Errno::NOENT | rustix::io::Errno::NOTDIR) => {}
+            stat => {
+                let stat = stat.map_err(io::Error::from).map_err(unreadable(file.display()))?;
+                found.insert(file.clone(), stat.stx_size);
+            }
+        }
+    }
+    Ok(found)
+}
+
+/// The active units of [`ACCOUNTING_UNITS`], and the files of `files` that
+/// grew while `systemctl` was asked for them: the kernel writes a program's
+/// record as it ends, before its end is reported.
+fn accounting(
+    systemctl: Option<&Path>,
+    files: &[PathBuf],
+) -> Result<(Vec<&'static str>, Vec<PathBuf>), Refusal> {
+    let before = sizes(files)?;
+    let on = |unit: &&str| systemctl.is_some_and(|tool| crate::checks::active(tool, unit));
+    let units = ACCOUNTING_UNITS.into_iter().filter(on).collect();
+    let grew = |(file, size): &(PathBuf, u64)| *size > before.get(file).copied().unwrap_or(0);
+    let grown = sizes(files)?.into_iter().filter(grew).map(|(file, _)| file).collect();
+    Ok((units, grown))
 }
 
 /// The refusal of the keyring files `saved`, which hold a saved passphrase.
 pub fn judge_secrets(saved: &[PathBuf]) -> Option<Refusal> {
     let first = saved.first()?;
-    let text =
-        format!("a keyring holds a saved passphrase of an encrypted disk ({})", first.display());
+    let shown = first.to_string_lossy();
+    let text = format!(
+        "a keyring holds a saved passphrase of an encrypted disk ({})",
+        shown.escape_debug()
+    );
     let fix = "remove it in the keyring's manager (Passwords and Keys, or KWallet), and do not \
                let the desktop remember this volume's passphrase, then try again";
     Some(Refusal::new("secret-store", with_fix(text, fix)))
@@ -623,7 +758,8 @@ fn process(
         .map(|w| String::from_utf8_lossy(w).into_owned())
         .collect();
     let Some(fds) = task_fds(&dir)? else { return Ok(None) };
-    let mut process = Process { pid, name, cmdline, fds, mounts: BTreeMap::new() };
+    let defaults = if name == "smartd" { defaults_of(&dir.join("exe")) } else { Vec::new() };
+    let mut process = Process { pid, name, cmdline, fds, mounts: BTreeMap::new(), defaults };
     if wanted(&process) {
         match table(&dir, mountinfo::read_mountinfo_at)? {
             None => return Ok(None),
@@ -651,6 +787,7 @@ pub fn processes(proc: &Path, inputs: &Inputs) -> Result<Vec<Process>, Refusal> 
                 || !inputs.paths(p).is_empty()
                 || inputs.audit(p)
                 || reads_journal(p)
+                || is_atop(p)
         };
         found.extend(process(proc, pid, wanted)?);
     }
@@ -696,9 +833,9 @@ fn names(
 
 /// The files in `dir` ([`SMARTD_DIR`]) whose names `keep` selects.
 fn smartd_files(dir: &Path, keep: impl Fn(&[u8]) -> bool) -> Result<Vec<String>, Refusal> {
-    let root = match rustix::fs::open(dir, OFlags::PATH | OFlags::CLOEXEC, Mode::empty()) {
-        Err(Errno::NOENT) => return Ok(Vec::new()),
-        root => root.map_err(io::Error::from).map_err(unreadable(dir.display()))?,
+    let root = match decoy::open(dir, OFlags::PATH) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        root => root.map_err(unreadable(dir.display()))?,
     };
     let found = names(&root, Path::new("."), keep).map_err(unreadable(dir.display()))?;
     Ok(found.into_iter().map(|n| n.to_string_lossy().into_owned()).collect())
@@ -739,13 +876,38 @@ fn unlooked(home: &Path) -> impl Fn(io::Error) -> Refusal + '_ {
     }
 }
 
-/// The keyring files with a saved passphrase in the home `home`.
-fn saved_in(home: &Path) -> Result<Vec<PathBuf>, Refusal> {
+/// The automount point that a lookup of `path` would mount something on: the
+/// mount of `mounts` it ends in, when that is an automount's.
+fn idle_automount<'a>(mounts: &'a [MountEntry], path: &Path) -> Option<&'a Path> {
+    let covers = path.ancestors().find_map(|at| mountinfo::top_mount_at(mounts, at))?;
+    (covers.fstype == "autofs").then_some(covers.mount_point.as_path())
+}
+
+/// The refusal of a home at the automount `point`, with nothing mounted.
+fn unmounted(home: &Path, point: &Path) -> Refusal {
+    let text = format!(
+        "{} is on the automount {}, where nothing is mounted now, so the keyrings there \
+         cannot be read; open the folder {} once, then try again",
+        home.display(),
+        point.display(),
+        home.display()
+    );
+    Refusal::new("secret-store", text)
+}
+
+/// The keyring files with a saved passphrase in the home `home`, below the
+/// mounts `mounts`. A home on an automount is told by the mount table alone:
+/// a lookup would mount it, and none does in a copy of the mounts.
+fn saved_in(home: &Path, mounts: &[MountEntry]) -> Result<Vec<PathBuf>, Refusal> {
+    if let Some(point) = idle_automount(mounts, home) {
+        return Err(unmounted(home, point));
+    }
     let refuse = unlooked(home);
-    let flags = OFlags::PATH | OFlags::NOFOLLOW | OFlags::CLOEXEC;
-    let fd = match rustix::fs::open(home, flags, Mode::empty()) {
-        Err(Errno::NOENT | Errno::NOTDIR) => return Ok(Vec::new()),
-        fd => fd.map_err(io::Error::from).map_err(&refuse)?,
+    let fd = match decoy::open(home, OFlags::PATH | OFlags::NOFOLLOW) {
+        Err(e) if matches!(e.raw_os_error(), Some(libc::ENOENT | libc::ENOTDIR)) => {
+            return Ok(Vec::new());
+        }
+        fd => fd.map_err(&refuse)?,
     };
     let kind = rustix::fs::fstat(&fd).map_err(io::Error::from).map_err(&refuse)?;
     match rustix::fs::FileType::from_raw_mode(kind.st_mode) {
@@ -757,12 +919,7 @@ fn saved_in(home: &Path) -> Result<Vec<PathBuf>, Refusal> {
     }
     let fs = rustix::fs::fstatfs(&fd).map_err(io::Error::from).map_err(&refuse)?;
     if fs.f_type == AUTOFS {
-        let text = format!(
-            "{} is an automount that is not mounted, so its keyrings cannot be read without \
-             mounting it; log in as its user once before, then try again",
-            home.display()
-        );
-        return Err(Refusal::new("secret-store", text));
+        return Err(unmounted(home, home));
     }
     let mut found = Vec::new();
     for (dir, ending, needle) in KEYRINGS {
@@ -773,7 +930,8 @@ fn saved_in(home: &Path) -> Result<Vec<PathBuf>, Refusal> {
         };
         for file in files {
             let path = Path::new(dir).join(&file);
-            let file = beneath(&fd, &path, OFlags::RDONLY).map_err(&refuse)?;
+            // Never a wait for a writer: any user can put a FIFO there.
+            let file = beneath(&fd, &path, OFlags::RDONLY | OFlags::NONBLOCK).map_err(&refuse)?;
             let stat = rustix::fs::fstat(&file).map_err(io::Error::from).map_err(&refuse)?;
             if rustix::fs::FileType::from_raw_mode(stat.st_mode)
                 != rustix::fs::FileType::RegularFile
@@ -805,21 +963,21 @@ pub fn saved_passphrases(passwd: &str) -> Result<Vec<PathBuf>, Refusal> {
         .filter_map(|line| line.split(':').nth(5))
         .filter(|home| home.starts_with('/') && *home != "/")
         .collect();
+    let mounts = mountinfo::read_mountinfo().map_err(unreadable(mountinfo::SELF_MOUNTINFO))?;
     let mut found = Vec::new();
     for home in homes {
-        found.extend(saved_in(Path::new(home))?);
+        found.extend(saved_in(Path::new(home), &mounts)?);
     }
     Ok(found)
 }
 
-/// fapolicyd's `UnitFileState`, asked of `systemctl`.
+/// The state of fapolicyd's unit file, `None` when it is not known.
 fn fapolicyd_state(systemctl: Option<&Path>) -> Option<String> {
-    let args = ["show", "--property=UnitFileState", "--value", "fapolicyd.service"];
-    tools::run_output(systemctl?, &args, TOOL_BUDGET)
+    crate::checks::file_state(systemctl?, "fapolicyd.service")
 }
 
-/// Where the checks read the system: `/proc`, `/etc/passwd` and
-/// [`SMARTD_DIR`], with the `systemctl` to ask.
+/// Where the checks read the system: `/proc`, `/etc/passwd`, [`SMARTD_DIR`]
+/// and [`ACCOUNTING_FILES`], with the `systemctl` to ask.
 #[derive(Debug, Clone)]
 pub struct Places {
     /// The proc file system.
@@ -828,6 +986,8 @@ pub struct Places {
     pub passwd: PathBuf,
     /// smartd's directory.
     pub smartd: PathBuf,
+    /// The kernel's accounting files.
+    pub accounting: Vec<PathBuf>,
     /// systemctl, when found.
     pub systemctl: Option<PathBuf>,
 }
@@ -839,6 +999,7 @@ impl Places {
             proc: PathBuf::from("/proc"),
             passwd: PathBuf::from("/etc/passwd"),
             smartd: PathBuf::from(SMARTD_DIR),
+            accounting: ACCOUNTING_FILES.map(PathBuf::from).into(),
             systemctl: tools::find(None, "systemctl"),
         }
     }
@@ -869,7 +1030,7 @@ pub fn marks(target: Target) -> Result<Vec<Refusal>, Refusal> {
 /// Every refusal of this module for the volume `target`, read under
 /// `places`.
 pub fn check_at(places: &Places, target: Target) -> Result<Vec<Refusal>, Refusal> {
-    let read = |path: &Path| std::fs::read_to_string(path).map_err(unreadable(path.display()));
+    let read = |path: &Path| decoy::read_text(path).map_err(unreadable(path.display()));
     let net = places.proc.join("self/net");
     let inputs = inputs(&read(&net.join("unix"))?, &read(&net.join("netlink"))?);
     let processes = processes(&places.proc, &inputs)?;
@@ -877,6 +1038,8 @@ pub fn check_at(places: &Places, target: Target) -> Result<Vec<Refusal>, Refusal
     refused.extend(judge_marks(&processes, target));
     let state = fapolicyd_state(places.systemctl.as_deref());
     refused.extend(judge_fapolicyd(&processes, state.as_deref()));
+    let (units, grown) = accounting(places.systemctl.as_deref(), &places.accounting)?;
+    refused.extend(judge_accounting(&processes, &units, &grown));
     let (logs, saved) = (attrlogs(&places.smartd)?, states(&places.smartd)?);
     refused.extend(judge_smartd(&processes, &logs, &saved));
     refused.extend(judge_secrets(&saved_passphrases(&read(&places.passwd)?)?));

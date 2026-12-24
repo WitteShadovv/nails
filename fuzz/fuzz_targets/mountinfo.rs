@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2025-2026 WitteShadovv
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! `/proc/self/mountinfo`, read by the one parser in nails-teardown, and the
+//! `/proc/self/mountinfo`, read by the one parser in nails-sys, and the
 //! overlay options in it. Any mount on the system, made by anyone, puts its
 //! paths and options into this text.
 //!
@@ -19,7 +19,7 @@
 
 use libfuzzer_sys::fuzz_target;
 use nails_fuzz::kernel;
-use nails_teardown::mountinfo::{
+use nails_sys::mountinfo::{
     MountEntry, OverlayOpts, escape_overlay_path, parse_mountinfo, parse_overlay_opts,
     root_is_hidden_overlay, top_mount_at,
 };

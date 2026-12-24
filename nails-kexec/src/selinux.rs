@@ -133,10 +133,11 @@ pub fn spec_path(policy: &str) -> PathBuf {
     Path::new("etc/selinux").join(policy).join("contexts/files/file_contexts")
 }
 
-/// The arguments of `setfiles` that label the copy at `root` with `spec`.
-pub fn setfiles_args(root: &Path, spec: &Path) -> Vec<OsString> {
+/// The arguments of `setfiles` that label `what`, the copy at `root` or an
+/// entry in it, with `spec`.
+pub fn setfiles_args(root: &Path, spec: &Path, what: &Path) -> Vec<OsString> {
     let mut args: Vec<OsString> = vec!["-F".into(), "-r".into()];
-    args.extend([root.into(), spec.into(), root.into()]);
+    args.extend([root.into(), spec.into(), what.into()]);
     args
 }
 
@@ -276,18 +277,28 @@ fn same_domain_with(
 /// says, with this system's `setfiles`; nothing when the copy has no
 /// SELinux or turns it off.
 pub fn relabel(root: &Path) -> Result<(), Refusal> {
-    relabel_with(root, || nails_sys::tools::find(None, "setfiles"))
+    relabel_with(root, root, || nails_sys::tools::find(None, "setfiles"))
 }
 
-/// [`relabel`] with the `setfiles` that `find` names, looked for only when
+/// [`relabel`] for the one entry `name` at the top of the copy, made after
+/// the copy was labelled. A link is labelled itself, not what it leads to.
+pub fn relabel_one(root: &Path, name: &str) -> Result<(), Refusal> {
+    relabel_with(root, &root.join(name), || nails_sys::tools::find(None, "setfiles"))
+}
+
+/// [`relabel`] of `what` in the copy with the `setfiles` that `find` names, looked for only when
 /// the copy needs labels. It runs without access times, as the copy's `tar`
 /// does, and anything but its success refuses.
-fn relabel_with(root: &Path, find: impl FnOnce() -> Option<PathBuf>) -> Result<(), Refusal> {
+fn relabel_with(
+    root: &Path,
+    what: &Path,
+    find: impl FnOnce() -> Option<PathBuf>,
+) -> Result<(), Refusal> {
     let Some(spec) = relabel_spec(root)? else { return Ok(()) };
     let setfiles = find()
         .ok_or_else(|| refused("the copy uses SELinux and this system has no setfiles".into()))?;
     let mut command = std::process::Command::new(&setfiles);
-    command.args(setfiles_args(root, &spec)).stdin(std::process::Stdio::null());
+    command.args(setfiles_args(root, &spec, what)).stdin(std::process::Stdio::null()).env_clear();
     nails_sys::noatime::spawn_without_access_times(&mut command);
     let status =
         command.status().map_err(|e| refused(format!("cannot run {}: {e}", setfiles.display())))?;

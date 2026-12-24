@@ -9,8 +9,7 @@
 //! and the pre-flight check framework.
 //!
 //! It knows nothing about a platform backend, the whole-root session or
-//! verification; those live in `nails-platform`, `nails-session` and
-//! `nails-forensics`, and `nails-core` ties them together. The dependency
+//! verification; those live in `nails-platform` and `nails-forensics`, and `nails-core` ties them together. The dependency
 //! direction is pinned by `nails-core/tests/crate_graph.rs`.
 
 // Unsafe code is denied workspace-wide (see the root Cargo.toml). Test code
@@ -98,10 +97,13 @@ pub mod systemd_lines;
 // The names of the hidden session's own units.
 pub mod session_units;
 
+// What a session of a release before 0.4 leaves in `/run`.
+pub mod old_session;
+
 // The stack of block devices under a filesystem, read from sysfs.
 pub mod blockdev;
 
-// What a system's package database (dpkg, pacman, rpm) says is installed.
+// apt's configuration files.
 pub mod packages;
 
 // Test-runtime guards for host interaction. Public for the other NAILS crates

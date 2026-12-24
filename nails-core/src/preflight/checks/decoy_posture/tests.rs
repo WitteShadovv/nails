@@ -47,7 +47,7 @@ fn clean_decoy_on_a_disk_root_passes() {
 }
 
 #[test]
-fn sudo_io_logging_warns() {
+fn a_sudo_log_file_warns() {
     let fs = MockFilesystem::new();
     fs.mock_add_file(
         "/etc/systemd/journald.conf",
@@ -56,12 +56,11 @@ fn sudo_io_logging_warns() {
     fs.mock_add_file(MOUNTINFO, &root_mountinfo("ext4", "rw,noatime"));
     fs.mock_add_file(
         "/etc/sudoers",
-        "Defaults env_reset\nDefaults log_output\nDefaults logfile=/var/log/sudo.log\n",
+        "Defaults env_reset\nDefaults logfile=/var/log/sudo.log\n",
     );
 
     let result = DecoyPersistenceCheck::new(false, true).run(&fs).unwrap();
-    assert!(result.is_warn(), "sudo I/O logging must warn: {result:?}");
-    assert!(result.message().contains("sudo I/O logging"), "{result:?}");
+    assert!(result.is_warn(), "a sudo log file must warn: {result:?}");
     assert!(result.message().contains("/var/log/sudo.log"), "{result:?}");
 }
 
@@ -802,10 +801,7 @@ fn armed_kdump_without_the_override_is_refused() {
     assert!(message.contains("encryption key"), "{message}");
     let remediation = result.remediation().expect("a refusal names its fix");
     assert!(remediation.starts_with("Disarm kdump"), "{remediation}");
-    assert!(
-        remediation.contains("--allow-persistent-decoy"),
-        "{remediation}"
-    );
+    assert!(!remediation.contains("--allow"), "{remediation}");
     // Only the kdump fix is offered: the logs are already amnesic.
     assert!(!remediation.contains("journald"), "{remediation}");
 }
@@ -821,7 +817,10 @@ fn armed_kdump_with_the_override_proceeds_with_a_warning() {
         "the override turns it into a warning: {result:?}"
     );
     let message = result.message();
-    assert!(message.contains("--allow-persistent-decoy"), "{message}");
+    assert!(
+        message.contains("persistent decoy posture allowed"),
+        "{message}"
+    );
     assert!(message.contains("kdump is armed"), "{message}");
     assert!(
         message.contains("dump of its memory in /var/crash"),

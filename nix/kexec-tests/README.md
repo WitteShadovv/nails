@@ -1,10 +1,10 @@
 # The kexec harness
 
-VM tests of the kexec entry under development, apart from the soft-reboot
-suites in `nix/e2e-tests` and `nix/distro-tests`. Nothing here changes a test
-of those suites: the host-side package imports the block-write oracle's core
-from `nix/e2e-tests/py` and never edits it. This is test infrastructure for
-unreleased code and states no property of a release.
+VM tests of the entry: `nails init`, `nails activate`, the write fence and every way a
+session ends. The distributions other than NixOS are tested by
+[`ci/kexec_distro.py`](../../ci/kexec_distro.py). The host-side package imports the
+block-write oracle's core from `nix/e2e-tests/py`. `nails-kexec` in the text below is the
+`nails` program under the name the cells install it as.
 
 ## Pieces
 
@@ -187,7 +187,7 @@ and the expiry cell (below) runs three boots:
 The entry's window has three phases: `decoy-up` (the decoy's boot and the
 test's setup, never judged), `decoy-down` (rule 3 below, outside the hidden
 data area) and `strict` (the rules below, over the flow disk and the
-firmware's variable store). The flow cells run no access-time scan yet, so
+firmware's variable store). The runs with a session scan no access times (the power-off cell does, below), so
 rule 3's access-time part does not apply to them, and their hidden system
 runs no attack table (the fence lane's cells run it on the same nails-init). The handover cell (`kexec-flow-h1`) runs the same
 with TCP connects to the decoy's e1000e during the kexec and QEMU's trace of
@@ -241,7 +241,7 @@ extended with `hidden-module.nix`. In the decoy's own boot the test makes an
 empty ext4 on the volume, puts the programs on it and names the cache as the
 only substituter in the volume's Nix settings directory
 (`etc/nails/init-state/conf`), so the guest builds nothing and needs no
-network. It then cuts the window to `setup` and runs `init /etc/nixos#host`,
+network. It then cuts the window to `setup` and runs `init <volume>/nixos#host`,
 which must end `done` with the host's system, then to `idle` for as long as
 `init` took. What `setup` wrote outside the data area, by file and metadata
 class, must be no more than `idle` wrote. A second boot from those drives runs
@@ -262,7 +262,7 @@ entry went on to the restart), when QEMU ends other than with
 `guest-shutdown`, on an unmap, and when the token, which only the volume's
 plaintext holds, is on a drive (`verdict.judge_power_off`). What the decoy
 wrote before its own power-off is not judged: it is the decoy's emergency end,
-and the preview claims nothing about it.
+and NAILS claims nothing about it.
 
 - **`activate` killed after the load.** A watch in a unit the shutdown does
   not stop waits for the guard, reads the guard's parent (`activate`) from
@@ -301,6 +301,27 @@ and the preview claims nothing about it.
   the note that names taint W and reach the question. It then writes 128 (D,
   an oops) and answers `yes`: `activate` must refuse `crash-collector` and
   name systemd-pstore, load no kernel and leave the volume mounted.
+- **Access times.** The test sets the access time of every file, directory
+  and link of the decoy's root, mounted `relatime`, three days back, so that
+  any read would change one, and lists them all before and after `check` and
+  an `activate` answered `no` (`py/nails_kexec/atimes.py`). The row fails on
+  every path either of them changed. The test's own tools run in a mount
+  namespace with no access times, what a control command changes is taken
+  off, and a path counts only when each of three runs changed it, so another
+  program's read does not. It plants the settings files the entry reads on
+  other distributions, a user's keyring, a crypttab, an LVM archive, udisks2's
+  state and an `/etc/nixos` with links in it, one of them into the store, and fails when the control hides
+  one of them or does not show a read the test makes itself.
+- **Access times of a session.** The same aged decoy unmounts and closes the
+  volume, as an owner who uses an encrypted drive without NAILS does, and
+  powers off as usual, and in another boot from the same drive enters with `yes` and powers off from
+  the session. The host then reads each access time from the drive's inode
+  tables. The row fails on a path that every entry changed and the ordinary
+  power-off did not, and when the ordinary one hides a tool the entry calls.
+  This is the only row of the cell that enters a session.
+  `kexec-init-n1` compares the times around a second `init` in the phase it
+  does not judge, and `kexec-clone-d13` (ext4)
+  and `kexec-clone-f44` (btrfs) around `init --clone` and after their session.
 - **A crash after the mute.** Two boots with `-action reboot=shutdown`, so
   that the panic's restart pauses QEMU instead of booting the firmware into
   the judged phase. Each loads efi_pstore, the firmware's crash store, and
@@ -314,13 +335,11 @@ and the preview claims nothing about it.
 The expiry cell (`kexec-flow-x1`, marked `expiry` in `cells.json`,
 `py/nails_kexec/expiry.py`) has no control run, no login and no cold boot
 either. It boots the decoy once per row, opens and mounts the volume, writes
-its settings file and a canary token into it, lays a copy of `/proc/cmdline`
-with `console=ttyS0` appended over it, starts a watch in a unit the shutdown
+its settings file and a canary token into it, starts a watch in a unit the shutdown
 does not stop, cuts the window to `decoy-down` and runs `activate` in a scope.
-The decoy's last console word is the test instrumentation's `console=tty0`, a
-virtual terminal with no display here, and `activate` carries the decoy's
-console words to the kernel it loads: without the appended word nails-init's
-stop line would not reach the serial port. The watch waits for the guard, reads its control group (`activate`'s
+`activate` carries no serial console, so nails-init's stop line goes to the
+hidden kernel's screen: the host reads it from the guest's memory once QEMU
+pauses at the power-off (`py/nails_kexec/screen.py`). The watch waits for the guard, reads its control group (`activate`'s
 scope), reads `kexec_loaded` in a tight loop until it reads 1 and writes 1 to
 that group's `cgroup.kill`, so that `activate` and the guard die together, as
 a kill of their control group by systemd-oomd or `systemctl kill` takes them.

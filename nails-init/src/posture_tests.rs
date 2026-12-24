@@ -93,7 +93,7 @@ fn golden() -> BTreeMap<String, String> {
     files.insert(
         format!("{control}/nails-endings.service"),
         "[Unit]\nDescription=Quick endings\nDefaultDependencies=no\nFailureAction=poweroff-force\n\
-         SuccessAction=poweroff-force\n[Service]\nExecStart=/usr/local/sbin/nails-kexec listen\n\
+         SuccessAction=poweroff-force\n[Service]\nExecStart=/usr/local/sbin/nails listen\n\
          Restart=no\nStandardOutput=null\nStandardError=journal\n"
             .to_string(),
     );
@@ -127,7 +127,8 @@ fn golden() -> BTreeMap<String, String> {
         "udev/rules.d/90-nails-refence.rules".to_string(),
         "SUBSYSTEM==\"block\", ENV{DEVTYPE}==\"disk|partition\", \
          KERNEL!=\"loop*|ram*|zram*|dm-*|md*|sr*|nbd*|zd*\", TAG+=\"systemd\", \
-         ENV{SYSTEMD_WANTS}+=\"nails-refence@%k.service\"\n"
+         ENV{SYSTEMD_WANTS}+=\"nails-refence@%k.service\"\n\
+         ACTION==\"add\", SUBSYSTEM==\"scsi_disk\", SUBSYSTEMS==\"usb\", ATTR{manage_shutdown}=\"1\"\n"
             .to_string(),
     );
     files.insert(
@@ -135,9 +136,9 @@ fn golden() -> BTreeMap<String, String> {
         "[Unit]\nDefaultDependencies=no\nStopPropagatedFrom=dev-%i.device\n\
          ReloadPropagatedFrom=dev-%i.device\nFailureAction=poweroff-force\n\
          [Service]\nType=oneshot\nRemainAfterExit=yes\n\
-         ExecReload=-/usr/local/sbin/nails-kexec refence\n\
-         ExecStop=/usr/local/sbin/nails-kexec refence\n\
-         ExecStopPost=/usr/local/sbin/nails-kexec refence\n"
+         ExecReload=-/usr/local/sbin/nails refence\n\
+         ExecStop=/usr/local/sbin/nails refence\n\
+         ExecStopPost=/usr/local/sbin/nails refence\n"
             .to_string(),
     );
     files
@@ -315,7 +316,7 @@ fn the_endings_unit_is_the_modules() {
     let module = include_str!("../../nails-kexec/src/hidden-module.nix");
     let text = ENDINGS_UNIT.1;
     for (key, value) in [
-        ("ExecStart", "/usr/local/sbin/nails-kexec listen"),
+        ("ExecStart", "/usr/local/sbin/nails listen"),
         ("FailureAction", "poweroff-force"),
         ("SuccessAction", "poweroff-force"),
         ("Restart", "no"),

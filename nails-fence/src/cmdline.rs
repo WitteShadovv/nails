@@ -19,13 +19,20 @@
 //! of rebooting into the decoy, and on an oops instead of running on
 //! damaged. It turns DMA translation on where the machine has an IOMMU
 //! (Intel's by its word; AMD's is on unless told otherwise), with no
-//! passthrough default domain (on AMD a PASID-capable device, a Radeon
-//! iGPU for one, still gets one without `amd_iommu=force_isolation`, which
-//! these words do not hold, and from Linux 7.4 on AMD graphics get one
-//! whatever the words are) and with every unmapping flushed from the IOMMU at
-//! once, so that a device still writing through a buffer of the decoy's,
-//! or one freed since, faults instead of writing the session's memory; a
-//! machine without an IOMMU has no such guard. And it keeps from loading the NVIDIA
+//! passthrough default domain and with every unmapping flushed from the
+//! IOMMU at once, so that a device still writing through a buffer of the
+//! decoy's, or one freed since, faults instead of writing the session's
+//! memory; a machine without an IOMMU has no such guard. On AMD a
+//! PASID-capable device, a Radeon iGPU for one, would still get a
+//! passthrough domain up to Linux 7.3: `amd_iommu=force_isolation` is what
+//! keeps it translated there. The word is one flag that only the AMD IOMMU
+//! driver reads, so a machine with Intel's IOMMU or with none runs as
+//! without it. It costs a device its PASID: AMD's NPU driver (amdxdna)
+//! needs one and does not work in the session; amdgpu asks the IOMMU for
+//! none. From Linux 7.4 on the word no longer covers AMD graphics, which
+//! get a passthrough domain whatever the words are; no word changes that,
+//! so a hidden kernel that new has no such guard for them. And it keeps
+//! from loading the NVIDIA
 //! drivers, the firmware-attributes class (so no driver that writes
 //! firmware settings through it can load), Google's SMI firmware variables
 //! and the two pvpanic drivers, through which a QEMU guest tells its host
@@ -72,9 +79,9 @@ use std::io;
 pub const HIDDEN: &str = "efi=noruntime erst_disable init_on_free=1 \
     sysctl.kernel.kexec_load_disabled=1 nohibernate raid=noautodetect luks=no fstab=no \
     systemd.gpt_auto=0 systemd.restore_state=0 pstore.backend=none ipmi_msghandler.panic_op=none \
-    panic=0 oops=panic intel_iommu=on iommu.passthrough=0 iommu.strict=1 pci_stub.ids=10de:ffffffff \
-    module_blacklist=nvidia,nvidia_drm,nvidia_modeset,nvidia_uvm,nouveau,nova_core,nova_drm,\
-    pvpanic_mmio,pvpanic_pci,firmware_attributes_class,gsmi";
+    panic=0 oops=panic intel_iommu=on amd_iommu=force_isolation iommu.passthrough=0 iommu.strict=1 \
+    pci_stub.ids=10de:ffffffff module_blacklist=nvidia,nvidia_drm,nvidia_modeset,nvidia_uvm,\
+    nouveau,nova_core,nova_drm,pvpanic_mmio,pvpanic_pci,firmware_attributes_class,gsmi";
 
 /// The word that gives every NVIDIA function to `pci-stub` (a word of
 /// [`HIDDEN`]).
@@ -139,9 +146,14 @@ fn carried(word: &str) -> Option<(String, &str)> {
     ok.then_some((name, value))
 }
 
-/// Whether the hidden command line carries the decoy's `word`.
+/// Whether the entry carries the decoy's `word` into the hidden command line:
+/// a storage driver's parameter, or an output word but a serial console's
+/// (`console=ttyS0,115200n8`), a line another machine can record. nails-init
+/// takes such a word ([`check`]), and nothing the entry composes holds one:
+/// only the harness, which writes a kernel's command line itself, uses it.
 pub fn is_carried(word: &str) -> bool {
-    carried(word).is_some()
+    let serial = word.split_once("=tty").is_some_and(|(_, t)| t.starts_with(char::is_alphabetic));
+    carried(word).is_some() || (is_output(word) && !serial)
 }
 
 /// The load parameters of the module `module` from the carried words of
@@ -163,10 +175,9 @@ pub fn params(cmdline: &str, module: &str) -> String {
 /// [`locks_down`] says so, then the decoy's output and carried words in their order,
 /// and no other word.
 pub fn compose(decoy: &str, storage: &str, init: &str) -> String {
-    let output = decoy.split_ascii_whitespace().filter(|word| is_output(word) || is_carried(word));
-    let constant = format!("{HIDDEN}{storage}");
-    let lockdown = locks_down(init).then_some(LOCKDOWN);
-    std::iter::once(constant.as_str()).chain(lockdown).chain(output).collect::<Vec<_>>().join(" ")
+    let output = decoy.split_ascii_whitespace().filter(|word| is_carried(word));
+    let words = locks_down(init).then_some(LOCKDOWN).into_iter().chain(output);
+    words.fold(format!("{HIDDEN}{storage}"), |line, word| line + " " + word)
 }
 
 /// Refuse a command line (as `/proc/cmdline` holds it) that is not the

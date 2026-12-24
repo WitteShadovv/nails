@@ -24,17 +24,30 @@ pub fn is_entry_line(rest: &[OsString]) -> bool {
 }
 
 /// Run the line `rest` of the program started as `arg0`. A line that is no
-/// verb of the entry gets the usage and exit status 2.
-pub fn run(arg0: &OsString, rest: &[OsString]) -> ExitCode {
+/// verb of the entry gets the usage and exit status 2. `core_dumps` is why
+/// core dumps could not be turned off, where they could not
+/// ([`dump_refusal`]).
+pub fn run(arg0: &OsString, rest: &[OsString], core_dumps: Option<std::io::Error>) -> ExitCode {
     let Some(verb) = cli::parse(rest) else {
         say(cli::USAGE);
         return ExitCode::from(2);
     };
+    if let Some(refusal) = core_dumps.and_then(|error| dump_refusal(&verb, &error)) {
+        say(&refusal.to_string());
+        return ExitCode::FAILURE;
+    }
     let done = match verb {
         Verb::Activate { kernel } => return activate(arg0, rest, kernel.as_deref()),
         Verb::Cancel => root().and_then(|()| {
             let loaded = || load::loaded(Path::new(load::KEXEC_LOADED));
-            power::cancel(&Real, loaded, load::unload)
+            // `emergency` never asks. This does: it is no ending of a session.
+            let confirm = || {
+                let terminal = std::io::IsTerminal::is_terminal(&std::io::stdin());
+                power::confirm_cancel(terminal, say, activate::answer)
+            };
+            power::cancel(&Real, loaded, confirm, load::unload)?;
+            say("No kernel was loaded: nothing changed, and this computer stays on.");
+            Ok(())
         }),
         Verb::Check => return check(arg0),
         Verb::Deactivate => power::deactivate(),
@@ -69,7 +82,15 @@ pub fn run(arg0: &OsString, rest: &[OsString]) -> ExitCode {
             Ok(())
         }),
         Verb::Media => root().and_then(|()| {
-            crate::media::media(&Places::running()?)?.iter().for_each(|line| say(line));
+            // The lines go to standard error: a person's where that is a
+            // terminal, else the ones a program reads.
+            let places = Places::running()?;
+            let lines = if std::io::IsTerminal::is_terminal(&std::io::stderr()) {
+                media::for_a_person(&media::listed(&places)?)
+            } else {
+                media::media(&places)?
+            };
+            lines.iter().for_each(|line| say(line));
             Ok(())
         }),
         Verb::Unfence { identity } => root().and_then(|()| {
@@ -81,13 +102,13 @@ pub fn run(arg0: &OsString, rest: &[OsString]) -> ExitCode {
         Verb::Refence => root()
             .and_then(|()| Places::running())
             .and_then(|places| media::refence_or_off(&places, &media::Real, &Real)),
-        Verb::Init { source } => root().and_then(|()| {
+        Verb::Init { source } => unrecorded_root().and_then(|_quiet| {
             let origin = std::fs::canonicalize(memfd::SELF_EXE).map_err(|e| {
                 Refusal::new("copy", format!("cannot read this program's file: {e}"))
             })?;
             crate::init_nixos::init(&origin, &source)
         }),
-        Verb::Clone { with } => root().and_then(|()| {
+        Verb::Clone { with } => unrecorded_root().and_then(|_quiet| {
             let origin = std::fs::canonicalize(memfd::SELF_EXE).map_err(|e| {
                 Refusal::new("copy", format!("cannot read this program's file: {e}"))
             })?;
@@ -97,9 +118,33 @@ pub fn run(arg0: &OsString, rest: &[OsString]) -> ExitCode {
     match done {
         Ok(()) => ExitCode::SUCCESS,
         Err(refusal) => {
-            say(&refusal.to_string());
+            crate::readiness::say_refused(&refusal);
             ExitCode::FAILURE
         }
+    }
+}
+
+/// The refusal of `verb` where core dumps stay on for `error`: a crash could
+/// write this program's memory to a disk. The verbs that end a session or
+/// guard it go on, since stopping them would be worse.
+fn dump_refusal(verb: &Verb, error: &std::io::Error) -> Option<Refusal> {
+    match verb {
+        Verb::Cancel
+        | Verb::Deactivate
+        | Verb::Emergency
+        | Verb::Listen
+        | Verb::Guard
+        | Verb::Refence => None,
+        Verb::Activate { .. }
+        | Verb::Check
+        | Verb::Status
+        | Verb::Media
+        | Verb::Unfence { .. }
+        | Verb::Init { .. }
+        | Verb::Clone { .. } => Some(Refusal::new(
+            "core-dump",
+            format!("cannot turn core dumps off for this program: {error}"),
+        )),
     }
 }
 
@@ -119,6 +164,19 @@ fn root() -> Result<(), Refusal> {
     Ok(())
 }
 
+/// [`root`], and refuse where something records this terminal
+/// ([`crate::recorded`]): the first question of every verb that says what it
+/// does on the decoy. sudo's settings are files of the decoy, so the guard
+/// under which no read changes an access time ([`activate::quiet`]) is taken
+/// before they are read, and handed on for the verb's own reads.
+fn unrecorded_root() -> Result<nails_sys::decoy::Quiet, Refusal> {
+    crate::recorded::by_a_program()?;
+    root()?;
+    let quiet = activate::quiet()?;
+    crate::recorded::by_settings()?;
+    Ok(quiet)
+}
+
 /// `activate`: run again from a copy in RAM, then enter from there.
 fn activate(arg0: &OsString, rest: &[OsString], kernel: Option<&str>) -> ExitCode {
     let ended = match memfd::running_from_memfd() {
@@ -134,7 +192,7 @@ fn activate(arg0: &OsString, rest: &[OsString], kernel: Option<&str>) -> ExitCod
     match ended {
         Ended::Handed => ExitCode::SUCCESS,
         Ended::Refused(refusal) => {
-            say(&refusal.to_string());
+            crate::readiness::say_refused(&refusal);
             ExitCode::FAILURE
         }
         Ended::PowerOff(refusal) => {
@@ -145,9 +203,9 @@ fn activate(arg0: &OsString, rest: &[OsString], kernel: Option<&str>) -> ExitCod
     }
 }
 
-/// Before the copy: root, the volume, the location check, the copy.
+/// Before the copy: root and no record of the terminal, the volume, the location check, the copy.
 fn before_copy(arg0: &OsString, rest: &[OsString]) -> Ended {
-    let checked = root().and_then(|()| {
+    let checked = unrecorded_root().and_then(|_quiet| {
         let origin: PathBuf = std::fs::canonicalize(memfd::SELF_EXE)
             .map_err(|e| Refusal::new("copy", format!("cannot read this program's file: {e}")))?;
         let volume = volume::of_program(&origin)?;
@@ -166,12 +224,13 @@ fn before_copy(arg0: &OsString, rest: &[OsString]) -> Ended {
 /// `check`: the readiness report on standard output, and success only when
 /// `activate` would go on.
 fn check(arg0: &OsString) -> ExitCode {
-    let origin = root().and_then(|()| {
+    let origin = unrecorded_root().and_then(|quiet| {
         std::fs::canonicalize(memfd::SELF_EXE)
+            .map(|origin| (origin, quiet))
             .map_err(|e| Refusal::new("copy", format!("cannot read this program's file: {e}")))
     });
     let report = match origin {
-        Ok(origin) => crate::readiness::run(&origin, arg0),
+        Ok((origin, _quiet)) => crate::readiness::run(&origin, arg0),
         Err(refusal) => {
             let mut report = crate::readiness::Report::default();
             report.refused(&refusal);

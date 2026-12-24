@@ -269,14 +269,12 @@ impl<F: Filesystem> Verifier<F> {
                         "state",
                         format!("The state file records a degraded session: {reason}"),
                     )
-                    .with_fix_guidance({
-                        use nails_base::next_step::{NextStep, sudo_line};
-                        format!(
-                            "Run `{}`, then `{} --deep`",
-                            sudo_line(NextStep::Recover),
-                            sudo_line(NextStep::Verify)
-                        )
-                    }),
+                    .with_fix_guidance(format!(
+                        "The record is of the soft-reboot engine, which is gone: \
+                         docs/migration.md says how to move the volume. Check the decoy \
+                         with `{} --deep`",
+                        nails_base::next_step::sudo_line(nails_base::next_step::NextStep::Verify)
+                    )),
                 );
             }
             crate::SystemState::Inactive => {}

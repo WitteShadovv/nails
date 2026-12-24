@@ -8,13 +8,16 @@
 # packaged one). Without it the library is built with a stand-in
 # (stub/stub-init.c) that powers off at once; the smoke test always boots the
 # stand-in, since it tests the harness and not nails-init. `kexec` is the
-# nails-kexec package the hidden images carry beside it, which the flow cells
+# nails package the hidden images carry beside it, which the flow cells
 # run from the volume; without it there are no flow cells.
 {
   pkgs,
   nixpkgs,
   init ? null,
   kexec ? null,
+  # The release archive (`archive`, a path) and the name of the directory it
+  # holds (`name`): the init cells set their volume up from it.
+  release ? null,
 }:
 let
   inherit (pkgs) lib;
@@ -82,22 +85,23 @@ let
         decoy = flowDecoy;
       }
       # The init cells: the real `init`, then a session of what it installed.
-      // lib.mapAttrs (
-        name: flow:
-        import ./init-nixos.nix {
-          inherit
-            pkgs
-            nixpkgs
-            layout
-            name
-            flow
-            python
-            kexec
-            hidden
-            ;
-          init = initPackage;
-        }
-      ) (lib.filterAttrs (_: flow: flow.init or false) (lane.flows or { }))
+      // lib.optionalAttrs (release != null) (
+        lib.mapAttrs (
+          name: flow:
+          import ./init-nixos.nix {
+            inherit
+              pkgs
+              nixpkgs
+              layout
+              name
+              flow
+              python
+              release
+              hidden
+              ;
+          }
+        ) (lib.filterAttrs (_: flow: flow.init or false) (lane.flows or { }))
+      )
     );
 
   # The oracle core, built from nix/e2e-tests/py as that suite builds it, and

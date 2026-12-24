@@ -9,11 +9,15 @@ info:
 success: true
 exit_code: 0
 ----- stdout -----
-Power off at once
+Power off at once: unsaved work is lost
 
 Usage: nails emergency [OPTIONS]
 
 Options:
+  -h, --help
+          Print help (see a summary with '-h')
+
+Options of verify, config and completions:
   -c, --config <PATH>
           Path to the configuration file (overrides binary-relative discovery)
 
@@ -42,10 +46,7 @@ Options:
       --no-log-file
           Accepted for the window, which passes it; no command writes a log file
 
-  -h, --help
-          Print help (see a summary with '-h')
-
 EXAMPLES:
-  sudo nails emergency                Power off now, no questions
+  sudo /nails emergency               Power off now, no questions
 
 ----- stderr -----

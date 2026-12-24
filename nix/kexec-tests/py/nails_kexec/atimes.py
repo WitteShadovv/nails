@@ -1,0 +1,404 @@
+"""The access times of the decoy's files around ``check`` and ``activate``.
+
+A read stamps a file's access time under ``relatime``, the default, only when
+the stamp is older than the file's last change or more than a day old. A test
+decoy is minutes old, so no read of its shows there: this module first sets
+every access time of the decoy's root three days back, links and directories
+too, and then compares every one of them around a command.
+
+The comparison must not stamp anything itself, and what it cannot avoid must
+not hide a read of the command it watches. So a process holds a mount
+namespace in which every disk mount is ``noatime`` (:data:`HOLD`), and every
+tool of the test runs from there; only the watched command goes back to the
+decoy's own namespace (:func:`watched`). What a control command stamps the
+same way (``nsenter``, the loader) is the harness's own and is taken off.
+
+Any other program of the decoy can read a file at the same moment. A path
+counts only when it was stamped in every one of :data:`TRIES` runs, each after
+the access times were set back again: what the command reads, it reads every
+time.
+
+A whole session ends the decoy, so nothing there can compare: the decoy's
+drive is read on the host instead, once the machine is off (:func:`offline`).
+What an ordinary power-off of the decoy stamps the same way is taken off, one
+of an owner who first unmounts and closes the volume (:func:`close`): its
+going is a device event, at which systemd-udevd lists its rules' directories
+and dates them. An entry sends the same event when it closes the volume. On a
+real decoy the volume's opening has dated them already, and the closing dates
+them again only a day later, with or without NAILS; here the opening comes
+before the times are set back. The comparison cannot see a second event of the
+entry's own that dates the same directories.
+"""
+
+from __future__ import annotations
+
+import shlex
+import struct
+import subprocess
+from collections.abc import Callable, Iterator
+from pathlib import Path
+from typing import Any
+
+from nails_e2e import blockwrites
+
+#: How often a command that stamped something runs, to tell its own reads from
+#: those of another program.
+TRIES = 3
+#: The most paths a failure names.
+SHOWN = 40
+#: Where the noatime namespace shows the root without what is mounted on it,
+#: the file of the pid that holds the namespace, and the two listings.
+ROOT = "/run/kexec-atimes/root"
+PID = "/run/kexec-atimes/pid"
+BEFORE = "/run/kexec-atimes/before"
+AFTER = "/run/kexec-atimes/after"
+#: When the access times were last set back, in seconds.
+BEGUN = "/run/kexec-atimes/begun"
+#: The file the control reads: a scan that does not show it sees nothing.
+PROBE = "/etc/kexec-atimes-probe"
+#: The account the plants belong to, which root does not own the files of.
+HOME = "/home/kexec-atimes"
+#: Files the entry reads on a decoy that has them, each with its text: the
+#: settings of every directory it looks in, and a user's own keyring.
+PLANTS = {
+    PROBE: "probe",
+    "/etc/crypttab": "# no device",
+    "/etc/default/kexec": "# no setting",
+    "/etc/lvm/archive/other_00000-1.vg": "# no volume",
+    "/etc/modprobe.d/kexec-atimes.conf": "# no setting",
+    "/usr/lib/modprobe.d/kexec-atimes.conf": "# no setting",
+    "/etc/systemd/system.conf.d/kexec-atimes.conf": "[Manager]",
+    "/usr/lib/systemd/system.conf.d/kexec-atimes.conf": "[Manager]",
+    f"{HOME}/.local/share/keyrings/login.keyring": "[keyring]",
+    f"{HOME}/.bashrc": "# no setting",
+    "/etc/nixos/configuration.nix": "{ }",
+    "/etc/nixos/hosts/one.nix": "{ }",
+    f"{HOME}/nixos/two.nix": "{ }",
+    "/var/lib/udisks2/other": "# no disk",
+}
+#: Links in ``/etc/nixos`` and where each leads: a directory elsewhere, a file
+#: beside it, a dangling one, and what a build leaves there, a link to a whole
+#: system in the store. A lookup dates a link, and a listing its directory.
+LINKS = {
+    "/etc/nixos/mine": f"{HOME}/nixos",
+    "/etc/nixos/flake.nix": "hosts/one.nix",
+    "/etc/nixos/gone.nix": "nowhere",
+    "/etc/nixos/result": "$(readlink -f /run/current-system)",
+}
+#: What the decoy itself holds that the entry reads, a link on NixOS, and the
+#: directories it lists.
+OWN = (
+    *LINKS,
+    "/etc/nixos",
+    "/etc/nixos/hosts",
+    "/etc/lvm/archive",
+    "/etc/modprobe.d",
+    "/var/lib/udisks2",
+    "/etc/passwd",
+    "/etc/os-release",
+    "/etc/systemd/system.conf",
+)
+
+
+class AtimeError(Exception):
+    """The scan could not be made."""
+
+
+def plant(nixos: bool = True) -> list[str]:
+    """The commands that write :data:`PLANTS` and the account; without
+    ``nixos`` no account, which the installed system would get too, and
+    nothing in ``/etc/nixos``, which is the cell's own then."""
+    commands = [
+        f"mkdir -p $(dirname {path}) && printf '%s\\n' {shlex.quote(text)} > {path}"
+        for path, text in PLANTS.items()
+        if nixos or not path.startswith("/etc/nixos/")
+    ]
+    if nixos:
+        commands += [f"ln -sfn {to} {link}" for link, to in LINKS.items()]
+        commands.append(
+            f"echo 'atimes:x:1000:100::{HOME}:/run/current-system/sw/bin/bash' "
+            ">> /etc/passwd"
+        )
+    return [*commands, f"chown -R 1000:100 {HOME}"]
+
+
+#: The disk file systems of the decoys, as ``findmnt -t`` takes them.
+DISKS = "ext4,btrfs,xfs"
+#: Makes the namespace and stays in it. ``unshare`` makes its mounts private.
+#: It lets go of the volume, which it would keep from closing.
+HOLD = (
+    f"mkdir -p {ROOT}; ! mountpoint -q {{volume}} || umount {{volume}} || exit 1; "
+    f"for at in $(findmnt -rno TARGET -t {DISKS}); do "
+    'mount -o remount,bind,noatime "$at" || exit 1; done; '
+    f"mount --bind / {ROOT} || exit 1; "
+    # Another disk or subvolume (Fedora's /home) shows below the root too; a
+    # second mount of the root's own files (/nix/store) is there already.
+    f"for at in $(findmnt -rno TARGET -t {DISKS}); do "
+    '[ "$(stat -c %d "$at")" = "$(stat -c %d /)" ] || '
+    f'mount --bind "$at" "{ROOT}$at" || exit 1; done; '
+    f"echo $$ > {PID}.part && mv {PID}.part {PID}; exec sleep infinity"
+)
+
+
+def hold(volume: str) -> str:
+    """The command that holds the namespace, without the mount ``volume``."""
+    script = HOLD.replace("{volume}", volume)
+    return f"exec unshare -m sh -c {shlex.quote(script)}"
+
+
+def quiet(command: str) -> str:
+    """``command`` as a shell runs it in the ``noatime`` namespace. Debian's
+    ``sh`` is dash, which has no ``$(< file)``; ``cat`` would be a program of
+    the decoy that is read outside the namespace."""
+    enter = f'nsenter -t "$at" -m sh -c {shlex.quote(command)}'
+    return f"{{ read -r at < {PID} && {enter}; }}"
+
+
+#: Unmounts in the decoy's own namespace, from a program that was read whole
+#: in the ``noatime`` one: a tool started there would date itself.
+UNMOUNT = """import ctypes, os, sys
+libc = ctypes.CDLL(None, use_errno=True)
+def must(result):
+    if result:
+        sys.exit(os.strerror(ctypes.get_errno()))
+decoy = os.open("/proc/1/ns/mnt", os.O_RDONLY)
+must(libc.setns(decoy, 0x20000))
+must(libc.umount2(sys.argv[1].encode(), 0))
+"""
+
+
+def close(volume: str, command: str, nixos: bool = True) -> str:
+    """Unmount ``volume`` and close it with ``command``, as an owner who uses
+    an encrypted drive without NAILS does, and leave the access times of the
+    tools alone: what is left is what the decoy itself reads at the drive's
+    going. It waits first, because systemd-udevd looks at its directories at
+    most once in three seconds."""
+    if nixos:
+        # The store, where the tools and their libraries are, is mounted
+        # read-only, which keeps their access times.
+        unmount = f"nsenter -t 1 -m umount {volume}"
+    else:
+        unmount = f"python3 -I -S -c {shlex.quote(UNMOUNT)} {volume}"
+    return quiet(f"sleep 4 && {unmount} && {command}")
+
+
+def watched(command: str) -> str:
+    """``command`` in a scope of its own and in the decoy's own namespace,
+    started by tools that run in the ``noatime`` one."""
+    return quiet(f"systemd-run --scope --quiet nsenter -t 1 -m {command}")
+
+
+def listing(to: str) -> str:
+    """List every file of the root with its access time into ``to``."""
+    return f"find {ROOT} -printf '%A@ /%P\\n' > {to}"
+
+
+#: Set every access time three days back, but those of immutable files, which
+#: keep theirs, and list them all.
+AGE = (
+    f"date +%s > {BEGUN}; "
+    f"find {ROOT} -print0 | xargs -0 touch -h -a -d @$(($(date +%s) - 259200)) "
+    f"2>/dev/null; {listing(BEFORE)}"
+)
+#: The paths of :data:`BEFORE` that were read since the access times were set
+#: back: those whose time is another one now, and those another program read
+#: before the first listing. A second read does not move such a time again, so
+#: without them the control misses what the harness's own start reads. On NixOS
+#: every name lookup goes through ``/etc/nsswitch.conf`` and the link
+#: ``/etc/static``: the control showed the first and missed the second.
+CHANGED = (
+    f"{listing(AFTER)}; "
+    f'awk -v begun="$(cat {BEGUN})" '
+    '\'{ at = $1; sub(/^[^ ]* /, "") } NR == FNR { was[$0] = at; next } '
+    f"($0 in was) && (was[$0] != at || at >= begun)' {BEFORE} {AFTER}"
+)
+
+
+def stamped(machine: Any, run: Callable[[], None]) -> set[str]:
+    """The paths of the decoy's root ``run`` gives another access time."""
+    machine.succeed(quiet(AGE), timeout=600)
+    run()
+    return set(machine.succeed(quiet(CHANGED), timeout=600).splitlines())
+
+
+def judge_control(control: set[str]) -> list[str]:
+    """What is wrong with the paths the control stamped: the probe it read
+    must be there, and no other file the entry reads may be, since the
+    comparison takes them off."""
+    failures = []
+    if PROBE not in control:
+        failures.append(f"the access-time scan does not show the read of {PROBE}")
+    hidden = sorted(control & ({*PLANTS, *OWN} - {PROBE}))
+    if hidden:
+        failures.append(f"the access-time control stamped {', '.join(hidden)}")
+    return failures
+
+
+def judge(name: str, runs: list[set[str]], control: set[str]) -> list[str]:
+    """The failure of the command ``name``, whose ``runs`` stamped these
+    paths: every path each of them stamped and the control did not."""
+    own = sorted(set.intersection(*runs) - control) if runs else []
+    if not own:
+        return []
+    more = f" and {len(own) - SHOWN} more" if len(own) > SHOWN else ""
+    paths = ", ".join(own[:SHOWN])
+    return [f"{name} changed {len(own)} access times: {paths}{more}"]
+
+
+#: Succeeds once the boot is over and the network at rest: systemd has no job
+#: left, a login prompt waits, the network has an address and none is still
+#: being checked, and for five seconds no link and no address changed. A
+#: prompt reads ``/etc/issue`` at each such change.
+AT_REST = (
+    '[ -z "$(systemctl list-jobs --no-legend)" ] && '
+    "grep -qsx -e agetty -e .agetty-wrapped /proc/[0-9]*/comm && "
+    '[ -n "$(ip -o -4 addr show scope global)" ] && '
+    '[ -z "$(ip -o addr show tentative)" ] && '
+    '[ -z "$(timeout 5 ip -o monitor link address)" ]'
+)
+#: One device event, more than three seconds after the last. systemd-udevd
+#: looks at an event, at most once in three seconds, whether its settings
+#: changed, and reads them all again if so: the plant in ``/etc/modprobe.d`` is
+#: such a change, which it must have taken up before the times are set back.
+DEVICE_EVENT = "sleep 4; udevadm trigger --action=change --settle /dev/null"
+
+
+def settle(machine: Any) -> None:
+    """Wait for the boot, the network and systemd-udevd, so that what they
+    read late is not dated in one run and not in another. Fails when they do
+    not come to rest."""
+    machine.wait_until_succeeds(AT_REST, timeout=120)
+    machine.succeed(DEVICE_EVENT, timeout=60)
+
+
+def prepare(
+    machine: Any,
+    detached: Callable[[Any, str, str], None],
+    volume: str,
+    nixos: bool = True,
+) -> None:
+    """The plants and the ``noatime`` namespace on a ``relatime`` decoy whose
+    volume is mounted at ``volume``, and then a decoy at rest."""
+    options = machine.succeed("findmnt -no OPTIONS /").strip().split(",")
+    if "relatime" not in options:
+        raise AtimeError(f"the decoy's root is not relatime: {options}")
+    machine.succeed(*plant(nixos))
+    detached(machine, "kexec-atimes", hold(volume))
+    machine.wait_until_succeeds(f"test -s {PID}", timeout=60)
+    settle(machine)
+
+
+#: Set the access times back, read the probe and print the time before it all.
+SINCE = f"date +%s && {AGE} && sync"
+
+
+def since(succeed: Callable[[str], str]) -> int:
+    """Age every access time and read the probe, which :func:`offline` must
+    show; the decoy's clock just before."""
+    begun = int(succeed(quiet(SINCE)).split()[0])
+    succeed(f"read -r _ < {PROBE}")
+    return begun
+
+
+def _inodes(raw: Path, start: int, layout: Any) -> Iterator[tuple[int, int, int]]:
+    """Each inode in use of the ext4 at ``start``: its number, its access
+    time and the time it was made, in seconds."""
+    size = layout.inode_size
+    with raw.open("rb") as disk:
+        for first, _, group in layout.tables:
+            disk.seek(start + first * layout.block_size)
+            table = disk.read(layout.inodes_per_group * size)
+            for slot in range(len(table) // size):
+                at = slot * size
+                mode, atime, links = (
+                    struct.unpack_from("<H", table, at)[0],
+                    struct.unpack_from("<I", table, at + 8)[0],
+                    struct.unpack_from("<H", table, at + 26)[0],
+                )
+                if mode and links:
+                    made = struct.unpack_from("<I", table, at + 144)[0]
+                    number = group * layout.inodes_per_group + slot + 1
+                    yield number, atime, made
+
+
+def offline(raw: Path, tools: dict[str, str], begun: int) -> set[str]:
+    """The paths on the raw disk ``raw`` whose access time is ``begun`` or
+    later, on every ext4 it holds. A file made since is not one the decoy had,
+    so it does not count."""
+    found: set[str] = set()
+    for start, _, _ in blockwrites.partitions(str(raw), tools):
+        device = f"{raw}?offset={start}" if start else str(raw)
+        layout, _ = blockwrites._layout(device, tools)
+        if layout is None or layout.inode_size < 160:
+            continue
+        inodes = [
+            number
+            for number, atime, made in _inodes(raw, start, layout)
+            if atime >= begun and made < begun
+        ]
+        if not inodes:
+            continue
+        asked = "ncheck " + " ".join(map(str, inodes))
+        out = subprocess.run(
+            [tools["debugfs"], "-R", asked, device],
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout
+        named = blockwrites.parse_ncheck(out)
+        # An inode with no path is a table slot no file has any more.
+        paths = (blockwrites.RESERVED_INODES.get(i) or named.get(i) for i in inodes)
+        found |= {path for path in paths if path}
+    return found
+
+
+#: What an ordinary power-off must not read, or taking it off would hide the
+#: entry's own read: the tool it calls after the question, and the units the
+#: restart has systemd load.
+AFTER_YES = ("/bin/busctl", "/kexec.target", "/systemd-kexec.service")
+
+
+def judge_off(control: set[str]) -> list[str]:
+    """What is wrong with the paths an ordinary power-off stamped."""
+    failures = []
+    if PROBE not in control:
+        failures.append(f"the drive's access times do not show the read of {PROBE}")
+    hidden = sorted(path for path in control if path.endswith(AFTER_YES))
+    if hidden:
+        failures.append(f"an ordinary power-off reads {', '.join(hidden)}")
+    return failures
+
+
+def scan(
+    machine: Any,
+    detached: Callable[[Any, str, str], None],
+    commands: dict[str, tuple[str, str]],
+    volume: str,
+    nixos: bool = True,
+    timeout: int = 300,
+) -> list[str]:
+    """Run each of ``commands`` (its command and the words it must print) on
+    the aged decoy and return the failures. ``detached`` starts a unit."""
+    prepare(machine, detached, volume, nixos)
+
+    def control_run() -> None:
+        machine.succeed(watched("true"), f"read -r _ < {PROBE}")
+
+    control = stamped(machine, control_run)
+    machine.log(f"kexec atimes: the control stamped {sorted(control)}")
+    failures = judge_control(control)
+    for name, (command, words) in commands.items():
+        said: list[str] = []
+
+        def run(command: str = command, said: list[str] = said) -> None:
+            said.append(machine.execute(f"{command} 2>&1", timeout=timeout)[1])
+
+        runs: list[set[str]] = []
+        while len(runs) < TRIES and (not runs or set.intersection(*runs) - control):
+            runs.append(stamped(machine, run))
+        machine.log(f"kexec atimes: {name} said: {said[0].strip()}")
+        for out in said:
+            if words not in out:
+                failures.append(f"{name} did not say {words!r}: {out.strip()[-400:]}")
+        failures += judge(name, runs, control)
+    return failures

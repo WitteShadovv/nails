@@ -14,9 +14,6 @@
 # `cargo mutants --list --no-config` against `cargo mutants --list` shows what
 # this file excludes. When the code a pattern names changes, check that the
 # pattern still matches its mutant and that the mutant is still equivalent.
-#
-# The files that the weekly sweep leaves out for its time budget are another
-# list, `mutants_skipped` in the justfile.
 
 # Kani's proofs compile only under `cfg(kani)`: no test build holds them, so
 # no test can kill a mutant of theirs, and `just kani` checks them.
@@ -24,11 +21,6 @@ exclude_globs = ["**/proofs.rs", "**/*_proofs.rs"]
 
 exclude_re = [
     # --- Equivalent ---
-
-    # CryptsetupVersion::at_least compares the majors, and then the minors,
-    # with `>` only after `!=` has found them different, where `>=` answers
-    # the same.
-    'nails-core/src/preflight/checks/backend_detect/argon2\.rs:\d+:\d+: replace > with >= in CryptsetupVersion::at_least$',
 
     # parse_iec_size reads a fraction only when digits follow the `.`. Under
     # `>=` it also parses `0.` for no digits at all, which is 0.0, the value
@@ -94,10 +86,6 @@ exclude_re = [
     # fails the read, and a FIFO (opened non-blocking) or a device gives no
     # configuration that sets a root: each still answers None.
     'nails-core/src/app/config_edit\.rs:\d+:\d+: replace match guard meta\.is_file\(\) with true in root_set_in$',
-
-    # same_mount looks both paths up with `SYMLINK_NOFOLLOW | NO_AUTOMOUNT`,
-    # two distinct bits, so `^` in place of the `|` passes the same flags.
-    'nails-session/src/session/kernel_modules/read\.rs:\d+:\d+: replace \| with \^ in same_mount$',
 
     # The `ExecStart=` splitter's unescape() joins the digits of a `\x`,
     # `\u` or `\U` escape four bits at a time and those of an octal escape
@@ -250,34 +238,6 @@ exclude_re = [
     # such a byte is false, as it always is.
     'nails-platform/src/nixos/config/verify/nix_text\.rs:\d+:\d+: replace > with < in Shell::line$',
 
-    # The write fence joins fields that share no bit, so `^` in place of a
-    # `|` between them gives the same value: DM_TABLE_STATUS's direction,
-    # size, type and number (a test pins the value), a device number's three
-    # fields in dm_encode (a Linux major has 12 bits, so it ends below the
-    # minor's upper bits at bit 20), a BPF instruction's
-    # source and destination registers in their own four bits each (BPF has
-    # registers 0 to 10), reconfigure_at's fspick flags and the flags of the
-    # scratch mount a reconfigure makes where no mount shows the filesystem.
-    'nails-teardown/src/whole_root/fence_kernel\.rs:\d+:\d+: replace \| with \^$',
-    'nails-teardown/src/whole_root/fence_kernel\.rs:\d+:\d+: replace \| with \^ in dm_encode$',
-    'nails-teardown/src/whole_root/fence_kernel\.rs:\d+:\d+: replace \| with \^ in reconfigure_at$',
-    'nails-teardown/src/whole_root/fence_kernel\.rs:\d+:\d+: replace \| with \^ in <impl FenceKernel for RealKernel>::reconfigure$',
-    'nails-teardown/src/whole_root/fence_bpf\.rs:\d+:\d+: replace \| with \^ in insn$',
-
-    # spec walks down from the hidden volume's own top device to the backing
-    # file of a loop device below it, skipping a device it saw before and a
-    # hardware device. `&&` in place of that `||` (column 38) skips neither
-    # alone: a hardware device has no backing file and no device below it,
-    # and a device walked twice adds what it added the first time. (The
-    # other `||` of spec, between ext3 and ext4, is caught.)
-    'nails-teardown/src/whole_root/fence\.rs:\d+:38: replace \|\| with && in spec$',
-
-    # deleted_file_releases looks for udevd among the processes after PID 1,
-    # which it checked on its own just before. PID 1 runs in /init.scope,
-    # never in udevd's unit, so `>=` in place of the `>` adds a process that
-    # cannot match.
-    'nails-session/src/session/entry/deleted_files\.rs:\d+:\d+: replace > with >= in deleted_file_releases$',
-
     # nomount::modified and the real change_time build a time from whole
     # seconds and nanoseconds, subtracting the seconds when they are below 0.
     # At 0 seconds both branches add or subtract nothing, so `<=` in place of
@@ -334,36 +294,6 @@ exclude_re = [
     # program can inherit it. (`&` in place of the second `|` drops O_NOATIME
     # as well, which the atime test catches.)
     'nails-core/src/preflight/checks/systemd_conf\.rs:\d+:28: replace \| with & in read_config_bytes_noatime$',
-
-    # The session's end enqueues the power-off with the plan's systemctl, and
-    # its check (may_leave) asks logind about the programs that block
-    # shutdown with the plan's busctl: the host that LockedDeactivation::host
-    # builds. Without the plan, tools::find takes them from the system
-    # directories (/run/current-system/sw/bin, /usr/bin and so on), where
-    # every supported host keeps them, and PID 1 and logind answer the same
-    # through either. Only a live hidden session takes this arm, and no Rust
-    # test has one.
-    'nails-core/src/app/deactivate\.rs:\d+:\d+: delete match arm Ok\(SessionView::Hidden\(plan\)\) in LockedDeactivation::host$',
-
-    # reconfigure_at fspicks a mount point the mount table lists and a lookup
-    # reaches, a directory the mount covers, or a scratch directory of its
-    # own below the runtime directory: FSPICK_NO_AUTOMOUNT and
-    # FSPICK_SYMLINK_NOFOLLOW have nothing to stop there, and FSPICK_CLOEXEC
-    # guards a descriptor that lives for one reconfigure while the step
-    # starts no program. `&` in place of either `|` drops some of them. The
-    # scratch mount lives for that one reconfigure and is detached right
-    # after, so NOSUID, NODEV and NOEXEC, which `&` drops in part, guard
-    # nothing that runs there.
-    'nails-teardown/src/whole_root/fence_kernel\.rs:\d+:\d+: replace \| with & in reconfigure_at$',
-    'nails-teardown/src/whole_root/fence_kernel\.rs:\d+:\d+: replace \| with & in <impl FenceKernel for RealKernel>::reconfigure$',
-
-    # hardware_nodes walks a disk's own device directory three levels deep:
-    # the sg and bsg nodes of a SCSI device sit two levels below it, an NVMe
-    # controller's generic nodes and an eMMC card's RPMB one level, and no
-    # disk's device directory holds a node further down. `*` in place of the
-    # `+` that counts the levels keeps the count at 0, so the walk goes on
-    # below level three, where it finds nothing more.
-    'nails-teardown/src/whole_root/fence\.rs:\d+:\d+: replace \+ with \* in Sysfs::hardware_nodes$',
 
     # change_time with `==` in place of the `<` differs only for a change
     # time before 1970, which no test can give a file (the kernel sets it to

@@ -66,7 +66,8 @@ fn lower_oom_score() {
 /// `main` calls this before anything else: a crash before `/var` is overlaid
 /// would otherwise dump the process memory onto the decoy disk (a `core` file or
 /// a systemd-coredump entry). Returns the error, if any, so `main` can log it
-/// once the subscriber exists; a failure never stops the command.
+/// once the subscriber exists; the entry's verbs refuse on it
+/// (`nails_kexec::entry::run`), and it stops no other command.
 pub fn disable_core_dumps() -> Option<std::io::Error> {
     nails_core::process::hardening::disable_core_dumps().err()
 }

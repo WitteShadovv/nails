@@ -9,7 +9,7 @@ use crate::forensic::entropy;
 use crate::forensic::tree::{WalkLimits, walk_files};
 use crate::verify::Severity;
 use nails_base::crypttab::parse_crypttab;
-use nails_teardown::nomount;
+use nails_sys::nomount;
 use rustix::fs::FileType;
 use std::fs::File;
 use std::io::Read;

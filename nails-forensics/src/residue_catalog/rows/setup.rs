@@ -5,6 +5,7 @@
 //! `verify --offline --examiner` reports. Data only; [`super`] appends them to
 //! the catalog after the session rows.
 
+use super::CHECKS_CELL;
 use crate::residue_catalog::{
     Channel, E2e, Platforms, Probe, ProbeSeverity, ResidueClass, ResidueKind,
 };
@@ -26,9 +27,7 @@ pub(super) const ROWS: &[ResidueClass] = &[
         verify: Probe::Check("examiner-lvm"),
         mitigation: "Never run LVM tools on the hidden backend from the decoy, or disable archive and backup in the decoy's lvm.conf first.",
         doc_anchor: "decoy-requirements.md#lvm-metadata-archives",
-        e2e: E2e::None(
-            "the soft-reboot VM test `examiner-audit` went with the soft-reboot engine; no kexec cell asserts this row yet",
-        ),
+        e2e: E2e::Kexec(&[CHECKS_CELL]),
         residual: false,
         conclusion: Some("Logical volumes existed that the decoy does not use"),
     },
@@ -50,9 +49,7 @@ pub(super) const ROWS: &[ResidueClass] = &[
         },
         mitigation: "Unlock and mount the backend with cryptsetup and mount from a shell, not through the desktop.",
         doc_anchor: "decoy-requirements.md#udisks2-state",
-        e2e: E2e::None(
-            "the soft-reboot VM test `examiner-audit` went with the soft-reboot engine; no kexec cell asserts this row yet",
-        ),
+        e2e: E2e::Kexec(&[CHECKS_CELL]),
         residual: false,
         conclusion: Some("Removable or encrypted storage was handled through the desktop"),
     },
@@ -68,9 +65,7 @@ pub(super) const ROWS: &[ResidueClass] = &[
         verify: Probe::Check("examiner-config"),
         mitigation: "Never add the hidden backend to the decoy's crypttab or fstab; open it by hand each time. Activation refuses an entry that opens or mounts the hidden volume; the decoy's own entries are reviewed with verify --examiner.",
         doc_anchor: "decoy-requirements.md#crypttab-and-fstab",
-        e2e: E2e::None(
-            "the soft-reboot VM test `preflight-decoy-filesystem` went with the soft-reboot engine; no kexec cell asserts this row yet",
-        ),
+        e2e: E2e::Kexec(&[CHECKS_CELL]),
         residual: false,
         conclusion: Some("The decoy is configured to open encrypted storage"),
     },
@@ -88,9 +83,7 @@ pub(super) const ROWS: &[ResidueClass] = &[
         verify: Probe::Check("examiner-disk"),
         mitigation: "Prefer a deniable backend (a VeraCrypt hidden volume) over a bare LUKS volume next to the decoy.",
         doc_anchor: "decoy-requirements.md#encryption-headers-high-entropy-space-and-containers",
-        e2e: E2e::None(
-            "the soft-reboot VM test `examiner-audit` went with the soft-reboot engine; no kexec cell asserts this row yet",
-        ),
+        e2e: E2e::Kexec(&[CHECKS_CELL]),
         residual: false,
         conclusion: Some("Encrypted volumes exist on this disk"),
     },
@@ -132,9 +125,7 @@ pub(super) const ROWS: &[ResidueClass] = &[
         verify: Probe::Check("examiner-disk"),
         mitigation: "Fill free space with random data when the disk is set up, so the hidden region does not stand out; explain it as wiped space.",
         doc_anchor: "decoy-requirements.md#encryption-headers-high-entropy-space-and-containers",
-        e2e: E2e::None(
-            "the soft-reboot VM test `examiner-audit` went with the soft-reboot engine; no kexec cell asserts this row yet",
-        ),
+        e2e: E2e::Kexec(&[CHECKS_CELL]),
         residual: false,
         conclusion: Some("Space on this disk holds encrypted or wiped data"),
     },
@@ -152,9 +143,7 @@ pub(super) const ROWS: &[ResidueClass] = &[
         verify: Probe::Check("examiner-containers"),
         mitigation: "Put the hidden volume on a whole device or partition rather than in a file on the decoy.",
         doc_anchor: "decoy-requirements.md#encryption-headers-high-entropy-space-and-containers",
-        e2e: E2e::None(
-            "the soft-reboot VM test `examiner-audit` went with the soft-reboot engine; no kexec cell asserts this row yet",
-        ),
+        e2e: E2e::Kexec(&[CHECKS_CELL]),
         residual: false,
         conclusion: Some("Encrypted containers are stored on the decoy"),
     },
@@ -176,9 +165,7 @@ pub(super) const ROWS: &[ResidueClass] = &[
         verify: Probe::Check("examiner-tooling"),
         mitigation: "Mount the decoy root noatime; run the backend tools from the separate machine or a live medium when you can.",
         doc_anchor: "decoy-requirements.md#backend-tooling-and-history",
-        e2e: E2e::None(
-            "the soft-reboot VM test `examiner-audit` went with the soft-reboot engine; no kexec cell asserts this row yet",
-        ),
+        e2e: E2e::Kexec(&[CHECKS_CELL]),
         residual: false,
         conclusion: Some("Disk-encryption tools are installed and were used"),
     },
@@ -200,9 +187,7 @@ pub(super) const ROWS: &[ResidueClass] = &[
         verify: Probe::Check("examiner-history"),
         mitigation: "Disable VeraCrypt's history, harden the decoy shell history, and unlock from a shell that records nothing.",
         doc_anchor: "decoy-requirements.md#backend-tooling-and-history",
-        e2e: E2e::None(
-            "the soft-reboot VM test `examiner-audit` went with the soft-reboot engine; no kexec cell asserts this row yet",
-        ),
+        e2e: E2e::Kexec(&[CHECKS_CELL]),
         residual: false,
         conclusion: Some("Encrypted volumes were opened from this account"),
     },

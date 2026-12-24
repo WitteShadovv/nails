@@ -15,14 +15,14 @@ from ci import mutants_report
 
 CAUGHT = "nails-base/src/state/mod.rs:88:13: replace == with != in SystemState::can"
 MISSED = "nails-session/src/session/probe.rs:40:9: replace probe -> bool with true"
-TIMED_OUT = "nails-teardown/src/whole_root/plan.rs:51:5: replace plan with vec![]"
+TIMED_OUT = "nails-sys/src/unit_name.rs:51:5: replace plan with vec![]"
 UNVIABLE = (
     "nails-base/src/state/file.rs:120:9: replace StateFile::load "
     "-> Result<StateFile> with Ok(Default::default())"
 )
 # Mutants a stopped run listed but never tested.
 NOT_REACHED = (
-    "nails-teardown/src/whole_root/plan.rs:60:9: delete ! in plan",
+    "nails-sys/src/unit_name.rs:60:9: delete ! in plan",
     "nails-session/src/session/probe.rs:52:12: replace && with || in probe",
 )
 

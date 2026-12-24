@@ -127,8 +127,7 @@ impl ReferenceKind {
                  the decoy uses that folder or subvolume for something else, or the name only \
                  happens to be the same, keep the hidden root in a folder or subvolume whose \
                  name appears nowhere in /etc/nixos as a word of its own, comments included, \
-                 instead. Write a subvol=, subvolid= or X-mount.subdir= value out in full. \
-                 --allow-decoy-storage never lets it be."
+                 instead. Write a subvol=, subvolid= or X-mount.subdir= value out in full."
             }
             ReferenceKind::Storage => {
                 "Remove it from that file long before the next use and rebuild the decoy. If \
@@ -161,10 +160,10 @@ impl ReferenceKind {
 pub const PLACED_DEVICE_REMEDY: &str = "This line names a device that the filesystem the hidden \
      root is a folder or a btrfs subvolume of lies on, and the decoy uses that filesystem. If the \
      decoy names its own mounts with it, as hardware-configuration.nix does for the filesystems \
-     it lists, keep the hidden root on storage of its own instead: --allow-decoy-storage does \
-     not make this check pass such a line, since the check reads /etc/nixos as text and cannot \
-     tell whether Nix uses the name only for the decoy's own mounts. Otherwise remove it from \
-     that file long before the next use and rebuild the decoy.";
+     it lists, keep the hidden root on storage of its own instead: the check reads /etc/nixos \
+     as text and cannot tell whether Nix uses the name only for the decoy's own mounts, so it \
+     refuses every such line. Otherwise remove it from that file long before the next use and \
+     rebuild the decoy.";
 
 /// One line of the decoy's configuration that names the hidden environment.
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -62,7 +62,7 @@ class PlanTest(unittest.TestCase):
                 "kernel/drivers/uio/uio.ko.zst",
             ],
         )
-        self.assertEqual(found.noproviders, ["mtd", "rpmb"])
+        self.assertEqual(found.noproviders, ["mtd", "rpmb", "firewire", "dax"])
 
     def test_a_root_takes_the_first_of_its_names_the_kernel_has(self) -> None:
         index = initrd_modules.Index.parse(BUILTIN, DEP)
@@ -144,7 +144,9 @@ class ScriptTest(unittest.TestCase):
             self.assertEqual(
                 (out / "lib/modules/rtc-cmos.ko").read_bytes(), b"module rtc-cmos.ko.xz"
             )
-            self.assertEqual(order["noproviders"], ["mtd", "uio", "rpmb"])
+            self.assertEqual(
+                order["noproviders"], ["mtd", "uio", "rpmb", "firewire", "dax"]
+            )
             self.assertEqual(
                 (out / "lib/modules/dm-crypt.ko").read_bytes(), b"module dm-crypt.ko.xz"
             )

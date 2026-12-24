@@ -62,6 +62,75 @@ pub fn of_program(origin: &Path) -> Result<Volume, Refusal> {
     find(&entries, origin, DevNum::from_raw(stat.st_dev))
 }
 
+/// Where a system keeps its own file systems, by the hierarchy every
+/// distribution follows. A volume mounted there is one of them.
+const SYSTEM_PLACES: [&str; 17] = [
+    "/bin",
+    "/boot",
+    "/boot/efi",
+    "/efi",
+    "/etc",
+    "/home",
+    "/nix",
+    "/nix/store",
+    "/opt",
+    "/root",
+    "/srv",
+    "/usr",
+    "/usr/local",
+    "/var",
+    "/var/home",
+    "/var/lib",
+    "/var/log",
+];
+
+/// Refuse to set up a volume mounted at `root` where the system keeps a
+/// file system of its own: at one of [`SYSTEM_PLACES`], or at a user's home
+/// (`/home/<name>`, where systemd-homed mounts one). `init` writes a whole
+/// system onto the volume, and a program unpacked on an encrypted `/home`
+/// would take that for it.
+pub fn own_place(root: &Path) -> Result<(), Refusal> {
+    let home = root.parent() == Some(Path::new("/home"));
+    if home || SYSTEM_PLACES.iter().any(|place| root == Path::new(place)) {
+        return Err(refused(&format!(
+            "{} is one of this system's own places: put this program on the volume, mount the \
+             volume at a place of its own such as /mnt/data, and run it from there",
+            root.display()
+        )));
+    }
+    Ok(())
+}
+
+/// [`of_program`] for `init`, which writes a system there: [`own_place`]
+/// too.
+pub fn to_set_up(origin: &Path) -> Result<Volume, Refusal> {
+    let volume = of_program(origin)?;
+    own_place(&volume.root)?;
+    Ok(volume)
+}
+
+/// What to say when an account of this system other than root can reach the
+/// volume mounted at `root`: no directory on the way there is root's alone.
+/// The hidden homes belong to user numbers this system's accounts have too,
+/// so such an account can read them, and leave a program there that the
+/// session starts.
+pub fn reachable(root: &Path) -> Option<String> {
+    let closed = |dir: &Path| {
+        nails_sys::nomount::look(dir, true)
+            .is_ok_and(|at| at.stx_uid == 0 && at.stx_mode & 0o077 == 0)
+    };
+    let above = root.parent()?;
+    let open = !above.ancestors().any(closed);
+    open.then(|| {
+        format!(
+            "this system's accounts can reach {} while it is mounted, and the home on it with \
+             their user number is open to them; mount the volume below a directory only root can \
+             enter (mode 0700)",
+            root.display()
+        )
+    })
+}
+
 /// The `nails-init` beside the program at `origin`, read whole. It must be
 /// a regular file: looked at through O_PATH|O_NOFOLLOW first, so neither a
 /// link (which could lead to the decoy's files) nor a FIFO (which would

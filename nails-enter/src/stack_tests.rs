@@ -404,6 +404,25 @@ fn a_hidden_volume_past_its_partition_refuses() {
     assert_eq!(read(&sys, tables(map), dev("254:0")).err().expect("refused").id, "stack-disk");
 }
 
+#[test]
+fn only_crypt_layers_over_no_disk_are_refused_ahead() {
+    let (_dir, sys) = machine();
+    let on = |below: &str| vec![crypt(59_968, &format!("aes-xts-plain64 {KEY} 0 {below} 32"))];
+    let ahead = |targets| {
+        on_a_disk(&sys, tables(BTreeMap::from([("254:0", targets)])), dev("254:0"))
+            .err()
+            .map(|refusal| refusal.id)
+    };
+    assert_eq!(ahead(on("7:0")), Some("stack-disk"));
+    // A key in the kernel's keyring hides nothing about the place.
+    let held = "aes-xts-plain64 :64:logon:cryptsetup:x 0 7:0 32";
+    assert_eq!(ahead(vec![crypt(59_968, held)]), Some("stack-disk"));
+    assert_eq!(ahead(on("253:2")), None);
+    // Left to the checks that say more.
+    assert_eq!(ahead(vec![]), None);
+    assert!(on_a_disk(&sys, tables(BTreeMap::new()), dev("7:0")).is_ok());
+}
+
 /// Give both device-mapper devices of [`machine`] `size` sectors.
 fn resize(sys: &Sysfs, size: u64) {
     for dm in ["dm-0", "dm-1"] {

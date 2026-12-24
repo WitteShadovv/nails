@@ -5,13 +5,15 @@
 //! step that can refuse comes while the volume is still open, then the
 //! close, the configuration and the end ([`crate::finish`]).
 
+use crate::accepts::Accepts;
 use crate::checks::{self, Facts};
 pub use crate::checks::{CLOCK_SLACK, clock_unread, formed};
 use crate::finish::{self, Ended, Machine};
-use crate::words::{self, SYSCTL_DIRS, SYSTEM_CONF_DIRS};
+use crate::wiped::Wiped;
+use crate::words::{self, MODPROBE_DIRS, SYSCTL_DIRS, SYSTEM_CONF_DIRS};
 use crate::{
-    Cancel, Refusal, firmware, guard, header, iommu, journal, network, offer, platform, pre_entry,
-    report, settings, volume,
+    Cancel, Refusal, battery, drives, firmware, guard, header, iommu, journal, network, offer,
+    platform, pre_entry, report, settings, volume,
 };
 use nails_enter::guard::Seen;
 use nails_enter::modules::{self, Found, Index};
@@ -23,6 +25,7 @@ use nails_fence::conf::{self, Conf};
 use nails_fence::providers::{self, Provider};
 use nails_fence::sys::{self, Secret};
 use nails_fence::sysfs::Sysfs;
+use nails_sys::decoy;
 use nails_sys::tools::{self, Outcome};
 use rustix::fd::AsFd;
 use std::fs::File;
@@ -232,9 +235,17 @@ pub fn securityfs_at(path: &Path) -> bool {
     matches!(rustix::fs::statfs(path), Ok(fs) if magic(fs.f_type))
 }
 
-/// A file's text, `None` when it does not exist.
+/// Every read and lookup of this system's files from here until the guard
+/// goes changes no access time ([`decoy::quiet`]). The guard holds every
+/// mount, the volume's too: it must go before the close.
+pub(crate) fn quiet() -> Result<decoy::Quiet, Refusal> {
+    decoy::quiet().map_err(|e| Refusal::new("unreadable", e.to_string()))
+}
+
+/// A file's text, `None` when it does not exist, read without changing an
+/// access time ([`decoy`]).
 pub(crate) fn read_opt(path: &str) -> Result<Option<String>, Refusal> {
-    match std::fs::read_to_string(path) {
+    match decoy::read_text(Path::new(path)) {
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
         Err(e) => Err(Refusal::new("unreadable", format!("cannot read {path}: {e}"))),
         Ok(text) => Ok(Some(text)),
@@ -252,7 +263,7 @@ pub(crate) fn unreadable(what: &str) -> impl Fn(io::Error) -> Refusal + '_ {
 
 /// The target of the link `path`, as text.
 fn read_link(path: &str) -> Result<String, Refusal> {
-    let link = std::fs::read_link(path).map_err(unreadable(path))?;
+    let link = decoy::read_link(Path::new(path)).map_err(unreadable(path))?;
     Ok(link.to_string_lossy().into_owned())
 }
 
@@ -266,6 +277,15 @@ fn login_of(cgroup: &str, busctl: Option<&Path>) -> Option<checks::Login> {
     Some(checks::Login { user, kill: logind::kill(busctl)? })
 }
 
+/// Refuse a volume in a file of this system before anything else looks at it
+/// ([`stack::on_a_disk`]). A device-mapper control that does not open is left
+/// to the reading of the stack, which refuses it.
+pub(crate) fn on_a_disk(dev: nails_fence::sysfs::DevNum) -> Result<(), Refusal> {
+    let sys = Sysfs { root: PathBuf::from("/sys") };
+    let Ok(ctl) = sys::open_control() else { return Ok(()) };
+    stack::on_a_disk(&sys, |dev| nails_fence::dm::table(&ctl, dev), dev)
+}
+
 /// The kept checks, the kexec facts, where the entry runs, and the checks
 /// of the window before the entry ([`pre_entry`]) for the volume `volume`.
 fn check(volume: &volume::Volume) -> Result<(), Refusal> {
@@ -273,8 +293,10 @@ fn check(volume: &volume::Volume) -> Result<(), Refusal> {
     checks::report(&checks::kept(root)?)?;
     let mut refused = judged()?;
     refused.extend(pre_entry::check(pre_entry::target(root, volume.dev)?)?);
-    refused.iter().for_each(|refusal| say(&refusal.to_string()));
-    refused.into_iter().next().map_or(Ok(()), Err)
+    // The last is returned, and the caller prints it: each once, in order.
+    let last = refused.pop();
+    refused.iter().for_each(crate::readiness::say_refused);
+    last.map_or(Ok(()), Err)
 }
 
 /// Every refusal the kexec facts and the unit the entry runs in give: none
@@ -545,28 +567,39 @@ pub fn nvidia(sys: &Path) -> Result<Vec<String>, Refusal> {
     Ok(lines)
 }
 
-/// Refuse a drive that keeps the event log unless the volume's settings
-/// accept it; the other NVMe drives' `nobind` lines ([`others`]).
-pub(crate) fn check_drive(
+/// What the volume's settings must accept on this computer ([`Accepts`]):
+/// the event log of an NVMe drive, on every drive ([`drives::drives`]), a
+/// management controller's log ([`firmware::management`]), and a header that
+/// shows on the volume's partition (`disk` and the partition's number,
+/// [`header::check`]). With it the `nobind` lines of the NVMe drives beside
+/// the volume's ([`others`]). A read that fails refuses on its own.
+pub(crate) fn to_accept(
     sys: &Sysfs,
-    disk: nails_fence::sysfs::DevNum,
+    (disk, partition): (nails_fence::sysfs::DevNum, u32),
     root: &File,
-) -> Result<Vec<String>, Refusal> {
+) -> Result<(Vec<String>, Accepts), Refusal> {
     let refused = |text: String| Refusal::new("drive", text);
+    let class = sys.root.join("class/nvme");
     let controller = drive::controller(sys, disk)
         .map_err(|e| refused(format!("cannot tell the disk's drive: {e}")))?;
-    let Some((node, _)) = controller else { return Ok(Vec::new()) };
-    let own = node.file_name().and_then(|n| n.to_str());
-    let own = own.ok_or_else(|| refused("the drive has no name".into()))?;
-    let nobind = others(Path::new("/sys/class/nvme"), own)?;
-    let open = File::open(&node).map_err(|e| refused(format!("cannot open the drive: {e}")))?;
-    let page = sys::nvme_identify_controller(open.as_fd())
-        .map_err(|e| refused(format!("the drive did not answer: {e}")))?;
-    let found = drive::parse_identify(&page)
-        .ok_or_else(|| refused("the drive's answer does not read".into()))?;
-    let accepted = settings::read(&volume::settings(root.as_fd())?)?.serials;
-    drive::check(Some(&found), &accepted)?;
-    Ok(nobind)
+    let nobind = match controller {
+        Some((node, _)) => {
+            let own = node.file_name().and_then(|n| n.to_str());
+            others(&class, own.ok_or_else(|| refused("the drive has no name".into()))?)?
+        }
+        // No NVMe driver loads in the session, so none needs a line.
+        None => Vec::new(),
+    };
+    let text = volume::settings(root.as_fd())?;
+    let accepted = settings::read(&text)?;
+    let identify = |name: &str| -> io::Result<Vec<u8>> {
+        let open = File::open(Path::new("/dev").join(name))?;
+        sys::nvme_identify_controller(open.as_fd())
+    };
+    let found = drives::drives(&class, identify)
+        .map_err(|e| refused(format!("an NVMe drive did not answer: {e}")))?;
+    let header = header::check(sys, disk, partition, &text, close::read_first);
+    Ok((nobind, Accepts::judge(&found, &sys.root, header, &accepted)?))
 }
 
 /// The storage form the modules `names` need (nails-fence's `STORAGE`).
@@ -757,9 +790,19 @@ pub fn update_waiting(root: rustix::fd::BorrowedFd<'_>) -> Result<bool, Refusal>
 /// next start, whose end then powers off.
 pub const UPDATE_NOTE: &str = "An update is waiting. It installs during this start, then the computer turns off. Start again after that.";
 
+/// A line of standard input: the operator's answer, empty at its end.
+pub(crate) fn answer() -> io::Result<String> {
+    let mut answer = String::new();
+    io::stdin().read_line(&mut answer).map(|_| answer)
+}
+
+/// The question, a line of its own: the window's helper knows it by its text.
+pub const QUESTION: &str = "This system shuts down now and the volume closes. Save your work first: what is not saved is lost. Type yes to go on:";
+
 /// List what the next start does not carry, and ask the operator.
-fn confirm(decoy: &str, modules: &[String], update: bool) -> Result<(), Refusal> {
-    let dropped = words::dropped(decoy, modules).map_err(unreadable("the modprobe settings"))?;
+fn confirm(decoy: &str, modules: &[String], dirs: &[&str], update: bool) -> Result<(), Refusal> {
+    let dropped =
+        words::dropped(decoy, modules, dirs).map_err(unreadable("the modprobe settings"))?;
     if !dropped.is_empty() {
         say("The next start does not carry these start settings of this system:");
         dropped.iter().for_each(|setting| say(&format!("  {setting}")));
@@ -767,11 +810,8 @@ fn confirm(decoy: &str, modules: &[String], update: bool) -> Result<(), Refusal>
     if update {
         say(UPDATE_NOTE);
     }
-    say("This system shuts down now and the volume closes. Type yes to go on:");
-    let mut answer = String::new();
-    io::stdin()
-        .read_line(&mut answer)
-        .map_err(|e| Refusal::new("not-confirmed", format!("no answer: {e}")))?;
+    say(QUESTION);
+    let answer = answer().map_err(|e| Refusal::new("not-confirmed", format!("no answer: {e}")))?;
     if answer.trim() != "yes" {
         return Err(Refusal::new("not-confirmed", "not confirmed; the volume is still open"));
     }
@@ -793,42 +833,18 @@ fn session_id() -> io::Result<[u8; 16]> {
     Ok(id)
 }
 
-/// The RAM disk's memory file, overwritten with zeros when it goes out of
-/// scope, since the configuration appended to it holds the keys. The end
-/// ([`finish`]) and the steps between the close and the end zero it on each
-/// of their ways out already; this covers any way out of `enter` they do not
-/// reach, the unwinding of a panic among them (the binary unwinds). A second
-/// overwrite of an emptied file writes nothing.
-struct Wiped(File);
-
-impl Drop for Wiped {
-    fn drop(&mut self) {
-        match initrd::zero(&self.0) {
-            Ok(()) | Err(_) => {}
-        }
-    }
-}
-
-impl std::ops::Deref for Wiped {
-    type Target = File;
-    fn deref(&self) -> &File {
-        &self.0
-    }
-}
-
-impl std::ops::DerefMut for Wiped {
-    fn deref_mut(&mut self) -> &mut File {
-        &mut self.0
-    }
-}
-
 /// The running system's side of the end, with the guard once it started.
 struct Real<'a> {
     cancel: &'a Cancel,
     kernel: &'a File,
-    initrd: &'a File,
+    initrd: &'a mut Wiped,
+    /// The configuration with the keys, in this process's locked memory until
+    /// the load: the RAM disk's memory file is mapped nowhere, so nothing
+    /// locks it, and a zram swap could take a page of it while the end waits.
+    conf: Option<Secret>,
     cmdline: &'a str,
     busctl: &'a Path,
+    systemctl: Option<&'a Path>,
     guard: Option<Child>,
 }
 
@@ -840,13 +856,17 @@ impl Machine for Real<'_> {
         drop(nails_sys::shells::kill_interactive_shells_newest_first());
     }
     fn start_guard(&mut self) -> io::Result<()> {
-        self.guard = Some(guard::spawn()?);
+        self.guard = Some(guard::spawn(self.busctl, self.systemctl)?);
         Ok(())
     }
     fn guard_alive(&mut self) -> bool {
         self.guard.as_mut().is_some_and(guard::alive)
     }
     fn load(&mut self) -> io::Result<()> {
+        // Wiped at the end of the block: no copy but the RAM disk's is left.
+        if let Some(conf) = self.conf.take() {
+            initrd::append_conf(self.initrd, conf.expose())?;
+        }
         load::load(self.kernel, self.initrd, self.cmdline)
     }
     fn zero_ram_disk(&mut self) {
@@ -914,11 +934,14 @@ pub fn activate(origin: &Path, wanted: Option<&str>) -> Ended {
 
 fn enter(origin: &Path, wanted: Option<&str>) -> Result<Ended, Refusal> {
     let cancel = Cancel::install()?;
+    say("Checking this system and the volume. This can take a while.");
     // A working directory on the volume would keep it from unmounting.
     std::env::set_current_dir("/").map_err(unreadable("/"))?;
     memfd::harden()
         .map_err(|e| Refusal::new("memory", format!("cannot lock this program's memory: {e}")))?;
+    let quiet = quiet()?;
     let volume = volume::of_program(origin)?;
+    on_a_disk(volume.dev)?;
     let init = volume::init_beside(origin)?;
     initrd::check_init(&init)?;
     check(&volume)?;
@@ -942,8 +965,8 @@ fn enter(origin: &Path, wanted: Option<&str>) -> Result<Ended, Refusal> {
     let text = volume::settings(root.as_fd())?;
     // Read whole on every disk, so a line this version does not read refuses.
     let settings = settings::read(&text)?;
-    let mut nobind = check_drive(&sys, stack.disk, &root)?;
-    header::check(&sys, stack.disk, stack.range.partition, &text, close::read_first)?;
+    let (mut nobind, accepts) = to_accept(&sys, (stack.disk, stack.range.partition), &root)?;
+    accepts.refuse(&volume.root, say)?;
     attached::check(&sys, stack.disk)?;
     iommu::check(&sys.root, &sys.dir(stack.disk).map_err(unreadable("the disk's devices"))?)?;
     gpu::check(&sys.root)?;
@@ -955,11 +978,13 @@ fn enter(origin: &Path, wanted: Option<&str>) -> Result<Ended, Refusal> {
     let ((k, start, view), told) =
         offer::kernel(&root, (locked, wanted), &past, picked, running_kernel)?;
     clone_lockdown(root.as_fd(), &k, &start, locked)?;
+    iommu::check_volume(&sys.root, &k.release)?;
     if settings.network != settings::Network::None {
         network::fits(settings.network, network::marker_of(root.as_fd(), &start)?.as_deref())?;
     }
     let hook = kernel::hook_of(&start);
     check_hook(root.as_fd(), &init, hook)?;
+    crate::installed::check_program(root.as_fd(), Path::new(memfd::SELF_EXE))?;
     let clock = clock_for(&start, decoy_clock)?;
     let mut found = resolve(view.as_ref().unwrap_or(&root), &sys, &k, &stack.layers, stack.disk)?;
     // The view holds every mount of the decoy, the volume's too: closed
@@ -999,7 +1024,10 @@ fn enter(origin: &Path, wanted: Option<&str>) -> Result<Ended, Refusal> {
     // options are dropped like every other module's.
     let listed: Vec<String> = found.rtc.iter().chain(&found.modules).cloned().collect();
     let update = update_waiting(root.as_fd())?;
-    confirm(&decoy, &listed, update)?;
+    if let Some(note) = battery::note(&sys.root) {
+        say(note);
+    }
+    confirm(&decoy, &listed, &MODPROBE_DIRS, update)?;
     cancel.checkpoint()?;
     // The operator may have taken a while to answer: ask logind again while
     // the volume is still open.
@@ -1016,11 +1044,15 @@ fn enter(origin: &Path, wanted: Option<&str>) -> Result<Ended, Refusal> {
     // completes with its arrival. A volume mounted read-only refuses here.
     write_attempt(root.as_fd(), &key)?;
     drop(root);
+    // The copy of the mounts holds the volume's too.
+    drop(quiet);
     close::close(&ctl, &volume.root, &names)?;
-    let handed = (|| -> Result<(), Refusal> {
+    let handed = (|| -> Result<Secret, Refusal> {
         let first = close::read_first(&node, stack.range.start)
             .map_err(closed("the volume's first bytes did not read"))?;
-        // The last refusal before the keys leave this process's own memory.
+        // Asked again with the volume closed. The keys stay in this process's
+        // own memory until the load, so each refusal here leaves the decoy
+        // running.
         ready(&busctl, systemctl.as_deref()).map_err(|refusal| {
             let text =
                 format!("{}; the volume is closed, so mount it again to try again", refusal.text);
@@ -1038,22 +1070,18 @@ fn enter(origin: &Path, wanted: Option<&str>) -> Result<Ended, Refusal> {
         let lists = [found.rtc, found.modules, found.providers, found.noproviders, nobind];
         let conf = configuration((session, rtc), stack, first, (start, hook), lists);
         let bytes: Secret = conf::write(&conf).map_err(closed("the configuration did not form"))?;
-        initrd::append_conf(&mut ram_disk, bytes.expose())
-            .map_err(closed("the RAM disk did not take the configuration"))?;
-        sys::clear_kernel_log().map_err(closed("the kernel log did not empty"))
+        sys::clear_kernel_log().map_err(closed("the kernel log did not empty"))?;
+        Ok(bytes)
     })();
-    if let Err(refusal) = handed {
-        match initrd::zero(&ram_disk) {
-            Ok(()) | Err(_) => {}
-        }
-        return Err(refusal);
-    }
+    let conf = handed?;
     let mut machine = Real {
         cancel: &cancel,
         kernel: &k.image,
-        initrd: &ram_disk,
+        initrd: &mut ram_disk,
+        conf: Some(conf),
         cmdline: &cmdline,
         busctl: &busctl,
+        systemctl: systemctl.as_deref(),
         guard: None,
     };
     Ok(finish::finish(&mut machine))

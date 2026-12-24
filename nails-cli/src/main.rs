@@ -5,7 +5,7 @@
 //!
 //! The entry's verbs (`activate`, `check`, `deactivate`, `emergency`,
 //! `status`, `init` and the session's own) go to the entry before anything
-//! else runs: no clap, no configuration, no log, no environment snapshot, so
+//! else runs but the core-dump guard: no clap, no configuration, no log, no environment snapshot, so
 //! the program the entry runs is the one the kexec matrix tests. Every other
 //! line is the CLI's (lib.rs).
 
@@ -13,25 +13,26 @@ use nails::cli::{Cli, execute_command};
 use std::ffi::OsString;
 
 fn main() -> std::process::ExitCode {
+    // First, for every line, the entry's too: no crash from here on may dump
+    // core onto the decoy.
+    let core_dump_error = nails::cli::disable_core_dumps();
+
     let mut args = std::env::args_os();
     let arg0 = args.next().unwrap_or_default();
     let rest: Vec<OsString> = args.collect();
     // An emergency first, whatever else its line holds: clap's definition
     // reads the verb, and the entry powers off.
     if nails::cli::main_guard::is_emergency_line(&rest) {
-        return nails_kexec::entry::run(&arg0, &[OsString::from("emergency")]);
+        return nails_kexec::entry::run(&arg0, &[OsString::from("emergency")], core_dump_error);
     }
     if nails_kexec::entry::is_entry_line(&rest) {
-        return nails_kexec::entry::run(&arg0, &rest);
+        return nails_kexec::entry::run(&arg0, &rest, core_dump_error);
     }
     // A line of the soft-reboot engine gets one line naming the migration
     // guide, exit 2, before clap would answer it as an unknown command.
     if let Some(status) = nails::cli::main_guard::refuse_retired_line(&rest) {
         return status.to_exit_code();
     }
-
-    // First, before parsing: no crash from here on may dump core onto the decoy.
-    let core_dump_error = nails::cli::disable_core_dumps();
 
     // A panic exits 1, a code of the exit table, with the one error envelope
     // under --json, instead of the runtime's 101 with nothing on stdout.

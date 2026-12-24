@@ -48,7 +48,7 @@ fn real_nix_does_not_honour_a_hostile_nix_conf_in_the_decoy_places() {
         .map(str::to_string)
         .to_vec();
     let started = |nix: &Nix| {
-        let mut command = nix.command(&args, Some(path.clone()));
+        let mut command = nix.command(Path::new("nix"), &args, Some(path.clone()));
         command.env("XDG_CONFIG_DIRS", &hostile);
         command
     };

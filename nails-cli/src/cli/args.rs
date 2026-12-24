@@ -18,9 +18,10 @@ const ROOT_LONG_ABOUT: &str = "\
 Run a hidden system on a decoy Linux system.
 
 NAILS starts the hidden system that lives on an encrypted volume: `activate`
-checks the decoy, then starts the volume's own kernel with kexec, so the decoy
-system is gone from memory and its disks stay closed while the hidden system
-runs. A hidden session never goes back to the decoy: it ends in a power-off.
+checks the decoy, shuts it down and starts the volume's own kernel with kexec.
+The decoy's disks stay closed while the hidden system runs; what the decoy held
+in memory stays there until it is overwritten or the power is off. A hidden
+session never goes back to the decoy: it ends in a power-off.
 The program lives on the volume, so you run it by its full path from the
 mounted volume (e.g. `sudo /mnt/data/nails check`), never from a copy on the
 decoy disk.
@@ -37,27 +38,23 @@ The workflow has four steps:
 const EXIT_STATUS_HELP: &str = "\
 EXAMPLES:
   # Run by full path from the mounted volume, never from a decoy copy.
+  # In the hidden session the volume is /, so the program is /nails.
   sudo /mnt/data/nails init --clone     Copy this system onto the volume (once)
   sudo /mnt/data/nails check            The readiness report, entering nothing
   sudo /mnt/data/nails activate         Enter the hidden system
-  sudo nails deactivate                 End the hidden session and power off
-  sudo nails emergency                  Power off at once
-  source <(/mnt/data/nails completions bash)   Load completions in the session
+  sudo /nails deactivate                End the hidden session and power off
+  sudo /nails emergency                 Power off at once
+  source <(/nails completions bash)     Load completions in the session
 
 EXIT STATUS:
   0    success
-  1    the operation failed, or an entry verb refused
+  1    the operation failed or was refused
   2    command-line usage error
-  3    the configuration file or environment was unusable
-  4    a pre-flight check refused the operation
-  5    the operation needs privileges it did not have
-  6    the on-disk state could not be trusted
-  7    a degraded or interrupted session, or an incomplete cleanup
-  8    the host is not one NAILS can operate on
-  9    completed, but with a warning the caller should act on
-  10   verify found warnings
-  11   verify found critical artifacts
-  130  cancelled: a declined prompt, or a signal (SIGINT/SIGTERM)";
+  3    verify, config: the configuration file could not be used
+  4    config set, config unset: refused for where the file lies
+  10   verify: found warnings
+  11   verify: found critical artifacts
+  130  verify, config: stopped by Ctrl+C";
 
 #[derive(Parser, Debug)]
 #[command(name = "nails")]
@@ -117,6 +114,7 @@ pub enum ColorChoice {
 
 /// Options shared by every command, accepted in any position.
 #[derive(Args, Debug, Clone, Default, PartialEq, Eq)]
+#[command(next_help_heading = "Options of verify, config and completions")]
 pub struct GlobalArgs {
     /// Path to the configuration file (overrides binary-relative discovery)
     #[arg(short = 'c', long, global = true, value_name = "PATH", value_hint = ValueHint::FilePath)]
@@ -170,18 +168,18 @@ EXAMPLES:
     /// End the hidden session and power off
     #[command(after_long_help = "\
 EXAMPLES:
-  sudo nails deactivate               In the hidden session: end it, power off")]
+  sudo /nails deactivate              In the hidden session: end it, power off")]
     Deactivate,
-    /// Power off at once
+    /// Power off at once: unsaved work is lost
     #[command(after_long_help = "\
 EXAMPLES:
-  sudo nails emergency                Power off now, no questions")]
+  sudo /nails emergency               Power off now, no questions")]
     Emergency,
     /// Show the last entry and whether a kernel is loaded
     #[command(after_long_help = "\
 EXAMPLES:
   sudo /mnt/data/nails status         On the decoy: how the last entry ended
-  sudo nails status                   In the hidden session: its network mode")]
+  sudo /nails status                  In the hidden session: its network mode")]
     Status,
     /// Install the hidden system onto the volume
     #[command(after_long_help = INIT_HELP)]
@@ -189,12 +187,12 @@ EXAMPLES:
     /// In a hidden session: list the disks and whether each is open
     #[command(after_long_help = "\
 EXAMPLES:
-  sudo nails media                    Each disk, its identity and whether it is open")]
+  sudo /nails media                   Each disk, its identity and whether it is open")]
     Media,
     /// In a hidden session: open the removable disk of this identity
     #[command(after_long_help = "\
 EXAMPLES:
-  sudo nails unfence 8:16:42          Open the disk media lists as 8:16:42")]
+  sudo /nails unfence 8:16:42         Open the disk media lists as 8:16:42")]
     Unfence {
         /// The disk's identity as `media` prints it, `<major>:<minor>:<diskseq>`
         identity: String,
@@ -234,15 +232,16 @@ EXAMPLES:
 const ACTIVATE_HELP: &str = "\
 WHAT HAPPENS:
   activate runs again from a sealed copy of itself in RAM, checks the decoy
-  and the volume, mutes the decoy kernel's crash stores, loads the volume's
-  kernel and asks once before it starts it. From then on the decoy system is
-  gone: the hidden system's first process keeps the decoy's disks closed, and
-  every ending powers off. docs/threat-model.md lists the residual channels.
+  and the volume, mutes the decoy kernel's crash stores, tries the volume's
+  kernel and asks once. After `yes` the decoy shuts down and the volume's
+  system starts: save your work first, what is not saved is lost. The hidden
+  system's first process keeps the decoy's disks closed, and every ending
+  powers off. docs/threat-model.md lists the residual channels.
 
 EXAMPLES:
   sudo /mnt/data/nails activate              Enter the hidden system
   sudo /mnt/data/nails activate --kernel 6.18.2   Enter with this kernel release
-  sudo /mnt/data/nails activate --cancel     Unload a kernel left loaded, and power off";
+  sudo /mnt/data/nails activate --cancel     Unload a kernel left loaded, power off at once";
 
 /// `nails activate` arguments (read by the entry, listed here for the help)
 #[derive(Args, Debug, Clone, Default, PartialEq, Eq)]
@@ -250,16 +249,21 @@ pub struct ActivateArgs {
     /// Enter with this kernel release of the volume's system
     #[arg(long, value_name = "RELEASE", conflicts_with = "cancel")]
     pub kernel: Option<String>,
-    /// Unload a kernel left loaded, and power off: it may hold the keys
+    /// Unload a kernel left loaded, which may hold the keys, and power off at
+    /// once: asks first on a terminal, since unsaved work is lost
     #[arg(long)]
     pub cancel: bool,
 }
 
 const INIT_HELP: &str = "\
 EXAMPLES:
-  sudo /mnt/data/nails init /etc/nixos#hidden   Install this NixOS configuration
+  sudo /mnt/data/nails init '/mnt/data/nixos#<name>'
+                                                Install this NixOS configuration
   sudo /mnt/data/nails init --clone             Copy the running system
-  sudo /mnt/data/nails init --clone --with /srv Copy it with /srv";
+  sudo /mnt/data/nails init --clone --with /opt Copy it with /opt
+
+Keep the NixOS configuration on the volume, never in the decoy's own
+configuration folder: there it would show the hidden system.";
 
 /// `nails init` arguments (read by the entry, listed here for the help)
 #[derive(Args, Debug, Clone, Default, PartialEq, Eq)]
@@ -274,7 +278,8 @@ pub struct InitArgs {
     /// Copy the running system onto the volume instead
     #[arg(long)]
     pub clone: bool,
-    /// A directory the copy adds (repeat for more)
+    /// A directory the copy adds: /opt, /usr/local or /var/lib/sss (repeat for
+    /// more)
     #[arg(long, value_name = "DIRECTORY", requires = "clone")]
     pub with: Vec<std::path::PathBuf>,
 }
@@ -442,37 +447,33 @@ mod tests {
         Cli::command().debug_assert();
     }
 
+    /// The codes a command of the help returns, and no other: 5 and 8 are
+    /// the hidden `gui`'s, and no command returns 6, 7 or 9.
     #[test]
-    fn exit_status_help_lists_every_code() {
+    fn exit_status_help_lists_the_codes_the_commands_return() {
         use crate::cli::output::ExitStatus;
 
-        // Listing every variant here means adding one to the enum without a row in
-        // the EXIT STATUS help table fails this test.
-        let all = [
+        let (_, table) = EXIT_STATUS_HELP
+            .split_once("EXIT STATUS:\n")
+            .expect("the table");
+        let listed: Vec<&str> = table
+            .lines()
+            .filter_map(|line| line.split_whitespace().next())
+            .collect();
+        let returned: Vec<String> = [
             ExitStatus::Ok,
             ExitStatus::Failed,
             ExitStatus::Usage,
             ExitStatus::Config,
             ExitStatus::PreflightRefused,
-            ExitStatus::NeedsRoot,
-            ExitStatus::InvalidState,
-            ExitStatus::DegradedReboot,
-            ExitStatus::Unsupported,
-            ExitStatus::SuccessWithWarnings,
             ExitStatus::VerifyWarning,
             ExitStatus::VerifyCritical,
             ExitStatus::Cancelled,
-        ];
-
-        for status in all {
-            let code = status.code().to_string();
-            assert!(
-                EXIT_STATUS_HELP
-                    .lines()
-                    .any(|line| line.trim_start().starts_with(&format!("{code} "))),
-                "EXIT STATUS help is missing a row for exit code {code}"
-            );
-        }
+        ]
+        .iter()
+        .map(|status| status.code().to_string())
+        .collect();
+        assert_eq!(listed, returned);
     }
 
     #[test]

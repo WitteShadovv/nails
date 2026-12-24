@@ -17,8 +17,8 @@
 //!   not checked" list from the rows it could not cover in that run;
 //! - `verify --offline --examiner` groups its findings by the rows'
 //!   [`ResidueClass::conclusion`];
-//! - the tables in `docs/decoy-requirements.md` and `docs/threat-model.md`
-//!   are generated from it ([`docs`]), and a unit test fails when they drift.
+//! - the tables in `docs/residue-catalog.md` are generated from it ([`docs`]),
+//!   and a unit test fails when they drift.
 //!
 //! The artifact registry ([`crate::artifacts`]) stays the list of the exact
 //! paths and markers NAILS itself writes; one catalog row stands for all of
@@ -177,10 +177,12 @@ impl Probe {
 /// The end-to-end test that asserts a class.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum E2e {
-    /// The `name` of a NixOS VM test under `nix/e2e-tests/tests`.
-    Test(&'static str),
-    /// Several VM tests by `name`, each asserting a part of the mitigation.
-    Tests(&'static [&'static str]),
+    /// Cells of the kexec lane, by their names in `ci/kexec_distro.py` and
+    /// `nix/kexec-tests/cells.json`, which CI runs. The checks cell and the
+    /// init cell list the rows they prove in their code (`ROWS` of
+    /// `ci/kexec_decoy.py` and `init_cell.py`) and fail when a step for one
+    /// does; nix/kexec-tests/README.md says what every other cell shows.
+    Kexec(&'static [&'static str]),
     /// No VM test can assert it; the reason says why.
     None(&'static str),
 }
@@ -213,8 +215,8 @@ pub struct ResidueClass {
     pub doc_anchor: &'static str,
     /// The VM test that asserts it.
     pub e2e: E2e,
-    /// Whether the overlay cannot cover it at all (a residual channel the threat
-    /// model lists).
+    /// Whether NAILS cannot keep it from happening (a residual channel the
+    /// threat model lists).
     pub residual: bool,
     /// For a setup trace: what an examiner concludes from it.
     pub conclusion: Option<&'static str>,

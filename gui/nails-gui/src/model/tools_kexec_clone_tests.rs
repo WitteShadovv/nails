@@ -59,7 +59,7 @@ fn swap(passed: bool) -> Update {
             1,
             json!([
                 "swap: refused: swap is on /dev/sda2",
-                "Turn it off with swapoff."
+                "  fix: Turn it off with swapoff."
             ]),
         )
     };

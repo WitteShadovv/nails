@@ -44,3 +44,28 @@ fn a_unit_is_active_only_where_systemctl_says_so() {
     assert!(!unit_active(Some(&systemctl), "down.service"));
     assert!(!unit_active(None, "up.service"), "no systemctl");
 }
+
+#[test]
+fn a_failed_core_dump_guard_refuses_all_but_the_verbs_that_end_or_guard_a_session() {
+    let error = std::io::Error::from_raw_os_error(libc::EPERM);
+    let refusal = |verb: Verb| dump_refusal(&verb, &error).map(|refusal| refusal.id);
+    for verb in [
+        Verb::Activate { kernel: None },
+        Verb::Check,
+        Verb::Status,
+        Verb::Media,
+        Verb::Unfence { identity: "8:0:1".into() },
+        Verb::Init { source: "/x#y".into() },
+        Verb::Clone { with: Vec::new() },
+    ] {
+        assert_eq!(refusal(verb), Some("core-dump"));
+    }
+    // Said before the terminal is known not to be recorded.
+    let text = dump_refusal(&Verb::Check, &error).expect("refused").text.to_ascii_lowercase();
+    assert_eq!(crate::checks::WITHHELD.iter().find(|word| text.contains(**word)), None);
+    for verb in
+        [Verb::Cancel, Verb::Deactivate, Verb::Emergency, Verb::Listen, Verb::Guard, Verb::Refence]
+    {
+        assert_eq!(refusal(verb), None);
+    }
+}

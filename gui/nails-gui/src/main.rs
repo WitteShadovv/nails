@@ -110,7 +110,7 @@ fn main() -> ExitCode {
     } else {
         None
     };
-    // A hidden session that nails-kexec entered, by the window's own
+    // A hidden session that nails entered, by the window's own
     // reading: its root is the volume, and its pages are that session's.
     let kexec_session = launch::kexec_session(mountinfo.as_deref().map_err(String::as_str));
     let start = if kexec_session {
@@ -213,10 +213,7 @@ fn open(
             emergency.fire(finish);
         }),
     };
-    let kexec = engine
-        .as_deref()
-        .and_then(std::path::Path::parent)
-        .is_some_and(|dir| dir.join("nails-kexec").is_file());
+    let kexec = engine.is_some();
     let model = Model::new(engine, waits_for_password)
         .in_kexec_session(kexec_session)
         .offering_kexec(kexec && !kexec_session);

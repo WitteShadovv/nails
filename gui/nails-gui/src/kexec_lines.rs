@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2025-2026 WitteShadovv
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! What the lines of `nails-kexec activate` say, for the window's page.
+//! What the lines of `nails activate` say, for the window's page.
 //!
 //! The program prints for a terminal. Three line shapes are its own:
 //!
@@ -63,7 +63,7 @@ pub fn passed(code: Option<i32>) -> bool {
 pub const REMEDIES: &[(&str, &str)] = &[
     (
         "cancel",
-        "See the text. If it says the power-off did not happen, switch this computer off by hand now with its power button. If it cannot tell whether a kernel is loaded, power off with the power button or with sudo <volume>/nails-kexec emergency in a terminal.",
+        "See the text. If it says the power-off did not happen, switch this computer off by hand now with its power button. If it cannot tell whether a kernel is loaded, power off with the power button or with sudo <volume>/nails emergency in a terminal.",
     ),
     (
         "cancelled",
@@ -91,7 +91,7 @@ pub const REMEDIES: &[(&str, &str)] = &[
     ),
     (
         "clone-not-empty",
-        "The volume already holds other files where the copy would go. See the text.",
+        "The volume already holds other files where the copy would go, and a copy needs an empty one. See the text. Emptying the volume erases its files.",
     ),
     (
         "clone-password",
@@ -112,6 +112,10 @@ pub const REMEDIES: &[(&str, &str)] = &[
     (
         "copy",
         "The program could not run from a copy in memory. Start it from the volume itself, not through a link.",
+    ),
+    (
+        "core-dump",
+        "The program could not turn its core dumps off, so a crash could leave its memory on a disk. See the text.",
     ),
     (
         "crash-collector",
@@ -163,11 +167,11 @@ pub const REMEDIES: &[(&str, &str)] = &[
     ),
     (
         "drive",
-        "The volume's NVMe drive could not be identified, could not be opened, or did not answer. See the text, then try again.",
+        "An NVMe drive could not be identified, could not be opened, or did not answer. See the text, then try again.",
     ),
     (
         "drive-log",
-        "The drive keeps an event log the volume's settings do not accept. See the text.",
+        "An NVMe drive of this computer keeps an event log the volume's settings do not accept. See the text.",
     ),
     (
         "emergency",
@@ -207,7 +211,7 @@ pub const REMEDIES: &[(&str, &str)] = &[
     ),
     (
         "init-link-taken",
-        "Something is already at the volume's top under the name nails, which init makes its link. Keep the window's engine and nails-kexec in a folder of their own, such as <volume>/engine/, or move it aside, then install again.",
+        "Something is already at the volume's top under the name nails, which init makes its link. Move it aside, then install again.",
     ),
     (
         "init-missing",
@@ -250,16 +254,20 @@ pub const REMEDIES: &[(&str, &str)] = &[
         "One or more checks of this system refused. Fix each one listed above, then check again.",
     ),
     (
+        "kernel-amd-graphics",
+        "The volume's kernel would leave this computer's AMD graphics out of the IOMMU. Install a kernel older than Linux 7.4 in the volume's system. See the text.",
+    ),
+    (
         "kernel-header",
         "The volume's kernel could not be read as a kernel. Reinstall it.",
     ),
     (
         "kernel-hook",
-        "The volume's power-off hook is not the nails-init this entry boots. Set the volume up again.",
+        "The volume's power-off hook is not the nails-init this entry boots. On NixOS install the system again. In a copy, put both programs there as docs/kexec-install.md says. Do not empty the volume for this: that erases its files.",
     ),
     (
         "kernel-init",
-        "The volume's system has no init the entry can start. Set the volume up again.",
+        "The volume's system has no init the entry can start. If the volume holds no system yet, install one. Emptying a volume erases its files.",
     ),
     (
         "kernel-lockdown",
@@ -275,7 +283,7 @@ pub const REMEDIES: &[(&str, &str)] = &[
     ),
     (
         "kernel-none",
-        "No kernel was found on the volume. Set the volume up again.",
+        "No kernel was found on the volume. If it holds no system yet, install one; otherwise install a kernel in its system. Emptying a volume erases its files.",
     ),
     (
         "kernel-pci-stub",
@@ -408,7 +416,7 @@ pub const REMEDIES: &[(&str, &str)] = &[
     ),
     (
         "unit",
-        "The window runs in a unit that stops when the terminal closes. Start it with systemd-run --scope sudo nails gui, or from a console or ssh login.",
+        "The window runs in a unit that stops when the terminal closes. Start it by its full path on the volume, as systemd-run --scope sudo <path>/nails gui, or from a console or ssh login.",
     ),
     (
         "unreadable",
@@ -416,7 +424,7 @@ pub const REMEDIES: &[(&str, &str)] = &[
     ),
     (
         "visible-header",
-        "The volume has a header that shows it is encrypted. See the text for the line that accepts this.",
+        "The volume has a header that shows it is encrypted. To accept this, add the line accept-visible-header to etc/nails/kexec.conf on the volume, after a system is copied onto it.",
     ),
     (
         "vmd",
@@ -430,6 +438,18 @@ pub const REMEDIES: &[(&str, &str)] = &[
     (
         "fapolicyd",
         "fapolicyd runs or starts at boot. Turn it off for good, restart, and unlock the volume only after that.",
+    ),
+    (
+        "terminal-recorded",
+        "Something records what this terminal shows, by sudo's settings or a recording program. Turn it off, delete its records, and start again in a new terminal.",
+    ),
+    (
+        "log-accounting",
+        "This system keeps a record of every program that runs. Turn the process accounting or atop off for good, delete the records it kept, restart, and unlock the volume only after that.",
+    ),
+    (
+        "management-log",
+        "This computer has a management controller, which logs every start, and the volume's settings do not accept that. See the text.",
     ),
     (
         "log-audit",
@@ -497,7 +517,7 @@ pub const REMEDIES: &[(&str, &str)] = &[
     ),
     (
         "media-revoke",
-        "The session cannot close a disk again once it is unplugged or its card is changed, so no disk opens. Restart into the volume's system with a nails-init of the same version as its nails-kexec, which writes the revocation.",
+        "The session cannot close a disk again once it is unplugged or its card is changed, so no disk opens. Restart into the volume's system with a nails-init of the same version as its nails, which writes the revocation.",
     ),
     (
         "media-node",
@@ -558,11 +578,11 @@ pub const STATUS_NO_ARRIVAL: [&str; 1] = ["The last start did not finish"];
 /// no earlier entry arrived with.
 pub const TRIAL: &str = "First start with this kernel and firmware";
 
-/// What `nails-kexec` prints when its power-off returned (`power.rs`, and
+/// What `nails` prints when its power-off returned (`power.rs`, and
 /// the guard's verb); a test reads the program's source for it.
 pub const POWER_OFF_FAILED: &str = "the power-off did not happen";
 
-/// What `nails-kexec` prints from the final load on, when the running kernel
+/// What `nails` prints from the final load on, when the running kernel
 /// may hold the keys (`finish.rs`); a test reads the source for it.
 pub const KEYS_IN_MEMORY: &str = "may hold the volume's keys";
 
@@ -577,7 +597,7 @@ pub fn named_controls(remedy: &str) -> Vec<&str> {
         .collect()
 }
 
-/// Read the lines of `nails-kexec init`, which carry Nix's and the
+/// Read the lines of `nails init`, which carry Nix's and the
 /// builders' own output: only a refusal with an identifier the window knows
 /// is read as one; every other line, whatever it looks like, is a note.
 #[must_use]
@@ -611,12 +631,32 @@ pub fn switch_off(lines: &[String]) -> bool {
     lines.iter().any(|line| says_switch_off(line))
 }
 
-/// Read `lines`, in order. A kept check takes the line after it as its
-/// remedy when that line is no line of another shape.
+/// The start of the line under a refusal or a check that says how to fix it.
+pub const FIX: &str = "fix: ";
+
+/// Read `lines`, in order. A kept check takes the [`FIX`] line under it as
+/// its remedy. A refusal the window knows has the window's own remedy, which
+/// names the window's controls, so its line is left out; one it does not know
+/// keeps the line's words.
 #[must_use]
 pub fn read(lines: &[String]) -> Vec<Line> {
     let mut out: Vec<Line> = Vec::new();
     for line in lines {
+        if let Some(fix) = line.trim_start().strip_prefix(FIX) {
+            match out.last_mut() {
+                Some(Line::Check {
+                    remedy: slot @ None,
+                    ..
+                }) => *slot = Some(fix.to_string()),
+                Some(Line::Refusal { .. }) => {}
+                Some(Line::Unknown(said)) => {
+                    said.push_str("; ");
+                    said.push_str(fix);
+                }
+                _ => out.push(Line::Note(line.clone())),
+            }
+            continue;
+        }
         if let Some((name, refused, message)) = check_parts(line) {
             out.push(Line::Check {
                 name: name.to_string(),
@@ -639,14 +679,6 @@ pub fn read(lines: &[String]) -> Vec<Line> {
         }
         if says_switch_off(line) {
             out.push(Line::SwitchOff(line.clone()));
-            continue;
-        }
-        if let Some(Line::Check {
-            remedy: slot @ None,
-            ..
-        }) = out.last_mut()
-        {
-            *slot = Some(line.clone());
             continue;
         }
         out.push(Line::Note(line.clone()));

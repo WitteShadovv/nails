@@ -54,7 +54,7 @@ the contents of `result/kernel-fixtures/` to `vm/`. The capture holds:
   through: the first line of `systemctl --version` and `systemctl show -p
   Version --value`.
 
-The committed files come from the full VM run at `27090f96`, which ran before
+The committed files come from the full VM run of 2026-10-07, which ran before
 the whole-root session (systemd and kernel in `systemd-version.txt` and
 `kernel.txt`); the files that run recorded and no test of the session reads
 any more are removed. `mountinfo-host.txt` and `systemd-show-version.txt` come

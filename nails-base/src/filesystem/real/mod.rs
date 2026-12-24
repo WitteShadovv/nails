@@ -137,12 +137,12 @@ impl Filesystem for RealFilesystem {
     }
 
     fn resolve_in_root(&self, root: &Path, path: &Path) -> Option<PathBuf> {
-        nails_teardown::whole_root::nextroot::resolve_in_root(root, path)
+        nails_sys::in_root::resolve_in_root(root, path)
     }
 
     fn read_file_in_root(&self, root: &Path, path: &Path) -> Result<String> {
         let shown = root.join(path.strip_prefix("/").unwrap_or(path));
-        let bytes = nails_teardown::whole_root::nextroot::read_in_root(root, path)
+        let bytes = nails_sys::in_root::read_in_root(root, path)
             .map_err(|error| NailsError::io(&shown, error))?;
         String::from_utf8(bytes).map_err(|error| {
             NailsError::io(

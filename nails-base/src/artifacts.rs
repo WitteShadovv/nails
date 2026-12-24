@@ -190,7 +190,7 @@ pub const ARTIFACTS: &[Artifact] = &[
         kind: ArtifactKind::AbsolutePath,
         scope: ArtifactScope::Runtime,
         severity: ArtifactSeverity::Warn,
-        value: nails_teardown::whole_root::plan::RUNTIME_DIR,
+        value: crate::old_session::RUNTIME_DIR,
         description: "RAM-backed copy of the binary, config and mount manifest on the decoy /run; removed on deactivation and emergency.",
     },
     Artifact {
@@ -495,7 +495,7 @@ mod tests {
 
     #[test]
     fn the_read_only_rule_artifact_names_the_rule_the_transition_installs() {
-        use nails_teardown::whole_root::disk_guard::{RULE_DIR, RULE_NAME};
+        use crate::old_session::{RULE_DIR, RULE_NAME};
         assert_eq!(
             artifact("read-only-disks-rule").unwrap().value,
             format!("/run/{RULE_DIR}/{RULE_NAME}")

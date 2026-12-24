@@ -28,8 +28,11 @@
 //! The report fails closed: a check that refused, and one that was not
 //! made because an earlier one refused, both mean "not ready".
 
+use crate::accepts::Accepts;
 use crate::activate::{self, read_opt, unreadable};
-use crate::{Cancel, Refusal, checks, firmware, header, iommu, journal, platform, volume};
+use crate::terminal::{Text, terminal};
+use crate::words::MODPROBE_DIRS;
+use crate::{Cancel, Refusal, checks, firmware, iommu, journal, platform, volume};
 use nails_core::preflight::CheckResult;
 use nails_enter::{attached, clock, close, crashlog, gpu, initrd, kernel, load, stack};
 use nails_fence::sys;
@@ -53,6 +56,22 @@ pub enum Mark {
     Skipped,
 }
 
+/// The words of a `fix:` line.
+#[derive(Clone, PartialEq, Eq)]
+pub enum Fix {
+    /// This program's own, for the operator's terminal alone.
+    Own(Text),
+    /// A kept check's, from nails-core.
+    Kept(String),
+}
+
+/// Not the words: a [`Text`] leaves only through a printer.
+impl std::fmt::Debug for Fix {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Fix")
+    }
+}
+
 /// A line of the report.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Line {
@@ -60,7 +79,7 @@ pub struct Line {
     pub id: String,
     pub text: String,
     /// What to do, for a refusal.
-    pub remedy: Option<String>,
+    pub remedy: Option<Fix>,
 }
 
 /// The report's lines, in the order the checks ran.
@@ -68,7 +87,7 @@ pub struct Line {
 pub struct Report(pub Vec<Line>);
 
 impl Report {
-    fn push(&mut self, mark: Mark, id: &str, text: &str, remedy: Option<String>) {
+    fn push(&mut self, mark: Mark, id: &str, text: &str, remedy: Option<Fix>) {
         let (id, text) = (id.to_string(), text.to_string());
         self.0.push(Line { mark, id, text, remedy });
     }
@@ -85,8 +104,20 @@ impl Report {
 
     /// A refusal, with its remedy.
     pub fn refused(&mut self, refusal: &Refusal) {
-        let fix = remedy(refusal.id).to_string();
+        let fix = Fix::Own(remedy(refusal.id));
         self.push(Mark::Refused, refusal.id, &refusal.text, Some(fix));
+    }
+
+    /// What the settings of the volume at `root` do not accept, each a
+    /// refusal, then the one block of lines that accepts it all. True when
+    /// nothing is left to accept.
+    pub fn accepts(&mut self, accepts: &Accepts, root: &Path) -> bool {
+        accepts.refused.iter().for_each(|refusal| self.refused(refusal));
+        match accepts.block(root) {
+            Some(block) => self.warn("settings", &block),
+            None => self.ready("drive", "the settings accept every record and header found here"),
+        }
+        accepts.refused.is_empty()
     }
 
     /// The checks `what` not made, since `after` refused.
@@ -110,9 +141,9 @@ impl Report {
 
     /// A kept check's result under its `name`, with its own remediation.
     pub fn kept(&mut self, name: &str, result: &CheckResult) {
-        let fix = result.remediation().map(str::to_string);
+        let fix = result.remediation().map(|fix| Fix::Kept(fix.to_string()));
         if result.is_fail() {
-            let fix = fix.unwrap_or_else(|| remedy(name).to_string());
+            let fix = fix.unwrap_or_else(|| Fix::Own(remedy(name)));
             self.push(Mark::Refused, name, result.message(), Some(fix));
         } else if result.is_warn() || result.is_skipped() {
             // A skip never blocks `activate`; a failure it follows does.
@@ -140,6 +171,10 @@ impl Report {
             };
             out.push_str(&format!("{mark:<8} {}: {}\n", line.id, line.text));
             if let Some(fix) = &line.remedy {
+                let fix = match fix {
+                    Fix::Own(text) => text.shown(),
+                    Fix::Kept(text) => text,
+                };
                 out.push_str(&format!("{:<8} fix: {fix}\n", ""));
             }
         }
@@ -149,26 +184,50 @@ impl Report {
         } else {
             let (refused, skipped) = (count(Mark::Refused), count(Mark::Skipped));
             out.push_str(&format!(
-                "Not ready: {refused} refused, {skipped} not checked. Fix the first refusal, then check again.\n"
+                "Not ready: {refused} refused, {skipped} not checked. Fix what is refused, then check again.\n"
             ));
         }
         out
     }
 }
 
+/// The fix under a refusal of `id` that `activate` and the other
+/// verbs print, as the report has one: none where the refusal is the
+/// operator's own answer or signal, says what to do itself after the close,
+/// or was printed with its fixes before.
+fn fix_line(id: &str) -> Option<Text> {
+    let own = matches!(id, "not-confirmed" | "cancelled" | "end" | "cancel" | "kept-check");
+    let fix = remedy(id);
+    (!own && fix != remedy("")).then_some(fix)
+}
+
+/// Print `refusal` and, under it, its [`fix_line`].
+pub(crate) fn say_refused(refusal: &Refusal) {
+    activate::say(&refusal.to_string());
+    if let Some(fix) = fix_line(refusal.id) {
+        crate::terminal::say_fix(fix);
+    }
+}
+
 /// What to do about the refusal `id`. Many refusals say it in their text
 /// already; this is the step to take.
-pub fn remedy(id: &str) -> &'static str {
+pub fn remedy(id: &str) -> Text {
     match id {
-        "root" => "run the check as root, from the volume, as `activate` runs",
+        "root" => terminal!("run the check as root, from the volume, as `activate` runs"),
         "memory" => {
-            "this program needs to lock its memory: run it as root, with no memory lock limit below its size"
+            terminal!(
+                "this program needs to lock its memory: run it as root, with no memory lock limit below its size"
+            )
         }
         "volume-mount" | "copy" | "binary-location" => {
-            "mount the volume read-write and run the program from its own file on it, by its path, with no link on the way"
+            terminal!(
+                "mount the volume read-write and run the program from its own file on it, by its path, with no link on the way"
+            )
         }
         "init-missing" | "init-version" => {
-            "put the start program built with this version beside this program on the volume; a volume set up for the soft-reboot engine has none, docs/switch/migration.md says how to set it up"
+            terminal!(
+                "put the start program built with this version beside this program on the volume; a volume set up for the soft-reboot engine has none, docs/migration.md says how to set it up"
+            )
         }
         "platform"
         | "unreadable"
@@ -177,102 +236,190 @@ pub fn remedy(id: &str) -> &'static str {
         | "settings-unreadable"
         | "kernel-unreadable"
         | "module-unreadable" => {
-            "the text names what did not read; make it readable as root and check again"
+            terminal!("the text names what did not read; make it readable as root and check again")
         }
         "kexec-disabled" => {
-            "remove what switches kexec off (the text names it) and restart this computer"
+            terminal!(
+                "remove what switches kexec off (the text names it) and restart this computer"
+            )
         }
         "kexec-loaded" | "kexec-unload" => {
-            "run `activate --cancel`, which unloads the kernel and powers off, then start again"
+            terminal!(
+                "save your work, then run `activate --cancel`: it unloads the kernel and powers this computer off at once; then start again"
+            )
         }
         "crash-kernel" => {
-            "turn kdump off (unload its kernel and disable its service), then restart"
+            terminal!("turn kdump off (unload its kernel and disable its service), then restart")
         }
-        "kexec-limit" => "a kexec count limit is set: restart this computer to reset it",
-        "load-kexec" | "kexec-target" => {
-            "turn off the system's own kexec on reboot (its service and /etc/default/kexec)"
+        "kexec-limit" => terminal!("a kexec count limit is set: restart this computer to reset it"),
+        "load-kexec" => terminal!("set LOAD_KEXEC=false in /etc/default/kexec"),
+        "kexec-target" => {
+            terminal!(
+                "unmask both units: systemctl unmask kexec.target systemd-kexec.service; if one is missing, install the systemd package that holds it"
+            )
         }
-        "watchdog" => "remove the systemd watchdog setting the text names and restart",
+        "watchdog" => terminal!("remove the systemd watchdog setting the text names and restart"),
         "hardware-watchdog" => {
-            "stop the hardware watchdog's service, or disable the watchdog in the firmware"
+            terminal!(
+                "stop the hardware watchdog's service, or disable the watchdog in the firmware"
+            )
         }
         "pid-namespace" | "unit" => {
-            "run the program from a root shell of a local login (a terminal of the desktop or a text console), not a container or a service"
+            terminal!(
+                "run the program from a root shell of a local login (a terminal of the desktop or a text console), not a container or a service"
+            )
         }
         "clock" => {
-            "close the program that holds the hardware clock (hwclock, chronyd's rtc sync), or fix the clock in the firmware"
+            terminal!(
+                "close the program that holds the hardware clock (hwclock, chronyd's rtc sync), or fix the clock in the firmware"
+            )
         }
-        "firmware-log" => "this firmware keeps an event log of every start: use another computer",
+        "firmware-log" => {
+            terminal!("this firmware keeps an event log of every start: use another computer")
+        }
         "crash-collector" => {
-            "restart this computer to clear the kernel's crash state, and turn off the crash store the text names"
+            terminal!(
+                "restart this computer to clear the kernel's crash state, and turn off the crash store the text names"
+            )
         }
-        "crash-reporter" => "stop and disable the crash reporter the text names",
+        "crash-reporter" => terminal!("stop and disable the crash reporter the text names"),
         "crypt-keyring" => {
-            "run the `cryptsetup refresh --disable-keyring` command the text names in a terminal"
+            terminal!(
+                "run the `cryptsetup refresh --disable-keyring` command the text names in a terminal"
+            )
         }
         "crypt-cipher" | "crypt-feature" | "crypt-iv" => {
-            "open the volume with a cipher and options this version maps (aes-xts-plain64, no integrity)"
+            terminal!(
+                "open the volume with a cipher and options this version maps (aes-xts-plain64, no integrity)"
+            )
         }
         "stack-disk" | "stack-not-crypt" => {
-            "mount the volume from its crypt layer on a partition or a whole disk, with nothing else between"
+            terminal!(
+                "mount the volume from its crypt layer on a partition or a whole disk, with nothing else between"
+            )
         }
         "drive" => {
-            "see why the volume's NVMe drive could not be identified or opened, or did not answer, and check again"
+            terminal!(
+                "see why the NVMe drive the text names could not be identified or opened, or did not answer, and check again"
+            )
         }
-        "drive-log" => {
-            "accept the drive's event log in the volume's settings as the text says, or use another disk"
+        "settings-line" => {
+            terminal!(
+                "correct the line the text names in etc/nails/kexec.conf on the volume; remove it only if you do not want that setting"
+            )
         }
-        "settings-line" => "correct the line of the volume's settings the text names",
-        "nvme-other" => "unplug the other NVMe drive, or put the volume on the only one",
-        "storage-attached" | "disk-tunnel" => {
-            "unplug every other disk and stick, and dock the volume's disk directly"
+        "nvme-other" => terminal!("unplug the other NVMe drive, or put the volume on the only one"),
+        "storage-attached" => {
+            terminal!(
+                "unplug every other USB disk, stick and memory card, and eject discs; the volume's own disk and the disks inside the computer stay"
+            )
         }
-        "iommu-off" => "turn the IOMMU on as the text says, and restart",
-        "display-no-reset" | "display-nvidia-only" => {
-            "this display hardware cannot start again warm: use another computer"
+        "disk-tunnel" => {
+            terminal!(
+                "plug the volume's disk into a USB port that is not on a Thunderbolt or USB4 controller"
+            )
         }
-        "kernel-lockdown" | "kernel-release" | "kernel-none" | "kernel-header"
-        | "kernel-modules" | "kernel-init" => {
-            "install the kernel and its modules the text names into the volume's system"
+        "iommu-off" => terminal!("turn the IOMMU on as the text says, and restart"),
+        "display-no-reset" => {
+            terminal!("this display hardware cannot start again warm: use another computer")
         }
-        "kernel-hook" => "run `init` again so the volume holds copies of this start program",
-        "module-missing" => {
-            "install the distribution's extra kernel modules for that kernel (on Ubuntu \
-             linux-modules-extra-<kernel version>), then check again"
+        "kernel-amd-graphics" => {
+            terminal!("install a kernel older than Linux 7.4 in the volume's system")
         }
-        "kernel-storage" | "disk-driver" | "module-name" | "vmd" => {
-            "build the volume's kernel with the drivers the text names as modules"
+        "display-nvidia-only" => {
+            terminal!(
+                "set the firmware to hybrid or integrated graphics, or connect the display to graphics other than the NVIDIA GPU"
+            )
         }
-        "kexec-load" => "use a kernel this computer's Secure Boot and lockdown accept",
-        "close-align" => "the disk's layout does not read: check the partition table",
-        "tools" => "install systemd's busctl and systemctl",
+        "kexec-load" => terminal!("use a kernel this computer's Secure Boot and lockdown accept"),
+        "close-align" => terminal!("the disk's layout does not read: check the partition table"),
+        "tools" => terminal!("install systemd's busctl and systemctl"),
         "fapolicyd" => {
-            "turn fapolicyd off for good, restart, and unlock the volume only after that"
+            terminal!("turn fapolicyd off for good, restart, and unlock the volume only after that")
         }
-        "log-audit" => "turn the audit daemon off, restart, and unlock the volume only after that",
-        "log-journal" => {
-            "make the journal volatile, restart, and unlock the volume only after that"
-        }
-        "log-syslog" => {
-            "turn the syslog daemon and its socket off, restart, and unlock the volume only after that"
-        }
-        "secret-store" => "remove the saved disk passphrase from the keyring",
-        "smartd-log" => {
-            "turn smartd's attribute log and saved state off, remove their files and restart"
-        }
-        "watch-mark" => "close the window or end the program that watches the volume's files",
         "visible-header" => {
-            "accept the header in the volume's settings as the text says, or use a volume with no header on the disk"
+            terminal!(
+                "add the line `accept-visible-header` to etc/nails/kexec.conf on the volume (after `init --clone`, which needs an empty volume), or use a volume with no header on the disk"
+            )
         }
         "kernel-lockdown-lsm" => {
-            "install a kernel in the volume's system that starts the lockdown module"
+            terminal!("install a kernel in the volume's system that starts the lockdown module")
         }
-        "signals" => "run the check from a terminal where it may handle its signals",
-        "cancelled" => "the check was stopped by a signal: run it again",
+        "signals" => terminal!("run the check from a terminal where it may handle its signals"),
+        "cancelled" => terminal!("the check was stopped by a signal: run it again"),
         "shutdown-blockers" | "shutdown-under-way" => {
-            "close the program that holds the shutdown back, or wait until the shutdown or sleep is over"
+            terminal!(
+                "close the program that holds the shutdown back, or wait until the shutdown or sleep is over"
+            )
         }
-        _ => "read the text above: it says what stands in the way",
+        _ => record_remedy(id)
+            .or_else(|| system_remedy(id))
+            .unwrap_or(terminal!("read the text above: it says what stands in the way")),
+    }
+}
+
+/// [`remedy`] for what keeps a record of the session, or watches the volume.
+fn record_remedy(id: &str) -> Option<Text> {
+    match id {
+        "drive-log" => Some(terminal!(
+            "accept each drive's event log: add the `accept-drive-log` line the text gives to etc/nails/kexec.conf on the volume (before `init` with a configuration, after `init --clone`), or use a computer whose drives keep none"
+        )),
+        "management-log" => Some(terminal!(
+            "accept the controller's log: add the `accept-controller-log` line the text gives to etc/nails/kexec.conf on the volume (before `init` with a configuration, after `init --clone`), or use a computer without one"
+        )),
+        "log-audit" => Some(terminal!(
+            "turn the audit daemon off, restart, and unlock the volume only after that"
+        )),
+        "core-dump" => Some(terminal!(
+            "run it as root on the computer itself, outside a container or sandbox that forbids the setting"
+        )),
+        "log-accounting" => Some(terminal!(
+            "turn the process accounting or atop off for good, delete the records it kept, restart, and unlock the volume only after that"
+        )),
+        "terminal-recorded" => Some(terminal!(
+            "take the setting the text names out of sudo's configuration, or end the recording program, then use a new terminal"
+        )),
+        "log-journal" => Some(terminal!(
+            "make the journal volatile, restart, and unlock the volume only after that"
+        )),
+        "log-syslog" => Some(terminal!(
+            "turn the syslog daemon and its socket off, restart, and unlock the volume only after that"
+        )),
+        "secret-store" => Some(terminal!("remove the saved disk passphrase from the keyring")),
+        "smartd-log" => Some(terminal!(
+            "turn smartd's attribute log and saved state off, remove their files and restart"
+        )),
+        "watch-mark" => {
+            Some(terminal!("close the window or end the program that watches the volume's files"))
+        }
+        _ => None,
+    }
+}
+
+/// [`remedy`] for what the volume's system, its kernel and its modules refuse.
+fn system_remedy(id: &str) -> Option<Text> {
+    match id {
+        "kernel-none" | "kernel-init" => Some(terminal!(
+            "if the volume holds no system yet, install one with `init`; otherwise install a kernel with its modules in the volume's system"
+        )),
+        "kernel-lockdown" => Some(terminal!(
+            "if the text names securityfs, mount it at /sys/kernel/security; otherwise run this as root outside a container, or start this computer on its distribution's own kernel; then check again"
+        )),
+        "kernel-release" | "kernel-header" | "kernel-modules" => Some(terminal!(
+            "install the kernel and its modules the text names into the volume's system"
+        )),
+        "kernel-hook" => Some(terminal!(
+            "on NixOS run `init` again; in a copy made with `init --clone`, put this program and the start program there as docs/kexec-install.md says. Do not empty the volume for this: that erases its files"
+        )),
+        "module-missing" => Some(terminal!(
+            "install the distribution's extra kernel modules for that kernel (on Ubuntu \
+             linux-modules-extra-<kernel version>), then check again"
+        )),
+        "vmd" => Some(terminal!("turn Intel VMD off in the firmware")),
+        "kernel-storage" | "disk-driver" | "module-name" => {
+            Some(terminal!("build the volume's kernel with the drivers the text names as modules"))
+        }
+        _ => None,
     }
 }
 
@@ -313,8 +460,38 @@ fn crashes(report: &mut Report) {
     }
 }
 
+/// The checks of this computer and the volume's disk that need no system on
+/// the volume, in `activate`'s order. None needs another's answer, so each is
+/// made and shown: one run, before the first `init` too, tells everything the
+/// hardware refuses.
+fn computer_checks(
+    report: &mut Report,
+    sys: &Sysfs,
+    (disk, partition): (nails_fence::sysfs::DevNum, u32),
+    root: &File,
+    root_dir: &Path,
+) {
+    let attached = attached::check(sys, disk);
+    report.step("storage-attached", "no other disk or stick is attached", attached);
+    let guarded = sys
+        .dir(disk)
+        .map_err(unreadable("the disk's devices"))
+        .and_then(|dir| iommu::check(&sys.root, &dir));
+    report.step("iommu-off", "the IOMMU guards the disk", guarded);
+    let display = gpu::check(&sys.root).and_then(|()| activate::nvidia(&sys.root).map(drop));
+    report.step("display", "the display can start again warm", display);
+    // Last, so that the lines to add stand near the report's end.
+    match activate::to_accept(sys, (disk, partition), root) {
+        Ok((_, accepts)) => {
+            report.accepts(&accepts, root_dir);
+        }
+        Err(refusal) => report.refused(&refusal),
+    }
+}
+
 /// The checks of the volume's stack, its disk and its kernel, in
-/// `activate`'s order; the first refusal ends them.
+/// `activate`'s order. A refusal of [`computer_checks`] does not end them;
+/// the first other one does, since the steps after it need its answer.
 fn volume_checks(
     report: &mut Report,
     root_dir: &Path,
@@ -331,26 +508,18 @@ fn volume_checks(
     let stack = stack::read(&sys, table, dev)?;
     report.ready("stack", "the volume's crypt stack and its place on the disk read");
     let root = File::from(kernel::open_root(root_dir).map_err(unreadable("the volume"))?);
-    activate::check_drive(&sys, stack.disk, &root)?;
-    report.ready("drive", "the disk's drive keeps no event log the settings do not accept");
-    let settings = volume::settings(rustix::fd::AsFd::as_fd(&root))?;
-    header::check(&sys, stack.disk, stack.range.partition, &settings, close::read_first)?;
-    report
-        .ready("header", "the volume's partition starts with no header the settings do not accept");
-    attached::check(&sys, stack.disk)?;
-    report.ready("storage-attached", "no other disk or stick is attached");
-    iommu::check(&sys.root, &sys.dir(stack.disk).map_err(unreadable("the disk's devices"))?)?;
-    report.ready("iommu-off", "the IOMMU guards the disk");
-    gpu::check(&sys.root)?;
-    activate::nvidia(&sys.root)?;
-    report.ready("display", "the display can start again warm");
+    computer_checks(report, &sys, (stack.disk, stack.range.partition), &root, root_dir);
     let lockdown = read_opt("/sys/kernel/security/lockdown")?;
     let locked = kernel::lockdown_on(lockdown.as_deref(), activate::securityfs())?;
     let (k, start, view) = activate::pick(&root, locked, None, activate::running_kernel)?;
     activate::clone_lockdown(rustix::fd::AsFd::as_fd(&root), &k, &start, locked)?;
     report.ready("kernel", &format!("kernel {} with its init {start}", k.release.escape_debug()));
+    iommu::check_volume(&sys.root, &k.release)?;
+    report.ready("kernel-amd-graphics", "the volume's kernel leaves no graphics out of the IOMMU");
     activate::check_hook(rustix::fd::AsFd::as_fd(&root), init, kernel::hook_of(&start))?;
-    report.ready("kernel-hook", "the volume's start program and power-off hook match");
+    let running = Path::new(nails_enter::memfd::SELF_EXE);
+    crate::installed::check_program(rustix::fd::AsFd::as_fd(&root), running)?;
+    report.ready("kernel-hook", "the volume's programs and power-off hook match");
     let clock = activate::clock_for(&start, activate::decoy_clock)?;
     let mut found =
         activate::resolve(view.as_ref().unwrap_or(&root), &sys, &k, &stack.layers, stack.disk)?;
@@ -382,8 +551,8 @@ fn volume_checks(
         report.warn("update", activate::UPDATE_NOTE);
     }
     let listed: Vec<String> = found.rtc.iter().chain(&found.modules).cloned().collect();
-    let dropped =
-        crate::words::dropped(&decoy, &listed).map_err(unreadable("the modprobe settings"))?;
+    let dropped = crate::words::dropped(&decoy, &listed, &MODPROBE_DIRS)
+        .map_err(unreadable("the modprobe settings"))?;
     if dropped.is_empty() {
         report.ready("start-settings", "every start setting carries over");
     } else {
@@ -462,7 +631,9 @@ pub fn run(origin: &Path, arg0: &OsStr) -> Report {
         report.skipped("every other check", "memory");
         return report;
     }
-    let volume = match volume::of_program(origin) {
+    let volume = volume::of_program(origin)
+        .and_then(|volume| activate::on_a_disk(volume.dev).map(|()| volume));
+    let volume = match volume {
         Ok(volume) => volume,
         Err(refusal) => {
             report.refused(&refusal);
@@ -470,6 +641,9 @@ pub fn run(origin: &Path, arg0: &OsStr) -> Report {
             return report;
         }
     };
+    if let Some(note) = volume::reachable(&volume.root) {
+        report.warn("volume-access", &note);
+    }
     report.kept(checks::BEFORE_COPY, &checks::before_copy(&volume.root, Some(arg0)));
     let init =
         volume::init_beside(origin).and_then(|init| initrd::check_init(&init).map(|()| init));
@@ -500,6 +674,10 @@ pub fn run(origin: &Path, arg0: &OsStr) -> Report {
         Ok(Some(note)) => report.warn("firmware-log", &note),
         Ok(None) => report.ready("firmware-log", "the firmware keeps no event log"),
         Err(refusal) => report.refused(&refusal),
+    }
+    match crate::battery::note(Path::new("/sys")) {
+        Some(note) => report.warn("battery", note),
+        None => report.ready("battery", "the computer does not run on its battery"),
     }
     crashes(&mut report);
     let Some(init) = init else {

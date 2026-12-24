@@ -29,13 +29,13 @@ const RETIRED_KEYS: &[&str] = &[
 
 /// Retired keys that carry their own note, because they were not dropped with
 /// the live-overlay mode but replaced by a specific successor. The persistent-
-/// decoy risk override is now the per-run `--allow-persistent-decoy` flag, so
+/// decoy risk override is gone with the soft-reboot engine, so
 /// `accept_persistent_decoy` is no longer read from the configuration file; an
 /// old config that still sets it gets this note rather than a bare unknown-key
 /// error.
 const RETIRED_KEYS_WITH_NOTE: &[(&str, &str)] = &[(
     "accept_persistent_decoy",
-    "it is now the per-run flag `--allow-persistent-decoy` and is no longer stored",
+    "activation always refuses a decoy that keeps a persistent record, with no override",
 )];
 
 /// The removal note for `name`, if it is a retired key.
@@ -145,8 +145,8 @@ mod tests {
              `hidden_volume_root`, `log_path`";
         assert_eq!(
             describe(message),
-            "key `accept_persistent_decoy` was removed: it is now the per-run flag \
-             `--allow-persistent-decoy` and is no longer stored, so delete it"
+            "key `accept_persistent_decoy` was removed: activation always refuses a decoy \
+             that keeps a persistent record, with no override, so delete it"
         );
     }
 

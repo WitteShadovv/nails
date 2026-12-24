@@ -16,10 +16,20 @@
 //! - `hidden-volume`: a second mount of the volume stays reachable to the
 //!   decoy's desktop and indexers until the close, and its names reach the
 //!   journal lines of the unmount and of the crypt layers' removal.
+//! - `backend-entries`: a line of the decoy's fstab or crypttab that opens or
+//!   mounts the volume names it on the decoy's disk, `noauto` or not, and the
+//!   decoy's next boot may open it. The attach gate of `hidden-volume` lets
+//!   such a line be, since it makes no write to the volume land elsewhere.
+//! - `suspicious-nails-reference` (on NixOS): a `.nix` file of the decoy's
+//!   `/etc/nixos` that names the volume, its device or this program is read by
+//!   an examination, as the lines of `backend-entries` are.
 //! - `backend-detect`: the unmount can flush pending discards, and a trim
 //!   timer can fire while the volume is open.
 //! - `outer-volume`: the decoy's orderly shutdown flushes a read-write outer
 //!   volume of the same device, which can write over the volume.
+//! - `backend-partition-type`: the decoy's next boot mounts, swaps on or asks
+//!   the passphrase of a volume whose partition, on a disk it boots from, has
+//!   one of the types systemd acts on, and the partition table shows the type.
 //! - `decoy-persistence` (with no override): a persistent journal, syslog
 //!   or audit log records `activate` and the shutdown, an upgrade set to
 //!   install at shutdown runs then, and a crash while the volume is open
@@ -30,6 +40,9 @@
 //!   while the volume is mounted, writes the volume's names to the decoy.
 //! - `unattended-upgrade-run`: the shutdown's notice makes the upgrade's
 //!   shutdown helper stop the run and log that on the decoy's disk.
+//! - `residue-catalog` (warns only): a channel the residue catalog probes by
+//!   path is live, such as LVM's metadata archive or udisks2's state, which
+//!   names the volume's storage, or the time stamps of timers and the clock.
 //! - `swap`: swap on the decoy's disks can take the pages of this process,
 //!   which holds the keys, or of the mounted volume's cache.
 //! - `shutdown-blockers`: a program that blocks a shutdown stops logind's
@@ -92,30 +105,40 @@
 
 use crate::Refusal;
 use nails_core::preflight::{
-    BackendDetectCheck, BinaryLocationCheck, CheckResult, DecoyPersistenceCheck, HiddenVolumeCheck,
-    IncrementalHistoryFlushCheck, InspectedShell, LocateDatabaseCheck, OuterVolumeCheck,
-    PreFlightCheck, PreFlightRegistry, SwapCheck, UpgradeRunCheck,
+    BackendDetectCheck, BackendEntriesCheck, BackendPartitionTypeCheck, BinaryLocationCheck,
+    CheckResult, DecoyPersistenceCheck, HiddenVolumeCheck, IncrementalHistoryFlushCheck,
+    InspectedShell, LocateDatabaseCheck, OuterVolumeCheck, PreFlightCheck, PreFlightRegistry,
+    ResidueCatalogCheck, SuspiciousNailsReferenceCheck, SwapCheck, UpgradeRunCheck,
 };
 use nails_core::{Filesystem, RealFilesystem, RuntimeEnv, TargetUser};
 use nails_enter::logind::Kill;
-use nails_sys::tools::{self, Outcome, TOOL_BUDGET};
+use nails_sys::tools::{self, TOOL_BUDGET};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-/// The kept checks run after the copy in RAM starts, in order.
-pub const KEPT: [&str; 10] = [
+/// The kept checks run after the copy in RAM starts, in order; [`ON_A_LAYER`]
+/// only on a decoy with a declarative configuration layer.
+pub const KEPT: [&str; 14] = [
     "hidden-volume",
+    "backend-entries",
+    "suspicious-nails-reference",
     "backend-detect",
     "outer-volume",
+    "backend-partition-type",
     "decoy-persistence",
     "incremental-history-flush",
     "locate-database",
     "unattended-upgrade-run",
+    "residue-catalog",
     "swap",
     "shutdown-blockers",
     "tools",
 ];
+
+/// The kept check of the decoy's own configuration, which only a decoy with a
+/// declarative configuration layer (NixOS) has.
+pub const ON_A_LAYER: &str = "suspicious-nails-reference";
 
 /// The kept check run before the copy in RAM starts.
 pub const BEFORE_COPY: &str = "binary-location";
@@ -134,8 +157,13 @@ pub fn registry(
     let root = root.to_path_buf();
     let mut registry = PreFlightRegistry::new();
     registry.add_check(Box::new(HiddenVolumeCheck::new(root.clone())));
+    registry.add_check(Box::new(BackendEntriesCheck::new(root.clone())));
+    if layered {
+        registry.add_check(Box::new(SuspiciousNailsReferenceCheck::new(root.clone())));
+    }
     registry.add_check(Box::new(BackendDetectCheck::new(root.clone())));
     registry.add_check(Box::new(OuterVolumeCheck::new(root.clone())));
+    registry.add_check(Box::new(BackendPartitionTypeCheck::new(root.clone())));
     registry.add_check(Box::new(
         DecoyPersistenceCheck::new(false, layered).with_hidden_root(root.clone()),
     ));
@@ -145,6 +173,7 @@ pub fn registry(
     }));
     registry.add_check(Box::new(LocateDatabaseCheck::new(root, layered)));
     registry.add_check(Box::new(UpgradeRunCheck::new()));
+    registry.add_check(Box::new(ResidueCatalogCheck::new()));
     registry.add_check(Box::new(SwapCheck));
     registry.add_check(Box::new(Blockers(tools::find(None, "busctl"))));
     registry.add_check(Box::new(Tools));
@@ -160,6 +189,23 @@ pub fn swap_on<F: Filesystem>(fs: &F) -> Result<(), Refusal> {
         Err(e) => CheckResult::fail(format!("the check did not run: {e}")),
     };
     report(&[("swap".to_string(), result)])
+}
+
+/// The `backend-entries` and `backend-partition-type` checks alone, as
+/// [`registry`] runs them, for the volume at `root` on the system `fs`
+/// reads: `init` makes them before it writes, since a file system this
+/// system mounts by a line or by its partition's type is this system's own.
+pub fn not_this_systems<F: Filesystem>(fs: &F, root: &Path) -> Result<(), Refusal> {
+    let entries = BackendEntriesCheck::new(root.to_path_buf()).run(fs);
+    let kind = BackendPartitionTypeCheck::new(root.to_path_buf()).run(fs);
+    let result = |found: nails_core::Result<CheckResult>| match found {
+        Ok(result) => result,
+        Err(e) => CheckResult::fail(format!("the check did not run: {e}")),
+    };
+    report(&[
+        ("backend-entries".to_string(), result(entries)),
+        ("backend-partition-type".to_string(), result(kind)),
+    ])
 }
 
 /// The check run before the copy, for the volume at `root` and the program
@@ -195,73 +241,24 @@ pub fn report(results: &[(String, CheckResult)]) -> Result<(), Refusal> {
         }
         if result.is_fail() || result.is_warn() {
             let mark = if result.is_fail() { "refused" } else { "warning" };
-            eprintln!("{}", plain(&format!("{name}: {mark}: {}", result.message())));
+            eprintln!("{name}: {mark}: {}", result.message());
             if let Some(fix) = result.remediation() {
-                eprintln!("{}", plain(fix));
+                // One line, whatever the text holds: the window reads it by its
+                // start.
+                eprintln!("  fix: {}", fix.replace('\n', " "));
             }
         }
     }
     match failed.as_slice() {
         [] => Ok(()),
-        names => {
-            Err(Refusal::new("kept-check", plain(&format!("refused by {}", names.join(", ")))))
-        }
+        names => Err(Refusal::new("kept-check", format!("refused by {}", names.join(", ")))),
     }
 }
 
-/// The words of the kept checks' texts, which are the soft-reboot entry's,
-/// that would name on the decoy's terminal what the entry is for, longest
-/// first, each with the plain word said instead.
-pub const PLAIN: [(&str, &str); 15] = [
-    ("both the outer and the hidden VeraCrypt volume", "both VeraCrypt volumes"),
-    ("a hidden environment", "a system"),
-    ("A database written while", "A database made while"),
-    (", or pass --allow-persistent-decoy to allow the risk for this run", ""),
-    (" Records written before the overlays are mounted may survive on the decoy disk.", ""),
-    ("hidden volume root", "volume"),
-    ("hidden volume", "volume"),
-    ("hidden-volume", "volume"),
-    ("hidden root", "volume"),
-    ("hidden binary", "program"),
-    ("hidden session", "session"),
-    ("hidden storage", "such storage"),
-    ("decoy disk", "system disk"),
-    ("decoy", "system"),
-    ("nails", "this program"),
-];
-
-/// Words no line of the report may hold after [`PLAIN`]'s.
+/// The words no text that something may record holds: not the refusal of a
+/// recorded terminal ([`crate::recorded`]), whose text goes into the record.
 pub const WITHHELD: [&str; 6] =
     ["other system", "hidden", "protected", "written", "nails", "decoy"];
-
-/// `text` with [`PLAIN`]'s words, in any case, replaced. A text that still
-/// holds a word of [`WITHHELD`] (a path the operator chose, a word the
-/// table lacks) is not shown: only its first word, the check's name, is.
-pub fn plain(text: &str) -> String {
-    let mut out = text.to_string();
-    for (word, instead) in PLAIN {
-        let (word, mut done) = (word.to_ascii_lowercase(), String::new());
-        let mut rest = out.as_str();
-        while let Some(at) = rest.to_ascii_lowercase().find(&word) {
-            done.push_str(rest.get(..at).unwrap_or_default());
-            done.push_str(instead);
-            rest = rest.get(at + word.len()..).unwrap_or_default();
-        }
-        done.push_str(rest);
-        out = done;
-    }
-    let lower = out.to_ascii_lowercase();
-    if WITHHELD.iter().any(|word| lower.contains(word)) {
-        let first = out.split(':').next().unwrap_or_default();
-        let first = if WITHHELD.iter().any(|w| first.to_ascii_lowercase().contains(w)) {
-            "check"
-        } else {
-            first
-        };
-        return format!("{first}: details not shown");
-    }
-    out
-}
 
 /// logind's shutdown blockers, by the `busctl` found.
 struct Blockers(Option<PathBuf>);
@@ -281,7 +278,7 @@ impl<F: Filesystem> PreFlightCheck<F> for Blockers {
                 CheckResult::Pass("nothing blocks a shutdown".into())
             }
             Some(names) => CheckResult::fail_with(
-                format!("{} block a shutdown", names.join(", ")),
+                format!("{} block a shutdown", names.join(", ").escape_debug()),
                 "let them finish, or end them, then try again",
             ),
         })
@@ -415,18 +412,66 @@ fn hardware_watchdog(dogs: Option<&[Watchdog]>) -> Option<Refusal> {
 /// this inode number on every machine (`PROC_PID_INIT_INO`).
 pub const FIRST_PID_NS: &str = "pid:[4026531836]";
 
-/// The arguments of `systemctl` for the load states of the two units of a
-/// kexec restart.
-pub const KEXEC_UNITS: [&str; 5] =
-    ["show", "--property=LoadState", "--value", "kexec.target", "systemd-kexec.service"];
+/// The two units of a kexec restart.
+pub const KEXEC_UNITS: [&str; 2] = ["kexec.target", "systemd-kexec.service"];
 
-/// The load states of the two units of a kexec restart, asked of `systemctl`
-/// ([`KEXEC_UNITS`]); `None` with no `systemctl`, or when it did not answer.
-pub fn kexec_units(systemctl: Option<&Path>) -> Option<String> {
-    tools::run_output(systemctl?, &KEXEC_UNITS, TOOL_BUDGET)
+/// The arguments of `systemctl` for the units systemd holds, one line each:
+/// name, load state, active state. systemd answers from its memory. Asked
+/// for one unit by name (`show`, `is-active`, a D-Bus property), it loads a
+/// unit it does not hold from the disk, and `show` has it read the preset
+/// files too: that dates those files, since systemd reads them through the
+/// system's own mounts.
+pub const LIST_UNITS: [&str; 6] =
+    ["list-units", "--all", "--plain", "--no-legend", "--no-pager", "--full"];
+
+/// The arguments of `systemctl` for the state of unit files, which it reads
+/// itself (`--root`), without access times as every tool here, and asks
+/// systemd nothing. One line each: name, state. A unit with no file has none.
+const LIST_FILES: [&str; 6] =
+    ["--root=/", "list-unit-files", "--plain", "--no-legend", "--no-pager", "--full"];
+
+/// The word at `column` of the line of `list` that starts with `unit`.
+fn listed<'a>(list: &'a str, unit: &str, column: usize) -> Option<&'a str> {
+    let line = list.lines().find(|line| line.split_whitespace().next() == Some(unit))?;
+    line.split_whitespace().nth(column)
 }
 
-/// Whether `text`, the answer to [`KEXEC_UNITS`], says both units are
+/// The state of `unit`'s file ([`LIST_FILES`]), empty when it has none;
+/// `None` when `systemctl` did not answer. [`KEXEC_UNITS`] are asked for too:
+/// systemd ships both, so a list without either is no answer.
+pub fn file_state(systemctl: &Path, unit: &str) -> Option<String> {
+    let mut args = LIST_FILES.to_vec();
+    args.extend(KEXEC_UNITS);
+    args.push(unit);
+    let list = tools::run_output(systemctl, &args, TOOL_BUDGET)?;
+    KEXEC_UNITS.iter().find(|unit| listed(&list, unit, 1).is_some())?;
+    Some(listed(&list, unit, 1).unwrap_or_default().to_owned())
+}
+
+/// The load states of [`KEXEC_UNITS`], one line each: the one systemd holds,
+/// and for a unit it does not hold what its file says it would be. `None`
+/// with no `systemctl`, or when it did not answer.
+pub fn kexec_units(systemctl: Option<&Path>) -> Option<String> {
+    let systemctl = systemctl?;
+    let held = tools::run_output(systemctl, &LIST_UNITS, TOOL_BUDGET)?;
+    let mut states = String::new();
+    for unit in KEXEC_UNITS {
+        let file = file_state(systemctl, unit)?;
+        let on_disk = match file.as_str() {
+            "" => "not-found",
+            "masked" | "masked-runtime" | "bad" => file.as_str(),
+            _ => "loaded",
+        };
+        // Both must do: a mask made since systemd read the unit counts too.
+        let state =
+            if on_disk == "loaded" { listed(&held, unit, 1).unwrap_or(on_disk) } else { on_disk };
+        states.push_str(state);
+        states.push('\n');
+    }
+    Some(states)
+}
+
+/// Whether `text`, the answer of [`kexec_units`], says both units are
 /// loaded: two states, both `loaded`.
 fn kexec_units_loaded(text: &str) -> bool {
     let states: Vec<&str> = text.lines().map(str::trim).filter(|line| !line.is_empty()).collect();
@@ -507,10 +552,11 @@ pub fn judge_unit(cgroup: &str, login: Option<&Login>) -> Option<Refusal> {
     Some(Refusal::new("unit", text))
 }
 
-/// The value of `key=` in `text`'s last assignment, quotes taken off.
+/// The value of `key=` in `text`'s last assignment, quotes taken off, with
+/// blanks around the `=` or not, as systemd reads it.
 fn assigned<'a>(text: &'a str, key: &str) -> Option<&'a str> {
-    let mut values =
-        text.lines().map(str::trim).filter_map(|line| line.strip_prefix(key)?.strip_prefix('='));
+    let pairs = text.lines().filter_map(|line| line.split_once('='));
+    let mut values = pairs.filter(|(name, _)| name.trim() == key).map(|(_, value)| value);
     values.next_back().map(|value| value.trim().trim_matches(|c| c == '"' || c == '\''))
 }
 
@@ -593,10 +639,13 @@ pub fn disabled_source(cmdline: &str, sysctl_files: &[(PathBuf, String)]) -> Opt
     file.map(|(path, _)| path.display().to_string())
 }
 
-/// Whether the unit `unit` is active, by `systemctl is-active`; an answer
-/// that did not come counts as active.
+/// Whether the unit `unit` is active or on its way there or back, by
+/// [`LIST_UNITS`]: a unit systemd does not hold is not. An answer that did not
+/// come, or that lists nothing, counts as active.
 pub fn active(systemctl: &Path, unit: &str) -> bool {
-    tools::run(systemctl, &["is-active", "--quiet", unit], TOOL_BUDGET) != Outcome::Refused
+    let list = tools::run_output(systemctl, &LIST_UNITS, TOOL_BUDGET);
+    let Some(list) = list.filter(|list| !list.trim().is_empty()) else { return true };
+    !matches!(listed(&list, unit, 2), None | Some("inactive" | "failed"))
 }
 
 /// How far the hardware clock may fall behind the time this program measures

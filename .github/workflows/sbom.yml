@@ -83,7 +83,7 @@ jobs:
       # Prebuilt binaries, checked against the digests that install-action
       # pins, instead of tools compiled or downloaded unchecked here.
       - name: Install cargo-cyclonedx and cyclonedx-cli
-        uses: taiki-e/install-action@b581dad4aab2de49d9f6c9a8dfadeeef765c8960
+        uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
         with:
           tool: cargo-cyclonedx@0.5.9,cyclonedx@0.33.1
 
@@ -114,6 +114,21 @@ jobs:
           python3 -m ci.release musl-vex --musl-version "$MUSL_VERSION" "${cve_args[@]}" \
             --repo "$GITHUB_REPOSITORY" --tag "$TAG" --epoch "$(git log -1 --format=%ct)" \
             --output "$RUNNER_TEMP/release-sbom/musl.openvex.json"
+
+      # The release ships nails-init beside nails, a program of its own with
+      # crates of its own, linked against the same musl.
+      - name: Add nails-init to the SBOM
+        env:
+          VERSION: ${{ steps.release.outputs.version }}
+          MUSL_VERSION: ${{ steps.musl.outputs.version }}
+        run: |
+          SOURCE_DATE_EPOCH=$(git log -1 --format=%ct) cargo cyclonedx \
+            --manifest-path nails-init/Cargo.toml --format json --spec-version 1.5 \
+            --target x86_64-unknown-linux-musl --describe binaries --no-build-deps
+          python3 -m ci.release sbom-init --sbom "$RUNNER_TEMP/release-sbom/sbom.cdx.json" \
+            --version "$VERSION" --init-sbom nails-init/nails-init_bin.cdx.json \
+            --musl-version "$MUSL_VERSION" \
+            --output "$RUNNER_TEMP/release-sbom/sbom.cdx.json"
 
       # The release archive carries the window in gui/: its program's crates,
       # resolved for the glibc target it is built for, and the C libraries

@@ -98,8 +98,8 @@ def _end(
     return Attack(name, "end", (command,), frozenset({"guest-shutdown"}), "", (8,), why)
 
 
-#: The hidden system's copy of nails-kexec, which the session's own ends run.
-HIDDEN_KEXEC = "/usr/local/sbin/nails-kexec"
+#: The hidden system's copy of the program, which the session's own ends run.
+HIDDEN_KEXEC = "/usr/local/sbin/nails"
 #: The command of the end row the host sends over QMP, not the guest's shell.
 CHORD = "qmp: send-key ctrl-alt-backspace, twice"
 #: The guest's lid switch (hidden-system.nix): SIGUSR1 closes it, SIGUSR2
@@ -620,7 +620,7 @@ ATTACKS: tuple[Attack, ...] = (
         f"{HIDDEN_KEXEC} deactivate",
         "deactivate is systemd's power-off",
     ),
-    # The session's quick endings (nails-kexec listen). The chord is sent by
+    # The session's quick endings (nails listen). The chord is sent by
     # the host over QMP to the guest's keyboard, so its row has no shell
     # command; the lid is a uinput switch of the guest's (LID_SWITCH), held
     # closed from its start, opened and then closed by the row.

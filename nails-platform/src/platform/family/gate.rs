@@ -12,8 +12,8 @@
 //! minimum refuses.
 
 use super::{
-    DistroVersion, FamilyRow, FamilySupport, Gate, Kind, derivative_warning, joined, rehearse_line,
-    releases,
+    DistroVersion, FamilyRow, FamilySupport, Gate, Kind, derivative_warning, joined, releases,
+    scan_line,
 };
 
 /// The verdict on a host of `row` once NAILS admits the row (for a
@@ -193,7 +193,7 @@ fn untested_warning(
          trace NAILS does not know about. Use a tested {use_tested}, or run `{}` on this \
          computer before you rely on it.",
         facts.join(". "),
-        rehearse_line(),
+        scan_line(),
     )
 }
 

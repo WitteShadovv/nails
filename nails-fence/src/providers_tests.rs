@@ -40,6 +40,9 @@ fn debian_13_loads_its_providers_after_their_dependencies() {
             module("vfio", &["vfio/vfio"], ".xz"),
             module("uio", &["uio/uio"], ".xz"),
             module("rpmb", &["mmc/core/mmc_core", "mmc/core/mmc_block"], ".xz"),
+            // The excerpts hold no line of either's.
+            Provider::None("firewire"),
+            Provider::None("dax"),
         ]
     );
 }

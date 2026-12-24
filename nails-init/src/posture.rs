@@ -21,7 +21,7 @@
 //! PowerDevil does, always); a docked lid keeps logind's default, which
 //! ignores it, since a lid shut at entry would otherwise end the session.
 //! The quick endings do not rest on logind: the posture starts
-//! `nails-kexec listen` ([`ENDINGS_UNIT`]) for every family, which powers off
+//! `nails listen` ([`ENDINGS_UNIT`]) for every family, which powers off
 //! at the chord and at a lid's close whatever holds the lock.
 //!
 //! Units are masked for two reasons. Some would only make noise against the
@@ -49,7 +49,7 @@
 //! entry found is kept in `/run`, and the power-off hook clears an alarm
 //! the session set (`hook.rs`), and so does every other power-off of
 //! nails-init and the tripwire, and the quick endings and `emergency` of
-//! nails-kexec. The clear turns the alarm's interrupt off;
+//! `nails`. The clear turns the alarm's interrupt off;
 //! the time the session set stays in the clock's registers, and an alarm
 //! the entry found is not set again. Ends that run none of them
 //! (`systemctl poweroff -ff`, SysRq+O, a held power button)
@@ -99,7 +99,7 @@ JobTimeoutAction=poweroff-force
 /// The fence's revocation, for every family: udev only asks systemd for an
 /// instance of [`REFENCE_UNIT`] per disk or partition (never a loop, RAM,
 /// zram, device-mapper, md, optical, nbd or ZFS device, which `unfence`
-/// never opens). The instance starts with no process. `nails-kexec refence`
+/// never opens). The instance starts with no process. `nails refence`
 /// runs outside udevd's seccomp filter at the device's every `change` event
 /// (a changed medium, a changed size), which systemd passes on as a reload,
 /// and at its stop, which the device's own stop propagates to when the
@@ -109,11 +109,19 @@ JobTimeoutAction=poweroff-force
 /// unplug, and `ExecStopPost` runs the `refence` the stop skipped. A
 /// `refence` that fails powers off itself, and one that fails at the stop
 /// fails the unit, which powers off.
+///
+/// The second rule is for a disk on USB (usb-storage, its `ums-*` sub-drivers
+/// or uas), which takes no stop at the power-off unless sd manages its
+/// shutdown, and then counts an unsafe one: with this it gets SYNCHRONIZE
+/// CACHE, then START STOP UNIT. The match is sd disks alone. The fence keeps
+/// every other disk read-only, and a stop writes no block. Older kernels have
+/// no such attribute, and udev goes on without it.
 pub const REFENCE_RULE: (&str, &str) = (
     "udev/rules.d/90-nails-refence.rules",
     "SUBSYSTEM==\"block\", ENV{DEVTYPE}==\"disk|partition\", \
      KERNEL!=\"loop*|ram*|zram*|dm-*|md*|sr*|nbd*|zd*\", TAG+=\"systemd\", \
-     ENV{SYSTEMD_WANTS}+=\"nails-refence@%k.service\"\n",
+     ENV{SYSTEMD_WANTS}+=\"nails-refence@%k.service\"\n\
+     ACTION==\"add\", SUBSYSTEM==\"scsi_disk\", SUBSYSTEMS==\"usb\", ATTR{manage_shutdown}=\"1\"\n",
 );
 
 /// The instance unit the rule starts.
@@ -127,20 +135,20 @@ FailureAction=poweroff-force
 [Service]
 Type=oneshot
 RemainAfterExit=yes
-ExecReload=-/usr/local/sbin/nails-kexec refence
-ExecStop=/usr/local/sbin/nails-kexec refence
-ExecStopPost=/usr/local/sbin/nails-kexec refence
+ExecReload=-/usr/local/sbin/nails refence
+ExecStop=/usr/local/sbin/nails refence
+ExecStopPost=/usr/local/sbin/nails refence
 ",
 );
 
-/// The quick endings' listener, for every family: `nails-kexec listen`
+/// The quick endings' listener, for every family: `nails listen`
 /// powers off at the chord and at a lid's close, and on any error of its
 /// own. Any end of the unit powers off too; it has no default dependencies,
 /// so an orderly shutdown never stops it.
 pub const ENDINGS_UNIT: (&str, &str) = (
     "nails-endings.service",
     "[Unit]\nDescription=Quick endings\nDefaultDependencies=no\nFailureAction=poweroff-force\n\
-     SuccessAction=poweroff-force\n[Service]\nExecStart=/usr/local/sbin/nails-kexec listen\n\
+     SuccessAction=poweroff-force\n[Service]\nExecStart=/usr/local/sbin/nails listen\n\
      Restart=no\nStandardOutput=null\nStandardError=journal\n",
 );
 
@@ -213,8 +221,7 @@ pub fn write(run: &Path) -> Result<(), Why> {
         }
         std::fs::create_dir_all(run.join("udev/rules.d"))?;
         std::fs::write(run.join(REFENCE_RULE.0), REFENCE_RULE.1)?;
-        std::fs::write(run.join(REFENCE_UNIT.0), REFENCE_UNIT.1)?;
-        Ok(())
+        std::fs::write(run.join(REFENCE_UNIT.0), REFENCE_UNIT.1)
     };
     write().map_err(|_| Why::Posture)
 }

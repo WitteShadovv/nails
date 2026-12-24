@@ -27,8 +27,7 @@ name: Mutants (in diff)
 # release pull request gets no in-diff run: its diff carries the whole round,
 # more mutants than even the longest time boxes can test. The weekly sweep in
 # scheduled.yml does not stand in for it: it runs on `main`, and it mutates
-# only its three directories, less the files that mutants_skipped in the
-# justfile names, and nothing in the other crates.
+# only the directory and the files that the justfile names, and nothing else.
 
 on:
   pull_request:
@@ -71,7 +70,7 @@ jobs:
       # The cargo-mutants the shards test with: another release may find
       # other mutants or slice the shards otherwise.
       - name: Install cargo-mutants and just
-        uses: taiki-e/install-action@b581dad4aab2de49d9f6c9a8dfadeeef765c8960
+        uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
         with:
           tool: cargo-mutants@27.1.0,just@1.58.0
           fallback: none
@@ -119,7 +118,7 @@ jobs:
         run: rustup toolchain install
 
       - name: Install test tools
-        uses: taiki-e/install-action@b581dad4aab2de49d9f6c9a8dfadeeef765c8960
+        uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
         with:
           tool: cargo-mutants@27.1.0,cargo-nextest@0.9.146,just@1.58.0
           fallback: none

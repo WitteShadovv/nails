@@ -5,6 +5,7 @@
 {
   pkgs,
   nails,
+  nails-init,
   nails-release,
   nails-gui-bundle,
   guiFontsConf,
@@ -176,7 +177,7 @@ in
   # unrelated edits.
   nails-source = pkgs.runCommandLocal "nails-source" { } ''
     actual=$(cd ${nails.src} && LC_ALL=C ls -A)
-    expected=$(printf '%s\n' .cargo Cargo.lock Cargo.toml nails-api nails-base nails-cli nails-core nails-enter nails-fence nails-forensics nails-init nails-kexec nails-oracle nails-platform nails-sys nails-teardown nails-tripwire rust-toolchain.toml)
+    expected=$(printf '%s\n' .cargo Cargo.lock Cargo.toml nails-api nails-base nails-cli nails-core nails-enter nails-fence nails-forensics nails-init nails-kexec nails-oracle nails-platform nails-sys nails-tripwire rust-toolchain.toml)
     if [ "$actual" != "$expected" ]; then
       printf 'nails source holds:\n%s\nexpected exactly:\n%s\n' "$actual" "$expected" >&2
       exit 1
@@ -222,8 +223,7 @@ in
   # the reboot/systemctl path overrides, the unsafe-ops opt-in, the
   # build-directory heuristic or the backdoor exemption), which compile only
   # under the non-default `test-hooks` feature; the release build never
-  # enables it (the `nails-e2e` package carries the hooks on purpose and is
-  # not checked here).
+  # enables it.
   #
   # The engine carries the window's launcher and root helper (the `gui`
   # feature), since the archive carries the window: both are commands of it,
@@ -253,11 +253,29 @@ in
         dir=''${dir%/}
         cmp ${nails-release}/nails "$dir/nails"
         cmp ${nails}/bin/nails "$dir/nails"
+        cmp ${nails-release}/nails-init "$dir/nails-init"
+        cmp ${nails-init}/bin/nails-init "$dir/nails-init"
+        # Both programs run as root from the volume: root's, mode 0755.
+        for program in nails nails-init; do
+          tar --numeric-owner -tvzf ${nails-release}/nails-*.tar.gz "$dir/$program" |
+            grep -qE '^-rwxr-xr-x 0/0 ' || { echo "$program is not 0755 and 0:0 in the archive" >&2; exit 1; }
+        done
+        # The two belong together: nails refuses a nails-init that does not
+        # name its version (init-version).
+        version=$("$dir/nails" --version | cut -d' ' -f2)
+        LC_ALL=C grep -a -q -F "$version" "$dir/nails-init" || {
+          echo "nails-init does not name the version $version of nails" >&2
+          exit 1
+        }
+        # Every file the release publishes is listed, and nothing else.
+        (cd ${nails-release} && sha256sum --check --strict checksums.txt)
+        diff <(awk '{ print $2 }' ${nails-release}/checksums.txt | sort) \
+          <(cd ${nails-release} && ls | grep -vx checksums.txt | sort)
         diff -r ${nails-gui-bundle}/gui "$dir/gui"
         [ -x "$dir/gui/bin/session" ] || { echo "the archive has no gui/bin/session" >&2; exit 1; }
 
         forbidden='NAILS_TEST_|NAILS_SYSTEMCTL_PATH|NAILS_REBOOT_PATH|NAILS_SYSTEMD_RUN_PATH|NAILS_UNSAFE_REAL_OPS|/target/debug|/target/release|llvm-cov-target|backdoor'
-        for file in "$dir/nails" "$dir/gui/bin/session" "$dir/gui/libexec/session"; do
+        for file in "$dir/nails" "$dir/nails-init" "$dir/gui/bin/session" "$dir/gui/libexec/session"; do
           if LC_ALL=C grep -a -E -q "$forbidden" "$file"; then
             echo "$file contains test-only hook strings:" >&2
             LC_ALL=C grep -a -E -o "$forbidden" "$file" | sort -u >&2 || true
@@ -288,6 +306,22 @@ in
             ;;
         esac
         echo "gui on an untested desktop, unprivileged: refused ($code)"
+
+        # The kexec entry's verbs answer in the release build, and nails-init
+        # started as an ordinary process refuses with status 2.
+        for verb in "check" "activate" "init --clone"; do
+          status=0
+          # shellcheck disable=SC2086
+          timeout 30 "$dir/nails" $verb < /dev/null > verb.txt 2>&1 || status=$?
+          if [ "$status" != 1 ] || ! grep -qE '\(root\)$|^refused +root:' verb.txt; then
+            echo "the release binary's '$verb' without root: exit $status" >&2
+            cat verb.txt >&2
+            exit 1
+          fi
+        done
+        status=0
+        timeout 30 "$dir/nails-init" < /dev/null > /dev/null 2>&1 || status=$?
+        [ "$status" = 2 ] || { echo "nails-init as an ordinary process: exit $status" >&2; exit 1; }
         touch "$out"
       '';
 
@@ -413,6 +447,7 @@ in
       python
       pkgs.ruff
       pkgs.mypy
+      pkgs.shellcheck
     ];
     script = ''
       export HOME="$PWD"

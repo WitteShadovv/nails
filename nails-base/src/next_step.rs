@@ -5,7 +5,7 @@
 //!
 //! NAILS is not on `PATH`: the binary lives on the hidden volume (for example
 //! `/mnt/data/nails`) and is run with `sudo`, so a hint that says a bare
-//! `nails recover` cannot be copied and pasted. Every next step is named by a
+//! `nails status` cannot be copied and pasted. Every next step is named by a
 //! [`NextStep`] value and rendered through [`sudo_line`], the one place that
 //! turns it into `sudo <real path> <command>` with the running binary's own
 //! path, quoted for a POSIX shell where it needs it ([`shell_word`]), so a
@@ -25,8 +25,6 @@ use std::path::Path;
 pub enum NextStep {
     /// `activate`: enter the hidden session.
     Activate,
-    /// `recover`: remove what an interrupted entry left behind.
-    Recover,
     /// `status`: where the machine is and what needs the operator.
     Status,
     /// `check`: readiness to activate, leaving no file or mount behind but in
@@ -38,67 +36,41 @@ pub enum NextStep {
     VerifyOffline,
     /// `deactivate`: end the hidden session.
     Deactivate,
-    /// `deactivate --poweroff`: end the hidden session and power off.
-    DeactivatePoweroff,
-    /// `emergency`: the way back right now.
+    /// `emergency`: power off right now.
     Emergency,
-    /// `emergency --poweroff`: kill the hidden session and power off.
-    EmergencyPoweroff,
-    /// `init <root>`: bootstrap the layout on the hidden volume.
+    /// `init <flake>#<configuration>`: install a NixOS configuration's system
+    /// onto the volume.
     Init,
-    /// `rehearse`: where a rehearsal stands and its next step.
-    Rehearse,
-    /// `rehearse plant`: plant the canary.
-    RehearsePlant,
-    /// `rehearse scan`: scan the decoy for the canary.
-    RehearseScan,
-    /// `rehearse reset`: remove the rehearsal.
-    RehearseReset,
-    /// `discard <path>`: delete the hidden session's copy of a path, so the
-    /// decoy's own shows through again.
-    Discard,
+    /// `config show --example`: print a commented configuration to start from.
+    ConfigExample,
 }
 
 impl NextStep {
     /// Every next step, for the no-bare-hint guard.
     pub const ALL: &'static [NextStep] = &[
         NextStep::Activate,
-        NextStep::Recover,
         NextStep::Status,
         NextStep::Check,
         NextStep::Verify,
         NextStep::VerifyOffline,
         NextStep::Deactivate,
-        NextStep::DeactivatePoweroff,
         NextStep::Emergency,
-        NextStep::EmergencyPoweroff,
         NextStep::Init,
-        NextStep::Rehearse,
-        NextStep::RehearsePlant,
-        NextStep::RehearseScan,
-        NextStep::RehearseReset,
-        NextStep::Discard,
+        NextStep::ConfigExample,
     ];
 
     /// The subcommand words after the binary.
     pub fn command(self) -> &'static str {
         match self {
             NextStep::Activate => "activate",
-            NextStep::Recover => "recover",
             NextStep::Status => "status",
             NextStep::Check => "check",
             NextStep::Verify => "verify",
             NextStep::VerifyOffline => "verify --offline --root <mount>",
             NextStep::Deactivate => "deactivate",
-            NextStep::DeactivatePoweroff => "deactivate --poweroff",
             NextStep::Emergency => "emergency",
-            NextStep::EmergencyPoweroff => "emergency --poweroff",
-            NextStep::Init => "init <root>",
-            NextStep::Rehearse => "rehearse",
-            NextStep::RehearsePlant => "rehearse plant",
-            NextStep::RehearseScan => "rehearse scan",
-            NextStep::RehearseReset => "rehearse reset",
-            NextStep::Discard => "discard <path>",
+            NextStep::Init => "init <flake>#<configuration>",
+            NextStep::ConfigExample => "config show --example",
         }
     }
 }
@@ -140,8 +112,8 @@ pub fn shell_word(text: &OsStr) -> String {
 }
 
 /// Render `step` as [`sudo_line`] does, with `argument` in place of its
-/// `<…>` placeholder: `discard <path>` with `/system-update` reads
-/// `sudo /mnt/data/nails discard /system-update`.
+/// `<…>` placeholder: `verify --offline --root <mount>` with `/mnt/image` reads
+/// `sudo /mnt/data/nails verify --offline --root /mnt/image`.
 pub fn sudo_line_for(step: NextStep, argument: &str) -> String {
     sudo_line_for_with(&running_binary(), step, argument)
 }
@@ -184,7 +156,6 @@ mod tests {
     #[test]
     fn command_words_are_the_exact_cli_subcommands() {
         assert_eq!(NextStep::Activate.command(), "activate");
-        assert_eq!(NextStep::Recover.command(), "recover");
         assert_eq!(NextStep::Status.command(), "status");
         assert_eq!(NextStep::Check.command(), "check");
         assert_eq!(NextStep::Verify.command(), "verify");
@@ -193,21 +164,9 @@ mod tests {
             "verify --offline --root <mount>"
         );
         assert_eq!(NextStep::Deactivate.command(), "deactivate");
-        assert_eq!(
-            NextStep::DeactivatePoweroff.command(),
-            "deactivate --poweroff"
-        );
         assert_eq!(NextStep::Emergency.command(), "emergency");
-        assert_eq!(
-            NextStep::EmergencyPoweroff.command(),
-            "emergency --poweroff"
-        );
-        assert_eq!(NextStep::Init.command(), "init <root>");
-        assert_eq!(NextStep::Rehearse.command(), "rehearse");
-        assert_eq!(NextStep::RehearsePlant.command(), "rehearse plant");
-        assert_eq!(NextStep::RehearseScan.command(), "rehearse scan");
-        assert_eq!(NextStep::RehearseReset.command(), "rehearse reset");
-        assert_eq!(NextStep::Discard.command(), "discard <path>");
+        assert_eq!(NextStep::Init.command(), "init <flake>#<configuration>");
+        assert_eq!(NextStep::ConfigExample.command(), "config show --example");
     }
 
     /// A step that takes an argument renders with the argument in place of
@@ -215,10 +174,6 @@ mod tests {
     #[test]
     fn an_argument_takes_the_place_of_the_placeholder() {
         let binary = Path::new("/mnt/data/nails");
-        assert_eq!(
-            sudo_line_for_with(binary, NextStep::Discard, "/system-update"),
-            "sudo /mnt/data/nails discard /system-update"
-        );
         assert_eq!(
             sudo_line_for_with(binary, NextStep::VerifyOffline, "/mnt/image"),
             "sudo /mnt/data/nails verify --offline --root /mnt/image"
@@ -235,8 +190,8 @@ mod tests {
         );
         // The running binary, as `sudo_line` names it.
         assert_eq!(
-            sudo_line_for(NextStep::Discard, "/etc/system-update"),
-            sudo_line_for_with(&running_binary(), NextStep::Discard, "/etc/system-update")
+            sudo_line_for(NextStep::VerifyOffline, "/mnt/image"),
+            sudo_line_for_with(&running_binary(), NextStep::VerifyOffline, "/mnt/image")
         );
     }
 
@@ -252,8 +207,8 @@ mod tests {
             "sudo '/run/media/alice/My Passport/nails' emergency"
         );
         assert_eq!(
-            sudo_line_with(Path::new("/mnt/it's/nails"), NextStep::Recover),
-            "sudo '/mnt/it'\\''s/nails' recover"
+            sudo_line_with(Path::new("/mnt/it's/nails"), NextStep::Status),
+            "sudo '/mnt/it'\\''s/nails' status"
         );
     }
 
@@ -295,12 +250,12 @@ mod tests {
     /// placeholder stub fails all three checks.
     #[test]
     fn sudo_line_renders_sudo_running_binary_and_command() {
-        let line = sudo_line(NextStep::Recover);
+        let line = sudo_line(NextStep::Status);
         assert!(line.starts_with("sudo "), "prefixed with sudo: {line}");
-        assert!(line.ends_with(" recover"), "ends with the command: {line}");
+        assert!(line.ends_with(" status"), "ends with the command: {line}");
         assert_eq!(
             line,
-            sudo_line_with(&running_binary(), NextStep::Recover),
+            sudo_line_with(&running_binary(), NextStep::Status),
             "delegates to sudo_line_with with the running binary"
         );
     }

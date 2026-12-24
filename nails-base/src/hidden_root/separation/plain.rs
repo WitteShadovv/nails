@@ -17,10 +17,12 @@
 //! still claims what NAILS reads in it.
 //!
 //! NAILS's parser splits a line at any white space and decodes the octal
-//! escapes (a backslash and three octal digits) of its first two fields in
-//! its own way, and of no other field, while `libmount` splits a line only at
-//! spaces and tabs and decodes such an escape in every field, so that
-//! `bin\144` is the option `bind` to it, and it keeps a comma inside quotes in
+//! escapes (a backslash and three octal digits) of every field, those of the
+//! first two in its own way and in the options all but those that shape the
+//! list, while `libmount` splits a line only at spaces
+//! and tabs. It decodes such an escape in every field too, so that `bin\144`
+//! is the option `bind` to it, but glibc, which systemd up to 258 reads the
+//! file with, leaves that one as it is. And `libmount` keeps a comma inside quotes in
 //! one option's value (`bind="a,b"`), where NAILS's parser ends the option. A
 //! type list (`udf,iso9660`) is mounted as each of its types in turn, on the
 //! same source with the same options, and NAILS reads one only where each of
@@ -83,7 +85,11 @@
 //! ([`Unplain::DevOtherwise`]), whose key file or header on a device the boot
 //! mounts holds a `..`, that gives `keyscript=` (see the `reads` module), or
 //! that gives an option NAILS does not read as the line gives it (see the
-//! `known` module). Of a plain line, the judge resolves a source that is a tag
+//! `known` module), or that holds more than four fields: systemd drops the
+//! rest, and Debian's boot scripts read it as part of the options
+//! (`/lib/cryptsetup/functions` of cryptsetup 2.7.5-2 splits a line with
+//! `read` into four variables, the last of which gets it), a `keyscript=`
+//! among them. Of a plain line, the judge resolves a source that is a tag
 //! or a device's path in `/dev` as a device's name, and reads any other source,
 //! which `systemd-cryptsetup` opens through the links in it, as the path of a
 //! file, with no link followed (see the `paths` module), and so what the line
@@ -227,6 +233,9 @@ pub enum Unplain {
     /// (`header`) on the device the boot mounts for it holds a `..`, which can
     /// lead out of that mount.
     UpOutOfDevice(&'static str),
+    /// A crypttab line holds more than four fields, whose rest systemd drops
+    /// and Debian's boot scripts read as options.
+    MoreFields,
 }
 
 /// The tags NAILS resolves, as a tail completing "nor a".
@@ -298,6 +307,9 @@ impl Unplain {
                 "the path of its {what} on the device it mounts for it holds a .., which can lead \
                  out of that mount"
             ),
+            Unplain::MoreFields => "it holds text after its options, which some boot scripts read \
+                                    as options too"
+                .to_string(),
         }
     }
 }
@@ -559,13 +571,16 @@ pub fn unplain(entry: &FstabEntry, line: &str) -> Vec<Unplain> {
             why.push(Unplain::Escape { field, written });
         }
     }
-    if entry.vfstype.contains('\\') {
+    // The type and the options as written: the entry's are decoded.
+    let mut written = line.split_whitespace().skip(2);
+    let mut holds_a_backslash = || written.next().is_some_and(|field| field.contains('\\'));
+    if holds_a_backslash() {
         why.push(Unplain::TypeBackslash);
     }
     if entry.vfstype.contains(',') && !reads_type_list(entry) {
         why.push(Unplain::TypeList);
     }
-    if entry.options.iter().any(|option| option.contains('\\')) {
+    if holds_a_backslash() {
         why.push(Unplain::OptionsBackslash);
     }
     if entry.options.iter().any(|option| option.contains('"')) {
@@ -626,8 +641,12 @@ pub fn unplain_crypttab(entry: &CrypttabEntry, line: &str) -> Vec<Unplain> {
     if let Some(c) = line.chars().find(|c| is_unplain_character(*c)) {
         return vec![Unplain::Character(c)];
     }
-    let fields: Vec<&str> = line.split_whitespace().take(4).collect();
+    let mut rest = line.split_whitespace();
+    let fields: Vec<&str> = rest.by_ref().take(4).collect();
     let mut why = Vec::new();
+    if rest.next().is_some() {
+        why.push(Unplain::MoreFields);
+    }
     if fields.iter().any(|field| field.contains(['\'', '"'])) {
         why.push(Unplain::Quote);
     }

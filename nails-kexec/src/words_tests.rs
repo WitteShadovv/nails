@@ -11,6 +11,7 @@ fn only_output_and_storage_driver_words_are_carried() {
     let dropped = [
         "BOOT_IMAGE=/k",
         "init=/nix/store/x/init",
+        "console=ttyS0,115200 (a serial line, which another machine can record)",
         "mitigations=off",
         "i8042.debug=1",
         "usb-storage.quirks=\"152d:0578:u\"",

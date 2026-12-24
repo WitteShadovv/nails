@@ -74,22 +74,6 @@ pub fn unit_name(path: &Path, suffix: &str) -> String {
     hash_long(&name, suffix)
 }
 
-/// Whether `name` may be one PID 1 shortened with a hash ([`unit_name`]):
-/// 255 characters, with `_` and 16 hex digits before its suffix. Such a
-/// name is also the plain name of the path it spells, so the path it stands
-/// for cannot be told from it.
-pub fn may_be_hashed(name: &str) -> bool {
-    let Some((stem, _)) = name.rsplit_once('.') else {
-        return false;
-    };
-    name.len() == UNIT_NAME_MAX - 1
-        && stem.len() > 17
-        && stem.as_bytes()[stem.len() - 17] == b'_'
-        && stem.as_bytes()[stem.len() - 16..]
-            .iter()
-            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(b))
-}
-
 /// `unit_name_hash_long()` for a name of [`UNIT_NAME_MAX`] characters or
 /// more that ends in `suffix`: its first characters, `_`, the hash's eight
 /// bytes in little-endian order as hex, and the suffix.

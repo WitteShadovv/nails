@@ -22,7 +22,7 @@ libfuzzer-sys = "0.4"
 TARGET = """#![no_main]
 
 use libfuzzer_sys::fuzz_target;
-use nails_teardown::mountinfo::parse_mountinfo;
+use nails_sys::mountinfo::parse_mountinfo;
 
 fuzz_target!(|data: &[u8]| {
     let _ = parse_mountinfo(&String::from_utf8_lossy(data));

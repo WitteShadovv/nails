@@ -104,7 +104,28 @@ const GONE: [&str; 7] =
 
 /// The guide that says what replaces the soft-reboot engine's commands and
 /// options.
-pub const MIGRATION: &str = "docs/switch/migration.md";
+pub const MIGRATION: &str = "docs/migration.md";
+
+/// What a line that stops short still needs: a new operator's slip, which has
+/// nothing to do with the options of the soft-reboot engine.
+fn unfinished(args: &[OsString]) -> Option<&'static str> {
+    let args: Vec<&str> = args.iter().map(|arg| arg.to_str()).collect::<Option<_>>()?;
+    match args.as_slice() {
+        ["init"] => Some(
+            "`init` needs what to install: `init --clone` copies this Debian, Ubuntu, Fedora or Arch system, `init <flake directory>#<configuration>` installs a NixOS configuration",
+        ),
+        ["init", "--clone", .., "--with"] => {
+            Some("`--with` needs a directory: /opt, /usr/local or /var/lib/sss")
+        }
+        ["activate", "--kernel"] => {
+            Some("`--kernel` needs a kernel release of the volume's system, such as 6.18.2")
+        }
+        ["unfence"] => {
+            Some("`unfence` needs a disk's identity, <major>:<minor>:<diskseq> as `media` lists it")
+        }
+        _ => None,
+    }
+}
 
 /// What to say to a line that is no line of the entry but would have been
 /// one of the soft-reboot engine: a command it removed, or a verb of the
@@ -125,6 +146,9 @@ pub fn retired(args: &[OsString]) -> Option<String> {
         return Some(format!(
             "`{verb}` was a command of the soft-reboot engine, which is gone: {MIGRATION} says what replaces it"
         ));
+    }
+    if let Some(text) = unfinished(args) {
+        return Some(text.to_string());
     }
     VERBS.contains(&verb).then(|| {
         format!(

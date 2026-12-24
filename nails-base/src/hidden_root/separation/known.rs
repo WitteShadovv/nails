@@ -595,8 +595,9 @@ pub(super) fn reads_every_known(entry: &FstabEntry) -> bool {
 /// `x-systemd.wanted-by=` or `x-systemd.required-by=` naming a unit other
 /// than `local-fs.target`, a path or a device in a form NAILS does not read,
 /// `X-mount.subdir=`, `loop` on a line for a device, and an option that holds
-/// a backslash or a quote. The parser splits the options at every comma and
-/// decodes nothing in them. systemd splits them at every comma too, quotes or
+/// a backslash or a quote, and every option of a line whose options held an
+/// escape ([`FstabEntry::escaped_options`]). The parser splits the options at
+/// every comma and keeps an escaped one as written. systemd splits them at every comma too, quotes or
 /// not, and only a backslash, after which it keeps a comma in the option, or
 /// a `\054`, which it reads as a comma, makes it split them otherwise:
 /// systemd 260.5's fstab generator mounted `noauto,auto=x\,noauto` and
@@ -610,7 +611,8 @@ pub fn unread_fstab_options(entry: &FstabEntry) -> Vec<String> {
     let lists = fstab_lists(entry);
     let mut names: Vec<String> = Vec::new();
     for option in entry.options.iter().filter(|option| !option.is_empty()) {
-        let unread = option.contains(['\\', '"'])
+        let unread = entry.escaped_options
+            || option.contains(['\\', '"'])
             || match option_named(option, "loop") {
                 Some(value) => unread_loop(entry, value).is_some(),
                 None => find(&lists, option)

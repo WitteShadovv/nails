@@ -167,8 +167,6 @@ class SelectTest(unittest.TestCase):
             "nails-forensics/src/lib.rs",
             "nails-oracle/src/verdict.rs",
             "nails-platform/src/lib.rs",
-            "nails-session/src/lib.rs",
-            "nails-teardown/src/lib.rs",
             "nails-cli/tests/cli_integration.rs",
             "nails-core/benches/performance.rs",
             "benches/performance.rs",
@@ -208,7 +206,7 @@ class SelectTest(unittest.TestCase):
             with self.subTest(path=path):
                 self.assertEqual(changes.select([path]), only("testdata"))
         for path in (
-            "README.md",
+            "docs/residue-catalog.md",
             "docs/cli.md",
             "docs/configuration.md",
             "docs/decoy-requirements.md",
@@ -231,11 +229,12 @@ class SelectTest(unittest.TestCase):
 
     def test_files_no_rust_test_reads_leave_the_rust_job_alone(self) -> None:
         for path in (
+            "README.md",
             "docs/README.md",
             "docs/ci.md",
             "docs/schemas.md",
             "docs/assets/screenshots/help.svg",
-            "docs/assets/screenshots/check.txt",
+            "docs/assets/screenshots/other.txt",
             "gui/README.md",
             "nix/e2e-tests/README.md",
             "nix/e2e-tests/lib/helper.sh",
@@ -255,10 +254,10 @@ class SelectTest(unittest.TestCase):
 
     def test_fuzz_crate_runs_its_own_filter(self) -> None:
         for path in (
-            "fuzz/fuzz_targets/utab.rs",
+            "fuzz/fuzz_targets/mountinfo.rs",
             "fuzz/src/libmount.rs",
             "fuzz/Cargo.lock",
-            "fuzz/seeds/utab/odd-lines",
+            "fuzz/seeds/mountinfo/odd-lines",
         ):
             with self.subTest(path=path):
                 self.assertEqual(changes.select([path]), only("fuzz"))
@@ -369,7 +368,7 @@ class SelectTest(unittest.TestCase):
             "Cargo.lock",
             "Cargo.toml",
             "nails-cli/Cargo.toml",
-            "nails-session/Cargo.toml",
+            "nails-core/Cargo.toml",
             "rust-toolchain.toml",
             "flake.nix",
             "flake.lock",

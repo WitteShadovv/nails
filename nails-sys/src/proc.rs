@@ -30,16 +30,6 @@ pub struct Stat {
     pub start_time: u64,
 }
 
-/// `PF_KTHREAD`: the task is a kernel thread.
-const PF_KTHREAD: u64 = 0x0020_0000;
-
-impl Stat {
-    /// Whether this is a kernel thread (never a teardown target).
-    pub fn is_kernel_thread(&self) -> bool {
-        self.flags & PF_KTHREAD != 0
-    }
-}
-
 /// Parse a `/proc/<pid>/stat` body. `comm` may contain spaces and parentheses,
 /// so the fields are counted from past its last `)`.
 pub fn parse_stat(content: &str) -> Option<Stat> {
@@ -114,23 +104,6 @@ pub fn parse_status_uid(content: &str) -> Option<u32> {
 /// The real uid of `pid`; `None` when it is gone.
 pub fn uid(pid: u32) -> Option<u32> {
     parse_status_uid(&std::fs::read_to_string(format!("/proc/{pid}/status")).ok()?)
-}
-
-/// The uid a process opens files as in a `/proc/<pid>/status` body: the
-/// last of the four ids on its `Uid:` line (real, effective, saved, fs).
-pub fn parse_status_fs_uid(content: &str) -> Option<u32> {
-    content.lines().find_map(|line| {
-        line.strip_prefix("Uid:")?
-            .split_whitespace()
-            .nth(3)?
-            .parse()
-            .ok()
-    })
-}
-
-/// The uid `pid` opens files as; `None` when it is gone.
-pub fn fs_uid(pid: u32) -> Option<u32> {
-    parse_status_fs_uid(&std::fs::read_to_string(format!("/proc/{pid}/status")).ok()?)
 }
 
 /// Whether `fd` of `pid` is a terminal.
@@ -424,6 +397,10 @@ impl ProcessHandle {
     }
 }
 
+#[cfg(test)]
+#[path = "invocation_tests.rs"]
+mod invocation_tests;
+
 /// Wait until none of `handles` is alive, or `deadline` passes. Returns the
 /// pids still alive.
 pub fn await_exit(handles: &[ProcessHandle], deadline: std::time::Instant) -> Vec<u32> {
@@ -441,10 +418,6 @@ pub fn await_exit(handles: &[ProcessHandle], deadline: std::time::Instant) -> Ve
 }
 
 #[cfg(test)]
-#[path = "invocation_tests.rs"]
-mod invocation_tests;
-
-#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -460,7 +433,6 @@ mod tests {
         assert_eq!(stat.tpgid, 1234);
         assert_eq!(stat.flags, 4_194_560);
         assert_eq!(stat.start_time, 98_765);
-        assert!(!stat.is_kernel_thread());
         // Without a terminal, no foreground group.
         let line = "1 (init) S 0 1 1 0 -1 4194560 1 2 3 4 5 6 7 8 20 0 1 0 98765 1 2";
         assert_eq!(parse_stat(line).unwrap().tpgid, -1);
@@ -485,23 +457,9 @@ mod tests {
             "its own session and group"
         );
         assert_ne!(stat.ppid, pid);
-        assert!(!stat.is_kernel_thread());
         assert!(stat.start_time > 0);
         // The capture ran as root of a user namespace.
         assert_eq!(parse_status_uid(status), Some(0));
-        assert_eq!(parse_status_fs_uid(status), Some(0));
-    }
-
-    #[test]
-    fn the_fs_uid_is_the_last_of_the_four() {
-        let status = "Name:\tzsh\nUid:\t1000\t1000\t1000\t1001\nGid:\t100\t100\t100\t100\n";
-        assert_eq!(parse_status_uid(status), Some(1000));
-        assert_eq!(parse_status_fs_uid(status), Some(1001));
-        assert_eq!(parse_status_fs_uid("Uid:\t1000\t1000\n"), None);
-        // The test runs with one uid.
-        let me = std::process::id();
-        assert!(fs_uid(me).is_some());
-        assert_eq!(fs_uid(me), uid(me));
     }
 
     /// journald's stat and status as captured as root in a NixOS VM, when that
@@ -562,12 +520,6 @@ mod tests {
     }
 
     #[test]
-    fn a_kernel_thread_is_recognised_by_its_flag() {
-        let line = "2 (kthreadd) S 0 0 0 0 -1 2129984 0 0 0 0 0 0 0 0 20 0 1 0 1 0 0";
-        assert!(parse_stat(line).unwrap().is_kernel_thread());
-    }
-
-    #[test]
     fn the_invocation_holds_this_process_and_knows_its_parent() {
         let invocation = Invocation::current();
         let own = std::process::id();
@@ -589,5 +541,12 @@ mod tests {
         assert!(handle.kill());
         let _ = child.wait();
         assert!(!handle.is_alive());
+    }
+
+    #[test]
+    fn the_uid_is_the_real_one_of_the_four() {
+        let status = "Name:\tzsh\nUid:\t1000\t1001\t1002\t1003\nGid:\t100\t100\t100\t100\n";
+        assert_eq!(parse_status_uid(status), Some(1000));
+        assert_eq!(parse_status_uid("Name:\tzsh\n"), None);
     }
 }

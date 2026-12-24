@@ -10,9 +10,16 @@
 //! this program and `nails-init` on it, run from there as root. In this
 //! order:
 //! 1. refusals: no access-time-free namespace, a volume that is not
-//!    dm-crypt or not empty, a swap on a disk (the `swap` check `activate`
+//!    dm-crypt, not empty or a file system of the decoy's own (mounted at a
+//!    system place, or by a line of its fstab), a swap on a disk (the `swap` check `activate`
 //!    makes: the password must not be paged out), an automount point
 //!    anywhere the copy would read;
+//!    a system whose kernels a copy could not start, a volume without the room
+//!    ([`ahead`]); then the questions, also before anything is copied: whether
+//!    the volume's visible header is accepted, and the copy's new password,
+//!    twice and refused when it opens an account of the decoy. It stays in one
+//!    fixed buffer in this program's locked, undumpable memory until step 4
+//!    sets it, and is wiped on every way out, a signal's too;
 //! 2. the copy: a walk lists every entry ([`walk`]: no automount point is
 //!    entered, another file system is not); then a package manager at work
 //!    (a lock of dpkg's, rpm's or snapd's held, asked of the kernel;
@@ -38,9 +45,8 @@
 //!    lock and login screens, written only inside the copy;
 //! 4. the passwords: every hash of the copy's shadow and gshadow files and
 //!    their backups is removed and `security/opasswd` emptied (the decoy's
-//!    passwords never open the hidden system), and one new password, asked
-//!    twice into one fixed buffer and refused when it opens an account of the
-//!    decoy, is set for root and every normal account
+//!    passwords never open the hidden system), and the new password is set
+//!    for root and every normal account
 //!    with `chpasswd -c <the copy's ENCRYPT_METHOD> --root` (no PAM, so no
 //!    audit record);
 //! 5. this program and `nails-init` into the volume, and `nails-init` as the
@@ -60,6 +66,7 @@
 //! so only modules signed with the kernel's build key load in it.
 
 use crate::Refusal;
+use crate::accepts::Accepts;
 use crate::activate::say;
 use crate::password::{self, Decoy};
 use nails_enter::kernel;
@@ -169,8 +176,9 @@ pub const TAR: &str = "/usr/bin/tar";
 /// See [`TAR`].
 pub const CHPASSWD: &str = "/usr/sbin/chpasswd";
 
-/// The longest password taken, in bytes.
-pub const PASSWORD_MAX: usize = 512;
+/// The longest password taken, in bytes: chpasswd refuses a longer one, only
+/// after the whole copy ([`crate::password::MAX`]).
+pub const PASSWORD_MAX: usize = crate::password::MAX;
 
 /// An entry of a directory of the decoy.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -265,11 +273,24 @@ pub fn create_args() -> Vec<String> {
     args
 }
 
+/// Whether `rel` is what sssd keeps of a domain's passwords: each domain's
+/// cache (`db/cache_<domain>.ldb`, with the salted hash of every password it
+/// saw), its secrets and its memory cache. `--with /var/lib/sss` copies none
+/// of them, so a domain account logs in to the copy only after its domain
+/// answered there. The directories `secrets` and `mc` themselves are copied,
+/// empty, with their owner, mode and label: sssd does not make them.
+fn domain_secret(rel: &str) -> bool {
+    let Some(rel) = rel.strip_prefix("var/lib/sss/") else { return false };
+    ["db/cache_", "secrets/", "mc/"].iter().any(|left| rel.starts_with(left))
+}
+
 /// Whether `rel` (relative to `/`) is left out of the copy: [`EXCLUDED`]
-/// and what lies below, and `usr/local` unless `--with` asked for it.
+/// and what lies below, a [`domain_secret`], and `usr/local` unless `--with` asked for it.
 pub fn excluded(rel: &str, with_usr_local: bool) -> bool {
     let under = |path: &str| rel == path || rel.starts_with(&format!("{path}/"));
-    EXCLUDED.iter().any(|path| under(path)) || (!with_usr_local && under("usr/local"))
+    EXCLUDED.iter().any(|path| under(path))
+        || domain_secret(rel)
+        || (!with_usr_local && under("usr/local"))
 }
 
 /// Every entry the copy reads below `from` (`/`), as tar reads them, NUL
@@ -352,13 +373,7 @@ pub struct Look {
 
 /// [`Look`] at `path`, its last link followed where `follow`.
 pub fn look(path: &Path, follow: bool) -> io::Result<Look> {
-    use rustix::fs::{AtFlags, StatxFlags};
-    let mut flags = AtFlags::NO_AUTOMOUNT;
-    if !follow {
-        flags |= AtFlags::SYMLINK_NOFOLLOW;
-    }
-    let want = StatxFlags::TYPE | StatxFlags::MODE;
-    let stat = rustix::fs::statx(rustix::fs::CWD, path, flags, want)?;
+    let stat = nails_sys::nomount::look(path, follow)?;
     let kind = u32::from(stat.stx_mode) & libc::S_IFMT;
     Ok(Look {
         dir: kind == libc::S_IFDIR,
@@ -372,12 +387,10 @@ pub fn look(path: &Path, follow: bool) -> io::Result<Look> {
 /// The entries of the directory at `path` and what [`look`] says of each,
 /// the directory read with `O_NOATIME`.
 fn entries(path: &Path) -> io::Result<Vec<(std::ffi::OsString, Look)>> {
-    use rustix::fs::{Mode, OFlags};
+    use rustix::fs::OFlags;
     use std::os::unix::ffi::OsStrExt;
     let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
-    let dir = nails_sys::noatime::with_noatime(|extra| {
-        rustix::fs::open(path, flags | extra, Mode::empty())
-    })?;
+    let dir = nails_sys::decoy::open(Path::new(path), flags)?;
     let mut out = Vec::new();
     for entry in rustix::fs::Dir::read_from(&dir)? {
         let entry = entry?;
@@ -445,14 +458,12 @@ fn refused(id: &'static str) -> impl Fn(io::Error) -> Refusal {
 /// The entries of the decoy's directory `path`, read without changing its
 /// access time (`O_NOATIME`, root's), and each one's kind by `lstat`.
 fn listing(path: &str) -> io::Result<Vec<(String, Kind)>> {
-    use rustix::fs::{Mode, OFlags};
+    use rustix::fs::OFlags;
     if automount(Path::new(path))? {
         return Err(io::Error::other(format!("{path} is an automount point")));
     }
     let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC;
-    let dir = nails_sys::noatime::with_noatime(|extra| {
-        rustix::fs::open(path, flags | extra, Mode::empty())
-    })?;
+    let dir = nails_sys::decoy::open(Path::new(path), flags)?;
     let mut out = Vec::new();
     for entry in rustix::fs::Dir::read_from(&dir)? {
         let name = entry?.file_name().to_string_lossy().into_owned();
@@ -477,9 +488,9 @@ fn listing(path: &str) -> io::Result<Vec<(String, Kind)>> {
 /// Whether `path` of the decoy is an automount point, looked at without
 /// mounting it (`O_PATH|O_NOFOLLOW`, no `O_DIRECTORY`).
 fn automount(path: &Path) -> io::Result<bool> {
-    use rustix::fs::{Mode, OFlags};
+    use rustix::fs::OFlags;
     let flags = OFlags::PATH | OFlags::NOFOLLOW | OFlags::CLOEXEC;
-    let fd = rustix::fs::open(path, flags, Mode::empty())?;
+    let fd = nails_sys::decoy::open(path, flags)?;
     #[allow(clippy::useless_conversion)]
     let f_type = i64::from(rustix::fs::fstatfs(&fd)?.f_type);
     Ok(kernel::is_automount(f_type))
@@ -491,6 +502,12 @@ fn automount(path: &Path) -> io::Result<bool> {
 /// is refused too, since tar would mount it.
 fn check_source(from: &Path, release: &str, plan: &Plan) -> Result<(), Refusal> {
     let at = |path: &str| from.join(path.trim_start_matches('/'));
+    let nixos = nails_sys::nomount::file_type(&at("/etc/NIXOS"), false);
+    if nixos.map_err(refused("clone-source"))?.is_some() {
+        let text = "this is NixOS, which is not copied: install a configuration of its own with \
+                    `init <flake directory>#<configuration>`";
+        return Err(Refusal::new("clone-source", text));
+    }
     for tree in &plan.trees {
         match automount(&at(tree)) {
             Ok(false) => {}
@@ -529,7 +546,13 @@ pub(crate) fn clean(program: &str) -> Command {
 /// writing tar into `into`, piped, both without access times. The reading
 /// side may end with 1 (a file changed while it was read, which a running
 /// system does), the writing side only with 0.
-fn copy(tar: &str, list: &[u8], from: &Path, into: &Path) -> io::Result<()> {
+fn copy(
+    tar: &str,
+    list: &[u8],
+    from: &Path,
+    into: &Path,
+    cancel: &crate::Cancel,
+) -> io::Result<()> {
     let mut read = clean(tar);
     read.args(create_args()).current_dir(from).stdout(Stdio::piped()).stdin(Stdio::piped());
     spawn_without_access_times(&mut read);
@@ -540,11 +563,30 @@ fn copy(tar: &str, list: &[u8], from: &Path, into: &Path) -> io::Result<()> {
     write.args(extract_args(into)).stdin(Stdio::from(pipe));
     spawn_without_access_times(&mut write);
     let mut writer = write.spawn()?;
-    let fed = names.write_all(list);
-    drop(names);
-    let stored = writer.wait()?;
-    let read = reader.wait()?;
-    fed?;
+    // The list is longer than a pipe holds, so it is fed beside the wait,
+    // which a signal ends: both tars are killed, and the feed with them.
+    let (stored, read, fed) = std::thread::scope(|scope| {
+        let feed = scope.spawn(move || names.write_all(list));
+        let stored = loop {
+            if cancel.is_set() {
+                for child in [&mut writer, &mut reader] {
+                    match child.kill() {
+                        Ok(()) | Err(_) => {}
+                    }
+                }
+            }
+            match writer.try_wait() {
+                Ok(None) => std::thread::sleep(std::time::Duration::from_millis(100)),
+                Ok(Some(status)) => break Ok(status),
+                Err(e) => break Err(e),
+            }
+        };
+        let read = reader.wait();
+        let fed = feed.join().map_err(|_| io::Error::other("the list was not given to tar"));
+        (stored, read, fed)
+    });
+    let (stored, read) = (stored?, read?);
+    fed??;
     let fine = read.code().is_some_and(|code| code <= 1) && stored.success();
     if fine { Ok(()) } else { Err(io::Error::other(format!("tar ended with {read} and {stored}"))) }
 }
@@ -555,7 +597,9 @@ fn copy(tar: &str, list: &[u8], from: &Path, into: &Path) -> io::Result<()> {
 fn skel_args(skel: &Path, uid: u32, gid: u32) -> Vec<String> {
     let mut args: Vec<String> = ["-c", "-f", "-", "-C"].map(String::from).into();
     args.push(skel.to_string_lossy().into_owned());
-    args.extend([format!("--owner=:{uid}"), format!("--group=:{gid}"), ".".into()]);
+    args.extend([format!("--owner=:{uid}"), format!("--group=:{gid}")]);
+    // No name of the decoy's accounts is looked up.
+    args.extend(["--numeric-owner".into(), ".".into()]);
     args
 }
 
@@ -573,7 +617,7 @@ fn homes(tar: &str, root: &Path, accounts: &[(String, u32, u32, String)]) -> io:
         let skel = root.join("etc/skel");
         copy.checked("etc/skel", &copy.dir("etc/skel")?)?;
         copy_from(tar, &skel_args(&skel, *uid, *gid), &at)?;
-        // After the copy: tar gives `.` skel's own owner and mode.
+        // After the copy: tar gives `.` skel's own mode.
         std::os::unix::fs::fchown(&dir, Some(*uid), Some(*gid))?;
         rustix::fs::fchmod(&dir, rustix::fs::Mode::from_raw_mode(0o700))?;
     }
@@ -767,14 +811,17 @@ fn init_by(
             "run this as root in the system's own user namespace",
         ));
     }
-    let volume = crate::volume::of_program(origin)?;
-    crate::init_nixos::crypt_only(volume.dev)?;
+    let volume = crate::volume::to_set_up(origin)?;
+    let disk = crate::init_nixos::crypt_only(volume.dev)?;
     let root = volume.root.clone();
+    // An encrypted file system of this system's own is no volume.
+    crate::checks::not_this_systems(&nails_core::RealFilesystem, &root)?;
     check_empty(&root)?;
     // Before anything is copied or asked: the clone never replaces the
     // engine, or anything else, at the volume's `nails` (init-link-taken).
     let top = crate::volume_files::Top::open(&root).map_err(refused("init-install"))?;
-    crate::init_nixos::link_slot(&top)?;
+    let program = crate::init_nixos::program_id(origin)?;
+    crate::init_nixos::link_slot(&top, program)?;
     // A disk swap could take the pages that hold the new password (here and
     // in chpasswd): refused as activate refuses it, before anything is written.
     crate::checks::swap_on(&nails_core::RealFilesystem)?;
@@ -784,25 +831,68 @@ fn init_by(
     let plan = plan(&list("/")?, &list("/var")?, &list("/var/lib")?, with);
     let release = rustix::system::uname().release().to_string_lossy().into_owned();
     check_source(Path::new("/"), &release, &plan)?;
-    // Read before the copy: a hash that cannot be compared with refuses now.
+    // Whatever can be known or asked is, before anything is copied: a copy
+    // takes many minutes, and one that fails needs a new file system.
+    ahead::lockdown()?;
     let shadow = password::read_shadow(Path::new("/etc/shadow")).map_err(for_clone)?;
     password::comparable(&shadow).map_err(for_clone)?;
-    say("copying this system onto the volume");
-    let list = walk(Path::new("/"), &plan).map_err(refused("clone-source"))?;
+    // A warning only: a drive that does not answer now stops `activate`, not
+    // the copy. The header has a question of its own below.
+    if let Err(refusal) = crate::init_nixos::warn_to_accept(disk, &root, Accepts::without_header) {
+        say(&format!("warning: `activate` would refuse now: {refusal}"));
+    }
+    say("looking at what to copy");
+    let found = walk(Path::new("/"), &plan).map_err(refused("clone-source"))?;
     // After the walk, which refuses an automount point the copy would read;
     // the busy check looks at its own paths' directories the same way.
     check_idle(Path::new("/"))?;
-    copy(tar, &list, Path::new("/"), &root).map_err(refused("clone-copy"))?;
+    let need = ahead::fits(&root, &found)?;
+    drop(found);
+    let kind = ahead::header_of(volume.dev)?;
+    let person = io::IsTerminal::is_terminal(&io::stdin());
+    let accept = ahead::header_question(kind, person, say, crate::activate::answer)?;
+    // From here on a password is held, in the memory locked above: a signal
+    // ends the run through its own way out, which wipes it.
+    let cancel = crate::Cancel::install_for_a_secret()
+        .map_err(|e| Refusal::new("signals", format!("cannot handle signals: {e}")))?;
+    let password = new_password(&shadow, ask)?;
+    stopped(&cancel, "nothing was copied")?;
+    say(&format!(
+        "copying this system onto the volume, about {}: this can take many minutes",
+        crate::init_nixos::size(need)
+    ));
+    // Looked at again: the questions may have waited for long.
+    let list = walk(Path::new("/"), &plan).map_err(refused("clone-source"))?;
+    stopped(&cancel, "nothing was copied")?;
+    check_idle(Path::new("/"))?;
+    let copied = ahead::with_progress(&root, crate::init_nixos::EVERY, || {
+        copy(tar, &list, Path::new("/"), &root, &cancel)
+    });
+    stopped(&cancel, PARTIAL)?;
+    copied.map_err(refused("clone-copy"))?;
     let read = |path: &str| std::fs::read_to_string(root.join(path)).map_err(refused("clone-copy"));
     let accounts = accounts(&read("etc/passwd")?);
     homes(tar, &root, &accounts).map_err(refused("clone-copy"))?;
     crate::marker::apply(&root, crate::marker::DCONF).map_err(refused("clone-copy"))?;
-    lock_and_set(&root, &accounts, CHPASSWD, &shadow, ask)?;
+    lock_and_set(&root, &accounts, CHPASSWD, &password)?;
+    drop(password);
+    stopped(&cancel, PARTIAL)?;
+    if accept {
+        ahead::accept_header(&root).map_err(refused("clone-copy"))?;
+    }
     install(&root, origin, &init)?;
     same_usr_time(Path::new("/usr"), &root.join("usr")).map_err(refused("clone-copy"))?;
     crate::selinux::relabel(&root)?;
     check(&root, &init)?;
+    settle(&root, &top, program)?;
     say("done: the volume holds a copy of this system");
+    if kind.is_some() && !accept {
+        crate::terminal::say(crate::terminal::terminal!(
+            "next: add the line accept-visible-header to etc/nails/kexec.conf on the volume, if you accept its visible header; then run `check`"
+        ));
+    } else {
+        say("next: run `check`");
+    }
     Ok(())
 }
 
@@ -826,35 +916,56 @@ fn check_empty(root: &Path) -> Result<(), Refusal> {
 /// hash in the second field.
 pub const HASH_FILES: [&str; 4] = ["etc/shadow", "etc/shadow-", "etc/gshadow", "etc/gshadow-"];
 
-/// Remove every hash from the copy's shadow and gshadow files and their
-/// backups, empty `security/opasswd` (old hashes), then ask for the new
-/// password, refuse one that opens an account of the decoy's `shadow`, and
-/// set it.
-fn lock_and_set(
-    root: &Path,
-    accounts: &[(String, u32, u32, String)],
-    chpasswd: &str,
+/// What a stopped copy leaves, and the way on.
+const PARTIAL: &str = "the copy is not complete: make a new file system on the volume, which \
+                       erases everything on it, put this program and its start program back, then \
+                       run this again";
+
+/// Refuse once a signal came, saying what the run `left`.
+fn stopped(cancel: &crate::Cancel, left: &str) -> Result<(), Refusal> {
+    if cancel.is_set() {
+        return Err(Refusal::new("cancelled", format!("stopped by a signal; {left}")));
+    }
+    Ok(())
+}
+
+/// Ask for the copy's new password until two answers agree and open no
+/// account of the decoy's `shadow`, [`password::TRIES`] times at most. It is
+/// asked before the copy, so a refused one costs nothing.
+fn new_password(
     shadow: &str,
     mut ask: impl FnMut(&str, &mut Clear) -> io::Result<()>,
-) -> Result<(), Refusal> {
-    strip_hashes(root).map_err(refused("clone-password"))?;
+) -> Result<Box<Clear>, Refusal> {
     let mut tries = 0;
-    let first = loop {
+    loop {
         // Boxed before a byte is read: the buffers stay where they are until
         // they are wiped.
         let mut first = Box::new(Clear::new());
         let mut again = Box::new(Clear::new());
-        ask("password for the copy's accounts: ", &mut first).map_err(refused("clone-password"))?;
+        ask("new password for the copy's accounts: ", &mut first)
+            .map_err(refused("clone-password"))?;
         ask("the same again: ", &mut again).map_err(refused("clone-password"))?;
         tries += 1;
         match answered(first.bytes(), again.bytes(), shadow) {
-            Ok(()) => break first,
+            Ok(()) => return Ok(first),
             Err(refusal) if tries < password::TRIES => say(&refusal.text),
             Err(refusal) => return Err(refusal),
         }
-    };
+    }
+}
+
+/// Remove every hash from the copy's shadow and gshadow files and their
+/// backups, empty `security/opasswd` (old hashes), then set `password` for
+/// `accounts`.
+fn lock_and_set(
+    root: &Path,
+    accounts: &[(String, u32, u32, String)],
+    chpasswd: &str,
+    password: &Clear,
+) -> Result<(), Refusal> {
+    strip_hashes(root).map_err(refused("clone-password"))?;
     let names: Vec<String> = accounts.iter().map(|account| account.0.clone()).collect();
-    set_passwords(chpasswd, root, &names, &first).map_err(refused("clone-password"))
+    set_passwords(chpasswd, root, &names, password).map_err(refused("clone-password"))
 }
 
 /// Remove every hash the copy at `root` holds (see [`lock_and_set`]).
@@ -963,13 +1074,25 @@ fn install_as(
     }
     let sbin = crate::init_nixos::SBIN;
     let owner = (uid, gid);
-    copy.write_owned(&[sbin, "nails-kexec"].join("/"), &program, 0o755, owner).map_err(&write)?;
+    copy.write_owned(crate::init_nixos::LINK_TARGET, &program, 0o755, owner).map_err(&write)?;
     copy.write_owned(&[sbin, "nails-init"].join("/"), init, 0o755, owner).map_err(&write)?;
     let hook = kernel::FHS_HOOK.trim_start_matches('/');
-    copy.write_owned(hook, init, 0o755, owner).map_err(&write)?;
-    // symlink(2) alone, never over a name that is there (init-link-taken).
-    let top = crate::volume_files::Top::open(root).map_err(&write)?;
-    crate::init_nixos::put_nails_link(&top)
+    copy.write_owned(hook, init, 0o755, owner).map_err(&write)
+}
+
+/// The clone's last step, once every check of the copy has passed: the link
+/// at the volume's top takes the program's name, and the start program beside
+/// it goes, since both lie in the copy now. Before it, a clone that refuses
+/// leaves both where the operator put them. The link is made after the copy
+/// was labelled, so it gets its label here. It never replaces anything but
+/// init's own link and the running program (init-link-taken).
+fn settle(
+    root: &Path,
+    top: &crate::volume_files::Top,
+    program: crate::init_nixos::FileId,
+) -> Result<(), Refusal> {
+    crate::init_nixos::put_nails_link(top, program)?;
+    crate::selinux::relabel_one(root, crate::init_nixos::LINK)
 }
 
 /// What `activate` will ask of the copy, its kernel's lockdown module
@@ -993,6 +1116,9 @@ mod busy;
 #[cfg(test)]
 use busy::{asked_again, check_idle_asking, check_idle_by, check_idle_in, way_in_by};
 pub use busy::{check_idle, lock_held, way_in};
+
+#[path = "clone_ahead.rs"]
+mod ahead;
 
 #[path = "clone_inroot.rs"]
 mod inroot;

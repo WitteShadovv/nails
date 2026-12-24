@@ -176,12 +176,13 @@ fn a_power_off_that_returned_is_followed_by_the_unload_and_says_so() {
 fn the_cancel_unloads_and_powers_off_only_when_a_kernel_is_loaded() {
     let fake = Fake::default();
     let (unload, _) = ending(&fake);
-    assert_eq!(cancel(&fake, || Ok(false), unload), Ok(()));
+    assert_eq!(cancel(&fake, || Ok(false), || panic!("asked"), unload), Ok(()));
     assert!(fake.acts.lock().expect("the acts").is_empty(), "nothing loaded, nothing done");
 
     let fake = Fake::default();
     let (unload, _) = ending(&fake);
-    let refused = cancel(&fake, || Ok(true), unload).expect_err("the power-off returned");
+    let refused =
+        cancel(&fake, || Ok(true), || Ok(()), unload).expect_err("the power-off returned");
     assert_eq!(refused.id, "cancel");
     assert_eq!(
         refused.text,
@@ -191,9 +192,37 @@ fn the_cancel_unloads_and_powers_off_only_when_a_kernel_is_loaded() {
 
     let fake = Fake::default();
     let (unload, _) = ending(&fake);
-    let refused = cancel(&fake, || Err(io::Error::other("gone")), unload).expect_err("unreadable");
+    let refused = cancel(&fake, || Err(io::Error::other("gone")), || panic!("asked"), unload)
+        .expect_err("unreadable");
     assert_eq!(refused.id, "cancel");
     assert!(refused.text.starts_with("cannot read whether a kernel is loaded: gone"));
     assert!(refused.text.contains("`emergency`"), "{}", refused.text);
     assert!(fake.acts.lock().expect("the acts").is_empty(), "unreadable, nothing done");
+}
+
+#[test]
+fn a_cancel_that_is_not_confirmed_leaves_the_kernel_and_the_computer_on() {
+    let fake = Fake::default();
+    let (unload, _) = ending(&fake);
+    let no = || Err(crate::Refusal::new("not-confirmed", "no"));
+    assert_eq!(cancel(&fake, || Ok(true), no, unload).map_err(|r| r.id), Err("not-confirmed"));
+    assert!(fake.acts.lock().expect("the acts").is_empty(), "nothing done");
+}
+
+#[test]
+fn the_cancel_asks_a_person_and_takes_only_yes() {
+    assert!(CANCEL_QUESTION.contains("powers this computer off at once"));
+    let asked = |answer: io::Result<String>| {
+        let mut said = String::new();
+        let taken = confirm_cancel(true, |text| said.push_str(text), || answer);
+        assert_eq!(said, CANCEL_QUESTION);
+        taken.map_err(|refusal| refusal.id)
+    };
+    assert_eq!(asked(Ok(" yes\n".into())), Ok(()));
+    for answer in ["", "\n", "y\n", "YES\n", "no\n"] {
+        assert_eq!(asked(Ok(answer.into())), Err("not-confirmed"), "{answer:?}");
+    }
+    assert_eq!(asked(Err(io::Error::other("gone"))), Err("not-confirmed"));
+    let none = confirm_cancel(false, |_| panic!("said"), || panic!("asked"));
+    assert_eq!(none, Ok(()));
 }

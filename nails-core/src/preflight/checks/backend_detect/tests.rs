@@ -1719,7 +1719,7 @@ fn a_root_on_a_filesystem_the_decoy_uses_is_left_to_the_hidden_volume_check() {
 #[test]
 fn a_bcachefs_source_that_is_not_utf8_could_not_be_read() {
     let fs = MockFilesystem::new();
-    let mount = nails_teardown::mountinfo::parse_mountinfo(
+    let mount = nails_sys::mountinfo::parse_mountinfo(
         b"40 1 8:16 / /mnt rw - bcachefs /dev/sdb:/dev/sd\\377 rw\n".as_slice(),
     )
     .remove(0);

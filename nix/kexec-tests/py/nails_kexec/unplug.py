@@ -10,7 +10,7 @@ card), so the steps also show a disk it must never open:
 - ``revoke``: a virtio-blk disk hot-plugged into a PCIe root port, a disk on
   an internal bus that the kernel finds late, must be listed ``fixed``, be
   refused by ``unfence`` (``media-fixed``) and take no write. Then a stick:
-  its write open is denied, ``nails-kexec media`` lists it ``fenced`` and
+  its write open is denied, ``nails media`` lists it ``fenced`` and
   ``unfence`` opens it. Unplugged (``device_del``), the run waits until
   ``refence``, run by the ``nails-refence@`` unit nails-init's posture
   writes, took it off ``/run/fence-open``, plugs a second stick, which the
@@ -46,8 +46,8 @@ import shlex
 from collections.abc import Callable
 from typing import Any
 
-#: The hidden system's nails-kexec.
-KEXEC = "/usr/local/sbin/nails-kexec"
+#: The hidden system's program.
+KEXEC = "/usr/local/sbin/nails"
 #: The root port a ``revoke`` cell's QEMU adds for the internal disk.
 PORT = "hp0"
 #: Its ``-device`` argument.

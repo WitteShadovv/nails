@@ -11,9 +11,10 @@ exit_code: 0
 Run a hidden system on a decoy Linux system.
 
 NAILS starts the hidden system that lives on an encrypted volume: `activate`
-checks the decoy, then starts the volume's own kernel with kexec, so the decoy
-system is gone from memory and its disks stay closed while the hidden system
-runs. A hidden session never goes back to the decoy: it ends in a power-off.
+checks the decoy, shuts it down and starts the volume's own kernel with kexec.
+The decoy's disks stay closed while the hidden system runs; what the decoy held
+in memory stays there until it is overwritten or the power is off. A hidden
+session never goes back to the decoy: it ends in a power-off.
 The program lives on the volume, so you run it by its full path from the
 mounted volume (e.g. `sudo /mnt/data/nails check`), never from a copy on the
 decoy disk.
@@ -33,7 +34,7 @@ Commands:
   activate     Enter the hidden system: check the decoy, then start the volume's kernel
   check        The readiness report: activate's checks, entering nothing
   deactivate   End the hidden session and power off
-  emergency    Power off at once
+  emergency    Power off at once: unsaved work is lost
   status       Show the last entry and whether a kernel is loaded
   init         Install the hidden system onto the volume
   media        In a hidden session: list the disks and whether each is open
@@ -44,6 +45,13 @@ Commands:
   help         Print this message or the help of the given subcommand(s)
 
 Options:
+  -h, --help
+          Print help (see a summary with '-h')
+
+  -V, --version
+          Print version
+
+Options of verify, config and completions:
   -c, --config <PATH>
           Path to the configuration file (overrides binary-relative discovery)
 
@@ -72,34 +80,24 @@ Options:
       --no-log-file
           Accepted for the window, which passes it; no command writes a log file
 
-  -h, --help
-          Print help (see a summary with '-h')
-
-  -V, --version
-          Print version
-
 EXAMPLES:
   # Run by full path from the mounted volume, never from a decoy copy.
+  # In the hidden session the volume is /, so the program is /nails.
   sudo /mnt/data/nails init --clone     Copy this system onto the volume (once)
   sudo /mnt/data/nails check            The readiness report, entering nothing
   sudo /mnt/data/nails activate         Enter the hidden system
-  sudo nails deactivate                 End the hidden session and power off
-  sudo nails emergency                  Power off at once
-  source <(/mnt/data/nails completions bash)   Load completions in the session
+  sudo /nails deactivate                End the hidden session and power off
+  sudo /nails emergency                 Power off at once
+  source <(/nails completions bash)     Load completions in the session
 
 EXIT STATUS:
   0    success
-  1    the operation failed, or an entry verb refused
+  1    the operation failed or was refused
   2    command-line usage error
-  3    the configuration file or environment was unusable
-  4    a pre-flight check refused the operation
-  5    the operation needs privileges it did not have
-  6    the on-disk state could not be trusted
-  7    a degraded or interrupted session, or an incomplete cleanup
-  8    the host is not one NAILS can operate on
-  9    completed, but with a warning the caller should act on
-  10   verify found warnings
-  11   verify found critical artifacts
-  130  cancelled: a declined prompt, or a signal (SIGINT/SIGTERM)
+  3    verify, config: the configuration file could not be used
+  4    config set, config unset: refused for where the file lies
+  10   verify: found warnings
+  11   verify: found critical artifacts
+  130  verify, config: stopped by Ctrl+C
 
 ----- stderr -----

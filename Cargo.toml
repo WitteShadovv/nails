@@ -12,7 +12,6 @@ members = [
     "nails-oracle",
     "nails-platform",
     "nails-sys",
-    "nails-teardown",
     "nails-tripwire",
 ]
 resolver = "3"
@@ -20,7 +19,7 @@ resolver = "3"
 [workspace.package]
 version = "0.4.0-rc.1"
 edition = "2024"
-rust-version = "1.99"
+rust-version = "1.100"
 authors = ["WitteShadovv"]
 license = "GPL-3.0-or-later"
 homepage = "https://nails.run"
@@ -78,7 +77,7 @@ toml_edit = { version = "0.25.17", default-features = false, features = ["parse"
 # 0.2.30 in jiff's printing code among them, and Dependabot would move the
 # lock to the newest release anyway, unless an exact pin held back every
 # later fix too.
-jiff = { version = "0.2.42", default-features = false, features = ["alloc"] }
+jiff = { version = "1.1.1", default-features = false, features = ["alloc"] }
 
 # Atomic file operations (NFR13)
 tempfile = "3.10"
@@ -107,7 +106,7 @@ insta-cmd = "0.7.0"
 # fixtures the E2E suite uses are enforced here against real command output.
 # `default-features = false` drops the HTTP/file `$ref` resolvers and the format
 # assertions the fixtures do not rely on.
-jsonschema = { version = "0.65.0", default-features = false }
+jsonschema = { version = "0.66.1", default-features = false }
 
 # Compile-time code policy shared by every crate and target. `unsafe_code` is
 # denied: each production unsafe site opts in with a scoped

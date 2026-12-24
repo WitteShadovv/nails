@@ -44,6 +44,8 @@ DENIED_NAMES = (
     "vfio",
     "uio",
     "rpmb",
+    "firewire",
+    "dax",
 )
 #: The optional words of dm-crypt a crypt layer may carry, each at most once
 #: and in this order, the kernel's (nails-fence's ``conf::OPTIONS``, which a

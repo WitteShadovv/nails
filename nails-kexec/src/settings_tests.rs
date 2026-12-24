@@ -14,6 +14,8 @@ fn the_settings_accept_by_serial_and_refuse_any_other_line() {
         "accept-drive-log",
         "accept-drive-log S1 S2",
         "accept-drive-logs S1",
+        "accept-controller-log",
+        "accept-controller-log a b",
         "yes",
         "network",
         "network none",
@@ -23,6 +25,13 @@ fn the_settings_accept_by_serial_and_refuse_any_other_line() {
     ] {
         assert_eq!(read(bad).expect_err(bad).id, "settings-line", "{bad}");
     }
+}
+
+#[test]
+fn a_controllers_line_names_its_computer_in_any_case() {
+    let read_back = read("accept-controller-log 4C4C4544-0001\n").expect("read");
+    assert_eq!(read_back.controllers, ["4c4c4544-0001"]);
+    assert!(read_back.serials.is_empty());
 }
 
 #[test]

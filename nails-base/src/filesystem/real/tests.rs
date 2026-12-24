@@ -246,13 +246,25 @@ fn test_real_set_permissions_and_get_permissions_round_trip_mode_bits() {
 }
 
 #[test]
-fn test_real_is_writable_returns_true_for_directory_and_cleans_probe_file() {
+fn is_writable_changes_nothing_in_a_directory_it_answers_yes_for() {
+    use std::os::unix::fs::MetadataExt;
     let fs = RealFilesystem;
     let temp_dir = tempfile::tempdir().unwrap();
-    let probe = temp_dir.path().join(".nails_write_test");
+    // Times far in the past, so that any change shows whatever the clock's
+    // grain.
+    let old = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1);
+    let dir = fs::File::open(temp_dir.path()).unwrap();
+    dir.set_modified(old).unwrap();
+    let times = || {
+        let at = dir.metadata().unwrap();
+        (at.mtime(), at.mtime_nsec(), at.ctime(), at.ctime_nsec())
+    };
+    let before = times();
 
     assert!(fs.is_writable(temp_dir.path()).unwrap());
-    assert!(!probe.exists());
+
+    assert_eq!(times(), before);
+    assert_eq!(fs::read_dir(temp_dir.path()).unwrap().count(), 0);
 }
 
 #[test]
@@ -895,7 +907,6 @@ fn is_writable_is_false_for_a_read_only_directory() {
     };
 
     assert!(!writable);
-    assert!(!locked.join(".nails_write_test").exists());
 }
 
 #[test]

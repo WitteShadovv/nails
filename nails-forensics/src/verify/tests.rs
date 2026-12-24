@@ -474,7 +474,7 @@ fn test_memory_status_with_swap_disabled() {
         ram_finding
             .fix_guidance
             .as_deref()
-            .is_some_and(|fix| fix.contains("--poweroff")),
+            .is_some_and(|fix| fix.contains(" deactivate`") && !fix.contains("--")),
         "{ram_finding:?}"
     );
     assert_eq!(ram_finding.severity, Severity::Info);
@@ -1033,8 +1033,7 @@ fn the_registry_names_the_module_link_init_stages() {
     // The staged module source is the link `nails init` creates in the root
     // overlay's upper, so a verify run with the hidden volume mounted finds it.
     let root = std::path::Path::new("/mnt/hidden");
-    let staged =
-        nails_platform::nixos::config::hidden_etc_nixos(root).join("nails/configuration.nix");
+    let staged = root.join("root/upper/etc/nixos/nails/configuration.nix");
     assert_eq!(
         crate::artifacts::artifact("nixos-module-source")
             .unwrap()
@@ -1875,7 +1874,7 @@ fn a_timeout_guard_left_on_the_decoy_is_critical() {
 
 #[test]
 fn a_skip_drop_in_left_on_the_decoy_is_critical() {
-    use nails_teardown::whole_root::skips::{SKIP_DROPIN_NAME, SKIP_TEXT};
+    use nails_base::old_session::{DROPIN_NAME, SKIP_TEXT};
     let (fs, verifier) = overlay_verifier("");
     // The skip of a decoy disk's mount, and the administrator's own drop-in
     // of that name for another unit, which is no skip.
@@ -1885,9 +1884,9 @@ fn a_skip_drop_in_left_on_the_decoy_is_critical() {
     let skipped = dir.join("srv-data.mount.d");
     let own = dir.join("nginx.service.d");
     fs.mock_set_directory_contents(dir, vec![skipped.clone(), own.clone()]);
-    fs.mock_set_file_content(skipped.join(SKIP_DROPIN_NAME).to_str().unwrap(), SKIP_TEXT);
+    fs.mock_set_file_content(skipped.join(DROPIN_NAME).to_str().unwrap(), SKIP_TEXT);
     fs.mock_set_file_content(
-        own.join(SKIP_DROPIN_NAME).to_str().unwrap(),
+        own.join(DROPIN_NAME).to_str().unwrap(),
         "[Service]\nRestart=always\n",
     );
     let result = verifier.run(false).unwrap();

@@ -92,7 +92,7 @@ fn other_keys_are_ignored() {
 fn setfiles_labels_the_root_against_itself() {
     let root = Path::new("/mnt/v");
     let spec = root.join(spec_path("targeted"));
-    let args = setfiles_args(root, &spec);
+    let args = setfiles_args(root, &spec, root);
     let spec = "/mnt/v/etc/selinux/targeted/contexts/files/file_contexts";
     assert_eq!(args, ["-F", "-r", "/mnt/v", spec, "/mnt/v"].map(OsString::from));
 }
@@ -305,7 +305,7 @@ fn fake_setfiles(dir: &Path, rc: i32) -> PathBuf {
 /// (ETXTBSY), as happens when tests run in parallel.
 fn relabel_fake(root: &Path, setfiles: &Path) -> Result<(), Refusal> {
     for _ in 0..50 {
-        match relabel_with(root, || Some(setfiles.to_path_buf())) {
+        match relabel_with(root, root, || Some(setfiles.to_path_buf())) {
             Err(e) if e.text.contains("Text file busy") => {
                 std::thread::sleep(std::time::Duration::from_millis(20));
             }
@@ -323,11 +323,28 @@ fn relabel_runs_setfiles_on_the_copy() {
     assert_eq!(relabel_fake(root.path(), &setfiles), Ok(()));
     let args = fs::read_to_string(bin.path().join("args")).expect("setfiles ran");
     let spec = root.path().join(spec_path("targeted"));
-    let want: Vec<String> = setfiles_args(root.path(), &spec)
+    let want: Vec<String> = setfiles_args(root.path(), &spec, root.path())
         .iter()
         .map(|a| a.to_string_lossy().into_owned())
         .collect();
     assert_eq!(args.lines().collect::<Vec<_>>(), want);
+}
+
+/// The link made after the copy was labelled is labelled alone, by its own
+/// path below the same root.
+#[test]
+fn one_entry_is_labelled_by_the_copys_policy_too() {
+    let root = Path::new("/mnt/v");
+    let spec = root.join(spec_path("targeted"));
+    let (all, one) =
+        (setfiles_args(root, &spec, root), setfiles_args(root, &spec, &root.join("nails")));
+    assert_eq!(all[..all.len() - 1], one[..one.len() - 1]);
+    assert_eq!(
+        one.last().map(|what| what.to_string_lossy().into_owned()).as_deref(),
+        Some("/mnt/v/nails")
+    );
+    let none = tempfile::tempdir().expect("a temporary directory");
+    assert_eq!(relabel_one(none.path(), "nails"), Ok(()), "no SELinux, nothing to label");
 }
 
 #[test]
@@ -341,7 +358,7 @@ fn relabel_without_selinux_runs_nothing() {
             looked.set(true);
             None
         };
-        assert_eq!(relabel_with(root.path(), find), Ok(()));
+        assert_eq!(relabel_with(root.path(), root.path(), find), Ok(()));
         assert!(!looked.get(), "no setfiles is looked for");
     }
 }
@@ -349,7 +366,7 @@ fn relabel_without_selinux_runs_nothing() {
 #[test]
 fn relabel_refuses_without_setfiles_or_when_it_fails() {
     let root = root_with(Some(FEDORA), true);
-    let refused = relabel_with(root.path(), || None).expect_err("a refusal");
+    let refused = relabel_with(root.path(), root.path(), || None).expect_err("a refusal");
     assert_eq!(refused.id, "selinux");
     assert!(refused.text.contains("no setfiles"), "{}", refused.text);
 
@@ -359,12 +376,12 @@ fn relabel_refuses_without_setfiles_or_when_it_fails() {
     assert!(refused.text.contains("not labelled"), "{}", refused.text);
 
     let gone = bin.path().join("gone");
-    let refused = relabel_with(root.path(), || Some(gone)).expect_err("a refusal");
+    let refused = relabel_with(root.path(), root.path(), || Some(gone)).expect_err("a refusal");
     assert!(refused.text.contains("cannot run"), "{}", refused.text);
 
     let root = root_with(Some(FEDORA), false);
-    let refused =
-        relabel_with(root.path(), || Some(PathBuf::from("/bin/true"))).expect_err("a refusal");
+    let refused = relabel_with(root.path(), root.path(), || Some(PathBuf::from("/bin/true")))
+        .expect_err("a refusal");
     assert!(refused.text.contains("is missing"), "{}", refused.text);
 }
 

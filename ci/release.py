@@ -3,16 +3,22 @@
 
 release.yml runs ``check`` from a checkout of the tag. sbom.yml, which
 release.yml and ci.yml call, runs the SBOM subcommands from a checkout of the
-commit it writes the SBOM of. Six subcommands:
+commit it writes the SBOM of. The subcommands:
 
 check
     Fails unless the tag is ``v`` plus the workspace version, that version is
     not a ``-dev`` version, every workspace package in Cargo.lock carries it,
-    and CHANGELOG.md has a non-empty section for it, short enough for a
-    release page (``NOTES_LIMIT``). Writes the release notes
-    (that section and a pointer to docs/verify-release.md) to ``--notes`` and
+    and CHANGELOG.md has a section for it with at least one entry, short
+    enough for a release page (``NOTES_LIMIT``), nothing left under
+    [Unreleased], and no link to a file the tree does not hold. Writes the
+    release notes (that section, its relative links made links into the tag,
+    the alpha status and a pointer to docs/verify-release.md) to ``--notes`` and
     prints ``version=`` and ``prerelease=`` lines, the format of
     ``$GITHUB_OUTPUT``.
+known-open
+    Fails while the kexec harness lists a trace of a session that is known and
+    not fixed (nails_kexec/known_open.py). Its cells print such a path and stay
+    green, so the release must refuse it.
 sbom-release
     Prints the ``version=`` and ``tag=`` lines of the release an SBOM of the
     tree is written for: the workspace version and ``v`` plus it. A release
@@ -36,6 +42,11 @@ sbom-check
     of at most 16 MiB with a non-empty ``bomFormat``, ``serialNumber`` and
     ``specVersion``, the rules of the release that ``ATTEST_VERSION`` names.
     The attest job would otherwise fail only after the E2E suite.
+sbom-init
+    Adds nails-init to the completed SBOM: the release ships it beside the
+    binary. Its crates come from cargo-cyclonedx's SBOM of that program
+    (``--init-sbom``), merged by ``bom-ref`` with the binary's, and it
+    depends on the same musl, which ``sbom-libc`` must have added.
 sbom-window
     Adds the window to the completed SBOM: the release archive carries it in
     ``gui/`` beside the binary. Its crates come from cargo-cyclonedx's SBOM
@@ -50,10 +61,10 @@ musl-vex
     linked musl. Scanners ignore the SBOM's pedigree, so without this
     document they report the patched CVEs as open (``grype --vex`` reads it).
 
-``check`` runs before the first build and ``sbom-check`` before the E2E
-suite, so a mistake costs one short job instead of a release run. ci.yml runs
-the SBOM steps, ``sbom-check`` among them, on main and on pull requests too,
-so a broken SBOM shows before a tag is pushed.
+``known-open`` and ``check`` run before the first build and ``sbom-check``
+before the E2E suite, so a mistake costs one short job instead of a release
+run. ci.yml runs the SBOM steps, ``sbom-check`` among them, on main and on
+pull requests too, so a broken SBOM shows before a tag is pushed.
 
 Exit status: 0 on success, 1 when a check fails, 2 when an input is missing
 or unreadable.
@@ -64,10 +75,11 @@ from __future__ import annotations
 import argparse
 import json
 import re
+import runpy
 import sys
 import tomllib
 import uuid
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -85,6 +97,10 @@ _SECTION = re.compile(r"##\s+\[(?P<version>[^\]]+)\](?:\s+-\s+\S.*)?\s*")
 # The next section, or the link reference definitions that end the file.
 _SECTION_END = re.compile(r"(##\s|\[[^\]]+\]:\s)")
 _LIST_ITEM = re.compile(r"([-*+]|\d+[.)])\s")
+# A Markdown link target that is a path of the tree: not a URL, not an anchor.
+_RELATIVE_LINK = re.compile(
+    r"\]\((?![a-z][a-z0-9+.-]*:|#)(?P<path>[^)#\s]+)(?P<anchor>#[^)\s]*)?\)"
+)
 _MUSL_VERSION = re.compile(r"\d+\.\d+\.\d+")
 _CVE = re.compile(r"CVE-\d{4}-\d{4,}")
 
@@ -93,6 +109,7 @@ SBOM_ASSET = "sbom.cdx.json"
 VEX_ASSET = "musl.openvex.json"
 _OPENVEX_CONTEXT = "https://openvex.dev/ns/v0.2.0"
 BINARY = "nails"
+INIT = "nails-init"
 _TRIPLE_PROPERTY = "cdx:rustc:sbom:target:triple"
 # What actions/attest requires of an SBOM (src/sbom.ts): at most 16 MiB, and
 # for CycloneDX these three fields, each with a value. Of a predicate file such
@@ -196,9 +213,46 @@ def changelog_section(changelog: str, version: str) -> str:
         len(lines),
     )
     body = "\n".join(lines[start + 1 : end]).strip()
-    if not body:
+    if not _has_entries(body):
         raise ReleaseError(f"the CHANGELOG.md section for {version} is empty")
     return body
+
+
+def _has_entries(body: str) -> bool:
+    """Whether a section holds anything but blank lines and headings."""
+    return any(line.strip() and not line.startswith("#") for line in body.splitlines())
+
+
+def check_nothing_unreleased(changelog: str) -> None:
+    """Fail when [Unreleased] holds entries: the notes would leave them out."""
+    lines = changelog.splitlines()
+    if "## [Unreleased]" not in lines:
+        return
+    rest = lines[lines.index("## [Unreleased]") + 1 :]
+    end = next(
+        (i for i, line in enumerate(rest) if _SECTION_END.match(line)), len(rest)
+    )
+    if _has_entries("\n".join(rest[:end])):
+        raise ReleaseError(
+            "CHANGELOG.md still has entries under [Unreleased], which the release "
+            "notes would leave out; move them into the version's section"
+        )
+
+
+def check_links(section: str, source: Path) -> None:
+    """Fail when a relative link of the section names a file the tree lacks."""
+    missing = sorted(
+        {
+            match["path"]
+            for match in _RELATIVE_LINK.finditer(section)
+            if not (source / match["path"]).is_file()
+        }
+    )
+    if missing:
+        raise ReleaseError(
+            f"the CHANGELOG.md section links to {', '.join(missing)}, which the "
+            "tree does not hold"
+        )
 
 
 def unwrap(markdown: str) -> str:
@@ -236,14 +290,23 @@ NOTES_LIMIT = 100_000
 
 
 def release_notes(section: str, tag: str, repo: str) -> str:
-    """Append the verification pointer to a CHANGELOG section.
+    """Turn a CHANGELOG section into release notes.
 
-    Fails when the notes reach ``NOTES_LIMIT`` characters.
+    A release page has no tree, so relative links become links into the tag.
+    Appends the alpha status and the verification pointer. Fails when the
+    notes reach ``NOTES_LIMIT`` characters.
     """
-    guide = f"https://github.com/{repo}/blob/{tag}/docs/verify-release.md"
+    tree = f"https://github.com/{repo}/blob/{tag}"
+    guide = f"{tree}/docs/verify-release.md"
+    body = _RELATIVE_LINK.sub(
+        lambda match: f"]({tree}/{match['path']}{match['anchor'] or ''})",
+        unwrap(section),
+    )
+    kind = ", and this is a prerelease" if "-" in tag else ""
     notes = (
-        f"{unwrap(section)}\n\n"
+        f"{body}\n\n"
         "---\n\n"
+        f"NAILS is alpha software{kind}.\n\n"
         "Verify what you download before you run it, and not on the decoy "
         f"system: see [docs/verify-release.md]({guide}).\n"
     )
@@ -270,7 +333,10 @@ def check_release(source: Path, tag: str) -> tuple[Release, str]:
             f"Cargo.lock still records {', '.join(stale)}; run 'cargo update "
             f"--workspace' and commit Cargo.lock with the {release.version} bump"
         )
-    return release, changelog_section(changelog, release.version)
+    section = changelog_section(changelog, release.version)
+    check_nothing_unreleased(changelog)
+    check_links(section, source)
+    return release, section
 
 
 def sbom_release(cargo_toml: str, tag: str | None = None) -> tuple[str, str]:
@@ -409,6 +475,70 @@ def _triples(sbom: dict[str, Any]) -> set[Any]:
         for prop in sbom.get("metadata", {}).get("properties", [])
         if prop.get("name") == _TRIPLE_PROPERTY
     }
+
+
+def _merge_program(
+    sbom: dict[str, Any], program_sbom: dict[str, Any], description: str
+) -> dict[str, Any]:
+    """Add the program ``program_sbom`` describes, its crates and their
+    dependencies to ``sbom``, each once by its ``bom-ref``; the program's
+    component is returned."""
+    program = dict(program_sbom["metadata"]["component"])
+    components = sbom.setdefault("components", [])
+    refs = {component.get("bom-ref") for component in components}
+    if program.get("bom-ref") in refs:
+        raise ReleaseError(f"the SBOM already lists {program.get('name')}")
+    program["description"] = description
+    for component in [program, *program_sbom.get("components", [])]:
+        if component.get("bom-ref") not in refs:
+            components.append(component)
+            refs.add(component.get("bom-ref"))
+    dependencies = sbom.setdefault("dependencies", [])
+    by_ref = {entry.get("ref"): entry for entry in dependencies}
+    for entry in program_sbom.get("dependencies", []):
+        known = by_ref.get(entry["ref"])
+        if known is None:
+            known = {"ref": entry["ref"], "dependsOn": []}
+            dependencies.append(known)
+            by_ref[entry["ref"]] = known
+        depends = known.setdefault("dependsOn", [])
+        depends.extend(d for d in entry.get("dependsOn", []) if d not in depends)
+    if program["bom-ref"] not in by_ref:
+        dependencies.append({"ref": program["bom-ref"], "dependsOn": []})
+    return program
+
+
+def add_init(
+    sbom: dict[str, Any], version: str, init_sbom: dict[str, Any], musl_version: str
+) -> None:
+    """Record nails-init, its crates and the musl it links.
+
+    ``init_sbom`` is cargo-cyclonedx's SBOM of nails-init for the musl
+    target. nails boots only the nails-init of its own version.
+    """
+    program = init_sbom.get("metadata", {}).get("component", {})
+    if program.get("name") != INIT or program.get("version") != version:
+        raise ReleaseError(
+            f"nails-init's SBOM describes {program.get('name')} "
+            f"{program.get('version')}, not {INIT} {version}"
+        )
+    if _triples(init_sbom) != {TARGET_TRIPLE}:
+        raise ReleaseError(
+            f"nails-init's SBOM was generated for "
+            f"{sorted(map(str, _triples(init_sbom)))}, not {TARGET_TRIPLE}"
+        )
+    musl = musl_purl(musl_version)
+    if all(c.get("bom-ref") != musl for c in sbom.get("components", [])):
+        raise ReleaseError(
+            f"the SBOM lists no musl {musl_version}; run sbom-libc first"
+        )
+    added = _merge_program(
+        sbom,
+        init_sbom,
+        f"The PID 1 of the volume's system, shipped beside {BINARY} ({TARGET_TRIPLE})",
+    )
+    entry = next(d for d in sbom["dependencies"] if d["ref"] == added["bom-ref"])
+    entry["dependsOn"].append(musl)
 
 
 def add_window(
@@ -621,6 +751,33 @@ def _check(args: argparse.Namespace) -> int:
     return 0
 
 
+KNOWN_OPEN = Path("nix/kexec-tests/py/nails_kexec/known_open.py")
+
+
+def known_open(source: Path) -> dict[str, tuple[str, ...]]:
+    """The lists of known, unfixed traces in the tree at ``source``."""
+    lists: object = runpy.run_path(str(source / KNOWN_OPEN)).get("KNOWN_OPEN")
+    if not isinstance(lists, dict):
+        raise ReleaseError(f"{KNOWN_OPEN} has no KNOWN_OPEN lists")
+    return lists
+
+
+def check_known_open(lists: Mapping[str, Sequence[str]]) -> None:
+    """Refuse a release while a cell's list holds a path."""
+    found = [f"{cell}: {path}" for cell, paths in lists.items() for path in paths]
+    if found:
+        raise ReleaseError(
+            f"{len(found)} traces of a session are known and not fixed, so there "
+            f"is no release ({KNOWN_OPEN}):\n  " + "\n  ".join(found)
+        )
+
+
+def _known_open(args: argparse.Namespace) -> int:
+    check_known_open(known_open(args.source))
+    print("no known open trace", file=sys.stderr)
+    return 0
+
+
 def _sbom_release(args: argparse.Namespace) -> int:
     try:
         cargo_toml = (args.source / "Cargo.toml").read_text(encoding="utf-8")
@@ -663,6 +820,14 @@ def _read_json(path: Path) -> Any:
         return json.loads(path.read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError, json.JSONDecodeError) as err:
         raise OSError(f"cannot read {path}: {err}") from err
+
+
+def _sbom_init(args: argparse.Namespace) -> int:
+    sbom = _read_json(args.sbom)
+    add_init(sbom, args.version, _read_json(args.init_sbom), args.musl_version)
+    args.output.write_text(json.dumps(sbom, indent=2) + "\n", encoding="utf-8")
+    print(f"{args.output}: added {INIT} {args.version}", file=sys.stderr)
+    return 0
 
 
 def _sbom_window(args: argparse.Namespace) -> int:
@@ -722,6 +887,14 @@ def main(argv: list[str] | None = None) -> int:
     )
     check.set_defaults(run=_check)
 
+    traces = sub.add_parser(
+        "known-open", help="refuse while a known trace of a session is not fixed"
+    )
+    traces.add_argument(
+        "--source", type=Path, default=Path("."), help="checkout of the tag"
+    )
+    traces.set_defaults(run=_known_open)
+
     named = sub.add_parser(
         "sbom-release", help="print the version and tag the SBOM is written for"
     )
@@ -749,6 +922,19 @@ def main(argv: list[str] | None = None) -> int:
     libc.add_argument("--tag", required=True, help="the release tag, v<version>")
     libc.add_argument("--output", type=Path, required=True, help="completed SBOM")
     libc.set_defaults(run=_sbom_libc)
+
+    init = sub.add_parser("sbom-init", help="add nails-init and its crates")
+    init.add_argument("--sbom", type=Path, required=True, help="the completed SBOM")
+    init.add_argument("--version", required=True, help="the nails version")
+    init.add_argument(
+        "--init-sbom",
+        type=Path,
+        required=True,
+        help="cargo-cyclonedx output for nails-init",
+    )
+    init.add_argument("--musl-version", required=True, help="the linked musl")
+    init.add_argument("--output", type=Path, required=True, help="completed SBOM")
+    init.set_defaults(run=_sbom_init)
 
     win = sub.add_parser(
         "sbom-window", help="add the window, its crates and its libraries"

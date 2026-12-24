@@ -67,6 +67,9 @@ const UDEV_DATA: &str = "/run/udev/data";
 const BY_ID: &str = "/dev/disk/by-id";
 /// The mount points of the decoy's EFI system partition and boot partition.
 const BOOT_MOUNTS: &[&str] = &["/boot", "/boot/efi", "/efi"];
+/// Where a decoy whose root file system is in RAM mounts the file system its
+/// programs are on.
+const SYSTEM_MOUNTS: &[&str] = &["/nix", "/usr"];
 
 /// The attributes and listings of a device of the hidden root's storage the
 /// check decides by: whether it is a partition (`partition`), where it
@@ -414,8 +417,10 @@ struct Boot {
 
 /// The disks the decoy boots from, by kernel name: every disk below its root
 /// file system and its EFI system or boot partition, a partition's disk and
-/// a whole disk at the bottom. `None` when the root file system's devices
-/// are not there, and none is found while nothing keeps the check from
+/// a whole disk at the bottom. A root file system in RAM, as on a NixOS that
+/// starts afresh at every boot, has no disk: the file system that holds the
+/// decoy's programs ([`SYSTEM_MOUNTS`]) stands for it. `None` when the root
+/// file system's devices are not there, and none is found while nothing keeps the check from
 /// telling. A device of the root file system or a boot partition that sysfs
 /// shows but NAILS cannot read keeps it from telling.
 fn boot_disks<F: Filesystem>(
@@ -424,7 +429,13 @@ fn boot_disks<F: Filesystem>(
     recorded: &separation::DeviceMap,
 ) -> Option<Boot> {
     let mut unread_device = false;
-    let mut roots = match filesystem_devices(fs, top_mount_at(mounts, Path::new("/"))?) {
+    let mut root = top_mount_at(mounts, Path::new("/"))?;
+    if matches!(root.fstype.as_str(), "tmpfs" | "ramfs") {
+        root = SYSTEM_MOUNTS
+            .iter()
+            .find_map(|point| top_mount_at(mounts, Path::new(point)))?;
+    }
+    let mut roots = match filesystem_devices(fs, root) {
         Ok(roots) => roots?,
         Err(_) => {
             unread_device = true;

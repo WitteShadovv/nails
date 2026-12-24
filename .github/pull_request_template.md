@@ -24,7 +24,7 @@ paths, hostnames and output from your own machine.
 - [ ] Every new or changed claim in the docs is backed by code, a test or
       [docs/threat-model.md](https://github.com/WitteShadovv/nails/blob/next/docs/threat-model.md), and new security claims
       have a row in [docs/claims.toml](https://github.com/WitteShadovv/nails/blob/next/docs/claims.toml).
-- [ ] Anything about the kexec preview is called a preview.
+- [ ] A known problem this change leaves open is listed in the threat model.
 
 ## Checklist
 

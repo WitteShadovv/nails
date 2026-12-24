@@ -523,7 +523,7 @@ fn a_kexec_clone_takes_known_folders_and_a_plain_password() {
     };
     assert_eq!(clone(&[], "pw"), Ok(()));
     assert_eq!(clone(&["/opt", "/usr/local", "/var/lib/sss"], "pw"), Ok(()));
-    assert_eq!(clone(&[], &"p".repeat(512)), Ok(()));
+    assert_eq!(clone(&[], &"p".repeat(511)), Ok(()));
     assert!(clone(&["/etc"], "pw").is_err());
     assert!(clone(&["/opt", "/opt"], "pw").is_err());
     assert!(clone(&["/opt/"], "pw").is_err());

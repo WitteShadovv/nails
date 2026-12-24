@@ -127,15 +127,15 @@
     "enforcing": false,
     "memory": 2048,
     "enabled": false,
-    "upstreamUntil": "2027-01-03",
+    "upstreamUntil": "2027-03-05",
     "prepare": "archlinux",
     "source": {
       "kind": "upstream",
       "family": "arch-boxes",
-      "release": "20261015",
-      "url": "https://geo.mirror.pkgbuild.com/images/v20261015.611680/Arch-Linux-x86_64-basic-20261015.611680.qcow2",
-      "name": "Arch-Linux-x86_64-basic-20261015.611680.qcow2",
-      "sha256": "sha256-u4iKCEVo9OaLEmD/phTr+AbHlmj6IPlGxpGXNTj00zw="
+      "release": "20261215",
+      "url": "https://geo.mirror.pkgbuild.com/images/v20261215.640028/Arch-Linux-x86_64-basic-20261215.640028.qcow2",
+      "name": "Arch-Linux-x86_64-basic-20261215.640028.qcow2",
+      "sha256": "sha256-iMn0KutC8U+FE3HNZOSXZPpHCXDCOX6zrYk3KjMwiuQ="
     },
     "knownFailedUnits": {
       "hiddenSession": {},

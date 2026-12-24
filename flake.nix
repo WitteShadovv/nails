@@ -83,7 +83,6 @@
         ./nails-oracle/Cargo.toml
         ./nails-platform
         ./nails-sys
-        ./nails-teardown
         ./nails-tripwire
         (lib.fileset.maybeMissing ./rust-toolchain.toml)
       ];
@@ -205,7 +204,7 @@
       # The kexec preview's PID 1, the static build of nails-init, made as the
       # release binary is. It builds from the release's source plus the two
       # crates it links, so a change to their sources rebuilds this binary
-      # and never the release's. No release holds it.
+      # and never `nails` itself. The release archive holds both.
       nails-init = nails.overrideAttrs (old: {
         pname = "nails-init";
         src = lib.fileset.toSource {
@@ -232,39 +231,6 @@
         meta = old.meta // {
           description = "The PID 1 of the kexec preview's RAM disk, an unreleased preview";
           mainProgram = "nails-init";
-        };
-      });
-
-      # The entry the kexec cells install on the volume: the release binary
-      # itself, under the name the volume's layout gives it
-      # (`usr/local/sbin/nails-kexec`, linked from `<volume>/nails`), so every
-      # cell tests the program a release ships.
-      nails-kexec = nails.overrideAttrs (old: {
-        pname = "nails-kexec";
-        installPhase = ''
-          runHook preInstall
-          install -Dm755 target/${targetTriple}/release/nails $out/bin/nails
-          ln -s nails $out/bin/nails-kexec
-          runHook postInstall
-        '';
-        meta = old.meta // {
-          description = "The release binary under the name the kexec cells install it as";
-        };
-      });
-
-      # The same static binary with the test-only hooks compiled in, for the
-      # E2E gate and override subtests only. The release `nails` above carries
-      # none of them (checks.nails-release-hygiene asserts this), so the gate
-      # tests that drive `NAILS_TEST_*_GATE_PATH` and the reboot/systemctl path
-      # overrides must run against this build instead. Never released.
-      nails-e2e = nails.overrideAttrs (old: {
-        pname = "nails-e2e";
-        cargoBuildFlags = old.cargoBuildFlags ++ [
-          "--features"
-          "test-hooks"
-        ];
-        meta = old.meta // {
-          description = "nails built with the non-default test-hooks feature, for the E2E gate tests";
         };
       });
 
@@ -392,7 +358,7 @@
             allowSubstitutes = false;
             preferLocalBuild = true;
             meta = {
-              description = "Release archive and checksums for the static nails binary and its window";
+              description = "Release archive and checksums for the static nails and nails-init binaries and the window";
               inherit (nails.meta) homepage license platforms;
             };
           }
@@ -408,6 +374,9 @@
             mkdir -p "$stage_dir" "$out"
 
             install -m 0755 ${nails}/bin/nails "$stage_dir/nails"
+            # The PID 1 of the volume's system: init, check and activate read
+            # it beside nails, and refuse one of another build (init-version).
+            install -m 0755 ${nails-init}/bin/nails-init "$stage_dir/nails-init"
             install -m 0644 ${./LICENSE} "$stage_dir/LICENSE"
             install -m 0644 ${./README.md} "$stage_dir/README.md"
             # Operator-facing documentation and the generated man page travel with
@@ -419,6 +388,12 @@
             install -Dm 0644 ${./docs/operator-guide.md} "$stage_dir/docs/operator-guide.md"
             install -Dm 0644 ${./docs/threat-model.md} "$stage_dir/docs/threat-model.md"
             install -Dm 0644 ${./docs/gui.md} "$stage_dir/docs/gui.md"
+            # The setup guide, what the decoy needs, the refusals setup can end
+            # in, and the way from an older release, read offline.
+            install -Dm 0644 ${./docs/kexec-install.md} "$stage_dir/docs/kexec-install.md"
+            install -Dm 0644 ${./docs/kexec-refusals.md} "$stage_dir/docs/kexec-refusals.md"
+            install -Dm 0644 ${./docs/decoy-requirements.md} "$stage_dir/docs/decoy-requirements.md"
+            install -Dm 0644 ${./docs/migration.md} "$stage_dir/docs/migration.md"
             # The window's bundle beside the engine, where `nails gui` looks
             # for it (<root>/gui/bin/session): programs and libraries 0755,
             # its manifest and licence texts 0644.
@@ -440,12 +415,15 @@
               "$package_dir" | gzip -n > "$out/${releaseArchiveName}"
 
             install -m 0755 ${nails}/bin/nails "$out/nails"
+            install -m 0755 ${nails-init}/bin/nails-init "$out/nails-init"
 
             archive_sha256=$(sha256sum "$out/${releaseArchiveName}" | cut -d' ' -f1)
             binary_sha256=$(sha256sum "$out/nails" | cut -d' ' -f1)
+            init_sha256=$(sha256sum "$out/nails-init" | cut -d' ' -f1)
 
             printf '%s  %s\n' "$archive_sha256" "${releaseArchiveName}" > "$out/checksums.txt"
             printf '%s  %s\n' "$binary_sha256" "nails" >> "$out/checksums.txt"
+            printf '%s  %s\n' "$init_sha256" "nails-init" >> "$out/checksums.txt"
           '';
 
       # The distribution image table (nix/distro-tests/images.nix), plain data
@@ -460,16 +438,19 @@
       kexecTests = import ./nix/kexec-tests {
         inherit pkgs nixpkgs;
         init = nails-init;
-        kexec = nails-kexec;
+        kexec = nails;
+        # The init cell sets its volume up from the release archive.
+        release = {
+          name = releaseName;
+          archive = "${nails-release}/${releaseArchiveName}";
+        };
       };
     in
     {
       packages.${system} = {
         inherit
           nails
-          nails-e2e
           nails-init
-          nails-kexec
           nails-release
           nails-gui
           nails-gui-bundle
@@ -494,6 +475,7 @@
         inherit
           pkgs
           nails
+          nails-init
           nails-release
           nails-gui-bundle
           distroImages

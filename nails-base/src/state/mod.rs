@@ -8,11 +8,11 @@
 //!
 //! A soft-reboot keeps the boot ID and kills the activating process, so the
 //! state file is not where NAILS learns where the machine is: the live facts
-//! (`nails_session::session::probe`) are authoritative, and the state file is the
+//! are authoritative, and the state file is the
 //! record next to them.
 
 use crate::time::Timestamp;
-use nails_teardown::nomount;
+use nails_sys::nomount;
 use serde::{Deserialize, Serialize};
 use std::ffi::OsStr;
 use std::path::{Component, Path, PathBuf};

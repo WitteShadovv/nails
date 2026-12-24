@@ -13,12 +13,16 @@
 //! on the way to it is mounted by the walk, and so is the last component
 //! when the path ends in `/`. These calls need `statx` (Linux 4.11); on an
 //! older kernel every answer is an error.
+//!
+//! While a [`crate::decoy::quiet`] guard lives, every look goes through its
+//! copy of the mounts, so that no link on the way takes an access time.
 
 use std::io;
 use std::path::Path;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use rustix::fs::{AtFlags, CWD, FileType, Statx, StatxFlags, statx};
+use crate::decoy;
+use rustix::fs::{AtFlags, FileType, Statx, StatxFlags};
 
 /// The flags of a look that follows a link at the end of the path.
 pub const FOLLOW: AtFlags = AtFlags::NO_AUTOMOUNT;
@@ -35,7 +39,7 @@ pub fn flags(follow: bool) -> AtFlags {
 /// The basic `statx` fields of the file at `path`, following a link there
 /// when `follow`. Nothing there is `NotFound`, as with `std::fs::metadata`.
 pub fn look(path: &Path, follow: bool) -> io::Result<Statx> {
-    statx(CWD, path, flags(follow), StatxFlags::BASIC_STATS).map_err(io::Error::from)
+    decoy::look(path, follow, StatxFlags::BASIC_STATS)
 }
 
 /// The modification time of a [`look`], as `Metadata::modified` gives it;
@@ -59,10 +63,10 @@ pub fn modified(st: &Statx) -> Option<SystemTime> {
 /// `None` when nothing is there. Any other error is returned, not taken
 /// for absent.
 pub fn file_type(path: &Path, follow: bool) -> io::Result<Option<FileType>> {
-    match statx(CWD, path, flags(follow), StatxFlags::TYPE) {
+    match decoy::look(path, follow, StatxFlags::TYPE) {
         Ok(stat) => Ok(Some(FileType::from_raw_mode(u32::from(stat.stx_mode)))),
-        Err(rustix::io::Errno::NOENT) => Ok(None),
-        Err(e) => Err(e.into()),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e),
     }
 }
 
@@ -82,6 +86,17 @@ pub fn try_exists(path: &Path) -> io::Result<bool> {
 /// `false` on any error.
 pub fn is_dir(path: &Path) -> bool {
     matches!(file_type(path, true), Ok(Some(FileType::Directory)))
+}
+
+/// [`file_type`] of `path` itself, for a file of a session in `/run`: a memory
+/// file system, whose access times are on no disk. It needs no copy of the
+/// mounts, whose refusal would end the session (`refence`).
+pub fn runtime_file_type(path: &Path) -> io::Result<Option<FileType>> {
+    match rustix::fs::statx(rustix::fs::CWD, path, NOFOLLOW, StatxFlags::TYPE) {
+        Ok(st) => Ok(Some(FileType::from_raw_mode(st.stx_mode.into()))),
+        Err(rustix::io::Errno::NOENT | rustix::io::Errno::NOTDIR) => Ok(None),
+        Err(e) => Err(e.into()),
+    }
 }
 
 /// Whether `path` is a regular file, following links, like `Path::is_file`:
@@ -108,6 +123,21 @@ mod tests {
             NOFOLLOW.bits(),
             AtFlags::NO_AUTOMOUNT.bits() | AtFlags::SYMLINK_NOFOLLOW.bits()
         );
+    }
+
+    /// A session's own files in `/run` need no copy of the mounts, so none
+    /// that the kernel refuses can end the session.
+    #[test]
+    fn a_look_at_a_session_file_makes_no_copy() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("f");
+        std::fs::write(&file, b"x").unwrap();
+        let before = decoy::copies();
+        let regular = Some(FileType::RegularFile);
+        assert_eq!(runtime_file_type(&file).unwrap(), regular);
+        assert_eq!(runtime_file_type(&dir.path().join("gone")).unwrap(), None);
+        assert_eq!(runtime_file_type(&file.join("below")).unwrap(), None);
+        assert_eq!(decoy::copies(), before);
     }
 
     #[test]

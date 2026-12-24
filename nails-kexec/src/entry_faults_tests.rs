@@ -29,7 +29,9 @@ const FAULTS: &[Row] = &[
     ("Cancel::install()?", "signal handlers", "order only", "-", None),
     ("set_current_dir(\"/\")", "the root directory", "order only", "unreadable", None),
     ("Refusal::new(\"memory\"", "mlockall", "order only", "memory", None),
+    ("let quiet = quiet()?", "a copy of the mounts", "order only", "unreadable", None),
     ("volume::of_program(origin)?", "the mount table", "order only", "-", None),
+    ("on_a_disk(volume.dev)?", "the device-mapper tables", "order only", "stack-disk", None),
     ("volume::init_beside(origin)?", "the init file", "order only", "init-missing", None),
     ("initrd::check_init(&init)?", "the init bytes", "order only", "-", None),
     (
@@ -112,7 +114,20 @@ const FAULTS: &[Row] = &[
     ),
     ("stack::read(&sys, table, volume.dev)?", "the device-mapper tables", "order only", "-", None),
     ("unreadable(\"the volume\"))?", "the volume's root", "order only", "unreadable", None),
-    ("check_drive(&sys, stack.disk, &root)?", "the NVMe drive", "order only", "drive", None),
+    (
+        "to_accept(&sys, (stack.disk, stack.range.partition), &root)?",
+        "the NVMe drives, the SMBIOS table and the volume's first bytes on the disk",
+        "order only: reads the real disk",
+        "drive",
+        None,
+    ),
+    (
+        "accepts.refuse(&volume.root, say)?",
+        "what the settings do not accept",
+        "the tests of accepts.rs",
+        "-",
+        None,
+    ),
     ("settings::read(&text)?", "the settings' lines", "order only", "settings-line", None),
     (
         "network::fits(",
@@ -127,13 +142,6 @@ const FAULTS: &[Row] = &[
         "EISDIR",
         "settings-unreadable",
         Some("volume_settings_that_do_not_read_refuse"),
-    ),
-    (
-        "header::check(",
-        "the volume's first bytes on the disk",
-        "order only: reads the real disk",
-        "-",
-        None,
     ),
     (
         "attached::check(&sys, stack.disk)?",
@@ -193,6 +201,13 @@ const FAULTS: &[Row] = &[
         None,
     ),
     (
+        "iommu::check_volume(",
+        "the IOMMU units and the PCI functions",
+        "ENOTDIR, ENOENT",
+        "kernel-amd-graphics",
+        Some("a_volume_s_kernel_is_refused_where_the_iommu_units_do_not_read"),
+    ),
+    (
         "clock_for(&start, decoy_clock)?",
         "the decoy's clock file",
         "any refusal of the read",
@@ -205,6 +220,13 @@ const FAULTS: &[Row] = &[
         "EISDIR, EACCES",
         "kernel-hook",
         Some("a_hook_that_does_not_read_refuses"),
+    ),
+    (
+        "installed::check_program(",
+        "the installed program",
+        "EISDIR, ENOENT",
+        "kernel-hook",
+        Some("an_installed_program_that_does_not_read_refuses"),
     ),
     ("resolve(view.as_ref()", "the module tree", "order only", "unreadable", None),
     ("unreadable(\"the RAM disk\"))?", "a memory file", "order only", "unreadable", None),
@@ -268,7 +290,13 @@ const FAULTS: &[Row] = &[
         "unreadable",
         Some("an_update_link_that_does_not_read_refuses"),
     ),
-    ("confirm(&decoy, &listed, update)?", "standard input", "no answer", "not-confirmed", None),
+    (
+        "confirm(&decoy, &listed, &MODPROBE_DIRS, update)?",
+        "standard input",
+        "no answer",
+        "not-confirmed",
+        None,
+    ),
     (
         "ready(&busctl, systemctl.as_deref())?",
         "busctl for logind",
@@ -530,13 +558,13 @@ fn a_systemctl_that_does_not_answer_for_the_crash_reporters_refuses() {
     let stop_killed = tool(
         dir.path(),
         "abrt",
-        "case \"$1 $3\" in\n'is-active abrtd.service') exit 0;;\nis-active*) exit 3;;\n\
-         stop*) kill -9 $$;;\nesac",
+        "case \"$1\" in\nlist-units) echo abrtd.service loaded active running A;;\n\
+         stop) kill -9 $$;;\nesac",
     );
     let refusal = reporters(&stop_killed, &restrict, true).expect_err("the stop died");
     assert_eq!(refusal.id, "crash-reporter");
     // The restriction does not read (EIO): refused before kerneloops is asked.
-    let oops = tool(dir.path(), "oops", "[ \"$3\" = kerneloops.service ]");
+    let oops = tool(dir.path(), "oops", "echo kerneloops.service loaded active running K");
     let refusal = reporters(&oops, EIO_FILE, true).expect_err("EIO");
     assert_eq!(refusal.id, "unreadable");
 }
@@ -586,6 +614,20 @@ fn iommu_units_that_do_not_read_refuse() {
 }
 
 #[test]
+fn a_volume_s_kernel_is_refused_where_the_iommu_units_do_not_read() {
+    let file = tempfile::tempdir().expect("a directory");
+    std::fs::create_dir_all(file.path().join("class")).expect("mkdir");
+    std::fs::write(file.path().join("class/iommu"), "").expect("write");
+    let none = tempfile::tempdir().expect("a directory");
+    let no_functions = tempfile::tempdir().expect("a directory");
+    std::fs::create_dir_all(no_functions.path().join("class/iommu/ivhd0")).expect("mkdir");
+    for sys in [file.path(), none.path(), no_functions.path()] {
+        let refusal = iommu::check_volume(sys, "7.4.0").expect_err("refused");
+        assert_eq!(refusal.id, "kernel-amd-graphics", "{}", sys.display());
+    }
+}
+
+#[test]
 fn pci_functions_that_do_not_read_refuse_the_graphics() {
     let eio = tempfile::tempdir().expect("a directory");
     eio_link(&eio.path().join("bus/pci/devices/0000:00:02.0/vendor"));
@@ -628,6 +670,17 @@ fn a_hook_that_does_not_read_refuses() {
     if !as_root() {
         assert_eq!(check_hook(root.as_fd(), init, HOOK).expect_err("EACCES").id, "kernel-hook");
     }
+}
+
+#[test]
+fn an_installed_program_that_does_not_read_refuses() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let root = File::open(dir.path()).expect("the root");
+    let running = Path::new(memfd::SELF_EXE);
+    let refused = || crate::installed::check_program(root.as_fd(), running).expect_err("refused");
+    assert_eq!(refused().id, "kernel-hook", "ENOENT");
+    std::fs::create_dir_all(dir.path().join(crate::init_nixos::LINK_TARGET)).expect("mkdir");
+    assert_eq!(refused().id, "kernel-hook", "EISDIR");
 }
 
 #[test]

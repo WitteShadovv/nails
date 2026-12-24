@@ -199,7 +199,7 @@ pub(super) fn started<F: Filesystem>(
         let process = fs
             .read_file_content(&root.join(format!("proc/{pid}/stat")))
             .map_err(|e| format!("when {UNIT} started cannot be read: {shown} ({e})"))?;
-        let ticks = nails_teardown::proc::parse_stat(&process)
+        let ticks = nails_sys::proc::parse_stat(&process)
             .ok_or_else(|| format!("when {UNIT} started cannot be read: {shown} is not one"))?
             .start_time;
         let since_boot = Duration::from_secs(ticks / TICKS_PER_SECOND)

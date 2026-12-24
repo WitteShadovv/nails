@@ -51,11 +51,12 @@
 //! times, so reading the configuration dates nothing.
 
 use crate::Refusal;
+use crate::accepts::Accepts;
 use crate::activate::say;
 use crate::nix_run::{self, Ended, Stop};
 use crate::password::TRIES;
 use crate::settings::{self, Network};
-use crate::volume_files::{Top, store_etc};
+use crate::volume_files::{Found, Top, store_etc};
 use nails_enter::kernel::PROFILE;
 use nails_fence::sysfs::DevNum;
 use std::ffi::OsString;
@@ -135,7 +136,7 @@ impl Source {
         let refused = || {
             Refusal::new(
                 "init-source",
-                "name a flake directory and a configuration in it: /etc/nixos#<name>",
+                "name a flake directory on the volume and a configuration in it, as /mnt/data/nixos#<name>",
             )
         };
         let (dir, name) = arg.split_once('#').ok_or_else(refused)?;
@@ -405,6 +406,8 @@ impl Nix {
     /// `nix` with `args`, an empty environment but for `path` and
     /// [`Nix::env`], in the volume's root as its working directory, in a
     /// mount namespace that keeps no access times.
+    /// `nix` is `program`, found in the system's own directories: root runs
+    /// nothing the caller's `path` leads to, which only Nix's own fetchers read.
     ///
     /// Nix reaches the volume by path only: its working directory, its store
     /// and every directory of [`Nix::env`]. Once the volume is held
@@ -412,8 +415,8 @@ impl Nix {
     /// fails to start unless `root` and its working directory are the held
     /// top: a volume unmounted meanwhile (`umount -l`) runs no Nix on what
     /// lies under its mount point.
-    pub fn command(&self, args: &[String], path: Option<OsString>) -> Command {
-        let mut command = Command::new("nix");
+    pub fn command(&self, program: &Path, args: &[String], path: Option<OsString>) -> Command {
+        let mut command = Command::new(program);
         command.args(args).current_dir(&self.root).env_clear().envs(self.env());
         if let Some(path) = path {
             command.env("PATH", path);
@@ -480,59 +483,111 @@ pub fn write_wrapper(
 /// The link at the volume's top that runs this program: `<volume>/nails`.
 pub const LINK: &str = "nails";
 
-/// Where [`LINK`] points, relative to the volume's top.
-pub const LINK_TARGET: &str = "usr/local/sbin/nails-kexec";
+/// This program's file name in [`SBIN`].
+pub const PROGRAM: &str = "nails";
 
-/// Whether `<root>/nails` already is the link `init` writes (`Ok(true)`) or
-/// is absent (`Ok(false)`). Anything else there refuses (`init-link-taken`):
-/// a regular file (the README keeps the engine at that path), a directory, a
-/// FIFO, a device or a link to somewhere else. Looked at through
-/// O_PATH|O_NOFOLLOW, so nothing is opened for reading or followed; reading a
-/// link's target dates that link, which lies on the volume.
-pub fn link_slot(volume: &Top) -> Result<bool, Refusal> {
+/// Where [`LINK`] points, relative to the volume's top.
+pub const LINK_TARGET: &str = "usr/local/sbin/nails";
+
+/// This program's file name in [`SBIN`] on a volume that an earlier preview
+/// set up: read, and replaced by [`PROGRAM`].
+const OLD_PROGRAM: &str = "nails-kexec";
+/// Where that preview's link pointed.
+const OLD_TARGET: &str = "usr/local/sbin/nails-kexec";
+
+/// What [`link_slot`] found at the link's name and accepts there.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Slot {
+    /// Nothing.
+    Free,
+    /// The link.
+    Ours,
+    /// The link an earlier preview made.
+    Old,
+    /// The file of the program that runs, put there by the operator: the
+    /// link to its installed copy takes its place.
+    Program,
+}
+
+/// A file's device and inode.
+pub type FileId = (u64, u64);
+
+/// The [`FileId`] of the running program's file at `origin`.
+pub fn program_id(origin: &Path) -> Result<FileId, Refusal> {
+    let stat = rustix::fs::stat(origin).map_err(|e| install_failed(e.into()))?;
+    Ok((stat.st_dev, stat.st_ino))
+}
+
+/// What `<volume>/nails` holds, when `init` may put its link there: nothing,
+/// a link of its own, or the running program itself (`program`), which the
+/// operator copied there. Anything else refuses (`init-link-taken`): another
+/// file, a directory, a FIFO, a device or a link to somewhere else. Looked at
+/// through O_PATH|O_NOFOLLOW, so nothing is opened for reading or followed;
+/// reading a link's target dates that link, which lies on the volume.
+pub fn link_slot(volume: &Top, program: FileId) -> Result<Slot, Refusal> {
     use rustix::fs::{FileType, Mode, OFlags};
     let unreadable = |e: rustix::io::Errno| install_failed(io::Error::from(e));
     let flags = OFlags::PATH | OFlags::NOFOLLOW | OFlags::CLOEXEC;
     let fd = match rustix::fs::openat(volume.fd(), LINK, flags, Mode::empty()) {
         Ok(fd) => fd,
-        Err(rustix::io::Errno::NOENT) => return Ok(false),
+        Err(rustix::io::Errno::NOENT) => return Ok(Slot::Free),
         Err(e) => return Err(unreadable(e)),
     };
     let stat = rustix::fs::fstat(&fd).map_err(unreadable)?;
-    if FileType::from_raw_mode(stat.st_mode) == FileType::Symlink {
-        let target = rustix::fs::readlinkat(&fd, "", Vec::new()).map_err(unreadable)?;
-        if target.as_bytes() == LINK_TARGET.as_bytes() {
-            return Ok(true);
+    match FileType::from_raw_mode(stat.st_mode) {
+        FileType::Symlink => {
+            let target = rustix::fs::readlinkat(&fd, "", Vec::new()).map_err(unreadable)?;
+            if target.as_bytes() == LINK_TARGET.as_bytes() {
+                return Ok(Slot::Ours);
+            }
+            if target.as_bytes() == OLD_TARGET.as_bytes() {
+                return Ok(Slot::Old);
+            }
         }
+        FileType::RegularFile if (stat.st_dev, stat.st_ino) == program => {
+            return Ok(Slot::Program);
+        }
+        _ => {}
     }
     // The text names neither the link nor what may sit there: refusals reach
     // the decoy's terminal. docs/kexec-preview.md names both under this id.
     Err(Refusal::new(
         "init-link-taken",
-        "the volume's top already holds something under the name of this program's link, \
-         which init would replace: another program, a directory, a FIFO or another link.\n\
-         Keep that program in a folder of its own on the volume, or remove it yourself, \
-         then run init again",
+        "the volume's top already holds something else under the name of this program's link: \
+         another program, a directory, a FIFO or another link.\n\
+         Move it aside, or copy this program over it, then run init from there again",
     ))
 }
 
-/// Make `<root>/nails` the link to this program, never replacing anything:
-/// symlink(2) creates the name or fails with EEXIST, so a file that appears
-/// after [`link_slot`] looked is never removed or overwritten.
-pub(crate) fn put_nails_link(volume: &Top) -> Result<(), Refusal> {
-    if link_slot(volume)? {
-        return Ok(());
+/// Make `<volume>/nails` the link to the installed program, once that lies in
+/// [`SBIN`]. A free name is made with symlink(2), which never replaces. A link
+/// of an earlier preview, or the running program's own file, is swapped out
+/// and removed only when it is still what [`link_slot`] accepted
+/// ([`Top::swap_link`]). What is left at the top of both programs, or of
+/// an `init` killed in its swap, goes too ([`crate::installed::tidy`]).
+pub(crate) fn put_nails_link(volume: &Top, program: FileId) -> Result<(), Refusal> {
+    match link_slot(volume, program)? {
+        Slot::Ours => {}
+        Slot::Free => create_link(volume, program)?,
+        Slot::Old | Slot::Program => {
+            let accepted = |found: &Found| match found {
+                Found::Link(text) => text == OLD_TARGET.as_bytes(),
+                Found::File(id) => *id == program,
+                Found::Absent | Found::Other => false,
+            };
+            volume.swap_link("", LINK, LINK_TARGET, &accepted).map_err(install_failed)?;
+        }
     }
-    create_link(volume)
+    crate::installed::tidy(volume).map_err(install_failed)
 }
 
 /// The write of [`put_nails_link`] after its look found the name free.
-fn create_link(volume: &Top) -> Result<(), Refusal> {
+fn create_link(volume: &Top, program: FileId) -> Result<(), Refusal> {
     match rustix::fs::symlinkat(LINK_TARGET, volume.fd(), LINK) {
         Ok(()) => Ok(()),
         // Something appeared between the look and the write: only the link
         // itself passes.
-        Err(rustix::io::Errno::EXIST) if link_slot(volume)? => Ok(()),
+        Err(rustix::io::Errno::EXIST) if link_slot(volume, program)? == Slot::Ours => Ok(()),
         Err(e) => Err(install_failed(e.into())),
     }
 }
@@ -542,11 +597,14 @@ fn create_link(volume: &Top) -> Result<(), Refusal> {
 /// of the system `top`'s first boot.
 pub fn install(volume: &Top, origin: &Path, init: &[u8], top: &str) -> Result<(), Refusal> {
     let write = install_failed;
-    link_slot(volume)?;
+    let id = program_id(origin)?;
+    link_slot(volume, id)?;
     let program = std::fs::read(origin).map_err(write)?;
-    volume.write(SBIN, "nails-kexec", &program, 0o755).map_err(write)?;
+    volume.write(SBIN, PROGRAM, &program, 0o755).map_err(write)?;
     volume.write(SBIN, "nails-init", init, 0o755).map_err(write)?;
-    put_nails_link(volume)?;
+    put_nails_link(volume, id)?;
+    // An earlier preview's copy, which nothing runs any more: one name is left.
+    volume.remove(SBIN, OLD_PROGRAM).map_err(write)?;
     volume.put_link("etc", "static", &format!("{top}/etc"), store_etc).map_err(write)?;
     // Always this one text, whatever the system.
     let hooks = "/etc/static/systemd/system-shutdown";
@@ -667,10 +725,10 @@ pub fn progress(
 pub type FindVolume = dyn Fn(&Path) -> Result<crate::volume::Volume, Refusal>;
 
 /// How `init` reads the volume's crypt stack and names its disk.
-pub type CryptOnly = dyn Fn(DevNum) -> Result<DevNum, Refusal>;
+pub type CryptOnly = dyn Fn(DevNum) -> Result<(DevNum, u32), Refusal>;
 
 /// How `init` checks the disk's drive for the volume at a path.
-pub type Drive = dyn Fn(DevNum, &Path) -> Result<(), Refusal>;
+pub type Drive = dyn Fn((DevNum, u32), &Path) -> Result<(), Refusal>;
 
 /// What `init` asks of the running system, which the tests replace.
 pub struct System {
@@ -681,14 +739,16 @@ pub struct System {
     /// The volume that holds the program at a path.
     pub volume: Box<FindVolume>,
     /// Refuse unless a device is dm-crypt over a partition or a whole disk,
-    /// and name that disk.
+    /// and name that disk and the partition's number (0 for the whole disk).
     pub crypt_only: Box<CryptOnly>,
-    /// Refuse the disk's drive as `activate` does, by the settings of the
-    /// volume mounted at a path.
+    /// Warn of what `activate` refuses until the settings of the volume
+    /// mounted at a path accept it.
     pub drive: Box<Drive>,
     /// Start a command without access times.
     pub isolate: fn(&mut Command),
-    /// Where `nix` is looked up.
+    /// The system's own `nix`.
+    pub nix: Option<PathBuf>,
+    /// Where Nix looks up the programs it runs.
     pub path: Option<OsString>,
     /// The space of the volume at a path.
     pub space: Box<ReadSpace>,
@@ -708,10 +768,11 @@ impl System {
         Self {
             harden: Box::new(harden),
             may_isolate: Box::new(nails_sys::noatime::may_spawn_without_access_times),
-            volume: Box::new(crate::volume::of_program),
+            volume: Box::new(crate::volume::to_set_up),
             crypt_only: Box::new(crypt_only),
             drive: Box::new(drive),
             isolate: nails_sys::noatime::spawn_without_access_times,
+            nix: nails_sys::tools::find(None, "nix"),
             path: std::env::var_os("PATH"),
             space: Box::new(space),
             every: EVERY,
@@ -723,7 +784,7 @@ impl System {
 }
 
 /// The space of the file system at `path`, read by statvfs(2).
-fn space(path: &Path) -> io::Result<Space> {
+pub(crate) fn space(path: &Path) -> io::Result<Space> {
     let stat = rustix::fs::statvfs(path)?;
     let free = stat.f_bfree.saturating_mul(stat.f_frsize);
     Ok(Space { free, total: stat.f_blocks.saturating_mul(stat.f_frsize) })
@@ -763,23 +824,37 @@ pub fn init_with(sys: &System, origin: &Path, arg: &str) -> Result<(), Refusal> 
 /// Refuse unless the volume's device `dev` is dm-crypt over a partition or
 /// a whole disk, read as `activate` reads it: the system would otherwise go
 /// onto the disk in plain text.
-pub(crate) fn crypt_only(dev: DevNum) -> Result<DevNum, Refusal> {
+pub(crate) fn crypt_only(dev: DevNum) -> Result<(DevNum, u32), Refusal> {
     let sys = nails_fence::sysfs::Sysfs { root: PathBuf::from("/sys") };
     let ctl = nails_fence::sys::open_control().map_err(|e| {
         Refusal::new("unreadable", format!("cannot read the device-mapper control: {e}"))
     })?;
-    nails_enter::stack::read(&sys, |d| nails_fence::dm::table(&ctl, d), dev).map(|s| s.disk)
+    nails_enter::stack::read(&sys, |d| nails_fence::dm::table(&ctl, d), dev)
+        .map(|s| (s.disk, s.range.partition))
 }
 
-/// The check of the hidden disk's drive `activate` makes, at setup: a drive
-/// that keeps the persistent event log refuses unless the volume's settings
-/// accept it. Asked with Identify alone, as `activate` asks; the other NVMe
-/// drives' `nobind` lines are `activate`'s to write.
-fn drive(disk: DevNum, root: &Path) -> Result<(), Refusal> {
+/// The volume's drives and header at setup, once it is known to be none of
+/// this system's own file systems: [`warn_to_accept`].
+fn drive(disk: (DevNum, u32), root: &Path) -> Result<(), Refusal> {
+    crate::checks::not_this_systems(&nails_core::RealFilesystem, root)?;
+    warn_to_accept(disk, root, |all| all)
+}
+
+/// Say, before anything is built or copied, all that `activate` will refuse
+/// until the settings of the volume at `root` accept it
+/// ([`crate::activate::to_accept`]), with the lines to add; `told` takes out
+/// what the caller asks about itself. What could not be read refuses.
+pub(crate) fn warn_to_accept(
+    disk: (DevNum, u32),
+    root: &Path,
+    told: impl FnOnce(Accepts) -> Accepts,
+) -> Result<(), Refusal> {
     let sys = nails_fence::sysfs::Sysfs { root: PathBuf::from("/sys") };
-    let root = nails_enter::kernel::open_root(root)
+    let top = nails_enter::kernel::open_root(root)
         .map_err(|e| Refusal::new("unreadable", format!("cannot read the volume: {e}")))?;
-    crate::activate::check_drive(&sys, disk, &std::fs::File::from(root)).map(drop)
+    let (_, accepts) = crate::activate::to_accept(&sys, disk, &std::fs::File::from(top))?;
+    told(accepts).warn(root, say);
+    Ok(())
 }
 
 /// Ask for each account's own password, refuse one that opens an account of
@@ -825,6 +900,14 @@ fn init_on(
     let mut nix = Nix::new(root)?;
     nix.isolate = sys.isolate;
     let path = sys.path.clone();
+    // Before anything is written: a system without Nix is one to copy, and
+    // `init --clone` takes only an empty volume.
+    let program = sys.nix.as_deref().ok_or_else(|| {
+        Refusal::new(
+            "init-source",
+            "no nix among this system's programs: a NixOS configuration needs it; to copy this Debian, Ubuntu, Fedora or Arch system instead, run `init --clone`",
+        )
+    })?;
     let init = crate::volume::init_beside(origin)?;
     // The volume's top, held open from here on. Every write of init goes
     // through it, and every Nix run refuses unless the mount point still
@@ -834,8 +917,8 @@ fn init_on(
         Refusal::new("settings-unreadable", format!("cannot read the volume's settings: {e}"))
     })?;
     nix.hold(&volume).map_err(write_failed)?;
-    // Before anything is written or built: init never replaces the engine.
-    link_slot(&volume)?;
+    // Before anything is written or built: init never replaces another program.
+    link_slot(&volume, program_id(origin)?)?;
     let unread = |e: io::Error| {
         Refusal::new("init-space", format!("cannot read the volume's free space: {e}"))
     };
@@ -848,7 +931,7 @@ fn init_on(
     let network = settings::read(&crate::volume::settings(volume.fd())?)?.network;
     write_wrapper(&volume, root, source, &nix, network)?;
     say("reading the configuration's jobs");
-    let listing = nix.command(&nix.jobs_args(), path.clone());
+    let listing = nix.command(program, &nix.jobs_args(), path.clone());
     let listed = finished(nix_run::run(listing, stop), "init-jobs", "cannot evaluate")?;
     let jobs = Jobs::parse(&listed)?;
     for line in jobs.said() {
@@ -856,16 +939,16 @@ fn init_on(
     }
     volume.write(WRAPPER, "jobs-list.nix", jobs.nix().as_bytes(), 0o644).map_err(write_failed)?;
     say("reading the configuration's accounts");
-    let listing = nix.command(&nix.accounts_args(), path.clone());
+    let listing = nix.command(program, &nix.accounts_args(), path.clone());
     let listed = finished(nix_run::run(listing, stop), "init-password", "cannot evaluate")?;
     let accounts = crate::password::accounts(&listed)?;
     passwords(&volume, &accounts, sys)?;
     say("1/3 Checking the configuration");
-    let check = nix.command(&nix.eval_args(), path.clone());
+    let check = nix.command(program, &nix.eval_args(), path.clone());
     let listed = finished(nix_run::run(check, stop), "init-option", "cannot evaluate")?;
     options_on(&listed)?;
     say(&format!("2/3 Building the system on the volume ({} free)", size(start.free)));
-    let build = nix.command(&nix.build_args(), path);
+    let build = nix.command(program, &nix.build_args(), path);
     let built = std::thread::scope(|scope| {
         let (done, stopped) = std::sync::mpsc::channel::<()>();
         let (space, every) = (&sys.space, sys.every);
@@ -901,6 +984,7 @@ fn init_on(
     say("3/3 Installing the start files");
     install(&volume, origin, &init, &top)?;
     say("Done.");
+    say("Next: run `check` from the volume.");
     Ok(())
 }
 

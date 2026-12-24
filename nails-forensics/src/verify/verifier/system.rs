@@ -57,7 +57,7 @@ impl<F: Filesystem> Verifier<F> {
             // runtime directory, as critical: one finding per leftover.
             if session.is_none()
                 && !self.is_offline()
-                && path == Path::new(nails_teardown::whole_root::plan::RUNTIME_DIR)
+                && path == Path::new(nails_base::old_session::RUNTIME_DIR)
             {
                 continue;
             }
@@ -353,9 +353,7 @@ impl<F: Filesystem> Verifier<F> {
             .with_fix_guidance(format!(
                 "Power off (in the hidden session: `{}`) and leave the machine off for a few \
                  minutes before handing it over",
-                nails_base::next_step::sudo_line(
-                    nails_base::next_step::NextStep::DeactivatePoweroff
-                )
+                nails_base::next_step::sudo_line(nails_base::next_step::NextStep::Deactivate)
             )),
         );
 
@@ -388,8 +386,8 @@ fn artifact_fix_guidance(artifact: &artifacts::Artifact, path: &Path) -> String 
     }
 }
 
-/// What to do about a NAILS file left in RAM. `nails recover` removes what an
-/// interrupted activation left; nothing removes the read-only rule a session
+/// What to do about a NAILS file left in RAM. No command removes what an
+/// interrupted activation of an earlier release left, the read-only rule a session
 /// that did not end in a power-off left, the pieces the way back of an
 /// earlier release left (this one has no way back), or the fixed paths of an
 /// earlier release, but a power-off clears them all.
@@ -397,9 +395,8 @@ fn runtime_fix_guidance(id: &str, path: &Path) -> String {
     let path = path.display();
     match id {
         "runtime-copy-dir" => format!(
-            "Leftover of an interrupted activation, in RAM; run `{}` on the decoy, \
-             or power off (then confirm {path} is gone)",
-            nails_base::next_step::sudo_line(nails_base::next_step::NextStep::Recover)
+            "Leftover of an interrupted activation of an earlier release, in RAM; power off (then \
+             confirm {path} is gone)"
         ),
         "read-only-disks-rule" => format!(
             "Left by a session that did not end in a power-off, or by the way back of an \
@@ -456,11 +453,10 @@ mod tests {
 
     /// The `runtime-copy-dir` leftover is an interrupted activation's RAM copy,
     /// so its guidance is distinct from the bare fallback: it names the cause and
-    /// offers `nails recover` on the decoy as the proper undo, not only a
-    /// power-off. Dropping the arm would fall through to the generic `_` text,
+    /// says to power off. Dropping the arm would fall through to the generic `_` text,
     /// which says neither, so these assertions pin the per-id guidance contract.
     #[test]
-    fn runtime_copy_dir_guidance_names_recover_and_the_interrupted_activation() {
+    fn runtime_copy_dir_guidance_names_the_interrupted_activation_and_the_power_off() {
         let path = Path::new("/run/overlay-runtime/copy");
         let guidance = runtime_fix_guidance("runtime-copy-dir", path);
 
@@ -469,11 +465,10 @@ mod tests {
             guidance.contains("Leftover of an interrupted activation"),
             "names the interrupted-activation cause: {guidance}"
         );
-        // The `recover` remedy this arm offers (via the rendered sudo line),
-        // which the generic fallback and the other arms do not mention.
+        // A remedy this version has: the power-off, and no command.
         assert!(
-            guidance.contains(" recover"),
-            "offers the recover command: {guidance}"
+            guidance.contains("power off") && !guidance.contains("sudo"),
+            "says to power off: {guidance}"
         );
         // Still names the leftover path to confirm after a power-off.
         assert!(

@@ -510,9 +510,12 @@ fn test_explicit_config_missing_fails() {
     assert_eq!(
         stderr.trim(),
         format!(
-            "error: config file not found: /nonexistent/path/nails.toml (run `{}` or pass \
-             --config)",
-            nails_core::next_step::sudo_line_with(&binary, nails_core::next_step::NextStep::Init)
+            "error: config file not found: /nonexistent/path/nails.toml (`{}` prints one \
+             to start from, or pass --config)",
+            nails_core::next_step::sudo_line_with(
+                &binary,
+                nails_core::next_step::NextStep::ConfigExample
+            )
         ),
         "exactly one error line"
     );

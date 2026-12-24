@@ -15,7 +15,7 @@
 //! Its memory is locked, and it neither dumps core nor lets another process
 //! of the same user read its memory, since it holds keys.
 
-use rustix::fs::{MemfdFlags, SealFlags};
+use rustix::fs::{MemfdFlags, OFlags, SealFlags};
 use rustix::mm::MlockAllFlags;
 use rustix::process::{DumpableBehavior, Resource, Rlimit};
 use std::ffi::OsString;
@@ -114,7 +114,12 @@ fn read_full(reader: &mut impl Read, buf: &mut [u8]) -> io::Result<usize> {
 /// an absolute path whose file holds the bytes of `exe` (this program).
 pub fn origin(arg0: &Path, exe: &Path) -> io::Result<PathBuf> {
     let refused = || io::Error::new(io::ErrorKind::InvalidInput, "not the program's own file");
-    if !arg0.is_absolute() || !same_bytes(&mut File::open(arg0)?, &mut File::open(exe)?)? {
+    if !arg0.is_absolute()
+        || !same_bytes(
+            &mut File::from(nails_sys::decoy::open(arg0, OFlags::RDONLY)?),
+            &mut File::open(exe)?,
+        )?
+    {
         return Err(refused());
     }
     Ok(arg0.to_path_buf())

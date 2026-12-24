@@ -83,7 +83,7 @@ pub const DECOY_REGISTRIES: &[&str] =
 /// absolute local path, or no entry at all refuses with the reason.
 pub fn registry_path(files: &[&Path], id: &str) -> Result<PathBuf, String> {
     for file in files {
-        let text = match std::fs::read_to_string(file) {
+        let text = match nails_sys::decoy::read_text(file) {
             Ok(text) => text,
             Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
             Err(e) => return Err(format!("cannot read {}: {e}", file.display())),

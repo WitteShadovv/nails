@@ -71,17 +71,10 @@ class MarksTest(unittest.TestCase):
         self.assertIn("the control moved the hardware clock", failures[0])
 
 
-class StopTest(unittest.TestCase):
-    def test_the_last_stop_line_counts(self) -> None:
-        self.assertIsNone(expiry.stop_of("nails-init: switch_root\n"))
-        self.assertEqual(expiry.stop_of("x nails-init: stop 21\r\n"), "21")
-        self.assertEqual(
-            expiry.stop_of("nails-init: stop 3\nnails-init: stop 22\n"), "22"
-        )
-        self.assertEqual(expiry.STALE, "23")
-
-
 class WatchTest(unittest.TestCase):
+    def test_a_stale_image_is_stop_23(self) -> None:
+        self.assertEqual((expiry.STOP, expiry.STALE), ("nails-init: stop ", "23"))
+
     def test_the_watch_kills_the_scope_after_the_load_then_restarts(self) -> None:
         for expired in (True, False):
             with self.subTest(expired=expired):
@@ -105,19 +98,6 @@ class WatchTest(unittest.TestCase):
                         place["hwclock --systohc --utc --noadjfile"],
                     )
                     self.assertIn(f"+ {expiry.MOVE}", script)
-
-
-class SerialConsoleTest(unittest.TestCase):
-    def test_the_command_line_gains_the_serial_console_last_and_is_checked(
-        self,
-    ) -> None:
-        write, bind, check = expiry.SERIAL_CONSOLE
-        self.assertIn('"$(cat /proc/cmdline)"', write)
-        self.assertIn("%s console=ttyS0", write)
-        target = write.rsplit("> ", 1)[1]
-        self.assertTrue(target.startswith("/run/"))
-        self.assertEqual(bind, f"mount --bind {target} /proc/cmdline")
-        self.assertIn("console=ttyS0$", check)
 
 
 if __name__ == "__main__":

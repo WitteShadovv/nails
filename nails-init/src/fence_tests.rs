@@ -251,7 +251,7 @@ fn an_efi_variable_store_that_mounts_fails_the_self_test() {
     let fake = Fake::new();
     std::fs::create_dir_all(at(&fake, mounts::NAILS)).unwrap();
     fake.disks();
-    fake.put("/proc/devices", crate::tests_fake::capture("nixos-6.12/proc-devices-providers"));
+    fake.put("/proc/devices", crate::tests_fake::registered());
     fake.put("/proc/sys/kernel/kexec_load_disabled", "1\n");
     let (hidden, d0, root) = fenced(&fake);
     assert_eq!(self_test(&fake, &hidden, d0, root), Err(Why::Probe(6)));

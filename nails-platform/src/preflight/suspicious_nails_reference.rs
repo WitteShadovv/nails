@@ -5,6 +5,7 @@
 
 use super::{CheckResult, PreFlightCheck};
 use crate::filesystem::automount::{Guarded, OnSkip, Snapshot, describe, settle};
+use crate::filesystem::bounded_walk::{BoundedWalk, MAX_DEPTH, Step};
 use crate::filesystem::mountinfo::UNREADABLE_FIX;
 use crate::hidden_root::HiddenRoot;
 use crate::nixos::config::{BaseConfigScan, PLACED_DEVICE_REMEDY};
@@ -61,10 +62,13 @@ impl<F: Filesystem> PreFlightCheck<F> for SuspiciousNailsReferenceCheck {
         // check refuses, since it cannot tell.
         // The walk is asked about as a whole before the scan makes it, so
         // its answers are as old as the walk either way, and the view reads
-        // each place on the way once: a `result` link in /etc/nixos leads
-        // the walk through a whole system closure in the store.
+        // each place on the way once. The walk enters no directory of the Nix
+        // store through a link, as a `result` link is one to a whole system
+        // closure, and the result names each such link.
         let guarded = Guarded::new(fs.clone(), &Snapshot::read(fs, Path::new("/")));
-        let unseen = ask_the_walk(&guarded.remembering(), Path::new(DECOY_NIXOS_DIR));
+        let mut walk = BoundedWalk::default();
+        let top = Path::new(DECOY_NIXOS_DIR);
+        let unseen = ask_the_walk(&guarded.remembering(), top, &mut walk);
         let skipped = guarded.skipped();
         if let Some(first) = skipped.first() {
             let refusal = CheckResult::fail(format!(
@@ -73,8 +77,17 @@ impl<F: Filesystem> PreFlightCheck<F> for SuspiciousNailsReferenceCheck {
             ));
             return Ok(settle(refusal, &skipped, OnSkip::Refuse(None)));
         }
-        if let Some((path, error)) = unseen {
+        if let Some((path, unseen)) = unseen {
             let shown = path.display().to_string();
+            let Some(error) = unseen else {
+                let why = format!(
+                    "{shown} lies more than {MAX_DEPTH} directories deep, and NAILS reads no deeper"
+                );
+                return Ok(cannot_tell(
+                    &why,
+                    "Move that directory out of /etc/nixos, then run the check again.",
+                ));
+            };
             return Ok(cannot_tell(
                 &describe(&shown, &error).sentence,
                 &readable_fix(&shown),
@@ -91,9 +104,24 @@ impl<F: Filesystem> PreFlightCheck<F> for SuspiciousNailsReferenceCheck {
             .flatten()
             .filter(|_| guarded.skipped().is_empty());
         match verify_base_config_clean_placed(fs, &self.hidden_volume_root, place.as_ref()) {
-            Ok(scan) => Ok(scan_result(&scan)),
+            Ok(scan) => Ok(naming_left(scan_result(&scan), &walk.left)),
             Err(error) => Ok(cannot_tell(&error.to_string(), &scan_fix(&error))),
         }
+    }
+}
+
+/// `result`, with the links into the Nix store the walk did not follow,
+/// `left`, named after a pass, which says nothing of what they lead to.
+fn naming_left(result: CheckResult, left: &[PathBuf]) -> CheckResult {
+    match result {
+        CheckResult::Pass(text) if !left.is_empty() => {
+            let links: Vec<String> = left.iter().map(|link| link.display().to_string()).collect();
+            CheckResult::Pass(format!(
+                "{text}; links into the Nix store were not followed: {}",
+                links.join(", ")
+            ))
+        }
+        result => result,
     }
 }
 
@@ -134,20 +162,29 @@ fn scan_fix(error: &NailsError) -> String {
 /// links followed. A lookup the guard does not make is kept in its ledger.
 /// The first that fails for another reason than that nothing is there comes
 /// back with its error: the walk takes such a place for one without a
-/// `.nix` file, while it may hold one.
-fn ask_the_walk<F: Filesystem>(guarded: &Guarded<F>, dir: &Path) -> Option<(PathBuf, NailsError)> {
+/// `.nix` file, while it may hold one. A directory too deep to read
+/// ([`MAX_DEPTH`]) comes back with no error. `walk` keeps the bounds the
+/// scan's walk keeps.
+fn ask_the_walk<F: Filesystem>(
+    guarded: &Guarded<F>,
+    dir: &Path,
+    walk: &mut BoundedWalk,
+) -> Option<(PathBuf, Option<NailsError>)> {
     match guarded.is_directory(dir) {
-        Ok(true) => ask_the_listing(guarded, dir),
+        Ok(true) => ask_the_listing(guarded, dir, 0, walk),
         Ok(false) => None,
         Err(error) => unseen(dir, error),
     }
 }
 
-/// [`ask_the_walk`] of `dir`, a directory: its listing, and each entry.
+/// [`ask_the_walk`] of `dir`, a directory `depth` below the top: its
+/// listing, and each entry.
 fn ask_the_listing<F: Filesystem>(
     guarded: &Guarded<F>,
     dir: &Path,
-) -> Option<(PathBuf, NailsError)> {
+    depth: usize,
+    walk: &mut BoundedWalk,
+) -> Option<(PathBuf, Option<NailsError>)> {
     let entries = match guarded.list_directory(dir) {
         Ok(entries) => entries,
         Err(error) => return unseen(dir, error),
@@ -156,7 +193,12 @@ fn ask_the_listing<F: Filesystem>(
         // Whether an entry is a file is the same lookup as whether it is a
         // directory, so asking that once asks both.
         let found = match guarded.is_directory(&entry) {
-            Ok(true) => ask_the_listing(guarded, &entry),
+            Ok(true) => match walk.step(guarded, &entry, depth + 1) {
+                Ok(Step::Enter) => ask_the_listing(guarded, &entry, depth + 1, walk),
+                Ok(Step::Leave) => None,
+                Ok(Step::TooDeep) => Some((entry, None)),
+                Err(error) => unseen(&entry, error),
+            },
             Ok(false) => None,
             Err(error) => unseen(&entry, error),
         };
@@ -170,8 +212,9 @@ fn ask_the_listing<F: Filesystem>(
 /// `path` with `error`, the failure of its lookup, when it leaves NAILS
 /// unable to tell what is there: not where nothing is there, and not for a
 /// lookup the guard did not make, which its ledger keeps.
-fn unseen(path: &Path, error: NailsError) -> Option<(PathBuf, NailsError)> {
-    (!error.nothing_there() && error.not_looked_up().is_none()).then(|| (path.to_path_buf(), error))
+fn unseen(path: &Path, error: NailsError) -> Option<(PathBuf, Option<NailsError>)> {
+    let tells = error.nothing_there() || error.not_looked_up().is_some();
+    (!tells).then(|| (path.to_path_buf(), Some(error)))
 }
 
 /// The check result for a scan: the first reference with its file, line,
@@ -687,9 +730,9 @@ mod tests {
             fs.mock_lookups()
         );
         // The guard read /etc once; hosts was read by the guard, asked
-        // whether it is a directory, and listed.
+        // whether it is a directory and whether it is a link, and listed.
         assert_eq!(times(&fs, "/etc"), 1, "{:?}", fs.mock_lookups());
-        assert_eq!(times(&fs, "/etc/nixos/hosts"), 3, "{:?}", fs.mock_lookups());
+        assert_eq!(times(&fs, "/etc/nixos/hosts"), 4, "{:?}", fs.mock_lookups());
     }
 
     /// A directory of /etc/nixos the walk cannot list may hold a `.nix`
@@ -716,6 +759,33 @@ mod tests {
                 .iter()
                 .all(|path| !path.starts_with("/etc/nixos/hosts/laptop")
                     && !path.starts_with("/home/alice")),
+            "{:?}",
+            fs.mock_lookups()
+        );
+    }
+
+    /// A `result` link leads to a whole closure in the store: the walk looks
+    /// at the link and at nothing below it, and the pass names it.
+    #[test]
+    fn a_link_into_the_store_is_named_and_not_followed() {
+        let fs = MockFilesystem::new();
+        fs.mock_set_mount_table("1 0 8:1 / / rw,relatime - ext4 /dev/sda1 rw\n");
+        let closure = "/nix/store/x-nixos-system";
+        fs.mock_set_path_type("/etc/nixos", crate::filesystem::PathKind::Dir);
+        fs.mock_set_directory_link(closure, "/etc/nixos/result");
+        fs.mock_set_directory_contents(Path::new("/etc/nixos"), vec!["/etc/nixos/result".into()]);
+        fs.mock_set_directory_contents(Path::new(closure), vec![format!("{closure}/etc").into()]);
+        let result = SuspiciousNailsReferenceCheck::new(PathBuf::from("/mnt/hidden"))
+            .run(&fs)
+            .unwrap();
+        assert!(result.is_pass(), "{result:?}");
+        let named = "links into the Nix store were not followed: /etc/nixos/result";
+        assert!(result.message().ends_with(named), "{result:?}");
+        let below = format!("{closure}/");
+        assert!(
+            fs.mock_lookups()
+                .iter()
+                .all(|path| !path.to_string_lossy().starts_with(&below)),
             "{:?}",
             fs.mock_lookups()
         );

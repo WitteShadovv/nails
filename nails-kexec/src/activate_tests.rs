@@ -5,6 +5,7 @@ use super::*;
 use crate::tests_child::{child, is_child, tool};
 use std::os::fd::FromRawFd;
 use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::FileExt;
 use std::time::Duration;
 
 #[test]
@@ -180,7 +181,7 @@ fn only_yes_goes_on() {
 #[ignore = "only_yes_goes_on runs it in a child"]
 fn child_confirms() {
     if is_child() {
-        confirm("quiet", &[], true).expect("confirmed");
+        confirm("quiet", &[], &[], true).expect("confirmed");
     }
 }
 
@@ -197,7 +198,7 @@ fn what_the_next_start_does_not_carry_is_listed_before_the_question() {
 #[ignore = "what_the_next_start_does_not_carry_is_listed_before_the_question runs it in a child"]
 fn child_lists_what_is_dropped() {
     if is_child() {
-        let refused = confirm("quiet mitigations=off", &[], false).expect_err("not confirmed");
+        let refused = confirm("quiet mitigations=off", &[], &[], false).expect_err("not confirmed");
         assert_eq!(refused.id, "not-confirmed");
     }
 }
@@ -379,9 +380,9 @@ fn systemctl(dir: &Path, active: &[&str], stop: Stop) -> PathBuf {
         .expect("write");
     let body = format!(
         "units='{}'; stopped='{}'\n\
-         is_active() {{ while read -r u; do [ \"$u\" = \"$1\" ] && return 0; done < \"$units\"; return 1; }}\n\
          case \"$1\" in\n\
-         is-active) is_active \"$3\" ;;\n\
+         list-units) echo 'a.mount loaded active mounted A'\n\
+           while read -r u; do echo \"$u loaded active running U\"; done < \"$units\" ;;\n\
          stop) echo \"$2\" >> \"$stopped\"\n\
            if [ {} = true ]; then\n\
              rest=$(while read -r u; do [ \"$u\" = \"$2\" ] || echo \"$u\"; done < \"$units\")\n\
@@ -462,22 +463,35 @@ fn the_readiness_report_names_a_running_abrt_and_stops_nothing() {
 fn the_real_machine_reads_the_cancel_and_zeroes_the_ram_disk() {
     let cancel = Cancel::default();
     let kernel = nails_enter::memfd::create().expect("a memory file");
-    let initrd = nails_enter::memfd::create().expect("a memory file");
-    (&initrd).write_all(b"the configuration").expect("write");
+    let mut initrd = Wiped(nails_enter::memfd::create().expect("a memory file"));
+    let held = initrd.try_clone().expect("a second handle");
+    (&*initrd).write_all(b"the first archive").expect("write");
     let busctl = Path::new("/nonexistent/busctl");
     let mut machine = Real {
         cancel: &cancel,
         kernel: &kernel,
-        initrd: &initrd,
+        initrd: &mut initrd,
+        conf: Some(Secret::new(b"the keys".to_vec())),
         cmdline: "",
         busctl,
+        systemctl: None,
         guard: None,
     };
+    // The keys stay in this process's locked memory until the load, which
+    // takes them: a load of no kernel fails after it.
+    let keys = |file: &File| {
+        let mut bytes = vec![0; 4096];
+        let n = file.read_at(&mut bytes, 0).expect("read");
+        bytes[..n].windows(8).any(|window| window == b"the keys")
+    };
+    assert!(!keys(&held), "no key in the RAM disk while the end waits");
+    assert!(machine.load().is_err());
+    assert!(machine.conf.is_none() && keys(&held));
     assert!(!machine.cancelled());
     cancel.set();
     assert!(machine.cancelled());
     machine.zero_ram_disk();
-    assert_eq!(initrd.metadata().expect("metadata").len(), 0);
+    assert_eq!(held.metadata().expect("metadata").len(), 0);
 }
 
 /// The real machine looks at the guard it started, and with none started
@@ -486,8 +500,17 @@ fn the_real_machine_reads_the_cancel_and_zeroes_the_ram_disk() {
 fn the_real_machine_looks_at_the_guard_it_started() {
     let (cancel, null) = (Cancel::default(), File::open("/dev/null").expect("/dev/null"));
     let busctl = Path::new("/nonexistent/busctl");
-    let mut machine =
-        Real { cancel: &cancel, kernel: &null, initrd: &null, cmdline: "", busctl, guard: None };
+    let mut initrd = Wiped(nails_enter::memfd::create().expect("a memory file"));
+    let mut machine = Real {
+        cancel: &cancel,
+        kernel: &null,
+        initrd: &mut initrd,
+        conf: None,
+        cmdline: "",
+        busctl,
+        systemctl: None,
+        guard: None,
+    };
     assert!(!machine.guard_alive(), "no guard started");
     let started = std::process::Command::new("/bin/sh")
         .args(["-c", "exec sleep 30"])
@@ -582,6 +605,21 @@ fn only_executable_copies_of_this_nails_init_pass_the_hook_check() {
     let dir = hooked(Some(good), None);
     std::fs::create_dir(dir.path().join(HOOK.trim_start_matches('/'))).expect("mkdir");
     assert_eq!(hook_check(&dir), Some("kernel-hook"), "a directory");
+}
+
+/// Every unit that runs this program in the session names its one place.
+#[test]
+fn the_sessions_units_run_the_program_at_its_one_place() {
+    let at = format!("/{}", crate::init_nixos::LINK_TARGET);
+    let posture = include_str!("../../nails-init/src/posture.rs");
+    let module = include_str!("hidden-module.nix");
+    let check = include_str!("init-check.nix");
+    assert!(posture.contains(&format!("ExecStop={at} refence\n")));
+    assert!(module.contains(&format!("\"{at} listen\"")));
+    assert!(check.contains(&format!("\"{at} listen\"")));
+    for text in [posture, module, check] {
+        assert!(!text.contains("sbin/nails-kexec"), "the old name runs nothing");
+    }
 }
 
 #[test]
@@ -895,7 +933,9 @@ fn the_header_is_judged_on_the_volume_partition_before_the_question_and_the_clos
     let source = include_str!("activate.rs");
     let enter = source.find("fn enter(").expect("enter");
     let at = |call: &str| enter + source[enter..].find(call).expect(call);
-    let call = "header::check(&sys, stack.disk, stack.range.partition, &text, close::read_first)?";
+    let call = "accepts.refuse(&volume.root, say)?";
+    let judged = "to_accept(&sys, (stack.disk, stack.range.partition), &root)?";
+    assert!(at(judged) < at(call));
     assert!(at("let text = volume::settings(root.as_fd())?;") < at(call));
     assert!(at(call) < at("confirm(&decoy"));
     assert!(at(call) < at("close::close("));
@@ -909,7 +949,7 @@ fn the_settings_are_read_whole_and_the_network_mode_judged_before_the_question()
     let read = "let settings = settings::read(&text)?;";
     let fits = "network::fits(settings.network, network::marker_of(root.as_fd(), &start)?";
     assert!(at("let text = volume::settings(root.as_fd())?;") < at(read));
-    assert!(at(read) < at("check_drive(&sys, stack.disk, &root)?"));
+    assert!(at(read) < at("to_accept(&sys, (stack.disk, stack.range.partition), &root)?"));
     assert!(at("pick(&root, locked, wanted, running_kernel)?") < at(fits));
     assert!(at("if settings.network != settings::Network::None") < at(fits));
     assert!(at(fits) < at("confirm(&decoy"));
@@ -1241,7 +1281,10 @@ fn the_listing_names_the_decoys_dropped_words() {
     let source = include_str!("activate.rs");
     let enter = source.find("fn enter(").expect("enter");
     let at = |call: &str| enter + source[enter..].find(call).expect(call);
-    assert!(at("let decoy = read(\"/proc/cmdline\")?;") < at("confirm(&decoy, &listed, update)?;"));
+    assert!(
+        at("let decoy = read(\"/proc/cmdline\")?;")
+            < at("confirm(&decoy, &listed, &MODPROBE_DIRS, update)?;")
+    );
     let decoy = "quiet mitigations=off nvme_core.io_timeout=30 i8042.debug=1";
     let hidden =
         nails_fence::cmdline::compose(decoy, ",nvme,vmd", nails_fence::cmdline::PROFILE_INIT);
@@ -1321,4 +1364,17 @@ fn the_window_before_the_entry_is_judged_in_the_checks_and_the_marks_again_befor
     let marks = at("pre_entry::marks(target)?");
     assert!(at("confirm(&decoy") < marks, "the marks again after the question");
     assert!(marks < at("close::close("), "and before the close");
+}
+
+/// The copy of the mounts every read before the close goes through holds the
+/// volume's mount too: it is taken before the first look at this system, and
+/// gone before the close, whose device would stay in use otherwise.
+#[test]
+fn the_quiet_copy_covers_every_read_and_is_gone_before_the_close() {
+    let source = include_str!("activate.rs");
+    let body = source.split_once("\nfn enter(").expect("enter").1;
+    let at = |piece: &str| body.find(piece).unwrap_or_else(|| panic!("no {piece}"));
+    assert!(at("let quiet = quiet()?;") < at("volume::of_program(origin)?"));
+    assert!(at("confirm(&decoy") < at("drop(quiet);"));
+    assert!(at("drop(quiet);") < at("close::close("));
 }

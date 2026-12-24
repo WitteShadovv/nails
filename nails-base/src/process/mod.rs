@@ -14,5 +14,5 @@ pub use run::{ProcessCommand, ProcessRunner, Program, RealProcessRunner, SYSTEM_
 /// The start time of `pid` in clock ticks since boot, as `/proc/<pid>/stat`
 /// reports it.
 pub(crate) fn proc_start_time(pid: u32) -> Option<u64> {
-    nails_teardown::proc::stat(pid).map(|s| s.start_time)
+    nails_sys::proc::stat(pid).map(|s| s.start_time)
 }

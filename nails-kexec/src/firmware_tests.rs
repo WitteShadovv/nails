@@ -141,3 +141,47 @@ fn missing_vendor_names_are_empty_not_errors() {
     std::fs::remove_file(dir.path().join("class/dmi/id/sys_vendor")).expect("rm");
     assert_eq!(check(dir.path()).expect("enters"), None);
 }
+
+/// `sysfs` with a system UUID and the SMBIOS structures `parts`.
+fn computer(uuid: &str, parts: &[Vec<u8>]) -> tempfile::TempDir {
+    let dir = sysfs(Some(&table(parts)));
+    std::fs::write(dir.path().join("class/dmi/id/product_uuid"), uuid).expect("write");
+    dir
+}
+
+#[test]
+fn a_management_controller_refuses_unless_this_computers_is_accepted() {
+    let ipmi = [structure(1, 27, 0, &["Server"]), structure(38, 18, 0, &[])];
+    let server = computer("4C4C4544-0001\n", &ipmi);
+    let refused = management(server.path(), &[]).expect_err("refused");
+    assert_eq!(refused.id, "management-log");
+    let line = "`accept-controller-log 4c4c4544-0001`";
+    assert!(refused.text.contains(line), "the refusal names no line to add");
+    assert!(management(server.path(), &["4c4c4544-0001".into()]).is_ok());
+    assert!(management(server.path(), &["another".into()]).is_err());
+    assert_eq!(check(server.path()).expect("no log in flash"), None);
+    let nameless = computer("", &ipmi);
+    assert!(management(nameless.path(), &["unknown".into()]).is_ok());
+}
+
+#[test]
+fn an_acpi_ipmi_device_alone_refuses_and_a_laptop_enters() {
+    let laptop = computer("u\n", &[structure(1, 27, 0, &["Laptop"])]);
+    assert!(management(laptop.path(), &[]).is_ok(), "no ACPI directory");
+    let acpi = laptop.path().join("bus/acpi/devices");
+    std::fs::create_dir_all(acpi.join("PNP0C0A:00")).expect("mkdir");
+    assert!(management(laptop.path(), &[]).is_ok());
+    std::fs::create_dir(acpi.join("IPI0001:00")).expect("mkdir");
+    assert_eq!(management(laptop.path(), &[]).expect_err("refused").id, "management-log");
+}
+
+#[test]
+fn a_controller_that_cannot_be_told_refuses() {
+    for broken in [sysfs(None), sysfs(Some(&[38, 2]))] {
+        assert_eq!(management(broken.path(), &[]).expect_err("refused").id, "unreadable");
+    }
+    let file = computer("u", &[]);
+    std::fs::create_dir_all(file.path().join("bus/acpi")).expect("mkdir");
+    std::fs::write(file.path().join("bus/acpi/devices"), "").expect("write");
+    assert_eq!(management(file.path(), &[]).expect_err("refused").id, "unreadable");
+}

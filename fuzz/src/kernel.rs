@@ -4,7 +4,7 @@
 //! How the kernel prints a mount table line (`show_mountinfo()` in
 //! fs/proc_namespace.c), for the round trips of the mountinfo target.
 
-use nails_teardown::mountinfo::MountEntry;
+use nails_sys::mountinfo::MountEntry;
 use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 

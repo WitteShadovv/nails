@@ -40,7 +40,7 @@ nails-fence = { path = "../nails-fence" }
 nails-forensics = { path = "../nails-forensics" }
 nails-oracle = { path = "../nails-oracle" }
 nails-platform = { path = "../nails-platform" }
-nails-teardown = { path = "../nails-teardown" }
+nails-sys = { path = "../nails-sys" }
 # The model of a Nix store database row the nix_db target reads a dump with.
 serde_json = "1.0"
 # The strict reading of nails.toml the config_edit target compares an edit by.
@@ -57,13 +57,6 @@ members = ["."]
 [[bin]]
 name = "mountinfo"
 path = "fuzz_targets/mountinfo.rs"
-test = false
-doc = false
-bench = false
-
-[[bin]]
-name = "utab"
-path = "fuzz_targets/utab.rs"
 test = false
 doc = false
 bench = false
@@ -132,22 +125,8 @@ doc = false
 bench = false
 
 [[bin]]
-name = "dpkg_status"
-path = "fuzz_targets/dpkg_status.rs"
-test = false
-doc = false
-bench = false
-
-[[bin]]
 name = "apt_conf"
 path = "fuzz_targets/apt_conf.rs"
-test = false
-doc = false
-bench = false
-
-[[bin]]
-name = "pacman_local"
-path = "fuzz_targets/pacman_local.rs"
 test = false
 doc = false
 bench = false

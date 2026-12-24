@@ -33,14 +33,12 @@ end of the mark; the SVGs hold the exact values.
 
 These files use the marker's dark teal on purpose, so they differ from the
 slate blue README banner and docs logo in `docs/assets/`. They never use the
-marker's diagonal stripes: in the [kexec preview](../../kexec-preview.md)
-(unreleased), stripes mean a hidden session. There, a hidden session that runs
+marker's diagonal stripes: those mean a hidden session. A volume's system with
 GNOME or KDE Plasma shows a striped image on its desktop and lock screen, and
 GNOME's login screen shows a small tile of it. The image is dark teal on a clone
 of the decoy. On a NixOS volume system it is dark teal by default, and
-`desktop.colour` can pick another colour. Other desktops get no marker yet, and
-the released tool sets no desktop marker (`nails-kexec/src/marker.rs`,
-`nails-kexec/src/hidden-module.nix`).
+`desktop.colour` can pick another colour. Other desktops get no marker yet
+(`nails-kexec/src/marker.rs`, `nails-kexec/src/hidden-module.nix`).
 
 ## Text in the images
 

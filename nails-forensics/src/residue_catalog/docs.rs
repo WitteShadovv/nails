@@ -19,7 +19,7 @@
 use super::{CATALOG, Channel, E2e, Probe, ProbeSeverity, ResidueClass, ResidueKind};
 
 /// The documents (relative to `docs/`) that carry generated blocks.
-pub const GENERATED_DOCS: &[&str] = &["decoy-requirements.md", "threat-model.md"];
+pub const GENERATED_DOCS: &[&str] = &["residue-catalog.md"];
 
 /// Marker prefix for the start of a block.
 const BEGIN: &str = "<!-- residue-catalog:begin ";
@@ -160,8 +160,7 @@ fn probe_cell(probe: &Probe, blocks: bool, cannot_tell: CannotTell) -> String {
 /// Markdown for the VM test column.
 fn e2e_cell(e2e: &E2e) -> String {
     match e2e {
-        E2e::Test(name) => format!("`{name}`"),
-        E2e::Tests(names) => names
+        E2e::Kexec(names) => names
             .iter()
             .map(|name| format!("`{name}`"))
             .collect::<Vec<_>>()
@@ -209,10 +208,10 @@ fn catalog_table(doc: &str, kind: ResidueKind) -> String {
     out
 }
 
-/// The channels the overlay cannot cover, for the threat model.
+/// The channels NAILS cannot close, for the threat model.
 fn residual_table(doc: &str) -> String {
     let mut out = String::from(
-        "| Channel | Why it survives the overlay | Bounded by | Detected by |\n|---|---|---|---|\n",
+        "| Channel | What it leaves | Bounded by | Detected by |\n|---|---|---|---|\n",
     );
     for row in CATALOG.iter().filter(|row| row.residual) {
         out.push_str(&format!(

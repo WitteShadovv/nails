@@ -10,6 +10,7 @@
 //! defaults, so a setting the disk or its drivers need there would be
 //! missing.
 
+use nails_sys::decoy;
 use std::io;
 use std::path::{Path, PathBuf};
 
@@ -25,11 +26,16 @@ pub const SYSTEM_CONF_DIRS: [&str; 4] = [
 pub const SYSCTL_DIRS: [&str; 4] =
     ["/etc/sysctl.d", "/run/sysctl.d", "/usr/local/lib/sysctl.d", "/usr/lib/sysctl.d"];
 
+/// What is said of a serial console, which the next kernel does not get.
+pub const SERIAL: &str = "(a serial line, which another machine can record)";
+
 /// The words of the command line `cmdline` the next kernel does not get.
 pub fn dropped_words(cmdline: &str) -> Vec<String> {
     use nails_fence::cmdline::{is_carried, is_output};
-    let dropped = cmdline.split_ascii_whitespace().filter(|w| !is_output(w) && !is_carried(w));
-    dropped.map(String::from).collect()
+    let dropped = cmdline.split_ascii_whitespace().filter(|word| !is_carried(word));
+    // An output word is dropped only when it is a serial console's.
+    let said = |word: &str| if is_output(word) { format!("{word} {SERIAL}") } else { word.into() };
+    dropped.map(said).collect()
 }
 
 /// The `options` lines of the modprobe settings `text` for a module named
@@ -44,24 +50,29 @@ pub fn module_options(text: &str, modules: &[String]) -> Vec<String> {
     options.map(String::from).collect()
 }
 
-/// The files of `dirs` ending in `.conf`, with their text, by file name. A
-/// directory that does not exist has none; any other error is returned.
+/// The files of `dirs` ending in `.conf`, with their text, by file name, read
+/// without changing an access time ([`decoy`]). A directory that does not
+/// exist has none, and a link that leads nowhere is no file, as its reader
+/// takes it; any other error is returned.
 pub fn conf_files(dirs: &[&str]) -> io::Result<Vec<(PathBuf, String)>> {
     let mut files = Vec::new();
     for dir in dirs {
-        let entries = match std::fs::read_dir(dir) {
+        let names = match decoy::names(Path::new(dir)) {
             Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
-            entries => entries?,
+            names => names?,
         };
-        for entry in entries {
-            let path = entry?.path();
-            if path.extension().is_some_and(|ext| ext == "conf") {
-                files.push(path);
+        for path in names.iter().map(|name| Path::new(dir).join(name)) {
+            if path.extension().is_none_or(|ext| ext != "conf") {
+                continue;
+            }
+            match decoy::read_text(&path) {
+                Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+                text => files.push((path, text?)),
             }
         }
     }
-    files.sort_by(|a, b| a.file_name().cmp(&b.file_name()));
-    files.into_iter().map(|path| Ok((path.clone(), std::fs::read_to_string(path)?))).collect()
+    files.sort_by(|a, b| a.0.file_name().cmp(&b.0.file_name()));
+    Ok(files)
 }
 
 /// The `options` lines for `modules` in every settings file of `dirs`.
@@ -81,9 +92,9 @@ pub fn module_names(paths: &[String]) -> Vec<String> {
 
 /// The start settings of this system the next start does not carry: the
 /// command line's words `decoy` drops and the modprobe options of
-/// `modules`.
-pub fn dropped(decoy: &str, modules: &[String]) -> io::Result<Vec<String>> {
-    let options = options_in(&MODPROBE_DIRS, &module_names(modules))?;
+/// `modules` in `dirs` ([`MODPROBE_DIRS`]).
+pub fn dropped(decoy: &str, modules: &[String], dirs: &[&str]) -> io::Result<Vec<String>> {
+    let options = options_in(dirs, &module_names(modules))?;
     let mut dropped = dropped_words(decoy);
     dropped.extend(options);
     Ok(dropped)

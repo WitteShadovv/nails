@@ -107,7 +107,7 @@ jobs:
           save-if: false
 
       - name: Install just
-        uses: taiki-e/install-action@b581dad4aab2de49d9f6c9a8dfadeeef765c8960
+        uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
         with:
           tool: just@1.58.0
           fallback: none
@@ -170,7 +170,7 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' || github.ref == 'refs/heads/next' }}
 
       - name: Install test tools
-        uses: taiki-e/install-action@b581dad4aab2de49d9f6c9a8dfadeeef765c8960
+        uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
         with:
           tool: cargo-llvm-cov@0.9.1,cargo-nextest@0.9.146,just@1.58.0
           fallback: none
@@ -286,7 +286,7 @@ jobs:
           save-if: false
 
       - name: Install just
-        uses: taiki-e/install-action@b581dad4aab2de49d9f6c9a8dfadeeef765c8960
+        uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
         with:
           tool: just@1.58.0
           fallback: none
@@ -358,7 +358,7 @@ jobs:
         run: rustup toolchain install
 
       - name: Install test tools
-        uses: taiki-e/install-action@b581dad4aab2de49d9f6c9a8dfadeeef765c8960
+        uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
         with:
           tool: cargo-llvm-cov@0.9.1,cargo-nextest@0.9.146,just@1.58.0
           fallback: none
@@ -400,7 +400,7 @@ jobs:
         run: rustup toolchain install
 
       - name: Install policy tools
-        uses: taiki-e/install-action@b581dad4aab2de49d9f6c9a8dfadeeef765c8960
+        uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
         with:
           tool: cargo-deny@0.20.2,just@1.58.0
           fallback: none
@@ -458,12 +458,12 @@ jobs:
       - name: Audit the gui/ dependency graph
         run: nix shell --inputs-from . nixpkgs#cargo-vet nixpkgs#just --command just vet gui
 
-  # Real mounts as real root in a private mount namespace, for the four
+  # Real mounts as real root in a private mount namespace, for the three
   # #[ignore]'d privileged_mounts tests a user namespace cannot run (directory
   # whiteouts need trusted.* xattrs, and the loop driver's record of the file behind a loop device, on a tmpfs and on
   # btrfs, and the reads that change no access time on btrfs mounted relatime
-  # need one bound; the btrfs tests run the runner's mkfs.btrfs, and both loop
-  # driver tests mount a FUSE filesystem through /dev/fuse); the rust job runs
+  # need one bound; the btrfs tests run the runner's mkfs.btrfs, and the
+  # access-time test mounts FUSE filesystems through /dev/fuse); the rust job runs
   # the rest rootless. It is built unprivileged and run as root. The job also
   # runs the one boot_mounts test that mounts a real autofs.
   privileged-mounts:

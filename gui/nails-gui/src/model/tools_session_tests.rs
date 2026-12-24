@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2025-2026 WitteShadovv
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! A hidden session that `nails-kexec` entered, through the model: its
+//! A hidden session that `nails` entered, through the model: its
 //! status, End Session, Emergency and Removable Media, and every way an end
 //! fails closed.
 
@@ -31,7 +31,7 @@ fn failed(command: &str, message: &str) -> Value {
         "error": {"code": command, "message": message}})
 }
 
-/// The window of a session `nails-kexec` entered, connected, its status in.
+/// The window of a session `nails` entered, connected, its status in.
 fn session() -> Model {
     let mut model = Model::new(Some(PathBuf::from("/engine/nails")), false).in_kexec_session(true);
     assert_eq!(

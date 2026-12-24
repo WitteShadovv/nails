@@ -6,19 +6,14 @@ could find? The verdict tool is the `nails-oracle` crate; this directory holds
 its input policy files and `run-scan.sh`, the scan that feeds it.
 
 The oracle runs in CI are in `.github/workflows/oracle-real-nightly.yml`. Every
-night it images real ext4 decoy roots in two E2E tests, `oracle-images` over
-a LUKS2 hidden volume and `oracle-images-veracrypt` over a VeraCrypt hidden
-volume opened with `cryptsetup open --type tcrypt --veracrypt --tcrypt-hidden`
-(the configuration the threat model's
-[evaluation scope](../../docs/threat-model.md#evaluation-scope) names, on a
-disk-backed decoy root), runs `run-scan.sh` over each in `ORACLE_IMAGES_DIR`
-mode and renders its verdict,
-its `scan-btrfs` job runs `run-scan.sh` over the synthetic btrfs images
-`make-sample-images.sh` builds, and its `produce-btrfs` and `scan-btrfs-real`
-jobs image three real btrfs decoys, Fedora 44, Fedora 45 and arch-boxes, and
-scan them (see
-[Real btrfs images: Fedora 44 and 45 decoys](#real-btrfs-images-fedora-44-and-45-decoys)
-and [an arch-boxes decoy](#real-btrfs-images-an-arch-boxes-decoy)).
+night its `produce-kexec` job runs a kexec session on a stock Debian 13 and a
+stock Fedora 44 cloud image, set up from the release archive
+(`ci/kexec_distro.py --images`), and its `scan-kexec` job runs `run-scan.sh`
+over the decoy's disk before, after a restart without a session (control) and
+after the session, in `ORACLE_IMAGES_DIR` mode. Its `scan-btrfs` job runs
+`run-scan.sh` over the synthetic btrfs images `make-sample-images.sh` builds.
+The sections on real btrfs images below describe the images of the soft-reboot
+entry's sessions, which are no longer made.
 plaso cannot open btrfs, so a btrfs scan runs no timeline and its verdict is
 `partial` at best, never `clean` (see [btrfs: no timeline](#btrfs-no-timeline)). `oracle-nightly.yml` in this
 directory is a template for the synthetic run alone; it is not installed under
@@ -508,8 +503,7 @@ verdict — when it:
 - cites a row that is not residual, or an anchor only such rows point at: those
   rows describe a trace the overlay must prevent, so that trace in `after` is a
   leak, and citing the row would print the leak's own description as its
-  excuse (`var-lib-nixos` describes hidden users reaching the decoy's
-  `/var/lib/nixos`);
+  excuse (`nails-artifacts` describes NAILS's own files on the decoy);
 - names a whole top-level directory (`/var`, `/nix`), a whole system subtree
   (`/var/lib`, `/nix/store`), or uses a glob (`/nix/store/**`); or
 - sits outside the cited row's own channel (citing `timesync-clock`, whose

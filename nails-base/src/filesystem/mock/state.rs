@@ -94,9 +94,8 @@ pub enum MockOp {
     OverwriteInPlace {
         path: PathBuf,
     },
-    /// A write probe (`is_writable`). The real filesystem creates and deletes
-    /// a file to answer it, which changes the directory's timestamps, so tests
-    /// assert where it must not run.
+    /// A write probe (`is_writable`). The real filesystem asks the kernel and
+    /// changes nothing; tests still assert where it must not run.
     WritableProbe {
         path: PathBuf,
     },

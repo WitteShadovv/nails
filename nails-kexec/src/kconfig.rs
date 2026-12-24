@@ -70,10 +70,53 @@ pub fn check(root: rustix::fd::BorrowedFd<'_>, k: &Kernel) -> Result<(), Refusal
     Ok(())
 }
 
+/// Refuse before a copy a running system whose every kernel would be refused
+/// after it ([`check`]): `view` is the system, read without access times.
+/// Only a configuration that was read and lacks the module counts. A kernel
+/// without one, or one that does not read here, passes: the check of the
+/// finished copy judges it.
+pub fn before_copy(view: rustix::fd::BorrowedFd<'_>) -> Result<(), Refusal> {
+    use nails_enter::kernel::{MODULE_TREES, names_in, open_boot, regular};
+    let Ok(releases) = names_in(view, MODULE_TREES) else { return Ok(()) };
+    let mut lacking = None;
+    for release in releases {
+        if !matches!(regular(view, &format!("{MODULE_TREES}/{release}/modules.dep")), Ok(true)) {
+            continue;
+        }
+        let flags = OFlags::RDONLY | OFlags::NONBLOCK;
+        let texts =
+            config_paths(&release).into_iter().map(|path| match path.strip_prefix("boot/") {
+                Some(name) => open_boot(view, name, flags).and_then(text_of),
+                None => read_config(view, &path),
+            });
+        let first = texts
+            .into_iter()
+            .find(|text| !matches!(text, Err(e) if e.kind() == io::ErrorKind::NotFound));
+        match first {
+            Some(Ok(text)) if !has_lockdown_lsm(&text) => lacking = Some(release),
+            _ => return Ok(()),
+        }
+    }
+    match lacking {
+        None => Ok(()),
+        Some(release) => {
+            let text = format!(
+                "this system's kernel {release} does not start the lockdown module, which a copy \
+                 needs; install and start a kernel that does, then copy; nothing was copied"
+            );
+            Err(Refusal::new("kernel-lockdown-lsm", text))
+        }
+    }
+}
+
 /// The text of a regular file at `path` in the volume, at most [`MAX`]
 /// bytes; anything but a regular file is an error.
 fn read_config(root: rustix::fd::BorrowedFd<'_>, path: &str) -> io::Result<String> {
-    let fd = open_in(root, path, OFlags::RDONLY | OFlags::NONBLOCK)?;
+    text_of(open_in(root, path, OFlags::RDONLY | OFlags::NONBLOCK)?)
+}
+
+/// The text of the regular file `fd`, at most [`MAX`] bytes.
+fn text_of(fd: rustix::fd::OwnedFd) -> io::Result<String> {
     let stat = rustix::fs::fstat(&fd)?;
     if stat.st_mode & libc::S_IFMT != libc::S_IFREG {
         return Err(io::Error::new(io::ErrorKind::InvalidInput, "not a regular file"));

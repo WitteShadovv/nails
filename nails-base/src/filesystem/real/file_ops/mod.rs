@@ -5,9 +5,10 @@
 
 use super::RealFilesystem;
 use super::noatime::EntryType;
-use crate::filesystem::{DiskUsage, Filesystem, MountRoot, PatternScan};
+use crate::filesystem::bounded_walk::{BoundedWalk, Step, too_deep};
+use crate::filesystem::{DiskUsage, MountRoot, PatternScan};
 use crate::{IoResultExt, NailsError, Result};
-use nails_teardown::nomount;
+use nails_sys::nomount;
 use rustix::fs::Statx;
 use std::path::{Path, PathBuf};
 
@@ -89,12 +90,12 @@ const AUTOFS_SUPER_MAGIC: i128 = 0x0187;
 pub(super) fn mount_root(path: &Path) -> Result<MountRoot> {
     use rustix::fs::{AtFlags, CWD, FileType, StatxAttributes, StatxFlags, statx};
 
-    match statx(
-        CWD,
-        path,
-        AtFlags::NO_AUTOMOUNT.union(AtFlags::SYMLINK_NOFOLLOW),
-        StatxFlags::TYPE,
-    ) {
+    let plain = || {
+        let flags = AtFlags::NO_AUTOMOUNT.union(AtFlags::SYMLINK_NOFOLLOW);
+        statx(CWD, path, flags, StatxFlags::TYPE)
+    };
+    let kept = nails_sys::decoy::look_kept(path, false, StatxFlags::TYPE);
+    match kept.unwrap_or_else(plain) {
         Ok(stat) => {
             let says = |attribute| {
                 stat.stx_attributes_mask
@@ -143,13 +144,11 @@ pub(super) fn on_top(path: &Path) -> Result<i128> {
     use rustix::fs::{CWD, Mode, OFlags, fstatfs, openat};
 
     let at = |e: rustix::io::Errno| NailsError::io(path, std::io::Error::from(e));
-    let fd = openat(
-        CWD,
-        path,
-        OFlags::PATH | OFlags::NOFOLLOW | OFlags::CLOEXEC,
-        Mode::empty(),
-    )
-    .map_err(at)?;
+    let flags = OFlags::PATH | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+    let fd = match nails_sys::decoy::open_kept(path, flags) {
+        Some(opened) => opened.map_err(|e| NailsError::io(path, e))?,
+        None => openat(CWD, path, flags, Mode::empty()).map_err(at)?,
+    };
     Ok(i128::from(fstatfs(&fd).map_err(at)?.f_type))
 }
 
@@ -174,18 +173,13 @@ pub(super) fn mount_root_without_statx(path: &Path) -> Result<MountRoot> {
 }
 
 /// Whether `path` itself is a block or character device node, as one
-/// `fstatat` reads it that follows no link and triggers no automount there.
+/// `statx` reads it that follows no link and triggers no automount there.
 pub(super) fn is_device_node(path: &Path) -> Result<bool> {
-    use rustix::fs::{AtFlags, CWD, FileType, statat};
+    use rustix::fs::FileType;
 
-    let stat = statat(
-        CWD,
-        path,
-        AtFlags::NO_AUTOMOUNT.union(AtFlags::SYMLINK_NOFOLLOW),
-    )
-    .map_err(|e| NailsError::io(path, std::io::Error::from(e)))?;
+    let found = nomount::look(path, false).at_path(path)?;
     Ok(matches!(
-        FileType::from_raw_mode(stat.st_mode),
+        type_of(&found),
         FileType::BlockDevice | FileType::CharacterDevice
     ))
 }
@@ -217,7 +211,9 @@ pub(super) fn change_time(path: &Path) -> Result<std::time::SystemTime> {
 }
 
 pub(super) fn read_link(path: &Path) -> Result<PathBuf> {
-    std::fs::read_link(path).at_path(path)
+    nails_sys::decoy::read_link_kept(path)
+        .unwrap_or_else(|| std::fs::read_link(path))
+        .at_path(path)
 }
 
 pub(super) fn is_overlay_whiteout(path: &Path) -> Result<bool> {
@@ -228,7 +224,9 @@ pub(super) fn is_overlay_whiteout(path: &Path) -> Result<bool> {
 }
 
 pub(super) fn canonicalize(path: &Path) -> Result<PathBuf> {
-    std::fs::canonicalize(path).at_path(path)
+    nails_sys::decoy::canonicalize_kept(path)
+        .unwrap_or_else(|| std::fs::canonicalize(path))
+        .at_path(path)
 }
 
 pub(super) fn supports_symlinks(dir: &Path) -> Result<bool> {
@@ -312,22 +310,21 @@ pub(super) fn owner(path: &Path) -> Result<u32> {
 }
 
 pub(super) fn is_readable(path: &Path) -> Result<bool> {
-    Ok(std::fs::File::open(path).is_ok())
+    Ok(super::noatime::open_noatime(path, super::noatime::OpenKind::File).is_ok())
 }
 
+/// Whether this process may write to `path`, as the kernel answers it
+/// (`faccessat2(2)` with the effective user): for a directory, whether it may
+/// create files in it. A filesystem or a mount that is read-only, and an
+/// immutable file, answer no. Nothing is created or opened, so no time and no
+/// block changes: the volume may turn out to lie in a file of the decoy.
 pub(super) fn is_writable(path: &Path) -> Result<bool> {
+    let mut wanted = rustix::fs::Access::WRITE_OK;
     if nomount::is_dir(path) {
-        let test_path = path.join(".nails_write_test");
-        match std::fs::File::create(&test_path) {
-            Ok(_) => {
-                std::fs::remove_file(&test_path).at_path(&test_path)?;
-                Ok(true)
-            }
-            Err(_) => Ok(false),
-        }
-    } else {
-        Ok(std::fs::OpenOptions::new().append(true).open(path).is_ok())
+        wanted |= rustix::fs::Access::EXEC_OK;
     }
+    let effective = rustix::fs::AtFlags::EACCESS;
+    Ok(rustix::fs::accessat(rustix::fs::CWD, path, wanted, effective).is_ok())
 }
 
 /// Read a file as UTF-8 without updating its access time, so NAILS's own reads
@@ -539,12 +536,25 @@ pub(super) fn find_files_with_pattern(
     dir: &Path,
     pattern: &str,
 ) -> Result<Vec<PathBuf>> {
-    let mut matching_files = Vec::new();
-
-    if !nomount::is_dir(dir) {
-        return Ok(matching_files);
+    let mut found = Vec::new();
+    if nomount::is_dir(dir) {
+        let mut walk = BoundedWalk::default();
+        find_files_below(fs, dir, &pattern.to_lowercase(), 0, &mut walk, &mut found)?;
     }
+    Ok(found)
+}
 
+/// Collect into `found` the files below the directory `dir`, `depth`
+/// directories below the top of `walk`, whose lowercased names contain
+/// `pattern`.
+fn find_files_below(
+    fs: &RealFilesystem,
+    dir: &Path,
+    pattern: &str,
+    depth: usize,
+    walk: &mut BoundedWalk,
+    found: &mut Vec<PathBuf>,
+) -> Result<()> {
     let entries = super::noatime::read_dir_noatime(dir).map_err(|e| {
         NailsError::io(
             dir,
@@ -559,19 +569,20 @@ pub(super) fn find_files_with_pattern(
         let path = dir.join(&entry.name);
 
         if nomount::is_dir(&path) {
-            matching_files.extend(fs.find_files_with_pattern(&path, pattern)?);
+            match walk.step(fs, &path, depth + 1)? {
+                Step::Enter => find_files_below(fs, &path, pattern, depth + 1, walk, found)?,
+                Step::Leave => {}
+                Step::TooDeep => return Err(too_deep(&path)),
+            }
         } else if nomount::is_file(&path)
             && let Some(filename) = path.file_name()
-            && filename
-                .to_string_lossy()
-                .to_lowercase()
-                .contains(&pattern.to_lowercase())
+            && filename.to_string_lossy().to_lowercase().contains(pattern)
         {
-            matching_files.push(path);
+            found.push(path);
         }
     }
 
-    Ok(matching_files)
+    Ok(())
 }
 
 pub(super) fn scan_files_with_pattern(dir: &Path, pattern: &str) -> Result<PatternScan> {

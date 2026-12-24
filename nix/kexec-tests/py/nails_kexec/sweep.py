@@ -54,12 +54,24 @@ DENIED_NAMES = (
     "vfio-dev",
     "uio",
     "rpmb",
+    "firewire",
+    "dax",
 )
 #: Character majors denied by number: SCSI generic and MTD.
 DENIED_MAJORS = (21, 90)
 #: Character devices denied exactly: ``/dev/mem``, ``/dev/port``,
-#: ``/dev/nvram``, ``/dev/tpm0`` and ``/dev/mapper/control``.
-DENIED_PAIRS = ((1, 1), (1, 4), (10, 144), (10, 224), (10, 236))
+#: ``/dev/nvram``, the Fusion-MPT controllers' nodes, ``/dev/tpm0`` and
+#: ``/dev/mapper/control``.
+DENIED_PAIRS = (
+    (1, 1),
+    (1, 4),
+    (10, 144),
+    (10, 220),
+    (10, 221),
+    (10, 222),
+    (10, 224),
+    (10, 236),
+)
 #: The block major of loop devices.
 LOOP = 7
 

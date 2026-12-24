@@ -66,7 +66,6 @@ SETUP_SECONDS = 120
 #   nails-cli        54           14.8 s, 18.0 s
 #   nails-core       15           20.5 s, 21.3 s
 #   nails-session   299            6.6 s,  7.7 s
-#   nails-teardown   43            5.8 s,  6.2 s
 #
 # A mutant that does not compile costs about a second, and outside those two
 # shards none took longer than 35 s. The flat 20 s that the plan took for every
@@ -79,7 +78,6 @@ SECONDS_PER_MUTANT = {
     "nails-cli": 15,
     "nails-core": 21,
     "nails-session": 7,
-    "nails-teardown": 6,
 }
 UNMEASURED_SECONDS_PER_MUTANT = max(SECONDS_PER_MUTANT.values())
 # A mutant whose tests run into the --timeout of `just mutants-in-diff` costs

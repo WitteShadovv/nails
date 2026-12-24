@@ -227,9 +227,7 @@ fn create_user_dir_all(dir: &Path, user: &TargetUser) -> Result<()> {
     use rustix::fs::FileType;
     use std::os::unix::fs::PermissionsExt;
 
-    match nails_teardown::nomount::look(dir, false)
-        .map(|m| FileType::from_raw_mode(m.stx_mode.into()))
-    {
+    match nails_sys::nomount::look(dir, false).map(|m| FileType::from_raw_mode(m.stx_mode.into())) {
         Ok(FileType::Symlink) => {
             return Err(NailsError::io(
                 dir,
@@ -262,7 +260,7 @@ fn create_user_dir_all(dir: &Path, user: &TargetUser) -> Result<()> {
     let mut missing = Vec::new();
     let mut cursor = dir;
     loop {
-        match nails_teardown::nomount::file_type(cursor, false) {
+        match nails_sys::nomount::file_type(cursor, false) {
             Ok(Some(FileType::Symlink)) => {
                 return Err(NailsError::io(
                     cursor,

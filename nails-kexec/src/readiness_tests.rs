@@ -37,6 +37,10 @@ const CHECKED: &[&str] = &[
     "stack-unreadable",
     "drive",
     "drive-log",
+    "management-log",
+    "log-accounting",
+    "core-dump",
+    "terminal-recorded",
     "settings-line",
     "settings-unreadable",
     "nvme-other",
@@ -53,6 +57,7 @@ const CHECKED: &[&str] = &[
     "kernel-modules",
     "kernel-init",
     "kernel-unreadable",
+    "kernel-amd-graphics",
     "kernel-hook",
     "kernel-storage",
     "disk-driver",
@@ -72,16 +77,16 @@ const CHECKED: &[&str] = &[
 fn every_refusal_the_report_can_give_has_a_remedy_of_its_own() {
     let fallback = remedy("no-such-check");
     for id in CHECKED {
-        assert_ne!(remedy(id), fallback, "{id} has no remedy");
-        assert!(!remedy(id).is_empty(), "{id}");
+        assert!(remedy(id) != fallback, "{id} has no remedy");
+        assert!(!remedy(id).shown().is_empty(), "{id}");
     }
 }
 
 #[test]
 fn a_drive_that_cannot_be_asked_is_not_told_to_accept_an_event_log() {
-    assert!(!remedy("drive").contains("event log"), "{}", remedy("drive"));
-    assert!(remedy("drive").contains("did not answer"), "{}", remedy("drive"));
-    assert!(remedy("drive-log").contains("event log"), "{}", remedy("drive-log"));
+    assert!(!remedy("drive").shown().contains("event log"), "{}", remedy("drive").shown());
+    assert!(remedy("drive").shown().contains("did not answer"), "{}", remedy("drive").shown());
+    assert!(remedy("drive-log").shown().contains("event log"), "{}", remedy("drive-log").shown());
 }
 
 #[test]
@@ -92,13 +97,13 @@ fn a_refusal_carries_its_id_text_and_remedy() {
     assert_eq!(line.mark, Mark::Refused);
     assert_eq!(line.id, "crash-kernel");
     assert_eq!(line.text, "a crash kernel is loaded");
-    assert_eq!(line.remedy.as_deref(), Some(remedy("crash-kernel")));
+    assert!(line.remedy == Some(Fix::Own(remedy("crash-kernel"))));
     let shown = report.render();
     assert!(shown.contains("refused  crash-kernel: a crash kernel is loaded\n"), "{shown}");
-    assert!(shown.contains(&format!("fix: {}\n", remedy("crash-kernel"))), "{shown}");
+    assert!(shown.contains(&format!("fix: {}\n", remedy("crash-kernel").shown())), "{shown}");
     assert!(
         shown.ends_with(
-            "Not ready: 1 refused, 0 not checked. Fix the first refusal, then check again.\n"
+            "Not ready: 1 refused, 0 not checked. Fix what is refused, then check again.\n"
         ),
         "{shown}"
     );
@@ -126,12 +131,56 @@ fn only_ready_and_warning_lines_are_ready_and_a_skip_is_not() {
 }
 
 #[test]
+fn a_refusal_of_activate_has_the_reports_fix_under_it() {
+    assert!(fix_line("iommu-off") == Some(remedy("iommu-off")));
+    // The operator's own answer, a step after the close, what was printed
+    // with its fixes, and an identifier with no remedy of its own.
+    for id in ["not-confirmed", "cancelled", "end", "cancel", "kept-check", "no-such-check"] {
+        assert!(fix_line(id).is_none(), "{id}");
+    }
+}
+
+#[test]
 fn a_step_is_ready_with_its_text_or_the_refusal() {
     let mut report = Report::default();
     assert_eq!(report.step("clock", "reads", Ok::<_, Refusal>(7)), Some(7));
     assert_eq!(report.step::<u8>("clock", "reads", Err(Refusal::new("clock", "busy"))), None);
     let marks: Vec<_> = report.0.iter().map(|l| (l.mark, l.text.as_str())).collect();
     assert_eq!(marks, [(Mark::Ready, "reads"), (Mark::Refused, "busy")]);
+}
+
+/// A sysfs that holds nothing: each check that cannot read refuses on its
+/// own, and all are in one report.
+#[test]
+fn a_refusal_of_the_hardware_hides_no_other() {
+    let empty = tempfile::tempdir().expect("a directory");
+    let sys = Sysfs { root: empty.path().to_path_buf() };
+    let root = File::open(empty.path()).expect("open the volume");
+    let mut report = Report::default();
+    let disk = nails_fence::sysfs::DevNum { major: 8, minor: 0 };
+    computer_checks(&mut report, &sys, (disk, 1), &root, empty.path());
+    assert_eq!(report.0.len(), 4, "{report:?}");
+    let refused = report.0.iter().filter(|line| line.mark == Mark::Refused).count();
+    assert!(refused >= 3, "{report:?}");
+    assert!(!report.is_ready());
+}
+
+/// A remedy that does the opposite, or gives up a computer that can be used,
+/// is worse than none.
+#[test]
+fn the_remedies_name_the_step_that_helps() {
+    assert!(remedy("kexec-target").shown().contains("unmask"));
+    assert!(remedy("vmd").shown().contains("firmware"));
+    assert!(remedy("display-nvidia-only").shown().contains("hybrid"));
+    assert!(remedy("kernel-none").shown().contains("`init`"));
+    assert!(remedy("kernel-hook").shown().contains("Do not empty the volume"));
+    for id in ["drive-log", "settings-line", "visible-header"] {
+        assert!(
+            remedy(id).shown().contains(nails_enter::drive::SETTINGS),
+            "{id}: {}",
+            remedy(id).shown()
+        );
+    }
 }
 
 #[test]
@@ -143,17 +192,17 @@ fn a_kept_check_keeps_its_name_and_remediation() {
     report.kept("shell", &CheckResult::Pass("fine".into()));
     report.kept("other", &CheckResult::fail("bad"));
     let lines: Vec<_> =
-        report.0.iter().map(|l| (l.mark, l.id.as_str(), l.remedy.as_deref())).collect();
-    assert_eq!(
-        lines,
-        [
-            (Mark::Refused, "locate-db", Some("turn it off")),
-            (Mark::Warning, "history", None),
-            (Mark::Warning, "layer", None),
-            (Mark::Ready, "shell", None),
-            (Mark::Refused, "other", Some(remedy("other"))),
-        ]
-    );
+        report.0.iter().map(|l| (l.mark, l.id.as_str(), l.remedy.clone())).collect();
+    let kept = Fix::Kept("turn it off".into());
+    let wanted = [
+        (Mark::Refused, "locate-db", Some(kept)),
+        (Mark::Warning, "history", None),
+        (Mark::Warning, "layer", None),
+        (Mark::Ready, "shell", None),
+        (Mark::Refused, "other", Some(Fix::Own(remedy("other")))),
+    ];
+    assert!(lines == wanted, "{lines:?}");
+    assert!(report.render().contains("fix: turn it off\n"));
 }
 
 #[test]

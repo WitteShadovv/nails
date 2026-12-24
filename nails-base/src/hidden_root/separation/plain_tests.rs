@@ -114,6 +114,8 @@ fn a_backslash_in_the_type_or_the_options_is_not_plain() {
     // libmount reads `bin\144` as `bind`, which NAILS's parser does not
     // decode; any backslash there counts, whatever the type.
     for (line, unplain) in [
+        // Read as `tmpfs`, and by glibc as written: still not plain.
+        ("x /mnt tmpf\\163 defaults 0 0", Unplain::TypeBackslash),
         ("/srv/x /mnt none bin\\144 0 0", Unplain::OptionsBackslash),
         ("/srv/x /mnt none \\162bind 0 0", Unplain::OptionsBackslash),
         ("/srv/x /mnt tmpfs bin\\144 0 0", Unplain::OptionsBackslash),
@@ -741,8 +743,16 @@ fn a_crypttab_line_with_a_quote_a_backslash_or_a_relative_source_is_not_plain() 
     ] {
         assert_eq!(why_crypttab(line), [Unplain::Character(c)], "{line:?}");
     }
-    // Plain lines: a path, a tag NAILS resolves, a file, and a fifth field
-    // systemd ignores.
+    // Text after the options, which systemd ignores and Debian's boot scripts
+    // read as options.
+    for line in [
+        "data /dev/sdb none luks it's ignored",
+        "data /dev/sdb none luks x,keyscript=/mnt/open.sh",
+        "data /dev/sdb none luks # a comment",
+    ] {
+        assert_eq!(why_crypttab(line), [Unplain::MoreFields], "{line}");
+    }
+    // Plain lines: a path, a tag NAILS resolves, a file.
     for line in [
         "data /dev/sdb none luks,nofail",
         "cryptroot UUID=0a1b none luks,discard",
@@ -750,7 +760,7 @@ fn a_crypttab_line_with_a_quote_a_backslash_or_a_relative_source_is_not_plain() 
         "home LABEL=home /etc/keys/home.key luks",
         "box /home/alice/box.img none tcrypt",
         "data /dev/sdb",
-        "data /dev/sdb none luks it's ignored",
+        "data /dev/sdb none luks \t ",
     ] {
         assert_eq!(why_crypttab(line), [], "{line}");
     }

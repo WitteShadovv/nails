@@ -6,7 +6,7 @@ mock is still the right tool. How to run each tier locally is in the
 [ci.md](ci.md).
 
 The tiers grew out of bugs that passed every unit test and failed only in a VM,
-found on the earlier live-overlay code; the next section names some of them.
+found on earlier designs; the next section names some of them.
 
 ## Why mocks are not enough
 
@@ -21,16 +21,15 @@ turning `eprintln!` into a panic.
 Ordered by how much NAILS depends on the behaviour and how wrong a mock can be,
 these need a real kernel or a booted system:
 
-1. **Mount and overlay semantics.** Mount ids, the device an overlay reports,
-   copy-up, whiteouts and opaque directories, busy unmounts, option escaping and
-   what mountinfo prints.
+1. **Mount and block-device semantics.** Mount ids, busy unmounts, option
+   escaping, what mountinfo prints, and what the kernel lets through to a disk.
 2. **`/proc` inspection.** `stat` and `status` of real processes, cgroups, and
    mountinfo seen from another namespace.
 3. **File metadata.** `st_dev` and `st_ino` through an overlay, atime under
    `O_NOATIME`, `trusted.*` against `user.*` xattrs.
 4. **Process lifetimes.** Signals, cgroup kills, process groups, broken pipes.
-5. **systemd.** The soft-reboot itself, unit ordering across it, output
-   formats and timing. Only a booted system has these.
+5. **systemd and the kexec.** The decoy's shutdown, the new kernel's start, unit
+   ordering, output formats and timing. Only a booted system has these.
 
 ## The tiers
 
@@ -51,42 +50,20 @@ What runs in this tier:
 
 | Tests | Covers |
 | --- | --- |
-| `nails-core/tests/whole_root_kernel.rs` | The session's own mechanics on real mounts: the root overlay and its upper, the SELinux labels copied from the decoy's directories onto an upper and along the way to the operator's home, never onto or through a link, and the entry that gives them to the roots of its uppers and to the way to the home or is refused and undone (on a host without SELinux), the read-only ESP, the fstab policy and the units outside the fstab, the skips the transition step writes, the transition step against a live mount table, the cgroup kill, rollback of a failed entry, the chrooted NixOS activation and the kept store closure |
 | The `kernel_tests` modules of `nails-cli/tests/config_write.rs`, `nails-core/src/app/config_edit_tests.rs` and `nails-base/src/filesystem/pinned_dir_tests.rs` | The settings writer on a tmpfs hidden volume, through the real attach gate: `config set` and `config unset` from the binary bound into the volume as `<volume>/nails`, the template's comments kept, an invalid value, a link at the file and a `--config` file off the volume refused with the file elsewhere left as it was, and eight processes at once each landing their change; a volume with no NAILS layout refused; a tmpfs or a file bound inside the volume refused as another filesystem on the way |
-| `nails-cli/tests/early_dispatch.rs` and the `kernel_tests` module of `nails-cli/src/cli/early_tests.rs` | `emergency` detaching a leftover next root before it reads the configuration; in a PID namespace of its own, only a child of PID 1 counting as started by PID 1, which the check of the program's domain asks |
-| `nails-cli/tests/maintenance_cli.rs` and the `kernel_tests` modules of `rehearse_cli.rs`, `cli_contract.rs`, `activate_gate.rs`, `helper_stdio.rs`, `nails-cli/src/cli/helper/switch_tests.rs` and `maintain_tests.rs` (the window's helper, when the `gui` feature is on), `nails-cli/src/cli/logging/tests.rs` and `nails-cli/src/cli/commands/init/tests.rs` | The real binary's write paths (state, lock, rehearsal state, log file, the init layout) on a tmpfs hidden root, through the real attach gate: the binary they spawn inherits the namespace, so no test hook stands in for a mounted volume. `activate_gate.rs` also mounts a second tmpfs over the root and checks that neither receives a file, and that `activate --json` writes exactly one envelope of its schema to stdout. The helper's tests run a discard, an activation, init, a rehearsal plant and a configuration change through it and compare each answer with the CLI's envelope and exit code for the same command, and check that a window closing its pipe before the point of no return cancels the activation and that a configuration change writes only with its token and while the file is still what its plan read |
+| The `kernel_tests` modules of `nails-cli/tests/helper_stdio.rs` and of `nails-kexec` (`activate_tests.rs`, `guard_tests.rs`, `readiness_tests.rs`, `entry_faults_tests.rs`, `volume_files_tests.rs`, `init_nixos_tests.rs`) | The window's helper through the real binary; the entry's guard, its faults and the writes of `init` below the volume's top on real mounts |
 | `nails-core/tests/kernel_semantics.rs` | Mountinfo round trips of awkward layer paths; `copy_tree` leaving source atimes untouched on a `strictatime` filesystem; a root's `/etc/fstab` read without touching its atime on a `relatime` filesystem; the mount queries answering for the mount a lookup reaches (a stacked one, none under a covering mount) |
-| `nails-core/tests/network_record_kernel.rs` | Entry's record of the decoy's network policy in a throwaway network namespace, over netlink: each address family's own policy-routing rules, and the firewall tables (made with the real `nft`) read back with their family, name and handle. A host without `nft` or nf_tables skips it, and `NAILS_REQUIRE_USERNS=1` fails it |
 | `nails-core/tests/filesystem_contract.rs` | One file contract and one mount-query contract, run against `MockFilesystem` and `RealFilesystem` (tier d) |
-| `nails-core/tests/privileged_mounts.rs` | Overlay behaviour through `nix::mount`, a child started with every mount `noatime`, a read under the quiet mounts of a reload and a lookup through a quiet copy of the tree leaving the access times of a file and of a link alone on btrfs mounted `relatime`, and the loop driver's record of the file behind a real loop device, on a tmpfs and on btrfs; all but the whiteout test, the two loop tests and the access-time test run rootless |
+| `nails-core/tests/privileged_mounts.rs` | Overlay behaviour through `nix::mount`, a child started with every mount `noatime`, a read under the quiet mounts of a reload leaving a file's access time alone on btrfs mounted `relatime`, and the loop driver's record of the file behind a real loop device, on a tmpfs and on btrfs; all but the whiteout test, the loop test and the access-time test run rootless |
 | `nails-kexec/tests/boot_mounts.rs` | How the kexec entry reads the decoy's `/boot` under lockdown: on the root's file system, as a file system of its own (read beneath its mount, a mount below it not crossed) and as a link (refused), rootless; and an idle direct autofs at `boot`, refused with no request reaching its daemon's pipe, which needs real root and runs in the `privileged-mounts` job |
 | `nails-cli/tests/broken_pipe.rs` | The stderr helpers surviving a reader that has gone |
-| `nails-fence/tests/kernel_facts.rs` | The kernel facts the kexec preview's fence rests on, each beside a control (a run in which the same act succeeds, or a check of the state before it; see [ci.md](ci.md), the `fence-kernel` job). They need root of a machine thrown away afterwards, since one leaves `kexec_load_disabled` set, so they are `#[ignore]`d and refuse to run unless `NAILS_ROOT_KERNEL_TESTS=1`, and only that job runs them |
+| `nails-fence/tests/kernel_facts.rs` | The kernel facts the write fence rests on, each beside a control (a run in which the same act succeeds, or a check of the state before it; see [ci.md](ci.md), the `fence-kernel` job). They need root of a machine thrown away afterwards, since one leaves `kexec_load_disabled` set, so they are `#[ignore]`d and refuse to run unless `NAILS_ROOT_KERNEL_TESTS=1`, and only that job runs them |
 | `kernel_tests` modules in the crates | Unit-level checks that need a real mount table or process |
 
-The limits are the kernel's rules for unprivileged overlays: no redirects (hence
-`redirect_dir=nofollow` everywhere), and no `trusted.*` xattrs, so directory
-whiteouts and opaque directories need real root: the test of both, and the
-test of the `kernel-modules` check, which reads the opaque directories the
-kernel makes in an upper. So does the upper-filesystem probe as a whole, whose
-first step sets a `trusted.*` xattr. A loop device can be bound by root of the
-initial namespace alone. Those seven tests,
-`privileged_mounts::whiteout_and_opaque_hide_lower_entries_without_deleting_them`,
-`privileged_mounts::the_kernel_modules_check_reads_the_kernels_own_whiteouts_and_opaque_directories`,
-`privileged_mounts::the_upper_fs_probe_as_root_passes_and_leaves_nothing`,
-`privileged_mounts::the_upper_fs_probe_as_root_copies_the_decoy_roots_label_where_one_is_required`,
-`privileged_mounts::the_loop_driver_names_the_filesystem_that_holds_a_loop_device_s_file`,
-`privileged_mounts::a_loop_device_s_file_on_btrfs_is_found_by_the_path_the_driver_shows`
-and `privileged_mounts::quiet_children_mounts_and_trees_change_no_access_time`,
-stay `#[ignore]`d and run in CI's `privileged-mounts` job. The probe's steps
-after the xattr run rootless in the `kernel_tests` module of
-`nails-core/src/preflight/checks/upper_fs_probe/tests.rs`: its trial upper
-takes the SELinux label of a labelled directory that stands in for the decoy's
-`/` and keeps it, a ramfs that stores no label and a decoy directory without
-one fail it where the label is required and pass where the copy is best
-effort, its trial overlay works while the namespace's mount table neither
-lists it nor signals a change, and nothing holds its upper once its descriptor
-is closed, or once a process that holds it is killed with `SIGKILL`.
+The limits are the kernel's: `trusted.*` xattrs, loop devices and some mounts need
+root of the initial namespace. Those tests are `#[ignore]`d and run in CI's
+`privileged-mounts` job; the [development guide](development-guide.md#running-the-root-only-mount-tests)
+says how to run them.
 
 ### (b) Recorded real-world fixtures
 
@@ -102,60 +79,25 @@ Fixtures catch format drift (escaping, extra columns, a missing field) at unit-t
 speed. They do not catch semantics or timing, and they can go stale, so each set
 records its kernel and systemd version.
 
-### (c) NixOS and distribution VM tests
+### (c) VM tests of the entry
 
-Whatever needs a booted system runs in the VM suites:
-nix/e2e-tests for NixOS and the distribution
-tests in nix/distro-tests for Debian and Ubuntu. They cover the soft-reboot in both directions,
-emergency, recover, the forensic scans of the decoy disk after a session (on
-Debian also after a Nix install inside the session), and
-the time budgets in `performance` (the `trigger_to_settled` time of activate and
-deactivate and the `trigger_to_backdoor` time of emergency). A time budget turns
-a slow regression into a failing test; budgets need generous headroom on shared
-runners. Tests that record what software outside NAILS does form the `heavy`
-group. One is `routine-automount`, which attaches a USB drive to a VM where
-udiskie mounts drives by itself and records whether it mounts one unlocked from
-a terminal. The group runs where the whole suite runs (pushes, nightly, the
-`full-e2e` label), and the `affected` selection of a pull request leaves it
-out, so a pull request runs it only with that label, and a behaviour a pull
-request must prove needs a test outside it as well. On Arch, which NAILS does not admit yet, a refusal scenario
-checks that NAILS refuses it, that a refused `activate` changes nothing on the
-hidden root, and that nothing on the decoy's disk filesystems or in its journal
-names the refused run. On Debian 13, Ubuntu 24.04 and Fedora 44 and 45, a records scenario checks
-that a session kept past five minutes of uptime leaves the decoy's login and
-boot records as a power cycle would. CI runs both on hosted KVM runners, nightly
-and on the pull requests that change what they are built from
-([ci.md](ci.md#the-vm-tests-distro-e2eyml)).
+Whatever needs a booted system runs as a *cell* under
+[nix/kexec-tests](../nix/kexec-tests/README.md) or `ci/kexec_distro.py`:
 
-Every session ends in a power-off. Unit tests check that each ending asks
-for it: `deactivate`, the emergency, the backend watcher, the sleep guard and
-each failure of the transition step, through a stand-in `systemctl` and a
-kernel power-off function that refuses. No test runs a real power action. The
-VM tests follow each ending to a real power-off and boot the decoy again where
-the test goes on.
+- the **fence cells** boot the session's kernel into `nails-init` with the cell's
+  drives, attack the write fence, and end the session in every way there is;
+- the **flow cells** run `nails init` or `nails activate` on a NixOS decoy, most of
+  them beside a control that restarts by kexec with stock tools;
+- the **clone cells** boot a distribution's cloud image as the decoy, copy it with
+  `init --clone` and enter the copy.
 
-A switch that hangs until `soft-reboot.target`'s job timeout powers the
-machine off instead of being forced through without the transition step. The
-drop-in that sets this and the entry's check that it holds once loaded (its
-action, service watchdogs on and a timeout set) are unit tests and real-kernel
-tests, and so is its removal on each path that removes it: a switch refused on
-the decoy, an entry rolled back (cancelled, failed, or refused before or at its
-soft-reboot), `recover` and an emergency on the decoy. The guard stays for the
-whole session. The whole path is tested in a VM, by `session-switch-timeout`:
-a test-only unit whose stop never ends holds up the switch, and a test-only
-drop-in shortens the timeout to a minute. The way in powers the machine off,
-with PID 1's own line for it on the console and no userspace coming up first.
-Without the drop-in the same hold forces a plain soft-reboot of the decoy
-through. With a plain `poweroff` set for the timeout instead, PID 1 skips that
-action during the switch ("Shutdown is already active"), and a switch held up
-for 90 seconds goes on only when the hold ends: why the drop-in powers off by
-force. In the same test activation refuses with no timeout and goes on after a
-`systemctl service-watchdogs no`, which its own reload undoes.
-Activation's refusal with service watchdogs off, which only
-`systemd.service_watchdogs=` on the kernel command line (or with systemd 257
-and older in the `SystemdOptions` EFI variable) leaves after its reload, is a
-unit test and a real-kernel test: in a VM it would take a node booted with
-that parameter.
+The host watches the drives from outside the VM, block by block. A cell that sees
+a write it cannot explain fails and is never retried. Every end of a session has to
+be a power-off that QEMU reports. No unit test runs a real power action.
+
+What the cells do not do is in the threat model under
+[What has not been validated](threat-model.md#what-has-not-been-validated). How CI picks
+them is in [ci.md](ci.md#the-vm-cells-of-the-entry-e2eyml-distro-e2eyml-kexecyml).
 
 ### (d) Contract tests: one body, mock and real
 
@@ -177,7 +119,7 @@ A mock or fake is **allowed** for:
   subject and the effect is covered elsewhere;
 - **error injection** the kernel cannot produce on demand: fail operation N,
   `ENOSPC` mid-copy, a save that fails;
-- effects that are destructive or host-global in a test process: a soft-reboot,
+- effects that are destructive or host-global in a test process: a restart,
   a power-off, swapoff, killing processes outside a PID namespace;
 - pure seams: environment, passwd, clock.
 
@@ -191,8 +133,7 @@ A mock is **not enough on its own** when:
    early return, for example, needs a real-tier test of the code it skips.
    Splitting the host-touching function so it can be pointed at a test process
    or a scratch root usually makes that cheap.
-4. **The code talks to systemd.** It needs a VM subtest (tier c), with a time
-   budget when the cost matters.
+4. **The code talks to systemd.** It needs a VM cell (tier c).
 
 A unit test never depends on the host's devices. A path that a test expects to
 be missing is one that cannot exist, such as `/nonexistent/root`, never a real
@@ -205,7 +146,7 @@ test binary under bwrap with a fresh minimal `/dev`, a fresh `/proc`, an empty
 shuffle job runs it.
 
 And for every test: **assert the effect, not the call.** Check the state file,
-the bytes in the upper, the mount table after the entry. A recorded operation
+the bytes on the volume, the mount table afterwards. A recorded operation
 list is a supplement, never the only assertion.
 
 The doubles in use, and what backs them: `MockFilesystem`
@@ -216,7 +157,7 @@ run a real `sh`) and `FakeJournalReader` (`nails-forensics/src/verify/journal.rs
 not yet backed by a capture). A test that writes a program for itself or the
 code under test to run (a stub `systemctl` or `dmsetup`, a fake init)
 writes it with `write_executable` from `nails_base::test_support`
-(`crate::test_support` inside `nails-teardown`), and a test that copies one,
+(`crate::test_support` inside `nails-sys`), and a test that copies one,
 such as the built binary, copies it with `copy_executable` from the same module.
 Both write the file from a child process: a write descriptor held by the test
 process would pass to whatever another test thread forks until that process
@@ -228,23 +169,20 @@ owes one.
 
 ## What to run
 
-- **Locally or in any sandbox:** `just kernel-tests` (fails rather than skips
-  without user namespaces, and without `nft` with nf_tables for the network
-  record test; `nft` counts only in the system locations, as the
-  [development guide](development-guide.md#test-tiers) says). Plain `just test` runs the same tests and skips them where these are
-  missing.
-- **CI:** the `rust` job installs `nftables`, loads the `nf_tables` module, clears `kernel.apparmor_restrict_unprivileged_userns` on the Ubuntu
-  runner and sets `NAILS_REQUIRE_USERNS=1`; the `privileged-mounts` job runs the
-  whiteout test, the kernel-modules test, the upper-filesystem probe test and
-  the two loop-device tests, on a tmpfs and on btrfs, as root.
-- **VM:** the suites in `nix/e2e-tests`, as its README describes. When a captured
+- **Locally or in any sandbox:** `just kernel-tests`, which fails instead of
+  skipping where user namespaces are missing. Plain `just test` runs the same
+  tests and skips them there.
+- **CI:** the `rust` job clears `kernel.apparmor_restrict_unprivileged_userns` on
+  the Ubuntu runner and sets `NAILS_REQUIRE_USERNS=1`; the `privileged-mounts`
+  job runs the tests that need root.
+- **VM:** the cells in `nix/kexec-tests`, as its README describes. When a captured
   format changes, refresh the fixture as the fixture README says.
 
 ## The claims register
 
 `docs/claims.toml` ties each security claim of the docs to the test that
-proves it. A sentence of the threat model, the kexec preview, the README,
-`SECURITY.md` or the security validation page that says the code enforces,
+proves it. A sentence of a document that `SCANNED_DOCS` in `ci/claims.py` names (the threat
+model, the operator documents, the README and `SECURITY.md` among them) that says the code enforces,
 detects, refuses, prevents or guarantees something, fails closed or never
 writes, reads, mounts, opens, leaves or reaches something needs a row there:
 an exact piece of the sentence, the kind of proof (a Rust or Python test, a
@@ -262,7 +200,7 @@ updated row.
 
 cargo-mutants changes the code one spot at a time and runs the tests again: a
 mutant the tests still pass is a gap that no coverage figure shows. It runs
-weekly over the state machine and the session and teardown decision cores, and
+weekly over the state machine and what is left of the earlier teardown code, and
 on the lines a pull request into `next` changes ([ci.md](ci.md#important-gate-behavior)
 says how; `just mutants` and `just mutants-in-diff` run the same locally). Both
 run only the tests of the crate that holds the mutant, as cargo-mutants does by
@@ -284,9 +222,7 @@ function, so it excludes its own mutant and no other;
 the file excludes. A mutant that is not equivalent is never recorded there,
 even when only a VM test kills it, so the runs go on reporting it. When the
 code an entry names changes, the entry is checked again: it must still match
-its mutant, and that mutant must still be equivalent. The files that
-`mutants_skipped` in the justfile names are another matter: the weekly sweep
-leaves them out for its time budget, not because their mutants are equivalent.
+its mutant, and that mutant must still be equivalent.
 
 ## Model checking
 
@@ -304,7 +240,7 @@ verified fewer proofs than its `src` holds, and when fewer cover properties
 verified though a cover in it is never satisfied, and the branch that cover
 marks then goes unchecked.
 
-- **The range check of the kexec preview**, in
+- **The range check of the entry**, in
   `nails-fence/src/range_proofs.rs`. For any range, partition, disk size and
   partition flag, a range the check accepts is the one given, holds at least
   one sector, and lies inside its partition, which lies inside the disk; with
@@ -358,7 +294,6 @@ and checks more than that nothing panics or hangs:
 | Target | Input | Checks |
 | --- | --- | --- |
 | `mountinfo` | a mount table and its overlay options | entries printed back as the kernel prints them parse the same; overlay layers survive NAILS's escaping and the kernel's; a lookup answers with a mount at the path asked for |
-| `utab` | libmount's `utab` and two mount tables | each line reads as libmount 2.42 reads it; across a switch only whole input lines survive, changed at most in their ID |
 | `nixos_reference` | `configuration.nix` and udev's record of the hidden volume's partition | every reference lies in the file; ASCII case changes nothing; the scan reads forward only |
 | `udev_label` | udev's record of a block device, `/run/udev/data/b<major>:<minor>` | a label read is never empty and is what the record's first `ID_FS_LABEL_ENC` decodes to; a label written in front of the record as udev writes it reads back unchanged |
 | `udev_partition_entry` | udev's record of a partition, `/run/udev/data/b<major>:<minor>` | an entry has the record's first table kind and type, and flags of 0 where the record has none, else the number its first `0x` value spells; an entry written in front of the record as udev writes one reads back unchanged |
@@ -369,13 +304,11 @@ and checks more than that nothing panics or hangs:
 | `os_release` | `/etc/os-release` | written back with os-release(5) quoting, it reads the same |
 | `config_edit` | an operator's `nails.toml`, then the edits `config set` and `config unset` make of it, one a line | an edit of a file that parses writes TOML that parses; each key set holds the value asked for and each key unset is gone, while every other key, known or not, holds what it held; every comment stays; when no value changes the file comes back byte for byte; the same edits a second time change nothing |
 | `nix_db` | the dump `run-scan.sh` writes of a decoy's Nix store database for the forensic oracle, one JSON row a line, then after a NUL the rows a session adds | the oracle reads exactly the lines a model of the row reads, one finding each, and reads each row the same under other ids, times and pages; two rows give one finding exactly when the model holds them the same; the verdict fails on exactly the added rows `before` holds none like, as added, and as removed when the session takes them away |
-| `dpkg_status` | dpkg's `status` file, whose lines are also names of files in dpkg's `info` directory | where dpkg's stanza parser accepts a file that ends in a newline, the packages read are the stanzas dpkg reads, less those where a field NAILS keeps runs over two lines; a stanza after the file changes nothing before it; the packages written back read the same; an `info` file's owner is its name up to the last dot |
 | `apt_conf` | an apt configuration file of the decoy, from which NAILS reads whether unattended-upgrades installs at shutdown | an empty line, or one holding only a comment, put in before any of the first 16 lines changes nothing but the line numbers, and a file the reader refuses stays refused for the same reason; after a file that ends outside every block and comment, a statement setting `Unattended-Upgrade::InstallOnShutdown`, a `#clear` of it and a `#clear` of its scope are each read last, on their line; an item read as that setting has its two tags; a value never reads as the opposite of the default, and one the reader leaves to the system's locale reads as the default |
-| `pacman_local` | the entries of pacman's local database | each entry splits into the name and version libalpm gives it; a package's entry name is its entry; a listing gives the packages of the entries in their order |
 | `disk_layout` | the start of a raw disk | partitions and free ranges lie on the disk, in order, apart; a GPT entry's name fits its field and holds no NUL, an MBR entry has no flags, no name and no type systemd discovers partitions by; what a rehearsal scan reads at the start of each region (its signature, a compressing filesystem's magic, an f2fs's compression feature, an ext4's or f2fs's encrypt feature, the size a superblock, boot sector or swap header records) is read without an error |
 | `helper_request` | a request line a window writes to the engine's root helper, for any of its operations, up to past its length limit | a line past the length limit is refused as too long and one holding a newline is refused; an accepted request follows the protocol's version, has arguments of the shape the protocol states, checked by the target on its own (absolute paths, a well-formed token, no two options the CLI refuses together, a configuration change of 1 to 32 keys of a setting's shape, each named once, with bounded values free of control characters), and written back reads as the same request: through the decoder, or, where the written form, which names every field, no longer fits within the limit, past its length check |
 | `time_text` | an RFC 3339 timestamp of the state file or a log line | written back in both forms, it reads as the same instant |
-| `nails_conf` | the configuration the kexec preview hands to the PID 1 of its RAM disk, `/nails.conf` | reading never panics; a file that reads writes back as exactly the same bytes, which read again as the same configuration; each crypt line of a file that reads is printable ASCII words split by single spaces with no backslash, so the kernel reads the words written, and none of its words after the offset asks for a trim or an integrity layout, in any case |
+| `nails_conf` | the configuration the entry hands to the PID 1 of its RAM disk, `/nails.conf` | reading never panics; a file that reads writes back as exactly the same bytes, which read again as the same configuration; each crypt line of a file that reads is printable ASCII words split by single spaces with no backslash, so the kernel reads the words written, and none of its words after the offset asks for a trim or an integrity layout, in any case |
 
 What systemd, libmount, GLib, GDM, LightDM, SDDM, KConfig, dpkg and libalpm
 do, where a target compares NAILS with them, is modelled in `fuzz/src/`, each
@@ -391,7 +324,7 @@ To run a target in the development shell, which provides cargo-fuzz:
 
 ```bash
 just fuzz-run mountinfo        # for a minute
-just fuzz-run utab 3600        # for an hour
+just fuzz-run fstab 3600       # for an hour
 ```
 
 The recipe builds the target as CI does (a release build with debug assertions,

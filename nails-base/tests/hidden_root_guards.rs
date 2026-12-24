@@ -14,9 +14,9 @@
 
 use std::path::{Path, PathBuf};
 
-/// Calls that write, create, remove or start something. `is_writable` and
-/// `supports_symlinks` create and delete a probe file, which changes the
-/// directory's times.
+/// Calls that write, create, remove or start something. `supports_symlinks`
+/// creates and deletes a probe, which changes the directory's times;
+/// `is_writable` only asks the kernel, and the gate has no use for it.
 const FORBIDDEN: &[&str] = &[
     "ProcessCommand",
     "std::process::Command",

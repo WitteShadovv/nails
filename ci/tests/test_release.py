@@ -68,12 +68,16 @@ CHANGELOG = """\
 See CONTRIBUTING.md.
 """
 
+# The tree a release is tagged on: nothing is left under [Unreleased].
+RELEASED = CHANGELOG.replace("\n### Added\n- Something not yet released.\n", "")
+
 # serialNumber as the CycloneDX 1.5 JSON schema defines it: a UUID URN.
 CYCLONEDX_SERIAL = re.compile(
     r"urn:uuid:[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}"
 )
 
-WORKFLOWS = Path(__file__).resolve().parents[2] / ".github" / "workflows"
+ROOT = Path(__file__).resolve().parents[2]
+WORKFLOWS = ROOT / ".github" / "workflows"
 # A step's use of actions/attest: the ref and the comment after it, which for
 # a pinned commit names its release ("# v4.2.2"), as Dependabot keeps it.
 ATTEST_USES = re.compile(
@@ -228,6 +232,29 @@ class ChangelogTest(unittest.TestCase):
         with self.assertRaisesRegex(ReleaseError, "section for 1.0.0 is empty"):
             release.changelog_section(text, "1.0.0")
 
+    def test_section_of_headings_alone_is_empty(self) -> None:
+        text = "## [1.0.0] - 2027-01-01\n\n### Added\n\n### Fixed\n"
+        with self.assertRaisesRegex(ReleaseError, "section for 1.0.0 is empty"):
+            release.changelog_section(text, "1.0.0")
+
+    def test_notes_say_alpha_and_prerelease(self) -> None:
+        final = release.release_notes("- Done.", "v1.0.0", "owner/nails")
+        self.assertIn("NAILS is alpha software.\n", final)
+        candidate = release.release_notes("- Done.", "v1.0.0-rc.1", "owner/nails")
+        self.assertIn("NAILS is alpha software, and this is a prerelease.", candidate)
+
+    def test_relative_links_point_into_the_tag(self) -> None:
+        notes = release.release_notes(
+            "- [a](docs/a.md#b), [c](https://example.invalid/c), [d](#d)",
+            "v1.0.0",
+            "owner/nails",
+        )
+        self.assertIn(
+            "- [a](https://github.com/owner/nails/blob/v1.0.0/docs/a.md#b), "
+            "[c](https://example.invalid/c), [d](#d)",
+            notes,
+        )
+
     def test_notes_end_with_the_verification_guide_of_the_tag(self) -> None:
         notes = release.release_notes("- Done.", "v1.0.0", "owner/nails")
         self.assertTrue(notes.startswith("- Done.\n\n---\n\n"))
@@ -286,7 +313,7 @@ class CheckCommandTest(unittest.TestCase):
         locked = lock_version or version
         (root / "Cargo.toml").write_text(CARGO_TOML.format(version=version))
         (root / "Cargo.lock").write_text(CARGO_LOCK.format(cli=locked, core=locked))
-        (root / "CHANGELOG.md").write_text(CHANGELOG)
+        (root / "CHANGELOG.md").write_text(RELEASED)
         return root
 
     def run_check(self, root: Path, tag: str) -> tuple[int, str, str, Path]:
@@ -329,6 +356,22 @@ class CheckCommandTest(unittest.TestCase):
         code, _, err, _ = self.run_check(self.tree("0.4.0"), "v0.4.0")
         self.assertEqual(code, 1)
         self.assertIn("no '## [0.4.0]", err)
+
+    def test_unreleased_entries_fail_the_release(self) -> None:
+        root = self.tree("0.3.0")
+        (root / "CHANGELOG.md").write_text(CHANGELOG)
+        code, _, err, notes = self.run_check(root, "v0.3.0")
+        self.assertEqual(code, 1)
+        self.assertIn("still has entries under [Unreleased]", err)
+        self.assertFalse(notes.exists())
+
+    def test_link_to_a_missing_file_fails(self) -> None:
+        root = self.tree("0.3.0")
+        text = RELEASED.replace("- The archive name.", "- [It](docs/gone.md#x).")
+        (root / "CHANGELOG.md").write_text(text)
+        code, _, err, _ = self.run_check(root, "v0.3.0")
+        self.assertEqual(code, 1)
+        self.assertIn("links to docs/gone.md, which", err)
 
     def test_missing_input_is_exit_2(self) -> None:
         root = self.tree("0.3.0")
@@ -915,6 +958,66 @@ def window_sbom(
     }
 
 
+def init_sbom(
+    version: str = "0.3.0", triple: str = release.TARGET_TRIPLE
+) -> dict[str, Any]:
+    """Return the skeleton of a cargo-cyclonedx SBOM of nails-init."""
+    root = "path+file:///work/nails-init#" + version
+    return {
+        "metadata": {
+            "component": {
+                "type": "application",
+                "bom-ref": root,
+                "name": "nails-init",
+                "version": version,
+            },
+            "properties": [{"name": "cdx:rustc:sbom:target:triple", "value": triple}],
+        },
+        "components": [
+            {"type": "library", "bom-ref": "registry#clap@4.6.1", "name": "clap"},
+            {"type": "library", "bom-ref": "registry#rustix@1.1.3", "name": "rustix"},
+        ],
+        "dependencies": [
+            {"ref": root, "dependsOn": ["registry#rustix@1.1.3"]},
+            {"ref": "registry#rustix@1.1.3", "dependsOn": []},
+        ],
+    }
+
+
+class InitTest(unittest.TestCase):
+    def test_nails_init_its_crates_and_musl_join_the_sbom(self) -> None:
+        bom = sbom()
+        release.add_musl(bom, "0.3.0", "1.2.6")
+        release.add_init(bom, "0.3.0", init_sbom(), "1.2.6")
+        names = [component["name"] for component in bom["components"]]
+        # clap is in both graphs and listed once.
+        self.assertEqual(names, ["clap", "musl", "nails-init", "rustix"])
+        depends = {d["ref"]: d["dependsOn"] for d in bom["dependencies"]}
+        self.assertEqual(
+            depends["path+file:///work/nails-init#0.3.0"],
+            ["registry#rustix@1.1.3", "pkg:generic/musl@1.2.6"],
+        )
+        with self.assertRaisesRegex(ReleaseError, "already lists nails-init"):
+            release.add_init(bom, "0.3.0", init_sbom(), "1.2.6")
+
+    def test_an_sbom_of_another_version_target_or_program_fails(self) -> None:
+        other = init_sbom()
+        other["metadata"]["component"]["name"] = "nails"
+        for wrong, text in (
+            (init_sbom("0.2.0"), "describes nails-init 0.2.0"),
+            (init_sbom(triple=release.WINDOW_TRIPLE), "unknown-linux-gnu"),
+            (other, "describes nails 0.3.0"),
+        ):
+            bom = sbom()
+            release.add_musl(bom, "0.3.0", "1.2.6")
+            with self.assertRaisesRegex(ReleaseError, text):
+                release.add_init(bom, "0.3.0", wrong, "1.2.6")
+
+    def test_musl_comes_first(self) -> None:
+        with self.assertRaisesRegex(ReleaseError, "run sbom-libc first"):
+            release.add_init(sbom(), "0.3.0", init_sbom(), "1.2.6")
+
+
 LIBRARIES: list[dict[str, Any]] = [
     {
         "name": "glibc",
@@ -1027,3 +1130,43 @@ class WindowTest(unittest.TestCase):
         paths["libs"].write_text("[]")
         with contextlib.redirect_stderr(io.StringIO()):
             self.assertEqual(release.main(argv), 1)
+
+
+class KnownOpenTest(unittest.TestCase):
+    """No release while a trace of a session is known and not fixed."""
+
+    def refuse(self, module: str | None) -> tuple[int, str]:
+        with tempfile.TemporaryDirectory() as tmp:
+            file = Path(tmp) / release.KNOWN_OPEN
+            file.parent.mkdir(parents=True)
+            if module is not None:
+                file.write_text(module)
+            with contextlib.redirect_stderr(io.StringIO()) as err:
+                code = release.main(["known-open", "--source", tmp])
+        return code, err.getvalue()
+
+    def test_one_listed_path_refuses_and_none_passes(self) -> None:
+        code, said = self.refuse('KNOWN_OPEN = {"kexec-a": (), "kexec-b": ("/x",)}')
+        self.assertEqual(code, 1)
+        self.assertIn("kexec-b: /x", said)
+        self.assertEqual(self.refuse('KNOWN_OPEN = {"kexec-a": ()}')[0], 0)
+        self.assertEqual(self.refuse("KNOWN_OPEN = {}")[0], 0)
+
+    def test_a_tree_without_the_lists_refuses(self) -> None:
+        self.assertEqual(self.refuse("")[0], 1)
+        self.assertEqual(self.refuse(None)[0], 2)
+
+    def test_the_real_lists_are_what_the_release_reads(self) -> None:
+        lists = release.known_open(ROOT)
+        code = 1 if any(lists.values()) else 0
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(release.main(["known-open", "--source", str(ROOT)]), code)
+
+    def test_the_first_job_refuses_before_anything_is_built(self) -> None:
+        text = (ROOT / ".github/workflows/release.yml").read_text(encoding="utf-8")
+        jobs = text.split("\njobs:\n", 1)[1]
+        first, rest = jobs.split("\n  build:\n", 1)
+        self.assertTrue(first.startswith("  version:\n"))
+        self.assertIn("        run: python3 -m ci.release known-open\n", first)
+        self.assertNotIn("continue-on-error", first)
+        self.assertRegex(rest.split("runs-on:", 1)[0], r"needs: \[?version")

@@ -1,12 +1,12 @@
 // SPDX-FileCopyrightText: 2025-2026 WitteShadovv
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! The window in a hidden session that `nails-kexec` entered: the window
+//! The window in a hidden session that `nails` entered: the window
 //! reads that `/` is ext4 on `nails-root` ([`nails_api::kexec_session`])
 //! before anything connects, and the helper reads the same before it runs
 //! any of the session's verbs.
 //!
-//! The session's page is its status, `nails-kexec status` as the helper ran
+//! The session's page is its status, `nails status` as the helper ran
 //! it: each line, a refusal with its identifier, its text and its remedy.
 //! Its rows open End Session, Emergency and Removable Media
 //! ([`super::tools::session`]). The Emergency control shows on every page
@@ -27,7 +27,7 @@ use crate::text;
 use crate::worker::{Ask, Kind, SessionAsk};
 
 impl Model {
-    /// The window runs in a hidden session that `nails-kexec` entered, by its
+    /// The window runs in a hidden session that `nails` entered, by its
     /// own reading (`kexec`): a hidden session's, so the Emergency control
     /// shows from the start, whose pages are its status, End Session,
     /// Emergency and Removable Media, and none of the engine's.
@@ -80,7 +80,7 @@ impl Model {
             .then_some(Ask::Session(SessionAsk::Status))
     }
 
-    /// The page of a session `nails-kexec` entered: its status, and the
+    /// The page of a session `nails` entered: its status, and the
     /// rows of its pages once the status came in.
     pub(super) fn kexec_session_page(&self) -> Page {
         let Some(status) = &self.session_status else {
@@ -105,7 +105,7 @@ impl Model {
     }
 
     /// The Emergency the window fires by itself, once: an end of a session
-    /// `nails-kexec` entered failed. Its finish, for the emergency's thread;
+    /// `nails` entered failed. Its finish, for the emergency's thread;
     /// `None` when nothing failed or the control already fired.
     pub fn take_fail_closed(&mut self) -> Option<Finish> {
         if !std::mem::take(&mut self.fail_closed) {

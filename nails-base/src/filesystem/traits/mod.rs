@@ -147,7 +147,7 @@ pub trait Filesystem: Send + Sync + Clone + 'static {
     // ------------------------------------------------------------------------
     //
     // Every query answers for the mount a lookup of the path reaches (see
-    // `nails_teardown::mountinfo::top_mount_at`): the last of several mounts
+    // `nails_sys::mountinfo::top_mount_at`): the last of several mounts
     // stacked on one point, and no mount at all where a later mount on a
     // parent directory covers the path.
     //
@@ -410,7 +410,8 @@ pub trait Filesystem: Send + Sync + Clone + 'static {
     /// Check if a path is readable.
     fn is_readable(&self, path: &Path) -> Result<bool>;
 
-    /// Check if a path is writable.
+    /// Check if a path is writable, changing nothing there: for a directory,
+    /// whether files can be created in it.
     fn is_writable(&self, path: &Path) -> Result<bool>;
 
     // ------------------------------------------------------------------------
@@ -452,7 +453,8 @@ pub trait Filesystem: Send + Sync + Clone + 'static {
         Ok(bytes[start..end].to_vec())
     }
 
-    /// Find files matching a pattern in a directory (recursive).
+    /// Find files matching a pattern in a directory (recursive), links
+    /// followed within the bounds of [`bounded_walk`](super::bounded_walk).
     fn find_files_with_pattern(&self, dir: &Path, pattern: &str) -> Result<Vec<PathBuf>>;
 
     /// Recursively find files matching a pattern, tolerating directories that

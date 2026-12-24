@@ -200,7 +200,7 @@ pub fn status(text: &str, loaded: bool) -> Vec<String> {
         Last::NoArrival | Last::Unknown => about_last(text).unwrap_or_default(),
     };
     let kernel = if loaded {
-        "A kernel is loaded: activate --cancel unloads it and turns the computer off."
+        "A kernel is loaded: save your work, then activate --cancel unloads it and turns the computer off at once."
     } else {
         "No kernel is loaded."
     };

@@ -1,18 +1,19 @@
 # Verify a release
 
-Each release on the [Releases page](https://github.com/WitteShadovv/nails/releases) holds eight
+Each release on the [Releases page](https://github.com/WitteShadovv/nails/releases) holds nine
 files:
 
 | File | What it is |
 |---|---|
 | `nails` | The static `x86_64-unknown-linux-musl` binary |
-| `nails-<version>-x86_64-unknown-linux-musl.tar.gz` | The same binary with `LICENSE`, `README.md`, the man page, the operator docs and the window's folder `gui/` ([docs/gui.md](gui.md#installing-the-window)) |
-| `checksums.txt` | SHA-256 of the binary and the archive |
-| `provenance.sigstore.json` | The signed build provenance of the binary and the archive |
-| `sbom.cdx.json` | CycloneDX SBOM of the binary: every crate it is built from, and musl; and of the window in the archive's `gui/`: its crates and every C library its bundle carries |
-| `sbom.sigstore.json` | The signed attestation that binds the SBOM to the binary and the archive |
-| `musl.openvex.json` | OpenVEX statements that the musl in the binary is patched against the CVEs it names |
-| `vex.sigstore.json` | The signed attestation that binds the VEX document to the binary and the archive |
+| `nails-init` | The first program of the volume's system, static too, which `nails` needs beside it from the same release |
+| `nails-<version>-x86_64-unknown-linux-musl.tar.gz` | The same two programs with `LICENSE`, `README.md`, the man page, the operator docs and the window's folder `gui/` ([docs/gui.md](gui.md#installing-the-window)) |
+| `checksums.txt` | SHA-256 of the two programs and the archive |
+| `provenance.sigstore.json` | The signed build provenance of the two programs and the archive |
+| `sbom.cdx.json` | CycloneDX SBOM of `nails` and `nails-init`: every crate they are built from, and musl; and of the window in the archive's `gui/`: its crates and every C library its bundle carries |
+| `sbom.sigstore.json` | The signed attestation that binds the SBOM to the two programs and the archive |
+| `musl.openvex.json` | OpenVEX statements that the musl in both programs is patched against the CVEs it names |
+| `vex.sigstore.json` | The signed attestation that binds the VEX document to the two programs and the archive |
 
 The three `.sigstore.json` files are Sigstore bundles. Each holds one attestation, the signature
 over it, the certificate of the release run that signed it and the proof that the signature is in
@@ -35,7 +36,7 @@ files the tools below keep in the home directory: cosign's copy of Sigstore's pu
 - **First installation:** boot a live environment that keeps nothing, open and mount the hidden
   volume there, and download into it. [First install from Tails](install-from-tails.md) goes
   through it with Tails.
-- **Updates:** download from inside an active hidden session, into the hidden volume.
+- **Updates:** download from inside a hidden session, or on another computer.
 
 The examples assume the hidden volume is mounted at `/mnt/data` and the release is
 `v0.4.0`. That release is not published yet, so until it is, the download below answers 404; the
@@ -44,13 +45,14 @@ earlier releases are verified as their own tags' documentation says (see
 
 ## 1. Download
 
-For most people three files are enough: `nails`, `checksums.txt` and `provenance.sigstore.json`.
+For most people four files are enough: `nails`, `nails-init`, `checksums.txt` and
+`provenance.sigstore.json`.
 Download them from the release page with the browser of the live environment, or:
 
 ```bash
 cd /mnt/data
 tag=v0.4.0
-for file in nails checksums.txt provenance.sigstore.json; do
+for file in nails nails-init checksums.txt provenance.sigstore.json; do
   curl -fsSLO "https://github.com/WitteShadovv/nails/releases/download/$tag/$file"
 done
 ```
@@ -63,7 +65,7 @@ Neither way needs a GitHub account. The commands below use `$tag` as well.
 sha256sum --check --ignore-missing checksums.txt
 ```
 
-It prints `nails: OK`. `--ignore-missing` skips the entries of `checksums.txt` whose files you did
+It prints `nails: OK` and `nails-init: OK`. `--ignore-missing` skips the entries of `checksums.txt` whose files you did
 not download; the command still fails when none of them is present.
 
 A matching checksum shows that the download is complete and unchanged relative to

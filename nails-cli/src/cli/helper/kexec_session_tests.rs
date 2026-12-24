@@ -45,7 +45,7 @@ impl Seam for Fake {
                 lines: vec![format!("{verb} ran")],
                 code: *code,
             })
-            .ok_or_else(|| "nails-kexec could not be started".to_string())
+            .ok_or_else(|| "nails could not be started".to_string())
     }
 
     fn power_off(&self) {
@@ -115,10 +115,7 @@ fn a_page_whose_program_cannot_start_fails_and_says_why() {
     let fake = Fake::new(true, &[]);
     let (exit, envelope) = result(status(fake.as_ref(), &mut events()));
     assert_eq!(exit, ExitStatus::Failed);
-    assert_eq!(
-        envelope["error"]["message"],
-        "nails-kexec could not be started"
-    );
+    assert_eq!(envelope["error"]["message"], "nails could not be started");
 }
 
 #[test]

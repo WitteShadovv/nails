@@ -18,6 +18,10 @@ Arguments:
           The disk's identity as `media` prints it, `<major>:<minor>:<diskseq>`
 
 Options:
+  -h, --help
+          Print help (see a summary with '-h')
+
+Options of verify, config and completions:
   -c, --config <PATH>
           Path to the configuration file (overrides binary-relative discovery)
 
@@ -46,10 +50,7 @@ Options:
       --no-log-file
           Accepted for the window, which passes it; no command writes a log file
 
-  -h, --help
-          Print help (see a summary with '-h')
-
 EXAMPLES:
-  sudo nails unfence 8:16:42          Open the disk media lists as 8:16:42
+  sudo /nails unfence 8:16:42         Open the disk media lists as 8:16:42
 
 ----- stderr -----

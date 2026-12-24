@@ -86,16 +86,14 @@ The suite runs in tiers, each with its own command, runtime and prerequisites. E
 | Kani's proofs (see [docs/testing-strategy.md](docs/testing-strategy.md#model-checking)) | `just kani` | under a minute | Kani and rustup, installed apart from the dev shell |
 | Real-kernel tests (rootless) | `just kernel-tests` | seconds | dev shell, unprivileged user namespaces |
 | The one root-only overlay test | see `docs/development-guide.md` | seconds | root, an overlayfs-capable kernel |
-| One E2E test | `just e2e session-lifecycle` | minutes | KVM (`/dev/kvm`), Nix |
-| E2E smoke group | `just e2e smoke` | minutes | KVM, Nix |
-| Full E2E suite | `just e2e all` | long (nightly in CI) | KVM, Nix |
+| One VM cell of the entry | `just kexec-cells kexec-flow-f1` | minutes, after a long first build; `python3 -m ci.kexec plan all` lists the cells | KVM (`/dev/kvm`), Nix |
 
 - **Unprivileged by default.** `just test` (and `just check`) need no root. Most tests drive the logic through `MockFilesystem` and temporary directories; the real-kernel tests re-run themselves in an unprivileged user and mount namespace and skip, with a message, where user namespaces are unavailable (`just kernel-tests` fails instead).
 - **Ignored tests.** Only four real-kernel tests need root, all in `nails-core/tests/privileged_mounts.rs`: the whiteout and opaque-directory test, the two tests of the loop driver's record of the file behind a loop device, on a tmpfs and on btrfs (which needs `mkfs.btrfs`, from btrfs-progs), and the test of the reads that change no access time. They are `#[ignore]`d and run in a private mount namespace in the `privileged-mounts` CI job (part of `gate`); `docs/development-guide.md` has the exact build-and-run commands. The other `#[ignore]`d tests regenerate a committed file or need a host state they cannot set up; each says why in its `#[ignore = "..."]` reason.
 - **`NAILS_UNSAFE_REAL_OPS`.** CLI integration tests that would perform real host actions refuse to run unless `NAILS_UNSAFE_REAL_OPS=1` is set, so a normal `cargo test` skips them rather than touching the host. Set it only inside a disposable VM or container.
 - **Environment-sensitive tests.** All tests in a binary share one process environment, so tests never mutate it: product code reads the environment once, in `main`, into a `RuntimeEnv`, and a test builds the `RuntimeEnv` it needs and injects it (see `docs/development-guide.md`). Never call `std::env::set_var`/`remove_var`.
 - **Shared fixtures.** Build managers for a test through `nails_core::TestWorld` rather than re-deriving a `Config` and `NailsManager` by hand; it stages the mock filesystem, roots the config in a temporary directory and (via `.with_nixos`, `.with_state`/`.inactive`, `.with_filesystem`) covers the specialised cases. `Config::test_default()` gives a deterministic config on its own. Both live behind the `test-support` feature, so `nails-cli` and the integration tests share them.
-- **Test-file layout.** A module keeps its tests in a sibling `tests/` directory wired with a single `mod tests;` declaration, not one giant `tests.rs`. `tests/mod.rs` holds the shared fixtures and the `mod <behaviour>;` declarations; each `tests/<behaviour>.rs` groups one behaviour (a pre-flight check, the entry, the way back, …) and starts with `use super::*;`. Keep each file under about 1,500 lines and split by behaviour when it grows past that.
+- **Test-file layout.** A module keeps its tests in a sibling `tests/` directory wired with a single `mod tests;` declaration, not one giant `tests.rs`. `tests/mod.rs` holds the shared fixtures and the `mod <behaviour>;` declarations; each `tests/<behaviour>.rs` groups one behaviour (a check, the entry, an ending, …) and starts with `use super::*;`. Keep each file under about 1,500 lines and split by behaviour when it grows past that.
 
 ## Contribution Guidelines
 
@@ -133,9 +131,9 @@ These rules apply to docs, help text, PR descriptions and release notes.
   by code on `next`, a test, or [docs/threat-model.md](docs/threat-model.md). If
   you cannot point to one of them, leave the sentence out or say it is not
   tested yet.
-- **Security claims are registered.** `ci/claims.py` scans
-  `docs/threat-model.md`, `docs/kexec-preview.md`, `docs/security-validation.md`,
-  `SECURITY.md` and `README.md` for sentences that say the code enforces,
+- **Security claims are registered.** `ci/claims.py` scans the documents in its
+  `SCANNED_DOCS` (the threat model, the operator documents, `SECURITY.md` and
+  `README.md` among them) for sentences that say the code enforces,
   detects, refuses, prevents or guarantees something, and a few phrases like
   them. Each such sentence needs a row in [docs/claims.toml](docs/claims.toml).
   The row names what proves the sentence (a test, a CI job or a documented step
@@ -144,9 +142,9 @@ These rules apply to docs, help text, PR descriptions and release notes.
   pinned in `ci/claims.py`, so a new one is a visible change. Run
   `just claims-check` before you push a docs change; CI runs the same check.
 - **State the limits.** If a feature is provisional, untested on real hardware
-  or works only on some distributions, say so where you describe it. The kexec
-  entry (`nails-kexec`) is an unreleased preview and makes no safety claim (see
-  [docs/kexec-preview.md](docs/kexec-preview.md)).
+  or works only on some distributions, say so where you describe it. Known
+  problems are listed under
+  [Open findings](docs/threat-model.md#open-findings).
 - **No marketing words.** No superlatives, no invented numbers, users or
   quotes, and no claims about other projects that their own docs do not back.
 - **Product text has rules too.** The message catalogue under
@@ -178,16 +176,14 @@ pull request ([docs/ci.md](docs/ci.md#the-integration-branch-next)).
 6. Link related issues.
 
 Five checks are required before a pull request can merge into `next`: `gate`
-(the main CI check, made of the jobs of `ci.yml`), `e2e-result` (the VM tests
-the change affects), `pr-title`, `kexec-result` (the VM tests of the kexec
-preview) and `distro-result` (the distribution records and refusal jobs). The
-last two run their tests when the change touches what they are built from, or
-when the pull request carries the `kexec` or `distro-e2e` label, and pass
-without a test otherwise. Code scanning results from CodeQL (`codeql.yml`),
+(the main CI check, made of the jobs of `ci.yml`), `pr-title`, and one check for each
+group of the entry's VM cells: `e2e-result` (a NixOS decoy), `distro-result` (the
+other distributions) and `kexec-result` (the write fence and the endings). The last
+three run their cells when the change touches what they are built from, or when the
+pull request carries the `kexec` label, and pass without a test otherwise. Code scanning results from CodeQL (`codeql.yml`),
 which runs on every pull request, must be in as well. Other jobs are not
 required: mutation testing of the diff runs on every pull request into `next`
-and never blocks it, fuzzing runs when fuzzed code changes, and the
-distribution smoke tests run only with the `distro-e2e` label.
+and never blocks it, and fuzzing runs when fuzzed code changes.
 [docs/ci.md](docs/ci.md#workflow-inventory) lists every workflow and when it
 runs. No job of `ci.yml` writes to the pull request, so a pull request from a
 fork runs the same gate.

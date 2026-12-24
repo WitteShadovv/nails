@@ -2,11 +2,18 @@
 
 from __future__ import annotations
 
+import contextlib
+import io
 import os
+import socket
+import struct
 import subprocess
+import tarfile
 import tempfile
+import threading
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from ci import kexec_distro
 
@@ -53,6 +60,7 @@ class ProbeTest(unittest.TestCase):
             ("PROBE zone=../usr/share/zoneinfo/Etc/UTC", "zone"),
             ("PROBE decoy-password=yes", "decoy-password"),
             ("PROBE hidden-password=no", "hidden-password"),
+            ("PROBE foreign-homes=1", "foreign-homes"),
         ]:
             key = line.split()[1].split("=")[0]
             lines = [x for x in GOOD if not x.startswith(f"PROBE {key}=")] + [line]
@@ -92,6 +100,7 @@ class ProbeTest(unittest.TestCase):
         plain = kexec_distro.wants(kexec_distro.DISTROS["kexec-clone-d13"], decoy)
         # Every clone boots with lockdown=integrity.
         # And the Debian cell with QEMU's pvpanic devices wants both unbound.
+        owner = "root:root:755 root:root:755"
         self.assertEqual(
             plain,
             {
@@ -99,9 +108,11 @@ class ProbeTest(unittest.TestCase):
                 "lockdown": "integrity",
                 "endings": "active",
                 "pvpanic": "unbound,unbound,",
+                "local-owner": owner,
             },
         )
         del plain["pvpanic"]
+        del plain["local-owner"]
         arch = kexec_distro.wants(kexec_distro.DISTROS["kexec-clone-arch"], decoy)
         self.assertEqual(arch, plain)
         ubuntu = kexec_distro.wants(kexec_distro.DISTROS["kexec-clone-u2604"], decoy)
@@ -131,6 +142,7 @@ class ProbeTest(unittest.TestCase):
         good = [*GOOD, "PROBE unmasked=", "PROBE untmpfs=", "PROBE kept-alarm=yes"]
         good += ["PROBE alarm-set=yes", "PROBE hostkey=k", "PROBE lockdown=integrity"]
         good += ["PROBE endings=active"]
+        good += ["PROBE local-owner=root:root:755 root:root:755 "]
         found = kexec_distro.probe_results(good)
         self.assertEqual(kexec_distro.verdict(found, want), [])
         bad = [*good, "PROBE unmasked=power-profiles-daemon.service,"]
@@ -144,14 +156,18 @@ class ProbeTest(unittest.TestCase):
         plain = kexec_distro.wants(kexec_distro.DISTROS["kexec-clone-d13"], decoy)
         self.assertNotIn("unmasked", plain)
 
-    def test_the_hook_must_clear_the_alarm_after_the_probe(self) -> None:
-        cleared = kexec_distro.ALARM_CLEARED
-        self.assertEqual(
-            kexec_distro.alarm_wrong(["PROBE end", f"[ 9.1] {cleared}"]), []
-        )
-        self.assertTrue(kexec_distro.alarm_wrong(["PROBE end"]))
-        self.assertTrue(kexec_distro.alarm_wrong([cleared, "PROBE end"]))
-        self.assertTrue(kexec_distro.alarm_wrong([]))
+    def test_the_hook_must_say_on_the_screen_that_it_cleared_the_alarm(self) -> None:
+        cleared = kexec_distro.ALARM_CLEARED.encode()
+        shown = b"".join(bytes((c, 7)) for c in b"[ 9.1] " + cleared)
+        with tempfile.TemporaryDirectory() as tmp:
+            memory = Path(tmp, "memory")
+            memory.write_bytes(b"\0" * 99 + cleared + shown)
+            self.assertEqual(
+                kexec_distro.alarm_wrong(kexec_distro.screen_words(memory)), []
+            )
+            # The program's own text is no proof that it wrote it.
+            memory.write_bytes(b"\0" * 99 + cleared)
+            self.assertTrue(kexec_distro.alarm_wrong(kexec_distro.screen_words(memory)))
 
     def test_every_clone_wants_the_listener_running(self) -> None:
         decoy = {"hostkey": "k", "release": "6.12.0"}
@@ -174,8 +190,14 @@ class ProbeTest(unittest.TestCase):
         lid_spec = kexec_distro.DISTROS["kexec-clone-f44-plasma-lid"]
         self.assertEqual(lid_spec["desktop"], "fedora-44-kde")
         lid = kexec_distro.wants(lid_spec, decoy)
-        self.assertEqual(lid["lid-lock"], "yes")
-        self.assertNotIn("lid-lock", chord)
+        self.assertEqual(lid["powerdevil-lock"], "yes")
+        self.assertNotIn("powerdevil-lock", chord)
+        # A desktop's console takes no kernel line, so they go to one of their
+        # own, and the cell fails when they do not arrive there.
+        self.assertEqual(lid["kernel-console"], "yes")
+        self.assertNotIn("kernel-console", chord)
+        compile(kexec_distro.LID, "cell-lid", "exec")
+        self.assertIn('log.write(f"<5>{LINE}\\n")', kexec_distro.LID)
         self.assertNotIn(
             "ending-alarm",
             kexec_distro.wants(kexec_distro.DISTROS["kexec-clone-d13"], decoy),
@@ -185,47 +207,78 @@ class ProbeTest(unittest.TestCase):
         self.assertIn("touch /run/cell-lid-close", kexec_distro.PROBE)
 
     def test_an_ending_must_be_the_listeners_power_off(self) -> None:
-        cleared = kexec_distro.KEXEC_ALARM_CLEARED
-        good = [
-            "PROBE end",
-            "PROBE ready-ending",
-            f"[ 9.1] {cleared}",
-            "[ 9.2] reboot: Power down",
-        ]
-        self.assertEqual(kexec_distro.ending_wrong(good, 100.0, 104.0), [])
-        self.assertTrue(kexec_distro.ending_wrong(good, None, None))
-        self.assertTrue(kexec_distro.ending_wrong(["PROBE end"], 100.0, 104.0))
-        late = kexec_distro.ending_wrong(
-            good, 100.0, 100.0 + kexec_distro.ENDING_WITHIN + 1
-        )
+        lines = ["PROBE end", "PROBE ready-ending"]
+        cleared = {kexec_distro.KEXEC_ALARM_CLEARED}
+        wrong = kexec_distro.ending_wrong
+        self.assertEqual(wrong(lines, cleared, 100.0, 104.0), [])
+        self.assertTrue(wrong(lines, cleared, None, None))
+        self.assertTrue(wrong(["PROBE end"], cleared, 100.0, 104.0))
+        late = wrong(lines, cleared, 100.0, 101.0 + kexec_distro.ENDING_WITHIN)
         self.assertTrue(any("after the ending was ready" in w for w in late), late)
-        self.assertTrue(kexec_distro.ending_wrong(good, 100.0, None))
-        missed = [*good[:2], "PROBE ending-missed", *good[2:]]
-        self.assertTrue(
-            any(
-                "fallback" in w for w in kexec_distro.ending_wrong(missed, 100.0, 104.0)
-            )
-        )
-        orderly = [
-            *good[:2],
-            "[ 9.0] systemd-shutdown[1]: Syncing filesystems",
-            *good[2:],
-        ]
-        self.assertTrue(
-            any(
-                "orderly" in w for w in kexec_distro.ending_wrong(orderly, 100.0, 104.0)
-            )
-        )
-        uncleared = [good[0], good[1], good[3]]
-        self.assertTrue(
-            any(
-                "wake alarm" in w
-                for w in kexec_distro.ending_wrong(uncleared, 100.0, 104.0)
-            )
-        )
+        self.assertTrue(wrong(lines, cleared, 100.0, None))
+        missed = wrong([*lines, "PROBE ending-missed"], cleared, 100.0, 104.0)
+        self.assertTrue(any("fallback" in w for w in missed), missed)
+        orderly = wrong(lines, cleared | {kexec_distro.ORDERLY}, 100.0, 104.0)
+        self.assertTrue(any("orderly" in w for w in orderly), orderly)
         # The hook's own line is no proof of the listener's clear.
-        hook = [good[0], good[1], kexec_distro.ALARM_CLEARED, good[3]]
-        self.assertTrue(kexec_distro.ending_wrong(hook, 100.0, 104.0))
+        for screen in (set(), {kexec_distro.ALARM_CLEARED}):
+            uncleared = wrong(lines, screen, 100.0, 104.0)
+            self.assertTrue(any("wake alarm" in w for w in uncleared), uncleared)
+
+    def test_the_clocks_alarm_must_be_on_before_and_off_after(self) -> None:
+        wrong = kexec_distro.clock_wrong
+        self.assertEqual(wrong([True, False], True), [])
+        self.assertEqual(wrong([False], False), [])
+        for alarm, ending in (
+            ([True, True], True),
+            ([False, False], True),
+            ([False], True),
+            ([True], False),
+        ):
+            self.assertTrue(wrong(alarm, ending), (alarm, ending))
+
+    def test_the_clocks_alarm_is_bit_5_of_register_b(self) -> None:
+        class Monitor:
+            def __init__(self, said: str) -> None:
+                self.said = said
+                self.sent: list[object] = []
+
+            def call(self, command: str, **arguments: object) -> object:
+                self.sent.append(arguments["command-line"])
+                return self.said if str(self.sent[-1]).startswith("i ") else ""
+
+        for said, on in (("0x22", True), ("0x02", False)):
+            monitor = Monitor(f"portb[0x0071] = {said}\r\n")
+            self.assertEqual(kexec_distro.alarm_on(monitor), on)  # type: ignore[arg-type]
+            self.assertEqual(monitor.sent, ["o /b 0x70 0x0b", "i /b 0x71"])
+        with self.assertRaises(kexec_distro.CellFailed):
+            kexec_distro.alarm_on(Monitor("unknown command"))  # type: ignore[arg-type]
+
+    def test_the_checks_cell_takes_the_programs_from_the_archive(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            archive = Path(tmp, "nails-1.tar.gz")
+            with tarfile.open(archive, "w:gz") as tar:
+                for name in ("nails", "nails-init"):
+                    held = tarfile.TarInfo(f"nails-1/{name}")
+                    held.size = len(name)
+                    tar.addfile(held, io.BytesIO(name.encode()))
+            want = {"nails": b"nails", "nails-init": b"nails-init"}
+            self.assertEqual(kexec_distro.programs(archive), want)
+
+    def test_the_power_off_time_is_qemus_event(self) -> None:
+        ours, theirs = socket.socketpair()
+        with ours, theirs:
+            theirs.sendall(
+                b'{"timestamp": {"seconds": 7, "microseconds": 500000}, '
+                b'"event": "SHUTDOWN", "data": {"guest": true}}\n'
+                b'{"return": {"status": "shutdown"}}\n'
+            )
+            qmp = kexec_distro.Qmp.__new__(kexec_distro.Qmp)
+            qmp.off, qmp.lock = None, threading.Lock()
+            qmp.file = ours.makefile("rw", encoding="utf-8")
+            self.assertEqual(qmp.call("query-status"), {"status": "shutdown"})
+            self.assertEqual(qmp.off, 7.5)
+            qmp.file.close()
 
     def test_a_desktop_image_comes_in_its_parts_or_whole(self) -> None:
         parts = {
@@ -259,6 +312,10 @@ class ProbeTest(unittest.TestCase):
             good.replace("activate-ended=1\n", ""),
         ]:
             self.assertTrue(kexec_distro.refusal_wrong(text, "kernel-modules"), text)
+        both = "kernel-modules log-accounting"
+        self.assertEqual(
+            kexec_distro.refusal_wrong(good, both), ["no refusal (log-accounting)"]
+        )
 
     def test_the_ubuntu_cells(self) -> None:
         cells = kexec_distro.DISTROS
@@ -271,7 +328,9 @@ class ProbeTest(unittest.TestCase):
             upgrade["secure_boot"], "only lockdown boots the decoy's kernel"
         )
         self.assertIn("linux-generic-hwe-24.04", str(upgrade["upgrade"]))
-        self.assertEqual(cells["kexec-clone-u2604-load-kexec"]["refuse"], "load-kexec")
+        refuses = cells["kexec-clone-u2604-load-kexec"]
+        self.assertEqual(refuses["refuse"], "load-kexec log-accounting")
+        self.assertIn("install -y acct", str(refuses["setup"]))
         for name, spec in cells.items():
             self.assertLessEqual(set(spec), kexec_distro.SPEC_KEYS, name)
 
@@ -319,9 +378,22 @@ class QuietTest(unittest.TestCase):
             self.assertNotEqual(done.returncode, 0)
             self.assertEqual(
                 done.stdout,
-                "periodic unit not quiet: man-db.timer "
-                f"load={load} active={active}\n",
+                f"periodic unit not quiet: man-db.timer load={load} active={active}\n",
             )
+
+    def test_the_copy_of_an_accounts_local_directory_must_be_roots(self) -> None:
+        spec = kexec_distro.DISTROS["kexec-clone-d13-posture"]
+        self.assertEqual(spec["with"], "/usr/local")
+        want = {"local-owner": "root:root:755 root:root:755"}
+        for owner in ("op:op:775 op:op:775 ", "root:root:755 op:op:755 "):
+            found = kexec_distro.probe_results([*GOOD, f"PROBE local-owner={owner}"])
+            wrong = kexec_distro.verdict(found, want)
+            self.assertTrue(any(w.startswith("local-owner=") for w in wrong), wrong)
+
+    def test_the_variable_store_may_not_change(self) -> None:
+        self.assertEqual(kexec_distro.store_verdict(b"abc", b"abc"), [])
+        self.assertIn("1 bytes", kexec_distro.store_verdict(b"abc", b"abd")[0])
+        self.assertIn("2 bytes", kexec_distro.store_verdict(b"abc", b"a")[0])
 
 
 class WindowTest(unittest.TestCase):
@@ -409,6 +481,345 @@ class FedoraTest(unittest.TestCase):
             "Fedora-Cloud-Base-Generic-44-1.7.x86_64.qcow2",
         )
         self.assertIsNone(kexec_distro.newest("nothing", pattern))
+
+    def test_the_archive_unpacks_its_two_programs_onto_the_volume(self) -> None:
+        name = "nails-0.4.0-x86_64-unknown-linux-musl"
+        command = kexec_distro.unpack_command(f"{name}.tar.gz")
+        self.assertIn(f" {name}/nails {name}/nails-init;", command)
+        self.assertIn(" -C /mnt/data ", command)
+        for other in ("nails.tar.gz", f"{name}.zip", "nails-1;reboot.tar.gz"):
+            with self.assertRaises(kexec_distro.CellFailed):
+                kexec_distro.unpack_command(other)
+
+    def test_the_root_of_a_cloud_image_is_its_largest_partition(self) -> None:
+        table = """{"partitiontable": {"label": "gpt", "sectorsize": 512,
+            "partitions": [
+                {"node": "d1", "start": 262144, "size": 33292255},
+                {"node": "d14", "start": 2048, "size": 6144},
+                {"node": "d15", "start": 8192, "size": 253952}]}}"""
+        self.assertEqual(
+            kexec_distro.largest_partition(table), (262144 * 512, 33292255 * 512)
+        )
+
+    def test_an_images_run_writes_session_data_the_probe_reports(self) -> None:
+        self.assertNotIn("SESSIONDATA", kexec_distro.PROBE)
+        for word in kexec_distro.SESSION_DATA:
+            self.assertIn(word, kexec_distro.PROBE)
+
+
+class ReleaseGateTest(unittest.TestCase):
+    """release.yml attests nothing before every cell group passed."""
+
+    def test_the_tag_is_gated_on_the_flow_fence_and_clone_cells(self) -> None:
+        text = (
+            Path(__file__).resolve().parents[2] / ".github/workflows/release.yml"
+        ).read_text(encoding="utf-8")
+        attest = text.split("\n  attest:\n", 1)[1].split("runs-on:", 1)[0]
+        for job in ("e2e", "fence", "clone", "rebuild", "sbom"):
+            self.assertRegex(attest, rf"needs: \[.*\b{job}\b.*\]")
+        for group in ("fence", "clone"):
+            job = text.split(f"\n  {group}:\n", 1)[1].split("\n\n", 1)[0]
+            self.assertIn("uses: ./.github/workflows/kexec.yml", job)
+            self.assertIn(f"group: {group}\n", job)
+            self.assertIn("cells: all\n", job)
+            self.assertIn("cache: false", job)
+        clone = text.split("\n  clone:\n", 1)[1].split("\n\n", 1)[0]
+        self.assertIn("release-artifact: release-bundle", clone)
+
+
+class Commands(kexec_distro.VM):
+    """A machine that notes its commands and answers each with ``said``."""
+
+    def __init__(self, said: str = "") -> None:
+        self.ran: list[str] = []
+        self.said = said
+
+    def must(self, command: str, timeout: int = 900, stdin: str | None = None) -> str:
+        self.ran.append(command)
+        return self.said
+
+
+class KnownOpenTest(unittest.TestCase):
+    """A listed trace is printed; any other still fails the cell."""
+
+    def judge(self, cell: str, own: set[str]) -> tuple[list[str], str]:
+        times = kexec_distro.Times(Commands())
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            times.judge_session(cell, own | {"/both"}, {"/both"})
+        return times.wrong, out.getvalue()
+
+    def test_only_the_listed_paths_of_the_cell_pass(self) -> None:
+        issue = "/etc/issue"
+        wrong, said = self.judge("kexec-clone-f44", {issue})
+        self.assertEqual(wrong, [])
+        label = "KNOWN OPEN, blocks the release"
+        self.assertIn(f"{label}: kexec-clone-f44 {issue}\n", said)
+        wrong, said = self.judge("kexec-clone-f44", {issue, "/etc/other"})
+        self.assertEqual(len(wrong), 1)
+        self.assertIn("/etc/other", wrong[0])
+        self.assertNotIn(issue, wrong[0])
+        wrong, said = self.judge("kexec-clone-d13", {issue})
+        self.assertIn(issue, wrong[0])
+        self.assertNotIn(label, said)
+
+    def test_only_the_whole_session_uses_the_lists(self) -> None:
+        times = kexec_distro.Times(Commands())
+        with contextlib.redirect_stdout(io.StringIO()):
+            times.judge("init --clone", {"/etc/issue"}, set())
+        self.assertEqual(len(times.wrong), 1)
+        source = Path(kexec_distro.__file__).read_text(encoding="utf-8")
+        self.assertEqual(source.count("known_open"), 2)
+
+
+class CloneControlTest(unittest.TestCase):
+    def test_the_control_holds_a_device_event(self) -> None:
+        vm = Commands("1")
+        times = kexec_distro.Times(vm)
+        self.assertEqual(times.control(), {"1"})
+        event = [i for i, line in enumerate(vm.ran) if "udevadm trigger" in line]
+        self.assertEqual(len(event), 1, vm.ran)
+        self.assertIn("awk", vm.ran[event[0] + 1], "listed right after it")
+        self.assertIn("nsenter", vm.ran[event[0]], "without access times")
+
+    def test_the_entrys_device_events_are_told_with_its_steps(self) -> None:
+        vm = Commands()
+        marker = f"KERNEL[9.1] change {kexec_distro.MARKER} (mem)"
+        step = "[   12.1] EXT4-fs (dm-0): unmounting filesystem x."
+        event = "KERNEL[12.2] remove /devices/virtual/block/dm-0 (block)"
+        for lines, told, blind in (
+            (["KERNEL[1.0] old", marker, step, "other", event], [step, event], False),
+            (["KERNEL[1.0] old", step], [step], True),
+        ):
+            vm.lines = lines
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                kexec_distro.Times(vm).log_shown("the entry", 1)
+            for line in told:
+                self.assertIn(line, out.getvalue())
+            self.assertNotIn("old", out.getvalue())
+            self.assertNotIn("other", out.getvalue())
+            self.assertEqual("the list is blind" in out.getvalue(), blind)
+
+    def test_the_clones_device_events_are_told(self) -> None:
+        banner = "monitor will print\n\n"
+        marker = f"KERNEL[1.1] change {kexec_distro.MARKER} (mem)\nSEQNUM=1\n\n"
+        event = "KERNEL[1.5] change /devices/x (block)\nSEQNUM=2\nSYNTH_UUID=0\n\n"
+        for listed, told in (
+            (marker + event, "['KERNEL[1.5] change /devices/x (block) SYNTH_UUID=0']"),
+            (marker, "[]"),
+            (event, "the list is blind"),
+            ("", "the list is blind"),
+        ):
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                kexec_distro.Times(Commands(banner + listed)).tell_devices()
+            self.assertTrue(out.getvalue().strip().endswith(told), out.getvalue())
+
+
+class BtrfsTimesTest(unittest.TestCase):
+    def test_a_stamp_since_counts_on_a_file_that_was_there(self) -> None:
+        listing = "\0".join(
+            [
+                "200.5 10.1 ./root/etc/x y",
+                "200.5 199.0 ./root/etc/new",
+                "50.0 10.0 ./root/etc/old",
+                "120.0 10.0 ./root",
+                "120.0 10.0 ./home/op/.bashrc",
+                "",
+            ]
+        )
+        found = kexec_distro.stamped_since(listing, 100)
+        self.assertEqual(found, {"/etc/x y", "/", "/home/op/.bashrc"})
+
+    def test_a_time_reads_in_every_form_find_prints(self) -> None:
+        for stamp, whole in (
+            ("1798136415.5408904740", 1798136415),
+            ("1798136415", 1798136415),
+            ("0", 0),
+            ("-1.-000000010", -1),
+            ("-", None),
+            ("", None),
+        ):
+            self.assertEqual(kexec_distro.seconds(stamp), whole, stamp)
+        for stamp in ("x", "1.", "1.2.3", "--1.0", "nan"):
+            with self.assertRaises(ValueError):
+                kexec_distro.seconds(stamp)
+
+    def test_an_unknown_making_counts_as_old(self) -> None:
+        for made in ("", "-", "-1.-000000010"):
+            listing = f"200.5 {made} ./root/etc/x\0" + f"50.0 {made} ./root/etc/y\0"
+            found = kexec_distro.stamped_since(listing, 100)
+            self.assertEqual(found, {"/etc/x"}, made)
+
+    def test_an_access_time_before_1970_is_no_stamp(self) -> None:
+        listing = "-1.-000000010 10.0 ./root/etc/x\0"
+        self.assertEqual(kexec_distro.stamped_since(listing, 100), set())
+
+    def test_an_entry_that_does_not_read_fails_with_its_path(self) -> None:
+        for entry in ("- 10.0 ./root/etc/x", "1.0 x ./root/etc/x", "1.0 ./root/etc/x"):
+            with self.assertRaisesRegex(kexec_distro.CellFailed, "/root/etc/x"):
+                kexec_distro.stamped_since(f"{entry}\0", 100)
+
+
+class AccessTimesTest(unittest.TestCase):
+    def ask(self, cell: str, images: Path | None) -> tuple[bool, str]:
+        """Whether ``cell`` compares access times, and what it printed."""
+        out = io.StringIO()
+        with (
+            mock.patch.object(kexec_distro, "Times") as times,
+            contextlib.redirect_stdout(out),
+        ):
+            vm = mock.Mock(spec=kexec_distro.VM)
+            got = kexec_distro.access_times(vm, kexec_distro.DISTROS[cell], images)
+        self.assertEqual(vm.mock_calls, [], "nothing runs on the decoy")
+        self.assertEqual(got is not None, times.called)
+        return got is not None, out.getvalue()
+
+    def test_a_run_for_the_oracle_compares_none_and_says_so(self) -> None:
+        marked = [
+            name for name, spec in kexec_distro.DISTROS.items() if "atimes" in spec
+        ]
+        self.assertIn("kexec-clone-d13", marked)
+        self.assertIn("kexec-clone-f44", marked)
+        for cell in marked:
+            self.assertEqual(self.ask(cell, None), (True, ""), cell)
+            compared, said = self.ask(cell, Path("images"))
+            self.assertFalse(compared, cell)
+            self.assertIn("NOT compared", said, cell)
+            self.assertIn("oracle", said, cell)
+
+    def test_the_cell_asks_here_and_nowhere_else(self) -> None:
+        source = Path(kexec_distro.__file__).read_text()
+        self.assertEqual(source.count("aged = "), 1)
+        self.assertIn("aged = access_times(vm, spec, images)\n", source)
+
+
+class LoginLogsTest(unittest.TestCase):
+    def rewrite(self, kind: str, names: tuple[str, ...]) -> tuple[str, bool]:
+        """Run the cell's own line on login logs of a file system ``kind``:
+        what ``chattr`` was asked, and whether every log kept its bytes and
+        its inode."""
+        with tempfile.TemporaryDirectory() as tmp:
+            top = Path(tmp)
+            for name in ("bin", "log", "run"):
+                (top / name).mkdir()
+            for name, body in (
+                ("findmnt", f"echo {kind}"),
+                ("chattr", f'echo "$@" >> {top}/asked'),
+                ("sync", ":"),
+            ):
+                shim = top / "bin" / name
+                shim.write_text(f"#!/bin/sh\n{body}\n")
+                shim.chmod(0o755)
+            logs = {top / "log" / name: os.urandom(9216) for name in names}
+            for file, data in logs.items():
+                file.write_bytes(data)
+            inodes = [file.stat().st_ino for file in logs]
+            line = kexec_distro.PLAIN_LOGINS
+            line = line.replace("/var/log/", f"{top}/log/")
+            line = line.replace("-p /run", f"-p {top}/run")
+            env = {**os.environ, "PATH": f"{top}/bin:{os.environ['PATH']}"}
+            subprocess.run(["sh", "-c", line], check=True, env=env)
+            self.assertEqual(list((top / "run").iterdir()), [], "nothing left over")
+            kept = all(file.read_bytes() == data for file, data in logs.items())
+            same = inodes == [file.stat().st_ino for file in logs]
+            asked = top / "asked"
+            told = asked.read_text() if asked.exists() else ""
+            return told.replace(f"{top}/log/", ""), kept and same
+
+    def test_btrfs_logs_are_written_again_uncompressed(self) -> None:
+        self.assertEqual(
+            self.rewrite("btrfs", ("wtmp", "btmp")), ("+m wtmp\n+m btmp\n", True)
+        )
+        self.assertEqual(self.rewrite("btrfs", ("wtmp",)), ("+m wtmp\n", True))
+
+    def test_other_file_systems_are_left_alone(self) -> None:
+        self.assertEqual(self.rewrite("ext4", ("wtmp", "btmp")), ("", True))
+
+    def test_they_are_rewritten_before_the_first_image(self) -> None:
+        source = Path(kexec_distro.__file__).read_text()
+        body = source.split("\ndef take_images(", 1)[1]
+        self.assertLess(body.index("PLAIN_LOGINS"), body.index("keep_image("))
+
+    RECORDS = b"".join(
+        struct.pack("<h2xi32s4s32s256shh48x", *fields)
+        for fields in (
+            (8, 1111, b"tty1", b"tty1", b"", b"", 2, 15),
+            (6, 9, b"ttyS0", b"tyS0", b"LOGIN", b"", 0, 0),
+        )
+    )
+
+    def test_the_records_read_in_their_order(self) -> None:
+        self.assertEqual(
+            kexec_distro.login_records(self.RECORDS + b"torn"),
+            [
+                "DEAD_PROCESS tty1 - pid=1111 exit=2/15",
+                "LOGIN_PROCESS ttyS0 LOGIN pid=9 exit=0/0",
+                "4 bytes that are no whole record",
+            ],
+        )
+
+    def show(self, out: bytes, code: int = 0) -> str:
+        said = io.StringIO()
+        done = subprocess.CompletedProcess([], code, out, b"no such loop")
+        with (
+            mock.patch.object(subprocess, "run", return_value=done),
+            contextlib.redirect_stdout(said),
+        ):
+            kexec_distro.show_logins(Path("after.raw"))
+        return said.getvalue()
+
+    def test_a_plain_log_is_printed_and_any_other_fails(self) -> None:
+        said = self.show(b"plain\n" + self.RECORDS)
+        self.assertIn("after.raw, stored plain, 768 bytes", said)
+        self.assertIn("DEAD_PROCESS tty1", said)
+        self.assertIn("no wtmp", self.show(b""))
+        with self.assertRaisesRegex(kexec_distro.CellFailed, "stored compressed"):
+            self.show(b"compressed\n" + self.RECORDS)
+        with self.assertRaisesRegex(kexec_distro.CellFailed, "no such loop"):
+            self.show(b"", 1)
+
+
+class Mirror(kexec_distro.VM):
+    """A machine whose package setup fails a number of times."""
+
+    def __init__(self, failures: int) -> None:
+        self.failures = failures
+        self.ran: list[str] = []
+
+    def must(self, command: str, timeout: int = 900, stdin: str | None = None) -> str:
+        self.ran.append(command)
+        if self.failures:
+            self.failures -= 1
+            raise kexec_distro.CellFailed("`install` ended with 1")
+        return ""
+
+    def ssh(
+        self, command: str, timeout: int = 900, stdin: str | None = None
+    ) -> subprocess.CompletedProcess[str]:
+        self.ran.append(command)
+        return subprocess.CompletedProcess([], 0, "", "")
+
+
+class SetupPackagesTest(unittest.TestCase):
+    def test_a_failed_try_cleans_waits_and_is_taken_again(self) -> None:
+        vm = Mirror(2)
+        waits: list[float] = []
+        kexec_distro.setup_packages(vm, "install", "clean", waits.append)
+        self.assertEqual(vm.ran, ["install", "clean", "install", "clean", "install"])
+        self.assertEqual(waits, [30, 90])
+
+    def test_a_good_first_try_runs_once(self) -> None:
+        vm = Mirror(0)
+        waits: list[float] = []
+        kexec_distro.setup_packages(vm, "install", "clean", waits.append)
+        self.assertEqual((vm.ran, waits), (["install"], []))
+
+    def test_three_failed_tries_name_the_mirror(self) -> None:
+        vm = Mirror(3)
+        waits: list[float] = []
+        with self.assertRaisesRegex(kexec_distro.CellFailed, "^setup failed: mirror"):
+            kexec_distro.setup_packages(vm, "install", "clean", waits.append)
+        self.assertEqual(vm.ran.count("install"), 3)
+        self.assertEqual(waits, [30, 90])
 
 
 if __name__ == "__main__":

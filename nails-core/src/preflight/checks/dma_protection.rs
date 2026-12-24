@@ -107,7 +107,7 @@ fn firmware_advice() -> String {
          stops it setting the TCG Memory Overwrite Request (MOR) bit. No IOMMU makes a machine left \
          powered on and unlocked safe against seizure, because a DMA peripheral reads RAM straight \
          off the bus without the CPU; power off (`{}`) before the machine leaves your control.",
-        crate::next_step::sudo_line(crate::next_step::NextStep::EmergencyPoweroff)
+        crate::next_step::sudo_line(crate::next_step::NextStep::Emergency)
     )
 }
 

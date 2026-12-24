@@ -478,9 +478,9 @@ mod tests {
         assert_eq!(
             outcome.stderr,
             format!(
-                "error: config file not found: {} (run `{}` or pass --config)\n",
+                "error: config file not found: {} (`{}` prints one to start from, or pass --config)\n",
                 missing.display(),
-                nails_core::next_step::sudo_line(nails_core::next_step::NextStep::Init)
+                nails_core::next_step::sudo_line(nails_core::next_step::NextStep::ConfigExample)
             )
         );
     }

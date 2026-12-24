@@ -76,10 +76,6 @@ fn both_units_of_a_kexec_restart_must_be_loaded() {
         let facts = Facts { kexec_units: Some(text.into()), ..clean() };
         assert_eq!(ids(&facts).is_empty(), passes, "{text:?}");
     }
-    assert_eq!(
-        KEXEC_UNITS,
-        ["show", "--property=LoadState", "--value", "kexec.target", "systemd-kexec.service"]
-    );
     let namespaced = Facts { pid_ns: String::new(), ..clean() };
     assert_eq!(ids(&namespaced), ["pid-namespace"], "an unread link refuses");
     let spaced = Facts { pid_ns: format!("{FIRST_PID_NS}\n"), ..clean() };
@@ -87,20 +83,71 @@ fn both_units_of_a_kexec_restart_must_be_loaded() {
     assert_eq!(FIRST_PID_NS, "pid:[4026531836]", "the kernel's PROC_PID_INIT_INO");
 }
 
-/// What `systemctl` answers for the two units, by a fake that notes its
-/// arguments; none when it is not there or fails.
+/// A fake `systemctl` that notes its arguments in `dir/calls` and answers
+/// `held` for the units systemd holds and `files` for the unit files.
+fn units(dir: &Path, held: &str, files: &str) -> PathBuf {
+    let calls = dir.join("calls");
+    let body = format!(
+        "echo \"$*\" >> '{}'\ncase \"$1\" in\nlist-units) printf '{held}' ;;\n\
+         --root=/) printf '{files}' ;;\n*) exit 2 ;;\nesac",
+        calls.display()
+    );
+    tool(dir, "systemctl", &body)
+}
+
+/// The two units of a kexec restart: what systemd holds of them and their
+/// files must both do, and systemd is asked for nothing it has to read.
 #[test]
-fn the_load_states_are_asked_of_systemd() {
+fn the_load_states_come_from_memory_and_the_unit_files() {
     let dir = tempfile::tempdir().expect("a directory");
-    let calls = dir.path().join("calls");
-    let body = format!("echo \"$*\" >> '{}'\nprintf 'loaded\\n\\nmasked\\n'", calls.display());
-    let systemctl = tool(dir.path(), "systemctl", &body);
-    assert_eq!(kexec_units(Some(&systemctl)).as_deref(), Some("loaded\n\nmasked\n"));
-    let asked = std::fs::read_to_string(&calls).expect("the calls");
-    assert_eq!(asked, "show --property=LoadState --value kexec.target systemd-kexec.service\n");
+    let files = "kexec.target disabled enabled\\nsystemd-kexec.service static -\\n";
+    let states = |held: &str, files: &str| kexec_units(Some(&units(dir.path(), held, files)));
+    let idle = "a.service loaded active running A\\n";
+    assert_eq!(states(idle, files).as_deref(), Some("loaded\nloaded\n"), "neither held");
+    let asked = std::fs::read_to_string(dir.path().join("calls")).expect("the calls");
+    assert!(asked.starts_with("list-units --all --plain --no-legend --no-pager --full\n"));
+    assert!(asked.lines().skip(1).all(|call| call.starts_with("--root=/ list-unit-files ")));
+    let held = "kexec.target masked inactive dead\\n";
+    assert_eq!(states(held, files).as_deref(), Some("masked\nloaded\n"), "masked in memory");
+    let held = "kexec.target loaded inactive dead\\n";
+    let masked = "kexec.target masked enabled\\nsystemd-kexec.service bad -\\n";
+    assert_eq!(states(held, masked).as_deref(), Some("masked\nbad\n"), "masked since");
+    let one = "systemd-kexec.service static -\\n";
+    assert_eq!(states(idle, one).as_deref(), Some("not-found\nloaded\n"));
+    assert_eq!(states(idle, ""), None, "a list without either is no answer");
     let failing = tool(dir.path(), "failing", "exit 1");
     assert_eq!(kexec_units(Some(&failing)), None, "a systemctl that failed");
     assert_eq!(kexec_units(None), None, "no systemctl");
+}
+
+#[test]
+fn a_unit_file_has_its_state_or_none() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let known = "kexec.target static -\\n";
+    let state = |files: &str| file_state(&units(dir.path(), "", files), "x.service");
+    assert_eq!(state(&format!("{known}x.service enabled disabled\\n")).as_deref(), Some("enabled"));
+    assert_eq!(state(known).as_deref(), Some(""), "no such unit");
+    assert_eq!(state("x.service disabled -\\n"), None, "not a whole answer");
+}
+
+#[test]
+fn a_unit_is_active_unless_systemd_says_otherwise() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let is = |held: &str| active(&units(dir.path(), held, ""), "x.service");
+    let line = |state: &str| format!("a.mount loaded active x A\\nx.service loaded {state} y X\\n");
+    for (state, runs) in [
+        ("active", true),
+        ("reloading", true),
+        ("activating", true),
+        ("deactivating", true),
+        ("inactive", false),
+        ("failed", false),
+    ] {
+        assert_eq!(is(&line(state)), runs, "{state}");
+    }
+    assert!(!is("a.mount loaded active x A\\n"), "a unit systemd does not hold");
+    assert!(is(""), "an empty list is no answer");
+    assert!(active(&tool(dir.path(), "failing", "exit 1"), "x.service"));
 }
 
 #[test]
@@ -223,7 +270,11 @@ fn the_kexec_watchdog_refuses_unless_the_last_setting_is_off() {
         system_conf: texts.iter().map(|t| t.to_string()).collect(),
         ..clean()
     };
-    assert_eq!(ids(&conf(&["[Manager]\nKExecWatchdogSec=10min\n"])), ["watchdog"]);
+    for line in ["KExecWatchdogSec=10min", "  KExecWatchdogSec = 10min", "KExecWatchdogSec\t=10min"]
+    {
+        assert_eq!(ids(&conf(&[&format!("[Manager]\n{line}\n")])), ["watchdog"], "{line:?}");
+    }
+    assert_eq!(ids(&conf(&["KExecWatchdogSec = off\n"])), Vec::<&str>::new());
     assert_eq!(
         ids(&conf(&["KExecWatchdogSec=10min\n", "KExecWatchdogSec=off\n"])),
         Vec::<&str>::new()
@@ -249,8 +300,10 @@ fn load_kexec_refuses_only_when_true() {
 
 #[test]
 fn the_registry_runs_the_kept_checks_in_their_pinned_order() {
-    let registry = registry(Path::new("/mnt/volume"), true, None);
-    assert_eq!(registry.names(), KEPT);
+    let root = Path::new("/mnt/volume");
+    assert_eq!(registry(root, true, None).names(), KEPT);
+    let others: Vec<&str> = KEPT.into_iter().filter(|name| *name != ON_A_LAYER).collect();
+    assert_eq!(registry(root, false, None).names(), others);
     assert!(!KEPT.contains(&BEFORE_COPY));
     assert!(!KEPT.contains(&"pending-offline-update"));
 }
@@ -276,7 +329,7 @@ fn a_warning_and_a_refusal_are_shown_and_a_pass_is_not() {
     assert!(output.status.success(), "{output:?}");
     let said = String::from_utf8_lossy(&output.stderr);
     assert!(said.contains("tools: warning: two tools are old\n"), "{said}");
-    assert!(said.contains("swap: refused: on a disk\nturn it off\n"), "{said}");
+    assert!(said.contains("swap: refused: on a disk\n  fix: turn it off\n"), "{said}");
     assert!(!said.contains("fine"), "{said}");
 }
 
@@ -311,14 +364,6 @@ fn a_program_that_blocks_a_shutdown_fails_the_check() {
     assert!(blocked.message().contains("apt"), "{}", blocked.message());
     let unanswered = PreFlightCheck::<RealFilesystem>::run(&Blockers(None), &RealFilesystem);
     assert!(unanswered.expect("the check ran").is_fail(), "no busctl");
-}
-
-#[test]
-fn a_unit_is_active_unless_systemctl_says_it_is_not() {
-    let dir = tempfile::tempdir().expect("a directory");
-    let systemctl = tool(dir.path(), "systemctl", "[ \"$3\" = running.service ]");
-    assert!(active(&systemctl, "running.service"));
-    assert!(!active(&systemctl, "stopped.service"));
 }
 
 fn dog(state: Option<&str>) -> Watchdog {
@@ -381,115 +426,74 @@ fn a_disk_swap_refuses_and_none_or_zram_passes() {
     assert!(swap_on(&fs).is_ok(), "zram without a disk");
 }
 
-#[test]
-fn the_report_says_the_kept_checks_texts_in_plain_words() {
-    assert_eq!(
-        plain("hidden-volume: refused: Hidden volume at /mnt/data is not writable."),
-        "volume: refused: volume at /mnt/data is not writable."
+/// A system on `nvme0n1p3` whose dm-crypt mapping `data`, on the partition
+/// `sdb1` of the type `kind`, is mounted at `/mnt/data`, with this fstab.
+fn system_with_a_crypt_mount(fstab: &str, kind: &str) -> nails_core::MockFilesystem {
+    let fs = nails_core::MockFilesystem::new();
+    fs.mock_set_mount_table(
+        "20 1 259:3 / / rw - ext4 /dev/nvme0n1p3 rw\n\
+         30 20 253:0 / /mnt/data rw - ext4 /dev/mapper/data rw\n",
     );
-    assert_eq!(
-        plain(
-            "the running binary /a is not under the hidden volume root /b; a copy on the decoy disk"
-        ),
-        "the running binary /a is not under the volume /b; a copy on the system disk"
-    );
-    assert_eq!(plain("NAILS cannot tell"), "this program cannot tell");
-    assert_eq!(
-        plain("decoy-persistence: warning: the decoy's journal"),
-        "system-persistence: warning: the system's journal"
-    );
-    // A word the table does not replace hides the text, not the check.
-    assert_eq!(plain("swap: refused: the other system"), "swap: details not shown");
-    assert_eq!(plain("hidden thing: refused"), "check: details not shown");
+    fs.mock_set_path_exists("/mnt/data", true);
+    fs.mock_set_path_exists("/sys/class/block", true);
+    let devices = [
+        ("nvme0n1", "/sys/devices/nvme/nvme0n1", "259:0", None),
+        ("nvme0n1p3", "/sys/devices/nvme/nvme0n1/nvme0n1p3", "259:3", None),
+        ("sdb", "/sys/devices/usb/sdb", "8:16", None),
+        ("sdb1", "/sys/devices/usb/sdb/sdb1", "8:17", None),
+        ("dm-0", "/sys/devices/virtual/block/dm-0", "253:0", Some("sdb1")),
+    ];
+    let mut class = Vec::new();
+    for (name, dir, dev, below) in devices {
+        let write = |file: &str, text: &str| {
+            fs.mock_set_file_content(&format!("{dir}/{file}"), &format!("{text}\n"));
+        };
+        write("dev", dev);
+        let partition = name == "sdb1" || name == "nvme0n1p3";
+        let more =
+            if partition { format!("\nPARTN=1\nID_PART_ENTRY_TYPE={kind}") } else { String::new() };
+        write("uevent", &format!("DEVNAME={name}{more}"));
+        if partition {
+            write("partition", "1");
+        }
+        let slaves = Path::new(dir).join("slaves");
+        let mut held = Vec::new();
+        if let Some(below) = below {
+            write("dm/name", "data");
+            write("dm/uuid", "CRYPT-LUKS2-00-data");
+            let link = slaves.join(below);
+            fs.create_symlink(Path::new("/sys/devices/usb/sdb/sdb1"), &link).expect("a link");
+            held.push(link);
+            fs.create_symlink(Path::new("/dev/dm-0"), Path::new("/dev/mapper/data"))
+                .expect("a link");
+        }
+        fs.mock_set_directory_contents(&slaves, held);
+        let entry = PathBuf::from(format!("/sys/class/block/{name}"));
+        fs.create_symlink(Path::new(dir), &entry).expect("a link");
+        class.push(entry);
+    }
+    fs.mock_set_directory_contents(Path::new("/sys/class/block"), class);
+    fs.mock_set_file_content("/etc/fstab", fstab);
+    fs
 }
 
 #[test]
-fn a_refused_kept_check_is_named_in_plain_words() {
+fn a_file_system_this_system_mounts_by_its_fstab_is_not_set_up_as_a_volume() {
+    let root = "/dev/nvme0n1p3 / ext4 defaults 0 1\n";
+    let linux = "0fc63daf-8483-4772-8e79-3d69d8477de4";
+    let free = system_with_a_crypt_mount(root, linux);
+    assert!(not_this_systems(&free, Path::new("/mnt/data")).is_ok(), "a volume of its own");
+    let line = format!("{root}/dev/mapper/data /home ext4 defaults 0 2\n");
+    let own = system_with_a_crypt_mount(&line, linux);
+    let refusal = not_this_systems(&own, Path::new("/mnt/data")).expect_err("its own");
+    assert_eq!(refusal.id, "kept-check");
+    assert!(refusal.text.contains("backend-entries"), "{}", refusal.text);
+}
+
+#[test]
+fn a_refused_kept_check_is_named_by_its_documented_identifier() {
     let failed = CheckResult::fail("the hidden volume is not writable");
     let refusal = report(&[("hidden-volume".to_string(), failed)]).unwrap_err();
     assert_eq!(refusal.id, "kept-check");
-    assert_eq!(refusal.text, "refused by volume");
-}
-
-/// The string literals of `text`, read across a line's continuation, with
-/// line comments skipped.
-fn literals(text: &str) -> Vec<String> {
-    let (mut found, mut chars) = (Vec::new(), text.chars().peekable());
-    while let Some(c) = chars.next() {
-        match c {
-            '/' if chars.peek() == Some(&'/') => {
-                chars.by_ref().find(|c| *c == '\n');
-            }
-            '\'' => {
-                // A character literal such as '"', or a lifetime.
-                let ahead: String = chars.clone().take(3).collect();
-                if ahead.starts_with("\"'") {
-                    chars.nth(1);
-                } else if ahead.starts_with("\\\"'") || ahead.starts_with("\\''") {
-                    chars.nth(2);
-                }
-            }
-            '"' => {
-                let mut literal = String::new();
-                while let Some(c) = chars.next() {
-                    match c {
-                        '"' => break,
-                        '\\' => match chars.next() {
-                            Some('\n') => while chars.next_if(|c| c.is_whitespace()).is_some() {},
-                            Some(c) => literal.push(c),
-                            None => {}
-                        },
-                        c => literal.push(c),
-                    }
-                }
-                found.push(literal);
-            }
-            _ => {}
-        }
-    }
-    found
-}
-
-/// Every text of the kept checks' sources in nails-core reads in plain
-/// words after [`plain`]: the table covers them all, so none is withheld.
-#[test]
-fn the_plain_words_cover_every_kept_check_text() {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../nails-core/src/preflight/checks");
-    let mut files = Vec::new();
-    for sub in ["", "backend_detect", "decoy_posture"] {
-        for entry in std::fs::read_dir(dir.join(sub)).expect("the checks' sources") {
-            let path = entry.expect("an entry").path();
-            let name = path.file_name().and_then(|n| n.to_str()).unwrap_or_default().to_string();
-            if path.extension().is_some_and(|e| e == "rs") && !name.contains("test") {
-                files.push(path);
-            }
-        }
-    }
-    let kept = [
-        "backend_detect",
-        "decoy_posture",
-        "binary_location.rs",
-        "hidden_volume.rs",
-        "incremental_history_flush.rs",
-        "locate_database.rs",
-        "upgrade_run.rs",
-    ];
-    files.retain(|path| kept.iter().any(|k| path.to_string_lossy().contains(k)));
-    assert!(files.len() >= 10, "{files:?}");
-    let mut withheld = Vec::new();
-    for path in files {
-        let text = std::fs::read_to_string(&path).expect("a source file");
-        // A module's file name is no text.
-        for literal in literals(&text).into_iter().filter(|l| !l.ends_with(".rs")) {
-            if plain(&literal).ends_with("details not shown") {
-                withheld.push(format!("{}: {literal:?}", path.display()));
-            }
-        }
-    }
-    assert!(withheld.is_empty(), "{withheld:#?}");
-}
-
-#[test]
-fn a_table_word_with_capitals_matches_in_any_case() {
-    assert_eq!(plain("x. A DATABASE WRITTEN WHILE y"), "x. A database made while y");
+    assert_eq!(refusal.text, "refused by hidden-volume");
 }

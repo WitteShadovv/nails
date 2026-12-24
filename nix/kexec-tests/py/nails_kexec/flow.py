@@ -14,7 +14,7 @@ decoy's boot and the test's setup) is never judged:
    is the control's.
 2. The entry: the test script unlocks and mounts the volume, writes the
    volume's settings file, cuts the window and runs the volume's own
-   ``nails-kexec activate`` in a scope of its own (``systemd-run --scope``),
+   ``nails activate`` in a scope of its own (``systemd-run --scope``),
    confirmed with ``yes``. At the hold the window
    is cut again (``strict``) and the shutdown released: the kexec, nails-init
    and the hidden system, which takes a liveness write and a canary, then a
@@ -41,12 +41,13 @@ Before the entry, in its first boot, every flow cell with an entry runs
 in a service (:func:`_unscoped`), with no IOMMU in sight
 (:func:`_no_iommu`), and with signals at its question (:func:`_signalled`).
 
-The power-off cell (``off``, :func:`run_off`) runs two boots with no
+The power-off cell (``off``, :func:`run_off`) runs a boot per row with no
 control, no hold, no hidden system and no cold boot, each ending in the
 decoy's own power-off: ``activate`` killed right after its final load, which
 the guard must power off for (:func:`_killed_after_load`), and logind's
 refusal of the restart, which ``activate`` must power off for itself, before
-it writes a word (:func:`_refused_after_load`).
+it writes a word (:func:`_refused_after_load`). One row of it alone enters a
+session: :func:`_session_times` compares the decoy's access times after it.
 
 The expiry cell (``expiry``, :func:`run_expiry`, :mod:`expiry`) runs two
 boots in which ``activate`` and its guard are killed together right after
@@ -84,18 +85,31 @@ from typing import Any
 
 from nails_e2e import blockwrites
 
-from . import bitmaps, expiry, handover, nvme, session, standby, usbguard, verdict
+from . import (
+    atimes,
+    bitmaps,
+    expiry,
+    handover,
+    known_open,
+    nvme,
+    screen,
+    session,
+    standby,
+    usbguard,
+    verdict,
+)
 from .layout import load as load_layout
 
 #: The hold the decoy's systemd-shutdown prints for a kexec, and the answer.
 HOLD = "kexec-flow hold"
 RELEASE = "kexec-flow-release"
+RELEASED = "kexec-flow released"
 #: The test volume's passphrase (disks.nix).
 PASSPHRASE = "kexec-harness-test"
 #: Where the decoy mounts the volume.
 MNT = "/mnt/volume"
-#: The volume's own nails-kexec, as the entry runs it.
-ACTIVATE = f"{MNT}/usr/local/sbin/nails-kexec activate"
+#: The volume's own program, as the entry runs it.
+ACTIVATE = f"{MNT}/usr/local/sbin/nails activate"
 #: The volume's settings file the harness writes, as a shell word.
 SETTINGS = "'# written by the harness\\n'"
 #: The same for a LUKS volume, which keeps its header on the disk:
@@ -189,6 +203,11 @@ GUARD_OFF = 50
 #: The reboot load limit the limit row sets: the kernel lets it only go
 #: down, and any value but -1 must refuse the entry.
 LOAD_LIMIT = 2
+#: What ``activate`` says of the decoy's serial console, and what the serial
+#: line may not show once the shutdown is released: the start of a kernel
+#: whose console it is, and a word of nails-init's.
+SERIAL_DROPPED = "console=ttyS0 (a serial line, which another machine can record)"
+ON_SERIAL = re.compile(r"Linux version|nails-init")
 #: What the console shows of the decoy kernel's panic, and the seconds the
 #: crash rows wait for it, and then for QEMU to pause at the panic's restart.
 PANIC_LINE = "Kernel panic - not syncing"
@@ -803,6 +822,8 @@ def _declined(machine: Any) -> list[str]:
     loaded = machine.succeed("cat /sys/kernel/kexec_loaded").strip()
     if loaded != "0":
         failures.append(f"the declined entry left kexec_loaded at {loaded}")
+    if SERIAL_DROPPED not in out:
+        failures.append(f"the declined entry did not say {SERIAL_DROPPED!r}")
     muted = machine.succeed(
         "cat /sys/module/pstore/parameters/kmsg_bytes 2>/dev/null || echo none"
     ).strip()
@@ -1198,6 +1219,9 @@ def run(
         after = nvme.count(trace.read_text(errors="replace").splitlines())
         log(f"{said} the entry's NVMe drive after the notification: {after}")
         failures += nvme.judge(after)
+    after = machine.get_console_log().rpartition(RELEASED)[2]
+    if shown := ON_SERIAL.search(after):
+        failures.append(f"the session's start reached the serial line: {shown[0]!r}")
     items = _items(inputs, boot, reads, work)
     log(f"{said} the entry's decoy-down items: {sorted(items)}")
     failures += _guard_time(boot, log, said)
@@ -1240,10 +1264,12 @@ def run_off(
         ("limit", _load_limit),
         ("loaded", _left_loaded),
         ("tainted", _tainted),
+        ("atimes", _access_times),
     )
     failures: list[str] = []
     for name, row in rows:
         failures += _off_row(create_machine, inputs, layout, work, log, name, row)
+    failures += _session_times(create_machine, inputs, layout, work, log)
     for name, muted in (("crash-control", False), ("crash-muted", True)):
         failures += _crash_row(create_machine, inputs, layout, work, log, name, muted)
     for failure in failures:
@@ -1446,7 +1472,6 @@ def _expiry_row(
             f"mkdir -p {MNT}/etc/nails",
             f"printf {_settings(inputs.stack)} > {MNT}/etc/nails/kexec.conf",
             f"printf '%s\\n' {shlex.quote(tokens[0])} > {MNT}/kexec-flow-canary",
-            *expiry.SERIAL_CONSOLE,
             "sync",
         )
         _detached(machine, "kexec-flow-expiry", expiry.watch(expired))
@@ -1456,13 +1481,12 @@ def _expiry_row(
         )
         machine.wait_for_console_text(expiry.ALIVE_LINE.pattern, timeout=HOLD_WAIT)
         _at_hold(boot, verdict.STRICT_PHASE)
-        released = len(machine.get_console_log())
         if expired:
             boot.window.wait_for_power_off(boot.qmp, timeout=expiry.POWER_OFF)
-            stop = expiry.stop_of(machine.get_console_log()[released:])
-            if stop != expiry.STALE:
+            stops = set(screen.read(boot.qmp, work, expiry.STOP))
+            if stops != {expiry.STALE}:
                 failures.append(
-                    f"the {name} row: nails-init stopped with {stop or 'no stop'}, "
+                    f"the {name} row: nails-init's stops are {sorted(stops)}, "
                     f"not stop {expiry.STALE}"
                 )
         else:
@@ -1522,6 +1546,31 @@ def _load_limit(machine: Any, boot: Boot) -> list[str]:
         failures.append(f"the limited entry left kexec_loaded at {loaded}")
     if machine.execute(f"mountpoint -q {MNT}")[0] != 0:
         failures.append("the limited entry left the volume unmounted")
+    machine.succeed("sync")
+    boot.window.cut(boot.qmp, verdict.DECOY_DOWN_PHASE)
+    machine.execute("(sleep 1; systemctl poweroff) </dev/null >/dev/null 2>&1 &")
+    boot.window.wait_for_power_off(boot.qmp, timeout=POWER_OFF)
+    return failures
+
+
+def _access_times(machine: Any, boot: Boot) -> list[str]:
+    """``check``, and ``activate`` answered no, on a decoy whose every access
+    time is three days old: neither may change one of a file, a directory or
+    a link of the decoy's root (:mod:`atimes`). The row then ends in the
+    decoy's own power-off, asked by the test."""
+    check = ACTIVATE.removesuffix("activate") + "check"
+    failures = atimes.scan(
+        machine,
+        _detached,
+        {
+            "check": (atimes.watched(check), "Ready: every check passed"),
+            "activate": (
+                f"printf 'no\\n' | {atimes.watched(ACTIVATE)}",
+                "(not-confirmed)",
+            ),
+        },
+        MNT,
+    )
     machine.succeed("sync")
     boot.window.cut(boot.qmp, verdict.DECOY_DOWN_PHASE)
     machine.execute("(sleep 1; systemctl poweroff) </dev/null >/dev/null 2>&1 &")
@@ -1698,6 +1747,99 @@ def _said(shutdown: session.Shutdown) -> str:
     return (
         f"{shutdown.seconds:.2f} s from the reboot to the kexec; session lines: {lines}"
     )
+
+
+def _times_after(
+    create_machine: Callable[..., Any],
+    inputs: Inputs,
+    layout: Any,
+    work: Path,
+    log: Callable[[str], None],
+    name: str,
+    entry: bool,
+) -> set[str]:
+    """One boot of the aged decoy to its power-off, an ordinary one or, for an
+    ``entry``, that of the session it entered: the paths of its root with a
+    new access time, read from the drive."""
+    boot = _boot(create_machine, inputs, work, name, log)
+    machine = boot.machine
+    _open(machine, layout, inputs.stack, inputs)
+    machine.succeed(
+        f"mkdir -p {MNT}/etc/nails",
+        f"printf {_settings(inputs.stack)} > {MNT}/etc/nails/kexec.conf",
+    )
+    atimes.prepare(machine, _detached, MNT)
+    begun = atimes.since(lambda command: str(machine.succeed(command, timeout=600)))
+    if not entry:
+        machine.succeed(atimes.close(MNT, _close(inputs.stack)))
+    boot.window.cut(boot.qmp, verdict.DECOY_DOWN_PHASE)
+    if entry:
+        machine.execute(
+            f"(printf 'yes\\n' | {atimes.watched(ACTIVATE)}) "
+            "</dev/null >/dev/ttyS0 2>&1 &"
+        )
+        _at_hold(boot, verdict.STRICT_PHASE)
+        machine.connected = False
+        machine.connect()
+        machine.wait_for_unit("multi-user.target")
+        down = "sleep 1; systemctl poweroff"
+    else:
+        down = atimes.quiet("sleep 1; systemctl poweroff")
+    machine.execute(f"({down}) </dev/null >/dev/null 2>&1 &")
+    boot.window.wait_for_power_off(boot.qmp, timeout=POWER_OFF)
+    boot.window.finish(boot.qmp)
+    _quit(boot)
+    boot.window.closed()
+    raw = work / "atimes.raw"
+    subprocess.run(
+        [inputs.qemu_img, "convert", "-q", "-O", "raw", str(boot.disk), str(raw)],
+        check=True,
+    )
+    try:
+        return atimes.offline(raw, inputs.tools, begun)
+    finally:
+        raw.unlink()
+
+
+def _session_times(
+    create_machine: Callable[..., Any],
+    inputs: Inputs,
+    layout: Any,
+    work: Path,
+    log: Callable[[str], None],
+) -> list[str]:
+    """A whole session, answered ``yes`` and powered off, may change no access
+    time of the decoy's root that an ordinary power-off leaves alone. As in
+    :func:`atimes.scan`, a path counts only when every run stamped it."""
+
+    def ran(name: str, entry: bool) -> set[str]:
+        return _times_after(create_machine, inputs, layout, work, log, name, entry)
+
+    try:
+        control = ran("atimes-off", False)
+        log(f"kexec atimes: an ordinary power-off stamped {sorted(control)}")
+        if "/etc/issue" in control:
+            log(
+                "kexec atimes: /etc/issue is in the ordinary power-off too, so this "
+                "row cannot tell whether an entry's login prompt reads it"
+            )
+        failures = atimes.judge_off(control)
+        runs: list[set[str]] = []
+        while len(runs) < atimes.TRIES and (
+            not runs or set.intersection(*runs) - control
+        ):
+            runs.append(ran(f"atimes-session-{len(runs)}", True))
+            log(f"kexec atimes: a session stamped {sorted(runs[-1] - control)} alone")
+            if atimes.PROBE not in runs[-1]:
+                failures.append("the session's drive does not show the probe's read")
+        own = set.intersection(*runs) - control
+        known, rest = known_open.split(inputs.cell, own)
+        for line in known_open.told(inputs.cell, known):
+            log(line)
+        failures += atimes.judge("a whole session", [rest], control)
+    except Exception as e:  # noqa: BLE001 - the cell's other rows are reported too
+        failures = [f"broke off: {type(e).__name__}: {e}"]
+    return [f"the session-atimes row: {failure}" for failure in failures]
 
 
 def _cold_boot(

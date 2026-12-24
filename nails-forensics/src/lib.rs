@@ -38,6 +38,7 @@ pub mod forensic;
 pub mod residue_catalog;
 
 // The pre-flight check over the residue catalog's probes.
+pub mod preflight;
 
 // Forensic validation system
 pub mod verify;

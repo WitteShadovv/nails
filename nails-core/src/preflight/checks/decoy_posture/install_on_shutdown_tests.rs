@@ -979,10 +979,7 @@ fn the_check_refuses_and_the_override_warns() {
         remediation.starts_with("Set `Unattended-Upgrade::InstallOnShutdown \"false\";`"),
         "{remediation}"
     );
-    assert!(
-        remediation.contains("--allow-persistent-decoy"),
-        "{remediation}"
-    );
+    assert!(!remediation.contains("--allow"), "{remediation}");
     assert!(!remediation.contains("amnesic"), "{remediation}");
 
     let allowed = DecoyPersistenceCheck::new(true, false)
@@ -991,7 +988,10 @@ fn the_check_refuses_and_the_override_warns() {
         .unwrap();
     assert!(allowed.is_warn(), "{allowed:?}");
     let message = allowed.message();
-    assert!(message.contains("--allow-persistent-decoy"), "{message}");
+    assert!(
+        message.contains("persistent decoy posture allowed"),
+        "{message}"
+    );
     assert!(
         message.contains("At the switch unattended-upgrades installs the pending updates"),
         "{message}"

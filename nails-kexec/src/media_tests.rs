@@ -264,6 +264,34 @@ fn names_are_printable_ascii_on_one_line() {
 }
 
 #[test]
+fn a_person_reads_names_sizes_and_the_line_that_opens_a_disk() {
+    let disk = |minor, name: &str| Disk {
+        id: Identity { dev: DevNum { major: 8, minor }, seq: 9 },
+        bytes: 32_010_928_128,
+        name: name.to_string(),
+        removable: true,
+    };
+    let fixed = [(disk(0, "Samsung"), State::Entry), (disk(16, "WD"), State::Fixed)];
+    assert_eq!(
+        for_a_person(&fixed),
+        [
+            "Samsung, 32.0 GB: closed: it was here when the session started",
+            "WD, 32.0 GB: closed: it is no removable disk",
+        ]
+    );
+    let sticks = [(disk(32, "SanDisk"), State::Fenced), (disk(48, "Kingston"), State::Unfenced)];
+    assert_eq!(
+        for_a_person(&sticks),
+        [
+            "SanDisk, 32.0 GB: closed: `unfence 8:32:9` opens it",
+            "Kingston, 32.0 GB: open to this session",
+            ADVICE_SAID,
+        ]
+    );
+    assert_eq!(for_a_person(&[]), ["No disk is here."]);
+}
+
+#[test]
 fn media_lists_the_disks_with_their_state() {
     let fake = Fake::session();
     let lines = listed(&fake);
@@ -748,9 +776,9 @@ fn the_revocation_is_the_one_nails_init_writes() {
         "StopPropagatedFrom=dev-%i.device",
         "ReloadPropagatedFrom=dev-%i.device",
         "FailureAction=poweroff-force",
-        "ExecReload=-/usr/local/sbin/nails-kexec refence",
-        "ExecStop=/usr/local/sbin/nails-kexec refence",
-        "ExecStopPost=/usr/local/sbin/nails-kexec refence",
+        "ExecReload=-/usr/local/sbin/nails refence",
+        "ExecStop=/usr/local/sbin/nails refence",
+        "ExecStopPost=/usr/local/sbin/nails refence",
     ] {
         assert!(unit.lines().any(|found| found == line), "{line}");
     }
