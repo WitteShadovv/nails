@@ -92,7 +92,7 @@ installs first. The [install guide](docs/kexec-install.md) says how, and there i
   Check the name in `media` before you open a disk.
 - In Tor mode (NixOS), the desktop user may reach the network past the packet filter through
   NetworkManager.
-- `init --clone` replaces whatever is at `<volume>/nails`.
+- `init --clone` refuses when something else is at `<volume>/nails` (`init-link-taken`).
 - The window opens in a session only. On the decoy no desktop has passed its trace test yet.
 - The other open findings of the last review are listed in the
   [threat model](docs/threat-model.md#open-findings).

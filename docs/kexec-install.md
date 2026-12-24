@@ -214,7 +214,8 @@ unlock the volume. Change them, restart and unlock only after that.
   before it prints anything else.
 - smartd keeps no attribute log or saved state in `/var/lib/smartmontools`, and no
   running smartd writes one (`smartd-log`). Debian's and Ubuntu's smartd writes both by
-  default. Start it with `-A -` and `-s -` or disable it.
+  default. Start it with `-A -` and `-s -` or disable it. Add `-j -` if your smartd has
+  that option, because it saves its state as JSON too.
 - The shell writes no command as it starts it (`incremental-history-flush`, a warning
   only). That means no `INC_APPEND_HISTORY` in zsh and no `history -a` or `history -w` in
   bash's `PROMPT_COMMAND`.

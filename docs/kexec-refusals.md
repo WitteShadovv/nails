@@ -225,7 +225,7 @@ check the advice.
 
 | Identifier | When | What to do |
 |---|---|---|
-| `binary-location` | This is a warning. The program does not run from the volume, or a directory of your `PATH` holds a link to it. | Run it from the mounted volume by its path `<mount>/nails` (a link inside the volume after `init`). Delete the link on the decoy because it shows where the program is. |
+| `binary-location` | This is a warning. The program does not run from the volume, or a directory of its `PATH` holds a link to it. Under `sudo` that is usually sudo's `secure_path` and not your own `PATH`. | Run it from the mounted volume by its path `<mount>/nails` (a link inside the volume after `init`). Delete the link on the decoy because it shows where the program is. |
 | `cancelled` | A signal stopped the run. | Start again when ready. |
 | `copy` | The program could not run from its copy in RAM. | Start it as root from the mounted volume, by its path. |
 | `core-dump` | The program could not turn its core dumps off, so a crash could write its memory to a disk. | Run it as root on the computer itself, not in a container or sandbox. `emergency` and the other verbs that end a session go on. |

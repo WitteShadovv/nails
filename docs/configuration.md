@@ -71,6 +71,9 @@ They refuse in a session too, where the volume is the running system itself. Edi
 `/config/nails.toml` there with an editor. That is the better way, because on the decoy the
 command line would reach the decoy's journal.
 
+In a session, give `verify` and `config` the file with `--config /config/nails.toml`. Without
+it they look for `/usr/local/sbin/config/nails.toml` beside the program.
+
 ### Path rules
 
 - Every path is absolute, with no `.` or `..` part and no newline.
@@ -109,9 +112,9 @@ These keys set up the sessions of releases before 0.4.0:
 - `session_mounts.alert`
 - every key of the tables `persona`, `backend_watch` and `sleep_policy`
 
-A file that still has one is valid. The key has no effect, whatever its value. Each command
-that reads the file names it in a warning on stderr, and `nails config validate --json`
-lists it under `retired`.
+A file that still has one is valid. The key has no effect, whatever its value. `nails verify`,
+`nails config show` and `nails config validate` name it in a warning on stderr.
+`nails config validate --json` also lists it under `retired`.
 
 `nails config unset KEY` takes it out of the file. The warning prints that line ready to
 run, with `--config` when the file is not the one beside `nails`. It also takes a whole
