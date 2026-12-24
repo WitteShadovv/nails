@@ -16,7 +16,9 @@ or that it states a limit. Everything known to be broken or unproven is under
 [Adversary](#adversary) · [Assumptions](#assumptions) ·
 [Out of scope](#out-of-scope) ·
 [Compelled disclosure](#compelled-disclosure-of-the-decoy) ·
-[Before the entry](#before-the-entry) · [The write fence](#the-write-fence) ·
+[Before the entry](#before-the-entry) ·
+[The window on the decoy](#the-window-on-the-decoy) ·
+[The write fence](#the-write-fence) ·
 [How a session ends](#how-a-session-ends) ·
 [Residual channels](#residual-channels) · [Open findings](#open-findings)
 
@@ -175,6 +177,26 @@ From the final kernel load on there is no way back to the decoy. The keys may
 then be in the running kernel's memory, so every failure that
 NAILS sees from there powers the computer off at once. A kernel that crashes or
 hangs is not among them ([below](#how-a-session-ends)).
+
+## The window on the decoy
+
+`nails gui` opens a window ([gui.md](gui.md)). On the decoy the desktop, its
+shell extensions and its logout can write down that a program ran, so the
+launcher refuses there on every desktop but those whose trace test passed.
+**No desktop is admitted today.** Where one is:
+
+- **What it may leave.** The trace test stands for a default installation of one
+  release. A program you added that records windows, commands or the clipboard
+  can keep more. Plasma before 6.8 saves the names of the programs with an open
+  window at a logout, and there the window goes by Konsole's name.
+- **The window's helper is root, and other programs of your account can reach
+  it.** They cannot attach to a window that `sudo` started. They can press its
+  buttons through the accessibility bus, or put a Wayland socket of their own
+  where the window looks for the desktop's, and so see and operate it. Such a
+  program could trick you out of your `sudo` password as well. Do not open
+  the window on a decoy whose programs you do not trust.
+- **A stick or another disk that was mounted when the window started** stays in
+  use until the window closes. Close it before you unplug the stick.
 
 ## The write fence
 

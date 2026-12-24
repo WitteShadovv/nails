@@ -270,6 +270,24 @@ A desktop may mount the volume a second time as soon as you unlock it, and
 refusal names it. Turn off automatic mounting in the desktop's settings, and
 unlock with `cryptsetup` in a terminal, not from the file manager.
 
+### The window
+
+You need no window to enter: `activate` in a terminal does the same. The window
+([gui.md](gui.md#opening-the-window)) asks more of the decoy than `activate`
+does, because the desktop sees it:
+
+- a desktop, distribution and release whose trace test passed. **None is
+  admitted today**, so the window does not open on a decoy yet;
+- a Wayland session, no swap on a disk, and no record kept on a disk;
+- no program you added that records windows, commands or the clipboard: the
+  trace test ran a default installation, and the launcher does not look for
+  such programs;
+- no program of your account that you do not trust: it could operate the window
+  ([why](threat-model.md#the-window-on-the-decoy)).
+
+Close the window before you unplug a stick that was mounted when it started, and
+before you log out.
+
 ### Session-time records
 
 Some records do not say what happened, only that the computer was on or off.

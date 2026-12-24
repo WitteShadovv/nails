@@ -59,6 +59,14 @@ proof = ["nails-kexec/src/finish_tests.rs::every_way_out_from_the_load_on_powers
 note = "In a VM: kexec-flow-p1."
 
 [[claim]]
+id = "tm-window-refuses-untested-desktops"
+doc = "docs/threat-model.md"
+anchor = "so the launcher refuses there on every desktop but those whose trace test passed"
+kind = "rust-test"
+proof = ["nails-cli/src/cli/gui/mod_tests.rs::no_desktop_is_admitted_on_the_decoy_before_its_trace_test", "nails-cli/src/cli/gui/mod_tests.rs::only_exactly_what_was_tested_opens", "nails-cli/src/cli/gui/mod_tests.rs::every_admitted_desktop_names_the_run_its_trace_test_passed_in"]
+note = "That a named run was clean is review: the tests hold the list to a run id and the match to the whole desktop, distribution and release."
+
+[[claim]]
 id = "tm-device-program"
 doc = "docs/threat-model.md"
 anchor = "A device program on the root control group denies every process of the session every block device but the volume's mapping"
