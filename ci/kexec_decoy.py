@@ -13,10 +13,12 @@ collected, so one run names them all.
    gone and every other one still there. With none left, ``activate`` must get
    past the kept checks.
 2. **Warnings** of the same checks that block nothing (:data:`WARNINGS`).
-3. **The attach gate.** The program runs from storage the decoy uses
+3. **A recorded terminal.** With sudo set to log what it runs, ``check`` and
+   ``activate`` must say that alone (:func:`recorded`).
+4. **The attach gate.** The program runs from storage the decoy uses
    (:func:`gate_cases`) and must refuse, writing nothing there; from the
    volume of its own it must pass.
-4. **verify**, live: exit 11 for a critical leftover, 10 for warnings and 0 on
+5. **verify**, live: exit 11 for a critical leftover, 10 for warnings and 0 on
    the cleaned decoy; and over a mounted disk image with the examiner's view:
    nothing on a clean one, every seeded trace on the other, exit 10 and 11,
    and not one byte of the image changed.
@@ -423,13 +425,6 @@ WARNINGS = (
         row="sudo-logfile",
     ),
     Warned(
-        setup="echo 'Defaults log_output' > /etc/sudoers.d/cell-io",
-        check="decoy-persistence",
-        says="sudoers enables sudo I/O logging",
-        undo="rm /etc/sudoers.d/cell-io",
-        row="sudo-io-log",
-    ),
-    Warned(
         setup="mkdir -p /var/crash; "
         "cat /proc/sys/kernel/core_pattern > /run/core_pattern; "
         "echo /var/crash/core.%p > /proc/sys/kernel/core_pattern",
@@ -489,6 +484,44 @@ def warnings(vm: VM, found: Findings) -> None:
     for entry in WARNINGS:
         what = f"{entry.check} still warns of {entry.says!r}, undone"
         found.expect(not warned(checked, entry), what, entry.row)
+
+
+#: What no line may name that a record of the terminal keeps: recorded.rs
+#: holds its refusal to checks.rs's ``WITHHELD``.
+WITHHELD = ("other system", "hidden", "protected", "written", "nails", "decoy")
+
+
+def recorded_wrong(output: str) -> list[str]:
+    """What a verb's output gets wrong while sudo is set to log the output of
+    what it runs: it must fail with that one refusal and name nothing."""
+    wrong = []
+    if status(output) in (0, -1):
+        wrong.append(f"ended={status(output)}, want a failure")
+    said = re.sub(r"^ended=\d+$", "", output, flags=re.M).strip()
+    if not re.fullmatch(
+        r"sudo is set to record this terminal \([^)]*log_output[^)]*\); .*"
+        r" \(terminal-recorded\)",
+        said,
+    ):
+        wrong.append(f"not the one refusal terminal-recorded: {said!r}")
+    named = [word for word in WITHHELD if word in said.lower()]
+    if named:
+        wrong.append(f"the record would hold {named}")
+    return wrong
+
+
+def recorded(vm: VM, found: Findings) -> None:
+    """Step 3: sudo's I/O logging refuses before anything else is said, and
+    no longer once the setting is gone."""
+    vm.must("echo 'Defaults log_output' > /etc/sudoers.d/cell-io")
+    for verb in ("check", "activate"):
+        wrong = recorded_wrong(program(vm, MNT, verb))
+        what = f"{verb} with sudo's log_output: {'; '.join(wrong)}"
+        found.expect(not wrong, what, "sudo-io-log")
+    vm.must("rm /etc/sudoers.d/cell-io")
+    after = program(vm, MNT, "check")
+    what = f"check still refuses sudo's log_output, undone: {after}"
+    found.expect("terminal-recorded" not in after, what, "sudo-io-log")
 
 
 @dataclass(frozen=True)
@@ -570,7 +603,7 @@ LISTING = "find {} -xdev -printf '%p %s %T@ %C@\\n' | LC_ALL=C sort"
 
 
 def gate(vm: VM, found: Findings) -> None:
-    """Step 3: each case refused by both verbs with nothing written there."""
+    """Step 4: each case refused by both verbs with nothing written there."""
     for case in gate_cases():
         vm.must(
             f"set -e; {case.setup}; cp {MNT}/nails {MNT}/nails-init {case.at}/; sync"
@@ -644,7 +677,7 @@ WARNED = (
 
 
 def live(vm: VM, found: Findings) -> None:
-    """Step 4a: verify on the running decoy, the volume closed."""
+    """Step 5a: verify on the running decoy, the volume closed."""
     tool = "/usr/local/bin/nails"
     vm.must(f"set -e; cp {MNT}/nails {tool}; umount {MNT}; cryptsetup close data")
     vm.must(f"{CRITICAL}; {WARNED}")
@@ -745,7 +778,7 @@ def examined(payload: dict[str, object]) -> set[str]:
 
 
 def offline(vm: VM, found: Findings) -> None:
-    """Step 4b: the examiner's view of a mounted disk image."""
+    """Step 5b: the examiner's view of a mounted disk image."""
 
     def audit() -> tuple[int, dict[str, object]]:
         vm.must(f"mount -o ro,noload {LOOP}p1 {ROOT}")
@@ -791,6 +824,7 @@ def cell(vm: VM, programs: dict[str, bytes]) -> list[str]:
     prepare(vm, programs)
     refusals(vm, found)
     warnings(vm, found)
+    recorded(vm, found)
     gate(vm, found)
     live(vm, found)
     offline(vm, found)

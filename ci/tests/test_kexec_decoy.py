@@ -71,6 +71,23 @@ class ReportTest(unittest.TestCase):
         self.assertEqual(decoy.activate_wrong(later, ()), [])
         self.assertTrue(decoy.activate_wrong(later, (SWAP,)))
 
+    def test_a_recorded_terminal_gets_one_refusal_that_names_nothing(self) -> None:
+        good = (
+            "sudo is set to record this terminal (log_output); take that out of "
+            "/etc/sudoers and /etc/sudoers.d, delete the records in "
+            "/var/log/sudo-io (or iolog_dir), and run this in a new terminal "
+            "(terminal-recorded)\n\nended=1\n"
+        )
+        self.assertEqual(decoy.recorded_wrong(good), [])
+        for bad in (
+            good.replace("ended=1", "ended=0"),
+            good.replace("log_output", "log_input"),
+            good.replace("(terminal-recorded)", "(kept-check)"),
+            good.replace("run this", "run nails"),
+            "ready    root: the program runs as root\n" + good,
+        ):
+            self.assertTrue(decoy.recorded_wrong(bad), bad)
+
     def test_the_retired_options_are_found(self) -> None:
         self.assertTrue(decoy.GONE.findall("or pass --allow-persistent-decoy"))
         self.assertTrue(decoy.GONE.findall("run nails recover"))
@@ -90,7 +107,8 @@ class FindingsTest(unittest.TestCase):
 
     def test_every_row_a_step_names_is_a_row_of_the_cell(self) -> None:
         named = {f.row for f in decoy.FAULTS} | {w.row for w in decoy.WARNINGS}
-        named |= set(decoy.EXAMINED) | set(decoy.SESSION) | {"nails-artifacts"}
+        named |= set(decoy.EXAMINED) | set(decoy.SESSION)
+        named |= {"nails-artifacts", "sudo-io-log"}
         self.assertEqual(named, set(decoy.ROWS))
         self.assertEqual(len(decoy.ROWS), len(set(decoy.ROWS)))
 
