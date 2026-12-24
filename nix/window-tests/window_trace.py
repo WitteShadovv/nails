@@ -63,6 +63,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+import window_screen
+
 #: How far back the aging sets every access time: more than relatime's day.
 AGE_SECONDS = 2 * 86400
 #: How long each phase lasts from its reference on, so that the three compare.
@@ -996,14 +998,12 @@ class Trace:
         }
 
     def _wait_for_page(self) -> None:
-        """Wait until the decoy's page is read off the screen. The driver's
-        wait_for_text also reads two processed copies of the screenshot, and
-        the text recognition of one of them did not end on GNOME's screen
-        (ten minutes and more, past its own timeout), so this reads the
-        screenshot as it is."""
+        """Wait until the decoy's page is read off the screen
+        (window_screen.py: the driver's own reading loses it beside a dark
+        window)."""
         deadline = time.monotonic() + PAGE_SECONDS
         while True:
-            text = self.machine.get_screen_text()
+            text = window_screen.text(window_screen.screen(self.machine))
             if PAGE_TEXT.search(text):
                 return
             assert time.monotonic() < deadline, (

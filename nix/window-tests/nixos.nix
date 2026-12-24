@@ -209,15 +209,8 @@ let
         };
       };
       testScript = ''
-        import os
         import sys
 
-        os.environ["PATH"] = "${
-          lib.makeBinPath [
-            pkgs.imagemagick
-            pkgs.tesseract4
-          ]
-        }:" + os.environ["PATH"]
         sys.path.insert(0, "${parts.module}")
         import window_restart  # ty: ignore[import-not-found]
         import window_trace  # ty: ignore[import-not-found]
@@ -401,6 +394,7 @@ let
   hostDriver =
     vm:
     pkgs.writeShellScriptBin "test-driver" ''
+      export PATH="${parts.screen}:$PATH"
       exec ${vm.driver}/bin/nixos-test-driver "$@"
     '';
 in

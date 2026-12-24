@@ -73,6 +73,14 @@ JOURNAL = (
 FATRACE = "0.5 sh(77): CW /var/lib/window-trace-canary/written\n"
 
 
+sys.path.insert(0, str(MODULE.parent))
+
+
+def screen_of(text: str) -> Any:
+    """window_screen.screen, reading ``text``."""
+    return lambda machine: [[(word, 0, 0, 0, 0) for word in text.split()]]
+
+
 def load(path: Path = MODULE) -> ModuleType:
     spec = importlib.util.spec_from_file_location(path.stem, path)
     assert spec is not None and spec.loader is not None
@@ -265,13 +273,14 @@ class StubMachine:
     def screenshot(self, name: str) -> None:
         pass
 
-    def get_screen_text(self) -> str:
-        return "No hidden session runs. Enter one."
-
 
 class TraceTest(unittest.TestCase):
     def setUp(self) -> None:
         self.module = load()
+        page = screen_of("No hidden session runs. Enter one.")
+        patch = mock.patch.object(self.module.window_screen, "screen", page)
+        patch.start()
+        self.addCleanup(patch.stop)
         self.out = tempfile.TemporaryDirectory()
         self.addCleanup(self.out.cleanup)
         self.machine = StubMachine(self.out.name)
@@ -513,7 +522,9 @@ class TraceTest(unittest.TestCase):
     def test_a_page_that_never_shows_fails_with_the_screens_text(self) -> None:
         clock = iter(range(0, 10_000, 100))
         with (
-            mock.patch.object(self.machine, "get_screen_text", lambda: "a desktop"),
+            mock.patch.object(
+                self.module.window_screen, "screen", screen_of("a desktop")
+            ),
             mock.patch.object(self.module.time, "monotonic", lambda: next(clock)),
             self.assertRaisesRegex(AssertionError, "a desktop"),
         ):

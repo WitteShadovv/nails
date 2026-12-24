@@ -12,11 +12,13 @@ from typing import Any
 from unittest import mock
 
 SOURCE = Path(__file__).resolve().parents[2] / "nix/window-tests/window_restart.py"
+sys.path.insert(0, str(SOURCE.parent))
 SPEC = importlib.util.spec_from_file_location("window_restart", SOURCE)
 assert SPEC is not None and SPEC.loader is not None
 window_restart = importlib.util.module_from_spec(SPEC)
 sys.modules["window_restart"] = window_restart
 SPEC.loader.exec_module(window_restart)
+window_screen = window_restart.window_screen
 
 HEAD = (
     "level\tpage_num\tblock_num\tpar_num\tline_num\tword_num"
@@ -34,59 +36,59 @@ def tsv(*words: tuple[int, int, int, str]) -> str:
 
 class ScreenTest(unittest.TestCase):
     def test_a_label_is_clicked_in_its_middle_on_the_real_screen(self) -> None:
-        lines = window_restart.lines_of(
+        lines = window_screen.lines_of(
             tsv((1, 300, 600, "Enter"), (1, 390, 600, "by"), (1, 480, 600, "Restart"))
         )
-        self.assertEqual(window_restart.place(lines, "Enter by Restart"), (140, 205))
-        self.assertIsNone(window_restart.place(lines, "Shut Down"))
+        self.assertEqual(window_screen.place(lines, "Enter by Restart"), (140, 205))
+        self.assertIsNone(window_screen.place(lines, "Shut Down"))
 
     def test_the_button_is_the_lowest_place_that_reads_its_label(self) -> None:
-        lines = window_restart.lines_of(
+        lines = window_screen.lines_of(
             tsv(
                 (1, 300, 900, "Down"),
                 (2, 300, 300, "Down?"),
             )
         )
-        self.assertEqual(window_restart.place(lines, "Down"), (110, 305))
+        self.assertEqual(window_screen.place(lines, "Down"), (110, 305))
 
     def test_enter_is_the_one_beside_check(self) -> None:
-        lines = window_restart.lines_of(
+        lines = window_screen.lines_of(
             tsv(
                 (1, 300, 1200, "Enter"),
                 (2, 300, 900, "Enter\u2026"),
                 (2, 600, 900, "Check"),
             )
         )
-        self.assertEqual(window_restart.place(lines, "Enter", "Check"), (110, 305))
+        self.assertEqual(window_screen.place(lines, "Enter", "Check"), (110, 305))
 
     def test_a_sentence_below_that_names_the_row_is_not_the_row(self) -> None:
-        lines = window_restart.lines_of(
+        lines = window_screen.lines_of(
             tsv(
                 (1, 300, 600, "Verify"),
                 (2, 300, 900, "before"),
                 (2, 390, 900, "Verify"),
             )
         )
-        self.assertEqual(window_restart.place(lines, "Verify"), (110, 205))
+        self.assertEqual(window_screen.place(lines, "Verify"), (110, 205))
 
     def test_a_questions_heading_is_not_its_button(self) -> None:
         # Its two buttons read as one line.
-        lines = window_restart.lines_of(
+        lines = window_screen.lines_of(
             tsv(
                 (1, 300, 600, "Enter?"),
                 (2, 300, 900, "Cancel"),
                 (2, 600, 900, "Enter"),
             )
         )
-        self.assertEqual(window_restart.place(lines, "Enter"), (210, 305))
+        self.assertEqual(window_screen.place(lines, "Enter"), (210, 305))
 
     def test_beside_is_the_same_height_not_the_same_line(self) -> None:
         # The two buttons are read from two pictures.
-        lines = window_restart.lines_of(
+        lines = window_screen.lines_of(
             tsv((1, 300, 1200, "Enter"), (2, 300, 900, "Enter"))
-        ) + window_restart.lines_of(tsv((1, 600, 903, "Check")))
-        self.assertEqual(window_restart.place(lines, "Enter", "Check"), (110, 305))
-        self.assertIsNone(window_restart.place(lines, "Enter", "Cancel"))
+        ) + window_screen.lines_of(tsv((1, 600, 903, "Check")))
+        self.assertEqual(window_screen.place(lines, "Enter", "Check"), (110, 305))
+        self.assertIsNone(window_screen.place(lines, "Enter", "Cancel"))
 
 
 class HoldsTest(unittest.TestCase):

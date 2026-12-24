@@ -323,7 +323,7 @@ check: fmt-check lint line-count fuzz-targets fuzz-check quick-lints tooling-tes
 quick-lints: lock-check orphan-modules
     ruff check ci nix/e2e-tests/py nix/kexec-tests/py nix/window-tests
     mypy ci
-    mypy nix/window-tests/window_trace.py
+    MYPYPATH=nix/window-tests mypy nix/window-tests/window_trace.py nix/window-tests/window_screen.py
     mypy nix/window-tests/window_trace_walk.py
     MYPYPATH=nix/e2e-tests/py mypy nix/e2e-tests/py/nails_e2e nix/e2e-tests/py/tests
     MYPYPATH=nix/e2e-tests/py:nix/kexec-tests/py mypy nix/kexec-tests/py/nails_kexec nix/kexec-tests/py/tests
