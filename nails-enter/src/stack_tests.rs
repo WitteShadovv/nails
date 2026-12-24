@@ -230,6 +230,61 @@ fn anything_but_crypt_over_physical_storage_refuses() {
 }
 
 #[test]
+fn a_volume_on_software_raid_refuses() {
+    let node =
+        |path, dev, size, partition, dm| Node { path, dev, size, hardware: false, partition, dm };
+    let (_dir, sys) = sysfs(&[
+        node("virtual/block/md0", "9:0", 100_000, None, None),
+        node("virtual/block/md0/md0p1", "259:9", 60_000, Some((1, 2_048)), None),
+        node("virtual/block/dm-0", "254:0", 59_968, None, Some("data")),
+    ]);
+    for below in ["9:0", "259:9"] {
+        let map = || {
+            let table = format!("aes-xts-plain64 {KEY} 0 {below} 32");
+            tables(BTreeMap::from([("254:0", vec![crypt(59_968, &table)])]))
+        };
+        let ahead = on_a_disk(&sys, map(), dev("254:0")).expect_err("refused ahead");
+        assert_eq!(ahead.id, "stack-disk", "{below}");
+        let refused = read(&sys, map(), dev("254:0")).err().expect("refused");
+        assert_eq!(refused.id, "stack-disk", "{below}");
+    }
+    // An array over crypt layers, as the volume itself: no crypt layer on top.
+    let refused = read(&sys, tables(BTreeMap::new()), dev("9:0")).err().expect("refused");
+    assert_eq!(refused.id, "stack-not-crypt");
+}
+
+#[test]
+fn another_device_mapper_target_above_or_below_the_crypt_layer_refuses() {
+    let (_dir, sys) = machine();
+    let integrity = "253:2 0 28 J 6 internal_hash:crc32c journal_sectors:512 \
+                     interleave_sectors:32768 buffer_sectors:128 block_size:512";
+    let cases = [
+        ("multipath", "0 0 1 1 service-time 0 1 2 253:2 1 1"),
+        ("integrity", integrity),
+        ("linear", "253:2 0"),
+    ];
+    for (kind, params) in cases {
+        let target = || DmTarget {
+            start: 0,
+            len: 59_968,
+            kind: kind.into(),
+            params: Secret::new(params.as_bytes().to_vec()),
+        };
+        // Below, as LUKS2 with its integrity option lies on dm-integrity.
+        let upper = format!(
+            "capi:authenc(hmac(sha256),xts(aes))-random {KEY} 0 254:0 0 1 integrity:48:aead"
+        );
+        let below =
+            BTreeMap::from([("254:0", vec![target()]), ("254:1", vec![crypt(59_968, &upper)])]);
+        let refused = read(&sys, tables(below), dev("254:1")).err().expect("refused");
+        assert_eq!(refused.id, "stack-not-crypt", "{kind} below");
+        let above = BTreeMap::from([("254:1", vec![target()])]);
+        let refused = read(&sys, tables(above), dev("254:1")).err().expect("refused");
+        assert_eq!(refused.id, "stack-not-crypt", "{kind} above");
+    }
+}
+
+#[test]
 fn a_keyring_key_refuses_with_the_command_that_fixes_it() {
     let (_dir, sys) = machine();
     let table =
