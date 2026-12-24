@@ -459,39 +459,23 @@ stress iterations="10":
 
 # --- Mutation testing ---
 
-# The code the sweep mutates: the state machine and the teardown and session
-# decision cores, where a wrong branch is silent (a mutant the suite still
-# passes is a test gap no coverage percentage reveals). Kept here, not in the
-# workflow, so a local run and the weekly lane mutate the same code. The sweep
-# takes these directories whole, less the files that mutants_skipped names. Code
-# that a split moves out of a swept file into a new file beside it therefore
-# stays in the sweep, and a new file is swept until it is listed there. The
-# skipped files are the ones the sweep has not covered so far, not files that
-# decide nothing: several make safety decisions too (the switch transition, the
-# init check before a switch, the /run snapshot and the disk guard), and
-# widening the sweep to them is a budget decision.
+# The code the sweep mutates: the state machine, systemd's unit names and what
+# an old session's plan may tell the attach gate, where a wrong branch is
+# silent (a mutant the suite still passes is a test gap no coverage percentage
+# reveals). Kept here, not in the workflow, so a local run and the weekly lane
+# mutate the same code. The sweep takes the directory whole, so code that a
+# split moves out of a swept file into a new file beside it stays in the sweep.
 # The single mutants that no test can kill are another list: .cargo/mutants.toml
 # excludes them, with their reasons, from every cargo-mutants run, the in-diff
 # lane's too.
-mutants_dirs := "nails-base/src/state " + \
-    "nails-teardown/src/whole_root"
-# Files of the sweep that left those directories with the leaf modules
-# (nails-sys), swept as before the move.
-mutants_files := "nails-sys/src/session_end.rs " + \
-    "nails-sys/src/unit_name.rs"
-mutants_skipped := "nails-teardown/src/whole_root/disk_guard.rs " + \
-    "nails-teardown/src/whole_root/kernel_helpers.rs " + \
-    "nails-teardown/src/whole_root/kill.rs " + \
-    "nails-teardown/src/whole_root/network.rs " + \
-    "nails-teardown/src/whole_root/nextroot.rs " + \
-    "nails-teardown/src/whole_root/ret.rs " + \
-    "nails-teardown/src/whole_root/run_scrub.rs " + \
-    "nails-teardown/src/whole_root/runtime_units.rs " + \
-    "nails-teardown/src/whole_root/switch_refusal.rs " + \
-    "nails-teardown/src/whole_root/transition.rs"
+mutants_dirs := "nails-base/src/state"
+# Files swept outside that directory: systemd's unit names, and the plan of an
+# old session that the attach gate reads.
+mutants_files := "nails-sys/src/unit_name.rs " + \
+    "nails-base/src/old_session.rs"
 
-# Mutate the state machine and the teardown/session decision cores and check
-# the tests catch each mutation. Heavy, so it runs weekly in scheduled.yml
+# Mutate the state machine, the unit names and the plan reader and check the
+# tests catch each mutation. Heavy, so it runs weekly in scheduled.yml
 # rather than on the gate. The report goes to target/mutants/mutants.out, and in
 # CI the counts and every mutant that survived or timed out also go to the job
 # summary. Such mutants (exit codes 2 and 3) are findings to triage, not a
@@ -507,15 +491,12 @@ mutants shard="" shards="":
     # cargo-mutants creates the --output directory but not its parents, and a
     # fresh checkout has no target/ yet.
     mkdir -p target/mutants
-    scope=(--package nails-base --package nails-sys --package nails-teardown)
+    scope=(--package nails-base --package nails-sys)
     for dir in {{ mutants_dirs }}; do
         scope+=(-f "$dir/**/*.rs")
     done
     for file in {{ mutants_files }}; do
         scope+=(-f "$file")
-    done
-    for file in {{ mutants_skipped }}; do
-        scope+=(-e "$file")
     done
     # A directory that was renamed or moved would leave the sweep without a
     # trace, so each one must still hold a mutant. Listing builds nothing.

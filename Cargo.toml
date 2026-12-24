@@ -12,7 +12,6 @@ members = [
     "nails-oracle",
     "nails-platform",
     "nails-sys",
-    "nails-teardown",
     "nails-tripwire",
 ]
 resolver = "3"

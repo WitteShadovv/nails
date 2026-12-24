@@ -34,15 +34,15 @@ test-support = [
     "nails-platform/test-support",
 ]
 
-# The dependency boundary of this crate: it only reads. It uses the session's
-# unit names (in nails-base) and nails-teardown's readers (the plan format, the
-# mountinfo parser, the next-root and drop-in paths), never the code that
-# enters, leaves or tears down a session, and never the orchestration in
+# The dependency boundary of this crate: it only reads. It uses the names
+# and the plan format an old session left (in nails-base) and nails-sys's
+# readers (the mountinfo parser, the lookups that fire no automount), never
+# the code that enters or ends a session, and never the orchestration in
 # nails-core. The `boundary` test enforces both.
 [dependencies]
 nails-base = { path = "../nails-base" }
 nails-platform = { path = "../nails-platform" }
-nails-teardown = { path = "../nails-teardown" }
+nails-sys = { path = "../nails-sys" }
 rustix = { workspace = true, features = ["fs", "process"] }
 serde = { workspace = true }
 serde_json = { workspace = true }

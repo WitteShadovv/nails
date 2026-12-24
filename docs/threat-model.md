@@ -519,30 +519,20 @@ such files go.
 An encrypted container file on a decoy filesystem only warns at the gate
 (unless that filesystem lies on a ZFS volume or an `nbd` or `ublk` device, see
 above): filesystem journals and copy-on-write snapshots of that filesystem can
-keep old copies of the parts of the container that changed. Activation refuses
-it all the same, as it refuses a container file on any disk filesystem mounted
-at entry: the [write fence](#the-write-fence) would have to keep that
-filesystem writable. `--allow-decoy-storage` (on `init`, `activate`, `check`
+keep old copies of the parts of the container that changed.
+`--allow-decoy-storage` (on `init`, `activate`, `check`
 and `discard`) turns the gate's refusal of the decoy's storage into a warning;
 activation then repeats it in the logout confirmation, the session plan records
 it for `status`, and `rehearse plant` refuses a root the override accepted: on
 the decoy's storage a rehearsal cannot pass, and on a disk a program serves
 nothing shows where the canary lands. It also turns the refusal of an `nbd` or
 `ublk` device into a warning, for one you know is served from storage the decoy
-does not use, such as another computer. With the override or without it,
-activation refuses a root on a filesystem the decoy has mounted (a btrfs
-subvolume or a bind mount of a folder of it, the filesystem itself, an image
-file on it), which the write fence would have to keep writable, though `check`
-passes such a root with the override's warning. For activation the override is
-left with a volume of the hidden volume's own stacked on the decoy's storage,
-such as a logical volume in the decoy's volume group, which the fence leaves
-writable, and with an `nbd` or `ublk` device. The override never covers a
+does not use, such as another computer. The override never covers a
 folder, a covered root, a root whose files another mount of its filesystem
 reaches too (one that neither `/` nor a line of the fstab makes), storage that
 cannot be judged (a ZFS volume among it), or `backend-entries`, except that for
 a root it accepted as a folder or a btrfs subvolume of a filesystem the decoy
-uses, which activation then refuses as above, that
-check lets be the decoy's own fstab lines that the boot mounted at `/` or at a
+uses, that check lets be the decoy's own fstab lines that the boot mounted at `/` or at a
 system folder, a folder below `/var` or `/.snapshots` among them, outside the
 hidden root for another part of that filesystem, while the mount there shows
 it, and the crypttab lines without `tcrypt-hidden`, `swap` or `tmp` that the
@@ -641,49 +631,7 @@ until the power-off ends it:
   later mount of pstore keeps it unless the mount names another, and a later
   load of either module in the session gets the same settings.
 
-Activation refuses what the fence cannot cover, before the soft-reboot: no
-decoy disk is found; a decoy filesystem whose device cannot be found (a btrfs
-root the mount table shows only as `/dev/root`), or an ext3 or ext4 whose
-journal cannot be told; a decoy ZFS dataset, whose pool writes to its disks on
-its own past a read-only flag (a snapshot, as an auto-snapshot timer takes
-one, writes hundreds of sectors); a decoy filesystem or swap area on a device
-whose data the fence cannot follow to a disk it can make read-only (a ZFS
-volume, an `nbd` or `ublk` device, a loop device bound to a device node, a
-`zram` device that writes pages back to a device; `zram` that writes nothing
-back, a RAM disk and a loop device bound to a file keep their data in RAM or
-in a file); the hidden root shares a filesystem with the decoy (a folder or
-subvolume of a decoy filesystem, which `--allow-decoy-storage` accepts for
-`check`, or a container file on one, which is any disk filesystem mounted at
-entry, a drive of its own included, so that no container file on a disk
-activates), which the session would have to keep writable; the hidden volume's
-filesystem lies straight on a partition of a decoy disk, or on the whole of
-one, with no mapping between (the whole disk's read-only flag covers that
-partition too, and a filesystem whose own device reads read-only stops writing
-parts of itself: XFS its log's unmount record, f2fs every checkpoint; behind a
-LUKS or VeraCrypt mapping the volume is left out of the fence); a stacked
-device on a decoy disk that writes to it on its own, whatever its read-only
-flag says: md and LVM RAID (device-mapper's `raid`) write their superblocks
-and bitmaps, with the time of the update, seconds after the last write they
-carried, and so do device-mapper's `mirror`, `cache`, `writecache`,
-`integrity`, `thin-pool` and every other target but `linear`, `striped` and
-`crypt`, bcache and drbd (the device-mapper table is read from the kernel; one
-that cannot be read counts as one that writes); a loop device that may write
-and is bound to a file of a decoy filesystem; a crash store the mute does not
-reach: a `ramoops` console region, which records the kernel log as it is
-written and which a warm reboot keeps; ACPI ERST, where the kernel also writes
-the record of a fatal machine check itself, with its time, past the mute and
-past pstore (such a machine's decoy needs `erst_disable` on its kernel command
-line, which turns ERST off and leaves pstore the EFI backend; a firmware ERST
-table without it refuses the kexec entry too, whatever pstore's backend reads;
-a table counts by any `ERST*` name, as a second table shows as `ERST1` and
-`ERST2`, and the word counts only where the kernel's own parser reads it as one
-of its options); the IPMI driver, whose panic event goes into the BMC's event
-log unless its `panic_op` reads `none` (the hidden kernel boots with
-`ipmi_msghandler.panic_op=none`); `mtdoops` with a flash partition to write
-the kernel log of a panic to; a Hyper-V guest, which reports every panic to
-the host past every kernel setting; or another backend (mtd, a block
-device), which NAILS has not checked; or the kernel does not load the device
-program for the devices it would deny. Where PID 1 still maps or holds a
+Where PID 1 still maps or holds a
 deleted file (an `ld.so.cache` or library a package update replaced, which it
 keeps until it executes itself again) the activation has it do so
 (`systemctl daemon-reexec`), and where udevd does, it restarts udevd; both run

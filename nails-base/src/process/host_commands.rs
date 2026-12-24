@@ -28,7 +28,7 @@
 //! first executable candidate is used and an untrusted one is logged at debug.
 
 use crate::{NailsError, Result};
-use nails_teardown::nomount;
+use nails_sys::nomount;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};

@@ -65,12 +65,7 @@ Also refused by the pre-flight checks:
   these before anything is written; `--allow-decoy-storage`
   turns the refusal of the decoy's storage, and of an `nbd` or `ublk` device,
   into a warning, and never covers a folder, a covered root or storage that
-  cannot be judged (`hidden-volume`). Activation still refuses a subvolume or
-  a bind mount of a filesystem the decoy has mounted, and an image file on
-  one, with the flag or without it (the write fence, below), so for
-  activation the flag is left with a volume of its own stacked on the decoy's
-  storage, such as a logical volume in its volume group, and with an `nbd` or
-  `ublk` device;
+  cannot be judged (`hidden-volume`);
 - a hidden volume whose filesystem is also mounted at another place in the
   decoy's mount table, as a desktop that mounts drives by itself can mount it
   once it is unlocked, by the device number of the mount at the root or through
@@ -120,33 +115,8 @@ Also refused by the pre-flight checks:
 - running inside a container or another mount namespace than PID 1's
   (`mount-namespace`).
 
-Activation also refuses what the
-[write fence](threat-model.md#the-write-fence), which keeps the decoy's
-disks read-only for the whole session, cannot cover. Only `activate` checks
-this, after the confirmation and before the soft-reboot: `check` and
-`activate --dry-run` do not. It refuses:
-
-- a hidden root that shares a filesystem with the decoy, with
-  `--allow-decoy-storage` or without it: a folder, a btrfs subvolume or a bind
-  mount of a filesystem the decoy has mounted, or a container or image file on
-  any disk filesystem mounted at activation, a drive of its own included;
-- a hidden filesystem straight on a partition or the whole of a decoy disk,
-  with no mapping between (put it behind LUKS or VeraCrypt);
-- a decoy disk under a device that writes to it on its own: md, LVM RAID,
-  thin, cache and every other device-mapper target but `linear`, `striped` and
-  `crypt`, bcache, drbd;
-- a decoy ZFS dataset, and a decoy filesystem or swap area on a ZFS volume, an
-  `nbd` or `ublk` device, a loop device bound to a device node or a `zram`
-  device that writes pages back to a device;
-- a decoy filesystem whose device cannot be found, an ext3 or ext4 one whose
-  journal cannot be told, and a decoy with no disk found at all;
-- a writable loop device bound to a file on a decoy filesystem;
-- a crash store the fence cannot mute: a `ramoops` console region, ACPI ERST
-  unless the decoy boots with `erst_disable`, mtd or a block device;
-- a kernel that does not load the fence's device program.
-
 `nails check` runs every pre-flight check and prints what activation would
-do, all but these refusals of the write fence. It leaves no file behind, and
+do. It leaves no file behind, and
 no mount but in two rare cases: its probes write only on
 the hidden volume and remove what they write, the small overlay it tries there
 is mounted detached, so no mount table ever lists it, and in the places where

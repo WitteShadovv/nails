@@ -172,7 +172,7 @@ impl<F: Filesystem> Filesystem for Guarded<F> {
             Table::Running(table) => Ok(table.clone()),
             Table::Elsewhere => self.inner.mount_table(),
             Table::Unreadable(error) => Err(NailsError::io(
-                nails_teardown::mountinfo::SELF_MOUNTINFO,
+                nails_sys::mountinfo::SELF_MOUNTINFO,
                 std::io::Error::other(error.clone()),
             )),
         }

@@ -51,7 +51,7 @@ pub use nails_base::{
 // fixture that needs the whole stack.
 pub use nails_base::config;
 
-pub use nails_teardown::nomount;
+pub use nails_sys::nomount;
 
 // Verification, the forensic readers and the residue catalog.
 pub use nails_forensics::{forensic, residue_catalog, verify};

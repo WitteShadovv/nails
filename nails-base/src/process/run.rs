@@ -20,7 +20,7 @@
 //! - **how the child starts**: stdin is closed and stdout/stderr are captured,
 //!   and, run as root, the child starts in a mount namespace of its own whose
 //!   every mount is `noatime`, so nothing it reads changes an access time on
-//!   the decoy ([`nails_teardown::noatime::spawn_without_access_times`]);
+//!   the decoy ([`nails_sys::noatime::spawn_without_access_times`]);
 //! - **how long it may run**: a command may carry a [deadline](ProcessCommand::deadline).
 //!
 //! # Environment
@@ -436,7 +436,7 @@ fn base_command(executable: &Path, command: &ProcessCommand) -> std::process::Co
     reset_child_oom_score(&mut child);
     // Nothing the child reads changes an access time on the decoy: its own
     // file, its libraries and its data files included.
-    nails_teardown::noatime::spawn_without_access_times(&mut child);
+    nails_sys::noatime::spawn_without_access_times(&mut child);
     // After the score reset and the namespace: the hooks run in order, and
     // both may need the privilege the drop gives up.
     if let Some(account) = command.account {

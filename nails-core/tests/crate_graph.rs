@@ -14,22 +14,21 @@ use std::path::{Path, PathBuf};
 
 /// Every workspace crate and the NAILS crates it may depend on.
 const GRAPH: &[(&str, &[&str])] = &[
-    // The leaf modules both the soft-reboot session and the kexec entry read:
+    // The leaf modules the kexec entry and the crates above read:
     // the mount table, processes, shells, access times, the crash stores and
     // the bounded tool runner. No NAILS dependency.
     ("nails-sys", &[]),
-    ("nails-teardown", &["nails-sys"]),
     // The machine-readable contract types (`--json` envelope, exit codes, result
     // payloads, the progress-event stream). Serde and nothing else: no NAILS
     // dependency, so a consumer can link the wire shapes without the tool.
     ("nails-api", &[]),
     // Reaches `nails-api` for the typed progress events its reporter adapter
     // produces; `nails-api` carries no NAILS dependency, so this adds no cycle.
-    ("nails-base", &["nails-api", "nails-sys", "nails-teardown"]),
+    ("nails-base", &["nails-api", "nails-sys"]),
     ("nails-platform", &["nails-base"]),
     (
         "nails-forensics",
-        &["nails-base", "nails-platform", "nails-teardown"],
+        &["nails-base", "nails-platform", "nails-sys"],
     ),
     (
         "nails-core",
@@ -38,7 +37,7 @@ const GRAPH: &[(&str, &[&str])] = &[
             "nails-base",
             "nails-forensics",
             "nails-platform",
-            "nails-teardown",
+            "nails-sys",
         ],
     ),
     // The CI forensic oracle links the residue catalog's read-only data from

@@ -1,10 +1,10 @@
 // SPDX-FileCopyrightText: 2025-2026 WitteShadovv
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! The dependency boundary of the leaf modules the emergency hot path runs.
+//! The dependency boundary of the leaf modules.
 //!
-//! Everything the panic path runs lives in this crate and nails-teardown, and
-//! this crate may only depend on `rustix`, `libc` and `serde`. Cargo already
+//! The kexec entry's decoy side reads the system through this crate, and it
+//! may only depend on `rustix`, `libc` and `serde`. Cargo already
 //! refuses a dependency on another NAILS crate (every one of them sits above
 //! this one, so it would be a cycle); this test also fails when any other
 //! dependency is added, so growing the reviewed surface is a deliberate change
@@ -66,7 +66,6 @@ fn no_source_reaches_for_core_logging_or_config() {
                 "nails_forensics",
                 "nails_platform",
                 "nails_session",
-                "nails_teardown",
                 "tracing::",
                 "toml::",
             ] {

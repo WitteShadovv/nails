@@ -12,7 +12,7 @@
 //! record next to them.
 
 use crate::time::Timestamp;
-use nails_teardown::nomount;
+use nails_sys::nomount;
 use serde::{Deserialize, Serialize};
 use std::ffi::OsStr;
 use std::path::{Component, Path, PathBuf};

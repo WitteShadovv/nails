@@ -25,7 +25,6 @@ LINTED_CRATES = (
     "nails-init",
     "nails-kexec",
     "nails-sys",
-    "nails-teardown",
 )
 AUTOMOUNTING_METHODS = (
     "std::fs::metadata",

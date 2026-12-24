@@ -8,15 +8,11 @@
 
 use super::*;
 use crate::session_units::WATCH_UNIT;
-use nails_teardown::mountinfo::{MountEntry, parse_mountinfo, parse_overlay_opts, top_mount_at};
-use nails_teardown::whole_root::disk_guard::{RULE_DIR, RULE_NAME};
-use nails_teardown::whole_root::nextroot::NEXTROOT;
-use nails_teardown::whole_root::plan::{PLAN_NAME, Plan, RUNTIME_DIR};
-use nails_teardown::whole_root::skips::{SKIP_DROPIN_NAME, SKIP_TEXT};
-use nails_teardown::whole_root::transition::{
-    QUIET_MOUNTS_TEXT, STEP_UNIT_DIR, STEP_UNIT_NAME, STOP_GUARD_NAME, runtime_guards,
-    stop_guard_dir,
+use nails_base::old_session::{
+    DROPIN_NAME, GUARDED_UNITS, NEXTROOT, Plan, QUIET_MOUNTS_TEXT, RULE_DIR, RULE_NAME,
+    RUNTIME_DIR, SKIP_TEXT, STEP_UNIT_DIR, STEP_UNIT_NAME, plan_path,
 };
+use nails_sys::mountinfo::{MountEntry, parse_mountinfo, parse_overlay_opts, top_mount_at};
 
 /// Where runtime unit files live.
 const RUN_UNIT_DIR: &str = "/run/systemd/system";
@@ -115,7 +111,7 @@ impl<F: Filesystem> Verifier<F> {
             .and_then(|root| parse_overlay_opts(&root.super_opts).upperdir)?;
         let plan = self
             .filesystem
-            .read_file_content(&Path::new(RUNTIME_DIR).join(PLAN_NAME))
+            .read_file_content(&plan_path())
             .ok()
             .and_then(|text| Plan::from_json(&text).ok());
         let read_only_disks = match plan {
@@ -179,8 +175,7 @@ impl<F: Filesystem> Verifier<F> {
         };
         match self.mount_table() {
             Ok(table) => {
-                if nails_teardown::whole_root::nextroot::is_mount_point(&table, Path::new(NEXTROOT))
-                {
+                if table.iter().any(|m| m.mount_point == Path::new(NEXTROOT)) {
                     findings.push(critical(format!(
                         "{NEXTROOT} is populated: a later soft-reboot would enter it"
                     )));
@@ -197,7 +192,7 @@ impl<F: Filesystem> Verifier<F> {
         }
         findings.extend(self.leftover_hidden_overlays());
         let runtime = Path::new(RUNTIME_DIR);
-        let plan = runtime.join(PLAN_NAME);
+        let plan = plan_path();
         let plan_left = format!("a session plan is left at {}", plan.display());
         let plan_found = match self.filesystem.path_exists(&plan) {
             Ok(found) => found,
@@ -223,10 +218,10 @@ impl<F: Filesystem> Verifier<F> {
             Ok(false) => {}
             Err(error) => findings.push(untold_left(unit_left, &unit, &error)),
         }
-        for (unit, _) in runtime_guards() {
-            let guard = Path::new("/run")
-                .join(stop_guard_dir(unit))
-                .join(STOP_GUARD_NAME);
+        for unit in GUARDED_UNITS {
+            let guard = Path::new(RUN_UNIT_DIR)
+                .join(format!("{unit}.d"))
+                .join(DROPIN_NAME);
             let guard_left = format!("the session's runtime guard {} is left", guard.display());
             match self.filesystem.path_exists(&guard) {
                 Ok(true) => findings.push(critical(format!(
@@ -252,7 +247,7 @@ impl<F: Filesystem> Verifier<F> {
             .iter()
             .filter(|m| m.fstype == "overlay" && !m.mount_point.starts_with(NEXTROOT))
             .filter(|m| {
-                nails_teardown::mountinfo::parse_overlay_opts(&m.super_opts)
+                nails_sys::mountinfo::parse_overlay_opts(&m.super_opts)
                     .upperdir
                     .is_some_and(|upper| upper.starts_with(hidden))
             })
@@ -326,7 +321,7 @@ impl<F: Filesystem> Verifier<F> {
             else {
                 continue;
             };
-            let dropin = path.join(SKIP_DROPIN_NAME);
+            let dropin = path.join(DROPIN_NAME);
             if self
                 .filesystem
                 .read_file_content(&dropin)
@@ -353,7 +348,7 @@ impl<F: Filesystem> Verifier<F> {
     /// to quiet the carried filesystems' mount units.
     fn quiets_mounts(&self, dir: &Path) -> bool {
         self.filesystem
-            .read_file_content(&dir.join(STOP_GUARD_NAME))
+            .read_file_content(&dir.join(DROPIN_NAME))
             .is_ok_and(|text| text == QUIET_MOUNTS_TEXT)
     }
 
@@ -389,7 +384,7 @@ impl<F: Filesystem> Verifier<F> {
                         format!(
                             "the session's runtime guard {} is left: the mount units it names \
                              report nothing until the next boot",
-                            path.join(STOP_GUARD_NAME).display()
+                            path.join(DROPIN_NAME).display()
                         ),
                     )
                     .with_fix_guidance(leftover_fix()),

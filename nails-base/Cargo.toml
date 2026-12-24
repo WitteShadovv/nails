@@ -27,9 +27,9 @@ path = "src/lib.rs"
 test-hooks = []
 # Exposes the test fixtures (`Config::test_default`, `MockFilesystem`, the
 # real-kernel test support and the captured kernel fixtures) to the test code
-# of the crates above, and with them nails-teardown's test helpers, which
+# of the crates above, and with them nails-sys's test helpers, which
 # `test_support` re-exports. Off by default.
-test-support = ["nails-teardown/test-support"]
+test-support = ["nails-sys/test-support"]
 
 [dependencies]
 thiserror = { workspace = true }
@@ -49,8 +49,6 @@ colored = { workspace = true }
 sha2 = { workspace = true }
 hex = { workspace = true }
 # The mountinfo parser and the /proc helpers the process runner uses.
-nails-teardown = { path = "../nails-teardown" }
-# systemd's unit names (fstab), below nails-teardown.
 nails-sys = { path = "../nails-sys" }
 # The machine-readable contract types. The reporter's event adapter produces
 # the typed progress events a front end watches, and those shapes live in the
