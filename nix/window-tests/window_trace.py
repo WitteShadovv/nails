@@ -450,7 +450,14 @@ class Trace:
             f"pgrep -u {self.user} -f {shlex.quote(self.shell)}", timeout=900
         )
         uid = m.succeed(f"id -u {self.user}").strip()
-        m.wait_until_succeeds(f"test -S /run/user/{uid}/wayland-0", timeout=300)
+        # The socket has the name the compositor took: a login screen of the
+        # same account may hold wayland-0.
+        socket = f"find /run/user/{uid} -maxdepth 1 -type s -name 'wayland-*'"
+        try:
+            m.wait_until_succeeds(f"{socket} | grep -q .", timeout=300)
+        except Exception:
+            print(m.execute(f"ls -la /run/user/{uid}; loginctl list-sessions")[1])
+            raise
         m.wait_until_succeeds(f"test -S /run/user/{uid}/bus", timeout=300)
         self.as_user = (
             f"setpriv --reuid={uid} --regid=$(id -g {self.user}) --init-groups "
@@ -476,7 +483,9 @@ class Trace:
         assert self.desktop in self.session_env.get("XDG_CURRENT_DESKTOP", "").split(
             ":"
         ), self.session_env
-        assert self.session_env.get("WAYLAND_DISPLAY"), self.session_env
+        display = self.session_env.get("WAYLAND_DISPLAY")
+        assert display, self.session_env
+        m.succeed(f"test -S /run/user/{uid}/{display}")
         # The user manager's daily clean-up of temporary files first runs a few
         # minutes after the login, which would land in one phase only.
         m.succeed(

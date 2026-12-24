@@ -85,12 +85,15 @@ holds `nails` (for example `/mnt/data`). The launcher:
 3. makes the window a folder of its own in your runtime folder in RAM, for its
    home and every XDG folder;
 4. starts the helper as root and the window (`<root>/gui/bin/session`) as you,
-   on the two ends of one socket pair.
+   on the two ends of one socket pair. On the decoy both run from copies in
+   RAM, so that Enter by Restart can close the volume while they run.
 
 The prompt comes back at once. The window and the helper start sessions of
-their own, so you can close the terminal. (Enter by Restart still refuses with
-`unit` where the terminal's systemd unit could stop it halfway: start the
-launcher from a console or ssh login, or with `systemd-run --scope`.) At the
+their own, so you can close the terminal. (Enter by Restart
+refuses with `unit` where systemd could stop it halfway, as from a terminal that
+the desktop runs as a service. A terminal in a scope of its own passes.
+Otherwise start the launcher with `sudo systemd-run --scope <root>/nails gui`,
+or from a console or ssh login.) At the
 start they compare versions, and a window of another release is refused.
 
 Where the window opens:
@@ -182,12 +185,15 @@ What the trace test does not cover, and what follows from how the window runs:
 - The trace test reads the decoy image for the launcher's text only on NixOS.
   On the other distributions it walks the decoy disk for every entry read or
   changed, but does not scan the image's bytes.
-- The window runs in a mount namespace of its own, on the decoy and in a
-  hidden session alike: a private copy of every mount there was when it
-  started, each `noatime`. A mount you take away on the host
-  while the window is open, the hidden volume or a stick, stays mounted in that
-  copy until the window closes: `cryptsetup close` then fails as busy, and a
-  stick pulled out is left unclean. Close the window first.
+- On the decoy the window runs in a mount namespace of its own: a private copy of
+  every mount there was when it started, each `noatime`. In it the volume is
+  taken away, and a copy of the window's files in RAM stands in its place, which
+  no other program sees and which goes away with the window. The volume can
+  therefore be unmounted and closed while the window is open. A stick or another
+  disk cannot: it stays mounted in that copy until the window closes, and one
+  pulled out before is left unclean. Close the window first.
+- In a hidden session the window sees the system's own mounts, so a stick or a
+  card can be unmounted and taken away while the window is open.
 
 The volume's system gets no menu entry for the window yet: open it from a
 terminal of the session with `sudo /nails gui`.

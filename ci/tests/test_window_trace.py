@@ -524,7 +524,7 @@ class AdmissionTest(unittest.TestCase):
             sorted(
                 (cell["desktop"], cell["distribution"], cell["release"])
                 for cell in cells.values()
-                if cell["admitted"]
+                if cell.get("admitted")
             ),
         )
 
@@ -537,9 +537,20 @@ class AdmissionTest(unittest.TestCase):
             (root / "nix/window-tests/cells.json").read_text(encoding="utf-8")
         )
         self.assertEqual(
-            {c["release"] for c in cells.values() if c["distribution"] == "nixos"},
+            {c["release"] for c in cells.values() if c.get("distribution") == "nixos"},
             {branch.group(1)},
         )
+
+    def test_a_restart_cell_names_the_cell_whose_desktop_it_has(self) -> None:
+        root = Path(__file__).resolve().parents[2]
+        cells = json.loads(
+            (root / "nix/window-tests/cells.json").read_text(encoding="utf-8")
+        )
+        restarts = {name: c for name, c in cells.items() if "restart" in c}
+        self.assertTrue(restarts)
+        for name, cell in restarts.items():
+            self.assertEqual(name, f"{cell['restart']}-restart")
+            self.assertIn("desktop", cells[cell["restart"]])
 
 
 if __name__ == "__main__":
