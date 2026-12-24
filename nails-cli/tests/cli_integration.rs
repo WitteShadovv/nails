@@ -927,7 +927,7 @@ fn a_command_that_needs_root_is_named_in_its_envelope() {
         return;
     }
     let output = run_nails(
-        &["--json", "--no-log-file", "helper", "--stdio"],
+        &["--json", "helper", "--stdio"],
         &[("NAILS_TEST_ENFORCE_ROOT", "1")],
     );
     assert_eq!(output.status.code(), Some(5), "{output:?}");
