@@ -308,12 +308,24 @@ fn trust_waived(_env: &RuntimeEnv) -> bool {
     false
 }
 
+/// Where `init` puts the engine, relative to the volume's top, whose `nails`
+/// it makes a link to it.
+const INSTALLED: &str = "usr/local/sbin";
+
+/// The directory the window's `gui/` lies in: the engine's own, or the
+/// volume's top for an engine that `init` installed below it.
+fn window_root(engine: &Path) -> &Path {
+    let dir = engine.parent().unwrap_or(Path::new("/"));
+    if dir.ends_with(INSTALLED) && !dir.join(WINDOW_PROGRAM).exists() {
+        dir.ancestors().nth(3).unwrap_or(dir)
+    } else {
+        dir
+    }
+}
+
 /// The window's program beside `engine`, which must be a file.
 fn window_program(engine: &Path) -> Result<PathBuf, Refusal> {
-    let program = engine
-        .parent()
-        .unwrap_or(Path::new("/"))
-        .join(WINDOW_PROGRAM);
+    let program = window_root(engine).join(WINDOW_PROGRAM);
     match std::fs::metadata(&program) {
         Ok(meta) if meta.is_file() => Ok(program),
         Ok(_) => Err(window_missing(&program, "it is not a file")),

@@ -1,9 +1,9 @@
-# The init cell: the real `nails-kexec init` as root in the decoy, on a
+# The init cell: the real `nails init` as root in the decoy, on a
 # volume whose store holds the expected system, from an operator's flake
 # directory (init-operator.nix), then one session of the system it installed.
 #
 # The decoy carries the operator's flake, the harness's nixpkgs it names,
-# nails-kexec, nails-init and a binary cache of the system the host expects
+# nails, nails-init and a binary cache of the system the host expects
 # init to build: the configuration extended with hidden-module.nix, which is
 # what init's wrapper flake evaluates. The cell copies that system from the
 # cache into the volume's store before init runs, so the guest builds nothing
@@ -18,7 +18,7 @@
   name,
   flow,
   python,
-  # Packages with bin/nails-kexec and bin/nails-init.
+  # Packages with bin/nails and bin/nails-init.
   kexec,
   init,
 }:
@@ -116,7 +116,7 @@ let
       init = {
         operator = "${operator}";
         cache = "${cache}";
-        kexec = "${kexec}/bin/nails-kexec";
+        kexec = "${kexec}/bin/nails";
         nails_init = "${init}/bin/nails-init";
         expected = "${expected}";
         decoy_password = decoyPassword;

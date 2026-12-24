@@ -14,7 +14,7 @@ decoy's boot and the test's setup) is never judged:
    is the control's.
 2. The entry: the test script unlocks and mounts the volume, writes the
    volume's settings file, cuts the window and runs the volume's own
-   ``nails-kexec activate`` in a scope of its own (``systemd-run --scope``),
+   ``nails activate`` in a scope of its own (``systemd-run --scope``),
    confirmed with ``yes``. At the hold the window
    is cut again (``strict``) and the shutdown released: the kexec, nails-init
    and the hidden system, which takes a liveness write and a canary, then a
@@ -94,8 +94,8 @@ RELEASE = "kexec-flow-release"
 PASSPHRASE = "kexec-harness-test"
 #: Where the decoy mounts the volume.
 MNT = "/mnt/volume"
-#: The volume's own nails-kexec, as the entry runs it.
-ACTIVATE = f"{MNT}/usr/local/sbin/nails-kexec activate"
+#: The volume's own program, as the entry runs it.
+ACTIVATE = f"{MNT}/usr/local/sbin/nails activate"
 #: The volume's settings file the harness writes, as a shell word.
 SETTINGS = "'# written by the harness\\n'"
 #: The same for a LUKS volume, which keeps its header on the disk:

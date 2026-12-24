@@ -272,8 +272,8 @@ fn a_helper_pkexec_started_refuses_every_kexec_operation() {
 }
 
 #[test]
-fn without_a_program_of_roots_beside_the_engine_the_entry_refuses() {
-    // The test binary's directory holds no nails-kexec owned by root.
+fn a_program_that_is_not_roots_alone_refuses_the_entry() {
+    // The test binary is no file that root alone may write.
     let env = RuntimeEnv::default();
     let mut engine = Engine::new(&env, None);
     let op = Op::KexecPlan(nails_api::protocol::KexecArgs::default());

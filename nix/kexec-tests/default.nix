@@ -8,7 +8,7 @@
 # packaged one). Without it the library is built with a stand-in
 # (stub/stub-init.c) that powers off at once; the smoke test always boots the
 # stand-in, since it tests the harness and not nails-init. `kexec` is the
-# nails-kexec package the hidden images carry beside it, which the flow cells
+# nails package the hidden images carry beside it, which the flow cells
 # run from the volume; without it there are no flow cells.
 {
   pkgs,

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2025-2026 WitteShadovv
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! Copy This System onto the Volume: `nails-kexec init --clone` through the
+//! Copy This System onto the Volume: `nails init --clone` through the
 //! helper, the kexec preview's setup from the running system (Debian,
 //! Ubuntu, Fedora and Arch), instead of a NixOS flake.
 //!

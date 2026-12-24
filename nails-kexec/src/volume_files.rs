@@ -39,26 +39,31 @@ fn beneath(dir: BorrowedFd<'_>, path: &str, flags: OFlags) -> io::Result<OwnedFd
 
 /// What a name holds, not following a link.
 #[derive(Debug, PartialEq, Eq)]
-enum Look {
+pub enum Found {
     /// Nothing.
     Absent,
     /// A link, with its text.
     Link(Vec<u8>),
+    /// A regular file, by its device and inode.
+    File((u64, u64)),
     /// Anything else.
-    Other(FileType),
+    Other,
 }
 
 /// What `name` in `dir` holds.
-fn look(dir: BorrowedFd<'_>, name: &str) -> io::Result<Look> {
+fn look(dir: BorrowedFd<'_>, name: &str) -> io::Result<Found> {
     match rustix::fs::readlinkat(dir, name, Vec::new()) {
-        Ok(text) => return Ok(Look::Link(text.into_bytes())),
-        Err(Errno::NOENT) => return Ok(Look::Absent),
+        Ok(text) => return Ok(Found::Link(text.into_bytes())),
+        Err(Errno::NOENT) => return Ok(Found::Absent),
         Err(Errno::INVAL) => {}
         Err(e) => return Err(e.into()),
     }
     match rustix::fs::statat(dir, name, AtFlags::SYMLINK_NOFOLLOW) {
-        Ok(stat) => Ok(Look::Other(FileType::from_raw_mode(stat.st_mode))),
-        Err(Errno::NOENT) => Ok(Look::Absent),
+        Ok(stat) => Ok(match FileType::from_raw_mode(stat.st_mode) {
+            FileType::RegularFile => Found::File((stat.st_dev, stat.st_ino)),
+            _ => Found::Other,
+        }),
+        Err(Errno::NOENT) => Ok(Found::Absent),
         Err(e) => Err(e.into()),
     }
 }
@@ -182,7 +187,7 @@ impl Top {
         ours: fn(&[u8]) -> bool,
     ) -> io::Result<()> {
         let dir = self.dir(rel)?;
-        if look(dir.as_fd(), name)? == Look::Absent {
+        if look(dir.as_fd(), name)? == Found::Absent {
             match rustix::fs::symlinkat(target, &dir, name) {
                 Ok(()) => return Ok(()),
                 Err(Errno::EXIST) => {}
@@ -191,16 +196,37 @@ impl Top {
         }
         let foreign = || refused(&format!("{rel}/{name} holds no link init made, and stays"));
         match look(dir.as_fd(), name)? {
-            Look::Link(text) if text == target.as_bytes() => return Ok(()),
-            Look::Link(text) if ours(&text) => {}
-            Look::Absent => return Err(refused(&format!("{rel}/{name} came and went"))),
-            Look::Link(_) | Look::Other(_) => return Err(foreign()),
+            Found::Link(text) if text == target.as_bytes() => return Ok(()),
+            Found::Link(text) if ours(&text) => {}
+            Found::Absent => return Err(refused(&format!("{rel}/{name} came and went"))),
+            Found::Link(_) | Found::File(_) | Found::Other => return Err(foreign()),
+        }
+        self.swap_link(rel, name, target, &|found| matches!(found, Found::Link(text) if ours(text)))
+    }
+
+    /// Replace what `name` in the directory `rel` holds, when `ours` accepts
+    /// it, by a link to `target`, as [`Top::put_link`] says: swapped in, and
+    /// what came out removed only when `ours` still accepts it.
+    pub fn swap_link(
+        &self,
+        rel: &str,
+        name: &str,
+        target: &str,
+        ours: &dyn Fn(&Found) -> bool,
+    ) -> io::Result<()> {
+        let dir = self.dir(rel)?;
+        let foreign =
+            || refused(&format!("{rel}/{name} holds nothing init may replace, and stays"));
+        if !ours(&look(dir.as_fd(), name)?) {
+            return Err(foreign());
         }
         let new = spare(name);
         rustix::fs::symlinkat(target, &dir, &new)?;
         let mine = |dir: &OwnedFd| -> io::Result<()> {
             match look(dir.as_fd(), &new)? {
-                Look::Link(text) if text == target.as_bytes() => unlink_if_there(dir.as_fd(), &new),
+                Found::Link(text) if text == target.as_bytes() => {
+                    unlink_if_there(dir.as_fd(), &new)
+                }
                 _ => Ok(()),
             }
         };
@@ -208,9 +234,8 @@ impl Top {
             mine(&dir)?;
             return Err(e.into());
         }
-        match look(dir.as_fd(), &new)? {
-            Look::Link(text) if ours(&text) => return unlink_if_there(dir.as_fd(), &new),
-            _ => {}
+        if ours(&look(dir.as_fd(), &new)?) {
+            return unlink_if_there(dir.as_fd(), &new);
         }
         match rustix::fs::renameat_with(&dir, &new, &dir, name, RenameFlags::EXCHANGE) {
             Ok(()) => {
@@ -229,7 +254,7 @@ impl Top {
     /// opened.
     pub fn touch(&self, rel: &str, name: &str) -> io::Result<()> {
         let dir = self.dir(rel)?;
-        if look(dir.as_fd(), name)? == Look::Absent {
+        if look(dir.as_fd(), name)? == Found::Absent {
             let flags = OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL;
             match beneath(dir.as_fd(), name, flags) {
                 Ok(_) => return Ok(()),
@@ -238,7 +263,7 @@ impl Top {
             }
         }
         match look(dir.as_fd(), name)? {
-            Look::Other(FileType::RegularFile) => Ok(()),
+            Found::File(_) => Ok(()),
             _ => Err(refused(&format!("{rel}/{name} is no regular file"))),
         }
     }

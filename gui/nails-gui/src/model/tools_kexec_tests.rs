@@ -218,7 +218,7 @@ fn a_helper_that_refused_says_why() {
     model.apply(answered(
         Kind::Plan,
         json!({"schema_version": 2, "command": "kexec_plan", "ok": false,
-            "error": {"code": "failed", "message": "nails-kexec cannot be opened", "next": null}}),
+            "error": {"code": "failed", "message": "nails cannot be opened", "next": null}}),
     ));
     let page = model.page();
     assert_eq!(page.heading, text::KEXEC_REFUSED);
@@ -430,14 +430,8 @@ fn a_hidden_session_never_checks_or_enters() {
 
 #[test]
 fn a_refusal_with_no_line_names_its_exit() {
-    assert_eq!(
-        text::kexec_failed(Some(1)),
-        "nails-kexec ended with code 1."
-    );
-    assert_eq!(
-        text::kexec_failed(None),
-        "nails-kexec was ended by a signal."
-    );
+    assert_eq!(text::kexec_failed(Some(1)), "nails ended with code 1.");
+    assert_eq!(text::kexec_failed(None), "nails was ended by a signal.");
 }
 
 #[test]

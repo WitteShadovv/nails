@@ -1,6 +1,6 @@
 """The kexec lane's distribution cells: a cloud image of a family other than
 NixOS as the decoy, its system copied onto a second disk with
-``nails-kexec init --clone``, entered with ``activate``.
+``nails init --clone``, entered with ``activate``.
 
 A cell boots the image under QEMU with KVM and UEFI (split pflash, the
 variable store its own file), provisions it over ssh (cloud-init: a key for
@@ -41,7 +41,7 @@ copy has no modules for, ``kernel-modules``) and the LOAD_KEXEC cell
 (``load-kexec``, EN-3).
 
 Usage: ``python3 -m ci.kexec_distro run <cell> --bin <dir> --work <dir>``,
-where ``<dir>`` holds ``nails-kexec`` and ``nails-init``.
+where ``<dir>`` holds ``nails`` and ``nails-init``.
 """
 
 from __future__ import annotations
@@ -1078,13 +1078,13 @@ def cell(name: str, bins: Path, work: Path) -> None:
         f"mkfs.ext4 -q /dev/mapper/data; mkdir -p {MNT}; "
         f"mount /dev/mapper/data {MNT}"
     )
-    for program in ("nails-kexec", "nails-init"):
+    for program in ("nails", "nails-init"):
         vm.put((bins / program).read_bytes(), f"{MNT}/{program}")
     if spec.get("ubuntu"):
         # A running snapd holds its state: the clone refuses and names the
         # way to stop it, then copies once it is stopped.
         vm.must("systemctl start snapd.service")
-        busy = vm.ssh(f"cd / && {MNT}/nails-kexec init --clone", 300, stdin="")
+        busy = vm.ssh(f"cd / && {MNT}/nails init --clone", 300, stdin="")
         if busy.returncode == 0 or "(clone-busy)" not in busy.stdout + busy.stderr:
             raise CellFailed(f"the clone did not refuse a running snapd: {busy}")
         vm.must("systemctl stop snapd.socket snapd.service")
@@ -1095,7 +1095,7 @@ def cell(name: str, bins: Path, work: Path) -> None:
     # its change and modification times, before and after init --clone.
     vm.must("sync; " + SNAPSHOT.format(name="before"))
     vm.must(
-        f"cd / && {MNT}/nails-kexec init --clone",
+        f"cd / && {MNT}/nails init --clone",
         1800,
         stdin=f"{HIDDEN_PASSWORD}\n{HIDDEN_PASSWORD}\n",
     )
@@ -1174,7 +1174,7 @@ def cell(name: str, bins: Path, work: Path) -> None:
     started = len(vm.lines)
     vm.ssh(
         "nohup sh -c 'echo yes | systemd-run --scope --quiet "
-        f"{MNT}/usr/local/sbin/nails-kexec activate; echo activate-ended=$?' "
+        f"{MNT}/nails activate; echo activate-ended=$?' "
         "> /root/activate.log 2>&1 < /dev/null &",
         timeout=60,
     )
@@ -1248,7 +1248,7 @@ def refused(vm: VM, refusal: str, work: Path) -> None:
     """``activate`` must refuse with ``refusal`` and the decoy stay up."""
     done = vm.ssh(
         "echo yes | systemd-run --scope --quiet "
-        f"{MNT}/usr/local/sbin/nails-kexec activate 2>&1; echo activate-ended=$?",
+        f"{MNT}/nails activate 2>&1; echo activate-ended=$?",
         timeout=600,
     )
     (work / "activate.log").write_text(done.stdout)

@@ -241,7 +241,7 @@ extended with `hidden-module.nix`. In the decoy's own boot the test makes an
 empty ext4 on the volume, puts the programs on it and names the cache as the
 only substituter in the volume's Nix settings directory
 (`etc/nails/init-state/conf`), so the guest builds nothing and needs no
-network. It then cuts the window to `setup` and runs `init /etc/nixos#host`,
+network. It then cuts the window to `setup` and runs `init <volume>/nixos#host`,
 which must end `done` with the host's system, then to `idle` for as long as
 `init` took. What `setup` wrote outside the data area, by file and metadata
 class, must be no more than `idle` wrote. A second boot from those drives runs

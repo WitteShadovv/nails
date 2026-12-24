@@ -121,9 +121,9 @@ FailureAction=poweroff-force
 [Service]
 Type=oneshot
 RemainAfterExit=yes
-ExecReload=-/usr/local/sbin/nails-kexec refence
-ExecStop=/usr/local/sbin/nails-kexec refence
-ExecStopPost=/usr/local/sbin/nails-kexec refence
+ExecReload=-/usr/local/sbin/nails refence
+ExecStop=/usr/local/sbin/nails refence
+ExecStopPost=/usr/local/sbin/nails refence
 ",
 );
 

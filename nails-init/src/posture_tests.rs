@@ -124,9 +124,9 @@ fn golden() -> BTreeMap<String, String> {
         "[Unit]\nDefaultDependencies=no\nStopPropagatedFrom=dev-%i.device\n\
          ReloadPropagatedFrom=dev-%i.device\nFailureAction=poweroff-force\n\
          [Service]\nType=oneshot\nRemainAfterExit=yes\n\
-         ExecReload=-/usr/local/sbin/nails-kexec refence\n\
-         ExecStop=/usr/local/sbin/nails-kexec refence\n\
-         ExecStopPost=/usr/local/sbin/nails-kexec refence\n"
+         ExecReload=-/usr/local/sbin/nails refence\n\
+         ExecStop=/usr/local/sbin/nails refence\n\
+         ExecStopPost=/usr/local/sbin/nails refence\n"
             .to_string(),
     );
     files

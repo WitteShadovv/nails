@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2025-2026 WitteShadovv
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! The words of a hidden session that `nails-kexec` entered: its status,
+//! The words of a hidden session that `nails` entered: its status,
 //! End, Emergency and Removable Media.
 
 /// The session page's title.
@@ -19,7 +19,7 @@ pub const SESSION_END: &str = "End Session";
 /// Under its row.
 pub const SESSION_END_ROW: &str = "Power this computer off through the system's own shutdown.";
 /// What its page says.
-pub const SESSION_END_WHAT: &str = "Runs nails-kexec deactivate: the system shuts down in order \
+pub const SESSION_END_WHAT: &str = "Runs nails deactivate: the system shuts down in order \
      and the computer powers off. Save your work on the volume first. If the shutdown cannot \
      start or does not end, the computer powers off at once.";
 /// Its action.
@@ -45,7 +45,7 @@ pub const SESSION_EMERGENCY: &str = "Emergency";
 /// Under its row.
 pub const SESSION_EMERGENCY_ROW: &str = "Power off at once, with no shutdown.";
 /// What its page says.
-pub const SESSION_EMERGENCY_WHAT: &str = "Runs nails-kexec emergency: the computer powers off \
+pub const SESSION_EMERGENCY_WHAT: &str = "Runs nails emergency: the computer powers off \
      at once, with no orderly shutdown, and unsaved work is lost. The Emergency control at the \
      top does the same from every page. If the screen is not dark within 3 seconds, hold the \
      power button.";

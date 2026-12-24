@@ -55,7 +55,7 @@ use crate::activate::say;
 use crate::nix_run::{self, Ended, Stop};
 use crate::password::TRIES;
 use crate::settings::{self, Network};
-use crate::volume_files::{Top, store_etc};
+use crate::volume_files::{Found, Top, store_etc};
 use nails_enter::kernel::PROFILE;
 use nails_fence::sysfs::DevNum;
 use std::ffi::OsString;
@@ -480,30 +480,71 @@ pub fn write_wrapper(
 /// The link at the volume's top that runs this program: `<volume>/nails`.
 pub const LINK: &str = "nails";
 
-/// Where [`LINK`] points, relative to the volume's top.
-pub const LINK_TARGET: &str = "usr/local/sbin/nails-kexec";
+/// This program's file name in [`SBIN`].
+pub const PROGRAM: &str = "nails";
 
-/// Whether `<root>/nails` already is the link `init` writes (`Ok(true)`) or
-/// is absent (`Ok(false)`). Anything else there refuses (`init-link-taken`):
-/// a regular file (the README keeps the engine at that path), a directory, a
-/// FIFO, a device or a link to somewhere else. Looked at through
-/// O_PATH|O_NOFOLLOW, so nothing is opened for reading or followed; reading a
-/// link's target dates that link, which lies on the volume.
-pub fn link_slot(volume: &Top) -> Result<bool, Refusal> {
+/// Where [`LINK`] points, relative to the volume's top.
+pub const LINK_TARGET: &str = "usr/local/sbin/nails";
+
+/// This program's file name in [`SBIN`] on a volume that an earlier preview
+/// set up: read, and replaced by [`PROGRAM`].
+const OLD_PROGRAM: &str = "nails-kexec";
+/// Where that preview's link pointed.
+const OLD_TARGET: &str = "usr/local/sbin/nails-kexec";
+
+/// What [`link_slot`] found at the link's name and accepts there.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Slot {
+    /// Nothing.
+    Free,
+    /// The link.
+    Ours,
+    /// The link an earlier preview made.
+    Old,
+    /// The file of the program that runs, put there by the operator: the
+    /// link to its installed copy takes its place.
+    Program,
+}
+
+/// A file's device and inode.
+pub type FileId = (u64, u64);
+
+/// The [`FileId`] of the running program's file at `origin`.
+pub fn program_id(origin: &Path) -> Result<FileId, Refusal> {
+    let stat = rustix::fs::stat(origin).map_err(|e| install_failed(e.into()))?;
+    Ok((stat.st_dev, stat.st_ino))
+}
+
+/// What `<volume>/nails` holds, when `init` may put its link there: nothing,
+/// a link of its own, or the running program itself (`program`), which the
+/// operator copied there. Anything else refuses (`init-link-taken`): another
+/// file, a directory, a FIFO, a device or a link to somewhere else. Looked at
+/// through O_PATH|O_NOFOLLOW, so nothing is opened for reading or followed;
+/// reading a link's target dates that link, which lies on the volume.
+pub fn link_slot(volume: &Top, program: FileId) -> Result<Slot, Refusal> {
     use rustix::fs::{FileType, Mode, OFlags};
     let unreadable = |e: rustix::io::Errno| install_failed(io::Error::from(e));
     let flags = OFlags::PATH | OFlags::NOFOLLOW | OFlags::CLOEXEC;
     let fd = match rustix::fs::openat(volume.fd(), LINK, flags, Mode::empty()) {
         Ok(fd) => fd,
-        Err(rustix::io::Errno::NOENT) => return Ok(false),
+        Err(rustix::io::Errno::NOENT) => return Ok(Slot::Free),
         Err(e) => return Err(unreadable(e)),
     };
     let stat = rustix::fs::fstat(&fd).map_err(unreadable)?;
-    if FileType::from_raw_mode(stat.st_mode) == FileType::Symlink {
-        let target = rustix::fs::readlinkat(&fd, "", Vec::new()).map_err(unreadable)?;
-        if target.as_bytes() == LINK_TARGET.as_bytes() {
-            return Ok(true);
+    match FileType::from_raw_mode(stat.st_mode) {
+        FileType::Symlink => {
+            let target = rustix::fs::readlinkat(&fd, "", Vec::new()).map_err(unreadable)?;
+            if target.as_bytes() == LINK_TARGET.as_bytes() {
+                return Ok(Slot::Ours);
+            }
+            if target.as_bytes() == OLD_TARGET.as_bytes() {
+                return Ok(Slot::Old);
+            }
         }
+        FileType::RegularFile if (stat.st_dev, stat.st_ino) == program => {
+            return Ok(Slot::Program);
+        }
+        _ => {}
     }
     // The text names neither the link nor what may sit there: refusals reach
     // the decoy's terminal. docs/kexec-preview.md names both under this id.
@@ -516,23 +557,39 @@ pub fn link_slot(volume: &Top) -> Result<bool, Refusal> {
     ))
 }
 
-/// Make `<root>/nails` the link to this program, never replacing anything:
-/// symlink(2) creates the name or fails with EEXIST, so a file that appears
-/// after [`link_slot`] looked is never removed or overwritten.
-pub(crate) fn put_nails_link(volume: &Top) -> Result<(), Refusal> {
-    if link_slot(volume)? {
-        return Ok(());
+/// Make `<volume>/nails` the link to the installed program, once that lies in
+/// [`SBIN`]. A free name is made with symlink(2), which never replaces. A link
+/// of an earlier preview, or the running program's own file, is swapped out
+/// and removed only when it is still what [`link_slot`] accepted
+/// ([`Top::swap_link`]). The start program beside a program run from the top
+/// goes with it: both lie in [`SBIN`] now.
+pub(crate) fn put_nails_link(volume: &Top, program: FileId) -> Result<(), Refusal> {
+    let slot = link_slot(volume, program)?;
+    match slot {
+        Slot::Ours => {}
+        Slot::Free => create_link(volume, program)?,
+        Slot::Old | Slot::Program => {
+            let accepted = |found: &Found| match found {
+                Found::Link(text) => text == OLD_TARGET.as_bytes(),
+                Found::File(id) => *id == program,
+                Found::Absent | Found::Other => false,
+            };
+            volume.swap_link("", LINK, LINK_TARGET, &accepted).map_err(install_failed)?;
+        }
     }
-    create_link(volume)
+    if slot == Slot::Program {
+        volume.remove("", "nails-init").map_err(install_failed)?;
+    }
+    Ok(())
 }
 
 /// The write of [`put_nails_link`] after its look found the name free.
-fn create_link(volume: &Top) -> Result<(), Refusal> {
+fn create_link(volume: &Top, program: FileId) -> Result<(), Refusal> {
     match rustix::fs::symlinkat(LINK_TARGET, volume.fd(), LINK) {
         Ok(()) => Ok(()),
         // Something appeared between the look and the write: only the link
         // itself passes.
-        Err(rustix::io::Errno::EXIST) if link_slot(volume)? => Ok(()),
+        Err(rustix::io::Errno::EXIST) if link_slot(volume, program)? == Slot::Ours => Ok(()),
         Err(e) => Err(install_failed(e.into())),
     }
 }
@@ -542,11 +599,14 @@ fn create_link(volume: &Top) -> Result<(), Refusal> {
 /// of the system `top`'s first boot.
 pub fn install(volume: &Top, origin: &Path, init: &[u8], top: &str) -> Result<(), Refusal> {
     let write = install_failed;
-    link_slot(volume)?;
+    let id = program_id(origin)?;
+    link_slot(volume, id)?;
     let program = std::fs::read(origin).map_err(write)?;
-    volume.write(SBIN, "nails-kexec", &program, 0o755).map_err(write)?;
+    volume.write(SBIN, PROGRAM, &program, 0o755).map_err(write)?;
     volume.write(SBIN, "nails-init", init, 0o755).map_err(write)?;
-    put_nails_link(volume)?;
+    put_nails_link(volume, id)?;
+    // An earlier preview's copy, which nothing runs any more: one name is left.
+    volume.remove(SBIN, OLD_PROGRAM).map_err(write)?;
     volume.put_link("etc", "static", &format!("{top}/etc"), store_etc).map_err(write)?;
     // Always this one text, whatever the system.
     let hooks = "/etc/static/systemd/system-shutdown";
@@ -834,8 +894,8 @@ fn init_on(
         Refusal::new("settings-unreadable", format!("cannot read the volume's settings: {e}"))
     })?;
     nix.hold(&volume).map_err(write_failed)?;
-    // Before anything is written or built: init never replaces the engine.
-    link_slot(&volume)?;
+    // Before anything is written or built: init never replaces another program.
+    link_slot(&volume, program_id(origin)?)?;
     let unread = |e: io::Error| {
         Refusal::new("init-space", format!("cannot read the volume's free space: {e}"))
     };

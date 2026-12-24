@@ -236,30 +236,23 @@ proof = ["nails-kexec/src/clone_tests.rs::a_link_on_the_programs_way_passes_only
 [[claim]]
 id = "kx-clone-link-taken"
 doc = "docs/kexec-preview.md"
-anchor = "Like `init`, the clone refuses (`init-link-taken`) before it copies anything when `/nails` on the volume is anything but its link."
+anchor = "Like `init`, the clone refuses (`init-link-taken`) before it copies anything when `/nails` on the volume is anything but its link or the running program itself."
 kind = "rust-test"
 proof = ["nails-kexec/src/clone_tests.rs::a_clone_never_replaces_what_sits_at_nails", "nails-kexec/src/clone_tests.rs::init_looks_at_the_engines_slot_before_it_copies_or_asks"]
 
 [[claim]]
+id = "kx-old-program-name"
+doc = "docs/kexec-preview.md"
+anchor = "`activate` refuses it (`kernel-hook`), since the session's units run `nails`."
+kind = "rust-test"
+proof = ["nails-kexec/src/activate_tests.rs::a_volume_without_this_program_where_the_session_runs_it_is_refused", "nails-kexec/src/activate_tests.rs::the_sessions_units_run_the_program_at_its_one_place"]
+
+[[claim]]
 id = "kx-init-link-taken"
 doc = "docs/kexec-preview.md"
-anchor = "`init` refuses (`init-link-taken`) before it writes or builds anything when `/nails` on the volume is anything but that link"
+anchor = "`init` refuses (`init-link-taken`) before it writes or builds anything when `/nails` on the volume is anything but that link or the running program itself"
 kind = "rust-test"
 proof = ["nails-kexec/src/init_nixos_tests.rs::init_refuses_a_taken_nails_before_any_write_or_nix_run", "nails-kexec/src/init_nixos_tests.rs::install_refuses_to_replace_anything_at_nails_but_its_own_link", "nails-kexec/src/clone_tests.rs::a_clone_never_replaces_what_sits_at_nails", "nails-kexec/src/clone_tests.rs::init_looks_at_the_engines_slot_before_it_copies_or_asks"]
-
-[[claim]]
-id = "kx-config-set-needs-named-root"
-doc = "docs/kexec-preview.md"
-anchor = "`config set` from the folder writes only once that file names the mount point as `hidden_volume_root`"
-kind = "rust-test"
-proof = ["nails-core/src/app/config_edit_tests.rs::an_engine_in_a_folder_says_which_root_the_file_names", "nails-core/src/app/config_edit_tests.rs::an_engine_in_a_folder_edits_once_the_file_names_its_volume"]
-
-[[claim]]
-id = "kx-config-set-keeps-named-root"
-doc = "docs/kexec-preview.md"
-anchor = "it refuses an edit that would move the key away"
-kind = "rust-test"
-proof = ["nails-core/src/app/config_edit_tests.rs::an_engine_in_a_folder_edits_once_the_file_names_its_volume"]
 
 [[claim]]
 id = "kx-failure-powers-off"
@@ -534,7 +527,7 @@ note = "header::check is wired into activate (activate.rs:845)."
 [[claim]]
 id = "kx-window-install-link-taken"
 doc = "docs/kexec-preview.md"
-anchor = "it refuses when `<volume>/nails` is anything but the link `init` makes, and it does so before the build starts"
+anchor = "it refuses when `<volume>/nails` is anything but the link `init` makes or the window's own engine, and it does so before the build starts"
 kind = "rust-test"
 proof = ["nails-kexec/src/init_nixos_tests.rs::init_refuses_a_taken_nails_before_any_write_or_nix_run", "nails-kexec/src/init_nixos_tests.rs::install_refuses_to_replace_anything_at_nails_but_its_own_link"]
 note = "The window's page runs the same nails-kexec init, so init's refusal is the proof; no GUI test feeds it init-link-taken."
@@ -1044,16 +1037,9 @@ note = "Design A's Arch support is the clone cells kexec-clone-arch, -kexec and 
 [[claim]]
 id = "sw-mg-init-link-taken"
 doc = "docs/switch/migration.md"
-anchor = "`init` refuses (`init-link-taken`) while anything else is at `<mount>/nails`"
+anchor = "It refuses there (`init-link-taken`) anything but that link and the program itself."
 kind = "rust-test"
 proof = ["nails-kexec/src/init_nixos_tests.rs::init_refuses_a_taken_nails_before_any_write_or_nix_run", "nails-kexec/src/init_nixos_tests.rs::install_refuses_to_replace_anything_at_nails_but_its_own_link"]
-
-[[claim]]
-id = "sw-mg-config-set-needs-named-root"
-doc = "docs/switch/migration.md"
-anchor = "`config set` from the folder refuses until the file names the mount point there"
-kind = "rust-test"
-proof = ["nails-core/src/app/config_edit_tests.rs::an_engine_in_a_folder_says_which_root_the_file_names", "nails-core/src/app/config_edit_tests.rs::an_engine_in_a_folder_edits_once_the_file_names_its_volume"]
 
 [[claim]]
 id = "sw-og-init-password-decoy"

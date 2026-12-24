@@ -246,14 +246,14 @@ fn install_copies_both_programs_and_links_what_a_first_boot_needs() {
     for _ in 0..2 {
         install(&Top::open(&root).unwrap(), &origin, b"init program", top).unwrap();
         let sbin = root.join(SBIN);
-        assert_eq!(std::fs::read(sbin.join("nails-kexec")).unwrap(), b"kexec program");
+        assert_eq!(std::fs::read(sbin.join("nails")).unwrap(), b"kexec program");
         assert_eq!(std::fs::read(sbin.join("nails-init")).unwrap(), b"init program");
-        for program in ["nails-kexec", "nails-init"] {
+        for program in ["nails", "nails-init"] {
             let mode = std::fs::metadata(sbin.join(program)).unwrap().permissions().mode();
             assert_eq!(mode & 0o777, 0o755, "{program}");
         }
         let link = |p: &str| std::fs::read_link(root.join(p)).unwrap();
-        assert_eq!(link("nails"), Path::new("usr/local/sbin/nails-kexec"));
+        assert_eq!(link("nails"), Path::new("usr/local/sbin/nails"));
         assert_eq!(link("etc/static"), Path::new("/nix/store/0123abcd-nixos-system-x/etc"));
         assert_eq!(
             link("etc/systemd/system-shutdown"),
@@ -269,16 +269,16 @@ fn install_from_the_installed_copy_keeps_it() {
     let root = dir.path().to_path_buf();
     let sbin = root.join(SBIN);
     std::fs::create_dir_all(&sbin).unwrap();
-    std::fs::write(sbin.join("nails-kexec"), b"kexec program").unwrap();
+    std::fs::write(sbin.join("nails"), b"kexec program").unwrap();
     std::fs::write(sbin.join("nails-init"), b"init program").unwrap();
     install(
         &Top::open(&root).unwrap(),
-        &sbin.join("nails-kexec"),
+        &sbin.join("nails"),
         b"init program",
         "/nix/store/0123abcd-x",
     )
     .unwrap();
-    assert_eq!(std::fs::read(sbin.join("nails-kexec")).unwrap(), b"kexec program");
+    assert_eq!(std::fs::read(sbin.join("nails")).unwrap(), b"kexec program");
     assert_eq!(std::fs::read(sbin.join("nails-init")).unwrap(), b"init program");
 }
 
@@ -319,8 +319,8 @@ fn shapes() -> Vec<Shape> {
         ),
         (
             "a link to the absolute program",
-            |p| std::os::unix::fs::symlink("/usr/local/sbin/nails-kexec", p).unwrap(),
-            |p| std::fs::read_link(p).unwrap() == Path::new("/usr/local/sbin/nails-kexec"),
+            |p| std::os::unix::fs::symlink("/usr/local/sbin/nails", p).unwrap(),
+            |p| std::fs::read_link(p).unwrap() == Path::new("/usr/local/sbin/nails"),
         ),
         (
             "a FIFO",
@@ -368,18 +368,70 @@ fn init_refuses_a_taken_nails_before_any_write_or_nix_run() {
 fn install_leaves_its_own_link_in_place() {
     use std::os::unix::fs::MetadataExt;
     let (_dir, root, origin) =
-        taken(|p| std::os::unix::fs::symlink("usr/local/sbin/nails-kexec", p).unwrap());
+        taken(|p| std::os::unix::fs::symlink("usr/local/sbin/nails", p).unwrap());
     // A descriptor on the link itself keeps its inode alive, so a link removed
     // and made again cannot get the same number back.
     let flags = rustix::fs::OFlags::PATH | rustix::fs::OFlags::NOFOLLOW;
     let held = rustix::fs::open(root.join(LINK), flags, rustix::fs::Mode::empty()).unwrap();
     let before = rustix::fs::fstat(&held).unwrap();
-    assert!(link_slot(&Top::open(&root).unwrap()).unwrap());
+    assert_eq!(link_slot(&Top::open(&root).unwrap(), (0, 0)).unwrap(), Slot::Ours);
     install(&Top::open(&root).unwrap(), &origin, b"init program", "/nix/store/0-x").unwrap();
     let after = std::fs::symlink_metadata(root.join(LINK)).unwrap();
     assert_eq!((before.st_dev, before.st_ino), (after.dev(), after.ino()), "the link was replaced");
     assert_eq!(std::fs::read_link(root.join(LINK)).unwrap(), Path::new(LINK_TARGET));
     assert_eq!(std::fs::read(root.join(LINK)).unwrap(), b"kexec program");
+}
+
+#[test]
+fn the_program_at_the_volumes_nails_gives_its_name_to_the_link() {
+    // The documented first run: both programs copied to the volume's top.
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let origin = root.join(LINK);
+    std::fs::write(&origin, b"kexec program").unwrap();
+    std::fs::write(root.join("nails-init"), b"init program").unwrap();
+    let volume = Top::open(root).unwrap();
+    assert_eq!(link_slot(&volume, program_id(&origin).unwrap()).unwrap(), Slot::Program);
+    install(&volume, &origin, b"init program", "/nix/store/0-x").unwrap();
+    assert_eq!(std::fs::read_link(&origin).unwrap(), Path::new(LINK_TARGET));
+    assert_eq!(std::fs::read(&origin).unwrap(), b"kexec program");
+    assert_eq!(std::fs::read(root.join(SBIN).join("nails-init")).unwrap(), b"init program");
+    assert!(!root.join("nails-init").exists(), "one copy is left");
+    // The next run is the installed program's, through the link.
+    let installed = std::fs::canonicalize(&origin).unwrap();
+    assert_eq!(installed, std::fs::canonicalize(root.join(SBIN).join("nails")).unwrap());
+    install(&volume, &installed, b"init program", "/nix/store/0-x").unwrap();
+    assert_eq!(std::fs::read(&origin).unwrap(), b"kexec program");
+}
+
+#[test]
+fn a_new_version_copied_over_the_link_replaces_the_installed_one() {
+    let (_dir, root, origin) = taken(|p| std::os::unix::fs::symlink(LINK_TARGET, p).unwrap());
+    let volume = Top::open(&root).unwrap();
+    install(&volume, &origin, b"init program", "/nix/store/0-x").unwrap();
+    // install(1) removes the link and writes a file.
+    let top = root.join(LINK);
+    std::fs::remove_file(&top).unwrap();
+    std::fs::write(&top, b"next program").unwrap();
+    std::fs::write(root.join("nails-init"), b"next init").unwrap();
+    install(&volume, &top, b"next init", "/nix/store/0-x").unwrap();
+    assert_eq!(std::fs::read_link(&top).unwrap(), Path::new(LINK_TARGET));
+    assert_eq!(std::fs::read(&top).unwrap(), b"next program");
+    assert_eq!(std::fs::read(root.join(SBIN).join("nails-init")).unwrap(), b"next init");
+}
+
+#[test]
+fn a_volume_of_the_earlier_preview_gets_the_one_name() {
+    let (_dir, root, origin) = taken(|p| std::os::unix::fs::symlink(OLD_TARGET, p).unwrap());
+    let sbin = root.join(SBIN);
+    std::fs::create_dir_all(&sbin).unwrap();
+    std::fs::write(sbin.join(OLD_PROGRAM), b"earlier program").unwrap();
+    let volume = Top::open(&root).unwrap();
+    assert_eq!(link_slot(&volume, (0, 0)).unwrap(), Slot::Old);
+    install(&volume, &origin, b"init program", "/nix/store/0-x").unwrap();
+    assert_eq!(std::fs::read_link(root.join(LINK)).unwrap(), Path::new(LINK_TARGET));
+    assert_eq!(std::fs::read(root.join(LINK)).unwrap(), b"kexec program");
+    assert!(!sbin.join(OLD_PROGRAM).exists(), "one name is left");
 }
 
 #[test]
@@ -389,22 +441,21 @@ fn a_name_that_appears_after_the_look_is_never_replaced() {
     for (what, make, intact) in shapes() {
         let (_dir, root, _) = taken(make);
         assert_eq!(
-            create_link(&Top::open(&root).unwrap()).unwrap_err().id,
+            create_link(&Top::open(&root).unwrap(), (0, 0)).unwrap_err().id,
             "init-link-taken",
             "{what}"
         );
         assert!(intact(&root.join(LINK)), "{what} was changed");
     }
-    let (_dir, root, _) =
-        taken(|p| std::os::unix::fs::symlink("usr/local/sbin/nails-kexec", p).unwrap());
-    create_link(&Top::open(&root).unwrap()).unwrap();
+    let (_dir, root, _) = taken(|p| std::os::unix::fs::symlink("usr/local/sbin/nails", p).unwrap());
+    create_link(&Top::open(&root).unwrap(), (0, 0)).unwrap();
     assert_eq!(std::fs::read_link(root.join(LINK)).unwrap(), Path::new(LINK_TARGET));
 }
 
 #[test]
 fn link_slot_reads_an_absent_name_as_free_and_refuses_an_unreadable_one() {
     let dir = tempfile::tempdir().unwrap();
-    assert!(!link_slot(&Top::open(dir.path()).unwrap()).unwrap());
+    assert_eq!(link_slot(&Top::open(dir.path()).unwrap(), (0, 0)).unwrap(), Slot::Free);
     // A top it may not search cannot be looked into: refused, not free.
     // Root searches any directory, so only another user sees the refusal.
     if rustix::process::geteuid().is_root() {
@@ -415,7 +466,7 @@ fn link_slot_reads_an_absent_name_as_free_and_refuses_an_unreadable_one() {
     std::fs::create_dir(&closed).unwrap();
     let top = Top::open(&closed).unwrap();
     std::fs::set_permissions(&closed, std::fs::Permissions::from_mode(0o000)).unwrap();
-    let refused = link_slot(&top);
+    let refused = link_slot(&top, (0, 0));
     std::fs::set_permissions(&closed, std::fs::Permissions::from_mode(0o700)).unwrap();
     assert_eq!(refused.unwrap_err().id, "init-install");
 }

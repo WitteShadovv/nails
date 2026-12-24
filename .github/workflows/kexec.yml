@@ -291,7 +291,7 @@ jobs:
           sudo apt-get update -q
           sudo apt-get install -y -q --no-install-recommends qemu-system-x86 qemu-utils ovmf genisoimage
           mkdir -p "$RUNNER_TEMP/bin"
-          for program in nails-kexec nails-init; do
+          for program in nails nails-init; do
             cp "$(nix build --no-link --print-out-paths ".#$program")/bin/$program" "$RUNNER_TEMP/bin/"
           done
           # A distribution cell's job holds that cell alone (ci/kexec.py).

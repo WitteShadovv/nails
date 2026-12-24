@@ -242,6 +242,12 @@ fn copied_system() -> tempfile::TempDir {
     dir
 }
 
+/// This program's file at `origin`, in a folder of its own on the volume.
+fn place(origin: &Path) {
+    std::fs::create_dir_all(origin.parent().expect("a parent")).expect("mkdir");
+    std::fs::write(origin, b"program").expect("write");
+}
+
 /// This test's account, in root's place for [`install_as`].
 fn mine() -> (u32, u32) {
     (rustix::process::geteuid().as_raw(), rustix::process::getegid().as_raw())
@@ -253,18 +259,18 @@ fn the_hook_goes_where_the_copys_systemd_runs_it_and_passes_activates_check() {
     let volume = copied_system();
     let hooks = volume.path().join("usr/lib/systemd/system-shutdown");
     assert!(!hooks.exists(), "Debian ships no hook directory");
-    let origin = volume.path().join("nails-kexec");
-    std::fs::write(&origin, b"program").expect("write");
+    let origin = volume.path().join("new/nails");
+    place(&origin);
     install_as(volume.path(), &origin, b"init bytes", mine()).expect("installed");
     let hook = hooks.join("nails-power-off");
     assert_eq!(std::fs::read(&hook).expect("the hook"), b"init bytes");
     assert_eq!(std::fs::metadata(&hook).expect("its mode").permissions().mode() & 0o777, 0o755);
     let sbin = volume.path().join("usr/local/sbin");
     assert_eq!(std::fs::read(sbin.join("nails-init")).expect("nails-init"), b"init bytes");
-    assert_eq!(std::fs::read(sbin.join("nails-kexec")).expect("the program"), b"program");
+    assert_eq!(std::fs::read(sbin.join("nails")).expect("the program"), b"program");
     assert_eq!(
         std::fs::read_link(volume.path().join("nails")).expect("the link"),
-        Path::new("usr/local/sbin/nails-kexec")
+        Path::new("usr/local/sbin/nails")
     );
     assert!(check(volume.path(), b"init bytes").is_ok());
     // What activate would refuse, init refuses too.
@@ -280,8 +286,8 @@ fn the_hook_goes_where_the_copys_systemd_runs_it_and_passes_activates_check() {
 #[test]
 fn the_copy_s_kernel_must_start_the_lockdown_module() {
     let volume = copied_system();
-    let origin = volume.path().join("nails-kexec");
-    std::fs::write(&origin, b"program").expect("write");
+    let origin = volume.path().join("new/nails");
+    place(&origin);
     install_as(volume.path(), &origin, b"init bytes", mine()).expect("installed");
     assert!(check(volume.path(), b"init bytes").is_ok(), "no configuration passes");
     let boot = volume.path().join("boot");
@@ -637,8 +643,8 @@ fn every_write_after_the_copy_stays_inside_it() {
     // The copy holds /usr/local/sbin as an absolute link, as a decoy may.
     std::fs::create_dir_all(volume.path().join("usr/local")).expect("mkdir");
     symlink(decoy.path().join("sbin"), volume.path().join("usr/local/sbin")).expect("symlink");
-    let origin = volume.path().join("nails-kexec");
-    std::fs::write(&origin, b"program").expect("write");
+    let origin = volume.path().join("new/nails");
+    place(&origin);
     let refused =
         install_as(volume.path(), &origin, b"init", mine()).expect_err("a link out is refused");
     assert!(refused.text.contains("leads out"), "{}", refused.text);
@@ -740,8 +746,8 @@ fn the_directories_init_makes_are_roots_whatever_the_umask() {
         std::fs::Permissions::from_mode(0o777),
     )
     .expect("chmod");
-    let origin = volume.path().join("nails-kexec");
-    std::fs::write(&origin, b"program").expect("write");
+    let origin = volume.path().join("new/nails");
+    place(&origin);
     install_as(volume.path(), &origin, b"init", mine()).expect("installed");
     for dir in ["usr/local", "usr/local/sbin", "usr/lib/systemd/system-shutdown"] {
         let mode = std::fs::metadata(volume.path().join(dir)).expect("stat").permissions().mode();
@@ -1304,12 +1310,12 @@ fn a_clone_never_replaces_what_sits_at_nails() {
         let before = std::fs::symlink_metadata(&nails).expect("lstat");
         let top = crate::volume_files::Top::open(volume.path()).expect("the top");
         assert_eq!(
-            crate::init_nixos::link_slot(&top).err().map(|r| r.id),
+            crate::init_nixos::link_slot(&top, (0, 0)).err().map(|r| r.id),
             Some("init-link-taken"),
             "{what}"
         );
-        let origin = volume.path().join("nails-kexec");
-        std::fs::write(&origin, b"program").expect("write");
+        let origin = volume.path().join("new/nails");
+        place(&origin);
         let refused = install_as(volume.path(), &origin, b"init", mine()).expect_err("refused");
         assert_eq!(refused.id, "init-link-taken", "{what}");
         let after = std::fs::symlink_metadata(&nails).expect("still there");
@@ -1320,17 +1326,34 @@ fn a_clone_never_replaces_what_sits_at_nails() {
         );
     }
     let volume = copied_system();
-    symlink("usr/local/sbin/nails-kexec", volume.path().join("nails")).expect("its own link");
-    let origin = volume.path().join("nails-kexec");
-    std::fs::write(&origin, b"program").expect("write");
+    symlink("usr/local/sbin/nails", volume.path().join("nails")).expect("its own link");
+    let origin = volume.path().join("new/nails");
+    place(&origin);
     install_as(volume.path(), &origin, b"init", mine()).expect("its own link passes");
+}
+
+/// The documented first run: the program lies at the volume's `nails` with
+/// `nails-init` beside it. The clone puts both into place and the link takes
+/// the program's name.
+#[test]
+fn a_clone_run_from_the_volumes_top_moves_both_programs_into_place() {
+    let volume = copied_system();
+    let origin = volume.path().join("nails");
+    place(&origin);
+    std::fs::write(volume.path().join("nails-init"), b"init").expect("write");
+    install_as(volume.path(), &origin, b"init", mine()).expect("installed");
+    assert_eq!(std::fs::read_link(&origin).expect("a link"), Path::new("usr/local/sbin/nails"));
+    assert_eq!(std::fs::read(&origin).expect("through the link"), b"program");
+    let sbin = volume.path().join("usr/local/sbin");
+    assert_eq!(std::fs::read(sbin.join("nails-init")).expect("nails-init"), b"init");
+    assert!(!volume.path().join("nails-init").exists(), "one copy is left");
 }
 
 #[test]
 fn init_looks_at_the_engines_slot_before_it_copies_or_asks() {
     let source = include_str!("clone.rs");
     let at = |text: &str| source.find(text).unwrap_or_else(|| panic!("{text}"));
-    let slot = at("crate::init_nixos::link_slot(&top)?;");
+    let slot = at("crate::init_nixos::link_slot(&top, crate::init_nixos::program_id(origin)?)?;");
     assert!(at("check_empty(&root)?;") < slot);
     assert!(slot < at("copy(tar, &list, Path::new(\"/\"), &root)"));
     assert!(slot < at("lock_and_set(&root, &accounts, CHPASSWD, &shadow, ask)?;"));
@@ -1345,25 +1368,25 @@ fn install_makes_its_way_the_owners_and_refuses_one_others_may_change() {
     use std::os::unix::fs::{MetadataExt, PermissionsExt};
     let (uid, gid) = mine();
     let volume = copied_system();
-    let origin = volume.path().join("nails-kexec");
-    std::fs::write(&origin, b"program").expect("write");
+    let origin = volume.path().join("new/nails");
+    place(&origin);
     install_as(volume.path(), &origin, b"init", (uid, gid)).expect("installed");
     for path in [
         "usr/local",
         "usr/local/sbin",
         "usr/lib/systemd/system-shutdown",
-        "usr/local/sbin/nails-kexec",
+        "usr/local/sbin/nails",
         "usr/local/sbin/nails-init",
         "usr/lib/systemd/system-shutdown/nails-power-off",
     ] {
         let seen = std::fs::metadata(volume.path().join(path)).expect("stat");
         assert_eq!((seen.uid(), seen.gid(), seen.mode() & 0o7777), (uid, gid, 0o755), "{path}");
     }
-    let sbin = |volume: &tempfile::TempDir| volume.path().join("usr/local/sbin/nails-kexec");
+    let sbin = |volume: &tempfile::TempDir| volume.path().join("usr/local/sbin/nails");
     for way in ["", "usr", "usr/lib", "usr/lib/systemd"] {
         let volume = copied_system();
-        let origin = volume.path().join("nails-kexec");
-        std::fs::write(&origin, b"program").expect("write");
+        let origin = volume.path().join("new/nails");
+        place(&origin);
         let at = volume.path().join(way);
         std::fs::set_permissions(&at, std::fs::Permissions::from_mode(0o775)).expect("chmod");
         let refused = install_as(volume.path(), &origin, b"init", (uid, gid)).expect_err(way);
@@ -1375,8 +1398,8 @@ fn install_makes_its_way_the_owners_and_refuses_one_others_may_change() {
     }
     // Another account's way (here this test's, with another in root's place).
     let volume = copied_system();
-    let origin = volume.path().join("nails-kexec");
-    std::fs::write(&origin, b"program").expect("write");
+    let origin = volume.path().join("new/nails");
+    place(&origin);
     let refused = install_as(volume.path(), &origin, b"init", (uid + 1, gid)).expect_err("refused");
     assert_eq!(refused.id, "init-install");
     assert!(refused.text.contains("/ in the copy belongs to another account"), "{refused}");
@@ -1395,8 +1418,8 @@ fn a_link_on_the_programs_way_passes_only_to_a_directory_beside_it() {
         std::fs::create_dir_all(volume.path().join("home/a/bin")).expect("mkdir");
         std::fs::create_dir_all(volume.path().join("usr/local/bin/inner")).expect("mkdir");
         symlink(target, volume.path().join("usr/local/sbin")).expect("symlink");
-        let origin = volume.path().join("nails-kexec");
-        std::fs::write(&origin, b"program").expect("write");
+        let origin = volume.path().join("new/nails");
+        place(&origin);
         let refused = install_as(volume.path(), &origin, b"init", mine()).expect_err(target);
         assert_eq!(refused.id, "init-install", "{target}");
         assert!(refused.text.contains("usr/local/sbin in the copy is a link"), "{refused}");
@@ -1409,13 +1432,10 @@ fn a_link_on_the_programs_way_passes_only_to_a_directory_beside_it() {
     let volume = copied_system();
     std::fs::create_dir_all(volume.path().join("usr/local/bin")).expect("mkdir");
     symlink("bin", volume.path().join("usr/local/sbin")).expect("symlink");
-    let origin = volume.path().join("nails-kexec");
-    std::fs::write(&origin, b"program").expect("write");
+    let origin = volume.path().join("new/nails");
+    place(&origin);
     install_as(volume.path(), &origin, b"init", mine()).expect("a link beside passes");
-    assert_eq!(
-        std::fs::read(volume.path().join("usr/local/bin/nails-kexec")).expect("read"),
-        b"program"
-    );
+    assert_eq!(std::fs::read(volume.path().join("usr/local/bin/nails")).expect("read"), b"program");
 }
 
 /// A rename anywhere on the system while the lock behind rpm's `..` link is

@@ -1,6 +1,6 @@
 # What the kexec entry refuses, and what to do
 
-The kexec entry (`nails-kexec`) is an unreleased **preview** and makes no safety
+The kexec entry (`nails`) is an unreleased **preview** and makes no safety
 claim; the [threat model](threat-model.md) describes the released tool only.
 This document lists what a stock install of each distribution must change
 before `init` and `activate` go on, and then every identifier the program can
@@ -20,7 +20,7 @@ A check kept from the soft-reboot entry prints its name first instead,
 `<name>: refused: <message>` (or `warning:`), and the line after it says how
 to fix it. Then `activate` ends with `kept-check`.
 
-`sudo <mount>/nails-kexec check` runs every check `activate` makes before the
+`sudo <mount>/nails check` runs every check `activate` makes before the
 close, enters nothing, and prints a `fix:` line under each refusal. Fix the
 first one, then check again: the checks after a refusal are not made. The
 window's "Enter by Restart" page shows the same identifiers, each with its
@@ -56,7 +56,7 @@ restart the computer, and only then unlock (`log-journal`, `log-syslog`,
 | `activate` runs in a service: under `systemd-run -t`, under `run0` where it opens no login session, from a desktop's service | `unit` | Run it from a terminal of a local login, a text console or ssh, or with `systemd-run --scope`. |
 | A disk swap | `swap` | `swapoff` it and remove it from `/etc/fstab`. zram without a backing disk is fine. |
 | A shell that writes each command as it starts | `incremental-history-flush` | Turn off zsh's `INC_APPEND_HISTORY`, and `history -a` or `history -w` in bash's `PROMPT_COMMAND`. |
-| An entry stopped halfway and left a kernel loaded | `kexec-loaded` | `sudo <mount>/nails-kexec activate --cancel`, which unloads it and powers off. |
+| An entry stopped halfway and left a kernel loaded | `kexec-loaded` | `sudo <mount>/nails activate --cancel`, which unloads it and powers off. |
 | Under Secure Boot or lockdown, the decoy was updated to a kernel the copy has no modules for | `kernel-modules` | Install that kernel in the volume's system, or start the decoy on a kernel the copy has. |
 
 ### Debian 13
@@ -132,7 +132,7 @@ also stop:
 
 | Found | Identifier | What to do |
 |---|---|---|
-| Something is at `<mount>/nails` already, such as the NAILS engine | `init-link-taken` | Move the engine and both kexec programs into a folder of their own, such as `<mount>/engine/`. |
+| Something other than this program is at `<mount>/nails` | `init-link-taken` | Copy the new `nails` over an old engine, or move what is there aside, and run `<mount>/nails init` again. |
 | The configuration sets what the volume's system may not have (a specialisation, for one) | `init-option` | Change the options the text names. |
 | A job that runs on its own that `init` cannot name or turn off | `init-jobs` | Remove it from the configuration. |
 | A password that opens an account of the decoy, or two that differ | `init-password` | Choose one that opens no account of this computer and type it twice the same. |
@@ -160,7 +160,7 @@ same.
 | `init-build` | The volume's system did not build. | Read Nix's output above the line. |
 | `init-install` | The programs or the system could not be installed, or a link on the volume leads out of it. | Run `init` on a volume you prepared yourself. |
 | `init-jobs` | The configuration runs a job on its own that `init` cannot name or turn off. | Remove it from the configuration. |
-| `init-link-taken` | Something is already at `<mount>/nails`. | Keep the engine and both programs in a folder of their own, such as `<mount>/engine/`. |
+| `init-link-taken` | Something other than this program or its link is at `<mount>/nails`. | Copy the new `nails` over an old engine, or move what is there aside. |
 | `init-missing` | `nails-init` is not beside the program. | Copy it there from the same build. |
 | `init-namespace` | Set up does not run as root in the system's own user namespace. | Run it as root outside containers. |
 | `init-option` | The configuration sets what the volume's system may not have, or `--with` names another directory than `/opt`, `/usr/local` or `/var/lib/sss`. | Change what the text names. |
@@ -263,7 +263,7 @@ same.
 | Identifier | When | What to do |
 |---|---|---|
 | `kernel-header` | The kernel image is not the build its name says. | Reinstall the kernel. |
-| `kernel-hook` | The volume's copies of `nails-init` are not the one beside the program. | Run `init` again (NixOS), so the volume holds copies of this start program. |
+| `kernel-hook` | The volume's system lacks `/usr/local/sbin/nails`, or its copies of `nails-init` are not the one beside the program. | Run `init` again (NixOS). For a copied system, put both programs in place as [kexec-install.md](kexec-install.md#after-an-update) says. |
 | `kernel-init` | The volume's system has no init to start. | Set the volume up again. |
 | `kernel-lockdown` | The running kernel's lockdown mode is unknown, or stands in the way. | Read the text. |
 | `kernel-lockdown-lsm` | The copy's kernel would not start the lockdown module. | Install a kernel in the volume's system that starts it. |
@@ -286,7 +286,7 @@ by hand now with its power button.
 
 | Identifier | When | What to do |
 |---|---|---|
-| `cancel` | `activate --cancel` could not power off, or could not tell whether a kernel is loaded. | Power off with the power button, or with `nails-kexec emergency`. |
+| `cancel` | `activate --cancel` could not power off, or could not tell whether a kernel is loaded. | Power off with the power button, or with `nails emergency`. |
 | `close` | The volume could not be closed. | Close every program that uses it, mount it again and try again. |
 | `deactivate` | The power-off through systemd did not start. | Switch the computer off by hand. |
 | `emergency` | The immediate power-off did not happen. | Switch the computer off by hand. |
@@ -306,7 +306,7 @@ by hand now with its power button.
 | `media-identity` | That is no disk identity. | Open a disk from the list. |
 | `media-node` | The disk is open, but its device node was not made. | Unplug it and plug it in again. |
 | `media-partition` | That is a partition. | Open its whole disk. |
-| `media-revoke` | The session cannot close a disk again once it is unplugged or its medium is changed. | Restart into the volume's system with a `nails-init` of the same version as its `nails-kexec`, which writes the revocation. |
+| `media-revoke` | The session cannot close a disk again once it is unplugged or its medium is changed. | Restart into the volume's system with a `nails-init` of the same version as its `nails`, which writes the revocation. |
 | `media-unreadable` | The session's disks could not be read. | Read the text. |
 | `no-diskseq` | The kernel numbers no disk. | Removable media need Linux 5.15 or later in the volume's system. |
 | `not-session` | This runs only in a session the entry started. | Run it in the session. |

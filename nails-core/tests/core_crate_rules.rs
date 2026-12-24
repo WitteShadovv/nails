@@ -571,8 +571,10 @@ const NOT_PRINTED: &[&str] = &[
     "etc/nails/init",
     "etc/nails/init-state",
     "etc/nails/passwords",
-    "nails-kexec",
     "nails",
+    "usr/local/sbin/nails",
+    // The same two names on a volume an earlier preview set up, replaced.
+    "nails-kexec",
     "usr/local/sbin/nails-kexec",
     // The network mode's marker in the volume's system, read and never
     // named.
