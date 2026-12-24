@@ -245,6 +245,32 @@ def judge(name: str, runs: list[set[str]], control: set[str]) -> list[str]:
     return [f"{name} changed {len(own)} access times: {paths}{more}"]
 
 
+#: Succeeds once the boot is over and the network at rest: systemd has no job
+#: left, a login prompt waits, the network has an address and none is still
+#: being checked, and for five seconds no link and no address changed. A
+#: prompt reads ``/etc/issue`` at each such change.
+AT_REST = (
+    '[ -z "$(systemctl list-jobs --no-legend)" ] && '
+    "grep -qsx -e agetty -e .agetty-wrapped /proc/[0-9]*/comm && "
+    '[ -n "$(ip -o -4 addr show scope global)" ] && '
+    '[ -z "$(ip -o addr show tentative)" ] && '
+    '[ -z "$(timeout 5 ip -o monitor link address)" ]'
+)
+#: One device event, more than three seconds after the last. systemd-udevd
+#: looks at an event, at most once in three seconds, whether its settings
+#: changed, and reads them all again if so: the plant in ``/etc/modprobe.d`` is
+#: such a change, which it must have taken up before the times are set back.
+DEVICE_EVENT = "sleep 4; udevadm trigger --action=change --settle /dev/null"
+
+
+def settle(machine: Any) -> None:
+    """Wait for the boot, the network and systemd-udevd, so that what they
+    read late is not dated in one run and not in another. Fails when they do
+    not come to rest."""
+    machine.wait_until_succeeds(AT_REST, timeout=120)
+    machine.succeed(DEVICE_EVENT, timeout=60)
+
+
 def prepare(
     machine: Any,
     detached: Callable[[Any, str, str], None],
@@ -252,13 +278,14 @@ def prepare(
     nixos: bool = True,
 ) -> None:
     """The plants and the ``noatime`` namespace on a ``relatime`` decoy whose
-    volume is mounted at ``volume``."""
+    volume is mounted at ``volume``, and then a decoy at rest."""
     options = machine.succeed("findmnt -no OPTIONS /").strip().split(",")
     if "relatime" not in options:
         raise AtimeError(f"the decoy's root is not relatime: {options}")
     machine.succeed(*plant(nixos))
     detached(machine, "kexec-atimes", hold(volume))
     machine.wait_until_succeeds(f"test -s {PID}", timeout=60)
+    settle(machine)
 
 
 #: Set the access times back, read the probe and print the time before it all.

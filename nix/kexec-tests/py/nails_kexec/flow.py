@@ -1818,6 +1818,11 @@ def _session_times(
     try:
         control = ran("atimes-off", False)
         log(f"kexec atimes: an ordinary power-off stamped {sorted(control)}")
+        if "/etc/issue" in control:
+            log(
+                "kexec atimes: /etc/issue is in the ordinary power-off too, so this "
+                "row cannot tell whether an entry's login prompt reads it"
+            )
         failures = atimes.judge_off(control)
         runs: list[set[str]] = []
         while len(runs) < atimes.TRIES and (

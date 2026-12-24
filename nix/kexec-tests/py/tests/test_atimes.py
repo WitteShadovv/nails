@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import subprocess
 import tempfile
@@ -24,8 +25,10 @@ class FakeMachine:
         self.scans = list(scans)
         self.options = options
         self.said = said
+        self.ran: list[str] = []
 
     def succeed(self, *commands: str, timeout: int | None = None) -> str:
+        self.ran += commands
         if commands[0].startswith("findmnt"):
             return self.options + "\n"
         if "awk" in commands[0]:
@@ -36,7 +39,7 @@ class FakeMachine:
         return 0, self.said
 
     def wait_until_succeeds(self, command: str, timeout: int) -> None:
-        pass
+        self.ran.append(command)
 
     def log(self, text: str) -> None:
         pass
@@ -52,6 +55,45 @@ def scan(machine: FakeMachine) -> list[str]:
 class AtimesTest(unittest.TestCase):
     def test_a_command_that_stamps_nothing_of_its_own_passes(self) -> None:
         self.assertEqual(scan(FakeMachine([CONTROL, CONTROL])), [])
+
+    def test_the_decoy_is_at_rest_before_the_times_are_set_back(self) -> None:
+        machine = FakeMachine([CONTROL, CONTROL])
+        scan(machine)
+        order = [
+            next(i for i, ran in enumerate(machine.ran) if wanted in ran)
+            for wanted in (
+                "> /etc/modprobe.d/kexec-atimes.conf",
+                atimes.AT_REST,
+                atimes.DEVICE_EVENT,
+                atimes.quiet(atimes.AGE),
+            )
+        ]
+        self.assertEqual(order, sorted(order))
+
+    def test_a_decoy_is_at_rest_only_when_nothing_is_under_way(self) -> None:
+        rest = {"jobs": "", "comm": "agetty", "global": "4", "tentative": "", "mon": ""}
+        busy = {
+            "jobs": "1",
+            "comm": "login",
+            "global": "",
+            "tentative": "6",
+            "mon": "x",
+        }
+        script = (
+            'systemctl() { printf %s "$jobs"; }; timeout() { printf %s "$mon"; }; '
+            'ip() { case "$*" in *global) printf %s "$global";; '
+            '*tentative) printf %s "$tentative";; esac; }; '
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            Path(tmp, "1").mkdir()
+            script += atimes.AT_REST.replace("/proc/", f"{tmp}/")
+            for change in ({}, *({key: value} for key, value in busy.items())):
+                now = {**rest, **change}
+                Path(tmp, "1", "comm").write_text(now["comm"] + "\n")
+                with self.subTest(change=change):
+                    env = {"PATH": os.environ["PATH"], **now}
+                    done = subprocess.run(["sh", "-c", script], env=env, check=False)
+                    self.assertEqual(done.returncode == 0, not change)
 
     def test_a_path_stamped_every_time_fails(self) -> None:
         runs = [CONTROL | {"/etc/x"}] * atimes.TRIES
@@ -178,6 +220,8 @@ class AtimesTest(unittest.TestCase):
             atimes.hold("/v"),
             atimes.quiet("true"),
             atimes.watched("true"),
+            atimes.AT_REST,
+            atimes.DEVICE_EVENT,
             atimes.close("/v", "true"),
             atimes.close("/v", "true", nixos=False),
             *atimes.plant(),
