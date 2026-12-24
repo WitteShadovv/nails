@@ -94,6 +94,21 @@
 //! refuses up front to run where such a SIGTERM is sure to come: in a unit
 //! that stops once the shell it was started from ends, and in a login whose
 //! programs logind ends ([`crate::checks`]).
+//!
+//! Before it reports in, the guard has the kernel send Ctrl+Alt+Del to
+//! itself ([`take_keys`]: `kernel.cad_pid`, a value in memory), and it
+//! ignores the interrupt. From then on the keys reach no systemd: one
+//! press during the shutdown would add a plain reboot to it, and seven
+//! within two seconds start systemd's forced reboot, and either would
+//! restart this system with the image and its keys still in memory. A
+//! guard that ended still holds the keys' place, since the kernel then
+//! finds nobody to signal. A guard that cannot take them reports
+//! [`NO_KEYS`], and `activate` refuses with nothing loaded. One that stops
+//! with no kernel loaded gives them back to PID 1 ([`give_back`]); a killed
+//! one does not, and the keys then do nothing until this system restarts. Not
+//! covered: systemd 257 and newer hand the keys back to the kernel in
+//! systemd-shutdown, where one press restarts the computer at once, until
+//! the kexec some seconds later.
 
 use crate::power::{self, Power, Real};
 use nails_enter::guard::{self, End, Seen};
@@ -102,7 +117,7 @@ use nails_sys::tools;
 use rustix::event::{PollFd, PollFlags, Timespec};
 use rustix::process::{Pid, WaitId, WaitIdOptions, waitid};
 use std::fs::File;
-use std::io::{self, PipeReader, Read};
+use std::io::{self, PipeReader, Read, Write};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -112,6 +127,39 @@ use std::time::{Duration, Instant};
 
 /// The byte the guard writes to report in.
 pub const READY: u8 = b'+';
+
+/// The byte it writes in [`READY`]'s place when it could not take
+/// Ctrl+Alt+Del from systemd ([`take_keys`]).
+pub const NO_KEYS: u8 = b'k';
+
+/// The kernel's file that names the process Ctrl+Alt+Del is sent to.
+pub const CAD_PID: &str = "/proc/sys/kernel/cad_pid";
+
+/// Have the kernel send Ctrl+Alt+Del to the process `own` and no longer to
+/// the one `file` ([`CAD_PID`]) names, PID 1. The file is never made: a
+/// write to one that is not there is an error.
+pub fn take_keys(file: &Path, own: u32) -> io::Result<()> {
+    let mut named = File::options().write(true).open(file)?;
+    named.write_all(own.to_string().as_bytes())
+}
+
+/// What the guard reports once it tried to take the keys.
+pub fn report_of(keys: &io::Result<()>) -> u8 {
+    if keys.is_ok() { READY } else { NO_KEYS }
+}
+
+/// Give Ctrl+Alt+Del back to PID 1 when the watch ended with no kernel
+/// loaded ([`End::Clean`]), where this system runs on, and `file` still
+/// names `own`: the guard of a later entry may hold the keys by now. After
+/// every other end the keys stay where they are, and an error is let go.
+pub fn give_back(end: End, file: &Path, own: u32) {
+    let ours = || nails_sys::decoy::read_text(file).is_ok_and(|now| now.trim() == own.to_string());
+    if end == End::Clean && ours() {
+        match std::fs::write(file, "1") {
+            Ok(()) | Err(_) => {}
+        }
+    }
+}
 
 /// How long `activate` waits for the guard to report in: its start takes
 /// milliseconds, and the guard's own time to see the shutdown runs from its
@@ -202,6 +250,9 @@ fn reported(mut report: PipeReader, within: Duration) -> io::Result<()> {
     let mut byte = [0u8; 1];
     match report.read_exact(&mut byte) {
         Ok(()) if byte == [READY] => Ok(()),
+        Ok(()) if byte == [NO_KEYS] => Err(io::Error::other(
+            "it could not take Ctrl+Alt+Del from systemd (/proc/sys/kernel/cad_pid)",
+        )),
         Ok(()) => Err(io::Error::new(io::ErrorKind::InvalidData, "it wrote another byte")),
         Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => {
             Err(io::Error::new(e.kind(), "it ended before it reported in"))
@@ -222,14 +273,15 @@ pub fn signals() -> io::Result<Arc<AtomicBool>> {
     Ok(term)
 }
 
-/// Report in to `activate`: [`READY`] on the standard output, the pipe
-/// `activate` made for this alone, when this process leads its own process
-/// group; then `/dev/null` in the pipe's place, reported or not, so that
-/// the guard keeps no descriptor of `activate`'s and `activate` reads the
-/// pipe's end at once when there was no report.
-pub fn report_in() -> io::Result<()> {
+/// Report in to `activate`: `byte` ([`READY`], or [`NO_KEYS`]) on the
+/// standard output, the pipe `activate` made for this alone, when this
+/// process leads its own process group; then `/dev/null` in the pipe's
+/// place, reported or not, so that the guard keeps no descriptor of
+/// `activate`'s and `activate` reads the pipe's end at once when there was
+/// no report.
+pub fn report_in(byte: u8) -> io::Result<()> {
     let reported = if rustix::process::getpgrp() == rustix::process::getpid() {
-        rustix::io::write(rustix::stdio::stdout(), &[READY]).map(drop).map_err(io::Error::from)
+        rustix::io::write(rustix::stdio::stdout(), &[byte]).map(drop).map_err(io::Error::from)
     } else {
         Err(io::Error::other("not in a process group of its own"))
     };
@@ -253,10 +305,13 @@ pub fn run() -> End {
         return ended(guard::stop(image), &Real, load::unload);
     };
     let start = Instant::now();
+    // The interrupt is ignored by now, and nothing is loaded before the
+    // report: no press reaches systemd from the load on.
+    let keys = take_keys(Path::new(CAD_PID), std::process::id());
     // Unreported, `activate` refuses with nothing loaded, and the watch
     // ends with nothing loaded unless a shutdown comes: watching is safe
     // either way.
-    match report_in() {
+    match report_in(report_of(&keys)) {
         Ok(()) | Err(_) => {}
     }
     // A guard started by hand has neither: it sees nothing and stops.
@@ -272,6 +327,7 @@ pub fn run() -> End {
         )
     };
     let end = guard::watch(each, image, || start.elapsed(), || std::thread::sleep(guard::POLL));
+    give_back(end, Path::new(CAD_PID), std::process::id());
     ended(end, &Real, load::unload)
 }
 
