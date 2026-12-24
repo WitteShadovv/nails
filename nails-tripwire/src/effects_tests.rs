@@ -126,6 +126,15 @@ fn arrival_needs_a_user_uid_in_a_login_session() {
 }
 
 #[test]
+fn arrival_reads_a_session_whose_file_is_not_all_utf_8() {
+    let w = World::new(1, None);
+    let mut bytes = b"TTY=\xff\xfe\n".to_vec();
+    bytes.extend(session(1000, "user").bytes());
+    std::fs::write(w.dir.path().join("run/systemd/sessions/2"), bytes).unwrap();
+    assert!(arrived(&w).unwrap());
+}
+
+#[test]
 fn arrival_needs_a_session_a_user_logged_in_to() {
     let w = World::new(1, None);
     let cases = [

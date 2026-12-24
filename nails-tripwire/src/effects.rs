@@ -63,10 +63,7 @@ fn eperm(result: io::Result<()>) -> bool {
 
 /// The names in the directory `dir`; none when it does not exist.
 fn names(dir: &Path) -> io::Result<Vec<String>> {
-    let entries = match std::fs::read_dir(dir) {
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
-        entries => entries?,
-    };
+    let Some(entries) = optional(std::fs::read_dir(dir))? else { return Ok(Vec::new()) };
     let mut names = Vec::new();
     for entry in entries {
         names.push(entry?.file_name().to_string_lossy().into_owned());
@@ -207,8 +204,8 @@ pub fn limit(w: &impl Watch) -> u64 {
 ///
 /// - The class keeps out greeters and lock screens, whatever their UID, and
 ///   the sessions of jobs and services, which have no terminal
-///   (`background`). A process with no session of its own (a service, a
-///   container, a lingering user's manager) has no such file.
+///   (`background`), and a user's service manager, lingering or not
+///   (`manager`). A service or a container has no such file.
 /// - The UID keeps out root, system users (below 1000 on every family) and
 ///   60514 to 65535: container maps, GDM's greeters, dynamic users, `nobody`
 ///   and the 16-bit -1. It takes in homed's users (60001 to 60513) and a
@@ -220,7 +217,9 @@ pub fn arrived(w: &impl Watch) -> io::Result<bool> {
     let dir = at(w, "/run/systemd/sessions");
     // Beside a session's file lies a FIFO, `<id>.ref`, never opened.
     for id in names(&dir)?.iter().filter(|id| id.bytes().all(|b| b.is_ascii_alphanumeric())) {
-        let Ok(text) = std::fs::read_to_string(dir.join(id)) else { continue };
+        // The seat, terminal and display names in it need not be UTF-8.
+        let Ok(bytes) = std::fs::read(dir.join(id)) else { continue };
+        let text = String::from_utf8_lossy(&bytes);
         let value = |key: &str| text.lines().find_map(|line| line.strip_prefix(key));
         let uid = value("UID=").and_then(|uid| uid.parse::<u32>().ok());
         if matches!(uid, Some(1000..=60513 | 65536..=0xffff_fffe))

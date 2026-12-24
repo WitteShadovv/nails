@@ -322,21 +322,25 @@ someone could work on it.
   backup itself, before it reaches the drive.
 - In the session, plug in a USB drive with an ordinary file system that was
   prepared elsewhere (ext4 or exFAT: FAT32 holds no file above 4 GB). Open it
-  with [`unfence`](#removable-media) and mount it. Then write one encrypted
-  archive of your home, and read it back:
+  with [`unfence`](#removable-media) and mount it at `/mnt`, not from the desktop:
+  an ext4 drive keeps its last mount point, and the desktop's has your user name
+  in it. Then, in bash or zsh, write one encrypted archive of your home, and read
+  it back:
 
   ```bash
+  set -o pipefail
+  export GPG_TTY=$(tty)
   sudo mount /dev/<partition> /mnt
-  tar -C "$HOME" -c . | gpg --symmetric --cipher-algo AES256 --no-symkey-cache \
+  tar -C "$HOME" -c -f - . | gpg --symmetric --cipher-algo AES256 --no-symkey-cache \
     | sudo tee /mnt/archive.gpg > /dev/null
-  gpg --decrypt --no-symkey-cache /mnt/archive.gpg | tar -t > /dev/null && echo readable
+  gpg --decrypt --no-symkey-cache /mnt/archive.gpg | tar -t -f - > /dev/null && echo readable
   sudo umount /mnt
   ```
 
   `gpg` asks for a passphrase: use one of [its own](#passphrase-strength), as
   strong as the volume's. On NixOS add `gnupg` to the configuration first. To
   restore in a session, run
-  `gpg --decrypt --no-symkey-cache /mnt/archive.gpg | tar -C "$HOME" -x`.
+  `gpg --decrypt --no-symkey-cache /mnt/archive.gpg | tar -C "$HOME" -x -f -`.
 - Whoever finds the drive sees that it holds an encrypted file, its name, size
   and date, and that it was used. Keep it away from the computer, and never plug
   it into the decoy.
