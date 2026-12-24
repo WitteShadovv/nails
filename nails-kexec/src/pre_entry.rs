@@ -1063,7 +1063,7 @@ pub fn marks_at(places: &Places, target: Target) -> Result<Vec<Refusal>, Refusal
     let processes = processes(&places.proc, &Inputs::default())?;
     let mut refused = judge_marks(&processes, target);
     refused.extend(elsewhere(&places.proc, target.dev)?);
-    refused.extend(crate::holders::check(&places.proc, target.dev));
+    refused.extend(crate::holders::check(&places.proc, &processes, target.dev));
     Ok(refused)
 }
 
@@ -1131,7 +1131,7 @@ pub fn check_at(places: &Places, target: Target) -> Result<Vec<Refusal>, Refusal
     refused.extend(judge_smartd(&processes, &logs, &saved));
     refused.extend(judge_secrets(&saved_passphrases(&read(&places.passwd)?)?));
     refused.extend(elsewhere(&places.proc, target.dev)?);
-    refused.extend(crate::holders::check(&places.proc, target.dev));
+    refused.extend(crate::holders::check(&places.proc, &processes, target.dev));
     Ok(refused)
 }
 

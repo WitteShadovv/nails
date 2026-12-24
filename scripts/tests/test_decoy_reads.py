@@ -102,10 +102,7 @@ PLAIN: dict[str, tuple[int, str]] = {
     "nails-kexec/src/entry.rs": (5, KERNEL),
     "nails-kexec/src/firmware.rs": (4, KERNEL),
     "nails-kexec/src/guard.rs": (1, KERNEL),
-    "nails-kexec/src/holders.rs": (
-        4,
-        "/proc, and a statx of what its links lead to, which changes no time",
-    ),
+    "nails-kexec/src/holders.rs": (5, "/proc, whose links are read and not followed"),
     "nails-kexec/src/init_nixos.rs": (5, VOLUME),
     "nails-kexec/src/installed.rs": (4, "/proc/self/exe and the volume"),
     "nails-kexec/src/iommu.rs": (7, KERNEL),
