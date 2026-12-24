@@ -2614,9 +2614,10 @@ does a `header=` that is neither an absolute path nor a tag, which
 `systemd-cryptsetup` refuses. A line is not plain whose key file or header on a
 device the boot mounts holds a `..`, which can lead out of that mount into this
 computer's folders, whose key file or header leads into `/dev` as written but
-does not start with `/dev/` or holds a `..`, or that gives `keyscript=`, a
-program that Debian's initramfs hands the key field to and that reads it in its
-own way. A key file elsewhere, `none`, `/dev/urandom` and a device of another
+does not start with `/dev/` or holds a `..`, that holds text after its options,
+even a comment, which systemd drops and Debian's boot scripts read as options
+too, or that gives `keyscript=`, a program that Debian's initramfs hands the key
+field to and that reads it in its own way. A key file elsewhere, `none`, `/dev/urandom` and a device of another
 filesystem pass.
 
 Some lines name the volume in a way `backend-entries` does not read, and it lets
