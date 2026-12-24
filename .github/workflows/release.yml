@@ -349,7 +349,7 @@ jobs:
       # The oldest cosign release that docs/verify-release.md accepts, as a
       # binary checked against the digest that install-action pins.
       - name: Install cosign
-        uses: taiki-e/install-action@b581dad4aab2de49d9f6c9a8dfadeeef765c8960
+        uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
         with:
           tool: cosign@3.1.3
 

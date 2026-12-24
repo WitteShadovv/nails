@@ -43,7 +43,7 @@ runs:
       run: python3 "$GITHUB_ACTION_PATH/cache_plan.py"
 
     - name: Install Nix
-      uses: cachix/install-nix-action@13d8dd58da0234aa297dedd986986ccb8e7f3e24 # v31.11.1
+      uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
       with:
         enable_kvm: true
         extra_nix_config: |
@@ -57,7 +57,7 @@ runs:
     # cancelled run keeps everything it finished.
     - name: Push build results to the binary cache
       if: steps.plan.outputs.push == 'true'
-      uses: cachix/cachix-action@38b082610b782e7e93e209c35fd730d399dee866 # v17
+      uses: cachix/cachix-action@982fc1dcbd6f7b2fc2fffb14df5755bd482f4a1d # v18.0.0
       with:
         name: ${{ steps.plan.outputs.cachix-name }}
         authToken: ${{ inputs.cachix-auth-token }}
