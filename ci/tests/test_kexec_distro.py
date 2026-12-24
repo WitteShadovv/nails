@@ -549,11 +549,18 @@ class CloneControlTest(unittest.TestCase):
         self.assertIn("nsenter", vm.ran[event[0]], "without access times")
 
     def test_the_clones_device_events_are_told(self) -> None:
-        vm = Commands("monitor will print\nKERNEL[1.5] change /devices/x (block)\n")
-        with contextlib.redirect_stdout(io.StringIO()) as out:
-            kexec_distro.Times(vm).tell_devices()
-        self.assertIn("/devices/x", out.getvalue())
-        self.assertNotIn("will print", out.getvalue())
+        banner = "monitor will print\n"
+        marker = f"KERNEL[1.1] change {kexec_distro.MARKER} (mem)\n"
+        event = "KERNEL[1.5] change /devices/x (block)\n"
+        for listed, told in (
+            (marker + event, "['KERNEL[1.5] change /devices/x (block)']"),
+            (marker, "[]"),
+            (event, "the list is blind"),
+            ("", "the list is blind"),
+        ):
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                kexec_distro.Times(Commands(banner + listed)).tell_devices()
+            self.assertTrue(out.getvalue().strip().endswith(told), out.getvalue())
 
 
 class BtrfsTimesTest(unittest.TestCase):

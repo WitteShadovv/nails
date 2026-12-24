@@ -1198,6 +1198,10 @@ UEVENTS = "/run/cell-uevents"
 DEVICE_EVENT = "sleep 4; udevadm trigger --action=change --settle /dev/null"
 
 
+#: The device :data:`DEVICE_EVENT` names, as the kernel's events show it.
+MARKER = "/devices/virtual/mem/null"
+
+
 class Times:
     """The decoy's access times in a cell marked ``atimes``: around ``init
     --clone``, and after a whole session against an ordinary power-off
@@ -1246,17 +1250,21 @@ class Times:
 
     def watch_devices(self) -> None:
         """List the kernel's device events from here on, to tell whether the
-        clone sends one."""
+        clone sends one. The first is the cell's own, before the times are set
+        back: a list without it saw nothing."""
         self.vm.must(
             "systemd-run --quiet --unit=cell-uevents "
             f"/bin/sh -c 'exec udevadm monitor --kernel > {UEVENTS}'"
         )
+        self.vm.must(self.at.quiet(DEVICE_EVENT))
 
     def tell_devices(self) -> None:
         """Log the events since :func:`watch_devices`."""
         said = self.vm.must(f"systemctl stop cell-uevents; cat {UEVENTS}")
         events = [line for line in said.splitlines() if line.startswith("KERNEL[")]
-        log(f"access times: device events during init --clone: {events}")
+        own = [line for line in events if MARKER not in line]
+        told = own if len(own) < len(events) else "not known, the list is blind"
+        log(f"access times: device events during init --clone: {told}")
 
     def stamped(self) -> set[str]:
         """What was stamped since [`age`], listed on the running decoy."""
