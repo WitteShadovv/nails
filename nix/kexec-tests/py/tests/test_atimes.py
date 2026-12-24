@@ -139,3 +139,10 @@ class AtimesTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_the_namespace_is_entered_in_a_form_every_sh_knows() -> None:
+    # Debian's sh is dash: `$(< file)` is empty there, and nsenter got no pid.
+    for command in (atimes.quiet("true"), atimes.watched("true")):
+        assert "$(<" not in command
+        assert f"read -r at < {atimes.PID} && nsenter -t " in command

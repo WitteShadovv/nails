@@ -138,8 +138,11 @@ def hold(volume: str) -> str:
 
 
 def quiet(command: str) -> str:
-    """``command`` as a shell runs it in the ``noatime`` namespace."""
-    return f"nsenter -t $(< {PID}) -m sh -c {shlex.quote(command)}"
+    """``command`` as a shell runs it in the ``noatime`` namespace. Debian's
+    ``sh`` is dash, which has no ``$(< file)``; ``cat`` would be a program of
+    the decoy that is read outside the namespace."""
+    enter = f'nsenter -t "$at" -m sh -c {shlex.quote(command)}'
+    return f"{{ read -r at < {PID} && {enter}; }}"
 
 
 def watched(command: str) -> str:
