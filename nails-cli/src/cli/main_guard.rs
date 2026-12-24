@@ -319,6 +319,57 @@ pub fn exit_on_clap_error(error: clap::Error) -> ! {
     crate::cli::chokepoint::exit_process(ExitStatus::Usage.code())
 }
 
+/// Whether `args`, the line after the program's name, is an emergency, which
+/// powers off before anything else runs. clap's own definition of the line
+/// decides the verb, so flag clusters (`-qc <path>`), `--config=<path>`,
+/// `-c<path>` and repeated flags are read as clap reads them:
+/// - a line clap takes is an emergency when its subcommand is `emergency`;
+/// - a line that asks for the help or the version (`-h`, `--help`,
+///   `--version`, `help ...`) is none;
+/// - a line clap refuses otherwise (the soft-reboot engine's `--poweroff`,
+///   `--reboot` and `--countdown` among them) is read again with clap's
+///   errors ignored: it is an emergency when that reading's subcommand is
+///   `emergency`, or, where it finds none, when a word of the line is
+///   `emergency` and no option took it as its value. That last rule leans
+///   toward the power-off: an emergency is never refused for how it was
+///   typed.
+pub fn is_emergency_line(args: &[std::ffi::OsString]) -> bool {
+    use clap::error::ErrorKind;
+    use clap::{CommandFactory, Parser};
+    if args.iter().any(|arg| arg == "-h" || arg == "--help") {
+        return false;
+    }
+    let line = || std::iter::once(std::ffi::OsString::from("nails")).chain(args.iter().cloned());
+    let error = match crate::cli::Cli::try_parse_from(line()) {
+        Ok(cli) => return matches!(cli.command, Commands::Emergency),
+        Err(error) => error,
+    };
+    if matches!(
+        error.kind(),
+        ErrorKind::DisplayHelp
+            | ErrorKind::DisplayVersion
+            | ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand
+    ) {
+        return false;
+    }
+    let Ok(read) = crate::cli::Cli::command()
+        .ignore_errors(true)
+        .try_get_matches_from(line())
+    else {
+        return args.iter().any(|arg| arg == "emergency");
+    };
+    if let Some(name) = read.subcommand_name() {
+        return name == "emergency";
+    }
+    let taken = read.ids().any(|id| {
+        read.try_get_raw(id.as_str())
+            .ok()
+            .flatten()
+            .is_some_and(|mut values| values.any(|value| value == "emergency"))
+    });
+    !taken && args.iter().any(|arg| arg == "emergency")
+}
+
 /// Refuse a line of the soft-reboot engine (`nails_kexec::cli::retired`):
 /// a command it removed, or a verb of the entry with options it no longer
 /// takes. The message goes to stderr, or as the usage envelope under
