@@ -429,3 +429,16 @@ fn a_link_that_took_the_name_after_the_swap_is_not_removed() {
         .collect();
     assert_eq!(links, [Path::new("theirs")]);
 }
+
+/// The copy stands for the one that a child holds between its fork and its
+/// program.
+#[test]
+fn a_dropped_lock_frees_the_volume_though_a_copy_of_it_is_open() {
+    let (_dir, _root, _outside, top) = volume();
+    let lock = top.lock().unwrap().unwrap();
+    let copy = lock.0.try_clone().unwrap();
+    assert!(top.lock().unwrap().is_none());
+    drop(lock);
+    assert!(top.lock().unwrap().is_some());
+    drop(copy);
+}

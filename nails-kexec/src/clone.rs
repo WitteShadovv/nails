@@ -825,10 +825,12 @@ fn init_by(
     // An encrypted file system of this system's own is no volume.
     crate::checks::not_this_systems(&nails_core::RealFilesystem, &root)?;
     crate::checks::systemd_here()?;
+    let top = crate::volume_files::Top::open(&root).map_err(refused("init-install"))?;
+    // Before the look: another run's half copy is no reason for a new file system.
+    let _only = crate::init_nixos::only_run(&top)?;
     check_empty(&root)?;
     // Before anything is copied or asked: the clone never replaces the
     // engine, or anything else, at the volume's `nails` (init-link-taken).
-    let top = crate::volume_files::Top::open(&root).map_err(refused("init-install"))?;
     let program = crate::init_nixos::program_id(origin)?;
     crate::init_nixos::link_slot(&top, program)?;
     // A disk swap could take the pages that hold the new password (here and
