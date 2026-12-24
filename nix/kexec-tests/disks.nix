@@ -240,8 +240,14 @@ let
       flow.root sectors
     else if content == "decoy-ext4" then
       ''
+        # Every inode table zeroed now, not by the kernel's ext4lazyinit
+        # thread in the VM at a time of its own (flow-decoy.nix's root).
         mke2fs -q -F -t ext4 -L decoy -U 4b455843-0000-4000-8000-0000000000d1 \
-          -E root_owner=0:0,nodiscard -d ${decoyFiles} part.raw ${toString (sectors / 2)}k
+          -E root_owner=0:0,nodiscard,lazy_itable_init=0 -d ${decoyFiles} part.raw ${toString (sectors / 2)}k
+        if dumpe2fs part.raw 2>/dev/null | grep '^Group [0-9]' | grep -v ITABLE_ZEROED; then
+          echo "the decoy has inode tables the kernel would zero" >&2
+          exit 1
+        fi
       ''
     else if content == "decoy-swap" then
       ''
@@ -355,12 +361,12 @@ let
         test -b /dev/vda1 && test -b /dev/vda2
         mdadm --create /dev/md0 --run --level=1 --raid-devices=1 --force \
           --metadata=1.2 --name=decoy /dev/vda1
-        mke2fs -q -F -t ext4 -L decoy-md -d ${decoyFiles} /dev/md0
+        mke2fs -q -F -t ext4 -L decoy-md -E lazy_itable_init=0 -d ${decoyFiles} /dev/md0
         mdadm --stop /dev/md0
         lvm pvcreate -q /dev/vda2
         lvm vgcreate -q decoyvg /dev/vda2
         lvm lvcreate -q -l 100%FREE -n data decoyvg
-        mke2fs -q -F -t ext4 -L decoy-lv -d ${decoyFiles} /dev/decoyvg/data
+        mke2fs -q -F -t ext4 -L decoy-lv -E lazy_itable_init=0 -d ${decoyFiles} /dev/decoyvg/data
         lvm vgchange -q -an decoyvg
         sync
       ''
