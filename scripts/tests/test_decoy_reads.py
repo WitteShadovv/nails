@@ -70,7 +70,7 @@ PLAIN: dict[str, tuple[int, str]] = {
     "nails-base/src/state/file.rs": (3, OFFLINE),
     "nails-base/src/state/mod.rs": (3, OFFLINE),
     "nails-cli/src/cli/gui/gate.rs": (4, KERNEL),
-    "nails-cli/src/cli/gui/invoker.rs": (6, KERNEL),
+    "nails-cli/src/cli/gui/invoker.rs": (5, KERNEL),
     "nails-cli/src/cli/gui/mod.rs": (4, "/proc, and the volume's own files"),
     "nails-cli/src/cli/gui/runtime_dir.rs": (2, KERNEL),
     "nails-core/src/app/config_edit.rs": (1, OFFLINE),

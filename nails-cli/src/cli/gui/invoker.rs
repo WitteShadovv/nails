@@ -30,7 +30,12 @@
 //! [`contradicts`]). logind knows no `XDG_CURRENT_DESKTOP`, and no name at
 //! all of some sessions.
 
+use std::fs::File;
+use std::io::Read;
 use std::path::Path;
+
+use nix::fcntl::{OFlag, open};
+use nix::sys::stat::Mode;
 
 /// Where logind keeps one file per session, in RAM.
 pub(super) const SESSIONS: &str = "/run/systemd/sessions";
@@ -52,10 +57,7 @@ pub(super) fn live(sessions: &Path, uid: u32) -> Live {
     };
     let mut found = entries
         .flatten()
-        // logind before systemd 258 keeps a FIFO (`<session>.ref`) beside each
-        // session's file, and a read of one never returns.
-        .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_file()))
-        .filter_map(|entry| std::fs::read_to_string(entry.path()).ok())
+        .filter_map(|entry| regular(&entry.path()))
         .filter_map(|session| {
             let is = |name: &str| field(&session, name).filter(|value| !value.is_empty());
             let theirs = is("UID=")?.parse() == Ok(uid)
@@ -71,6 +73,23 @@ pub(super) fn live(sessions: &Path, uid: u32) -> Live {
         (Some(one), None) => one,
         _ => Live::default(),
     }
+}
+
+/// The text of the regular file at `path`; `None` for anything else, and for
+/// a file that is gone.
+///
+/// logind before systemd 258 keeps a FIFO (`<session>.ref`) beside each
+/// session's file, and a read of one never returns. The type is judged on the
+/// open file, so nothing can take its place in between.
+fn regular(path: &Path) -> Option<String> {
+    let flags = OFlag::O_RDONLY | OFlag::O_NONBLOCK | OFlag::O_NOFOLLOW | OFlag::O_CLOEXEC;
+    let mut file = File::from(open(path, flags, Mode::empty()).ok()?);
+    if !file.metadata().ok()?.is_file() {
+        return None;
+    }
+    let mut text = String::new();
+    file.read_to_string(&mut text).ok()?;
+    Some(text)
 }
 
 /// Whether the session name `live` (`gnome`, `gnome-wayland`, `KDE`,
@@ -201,7 +220,7 @@ mod tests {
         // The session's FIFO, as Debian 13 has it. Its writer is open, so a
         // read of it would never end.
         let fifo = dir.path().join("1.ref");
-        nix::unistd::mkfifo(&fifo, nix::sys::stat::Mode::S_IRWXU).expect("a FIFO");
+        nix::unistd::mkfifo(&fifo, Mode::S_IRWXU).expect("a FIFO");
         let _writer = fs::File::options()
             .read(true)
             .write(true)
@@ -213,6 +232,11 @@ mod tests {
         let one = done
             .recv_timeout(std::time::Duration::from_secs(20))
             .expect("the look read the FIFO");
+        // The controls: the FIFO opens, and only a regular file is read.
+        assert!(fifo.exists());
+        assert_eq!(regular(&fifo), None);
+        assert_eq!(regular(&dir.path().join("gone")), None);
+        assert!(regular(&dir.path().join("1")).is_some());
         assert_eq!(one.session_type.as_deref(), Some("wayland"));
         assert_eq!(one.desktop.as_deref(), Some("gnome"));
         session(
