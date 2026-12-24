@@ -14,8 +14,8 @@ struct World {
     _dir: tempfile::TempDir,
     here: PathBuf,
     volume: PathBuf,
-    /// What `ip` prints of every card.
-    shown: Option<String>,
+    /// What rtnetlink says of the card; `None` when it does not answer.
+    link: Option<Addresses>,
     /// The units that run.
     running: Vec<&'static str>,
 }
@@ -30,14 +30,14 @@ fn get(root: &Path, path: &str) -> Option<String> {
     std::fs::read_to_string(root.join(path)).ok()
 }
 
-/// The card's line as `ip -o link show` prints it, with `end` after the
-/// permanent address.
-fn shown(permanent: &str, end: &str) -> String {
-    format!(
-        "2: eth0: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 qdisc fq_codel state UP mode \
-         DEFAULT group default qlen 1000\\    link/ether {CURRENT} brd ff:ff:ff:ff:ff:ff \
-         permaddr {permanent}{end}"
-    )
+/// The bytes of the address `text`.
+fn bytes(text: &str) -> Vec<u8> {
+    text.split(':').map(|byte| u8::from_str_radix(byte, 16).unwrap()).collect()
+}
+
+/// What rtnetlink says of the card.
+fn link(current: &str, permanent: Option<&str>) -> Option<Addresses> {
+    Some(Addresses { current: bytes(current), permanent: permanent.map(bytes) })
 }
 
 impl World {
@@ -51,23 +51,19 @@ impl World {
         put(&here, "proc/sys/net/ipv6/conf/default/use_tempaddr", "0\n");
         put(&here, "proc/sys/net/ipv6/conf/default/disable_ipv6", "0\n");
         put(&here, "sys/class/net/lo/address", "00:00:00:00:00:00\n");
-        let world =
-            Self { _dir: dir, here, volume, shown: Some(String::new()), running: Vec::new() };
-        world.card(PERMANENT, "up");
-        world
-    }
-
-    fn card(&self, address: &str, state: &str) {
-        put(&self.here, "sys/class/net/eth0/address", &format!("{address}\n"));
-        put(&self.here, "sys/class/net/eth0/ifindex", "2\n");
-        put(&self.here, "sys/class/net/eth0/operstate", &format!("{state}\n"));
-        put(&self.here, "sys/class/net/eth0/device/vendor", "0x8086\n");
+        // A file beside the cards, wherever the bonding driver is loaded.
+        put(&here, "sys/class/net/bonding_masters", "\n");
+        put(&here, "sys/class/net/eth0/ifindex", "2\n");
+        put(&here, "sys/class/net/eth0/addr_assign_type", "0\n");
+        put(&here, "sys/class/net/eth0/device/vendor", "0x8086\n");
+        let link = link(PERMANENT, Some(PERMANENT));
+        Self { _dir: dir, here, volume, link, running: Vec::new() }
     }
 
     /// The card with an address that is not its own.
     fn moved(&mut self) {
-        self.card(CURRENT, "up");
-        self.shown = Some(shown(PERMANENT, "\\    altname enp0s2\\    altname enx525400123456\n"));
+        put(&self.here, "sys/class/net/eth0/addr_assign_type", "3\n");
+        self.link = link(CURRENT, Some(PERMANENT));
     }
 
     fn plan(&self, start: &str) -> Result<Plan, Refusal> {
@@ -78,7 +74,10 @@ impl World {
             proc: &self.here.join("proc"),
             devices: &self.here.join("run/NetworkManager/devices"),
             ip: "/usr/bin/ip",
-            link: &|_| self.shown.clone(),
+            link: &|index| {
+                assert_eq!(index, 2);
+                self.link.clone().ok_or_else(|| io::Error::other("no answer"))
+            },
             active: &|unit| self.running.iter().any(|name| unit == format!("{name}.service")),
         };
         plan(here.as_fd(), &now, root.as_fd(), start)
@@ -189,56 +188,156 @@ fn an_address_set_by_hand_is_carried_and_a_cards_own_is_not() {
              RUN+=\"/usr/bin/ip link set dev $name address {CURRENT}\"\n"
         )
     );
-    // Without other names, the address ends the line.
-    let before = world.got(&rule);
-    world.shown = Some(shown(PERMANENT, "\n"));
-    world.enter(COPY);
-    assert_eq!(world.got(&rule), before);
-    // One that does not read refuses, never taken as the card's own.
-    world.shown = Some(shown("52:54:00:12:34:5x", "\n"));
-    assert_eq!(world.plan(COPY).unwrap_err().id, "identity");
     // Back to its own: the rule goes.
-    world.card(PERMANENT, "up");
-    world.shown = Some(String::new());
-    world.enter(COPY);
+    world.link = link(PERMANENT, Some(PERMANENT));
+    assert_eq!(world.enter(COPY), Vec::<String>::new());
     assert!(world.got(&rule).is_none());
-    // ip does not answer: refused, never taken as the card's own.
-    world.shown = None;
-    assert_eq!(world.plan(COPY).unwrap_err().id, "identity");
+    // The kernel does not answer: refused, never taken as the card's own.
+    world.link = None;
+    assert_eq!(world.plan(COPY).unwrap_err().id, "unreadable");
 }
 
 #[test]
-fn network_managers_choice_of_address_is_left_to_its_policy() {
+fn a_card_without_an_address_of_its_own_is_judged_by_the_kernels_word() {
+    let mut world = World::new();
+    world.link = link(CURRENT, None);
+    let notes = |assigned: &str| {
+        put(&world.here, "sys/class/net/eth0/addr_assign_type", &format!("{assigned}\n"));
+        let notes = world.enter(COPY);
+        assert!(world.got(&format!("{RULE_DIR}/{RULE}")).is_none());
+        notes
+    };
+    // From the card, or made at the driver's start: as in the session.
+    assert_eq!(notes("0"), Vec::<String>::new());
+    assert_eq!(notes("1"), Vec::<String>::new());
+    // Set by something: said, never passed over.
+    assert!(notes("3")[0].contains("another MAC address on the card eth0"));
+}
+
+#[test]
+fn an_address_a_bond_gives_its_cards_is_the_bonds() {
     let mut world = World::new();
     world.moved();
-    let rule = format!("{RULE_DIR}/{RULE}");
-    let carried = |world: &World| {
-        world.enter(COPY);
-        world.got(&rule).is_some()
+    put(&world.here, "sys/class/net/eth0/bonding_slave/state", "active\n");
+    assert_eq!(world.enter(COPY), Vec::<String>::new());
+    assert!(world.got(&format!("{RULE_DIR}/{RULE}")).is_none());
+}
+
+#[test]
+fn network_managers_choice_of_address_is_judged_by_profile_section_and_card() {
+    let mut world = World::new();
+    world.moved();
+    let state = |uuid: &str| {
+        let text = format!("[device]\nmanaged=true\n{uuid}\n");
+        put(&world.here, "run/NetworkManager/devices/2", &text);
     };
-    put(&world.here, "run/NetworkManager/devices/2", "[device]\nmanaged=true\n");
-    assert!(carried(&world));
+    let carried = |notes: usize| {
+        assert_eq!(world.enter(COPY).len(), notes);
+        world.got(&format!("{RULE_DIR}/{RULE}")).is_some()
+    };
+    let profile = |name: &str, text: &str| {
+        put(&world.here, &format!("{NM_PROFILES}/{name}"), text);
+    };
+    // Wired, without a connection (no cable, say): set by something else.
+    state("");
+    assert!(carried(0));
+    // Its profile is nowhere: handed over, and said.
+    state("connection-uuid=a");
+    assert!(carried(1));
+    profile("a", "[connection]\nuuid=a\n[ethernet]\n");
     let conf = "etc/NetworkManager/NetworkManager.conf";
-    for (text, carries) in [
-        ("[connection]\nethernet.cloned-mac-address=stable\n", false),
-        ("[connection]\nethernet.cloned-mac-address = preserve\n", true),
-        ("[connection]\n#ethernet.cloned-mac-address=random\n", true),
-        ("[connection]\nwifi.cloned-mac-address=random\n", true),
+    for (text, carries, notes) in [
+        ("[connection]\nethernet.cloned-mac-address=stable\n", false, 0),
+        ("[connection]\nethernet.cloned-mac-address = preserve\n", true, 0),
+        ("[connection]\n#ethernet.cloned-mac-address=random\n", true, 0),
+        ("[connection]\nwifi.cloned-mac-address=random\n", true, 0),
+        // Another card's setting, and one that comes first.
+        (
+            "[connection-1]\nmatch-device=interface-name:eth1\n\
+             ethernet.cloned-mac-address=random\n",
+            true,
+            0,
+        ),
+        (
+            "[connection]\nethernet.cloned-mac-address=random\n\
+             [connection-1]\nmatch-device=type:ethernet\n\
+             ethernet.cloned-mac-address=preserve\n",
+            true,
+            0,
+        ),
+        // Not told: handed over, and said.
+        (
+            "[connection-1]\nmatch-device=driver:e1000e\nethernet.cloned-mac-address=random\n",
+            true,
+            1,
+        ),
     ] {
         put(&world.here, conf, text);
-        assert_eq!(carried(&world), carries, "{text}");
+        assert_eq!(carried(notes), carries, "{text}");
     }
-    // A profile's own setting.
-    put(&world.here, &format!("{NM_PROFILES}/a"), "[ethernet]\ncloned-mac-address=random\n");
-    assert!(!carried(&world));
+    // The profile's own setting goes first, another profile's says nothing.
+    put(&world.here, conf, "");
+    profile("b", "[connection]\nuuid=b\n[ethernet]\ncloned-mac-address=random\n");
+    assert!(carried(0));
+    profile("a", "[connection]\nuuid=a\n[wifi]\ncloned-mac-address=random\n");
+    assert!(carried(0));
+    profile("a", "[connection]\nuuid=a\n[ethernet]\ncloned-mac-address=random\n");
+    assert!(!carried(0));
+    put(&world.here, conf, "[connection]\nethernet.cloned-mac-address=random\n");
+    profile("a", "[connection]\nuuid=a\n[ethernet]\ncloned-mac-address=preserve\n");
+    assert!(carried(0));
+    // Another program's profile, as netplan writes it.
+    let run = format!("{}/netplan-c", NM_OTHER_PROFILES[0]);
+    put(&world.here, &run, "[connection]\nuuid=c\n[ethernet]\ncloned-mac-address=random\n");
+    state("connection-uuid=c");
+    assert!(!carried(0));
     // Not NetworkManager's card: its settings say nothing of it.
     put(&world.here, "run/NetworkManager/devices/2", "[device]\nmanaged=false\n");
-    assert!(carried(&world));
-    // Down, the address may be that of a scan.
-    std::fs::remove_file(world.here.join(format!("{NM_PROFILES}/a"))).unwrap();
-    put(&world.here, "run/NetworkManager/devices/2", "[device]\nmanaged=true\n");
-    world.card(CURRENT, "down");
-    assert!(!carried(&world));
+    assert!(carried(0));
+    // Without a connection, a Wi-Fi card's address may be that of a scan.
+    put(&world.here, "sys/class/net/eth0/phy80211/index", "0\n");
+    state("");
+    assert!(!carried(0));
+}
+
+#[test]
+fn a_match_device_list_names_a_card_or_is_not_understood() {
+    let card = Card { name: "eth0", wifi: false, permanent: PERMANENT };
+    for (spec, matches) in [
+        ("*", Some(true)),
+        ("eth0", Some(true)),
+        ("interface-name:=eth0", Some(true)),
+        ("eth1;type:ethernet", Some(true)),
+        ("type:wifi,eth1", Some(false)),
+        ("mac:52:54:00:12:34:56", Some(true)),
+        ("except:type:wifi", Some(true)),
+        ("*,except:interface-name:eth0", Some(false)),
+        ("interface-name:eth*", None),
+        ("driver:e1000e", None),
+        ("", None),
+    ] {
+        assert_eq!(card.matches(spec), matches, "{spec}");
+    }
+}
+
+#[test]
+fn another_rule_for_the_cards_names_and_addresses_is_said() {
+    let world = World::new();
+    let rule = |policy: &str| format!("[Match]\nOriginalName=*\n[Link]\nNamePolicy={policy}\n");
+    let lib = format!("usr/lib/{LINK_RULE}");
+    put(&world.here, &lib, &rule("keep kernel"));
+    put(&world.volume, &lib, &format!("# other words\n{}", rule("keep kernel")));
+    assert_eq!(world.enter(COPY), Vec::<String>::new());
+    put(&world.volume, &lib, &rule("mac"));
+    assert_eq!(world.enter(COPY), [LINK_NOTE]);
+    // The decoy's own file comes to the copy.
+    put(&world.here, &format!("etc/{LINK_RULE}"), &rule("path"));
+    assert_eq!(world.enter(COPY), Vec::<String>::new());
+    // A NixOS system keeps its own.
+    world.profile(&[(LINK_RULE, &rule("path"))]);
+    assert_eq!(world.enter(PROFILE_INIT), Vec::<String>::new());
+    put(&world.here, &format!("etc/{LINK_RULE}"), &rule("mac"));
+    assert_eq!(world.enter(PROFILE_INIT), [LINK_NOTE]);
 }
 
 #[test]

@@ -106,7 +106,8 @@ class ProbeTest(unittest.TestCase):
             self.assertEqual(done.returncode, 0, script)
 
     def test_the_clone_must_show_the_decoys_identity(self) -> None:
-        keys = ("hostname", "static", "machine", "mac", "link-local", "client")
+        names = "hostname static machine mac link-local routed client"
+        keys = names.split()
         output = "".join(f"id-{key}=v {key}\n" for key in keys)
         rows = kexec_distro.decoy_identity(output, False)
         self.assertEqual(rows["id-link-local"], "v link-local")

@@ -496,9 +496,20 @@ echo "id-static=$(cat /etc/hostname)"
 echo "id-machine=$(cat /etc/machine-id)"
 echo "id-mac=$(cat "/sys/class/net/$nic/address")"
 echo "id-link-local=$(ip -6 -o addr show dev "$nic" scope link | awk '{print $4}')"
-echo "id-client=$({ networkctl status --no-pager "$nic"
+routed() {
+  got=$(ip -6 -o addr show dev "$nic" |
+    grep -vE 'scope link|temporary|tentative' | awk '{print $4}' | sort | paste -sd, -)
+  echo "${got:-none}"
+}
+for _ in $(seq 15); do [ "$(routed)" = none ] || break; sleep 1; done
+echo "id-routed=$(routed)"
+echo "id-client=$({ cat "/run/systemd/netif/leases/$(cat "/sys/class/net/$nic/ifindex")"
+  networkctl --json=short status "$nic"
+  networkctl status --no-pager "$nic"
   nmcli -f DHCP4 device show "$nic"; } 2>/dev/null |
-  sed -n 's/.*DHCPv4 Client ID: *//p; s/.*dhcp_client_identifier = //p' | head -n 1)"
+  sed -n 's/.*"ClientId[a-z]*": *\(\[[^]]*\]\).*/\1/p; s/^CLIENTID=//p
+    s/.*DHCPv4 Client ID: *//p
+    s/.*dhcp_client_identifier = //p' | head -n 1)"
 """
 
 #: A decoy that changed after its clone was made: another host name, and
@@ -1825,7 +1836,9 @@ def decoy_identity(output: str, moved: bool) -> dict[str, str]:
     """The decoy's ``id-`` rows; a row without a value, or a decoy that did
     not take the change of its name and address, fails the cell."""
     rows = dict(re.findall(r"^(id-[a-z-]+)=(.*)$", output, re.M))
-    if len(rows) != 6 or not all(rows.values()):
+    # networkctl shows some client ids by their form only, without the DUID.
+    whole = not rows.get("id-client", "").endswith("/DUID")
+    if len(rows) != 7 or not all(rows.values()) or not whole:
         raise CellFailed(f"the decoy's network identity did not read: {rows}")
     if moved and (rows["id-static"], rows["id-mac"]) != (MOVED_NAME, MOVED_MAC):
         raise CellFailed(f"the decoy did not take its new name and address: {rows}")

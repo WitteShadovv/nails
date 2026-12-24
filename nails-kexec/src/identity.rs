@@ -34,9 +34,10 @@ use crate::Refusal;
 use crate::settings::Identity;
 use crate::volume_files::{Attributes, Top};
 use nails_enter::kernel::{self, PROFILE, PROFILE_INIT};
+use nails_sys::link_address::{self, Addresses};
 use nails_sys::tools;
 use rustix::fd::{AsFd, BorrowedFd, OwnedFd};
-use rustix::fs::{FileType, Mode, OFlags, ResolveFlags};
+use rustix::fs::{AtFlags, FileType, Gid, Mode, OFlags, ResolveFlags, Uid};
 use std::collections::BTreeSet;
 use std::io::{self, Read};
 use std::path::Path;
@@ -110,6 +111,15 @@ const NM_DIRS: [&str; 2] = ["usr/lib/NetworkManager/conf.d", "run/NetworkManager
 const NM_CONF: &str = "etc/NetworkManager/NetworkManager.conf";
 const NM_ETC: &str = "etc/NetworkManager/conf.d";
 const NM_PROFILES: &str = "etc/NetworkManager/system-connections";
+/// Where the profiles are that are not handed over: another program's (such
+/// as netplan's) and the distribution's.
+const NM_OTHER_PROFILES: [&str; 2] =
+    ["run/NetworkManager/system-connections", "usr/lib/NetworkManager/system-connections"];
+
+/// systemd's rule for each card's name and address, and where a system may
+/// keep it beside its `/etc`.
+const LINK_RULE: &str = "systemd/network/99-default.link";
+const LINK_RULE_DIRS: [&str; 3] = ["usr/local/lib", "usr/lib", "lib"];
 
 /// The programs whose presence the network can tell, by their unit.
 const PROGRAMS: [&str; 6] =
@@ -117,6 +127,9 @@ const PROGRAMS: [&str; 6] =
 
 /// The most a file handed over may hold.
 const LIMIT: u64 = 4 << 20;
+
+/// What the operator is told where the two systems' [`LINK_RULE`] differ.
+const LINK_NOTE: &str = "The volume's system names network cards or sets their MAC addresses by another rule than this computer (systemd/network/99-default.link): the network may see another address.";
 
 /// What the operator is told of `identity own`.
 pub const OWN_NOTE: &str = "The volume's settings give its system a network identity of its own: a router's log shows another computer on this network card at every start of it.";
@@ -129,11 +142,20 @@ struct File {
     attributes: Attributes,
 }
 
+/// A directory of the volume: where it is missing, it is made with this mode
+/// and, in a copied system, this user and group.
+#[derive(Debug)]
+struct Dir {
+    path: String,
+    mode: u32,
+    owner: Option<(u32, u32)>,
+}
+
 /// What [`plan`] decided: the files to write, those to remove, the paths to
 /// remember, and what the operator is told.
 #[derive(Debug, Default)]
 pub struct Plan {
-    dirs: Vec<(String, u32)>,
+    dirs: Vec<Dir>,
     files: Vec<File>,
     remove: Vec<String>,
     handed: Option<Vec<String>>,
@@ -149,9 +171,10 @@ pub struct Now<'a> {
     pub proc: &'a Path,
     /// NetworkManager's record of each device, by interface index.
     pub devices: &'a Path,
-    /// The `ip` program's path, and its `link show` line of an interface.
+    /// The `ip` program's path, for the udev rule.
     pub ip: &'a str,
-    pub link: &'a dyn Fn(&str) -> Option<String>,
+    /// A card's addresses, by its interface index.
+    pub link: &'a dyn Fn(u32) -> io::Result<Addresses>,
     /// Whether a unit runs.
     pub active: &'a dyn Fn(&str) -> bool,
 }
@@ -217,6 +240,20 @@ fn text(root: BorrowedFd<'_>, path: &str) -> io::Result<String> {
     Ok(String::from_utf8_lossy(&bytes).into_owned())
 }
 
+/// What the [`LINK_RULE`] in the first of `dirs` that has one says of a
+/// card's name and MAC address; `None` where none has one.
+fn link_policy(root: BorrowedFd<'_>, dirs: &[&str]) -> io::Result<Option<Vec<String>>> {
+    for dir in dirs {
+        if let Some(file) = read(root, &format!("{dir}/{LINK_RULE}"))? {
+            let text = String::from_utf8_lossy(&file.bytes).into_owned();
+            let says =
+                |line: &&str| line.starts_with("NamePolicy=") || line.starts_with("MACAddress");
+            return Ok(Some(lines(&text).filter(says).map(String::from).collect()));
+        }
+    }
+    Ok(None)
+}
+
 /// The names in the directory `path` below `root`, none where it is missing.
 fn names(root: BorrowedFd<'_>, path: &str) -> io::Result<Vec<String>> {
     let Some(dir) = if_there(open(root, path, OFlags::RDONLY | OFlags::DIRECTORY))? else {
@@ -238,7 +275,7 @@ fn names(root: BorrowedFd<'_>, path: &str) -> io::Result<Vec<String>> {
 fn tree(
     root: BorrowedFd<'_>,
     path: &str,
-    dirs: &mut Vec<(String, u32)>,
+    dirs: &mut Vec<Dir>,
     files: &mut Vec<File>,
 ) -> io::Result<()> {
     let Some(at) = if_there(open(root, path, OFlags::PATH))? else { return Ok(()) };
@@ -246,7 +283,8 @@ fn tree(
     if FileType::from_raw_mode(stat.st_mode) != FileType::Directory {
         return Ok(());
     }
-    dirs.push((path.to_string(), stat.st_mode & 0o7777));
+    let owner = Some((stat.st_uid, stat.st_gid));
+    dirs.push(Dir { path: path.to_string(), mode: stat.st_mode & 0o7777, owner });
     for name in names(root, path)? {
         let below = format!("{path}/{name}");
         let own = open(root, &below, OFlags::PATH | OFlags::NOFOLLOW);
@@ -340,68 +378,183 @@ fn defaults(confs: &[String]) -> String {
             [device-network]\nwifi.scan-rand-mac-address=yes\n"
 }
 
-/// Whether a NetworkManager setting in `text` (a settings file or a
-/// profile) gives cards of `kind` (`wifi`, `ethernet`) an address of its own.
-fn sets_address(text: &str, kind: &str) -> bool {
-    lines(text).filter_map(|line| line.split_once('=')).any(|(key, value)| {
-        let key = key.trim();
-        let ours = key == "cloned-mac-address" || key == format!("{kind}.cloned-mac-address");
-        ours && !matches!(value.trim(), "" | "preserve")
-    })
+/// What NetworkManager's files say of its cards' addresses.
+struct Manager {
+    /// The settings files' sections, in the order they are asked.
+    sections: Vec<Section>,
+    /// Every profile, each as its sections.
+    profiles: Vec<Vec<Section>>,
 }
 
-/// The cards whose address is neither their own nor NetworkManager's choice
-/// (by its settings and profiles `nm`): the permanent address and the one
-/// now.
-fn addresses(now: &Now<'_>, nm: &[String]) -> Result<Vec<(String, String)>, Refusal> {
+/// A card as NetworkManager's settings name it.
+struct Card<'a> {
+    name: &'a str,
+    wifi: bool,
+    permanent: &'a str,
+}
+
+impl Card<'_> {
+    /// The names of its kind in a settings file.
+    fn kinds(&self) -> [&'static str; 2] {
+        if self.wifi { ["wifi", "802-11-wireless"] } else { ["ethernet", "802-3-ethernet"] }
+    }
+
+    /// Whether the `match-device` list `spec` names the card; `None` when it
+    /// holds something not understood here (a pattern, a driver).
+    fn matches(&self, spec: &str) -> Option<bool> {
+        let (mut hit, mut wanted, mut said) = (false, false, false);
+        for item in spec.split([',', ';']).map(str::trim).filter(|item| !item.is_empty()) {
+            said = true;
+            let (but, item) = item.strip_prefix("except:").map_or((false, item), |of| (true, of));
+            let one = match item.split_once(':') {
+                None if item == "*" => true,
+                Some(("type", kind)) => self.kinds()[0] == kind,
+                Some(("mac", address)) => address.eq_ignore_ascii_case(self.permanent),
+                None | Some(("interface-name", _)) => {
+                    let name = item.strip_prefix("interface-name:").unwrap_or(item);
+                    let name = name.strip_prefix('=').unwrap_or(name);
+                    if name.contains(['*', '?', '[', '~']) {
+                        return None;
+                    }
+                    name == self.name
+                }
+                Some(_) => return None,
+            };
+            if but && one {
+                return Some(false);
+            }
+            wanted |= !but;
+            hit |= !but && one;
+        }
+        said.then_some(hit || !wanted)
+    }
+}
+
+fn value<'a>(keys: &'a [(String, String)], key: &str) -> Option<&'a str> {
+    keys.iter().find(|(known, _)| known == key).map(|(_, value)| value.as_str())
+}
+
+impl Manager {
+    fn new(confs: &[String], profiles: &[String]) -> Self {
+        let mut found = sections(confs);
+        found.retain(|(name, _)| name.starts_with("connection"));
+        found.sort_by_key(|(name, _)| name == "connection");
+        let one = |text: &String| sections(std::slice::from_ref(text));
+        Self { sections: found, profiles: profiles.iter().map(one).collect() }
+    }
+
+    /// Whether NetworkManager gives `card` an address by its own choice
+    /// while the profile `uuid` runs on it: the profile's setting, else the
+    /// first of the defaults that names the card. `None` when that cannot be
+    /// told.
+    fn chooses(&self, card: &Card<'_>, uuid: &str) -> Option<bool> {
+        let its = |sections: &&Vec<Section>| {
+            let mut own = sections.iter().filter(|(name, _)| name == "connection");
+            own.any(|(_, keys)| value(keys, "uuid") == Some(uuid))
+        };
+        let chosen = |said: &str| said != "preserve";
+        let profile = self.profiles.iter().find(its)?;
+        for (name, keys) in profile {
+            let said = value(keys, "cloned-mac-address").filter(|said| !said.is_empty());
+            if let (true, Some(said)) = (card.kinds().contains(&name.as_str()), said) {
+                return Some(chosen(said));
+            }
+        }
+        for (_, keys) in &self.sections {
+            let keyed = |kind| value(keys, &format!("{kind}.cloned-mac-address"));
+            let said = card.kinds().into_iter().find_map(keyed);
+            let stop = value(keys, "stop-match").is_some_and(|on| on != "no" && on != "false");
+            if said.is_none() && !stop {
+                continue;
+            }
+            if value(keys, "match-device").map_or(Some(true), |spec| card.matches(spec))? {
+                return Some(said.is_some_and(chosen));
+            }
+        }
+        // NetworkManager's own default leaves the address as it is.
+        Some(false)
+    }
+}
+
+/// `address` as `ip` and udev write it.
+fn colons(address: &[u8]) -> String {
+    address.iter().map(|byte| format!("{byte:02x}")).collect::<Vec<_>>().join(":")
+}
+
+/// The cards whose address something other than their driver or
+/// NetworkManager set: the permanent address and the one now. A card with
+/// such an address that cannot be handed over gets a note instead.
+fn addresses(
+    now: &Now<'_>,
+    nm: &Manager,
+    notes: &mut Vec<String>,
+) -> Result<Vec<(String, String)>, Refusal> {
     let class = now.sys.join("class/net");
     let what = unreadable("the network cards");
-    let mac = |text: &str| {
-        text.len() == 17
-            && text.bytes().enumerate().all(|(i, b)| match i % 3 {
-                2 => b == b':',
-                _ => b.is_ascii_hexdigit(),
-            })
-    };
     let mut found = Vec::new();
     for entry in std::fs::read_dir(&class).map_err(&what)? {
         let dir = entry.map_err(&what)?.path();
-        let there = |name: &str| nails_sys::nomount::file_type(&dir.join(name), true);
-        if there("device").map_err(&what)?.is_none() {
+        // The bonding driver has a file of settings beside the cards.
+        if !nails_sys::nomount::is_dir(&dir) {
+            continue;
+        }
+        let there = |name: &str| {
+            nails_sys::nomount::file_type(&dir.join(name), true).map(|kind| kind.is_some())
+        };
+        // Not a card of its own, or a bond's, which gives it its address.
+        if !there("device").map_err(&what)? || there("bonding_slave").map_err(&what)? {
             continue;
         }
         let name = dir.file_name().unwrap_or_default().to_string_lossy().into_owned();
-        let get = |file: &str| std::fs::read_to_string(dir.join(file)).map_err(&what);
-        let current = get("address")?.trim().to_ascii_lowercase();
-        let shown = (now.link)(&name).ok_or_else(|| {
-            Refusal::new("identity", format!("ip does not tell the address of the card {name}"))
-        })?;
-        // ip shows the permanent address only where it is not the current one,
-        // and `-o` ends each of its lines with a backslash.
-        let mut words = shown.split(|c: char| c.is_whitespace() || c == '\\');
-        let permanent = words.by_ref().find(|word| *word == "permaddr").and_then(|_| words.next());
-        let Some(permanent) = permanent.map(str::to_ascii_lowercase) else { continue };
+        let get = |file: &str| {
+            let text = std::fs::read_to_string(dir.join(file)).map_err(&what)?;
+            Ok::<_, Refusal>(text.trim().to_string())
+        };
+        let index = get("ifindex")?;
+        let number = index.parse().map_err(|_| what(io::Error::other("an interface index")))?;
+        let read = (now.link)(number).map_err(&what)?;
         // Another kind of card's address (InfiniBand's is longer) is not one
         // to set.
-        if current.len() != 17 || permanent == current {
+        if read.current.len() != 6 || read.permanent.as_ref() == Some(&read.current) {
             continue;
         }
-        if !mac(&permanent) || !mac(&current) {
-            let why = format!("the permanent address of the card {name} does not read");
-            return Err(Refusal::new("identity", why));
+        // The kernel's own word on where the address comes from
+        // (NET_ADDR_PERM, NET_ADDR_RANDOM): one the driver read from the card
+        // or made at its start comes the same way in the session.
+        let assigned = get("addr_assign_type")?;
+        if read.permanent.is_none() && (assigned == "0" || assigned == "1") {
+            continue;
         }
-        let device = now.devices.join(get("ifindex")?.trim());
-        let device = if_there(std::fs::read_to_string(device)).map_err(&what)?.unwrap_or_default();
-        if lines(&device).any(|line| line == "managed=true") {
-            let wifi = there("phy80211").map_err(&what)?.is_some();
-            let kind = if wifi { "wifi" } else { "ethernet" };
-            // A card that is down may show the random address of a scan.
-            let up = get("operstate")?.trim() == "up";
-            if !up || nm.iter().any(|text| sets_address(text, kind)) {
-                continue;
+        let permanent = read.permanent.as_deref().map(colons);
+        let wifi = there("phy80211").map_err(&what)?;
+        let device = if_there(std::fs::read_to_string(now.devices.join(&index))).map_err(&what)?;
+        let device = device.unwrap_or_default();
+        let has = |key: &str| lines(&device).find_map(|line| line.strip_prefix(key));
+        let mut unsure = false;
+        if has("managed=") == Some("true") {
+            let card = Card { name: &name, wifi, permanent: permanent.as_deref().unwrap_or("") };
+            match has("connection-uuid=").map(|uuid| nm.chooses(&card, uuid)) {
+                Some(Some(true)) => continue,
+                Some(None) => unsure = true,
+                // Without a connection, a Wi-Fi card may show the random
+                // address of a scan.
+                None if wifi => continue,
+                Some(Some(false)) | None => {}
             }
         }
-        found.push((permanent, current));
+        match permanent {
+            Some(permanent) => {
+                if unsure {
+                    notes.push(format!(
+                        "NetworkManager's settings do not tell whether it chose the MAC address of the card {name}: the session gets the address it has now."
+                    ));
+                }
+                found.push((permanent, colons(&read.current)));
+            }
+            None => notes.push(format!(
+                "The network may see another MAC address on the card {name} than now: the card reports none of its own, by which the session would know it."
+            )),
+        }
     }
     found.sort();
     Ok(found)
@@ -531,12 +684,17 @@ pub fn plan(
     }
     let in_profiles = |file: &&File| file.path.starts_with(NM_PROFILES);
     let profiles = plan.files.iter().filter(in_profiles);
-    let mut nm: Vec<String> =
+    let mut profiles: Vec<String> =
         profiles.map(|file| String::from_utf8_lossy(&file.bytes).into_owned()).collect();
-    nm.extend(confs.iter().cloned());
+    for dir in NM_OTHER_PROFILES {
+        for name in names(here, dir).map_err(&unread)? {
+            profiles.push(text(here, &format!("{dir}/{name}")).map_err(&unread)?);
+        }
+    }
+    let nm = Manager::new(&confs, &profiles);
 
     let mut rule = String::new();
-    for (permanent, current) in addresses(now, &nm)? {
+    for (permanent, current) in addresses(now, &nm, &mut plan.notes)? {
         let ip = if profile { "/run/current-system/sw/bin/ip" } else { now.ip };
         rule.push_str(&format!(
             "ACTION==\"add\", SUBSYSTEM==\"net\", ATTR{{address}}==\"{permanent}\", \
@@ -566,6 +724,21 @@ pub fn plan(
         let dir = if profile { PROFILE_RULE_DIR } else { RULE_DIR };
         plan.files.push(made(&format!("{dir}/{RULE}"), rule));
     }
+    let ours = link_policy(here, &["etc"]).map_err(&unread)?;
+    // A copied system gets the decoy's own file; its distribution's is as
+    // old as the copy.
+    if profile || ours.is_none() {
+        let ours = match ours {
+            None => link_policy(here, &LINK_RULE_DIRS).map_err(&unread)?,
+            ours => ours,
+        };
+        let etc = format!("{PROFILE}/etc");
+        let dirs: &[&str] = if profile { &[&etc] } else { &LINK_RULE_DIRS };
+        let theirs = link_policy(root, dirs).map_err(&volume)?;
+        if ours.unwrap_or_default() != theirs.unwrap_or_default() {
+            plan.notes.push(LINK_NOTE.to_string());
+        }
+    }
     if profile {
         plan.leave_declared(root).map_err(&volume)?;
         let running = |program: &&str| (now.active)(&format!("{program}.service"));
@@ -575,6 +748,7 @@ pub fn plan(
         for file in &mut plan.files {
             (file.attributes.owner, file.attributes.label) = (None, None);
         }
+        plan.dirs.iter_mut().for_each(|dir| dir.owner = None);
     }
     plan.forget(root, profile).map_err(&volume)?;
     Ok(plan)
@@ -610,8 +784,9 @@ impl Plan {
             let path = file.path.trim_start_matches(PROFILE).trim_start_matches('/');
             let ours = self.files.iter().position(|ours| ours.path == path);
             let same = ours.map(|at| self.files.remove(at)).is_some_and(|f| f.bytes == file.bytes);
-            // systemd's own file, which the others have elsewhere.
-            if !same && !path.ends_with("/99-default.link") {
+            // systemd's own file, which the others have elsewhere: compared
+            // by what it says ([`link_policy`]).
+            if !same && !path.ends_with(LINK_RULE) {
                 differ.push(path.to_string());
             }
         }
@@ -670,8 +845,13 @@ impl Plan {
             let (dir, name) = split(HANDED)?;
             top.write(&dir, &name, list.as_bytes(), 0o600)?;
         }
-        for (dir, mode) in &self.dirs {
-            top.dir_with_mode(dir, *mode)?;
+        for dir in &self.dirs {
+            let there = if_there(open(root, &dir.path, OFlags::PATH))?.is_some();
+            let made = top.dir_with_mode(&dir.path, dir.mode)?;
+            if let (false, Some((user, group))) = (there, dir.owner) {
+                let (user, group) = (Uid::from_raw(user), Gid::from_raw(group));
+                rustix::fs::chownat(&made, "", Some(user), Some(group), AtFlags::EMPTY_PATH)?;
+            }
         }
         for file in &self.files {
             let (dir, name) = split(&file.path)?;
@@ -708,15 +888,12 @@ pub fn decide(root: BorrowedFd<'_>, start: &str, wanted: Identity) -> Result<Pla
         )
     })?;
     let ip = tools::find(None, "ip").ok_or_else(|| Refusal::new("tools", "no ip"))?;
-    let link = |name: &str| {
-        tools::run_output(&ip, &["-o", "link", "show", "dev", name], tools::TOOL_BUDGET)
-    };
     let now = Now {
         sys: Path::new("/sys"),
         proc: Path::new("/proc"),
         devices: Path::new("/run/NetworkManager/devices"),
         ip: &ip.to_string_lossy(),
-        link: &link,
+        link: &link_address::read,
         active: &|unit| runs(Path::new("/sys/fs/cgroup"), unit),
     };
     // The view holds every mount, the volume's too: it ends here, before

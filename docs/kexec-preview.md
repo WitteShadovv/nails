@@ -523,7 +523,10 @@ at that moment:
   NetworkManager, wpa_supplicant, Avahi, netplan and ifupdown;
 - NetworkManager's defaults for MAC addresses. A card it gives a random address
   gets a new random one in the session, as at the decoy's next start;
-- a MAC address that something else set, exactly as it is now;
+- a MAC address that something else set, exactly as it is now. The card is known
+  by its permanent address, which the kernel tells. Where a card with such an
+  address reports none, or NetworkManager's settings do not tell whether it chose
+  the address, `check` and `activate` say so;
 - the kernel's IPv6 settings for new cards: IPv6 on or off, and temporary
   addresses.
 
@@ -554,11 +557,22 @@ What cannot be made equal:
   NetworkManager come from its configuration;
 - Bluetooth: the adapter's address is the hardware's, the same in both, and
   BlueZ makes the adapter's name from the host name. A name you gave the
-  adapter yourself, and pairings made after a copy, are not handed over. No
-  test covers Bluetooth;
+  adapter yourself, and pairings made after a copy, are not handed over;
+- a MAC address you set by hand on a bridge, a bond or a VLAN. It is handed over
+  only where a network program's own settings hold it;
+- how the volume's system names cards and sets their addresses, if its
+  `systemd/network/99-default.link` differs from the decoy's: `check` and
+  `activate` say so;
 - a NixOS system has SSH host keys of its own, if it runs an SSH server;
 - time servers, update servers and connectivity checks are the distribution's;
 - the network still sees that the computer restarted, when, and what it does.
+
+The VM tests compare the host name, the machine-id, the MAC address, the IPv6
+addresses and the DHCPv4 client id on a wired card, and in one test the DHCPv4
+requests themselves as another computer on the network records them. Nothing has
+tested DHCPv6, the names mDNS and LLMNR announce, Wi-Fi, Bluetooth, dhcpcd, iwd
+or wpa_supplicant: for those, this section says what the code does or what the
+programs' own documentation says.
 
 To show a second computer on purpose, see `identity own` in the
 [volume's settings](configuration.md).
@@ -908,8 +922,8 @@ three take 1 to 64 digits, lowercase letters, `:`, `.` and `,`, the NVMe numbers
 passes them to the modules it loads, and modprobe reads them for a later load.
 `activate` lists every other word it drops before it asks, the keyboard
 driver's (`i8042.debug`, `i8042.unmask_kbd_data`) among them. It also keeps the
-words that choose how udev names the network cards: `net.ifnames` and
-`biosdevname` (`0` or `1`) and `net.naming_scheme`.
+words that choose how udev names the network cards: `net.ifnames` (alone or with
+a yes or no), `biosdevname` (`0` or `1`) and `net.naming_scheme`.
 
 `activate` also refuses a decoy that runs without a working IOMMU (`iommu-off`):
 when `/sys/class/iommu` lists no unit, or when the IOMMU group of any PCI

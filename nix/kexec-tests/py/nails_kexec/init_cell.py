@@ -93,23 +93,38 @@ STAMP = "/root/kexec-init-stamp"
 DECOY_MAC = "02:5a:17:c4:09:3e"
 #: The wired card's name.
 NIC = "nic=$(basename /sys/bus/pci/drivers/e1000e/*/net/*)"
+#: The card's lasting IPv6 addresses beyond the link, once a router had 15
+#: seconds to give one; ``none`` without one. A temporary address is another
+#: at every start.
+ROUTED = """routed() {
+  got=$(ip -6 -o addr show dev "$nic" |
+    grep -vE 'scope link|temporary|tentative' | awk '{print $4}' | sort | paste -sd, -)
+  echo "${got:-none}"
+}
+for _ in $(seq 15); do [ "$(routed)" = none ] || break; sleep 1; done"""
 #: What the local network sees of the running system, one ``key=value`` line
 #: each. The DHCP client id holds the DUID, and the link-local address is the
 #: stable-privacy one, made from the machine-id.
-IDENTITY = f"""{NIC}
+IDENTITY = rf"""{NIC}
 for _ in $(seq 90); do
   networkctl status --no-pager "$nic" | grep -q 'DHCPv4 Client ID' &&
     ip -6 -o addr show dev "$nic" scope link | grep -v tentative | grep -q inet6 &&
     break
   sleep 1
 done
+{ROUTED}
 echo "hostname=$(cat /proc/sys/kernel/hostname)"
 echo "static-hostname=$(cat /etc/hostname)"
 echo "machine-id=$(cat /etc/machine-id)"
 echo "mac=$(cat "/sys/class/net/$nic/address")"
 echo "ipv6=$(ip -6 -o addr show dev "$nic" scope link | awk '{{print $4}}')"
-echo "dhcp-client=$(networkctl status --no-pager "$nic" |
-  sed -n 's/.*DHCPv4 Client ID: *//p')"
+echo "ipv6-routed=$(routed)"
+index=$(cat "/sys/class/net/$nic/ifindex")
+echo "dhcp-client=$({{ cat "/run/systemd/netif/leases/$index"
+  networkctl --json=short status "$nic"
+  networkctl status --no-pager "$nic"; }} 2>/dev/null |
+  sed -n 's/.*"ClientId[a-z]*": *\(\[[^]]*\]\).*/\1/p; s/^CLIENTID=//p
+    s/.*DHCPv4 Client ID: *//p' | head -n 1)"
 """
 #: The keys of ``IDENTITY``.
 IDENTITY_KEYS = (
@@ -118,6 +133,7 @@ IDENTITY_KEYS = (
     "machine-id",
     "mac",
     "ipv6",
+    "ipv6-routed",
     "dhcp-client",
 )
 #: Seconds ``init`` may take.
@@ -214,6 +230,9 @@ def identity_wrong(decoy: dict[str, str], session: dict[str, str]) -> list[str]:
         for key in IDENTITY_KEYS
         if not decoy.get(key)
     ]
+    # networkctl shows some client ids by their form only.
+    if decoy.get("dhcp-client", "").endswith("/DUID"):
+        wrong.append("identity: the decoy's DHCP client id does not show the DUID")
     wrong += [
         f"identity: {key} is {session.get(key)!r} in the session, "
         f"{decoy[key]!r} on the decoy"

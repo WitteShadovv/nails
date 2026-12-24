@@ -333,12 +333,19 @@ def seen(raws: Iterable[bytes], mac: str | None = None) -> Seen:
 def seen_apart(decoy: Seen, session: Seen) -> list[str]:
     """How another host of the network could tell ``session`` from ``decoy``,
     each difference by its name and, where the docs name it, with their
-    reason. A side that sent no DHCP message, or no IPv6 frame, fails too:
-    nothing was compared."""
+    reason. Of the IPv6 sources only the link-local one counts: whether a
+    side sent from its routed or temporary address in its short time here is
+    chance, and the guest's own row compares the routed one. A side that sent
+    no DHCP message, or nothing from a link-local address, fails too: nothing
+    was compared."""
+
+    def local(side: Seen) -> bool:
+        return any(ipaddress.IPv6Address(a).is_link_local for a in side.ipv6)
+
     wrong = [
         f"wire: the {name} sent no {what}"
         for name, side in (("decoy", decoy), ("session", session))
-        for what, there in (("DHCP message", side.dhcp), ("IPv6 frame", side.ipv6))
+        for what, there in (("DHCP message", side.dhcp), ("IPv6 frame", local(side)))
         if not there
     ]
     wrong += [
@@ -348,6 +355,7 @@ def seen_apart(decoy: Seen, session: Seen) -> list[str]:
     wrong += [
         f"wire: a frame of the session came from {address}"
         for address in sorted(session.ipv6 - decoy.ipv6)
+        if ipaddress.IPv6Address(address).is_link_local
     ]
     common = sorted(decoy.dhcp.keys() & session.dhcp.keys())
     if decoy.dhcp and session.dhcp and not common:

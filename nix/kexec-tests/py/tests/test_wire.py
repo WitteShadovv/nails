@@ -5,6 +5,7 @@ from __future__ import annotations
 import struct
 import tempfile
 import unittest
+from dataclasses import replace
 from pathlib import Path
 
 from nails_kexec import wire
@@ -227,6 +228,18 @@ class ApartTest(unittest.TestCase):
         self.assertIn("wire: a frame of the session came from 52:54:00:12:34:56", other)
         offer = self.side(options=[(53, b"\x03"), *self.OPTIONS[1:]])
         self.assertIn("none to compare", wire.seen_apart(self.side(), offer)[0])
+
+    def test_of_the_ipv6_sources_only_the_link_local_one_counts(self) -> None:
+        decoy, routed = self.side(), {"fec0::1", "2001:db8::7"}
+        session = replace(decoy, ipv6=decoy.ipv6 | routed)
+        self.assertEqual(wire.seen_apart(decoy, session), [])
+        other = replace(decoy, ipv6=decoy.ipv6 | {"fe80::7"})
+        self.assertEqual(
+            wire.seen_apart(decoy, other),
+            ["wire: a frame of the session came from fe80::7"],
+        )
+        only = replace(decoy, ipv6=frozenset(routed))
+        self.assertIn("the session sent no IPv6", wire.seen_apart(decoy, only)[0])
 
     def test_only_the_decoys_last_address_counts(self) -> None:
         old = dhcp(b"\x52\x54\x00\x12\x34\x56", self.OPTIONS)

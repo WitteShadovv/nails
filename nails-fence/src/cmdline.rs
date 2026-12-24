@@ -131,14 +131,16 @@ pub fn is_output(word: &str) -> bool {
 /// The carried words: a storage driver's parameter or how udev names the
 /// network cards, by its name as the kernel reads it (dashes are
 /// underscores), the bytes its value may hold (no quote, no backslash, no
-/// space) and their most: 9 digits keep a number inside the driver's range, so it never fails after the kexec.
+/// space) and their most: 9 digits keep a number inside the driver's range,
+/// so it never fails after the kexec. `net.ifnames` takes systemd's words for
+/// yes and no.
 pub const CARRIED: [(&str, &[u8], usize); 8] = [
     ("usb_storage.quirks", LIST, 64),
     ("usbcore.quirks", LIST, 64),
     ("libata.force", LIST, 64),
     ("nvme_core.default_ps_max_latency_us", DIGITS, 9),
     ("nvme_core.io_timeout", DIGITS, 9),
-    ("net.ifnames", b"01", 1),
+    ("net.ifnames", b"01aeflnorstuyAEFLNORSTUY", 5), // pragma: allowlist secret
     ("net.naming_scheme", b"abcdefghijklmnopqrstuvwxyz0123456789.-", 32),
     ("biosdevname", b"01", 1),
 ];
@@ -149,6 +151,8 @@ const LIST: &[u8] = b"0123456789abcdefghijklmnopqrstuvwxyz:.,";
 /// The name of `word`'s parameter as the kernel reads it and its value,
 /// when `word` is carried.
 fn carried(word: &str) -> Option<(String, &str)> {
+    // Alone, this word means yes.
+    let word = if word == "net.ifnames" { "net.ifnames=1" } else { word };
     let (name, value) = word.split_once('=').map(|(n, v)| (n.replace('-', "_"), v))?;
     let fits = |set: &[u8], most| {
         (1..=most).contains(&value.len()) && value.bytes().all(|b| set.contains(&b))

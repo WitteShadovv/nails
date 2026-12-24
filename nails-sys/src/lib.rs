@@ -22,6 +22,7 @@ pub mod cgroup;
 pub mod crash_store;
 pub mod decoy;
 pub mod in_root;
+pub mod link_address;
 pub mod loop_device;
 pub mod mountinfo;
 pub mod noatime;

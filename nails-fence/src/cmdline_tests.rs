@@ -270,7 +270,17 @@ fn the_words_that_name_the_network_cards_are_carried() {
     let tail = "net.ifnames=0 biosdevname=0 net.naming_scheme=rhel-9.0";
     assert_eq!(line, format!("{HIDDEN},vmd {tail}"));
     assert_eq!(check(&line).unwrap(), (",vmd", false));
-    for dropped in ["net.ifnames=no", "net.ifnames", "net.naming_scheme=\"v257\"", "net.x=1"] {
+    for word in ["net.ifnames", "net.ifnames=no", "net.ifnames=off", "net.ifnames=False"] {
+        assert!(is_carried(word), "{word}");
+        assert!(compose(word, "", PROFILE_INIT).ends_with(&format!(" {word}")));
+    }
+    for dropped in [
+        "net.ifnames=",
+        "net.ifnames=\"0\"",
+        "net.ifnamesx",
+        "net.naming_scheme=\"v257\"",
+        "net.x=1",
+    ] {
         assert!(!is_carried(dropped), "{dropped}");
         assert!(check(&format!("{line} {dropped}")).is_err(), "{dropped}");
     }
