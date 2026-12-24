@@ -44,12 +44,16 @@ copy has no modules for, ``kernel-modules``) and the LOAD_KEXEC cell
 Usage: ``python3 -m ci.kexec_distro run <cell> --archive <file> --work <dir>``,
 where ``<file>`` is the release archive (``nix build .#nails-release``): the
 cell sets the volume up from it as docs/kexec-install.md tells a user to.
+With ``--images <dir>`` the cell also keeps the decoy disk for the forensic
+oracle (:func:`take_images`): ``before.raw``, ``control.raw`` after a plain
+restart, and ``after.raw`` once the session has powered off.
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import shutil
 import socket
@@ -307,6 +311,12 @@ DECOY_PASSWORD = "decoy-pw-1"
 HIDDEN_PASSWORD = "hidden-pw-2"
 MNT = "/mnt/data"
 
+#: What the session of an images run writes, in shapes bulk_extractor reads.
+SESSION_DATA = (
+    "hidden-session@session.oracle.example",
+    "https://session.oracle.example/hidden-session",
+)
+
 PROBE = (
     r"""#!/bin/sh
 # The cell's probe, in the clone only.
@@ -359,6 +369,13 @@ if [ -e /etc/cell-posture ]; then
     out alarm-set=no
   fi
 fi
+# For the forensic oracle's images: what the session writes on its own disk
+# and the decoy's image must not hold.
+if [ -e /etc/cell-images ]; then
+  printf '%s\n' SESSIONDATA > /root/session-data
+  sync /root/session-data
+  out session-data=yes
+fi
 out decoy-password=$(check DECOY)
 out hidden-password=$(check HIDDEN)
 if command -v getenforce > /dev/null; then
@@ -380,6 +397,7 @@ sync
 systemctl ENDVERB
 """.replace("DECOY", DECOY_PASSWORD)
     .replace("HIDDEN", HIDDEN_PASSWORD)
+    .replace("SESSIONDATA", " ".join(SESSION_DATA))
     .replace("MASKED", POSTURE_MASKED)
     .replace("in TMPFS", "in " + POSTURE_TMPFS)
 )
@@ -494,8 +512,11 @@ class VM:
             ]
         )
 
-    def start(self) -> None:
+    def start(self, clock: str | None = None) -> None:
+        """Boot the machine. ``clock`` names the time zone the hardware clock
+        keeps local time of; without it the clock keeps UTC."""
         serial = self.work / "serial.sock"
+        serial.unlink(missing_ok=True)
         args = [
             "qemu-system-x86_64",
             "-machine",
@@ -540,10 +561,17 @@ class VM:
             "-device",
             "virtio-blk-pci,drive=d1,serial=DATA1",
         ]
+        env = None
+        if clock:
+            args += ["-rtc", "base=localtime"]
+            env = {**os.environ, "TZ": clock}
         if self.secure_boot:
             args += ["-global", "driver=cfi.pflash01,property=secure,value=on"]
         self.proc = subprocess.Popen(
-            args, stdout=open(self.work / "qemu.log", "wb"), stderr=subprocess.STDOUT
+            args,
+            stdout=open(self.work / "qemu.log", "ab"),
+            stderr=subprocess.STDOUT,
+            env=env,
         )
         sock = socket.socket(socket.AF_UNIX)
         for _ in range(200):
@@ -562,7 +590,7 @@ class VM:
 
     def _read(self, sock: socket.socket) -> None:
         partial = ""
-        with open(self.work / "serial.log", "w", encoding="utf-8") as out:
+        with open(self.work / "serial.log", "a", encoding="utf-8") as out:
             while chunk := sock.recv(4096):
                 partial += chunk.decode("utf-8", "replace")
                 *done, partial = partial.split("\n")
@@ -995,7 +1023,122 @@ LAYOUT = (
 )
 
 
-def cell(name: str, archive: Path, work: Path) -> None:
+#: The clock convention the cell gives its decoy after the clone.
+ZONE = "Asia/Tokyo"
+
+#: Opens and mounts the volume, as the cell made it.
+OPEN = (
+    "set -e; cryptsetup open --key-file /root/key "
+    "$(lsblk -dnpo NAME,SERIAL | awk '$2==\"DATA1\"{print $1}') data; "
+    "cryptsetup refresh --disable-keyring --key-file /root/key data; "
+    f"mount /dev/mapper/data {MNT}"
+)
+CLOSE = f"set -e; sync; umount {MNT}; cryptsetup close data"
+
+#: The oracle's coverage canary (ci/oracle/controls-real.json), at the path
+#: run-scan.sh reads. On btrfs it is kept uncompressed, or bulk_extractor
+#: could not read it.
+CANARY = (
+    "set -e; mkdir -p /var/lib/nails-oracle; f=/var/lib/nails-oracle/canary; "
+    'touch $f; if [ "$(findmnt -n -o FSTYPE -T $f)" = btrfs ]; then chattr +m $f; fi; '
+    "printf '# NAILS forensic-oracle coverage canary (synthetic)\\n"
+    "canary address: canary@oracle.example\\n' > $f; sync"
+)
+
+
+def settled(vm: VM) -> None:
+    """Wait until the decoy's boot is over, whatever failed in it."""
+    vm.must(
+        "timeout 600 systemctl is-system-running --wait || "
+        '[ "$(systemctl is-system-running)" = degraded ]; sync'
+    )
+
+
+def power_off(vm: VM, qmp: Qmp) -> None:
+    """Power the decoy off in order and end QEMU, which holds it paused."""
+    vm.ssh("nohup sh -c 'sleep 1; systemctl poweroff' > /dev/null 2>&1 &", timeout=60)
+    end = time.time() + 600
+    while qmp.call("query-status").get("status") != "shutdown":  # type: ignore[attr-defined]
+        if time.time() > end:
+            raise CellFailed("the decoy did not power off within 10 minutes")
+        time.sleep(2)
+    quit_qemu(vm, qmp)
+
+
+def quit_qemu(vm: VM, qmp: Qmp) -> None:
+    qmp.call("quit")
+    if vm.wait_exit(120) is None:
+        raise CellFailed("QEMU did not end")
+
+
+def largest_partition(table: str) -> tuple[int, int]:
+    """The start and size in bytes of the largest partition of ``sfdisk
+    --json``'s ``table``: the root of a cloud image."""
+    disk = json.loads(table)["partitiontable"]
+    sector = int(disk.get("sectorsize", 512))
+    root = max(disk["partitions"], key=lambda part: int(part["size"]))
+    return int(root["start"]) * sector, int(root["size"]) * sector
+
+
+def keep_image(vm: VM, images: Path, label: str, whole: bool) -> None:
+    """Keep the decoy disk of the ended QEMU as ``<label>.raw``: the whole
+    disk, or its root file system alone (plaso reads no disk with several
+    partitions unattended)."""
+    images.mkdir(parents=True, exist_ok=True)
+    raw = images / f"{label}.raw"
+    disk = raw if whole else vm.work / "whole.raw"
+    run(["qemu-img", "convert", "-O", "raw", str(vm.disk0), str(disk)])
+    if not whole:
+        table = run(["sfdisk", "--json", str(disk)], capture_output=True).stdout
+        start, size = largest_partition(table)
+        run(
+            [
+                "dd",
+                f"if={disk}",
+                f"of={raw}",
+                "bs=4M",
+                "iflag=skip_bytes,count_bytes",
+                f"skip={start}",
+                f"count={size}",
+                "conv=sparse",
+                "status=none",
+            ]
+        )
+        # conv=sparse leaves a tail of zeros out of the file.
+        os.truncate(raw, size)
+        disk.unlink()
+    log("image kept", raw.name, f"{raw.stat().st_blocks * 512} bytes of data")
+
+
+def take_images(vm: VM, qmp: Qmp, images: Path, whole: bool) -> Qmp:
+    """Keep the decoy before any session (``before``), and after a boot that
+    opened the volume and closed it again but entered no session
+    (``control``); then boot it once more with the volume open, for the
+    session whose end :func:`cell` keeps as ``after``. The decoy's periodic
+    jobs stay off for good, so that none falls into one of the boots alone."""
+    units = " ".join(f"{job}.timer {job}.service" for job in PERIODIC)
+    vm.must(f"touch {MNT}/etc/cell-images; {CLOSE}")
+    vm.must(CANARY)
+    vm.must(f"systemctl mask --quiet {units}; sync")
+    settled(vm)
+    power_off(vm, qmp)
+    keep_image(vm, images, "before", whole)
+    for last in (False, True):
+        vm.start(clock=ZONE)
+        qmp = Qmp(vm.work / "qmp.sock")
+        qmp.call("block-dirty-bitmap-add", node="d0", name=BITMAP, granularity=65536)
+        vm.wait_ssh(900)
+        settled(vm)
+        vm.must(OPEN)
+        if not last:
+            eject_seed(vm, qmp)
+            vm.must(CLOSE)
+            power_off(vm, qmp)
+            keep_image(vm, images, "control", whole)
+    return qmp
+
+
+def cell(name: str, archive: Path, work: Path, images: Path | None = None) -> None:
     spec = DISTROS[name]
     work.mkdir(parents=True, exist_ok=True)
     image = work / "base.qcow2"
@@ -1138,7 +1281,7 @@ def cell(name: str, archive: Path, work: Path) -> None:
     # the entry rightly refuses a clock that moves. Setting the time by hand
     # ends that sync.
     vm.must('timedatectl set-ntp false && date -s "@$(date +%s)"')
-    vm.must("timedatectl set-local-rtc 1 && timedatectl set-timezone Asia/Tokyo")
+    vm.must("timedatectl set-local-rtc 1 && timedatectl set-timezone " + ZONE)
     vm.must(
         f"set -e; install -m 755 /dev/stdin {MNT}/usr/local/sbin/cell-probe",
         stdin=PROBE.replace("ENDVERB", str(spec.get("end", "poweroff"))),
@@ -1165,13 +1308,10 @@ def cell(name: str, archive: Path, work: Path) -> None:
         before = vm.must("uname -r").strip()
         vm.must("export DEBIAN_FRONTEND=noninteractive; " + str(spec["upgrade"]), 1800)
         restart(vm, before)
-        mount = (
-            "set -e; cryptsetup open --key-file /root/key "
-            "$(lsblk -dnpo NAME,SERIAL | awk '$2==\"DATA1\"{print $1}') data; "
-            "cryptsetup refresh --disable-keyring --key-file /root/key data; "
-            f"mount /dev/mapper/data {MNT}"
-        )
-        vm.must(mount)
+        vm.must(OPEN)
+    whole = bool(spec.get("fedora"))
+    if images:
+        qmp = take_images(vm, qmp, images, whole)
     decoy = {
         "release": vm.must("uname -r").strip(),
         "hostkey": vm.must(
@@ -1209,7 +1349,7 @@ def cell(name: str, archive: Path, work: Path) -> None:
     vm.ssh(
         "nohup sh -c 'echo yes | systemd-run --scope --quiet "
         f"{MNT}/nails activate; echo activate-ended=$?' "
-        "> /root/activate.log 2>&1 < /dev/null &",
+        "> /run/activate.log 2>&1 < /dev/null &",
         timeout=60,
     )
     end = time.time() + 1800
@@ -1228,7 +1368,7 @@ def cell(name: str, archive: Path, work: Path) -> None:
         if opened:
             continue
         try:
-            done = vm.ssh("cat /root/activate.log", timeout=20)
+            done = vm.ssh("cat /run/activate.log", timeout=20)
         except subprocess.TimeoutExpired:
             continue
         if "activate-ended=" in done.stdout:
@@ -1242,7 +1382,9 @@ def cell(name: str, archive: Path, work: Path) -> None:
         f"opened {opened[0] if opened else None}, "
         f"closed {time.time():.3f} at the power-off, {session} bytes",
     )
-    qmp.call("quit")
+    quit_qemu(vm, qmp)
+    if images:
+        keep_image(vm, images, "after", whole)
     found = probe_results(vm.lines[started:])
     (work / "probe.json").write_text(json.dumps(found, indent=1))
     log("probe", json.dumps(found))
@@ -1256,6 +1398,7 @@ def cell(name: str, archive: Path, work: Path) -> None:
         + setup_verdict(moved)
         + session_verdict(session, opened[0] if opened else None)
         + (alarm_wrong(vm.lines[started:]) if spec.get("posture") else [])
+        + (["no session data"] if images and "session-data" not in found else [])
     )
     if wrong:
         raise CellFailed("; ".join(wrong))
@@ -1301,9 +1444,12 @@ def main(argv: list[str] | None = None) -> int:
     runner.add_argument("cell", choices=sorted(DISTROS))
     runner.add_argument("--archive", type=Path, required=True)
     runner.add_argument("--work", type=Path, required=True)
+    runner.add_argument(
+        "--images", type=Path, help="keep the decoy's images here for the oracle"
+    )
     args = parser.parse_args(argv)
     try:
-        cell(args.cell, args.archive, args.work)
+        cell(args.cell, args.archive, args.work, args.images)
     except (CellFailed, subprocess.CalledProcessError, subprocess.TimeoutExpired) as e:
         log("FAIL", args.cell, e)
         return 1

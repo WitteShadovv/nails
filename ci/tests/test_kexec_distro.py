@@ -300,6 +300,21 @@ class FedoraTest(unittest.TestCase):
             with self.assertRaises(kexec_distro.CellFailed):
                 kexec_distro.unpack_command(other)
 
+    def test_the_root_of_a_cloud_image_is_its_largest_partition(self) -> None:
+        table = """{"partitiontable": {"label": "gpt", "sectorsize": 512,
+            "partitions": [
+                {"node": "d1", "start": 262144, "size": 33292255},
+                {"node": "d14", "start": 2048, "size": 6144},
+                {"node": "d15", "start": 8192, "size": 253952}]}}"""
+        self.assertEqual(
+            kexec_distro.largest_partition(table), (262144 * 512, 33292255 * 512)
+        )
+
+    def test_an_images_run_writes_session_data_the_probe_reports(self) -> None:
+        self.assertNotIn("SESSIONDATA", kexec_distro.PROBE)
+        for word in kexec_distro.SESSION_DATA:
+            self.assertIn(word, kexec_distro.PROBE)
+
 
 class ReleaseGateTest(unittest.TestCase):
     """release.yml attests nothing before every cell group passed."""
