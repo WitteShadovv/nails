@@ -1563,9 +1563,9 @@ def _access_times(machine: Any, boot: Boot) -> list[str]:
         machine,
         _detached,
         {
-            "check": (atimes.watched(check), "Ready: every check passed"),
+            "check": (atimes.aged(check), "Ready: every check passed"),
             "activate": (
-                f"printf 'no\\n' | {atimes.watched(ACTIVATE)}",
+                f"printf 'no\\n' | {atimes.aged(ACTIVATE)}",
                 "(not-confirmed)",
             ),
         },

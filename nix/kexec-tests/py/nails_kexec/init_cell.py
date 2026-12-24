@@ -364,7 +364,7 @@ def setup(
     log(f"{said} changed on the decoy's root since the setup began: {changed!r}")
     # In the phase no one judges: init once more on the aged decoy.
     lines = shlex.quote(answers(HIDDEN_PASSWORD))
-    again = f"printf %s {lines} | {atimes.watched(f'{PROGRAM} init {SOURCE}')}"
+    again = f"printf %s {lines} | {atimes.aged(f'{PROGRAM} init {SOURCE}')}"
     failures += atimes.scan(
         machine,
         flow._detached,

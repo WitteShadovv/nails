@@ -17,12 +17,13 @@ CONTROL = {atimes.PROBE, "/nix/store/x/bin/nsenter"}
 
 
 class FakeMachine:
-    """A decoy whose every scan answers the next of ``scans``."""
+    """A decoy whose scans answer ``scans`` in turn, the first of them, the
+    control's, for each of its runs."""
 
     def __init__(
         self, scans: list[set[str]], options: str = "rw,relatime", said: str = "ok"
     ) -> None:
-        self.scans = list(scans)
+        self.scans = scans[:1] * atimes.TRIES + scans[1:]
         self.options = options
         self.said = said
         self.ran: list[str] = []
@@ -65,7 +66,7 @@ class AtimesTest(unittest.TestCase):
                 "> /etc/modprobe.d/kexec-atimes.conf",
                 atimes.AT_REST,
                 atimes.DEVICE_EVENT,
-                atimes.quiet(atimes.AGE),
+                atimes.aged("true"),
             )
         ]
         self.assertEqual(order, sorted(order))
@@ -107,6 +108,43 @@ class AtimesTest(unittest.TestCase):
         self.assertIn("does not show", scan(FakeMachine([set(), set()]))[0])
         hiding = CONTROL | {"/etc/systemd/system.conf"}
         self.assertIn("system.conf", scan(FakeMachine([hiding, set()]))[0])
+
+    def test_a_read_only_one_control_saw_hides_nothing(self) -> None:
+        machine = FakeMachine([CONTROL])
+        machine.scans = [CONTROL | {"/a"}, CONTROL, CONTROL, *[CONTROL | {"/a"}] * 3]
+        self.assertIn("/a", scan(machine)[0])
+
+    def test_a_control_that_reads_the_static_link_fails(self) -> None:
+        hiding = CONTROL | {"/etc/static"}
+        self.assertIn("/etc/static", scan(FakeMachine([hiding, hiding]))[0])
+
+    def test_the_times_are_set_back_once_the_scope_is_up(self) -> None:
+        # The tools that need a decoy are stood in for: the scope's start
+        # reads the link, the command reads the file.
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            (base / "root").mkdir()
+            for name in ("link", "file"):
+                (base / "root" / name).write_text("x")
+            for name, body in (
+                ("nsenter", 'shift 3; exec "$@"'),
+                ("systemd-run", f'cat {tmp}/root/link >/dev/null; shift 3; exec "$@"'),
+            ):
+                (base / name).write_text(f"#!/bin/sh\n{body}\n")
+                (base / name).chmod(0o755)
+            (base / "pid").write_text("1\n")
+            command = atimes.aged("sh -c 'cat; stat -c %X " + f"{tmp}/root/link'")
+            command = command.replace("/run/kexec-atimes", tmp)
+            out = subprocess.run(
+                ["sh", "-c", f"printf 'no\\n' | {command}"],
+                check=True,
+                capture_output=True,
+                text=True,
+                env={**os.environ, "PATH": f"{tmp}:{os.environ['PATH']}"},
+            ).stdout.split()
+            begun = int((base / "begun").read_text())
+        self.assertEqual(out[0], "no", "the command gets its standard input")
+        self.assertLess(int(out[1]), begun - 200000, "set back after the start")
 
     def test_a_command_that_ended_early_fails(self) -> None:
         found = scan(FakeMachine([CONTROL, CONTROL], said="refused"))
@@ -224,6 +262,7 @@ class AtimesTest(unittest.TestCase):
             atimes.DEVICE_EVENT,
             atimes.close("/v", "true"),
             atimes.close("/v", "true", nixos=False),
+            atimes.aged("true"),
             *atimes.plant(),
         ]
         for line in lines:

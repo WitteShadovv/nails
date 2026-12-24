@@ -10,7 +10,7 @@ The comparison must not stamp anything itself, and what it cannot avoid must
 not hide a read of the command it watches. So a process holds a mount
 namespace in which every disk mount is ``noatime`` (:data:`HOLD`), and every
 tool of the test runs from there; only the watched command goes back to the
-decoy's own namespace (:func:`watched`). What a control command stamps the
+decoy's own namespace (:func:`watched`, :func:`aged`). What a control command stamps the
 same way (``nsenter``, the loader) is the harness's own and is taken off.
 
 Any other program of the decoy can read a file at the same moment. A path
@@ -97,6 +97,8 @@ OWN = (
     "/etc/passwd",
     "/etc/os-release",
     "/etc/systemd/system.conf",
+    # The link every name lookup and every unit of a NixOS decoy goes through.
+    "/etc/static",
 )
 
 
@@ -214,9 +216,18 @@ CHANGED = (
 )
 
 
+def aged(command: str) -> str:
+    """:func:`watched`, with every access time set back once the scope is up:
+    what systemd and the services it asks read to start it is not counted, so
+    a read of theirs hides none of the command's."""
+    script = f"{{ {AGE}; }} </dev/null; exec nsenter -t 1 -m {command}"
+    scope = "systemd-run --scope --quiet --expand-environment=no sh -c"
+    return quiet(f"{scope} {shlex.quote(script)}")
+
+
 def stamped(machine: Any, run: Callable[[], None]) -> set[str]:
-    """The paths of the decoy's root ``run`` gives another access time."""
-    machine.succeed(quiet(AGE), timeout=600)
+    """The paths of the decoy's root that have another access time since
+    ``run``, an :func:`aged` command, set them back."""
     run()
     return set(machine.succeed(quiet(CHANGED), timeout=600).splitlines())
 
@@ -377,14 +388,16 @@ def scan(
     nixos: bool = True,
     timeout: int = 300,
 ) -> list[str]:
-    """Run each of ``commands`` (its command and the words it must print) on
-    the aged decoy and return the failures. ``detached`` starts a unit."""
+    """Run each of ``commands`` (an :func:`aged` command and the words it must
+    print) and return the failures. ``detached`` starts a unit. The control is
+    what each of :data:`TRIES` runs of nothing stamped, as for a command: a
+    read another program made once hides nothing."""
     prepare(machine, detached, volume, nixos)
 
     def control_run() -> None:
-        machine.succeed(watched("true"), f"read -r _ < {PROBE}")
+        machine.succeed(aged("true"), f"read -r _ < {PROBE}")
 
-    control = stamped(machine, control_run)
+    control = set.intersection(*(stamped(machine, control_run) for _ in range(TRIES)))
     machine.log(f"kexec atimes: the control stamped {sorted(control)}")
     failures = judge_control(control)
     for name, (command, words) in commands.items():

@@ -306,12 +306,15 @@ and NAILS claims nothing about it.
   any read would change one, and lists them all before and after `check` and
   an `activate` answered `no` (`py/nails_kexec/atimes.py`). The row fails on
   every path either of them changed. The test's own tools run in a mount
-  namespace with no access times, what a control command changes is taken
-  off, and a path counts only when each of three runs changed it, so another
-  program's read does not. It plants the settings files the entry reads on
+  namespace with no access times, and the times are set back only once the
+  command's scope is up, so what systemd reads to start it does not count.
+  What each of three runs of a control command changes is taken off, and a
+  path counts only when each of three runs changed it, so another program's
+  read does neither. It plants the settings files the entry reads on
   other distributions, a user's keyring, a crypttab, an LVM archive, udisks2's
   state and an `/etc/nixos` with links in it, one of them into the store, and fails when the control hides
-  one of them or does not show a read the test makes itself.
+  one of them or the link `/etc/static`, which every name lookup on NixOS
+  goes through, or does not show a read the test makes itself.
 - **Access times of a session.** The same aged decoy unmounts and closes the
   volume, as an owner who uses an encrypted drive without NAILS does, and
   powers off as usual, and in another boot from the same drive enters with `yes` and powers off from
