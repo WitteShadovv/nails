@@ -27,6 +27,6 @@ Options:
       --color <WHEN>   When to use colour [default: auto] [possible values: auto, always, never]
       --ascii          Use ASCII markers instead of Unicode symbols and box drawing
       --json           Print machine-readable JSON on stdout
-      --no-log-file    Do not write the log file on the hidden volume (diagnostics still go to stderr)
+      --no-log-file    Accepted for the window, which passes it; no command writes a log file
   -h, --help           Print help (see more with '--help')
   -V, --version        Print version

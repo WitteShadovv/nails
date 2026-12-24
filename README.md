@@ -105,9 +105,7 @@ main page on the decoy and its kexec pages.
    the hidden volume's own device
    ([the write fence](docs/threat-model.md#the-write-fence)).
 5. **You run `nails deactivate`** (or `nails emergency`). The machine powers
-   off. The kernel that ran the session ends with it. The next power-on boots
-   the decoy afresh. (`nails emergency --reboot` is a warm reboot instead, and
-   clears nothing from memory.)
+   off. The kernel that ran the session ends with it. The next power-on boots the decoy afresh.
 
 With the soft-reboot entry, nothing that starts the hidden session is
 installed on the decoy: no boot entry, no initrd change, no unit. The binary

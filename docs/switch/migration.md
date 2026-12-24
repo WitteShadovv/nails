@@ -77,9 +77,7 @@ moves first. `init` refuses (`init-link-taken`) while anything else is at
    `config set` from the folder refuses until the file names the mount point
    there.
 4. Change every command line, unit and shortcut that names
-   `<mount>/nails` to `<mount>/engine/nails`. A panic unit of an older guide
-   that runs `<mount>/nails emergency --poweroff` would reach `nails-kexec`
-   after `init`, print a usage line and power nothing off. The current
+   `<mount>/nails` to `<mount>/engine/nails`. A panic unit of an older guide that runs `<mount>/nails emergency --poweroff` still powers off: every line whose verb is `emergency` does, whatever options it holds. The current
    [panic unit](../operator-guide.md#panic-switch) runs the RAM copy and
    needs no change.
 5. Write a NixOS configuration for the volume's system, a flake's

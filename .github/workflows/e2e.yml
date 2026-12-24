@@ -34,6 +34,12 @@ on:
     - cron: "17 2 * * *"
   workflow_dispatch:
     inputs:
+      # main's next-nightly.yml dispatches `-f mode=execute`: the input stays
+      # so that dispatch is accepted. Every run takes the cells input alone.
+      mode:
+        description: Accepted and ignored (the soft-reboot suite's modes are gone)
+        type: string
+        default: ""
       cells:
         description: all, rotating or the names of flow and init cells
         type: string

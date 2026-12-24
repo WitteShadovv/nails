@@ -48,7 +48,7 @@ Options:
           Print machine-readable JSON on stdout
 
       --no-log-file
-          Do not write the log file on the hidden volume (diagnostics still go to stderr)
+          Accepted for the window, which passes it; no command writes a log file
 
   -h, --help
           Print help (see a summary with '-h')

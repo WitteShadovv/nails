@@ -170,7 +170,7 @@ Nested keys are written with dots: `persona.mode` is the `mode` key of the
 | `session_mounts.alert` | boolean | `true` | Alert when a disk that is not the session's own storage, one below the hidden root included, is mounted read-write during the hidden session (a USB drive udisks automounts, a manual `mount`). The session watcher raises the alert, and runs for it even with `backend_watch.enabled = false`. See [Disks mounted during the session](#disks-mounted-during-the-session). |
 | `session_mounts.read_only` | boolean | `false` | Opt-in: make every disk the hidden session does not use read-only at the block layer for the session, the disks present at entry and every disk attached during it, so a mount comes up read-only and writes fail. The power-off at the session's end lifts it. See [Disks mounted during the session](#disks-mounted-during-the-session). |
 | `sleep_policy.mode` | `"warn"`, `"block"` or `"teardown"` | `"warn"` | What to do about system sleep (suspend/hibernate) during a session. Suspending keeps the whole session — the overlay, the open dm-crypt mapper and the master key — resident in RAM. `warn` only surfaces a pre-flight warning when the host would suspend an active session. `block` holds sleep and idle block inhibitors for the life of the session so the host cannot suspend, and takes the lid switch from logind when a closed lid would sleep. `teardown` holds a sleep *delay* inhibitor and powers the machine off when it is about to sleep, within logind's `InhibitDelayMaxSec` window. Also set the decoy's logind lid switch to `lock`. See [Sleep policy](#sleep-policy). |
-| `window.emergency` | `"poweroff"` or `"reboot"` | `"poweroff"` | How the window's Emergency control ends a hidden session, chosen in advance since its gesture asks nothing: `poweroff` powers off as `nails emergency` does, and `reboot` reboots fully as `nails emergency --reboot` does. An older file's `return` reads as `poweroff`: a hidden session never goes back to the decoy. Only the window reads it: the hot path of `nails emergency` acts before any configuration is read. Where the window cannot be sure the session ends so, as while Verify runs or where it cannot read the setting or reach NAILS, the control powers off. See [The window's Emergency control](#the-windows-emergency-control). |
+| `window.emergency` | `"poweroff"` or `"reboot"` | `"poweroff"` | How the window's Emergency control ends a hidden session, chosen in advance since its gesture asks nothing: `poweroff` powers off as `nails emergency` does, and `reboot` reboots fully through the firmware. An older file's `return` reads as `poweroff`: a hidden session never goes back to the decoy. Only the window reads it: the hot path of `nails emergency` acts before any configuration is read. Where the window cannot be sure the session ends so, as while Verify runs or where it cannot read the setting or reach NAILS, the control powers off. See [The window's Emergency control](#the-windows-emergency-control). |
 <!-- END config-keys -->
 
 The Key and Default columns are generated from the code, and
@@ -976,8 +976,7 @@ with `nails config set window.emergency poweroff`:
 - `poweroff` (default): power off, as a plain `nails emergency` does. RAM
   decays, the strongest answer to a seizure, though a machine that goes dark
   is seen.
-- `reboot`: a full reboot through the firmware, as `nails emergency --reboot`
-  does. The decoy boots afresh, but a warm reboot does not clear RAM (see
+- `reboot`: a full reboot through the firmware. The decoy boots afresh, but a warm reboot does not clear RAM (see
   [Cold-boot and running-memory attacks](operator-guide.md#cold-boot-and-running-memory-attacks)).
 
 A hidden session never goes back to the decoy, so there is no return to

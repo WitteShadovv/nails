@@ -837,3 +837,35 @@ fn test_colour_flag_and_environment_precedence() {
     // JSON on stdout is never painted.
     assert!(!has_ansi(&["verify", "--json", "--color", "always"], &[]));
 }
+
+/// Every line whose verb is `emergency` goes to the entry, which powers off,
+/// before clap could refuse an option of it: the global options in both
+/// forms on either side, and the soft-reboot engine's own options
+/// (`/mnt/data/nails emergency --poweroff` was its operator guide's line).
+/// Only the help is clap's. The lines are judged, never run.
+#[test]
+fn test_emergency_accepts_global_quiet_in_both_forms() {
+    let entry = |words: &[&str]| {
+        let words: Vec<std::ffi::OsString> = words.iter().map(Into::into).collect();
+        nails_kexec::entry::is_entry_line(&words) && nails_kexec::cli::is_emergency(&words)
+    };
+    for words in [
+        &["emergency"][..],
+        &["-q", "emergency"],
+        &["emergency", "-q"],
+        &["--quiet", "emergency"],
+        &["emergency", "--quiet"],
+        &["--no-log-file", "emergency"],
+        &["--json", "emergency"],
+        &["emergency", "--json"],
+        &["-c", "/mnt/data/nails.toml", "emergency"],
+        &["emergency", "--poweroff"],
+        &["emergency", "--reboot"],
+        &["emergency", "--countdown", "5"],
+    ] {
+        assert!(entry(words), "{words:?}");
+    }
+    for help in [&["emergency", "--help"][..], &["emergency", "-h"]] {
+        assert!(!entry(help), "{help:?}");
+    }
+}

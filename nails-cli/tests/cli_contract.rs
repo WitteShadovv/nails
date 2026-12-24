@@ -783,8 +783,12 @@ fn exit_code_11_verify_critical_on_active_state() {
     // tests used to start on every run.
     let harness = write_active_harness();
     let (code, value) = run_json(&harness.config, &["verify"]);
-    assert!(code == 10 || code == 11, "{code}: {value}");
-    assert_ne!(value["data"]["status"], "secure", "{value}");
+    let status = match code {
+        10 => "warning",
+        11 => "critical",
+        _ => panic!("{code}: {value}"),
+    };
+    assert_eq!(value["data"]["status"], status, "{value}");
 }
 
 // ---------------------------------------------------------------------------
