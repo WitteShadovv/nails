@@ -320,8 +320,8 @@ pkgs.runCommand "nails-gui-bundle-${window.version}"
     '') allIds}
 
     # Each project's own licence files from its source, with the copyright
-    # notices its licence asks to keep (glibc's COPYING, COPYING.LIB and
-    # LICENSES among them). The GCC runtime's are the standard texts above.
+    # notices its licence asks to keep (glibc's COPYING.LESSERv2, COPYING.LIB
+    # and LICENSES among them). The GCC runtime's are the standard texts above.
     ${lib.concatMapStringsSep "\n" (
       project:
       lib.optionalString (project.notices or true) ''
@@ -336,7 +336,9 @@ pkgs.runCommand "nails-gui-bundle-${window.version}"
           mkdir -p "$unpacked"
           tar -xf "$src" -C "$unpacked" --wildcards --no-wildcards-match-slash \
             '*/COPYING*' '*/LICENSE*' '*/LICENCE*' '*/COPYRIGHT*' '*/NOTICE*' 2> /dev/null || true
-          find "$unpacked" -mindepth 2 -maxdepth 2 -type f -exec install -m0644 {} "$notices/" \;
+          # A licence file may be a link to another (glibc's COPYING.LIB).
+          find "$unpacked" -mindepth 2 -maxdepth 2 \( -type f -o -type l \) \
+            -exec install -m0644 {} "$notices/" \;
         fi
         if [ -z "$(ls -A "$notices")" ]; then
           echo "no licence file in the source of ${project.name}" >&2
