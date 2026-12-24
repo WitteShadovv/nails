@@ -64,9 +64,10 @@ UPOWER = ("CriticalPowerAction=PowerOff", "PercentageAction=5")
 #: The program on the volume, run by its path: the ``/nails`` link comes
 #: only with the install.
 PROGRAM = f"{flow.MNT}/usr/local/sbin/nails-kexec"
-#: The decoy root's group descriptors as its disk holds them: free blocks,
-#: free inodes, used directories and flags of each group.
-GROUPS = "dumpe2fs -g /dev/disk/by-label/decoy 2>/dev/null"
+#: The decoy root's group descriptors: each group's flags and checksum, then
+#: its free blocks, free inodes, directories and unused inodes. (``dumpe2fs
+#: -g`` prints only where each group's metadata lies, which never changes.)
+GROUPS = "dumpe2fs /dev/disk/by-label/decoy 2>/dev/null | grep -E '^Group |free inodes'"
 #: A file made just before the setup window, to list what changed after it.
 STAMP = "/root/kexec-init-stamp"
 #: Seconds ``init`` may take.
@@ -139,7 +140,9 @@ def _prepare(machine: Any, layout: Any, init: Init) -> None:
     machine.succeed(
         f"printf %s {flow.PASSPHRASE} | cryptsetup open --disable-keyring --key-file - "
         f"{flow._hidden_partition(layout)} volume",
-        "mkfs.ext4 -q -F -E nodiscard /dev/mapper/volume",
+        # Every inode table zeroed by mkfs, so that no ext4lazyinit thread
+        # is left to write at a time of its own (checked below).
+        "mkfs.ext4 -q -F -E nodiscard,lazy_itable_init=0 /dev/mapper/volume",
         f"mkdir -p {mnt}",
         f"mount /dev/mapper/volume {mnt}",
         # The volume is smaller than init's free-space floor for a first
@@ -172,6 +175,10 @@ def _prepare(machine: Any, layout: Any, init: Init) -> None:
         # file in one and not the other. Stopped for the window too, so the
         # two phases differ by what init does alone.
         "systemctl stop systemd-timesyncd.service",
+        # The kernel zeroes an inode table mkfs left at its own pace, in
+        # setup or in idle by chance (kexec-init-n1 failed so, 1 run in 2):
+        # the decoy's images and the volume above leave none.
+        "! pgrep -x ext4lazyinit",
         f"{GROUPS} >/dev/null",
         f"touch {STAMP}",
         "sync",

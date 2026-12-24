@@ -163,9 +163,18 @@ in
     ln -s system-1-link rootImage/nix/var/nix/profiles/system
     touch rootImage/etc/NIXOS
     truncate -s ${bytes sectors} part.raw
+    # lazy_itable_init=0: mke2fs zeroes every inode table here. Otherwise
+    # it leaves them for the kernel, whose ext4lazyinit thread zeroes them
+    # after the decoy's first mount, at a pace of its own: inode table,
+    # group descriptor and journal writes in whatever window they fall in,
+    # which no command made (kexec-init-n1 failed so, 1 run in 2).
     fakeroot mkfs.ext4 -q -F -L decoy -U 4b455843-0000-4000-8000-0000000000d3 \
-      -E root_owner=0:0,nodiscard -d rootImage part.raw
+      -E root_owner=0:0,nodiscard,lazy_itable_init=0 -d rootImage part.raw
     chmod -R u+w rootImage && rm -rf rootImage
     fsck.ext4 -n -f part.raw
+    if dumpe2fs part.raw 2>/dev/null | grep '^Group [0-9]' | grep -v ITABLE_ZEROED; then
+      echo "the decoy root has inode tables the kernel would zero" >&2
+      exit 1
+    fi
   '';
 }
