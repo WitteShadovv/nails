@@ -549,6 +549,16 @@ fn copy(tar: &str, list: &[u8], from: &Path, into: &Path) -> io::Result<()> {
     if fine { Ok(()) } else { Err(io::Error::other(format!("tar ended with {read} and {stored}"))) }
 }
 
+/// The arguments of the tar that reads `skel` with every entry owned by
+/// `uid` and `gid`. `:ID`, not `+ID`: GNU tar 1.35 takes `+ID` without a
+/// word and keeps each file's own owner, root's.
+fn skel_args(skel: &Path, uid: u32, gid: u32) -> Vec<String> {
+    let mut args: Vec<String> = ["-c", "-f", "-", "-C"].map(String::from).into();
+    args.push(skel.to_string_lossy().into_owned());
+    args.extend([format!("--owner=:{uid}"), format!("--group=:{gid}"), ".".into()]);
+    args
+}
+
 /// Fill each account's empty home in the volume at `root` from the copy's
 /// `/etc/skel`, owned by the account.
 fn homes(tar: &str, root: &Path, accounts: &[(String, u32, u32, String)]) -> io::Result<()> {
@@ -562,10 +572,7 @@ fn homes(tar: &str, root: &Path, accounts: &[(String, u32, u32, String)]) -> io:
         let at = copy.checked(rel, &dir)?;
         let skel = root.join("etc/skel");
         copy.checked("etc/skel", &copy.dir("etc/skel")?)?;
-        let mut args: Vec<String> = ["-c", "-f", "-", "-C"].map(String::from).into();
-        args.push(skel.to_string_lossy().into_owned());
-        args.extend([format!("--owner=+{uid}"), format!("--group=+{gid}"), ".".into()]);
-        copy_from(tar, &args, &at)?;
+        copy_from(tar, &skel_args(&skel, *uid, *gid), &at)?;
         // After the copy: tar gives `.` skel's own owner and mode.
         std::os::unix::fs::fchown(&dir, Some(*uid), Some(*gid))?;
         rustix::fs::fchmod(&dir, rustix::fs::Mode::from_raw_mode(0o700))?;
