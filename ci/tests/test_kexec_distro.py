@@ -12,7 +12,6 @@ import subprocess
 import tarfile
 import tempfile
 import threading
-import types
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -763,7 +762,8 @@ class CloneControlTest(unittest.TestCase):
         )
         own = line.format("transition", "unconfined_t", "kernel_t")
         entry = line.format("execute", "init_t", "user_tmp_t")
-        vm = types.SimpleNamespace(lines=[entry, own, "other", entry])
+        vm = Commands("")
+        vm.lines = [entry, own, "other", entry]
         for selinux, start, found, blind in (
             (
                 True,
