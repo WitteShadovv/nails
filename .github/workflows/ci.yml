@@ -620,8 +620,9 @@ jobs:
       # The flake checks whose input is Rust code: no test hook in the
       # shipped archive, its window bundle beside the engine and the gate on
       # an untested decoy desktop, the bundle self-contained on X11 and
-      # Wayland, the binary's exact crate list, and no cargo feature in the
-      # kexec crates. lint-misc runs every flake check,
+      # Wayland, the binary's exact crate list, no cargo feature in the
+      # kexec crates, and the kexec harness held to the crates' fixtures and
+      # firewall rules. lint-misc runs every flake check,
       # but only for the nix and workflows filters, so a Rust-only change
       # would pass the gate and turn next red after the merge. The binary is
       # built above already.
@@ -631,7 +632,8 @@ jobs:
             .#checks.x86_64-linux.nails-release-hygiene \
             .#checks.x86_64-linux.gui-bundle \
             .#checks.x86_64-linux.nails-source \
-            .#checks.x86_64-linux.kexec-hygiene
+            .#checks.x86_64-linux.kexec-hygiene \
+            .#checks.x86_64-linux.kexec-helpers
 
       # Some ci/ and scripts/ tests read Rust inputs (the workspace manifest,
       # the family table, the fuzz targets, the module tree); seconds.
