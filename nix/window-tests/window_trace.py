@@ -9,7 +9,8 @@ desktop settled:
 
 ``control``
     the operator runs ``sudo <engine> --version`` in the desktop session's
-    environment, and the desktop idles;
+    environment, then an ordinary command that uses as much CPU time and memory
+    as the window and lasts as long (load.c);
 ``window``
     the operator runs ``sudo <engine> gui`` there: the window opens on the
     desktop, shows the decoy's page (read off the screen), stays open and is
@@ -27,7 +28,7 @@ of the decoy disk read (its access time moved, its change time not) or changed
 session bus and on the system bus, the session bus names acquired, and who
 wrote what (fanotify). What the window phase has and neither control has is
 the window's own trace; :meth:`Trace.verdict` lists it, and each item fails
-the test unless :data:`EXPLAINED_CALLS` or :data:`EXPLAINED_JOURNAL` explains it.
+the test unless :data:`EXPLAINED_CALLS` explains it.
 
 Until ADMITTED_DESKTOPS names the desktop, the gate is asked first, with no
 hook: the decoy's posture must be clean, and the desktop the one thing the
@@ -76,7 +77,18 @@ BUS_POLL_SECONDS = 3
 #: How often the window starts while a program tries to attach to it, and how
 #: many seconds that program tries.
 ATTACH_STARTS = 5
-ATTACH_SECONDS = 40
+ATTACH_SECONDS = 60
+#: The group the launcher runs the window in (WINDOW_GID, nails-cli).
+WINDOW_GID = 65534
+#: How often exit_race.c starts the window's program in each group.
+RACE_STARTS = 1500
+#: What the controls' ordinary command (load.c) uses: megabytes of memory and
+#: milliseconds of CPU time, about what the window used in the first runs (58
+#: to 223 MB, 0.4 to 1 s).
+LOAD = (200, 1500)
+#: How many times what the controls' command used the window may use before
+#: systemd's line on it stands out.
+STANDS_OUT = 2.0
 #: How long the window's page may take to show on the screen.
 PAGE_SECONDS = 240
 #: What the decoy's page says and nothing else on the screen does.
@@ -128,6 +140,7 @@ EXPLAINED_CALLS = {
 CANARY_DIR = "/var/lib/window-trace-canary"
 CANARY_READ = f"{CANARY_DIR}/read"
 CANARY_WRITE = f"{CANARY_DIR}/written"
+CANARY_GROUP = f"{CANARY_DIR}/grouped"
 #: The call every phase makes on each bus, which the monitors must report.
 BUS_CANARY = "org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus GetId"
 #: What the keyboard phase types into the window and copies: no file of the
@@ -179,6 +192,28 @@ def messages(text: str) -> list[dict[str, str | None]]:
     return out
 
 
+CALL = re.compile(
+    r"^method call .*? sender=(\S+) -> destination=(\S+) serial=(\d+)"
+    r".*? member=(\S+)"
+)
+ERROR = re.compile(
+    r"^error .*? destination=(\S+) error_name=(\S+)(?: serial=\d+)? reply_serial=(\d+)"
+)
+
+
+def bus_errors(text: str, names: set[str]) -> list[list[str]]:
+    """The calls of the connections ``names`` that a dbus-monitor log shows
+    answered with an error: destination, member and the error's name."""
+    calls: dict[tuple[str, str], tuple[str, str]] = {}
+    found = []
+    for line in text.splitlines():
+        if (call := CALL.match(line)) and call[1] in names:
+            calls[call[1], call[3]] = (call[2], call[4])
+        elif (error := ERROR.match(line)) and (error[1], error[3]) in calls:
+            found.append([*calls[error[1], error[3]], error[2]])
+    return found
+
+
 #: How much later in its phase the window phase may write a path the
 #: controls write too.
 TIME_SLACK = 20.0
@@ -198,18 +233,36 @@ def fatrace_events(phase: dict[str, Any]) -> dict[str, list[float]]:
     return events
 
 
-#: Journal entries of the window phase that are no trace, by journal_key, each
-#: with why.
-EXPLAINED_JOURNAL = {
-    "systemd: session-cN.scope: Consumed ...": (
-        "systemd's line on the CPU time and memory of the operator's login "
-        "scope when it ends, written where they pass a threshold: the window "
-        "runs in the scope of the shell that started it, here one su opened "
-        "for the command. It names no program and no path, and the gate lets "
-        "the window open only where the journal is in RAM, which also holds "
-        "sudo's line with the whole command"
-    ),
+#: systemd's line on what a login scope used, written when it ends: the window
+#: runs in the scope of the shell that started it.
+SCOPE_USED = re.compile(r"session-\S+\.scope: Consumed (.*)$")
+#: An amount in it, as systemd writes time and sizes (1min 2.5s, 222.7M).
+AMOUNT = re.compile(r"\d[\d.]*[A-Za-z]*(?: \d[\d.]*[A-Za-z]*)*")
+UNITS = {
+    **{"us": 1e-6, "ms": 1e-3, "s": 1.0, "min": 60.0, "h": 3600.0},
+    **{"B": 1.0, "K": 2.0**10, "M": 2.0**20, "G": 2.0**30},
 }
+
+
+def amount(text: str) -> float:
+    """``1min 2.5s`` in seconds, ``222.7M`` in bytes."""
+    parts = re.findall(r"([\d.]+)([A-Za-z]+)", text)
+    return sum(float(number) * UNITS[unit] for number, unit in parts)
+
+
+def scope_use(journal: Iterable[dict[str, Any]]) -> dict[str, float]:
+    """The most any login scope used by systemd's lines: ``cpu`` in seconds
+    and ``memory`` in bytes, 0 where no line says."""
+    most = {"cpu": 0.0, "memory": 0.0}
+    for entry in journal:
+        line = SCOPE_USED.search(str(entry.get("MESSAGE") or ""))
+        if line is None:
+            continue
+        for kind, name in (("cpu", " CPU time"), ("memory", " memory peak")):
+            found = re.search(f"({AMOUNT.pattern}){name}", line[1])
+            if found:
+                most[kind] = max(most[kind], amount(found[1]))
+    return most
 
 
 def scan(image: Path, tokens: Iterable[str]) -> set[str]:
@@ -232,7 +285,11 @@ def journal_key(entry: dict[str, Any]) -> str:
     # The audit record of a command names its command line in hex, and a
     # unit that ends names how long it ran: both differ from phase to phase.
     message = re.sub(r"(proctitle|cmd)=[0-9A-Fa-f]+", r"\1=...", message)
-    message = re.sub(r"Consumed .*$", "Consumed ...", message)
+    # A login scope's line keeps its words, so one that says more than the
+    # controls' is a finding.
+    scope = SCOPE_USED.search(message)
+    used = f"Consumed {AMOUNT.sub('N', scope[1])}" if scope else "Consumed ..."
+    message = re.sub(r"Consumed .*$", used, message)
     # sudo names the test hook that waives the gate, until the desktop is
     # admitted: the window's own sudo line is the control's otherwise.
     message = message.replace("ENV=NAILS_TEST_ADMIT_WINDOW=1 ; ", "")
@@ -258,6 +315,8 @@ class Trace:
     #: noatime-run, and the walker's command line (python3 -I walker).
     quiet_bin: str
     walk: str
+    #: The controls' ordinary command (load.c).
+    load: str
     #: The engine, its configuration and the window's program, on the volume.
     engine: str
     config: str
@@ -410,7 +469,8 @@ class Trace:
         # The canary files, on the decoy disk (see CANARY_DIR).
         m.succeed(
             f"mkdir -p {CANARY_DIR} && echo canary > {CANARY_READ} && "
-            f"echo canary > {CANARY_WRITE}"
+            f"echo canary > {CANARY_WRITE} && touch {CANARY_GROUP} && "
+            f"chgrp {WINDOW_GID} {CANARY_GROUP}"
         )
         # What sudo keeps of the session's environment, which the gate reads.
         kept = m.succeed(self.operator("sudo env")).splitlines()
@@ -467,10 +527,52 @@ class Trace:
         control = self._attach_while_starting(program, "NAILS_TEST_UNJUDGED_FILES=1 ")
         m.succeed(f"chmod 0711 {programs}")
         self.report["attach"]["control"] = control
+        # The desktop answers the window in its own group as it answers one in
+        # the operator's: the control's window runs in that one.
+        errors = {
+            name: sorted(set(map(tuple, counted.pop("errors", []))))
+            for name, counted in (("window", refused), ("control", control))
+        }
+        self.report["bus_errors_by_group"] = errors
+        print(f"FINDING: errors the session bus gave the window, by group: {errors}")
         self.keep()
         print(f"attaching to the window as it starts: {self.report['attach']}")
         assert control["attached"] > 0 and control["pipes"] > 0, (
             f"the control attached to no readable window: {control}"
+        )
+        assert set(errors["window"]) <= set(errors["control"]), (
+            f"the desktop refuses the window for its group: {errors}"
+        )
+
+    def exit_race(self, program: str, open_kernel: bool = False) -> None:
+        """No program of the operator's account may take the window's input,
+        the root helper's pipe, while the window ends. ``program``
+        (exit_race.c) starts the window's own program again and again and
+        tries. In the operator's group, as the launcher ran the window before,
+        it must win on ``open_kernel``, a kernel without the fix of
+        CVE-2026-46333, or the test shows nothing; in the window's group it
+        must never win. After :meth:`attach`, with Yama's restriction off."""
+        m = self.machine
+        uid = m.succeed(f"id -u {self.user}").strip()
+        gid = m.succeed(f"id -g {self.user}").strip()
+        window = self._programs().split()[0]
+        won = {}
+        for name, group in (("operator", gid), ("window", str(WINDOW_GID))):
+            words = m.succeed(
+                f"{program} {uid} {gid} {group} {RACE_STARTS} {window}", timeout=900
+            ).split()
+            won[name] = {
+                key: int(count)
+                for key, count in zip(words[::2], words[1::2], strict=True)
+            }
+        self.report["exit_race"] = won
+        self.keep()
+        print(f"FINDING: taking the window's input as it ends, by group: {won}")
+        for name, counted in won.items():
+            assert counted["refused"] > 0, f"no try met the program ({name}): {won}"
+        assert won["window"]["taken"] == 0, f"the window's input was taken: {won}"
+        assert not open_kernel or won["operator"]["taken"] > 0, (
+            f"the race was never won in the operator's group: {won}"
         )
 
     def _gui_command(self, hook: str) -> str:
@@ -482,11 +584,21 @@ class Trace:
             f"sudo {hook}{self.engine} --config {self.config} --json gui"
         )
 
-    def _attach_while_starting(self, program: str, hook: str) -> dict[str, int]:
+    def _attach_while_starting(self, program: str, hook: str) -> dict[str, Any]:
         """Start and close the window ATTACH_STARTS times while ``program``
-        tries to attach to it, and return what it counted."""
+        tries to attach to it, and return what it counted, with the errors
+        the session bus gave the window."""
         m = self.machine
         out = f"{self.work}/attach.txt"
+        bus = f"{self.work}/attach-bus.txt"
+        m.succeed(
+            f"setsid {self.as_user} {self.dbus_monitor} --session"
+            f" > {bus} 2> {bus}.err < /dev/null &"
+        )
+        m.wait_until_succeeds(f"test -s {bus}", timeout=60)
+        names: dict[str, dict[str, set[str]]] = {
+            kind: {"window": set(), "helper": set()} for kind in ("user", "system")
+        }
         m.succeed(
             f"rm -f {out}; setsid {self.as_user} {program} {ATTACH_SECONDS}"
             f" > {out} 2>&1 < /dev/null &"
@@ -494,14 +606,20 @@ class Trace:
         m.wait_until_succeeds(f"grep -q ready {out}", timeout=30)
         for _ in range(ATTACH_STARTS):
             answer = m.succeed(self._gui_command(hook))
-            window = json.loads(answer.strip().splitlines()[-1])["data"]["window_pid"]
+            opened = json.loads(answer.strip().splitlines()[-1])["data"]
+            window = opened["window_pid"]
+            time.sleep(2)
+            self._bus_names(names, window, opened["helper_pid"])
             m.succeed(f"kill {window}")
             m.wait_until_fails(f"kill -0 {window}", timeout=60)
         m.wait_until_succeeds(f"grep -q tried {out}", timeout=ATTACH_SECONDS + 60)
         words = m.succeed(f"grep tried {out}").split()
-        return {
+        self._stop_monitors()
+        counted: dict[str, Any] = {
             key: int(count) for key, count in zip(words[::2], words[1::2], strict=True)
         }
+        counted["errors"] = bus_errors(self.read_guest(bus), names["user"]["window"])
+        return counted
 
     def gate(self) -> None:
         """The gate, with no hook, where the desktop is not admitted yet: a
@@ -719,8 +837,11 @@ class Trace:
         if neutral is not None:
             self._focus(int(neutral))
             self._keyboard(CLIP_CANARY)
-        # The terminal stays open as long as the window does
-        time.sleep(OPEN_SECONDS)
+        # The ordinary command, as long as the window stays open.
+        megabytes, milliseconds = LOAD
+        m.succeed(
+            self.operator(f"sudo {self.load} {megabytes} {milliseconds} {OPEN_SECONDS}")
+        )
         return {command: {"exit": rc, "out": out} for command, (rc, out) in ran.items()}
 
     def window_action(self, neutral: str | None) -> dict[str, Any]:
@@ -947,6 +1068,8 @@ class Trace:
             ("unfocused", self.unfocused_action),
         ):
             self._running(label)
+            if label == "control":
+                grouped = self._group_entries()
             self.phases[label] = self.phase(label, action)
             self.report["phases"][label] = {
                 k: v
@@ -954,6 +1077,21 @@ class Trace:
                 if k not in ("session_bus", "system_bus", "journal")
             }
             self.keep()
+        self.report["window_group_entries"] = sorted(self._group_entries() - grouped)
+
+    def _group_entries(self) -> set[str]:
+        """The entries of the decoy's disks that carry the window's group,
+        which nothing the window does may leave there."""
+        listed = self.machine.succeed(
+            self.quiet(
+                "findmnt -rn -o TARGET -t ext4,btrfs,xfs,vfat | grep -v '^/mnt/'"
+                f' | while read -r at; do find "$at" -xdev -gid {WINDOW_GID}; done'
+                " 2>/dev/null || true"
+            )
+        )
+        found = set(listed.splitlines())
+        assert CANARY_GROUP in found, "the search missed its canary"
+        return found
 
     def analyse(self) -> None:
         """What only the window phase has, by kind, into the report."""
@@ -1028,10 +1166,20 @@ class Trace:
             for e in window["journal"]
             if journal_key(e) not in background_journal
         ]
-        self.report["window_explained_journal"] = [
-            e for e in only_journal if e["key"] in EXPLAINED_JOURNAL
+        # systemd's line on what the window's login scope used says no more
+        # than the line on the controls' ordinary command, in its words (the
+        # key above) and in its amounts.
+        used = {
+            label: scope_use(self.phases[label]["journal"])
+            for label in ("control", "window", "control2")
+        }
+        self.report["scope_use"] = used
+        print(f"FINDING: what the login scopes used by the journal: {used}")
+        self.report["window_use_stands_out"] = [
+            kind
+            for kind, value in used["window"].items()
+            if value > STANDS_OUT * max(used[c][kind] for c in ("control", "control2"))
         ]
-        only_journal = [e for e in only_journal if e["key"] not in EXPLAINED_JOURNAL]
         self.report["window_only_journal"] = only_journal
         print(
             "FINDING: the window phase's journal entries no control has: "
@@ -1145,6 +1293,8 @@ class Trace:
             ],
             "window bus calls the monitor did not see": r["window_bus_live"],
             "journal entries": r["window_only_journal"],
+            "resource use that stands out in the journal": r["window_use_stands_out"],
+            "entries of the window's group": r["window_group_entries"],
             "session bus calls": r["window_unexplained_calls"],
             "system bus messages from the window": r["window_system_bus"],
             "bus messages from the helper": r["helper_bus"],

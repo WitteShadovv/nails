@@ -116,6 +116,8 @@ class StubMachine:
         self.commands: list[str] = []
         self.files: dict[str, bytes] = {}
         self.aged: dict[str, Any] = {"aged": 1000, "failed": []}
+        #: How often the exit race is won, by whether it is the window's group.
+        self.taken = {False: 3, True: 0}
 
     def _file(self, path: str) -> bytes:
         if path.endswith("-listing.json"):
@@ -160,6 +162,8 @@ class StubMachine:
         if command.startswith("grep tried"):
             readable = int(any("chmod 0755" in c for c in self.commands))
             return 0, f"tried 9 attached {readable} pipes {readable}\n"
+        if "exit-race" in command:
+            return 0, f"starts 9 refused 9 taken {self.taken[' 65534 ' in command]}\n"
         if "pgrep -u testuser -x" in command:
             return 0, f"{NEUTRAL_PID}\n"
         if "journalctl -n 1" in command:
@@ -175,6 +179,8 @@ class StubMachine:
             return 0, "org.example\n"
         if "is-active --quiet packagekit" in command:
             return 3, ""
+        if "-xdev -gid 65534" in command:
+            return 0, "/var/lib/window-trace-canary/grouped\n"
         if "ps -eo user" in command:
             return 0, "root systemd\ntestuser plasmashell\n"
         if "pgrep -f" in command and "[g]one" in command:
@@ -259,6 +265,7 @@ class TraceTest(unittest.TestCase):
             walk="/nix/store/x-python3/bin/python3 -I /w.py /a.py",
             engine="/mnt/data/nails",
             config="/mnt/data/config/nails.toml",
+            load="/nix/store/x-load/bin/load",
             shot="window-on-test",
             neutral="/nix/store/x-weston/bin/weston-presentation-shm",
         )
@@ -322,6 +329,50 @@ class TraceTest(unittest.TestCase):
                 self.assertRaisesRegex(AssertionError, why),
             ):
                 self.trace.attach("/nix/store/x-attach/bin/attach")
+
+    def test_the_exit_race_is_lost_in_the_windows_group_alone(self) -> None:
+        race = "/nix/store/x-exit-race/bin/exit-race"
+        self.trace.exit_race(race, open_kernel=True)
+        for taken, why in (
+            ({False: 0, True: 0}, "never won in the operator's group"),
+            ({False: 3, True: 1}, "the window's input was taken"),
+        ):
+            self.machine.taken = taken
+            with self.assertRaisesRegex(AssertionError, why):
+                self.trace.exit_race(race, open_kernel=True)
+        self.machine.taken = {False: 0, True: 0}
+        self.trace.exit_race(race)
+
+    def test_a_scope_line_with_other_words_or_amounts_is_a_finding(self) -> None:
+        def line(text: str) -> dict[str, str]:
+            message = f"session-c6.scope: Consumed {text}."
+            return {"SYSLOG_IDENTIFIER": "systemd", "MESSAGE": message}
+
+        key = self.module.journal_key
+        plain = line("392ms CPU time over 43.653s wall clock time, 222.7M memory peak")
+        longer = line(
+            "1min 1.5s CPU time over 2min 1s wall clock time, 57M memory peak"
+        )
+        more = line("392ms CPU time, 222.7M memory peak, 3M read from disk")
+        self.assertEqual(key(plain), key(longer))
+        self.assertNotEqual(key(plain), key(more))
+        self.assertEqual(
+            self.module.scope_use([plain, longer]),
+            {"cpu": 61.5, "memory": 222.7 * 2**20},
+        )
+
+    def test_an_error_is_told_by_the_call_it_answers(self) -> None:
+        log = (
+            "method call time=1 sender=:1.5 -> destination=org.x serial=4 path=/; "
+            "interface=org.x; member=Ask\n"
+            "error time=1 sender=:1.2 -> destination=:1.5 error_name=org.x.No "
+            "reply_serial=4\n"
+            "error time=1 sender=:1.2 -> destination=:1.9 error_name=org.x.No "
+            "reply_serial=4\n"
+        )
+        self.assertEqual(
+            self.module.bus_errors(log, {":1.5"}), [["org.x", "Ask", "org.x.No"]]
+        )
 
     def test_an_admitted_desktop_opens_through_the_gate_with_no_hook(self) -> None:
         self.trace.admitted = True

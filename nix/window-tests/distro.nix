@@ -30,6 +30,7 @@ let
       family = "debian";
       shell = "[g]nome-shell";
       focus = "gnome";
+      openKernel = "False";
       writers = "${pkgs.fatrace}/bin/fatrace -t -t -f '+WD<>' -o";
       background = [
         "[g]nome-software"
@@ -41,6 +42,9 @@ let
       family = "fedora";
       shell = "[p]lasmashell";
       focus = "kde";
+      # The image's 6.19.10 has no fix of CVE-2026-46333, so the race must be
+      # won there where the window runs in the operator's own group.
+      openKernel = "True";
       # Its disk is btrfs.
       writers = "${parts.writes}/bin/writes";
       background = [
@@ -154,6 +158,7 @@ let
             admitted=${(cellOf name).admitted},
             quiet_bin="${parts.noatimeRun}/bin/noatime-run",
             walk="${parts.walk}",
+            load="${parts.load}/bin/load",
             engine=ENGINE,
             config="/mnt/data/config/nails.toml",
             neutral="${parts.neutral}",
@@ -185,6 +190,9 @@ let
 
         with subtest("no program of the operator attaches to the window as it starts"):
             trace.attach("${parts.attach}/bin/attach")
+
+        with subtest("no program of the operator takes the window's input as it ends"):
+            trace.exit_race("${parts.exitRace}/bin/exit-race", open_kernel=${desktop.openKernel})
 
         with subtest("the verdict: no unexplained trace"):
             trace.verdict(

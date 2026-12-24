@@ -148,6 +148,10 @@ fn open(env: &RuntimeEnv, options: HelperOptions<'_>) -> Result<Opened, Refusal>
         config: config.as_deref(),
         ..options
     };
+    // Every read of the decoy until the window starts goes through one copy of
+    // the mounts, each `noatime`: neither a file nor a link takes the minute.
+    let quiet = nails_sys::decoy::quiet()
+        .map_err(|error| Refusal::new(ExitStatus::Unsupported, "unreadable", error.to_string()))?;
     let operator = operator(env, &engine)?;
     let place = gate::admit(
         env,
@@ -155,6 +159,8 @@ fn open(env: &RuntimeEnv, options: HelperOptions<'_>) -> Result<Opened, Refusal>
         operator.uid,
         &runtime_dir::path(env, operator.uid),
     )?;
+    // The copy holds every mount, the volume's too.
+    drop(quiet);
     let program = window_program(&engine)?;
     let helper = trusted_files(&engine, &program, trust_waived(env))?;
     let runtime = runtime_dir::find(env, &operator)?;

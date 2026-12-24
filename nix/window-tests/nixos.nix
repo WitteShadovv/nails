@@ -144,6 +144,8 @@ let
           parts.bundle
           parts.noatimeRun
           parts.attach
+          parts.exitRace
+          parts.load
           pkgs.python3
           pkgs.weston
         ];
@@ -157,7 +159,7 @@ let
         from pathlib import Path
 
         sys.path.insert(0, "${parts.module}")
-        import window_trace  # ty: ignore[unresolved-import]
+        import window_trace  # ty: ignore[import-not-found]
 
         ENGINE = "/mnt/data/nails"
         # Text only the launcher, the engine's path and the window's program
@@ -179,6 +181,7 @@ let
             admitted=${(cellOf name).admitted},
             quiet_bin="${parts.noatimeRun}/bin/noatime-run",
             walk="${parts.walk}",
+            load="${parts.load}/bin/load",
             engine=ENGINE,
             config="/mnt/data/config/nails.toml",
             neutral="${parts.neutral}",
@@ -212,6 +215,9 @@ let
 
         with subtest("no program of the operator attaches to the window as it starts"):
             trace.attach("${parts.attach}/bin/attach")
+
+        with subtest("no program of the operator takes the window's input as it ends"):
+            trace.exit_race("${parts.exitRace}/bin/exit-race")
 
         with subtest("the decoy disk image holds none of the window's or the launcher's text"):
             machine.succeed(f"echo {CONTROL_TOKEN} > /root/scan-control && sync")

@@ -65,6 +65,17 @@ let
       mkdir -p $out/bin
       $CC -static -O2 -Wall -Werror -o $out/bin/attach ${./attach.c}
     '';
+    # A program of the operator's that tries to take the window's input as the
+    # window ends, on a kernel that lets it.
+    exitRace = pkgs.pkgsCross.musl64.runCommandCC "exit-race" { } ''
+      mkdir -p $out/bin
+      $CC -static -O2 -Wall -Werror -o $out/bin/exit-race ${./exit_race.c}
+    '';
+    # A command that uses as much CPU time and memory as the window.
+    load = pkgs.pkgsCross.musl64.runCommandCC "load" { } ''
+      mkdir -p $out/bin
+      $CC -static -O2 -Wall -Werror -o $out/bin/load ${./load.c}
+    '';
     # What wrote what on btrfs, where fatrace sees nothing.
     writes = pkgs.pkgsCross.musl64.runCommandCC "writes" { } ''
       mkdir -p $out/bin
