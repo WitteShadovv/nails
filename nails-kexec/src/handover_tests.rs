@@ -57,35 +57,32 @@ fn systemd_udevd_is_stopped_with_its_sockets() {
 }
 
 /// The card goes only after systemd-udevd: a systemd that does not list its
-/// units, one that does not stop it and one that still runs it after are
-/// errors, and the power-off stays an ordinary one.
+/// units, one that refuses the stop and a systemd-udevd that still runs after
+/// it are errors, and the power-off stays an ordinary one.
 #[test]
 fn a_udevd_that_may_still_run_is_an_error() {
     let dir = tempfile::tempdir().expect("a directory");
-    let gone = dir.path().join("gone");
-    let tool = |name: &str, stop: &str| {
-        let list = format!(
-            "[ -e {0} ] && echo 'a.mount loaded active x' || printf '{UDEV}'",
-            gone.display()
-        );
-        let body = format!("case $1 in stop) {stop};; *) {list};; esac");
-        crate::tests_child::tool(dir.path(), name, &body)
-    };
-    let mute = crate::tests_child::tool(dir.path(), "mute", "exit 0");
-    assert!(quiet(&mute).is_err(), "no list");
-    assert!(quiet(&tool("refuses", "exit 1")).is_err());
-    assert!(quiet(&tool("stays", "exit 0")).is_err());
-    let asked = dir.path().join("asked");
-    let stop = format!("echo \"$@\" > {}; : > {}", asked.display(), gone.display());
+    let tool = |name: &str, body: &str| crate::tests_child::tool(dir.path(), name, body);
+    let (gone, asked) = (dir.path().join("gone"), dir.path().join("asked"));
+    let list =
+        format!("[ -e {} ] && echo 'a.mount loaded active x' || printf '{UDEV}'", gone.display());
+    let lists = tool("lists", &list);
+    let (takes, refuses) = (tool("takes", "exit 0"), tool("refuses", "exit 1"));
+    let why = |list: &Path, stop: &Path| quiet(list, stop).expect_err("runs").to_string();
+    assert!(why(&takes, &takes).contains("which units it holds"));
+    assert!(why(&lists, &refuses).contains("does not stop"));
+    assert!(why(&lists, &takes).contains("did not stop"));
+    let stop = format!("echo \"$@\" >> {}; : > {}", asked.display(), gone.display());
     let stops = tool("stops", &stop);
-    quiet(&stops).expect("stopped");
-    let said = std::fs::read_to_string(&asked).expect("the call");
-    assert_eq!(
-        said.trim(),
-        "stop --no-ask-password systemd-udevd-control.socket systemd-udevd.service"
-    );
+    quiet(&lists, &stops).expect("stopped");
+    let said = std::fs::read_to_string(&asked).expect("the calls");
+    let call = "call org.freedesktop.systemd1 /org/freedesktop/systemd1 \
+                org.freedesktop.systemd1.Manager StopUnit ss";
+    let expected = ["systemd-udevd-control.socket", "systemd-udevd.service"]
+        .map(|unit| format!("{call} {unit} replace\n"));
+    assert_eq!(said, expected.concat());
     std::fs::remove_file(&asked).expect("removed");
-    quiet(&stops).expect("nothing to stop");
+    quiet(&lists, &stops).expect("nothing to stop");
     assert!(!asked.exists(), "nothing runs, so nothing is asked for");
 }
 
@@ -162,19 +159,23 @@ fn a_power_off_that_runs_a_command_is_an_error() {
          run-*.service) echo $w loaded active running x;; esac; done > {}",
         units.display()
     );
-    let takes = tool("busctl", &note);
-    let shows = |name: &str, show: &str| {
-        let list = format!(
-            "echo sysinit.target loaded active active S; cat {} 2>/dev/null",
-            units.display()
-        );
-        tool(name, &format!("case $1 in show) {show};; *) {list}; exit 0;; esac"))
+    let list = format!(
+        "echo sysinit.target loaded active active S; cat {} 2>/dev/null; exit 0",
+        units.display()
+    );
+    let lists = tool("systemctl", &list);
+    let bus = |name: &str, answer: &str| {
+        tool(name, &format!("case $1 in get-property) {answer};; *) {note};; esac"))
     };
-    let names = start(&takes, Some(&shows("none", "printf '\\n\\n'"))).expect("held");
-    assert!(names.last.ends_with("-1.service"));
-    let error = start(&takes, Some(&shows("one", "echo '{ path=/x }'"))).expect_err("a command");
-    assert!(error.to_string().contains("runs a command"), "{error}");
-    let error = start(&takes, Some(&shows("mute", "exit 1"))).expect_err("no answer");
+    let none = "a(sasbttttuii) 0\\n";
+    let names = start(&bus("none", &format!("printf '{}'", none.repeat(6))), Some(&lists));
+    assert!(names.expect("held").last.ends_with("-1.service"));
+    let one = format!("printf '{}a(sasbttttuii) 1 \"/x\" 1 \"/x\"\\n'", none.repeat(5));
+    for (name, answer) in [("one", one), ("five", format!("printf '{}'", none.repeat(5)))] {
+        let error = start(&bus(name, &answer), Some(&lists)).expect_err(name).to_string();
+        assert!(error.contains("runs a command"), "{name}: {error}");
+    }
+    let error = start(&bus("mute", "exit 1"), Some(&lists)).expect_err("no answer");
     assert!(error.to_string().contains("did not say what"), "{error}");
 }
 
