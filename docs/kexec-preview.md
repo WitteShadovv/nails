@@ -813,6 +813,17 @@ of release 7.4 or newer the text names what works instead: start the decoy
 with a kernel older than 7.4 and with `amd_iommu=force_isolation`. A clone of
 the decoy then runs that kernel too.
 
+The session's own kernel starts with `intel_iommu=on`,
+`amd_iommu=force_isolation`, `iommu.passthrough=0` and `iommu.strict=1`, so it
+translates every device wherever the kernel lets its command line decide. Two
+limits follow from the AMD word. The kernel offers no PASID to a device under
+it, so the driver of AMD's NPU (amdxdna), which needs one, does not work in
+the session; the graphics driver asks the IOMMU for none. And a volume whose
+own kernel is Linux 7.4 or newer leaves AMD graphics in passthrough in the
+session even when it was entered from a decoy on an older kernel, which the
+entry does not look at: a stale access of the graphics is then not stopped,
+and a flaw in their driver reaches all memory.
+
 The next kernel writes to the screen only. A serial console on this system's
 command line (`console=ttyS0,115200n8`) is not carried over, since another
 machine, a VM's host or a serial-over-LAN controller can record that line with
