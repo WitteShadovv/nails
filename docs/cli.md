@@ -424,7 +424,7 @@ A code means the same for every command, and each command returns only its own.
 | 4 | Refused: for `config`, for where the file lies; for `gui`, because this computer keeps records |
 | 5 | `gui` was not started as root |
 | 8 | `gui` was not tested on this desktop |
-| 10 | `verify` found warnings |
+| 10 | `verify` found warnings; the setup traces of `--examiner` count |
 | 11 | `verify` found critical artifacts |
 | 130 | Stopped by Ctrl+C |
 

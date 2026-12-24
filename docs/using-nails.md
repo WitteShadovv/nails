@@ -152,7 +152,7 @@ The other commands use these codes, each only its own:
 | `4` | Refused: `config set` and `config unset`, for where the file lies; `gui`, because this computer keeps records |
 | `5` | `gui` was not started as root |
 | `8` | `gui` was not tested on this desktop |
-| `10` | `verify` found warnings |
+| `10` | `verify` found warnings; the setup traces of `--examiner` count |
 | `11` | `verify` found critical traces |
 | `130` | Stopped by Ctrl+C |
 

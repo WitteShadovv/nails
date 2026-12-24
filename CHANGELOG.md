@@ -25,8 +25,9 @@ of this changelog for that version becomes the release notes word for word, and
   `binary-location` never ran.
 - The `platform` refusal for a udev rule on the volume names what clears it: `init` again on NixOS.
 - `verify` finds the volume's path when it runs from a volume that `init` set up, and says when it
-  does not know that path. The setup traces of `--examiner` count in its headline and its exit code
-  (10 for warnings).
+  does not know that path. The setup traces of `--examiner` count in its headline and its exit code:
+  a script that ran `verify --examiner` and got 0 beside such traces now gets 10, for example for
+  the LUKS header of a decoy with an encrypted disk.
 
 ## [0.4.0-rc.1]
 
