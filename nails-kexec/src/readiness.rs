@@ -406,7 +406,7 @@ fn record_remedy(id: &str) -> Option<Text> {
             Some(terminal!("close the window or end the program that watches the volume's files"))
         }
         "mount-elsewhere" => Some(terminal!(
-            "unmount the volume where the desktop mounted it, and turn the desktop's automount of encrypted and removable disks off"
+            "unmount the volume where the desktop mounted it; turn the desktop's automount of encrypted and removable disks off long before the next entry, not now, since the change leaves a date"
         )),
         _ => None,
     }

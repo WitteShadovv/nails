@@ -352,7 +352,7 @@ pub const REMEDIES: &[(&str, &str)] = &[
     ),
     (
         "mount-elsewhere",
-        "The desktop mounted the volume a second time. Unmount it there, turn the automount of encrypted and removable disks off, then try again.",
+        "The desktop mounted the volume a second time. Unmount it there, then try again. Turn the automount of encrypted and removable disks off long before the next entry, not now: the change leaves a date.",
     ),
     (
         "network-mode",

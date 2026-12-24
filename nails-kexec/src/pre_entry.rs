@@ -1077,8 +1077,9 @@ pub fn judge_elsewhere(
          desktop and its indexers reach its files",
         mount.mount_point.display().to_string().escape_debug()
     );
-    let fix = "unmount it there (udisksctl unmount), turn the desktop's automount of \
-               encrypted and removable disks off, then try again";
+    let fix = "unmount it there (udisksctl unmount), then try again; turn the desktop's \
+               automount of encrypted and removable disks off long before the next entry, not \
+               now, since the change leaves a date";
     Some(Refusal::new("mount-elsewhere", with_fix(text, fix)))
 }
 

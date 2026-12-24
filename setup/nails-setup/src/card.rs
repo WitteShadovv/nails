@@ -41,6 +41,19 @@ pub const STEPS: &[Step] = &[
         refusal: "log-accounting",
     },
     Step {
+        what: "Take sudo's own log file and its I/O log (logfile=, log_input, log_output, \
+               LOG_INPUT:, LOG_OUTPUT:) out of /etc/sudoers and /etc/sudoers.d, and delete \
+               the files they kept",
+        refusal: "terminal-recorded",
+    },
+    Step {
+        what: "Take INC_APPEND_HISTORY and SHARE_HISTORY out of zsh's settings, and history -a \
+               and history -w out of bash's PROMPT_COMMAND. Turn the history off in each \
+               terminal before you type anything about the volume (bash: set +o history, zsh: \
+               unset HISTFILE, fish: start fish --private)",
+        refusal: "incremental-history-flush",
+    },
+    Step {
         what: "Turn off fapolicyd for good",
         refusal: "fapolicyd",
     },
@@ -76,7 +89,10 @@ pub fn render() -> String {
         ));
     }
     text.push_str(&format!("{:>2}. [ ] {LAST}\n", STEPS.len() + 1));
-    text.push_str("\nPrint this on another computer. Do not run nails-setup on the decoy.\n");
+    text.push_str(
+        "\nPrint this on another computer. Do not run nails-setup on the decoy.\n\
+         Keep this sheet away from the decoy, and destroy it when the steps are done.\n",
+    );
     text
 }
 
@@ -106,5 +122,6 @@ mod tests {
         assert!(text.contains(" 1. [ ] Make the journal volatile"));
         assert!(text.contains(&format!("{:>2}. [ ] Restart", STEPS.len() + 1)));
         assert!(text.contains("another computer"));
+        assert!(text.contains("destroy it"));
     }
 }

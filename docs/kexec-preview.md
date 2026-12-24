@@ -132,18 +132,33 @@ namespace of its own, below `/run`, with `activate` started in it. It is one
 line, typed with shell history off, on the prepared and restarted decoy:
 
 ```bash
-sudo unshare --mount --propagation private sh -c 'mkdir -p /run/data &&
+sudo unshare --mount --propagation private sh -c 'trap : INT HUP
+  mkdir -p /run/data &&
   cryptsetup open --disable-keyring /dev/sdX2 data &&
   mount -o noatime /dev/mapper/data /run/data && /run/data/nails activate
-  umount /run/data 2>/dev/null; cryptsetup close data 2>/dev/null'
+  mountpoint -q /run/data && umount /run/data
+  [ ! -e /dev/mapper/data ] || cryptsetup close data ||
+    { findmnt -N 1 /dev/mapper/data
+      echo "STILL OPEN: the volume is held by the mount above or by a program."
+      echo "End that, then: sudo umount -A /dev/mapper/data"
+      echo "and then:       sudo cryptsetup close data"; }'
 ```
 
 The mount exists only in that namespace, so a file manager or an indexer of
 the desktop cannot open its files and set a watch on them (`watch-mark`). The
 mapping does not: device-mapper has no namespaces, so `/dev/mapper/data` is
-visible to the whole system, udisks included. The last line closes it again
-after a refusal, and then the whole line can be run again. `/run` is RAM, so
-the mount point leaves nothing on a disk.
+visible to the whole system, udisks included. `/run` is RAM, so the mount point
+leaves nothing on a disk.
+
+After a refusal, or Ctrl+C, the end of the line closes the volume again, and the
+whole line can be run once more. When it cannot close it, for one because the
+desktop has mounted the volume too, it prints `STILL OPEN`, where the desktop
+mounted it and the two commands that close it. Until you have run them the volume
+is open to the decoy, and the line stops with "Device data already exists".
+
+The programs of this line (`sudo`, `unshare`, `sh`, `cryptsetup`, `mount`) start
+before NAILS does. On a root file system that records access times they get a new
+one, which dates the entry: mount the decoy's root `noatime`.
 
 Turn the desktop's automount of encrypted and removable disks off long before
 the first unlock. If the desktop mounts the mapping all the same, it does so in
@@ -156,7 +171,8 @@ cipher, such as `--type tcrypt --tcrypt-hidden --hash sha512 --cipher aes`:
 without the last two it tries every hash and every cipher on the header, which
 takes long. Use a neutral mapping name and mount point.
 
-No automated test runs this line yet.
+A test runs the line's script with stand-ins for its tools, in `sh`, `bash` and,
+where it is installed, `dash`. No automated test opens a real volume with it yet.
 
 ### The program's place on the volume
 

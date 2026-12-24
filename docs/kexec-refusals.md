@@ -236,7 +236,7 @@ the advice.
 | `terminal-recorded` | sudo's I/O logging (`log_input`, `log_output`, a `LOG_OUTPUT:` tag) or a program such as `script` or tlog records the terminal, or sudo's settings cannot be told. | Take the setting out of sudoers or end the program, delete the records in `/var/log/sudo-io`, and start again in a new terminal. |
 | `unattended-upgrade-run` | A daily unattended-upgrades run is in progress. | Wait until it ends. |
 | `watch-mark` | A program watches the volume's files. | Close the window or end the program. |
-| `mount-elsewhere` | `activate` or `check` runs in a mount namespace of its own ([the daily line](kexec-preview.md#each-day-the-line-that-opens-the-volume)), and the desktop has mounted the volume too. | Unmount it there (`udisksctl unmount`), and turn the automount of encrypted and removable disks off. |
+| `mount-elsewhere` | `activate` or `check` runs in a mount namespace of its own ([the daily line](kexec-preview.md#each-day-the-line-that-opens-the-volume)), and the desktop has mounted the volume too. | Unmount it there (`udisksctl unmount`), then try again. Turn the automount of encrypted and removable disks off long before the next entry, not right before it: the change leaves a date on the decoy. |
 
 ### Loading a kernel
 
