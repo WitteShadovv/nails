@@ -31,6 +31,7 @@ fn each_verb_parses_and_nothing_else_does() {
         &["activate", "--kernel", "--cancel"],
         &["activate", "--cancel", "--kernel", "6.12"],
         &["activate", "extra"],
+        &["emergency", "now"],
         &["status", "now"],
         &["listen", "--lid"],
         &["check", "now"],
@@ -62,54 +63,6 @@ fn clone_takes_with_pairs_only() {
         "init --clone --kernel x",
     ] {
         assert_eq!(parse(&args(line)), None, "{line}");
-    }
-}
-
-#[test]
-fn every_line_whose_verb_is_emergency_powers_off() {
-    for words in [
-        &["emergency"][..],
-        &["-q", "emergency"],
-        &["emergency", "-q"],
-        &["--quiet", "emergency"],
-        &["emergency", "--quiet"],
-        &["--no-log-file", "emergency"],
-        &["emergency", "--json"],
-        &["--json", "emergency"],
-        &["-c", "/mnt/data/nails.toml", "emergency"],
-        &["--config", "/mnt/data/nails.toml", "emergency", "-v"],
-        &["--color", "never", "emergency"],
-        &["emergency", "--poweroff"],
-        &["emergency", "--reboot"],
-        &["emergency", "--countdown", "5"],
-        &["emergency", "--poweroff", "--json", "--color", "never"],
-        &["emergency", "now"],
-        &["--", "emergency"],
-    ] {
-        assert_eq!(line(words), Some(Verb::Emergency), "{words:?}");
-    }
-    // The line of the soft-reboot engine's operator guide, after the program.
-    let old = ["emergency", "--poweroff"].map(OsString::from);
-    assert!(is_emergency(&old));
-    // A word that is not UTF-8 does not keep the power-off from happening.
-    let odd = [OsString::from("emergency"), std::os::unix::ffi::OsStringExt::from_vec(vec![0xff])];
-    assert_eq!(parse(&odd), Some(Verb::Emergency));
-}
-
-#[test]
-fn only_the_help_or_another_verb_is_no_emergency() {
-    for words in [
-        &["emergency", "--help"][..],
-        &["emergency", "-h"],
-        &["--help", "emergency"],
-        &["-c", "emergency"],
-        &["--config", "emergency", "status"],
-        &["status", "emergency"],
-        &["config", "set", "window.emergency", "poweroff"],
-        &["init", "emergency"],
-        &[],
-    ] {
-        assert_ne!(line(words), Some(Verb::Emergency), "{words:?}");
     }
 }
 

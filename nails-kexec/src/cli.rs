@@ -8,7 +8,7 @@
 //! activate --cancel
 //! check
 //! deactivate
-//! emergency            (any line whose verb it is, but its help)
+//! emergency
 //! status
 //! listen
 //! media
@@ -62,8 +62,10 @@ pub const USAGE: &str = "usage: activate [--kernel <release>] | activate --cance
 /// The options of `nails` that take the next argument as their value.
 const VALUE_OPTIONS: [&str; 3] = ["-c", "--config", "--color"];
 
-/// The verb of a line: its first argument that is neither an option nor
-/// the value of one ([`VALUE_OPTIONS`]), and the first after a `--`.
+/// The verb of a line, for the message [`retired`] gives: its first argument
+/// that is neither an option nor the value of one ([`VALUE_OPTIONS`]), and
+/// the first after a `--`. It decides no power-off: `nails` asks clap
+/// whether a line is an emergency.
 fn verb_of(args: &[OsString]) -> Option<&std::ffi::OsStr> {
     let mut words = args.iter();
     while let Some(word) = words.next() {
@@ -78,16 +80,6 @@ fn verb_of(args: &[OsString]) -> Option<&std::ffi::OsStr> {
         }
     }
     None
-}
-
-/// Whether the line is an emergency: its verb is `emergency`, and it does
-/// not ask for the help. Whatever else the line holds (`-q`, `--json`,
-/// `-c <path>`, the soft-reboot engine's `--poweroff`, `--reboot` or
-/// `--countdown <secs>`, a word after the verb), it powers off: an
-/// emergency is never refused for how it was typed.
-pub fn is_emergency(args: &[OsString]) -> bool {
-    verb_of(args).is_some_and(|verb| verb == "emergency")
-        && !args.iter().any(|arg| arg == "--help" || arg == "-h")
 }
 
 /// The verbs of the entry, as [`parse`] takes them.
@@ -124,6 +116,11 @@ pub fn retired(args: &[OsString]) -> Option<String> {
         return None;
     }
     let verb = verb_of(args)?.to_str()?;
+    // `nails` powers off on every line whose verb is `emergency` before it
+    // asks this (main_guard::is_emergency_line).
+    if verb == "emergency" {
+        return None;
+    }
     if GONE.contains(&verb) {
         return Some(format!(
             "`{verb}` was a command of the soft-reboot engine, which is gone: {MIGRATION} says what replaces it"
@@ -139,9 +136,6 @@ pub fn retired(args: &[OsString]) -> Option<String> {
 /// The verb the arguments after the program's name ask for, `None` for
 /// any other line.
 pub fn parse(args: &[OsString]) -> Option<Verb> {
-    if is_emergency(args) {
-        return Some(Verb::Emergency);
-    }
     let args: Vec<&str> = args.iter().map(|arg| arg.to_str()).collect::<Option<_>>()?;
     match args.as_slice() {
         ["activate"] => Some(Verb::Activate { kernel: None }),
