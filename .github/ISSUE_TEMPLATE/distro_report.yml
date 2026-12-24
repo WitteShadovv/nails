@@ -7,7 +7,7 @@ body:
       value: |
         **This issue is public and permanent, and it links your GitHub account to NAILS.**
 
-        NAILS 0.4.0 supports NixOS, Debian 13, Ubuntu 24.04 and 26.04, Fedora 44 and 45, and Arch. The [requirements](https://github.com/WitteShadovv/nails/blob/main/docs/using-nails.md#requirements) list what it needs. The 0.2.x line, the current stable release, runs on NixOS only. A report from your own computer helps a lot.
+        NAILS 0.4.0 supports NixOS, Debian 13, Ubuntu 24.04 and 26.04, Fedora 44 and 45, and Arch. The [requirements](https://github.com/WitteShadovv/nails/blob/main/docs/using-nails.md#requirements) list what it needs. Only the newest version is supported. A report from your own computer helps a lot.
 
         - **Vulnerabilities:** do not report them here. Use [private vulnerability reporting](https://github.com/WitteShadovv/nails/security/advisories/new) as described in [SECURITY.md](https://github.com/WitteShadovv/nails/blob/main/SECURITY.md).
         - **A bug on a supported release:** use the bug report form.

@@ -20,10 +20,6 @@ The three `.sigstore.json` files are Sigstore bundles. Each holds one attestatio
 It also holds the certificate of the release run that signed it and the proof that the signature is in
 Sigstore's public transparency log. With them you need no GitHub account to check a release.
 
-Releases 0.2.0 and older have none of these three. Their provenance is `nails.intoto.jsonl`, made by
-the SLSA GitHub generator in an older format. Step 3 does not apply to them. The documentation at
-their tag says how to check it.
-
 ## Where to verify
 
 Never download or verify a release on the decoy system. A copy of `nails` on the decoy disk, even
@@ -39,9 +35,8 @@ tools below keep in the home directory. cosign keeps a copy of Sigstore's public
 - **Updates:** download from inside a hidden session, or on another computer.
 
 The examples assume the hidden volume is mounted at `/mnt/data` and the release is
-`v0.4.0`. Until that release is published, the download below answers 404. For an earlier release
-follow the documentation at its own tag (see
-[SECURITY.md](../SECURITY.md#supported-versions)).
+`v0.4.0`. Until that release is published, the download below answers 404. Use the
+newest release, because only that one [gets fixes](../SECURITY.md#supported-versions).
 
 ## 1. Download
 

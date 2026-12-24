@@ -1141,7 +1141,7 @@ processor. The kernel lifts this while memory encryption is active
 (`mem_encrypt=on`, on a processor that has it). The entry has not been tried with
 that. Linux 7.3 and the long-term kernels 6.18 and 6.12 do not have the rule.
 
-This was read in the kernel's source and has not been run on an AMD computer. The rule
+This was read in the kernel's source. The rule
 is `quirks_force_identity_mapping` in `drivers/iommu/amd/iommu.c`. It is in 7.4 and
 absent from 7.3.11, 6.18.71 and 6.12.123.
 
@@ -1174,7 +1174,7 @@ in a file under its `/etc/modprobe.d`. On NixOS, put
 `boot.extraModprobeConfig = "options amdgpu sg_display=0";` in the volume's
 configuration. modprobe reads it when the session loads the driver, from the
 next entry on. A clone takes the file over from the decoy when it is made.
-Neither the flicker nor the remedy was run here on an AMD computer.
+No NAILS test covers the flicker or the remedy.
 
 Third, a kernel of Linux 7.4 or newer leaves AMD graphics in passthrough in the
 session whatever these words say, also when the decoy runs an older kernel. A

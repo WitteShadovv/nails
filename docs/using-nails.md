@@ -30,8 +30,10 @@ These are not supported:
 - computers whose only display hangs on an NVIDIA GPU or on an AMD Raven, Raven2,
   Dali or Picasso APU
 
-With AMD graphics the decoy and the volume each need a kernel older than Linux 7.4
-([why](kexec-preview.md#how-the-entry-ends)). Other distributions and releases are
+AMD graphics have not been tried on a real computer. With them the decoy and the volume each
+need a kernel older than Linux 7.4 ([why](kexec-preview.md#how-the-entry-ends)).
+
+Other distributions and releases are
 not supported, and NAILS does not always say so.
 
 `nails check` tells you what is missing on your computer, and

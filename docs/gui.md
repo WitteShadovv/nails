@@ -198,8 +198,10 @@ ends powers this computer off. If the status cannot be read, the heading says so
 ### The Emergency control
 
 The Emergency control shows at the top of every page from the start. Press and hold it until
-the bar is full and release it. Or press Enter on it twice. It never asks a question. In this
-session it always powers off. The helper runs `nails emergency`, which powers off at once with
+the bar is full and release it. Or press Enter on it twice. It never asks a question.
+
+Emergency only powers off. There is no restart and no return to the decoy, because a restart can
+leave the volume's keys in memory for whoever starts the computer next. The helper runs `nails emergency`, which powers off at once with
 no orderly shutdown. If the helper cannot act within a short time, the window runs
 `systemctl poweroff` itself. If the screen is not dark within 3 seconds, hold the power
 button.

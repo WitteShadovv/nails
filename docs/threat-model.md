@@ -348,8 +348,7 @@ These gaps are left:
 - One distribution test runs a desktop, Fedora KDE Plasma, to test the lid. The others use
   cloud images without one.
 - From Linux 7.4 on the kernel leaves AMD graphics out of the IOMMU, so `activate` refuses such
-  a kernel there, on the decoy and on the volume. This was read in the kernel's source and not
-  run on an AMD computer.
+  a kernel there, on the decoy and on the volume. This was read in the kernel's source.
 - Nobody has measured whether an unbound NVIDIA GPU stays quiet through a session.
 - The nightly tests search the decoy's disk image with forensic tools after a session on two
   test decoys, a Debian 13 and a Fedora 44 cloud image. On Fedora's btrfs no timeline of the

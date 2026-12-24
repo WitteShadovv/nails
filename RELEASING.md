@@ -72,8 +72,8 @@ release. Publishing the draft is the only manual step after the tag.
    [docs/verify-release.md](docs/verify-release.md) from step 2.
 9. **Publish** the draft. Once published, a release, its assets and its tag never change. For a
    candidate, keep "Set as a pre-release", which the workflow ticks for `-rc.N` versions.
-10. **Open the next cycle.** Bump `main` to the next `-dev` version (for example `0.3.1-dev` or
-    `0.4.0-dev`) with `Cargo.lock`, `fuzz/Cargo.lock` (`just fuzz-lock`) and `gui/Cargo.lock`
+10. **Open the next cycle.** Bump `main` to the next `-dev` version (for example `0.4.1-dev` or
+    `0.5.0-dev`) with `Cargo.lock`, `fuzz/Cargo.lock` (`just fuzz-lock`) and `gui/Cargo.lock`
     (`just gui-lock`), in a pull request of its own.
 
 ## When something fails

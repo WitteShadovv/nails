@@ -24,13 +24,13 @@ If you are not sure, report it anyway.
 
 ## Supported Versions
 
-Security fixes go into the newest `0.4.0` release or release candidate. There are no backports. Earlier releases are withdrawn and get no fixes.
+Only the newest version of NAILS is supported and gets fixes. There are no fixes for 0.2.x or 0.3.x.
 
 | Version | Status | Security support |
 | --- | --- | --- |
 | `0.4.0` and its release candidates | The current line | Only the newest one |
-| `0.3.0` release candidates | Withdrawn, never released as final | Not supported |
-| `0.2.x` and earlier | Withdrawn, an earlier design | Not supported |
+| `0.3.x` | An earlier design | Not supported |
+| `0.2.x` and earlier | An earlier design | Not supported |
 
 Run the latest release and [verify it](docs/verify-release.md) before you use it.
 

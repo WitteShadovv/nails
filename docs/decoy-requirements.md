@@ -102,8 +102,7 @@ These are printed as warnings and do not stop the entry. Fix them all the same.
   (`intel_iommu=on`, on AMD `amd_iommu=force_isolation`) and not in passthrough.
   With AMD graphics the decoy's kernel and the volume's must be older than Linux
   7.4. From 7.4 on the kernel leaves AMD graphics out of the IOMMU whatever the
-  word says. This was read in the kernel's source and has not been run on an AMD
-  computer.
+  word says. This was read in the kernel's source.
 - Graphics that start again warm. An NVIDIA GPU must not be the only one that
   drives the displays. There must be no AMD Raven, Raven2, Dali or Picasso APU.
 - No hardware watchdog left running and none kept armed across the restart.
