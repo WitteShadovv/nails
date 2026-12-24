@@ -443,6 +443,55 @@ fn a_volume_of_the_earlier_preview_gets_the_one_name() {
     assert!(!sbin.join(OLD_PROGRAM).exists(), "one name is left");
 }
 
+/// `activate` takes the link for the word that the volume is set up, so an
+/// `init` that fails at any step before it leaves none, an old one included.
+#[test]
+fn an_install_that_fails_at_any_step_leaves_no_link() {
+    use rustix::fd::AsFd;
+    let finished = |root: &Path| {
+        let root = nails_enter::kernel::open_root(root).unwrap();
+        crate::installed::check_finished(root.as_fd()).map_err(|refusal| refusal.id)
+    };
+    // A directory where each step writes a file or a link stops that step.
+    let steps = [
+        "usr/local/sbin/nails",
+        "usr/local/sbin/nails-init",
+        "etc/static",
+        "etc/systemd/system-shutdown",
+        "etc/NIXOS",
+        "usr/local/sbin/nails-kexec",
+    ];
+    let earlier: [fn(&Path); 2] = [|_| {}, |p| std::os::unix::fs::symlink(OLD_TARGET, p).unwrap()];
+    for step in steps {
+        for make in earlier {
+            let (_dir, root, origin) = taken(make);
+            let blocked = root.join(step);
+            std::fs::create_dir_all(blocked.join("full")).unwrap();
+            let volume = Top::open(&root).unwrap();
+            let refused = install(&volume, &origin, b"init program", "/nix/store/0-x").unwrap_err();
+            assert_eq!(refused.id, "init-install", "{step}");
+            assert_eq!(finished(&root), Err("init-unfinished"), "{step}");
+            std::fs::remove_dir_all(&blocked).unwrap();
+            install(&volume, &origin, b"init program", "/nix/store/0-x").unwrap();
+            assert_eq!(finished(&root), Ok(()), "{step}");
+        }
+    }
+}
+
+/// Once the link is there the volume is set up, so a clean-up that fails does
+/// not refuse.
+#[test]
+fn a_clean_up_that_fails_after_the_link_is_no_refusal() {
+    let (_dir, root, origin) = taken(|_| {});
+    // Nothing to compare this copy with: the clean-up fails on it.
+    std::fs::write(root.join("nails-init"), b"init program").unwrap();
+    let volume = Top::open(&root).unwrap();
+    assert!(crate::installed::tidy(&volume).is_err());
+    put_nails_link(&volume, program_id(&origin).unwrap(), |_| Ok(())).unwrap();
+    assert_eq!(std::fs::read_link(root.join(LINK)).unwrap(), Path::new(LINK_TARGET));
+    assert!(root.join("nails-init").exists());
+}
+
 #[test]
 fn a_name_that_appears_after_the_look_is_never_replaced() {
     // take_free_name runs once the look found the name free: what appeared in

@@ -331,7 +331,7 @@ id = "kx-setup-finished"
 doc = "docs/kexec-preview.md"
 anchor = "`activate` and `check` refuse a volume without that link (`init-unfinished`)"
 kind = "rust-test"
-proof = ["nails-kexec/src/clone_tests.rs::a_clone_stopped_between_any_two_steps_never_counts_as_set_up", "nails-kexec/src/entry_faults_tests.rs::a_volume_without_the_last_link_refuses", "nails-kexec/src/installed_tests.rs::the_report_looks_at_the_installed_program"]
+proof = ["nails-kexec/src/clone_tests.rs::a_clone_stopped_between_any_two_steps_never_counts_as_set_up", "nails-kexec/src/init_nixos_tests.rs::an_install_that_fails_at_any_step_leaves_no_link", "nails-kexec/src/entry_faults_tests.rs::a_volume_without_the_last_link_refuses", "nails-kexec/src/installed_tests.rs::the_report_looks_at_the_installed_program"]
 
 [[claim]]
 id = "kx-failure-powers-off"

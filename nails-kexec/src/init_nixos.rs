@@ -564,7 +564,8 @@ pub fn link_slot(volume: &Top, program: FileId) -> Result<Slot, Refusal> {
 /// replaces. A link of an earlier preview, or the running program's own file,
 /// is swapped out and removed only when it is still what [`link_slot`]
 /// accepted ([`Top::swap_in`]). What is left at the top of both programs, or
-/// of an `init` killed in its swap, goes too ([`crate::installed::tidy`]).
+/// of an `init` killed in its swap, goes after it ([`crate::installed::tidy`]).
+/// The volume is set up by then, so a failure there is only a warning.
 ///
 /// The link says that the volume is set up
 /// ([`crate::installed::check_finished`]), so `label` runs on it, under the
@@ -595,7 +596,10 @@ pub(crate) fn put_nails_link(
             volume.swap_in("", &new, LINK, LINK_TARGET, &accepted).map_err(install_failed)?;
         }
     }
-    crate::installed::tidy(volume).map_err(install_failed)
+    if let Err(e) = crate::installed::tidy(volume) {
+        say(&format!("warning: could not clean up the volume's top, which harms nothing: {e}"));
+    }
+    Ok(())
 }
 
 /// Give the new link its name, which [`put_nails_link`]'s look found free.
@@ -626,24 +630,29 @@ pub(crate) fn forget_link(volume: &Top, program: FileId) -> Result<(), Refusal> 
 
 /// Put this program (at `origin`) and the `nails-init` beside it into the
 /// volume held open as `volume` (`init` is that file's bytes), and the links
-/// of the system `top`'s first boot.
+/// of the system `top`'s first boot. The link at the volume's top comes last,
+/// since it says that the volume is set up ([`put_nails_link`]). An earlier
+/// preview's link says so too and goes first. A link of this version stays
+/// through a second `init`.
 pub fn install(volume: &Top, origin: &Path, init: &[u8], top: &str) -> Result<(), Refusal> {
     let write = install_failed;
     let id = program_id(origin)?;
-    link_slot(volume, id)?;
+    let slot = link_slot(volume, id)?;
     let program = std::fs::read(origin).map_err(write)?;
+    if slot == Slot::Old {
+        forget_link(volume, id)?;
+    }
     volume.write(SBIN, PROGRAM, &program, 0o755).map_err(write)?;
     volume.write(SBIN, "nails-init", init, 0o755).map_err(write)?;
-    put_nails_link(volume, id, |_| Ok(()))?;
-    // An earlier preview's copy, which nothing runs any more: one name is left.
-    volume.remove(SBIN, OLD_PROGRAM).map_err(write)?;
     volume.put_link("etc", "static", &format!("{top}/etc"), store_etc).map_err(write)?;
     // Always this one text, whatever the system.
     let hooks = "/etc/static/systemd/system-shutdown";
     let only_hooks: fn(&[u8]) -> bool = |text| text == b"/etc/static/systemd/system-shutdown";
     volume.put_link("etc/systemd", "system-shutdown", hooks, only_hooks).map_err(write)?;
     volume.touch("etc", "NIXOS").map_err(write)?;
-    Ok(())
+    // An earlier preview's copy, which nothing runs any more: one name is left.
+    volume.remove(SBIN, OLD_PROGRAM).map_err(write)?;
+    put_nails_link(volume, id, |_| Ok(()))
 }
 
 /// What a run of Nix printed, or the refusal `id` saying `what` failed.

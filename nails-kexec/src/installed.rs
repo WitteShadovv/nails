@@ -41,8 +41,7 @@ pub fn check_program(root: BorrowedFd<'_>, running: &Path) -> Result<(), Refusal
 }
 
 /// Refuse a volume whose set-up did not finish: `init` makes the link at the
-/// volume's top last, for a copy only once every other step is done and
-/// checked. The link of an earlier preview passes here, since
+/// volume's top last, once every other step is done and a copy is checked. The link of an earlier preview passes here, since
 /// [`check_program`] then says what that volume lacks.
 pub fn check_finished(root: BorrowedFd<'_>) -> Result<(), Refusal> {
     let text = rustix::fs::readlinkat(root, LINK, Vec::new());
