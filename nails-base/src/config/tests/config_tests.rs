@@ -3,9 +3,7 @@
 
 //! Tests for main Config struct and ConfigBuilder
 
-use crate::config::{
-    CliOverrides, Config, ConfigBuilder, DEFAULT_HIDDEN_VOLUME_ROOT, derive_hidden_volume_root,
-};
+use crate::config::{Config, ConfigBuilder, DEFAULT_HIDDEN_VOLUME_ROOT, derive_hidden_volume_root};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use tempfile::NamedTempFile;
@@ -15,65 +13,6 @@ fn write_config(contents: &str) -> NamedTempFile {
     let mut file = NamedTempFile::new().unwrap();
     file.write_all(contents.as_bytes()).unwrap();
     file
-}
-
-#[test]
-fn test_persona_mode_defaults_to_shared_home() {
-    use crate::config::PersonaMode;
-
-    let config = Config::load_or_default(Path::new("/nonexistent/nails.toml")).unwrap();
-    assert_eq!(config.persona.mode, PersonaMode::SharedHome);
-}
-
-#[test]
-fn test_persona_mode_fresh_home_parses_from_file() {
-    use crate::config::PersonaMode;
-
-    let file =
-        write_config("hidden_volume_root = \"/mnt/data\"\n[persona]\nmode = \"fresh-home\"\n");
-    let config = Config::load(file.path()).unwrap();
-    assert_eq!(config.persona.mode, PersonaMode::FreshHome);
-}
-
-#[test]
-fn test_persona_mode_shared_home_parses_from_file() {
-    use crate::config::PersonaMode;
-
-    let file =
-        write_config("hidden_volume_root = \"/mnt/data\"\n[persona]\nmode = \"shared-home\"\n");
-    let config = Config::load(file.path()).unwrap();
-    assert_eq!(config.persona.mode, PersonaMode::SharedHome);
-}
-
-#[test]
-fn test_persona_mode_rejects_unknown_value() {
-    let file = write_config("hidden_volume_root = \"/mnt/data\"\n[persona]\nmode = \"bogus\"\n");
-    assert!(Config::load(file.path()).is_err());
-}
-
-#[test]
-fn test_persona_table_rejects_unknown_key() {
-    let file = write_config(
-        "hidden_volume_root = \"/mnt/data\"\n[persona]\nmode = \"fresh-home\"\nextra = 1\n",
-    );
-    assert!(Config::load(file.path()).is_err());
-}
-
-#[test]
-fn test_persona_round_trips_through_toml() {
-    use crate::config::PersonaMode;
-
-    let config = Config {
-        persona: crate::config::PersonaConfig {
-            mode: PersonaMode::FreshHome,
-            ..Default::default()
-        },
-        ..Config::test_default()
-    };
-    let toml_text = toml::to_string(&config).expect("serialize");
-    let parsed: Config = toml::from_str(&toml_text).expect("parse back");
-    assert_eq!(parsed.persona.mode, PersonaMode::FreshHome);
-    assert_eq!(parsed, config);
 }
 
 #[test]
@@ -185,22 +124,6 @@ fn test_load_or_default_with_invalid_file_returns_error() {
 }
 
 #[test]
-fn test_apply_cli_overrides_nixos_flake_overrides_config() {
-    let mut config = Config {
-        nixos_flake: Some("/mnt/hidden/nixos#from-config".to_string()),
-        ..Config::default()
-    };
-
-    config.apply_cli_overrides(&CliOverrides {
-        nixos_flake: Some("/mnt/hidden/nixos#from-cli".to_string()),
-    });
-    assert_eq!(
-        config.nixos_flake.as_deref(),
-        Some("/mnt/hidden/nixos#from-cli")
-    );
-}
-
-#[test]
 fn test_derive_hidden_volume_root_success() {
     let derived = derive_hidden_volume_root();
 
@@ -208,35 +131,6 @@ fn test_derive_hidden_volume_root_success() {
     assert!(derived.components().count() >= 1);
     // Idempotent
     assert_eq!(derived, derive_hidden_volume_root());
-}
-
-#[test]
-fn test_config_nixos_flake_defaults_to_none() {
-    assert_eq!(Config::default().nixos_flake, None);
-    assert_eq!(Config::test_default().nixos_flake, None);
-}
-
-#[test]
-fn test_config_nixos_flake_toml_load() {
-    let with_attr = write_config("nixos_flake = \"/mnt/hv/nixos#host\"\n");
-    let path_only = write_config("nixos_flake = \"/mnt/hv/nixos\"\n");
-    let absent = write_config("minimum_space_mb = 500\n");
-
-    assert_eq!(
-        Config::load(with_attr.path())
-            .unwrap()
-            .nixos_flake
-            .as_deref(),
-        Some("/mnt/hv/nixos#host")
-    );
-    assert_eq!(
-        Config::load(path_only.path())
-            .unwrap()
-            .nixos_flake
-            .as_deref(),
-        Some("/mnt/hv/nixos")
-    );
-    assert_eq!(Config::load(absent.path()).unwrap().nixos_flake, None);
 }
 
 #[test]
@@ -289,8 +183,6 @@ fn test_config_default() {
         config.state_file_path,
         config.hidden_volume_root.join("state.json")
     );
-    assert!(config.show_opsec_reminders);
-    assert_eq!(config.minimum_space_mb, 500);
     assert_eq!(config.log_path, config.hidden_volume_root.join("logs"));
 }
 
@@ -313,7 +205,6 @@ fn test_config_toml_serialization_round_trip() {
         hidden_volume_root: PathBuf::from("/mnt/round-trip"),
         state_file_path: PathBuf::from("/mnt/round-trip/state.json"),
         log_path: PathBuf::from("/mnt/round-trip/logs"),
-        nixos_flake: Some("/mnt/round-trip/nixos#host".to_string()),
         ..Config::test_default()
     };
     let toml_text = toml::to_string(&config).expect("Should serialize to TOML");
@@ -323,10 +214,7 @@ fn test_config_toml_serialization_round_trip() {
 
 #[test]
 fn test_config_keys_match_serialized_fields() {
-    let config = Config {
-        nixos_flake: Some("/flake#host".to_string()),
-        ..Config::test_default()
-    };
+    let config = Config::test_default();
     let table = toml::Table::try_from(&config).unwrap();
     let mut serialized: Vec<&str> = table.keys().map(String::as_str).collect();
     let mut documented: Vec<&str> = crate::config::CONFIG_KEYS.to_vec();
@@ -340,14 +228,10 @@ fn test_builder_with_all_fields_specified() {
     let config = ConfigBuilder::new()
         .hidden_volume_root(PathBuf::from("/mnt/hidden"))
         .state_file_path(PathBuf::from("/mnt/hidden/state.json"))
-        .minimum_space_mb(1000)
-        .show_opsec_reminders(false)
         .log_path(PathBuf::from("/mnt/hidden/custom-logs"))
         .build()
         .expect("Build should succeed");
     assert_eq!(config.hidden_volume_root, PathBuf::from("/mnt/hidden"));
-    assert_eq!(config.minimum_space_mb, 1000);
-    assert!(!config.show_opsec_reminders);
     assert_eq!(config.log_path, PathBuf::from("/mnt/hidden/custom-logs"));
 }
 
@@ -356,19 +240,14 @@ fn test_load_valid_toml_file() {
     let file = write_config(
         r##"
 hidden_volume_root = "/mnt/test-volume"
-show_opsec_reminders = false
 log_path = "/mnt/test-volume/custom-logs"
-minimum_space_mb = 750
-nixos_flake = "/mnt/test-volume/nixos#host"
 "##,
     );
     let config = Config::load(file.path()).unwrap();
     assert_eq!(config.hidden_volume_root, PathBuf::from("/mnt/test-volume"));
-    assert!(!config.show_opsec_reminders);
-    assert_eq!(config.minimum_space_mb, 750);
     assert_eq!(
-        config.nixos_flake.as_deref(),
-        Some("/mnt/test-volume/nixos#host")
+        config.log_path,
+        PathBuf::from("/mnt/test-volume/custom-logs")
     );
     assert_eq!(config.loaded_config_path.as_deref(), Some(file.path()));
 }

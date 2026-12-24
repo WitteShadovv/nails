@@ -19,14 +19,11 @@
 //!
 //! let config = ConfigBuilder::new()
 //!     .hidden_volume_root(PathBuf::from("/mnt/hidden-volume"))
-//!     .minimum_space_mb(1000)
 //!     .build()
 //!     .expect("Failed to build config");
 //! ```
 
-pub mod backend_watch;
 pub mod edit;
-pub mod persona;
 pub mod session_mounts;
 pub mod window;
 
@@ -35,7 +32,7 @@ mod builder;
 mod defaults;
 mod effective;
 mod loading;
-mod overrides;
+mod retired;
 mod suggest;
 mod types;
 mod validation;
@@ -46,16 +43,11 @@ mod validation;
 mod testing;
 
 // Re-exports for public API - color types
-pub use backend_watch::BackendWatchConfig;
-pub use persona::{PersonaConfig, PersonaMode};
 pub use session_mounts::SessionMountsConfig;
 pub use window::{WindowConfig, WindowEmergency};
 
 // Re-exports for public API - core types
-pub use types::{
-    CONFIG_KEYS, CliOverrides, Config, DEFAULT_HIDDEN_VOLUME_ROOT, SleepPolicyConfig,
-    SleepPolicyMode, get_default_hidden_volume_root,
-};
+pub use types::{CONFIG_KEYS, Config, DEFAULT_HIDDEN_VOLUME_ROOT, get_default_hidden_volume_root};
 
 // Re-exports for public API - builder
 pub use builder::ConfigBuilder;

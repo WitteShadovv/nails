@@ -348,8 +348,8 @@ EXAMPLES:
   nails config show                         Print the effective configuration
   nails config show --example               Print a commented example config
   nails config validate ./nails.toml        Strictly check a config file
-  nails config set persona.mode fresh-home  Change a key, keeping the comments
-  nails config unset nixos_flake            Remove a key, so its default applies")]
+  nails config set window.emergency reboot  Change a key, keeping the comments
+  nails config unset window.emergency       Remove a key, so its default applies")]
 pub enum ConfigCommand {
     /// Print the resolved configuration file path and whether it exists
     Path,
@@ -358,14 +358,6 @@ pub enum ConfigCommand {
         /// Print a commented example configuration instead (not with --json)
         #[arg(long)]
         example: bool,
-
-        /// Show the configuration with nixos_flake set to FLAKE_REF
-        #[arg(
-            long = "nixos-flake",
-            value_name = "FLAKE_REF",
-            conflicts_with = "example"
-        )]
-        nixos_flake: Option<String>,
     },
     /// Check a configuration file strictly (syntax, types, unknown keys)
     Validate {
@@ -376,10 +368,10 @@ pub enum ConfigCommand {
     /// Set a key in the configuration file, keeping its comments and other keys
     #[command(after_long_help = CONFIG_SET_HELP)]
     Set {
-        /// The key, as docs/configuration.md lists it (`persona.mode`)
+        /// The key, as docs/configuration.md lists it (`window.emergency`)
         key: String,
 
-        /// The value; a list such as `persona.mask_inherited` takes one per entry
+        /// The value
         #[arg(required = true, num_args = 1.., value_name = "VALUE")]
         values: Vec<String>,
     },
@@ -404,14 +396,13 @@ WHAT IT CHANGES:
   of its volume writes only once the file names that volume's mount point as
   hidden_volume_root, and no edit moves that key away. The entry (activate,
   check, deactivate, emergency, status, init) does not read this file: only
-  `verify` and `config` do, so most keys, those of the soft-reboot engine,
-  change nothing.
+  `verify` and `config` do. A key that nothing reads any more is left out
+  with a warning; `config unset` takes it out of the file.
 
 EXAMPLES:
-  nails config set persona.mode fresh-home
-  nails config set minimum_space_mb 2000
-  nails config set persona.mask_inherited dropbox syncthing.service
-  nails config unset persona.mode nixos_flake";
+  nails config set window.emergency reboot
+  nails config set log_path /mnt/data/logs
+  nails config unset window.emergency log_path";
 
 /// `nails completions` arguments
 #[derive(Args, Debug, Clone, PartialEq, Eq)]

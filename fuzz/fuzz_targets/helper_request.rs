@@ -33,10 +33,6 @@ fn path_ok(path: &str) -> bool {
     path.starts_with('/') && !path.chars().any(char::is_control)
 }
 
-fn flake_ok(flake: Option<&String>) -> bool {
-    flake.is_none_or(|flake| !flake.is_empty() && !flake.chars().any(char::is_control))
-}
-
 fn token_ok(token: &str) -> bool {
     token.len() == 32
         && token
@@ -103,7 +99,6 @@ fn shaped(op: &Op) -> bool {
                 && hello.engine.len() <= 64
                 && hello.engine.bytes().all(|b| b.is_ascii_graphic())
         }
-        Op::ConfigShow(args) => flake_ok(args.nixos_flake.as_ref()),
         Op::Emergency(args) => !(args.poweroff && args.reboot),
         Op::Verify(args) => verify_ok(args),
         Op::ConfigEditPlan(args) => edit_ok(args),
@@ -161,6 +156,7 @@ fn shaped(op: &Op) -> bool {
         | Op::SessionEnd
         | Op::SessionMedia
         | Op::ConfigPath
+        | Op::ConfigShow(_)
         | Op::ConfigValidate => true,
     }
 }

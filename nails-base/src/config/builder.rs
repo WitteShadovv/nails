@@ -5,10 +5,7 @@
 
 use std::path::PathBuf;
 
-use super::defaults::{
-    default_minimum_space_mb, default_rebuild_space_mb, default_show_opsec_reminders,
-    derive_hidden_volume_root,
-};
+use super::defaults::derive_hidden_volume_root;
 use super::types::Config;
 
 /// Builder for Config with validation and smart defaults
@@ -24,7 +21,6 @@ use super::types::Config;
 ///
 /// let config = ConfigBuilder::new()
 ///     .hidden_volume_root(PathBuf::from("/mnt/hidden-volume"))
-///     .minimum_space_mb(750)
 ///     .build()
 ///     .expect("Failed to build config");
 /// ```
@@ -32,9 +28,6 @@ use super::types::Config;
 pub struct ConfigBuilder {
     hidden_volume_root: Option<PathBuf>,
     state_file_path: Option<PathBuf>,
-    minimum_space_mb: Option<u64>,
-    rebuild_space_mb: Option<u64>,
-    show_opsec_reminders: Option<bool>,
     log_path: Option<PathBuf>,
 }
 
@@ -58,30 +51,6 @@ impl ConfigBuilder {
     /// Default: `{hidden_volume_root}/state.json`
     pub fn state_file_path(mut self, path: PathBuf) -> Self {
         self.state_file_path = Some(path);
-        self
-    }
-
-    /// Set minimum space in megabytes
-    ///
-    /// Default: 500 MB
-    pub fn minimum_space_mb(mut self, mb: u64) -> Self {
-        self.minimum_space_mb = Some(mb);
-        self
-    }
-
-    /// Set the free-space floor used when a NixOS rebuild is expected
-    ///
-    /// Default: 4096 MB (4 GiB)
-    pub fn rebuild_space_mb(mut self, mb: u64) -> Self {
-        self.rebuild_space_mb = Some(mb);
-        self
-    }
-
-    /// Set whether to show OpSec reminders based on uptime thresholds
-    ///
-    /// Default: `true`
-    pub fn show_opsec_reminders(mut self, enabled: bool) -> Self {
-        self.show_opsec_reminders = Some(enabled);
         self
     }
 
@@ -112,18 +81,6 @@ impl ConfigBuilder {
             .state_file_path
             .unwrap_or_else(|| hidden_volume_root.join("state.json"));
 
-        let minimum_space_mb = self
-            .minimum_space_mb
-            .unwrap_or_else(default_minimum_space_mb);
-
-        let rebuild_space_mb = self
-            .rebuild_space_mb
-            .unwrap_or_else(default_rebuild_space_mb);
-
-        let show_opsec_reminders = self
-            .show_opsec_reminders
-            .unwrap_or_else(default_show_opsec_reminders);
-
         // Derive log_path from hidden_volume_root if not specified
         let log_path = self
             .log_path
@@ -132,16 +89,9 @@ impl ConfigBuilder {
         let config = Config {
             hidden_volume_root,
             state_file_path,
-            minimum_space_mb,
-            rebuild_space_mb,
-            show_opsec_reminders,
             log_path,
             loaded_config_path: None,
-            persona: super::persona::PersonaConfig::default(),
-            backend_watch: super::backend_watch::BackendWatchConfig::default(),
             session_mounts: super::session_mounts::SessionMountsConfig::default(),
-            nixos_flake: None,
-            sleep_policy: super::types::SleepPolicyConfig::default(),
             window: super::window::WindowConfig::default(),
         };
         config.validate_paths()?;

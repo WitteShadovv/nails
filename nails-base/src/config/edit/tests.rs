@@ -8,8 +8,12 @@ use proptest::prelude::*;
 use super::*;
 use crate::config::{CONFIG_KEYS, Config, LoadedConfig};
 
+/// A setting, or a retired key: the writer edits a document alike for both,
+/// and the retired ones hold every kind.
 fn key(name: &str) -> &'static Setting {
-    setting(name).unwrap_or_else(|| panic!("{name} is a setting"))
+    setting(name)
+        .or_else(|| retired(name))
+        .unwrap_or_else(|| panic!("{name} is a setting"))
 }
 
 fn set(name: &str, value: Value) -> Edit {
@@ -35,6 +39,17 @@ fn loads(text: &str) -> Config {
     LoadedConfig::parse(Path::new("/mnt/data/config/nails.toml"), text)
         .unwrap_or_else(|error| panic!("{error}:\n{text}"))
         .into_config()
+}
+
+/// The value `text` holds for `name`, once the loader takes the text.
+fn held(text: &str, name: &str) -> Option<toml::Value> {
+    loads(text);
+    let table: toml::Table = text.parse().unwrap();
+    let setting = key(name);
+    match setting.table() {
+        None => table.get(setting.name()).cloned(),
+        Some(holder) => table.get(holder)?.get(setting.name()).cloned(),
+    }
 }
 
 fn sorted_comments(text: &str) -> Vec<String> {
@@ -108,31 +123,18 @@ fn each_kind_fits_the_default_of_its_key() {
 
 #[test]
 fn every_choice_is_a_spelling_the_loader_takes_and_no_other_is() {
-    use crate::config::{PersonaMode, SleepPolicyMode, WindowEmergency};
-    let spellings = |values: Vec<serde_json::Value>| -> Vec<String> {
-        values
-            .into_iter()
-            .map(|v| v.as_str().unwrap().to_string())
-            .collect()
-    };
-    let persona = spellings(vec![
-        serde_json::to_value(PersonaMode::SharedHome).unwrap(),
-        serde_json::to_value(PersonaMode::FreshHome).unwrap(),
-    ]);
-    let sleep = spellings(vec![
-        serde_json::to_value(SleepPolicyMode::Warn).unwrap(),
-        serde_json::to_value(SleepPolicyMode::Block).unwrap(),
-        serde_json::to_value(SleepPolicyMode::Teardown).unwrap(),
-    ]);
-    let window = spellings(vec![
-        serde_json::to_value(WindowEmergency::Poweroff).unwrap(),
-        serde_json::to_value(WindowEmergency::Reboot).unwrap(),
-    ]);
-    for (name, all) in [
-        ("persona.mode", persona),
-        ("sleep_policy.mode", sleep),
-        ("window.emergency", window),
-    ] {
+    use crate::config::WindowEmergency;
+    let window: Vec<String> = [WindowEmergency::Poweroff, WindowEmergency::Reboot]
+        .iter()
+        .map(|v| {
+            serde_json::to_value(v)
+                .unwrap()
+                .as_str()
+                .unwrap()
+                .to_string()
+        })
+        .collect();
+    for (name, all) in [("window.emergency", window)] {
         let Kind::Choice(choices) = key(name).kind else {
             panic!("{name} is a choice");
         };
@@ -189,7 +191,10 @@ fn an_integer_is_a_whole_number_toml_can_hold() {
     assert!(setting.check(&Value::Integer(MAX_INTEGER + 1)).is_err());
     assert!(setting.check(&Value::Bool(true)).is_err());
     let written = edited("", &[set("minimum_space_mb", Value::Integer(MAX_INTEGER))]);
-    assert_eq!(loads(&written).minimum_space_mb, MAX_INTEGER);
+    assert_eq!(
+        held(&written, "minimum_space_mb"),
+        Some(Value::Integer(MAX_INTEGER).to_toml())
+    );
 }
 
 #[test]
@@ -228,12 +233,24 @@ fn a_list_takes_one_word_per_entry() {
 #[test]
 fn an_unknown_key_names_the_closest_setting() {
     assert_eq!(
-        unknown_key("persona.mod"),
-        "unknown key `persona.mod` (did you mean `persona.mode`?)"
+        unknown_key("window.emergancy"),
+        "unknown key `window.emergancy` (did you mean `window.emergency`?)"
     );
     assert!(unknown_key("colour").starts_with("unknown key `colour`"));
     assert!(setting("persona").is_none());
     assert!(setting("persona.mode.x").is_none());
+}
+
+#[test]
+fn a_retired_key_is_no_setting_and_says_how_to_take_it_out() {
+    for retired in RETIRED {
+        assert!(setting(retired.key).is_none(), "{}", retired.key);
+        let said = unknown_key(retired.key);
+        assert!(
+            said.contains(&format!(" config unset {}`", retired.key)),
+            "{said}"
+        );
+    }
 }
 
 #[test]
@@ -260,29 +277,16 @@ fn every_kind_is_written_as_the_loader_reads_it() {
         set("sleep_policy.mode", string("teardown")),
         set("window.emergency", string("poweroff")),
     ];
-    assert_eq!(edits.len(), SETTINGS.len());
+    assert_eq!(edits.len(), SETTINGS.len() + RETIRED.len());
     let text = edited("", &edits);
+    for edit in &edits {
+        let Edit::Set(setting, value) = edit else {
+            unreachable!("every edit sets")
+        };
+        assert_eq!(held(&text, setting.key), Some(value.to_toml()));
+    }
     let config = loads(&text);
-    assert_eq!(config.minimum_space_mb, 750);
-    assert_eq!(config.rebuild_space_mb, 8192);
-    assert!(!config.show_opsec_reminders);
-    assert_eq!(
-        config.nixos_flake.as_deref(),
-        Some("/mnt/data/nixos#my-host")
-    );
-    assert_eq!(
-        config.persona.mask_inherited,
-        words(&["dropbox", "x.service"])
-    );
-    assert_eq!(config.persona.mode, crate::config::PersonaMode::FreshHome);
-    assert!(config.backend_watch.auto_emergency && !config.backend_watch.enabled);
-    assert_eq!(config.backend_watch.debounce_secs, 30);
-    assert_eq!(config.backend_watch.poll_interval_secs, 2);
-    assert!(!config.session_mounts.alert && config.session_mounts.read_only);
-    assert_eq!(
-        config.sleep_policy.mode,
-        crate::config::SleepPolicyMode::Teardown
-    );
+    assert!(config.session_mounts.read_only);
     assert_eq!(
         config.window.emergency,
         crate::config::WindowEmergency::Poweroff
@@ -299,7 +303,10 @@ fn a_new_key_goes_below_the_template_and_keeps_every_line_of_it() {
     assert!(text.starts_with(&template), "the template stays as it was");
     assert_eq!(&text[template.len()..], "\nminimum_space_mb = 2000\n");
     assert_eq!(sorted_comments(&text), sorted_comments(&template));
-    assert_eq!(loads(&text).minimum_space_mb, 2000);
+    assert_eq!(
+        held(&text, "minimum_space_mb"),
+        Some(toml::Value::Integer(2000))
+    );
 
     // A table goes below it too, and a second key after the first.
     let text = edited(&text, &[set("persona.mode", string("fresh-home"))]);
@@ -477,8 +484,7 @@ fn a_dotted_key_and_an_inline_table_are_edited_where_they_are() {
         text,
         "persona = { mode = \"fresh-home\", mask_inherited = [\"*\"] } # inline\n"
     );
-    let config = loads(&text);
-    assert!(config.persona.masks_all_inherited());
+    loads(&text);
     let text = edited(&text, &[unset("persona.mode")]);
     assert_eq!(text, "persona = { mask_inherited = [\"*\"] } # inline\n");
     loads(&text);
@@ -503,7 +509,7 @@ show_opsec_reminders = false
 "
     );
     assert_eq!(sorted_comments(&text), sorted_comments(before));
-    assert!(loads(&text).nixos_flake.is_none());
+    assert_eq!(held(&text, "nixos_flake"), None);
 }
 
 #[test]
@@ -562,7 +568,10 @@ mask_inherited = [
         )],
     );
     assert_eq!(sorted_comments(&text), sorted_comments(before));
-    assert_eq!(loads(&text).persona.mask_inherited, words(&["telegram"]));
+    assert_eq!(
+        held(&text, "persona.mask_inherited"),
+        Some(Value::Names(words(&["telegram"])).to_toml())
+    );
     assert!(
         text.starts_with("[persona]\n# the sync client\n# its unit\nmask_inherited = "),
         "{text}"

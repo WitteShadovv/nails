@@ -6,6 +6,9 @@
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
+use serde::Deserialize;
+use toml::de::{DeTable, DeValue};
+
 use super::effective::LoadedConfig;
 use super::types::{Config, DEFAULT_HIDDEN_VOLUME_ROOT};
 use crate::error::{NailsError, Result};
@@ -83,6 +86,8 @@ pub fn discover_config_path(config_override: Option<&Path>) -> PathBuf {
 pub(super) struct ParsedFile {
     pub(super) config: Config,
     pub(super) keys: BTreeSet<String>,
+    /// The keys it has that nothing reads any more.
+    pub(super) retired: Vec<String>,
 }
 
 /// Parse `contents` (read from `path`) strictly.
@@ -91,20 +96,24 @@ pub(super) struct ParsedFile {
 /// rejected with a one-line message that names the file, the line and column,
 /// and for a misspelt key the closest valid key. Paths the file leaves unset
 /// (`state_file_path`, `log_path`) are derived from `hidden_volume_root`, and
-/// then every path is checked by [`Config::validate_paths`].
+/// then every path is checked by [`Config::validate_paths`]. A key that
+/// nothing reads any more is no error, whatever its value: it is left out
+/// and named in [`ParsedFile::retired`].
 pub(super) fn parse_config_file(path: &Path, contents: &str) -> Result<ParsedFile> {
-    let mut config: Config =
-        toml::from_str(contents).map_err(|e| invalid_config(path, contents, &e))?;
-    let table: toml::Table =
-        toml::from_str(contents).map_err(|e| invalid_config(path, contents, &e))?;
-    let mut keys: BTreeSet<String> = table.keys().cloned().collect();
+    let invalid = |e: toml::de::Error| invalid_config(path, contents, &e);
+    let mut table = DeTable::parse(contents).map_err(invalid)?;
+    let retired = super::retired::take(table.get_mut());
+    let mut keys = BTreeSet::new();
     // A table the file holds may set some of its keys and leave the others
     // at their defaults, or be an empty header that an unset left.
-    for (name, value) in &table {
-        if let toml::Value::Table(inner) = value {
-            keys.extend(inner.keys().map(|key| format!("{name}.{key}")));
+    for (name, value) in table.get_ref() {
+        let name = name.get_ref();
+        keys.insert(name.to_string());
+        if let DeValue::Table(inner) = value.get_ref() {
+            keys.extend(inner.keys().map(|key| format!("{name}.{}", key.get_ref())));
         }
     }
+    let mut config = Config::deserialize(toml::Deserializer::from(table)).map_err(invalid)?;
 
     if config.hidden_volume_root.as_os_str().is_empty() {
         return Err(NailsError::ConfigError(format!(
@@ -122,7 +131,11 @@ pub(super) fn parse_config_file(path: &Path, contents: &str) -> Result<ParsedFil
     config.loaded_config_path = Some(path.to_path_buf());
     config.validate_paths()?;
 
-    Ok(ParsedFile { config, keys })
+    Ok(ParsedFile {
+        config,
+        keys,
+        retired,
+    })
 }
 
 fn invalid_config(path: &Path, contents: &str, error: &toml::de::Error) -> NailsError {
@@ -227,7 +240,6 @@ fn render_template(root: &Path, title: &str) -> String {
     let root_value = quote(root.to_path_buf());
     let state_value = quote(root.join("state.json"));
     let log_value = quote(root.join("logs"));
-    let flake_value = quote(root.join("nixos#my-host"));
 
     format!(
         r##"{title}
@@ -246,79 +258,11 @@ fn render_template(root: &Path, title: &str) -> String {
 # state_file_path = {state_value}
 # log_path = {log_value}
 
-# Show OpSec reminders based on session uptime.
-# show_opsec_reminders = true
-
-# Minimum free space on the hidden volume for activation, in MB. The pre-flight
-# check fails below this floor (no warn band).
-# minimum_space_mb = 500
-
-# Free space required when a hidden NixOS system is built (NixOS), in MB.
-# rebuild_space_mb = 4096
-
-# NixOS flake reference for the hidden environment; the flake must import the
-# hidden module. Unset: a flake in <hidden_volume_root>/nixos; else, when
-# /etc/nixos is the decoy's own flake, activation refuses; otherwise the legacy
-# hidden configuration. Write and lock a hidden flake inside a hidden session,
-# never on the decoy.
-# nixos_flake = {flake_value}
-
-# How the hidden session relates to the decoy account.
-#   "shared-home" (default): the hidden session starts from the decoy home (the
-#     root overlay's lower). The decoy's accounts, keys and app profiles are live
-#     in the hidden session; `nails check` says so on a line of its own.
-#   "fresh-home": the operator's home starts empty in the hidden session (an
-#     opaque directory in the root upper), so the decoy home is not visible.
-# (A separate fixed-UID hidden account, "separate-user", is planned for a later
-#  release and is not an accepted value yet.)
-# [persona]
-# mode = "shared-home"
-
-# In-session watcher over the hidden backend.
-#   The hidden volume can fail mid-session (an automount is torn down when its
-#   device is pulled, the device drops off the bus, or the filesystem goes
-#   read-only). The watcher polls the backend every few seconds and alerts you the
-#   moment it fails. It is ALERT-ONLY by default: a transient stall never tears the
-#   session down on its own.
-# [backend_watch]
-# enabled = true           # run the watcher in the hidden session
-# auto_emergency = false   # opt-in: tear the session down automatically on a
-#                          # failure that outlasts the debounce window
-# poll_interval_secs = 5   # seconds between probes
-# debounce_secs = 15       # seconds a failure must persist before auto_emergency
-
-# Disks mounted during the hidden session (a USB drive udisks automounts, a
-# manual mount of a decoy partition). They are real disks: a read-write mount
-# takes hidden writes.
-#   alert: the session watcher alerts you about every read-write mount of a disk
-#     the session does not own, one below the hidden root included, outside
-#     its root/ folder, which holds the session's layers (the watcher runs
-#     for this even when [backend_watch] is disabled).
-#   read_only: opt-in: every disk the session does not use, and every disk
-#     attached during it, is read-only for the session (mounts come up read-only,
-#     writes fail) until the power-off that ends the session. A root user can
-#     still set a disk writable on purpose.
+# Whether a session of a release before 0.4 kept the disks it did not use
+# read-only. `nails verify` reads it to tell that session's udev rule from a
+# trace.
 # [session_mounts]
-# alert = true
 # read_only = false
-
-# What to do about system sleep (suspend/hibernate) while the hidden environment
-# is active. Suspending an active session leaves it resident in RAM behind the
-# hidden session's own lock screen, so whoever unlocks it on resume is in the
-# still-live session.
-#   "warn" (default): pre-flight warns when the host would suspend an active
-#     session (lid switch, idle auto-suspend); nothing runs at runtime.
-#   "block": hold sleep and idle block inhibitors for the whole session so the
-#     host cannot suspend while active, and take the lid switch from logind when
-#     a closed lid would sleep (the lid then does nothing, not even lock the
-#     screen); released at deactivation. A laptop kept running with the lid shut
-#     can overheat.
-#   "teardown": hold a sleep *delay* inhibitor and power off when the host is
-#     about to sleep, within logind's InhibitDelayMaxSec.
-# Also set the logind lid switch to "lock" on the decoy; see
-# docs/decoy-requirements.md.
-# [sleep_policy]
-# mode = "warn"
 
 # How the window's Emergency control ends a hidden session. It acts on one
 # gesture and asks nothing then, so its ending is chosen here, in advance.

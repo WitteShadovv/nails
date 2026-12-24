@@ -252,12 +252,12 @@ sudo /mnt/data/nails verify --deep    # look for known traces
 sudo /mnt/data/nails deactivate       # end the session: the machine powers off
 ```
 
-Every key of `/mnt/data/config/nails.toml` has a default. For an empty home in
-the hidden session instead of the decoy's, set this in that file, inside a
-hidden session and never on the decoy:
+Every key of `/mnt/data/config/nails.toml` has a default. To have the
+window's Emergency control reboot the machine instead of powering it off, set
+this in that file, inside a hidden session and never on the decoy:
 
 ```toml
-persona.mode = "fresh-home"   # an empty home in the hidden session
+window.emergency = "reboot"
 ```
 
 **The kexec preview.** [docs/kexec-install.md](docs/kexec-install.md) sets it

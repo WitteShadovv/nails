@@ -11,14 +11,11 @@
 
 use serde::{Deserialize, Serialize};
 
-/// The options of `nails config show` a window can give. The commented
+/// The options of `nails config show` a window can give: none. The commented
 /// example (`--example`) is not one: the CLI prints it only as TOML.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
-pub struct ConfigShowArgs {
-    /// `--nixos-flake`.
-    pub nixos_flake: Option<String>,
-}
+pub struct ConfigShowArgs {}
 
 /// The options of `nails emergency`. The countdown (`--countdown`) is the
 /// window's to show; the helper acts at once.
@@ -66,7 +63,7 @@ pub struct ConfigEditArgs {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SettingArg {
-    /// The key as docs/configuration.md lists it (`persona.mode`).
+    /// The key as docs/configuration.md lists it (`window.emergency`).
     pub key: String,
     /// Its value.
     pub value: SettingValue,
@@ -82,9 +79,9 @@ pub enum SettingValue {
     Bool(bool),
     /// A whole number.
     Integer(u64),
-    /// A string: a path, a flake reference or a choice.
+    /// A string: a path or a choice.
     Text(String),
-    /// A list of strings (`persona.mask_inherited`).
+    /// A list of strings.
     List(Vec<String>),
 }
 

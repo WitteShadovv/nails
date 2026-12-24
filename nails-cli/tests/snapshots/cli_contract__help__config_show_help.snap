@@ -21,9 +21,6 @@ Options:
       --example
           Print a commented example configuration instead (not with --json)
 
-      --nixos-flake <FLAKE_REF>
-          Show the configuration with nixos_flake set to FLAKE_REF
-
   -v, --verbose...
           More diagnostics on stderr: -v for debug, -vv for trace
 

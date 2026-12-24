@@ -24,9 +24,7 @@ fn every_operation_round_trips_through_its_line() {
             engine: "0.3.0-rc.3".to_string(),
         }),
         Op::ConfigPath,
-        Op::ConfigShow(ConfigShowArgs {
-            nixos_flake: Some("/srv/cfg#host".to_string()),
-        }),
+        Op::ConfigShow(ConfigShowArgs {}),
         Op::ConfigValidate,
         Op::Emergency(EmergencyArgs {
             poweroff: false,
@@ -191,6 +189,8 @@ fn anything_but_exactly_a_request_is_malformed() {
         r#"{"v":2,"id":1,"op":{"config_edit_plan":{"set":[{"key":"a","value":true,"why":1}]}}}"#,
         r#"{"v":2,"id":1,"op":{"config_edit_plan":{"set":{"persona.mode":"fresh-home"}}}}"#,
         r#"{"v":2,"id":1,"op":{"config_edit_plan":{"unset":"nixos_flake"}}}"#,
+        // The option an older window could give is gone.
+        r#"{"v":2,"id":1,"op":{"config_show":{"nixos_flake":"/srv/cfg#host"}}}"#,
         r#"{"v":2,"id":1,"op":{"config_edit_plan":{"unset":[],"unset":["a"]}}}"#,
         r#"{"v":2,"id":1,"op":{"config_edit_plan":{"path":"/etc/nails.toml"}}}"#,
     ] {
@@ -211,7 +211,6 @@ fn arguments_of_the_wrong_shape_are_refused_with_the_id() {
     let token_of =
         |token: &str| format!(r#"{{"v":2,"id":3,"op":{{"kexec_apply":{{"token":"{token}"}}}}}}"#);
     let lines = [
-        r#"{"v":2,"id":3,"op":{"config_show":{"nixos_flake":"a\nb"}}}"#.to_string(),
         r#"{"v":2,"id":3,"op":{"hello":{"protocol":1,"engine":""}}}"#.to_string(),
         r#"{"v":2,"id":3,"op":{"hello":{"protocol":1,"engine":"0.3 rc"}}}"#.to_string(),
         format!(

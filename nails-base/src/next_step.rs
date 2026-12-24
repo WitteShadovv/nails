@@ -57,6 +57,8 @@ pub enum NextStep {
     /// `discard <path>`: delete the hidden session's copy of a path, so the
     /// decoy's own shows through again.
     Discard,
+    /// Take keys out of the configuration file.
+    ConfigUnset,
 }
 
 impl NextStep {
@@ -78,6 +80,7 @@ impl NextStep {
         NextStep::RehearseScan,
         NextStep::RehearseReset,
         NextStep::Discard,
+        NextStep::ConfigUnset,
     ];
 
     /// The subcommand words after the binary.
@@ -99,6 +102,7 @@ impl NextStep {
             NextStep::RehearseScan => "rehearse scan",
             NextStep::RehearseReset => "rehearse reset",
             NextStep::Discard => "discard <path>",
+            NextStep::ConfigUnset => "config unset",
         }
     }
 }

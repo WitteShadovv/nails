@@ -163,8 +163,8 @@ mod tests {
 
     #[test]
     fn closest_picks_a_near_typo() {
-        let keys = ["hidden_volume_root", "nixos_flake", "log_path"];
-        assert_eq!(closest("nixos_flak", &keys), Some("nixos_flake"));
+        let keys = ["hidden_volume_root", "minimum_spice", "log_path"];
+        assert_eq!(closest("minimum_spic", &keys), Some("minimum_spice"));
         assert_eq!(
             closest("hiden_volume_root", &keys),
             Some("hidden_volume_root")
@@ -177,7 +177,7 @@ mod tests {
 
     #[test]
     fn closest_rejects_unrelated_names() {
-        let keys = ["hidden_volume_root", "nixos_flake", "log_path"];
+        let keys = ["hidden_volume_root", "minimum_spice", "log_path"];
         assert_eq!(closest("colour", &keys), None);
         assert_eq!(closest("x", &keys), None);
         assert_eq!(closest("anything", &[]), None);
@@ -186,10 +186,10 @@ mod tests {
     #[test]
     fn describe_unknown_field_adds_did_you_mean() {
         let message =
-            "unknown field `nixos_flak`, expected one of `hidden_volume_root`, `nixos_flake`";
+            "unknown field `minimum_spic`, expected one of `hidden_volume_root`, `minimum_spice`";
         assert_eq!(
             describe(message),
-            "unknown key `nixos_flak` (did you mean `nixos_flake`?)"
+            "unknown key `minimum_spic` (did you mean `minimum_spice`?)"
         );
     }
 

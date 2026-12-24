@@ -25,6 +25,8 @@
 //! reads the file with ([`LoadedConfig::parse`](super::LoadedConfig::parse))
 //! before anything is written.
 
+use crate::next_step::{NextStep, sudo_line};
+
 mod document;
 mod removal;
 #[cfg(test)]
@@ -53,8 +55,8 @@ pub enum Kind {
 /// A key of `nails.toml` a value can be set for.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Setting {
-    /// The key as docs/configuration.md writes it: `persona.mode` is the
-    /// `mode` key of the `[persona]` table.
+    /// The key as docs/configuration.md writes it: `window.emergency` is
+    /// the `emergency` key of the `[window]` table.
     pub key: &'static str,
     /// What it holds.
     pub kind: Kind,
@@ -85,6 +87,20 @@ pub const SETTINGS: &[Setting] = &[
         key: "log_path",
         kind: Kind::Path,
     },
+    Setting {
+        key: "session_mounts.read_only",
+        kind: Kind::Bool,
+    },
+    Setting {
+        key: "window.emergency",
+        kind: Kind::Choice(WINDOW_EMERGENCIES),
+    },
+];
+
+/// The keys that nothing reads any more, with what they held: a file of an
+/// older release may still have them. `config unset` removes one, and nothing
+/// sets one.
+pub const RETIRED: &[Setting] = &[
     Setting {
         key: "minimum_space_mb",
         kind: Kind::Integer,
@@ -130,16 +146,8 @@ pub const SETTINGS: &[Setting] = &[
         kind: Kind::Bool,
     },
     Setting {
-        key: "session_mounts.read_only",
-        kind: Kind::Bool,
-    },
-    Setting {
         key: "sleep_policy.mode",
         kind: Kind::Choice(SLEEP_MODES),
-    },
-    Setting {
-        key: "window.emergency",
-        kind: Kind::Choice(WINDOW_EMERGENCIES),
     },
 ];
 
@@ -148,9 +156,20 @@ pub fn setting(key: &str) -> Option<&'static Setting> {
     SETTINGS.iter().find(|setting| setting.key == key)
 }
 
+/// The retired key `key` names, if it is one.
+pub fn retired(key: &str) -> Option<&'static Setting> {
+    RETIRED.iter().find(|setting| setting.key == key)
+}
+
 /// The sentence for a key that is not a setting, with the closest one when
 /// the key looks like a typo of it.
 pub fn unknown_key(key: &str) -> String {
+    if retired(key).is_some() {
+        return format!(
+            "nothing reads `{key}` any more; `{} {key}` takes it out of the file",
+            sudo_line(NextStep::ConfigUnset)
+        );
+    }
     let keys: Vec<&str> = SETTINGS.iter().map(|setting| setting.key).collect();
     match super::suggest::closest(key, &keys) {
         Some(close) => format!("unknown key `{key}` (did you mean `{close}`?)"),
@@ -193,13 +212,13 @@ impl Value {
 }
 
 impl Setting {
-    /// The table the key sits in (`persona` for `persona.mode`), or `None` for
+    /// The table the key sits in (`window` for `window.emergency`), or `None` for
     /// a key at the top of the file.
     pub fn table(&self) -> Option<&'static str> {
         self.key.split_once('.').map(|(table, _)| table)
     }
 
-    /// The key's own name in its table (`mode` for `persona.mode`).
+    /// The key's own name in its table (`emergency` for `window.emergency`).
     pub fn name(&self) -> &'static str {
         self.key.split_once('.').map_or(self.key, |(_, name)| name)
     }

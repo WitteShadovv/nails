@@ -51,7 +51,7 @@ pub(super) fn set(
 pub(super) fn unset(config_override: Option<&Path>, keys: &[String], json: bool) -> Printed {
     let mut edits = Vec::with_capacity(keys.len());
     for key in keys {
-        match config_edit::setting(key) {
+        match config_edit::setting(key).or_else(|| config_edit::retired(key)) {
             Some(setting) => edits.push(Edit::Unset(setting)),
             None => return usage(config_edit::unknown_key(key), json),
         }
@@ -156,10 +156,10 @@ mod tests {
         }
     }
 
-    /// What `edit` changes in a file that says `persona.mode = before`.
+    /// What `edit` changes in a file that says `window.emergency = before`.
     fn change(before: Option<&str>, edit: Edit) -> Change {
         let text = before.map_or(String::new(), |mode| {
-            format!("[persona]\nmode = {mode:?}\n")
+            format!("[window]\nemergency = {mode:?}\n")
         });
         nails_core::config::edit::apply(&text, &[edit])
             .unwrap()
@@ -168,50 +168,55 @@ mod tests {
     }
 
     fn fresh() -> Edit {
-        let setting = config_edit::setting("persona.mode").unwrap();
-        Edit::Set(setting, config_edit::Value::Text("fresh-home".into()))
+        let setting = config_edit::setting("window.emergency").unwrap();
+        Edit::Set(setting, config_edit::Value::Text("reboot".into()))
     }
 
     fn removed() -> Edit {
-        Edit::Unset(config_edit::setting("persona.mode").unwrap())
+        Edit::Unset(config_edit::setting("window.emergency").unwrap())
     }
 
     #[test]
     fn each_change_reads_as_one_line_and_the_file_as_the_last() {
         let changes = vec![
-            change(Some("shared-home"), fresh()),
+            change(Some("poweroff"), fresh()),
             change(None, fresh()),
-            change(Some("fresh-home"), fresh()),
-            change(Some("fresh-home"), removed()),
+            change(Some("reboot"), fresh()),
+            change(Some("reboot"), removed()),
             change(None, removed()),
         ];
         assert_eq!(
             human(&applied(changes, true)),
             "\
-persona.mode = \"fresh-home\" (was \"shared-home\")
-persona.mode = \"fresh-home\" (was not set)
-persona.mode = \"fresh-home\" (already)
-persona.mode removed (was \"fresh-home\"): its default applies
-persona.mode is not set
+window.emergency = \"reboot\" (was \"poweroff\")
+window.emergency = \"reboot\" (was not set)
+window.emergency = \"reboot\" (already)
+window.emergency removed (was \"reboot\"): its default applies
+window.emergency is not set
 Wrote /mnt/data/config/nails.toml.
 "
         );
         assert_eq!(
             human(&applied(vec![change(None, removed())], false)),
-            "persona.mode is not set\n/mnt/data/config/nails.toml is unchanged.\n"
+            "window.emergency is not set\n/mnt/data/config/nails.toml is unchanged.\n"
         );
     }
 
     #[test]
     fn an_unknown_key_or_a_bad_value_is_a_usage_error_before_any_file_is_read() {
         let missing = Path::new("/nonexistent/config/nails.toml");
-        let printed = set(Some(missing), "persona.mod", &["fresh-home".into()], false);
+        let printed = set(Some(missing), "window.emergancy", &["reboot".into()], false);
         assert_eq!(printed.code, 2);
         assert_eq!(
             printed.stderr,
-            "error: unknown key `persona.mod` (did you mean `persona.mode`?)\n"
+            "error: unknown key `window.emergancy` (did you mean `window.emergency`?)\n"
         );
-        let printed = set(Some(missing), "minimum_space_mb", &["lots".into()], true);
+        let printed = set(
+            Some(missing),
+            "session_mounts.read_only",
+            &["lots".into()],
+            true,
+        );
         assert_eq!(printed.code, 2);
         let value: serde_json::Value = serde_json::from_str(printed.stdout.trim()).unwrap();
         assert_eq!(value["ok"], false);
@@ -221,17 +226,38 @@ Wrote /mnt/data/config/nails.toml.
             value["error"]["message"]
                 .as_str()
                 .unwrap()
-                .starts_with("`minimum_space_mb` takes a whole number"),
+                .starts_with("`session_mounts.read_only` takes true or false"),
             "{value}"
         );
         let printed = unset(
             Some(missing),
-            &["persona.mode".into(), "bogus".into()],
+            &["window.emergency".into(), "bogus".into()],
             false,
         );
         assert_eq!(printed.code, 2);
         assert!(
             printed.stderr.contains("unknown key `bogus`"),
+            "{}",
+            printed.stderr
+        );
+    }
+
+    #[test]
+    fn a_retired_key_is_not_set_and_the_refusal_names_unset() {
+        let missing = Path::new("/nonexistent/config/nails.toml");
+        let printed = set(Some(missing), "persona.mode", &["fresh-home".into()], false);
+        assert_eq!(printed.code, 2);
+        assert!(
+            printed
+                .stderr
+                .starts_with("error: nothing reads `persona.mode` any more; `sudo "),
+            "{}",
+            printed.stderr
+        );
+        assert!(
+            printed
+                .stderr
+                .ends_with(" config unset persona.mode` takes it out of the file\n"),
             "{}",
             printed.stderr
         );

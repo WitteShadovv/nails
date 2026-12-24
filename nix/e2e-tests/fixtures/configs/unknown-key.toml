@@ -1,4 +1,4 @@
-# A misspelt key ("nixos_flak" for "nixos_flake") must be rejected, not
-# silently ignored in favour of flake auto-discovery.
+# A misspelt key ("log_pth" for "log_path") must be rejected, not silently
+# ignored in favour of the default.
 hidden_volume_root = "/mnt/data"
-nixos_flak = "/mnt/data/nixos#hidden"
+log_pth = "/mnt/data/logs"

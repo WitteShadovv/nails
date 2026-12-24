@@ -297,7 +297,7 @@ Type the decoy-side commands in a shell with history off (`set +o history`).
 
    ```bash
    # inside a hidden session
-   sudo /mnt/data/nails config set persona.mode fresh-home
+   sudo /mnt/data/nails config set window.emergency reboot
    sudo /mnt/data/nails config show   # effective values and their sources
    ```
 
@@ -310,11 +310,12 @@ Type the decoy-side commands in a shell with history off (`set +o history`).
    flake needs one: write and lock it inside a hidden session, which
    `activate --overlay-only` enters, never on the decoy, and keep it
    self-contained (see the operator guide's
-   [How it works](operator-guide.md#how-it-works)). `nixos_flake` names
-   another flake or attribute:
+   [How it works](operator-guide.md#how-it-works)). To have
+   the window's Emergency control reboot instead of power off, set this in
+   `config/nails.toml`:
 
    ```toml
-   nixos_flake = "/mnt/data/nixos#my-host"
+   window.emergency = "reboot"
    ```
 
    [configuration.md](configuration.md) lists every key.
