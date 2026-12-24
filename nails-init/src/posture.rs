@@ -221,8 +221,7 @@ pub fn write(run: &Path) -> Result<(), Why> {
         }
         std::fs::create_dir_all(run.join("udev/rules.d"))?;
         std::fs::write(run.join(REFENCE_RULE.0), REFENCE_RULE.1)?;
-        std::fs::write(run.join(REFENCE_UNIT.0), REFENCE_UNIT.1)?;
-        Ok(())
+        std::fs::write(run.join(REFENCE_UNIT.0), REFENCE_UNIT.1)
     };
     write().map_err(|_| Why::Posture)
 }

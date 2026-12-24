@@ -571,9 +571,8 @@ impl Fake {
 #[test]
 fn a_system_without_nix_is_refused_before_anything_is_written() {
     let f = fake("end\\n", true);
-    let empty = tempfile::tempdir().unwrap();
     let mut sys = f.system();
-    sys.path = Some(empty.path().as_os_str().to_owned());
+    sys.nix = None;
     let refused = f.run_on(&sys).unwrap_err();
     assert_eq!(refused.id, "init-source");
     assert!(refused.text.contains("`init --clone`"), "{}", refused.text);
