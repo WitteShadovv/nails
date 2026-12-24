@@ -137,15 +137,16 @@ Everything in the Debian table applies here too. Ubuntu adds:
 |---|---|---|
 | The journal kept on disk, Fedora's default | `decoy-persistence`, `log-journal` | Set `Storage=volatile` in `/etc/systemd/journald.conf.d/50-volatile.conf`. Then restart and delete `/var/log/journal`. |
 | auditd, Fedora's default. Its unit refuses a plain `systemctl stop`. | `decoy-persistence`, `log-audit` | Run `sudo systemctl disable auditd.service`, `sudo systemctl mask auditd.service` and `sudo auditctl --signal stop`. Then restart and delete `/var/log/audit`. |
-| psacct, where installed and enabled | `log-accounting` | Run `sudo systemctl mask --now psacct.service`. Delete the files in `/var/account` and restart. |
+| rsyslog, on by default in Workstation | `decoy-persistence`, `log-syslog` | Run `sudo systemctl mask --now syslog.socket rsyslog.service`, then restart. |
+| psacct, where enabled | `log-accounting` | Run `sudo systemctl mask --now psacct.service`. Delete the files in `/var/account` and restart. |
 | kdump armed | `decoy-persistence`, `crash-kernel` | `sudo systemctl disable --now kdump`, then restart. |
-| tuned started with its log file (`tuned -l`, as Fedora's unit starts it) | `decoy-persistence` | Add a drop-in that starts it without `-l`. See [tuned, firewalld and ABRT](decoy-requirements.md#tuned-firewalld-and-abrt). |
-| abrt runs | `crash-reporter` | `activate` stops it and refuses only when it does not stop. `sudo systemctl disable --now abrtd.service` keeps it off. |
+| tuned and tuned-ppd, on by default in Workstation, started with a log file (`-l`) | `decoy-persistence` | Add a drop-in for each that starts it without `-l`. See [tuned, firewalld and ABRT](decoy-requirements.md#tuned-firewalld-and-abrt). |
+| abrt runs, as by default in Workstation | `crash-reporter` | `activate` stops it and refuses only when it does not stop. `sudo systemctl disable --now abrtd.service` keeps it off. |
 | fapolicyd runs or starts at boot | `fapolicyd` | Turn it off for good and restart. Unlock the volume only after that. |
-| plocate, where installed | `locate-database` | `sudo dnf remove plocate`, or mask its timer and service. |
+| plocate, installed by default in Workstation | `locate-database` | `sudo dnf remove plocate`, or mask its timer and service. |
 | sssd, enabled by default through `sssd-kcm.socket` | `decoy-persistence` warns | `sudo systemctl disable --now sssd.service sssd-kcm.socket`, unless you log in through a domain. |
 | systemd-coredump keeps core dumps | `decoy-persistence` warns | Set `Storage=none` and `ProcessSizeMax=0` in `/etc/systemd/coredump.conf.d/50-discard.conf`. |
-| firewalld logging to a file | `decoy-persistence` warns | Set `FIREWALLD_ARGS=--log-target=syslog` in `/etc/sysconfig/firewalld`. |
+| firewalld logging to a file, Fedora's default | `decoy-persistence` warns | Set `FIREWALLD_ARGS=--log-target=syslog` in `/etc/sysconfig/firewalld`. |
 | A SELinux configuration the clone cannot read for certain | `selinux` | Keep `/etc/selinux/config` as Fedora writes it. That is `SELINUX=enforcing` or `permissive` with a known policy and each key once. |
 | Silverblue, Kinoite, CoreOS or a bootc image | `clone-image-based` | There is no fix. Use an edition installed from packages. |
 | An rpm transaction runs, or an offline update is pending | `clone-busy` | Let the transaction finish. Let a pending offline update run at a boot first. |
@@ -333,7 +334,7 @@ check the advice.
 | `kernel-lockdown` | The running kernel's lockdown mode is unknown, or stands in the way. | Read the text. |
 | `kernel-lockdown-lsm` | The copy's kernel would not start the lockdown module. `init --clone` says so before it copies when it can. | Before the copy, install and start a kernel that starts the module. In a finished copy, if the volume's system holds another kernel, name it with `check --kernel <release>` and then `activate --kernel <release>`. Otherwise install one there. |
 | `kernel-modules` | The volume's system has no modules for the kernel to boot. | Install that kernel in the volume's system. Under lockdown you can also start the decoy on a kernel the copy has. |
-| `kernel-none` | No kernel with an image and a module index is on the volume. | If the volume holds no system yet, run `init`. Otherwise install a kernel with its modules in the volume's system. Emptying a volume erases its files. |
+| `kernel-none` | No kernel with an image and a module index is on the volume. | If the volume holds no system yet, run `init --clone`, or `init` on NixOS. Otherwise install a kernel with its modules in the volume's system. Emptying a volume erases its files. |
 | `kernel-pci-stub` | The kernel builds an NVIDIA driver in and `pci-stub` as a module. | If the volume's system holds another kernel, name it with `check --kernel <release>` and then `activate --kernel <release>`. Otherwise install one that builds `pci-stub` in. |
 | `kernel-release` | The release `--kernel` names is not there, or cannot boot in lockdown. | Name one that is there. In lockdown only the running release can boot. |
 | `kernel-storage` | The kernel builds the NVMe or VMD driver in. | If the volume's system holds another kernel, name it with `check --kernel <release>` and then `activate --kernel <release>`. Otherwise install the distribution's generic kernel, which has them as modules. |

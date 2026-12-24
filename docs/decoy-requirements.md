@@ -179,7 +179,8 @@ No test shows each refusal on a stock install.
 ### Fedora
 
 This covers Fedora 44 and 45. Fedora keeps its journal on disk and runs auditd
-by default. Both have to go. Its zram swap is fine. Image-based editions
+by default. Both have to go. A default Workstation install also has rsyslog, plocate,
+tuned, tuned-ppd, firewalld and ABRT. Its zram swap is fine. Image-based editions
 (Silverblue, Kinoite, CoreOS, bootc images) cannot be cloned.
 
 SELinux stays enforcing, and the clone labels the copy with its own policy. In
