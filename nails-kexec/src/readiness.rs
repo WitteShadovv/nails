@@ -481,17 +481,12 @@ fn system_remedy(id: &str) -> Option<Text> {
 /// kernel's taint flags `tainted`: pstore's dump size 0 and the firmware's
 /// store off, where they exist. The rest is judged as read.
 pub fn as_muted(store: crash_store::Facts, tainted: String) -> crashlog::Facts {
-    crashlog::Facts {
+    let store = crash_store::Facts {
         kmsg_bytes: store.backend.as_ref().map(|_| "0".to_string()),
-        backend: store.backend,
-        console_size: store.console_size,
         efi_disable: store.efi_disable.map(|_| "Y".to_string()),
-        erst_open: store.erst_open,
-        ipmi_panic_op: store.ipmi_panic_op,
-        mtdoops_dev: store.mtdoops_dev,
-        hyperv: store.hyperv,
-        tainted,
-    }
+        ..store
+    };
+    crashlog::Facts { store, tainted }
 }
 
 /// The crash stores and reporters, read and not changed.

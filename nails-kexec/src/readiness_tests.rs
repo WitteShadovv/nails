@@ -238,12 +238,12 @@ fn the_crash_stores_are_judged_as_the_mute_leaves_them() {
         hyperv: false,
     };
     let muted = as_muted(store(Some("efi_pstore"), Some("N")), "0\n".into());
-    assert_eq!(muted.kmsg_bytes.as_deref(), Some("0"));
-    assert_eq!(muted.efi_disable.as_deref(), Some("Y"));
+    assert_eq!(muted.store.kmsg_bytes.as_deref(), Some("0"));
+    assert_eq!(muted.store.efi_disable.as_deref(), Some("Y"));
     assert_eq!(muted.tainted, "0\n");
     assert_eq!(crashlog::judge(&muted), Ok(None));
     let none = as_muted(store(None, None), "0".into());
-    assert_eq!((none.kmsg_bytes, none.efi_disable), (None, None));
+    assert_eq!((none.store.kmsg_bytes, none.store.efi_disable), (None, None));
     let ramoops = as_muted(store(Some("ramoops"), None), "0".into());
     assert_eq!(crashlog::judge(&ramoops).map_err(|r| r.id), Err("crash-collector"));
     let oops = as_muted(store(None, None), "128".into());
