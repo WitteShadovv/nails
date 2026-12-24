@@ -5,7 +5,7 @@
 
 use super::*;
 use std::io::Read;
-use std::os::unix::fs::MetadataExt;
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
 
 fn random(len: usize) -> Vec<u8> {
     let mut bytes = vec![0u8; len];
@@ -724,4 +724,40 @@ fn a_table_of_mappings_that_cannot_be_read_is_not_checked() {
             report.not_checked
         );
     }
+}
+
+#[test]
+fn a_file_that_cannot_be_looked_at_is_not_checked() {
+    // Of the histories in alice's home nothing can be told, where the report
+    // named none of them. bob's home is a file, so there is none below it.
+    let root = clean_root();
+    let passwd = b"alice:x:1000:100::/home/alice:/bin/bash\n\
+                   bob:x:1001:100::/home/bob:/bin/bash\n";
+    write(root.path(), "/etc/passwd", passwd);
+    write(root.path(), "/home/bob", b"");
+    let alice = root.path().join("home/alice");
+    let mode = |mode| std::fs::set_permissions(&alice, std::fs::Permissions::from_mode(mode));
+    mode(0o000).unwrap();
+    let searched = std::fs::metadata(alice.join("notes.txt")).is_ok();
+    let report = examine(root.path(), &ExaminerOptions::default());
+    mode(0o700).unwrap();
+    if searched {
+        // root searches any folder.
+        return;
+    }
+    let area = "/home/alice/.bash_history, read for history naming a container or unlock (it \
+                could not be looked at: Permission denied (os error 13))";
+    assert!(
+        report.not_checked.iter().any(|line| line == area),
+        "{:#?}",
+        report.not_checked
+    );
+    assert!(
+        !report
+            .not_checked
+            .iter()
+            .any(|line| line.starts_with("/home/bob")),
+        "{:#?}",
+        report.not_checked
+    );
 }

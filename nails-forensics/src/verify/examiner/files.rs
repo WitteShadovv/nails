@@ -13,7 +13,7 @@ use nails_base::hidden_root::separation::{CRYPTTABS, TABLES, table_lines};
 use nails_sys::nomount;
 use rustix::fs::FileType;
 use std::fs::File;
-use std::io::Read;
+use std::io::{ErrorKind, Read};
 use std::os::unix::fs::FileExt;
 use std::path::{Path, PathBuf};
 
@@ -68,9 +68,15 @@ fn read_decoy(
     if place == root.join("dev/null") {
         return None;
     }
-    if let Some(entry) = in_root_entry(root, rel)
-        && let Ok(Some(kind)) = nomount::file_type(&entry, false)
+    let found = in_root_entry(root, rel).map(|entry| nomount::file_type(&entry, false));
+    // Below a folder this user may not search, say. Below a file nothing is.
+    if let Some(Err(error)) = &found
+        && error.kind() != ErrorKind::NotADirectory
     {
+        let why = format!("it could not be looked at: {error}");
+        not_checked.push(format!("{rel}, read for {purpose} ({why})"));
+    }
+    if let Some(Ok(Some(kind))) = found {
         let why = if kind == FileType::Symlink {
             let target = place.strip_prefix(root).unwrap_or(&place);
             format!(
