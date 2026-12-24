@@ -114,6 +114,8 @@ fn a_backslash_in_the_type_or_the_options_is_not_plain() {
     // libmount reads `bin\144` as `bind`, which NAILS's parser does not
     // decode; any backslash there counts, whatever the type.
     for (line, unplain) in [
+        // Read as `tmpfs`, and by glibc as written: still not plain.
+        ("x /mnt tmpf\\163 defaults 0 0", Unplain::TypeBackslash),
         ("/srv/x /mnt none bin\\144 0 0", Unplain::OptionsBackslash),
         ("/srv/x /mnt none \\162bind 0 0", Unplain::OptionsBackslash),
         ("/srv/x /mnt tmpfs bin\\144 0 0", Unplain::OptionsBackslash),

@@ -23,6 +23,9 @@ pub struct FstabEntry {
     pub vfstype: String,
     /// The mount options.
     pub options: Vec<String>,
+    /// Whether decoding the options changed them: systemd up to 258, which
+    /// reads the file with glibc, may read other options than these.
+    pub escaped_options: bool,
 }
 
 /// Whether `vfstype` is the type of a RAM or kernel filesystem.
@@ -267,10 +270,62 @@ impl FstabEntry {
     }
 }
 
-/// Decode fstab's octal escapes (`\040` for a space) in a field read as
-/// text: a byte that is not valid UTF-8 stays written as its escape.
+/// Decode fstab's octal escapes (`\040` for a space) in the first field: a
+/// byte that is not valid UTF-8 stays written as its escape.
 fn unescape(field: &str) -> String {
     crate::filesystem::mountinfo::unescape_octal(field)
+}
+
+/// The bytes whose escapes the options keep as written: a space, a tab, a
+/// newline, a comma and a backslash, which shape the option list. Each keeps
+/// its backslash, by which every reader of an option knows one it cannot read
+/// (systemd keeps `\054` or splits at it, by its version).
+const KEPT_IN_OPTIONS: &[u8] = b" \t\n,\\";
+
+/// The type or the options field as `libmount` reads it (`unmangle()`,
+/// util-linux `lib/mangle.c`), which systemd's fstab generator does from 259
+/// on: each backslash with three octal digits is that byte, its low eight
+/// bits, and the string ends at a NUL one gives. Any other backslash stays,
+/// and so does an escape of one of `written`, as the line writes it. A byte
+/// that is not valid UTF-8 stays written as its escape.
+///
+/// glibc's `getmntent()`, which systemd up to 258 reads the file with,
+/// decodes less (`decode_name()`, `misc/mntent_r.c`): only `\040`, `\011`,
+/// `\012`, `\134` and `\\`. So a line with an escape in these fields is not
+/// plain ([`unplain`](crate::hidden_root::separation::unplain)).
+fn unmangle(field: &str, written: &[u8]) -> String {
+    let mut out = Vec::with_capacity(field.len());
+    let mut rest = field.as_bytes();
+    while let Some((&first, after)) = rest.split_first() {
+        match rest {
+            [
+                b'\\',
+                a @ b'0'..=b'7',
+                b @ b'0'..=b'7',
+                c @ b'0'..=b'7',
+                tail @ ..,
+            ] => {
+                // `u8` arithmetic drops the bits above the eighth.
+                let byte = (a - b'0')
+                    .wrapping_mul(64)
+                    .wrapping_add((b - b'0') * 8 + (c - b'0'));
+                if written.contains(&byte) {
+                    out.extend_from_slice(&rest[..4]);
+                } else {
+                    out.push(byte);
+                }
+                rest = tail;
+            }
+            _ => {
+                out.push(first);
+                rest = after;
+            }
+        }
+    }
+    if let Some(nul) = out.iter().position(|byte| *byte == 0) {
+        out.truncate(nul);
+    }
+    crate::filesystem::mountinfo::escaped_text(&out)
 }
 
 /// Parse fstab text. Comments, blank lines and short lines are skipped.
@@ -283,7 +338,8 @@ pub fn parse_fstab(text: &str) -> Vec<FstabEntry> {
 
 /// [`parse_fstab`], each entry with the line it is read from as that line is
 /// written, without the spaces and tabs around it: its fields still hold
-/// their escapes. The lines are read as `libmount` reads them ([`lines`]).
+/// their escapes, which the entry's are decoded from, as `libmount` decodes
+/// every field, but for those the options keep (`KEPT_IN_OPTIONS`). The lines are read as `libmount` reads them ([`lines`]).
 pub fn parse_fstab_lines(text: &str) -> Vec<(FstabEntry, &str)> {
     lines(text)
         .filter(|l| !l.is_empty() && !l.starts_with('#'))
@@ -292,18 +348,17 @@ pub fn parse_fstab_lines(text: &str) -> Vec<(FstabEntry, &str)> {
             let spec = unescape(fields.next()?);
             // The mount point is a path: its escapes are undone byte for byte.
             let file = crate::filesystem::mountinfo::unescape_octal_path(fields.next()?);
-            let vfstype = fields.next().unwrap_or("auto").to_string();
-            let options = fields
-                .next()
-                .unwrap_or("defaults")
-                .split(',')
-                .map(str::to_string)
-                .collect();
+            let vfstype = unmangle(fields.next().unwrap_or("auto"), &[]);
+            let written = fields.next().unwrap_or("defaults");
+            let decoded = unmangle(written, KEPT_IN_OPTIONS);
+            let escaped_options = decoded != written;
+            let options = decoded.split(',').map(str::to_string).collect();
             let entry = FstabEntry {
                 spec,
                 file,
                 vfstype,
                 options,
+                escaped_options,
             };
             Some((entry, line))
         })
