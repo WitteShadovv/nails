@@ -126,6 +126,8 @@ echo "dhcp-client=$({{ cat "/run/systemd/netif/leases/$index"
   sed -n 's/.*"ClientId[a-z]*": *\(\[[^]]*\]\).*/\1/p; s/^CLIENTID=//p
     s/.*DHCPv4 Client ID: *//p' | head -n 1)"
 """
+#: Settings of networkd's unit for one restart.
+FORGET = "/run/systemd/system/systemd-networkd.service.d"
 #: The keys of ``IDENTITY``.
 IDENTITY_KEYS = (
     "hostname",
@@ -515,9 +517,13 @@ def session(
             f"ip link set dev $nic address {DECOY_MAC} && ip link set dev $nic up",
             # networkd starts anew, as at the decoy's next boot, so the
             # network sees its whole exchange from this address.
-            "systemctl stop systemd-networkd.socket systemd-networkd.service; "
-            "rm -rf /run/systemd/netif/leases /run/systemd/netif/links; "
-            "systemctl start systemd-networkd.service",
+            # It forgets its leases within one restart: a stop, a removal and
+            # a start leave gaps in which its sockets wake it again.
+            f"mkdir -p {FORGET} && printf '[Service]\\nExecStartPre=+%s -rf %s %s\\n' "
+            "/run/current-system/sw/bin/rm /run/systemd/netif/leases "
+            f"/run/systemd/netif/links > {FORGET}/forget.conf && "
+            "systemctl daemon-reload && systemctl restart systemd-networkd.service && "
+            f"rm -r {FORGET} && systemctl daemon-reload",
             "sync",
         )
         failures += references(machine, init)
