@@ -49,7 +49,7 @@ this way.
 
 No. NAILS is alpha software, its automated tests run in virtual machines, and the
 threat model lists [open findings](threat-model.md#open-findings) and
-[what has not been validated](threat-model.md#what-has-not-been-validated).
+[where the evidence ends](threat-model.md#where-the-evidence-ends).
 Commands and files can still change. Try it on a computer you can lose.
 
 ## Is NAILS for me?
@@ -186,7 +186,7 @@ with their cloud images, which have no desktop, but for one Fedora KDE Plasma te
 
 There is no published record of runs on real computers. The automated tests run
 in virtual machines. See
-[what has not been validated](threat-model.md#what-has-not-been-validated).
+[where the evidence ends](threat-model.md#where-the-evidence-ends).
 
 ## How does its approach differ from Tails, Qubes OS, Whonix and VeraCrypt?
 

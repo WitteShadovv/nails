@@ -89,4 +89,4 @@ Take a snapshot before you start.
 It shows how a session works, not that NAILS is safe on your computer. The host
 sees everything the VM does, so a VM is not a place for real hidden work.
 Graphics, Wi-Fi, lids and firmware behave differently on real hardware
-([what has not been validated](threat-model.md#what-has-not-been-validated)).
+([where the evidence ends](threat-model.md#where-the-evidence-ends)).

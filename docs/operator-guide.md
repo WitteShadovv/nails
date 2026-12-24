@@ -386,7 +386,7 @@ discards on a volume that holds hidden data
 
 - NAILS is alpha software, and its automated tests run in virtual machines. Try the
   whole routine on your own computer with nothing at stake first
-  ([what has not been validated](threat-model.md#what-has-not-been-validated)).
+  ([where the evidence ends](threat-model.md#where-the-evidence-ends)).
 - There is no built-in rehearsal that searches the decoy's raw disk after a
   session.
 - The [residue catalog](residue-catalog.md) lists what NAILS cannot keep off

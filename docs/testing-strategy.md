@@ -96,7 +96,7 @@ a write it cannot explain fails and is never retried. Every end of a session has
 be a power-off that QEMU reports. No unit test runs a real power action.
 
 What the cells do not do is in the threat model under
-[What has not been validated](threat-model.md#what-has-not-been-validated). How CI picks
+[Where the evidence ends](threat-model.md#where-the-evidence-ends). How CI picks
 them is in [ci.md](ci.md#the-vm-cells-of-the-entry-e2eyml-distro-e2eyml-kexecyml).
 
 ### (d) Contract tests: one body, mock and real

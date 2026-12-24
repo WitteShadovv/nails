@@ -29,7 +29,7 @@ drafts the GitHub release. Publishing the draft is the only manual step after th
    `scripts/render-terminal-svg.py --all docs/assets/screenshots`, and commit both files. The
    README has no recording of a session yet ([docs/media/README.md](docs/media/README.md)).
    Go through [Open findings](docs/threat-model.md#open-findings) and
-   [What has not been validated](docs/threat-model.md#what-has-not-been-validated) too: each entry
+   [Where the evidence ends](docs/threat-model.md#where-the-evidence-ends) too: each entry
    is still true, or goes.
 3. **Write the changelog.** In `CHANGELOG.md`, rename `## [Unreleased]` to
    `## [X.Y.Z] - YYYY-MM-DD` and open a new, empty `## [Unreleased]` above it. That section

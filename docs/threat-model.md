@@ -10,7 +10,7 @@ prevents something has a row in [docs/claims.toml](claims.toml). The row names
 the test, VM cell or CI job that proves it, or says that nothing proves it yet
 or that it states a limit. Everything known to be broken or unproven is under
 [Open findings](#open-findings) and
-[What has not been validated](#what-has-not-been-validated).
+[Where the evidence ends](#where-the-evidence-ends).
 
 **Contents:** [How a session runs](#how-a-session-runs) ·
 [Adversary](#adversary) · [Assumptions](#assumptions) ·
@@ -329,7 +329,7 @@ means that a fix is a pull request, not that it is in the code.
 |---|---|---|
 | Low | On x86 the entry disarms a wake alarm the decoy had set (found by reading the code). | open |
 
-## What has not been validated
+## Where the evidence ends
 
 - **Real hardware.** The automated tests run in virtual machines, and there is
   no published record of runs on real computers. What this page says about
