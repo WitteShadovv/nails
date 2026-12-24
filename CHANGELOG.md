@@ -132,6 +132,9 @@ installs have to be changed first: see the [install guide](docs/kexec-install.md
 ### Changed
 
 - The `--json` output of `verify` and `config` has `schema_version` 2.
+- Twelve keys of `nails.toml` that only the soft-reboot sessions read are retired: a file that has
+  one still loads, with a warning that prints the `config unset` line to clean it
+  ([docs/configuration.md](docs/configuration.md#keys-nothing-reads-any-more)).
 - A "no" at a prompt and Ctrl+C exit with 130; `nails --help` lists every exit code.
 
 ### Fixed
@@ -197,6 +200,9 @@ installs have to be changed first: see the [install guide](docs/kexec-install.md
   **Until you run a build with this fix**, end Debian 13 and Ubuntu 24.04 sessions with
   `nails deactivate --poweroff` (or `nails emergency --poweroff`): a power-off has no way back, so
   none of these records are written.
+  Correction, 2026-12-24: on Debian 13 this release still records the soft-reboot. wtmpdb 0.73.0,
+  kept from the system bus, names the boot row `soft-reboot` once the decoy has been up for five
+  minutes, and before that it dates a `reboot` row to the decoy's cold boot.
 - The hidden session masks a decoy swap or mount under the unit name systemd gives it also when its
   `/etc/fstab` entry names the device by a tag whose value holds a character udev encodes in its
   link or is in single quotes (`LABEL=swap\040space`), or has a path with a `.` component or `..`
