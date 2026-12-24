@@ -8,7 +8,7 @@
 use crate::checks::{self, Facts};
 pub use crate::checks::{CLOCK_SLACK, clock_unread, formed};
 use crate::finish::{self, Ended, Machine};
-use crate::words::{self, SYSCTL_DIRS, SYSTEM_CONF_DIRS};
+use crate::words::{self, MODPROBE_DIRS, SYSCTL_DIRS, SYSTEM_CONF_DIRS};
 use crate::{
     Cancel, Refusal, firmware, guard, header, iommu, journal, network, offer, platform, pre_entry,
     report, settings, volume,
@@ -23,6 +23,7 @@ use nails_fence::conf::{self, Conf};
 use nails_fence::providers::{self, Provider};
 use nails_fence::sys::{self, Secret};
 use nails_fence::sysfs::Sysfs;
+use nails_sys::decoy;
 use nails_sys::tools::{self, Outcome};
 use rustix::fd::AsFd;
 use std::fs::File;
@@ -232,9 +233,17 @@ pub fn securityfs_at(path: &Path) -> bool {
     matches!(rustix::fs::statfs(path), Ok(fs) if magic(fs.f_type))
 }
 
-/// A file's text, `None` when it does not exist.
+/// Every read and lookup of this system's files from here until the guard
+/// goes changes no access time ([`decoy::quiet`]). The guard holds every
+/// mount, the volume's too: it must go before the close.
+pub(crate) fn quiet() -> Result<decoy::Quiet, Refusal> {
+    decoy::quiet().map_err(|e| Refusal::new("unreadable", e.to_string()))
+}
+
+/// A file's text, `None` when it does not exist, read without changing an
+/// access time ([`decoy`]).
 pub(crate) fn read_opt(path: &str) -> Result<Option<String>, Refusal> {
-    match std::fs::read_to_string(path) {
+    match decoy::read_text(Path::new(path)) {
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
         Err(e) => Err(Refusal::new("unreadable", format!("cannot read {path}: {e}"))),
         Ok(text) => Ok(Some(text)),
@@ -252,7 +261,7 @@ pub(crate) fn unreadable(what: &str) -> impl Fn(io::Error) -> Refusal + '_ {
 
 /// The target of the link `path`, as text.
 fn read_link(path: &str) -> Result<String, Refusal> {
-    let link = std::fs::read_link(path).map_err(unreadable(path))?;
+    let link = decoy::read_link(Path::new(path)).map_err(unreadable(path))?;
     Ok(link.to_string_lossy().into_owned())
 }
 
@@ -758,8 +767,9 @@ pub fn update_waiting(root: rustix::fd::BorrowedFd<'_>) -> Result<bool, Refusal>
 pub const UPDATE_NOTE: &str = "An update is waiting. It installs during this start, then the computer turns off. Start again after that.";
 
 /// List what the next start does not carry, and ask the operator.
-fn confirm(decoy: &str, modules: &[String], update: bool) -> Result<(), Refusal> {
-    let dropped = words::dropped(decoy, modules).map_err(unreadable("the modprobe settings"))?;
+fn confirm(decoy: &str, modules: &[String], dirs: &[&str], update: bool) -> Result<(), Refusal> {
+    let dropped =
+        words::dropped(decoy, modules, dirs).map_err(unreadable("the modprobe settings"))?;
     if !dropped.is_empty() {
         say("The next start does not carry these start settings of this system:");
         dropped.iter().for_each(|setting| say(&format!("  {setting}")));
@@ -918,6 +928,7 @@ fn enter(origin: &Path, wanted: Option<&str>) -> Result<Ended, Refusal> {
     std::env::set_current_dir("/").map_err(unreadable("/"))?;
     memfd::harden()
         .map_err(|e| Refusal::new("memory", format!("cannot lock this program's memory: {e}")))?;
+    let quiet = quiet()?;
     let volume = volume::of_program(origin)?;
     let init = volume::init_beside(origin)?;
     initrd::check_init(&init)?;
@@ -999,7 +1010,7 @@ fn enter(origin: &Path, wanted: Option<&str>) -> Result<Ended, Refusal> {
     // options are dropped like every other module's.
     let listed: Vec<String> = found.rtc.iter().chain(&found.modules).cloned().collect();
     let update = update_waiting(root.as_fd())?;
-    confirm(&decoy, &listed, update)?;
+    confirm(&decoy, &listed, &MODPROBE_DIRS, update)?;
     cancel.checkpoint()?;
     // The operator may have taken a while to answer: ask logind again while
     // the volume is still open.
@@ -1016,6 +1027,8 @@ fn enter(origin: &Path, wanted: Option<&str>) -> Result<Ended, Refusal> {
     // completes with its arrival. A volume mounted read-only refuses here.
     write_attempt(root.as_fd(), &key)?;
     drop(root);
+    // The copy of the mounts holds the volume's too.
+    drop(quiet);
     close::close(&ctl, &volume.root, &names)?;
     let handed = (|| -> Result<(), Refusal> {
         let first = close::read_first(&node, stack.range.start)

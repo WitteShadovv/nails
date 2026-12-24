@@ -51,11 +51,11 @@
 
 use crate::Refusal;
 use nails_fence::sysfs::DevNum;
+use nails_sys::decoy;
 use nails_sys::mountinfo::{self, MountEntry};
 use nails_sys::noatime::with_noatime;
 use nails_sys::tools::{self, TOOL_BUDGET};
 use rustix::fs::{Mode, OFlags, ResolveFlags};
-use rustix::io::Errno;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::ffi::OsStr;
 use std::io::{self, Read};
@@ -696,9 +696,9 @@ fn names(
 
 /// The files in `dir` ([`SMARTD_DIR`]) whose names `keep` selects.
 fn smartd_files(dir: &Path, keep: impl Fn(&[u8]) -> bool) -> Result<Vec<String>, Refusal> {
-    let root = match rustix::fs::open(dir, OFlags::PATH | OFlags::CLOEXEC, Mode::empty()) {
-        Err(Errno::NOENT) => return Ok(Vec::new()),
-        root => root.map_err(io::Error::from).map_err(unreadable(dir.display()))?,
+    let root = match decoy::open(dir, OFlags::PATH) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        root => root.map_err(unreadable(dir.display()))?,
     };
     let found = names(&root, Path::new("."), keep).map_err(unreadable(dir.display()))?;
     Ok(found.into_iter().map(|n| n.to_string_lossy().into_owned()).collect())
@@ -742,10 +742,11 @@ fn unlooked(home: &Path) -> impl Fn(io::Error) -> Refusal + '_ {
 /// The keyring files with a saved passphrase in the home `home`.
 fn saved_in(home: &Path) -> Result<Vec<PathBuf>, Refusal> {
     let refuse = unlooked(home);
-    let flags = OFlags::PATH | OFlags::NOFOLLOW | OFlags::CLOEXEC;
-    let fd = match rustix::fs::open(home, flags, Mode::empty()) {
-        Err(Errno::NOENT | Errno::NOTDIR) => return Ok(Vec::new()),
-        fd => fd.map_err(io::Error::from).map_err(&refuse)?,
+    let fd = match decoy::open(home, OFlags::PATH | OFlags::NOFOLLOW) {
+        Err(e) if matches!(e.raw_os_error(), Some(libc::ENOENT | libc::ENOTDIR)) => {
+            return Ok(Vec::new());
+        }
+        fd => fd.map_err(&refuse)?,
     };
     let kind = rustix::fs::fstat(&fd).map_err(io::Error::from).map_err(&refuse)?;
     match rustix::fs::FileType::from_raw_mode(kind.st_mode) {
@@ -869,7 +870,7 @@ pub fn marks(target: Target) -> Result<Vec<Refusal>, Refusal> {
 /// Every refusal of this module for the volume `target`, read under
 /// `places`.
 pub fn check_at(places: &Places, target: Target) -> Result<Vec<Refusal>, Refusal> {
-    let read = |path: &Path| std::fs::read_to_string(path).map_err(unreadable(path.display()));
+    let read = |path: &Path| decoy::read_text(path).map_err(unreadable(path.display()));
     let net = places.proc.join("self/net");
     let inputs = inputs(&read(&net.join("unix"))?, &read(&net.join("netlink"))?);
     let processes = processes(&places.proc, &inputs)?;

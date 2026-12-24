@@ -25,7 +25,7 @@ pub mod whole_root;
 
 // The leaf modules moved to nails-sys, which the kexec entry reads without
 // this crate. Their old paths stay, so no caller of this crate changes.
-pub use nails_sys::{cgroup, crash_store, mountinfo, noatime, nomount, proc, shells};
+pub use nails_sys::{cgroup, crash_store, decoy, mountinfo, noatime, nomount, proc, shells};
 
 // Writing or copying a program a test then runs, shared with the test code of
 // the crates above. Test-only; never in a shipped binary.

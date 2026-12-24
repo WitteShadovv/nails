@@ -40,6 +40,15 @@ of this changelog for that version becomes the release notes word for word, and
 
 ### Security
 
+- `nails-kexec check` and `activate` change no access time on the decoy. They read systemd's,
+  sysctl's and modprobe's settings files, `/etc/default/kexec` and `/etc/passwd` with a plain open, so
+  on a decoy mounted `relatime` each of those not read for a day took the minute of the check or of
+  the entry, and so did every link on the way to a file. Every read now goes through a copy of the
+  mounts that keeps no access time. A settings file that holds a byte that is no UTF-8, or a link
+  that leads nowhere, no longer refuses the entry.
+- The check of a NixOS decoy's `/etc/nixos` enters no directory of the Nix store through a link: a
+  `result` link led it through a whole system. It names such a link, and refuses a tree deeper than
+  32 directories.
 - `nails-kexec activate` and the soft-reboot entry refuse a machine whose firmware has an ACPI ERST
   table unless the decoy booted with `erst_disable`, whatever pstore's backend reads: the kernel
   writes the record of a fatal machine check into ERST past pstore. On such a machine add

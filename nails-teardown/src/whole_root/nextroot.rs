@@ -443,12 +443,7 @@ fn retry_lookup<T>(mut open: impl FnMut() -> rustix::io::Result<T>) -> rustix::i
 
 /// [`open_in_root`] with the open flags `flags`.
 fn open_in_root_with(root: &Path, path: &Path, flags: OFlags) -> io::Result<OwnedFd> {
-    let dir = rustix::fs::open(
-        root,
-        OFlags::PATH | OFlags::DIRECTORY | OFlags::CLOEXEC,
-        Mode::empty(),
-    )
-    .map_err(to_io)?;
+    let dir = open_mount_root(root)?;
     open_at(&dir, path, flags, ResolveFlags::IN_ROOT)
 }
 
@@ -489,14 +484,12 @@ fn open_at_raw(
 }
 
 /// Open (`O_PATH`) the directory at `path`: the root of the mount a lookup of
-/// a mount point ends on.
+/// a mount point ends on. While the kexec entry keeps a quiet copy of the
+/// mounts ([`nails_sys::decoy::quiet`]), the directory in that copy.
 pub fn open_mount_root(path: &Path) -> io::Result<OwnedFd> {
-    rustix::fs::open(
-        path,
-        OFlags::PATH | OFlags::DIRECTORY | OFlags::CLOEXEC,
-        Mode::empty(),
-    )
-    .map_err(to_io)
+    let flags = OFlags::PATH | OFlags::DIRECTORY | OFlags::CLOEXEC;
+    nails_sys::decoy::open_kept(path, flags)
+        .unwrap_or_else(|| rustix::fs::open(path, flags, Mode::empty()).map_err(to_io))
 }
 
 /// The directory at `path` as if `root` were `/`, for the `*at` calls that
@@ -520,12 +513,7 @@ pub fn open_dir_in_root(root: &Path, path: &Path) -> io::Result<OwnedFd> {
 /// without the flag. As for [`read_in_root`], the lookup can still update
 /// the access time of a symlink it follows.
 pub fn list_in_root(root: &Path, path: &Path) -> io::Result<Vec<OsString>> {
-    let dir = rustix::fs::open(
-        root,
-        OFlags::PATH | OFlags::DIRECTORY | OFlags::CLOEXEC,
-        Mode::empty(),
-    )
-    .map_err(to_io)?;
+    let dir = open_mount_root(root)?;
     let fd = with_noatime(|noatime| {
         open_at_raw(
             &dir,
@@ -734,12 +722,7 @@ pub fn resolve_in_root(root: &Path, path: &Path) -> Option<PathBuf> {
 /// NixOS the decoy's `/etc/fstab` and `/etc/static` are links on its root,
 /// and the lookup that follows them can still update their access times.
 pub fn read_in_root(root: &Path, path: &Path) -> io::Result<Vec<u8>> {
-    let dir = rustix::fs::open(
-        root,
-        OFlags::PATH | OFlags::DIRECTORY | OFlags::CLOEXEC,
-        Mode::empty(),
-    )
-    .map_err(to_io)?;
+    let dir = open_mount_root(root)?;
     let relative = path.strip_prefix("/").unwrap_or(path);
     let fd = with_noatime(|noatime| {
         retry_lookup(|| {
