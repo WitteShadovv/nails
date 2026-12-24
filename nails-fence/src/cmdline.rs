@@ -18,7 +18,8 @@
 //! (Intel's by its word; AMD's is on unless told otherwise), with no
 //! passthrough default domain (on AMD a PASID-capable device, a Radeon
 //! iGPU for one, still gets one without `amd_iommu=force_isolation`, which
-//! these words do not hold) and with every unmapping flushed from the IOMMU at
+//! these words do not hold, and from Linux 7.4 on AMD graphics get one
+//! whatever the words are) and with every unmapping flushed from the IOMMU at
 //! once, so that a device still writing through a buffer of the decoy's,
 //! or one freed since, faults instead of writing the session's memory; a
 //! machine without an IOMMU has no such guard. And it keeps from loading the NVIDIA

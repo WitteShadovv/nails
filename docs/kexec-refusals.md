@@ -37,7 +37,7 @@ restart the computer, and only then unlock (`log-journal`, `log-syslog`,
 
 | Found | Identifier | What to do |
 |---|---|---|
-| The IOMMU is off, or on in passthrough | `iommu-off` | Turn on VT-d or the AMD IOMMU in the firmware; add `intel_iommu=on` (AMD: `amd_iommu=force_isolation`) to the kernel command line; no `iommu=pt` or `iommu.passthrough=1`. |
+| The IOMMU is off, or on in passthrough | `iommu-off` | Turn on VT-d or the AMD IOMMU in the firmware; add `intel_iommu=on` (AMD: `amd_iommu=force_isolation`) to the kernel command line; no `iommu=pt` or `iommu.passthrough=1`. With AMD graphics on Linux 7.4 or newer the word does not help: start a kernel older than 7.4 ([why](kexec-preview.md#how-the-entry-ends)). |
 | The firmware has an ACPI ERST table and the kernel was not started with `erst_disable` | `crash-collector` | Add `erst_disable` to the kernel command line and restart ([how, by distribution](kexec-install.md)). |
 | The volume was opened with its key in the kernel keyring, the default of `cryptsetup open` and of desktop disk tools | `crypt-keyring` | Open it with `cryptsetup open --disable-keyring`. On a terminal `activate` runs `cryptsetup refresh --disable-keyring` itself and asks for the passphrase; from a pipe it cannot, and refuses. |
 | A LUKS or BitLocker header at the start of the volume's partition | `visible-header` | Add `accept-visible-header` to `<mount>/etc/nails/kexec.conf`, or use a volume with no header on the disk (VeraCrypt, plain dm-crypt, LUKS with a detached header). |
