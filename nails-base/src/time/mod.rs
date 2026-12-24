@@ -12,9 +12,7 @@
 //! - [`Timestamp::to_rfc3339`]: the same with `+00:00` in place of `Z`, as the
 //!   JSON report and the alerts carry it;
 //! - [`Timestamp::to_utc_seconds`] and [`utc_seconds`]: to the second with `Z`,
-//!   `2026-10-23T18:36:54Z`;
-//! - [`Zone::stamp`] and [`Zone::clock`]: the time `status` shows in the local
-//!   zone, `2026-10-23 20:36:54 +02:00` and `20:36:54`.
+//!   `2026-10-23T18:36:54Z`.
 //!
 //! A year from 0 to 9999 is written with four digits; any other with its sign
 //! and at least four digits (`+10000`, `-0001`). A timestamp covers the years
@@ -22,9 +20,7 @@
 //! fails rather than lands on another day.
 //!
 //! The calendar arithmetic and the RFC 3339 reading are NAILS's own, small
-//! enough to check by hand and pinned by tests; the time zone rules (TZif files
-//! and POSIX TZ strings) are read with jiff, which reads no file itself, and a
-//! zone file's leap seconds and footer rule here (see [`tzif`]).
+//! enough to check by hand and pinned by tests against jiff.
 
 mod civil;
 mod rfc3339;

@@ -54,33 +54,17 @@ def summary(verified: int, total: int) -> str:
 
 class KaniRecipeTest(unittest.TestCase):
     def run_recipe(
-        self,
-        sources: list[str],
-        report: str,
-        status: int = 0,
-        fence: tuple[list[str], str] | None = None,
+        self, sources: list[str], report: str, status: int = 0
     ) -> subprocess.CompletedProcess[str]:
-        """The recipe, run as just runs it in a tree whose nails-base/src
-        holds ``sources`` and whose nails-fence/src holds one covered proof,
-        or the sources ``fence`` gives, with a cargo that prints ``report``
-        for nails-base, the matching report or the one ``fence`` gives for
-        nails-fence, and ends with ``status``. bash reads no startup file."""
-        fence_sources, fence_report = fence or (
-            [COVERED],
-            harness("covered", "1 of 1") + summary(1, 1),
-        )
+        """The recipe, run as just runs it in a tree whose nails-fence/src
+        holds ``sources``, with a cargo that prints ``report`` and ends with
+        ``status``. bash reads no startup file."""
         with tempfile.TemporaryDirectory() as tmp:
-            for crate, files, text in (
-                ("nails-base", sources, report),
-                ("nails-fence", fence_sources, fence_report),
-            ):
-                src = Path(tmp, crate, "src")
-                src.mkdir(parents=True)
-                for number, source in enumerate(files):
-                    Path(src, f"proofs_{number}.rs").write_text(
-                        source, encoding="utf-8"
-                    )
-                Path(tmp, f"report-{crate}").write_text(text, encoding="utf-8")
+            src = Path(tmp, "nails-fence", "src")
+            src.mkdir(parents=True)
+            for number, source in enumerate(sources):
+                Path(src, f"proofs_{number}.rs").write_text(source, encoding="utf-8")
+            Path(tmp, "report-nails-fence").write_text(report, encoding="utf-8")
             tools = Path(tmp, "bin")
             tools.mkdir()
             cargo = tools / "cargo"
@@ -115,7 +99,7 @@ class KaniRecipeTest(unittest.TestCase):
         report = harness("covered") + harness("proof") + summary(2, 2)
         done = self.run_recipe([COVERED, PROOF], report)
         self.assertEqual(done.returncode, 1)
-        self.assertIn("of the 1 in nails-base/src", done.stderr)
+        self.assertIn("of the 1 in nails-fence/src", done.stderr)
 
     def test_fewer_proofs_verified_than_the_sources_hold_fails(self) -> None:
         report = harness("covered", "1 of 1") + summary(1, 1)
@@ -134,22 +118,6 @@ class KaniRecipeTest(unittest.TestCase):
 
     def test_sources_without_a_proof_fail_with_the_reason(self) -> None:
         done = self.run_recipe(["fn plain() {}\n"], summary(0, 0))
-        self.assertEqual(done.returncode, 1)
-        self.assertIn("nails-base/src holds no #[kani::proof]", done.stderr)
-
-    def test_every_crate_with_proofs_is_verified(self) -> None:
-        # nails-fence's proofs run after nails-base's, judged on their own.
-        report = harness("proof") + summary(1, 1)
-        missed = ([COVERED, PROOF], harness("covered", "1 of 1") + summary(1, 1))
-        done = self.run_recipe([PROOF], report, fence=missed)
-        self.assertEqual(done.returncode, 1)
-        self.assertIn("verified 1 of the 2 proofs in nails-fence/src", done.stderr)
-        unsatisfied = ([COVERED], harness("covered", "0 of 1") + summary(1, 1))
-        done = self.run_recipe([PROOF], report, fence=unsatisfied)
-        self.assertEqual(done.returncode, 1)
-        self.assertIn("of the 1 in nails-fence/src", done.stderr)
-        empty = (["fn plain() {}\n"], summary(0, 0))
-        done = self.run_recipe([PROOF], report, fence=empty)
         self.assertEqual(done.returncode, 1)
         self.assertIn("nails-fence/src holds no #[kani::proof]", done.stderr)
 

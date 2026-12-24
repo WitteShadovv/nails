@@ -58,7 +58,7 @@ What runs in this tier:
 | `nails-core/tests/kernel_semantics.rs` | Mountinfo round trips of awkward layer paths; `copy_tree` leaving source atimes untouched on a `strictatime` filesystem; a root's `/etc/fstab` read without touching its atime on a `relatime` filesystem; the mount queries answering for the mount a lookup reaches (a stacked one, none under a covering mount) |
 | `nails-core/tests/network_record_kernel.rs` | Entry's record of the decoy's network policy in a throwaway network namespace, over netlink: each address family's own policy-routing rules, and the firewall tables (made with the real `nft`) read back with their family, name and handle. A host without `nft` or nf_tables skips it, and `NAILS_REQUIRE_USERNS=1` fails it |
 | `nails-core/tests/filesystem_contract.rs` | One file contract and one mount-query contract, run against `MockFilesystem` and `RealFilesystem` (tier d) |
-| `nails-core/tests/privileged_mounts.rs` | Overlay behaviour through `nix::mount`, the `kernel-modules` check against what the kernel leaves in an upper, the whole upper-filesystem probe as `check` runs it, with the label copy the host asks for and with the SELinux label required, a child started with every mount `noatime`, a read under the quiet mounts of a reload and a lookup through a quiet copy of the tree leaving the access times of a file and of a link alone on btrfs mounted `relatime`, and the loop driver's record of the file behind a real loop device, on a tmpfs and on btrfs, which tells the session's own storage below the hidden root; all but the whiteout test, the kernel-modules test, the two probe tests, the two loop tests and the access-time test run rootless |
+| `nails-core/tests/privileged_mounts.rs` | Overlay behaviour through `nix::mount`, a child started with every mount `noatime`, a read under the quiet mounts of a reload and a lookup through a quiet copy of the tree leaving the access times of a file and of a link alone on btrfs mounted `relatime`, and the loop driver's record of the file behind a real loop device, on a tmpfs and on btrfs; all but the whiteout test, the two loop tests and the access-time test run rootless |
 | `nails-kexec/tests/boot_mounts.rs` | How the kexec entry reads the decoy's `/boot` under lockdown: on the root's file system, as a file system of its own (read beneath its mount, a mount below it not crossed) and as a link (refused), rootless; and an idle direct autofs at `boot`, refused with no request reaching its daemon's pipe, which needs real root and runs in the `privileged-mounts` job |
 | `nails-cli/tests/broken_pipe.rs` | The stderr helpers surviving a reader that has gone |
 | `nails-fence/tests/kernel_facts.rs` | The kernel facts the kexec preview's fence rests on, each beside a control (a run in which the same act succeeds, or a check of the state before it; see [ci.md](ci.md), the `fence-kernel` job). They need root of a machine thrown away afterwards, since one leaves `kexec_load_disabled` set, so they are `#[ignore]`d and refuse to run unless `NAILS_ROOT_KERNEL_TESTS=1`, and only that job runs them |
@@ -291,7 +291,7 @@ leaves them out for its time budget, not because their mutants are equivalent.
 ## Model checking
 
 [Kani](https://model-checking.github.io/kani/) proves a few pure invariants of
-nails-base and nails-fence for every input within the bounds a proof states,
+nails-fence for every input within the bounds a proof states,
 where a test checks the inputs it names. The proofs sit next to the code they
 check, in `proofs.rs` or `*_proofs.rs` files that only `cargo kani` compiles
 (`#[cfg(kani)]`), so the build, the tests and the coverage figure leave them
@@ -304,19 +304,6 @@ verified fewer proofs than its `src` holds, and when fewer cover properties
 verified though a cover in it is never satisfied, and the branch that cover
 marks then goes unchecked.
 
-- **The activation step order**, in `nails-base/src/reporter/progress/proofs.rs`.
-  The run order lists every phase once. It puts the runtime first, the overlay
-  before the mount policy, the policy before the hidden system's build, the
-  closure kept before that system is activated, the masks and the `WayBack`
-  phase (the mounts the entry carries) after the build, and the arming of the switch last. The steps an activation shows are
-  numbered from 1 to the number of phases it runs, in that order, none skipped
-  or repeated, and a build phase of an activation that builds nothing gets no
-  number. The numbering proof takes any two phases and both kinds of
-  activation, one that builds a hidden NixOS system and one that does not. The
-  proof that every phase is listed once takes any phase, and the order proof
-  reads the table as it stands. Nothing is stubbed. The proofs check the table
-  and the numbering only: that the entry reports each phase once, and in this
-  order, when it starts it is not proven.
 - **The range check of the kexec preview**, in
   `nails-fence/src/range_proofs.rs`. For any range, partition, disk size and
   partition flag, a range the check accepts is the one given, holds at least
