@@ -166,7 +166,7 @@ fn open(env: &RuntimeEnv, options: HelperOptions<'_>) -> Result<Opened, Refusal>
     let (helper, home) = match (place, files) {
         // The entry closes the volume while both still run, so neither may
         // hold any of it.
-        (gate::Place::Decoy, Files::Judged { engine, window }) => apart(engine, &program, &window)?,
+        (gate::Place::Decoy, Files::Judged { engine, window }) => apart(engine, &window)?,
         (gate::Place::Decoy, Files::Waived(command)) => (Helper::Path(command), spawn::Home::Quiet),
         // The volume is this system's own disk and stays open, and a private
         // copy of the mounts would keep a stick or a card mounted that the
@@ -312,12 +312,11 @@ pub(crate) fn gui_line(engine: &Path) -> String {
 
 /// What starts on the decoy, holding nothing of the volume: the helper from a
 /// copy of the judged `engine` in RAM, and the window from a copy of its
-/// `files` (the entry `program` first), which takes the volume's place in the
+/// `files` (its entry first), which takes the volume's place in the
 /// window's own mount namespace. Swap on a disk is refused by the gate
 /// before, so neither copy can reach one.
 fn apart(
     engine: crate::cli::trust::Trusted,
-    program: &Path,
     files: &[crate::cli::trust::Trusted],
 ) -> Result<(Helper, spawn::Home), Refusal> {
     use nails_sys::ram_tree::{RamTree, held};
@@ -332,9 +331,8 @@ fn apart(
     let helper = Helper::Judged(engine.into_ram_command().map_err(failed)?);
     let mounts = nails_sys::mountinfo::read_mountinfo()
         .map_err(|e| failed(format!("the mount table cannot be read: {e}")))?;
-    let program = std::fs::canonicalize(program).map_err(uncopied)?;
     // On this system's own disk there is no volume to close.
-    let Some(held) = held(&mounts, &program) else {
+    let Some(held) = files.first().and_then(|entry| held(&mounts, &entry.path)) else {
         return Ok((helper, spawn::Home::Quiet));
     };
     let mut tree = RamTree::new().map_err(uncopied)?;
