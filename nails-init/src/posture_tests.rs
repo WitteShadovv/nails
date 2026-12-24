@@ -119,7 +119,7 @@ fn golden() -> BTreeMap<String, String> {
              CtrlAltDelBurstAction=poweroff-immediate\nDefaultTimeoutStopSec=10s\n\
              CrashAction=poweroff\n",
         ),
-        ("sysctl.d", "kernel.sysrq = 176\nkernel.kexec_load_disabled = 1\n"),
+        ("sysctl.d", "kernel.sysrq = 176\nkernel.kexec_load_disabled = 1\nkernel.panic = 0\n"),
     ];
     for (dir, text) in drop_ins {
         files.insert(format!("{dir}/zz-nails.conf"), text.to_string());

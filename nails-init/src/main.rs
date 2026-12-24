@@ -28,7 +28,7 @@
 //! | Invariant | What holds | Kept by |
 //! |---|---|---|
 //! | 1 | Only `nails-root` writes a physical disk, and `d0` lies inside the hidden partition | the device program, the device-mapper control node denied, `d0`'s claim and the read-only belts, nails-fence's range check |
-//! | 2 | Every error after nails-init starts as the PID 1 of a RAM disk powers off; started any other way it exits 2 and touches nothing | the guard, the one way out (`exit::power_off`), the panic hook, the lints, no fail-open shape. An abort, a kernel panic or an oops (`oops=panic`) halts under `panic=0` and never reboots |
+//! | 2 | Every error after nails-init starts as the PID 1 of a RAM disk powers off; started any other way it exits 2 and touches nothing | the guard, the one way out (`exit::power_off`), the panic hook, the lints, no fail-open shape. An abort, a kernel panic or an oops (`oops=panic`) halts under `panic=0`, which the posture sets again after the hidden system's own sysctl files, and never reboots |
 //! | 3 | No kexec in the session | `kexec_load_disabled=1` on the command line and in the posture, the self-test's probe |
 //! | 4 | No EFI runtime and no pstore backend | `efi=noruntime`, `erst_disable` and `pstore.backend=none` on the command line, the self-test |
 //! | 5 | The command line is the constant plus output-only words, with `lockdown=integrity` exactly for an init that is no Nix profile's, and then the kernel in lockdown | the check right after the specials mount, then the configuration's init and `/sys/kernel/security/lockdown` |

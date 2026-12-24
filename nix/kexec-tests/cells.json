@@ -97,6 +97,7 @@
         "nvme-module",
         "poweroff-job-timeout",
         "stop-timeout",
+        "panic-halts",
         "ctrl-alt-del-burst",
         "ctrl-alt-del-kernel",
         "lid-docked",

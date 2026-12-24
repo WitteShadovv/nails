@@ -13,7 +13,9 @@
 //! will not stop is killed after 10 s. Sleep and hibernation are off, no
 //! hardware watchdog runs during the session or resets a shutdown that
 //! hangs, Ctrl+Alt+Del powers off, a crash of systemd itself powers off
-//! instead of freezing with no init, and kexec stays disabled. Ctrl+Alt+Del
+//! instead of freezing with no init, and kexec stays disabled. A kernel
+//! panic halts, as under the command line's `panic=0`, also when a sysctl
+//! file of the hidden system asks for a restart after one. Ctrl+Alt+Del
 //! held, or pressed more than seven times in two seconds, powers off from
 //! systemd itself, after a sync and with no systemd-shutdown: that program
 //! (systemd 257 and later) first hands the keys back to the kernel, which
@@ -159,7 +161,13 @@ pub const ENDINGS_UNIT: (&str, &str) = (
 );
 
 /// The drop-ins, each `zz-nails.conf` in its directory below `/run`, so it
-/// sorts after the hidden system's own.
+/// sorts after the hidden system's own: systemd reads the files of all its
+/// directories in the byte order of their names, and the last word counts.
+/// It never reads `/etc/sysctl.conf` itself, only the `99-sysctl.conf` some
+/// distributions link to it, which sorts before. A file of the hidden system
+/// with a later name (`zzz.conf`), or with this name in `/etc`, still wins. The
+/// entry's own `zz-network.conf` (nails-kexec's `identity.rs`) sorts later too
+/// and holds only `net.ipv6` settings.
 const DROP_INS: [(&str, &str); 5] = [
     ("systemd/system.control/poweroff.target.d", JOB_TIMEOUT),
     (
@@ -191,7 +199,7 @@ DefaultTimeoutStopSec=10s
 CrashAction=poweroff
 ",
     ),
-    ("sysctl.d", "kernel.sysrq = 176\nkernel.kexec_load_disabled = 1\n"),
+    ("sysctl.d", "kernel.sysrq = 176\nkernel.kexec_load_disabled = 1\nkernel.panic = 0\n"),
 ];
 
 /// Write the posture into `run`, the RAM disk's `/run`.
