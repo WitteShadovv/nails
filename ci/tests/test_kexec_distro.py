@@ -189,6 +189,12 @@ class ProbeTest(unittest.TestCase):
         lid = kexec_distro.wants(lid_spec, decoy)
         self.assertEqual(lid["powerdevil-lock"], "yes")
         self.assertNotIn("powerdevil-lock", chord)
+        # A desktop's console takes no kernel line, so they go to one of their
+        # own, and the cell fails when they do not arrive there.
+        self.assertEqual(lid["kernel-console"], "yes")
+        self.assertNotIn("kernel-console", chord)
+        compile(kexec_distro.LID, "cell-lid", "exec")
+        self.assertIn('log.write(f"<5>{LINE}\\n")', kexec_distro.LID)
         self.assertNotIn(
             "ending-alarm",
             kexec_distro.wants(kexec_distro.DISTROS["kexec-clone-d13"], decoy),

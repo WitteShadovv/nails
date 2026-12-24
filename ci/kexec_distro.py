@@ -572,6 +572,11 @@ if [ -e /etc/cell-ending ]; then
     done
     out powerdevil-lock=$lock
     go=$lock
+    if [ -e /run/cell-lid-console ]; then
+      out kernel-console=yes
+    else
+      out kernel-console=no
+    fi
     systemd-inhibit --list --no-legend | grep handle-lid-switch |
       while read -r line; do out lid-lock-holder="$line"; done
     out display-manager=$(systemctl is-active display-manager.service)
@@ -611,7 +616,11 @@ systemctl ENDVERB
 
 #: The lid cell's switch: a uinput device with SW_LID, open at its start,
 #: which closes once ``/run/cell-lid-close`` exists (the probe makes it right
-#: after its ``ready-ending``).
+#: after its ``ready-ending``). First it sends the kernel's messages to the
+#: text console 12 (``TIOCL_SETKMSGREDIRECT``): a desktop holds its own console
+#: in graphics mode, where the kernel writes none of them, and the cell reads
+#: the ending's lines from a text console in the guest's memory. A line of its
+#: own, read back there, shows that they arrive.
 LID = r"""#!/usr/bin/python3
 import fcntl
 import os
@@ -623,6 +632,19 @@ UI_SET_SWBIT = 0x4004556D
 UI_DEV_SETUP = 0x405C5503
 UI_DEV_CREATE = 0x5501
 EV_SYN, EV_SW, SW_LID, BUS_VIRTUAL = 0, 5, 0, 6
+TIOCLINUX, TIOCL_SETKMSGREDIRECT = 0x541C, 11
+CONSOLE, LINE = 12, "cell-lid: kernel console"
+
+console = open(f"/dev/tty{CONSOLE}", "wb", buffering=0)
+fcntl.ioctl(console, TIOCLINUX, bytes([TIOCL_SETKMSGREDIRECT, CONSOLE]))
+with open("/dev/kmsg", "w") as log:
+    log.write(f"<5>{LINE}\n")
+for _ in range(50):
+    with open(f"/dev/vcs{CONSOLE}", "rb") as text:
+        if LINE.encode() in text.read():
+            open("/run/cell-lid-console", "w").close()
+            break
+    time.sleep(0.1)
 
 os.system("modprobe uinput")
 fd = os.open("/dev/uinput", os.O_WRONLY | os.O_NONBLOCK)
@@ -1394,7 +1416,12 @@ def wants(spec: dict[str, object], decoy: dict[str, str]) -> dict[str, str]:
     if spec.get("ending") == "chord":
         out |= {"ending-alarm": "yes", "keyboard": "yes", "ready-ending": ""}
     if spec.get("ending") == "lid":
-        out |= {"ending-alarm": "yes", "powerdevil-lock": "yes", "ready-ending": ""}
+        out |= {
+            "ending-alarm": "yes",
+            "powerdevil-lock": "yes",
+            "kernel-console": "yes",
+            "ready-ending": "",
+        }
     if spec.get("pvpanic"):
         out |= {"pvpanic": "unbound,unbound,"}
     return out
