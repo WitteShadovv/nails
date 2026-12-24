@@ -126,6 +126,16 @@ class ProbeTest(unittest.TestCase):
         want = kexec_distro.wants({}, decoy)
         self.assertEqual({k: v for k, v in want.items() if k in rows}, rows)
 
+    def test_the_moved_decoys_are_moved(self) -> None:
+        # One of each family. A merge once lost Debian's flag, and its cell
+        # would have passed without testing the move.
+        cells = {name for name, spec in kexec_distro.DISTROS.items() if "moved" in spec}
+        self.assertEqual(
+            cells, {"kexec-clone-d13", "kexec-clone-arch", "kexec-clone-f44"}
+        )
+        for name in cells:
+            self.assertIs(kexec_distro.DISTROS[name]["moved"], True)
+
     def test_a_cell_adds_its_own_wants(self) -> None:
         extra = {"hostkey": "abc", "lockdown": "integrity"}
         lines = [*GOOD, "PROBE hostkey=abc", "PROBE lockdown=none"]
