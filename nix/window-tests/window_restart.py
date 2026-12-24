@@ -8,6 +8,7 @@ it reads the buttons off the screen and clicks them with the pointer. While the
 window is open it holds nothing of the volume. The first answer meets a program
 that keeps the volume busy, so the close fails after the question: the window
 must still be there and say that the volume is open. The second one arrives.
+In the hidden system a stick can then be unmounted while the window is open.
 
 The volume is the entry harness's (nix/kexec-tests/disks.nix), with a hidden
 system that carries the test driver's backdoor.
@@ -101,10 +102,13 @@ class Restart:
     """One decoy with a desktop, and the way into the hidden system from it.
     ``trace`` is window_trace.py's, logged in: it knows the operator."""
 
-    def __init__(self, trace: Any, bundle: str, volume: str, shot: str) -> None:
+    def __init__(
+        self, trace: Any, bundle: str, hold: str, volume: str, shot: str
+    ) -> None:
         self.trace = trace
         self.machine = trace.machine
         self.bundle = bundle
+        self.hold = hold
         self.volume = volume
         self.shot = shot
         self.report: dict[str, Any] = {}
@@ -216,6 +220,7 @@ class Restart:
             f"printf 'accept-visible-header\\n' > {MNT}/etc/nails/kexec.conf",
             f"cp -R {self.bundle} {MNT}/gui && chown -R root:root {MNT}/gui && "
             f"chmod 0711 {MNT}/gui/bin/session {MNT}/gui/libexec/session",
+            f"install -m 0711 {self.hold} {MNT}/gui/hold",
             "sync",
         )
         self.device = m.succeed(f"findmnt -no MAJ:MIN {MNT}").strip()
@@ -345,10 +350,51 @@ class Restart:
         print(m.succeed(f"uname -r; {ENGINE.removeprefix(MNT)} status"))
         self.report["arrived"] = {"host": host, "root": root}
 
+    def unplug(self) -> None:
+        """In the hidden system: a stick mounted before the window starts can
+        be unmounted while the window is open, and its device is free then.
+        No desktop runs there, so hold.c stands in for the window's program.
+        A private copy of the mounts, the control, keeps the device busy."""
+        m = self.machine
+        stick, at = "/run/stick.img", "/run/stick"
+        m.succeed(
+            "mv /gui/hold /gui/bin/session",
+            f"truncate -s 32M {stick} && mkfs.ext4 -q {stick} && mkdir {at}",
+        )
+        m.wait_for_unit("user@1000.service")
+        for who in ("control", "window"):
+            device = m.succeed(f"losetup -f --show {stick}").strip()
+            m.succeed(f"mount {device} {at}")
+            pids: list[int] = []
+            if who == "control":
+                m.succeed(
+                    "systemd-run --quiet --unit=stick-copy "
+                    "unshare --mount sleep infinity"
+                )
+                m.wait_until_succeeds("pgrep -x sleep", timeout=30)
+            else:
+                out = m.succeed(f"SUDO_UID=1000 {ENGINE.removeprefix(MNT)} --json gui")
+                opened = json.loads(out.strip().splitlines()[-1])
+                assert opened["ok"] is True, opened
+                pids = [opened["data"][k] for k in ("window_pid", "helper_pid")]
+            m.succeed(f"umount {at}")
+            busy, said = m.execute(f"wipefs --all {device} 2>&1")
+            print(f"{who}: the stick's device: {said.strip()}")
+            if who == "control":
+                assert busy, "a copy of the mounts did not keep the device busy"
+                m.succeed("systemctl stop stick-copy")
+            else:
+                assert not busy, f"the window keeps the stick mounted: {said}"
+                m.succeed("kill -0 " + " ".join(str(pid) for pid in pids))
+                m.succeed(f"kill {pids[0]}")
+            m.succeed(f"losetup -d {device}")
+        self.report["unplug"] = "free while the window is open"
+
     def run(self) -> None:
         self.open_volume()
         self.check()
         self.open_window()
         self.refused_late()
         self.arrive()
+        self.unplug()
         print(f"FINDING: {json.dumps(self.report)}")
