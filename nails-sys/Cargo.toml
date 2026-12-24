@@ -28,7 +28,7 @@ test-support = []
 rustix = { workspace = true, features = ["event", "fs", "mount", "net", "param", "process", "system", "thread", "time"] }
 libc = "0.2"
 serde = { workspace = true }
-serde_json = { workspace = true }
 
 [dev-dependencies]
+serde_json = { workspace = true }
 tempfile = { workspace = true }
