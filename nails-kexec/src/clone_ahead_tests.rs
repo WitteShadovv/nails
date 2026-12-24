@@ -79,6 +79,16 @@ fn the_accepted_header_is_one_line_of_the_copys_settings() {
     crate::settings::read(&text).expect("settings this program reads");
 }
 
+/// The copy holds the link, not what it leads to.
+#[test]
+fn a_link_is_counted_as_itself() {
+    let dir = tempfile::tempdir().expect("a directory");
+    std::fs::write(dir.path().join("a"), vec![7_u8; 1 << 20]).expect("write");
+    std::os::unix::fs::symlink("a", dir.path().join("l")).expect("a link");
+    let link = needed(dir.path(), b"l\0").expect("read");
+    assert!(link < 1 << 20, "{link}");
+}
+
 #[test]
 fn what_a_copy_needs_is_counted_from_the_root() {
     let dir = tempfile::tempdir().expect("a directory");
