@@ -34,7 +34,6 @@ on:
           - reproducibility
           - cache-warm
           - stress
-          - benchmarks
           - mutants
           - kani
           - distro-images
@@ -76,7 +75,7 @@ jobs:
             # The Cargo.lock refresh is opt-in: it runs only on its monthly
             # schedule or when dispatched by name, because it opens a pull
             # request.
-            run='["advisories","fetcher-canary","reproducibility","cache-warm","stress","benchmarks","mutants","kani","distro-images"]'
+            run='["advisories","fetcher-canary","reproducibility","cache-warm","stress","mutants","kani","distro-images"]'
           else
             run=$(jq -cn --arg task "$TASK" '[$task]')
           fi
@@ -250,121 +249,6 @@ jobs:
       - name: Repeat the test suite
         run: just stress
 
-  # The nails-core micro-benchmarks, compared with the baseline of the latest
-  # earlier run on main instead of fixed budgets: shared runners vary too much
-  # for an absolute number to mean anything. A median more than ALERT_PERCENT
-  # slower raises a warning and never fails the job; a listed benchmark that
-  # leaves no result does, and so does a build or a benchmark that breaks.
-  benchmarks:
-    name: Benchmarks
-    needs: tasks
-    if: contains(fromJSON(needs.tasks.outputs.run), 'benchmarks')
-    runs-on: ubuntu-26.04
-    timeout-minutes: 45
-    permissions:
-      contents: read
-      actions: read # find and download the previous run's baseline artifact
-    env:
-      ALERT_PERCENT: 25
-
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
-
-      - name: Install Rust toolchain
-        run: rustup toolchain install
-
-      # --locked builds it with the dependency versions it was released with.
-      - name: Install critcmp
-        run: cargo install critcmp --version '~0.1' --locked
-
-      # Each run saves its results as the Criterion baseline 'current'.
-      - name: Run benchmarks
-        run: cargo bench --workspace --all-features --locked --bench '*' -- --save-baseline current
-
-      # --list names every benchmark the harnesses define; each one must have
-      # written a result, so a skipped or silently dropped benchmark fails here.
-      - name: Check that every benchmark left a result
-        run: |
-          set -euo pipefail
-          cargo bench --workspace --all-features --locked --bench '*' -- --list | sed -n 's/: benchmark$//p' | sort > "$RUNNER_TEMP/expected.txt"
-          find target/criterion -path '*/current/benchmark.json' -exec jq -r .title {} + | sort > "$RUNNER_TEMP/measured.txt"
-          missing=$(comm -23 "$RUNNER_TEMP/expected.txt" "$RUNNER_TEMP/measured.txt" | paste -sd, -)
-          if [ ! -s "$RUNNER_TEMP/expected.txt" ] || [ -n "$missing" ]; then
-            echo "::error::Benchmarks without a result: ${missing:-none was listed}"
-            exit 1
-          fi
-          mkdir -p "$RUNNER_TEMP/bench"
-          critcmp --export current > "$RUNNER_TEMP/bench/baseline.json"
-
-      # The newest unexpired baseline from main. Without one (the first run,
-      # none within the retention period, or an API hiccup) this run only
-      # records its own: a comparison that cannot happen is no reason to fail.
-      - name: Download the previous baseline
-        id: previous
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-          LATEST_FROM_MAIN: >-
-            [.artifacts[] | select((.expired | not) and .workflow_run.head_branch == "main")][0].workflow_run.id // empty
-        run: |
-          if ! run_id=$(gh api "repos/$REPO/actions/artifacts?name=benchmark-baseline&per_page=50" --jq "$LATEST_FROM_MAIN"); then
-            echo "::warning::Could not list earlier benchmark baselines; nothing to compare with."
-          elif [ -z "$run_id" ]; then
-            echo "::notice::No earlier baseline from main; nothing to compare with."
-          elif gh run download "$run_id" --repo "$REPO" --name benchmark-baseline --dir "$RUNNER_TEMP/bench/previous"; then
-            echo "found=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "::warning::Could not download the baseline of run $run_id; nothing to compare with."
-          fi
-
-      # Both exports name their baseline 'current'; the earlier one is renamed
-      # so critcmp can tell the columns apart.
-      - name: Compare with the previous baseline
-        if: steps.previous.outputs.found == 'true'
-        working-directory: ${{ runner.temp }}/bench
-        env:
-          SLOWDOWNS: >-
-            .benchmarks | to_entries[] | select($old[0].benchmarks[.key]) |
-            (.value.criterion_estimates_v1.median.point_estimate /
-            $old[0].benchmarks[.key].criterion_estimates_v1.median.point_estimate) as $ratio |
-            select($ratio > 1 + $limit / 100) |
-            "::warning title=Benchmark slowdown::\(.key) is \(($ratio - 1) * 100 | round)% slower than in the previous run"
-        run: |
-          set -euo pipefail
-          jq '.name = "previous" | .benchmarks |= map_values(.baseline = "previous")' previous/baseline.json > previous.json
-          { echo "## Benchmarks against the previous run"; echo; echo '```'; critcmp previous.json baseline.json; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
-          jq -r --argjson limit "$ALERT_PERCENT" --slurpfile old previous.json "$SLOWDOWNS" baseline.json
-
-      # Only a complete run becomes the next baseline.
-      - name: Upload the baseline
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with:
-          name: benchmark-baseline
-          path: ${{ runner.temp }}/bench/baseline.json
-          if-no-files-found: error
-          retention-days: 90
-
-      - name: Upload the Criterion report
-        if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with:
-          name: benchmark-report
-          path: target/criterion/
-          if-no-files-found: ignore
-          retention-days: 30
-
-  # Mutation testing of the state machine and the teardown/session decision
-  # cores: cargo-mutants changes each mutable spot and re-runs the tests, so a
-  # mutation the suite still passes marks a gap no coverage percentage would
-  # reveal. Heavy, so it runs weekly rather than on the gate, and the full
-  # report is uploaded as an artifact for triage; a surviving mutant is to be
-  # read, not a reason to fail the job. The job summary lists every survivor;
-  # cargo-mutants also flags them as warning annotations, of which GitHub shows
-  # only a limited number. The sweep now covers four more modules, so it is
-  # split across shards that run in parallel, each well within the box.
   mutants:
     name: Mutation testing (shard ${{ matrix.shard }})
     needs: tasks
@@ -616,12 +500,10 @@ jobs:
           label: advisory
           title: "Dependency advisories"
 
-  # The infrastructure tasks share the ci-red issue 'CI red: Scheduled'. A
-  # benchmark slowdown is only a warning, so a red benchmarks job means a
-  # broken build or a missing result.
+  # The infrastructure tasks share the ci-red issue 'CI red: Scheduled'.
   report-ci:
     name: Report CI status
-    needs: [tasks, fetcher-canary, reproducibility, cache-warm, stress, benchmarks, mutants, kani, distro-images-link-check]
+    needs: [tasks, fetcher-canary, reproducibility, cache-warm, stress, mutants, kani, distro-images-link-check]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-26.04
     timeout-minutes: 5

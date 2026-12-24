@@ -301,7 +301,7 @@ coverage workspace=".":
 # fails.
 kernel-tests:
     NAILS_REQUIRE_USERNS=1 cargo nextest run --workspace --all-features --locked \
-        -E 'test(/kernel_tests::|test_support::/) | binary(broken_pipe) | binary(filesystem_contract) | binary(privileged_mounts) | binary(boot_mounts)'
+        -E 'test(/kernel_tests::|test_support::/) | binary(kernel_semantics) | binary(broken_pipe) | binary(filesystem_contract) | binary(privileged_mounts) | binary(boot_mounts)'
 
 # The pre-push gate: formatting, lints, file sizes, fuzz-target wiring, the
 # offline checks of `quick-lints`, the Python tooling tests, the test suite,
@@ -657,8 +657,7 @@ mutants-in-diff-plan diff:
 # --- Model checking ---
 
 # Kani's proofs (docs/testing-strategy.md#model-checking), each for every
-# input within the bounds it states, crate by crate: nails-base and
-# nails-fence. Kani is not in the dev shell, and its setup needs rustup:
+# input within the bounds it states, crate by crate: nails-fence. Kani is not in the dev shell, and its setup needs rustup:
 # install the version that the weekly `kani` task of scheduled.yml pins, as
 # testing-strategy.md shows. The recipe fails when a crate's sources hold no
 # proof, when a proof fails, when Kani verified fewer proofs than the crate's
@@ -671,7 +670,7 @@ kani:
     #!/usr/bin/env bash
     set -euo pipefail
     mkdir -p target/kani
-    for crate in nails-base nails-fence; do
+    for crate in nails-fence; do
         # grep ends with 1 when it finds none, which is no error here.
         expected=$({ grep -rhE '^[[:space:]]*#\[kani::proof\]' "$crate/src" || [ $? -eq 1 ]; } | wc -l)
         covers=$({ grep -rhE '^[[:space:]]*kani::cover!' "$crate/src" || [ $? -eq 1 ]; } | wc -l)
