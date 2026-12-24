@@ -131,6 +131,8 @@ fn active_rsyslog_fails_closed() {
     let result = check.run(&fs).unwrap();
     assert!(result.is_fail(), "active rsyslog must fail: {result:?}");
     assert!(result.message().contains("rsyslog"));
+    let fix = result.remediation().unwrap();
+    assert!(fix.contains("elete what those kept"), "{fix}");
 }
 
 #[test]
@@ -181,6 +183,8 @@ fn active_auditd_fails_closed() {
     let result = check.run(&fs).unwrap();
     assert!(result.is_fail());
     assert!(result.message().contains("auditd"));
+    let fix = result.remediation().unwrap();
+    assert!(fix.contains("elete what those kept"), "{fix}");
 }
 
 /// Fedora 44's `auditd.service` as its audit package ships it: it refuses a

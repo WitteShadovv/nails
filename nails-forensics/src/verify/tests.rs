@@ -1819,6 +1819,17 @@ fn offline_scan_never_searches_the_journal() {
     let result = verifier.run(true).unwrap();
 
     assert!(result.findings.iter().all(|f| f.category != "journal"));
+    // The image's volume path is the configured one, so no area says that
+    // verify does not know it.
+    let unknown = "verify does not know that path";
+    assert!(
+        result
+            .areas_not_checked
+            .iter()
+            .all(|a| !a.contains(unknown)),
+        "{:?}",
+        result.areas_not_checked
+    );
 }
 
 #[test]

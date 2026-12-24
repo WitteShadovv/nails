@@ -276,6 +276,10 @@ exclude_re = [
     # node looks with NO_AUTOMOUNT and SYMLINK_NOFOLLOW, two distinct bits.
     'nails-kexec/src/endings\.rs:\d+:\d+: replace \| with \^ in node$',
 
+    # names_path joins the two hex digits of a `%xx` as `(high << 4) | low`,
+    # and the two share no bit.
+    'nails-forensics/src/verify/verifier/deep_scan\.rs:\d+:\d+: replace \| with \^ in names_path$',
+
     # saved_in opens a home with PATH and NOFOLLOW, two distinct bits, and a
     # keyring with RDONLY, which is none, and NONBLOCK.
     'nails-kexec/src/pre_entry\.rs:\d+:\d+: replace \| with \^ in saved_in$',
@@ -288,15 +292,13 @@ exclude_re = [
 
     # The byte compare of the hidden root's copies of nails-init opens the
     # hidden root with O_PATH | O_DIRECTORY | O_CLOEXEC and each file in it
-    # with O_RDONLY | O_CLOEXEC, and refuse_masks opens the hidden root with
-    # O_PATH | O_NOFOLLOW | O_CLOEXEC and O_DIRECTORY. `&` in place of a `|`
-    # there drops O_CLOEXEC, O_PATH or O_DIRECTORY: the descriptor is dropped
-    # before nails-init executes anything, a directory opens read-only as it
-    # opens with O_PATH, and a hidden root that is no directory fails all the
-    # same at the openat2 that follows, where a file cannot stand as the
-    # directory. No test can tell them apart.
+    # with O_RDONLY | O_CLOEXEC. `&` in place of a `|` there drops O_CLOEXEC,
+    # O_PATH or O_DIRECTORY: the descriptor is dropped before nails-init
+    # executes anything, a directory opens read-only as it opens with O_PATH,
+    # and a hidden root that is no directory fails all the same at the openat2
+    # that follows, where a file cannot stand as the directory. No test can
+    # tell them apart.
     'nails-init/src/hook\.rs:\d+:\d+: replace \| with & in same_binary$',
-    'nails-init/src/posture\.rs:116:\d+: replace \| with & in refuse_masks$',
 
     # `&` in place of the `|` of nails-init's read of the hardware clock drops
     # O_CLOEXEC. The descriptor lives for the one RTC_RD_TIME and is closed
